@@ -320,6 +320,17 @@ describe.skipIf(!python)("what is kept back", () => {
     expect(JSON.stringify(told())).not.toMatch(/Project Heron/);
   });
 
+  it("gives the model pages without personal data in private mode, and writes the real values back", async () => {
+    updateSettings(db, { privacy: { privateMode: true, privateNames: ["Fern Moss"], keepSentText: true } });
+    page("04 stm/fern moss.md", "# Fern Moss\n\nmail fern@example.com\n");
+    act('await use("list", {}); await use("read", { path: "04 stm/fern moss.md" }); await use("edit", { path: "04 stm/fern moss.md", old: "mail [EMAIL_1]", new: "mail [EMAIL_1] or [PERSON_1]" }); end("I wrote to [PERSON_1].");');
+    const done = await go(); expect(done!.log).toBe("I wrote to Fern Moss.");
+    expect(readFileSync(file("04 stm/fern moss.md"), "utf8")).toBe("# Fern Moss\n\nmail fern@example.com or Fern Moss\n");
+    const log = new SentLog(db), [entry] = log.list().entries, out = JSON.stringify([told(), json("asked"), log.text(entry!.id)]);
+    expect(out).toContain("[EMAIL_1]"); expect(out).not.toMatch(/fern moss|fern@/i);
+    expect(entry!.parts.at(-1)).toEqual({ kind: "hidden", count: 2, kinds: { person: 1, email: 1 } });
+  });
+
   it("keeps what tools have answered in the list of what was sent, while the user wants the text kept", async () => {
     updateSettings(db, { privacy: { keepSentText: true } });
     act('await use("read", { path: "04 stm/kiln.md" }); end("ok");');

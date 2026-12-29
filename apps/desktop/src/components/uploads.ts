@@ -46,13 +46,19 @@ export function useUploads(onUpload?:(attachment:AttachmentMeta)=>void, refresh?
   const [pending,setPending]=useState('')
   const [error,setError]=useState('')
   const [over,setOver]=useState('')
-  const lock=useRef(false)
+  /** What was added while something else is uploaded comes after that. */
+  const last=useRef(Promise.resolve())
+  const waiting=useRef(0)
 
-  async function add(items:(File|FileSystemEntry)[],recordId?:string) {
-    if(lock.current||!items.length) return
-    lock.current=true
-    setPending(recordId||'chat')
+  function add(items:(File|FileSystemEntry)[],recordId?:string) {
+    if(!items.length) return last.current
+    if(waiting.current++) return last.current=last.current.then(()=>uploadAll(items,recordId))
+    // Only here, so that what went wrong with the files before is still to be read after the ones that waited.
     setError('')
+    return last.current=uploadAll(items,recordId)
+  }
+  async function uploadAll(items:(File|FileSystemEntry)[],recordId?:string) {
+    setPending(recordId||'chat')
     try {
       for(const item of items) {
         const result=item instanceof File ? await upload(api,item,recordId) : await uploadFolder(api,item,recordId)
@@ -61,8 +67,7 @@ export function useUploads(onUpload?:(attachment:AttachmentMeta)=>void, refresh?
     } catch (e) {setError(errorMessage(e))}
     finally {
       await refresh?.()
-      lock.current=false
-      setPending('')
+      if(!--waiting.current) setPending('')
     }
   }
   function dropProps(recordId?:string) {

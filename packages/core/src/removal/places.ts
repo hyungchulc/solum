@@ -12,13 +12,15 @@ import { FOREST_AGENT_KEY, type ForestAgentInfo } from "../memory/forestAgent.js
 import { meta } from "../memory/memoryForest.js";
 import { canBeWithin } from "../paths.js";
 import { getSettings } from "../settings/settings.js";
+import { SYNC_FOLDER } from "../sync/folder.js";
+import { SYNC_KEY } from "../sync/folderSync.js";
 import { told } from "../texts.js";
 
 /** What the app is called to the system: the identifier in tauri.conf.json, and the program itself when it runs outside of a bundle. */
 export const APP_NAMES = ["dev.solum.app", "solum-desktop"] as const;
 
 export type PartKind = "database" | "files" | "memory" | "passwords" | "before_restore" | "upkeep";
-export type PlaceKind = "workspace" | "other_workspace" | "backups" | "unfinished_backups" | "app_data" | "temporary" | "memory_notes" | "memory" | "plugin" | "forest_agent" | "keychain" | "extension_file" | "program";
+export type PlaceKind = "workspace" | "other_workspace" | "backups" | "unfinished_backups" | "app_data" | "temporary" | "memory_notes" | "memory" | "plugin" | "forest_agent" | "keychain" | "extension_file" | "sync" | "program";
 
 /** A place where this Solum has something, found by looking. */
 export interface Place {
@@ -74,15 +76,17 @@ const PARTS: [PartKind, RegExp][] = [
   ["database", /^solum\.db(?:-wal|-shm|-journal)?$/],
   ["files", /^(?:uploads|recordings)$/],
   ["memory", /^(?:memory-forest|llm-wiki|memory-plugins)$/],
-  ["passwords", /^(?:credentials(?:-(?:mcp|calendar))?|\.solum-keychain|\.solum-keyring)$/],
+  ["passwords", /^(?:credentials(?:-(?:mcp|calendar|sync))?|\.solum-keychain|\.solum-keyring)$/],
   ["before_restore", /^(?:before-restore-[\d_-]+|damaged-\d{8}-\d{6}(?:_\d+)?|restore)$/],
   ["upkeep", /^(?:locks|forest|recovery|config-copies|\.reprise-import|\.reprise-sample-[\da-f-]{36}\.jsonl|(?:daemon-ownership\.sqlite|restore\.lock)(?:-journal|-wal|-shm)?|scheduler\.json(?:\.imported)?|\.backup-folder(?:\.[0-9a-f-]{36}\.tmp)?|\.workspace-identity(?:\.[0-9a-f-]{36}\.tmp)?|\.recovery-journal\.json(?:\.[0-9a-f-]{36}\.tmp)?)$/],
 ];
 /** What Finder and Explorer leave in a folder that was opened. */
 const OF_THE_SYSTEM = /^(?:\.DS_Store|desktop\.ini|Thumbs\.db)$/i;
 /** How Solum names its temporary folders. Anybody can name one so, and nothing in them says who made them, so they are only shown. */
-const TEMPORARY = /^solum-(?:model|memory-check|retrieval-eval|answer-adapter)-[A-Za-z0-9]{6}$/;
+const TEMPORARY = /^solum-(?:model|plugin|memory-check|retrieval-eval|answer-adapter|quota)-[A-Za-z0-9]{6}$/;
 const UNFINISHED_BACKUP = /^\.solum-(?:backup|export)-\d{8}-\d{6}(?:-\d{1,3})?-[0-9a-f]{8}\.partial$/;
+/** The files of this device in the sync folder, also half written or only in iCloud. */
+const SYNCED_FILE = /^(?:\d{6,12}\.age|\.\d{6,12}\.age\.icloud|\.solum-[0-9a-f-]{36}\.tmp)$/;
 /** A copy of the database that was to become a backup. */
 const DATABASE_COPY = /^\.backup-copy-.+$/;
 
@@ -210,20 +214,26 @@ export async function findPlaces(db: OneDb, computer = thisComputer()): Promise<
     places.push(place(kind, path, "solum", { bytes: await sizeOf(path), items: stays.length ? [] : [{ path, folder: info.isDirectory() }], ...(stays.length && { stays }), ...more }));
   };
   const connected = Object.entries(db.getSetting<Record<string, string>>(CONNECTED_DIRS_KEY) ?? {}), plugins = Object.entries(db.getSetting<Record<string, string>>(PLUGIN_DIRS_KEY) ?? {});
-  const forest = db.getSetting<ForestAgentInfo>(FOREST_AGENT_KEY), { backupDir } = getSettings(db).advanced;
+  const forest = db.getSetting<ForestAgentInfo>(FOREST_AGENT_KEY), { backupDir } = getSettings(db).advanced, sync = db.getSetting<{ dir: string; device: string; bytes: number }>(SYNC_KEY);
   // A project of the user's. One can be the whole home folder, so being in it says nothing.
   const projects = db.sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'project_profile_folders'").get() ? db.sqlite.prepare("SELECT folder FROM project_profile_folders").all().map(({ folder }) => folder as string) : [];
   const id = db.getSetting<string>("workspace.id") ?? undefined, keychains = [...keychainsOf(db.workspaceDir)], usual = join(computer.home, ".solum");
   const another = await realpath(usual).catch(() => undefined) !== await realpath(db.workspaceDir) && await infoOf(join(usual, "solum.db")) !== undefined;
   const yours: Yours = {
     folders: [...connected.map(([, dir]) => resolve(dir)), ...plugins.map(([, dir]) => resolve(dir)), ...(forest ? [resolve(forest.dir)] : [])],
-    holders: [computer.home, ...projects, ...(backupDir ? [backupDir] : []), ...(another ? [usual] : []), ...(computer.program ? [computer.program] : []), ...keychains.map(([path]) => path)],
+    holders: [computer.home, ...projects, ...(backupDir ? [backupDir] : []), ...(sync ? [sync.dir] : []), ...(another ? [usual] : []), ...(computer.program ? [computer.program] : []), ...keychains.map(([path]) => path)],
   };
   places.push(await workspacePlace(db.workspaceDir, yours, id));
   // It has the work of the user, so nothing goes that is around it, such as when somebody has put it into a folder of the app.
   yours.holders.push(db.workspaceDir);
   if (another) places.push(place("other_workspace", usual, "yours", { bytes: await sizeOf(usual) }));
   places.push(...await backupPlaces(db, yours, id));
+  if (sync?.bytes) {
+    // What the other devices have there is theirs.
+    const path = join(sync.dir, SYNC_FOLDER, "devices", sync.device), strange = (await namesIn(path)).filter((name) => !SYNCED_FILE.test(name) && !OF_THE_SYSTEM.test(name)).sort();
+    if (await infoOf(path)) await one("sync", path, strange.length ? { items: [], stays: strange } : {});
+    else places.push(place("sync", path, "solum", { there: false }));
+  }
   for (const path of appFolders(computer)) await one("app_data", path);
   const uid = process.getuid?.(), temporary: string[] = [];
   for (const name of (await namesIn(computer.temporary)).filter((name) => TEMPORARY.test(name)).sort()) {

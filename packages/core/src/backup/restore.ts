@@ -15,7 +15,9 @@ import {
 import { ENCRYPTION_KEY, isKey } from "./encryption.js";
 import { RECORDINGS_FOLDER } from "../meetings/recordings.js";
 import { GENERATION_KEY } from "../db/workspaceKey.js";
+import { switchOffRestoredPlugins } from "../appPlugins/note.js";
 import { closeRestoredInbox } from "../adapters/agentInbox.js";
+import { endRestoredDevices } from "../adapters/devices.js";
 import { FOREST_AGENT_KEY } from "../memory/forestAgent.js";
 import { NO_PIPELINES, pipelinesIn, restoredPipelines } from "../scheduler/pipeline.js";
 
@@ -71,8 +73,10 @@ const ACTIVE_MEMORY_KEY = "memory.activeSystem", BACKUP_KEYS = ["advanced.backup
 /** What lets somebody else in or something out, with the value that stops it. */
 const SWITCHED_OFF: readonly (readonly [key: string, off: unknown])[] = [
   ["connections.mcpServerEnabled", false], ["connections.mcpHttpEnabled", false], ["connections.repriseCaptureEnabled", false], ["privacy.gateStrictness", "strict"],
-  ["models.routingMode", "manual"], ["models.defaultProvider", "solum-local"],
+  ["privacy.privateMode", true], ["privacy.privateLocalOnly", true], ["models.routingMode", "manual"], ["models.defaultProvider", "solum-local"],
 ];
+/** What private mode takes out. A name of now goes on being taken out, whatever the backup knew. */
+const PRIVATE_NAMES_KEY = "privacy.privateNames";
 const home = (workspaceDir: string) => join(workspaceDir, "restore");
 const stateFile = (workspaceDir: string) => join(home(workspaceDir), "state.json");
 
@@ -261,6 +265,7 @@ function closeDatabase(path: string): void {
   if (!existsSync(path)) return;
   const sqlite = new DatabaseSync(path);
   try {
+    sqlite.exec("PRAGMA secure_delete = ON");
     // Leaving WAL needs the database for itself.
     const mode = Object.values(sqlite.prepare("PRAGMA journal_mode = DELETE").get()!)[0];
     if (mode !== "delete") throw new Error("database is locked");
@@ -331,6 +336,8 @@ async function exchange(workspaceDir: string): Promise<RestoreStatus | null> {
 /**
  * Makes an old state safe to go on from. A connected chat would answer everything that came in since the backup, so messengers
  * are off until the user turns them on, which starts at the newest message. The inbox for agents is closed, and no token is good.
+ * No device of the user is paired.
+ * App plugins are off until the user has looked at each of them again.
  * What reaches beyond the workspace is on only if this workspace already had it on: plugins, which are programs, and memory
  * folders, each from the same place, and jobs with their steps, which may reach no further than before. So a backup from
  * elsewhere starts nothing and opens nothing by itself. The folder for backups stays the one of now, and so do how many stay in
@@ -345,11 +352,11 @@ function prepareDatabase(workspaceDir: string, before: string, state: RestoreSta
   };
   const dirs = (sqlite: DatabaseSync, key: string) => (setting(sqlite, key) ?? {}) as Record<string, string>;
   const jobsOn = (sqlite: DatabaseSync) => sqlite.prepare("SELECT id FROM scheduler_jobs WHERE enabled = 1").all().map((row) => row.id as string);
-  const now = { plugins: {} as Record<string, string>, folders: {} as Record<string, string>, jobs: [] as string[], pipelines: NO_PIPELINES, backups: [] as (string | undefined)[], encryption: undefined as unknown, off: [] as typeof SWITCHED_OFF, refusals: [] as PermissionGrant[] };
+  const now = { plugins: {} as Record<string, string>, folders: {} as Record<string, string>, jobs: [] as string[], pipelines: NO_PIPELINES, backups: [] as (string | undefined)[], encryption: undefined as unknown, off: [] as typeof SWITCHED_OFF, names: [] as string[], refusals: [] as PermissionGrant[] };
   if (existsSync(before)) {
     const old = new DatabaseSync(before, { readOnly: true });
     try {
-      Object.assign(now, { plugins: dirs(old, PLUGIN_DIRS_KEY), folders: dirs(old, CONNECTED_DIRS_KEY), jobs: jobsOn(old), pipelines: pipelinesIn(old), backups: BACKUP_KEYS.map((key) => old.prepare("SELECT value FROM settings WHERE key = ?").get(key)?.value), encryption: setting(old, ENCRYPTION_KEY), off: SWITCHED_OFF.filter(([key, off]) => setting(old, key) === off), refusals: refusalsIn(old) });
+      Object.assign(now, { plugins: dirs(old, PLUGIN_DIRS_KEY), folders: dirs(old, CONNECTED_DIRS_KEY), jobs: jobsOn(old), pipelines: pipelinesIn(old), backups: BACKUP_KEYS.map((key) => old.prepare("SELECT value FROM settings WHERE key = ?").get(key)?.value), encryption: setting(old, ENCRYPTION_KEY), off: SWITCHED_OFF.filter(([key, off]) => setting(old, key) === off), names: (setting(old, PRIVATE_NAMES_KEY) ?? []) as string[], refusals: refusalsIn(old) });
     } catch (error) {
       // A damaged workspace from before cannot say which settings it had. The restore goes on with defaults (and the
       // backup folder remembered beside the workspace).
@@ -360,6 +367,8 @@ function prepareDatabase(workspaceDir: string, before: string, state: RestoreSta
   }
   const sqlite = new DatabaseSync(join(workspaceDir, DATABASE));
   try {
+    // What is taken out below would stay in free space of the file otherwise.
+    sqlite.exec("PRAGMA secure_delete = ON");
     const split = (key: string, known: Record<string, string>) => {
       const all = Object.entries(dirs(sqlite, key));
       return { kept: Object.fromEntries(all.filter(([id, dir]) => known[id] === dir)), out: all.filter(([id, dir]) => known[id] !== dir) };
@@ -388,6 +397,8 @@ function prepareDatabase(workspaceDir: string, before: string, state: RestoreSta
     if (sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'calendar_accounts'").get()) sqlite.exec("UPDATE calendar_accounts SET enabled = 0");
     restorePermissions(sqlite, now.refusals);
     closeRestoredInbox(sqlite);
+    endRestoredDevices(sqlite);
+    switchOffRestoredPlugins(sqlite);
     // Chats go to a forest only after a new yes.
     sqlite.prepare("DELETE FROM settings WHERE key = ?").run(FOREST_AGENT_KEY);
     // The window that recorded has to begin anew. What this one has can be finished.
@@ -399,6 +410,7 @@ function prepareDatabase(workspaceDir: string, before: string, state: RestoreSta
     if (plugins.out.length) set(PLUGIN_DIRS_KEY, JSON.stringify(plugins.kept));
     if (folders.out.length) set(CONNECTED_DIRS_KEY, JSON.stringify(folders.kept));
     for (const [key, off] of now.off) set(key, JSON.stringify(off));
+    if (now.names.length) set(PRIVATE_NAMES_KEY, JSON.stringify([...new Set([...now.names, ...(setting(sqlite, PRIVATE_NAMES_KEY) ?? []) as string[]])]));
     const from = setting(sqlite, ENCRYPTION_KEY), encryption = now.encryption ?? (isKey(from) && from.recipient === state.opened?.recipient ? from : undefined);
     const kept = [...BACKUP_KEYS.map((key, index) => [key, now.backups[index]] as const), [ENCRYPTION_KEY, encryption === undefined ? undefined : JSON.stringify(encryption)] as const];
     for (const [key, value] of kept) {

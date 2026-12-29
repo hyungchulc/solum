@@ -5,13 +5,12 @@ import Compare from "./Compare.astro";
 import Vignette from "./Vignette.astro";
 import WaitlistForm from "./WaitlistForm.astro";
 import { dict, localePath, type Locale } from "../i18n";
-import { SITE_URL } from "../site.config.mjs";
+import { organization, software } from "../schema";
 
 interface Props { locale: Locale }
 const { locale } = Astro.props;
 const t = dict(locale);
 const siteKey = import.meta.env.PUBLIC_TURNSTILE_SITE_KEY || "";
-const home = new URL(localePath(locale), SITE_URL).href;
 
 // Hero lead as lines of phrases. Each phrase is kept on one line, so Korean
 // never breaks inside "함께 쌓은 기억으로" and lines wrap at phrase edges.
@@ -36,38 +35,7 @@ const MOBILE_PARTS: Record<string, string[]> = {
   "쓰던 AI가 알아서 일을 끝내요.": ["쓰던 AI가", "알아서 일을 끝내요."],
 };
 
-const jsonLd = [
-  {
-    "@context": "https://schema.org",
-    "@type": "Organization",
-    "@id": `${SITE_URL}/#organization`,
-    name: "Solum",
-    url: `${SITE_URL}/`,
-    logo: `${SITE_URL}/favicon.svg`,
-    sameAs: ["https://github.com/hyungchulc"],
-  },
-  {
-    "@context": "https://schema.org",
-    "@type": "SoftwareApplication",
-    name: "Solum",
-    description: t.meta.description,
-    url: home,
-    applicationCategory: "ProductivityApplication",
-    operatingSystem: "macOS",
-    publisher: { "@id": `${SITE_URL}/#organization` },
-    inLanguage: ["en", "ko"],
-    image: new URL(`/og-${locale}.png`, SITE_URL).href,
-    offers: {
-      "@type": "Offer",
-      price: "0",
-      priceCurrency: "USD",
-      description:
-        locale === "ko"
-          ? "개인의 비상업적 사용은 무료. 회사와 단체는 별도 라이선스."
-          : "Free for individuals for personal, non-commercial use. Companies and organizations need a separate license.",
-    },
-  },
-];
+const jsonLd = [organization(), software(locale)];
 ---
 <Base locale={locale} path="/" jsonLd={jsonLd}>
   <!-- HERO -->
@@ -312,14 +280,9 @@ const jsonLd = [
         </p>
       </div>
       <div class="company-card">
-        <form id="co-form" class="company-form" method="post" action="/api/company" data-endpoint="/api/company" data-turnstile={siteKey} data-msg={JSON.stringify({
-          sending: t.companies.form.sending,
-          sent: t.companies.form.sent,
-          invalid: t.companies.form.invalid,
-          verify: t.companies.form.verify,
-          limited: t.companies.form.limited,
-          error: t.companies.form.error,
-        })} novalidate>
+        <form id="co-form" class="company-form" method="post" action="/api/contact" data-form="contact" data-sitekey={siteKey} novalidate
+          data-msg-sent={t.companies.form.sent} data-msg-invalid={t.companies.form.invalid} data-msg-verify={t.companies.form.verify}
+          data-msg-limited={t.companies.form.limited} data-msg-error={t.companies.form.error} data-msg-sending={t.companies.form.sending}>
           <div class="row2">
             <div class="field">
               <label for="co-company">{t.companies.form.company}</label>
@@ -359,6 +322,25 @@ const jsonLd = [
           <p class="fine">{t.companies.form.privacyNote}</p>
         </form>
       </div>
+    </div>
+  </section>
+
+  <!-- 08 · WHAT SOLUM IS TODAY: the plain sentences that the schema.org data and llms.txt repeat -->
+  <section class="wrap section-band reveal" id="about">
+    <div class="section-head">
+      <p class="label">Solum</p>
+      <div>
+        <h2>{t.about.title}</h2>
+        <p class="section-lead">{t.about.definition}</p>
+      </div>
+    </div>
+    <div class="about-facts">
+      <p>{t.about.status}</p>
+      <p>{t.about.license}</p>
+      <p class="doc-contact-links">
+        <a class="arrow-link" href={localePath(locale, "/faq/")}>{t.about.faqLink}<span aria-hidden="true">→</span></a>
+        <a class="arrow-link" href={localePath(locale, "/compare/")}>{t.about.compareLink}<span aria-hidden="true">→</span></a>
+      </p>
     </div>
   </section>
 
