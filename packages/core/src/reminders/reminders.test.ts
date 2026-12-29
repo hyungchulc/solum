@@ -131,6 +131,27 @@ describe("reminders two-way sync planner", () => {
     expect(() => plan({ items: [item({ provider: "unknown" as never })] })).toThrow(/provider/i);
   });
 
+  it("does not let an older-timestamped change be overwritten after a clock rollback or restore", () => {
+    const before = "2026-12-29T05:00:00.000Z", checkpoint = T1;
+    // Local has a newer timestamp, remote changed with an older one and has no revision.
+    const remoteOlder = plan({
+      tasks: [task({ title: "Local edit", updatedAt: T2 })],
+      links: [link({ lastSyncedRemoteUpdatedAt: checkpoint })],
+      items: [item({ title: "Remote edit", updatedAt: before, revision: undefined })],
+    });
+    expect(remoteOlder.actions).toMatchObject([{ kind: "conflict", taskId: "task-1", externalId: "ext-1", reason: "both-changed" }]);
+    expect(remoteOlder.counts).toMatchObject({ conflict: 1, "update-remote": 0, "update-local": 0 });
+
+    // Local changed with an older timestamp, remote changed with a newer revision/time.
+    const localOlder = plan({
+      tasks: [task({ title: "Local edit", updatedAt: before })],
+      links: [link()],
+      items: [item({ title: "Remote edit", revision: "r2", updatedAt: T2 })],
+    });
+    expect(localOlder.actions).toMatchObject([{ kind: "conflict", taskId: "task-1", externalId: "ext-1", reason: "both-changed" }]);
+    expect(localOlder.counts).toMatchObject({ conflict: 1, "update-remote": 0, "update-local": 0 });
+  });
+
   it("treats a stale link whose remote item names another task as a conflict, never overwriting or duplicating", () => {
     const result = plan({
       tasks: [task({ id: "task-1" }), task({ id: "task-2", title: "Other" })],

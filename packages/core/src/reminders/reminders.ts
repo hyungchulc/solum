@@ -275,10 +275,12 @@ export function planReminderSync(input: ReminderSyncInput): ReminderSyncPlan {
         actions.push({ kind: "conflict", taskId: task.id, provider: link.provider, listId: link.listId, externalId: link.externalId, reason: "token-differs", local, remote: remoteFields });
         continue;
       }
-      const localChanged = link.lastSyncedTaskUpdatedAt === undefined ? true : Date.parse(task.updatedAt) > Date.parse(link.lastSyncedTaskUpdatedAt);
+      // Marker inequality, not "newer than": a clock set back or a restored older timestamp still means the side changed,
+      // and both sides having changed becomes a conflict instead of letting one overwrite the other.
+      const localChanged = link.lastSyncedTaskUpdatedAt === undefined ? true : Date.parse(task.updatedAt) !== Date.parse(link.lastSyncedTaskUpdatedAt);
       const remoteChanged = link.lastSyncedRevision !== undefined && remote.revision !== undefined
         ? remote.revision !== link.lastSyncedRevision
-        : link.lastSyncedRemoteUpdatedAt === undefined ? true : Date.parse(remote.updatedAt) > Date.parse(link.lastSyncedRemoteUpdatedAt);
+        : link.lastSyncedRemoteUpdatedAt === undefined ? true : Date.parse(remote.updatedAt) !== Date.parse(link.lastSyncedRemoteUpdatedAt);
 
       if (!localChanged && !remoteChanged) {
         if (sameFields(local, remoteFields)) {
