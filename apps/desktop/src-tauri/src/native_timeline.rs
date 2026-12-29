@@ -3,12 +3,81 @@
 use std::{
     cell::Cell,
     ffi::{c_char, c_void},
+    sync::atomic::{AtomicU64, Ordering},
+    time::Duration,
 };
 use tauri::{
     Manager, PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
 };
 
 pub const LABEL: &str = "native-timeline";
+struct Presentation {
+    next: AtomicU64,
+    current: AtomicU64,
+    pending: AtomicU64,
+}
+impl Presentation {
+    const fn new() -> Self {
+        Self {
+            next: AtomicU64::new(0),
+            current: AtomicU64::new(0),
+            pending: AtomicU64::new(0),
+        }
+    }
+    fn begin(&self) -> u64 {
+        let generation = self.next.fetch_add(1, Ordering::AcqRel) + 1;
+        self.current.store(generation, Ordering::Release);
+        self.pending.store(generation, Ordering::Release);
+        generation
+    }
+    fn owns(&self, g: u64) -> bool {
+        g != 0 && self.current.load(Ordering::Acquire) == g
+    }
+    fn preparing(&self, g: u64) -> bool {
+        self.owns(g) && self.pending.load(Ordering::Acquire) == g
+    }
+    fn show(&self, g: u64) -> bool {
+        self.owns(g)
+            && self
+                .pending
+                .compare_exchange(g, 0, Ordering::AcqRel, Ordering::Acquire)
+                .is_ok()
+    }
+    fn invalidate(&self) {
+        self.current.store(0, Ordering::Release);
+        self.pending.store(0, Ordering::Release);
+    }
+}
+static PRESENTATION: Presentation = Presentation::new();
+fn generation(window: &WebviewWindow) -> Option<u64> {
+    window
+        .url()
+        .ok()?
+        .query_pairs()
+        .find(|(key, _)| key == "generation")?
+        .1
+        .parse()
+        .ok()
+}
+pub fn owns(window: &WebviewWindow) -> bool {
+    window.label() == LABEL && generation(window).is_some_and(|g| PRESENTATION.owns(g))
+}
+pub fn preparing(window: &WebviewWindow) -> bool {
+    window.label() == LABEL && generation(window).is_some_and(|g| PRESENTATION.preparing(g))
+}
+#[derive(serde::Deserialize, Clone, Copy)]
+#[serde(rename_all = "lowercase")]
+pub enum OverlayTheme {
+    Light,
+    Dark,
+}
+fn background(theme: OverlayTheme) -> tauri::window::Color {
+    match theme {
+        OverlayTheme::Light => tauri::window::Color(250, 249, 246, 255),
+        OverlayTheme::Dark => tauri::window::Color(24, 24, 26, 255),
+    }
+}
+
 thread_local! { static FOCUSED: Cell<bool> = const { Cell::new(false) }; }
 type Obj = *mut c_void;
 #[link(name = "objc")]
@@ -122,6 +191,9 @@ pub fn show(app: &tauri::AppHandle) -> Result<(), String> {
         return Err("Timeline unavailable".into());
     }
     if let Some(existing) = app.get_webview_window(LABEL) {
+        if preparing(&existing) {
+            return Ok(());
+        }
         return existing
             .set_focus()
             .map_err(|_| "Timeline unavailable".into());
@@ -139,15 +211,25 @@ pub fn show(app: &tauri::AppHandle) -> Result<(), String> {
         monitor.work_area().size,
         monitor.scale_factor(),
     );
+    let opening = PRESENTATION.begin();
     let path = format!(
-        "index.html?timeline=window&top={}&right={}&bottom={}&left={}&global={}",
+        "index.html?timeline=window&top={}&right={}&bottom={}&left={}&global={}&generation={}",
         insets[0],
         insets[1],
         insets[2],
         insets[3],
-        u8::from(crate::native_shortcuts::timeline_registered(app))
+        u8::from(crate::native_shortcuts::timeline_registered(app)),
+        opening
     );
-    remember_previous();
+    let initial = if app
+        .get_webview_window("main")
+        .and_then(|window| window.theme().ok())
+        == Some(tauri::Theme::Dark)
+    {
+        OverlayTheme::Dark
+    } else {
+        OverlayTheme::Light
+    };
     FOCUSED.with(|v| v.set(false));
     let result = (|| -> Result<(), String> {
         let window = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App(path.into()))
@@ -158,6 +240,7 @@ pub fn show(app: &tauri::AppHandle) -> Result<(), String> {
             .visible_on_all_workspaces(true)
             .skip_taskbar(true)
             .content_protected(true)
+            .background_color(background(initial))
             .visible(false)
             .focused(false)
             .build()
@@ -170,8 +253,6 @@ pub fn show(app: &tauri::AppHandle) -> Result<(), String> {
             window
                 .set_size(*monitor.size())
                 .map_err(|_| "Timeline unavailable")?;
-            window.show().map_err(|_| "Timeline unavailable")?;
-            window.set_focus().map_err(|_| "Timeline unavailable")?;
             Ok::<(), String>(())
         })();
         if ready.is_err() {
@@ -180,11 +261,24 @@ pub fn show(app: &tauri::AppHandle) -> Result<(), String> {
         ready
     })();
     if result.is_err() {
+        PRESENTATION.invalidate();
         forget_previous(false);
+    } else {
+        let handle = app.clone();
+        tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(Duration::from_secs(10)).await;
+            let target = handle.clone();
+            let _ = handle.run_on_main_thread(move || {
+                if PRESENTATION.preparing(opening) {
+                    let _ = hide(&target, false);
+                }
+            });
+        });
     }
     result
 }
 pub fn hide(app: &tauri::AppHandle, restore: bool) -> Result<(), String> {
+    PRESENTATION.invalidate();
     FOCUSED.with(|v| v.set(false));
     crate::managed_daemon::cancel_timeline(app);
     if let Some(window) = app.get_webview_window(LABEL) {
@@ -222,6 +316,47 @@ pub async fn open_timeline_overlay(
     rx.recv().map_err(|_| "Timeline unavailable")?
 }
 #[tauri::command]
+pub async fn ready_timeline_overlay(
+    app: tauri::AppHandle,
+    window: WebviewWindow,
+    theme: OverlayTheme,
+) -> Result<(), String> {
+    if !owns(&window) || !crate::managed_daemon::trusted_window(&window) {
+        return Err("Timeline unavailable".into());
+    }
+    let opening = generation(&window).ok_or("Timeline unavailable")?;
+    let (tx, rx) = std::sync::mpsc::channel();
+    let handle = app.clone();
+    app.run_on_main_thread(move || {
+        let result = (|| {
+            if !PRESENTATION.owns(opening) || !crate::managed_daemon::timeline_ready(&handle) {
+                return Err("Timeline unavailable".into());
+            }
+            if !PRESENTATION.show(opening) {
+                return if window.is_visible().unwrap_or(false) {
+                    Ok(())
+                } else {
+                    Err("Timeline unavailable".into())
+                };
+            }
+            window
+                .set_background_color(Some(background(theme)))
+                .map_err(|_| "Timeline unavailable")?;
+            // Capture the actually frontmost application only when the themed content is ready to appear.
+            remember_previous();
+            window.show().map_err(|_| "Timeline unavailable")?;
+            window.set_focus().map_err(|_| "Timeline unavailable")?;
+            Ok::<(), String>(())
+        })();
+        if result.is_err() && PRESENTATION.owns(opening) {
+            let _ = hide(&handle, false);
+        }
+        let _ = tx.send(result);
+    })
+    .map_err(|_| "Timeline unavailable")?;
+    rx.recv().map_err(|_| "Timeline unavailable")?
+}
+#[tauri::command]
 pub async fn close_timeline_overlay(
     app: tauri::AppHandle,
     window: WebviewWindow,
@@ -251,8 +386,16 @@ pub fn on_event(window: &tauri::Window, event: &tauri::WindowEvent) {
             let _ = hide(window.app_handle(), true);
         }
         tauri::WindowEvent::Destroyed => {
-            crate::managed_daemon::cancel_timeline(window.app_handle());
-            forget_previous(false);
+            // A late destruction event from an old generation must not cancel a replacement.
+            if !window
+                .app_handle()
+                .get_webview_window(LABEL)
+                .is_some_and(|w| owns(&w))
+            {
+                PRESENTATION.invalidate();
+                crate::managed_daemon::cancel_timeline(window.app_handle());
+                forget_previous(false);
+            }
         }
         _ => {}
     }
@@ -261,6 +404,23 @@ pub fn on_event(window: &tauri::Window, event: &tauri::WindowEvent) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn pending_overlay_is_generation_bound_and_ready_is_single_use() {
+        let state = Presentation::new();
+        let a = state.begin();
+        assert!(state.preparing(a));
+        state.invalidate();
+        let b = state.begin();
+        assert!(!state.owns(a));
+        assert!(!state.show(a));
+        assert!(state.preparing(b));
+        assert!(state.show(b));
+        assert!(!state.preparing(b));
+        assert!(state.owns(b));
+        assert!(!state.show(b));
+        state.invalidate();
+        assert!(!state.owns(b));
+    }
     #[test]
     fn insets_have_display_local_scaled_coordinates() {
         assert_eq!(

@@ -8,7 +8,7 @@ import { isNativeCaptureWindow,isNativeQuickCapture } from './nativeQuickCapture
 import { isNativeTimelineWindow,nativeTimelineWindow } from './nativeTimelineWindow'
 import { NativeTimelineWindow } from './components/NativeTimelineWindow'
 import { useI18n } from './i18n'
-import { publishTrayLabels,trayLabels } from './nativeTray' 
+import { publishTrayLabels,trayLabels } from './nativeTray'
 
 function WorkspaceRoot() {return isNativeTimelineWindow()?<NativeTimelineWindow/>:isNativeCaptureWindow() ? <NativeQuickCaptureWindow/> : <App/>}
 function TimelinePending({starting}:{starting:boolean}) {

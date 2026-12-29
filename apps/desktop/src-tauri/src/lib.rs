@@ -151,6 +151,8 @@ pub fn run() {
             native_timeline::open_timeline_overlay,
             #[cfg(target_os = "macos")]
             native_timeline::close_timeline_overlay,
+            #[cfg(target_os = "macos")]
+            native_timeline::ready_timeline_overlay,
             #[cfg(desktop)]
             tray::set_tray_labels
         ])

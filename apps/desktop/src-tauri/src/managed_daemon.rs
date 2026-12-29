@@ -466,6 +466,9 @@ pub(crate) fn trusted_window(window: &WebviewWindow) -> bool {
     {
         return false;
     }
+    if window.label() == crate::native_timeline::LABEL && !crate::native_timeline::owns(window) {
+        return false;
+    }
     window.url().ok().is_some_and(|url| {
         (url.scheme() == "tauri" && url.host_str() == Some("localhost"))
             || (matches!(url.scheme(), "http" | "https")
@@ -557,7 +560,9 @@ pub async fn managed_daemon_request(
     if !trusted_window(&window)
         || !transport::valid_request_id(&request.request_id)
         || (window.label() == crate::native_timeline::LABEL
-            && (!window.is_visible().unwrap_or(false) || !timeline_request(&request)))
+            && ((!window.is_visible().unwrap_or(false)
+                && !crate::native_timeline::preparing(&window))
+                || !timeline_request(&request)))
     {
         return Err("Invalid native caller or request.".into());
     }

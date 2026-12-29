@@ -14,6 +14,7 @@ beforeEach(()=>{
   vi.spyOn(api,'timelineContext').mockResolvedValue(context('fixture'))
   vi.spyOn(api,'timeline').mockResolvedValue({frames:[],older:false,newer:false})
   vi.spyOn(nativeTimelineWindow,'close').mockResolvedValue()
+  vi.spyOn(nativeTimelineWindow,'ready').mockResolvedValue()
 })
 afterEach(()=>{cleanup();vi.restoreAllMocks();vi.useRealTimers()})
 
@@ -27,6 +28,15 @@ describe('read-only native timeline window',()=>{
     expect(document.activeElement).toBe(screen.getByRole('button',{name:'Close'}))
     expect(full).not.toHaveBeenCalled();expect(record).not.toHaveBeenCalled()
     expect(screen.queryByRole('button',{name:'Open the record'})).toBeNull()
+  })
+  it('signals readiness once after the themed context and dialog have rendered',async()=>{
+    let finish!:(value:ReturnType<typeof context>)=>void
+    vi.mocked(api.timelineContext).mockImplementationOnce(()=>new Promise(resolve=>{finish=resolve}))
+    render(<NativeTimelineWindow/>)
+    expect(nativeTimelineWindow.ready).not.toHaveBeenCalled()
+    finish({...context('fixture'),appearance:{...DEFAULT_SOLUM_SETTINGS.appearance,theme:'dark'}})
+    await screen.findByRole('heading',{name:'Nothing is captured yet'})
+    await waitFor(()=>expect(nativeTimelineWindow.ready).toHaveBeenCalledExactlyOnceWith('dark'))
   })
   it('closes rather than displaying another workspace generation',async()=>{
     vi.mocked(api.timelineContext).mockResolvedValueOnce(context('fixture')).mockResolvedValue(context('restored'))

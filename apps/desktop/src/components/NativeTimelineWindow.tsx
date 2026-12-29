@@ -15,6 +15,7 @@ export function NativeTimelineWindow(){
   const [tries,retry]=useState(0)
   const [closing,setClosing]=useState(false)
   const closingNow=useRef(false)
+  const readySent=useRef(false)
   const close=()=>{if(closingNow.current)return;closingNow.current=true;setClosing(true);showWorkspace(undefined);void nativeTimelineWindow.close().catch(()=>{closingNow.current=false;setError(t('The timeline could not be loaded.'))})}
   useEffect(()=>{
     if(closing)return
@@ -37,6 +38,13 @@ export function NativeTimelineWindow(){
     void refresh()
     return()=>{stop.abort();clearTimeout(timer);showWorkspace(undefined)}
   },[tries,closing])
+  // Child Timeline's layout effect has opened the themed dialog by this
+  // passive effect. The native window is still hidden until this handshake.
+  useEffect(()=>{
+    if(closing||readySent.current||(!context&&!error))return
+    readySent.current=true
+    void nativeTimelineWindow.ready(initializeTheme().getSnapshot().resolved).catch(()=>close())
+  },[context,error,closing])
   useEffect(()=>{
     const key=(event:KeyboardEvent)=>{if(event.key==='Escape'&&!event.isComposing){event.preventDefault();close()}}
     window.addEventListener('keydown',key)
