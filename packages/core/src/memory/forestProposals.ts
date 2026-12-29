@@ -62,6 +62,18 @@ export const FOREST_PROPOSAL_LIMITS = {
   ref: 1000,
 } as const;
 
+const DAY_MS = 86_400_000;
+
+/**
+ * Safe bounds for pruning decided proposals: a call never deletes a waiting proposal, a proposal decided less than a
+ * day ago, or cuts the kept decided history below the newest 100 rows (the same bounds as the routing audit log,
+ * #517). Each bound is clamped into its range.
+ */
+export const FOREST_PROPOSAL_PRUNE_LIMITS = {
+  olderThanMs: { default: 90 * DAY_MS, min: DAY_MS, max: 36_500 * DAY_MS },
+  maxRows: { default: 10_000, min: 100, max: 1_000_000 },
+} as const;
+
 const CONTROL_CHARS = /[\x00-\x1f\x7f]/;
 
 /** Who decided a row. `memory_forest` is a decision that was made through another memory route and applied here. */
@@ -120,6 +132,34 @@ export interface ForestProposalPage {
   proposals: ForestProposal[];
   /** The seq to pass as `before` for the next, older page. Absent on the last page. */
   nextBefore?: number;
+}
+
+export interface ForestProposalPruneOptions {
+  /** Delete decided proposals decided more than this many milliseconds before `now`. Defaults to 90 days; clamped to 1 day..36,500 days. */
+  olderThanMs?: number;
+  /** Keep at most the newest this many decided proposals and delete older ones. Defaults to 10,000; clamped to 100..1,000,000. */
+  maxRows?: number;
+  /** Defaults to the store's clock. */
+  now?: string | Date;
+}
+
+export interface ForestProposalPruneResult {
+  /** How many decided rows were deleted. A waiting row is never deleted. */
+  deleted: number;
+}
+
+/** How many rows the queue holds in each state, and when it was last decided. No path, text or secret. */
+export interface ForestProposalCounts {
+  pending: number;
+  approved: number;
+  rejected: number;
+  /** The most recent decision time of a decided row. Absent when nothing has been decided. */
+  lastDecidedAt?: string;
+}
+
+function clampedPruneValue(value: unknown, range: { default: number; min: number; max: number }): number {
+  if (typeof value !== "number" || !Number.isFinite(value)) return range.default;
+  return Math.min(range.max, Math.max(range.min, Math.floor(value)));
 }
 
 type Row = Record<string, unknown>;
@@ -315,6 +355,53 @@ export class ForestProposals {
     const id = cleanProposalId(proposalId);
     const changed = this.db.sqlite.prepare("UPDATE forest_proposals SET content = NULL WHERE proposal_id = ? AND content IS NOT NULL").run(id).changes;
     return Number(changed) === 1;
+  }
+
+  /**
+   * How many rows the queue holds in each state, and the most recent decision time. Never a path, a text or a
+   * secret: only counts and a time, for a badge or a dashboard.
+   */
+  counts(): ForestProposalCounts {
+    const rows = this.db.sqlite.prepare("SELECT status, COUNT(*) AS n, MAX(decided_at) AS last FROM forest_proposals GROUP BY status").all() as Row[];
+    const counts: Record<ForestProposalStatus, number> = { pending: 0, approved: 0, rejected: 0 };
+    let lastDecidedAt: string | undefined;
+    for (const row of rows) {
+      const status = row.status as ForestProposalStatus;
+      if (!(FOREST_PROPOSAL_STATUSES as readonly string[]).includes(status)) continue;
+      counts[status] = Number(row.n);
+      if (status !== "pending" && typeof row.last === "string" && (lastDecidedAt === undefined || row.last > lastDecidedAt)) {
+        lastDecidedAt = row.last;
+      }
+    }
+    return { ...counts, ...(lastDecidedAt !== undefined && { lastDecidedAt }) };
+  }
+
+  /**
+   * Deletes old rows that were already decided (`approved` or `rejected`): those decided more than `olderThanMs`
+   * before `now`, and those beyond the newest `maxRows` decided rows. Both bounds are clamped to
+   * `FOREST_PROPOSAL_PRUNE_LIMITS` (90 days and 10,000 rows by default), so a call never removes a recent decision or
+   * the newest decided rows. A waiting (`pending`) row is never deleted, whatever its age or the row bound. Only
+   * rows of `forest_proposals` are touched and only the number deleted is returned.
+   */
+  pruneResolved(options: ForestProposalPruneOptions = {}): ForestProposalPruneResult {
+    const at = options.now === undefined ? this.now() : options.now;
+    const now = Date.parse(isoTime(at));
+    const olderThanMs = clampedPruneValue(options.olderThanMs, FOREST_PROPOSAL_PRUNE_LIMITS.olderThanMs);
+    const maxRows = clampedPruneValue(options.maxRows, FOREST_PROPOSAL_PRUNE_LIMITS.maxRows);
+    const cutoff = new Date(now - olderThanMs).toISOString();
+    const resolved = "status IN ('approved', 'rejected')";
+    const deleted = this.db.transaction(() => {
+      // Only a row already decided can go by age; a waiting row is never deleted.
+      const byAge = Number(this.db.sqlite.prepare(
+        `DELETE FROM forest_proposals WHERE ${resolved} AND COALESCE(decided_at, created_at) < ?`,
+      ).run(cutoff).changes);
+      // The oldest decided row among the newest maxRows decided rows; NULL when there are fewer, so nothing is deleted then.
+      const byRows = Number(this.db.sqlite.prepare(
+        `DELETE FROM forest_proposals WHERE ${resolved} AND seq < (SELECT seq FROM forest_proposals WHERE ${resolved} ORDER BY seq DESC LIMIT 1 OFFSET ?)`,
+      ).run(maxRows - 1).changes);
+      return byAge + byRows;
+    });
+    return { deleted };
   }
 
   /**
