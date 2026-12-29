@@ -187,6 +187,27 @@ manage only its own daemon, fail safely if a port or workspace is occupied,
 and handle graceful shutdown. Issue #20 remains open through native integration,
 actual install, and signed/notarized build verification.
 
+### While the authenticated launcher is unfinished
+
+The packaged desktop does not auto-launch a daemon or adopt a loopback
+listener based on an HTTP health response. It cannot yet verify ownership
+of an endpoint or authenticate each request, so it shows a connection
+unavailable state, refuses daemon requests and excludes the loopback
+transport from its production CSP. It does not open the workspace, apply
+a restore, run a scheduler or stop an externally started daemon. The
+existing explicit Vite/browser development workflow remains same-origin.
+
+The macOS Tauri host is inert at startup and retains no child. A future
+trusted native launcher must independently establish executable/resource,
+workspace and authenticated endpoint trust before admitting its own
+`OwnedChild`; a startup receipt alone is not HTTP authentication.
+Final Tauri Exit closes admission and gracefully shuts down only its
+retained direct child (three-second grace and force/reap fallback). No
+global process search or unowned listener adoption. The owned child tests
+use a disposable test executable, not a live daemon. Issue #20 still
+requires authenticated request binding and signed/installed lifecycle QA
+before enabling packaged workspace requests.
+
 ### Local headless macOS bundle/DMG (no Finder automation)
 
 On a macOS release host, install a trusted **exact** Tauri CLI version first

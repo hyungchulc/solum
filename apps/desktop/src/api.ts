@@ -1,4 +1,5 @@
 import { initializeI18n, translate } from './i18n'
+import { packagedDaemonUnavailable } from './daemonConnection'
 import type {
   AgentServiceInfo, AttachmentMeta, ChannelAdapterInfo, ExclusionRules, ExecutionGateDecision,
   LiveDashboardSpec, MemoryAdapterStatus, MemoryProposal, MemorySearchHit, MemorySystemKind, MemoryTimelineEntry,
@@ -180,7 +181,12 @@ export interface NotesToImport { workspace:string; source:ImportSource; options:
 const sentQuery = ({left,...filter}:SentFilter,more:Record<string,string>|false) => new URLSearchParams({...filter,...(left&&{left:'true'}),...more})
 
 export const endpoint = 'http://127.0.0.1:47821'
-const base = '__TAURI_INTERNALS__' in window && location.port !== '1420' ? endpoint : ''
+/** No packaged fixed-port adoption. Development and browser calls remain same-origin. */
+function requireDaemonConnection() {
+  if (packagedDaemonUnavailable()) {
+    throw new Error(translate(initializeI18n().getSnapshot().locale,'Packaged workspace connection unavailable'))
+  }
+}
 
 /** solumd wants it for requests that start programs or load code, because another website cannot send it. */
 const ASKED = {'X-Solum-Request':'1'}
@@ -207,6 +213,7 @@ export class WorkspaceGone extends Error {
 }
 
 async function request<T>(path:string, method='GET', body?:unknown, signal?:AbortSignal, headers?:Record<string,string>):Promise<T> {
+  requireDaemonConnection()
   // Before anything is waited for, because the next call may be for another one. Only this one asks which workspace is open.
   const workspace = path === 'bootstrap' ? undefined : acting
   if (path !== 'bootstrap') {
@@ -214,7 +221,7 @@ async function request<T>(path:string, method='GET', body?:unknown, signal?:Abor
     if (workspace !== shown) throw new WorkspaceGone(false)
   }
   const all = {...(body !== undefined && {'Content-Type':'application/json'}),...(workspace !== undefined && {'X-Solum-Workspace':workspace}),...headers}
-  const response = await fetch(base+'/api/'+path, {
+  const response = await fetch('/api/'+path, {
     method, signal, cache:'no-store', ...(Object.keys(all).length>0 && {headers:all}), ...(body !== undefined && {body:JSON.stringify(body)})
   })
   const text = await response.text()
@@ -228,14 +235,15 @@ async function request<T>(path:string, method='GET', body?:unknown, signal?:Abor
 }
 /** The address of a file for an `<audio>`, which loads only the parts that it plays. First it makes sure that the file is there. */
 async function fileAddress(path:string, signal?:AbortSignal):Promise<string> {
+  requireDaemonConnection()
   const workspace = acting
   if (workspace === undefined) throw new Error('This request is for no workspace. Use useApi() or apiOf().')
   if (workspace !== shown) throw new WorkspaceGone(false)
-  const response = await fetch(base+'/api/'+path, {signal,cache:'no-store',headers:{'X-Solum-Workspace':workspace,Range:'bytes=0-0'}})
+  const response = await fetch('/api/'+path, {signal,cache:'no-store',headers:{'X-Solum-Workspace':workspace,Range:'bytes=0-0'}})
   const problem = response.ok ? void await response.arrayBuffer() : await response.json().catch(()=>null) as {error?:string;text?:SolumText}|null
   if (workspace !== shown) throw new WorkspaceGone(false)
   if (!response.ok) throw Object.assign(new Error(problem?.error || 'Request failed ('+response.status+').'),{status:response.status,text:problem?.text})
-  return base+'/api/'+path+'?'+new URLSearchParams({workspace})
+  return '/api/'+path+'?'+new URLSearchParams({workspace})
 }
 const post = <T = unknown>(path:string, body:unknown={}) => request<T>(path,'POST',body)
 const id = encodeURIComponent
