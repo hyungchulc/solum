@@ -29,6 +29,13 @@ const leadLines = LEAD_PHRASES[locale].flat().join(" ").replace(/\s+/g, " ") ===
   ? LEAD_PHRASES[locale]
   : t.hero.lead.split("\n").map((line) => [line]);
 
+// On phones, use smaller phrase groups so long lines wrap naturally.
+const MOBILE_PARTS: Record<string, string[]> = {
+  "and every AI you use shares one memory of you.": ["and every AI you use", "shares one memory of you."],
+  "모든 AI가 함께 쌓은 기억으로": ["모든 AI가", "함께 쌓은 기억으로"],
+  "쓰던 AI가 알아서 일을 끝내요.": ["쓰던 AI가", "알아서 일을 끝내요."],
+};
+
 const jsonLd = [
   {
     "@context": "https://schema.org",
@@ -73,7 +80,7 @@ const jsonLd = [
           <span class="c" data-ab="hero.titleB">{t.hero.titleB}</span>
         </h1>
         <p class="lead" data-ab="hero.lead">{leadLines.map((phrases) => (
-          <span class="lead-line">{phrases.map((phrase, i) => (<Fragment>{i > 0 ? " " : ""}<span class="nb">{phrase}</span></Fragment>))}</span>
+          <span class="lead-line">{phrases.map((phrase, i) => (<Fragment>{i > 0 ? " " : ""}<span class="nb">{(MOBILE_PARTS[phrase] ?? [phrase]).map((part, j) => (<Fragment>{j > 0 ? " " : ""}{MOBILE_PARTS[phrase] ? <span class="nb-part">{part}</span> : part}</Fragment>))}</span></Fragment>))}</span>
         ))}</p>
         <div class="hero-actions">
           <a class="btn hero-cta" href="#signup">{t.hero.cta}</a>

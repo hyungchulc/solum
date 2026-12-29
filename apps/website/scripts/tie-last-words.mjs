@@ -51,6 +51,26 @@ function tie(html) {
         trimmedEnd = trimmedEnd.replace(/(iOS,)[ \t\n]+(Android)/g, "$1&nbsp;$2");
         trimmedEnd = trimmedEnd.replace(/(설명하지)[ \t\n]+(않아도)/g, "$1&nbsp;$2");
       }
+      if (hangul) {
+        // Don't leave a short modifier at the end of a line, or separate a
+        // connected predicate from the rest of its phrase.
+        const words = trimmedEnd.split(/([ \t\n]+)/);
+        const phrases = [
+          ["첫", "베타는"],
+          ["떠나지", "않고,"],
+          ["커서", "자리에서"],
+          ["다음에도", "그"],
+          ["그", "방식대로"],
+          ["컴퓨터", "안에서만"],
+          ["하던", "방식까지"],
+          ["하던", "일을"],
+          ["내", "컴퓨터"],
+        ];
+        for (let k = 0; k + 2 < words.length; k += 2) {
+          if (phrases.some(([a, b]) => words[k] === a && words[k + 2].split("&nbsp;")[0] === b)) words[k + 1] = "&nbsp;";
+        }
+        trimmedEnd = words.join("");
+      }
       if (!hangul) {
         trimmedEnd = trimmedEnd.replace(/without a briefing/g, "without&nbsp;a&nbsp;briefing");
       }

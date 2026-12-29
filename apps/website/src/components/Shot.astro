@@ -21,11 +21,11 @@ const shots = import.meta.glob<{ default: ImageMetadata }>("../assets/shots/*.pn
 const light = shots[`../assets/shots/${name}-${locale === "ko" ? "ko-light" : "en-light"}.png`].default;
 const dark = shots[`../assets/shots/${name}-${locale === "ko" ? "ko-dark" : "en-light"}.png`].default;
 const first = "light";
-const mobileLight = locale === "ko" ? shots[`../assets/shots/${name}-ko-light-mobile.png`]?.default : undefined;
-const mobileDark = locale === "ko" ? shots[`../assets/shots/${name}-ko-dark-mobile.png`]?.default : undefined;
-const sizes = locale === "ko" ? "(max-width: 640px) 190vw, (max-width: 1240px) 100vw, 1200px" : "(max-width: 1240px) 100vw, 1200px";
+const mobileLight = shots['../assets/shots/' + name + '-' + (locale === 'ko' ? 'ko-light' : 'en-light') + '-mobile.png']?.default;
+const mobileDark = shots['../assets/shots/' + name + '-' + (locale === 'ko' ? 'ko-dark' : 'en-light') + '-mobile.png']?.default;
+const sizes = "(max-width: 1240px) 100vw, 1200px";
 ---
-<figure class:list={["shot-figure", cls]} data-first={first} data-locale={locale}>
+<figure class:list={["shot-figure", cls]} data-first={first} data-locale={locale} data-mobile={mobileLight && mobileDark ? "" : undefined}>
   <div class="shot">
     <Picture src={light} formats={["avif", "webp"]} widths={[640, 960, 1440]} sizes={sizes} alt={alt} loading={eager ? "eager" : "lazy"} decoding="async" class="only-light" pictureAttributes={{ class: "only-light" }} />
     <Picture src={dark} formats={["avif", "webp"]} widths={[640, 960, 1440]} sizes={sizes} alt={alt} loading={eager ? "eager" : "lazy"} decoding="async" class="only-dark" pictureAttributes={{ class: "only-dark" }} />
