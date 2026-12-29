@@ -4,8 +4,8 @@ import { openMcp } from "./mcpSession.js";
 /**
  * A small, read-only MCP client used to check an external agent service before the user relies on it.
  *
- * It performs the MCP handshake (`initialize`, `notifications/initialized`, `tools/list`) over
- * Streamable HTTP, validates the lifecycle messages and reports the server's name, protocol version,
+ * It probes with `server/discover` (2026-07-28) and falls back to the `initialize` handshake on legacy servers, then
+ * lists the tools. It validates the lifecycle messages and reports the server's name, protocol version,
  * capabilities, latency and tools. It never calls a tool, sends no workspace data, stores nothing,
  * refuses redirects (so the chosen endpoint and session header never move elsewhere) and stops
  * reading a server-sent-events answer as soon as the correlated response arrives.
