@@ -27,18 +27,18 @@ export const PRIVACY_SUMMARY_TEXTS = {
   "tag.optional": { en: "Optional", ko: "선택 시", ja: "任意" },
   "section.on-this-computer": { en: "On this computer", ko: "이 컴퓨터에 있는 것", ja: "このコンピューターにあるもの" },
   "section.can-leave": {
-    en: "Can leave this computer only when you ask a model or a tool",
-    ko: "모델이나 도구를 요청할 때만 이 컴퓨터를 나갈 수 있음",
-    ja: "モデルやツールを頼んだときだけ外に出るもの",
+    en: "Can leave this computer when you ask a model or a tool, or to a backup folder you chose",
+    ko: "모델이나 도구를 요청할 때, 또는 직접 고른 백업 폴더로 이 컴퓨터를 나갈 수 있음",
+    ja: "モデルやツールを頼んだとき、または選んだバックアップフォルダーへ外に出るもの",
   },
   "section.kept-for": { en: "Kept for", ko: "보관 기간", ja: "保存期間" },
   "section.never-sent": { en: "Never sent by Solum", ko: "Solum이 보내지 않는 것", ja: "Solum が送らないもの" },
   "line.setting": { en: "(setting: {setting})", ko: "(설정: {setting})", ja: "(設定: {setting})" },
 
   "local.workspace": {
-    en: "Workspace: on this computer. This summary leaves the folder path out.",
-    ko: "작업 공간: 이 컴퓨터에 있음. 이 요약에는 폴더 경로를 넣지 않습니다.",
-    ja: "ワークスペース: このコンピューター上。この概要にはフォルダーのパスを含めません。",
+    en: "Workspace: a folder on this computer. If another app syncs that folder, that app copies it elsewhere too. This summary leaves the folder path out.",
+    ko: "작업 공간: 이 컴퓨터의 폴더. 다른 앱이 그 폴더를 동기화하면 그 앱이 다른 곳으로도 복사합니다. 이 요약에는 폴더 경로를 넣지 않습니다.",
+    ja: "ワークスペース: このコンピューター上のフォルダー。ほかのアプリがそのフォルダーを同期している場合、そのアプリが別の場所にもコピーします。この概要にはフォルダーのパスを含めません。",
   },
   "local.database.size": { en: "One DB database: {megabytes} MB", ko: "One DB 데이터베이스: {megabytes} MB", ja: "One DB データベース: {megabytes} MB" },
   "local.database.not-encrypted-private": {
@@ -64,15 +64,27 @@ export const PRIVACY_SUMMARY_TEXTS = {
     ko: "백업: 폴더를 고르지 않아 Solum이 백업을 만들지 않습니다.",
     ja: "バックアップ: フォルダーが選ばれていないため、Solum はバックアップを作りません。",
   },
-  "local.backups.not-encrypted": {
-    en: "Backups go to the folder you chose in Settings ({kept} are kept). They are not encrypted; they are protected by file permissions.",
-    ko: "백업은 설정에서 고른 폴더로 갑니다({kept}개 보관). 암호화되어 있지 않고 파일 권한으로만 보호됩니다.",
-    ja: "バックアップは設定で選んだフォルダーに保存されます({kept} 件を保持)。暗号化されておらず、ファイルの権限だけで保護されています。",
+  // A backup is a full copy of that moment, so an earlier copy stays after a delete or retention, and the folder
+  // the user chose can be on another disk, a network drive or a synced folder.
+  "backups.this-computer.not-encrypted": {
+    en: "Backups go to the folder you chose in Settings, which is on this computer ({kept} scheduled backups are kept). They are not encrypted; they are protected by file permissions. Each one is a full copy of the database (including the list of what was sent) and memory as it was then, so what you delete later stays in older backups; retention does not delete them.",
+    ko: "백업은 설정에서 고른 폴더로 갑니다. 이 폴더는 이 컴퓨터에 있습니다({kept}개 예약 백업 보관). 암호화되어 있지 않고 파일 권한으로만 보호됩니다. 백업마다 그때의 데이터베이스(보낸 내용 목록 포함)와 메모리를 통째로 복사한 것이라, 나중에 지운 내용도 이전 백업에 남아 있으며 보관 기간 설정은 백업을 지우지 않습니다.",
+    ja: "バックアップは設定で選んだフォルダーに保存されます。そのフォルダーはこのコンピューター上にあります({kept} 件の予約バックアップを保持)。暗号化されておらず、ファイルの権限だけで保護されています。各バックアップはその時点のデータベース(送った内容の一覧を含む)とメモリの完全なコピーなので、後で消したものも古いバックアップに残り、保存期間の設定では削除されません。",
   },
-  "local.backups.encrypted": {
-    en: "Backups go to the folder you chose in Settings ({kept} are kept). They are encrypted.",
-    ko: "백업은 설정에서 고른 폴더로 갑니다({kept}개 보관). 암호화되어 있습니다.",
-    ja: "バックアップは設定で選んだフォルダーに保存されます({kept} 件を保持)。暗号化されています。",
+  "backups.this-computer.encrypted": {
+    en: "Backups go to the folder you chose in Settings, which is on this computer ({kept} scheduled backups are kept). They are encrypted. Each one is a full copy of the database (including the list of what was sent) and memory as it was then, so what you delete later stays in older backups; retention does not delete them.",
+    ko: "백업은 설정에서 고른 폴더로 갑니다. 이 폴더는 이 컴퓨터에 있습니다({kept}개 예약 백업 보관). 암호화되어 있습니다. 백업마다 그때의 데이터베이스(보낸 내용 목록 포함)와 메모리를 통째로 복사한 것이라, 나중에 지운 내용도 이전 백업에 남아 있으며 보관 기간 설정은 백업을 지우지 않습니다.",
+    ja: "バックアップは設定で選んだフォルダーに保存されます。そのフォルダーはこのコンピューター上にあります({kept} 件の予約バックアップを保持)。暗号化されています。各バックアップはその時点のデータベース(送った内容の一覧を含む)とメモリの完全なコピーなので、後で消したものも古いバックアップに残り、保存期間の設定では削除されません。",
+  },
+  "backups.elsewhere.not-encrypted": {
+    en: "Backups go to the folder you chose in Settings ({kept} scheduled backups are kept). That folder may be on another disk, a network drive or a synced folder, so backups can be outside this computer. They are not encrypted; anyone who can open that folder can read them. Each one is a full copy of the database (including the list of what was sent) and memory as it was then, so what you delete later stays in older backups; retention does not delete them.",
+    ko: "백업은 설정에서 고른 폴더로 갑니다({kept}개 예약 백업 보관). 그 폴더는 다른 디스크, 네트워크 드라이브 또는 동기화 폴더일 수 있어 백업이 이 컴퓨터 밖으로 나갈 수 있습니다. 암호화되어 있지 않아 그 폴더를 열 수 있는 사람은 누구나 읽을 수 있습니다. 백업마다 그때의 데이터베이스(보낸 내용 목록 포함)와 메모리를 통째로 복사한 것이라, 나중에 지운 내용도 이전 백업에 남아 있으며 보관 기간 설정은 백업을 지우지 않습니다.",
+    ja: "バックアップは設定で選んだフォルダーに保存されます({kept} 件の予約バックアップを保持)。そのフォルダーは別のディスク、ネットワークドライブ、同期フォルダーのことがあるため、バックアップがこのコンピューターの外に出ることがあります。暗号化されておらず、そのフォルダーを開ける人は誰でも読めます。各バックアップはその時点のデータベース(送った内容の一覧を含む)とメモリの完全なコピーなので、後で消したものも古いバックアップに残り、保存期間の設定では削除されません。",
+  },
+  "backups.elsewhere.encrypted": {
+    en: "Backups go to the folder you chose in Settings ({kept} scheduled backups are kept). That folder may be on another disk, a network drive or a synced folder, so backups can be outside this computer. They are encrypted. Each one is a full copy of the database (including the list of what was sent) and memory as it was then, so what you delete later stays in older backups; retention does not delete them.",
+    ko: "백업은 설정에서 고른 폴더로 갑니다({kept}개 예약 백업 보관). 그 폴더는 다른 디스크, 네트워크 드라이브 또는 동기화 폴더일 수 있어 백업이 이 컴퓨터 밖으로 나갈 수 있습니다. 암호화되어 있습니다. 백업마다 그때의 데이터베이스(보낸 내용 목록 포함)와 메모리를 통째로 복사한 것이라, 나중에 지운 내용도 이전 백업에 남아 있으며 보관 기간 설정은 백업을 지우지 않습니다.",
+    ja: "バックアップは設定で選んだフォルダーに保存されます({kept} 件の予約バックアップを保持)。そのフォルダーは別のディスク、ネットワークドライブ、同期フォルダーのことがあるため、バックアップがこのコンピューターの外に出ることがあります。暗号化されています。各バックアップはその時点のデータベース(送った内容の一覧を含む)とメモリの完全なコピーなので、後で消したものも古いバックアップに残り、保存期間の設定では削除されません。",
   },
   "local.exclusions": {
     en: "Left out before anything is kept: {apps} excluded apps, {notificationApps} excluded notification apps and {notificationKeywords} excluded notification keywords.",
@@ -91,14 +103,14 @@ export const PRIVACY_SUMMARY_TEXTS = {
     ja: "自動選択はモデルを代わりに選ぶことがあります。このコンピューターに留まると指定した作業は Solum Local のままです。",
   },
   "leaves.provider.claude": {
-    en: "Claude runs as a command with the account signed in on this computer. When you choose it, your message and matching records go to its provider. Used {used} times in the last 30 days.",
-    ko: "Claude는 이 컴퓨터에 로그인된 계정으로 명령으로 실행됩니다. 고르면 메시지와 관련 레코드가 제공사로 갑니다. 최근 30일 동안 {used}회 사용했습니다.",
-    ja: "Claude はこのコンピューターでログイン済みのアカウントのコマンドとして動きます。選ぶとメッセージと関連するレコードが提供元に送られます。過去 30 日間に {used} 回使いました。",
+    en: "Claude runs as a command with the account signed in on this computer. When you choose it, its provider gets your message, earlier messages of that chat, workspace notes (memory excerpts and attached file excerpts) and your standing rules; search results when a web search is used. Used {used} times in the last 30 days.",
+    ko: "Claude는 이 컴퓨터에 로그인된 계정으로 명령으로 실행됩니다. 고르면 메시지, 그 대화의 이전 메시지, 작업 공간 노트(메모리 발췌와 첨부 파일 발췌), 사용자의 상시 지침이 제공사로 갑니다. 웹 검색을 쓰면 검색 결과도 갑니다. 최근 30일 동안 {used}회 사용했습니다.",
+    ja: "Claude はこのコンピューターでログイン済みのアカウントのコマンドとして動きます。選ぶと、メッセージ、そのチャットの以前のメッセージ、ワークスペースのノート(メモリの抜粋と添付ファイルの抜粋)、ユーザーの常設の指示が提供元に送られます。ウェブ検索を使うときは検索結果も送られます。過去 30 日間に {used} 回使いました。",
   },
   "leaves.provider.codex": {
-    en: "Codex runs as a command with the account signed in on this computer. When you choose it, your message and matching records go to its provider. Used {used} times in the last 30 days.",
-    ko: "Codex는 이 컴퓨터에 로그인된 계정으로 명령으로 실행됩니다. 고르면 메시지와 관련 레코드가 제공사로 갑니다. 최근 30일 동안 {used}회 사용했습니다.",
-    ja: "Codex はこのコンピューターでログイン済みのアカウントのコマンドとして動きます。選ぶとメッセージと関連するレコードが提供元に送られます。過去 30 日間に {used} 回使いました。",
+    en: "Codex runs as a command with the account signed in on this computer. When you choose it, its provider gets your message, earlier messages of that chat, workspace notes (memory excerpts and attached file excerpts) and your standing rules; search results when a web search is used. Used {used} times in the last 30 days.",
+    ko: "Codex는 이 컴퓨터에 로그인된 계정으로 명령으로 실행됩니다. 고르면 메시지, 그 대화의 이전 메시지, 작업 공간 노트(메모리 발췌와 첨부 파일 발췌), 사용자의 상시 지침이 제공사로 갑니다. 웹 검색을 쓰면 검색 결과도 갑니다. 최근 30일 동안 {used}회 사용했습니다.",
+    ja: "Codex はこのコンピューターでログイン済みのアカウントのコマンドとして動きます。選ぶと、メッセージ、そのチャットの以前のメッセージ、ワークスペースのノート(メモリの抜粋と添付ファイルの抜粋)、ユーザーの常設の指示が提供元に送られます。ウェブ検索を使うときは検索結果も送られます。過去 30 日間に {used} 回使いました。",
   },
   "leaves.ollama.local": {
     en: "Ollama runs models on this computer. Requests to them stay here.",
@@ -115,11 +127,23 @@ export const PRIVACY_SUMMARY_TEXTS = {
     ko: "Ollama가 Ollama 서버에서 모델을 실행하고 있어, 보내는 내용이 이 컴퓨터를 나갑니다.",
     ja: "Ollama が Ollama のサーバーでモデルを動かしているため、送る内容はこのコンピューターの外に出ます。",
   },
-  "leaves.mcp.none": { en: "No MCP server is switched on.", ko: "켜져 있는 MCP 서버가 없습니다.", ja: "有効な MCP サーバーはありません。" },
+  // Solum's own MCP server (agents ask Solum) and the MCP tool servers the user added (Solum may call them) are
+  // separate switches and are never counted or linked together.
+  "leaves.mcp-server.on": {
+    en: "Solum's own MCP server is on: agent programs that can reach it on this computer can ask Solum for records, memory and the actions the execution gate allows. What they get can then leave this computer.",
+    ko: "Solum 자체 MCP 서버가 켜져 있습니다: 이 컴퓨터에서 접속할 수 있는 에이전트 프로그램이 실행 게이트가 허용하는 레코드, 메모리, 작업을 Solum에 요청할 수 있습니다. 그렇게 받은 내용은 이 컴퓨터를 나갈 수 있습니다.",
+    ja: "Solum 自身の MCP サーバーがオンです。このコンピューターで接続できるエージェントのプログラムが、実行ゲートが許すレコード、メモリ、操作を Solum に頼めます。そうして受け取った内容はこのコンピューターの外に出ることがあります。",
+  },
+  "leaves.mcp-server.off": {
+    en: "Solum's own MCP server is off: no agent can ask Solum through it.",
+    ko: "Solum 자체 MCP 서버가 꺼져 있습니다: 어떤 에이전트도 이를 통해 Solum에 요청할 수 없습니다.",
+    ja: "Solum 自身の MCP サーバーがオフです。どのエージェントもこれを通じて Solum に頼めません。",
+  },
+  "leaves.mcp.none": { en: "No MCP tool server is added and switched on.", ko: "추가되어 켜져 있는 MCP 도구 서버가 없습니다.", ja: "追加されて有効な MCP ツールサーバーはありません。" },
   "leaves.mcp.some": {
-    en: "MCP servers switched on: {servers} ({programs} programs on this computer, {remote} at a network address). {ask} tools ask before each call; {free} may run without asking. A tool can send what it gets anywhere.",
-    ko: "켜져 있는 MCP 서버: {servers}개(이 컴퓨터의 프로그램 {programs}개, 네트워크 주소 {remote}개). 도구 {ask}개는 호출할 때마다 묻고, {free}개는 묻지 않고 실행될 수 있습니다. 도구는 받은 내용을 어디로든 보낼 수 있습니다.",
-    ja: "有効な MCP サーバー: {servers} 件(このコンピューターのプログラム {programs} 件、ネットワーク上のアドレス {remote} 件)。ツール {ask} 件は呼び出しごとに確認し、{free} 件は確認なしで動くことがあります。ツールは受け取った内容をどこへでも送れます。",
+    en: "MCP tool servers that Solum may call: {servers} switched on ({programs} programs on this computer, {remote} at a network address). {ask} tools ask before each call; {free} may run without asking. A tool can send what it gets anywhere.",
+    ko: "Solum이 호출할 수 있는 MCP 도구 서버: {servers}개 켜짐(이 컴퓨터의 프로그램 {programs}개, 네트워크 주소 {remote}개). 도구 {ask}개는 호출할 때마다 묻고, {free}개는 묻지 않고 실행될 수 있습니다. 도구는 받은 내용을 어디로든 보낼 수 있습니다.",
+    ja: "Solum が呼び出せる MCP ツールサーバー: {servers} 件が有効(このコンピューターのプログラム {programs} 件、ネットワーク上のアドレス {remote} 件)。ツール {ask} 件は呼び出しごとに確認し、{free} 件は確認なしで動くことがあります。ツールは受け取った内容をどこへでも送れます。",
   },
   "leaves.messengers.none": { en: "No messenger is connected.", ko: "연결된 메신저가 없습니다.", ja: "接続されたメッセンジャーはありません。" },
   "leaves.messenger.imessage": {
@@ -159,12 +183,18 @@ export const PRIVACY_SUMMARY_TEXTS = {
   },
 
   "kept.captures.forever": { en: "Captures: kept until you delete them.", ko: "캡처: 직접 지울 때까지 보관합니다.", ja: "キャプチャ: 自分で消すまで保持します。" },
-  "kept.captures.days": { en: "Captures: removed after {days} days.", ko: "캡처: {days}일 후에 삭제됩니다.", ja: "キャプチャ: {days} 日後に削除されます。" },
+  // The night-time job only runs while the scheduler is on. It keeps bookmarked or in-use items, stops when the setting
+  // is changed to keep everything, and a file it cannot remove stays. The sent list is trimmed when it is looked at.
+  "kept.captures.days": {
+    en: "Captures older than {days} days are removed by the nightly maintenance job while the scheduler is on. Bookmarked or in-use captures are kept, and files that cannot be removed stay.",
+    ko: "캡처는 {days}일이 지나면 스케줄러가 켜져 있는 동안 야간 유지 관리 작업이 삭제합니다. 북마크되었거나 사용 중인 캡처는 남고, 지우지 못한 파일은 그대로 남습니다.",
+    ja: "キャプチャは {days} 日を過ぎると、スケジューラーがオンの間、夜間メンテナンスのジョブが削除します。ブックマーク済みまたは使用中のキャプチャは残り、削除できなかったファイルはそのまま残ります。",
+  },
   "kept.sound.forever": { en: "Meeting recordings: kept until you delete them.", ko: "회의 녹음: 직접 지울 때까지 보관합니다.", ja: "会議の録音: 自分で消すまで保持します。" },
   "kept.sound.days": {
-    en: "Meeting recordings: removed after {days} days. Their text stays.",
-    ko: "회의 녹음: {days}일 후에 삭제됩니다. 대화 내용은 남습니다.",
-    ja: "会議の録音: {days} 日後に削除されます。文字おこしは残ります。",
+    en: "Meeting recordings older than {days} days are removed by the nightly maintenance job while the scheduler is on. Their text stays. Bookmarked recordings and recordings without a transcript are kept, and files that cannot be removed stay.",
+    ko: "회의 녹음은 {days}일이 지나면 스케줄러가 켜져 있는 동안 야간 유지 관리 작업이 삭제합니다. 대화 내용은 남습니다. 북마크된 녹음과 대화 내용이 없는 녹음은 남고, 지우지 못한 파일은 그대로 남습니다.",
+    ja: "会議の録音は {days} 日を過ぎると、スケジューラーがオンの間、夜間メンテナンスのジョブが削除します。文字おこしは残ります。ブックマーク済みの録音と文字おこしのない録音は残り、削除できなかったファイルはそのまま残ります。",
   },
   "kept.trash.forever": {
     en: "Deleted records: kept in the trash until you delete them for good.",
@@ -172,16 +202,20 @@ export const PRIVACY_SUMMARY_TEXTS = {
     ja: "削除したレコード: 完全に消すまでゴミ箱に保持します。",
   },
   "kept.trash.days": {
-    en: "Deleted records: removed from the trash after {days} days.",
-    ko: "삭제한 레코드: {days}일 후에 휴지통에서 삭제됩니다.",
-    ja: "削除したレコード: {days} 日後にゴミ箱から削除されます。",
+    en: "Deleted records are removed from the trash for good after {days} days by the nightly maintenance job while the scheduler is on. Captures in the trash go by when they were captured.",
+    ko: "삭제한 레코드는 {days}일이 지나면 스케줄러가 켜져 있는 동안 야간 유지 관리 작업이 휴지통에서 영구 삭제합니다. 휴지통의 캡처는 찍은 시점을 기준으로 합니다.",
+    ja: "削除したレコードは {days} 日を過ぎると、スケジューラーがオンの間、夜間メンテナンスのジョブがゴミ箱から完全に削除します。ゴミ箱のキャプチャは撮った時点が基準です。",
   },
   "kept.requests.forever": {
     en: "The list of what was sent: kept until you delete it.",
     ko: "보낸 내용 목록: 직접 지울 때까지 보관합니다.",
     ja: "送った内容の一覧: 自分で消すまで保持します。",
   },
-  "kept.requests.days": { en: "The list of what was sent: kept for {days} days.", ko: "보낸 내용 목록: {days}일 동안 보관합니다.", ja: "送った内容の一覧: {days} 日間保持します。" },
+  "kept.requests.days": {
+    en: "The list of what was sent: entries older than {days} days are removed when the list is opened, when Solum starts, and when settings are saved.",
+    ko: "보낸 내용 목록: {days}일이 지난 항목은 목록을 열 때, Solum이 시작할 때, 설정을 저장할 때 삭제됩니다.",
+    ja: "送った内容の一覧: {days} 日を過ぎた項目は、一覧を開いたとき、Solum の起動時、設定を保存したときに削除されます。",
+  },
   "kept.exact-words.off": { en: "Exact words of requests: not kept.", ko: "요청의 정확한 문구: 보관하지 않습니다.", ja: "リクエストの正確な文面: 保持しません。" },
   "kept.exact-words.on": { en: "Exact words of requests: kept with the list.", ko: "요청의 정확한 문구: 목록과 함께 보관합니다.", ja: "リクエストの正確な文面: 一覧と一緒に保持します。" },
 
@@ -247,12 +281,22 @@ export interface PrivacySummaryInput {
   settings: SolumSettings;
   database: { bytes: number; encrypted: boolean; filePermissionsPrivate: boolean };
   counts: { records: number; chats: number; chatMessages: number; memoryPages: number; captures: number; meetings: number; attachments: number; trash: number };
-  backups: { encrypted: boolean };
+  backups: {
+    encrypted: boolean;
+    /**
+     * Where the chosen backup folder is, as the caller checked it. Only `this-computer` counts as Local;
+     * `elsewhere` (a network, removable or synced folder) or anything left out is not known to be on this computer.
+     */
+    folder?: "this-computer" | "elsewhere" | "unknown";
+  };
   models: {
     providers: readonly { id: string; available: boolean; usedLast30Days: number }[];
     ollama: "absent" | "this-computer" | "another-computer" | "ollama-cloud";
   };
-  mcp: { enabledServers: number; programs: number; remoteAddresses: number; toolsAsk: number; toolsFree: number };
+  /** MCP tool servers that the user added and switched on, which Solum may call. Solum's own MCP server, which agents ask, is `settings.connections.mcpServerEnabled`. */
+  mcp: {
+    servers: { enabled: number; programs: number; remoteAddresses: number; toolsAsk: number; toolsFree: number };
+  };
   messengers: readonly { id: string; enabled: boolean }[];
 }
 
@@ -285,12 +329,17 @@ export function buildPrivacySummary(input: PrivacySummaryInput): PrivacySummary 
   add({ id: "local.attachments", group: "on-this-computer", tag: "local", key: "local.attachments", params: { count: whole(input.counts.attachments) }, screen: "storage" });
   add({ id: "local.trash", group: "on-this-computer", tag: "local", key: "local.trash", params: { count: whole(input.counts.trash) }, screen: "storage" });
   const backupFolder = typeof settings.advanced.backupDir === "string" && settings.advanced.backupDir.trim() !== "";
-  if (!backupFolder) add({ id: "local.backups", group: "on-this-computer", tag: "local", key: "local.backups.none", setting: "advanced.backupDir", screen: "storage" });
-  else add({
-    id: "local.backups", group: "on-this-computer", tag: "local",
-    key: input.backups.encrypted ? "local.backups.encrypted" : "local.backups.not-encrypted",
-    params: { kept: whole(settings.advanced.backupsKept, 1000) }, setting: "advanced.backupsKept", screen: "storage",
-  });
+  if (!backupFolder) add({ id: "backups", group: "on-this-computer", tag: "local", key: "local.backups.none", setting: "advanced.backupDir", screen: "storage" });
+  else {
+    // Only a folder the caller checked on a local disk is Local. A folder the user chose can be another disk, a
+    // network drive or a synced folder, so anything else stays in the "can leave" group and is never called Local.
+    const onThisComputer = input.backups.folder === "this-computer";
+    add({
+      id: "backups", group: onThisComputer ? "on-this-computer" : "can-leave", tag: onThisComputer ? "local" : "leaves",
+      key: `${onThisComputer ? "backups.this-computer" : "backups.elsewhere"}.${input.backups.encrypted ? "encrypted" : "not-encrypted"}`,
+      params: { kept: whole(settings.advanced.backupsKept, 1000) }, setting: "advanced.backupsKept", screen: "storage",
+    });
+  }
   const exclusion = (value: unknown) => (Array.isArray(value) ? value.length : 0);
   add({
     id: "local.exclusions", group: "on-this-computer", tag: "local", key: "local.exclusions",
@@ -301,7 +350,7 @@ export function buildPrivacySummary(input: PrivacySummaryInput): PrivacySummary 
     setting: "privacy.excludeApps", screen: "privacy",
   });
 
-  // Can leave this computer only when the user asks a model or a tool.
+  // Can leave this computer when the user asks a model or a tool, or to a backup folder they chose.
   const routing = settings.models.routingMode === "auto" ? "auto" : "manual";
   add({
     id: "can-leave.routing", group: "can-leave", tag: routing === "auto" ? "leaves" : "optional",
@@ -321,14 +370,21 @@ export function buildPrivacySummary(input: PrivacySummaryInput): PrivacySummary 
   if (ollama === "this-computer") add({ id: "can-leave.ollama", group: "can-leave", tag: "local", key: "leaves.ollama.local", screen: "models" });
   else if (ollama === "another-computer") add({ id: "can-leave.ollama", group: "can-leave", tag: "leaves", key: "leaves.ollama.other", screen: "models" });
   else if (ollama === "ollama-cloud") add({ id: "can-leave.ollama", group: "can-leave", tag: "leaves", key: "leaves.ollama.cloud", screen: "models" });
-  const servers = whole(input.mcp.enabledServers, 100_000);
-  if (servers === 0) add({ id: "can-leave.mcp", group: "can-leave", tag: "local", key: "leaves.mcp.none", setting: "connections.mcpServerEnabled", screen: "connections" });
+  // Two separate switches: Solum's own MCP server, which agents ask (connections.mcpServerEnabled), and the MCP tool
+  // servers the user added, which Solum may call (the mcp_servers table, with no settings path).
+  const mcpServerOn = settings.connections.mcpServerEnabled === true;
+  add({
+    id: "can-leave.mcp-server", group: "can-leave", tag: mcpServerOn ? "leaves" : "local",
+    key: mcpServerOn ? "leaves.mcp-server.on" : "leaves.mcp-server.off", setting: "connections.mcpServerEnabled", screen: "connections",
+  });
+  const mcpServers = input.mcp?.servers;
+  const servers = whole(mcpServers?.enabled, 100_000);  if (servers === 0) add({ id: "can-leave.mcp", group: "can-leave", tag: "local", key: "leaves.mcp.none", screen: "connections" });
   else {
-    const ask = whole(input.mcp.toolsAsk, 1_000_000), free = whole(input.mcp.toolsFree, 1_000_000);
+    const ask = whole(mcpServers?.toolsAsk, 1_000_000), free = whole(mcpServers?.toolsFree, 1_000_000);
     add({
       id: "can-leave.mcp", group: "can-leave", tag: free === 0 ? "optional" : "leaves", key: "leaves.mcp.some",
-      params: { servers, programs: whole(input.mcp.programs, servers), remote: whole(input.mcp.remoteAddresses, servers), ask, free },
-      setting: "connections.mcpServerEnabled", screen: "connections",
+      params: { servers, programs: whole(mcpServers?.programs, servers), remote: whole(mcpServers?.remoteAddresses, servers), ask, free },
+      screen: "connections",
     });
   }
   const enabledMessengers = new Set<string>();
