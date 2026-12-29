@@ -147,12 +147,26 @@ child or inconsistent metadata is not readiness; terminate only the child
 the launcher owns. This receipt attributes startup to that process, not
 to another listener. The receipt digest is public and is **not** an HTTP
 credential. Managed HTTP instead requires exactly one `X-Solum-Managed-Token`
-header on every main daemon request (including health, bootstrap, MCP and
+header on every main daemon data request (including health, bootstrap, MCP and
 media). Its lowercase hex value is SHA-256 of the ASCII bytes
 `solum-managed-http-v1` followed by one NUL byte and the exact 64 ASCII hex
-challenge characters (no LF). The daemon keeps only a verifier in memory;
-launchers must keep the derived credential in trusted native memory and use
-it only on requests to the verified owned endpoint. Never put it in a URL,
+challenge characters (no LF). Both processes keep the derived credential
+only in private memory. Before sending any credential or body, the trusted
+native launcher must establish a fresh HTTP/1.1 TCP connection to the owned
+endpoint and send exactly one bodyless `GET /api/managed-proof` with
+`X-Solum-Managed-Nonce` (fresh 32 random bytes as lowercase ASCII hex).
+This is the only unauthenticated managed route. It returns status 204,
+no body, and `X-Solum-Managed-Proof`: lowercase hex HMAC-SHA256 keyed by
+the ASCII derived credential, over ASCII `solum-managed-proof-v1`, one NUL
+byte and the exact nonce characters. No workspace or readiness information
+is returned. The launcher verifies the proof in constant time and sends
+one authenticated data request **on that same TCP connection**, within
+five seconds, with no redirect, reconnect, retry or connection pool reuse.
+The daemon consumes the proof on the next request and closes the connection.
+Malformed or repeated proofs, duplicate raw Host/Origin and credentials,
+noncanonical Host or wrong port are refused. Proof computation is globally
+rate-limited (512 burst, 256/second) and socket state is weakly held. Never
+put the credential in a URL,
 webview JavaScript, local storage, logs or the receipt. An authenticated
 request still passes the existing Host/Origin checks and route-specific
 workspace and user-action guards. No anonymous media or preflight exception

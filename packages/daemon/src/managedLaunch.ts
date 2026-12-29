@@ -1,4 +1,4 @@
-import { createHash, timingSafeEqual } from "node:crypto";
+import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import { fstatSync, writeSync } from "node:fs";
 import { addAbortSignal } from "node:stream";
 import type { IncomingMessage, ServerResponse } from "node:http";
@@ -10,29 +10,93 @@ export const MANAGED_HTTP_HEADER = "x-solum-managed-token";
 // The readiness receipt is public; this separate domain derives an HTTP capability only from the private frame.
 const httpDomain = "solum-managed-http-v1\0";
 const tokenPattern = /^[0-9a-f]{64}$/;
-export type ManagedHttpVerifier = (token: string) => boolean;
+export const MANAGED_NONCE_HEADER = "x-solum-managed-nonce";
+export const MANAGED_PROOF_HEADER = "x-solum-managed-proof";
+const proofDomain = "solum-managed-proof-v1\0";
+const proofPath = "/api/managed-proof";
+const proofLifetimeMs = 5_000;
+export type ManagedHttpVerifier = (req: IncomingMessage, res: ServerResponse) => boolean;
 export interface ManagedLaunch { digest: string; verifyHttpToken: ManagedHttpVerifier }
 
-/** The token is never persisted, logged, returned from an endpoint or put in a URL. Keep only its verifier in memory. */
-function managedHttpVerifier(challenge: Buffer): ManagedHttpVerifier {
-  const derived = createHash("sha256").update(httpDomain).update(challenge).digest("hex");
-  const expected = createHash("sha256").update(derived, "ascii").digest();
-  return (token) => tokenPattern.test(token) && timingSafeEqual(expected, createHash("sha256").update(token, "ascii").digest());
-}
-
-/** A managed request must carry exactly one header. Do not pass the capability to any route, MCP handler or error. */
-export function allowManagedHttp(req: IncomingMessage, res: ServerResponse, verify?: ManagedHttpVerifier): boolean {
-  if (!verify) return true;
+function rawValues(req: IncomingMessage, name: string): string[] {
   const values: string[] = [];
   for (let i = 0; i < req.rawHeaders.length; i += 2) {
-    if (req.rawHeaders[i]?.toLowerCase() === MANAGED_HTTP_HEADER) values.push(req.rawHeaders[i + 1] ?? "");
+    if (req.rawHeaders[i]?.toLowerCase() === name) values.push(req.rawHeaders[i + 1] ?? "");
   }
-  if (values.length !== 1 || !verify(values[0]!)) {
-    // Refuse without reading the body or revealing any route or workspace detail.
-    res.writeHead(401, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", "Connection": "close" });
-    res.end('{"error":"Managed daemon authentication required."}');
-    return false;
-  }
+  return values;
+}
+
+function refuseManaged(res: ServerResponse, status = 401): false {
+  res.writeHead(status, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", "Connection": "close" });
+  res.end('{"error":"Managed daemon authentication required."}');
+  return false;
+}
+
+/** A managed authority must be canonical and address the actual listening port. */
+function trustedManagedAuthority(req: IncomingMessage): boolean {
+  const hosts = rawValues(req, "host"), origins = rawValues(req, "origin");
+  const port = req.socket.localPort;
+  if (hosts.length !== 1 || origins.length > 1 || !port) return false;
+  const host = hosts[0]!;
+  return ["127.0.0.1", "localhost"].some(name => host === `${name}:${port}` || port === 80 && host === name);
+}
+
+/** Private derived token in memory; no persisted or returned credential. Proof is one shot on each socket. */
+export function managedHttpVerifier(challenge: Buffer): ManagedHttpVerifier {
+  const token = Buffer.from(createHash("sha256").update(httpDomain).update(challenge).digest("hex"), "ascii");
+  const expected = createHash("sha256").update(token).digest();
+  const proofs = new WeakMap<IncomingMessage["socket"], number>();
+  const spent = new WeakSet<IncomingMessage["socket"]>();
+  // Bounded global proof work; clients cannot retain unbounded nonce/session state.
+  let budget = 512, refill = performance.now();
+  return (req, res) => {
+    const now = performance.now();
+    if (spent.has(req.socket)) return refuseManaged(res);
+    const previous = proofs.get(req.socket);
+    // Any next request consumes the proof, even if malformed/unauthorized.
+    if (previous !== undefined) { proofs.delete(req.socket); spent.add(req.socket); }
+    const refuse = (status = 401) => { spent.add(req.socket); return refuseManaged(res, status); };
+    if (!trustedManagedAuthority(req)) return refuse(403);
+    const nonces = rawValues(req, MANAGED_NONCE_HEADER);
+    const tokens = rawValues(req, MANAGED_HTTP_HEADER);
+    if (req.url === proofPath) {
+      if (previous !== undefined || req.method !== "GET" || req.httpVersion !== "1.1" ||
+        nonces.length !== 1 || !tokenPattern.test(nonces[0]!) || tokens.length !== 0 ||
+        rawValues(req, "origin").length !== 0 ||
+        rawValues(req, "sec-fetch-site").length !== 0 ||
+        rawValues(req, "transfer-encoding").length !== 0 ||
+        rawValues(req, "expect").length !== 0 ||
+        rawValues(req, "upgrade").length !== 0 ||
+        !["", "0"].includes(req.headers["content-length"] ?? "") ||
+        (req.headers.connection ?? "").toLowerCase().split(",").some(value => value.trim() === "close")) {
+        return refuse();
+      }
+      budget = Math.min(512, budget + (now - refill) * 0.256);
+      refill = now;
+      if (budget < 1) return refuse(429);
+      budget--;
+      proofs.set(req.socket, now);
+      const proof = createHmac("sha256", token).update(proofDomain).update(nonces[0]!, "ascii").digest("hex");
+      res.writeHead(204, { [MANAGED_PROOF_HEADER]: proof, "Cache-Control": "no-store" });
+      res.end();
+      return false;
+    }
+    if (previous === undefined || now - previous > proofLifetimeMs || nonces.length !== 0 ||
+      tokens.length !== 1 || !tokenPattern.test(tokens[0]!) ||
+      !timingSafeEqual(expected, createHash("sha256").update(tokens[0]!, "ascii").digest())) return refuse();
+    // The connection has served its single authorized request. Never reuse it.
+    res.shouldKeepAlive = false;
+    res.setHeader("Connection", "close");
+    return redactManagedToken(req);
+  };
+}
+
+/** A managed gate handles proof/denial before dispatch and redacts accepted credentials. */
+export function allowManagedHttp(req: IncomingMessage, res: ServerResponse, verify?: ManagedHttpVerifier): boolean {
+  return verify ? verify(req, res) : true;
+}
+
+function redactManagedToken(req: IncomingMessage): boolean {
   // Materialize both lazily parsed views before touching rawHeaders: Node uses the original header count to build them.
   const headers = req.headers, distinct = req.headersDistinct;
   delete headers[MANAGED_HTTP_HEADER];

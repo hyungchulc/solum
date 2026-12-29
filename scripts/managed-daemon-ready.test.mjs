@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { randomBytes, createHash } from 'node:crypto';
+import { randomBytes, createHash, createHmac } from 'node:crypto';
 import { once } from 'node:events';
 import { mkdir, mkdtemp, lstat, rm } from 'node:fs/promises';
 import { createServer } from 'node:net';
-import { request } from 'node:http';
+import { request, Agent } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -16,10 +16,37 @@ const marker = 'SOLUM_MANAGED_READY ';
 const nonce = () => randomBytes(32).toString('hex');
 const httpToken = challenge => createHash('sha256').update('solum-managed-http-v1\0').update(challenge, 'ascii').digest('hex');
 const tokenHeader = 'X-Solum-Managed-Token';
-const rawStatus = (port, headers) => new Promise((resolve, reject) => {
-  const req = request({ host: '127.0.0.1', port, path: '/health', headers: ['Host', '127.0.0.1:' + port, ...headers], agent: false }, res => { res.resume(); res.on('end', () => resolve(res.statusCode)); });
-  req.on('error', reject); req.end();
-});
+const nonceHeader = 'X-Solum-Managed-Nonce';
+const proofHeader = 'x-solum-managed-proof';
+const proofFor = (token, value) => createHmac('sha256', token).update('solum-managed-proof-v1\0').update(value, 'ascii').digest('hex');
+function rawCall(port, path, options = {}, agent = false) {
+  return new Promise((resolve, reject) => {
+    const req = request({ host: '127.0.0.1', port, path, method: options.method || 'GET', headers: options.headers, agent,
+      signal: AbortSignal.timeout(3_000) }, res => {
+      const socket = res.socket, chunks = [];
+      res.on('data', chunk => chunks.push(chunk));
+      res.on('end', () => {
+        const bytes = Buffer.concat(chunks);
+        resolve({ status: res.statusCode, headers: res.headers, socket, json: async () => JSON.parse(bytes), arrayBuffer: async () => bytes });
+      });
+    });
+    req.on('error', reject); req.end(options.body);
+  });
+}
+const rawStatus = async (port, headers) => (await rawCall(port, '/health', { headers: ['Host', '127.0.0.1:' + port, ...headers] })).status;
+async function authenticatedCall(port, token, path, options = {}, expectedProofToken = token) {
+  const agent = new Agent({ keepAlive: true, maxSockets: 1, maxFreeSockets: 1 });
+  try {
+    const value = nonce();
+    const proof = await rawCall(port, '/api/managed-proof', { headers: { [nonceHeader]: value } }, agent);
+    assert.equal(proof.status, 204);
+    assert.equal(proof.headers[proofHeader], proofFor(expectedProofToken, value));
+    assert.equal((await proof.arrayBuffer()).length, 0);
+    const result = await rawCall(port, path, { ...options, headers: { [tokenHeader]: token, ...options.headers } }, agent);
+    assert.equal(result.socket, proof.socket, 'identical TCP socket');
+    return result;
+  } finally { agent.destroy(); }
+}
 
 async function reserve() {
   const listener = createServer();
@@ -91,6 +118,7 @@ test('managed launch emits one challenge-bound receipt only after its workspace 
     assert.deepEqual(daemon.receipts(), [{ version: 1, digest: expected, pid: daemon.child.pid, port }]);
     assert.ok(!daemon.logs().includes(value), 'raw challenge must not appear in logs');
     const base = 'http://127.0.0.1:' + port, token = httpToken(value);
+    const auth = (path, options = {}) => authenticatedCall(port, token, path, options);
     const call = (path, options = {}) => fetch(base + path, { signal: AbortSignal.timeout(2_000), ...options, headers: { Connection: 'close', ...options.headers } });
     // Public readiness digest and private raw challenge are different from the scoped HTTP credential.
     for (const wrong of [undefined, expected, value, nonce(), token.toUpperCase()]) {
@@ -98,27 +126,55 @@ test('managed launch emits one challenge-bound receipt only after its workspace 
       assert.equal(response.status, 401);
       assert.deepEqual(await response.json(), { error: 'Managed daemon authentication required.' });
     }
-    assert.equal(await rawStatus(port, [tokenHeader, token, tokenHeader, token]), 401, 'duplicate credentials refused');
+    assert.equal((await call('/health', { headers: { [tokenHeader]: token } })).status, 401, 'token without proof refused');
+    assert.equal(await rawStatus(port, ['Host', 'fixture.invalid']), 403, 'duplicate raw Host refused');
+    assert.equal((await rawCall(port, '/health', { headers: { Host: 'fixture.invalid@127.0.0.1:' + port } })).status, 403);
+    assert.equal((await rawCall(port, '/health', { headers: { Host: '127.0.0.1:1' } })).status, 403);
+    assert.equal(await rawStatus(port, ['Origin', base, 'Origin', 'https://fixture.invalid']), 403);
+    for (const [path, options] of [
+      ['/api/managed-proof', {}], ['/api/managed-proof', { headers: { [nonceHeader]: 'bad' } }],
+      ['/api/managed-proof?extra=1', { headers: { [nonceHeader]: nonce() } }],
+      ['/api/managed-proof', { method: 'POST', headers: { [nonceHeader]: nonce() }, body: 'fixture' }],
+      ['/api/managed-proof', { headers: { [nonceHeader]: nonce(), Origin: base } }],
+      ['/api/managed-proof', { headers: { [nonceHeader]: nonce(), [tokenHeader]: token } }],
+      ['/api/managed-proof', { headers: ['Host', '127.0.0.1:' + port, nonceHeader, nonce(), nonceHeader, nonce()] }],
+    ]) assert.equal((await rawCall(port, path, options)).status, 401);
+    const proofOnly = new Agent({ keepAlive: true, maxSockets: 1 });
+    try {
+      const proofNonce = nonce();
+      const proof = await rawCall(port, '/api/managed-proof', { headers: { [nonceHeader]: proofNonce } }, proofOnly);
+      assert.equal(proof.status, 204);
+      assert.equal(proof.headers[proofHeader], proofFor(token, proofNonce));
+      assert.notEqual(proof.headers[proofHeader], proofFor(token, nonce()));
+      assert.equal((await rawCall(port, '/health', { headers: { [tokenHeader]: token } })).status, 401, 'proof on another TCP connection cannot authorize');
+      assert.equal((await rawCall(port, '/api/managed-proof', { headers: { [nonceHeader]: nonce() } }, proofOnly)).status, 401, 'cannot mint a second proof on same connection');
+    } finally { proofOnly.destroy(); }
+    assert.equal((await authenticatedCall(port, nonce(), '/health', {}, token)).status, 401, 'wrong token after valid proof');
+    const duplicateAgent = new Agent({ keepAlive: true, maxSockets: 1 });
+    try {
+      assert.equal((await rawCall(port, '/api/managed-proof', { headers: { [nonceHeader]: nonce() } }, duplicateAgent)).status, 204);
+      assert.equal((await rawCall(port, '/health', { headers: ['Host', '127.0.0.1:' + port, tokenHeader, token, tokenHeader, token] }, duplicateAgent)).status, 401);
+    } finally { duplicateAgent.destroy(); }
     // Every route, method and media path is gated before parsing a body or dispatching to a handler.
     for (const [path, method] of [['/api/bootstrap','GET'], ['/mcp','POST'], ['/api/records','POST'], ['/api/attachments/fixture/audio','GET'], ['/api/attachments/fixture/image','GET'], ['/health','OPTIONS'], ['/never-exists','GET']]) {
       const response = await call(path, { method, ...(method === 'POST' && { body: 'not JSON' }) });
       assert.equal(response.status, 401, path);
     }
-    assert.equal((await call('/health', { headers: { [tokenHeader]: token, Origin: 'https://fixture.invalid' } })).status, 403);
-    assert.equal((await call('/health', { headers: { [tokenHeader]: token, 'Sec-Fetch-Site': 'cross-site' } })).status, 403);
+    assert.equal((await auth('/health', { headers: { Origin: 'https://fixture.invalid' } })).status, 403);
+    assert.equal((await auth('/health', { headers: { 'Sec-Fetch-Site': 'cross-site' } })).status, 403);
     assert.equal((await call('/health?token=' + token)).status, 401, 'URL cannot be used as credential');
-    const res = await call('/health', { headers: { [tokenHeader]: token } });
+    const res = await auth('/health');
     assert.equal(res.status, 200);
     assert.equal((await res.json()).ok, true);
-    assert.equal((await call('/api/bootstrap', { headers: { [tokenHeader]: token } })).status, 200);
+    assert.equal((await auth('/api/bootstrap')).status, 200);
     // Real local synthetic WAV attachment; both regular and failed/range-bearing media requests require the header.
     const wav = Buffer.alloc(44); wav.write('RIFF', 0); wav.writeUInt32LE(36, 4); wav.write('WAVEfmt ', 8); wav.writeUInt32LE(16, 16);
     wav.writeUInt16LE(1, 20); wav.writeUInt16LE(1, 22); wav.writeUInt32LE(8000, 24); wav.writeUInt32LE(16000, 28); wav.writeUInt16LE(2, 32); wav.writeUInt16LE(16, 34); wav.write('data', 36);
-    const upload = await call('/api/upload', { method: 'POST', headers: { [tokenHeader]: token, 'Content-Type': 'application/json' }, body: JSON.stringify({ name: 'fixture.wav', mimeType: 'audio/wav', contentBase64: wav.toString('base64') }) });
+    const upload = await auth('/api/upload', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: 'fixture.wav', mimeType: 'audio/wav', contentBase64: wav.toString('base64') }) });
     assert.equal(upload.status, 200); const { attachment } = await upload.json();
     const mediaPath = '/api/attachments/' + attachment.id + '/audio';
     assert.equal((await call(mediaPath, { headers: { Range: 'bytes=0-7' } })).status, 401);
-    const media = await call(mediaPath, { headers: { [tokenHeader]: token } });
+    const media = await auth(mediaPath);
     assert.equal(media.status, 200); assert.deepEqual(Buffer.from(await media.arrayBuffer()), wav);
     assert.ok(!daemon.logs().includes(value) && !daemon.logs().includes(token), 'raw and derived credentials must not appear in logs');
     assert.deepEqual(await daemon.stop(), [0, null]);
@@ -199,9 +255,28 @@ test('a previous managed capability is not accepted by a later launch on the sam
   const second = launch(workspace, home, port);
   try {
     second.child.stdin.end(nextChallenge + '\n'); await second.ready();
-    const get = token => fetch('http://127.0.0.1:' + port + '/health', { headers: { Connection: 'close', [tokenHeader]: token }, signal: AbortSignal.timeout(2_000) });
+    const get = token => authenticatedCall(port, token, '/health', {}, httpToken(nextChallenge));
     assert.equal((await get(httpToken(oldChallenge))).status, 401);
     assert.equal((await get(httpToken(nextChallenge))).status, 200);
     assert.deepEqual(await second.stop(), [0, null]);
   } finally { await second.stop(); }
 }));
+
+test('an unverified replacement listener receives only a nonce, never a credential or body', { timeout: 5000 }, async () => {
+  const { createServer: createHttpServer } = await import('node:http');
+  const token = httpToken(nonce()), seen = [];
+  const fake = createHttpServer((req, res) => {
+    seen.push({ path: req.url, token: req.headers[tokenHeader.toLowerCase()], nonce: req.headers[nonceHeader.toLowerCase()] });
+    req.resume();
+    // Invented but correctly shaped proof for a different token.
+    res.writeHead(204, { [proofHeader]: proofFor(httpToken(nonce()), req.headers[nonceHeader.toLowerCase()]) }).end();
+  });
+  fake.listen(0, '127.0.0.1'); await once(fake, 'listening');
+  try {
+    await assert.rejects(authenticatedCall(fake.address().port, token, '/api/records', { method: 'POST', body: 'synthetic private body' }));
+    assert.equal(seen.length, 1);
+    assert.equal(seen[0].path, '/api/managed-proof');
+    assert.equal(seen[0].token, undefined);
+    assert.match(seen[0].nonce, /^[0-9a-f]{64}$/);
+  } finally { fake.closeAllConnections(); await new Promise(resolve => fake.close(resolve)); }
+});
