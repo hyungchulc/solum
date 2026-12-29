@@ -100,10 +100,11 @@ export class ToolRun {
     private readonly question: { modelId: string; onDevice?: boolean } & ({ message: string; history?: EarlierMessage[]; said?: undefined } | { said: SaidForTools }),
     /** For the log of protected actions. Throws when it is not allowed. */
     private readonly authorize: (target: string) => void,
+    private readonly checkPolicy?: () => void,
   ) {
     if (question.onDevice) throw told(ModelError, "A tool can send what it gets anywhere. Switch the tools off, or allow other models.");
     if (question.modelId === LOCAL_MODEL) throw told(ModelError, "Solum Local cannot use tools. Choose another model.");
-    this.offered = servers.list().filter(({ enabled }) => enabled)
+    this.offered = servers.list().filter(server => server.enabled && (!this.checkPolicy || this.connected(server)))
       .flatMap((server, index) => server.tools.filter(({ mode, readOnly }) => mode !== "off" && (readOnly || !question.said)).map((tool) => ({ name: `s${index + 1}.${tool.name}`, server, tool })));
     if (this.offered.length) return;
     throw question.said ? told(ModelError, "No tool that changes nothing is switched on. Choose one under Connections.") : told(ModelError, "No tool is switched on. Choose some under Connections.");
@@ -183,6 +184,7 @@ Say what was done and what was not, only as it stands here. "failed" means that 
   }
 
   private async plan(options: CallOptions): Promise<{ offered: Offered; input: Record<string, unknown> } | undefined> {
+    this.checkPolicy?.();
     const { question } = this, { modelId } = question, system = question.said ? SPOKEN_RULES : RULES;
     const earlier = (question.said ? [] : question.history ?? []).filter(({ from, imported }) => from === "user" && !imported).slice(-EARLIER).map(({ text }) => text.slice(0, EARLIER_LENGTH));
     const usable = this.offered.filter((offered) => this.now(offered));
@@ -202,7 +204,7 @@ Say what was done and what was not, only as it stands here. "failed" means that 
       modelId, task: "quick_lookup", textLength: system.length + prompt.length, bare: true,
       run: async (id, _, send) => {
         if (id === LOCAL_MODEL) throw told(ModelError, "Solum Local cannot use tools. Choose another model.");
-        const { text, usage } = await send({ system, prompt, effort: "low" }, { ...options, ...(question.said && { check: () => question.said.check(along) }) });
+        const { text, usage } = await send({ system, prompt, effort: "low" }, { ...options, ...((question.said || this.checkPolicy) && { check: () => { this.checkPolicy?.(); question.said?.check(along); } }) });
         this.shown = along;
         return { reply: text, modelUsed: id, ...(usage && { usage }) };
       },
@@ -232,9 +234,11 @@ Say what was done and what was not, only as it stands here. "failed" means that 
   }
 
   /** The tool as the user allows it at this moment, when it is still the one that was offered. Off and on again is no new yes for this run. */
+  private connected(server:McpServerInfo):boolean { return server.check.ok && (!server.account || server.account.state==="in"); }
+
   private now({ server, tool }: Offered): { mode: McpToolMode; readOnly: boolean } | undefined {
     const now = this.servers.get(server.id), choice = now?.tools.find(({ name }) => name === tool.name);
-    if (!now?.enabled || now.offs !== server.offs || !choice || choice.mode === "off" || choice.digest !== tool.digest) return undefined;
+    if (!now?.enabled || this.checkPolicy && !this.connected(now) || now.offs !== server.offs || !choice || choice.mode === "off" || choice.digest !== tool.digest) return undefined;
     return { mode: choice.mode, readOnly: choice.readOnly };
   }
 
@@ -245,6 +249,7 @@ Say what was done and what was not, only as it stands here. "failed" means that 
   private async make(offered: Offered, input: Record<string, unknown>, approved: boolean, signal?: AbortSignal): Promise<boolean> {
     const { server, tool } = offered;
     const allowed = () => {
+      this.checkPolicy?.();
       this.question.said?.check(this.shown);
       if (this.question.said?.excluded(input)) throw told(McpError, "What the tool {tool} should get has words that you have excluded, so it was not used.", { tool: tool.name });
       const now = this.now(offered);

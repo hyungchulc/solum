@@ -128,9 +128,9 @@ it('offers a sign-in for more rights, and none while the server is off',async()=
   expect((card.getByRole('button',{name:'Sign out'}) as HTMLButtonElement).disabled).toBe(false)
 })
 
-const data = {workspaceDir:'/w',models:[{id:'claude',name:'Claude',kind:'cli',available:true,note:''}],evaluatedDashboards:[],savedViews:[],records:[]} as unknown as Bootstrap
+const data = {settings:{privacy:{homeWebSearch:false,homeLocalOnly:false}},workspaceDir:'/w',models:[{id:'claude',name:'Claude',kind:'cli',available:true,note:''}],evaluatedDashboards:[],savedViews:[],records:[]} as unknown as Bootstrap
 const home = (extra:object={}) => <WorkspaceApi value={api as unknown as Api}><HomeView data={data} refresh={async()=>{}} visible picked="" defaultModel="claude" selectModel={()=>{}} {...extra}/></WorkspaceApi>
-const box = () => screen.getByRole('checkbox',{name:'Use my tools'}) as HTMLInputElement
+const toolNote = () => screen.getByText(/^Claude chooses tools from what you write/)
 const write = async(text:string) => { fireEvent.change(screen.getByRole('textbox',{name:'Message Solum'}),{target:{value:text}}); await click('Send message') }
 const conversation = {id:'c',title:'C',pinned:false,onDevice:false,createdAt:'',updatedAt:''} as Conversation
 const call = (id:string,extra:Partial<ToolCall>={}):ToolCall => ({id,server:{id:'mail',name:'Mail'},tool:'send',readOnly:false,input:{to:'Kim'},...extra})
@@ -138,9 +138,8 @@ const call = (id:string,extra:Partial<ToolCall>={}):ToolCall => ({id,server:{id:
 it('shows each call before it is made, and what the tools did',async()=>{
   api.mcpServers.mockResolvedValue({servers:[{...mail,tools:[tool('send',{mode:'ask' as never})]}],grants})
   const page = render(home())
-  await waitFor(()=>expect(box().disabled).toBe(false))
-  await write('Hello'); expect(api.chat).toHaveBeenLastCalledWith('Hello',undefined,[],false,undefined)
-  fireEvent.click(box()); screen.getByText(/^Claude chooses tools from what you write/); screen.getByText('Mail: send')
+  await screen.findByText(/^Claude chooses tools from what you write/); screen.getByText('Mail: send')
+  expect(screen.queryByRole('checkbox',{name:'Use my tools'})).toBeNull()
   const step:ToolStep = {server:'Mail',tool:'send',input:{to:'Kim'},outcome:'failed',text:'Lost'}
   api.chat.mockResolvedValueOnce({waiting:call('1'),tools:[]}); api.decideCall.mockResolvedValueOnce({waiting:call('2',{readOnly:true,input:{q:1}}),tools:[]})
     .mockResolvedValueOnce({reply:'Perhaps sent',modelUsed:'claude',contextSnippets:[],conversation,tools:[step]})
@@ -155,19 +154,19 @@ it('shows each call before it is made, and what the tools did',async()=>{
   await screen.findByText('Perhaps sent'); expect(screen.queryByRole('group',{name:'Allow this call?'})).toBeNull()
   screen.getByText('Tools used (1)'); screen.getByText(/It may have changed something all the same/)
   // Another model begins without them, and a call that nobody decides about is let go.
-  page.rerender(home({picked:'codex'})); expect(box().checked).toBe(false)
-  page.rerender(home()); expect(box().checked).toBe(false)
-  fireEvent.click(box()); api.chat.mockResolvedValueOnce({waiting:call('3'),tools:[]}); await write('Again'); question()
+  page.rerender(home({picked:'auto'})); expect(screen.queryByText(/chooses tools from what you write/)).toBeNull()
+  page.rerender(home()); toolNote();
+   api.chat.mockResolvedValueOnce({waiting:call('3'),tools:[]}); await write('Again'); question()
   page.unmount(); await waitFor(()=>expect(api.dropCall).toHaveBeenCalledExactlyOnceWith('3'))
   expect(api.decideCall).toHaveBeenCalledTimes(2)
 })
 
 it('ends the yes to tools when they are other ones by now',async()=>{
   const now = (chat:string) => api.mcpServers.mockResolvedValue({servers:[{...mail,tools:[tool('send',{mode:'ask' as never})]}],grants:{...grants,chat}})
-  now('g1'); render(home()); await waitFor(()=>expect(box().disabled).toBe(false)); fireEvent.click(box())
+  now('g1'); render(home()); await screen.findByText(/^Claude chooses tools from what you write/)
   now('g2'); api.chat.mockRejectedValueOnce(new Error('Your tools have changed'))
-  await write('Tell Kim'); await waitFor(()=>expect(box().checked).toBe(false))
-  api.chat.mockRejectedValueOnce(new Error('No')); await click('Send message'); expect(api.chat).toHaveBeenLastCalledWith('Tell Kim',undefined,[],false,undefined)
+  await write('Tell Kim'); await waitFor(()=>expect(api.mcpServers).toHaveBeenCalledTimes(2))
+  api.chat.mockRejectedValueOnce(new Error('No')); await click('Send message'); expect(api.chat).toHaveBeenLastCalledWith('Tell Kim',undefined,[],false,undefined,undefined,'claude','g2')
 })
 
 it('says which answer of a tool was kept from the models',()=>{

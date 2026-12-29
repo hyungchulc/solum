@@ -10,6 +10,7 @@ import { reasonOf, textOf, told, type SolumText } from "../texts.js";
 import { AUTO_MODEL } from "./modelRouter.js";
 import { ModelError, nobodyGot, type CallOptions, type Destination } from "./providers.js";
 import { bounds, chosenNow, reachOf, sameDestination, staysWithin, type Reach } from "./routing.js";
+import { HOME_LOCAL, HOME_CHANGES, installHomePolicy } from "./homePolicy.js";
 import { budgetStatus } from "./usage.js";
 
 /** A chat message that nobody has got yet. */
@@ -46,7 +47,7 @@ const FIRST_WAIT_MS = 15_000, LONGEST_WAIT_MS = 15 * 60_000;
 const stopped = (key: SolumText["key"], params?: SolumText["params"]) => told(ModelError, key, params, "stopped");
 const OTHERS = "Your models or their limits have changed since you wrote this, and it could go to others or cost more now. Solum does not send it by itself.";
 const HELD = {
-  consent: "The setting for messages without a connection has changed since, or a backup was restored. Solum does not send this by itself.",
+  consent: "Home chat privacy or offline settings changed, or a backup was restored. Solum does not send this by itself.",
   chat: "This chat went on with another model or only on this computer, so Solum does not send this by itself.",
   earlier: "An earlier message of this chat was not sent, so Solum did not send this one either.",
   midway: "This was stopped while it was on its way, so it may have arrived. Solum does not send it again by itself.",
@@ -84,6 +85,7 @@ export class ChatQueue {
   ) {
     // It makes the table.
     void new Conversations(db);
+    installHomePolicy(db);
     // Counts every change of the choice, also one of another Solum and one that puts it back to the default. The time of a change
     // cannot tell two in the same millisecond apart, or two around a new time of the clock.
     db.sqlite.exec(Object.entries({ insert: "NEW.key", delete: "OLD.key", update: "OLD.value <> NEW.value AND NEW.key" }).map(([write, key]) => `
@@ -100,8 +102,8 @@ export class ChatQueue {
     workspaceKey(this.db);
     // One statement, so that all three are of the same moment. Another Solum can take the yes back and give a new one between two.
     const of = (key: string) => `(SELECT value FROM settings WHERE key = '${key}')`;
-    const { choice, changes, generation } = this.db.sqlite.prepare(`SELECT ${of(CHOICE)} AS choice, ${of(CHOICES)} AS changes, ${of(GENERATION_KEY)} AS generation`).get()!;
-    return choice === JSON.stringify("wait") ? `${changes ?? 0} ${keyOf(this.db, JSON.parse(generation as string) as string)}` : "";
+    const { choice, changes, generation, local, policyChanges } = this.db.sqlite.prepare(`SELECT ${of(CHOICE)} AS choice, ${of(CHOICES)} AS changes, ${of(GENERATION_KEY)} AS generation, ${of(HOME_LOCAL)} AS local, ${of(HOME_CHANGES)} AS policyChanges`).get()!;
+    return choice === JSON.stringify("wait") && (local===null || local==="false") ? `${changes ?? 0} ${keyOf(this.db, JSON.parse(generation as string) as string)}${policyChanges===null?"":` home:${policyChanges}`}` : "";
   }
 
   /** In the order in which they were written. */

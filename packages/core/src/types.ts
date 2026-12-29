@@ -478,6 +478,9 @@ export interface SolumSettings {
     evalAlertPct: number;
   };
   privacy: {
+    /** Restricts Home chat only, including queued chat. */
+    homeLocalOnly: boolean;
+    homeWebSearch: boolean;
     gateStrictness: GateStrictness;
     /** Marks text from elsewhere that reads like orders to a model. It changes nothing about what is allowed. */
     flagSuspiciousDirectives: boolean;

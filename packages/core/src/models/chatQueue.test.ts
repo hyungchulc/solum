@@ -42,7 +42,7 @@ const reach = (model = "claude"): Reach => {
   return { to: [to(model)], fallback: false, budget: monthlyBudgetUsd, limits: [tokenLimits[model] ?? 0] };
 };
 const reasons = (queue: ChatQueue, id: string) => queue.of(id).map(({ message, state, reason }) => [message, state, ...(reason ? [typeof reason === "string" ? reason : reason.key] : [])]);
-const CHANGED = "The setting for messages without a connection has changed since, or a backup was restored. Solum does not send this by itself.";
+const CHANGED = "Home chat privacy or offline settings changed, or a backup was restored. Solum does not send this by itself.";
 const MIDWAY = "This was stopped while it was on its way, so it may have arrived. Solum does not send it again by itself.";
 const CHAT = "This chat went on with another model or only on this computer, so Solum does not send this by itself.";
 
@@ -233,4 +233,26 @@ it("holds what waits when its chat stays here or goes on with another model", as
   during = () => { updateSettings(db, { models: { whenOffline: "tell" } }); queue.settle(); };
   await queue.run(go);
   expect(reasons(queue, third)).toEqual([["Off", "held", MIDWAY]]);
+});
+
+it("holds queued Home messages across another connection's privacy change and off/on round trip", async () => {
+  const queue = open(), first = put(queue, "Private fixture");
+  const original = queue.consent(), other = new OneDb({ workspaceDir });
+  try {
+    updateSettings(other, { privacy: { homeLocalOnly: true } });
+    expect(queue.consent()).toBe("");
+    updateSettings(other, { privacy: { homeLocalOnly: false } });
+    expect(queue.consent()).not.toBe(original);
+    await queue.run(go);
+    expect(sent).toEqual([]);
+    expect(queue.of(first.conversation.id)[0]?.state).toBe("held");
+    const second = put(queue, "Web fixture", { web: true });
+    const secondConsent = queue.consent();
+    updateSettings(other, { privacy: { homeWebSearch: false } });
+    updateSettings(other, { privacy: { homeWebSearch: true } });
+    expect(queue.consent()).not.toBe(secondConsent);
+    await queue.run(go);
+    expect(sent).toEqual([]);
+    expect(queue.of(second.conversation.id)[0]?.state).toBe("held");
+  } finally { other.close(); }
 });

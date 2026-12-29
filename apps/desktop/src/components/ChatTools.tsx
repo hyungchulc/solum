@@ -10,15 +10,15 @@ const shown = (input:Record<string,unknown>) => JSON.stringify(input,null,2)
  * The tools that a model could use here. `grant` stands for exactly these: solumd takes no other one, so what the user allows holds
  * only until they are changed, here or in another window. They are looked up when `shown` becomes true, and with `look`.
  */
-export function useMyTools(use:'chat'|'meeting',shown:boolean) {
+export function useMyTools(use:'chat'|'meeting',shown:boolean,connectedOnly=false) {
   const api = useApi(), [mine,setMine] = useState<{grant:string; names:string[]}>(), newest = useRef(0)
   const look = useCallback(() => {
     const now = ++newest.current, set = (value:typeof mine) => { if (now===newest.current) setMine(value) }
     api.mcpServers().then(({servers,grants})=>{
-      const names = servers.flatMap(({name,enabled,tools})=>enabled?tools.filter(({mode,readOnly})=>mode!=='off'&&(readOnly||use==='chat')).map(tool=>`${name}: ${tool.name}`):[])
+      const names = servers.flatMap(({name,enabled,tools,check,account})=>enabled&&(!connectedOnly||check?.ok&&(!account||account.state==='in'))?tools.filter(({mode,readOnly})=>mode!=='off'&&(readOnly||use==='chat')).map(tool=>`${name}: ${tool.name}`):[])
       set(names.length?{grant:grants[use],names}:undefined)
     },()=>set(undefined))
-  },[api,use])
+  },[api,use,connectedOnly])
   useEffect(()=>{ if (shown) look() },[look,shown])
   useEffect(()=>()=>{ newest.current++ },[api])
   return {grant:mine?.grant,names:mine?.names??[],look}
