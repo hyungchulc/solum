@@ -55,6 +55,7 @@ export const shortcuts = {
   newer: { place: 'timeline', does: 'One capture on', keys: ['Right'] },
   jumpBack: { place: 'timeline', does: '30 seconds back', keys: ['Shift+Left'] },
   jumpOn: { place: 'timeline', does: '30 seconds on', keys: ['Shift+Right'] },
+  timelineHome: { place: 'timeline', does: 'Continue in Home chat', keys: ['CommandOrControl+Enter'], either: true },
   oldest: { place: 'timeline', does: 'The oldest capture', keys: ['Home'] },
   newest: { place: 'timeline', does: 'The newest capture', keys: ['End'] },
   bold: { place: 'notes', does: 'Bold', keys: ['CommandOrControl+B'], either: true },
@@ -81,3 +82,6 @@ export function shownKeys(id: ShortcutId, general: General, mac = isApplePlatfor
   const { keys, setting } = row(id)
   return (setting ? [general[setting]] : keys!).map(key => formatShortcut(key, mac))
 }
+
+/** The key next to the Timeline-to-Home button follows the platform and the inventory. */
+export const timelineHomeKeys=()=>formatShortcut(shortcuts.timelineHome.keys[0],isApplePlatform())

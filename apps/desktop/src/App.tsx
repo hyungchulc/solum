@@ -287,7 +287,7 @@ export default function App() {
     window.addEventListener('keydown',onKey)
     window.addEventListener('solum:quick-capture-fallback',nativeFallback)
     window.addEventListener('solum:native-timeline-toggle',nativeTimelineToggle)
-    const trayTimeline=()=>showTimeline(true)
+    const trayTimeline=()=>{if(!firstRunNow.current)showTimeline(true)}
     const trayRefresh=()=>{ void refresh() }
     window.addEventListener('solum:tray-open-timeline',trayTimeline)
     window.addEventListener('solum:tray-refresh',trayRefresh)

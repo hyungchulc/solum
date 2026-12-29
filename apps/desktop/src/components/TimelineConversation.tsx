@@ -1,5 +1,7 @@
 import {useEffect,useRef,useState,type RefObject} from 'react'
 import {useApi} from '../workspace'
+import {pressed,timelineHomeKeys} from '../shortcuts'
+import {isImeEvent} from '../commandPalette'
 import {useCanonicalHome} from '../useCanonicalHome'
 import {useI18n} from '../i18n'
 import {nativeTimelineWindow} from '../nativeTimelineWindow'
@@ -38,7 +40,8 @@ export function TimelineConversation({workspaceKey,onExpandHome,nativeOverlay,be
   const expandNow=useRef(expand);expandNow.current=expand
   useEffect(()=>{
     const key=(event:KeyboardEvent)=>{
-      if(event.key==='Enter'&&(event.metaKey||event.ctrlKey)&&!event.isComposing){
+      if(event.target instanceof Element&&event.target.closest('[data-timeline-search]'))return
+      if(!isImeEvent(event)&&pressed(event,'timelineHome')){
         event.preventDefault();event.stopPropagation();if(!event.repeat)void expandNow.current()
       }
     }
@@ -85,7 +88,7 @@ export function TimelineConversation({workspaceKey,onExpandHome,nativeOverlay,be
     void action(()=>api.decideHomeCall(waiting.id,choice!==false,...alwaysOf(waiting,choice)))
   }
   return <section className="timeline-conversation" data-timeline-conversation aria-label={t('Home')}>
-    <header className="timeline-conversation-header"><strong className="flex items-center gap-2"><AssistantAvatar icon={identity?.assistantIcon} size={20}/><span dir="auto">{identity?.assistantName||t('Home')}</span></strong><button className="btn" type="button" onClick={()=>void expand()}>{t('Home')} <kbd>⌘↵</kbd></button></header>
+    <header className="timeline-conversation-header"><strong className="flex items-center gap-2"><AssistantAvatar icon={identity?.assistantIcon} size={20}/><span dir="auto">{identity?.assistantName||t('Home')}</span></strong><button className="btn" type="button" onClick={()=>void expand()}>{t('Home')} <kbd>{timelineHomeKeys()}</kbd></button></header>
     <div className="timeline-conversation-log" role="log" aria-label={t('Home')}>
       {!ready&&<p role="status">{t('Loading…')}</p>}
       {snapshot?.turns.map((turn,index)=><div key={turn.createdAt+':'+index} className="timeline-conversation-turn">

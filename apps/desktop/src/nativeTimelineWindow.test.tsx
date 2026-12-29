@@ -65,6 +65,12 @@ describe('protected native timeline window',()=>{
     const input=await screen.findByRole('textbox',{name:'Message Solum'})
     await waitFor(()=>expect((input as HTMLTextAreaElement).disabled).toBe(false))
     fireEvent.change(input,{target:{value:'invented shared draft'}})
+    for(const extra of [{repeat:true},{isComposing:true},{keyCode:229},{shiftKey:true},{altKey:true}])
+      fireEvent.keyDown(input,{key:'Enter',metaKey:true,...extra})
+    expect(nativeTimelineWindow.expandHome).not.toHaveBeenCalled()
+    const search=document.createElement('input');search.setAttribute('data-timeline-search','');document.body.append(search)
+    try {fireEvent.keyDown(search,{key:'Enter',metaKey:true})} finally {search.remove()}
+    expect(nativeTimelineWindow.expandHome).not.toHaveBeenCalled()
     fireEvent.keyDown(input,{key:'Enter',metaKey:true})
     await waitFor(()=>expect(nativeTimelineWindow.expandHome).toHaveBeenCalledExactlyOnceWith('fixture'))
     expect(home.draft.value).toBe('invented shared draft')

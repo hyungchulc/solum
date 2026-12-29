@@ -1,3 +1,5 @@
+import {pressed,timelineHomeKeys} from '../shortcuts'
+import {isImeEvent} from '../commandPalette'
 import {useEffect,useRef,useState} from 'react'
 import type {HomeSearchInput,HomeSearchSelection} from '../homeSearchIntent'
 import type {LocalSearchSnapshot,RecordSearchFilters,RecordSearchHit} from '../api'
@@ -34,7 +36,7 @@ export function TimelineSearch({workspaceKey,initial,onHandoff,onCapture}:{works
   const find=()=>{const text=query.trim();if(!text||busy)return;run(signal=>api.createLocalSearch(workspaceKey,text,filters,signal))}
   const handoff=()=>{if(snapshot&&!busy){setFailure('');void Promise.resolve(onHandoff({query,filters,sessionId:snapshot.sessionId,resultQuery:snapshot.query,appliedFilters:snapshot.filters,selected,scrollTop:scroll.current})).catch(failure=>{if(alive.current)setFailure(errorMessage(failure))})}}
   return <section className="timeline-lookup" data-timeline-search onKeyDown={event=>{
-    if(event.key==='Enter'&&(event.metaKey||event.ctrlKey)&&!event.nativeEvent.isComposing){event.preventDefault();event.stopPropagation();handoff()}
+    if(!isImeEvent(event)&&pressed(event,'timelineHome')){event.preventDefault();event.stopPropagation();if(!event.repeat)handoff()}
   }}>
     <div className="timeline-lookup-bar">
       <button type="button" className="btn" aria-expanded={expanded} onClick={()=>setExpanded(value=>!value)}>{t('Search records and memory')}</button>
@@ -43,7 +45,7 @@ export function TimelineSearch({workspaceKey,initial,onHandoff,onCapture}:{works
         <input className="field" aria-label={t('Search records and memory')} maxLength={1024} value={query} onChange={event=>setQuery(event.target.value)} />
         <button type="submit" className="btn" disabled={!query.trim()||busy}>{t('Search')}</button>
       </form>}
-      {snapshot&&<button type="button" className="btn" onClick={handoff}>{t('Continue in Home chat')} <kbd>⌘↵</kbd></button>}
+      {snapshot&&<button type="button" className="btn" onClick={handoff}>{t('Continue in Home chat')} <kbd>{timelineHomeKeys()}</kbd></button>}
     </div>
     {expanded&&<details className="timeline-lookup-filters"><summary>{t('Filters')}</summary><div>
       <label>{t('Type')}<select className="field" value={filters.type??''} onChange={event=>setFilters(previous=>({...previous,type:(event.target.value||undefined) as RecordSearchFilters['type']}))}><option value="">{t('All types')}</option>{Object.entries(recordTypes).map(([type,label])=><option key={type} value={type}>{t(label)}</option>)}</select></label>
