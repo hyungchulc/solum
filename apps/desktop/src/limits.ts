@@ -14,7 +14,10 @@ export const hitText = (locale: SupportedLocale, { window, resetsAt }: HitLimit)
 /** One line for an answer that came from another model because of a limit. Undefined when no limit had a part in it. */
 export function insteadText(locale: SupportedLocale, routing: Routing | undefined, answered: string, name: (model: string) => string): string | undefined {
   const limited = routing?.skipped.flatMap(({ model, limit }) => limit ? [`${name(model)}: ${hitText(locale, limit)}`] : [])
-  return limited?.length ? [...limited, translate(locale, '{model} answered instead', { model: name(answered) })].join(' · ') : undefined
+  if (!limited?.length) return undefined
+  // A limit can be for one model of a program alone.
+  const own = routing!.skipped.some(({ model, limit }) => limit && model === answered)
+  return [...limited, translate(locale, own ? 'another model of {model} answered' : '{model} answered instead', { model: name(answered) })].join(' · ')
 }
 
 /** How old something is, in the largest unit that fits. */

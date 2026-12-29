@@ -166,24 +166,27 @@ describe('Settings window integration',()=>{
     const choices=[...(screen.getByRole('combobox',{name:'Default provider'}) as HTMLSelectElement).options].map(option=>option.value)
     expect(choices.sort()).toEqual(['codex','ollama/small','solum-local'])
     select('Default provider','codex');await saved();select('Coding','ollama/small');await saved()
-    fireEvent.click(screen.getByRole('button',{name:'Move claude up'}));await saved()
+    fireEvent.click(screen.getByRole('button',{name:'Move Claude up'}));await saved()
     expect(stored.models).toMatchObject({routingMode:'auto',defaultProvider:'codex',taskOverrides:{coding:'ollama/small'}})
     expect(stored.models.providerPriority[0]).toBe('claude')
   })
-  it('lets Auto ask a new program only after a press, says what it does with a message, and takes it off again',async()=>{
+  it('lets Auto ask a new program only after you add it, says what it does with a message, and takes it off again',async()=>{
     const learns='Free through OpenCode 2, without an account. It receives your message and matching notes. OpenCode says that they may be used to improve the model.'
     const pickle={id:'opencode/big-pickle',name:'Big Pickle (OpenCode)',kind:'cli' as const,command:'opencode',model:'big-pickle',available:true,learns:true,note:learns}
     const data=fixture();render(<SettingsModal data={{...data,models:[...data.models,pickle]}} initialTab="models" close={vi.fn()} onSettings={vi.fn()}/>)
     expect(stored.models.providerPriority).toEqual(['codex','claude','ollama'])
-    // With the program, and at the button.
-    expect(screen.getAllByText(learns)).toHaveLength(2)
+    // With the program, and before it can be added to Auto.
+    expect(screen.getAllByText(learns)).toHaveLength(1)
     expect(screen.getAllByRole('button',{name:'Check sign-in'})).toHaveLength(1)
     // And wherever else it can be chosen.
     for (const name of ['Default provider','Chat']) expect(within(screen.getByRole('combobox',{name})).getByRole('option',{name:'Big Pickle (OpenCode) · May learn from what you send'})).toBeTruthy()
-    fireEvent.click(screen.getByRole('button',{name:'Let Auto ask Big Pickle (OpenCode)'}));await saved()
+    // Auto asks nothing new before the user adds it by name, and adding says what the model may learn.
+    expect((screen.getByRole('combobox',{name:'Add a model to Provider priority'}) as HTMLSelectElement).querySelector('option[value="opencode/big-pickle"]')!.textContent).toBe('Big Pickle (OpenCode) · May learn from what you send')
+    expect(stored.models.providerPriority).toEqual(['codex','claude','ollama'])
+    select('Add a model to Provider priority','opencode/big-pickle');await saved()
     expect(stored.models.providerPriority).toEqual(['codex','claude','ollama','opencode/big-pickle'])
-    expect(screen.queryByRole('button',{name:/^Let Auto ask/})).toBeNull()
-    fireEvent.click(screen.getByRole('button',{name:'Remove opencode/big-pickle'}));await saved()
+    expect(screen.getByText('4. Big Pickle (OpenCode) · May learn from what you send')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button',{name:/^Remove Big Pickle \(OpenCode\)/}));await saved()
     expect(stored.models.providerPriority).toEqual(['codex','claude','ollama'])
   })
   it('says at every picker which model may learn from a message, also when it is the default',()=>{

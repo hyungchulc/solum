@@ -23,6 +23,7 @@ import { UsageLog } from "../models/usage.js";
 import { Notices } from "../notices.js";
 import { moveOldSettings } from "../settings/settings.js";
 import { NativeCaptureWriter } from "../reprise/nativeCaptureWriter.js";
+import { CapturePictures } from "../timeline/pictureStorage.js";
 import { SchedulerEngine } from "../scheduler/scheduler.js";
 import { Extensions } from "../extensions/extensions.js";
 import { Skills } from "../extensions/skills.js";
@@ -65,7 +66,7 @@ const put = (path: string, content: string) => { mkdirSync(join(path, ".."), { r
 async function everything() {
   await new SchedulerEngine(db).init();
   moveOldSettings(db);
-  new Notices(db, hub); new VectorIndex(db, async () => []); new NativeCaptureWriter(db, () => true);
+  new Notices(db, hub); new VectorIndex(db, async () => []); new NativeCaptureWriter(db, () => true); new CapturePictures(db);
   new AgentInbox(db); new AnswerFeedbackStore(db); new LimitLog(db);
   const extensions = new Extensions(db, { home: workspace, env: {} }, () => ({ list: () => [], add: async () => { throw new Error("not used"); }, remove: () => false }));
   new Skills(db, { home: workspace, env: {} }, new SkillSources(workspace), () => extensions.choices());

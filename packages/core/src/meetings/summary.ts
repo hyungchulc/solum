@@ -95,7 +95,7 @@ export async function summarizeMeeting(
     let notes: MeetingNotes | undefined;
     const answer = await runRouted(db, {
       usedFor: "meeting_summary", about: [{ kind: "transcript", count: part.length, names: [title] }],
-      modelId, onDevice, task: "analysis", textLength: prompt.length,
+      modelId, onDevice, task: "analysis", role: "summary", textLength: prompt.length,
       run: async (id, { system = SOLUM_RULES, effort }, send) => {
         // Auto can pick Solum Local, such as when the budget is used up.
         if (id === LOCAL_MODEL) { notes = pickedNotes(part); return { reply: "", modelUsed: id }; }
