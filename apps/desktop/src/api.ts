@@ -141,7 +141,7 @@ interface TurnReply { help:TurnAnswer; waiting?:undefined }
 /** Newest first. `truncated` when there are more than were asked for. */
 export interface RecentMemory {
   system:MemorySystemKind; instance:string; revision:string; readAt:string
-  changed:boolean; incomplete:boolean; truncated:boolean; entries:MemoryTimelineEntry[]
+  changed:boolean; incomplete:boolean; truncated:boolean; entries:MemoryTimelineEntry[]; /** Of all entries that were looked at. */ authors:string[]
 }
 
 /** What is imported, exactly as the preview was made for it. */
@@ -375,8 +375,8 @@ export const api = {
     post<{channel:ChannelAdapterInfo}>('channels/'+channel,{...login,chat,people,names}),
   switchChannel:(channel:ChannelAdapterInfo['id'],enabled:boolean) => request<{channel:ChannelAdapterInfo}>('channels/'+channel,'PATCH',{enabled}),
   disconnectChannel:(channel:ChannelAdapterInfo['id']) => request<{disconnected:string}>('channels/'+channel,'DELETE'),
-  /** Of one connection of a memory only. Both days are part of it. It can start the program of a connected memory. */
-  recentMemory: (range:{instance:string;since:string;until:string},signal?:AbortSignal) =>
+  /** Of one connection of a memory only. `author` is one of `authors` in an answer. Both days are part of it. It can start the program of a connected memory. */
+  recentMemory: (range:{instance:string;since:string;until:string;author?:string},signal?:AbortSignal) =>
     request<RecentMemory>('memory/recent?'+new URLSearchParams(range),'GET',undefined,signal,ASKED),
   /** The pages of one connection of a memory. It can start the program of a connected memory. */
   memoryPages: (instance:string) => request<MemoryPageList>('memory/pages?'+new URLSearchParams({instance}),'GET',undefined,undefined,ASKED),

@@ -84,7 +84,8 @@ it('shows what waits and why, checks with a proof, and stops after a second step
 })
 
 it('lets Solum keep the forest only as it was shown, and in place of another agent only by a second yes',async()=>{
-  await open({version:'1.0.0b6',agent,waiting:0,keeper:{name:'Fern',self:false},unfinished:'/made up/forest'})
+  await open({version:'1.0.0b6',agent,waiting:0,keeper:{name:'Fern',self:false},unfinished:'/made up/forest',kept:'/made up/kept'})
+  screen.getByText(/^Somebody else has changed pages while Solum put a pass into the forest.*in this folder: \/made up\/kept\./)
   screen.getByText('Fern keeps this forest: it writes the daily record and files it.'); screen.getByText(/^A pass was cut off while its pages were put into the forest.*: \/made up\/forest\./)
   api.previewKeeper.mockResolvedValue({preview:{from:{id:'fern',name:'Fern',when:'23:30'},changes:['fern.json: keeper other','solum.json: keeper this'],digest:'k1'}})
   await click('Let Solum keep it')

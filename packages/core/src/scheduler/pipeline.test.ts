@@ -414,10 +414,19 @@ describe.skipIf(!python)("a pass in the forest", { timeout: 20_000 }, () => {
     const done = await run();
     expect(readFileSync(join(root, "04 stm/kiln.md"), "utf8")).toBe("Red.\n");
     cpSync(join(dir, "saved"), join(workspace, "forest/undo"), { recursive: true });
-    expect(await new ForestPasses(db).recover()).toEqual({ left: [] });
+    expect(await new ForestPasses(db).recover()).toMatchObject({ left: [], kept: [] });
     expect(readFileSync(join(root, "04 stm/kiln.md"), "utf8")).toBe("Blue.\n");
     expect(engine.runDetail(NIGHTLY, done.id)!.steps[0]).toMatchObject({ state: "interrupted", summary: "Solum was stopped while it put the pages into the forest. All of them are as they were before." });
     expect(engine.runDetail(NIGHTLY, done.id)!.steps[0]).not.toHaveProperty("pages");
+
+    // The same, and somebody has gone on with one of the pages before Solum was there again.
+    cpSync(join(dir, "saved"), join(workspace, "forest/undo"), { recursive: true }); writeFileSync(join(root, "04 stm/kiln.md"), "Red, and mine.\n");
+    const [aside] = readdirSync(join(root, ".forest")).filter((name) => name.startsWith("solum-aside")), { id } = JSON.parse(readFileSync(join(workspace, "forest/undo/journal.json"), "utf8"));
+    expect(aside).toBeUndefined();
+    mkdirSync(join(root, ".forest", "solum-aside-" + id)); writeFileSync(join(root, ".forest", "solum-aside-" + id, "1"), "Blue.\n");
+    const passes = new ForestPasses(db), { left, kept } = (await passes.recover())!;
+    expect([left, kept.map(({ file }) => readFileSync(file, "utf8")), readFileSync(join(root, "04 stm/kiln.md"), "utf8")]).toEqual([["04 stm/kiln.md"], ["Blue.\n"], "Red, and mine.\n"]);
+    expect(engine.runDetail(NIGHTLY, done.id)!.steps[0]).toMatchObject({ state: "interrupted", summary: expect.stringContaining("Somebody else has changed some of them since: 1. Those stayed"), log: `04 stm/kiln.md\n04 stm/kiln.md: ${kept[0]!.file}` });
 
     act('fs.writeFileSync(dir + "/began", ""); setInterval(() => {}, 1000);'); writeFileSync(join(root, "05 daily/2026-12-29.md"), "x\n");
     const running = run();

@@ -2227,4 +2227,10 @@ export const ko = {
   "Keys and passwords that were taken out before this was stored: {count}. Which ones is written nowhere.": "저장하기 전에 지운 키와 비밀번호: {count}개. 무엇이었는지는 어디에도 남기지 않습니다.",
   "Somebody else has changed pages while Solum put a pass into the forest or took it back. What is in no page of it any more is in this folder: {folder}. Look through it, take what you need, and delete it when you are done.": "Solum이 작업 결과를 포레스트에 넣거나 되돌리는 동안 다른 쪽에서 페이지를 바꾸었습니다. 이제 어느 페이지에도 없는 내용은 이 폴더에 있습니다: {folder}. 살펴보고 필요한 것을 옮긴 뒤 폴더를 지우십시오.",
   "Solum was stopped while it put the pages into the forest. Somebody else has changed some of them since: {count}. Those stayed, and the others are as they were before. The log says which.": "페이지를 포레스트에 넣는 도중에 Solum이 중단되었습니다. 그 뒤 다른 쪽에서 바꾼 페이지가 있습니다: {count}개. 이 페이지는 그대로 두었고, 나머지는 이전 상태로 돌려놓았습니다. 어느 페이지인지는 로그에 있습니다.",
+  "Unknown author": "작성자 알 수 없음",
+  "Written by": "작성자",
+  "Everybody": "모두",
+  "Nothing with a date from these days is by this author.": "이 기간의 날짜가 있는 항목 중 이 작성자가 쓴 것은 없습니다.",
+  "Agents give their names themselves, and an Agent Memory Forest has them in its pages. Nobody checks that.": "에이전트 이름은 에이전트가 스스로 밝힌 것이고, Agent Memory Forest에서는 페이지에 적힌 대로입니다. 맞는지는 확인되지 않습니다.",
+  "Session {id}": "세션 {id}",
 } satisfies Record<MessageKey, string>

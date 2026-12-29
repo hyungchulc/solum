@@ -2227,4 +2227,10 @@ export const ja = {
   "Keys and passwords that were taken out before this was stored: {count}. Which ones is written nowhere.": "保存する前に取り除いたキーとパスワード: {count} 件。何だったかはどこにも残しません。",
   "Somebody else has changed pages while Solum put a pass into the forest or took it back. What is in no page of it any more is in this folder: {folder}. Look through it, take what you need, and delete it when you are done.": "Solum が作業の結果をフォレストに反映または取り消している間に、ほかの誰かがページを変更しました。どのページにも残っていない内容は、次のフォルダにあります: {folder}。確認して必要なものを取り出し、終わったら削除してください。",
   "Solum was stopped while it put the pages into the forest. Somebody else has changed some of them since: {count}. Those stayed, and the others are as they were before. The log says which.": "ページをフォレストに反映している途中で Solum が停止しました。その後、ほかの誰かが変更したページがあります: {count} 件。それらはそのまま残し、ほかのページは以前の状態に戻しました。どのページかはログにあります。",
+  "Unknown author": "書いた人は不明",
+  "Written by": "書いた人",
+  "Everybody": "全員",
+  "Nothing with a date from these days is by this author.": "この期間の日付がある項目のうち、この人が書いたものはありません。",
+  "Agents give their names themselves, and an Agent Memory Forest has them in its pages. Nobody checks that.": "エージェントの名前は自己申告で、Agent Memory Forest ではページに書かれているとおりです。正しいかどうかは確認されていません。",
+  "Session {id}": "セッション {id}",
 } satisfies Record<MessageKey, string>

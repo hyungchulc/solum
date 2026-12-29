@@ -621,6 +621,23 @@ async function importLibrary(request: object) {
 }
 
 describe("memory", () => {
+  it("keeps which agent wrote what in a shared page, and shows one of them alone", async () => {
+    const propose = (more: object) => tool("memory_propose_write", { path: "04-stm/kiln.md", layer: "stm", ...more });
+    for (const [agent, content] of [["codex", "- 2098-03-01 The kiln is blue"], ["claude-code", "- 2098-03-02 The kiln is red"]]) {
+      const { proposal } = (await propose({ agent, content, authorModel: "a model", session: "s-" + agent })).result.structuredContent;
+      expect(proposal).toMatchObject({ agent, session: "s-" + agent, authorModel: "a model", status: "pending" });
+      await ok("POST", "/api/memory/commit", { proposalId: proposal.id });
+    }
+    for (const agent of ["a\nb", "x".repeat(101), 5]) expect((await propose({ agent, content: "x" })).error.message, String(agent)).toMatch(/^agent must be/);
+    const { instance } = (await ok("GET", "/api/bootstrap")).memoryStatuses.find(({ kind }: { kind: string }) => kind === ctx.memoryHub.active.kind);
+    const recent = async (more = {}) => { const { entries, authors } = await ask("/api/memory/recent?" + new URLSearchParams({ since: "2098-01-01", until: "2098-12-31", instance, ...more })); return [entries.map((entry: { authors: string[] }) => entry.authors.join()), authors]; };
+    expect(await recent()).toEqual([["claude-code", "codex"], ["claude-code", "codex"]]);
+    // By agent and by day together. The others stay to choose from.
+    expect(await recent({ author: "codex" })).toEqual([["codex"], ["claude-code", "codex"]]);
+    expect(await recent({ author: "codex", since: "2098-03-02" })).toEqual([[], ["claude-code"]]);
+    expect((await ask("/api/memory/search?q=blue")).hits[0].authors).toEqual(["codex"]);
+  });
+
   it("searches, reads, proposes and commits", async () => {
     const { proposal } = await ok("POST", "/api/memory/propose", {
       path: "02-ltm/heron.md", layer: "ltm", content: "# Heron\n\nHeron ships in spring.",

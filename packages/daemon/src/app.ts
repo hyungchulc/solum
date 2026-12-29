@@ -1066,7 +1066,7 @@ const RECENT = { usual: 200, most: 500, days: 3650 };
 /**
  * What the memory in use dates between two days, newest first. `instance` stands for the connection that the user looks at. The
  * answer is from that one only: not from another one after a switch, and not from the folder that stands in for one that is away.
- * It is no snapshot. `changed` says that Solum wrote to the memory meanwhile, `incomplete` that some of these days can be missing.
+ * `author` leaves out what others wrote, and is empty for what nobody is known to have written. It is no snapshot. `changed` says that Solum wrote to the memory meanwhile, `incomplete` that some of these days can be missing.
  */
 async function recentMemory({ ctx, query, signal }: RouteCall) {
   const { memoryHub } = ctx;
@@ -1084,12 +1084,13 @@ async function recentMemory({ ctx, query, signal }: RouteCall) {
   const limit = Math.min(optCount(query, "limit") || RECENT.usual, RECENT.most);
   let incomplete = false;
   const before = (await memory.status()).currentRevision;
-  const entries = await memory.timeline({ since, until, newest: true, limit: limit + 1, signal, onIncomplete: () => { incomplete = true; } });
+  const author = optString(query, "author"), authors = new Set<string>();
+  const entries = await memory.timeline({ since, until, author, onAuthors: (found) => { for (const name of found) authors.add(name); }, newest: true, limit: limit + 1, signal, onIncomplete: () => { incomplete = true; } });
   const { currentRevision: revision } = await memory.status();
   check();
   return {
     system: memory.kind, instance, revision, readAt: new Date().toISOString(), changed: revision !== before, incomplete,
-    truncated: entries.length > limit, entries: entries.slice(0, limit),
+    truncated: entries.length > limit, entries: entries.slice(0, limit), authors: [...authors].sort(),
   };
 }
 

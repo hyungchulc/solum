@@ -2225,5 +2225,11 @@ export const en = {
   "Keys and passwords that were taken out before this was stored: {count}. Which ones is written nowhere.": "Keys and passwords that were taken out before this was stored: {count}. Which ones is written nowhere.",
   "Somebody else has changed pages while Solum put a pass into the forest or took it back. What is in no page of it any more is in this folder: {folder}. Look through it, take what you need, and delete it when you are done.": "Somebody else has changed pages while Solum put a pass into the forest or took it back. What is in no page of it any more is in this folder: {folder}. Look through it, take what you need, and delete it when you are done.",
   "Solum was stopped while it put the pages into the forest. Somebody else has changed some of them since: {count}. Those stayed, and the others are as they were before. The log says which.": "Solum was stopped while it put the pages into the forest. Somebody else has changed some of them since: {count}. Those stayed, and the others are as they were before. The log says which.",
+  "Unknown author": "Unknown author",
+  "Written by": "Written by",
+  "Everybody": "Everybody",
+  "Nothing with a date from these days is by this author.": "Nothing with a date from these days is by this author.",
+  "Agents give their names themselves, and an Agent Memory Forest has them in its pages. Nobody checks that.": "Agents give their names themselves, and an Agent Memory Forest has them in its pages. Nobody checks that.",
+  "Session {id}": "Session {id}",
 } as const
 export type MessageKey = keyof typeof en

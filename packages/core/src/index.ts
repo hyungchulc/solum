@@ -44,6 +44,7 @@ export * from "./memory/retrieval.js";
 export * from "./memory/vectors.js";
 export * from "./memory/llmWiki.js";
 export * from "./memory/agentForest.js";
+export { NOBODY, THE_USER } from "./memory/authors.js";
 export * from "./memory/forestAgent.js";
 export { ForestPasses, type PageChange, type PassOffer, type PassSettings } from "./memory/forestPasses.js";
 export type { ForestPass } from "./memory/forestTools.js";

@@ -755,12 +755,36 @@ describe('redesign regression cases', () => {
     expect((await screen.findByText('Score details')).closest('details')!.textContent).toContain('This memory ranks its pages itself.Total: 12.5')
   })
 
+  it('shows who wrote each entry, and one author alone in the same days', async () => {
+    const data = fixture(), memory = data.memoryStatuses.find(status => status.kind === data.activeMemorySystem)!
+    memory.instance = 'one'
+    const entry = (title: string, authors?: string[]) => ({ date: '2026-12-28', title, path: `05-daily/${title}.md`, layer: 'daily' as const, excerpt: title, authors })
+    const all = [entry('one', ['codex']), entry('two', ['@user', 'codex']), entry('three', ['']), entry('four')]
+    const recent = vi.spyOn(api, 'recentMemory').mockImplementation(async ({ author }) => ({ system: memory.kind, instance: 'one', revision: 'r', readAt: '2026-12-28T14:59:41Z', changed: false, incomplete: false, truncated: false, authors: ['', '@user', 'codex'],
+      entries: author === 'codex' ? all.slice(0, 2) : author === undefined ? all : [] }))
+    render(h(MemoryView, { data, refresh }))
+    const details = screen.getByText(/^Timeline of the last/).closest('details')!
+    details.open = true; fireEvent(details, new Event('toggle'))
+    const names = () => within(details).queryAllByRole('listitem').map(item => item.querySelectorAll('.chip')[1]!.textContent)
+    await waitFor(() => expect(names()).toEqual(['codex', 'You, codex', 'Unknown author', 'Unknown author']))
+    const select = within(details).getByLabelText('Written by') as HTMLSelectElement
+    expect([...select.options].map(({ text }) => text)).toEqual(['Everybody', 'Unknown author', 'You', 'codex'])
+    fireEvent.change(select, { target: { value: 'by codex' } })
+    await waitFor(() => expect(names()).toEqual(['codex', 'You, codex']))
+    expect(recent.mock.lastCall![0]).toEqual({ ...recent.mock.calls[0]![0], author: 'codex' })
+    fireEvent.change(select, { target: { value: 'by ' } })
+    await waitFor(() => expect(within(details).getByText('Nothing with a date from these days is by this author.')).toBeTruthy())
+    expect([recent.mock.lastCall![0].author, select.value]).toEqual(['', 'by '])
+    fireEvent.change(select, { target: { value: 'all' } })
+    await waitFor(() => expect(names()).toHaveLength(4)); expect(recent.mock.lastCall![0]).not.toHaveProperty('author')
+  })
+
   it('lists what the memory dates in the days of the setting, from the memory that is shown and nothing older', async () => {
     vi.useFakeTimers({ now: new Date(2026, 11, 28, 23, 59, 40) })
     try {
       const settle = (ms = 0) => act(async () => { await vi.advanceTimersByTimeAsync(ms) })
       const entry = (date: string, title: string) => ({ date, title, path: `05-daily/${title}.md`, layer: 'daily' as const, excerpt: `<b>${title}</b>` })
-      const reply = (entries: ReturnType<typeof entry>[], truncated = false) => ({ system: memory.kind, instance: 'one', revision: 'r', readAt: '2026-12-28T14:59:41Z', changed: false, incomplete: false, truncated, entries })
+      const reply = (entries: ReturnType<typeof entry>[], truncated = false) => ({ system: memory.kind, instance: 'one', revision: 'r', readAt: '2026-12-28T14:59:41Z', changed: false, incomplete: false, truncated, entries, authors: [''] })
       const data = fixture(); data.settings.memory.timelineWindowDays = 3
       const memory = data.memoryStatuses.find(status => status.kind === data.activeMemorySystem)!
       memory.instance = 'one'
