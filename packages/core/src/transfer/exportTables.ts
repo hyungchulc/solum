@@ -77,7 +77,6 @@ export const EXPORTED: Record<string, Kept> = {
       record: ["record", (value, file) => exported("records", parsed(value) as Row, file)],
       attachments: ["attachments", (value, file) => (parsed(value) as Row[]).map((row) => exported("attachments", row, file))],
       changes: ["changes", (value, file) => (parsed(value) as Row[]).map((row) => exported("record_changes", row, file))],
-      imported: ["importedNote", (value, file) => (value === null ? null : exported("imported_notes", parsed(value) as Row, file))],
     },
   },
   trash_links: { file: "trash-links", plain: "trash_id part_id whole_id created_at" },

@@ -657,7 +657,6 @@ export class OneDb {
     migrateLegacySettingsTable(this.sqlite);
     this.sqlite.exec(SCHEMA + TRASH_SCHEMA + LINKS_SCHEMA + TIMELINE_SCHEMA + RECORDINGS_SCHEMA + SCRUB_STATE_SCHEMA);
     addColumn(this, "dashboards", "drawn_by_solum", "INTEGER");
-    addColumn(this, "trash", "imported", "TEXT");
     // A row written before the pending flag existed only stayed behind while a scrub was needed.
     addColumn(this, "scrub_state", "pending", "INTEGER NOT NULL DEFAULT 1");
     // A scrub that could not finish last time (the database was busy, or the process stopped) is tried again now.

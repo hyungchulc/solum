@@ -49,16 +49,6 @@ describe("the trash", () => {
     expect(trash.restore(99, "me")).toBeNull();
   });
 
-  it("brings back what an earlier version of Solum has deleted", () => {
-    add("a");
-    trash.put("a", "me");
-    db.sqlite.exec("ALTER TABLE trash DROP COLUMN imported");
-    db.close();
-    db = new OneDb({ workspaceDir: dir });
-    trash = new RecordTrash(db);
-    expect(trash.restore(trash.list().items[0]!.id, "me")).toMatchObject({ id: "a", title: "Title a" });
-  });
-
   it("removes a record for good with its files, and only what the user has seen", () => {
     for (const id of ["a", "b", "c"]) { add(id); attach(id); trash.put(id, "me"); }
     const [c] = trash.list().items;

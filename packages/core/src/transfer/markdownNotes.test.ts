@@ -4,7 +4,6 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { OneDb } from "../db/oneDb.js";
 import { setPartOf } from "../db/recordLinks.js";
-import { RecordTrash } from "../db/recordTrash.js";
 import { MemoryForestAdapter } from "../memory/memoryForest.js";
 import type { OneDbRecord } from "../types.js";
 import { exportNotes, writeFolder } from "./exportNotes.js";
@@ -223,21 +222,6 @@ describe("importing into One DB", () => {
     expect((await preview(root)).counts).toMatchObject({ duplicate: 1, conflict: 1 });
     // A note of the same path in another folder is another note.
     expect((await preview(await put("other", { "Meeting notes.md": "Something else" }))).notes[0]).toMatchObject({ action: "conflict", because: "title" });
-  });
-
-  it("knows a note again after it was in the trash", async () => {
-    const root = await vault(), trash = new RecordTrash(db), copy: ImportOptions = { ...RECORDS, conflicts: "copy" };
-    await bring(root);
-    trash.put(titled("Meeting notes").id, "me");
-    trash.restore(trash.list().items[0]!.id, "me");
-    expect((await bring(root, copy)).seen.counts).toEqual({ create: 0, copy: 0, duplicate: 2, conflict: 0 });
-    expect(db.listRecords()).toHaveLength(2);
-    // In the trash it is not here, so it can come again. Both are the note then.
-    trash.put(titled("Meeting notes").id, "me");
-    expect((await bring(root, copy)).created).toBe(1);
-    trash.restore(trash.list().items[0]!.id, "me");
-    expect((await bring(root, copy)).seen.counts.duplicate).toBe(2);
-    expect(db.listRecords()).toHaveLength(3);
   });
 
   it("never overwrites a record: it is skipped, or copied under another name", async () => {

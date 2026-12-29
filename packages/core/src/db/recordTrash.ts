@@ -42,9 +42,7 @@ CREATE TABLE IF NOT EXISTS trash (
   changes TEXT NOT NULL,
   bookmarked_at TEXT,
   deleted_at TEXT NOT NULL,
-  deleted_by TEXT NOT NULL,
-  -- Its row in imported_notes, when it came from a note.
-  imported TEXT
+  deleted_by TEXT NOT NULL
 );
 `;
 
@@ -129,7 +127,7 @@ const OLD_CAPTURES_WHERE = (() => {
 export class RecordTrash {
   constructor(private readonly db: OneDb) {}
 
-  /** Takes a record out of One DB, with its attachments, bookmark, links, history and which note it was imported from. Its files stay until it is purged. */
+  /** Takes a record out of One DB, with its attachments, bookmark, links and history. Its files stay until it is purged. */
   put(recordId: string, actor: string): boolean {
     const { sqlite } = this.db;
     return this.db.transaction(() => {
@@ -140,11 +138,9 @@ export class RecordTrash {
       const attachments = sqlite.prepare("SELECT * FROM attachments WHERE record_id = ? ORDER BY rowid").all(recordId);
       const changes = sqlite.prepare("SELECT * FROM record_changes WHERE record_id = ? ORDER BY id").all(recordId);
       const bookmark = sqlite.prepare("SELECT created_at FROM bookmarks WHERE record_id = ?").get(recordId);
-      const imported = sqlite.prepare("SELECT * FROM imported_notes WHERE record_id = ?").get(recordId);
-      const { lastInsertRowid } = sqlite.prepare("INSERT INTO trash (record, attachments, changes, bookmarked_at, deleted_at, deleted_by, imported) VALUES (?, ?, ?, ?, ?, ?, ?)").run(
+      const { lastInsertRowid } = sqlite.prepare("INSERT INTO trash (record, attachments, changes, bookmarked_at, deleted_at, deleted_by) VALUES (?, ?, ?, ?, ?, ?)").run(
         JSON.stringify(record), JSON.stringify(attachments), JSON.stringify(changes),
         (bookmark?.created_at as string | undefined) ?? null, new Date().toISOString(), actor,
-        imported ? JSON.stringify(imported) : null,
       );
       keepLinks(sqlite, lastInsertRowid, recordId);
       sqlite.prepare("DELETE FROM records WHERE id = ?").run(recordId);
@@ -196,7 +192,6 @@ export class RecordTrash {
         for (const item of JSON.parse(row[table] as string) as Row[]) insert(sqlite, table === "changes" ? "record_changes" : table, item);
       }
       if (row.bookmarked_at !== null) insert(sqlite, "bookmarks", { record_id: recordId, created_at: row.bookmarked_at! });
-      if (row.imported !== null) insert(sqlite, "imported_notes", JSON.parse(row.imported as string) as Row);
       bringLinksBack(sqlite, id, recordId);
       note(sqlite, recordId, actor, "restore");
       sqlite.prepare("DELETE FROM trash WHERE id = ?").run(id);
