@@ -54,7 +54,7 @@ describe("server basics", () => {
     expect(await ok("GET", "/health")).toEqual({ ok: true, workspaceDir, version: "0.1.0" });
     const data = await ok("GET", "/api/bootstrap");
     expect(Object.keys(data).sort()).toEqual([
-      "activeMemorySystem", "activity", "agentServices", "audit", "budget", "captures", "channels", "dashboards", "databaseRights", "evaluatedDashboards",
+      "activeMemorySystem", "activity", "agentServices", "audit", "budget", "captures", "channels", "dashboards", "databaseIntegrity", "databaseRights", "evaluatedDashboards",
       "exclusionRules", "grokBotBridge", "grokBotMcpConfig", "jobs", "memoryProposals", "memoryStatuses", "models", "nextRuns",
       "overlaps", "records", "repriseStatus", "runs", "savedViews", "schedulerTimeZone", "settings", "workspaceDir", "workspaceFilesystem", "workspaceKey",
     ]);
@@ -137,6 +137,22 @@ describe("server basics", () => {
     expect((await call("POST", "/api/reprise/toggle", {enabled: !before},
       {...ASKED, "X-Solum-Workspace":"stale-fixture"})).status).toBe(409);
     expect(getSettings(ctx.db).connections.repriseCaptureEnabled).toBe(before);
+  });
+
+  it("detects CLIs for onboarding without a sign-in check, and asks only when the user asks", async () => {
+    const { connections } = await ok("GET", "/api/onboarding");
+    expect(connections.signInChecked).toBe(false);
+    expect(connections.clis.every((cli: { signedIn: boolean | null }) => cli.signedIn === null)).toBe(true);
+    expect(connections.clis.map((cli: { id: string }) => cli.id)).toEqual(expect.arrayContaining(["claude", "codex", "grok", "agy", "opencode"]));
+    expect(connections.agents.map((agent: { id: string }) => agent.id)).toEqual(["grok-bot", "pickle", "muse", "dots"]);
+    expect(connections.agents.find((agent: { id: string }) => agent.id === "grok-bot")).toMatchObject({ connected: false });
+    expect(connections).not.toHaveProperty("mcpUrl");
+    expect(JSON.stringify(connections)).not.toMatch(/token|password|@/i);
+    expect((await call("GET", "/api/onboarding/sign-in")).status).toBe(403);
+    const signed = await ask("/api/onboarding/sign-in");
+    expect(signed.connections.signInChecked).toBe(true);
+    expect(getSettings(ctx.db).general.onboardingCompleted).toBe(false);
+    expect(getSettings(ctx.db).privacy).toMatchObject({ telemetryAsked: false, telemetryShare: false, telemetryCollectionAuthorized: false });
   });
 
   it("returns a redacted manual doctor report about the running daemon, without creating records or exposing paths", async () => {
@@ -1440,6 +1456,43 @@ describe("models", () => {
     expect(budget).toMatchObject({ limitUsd: 0, spentUsd: 0, warning: false, usedUp: false });
     expect(totals).toMatchObject([{ model: "not-installed", calls: 1, failures: 1 }]);
     expect(calls).toMatchObject([{ status: "error", reason: "Chosen by you." }]);
+  });
+});
+
+describe("Quota", () => {
+  it("chooses by what was reported, says so with the answer and in the usage, and takes a level for one message", async () => {
+    const bin = await mkdtemp(path.join(os.tmpdir(), "solum-bin-"));
+    const install = (command: string, line: string) => writeFile(path.join(bin, command), `#!${process.execPath}\nrequire("node:fs").readFileSync(0); const args = process.argv.slice(2).join(" ");\n${line}`, { mode: 0o755 });
+    const resetsAt = Math.floor(Date.now() / 1000) + 9 * 3600;
+    await install("claude", `for (const line of [{ type: "rate_limit_event", rate_limit_info: { status: "allowed", rateLimitType: "seven_day", utilization: 0.38, resetsAt: ${resetsAt} } }, { type: "result", is_error: false, result: args }]) console.log(JSON.stringify(line));`);
+    await install("codex", 'for (const line of [{ type: "item.completed", item: { type: "agent_message", text: args } }, { type: "turn.completed" }]) console.log(JSON.stringify(line));');
+    vi.stubEnv("PATH", bin); vi.stubEnv("OLLAMA_HOST", "127.0.0.1:1");
+    try {
+      await ok("PATCH", "/api/settings", { models: { routingMode: "quota", providerPriority: ["codex", "claude"], taskOverrides: { coding: "claude" } } });
+      const { models } = await ok("GET", "/api/bootstrap");
+      expect(models.filter(({ kind }: { kind: string }) => kind === "builtin").map(({ id, available }: Record<string, unknown>) => [id, available])).toEqual([["solum-local", true], ["auto", true], ["quota", true], ["auto_quota", true]]);
+      expect(models.find(({ id }: { id: string }) => id === "quota").note).toBe("Picks by what is left of your subscriptions and when that expires, and says why. It may ask Claude, Codex.");
+      expect(models.find(({ id }: { id: string }) => id === "claude")).toMatchObject({ takesModel: true, efforts: ["low", "medium", "high", "xhigh", "max"] });
+
+      // Nothing is known at first, so the list decides, and then it is the turn of the other one.
+      expect((await ok("POST", "/api/chat", { message: "Hi" })).modelUsed).toBe("codex");
+      expect((await ok("POST", "/api/chat", { message: "Hi" })).modelUsed).toBe("claude");
+      const answer = await ok("POST", "/api/chat", { message: "Hi", effort: "max" });
+      expect(answer).toMatchObject({ modelUsed: "claude", reply: expect.stringContaining("--effort max"), routing: { mode: "quota", reason: expect.stringMatching(/^62% of its weekly limit is left .* Thinking: Maximum\.$/) } });
+      expect((await ok("GET", `/api/conversations/${answer.conversation.id}`)).turns[0].routing).toEqual(answer.routing);
+      const usage = await ok("GET", "/api/usage");
+      expect(usage.quota).toEqual([{ model: "claude", reserve: 10, why: answer.routing.why[0] }, { model: "codex", reserve: 10, why: { key: expect.stringContaining("has not reported lately") } }]);
+      expect(usage.calls[0]).toMatchObject({ mode: "quota", why: answer.routing.why });
+
+      expect((await call("POST", "/api/chat", { message: "Hi", effort: "most" })).status).toBe(400);
+      for (const wrong of [{ tierModels: { claude: { top: "--mcp-config x" } } }, { reserves: { claude: 91 } }, { roles: { chat: { min: "top", max: "light" } } }]) expect((await call("PATCH", "/api/settings", { models: wrong })).status).toBe(400);
+      // What the app has announced must be what holds: a change of the mode is a change of who gets the records.
+      const asked = await call("POST", "/api/search/ask", { question: "Launch?", announcedDefault: "codex" });
+      expect([asked.status, asked.data.error]).toEqual([409, expect.stringContaining("is now \"quota\"")]);
+    } finally {
+      vi.unstubAllEnvs();
+      await rm(bin, { recursive: true, force: true });
+    }
   });
 });
 

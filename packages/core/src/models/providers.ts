@@ -2,17 +2,20 @@ import { spawn } from "node:child_process";
 import { access, constants, mkdtemp, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
-import type { ModelProviderInfo } from "../types.js";
+import type { Effort, ModelProviderInfo } from "../types.js";
 import { inEnglish, reasonOf, told, withText, type SolumText } from "../texts.js";
 import { afterAnswer, claudeLimits, codexLimits, hitLimit, limitText, type LimitReading } from "./limits.js";
 import type { SentPlace } from "./sentLog.js";
+import { parseOllamaTags } from "./ollamaInventory.js";
 
 export interface ModelRequest {
   /** Standing instructions. */
   system: string;
   prompt: string;
   /** How long to think before answering. Models in Ollama have no such choice. Missing leaves it to the provider. */
-  effort?: "low" | "medium" | "high";
+  effort?: Effort;
+  /** The program's own name of the model. Missing leaves it to the program. */
+  model?: string;
   /** Lets the model search the web and use nothing else. What it searches for can hold any part of the request, so nothing private may be in it. */
   web?: boolean;
 }
@@ -76,6 +79,10 @@ interface CliProvider {
   /** Whether the instructions go in SYSTEM_FILE. Arguments are limited in length and visible to other programs. */
   systemFile?: boolean;
   effort(level: string): string[];
+  /** The levels that it has, from the least to the most. Low, medium and high where none are named. */
+  efforts?: readonly Effort[];
+  /** Tells it which of its models to use. Missing where Solum cannot. */
+  model?(name: string): string[];
   /** Asks the command itself whether an account is signed in. It exits with 0 when one is. */
   signInStatus: string[];
   /**
@@ -153,6 +160,9 @@ const CLI_PROVIDERS: Record<string, CliProvider> = {
       "--permission-mode", "dontAsk", "--no-session-persistence",
     ],
     effort: (level) => ["--effort", level],
+    // A model that lacks one takes the next lower one by itself.
+    efforts: ["low", "medium", "high", "xhigh", "max"],
+    model: (name) => ["--model", name],
     signInStatus: ["auth", "status"],
     input: ({ prompt }) => prompt,
     web: {
@@ -206,6 +216,9 @@ const CLI_PROVIDERS: Record<string, CliProvider> = {
       "-",
     ],
     effort: (level) => ["-c", `model_reasoning_effort="${level}"`],
+    // Some of its models have more, but it refuses a level that its model does not have.
+    efforts: ["low", "medium", "high", "xhigh"],
+    model: (name) => ["--model", name],
     signInStatus: ["login", "status"],
     input: ({ system, prompt }) => `${system}\n\n${prompt}`,
     web: {
@@ -311,7 +324,7 @@ const CLI_PROVIDERS: Record<string, CliProvider> = {
 };
 
 /** Commands Solum can find but not run yet. */
-const UNSUPPORTED = { "cursor-agent": "Cursor" };
+const UNSUPPORTED = { "cursor-agent": "Cursor", opencode: "OpenCode" };
 
 export async function findExecutable(command: string): Promise<string | undefined> {
   const extensions = process.platform === "win32"
@@ -347,11 +360,60 @@ export interface Destination {
 export interface AskOptions extends Omit<CallOptions, "check"> {
   check?: () => void;
   once?: boolean;
+  /** The selected model must still be positively verified on this computer immediately before the call. */
+  localOnly?: boolean;
+}
+
+/** A local CLI's help contract is checked only on an explicit model/sign-in request.
+ * Do not send a prompt, create a prompt file, or relax the safety flags to make an
+ * incompatible Grok build work. Help is compatibility evidence, not a proof of isolation.
+ */
+async function grokHelp(path: string, signal?: AbortSignal): Promise<string | null> {
+  const timeout = AbortSignal.timeout(3_000);
+  const combined = signal ? AbortSignal.any([signal, timeout]) : timeout;
+  if (combined.aborted) return null;
+  return new Promise((resolve) => {
+    const child = spawn(path, ["--help"], {
+      cwd: tmpdir(), signal: combined, killSignal: "SIGKILL", stdio: ["ignore", "pipe", "ignore"], windowsHide: true,
+      env: { ...process.env, GROK_MEMORY: "0" },
+    });
+    let stdout = "", oversized = false;
+    child.stdout.setEncoding("utf8").on("data", (chunk: string) => {
+      if (oversized) return;
+      if (stdout.length + chunk.length > 64 * 1024) { oversized = true; child.kill("SIGKILL"); return; }
+      stdout += chunk;
+    });
+    child.on("error", () => resolve(null));
+    child.on("close", (code) => resolve(code === 0 && !oversized && !combined.aborted ? stdout : null));
+  });
+}
+
+function grokHasOption(help: string, option: string): boolean {
+  // Only an option's own declaration, not an example or prose mention.
+  return help.split(/\r?\n/).some((line) => {
+    const declared = line.trimStart().match(/^(?:-[a-zA-Z],\s+)?(--[a-zA-Z0-9-]+)(?:\s|$)/)?.[1];
+    return declared === option;
+  });
+}
+function grokCanRun(help: string): boolean {
+  return ["--no-auto-update", "--no-memory", "--prompt-file", "--output-format", "--verbatim",
+    "--tools", "--disallowed-tools", "--no-subagents", "--no-plan", "--disable-web-search",
+    "--max-turns", "--sandbox", "--permission-mode"].every((flag) => grokHasOption(help, flag));
+}
+function grokHasWhoami(help: string): boolean {
+  const commands = help.split(/\r?\nCommands:\s*\r?\n/)[1];
+  return !!commands?.split(/\r?\n\s*Options:/)[0]?.split(/\r?\n/).some((line) => /^  whoami(?:\s|$)/.test(line));
 }
 
 async function runCli(id: string, provider: CliProvider, request: ModelRequest, signal: AbortSignal, check: () => void, once: CliProvider["once"]): Promise<ModelAnswer> {
   const path = await findExecutable(id);
   if (!path) throw told(ModelError, "The {command} command was not found on PATH.", { command: id });
+  if (id === "grok") {
+    const help = await grokHelp(path, signal);
+    if (!help || !grokCanRun(help)) {
+      throw new ModelError("This Grok CLI version does not advertise all required no-tools, no-memory and no-update controls. Solum did not send your request.");
+    }
+  }
   const cwd = await mkdtemp(join(tmpdir(), "solum-model-"));
   let limits: LimitReading[] | undefined, began = new Date(), stdout = "";
   try {
@@ -362,7 +424,7 @@ async function runCli(id: string, provider: CliProvider, request: ModelRequest, 
     const { code, stderr } = await new Promise<{ code: number | null; stderr: string }>((resolve, reject) => {
       // After the first argument, because the last argument of Codex stands for its input. Each provider starts with one that takes no value.
       const base = request.web ? provider.web.args(provider.args) : provider.args;
-      const args = request.effort ? base.toSpliced(1, 0, ...provider.effort(request.effort)) : base;
+      const args = base.toSpliced(1, 0, ...(request.effort ? provider.effort(request.effort) : []), ...(request.model && provider.model ? provider.model(request.model) : []));
       const child = spawn(path, args, {
         cwd, signal, stdio: "pipe", windowsHide: true, env: { ...provider.env, ...process.env, ...once?.env, ...provider.lockEnv },
       });
@@ -386,7 +448,7 @@ async function runCli(id: string, provider: CliProvider, request: ModelRequest, 
       if (!hit || LIMIT_REPORT.test((error as Error).message)) throw once?.refused(stdout) ? Object.assign(error as Error, { unsent: true }) : error;
     }
     if (code === 0 && answer?.text.trim()) {
-      const left = afterAnswer(limits), said = left.length ? { limits: left } : {};
+      const left = afterAnswer(limits, request.model), said = left.length ? { limits: left } : {};
       if (!request.web) return { ...answer, ...said };
       const used = events.flatMap(provider.web.words);
       if (used.includes(OTHER_TOOL)) throw told(ModelError, "It used something else than a search of the web, so its answer was thrown away.");
@@ -411,12 +473,36 @@ function ollamaUrl(path: string) {
   if (!url.port && !host.includes("://")) url.port = "11434";
   // Ollama uses this address to listen everywhere. It is not one to connect to.
   if (url.hostname === "0.0.0.0") url.hostname = "127.0.0.1";
+  // The name of this computer is the address that only ever means this computer, whatever a resolver says.
+  if (url.hostname === "localhost") url.hostname = "127.0.0.1";
   return new URL(path, url);
 }
 
-async function runOllama(model: string, { system, prompt }: ModelRequest, signal: AbortSignal, check: () => void): Promise<ModelAnswer> {
+/** Snapshot a literal loopback destination. Never resolve a host or use credentials for a local-only request. */
+function localOllamaUrl(url: URL): URL | undefined {
+  if (url.username || url.password || !["http:", "https:"].includes(url.protocol)) return undefined;
+  if (url.hostname === "localhost") url.hostname = "127.0.0.1";
+  return /^(127(?:\.\d+){3}|\[::1\])$/.test(url.hostname) ? url : undefined;
+}
+
+async function localTagAt(url: URL, model: string, signal: AbortSignal): Promise<boolean> {
+  try {
+    const response = await fetch(new URL("/api/tags", url), { redirect: "error", signal: AbortSignal.any([signal, AbortSignal.timeout(1500)]) });
+    if (!response.ok) return false;
+    const found = parseOllamaTags(await response.json(), "this-computer")?.models.filter(({ name }) => name === model || name === `${model}:latest`);
+    return found?.length === 1 && found[0]?.location === "this-computer";
+  } catch { return false; }
+}
+
+async function runOllama(model: string, { system, prompt }: ModelRequest, signal: AbortSignal, check: () => void, localOnly: boolean): Promise<ModelAnswer> {
+  const configured = ollamaUrl("/api/chat"), destination = localOnly ? localOllamaUrl(configured) : configured;
+  // Verify the selected tag at the exact origin about to receive the text. Unknown, changed, malformed and remote-only
+  // tags are not proof of locality. No body is sent before this metadata-only probe and the caller's final check.
+  if (!destination || (localOnly && !(await localTagAt(destination, model, signal))))
+    throw told(ModelError, "It does not run on this computer.");
+  signal.throwIfAborted();
   check();
-  const response = await fetch(ollamaUrl("/api/chat"), {
+  const response = await fetch(destination, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
@@ -458,6 +544,12 @@ const OLLAMA_PREFIX = "ollama/";
 export const canAsk = (modelId: string) =>
   Object.hasOwn(CLI_PROVIDERS, modelId) || modelId === "ollama" || (modelId.startsWith(OLLAMA_PREFIX) && modelId.slice(OLLAMA_PREFIX.length).trim() !== "");
 
+/** How long a model can be told to think. Empty for one that has no such choice. */
+export const effortsOf = (modelId: string): readonly Effort[] => Object.hasOwn(CLI_PROVIDERS, modelId) ? CLI_PROVIDERS[modelId]!.efforts ?? ["low", "medium", "high"] : [];
+
+/** Whether Solum can tell a program which of its models to use. A name for any other would only look as if it did something. */
+export const takesModel = (modelId: string) => Object.hasOwn(CLI_PROVIDERS, modelId) && !!CLI_PROVIDERS[modelId]!.model;
+
 /** Whether a model can search the web here. The same list is in the app, where it says who can be chosen. */
 export const canSearchWeb = (modelId: string) => modelId === "claude" || modelId === "codex";
 
@@ -465,7 +557,7 @@ export const canSearchWeb = (modelId: string) => modelId === "claude" || modelId
 export async function askModel(
   modelId: string,
   request: ModelRequest,
-  { signal, timeoutMs = 300_000, check: mayGo, once = false }: AskOptions = {},
+  { signal, timeoutMs = 300_000, check: mayGo, once = false, localOnly = false }: AskOptions = {},
 ): Promise<ModelAnswer> {
   const cli = Object.hasOwn(CLI_PROVIDERS, modelId) ? CLI_PROVIDERS[modelId]! : undefined;
   if (!cli && !modelId.startsWith(OLLAMA_PREFIX)) throw told(ModelError, "Solum cannot run the model \"{model}\".", { model: modelId });
@@ -479,9 +571,10 @@ export async function askModel(
     out = true;
   };
   try {
+    if (localOnly && cli) throw told(ModelError, "It does not run on this computer.");
     return cli
       ? await runCli(modelId, cli, request, combined, check, once ? cli.once : undefined)
-      : await runOllama(modelId.slice(OLLAMA_PREFIX.length), request, combined, check);
+      : await runOllama(modelId.slice(OLLAMA_PREFIX.length), request, combined, check, localOnly);
   } catch (error) {
     // Not the fault of the model.
     if (refused) throw refused.error;
@@ -511,7 +604,11 @@ export async function placeOf(modelId: string): Promise<SentPlace> {
   if (Object.hasOwn(CLI_PROVIDERS, modelId)) return { at: "provider", name: CLI_PROVIDERS[modelId]!.name };
   if (ollamaElsewhere()) return { at: "host", name: ollamaUrl("/").hostname };
   try {
-    const { models } = await (await fetch(ollamaUrl("/api/tags"), { signal: AbortSignal.timeout(1500) })).json() as { models?: Json[] };
+    const url = ollamaUrl("/api/tags");
+    // Only a plain address of this computer can say that a model runs here. One with a name and password, or another scheme, cannot.
+    if (url.username || url.password || !["http:", "https:"].includes(url.protocol)) return { at: "unknown" };
+    // Another address would get the question too, and could answer as if it were this computer.
+    const { models } = await (await fetch(url, { redirect: "error", signal: AbortSignal.timeout(1500) })).json() as { models?: Json[] };
     const name = modelId.slice(OLLAMA_PREFIX.length), known = models?.find((model) => model.name === name || model.name === `${name}:latest`);
     if (known) return known.remote_host ? { at: "provider", name: "Ollama" } : { at: "here" };
   } catch {
@@ -586,10 +683,17 @@ export async function checkSignIn(modelId: string, { signal, timeoutMs = 15_000 
   const path = await findExecutable(modelId);
   if (!path) return { signedIn: null, note: `The ${modelId} command was not found on PATH.` };
   const timeout = AbortSignal.timeout(timeoutMs);
+  const combined = signal ? AbortSignal.any([signal, timeout]) : timeout;
+  if (modelId === "grok") {
+    const help = await grokHelp(path, combined);
+    if (!help || !grokHasWhoami(help)) {
+      return { signedIn: null, note: "This Grok CLI version does not advertise a read-only account status command. Solum did not start sign-in." };
+    }
+  }
   const { code, stdout } = await new Promise<{ code: number | null; stdout: string }>((resolve) => {
     const child = spawn(path, signInStatus, {
-      cwd: tmpdir(), signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
-      stdio: signedIn ? ["ignore", "pipe", "ignore"] : "ignore", windowsHide: true, env: { ...env, ...process.env },
+      cwd: tmpdir(), signal: combined,
+      stdio: signedIn ? ["ignore", "pipe", "ignore"] : "ignore", windowsHide: true, env: { ...env, ...process.env, ...(modelId === "grok" && { GROK_MEMORY: "0" }) },
     });
     let stdout = "";
     child.stdout?.setEncoding("utf8").on("data", (chunk: string) => { stdout = (stdout + chunk).slice(0, 4000); });
@@ -635,6 +739,7 @@ export async function detectAvailableModels({ includeOllama = true }: { includeO
       note: !found ? "Command unavailable on PATH."
         : supported ? `Runs through the ${id} command, with the account signed in there. It receives your message and matching notes.`
         : "Installed, but Solum cannot use it yet.",
+      ...(supported && { efforts: effortsOf(id), takesModel: takesModel(id) }),
     };
   });
   return [
