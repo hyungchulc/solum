@@ -4,6 +4,7 @@ import { formatNumber, intlLocale, useI18n, type MessageKey, type SupportedLocal
 import { said } from '../i18n/said'
 import { PICK_TEXTS } from '../../../../packages/core/src/texts'
 import { useApi } from '../workspace'
+import { saveFile } from '../desktopFiles'
 import { RulesUsed } from './RulesUsed'
 import { Disclosure, dateOf, errorMessage, StatusPill, useAction, type StatusTone } from './ui'
 
@@ -23,12 +24,6 @@ const DAYS = [1, 7, 30, 0]
 /** Only an answer shows that it got there. */
 const unsureKey = { here: 'Meant for a model on this computer', program: 'To the program {name} on this computer, which can send it on', unknown: 'Nobody could say where this model runs', provider: 'Given to {name}, which sends it to its provider. Whether it got there is not known', host: 'Meant for {name}. Whether it got there is not known' } as const satisfies Record<SentEntry['place']['at'], MessageKey>
 const placeKey = { here: 'Stayed on this computer', provider: 'Left this computer: to {name} and its provider', host: 'Left this computer: to {name}', program: 'To the program {name} on this computer, which can send it on', unknown: 'Nobody could say where this model runs' } as const satisfies Record<SentEntry['place']['at'], MessageKey>
-
-function download(content: string, name: string, type: string) {
-  const url = URL.createObjectURL(new Blob([content], { type }))
-  Object.assign(document.createElement('a'), { href: url, download: name }).click()
-  setTimeout(() => URL.revokeObjectURL(url), 60_000)
-}
 
 /** What was sent, word for word. Asked for only when the user opens it. */
 function Exact({ id, status }: { id: string; status: SentEntry['status'] }) {
@@ -77,7 +72,7 @@ export function SentView({ models, privacy, openSettings }: { models: Bootstrap[
     } catch (failure) { if (newest.current === mine) setError(errorMessage(failure)) }
   }
   useEffect(() => { void load(); return () => { newest.current++ } }, [api, usedFor, name, days, left, privacy.keepSentText, privacy.sentRetentionDays])
-  const save = (format: 'json' | 'csv') => run(format, async () => { const { content } = await api.exportSent(format, filter()); download(content, `solum-sent.${format}`, format === 'json' ? 'application/json' : 'text/csv') })
+  const save = (format: 'json' | 'csv') => run(format, async () => { const { content } = await api.exportSent(format, filter()); await saveFile(api, `solum-sent.${format}`, new Blob([content], { type: format === 'json' ? 'application/json' : 'text/csv' })) })
 
   return <div className="usage-view">
     <header className="usage-toolbar"><div><h2>{t('What leaves your computer')}</h2>

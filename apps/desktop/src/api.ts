@@ -326,6 +326,8 @@ export const api = {
   doctor: (signal?:AbortSignal) => request<{report:DoctorReport}>('doctor','GET',undefined,signal,ASKED),
   /** A text with these parts, made for the user to read. Nothing of it is kept or sent. It starts programs, as `doctor` does. */
   problemReport: (description:string,parts:readonly ReportPart[],signal?:AbortSignal) => request<{report:string}>('problem-report','POST',{description,parts},signal,ASKED),
+  /** Only in the packaged app. See desktopFiles.ts. */
+  saveDownload: (name:string,contentBase64:string) => request<{name:string}>('desktop/download','POST',{name,contentBase64},undefined,ASKED),
   notices: () => request<NoticeList>('notices'),
   seeNotices: (ids:string[]) => post<NoticeList>('notices/seen',{ids}),
   usage: (signal?: AbortSignal) => request<UsageReport>('usage', 'GET', undefined, signal),

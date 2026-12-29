@@ -3,6 +3,7 @@ import { Copy, Download } from 'lucide-react'
 import { REPORT_PARTS, type ReportPart } from '../../../../packages/core/src/problemReport'
 import { useI18n, type MessageKey } from '../i18n'
 import { useApi } from '../workspace'
+import { saveFile } from '../desktopFiles'
 import { errorMessage } from './ui'
 
 const parts: Record<ReportPart, { name: MessageKey; holds: MessageKey }> = {
@@ -52,12 +53,12 @@ export function ReportProblem({ workspace }: { workspace: string }) {
     } catch (failure) { if (pending.current === mine) setError(errorMessage(failure)) }
     finally { if (pending.current === mine) { pending.current = undefined; setBusy(false) } }
   }
-  const save = (report: string) => {
+  const save = async (report: string) => {
     const name = `solum-problem-report-${new Date().toLocaleDateString('sv')}.txt`
-    const url = URL.createObjectURL(new Blob([report], { type: 'text/plain;charset=utf-8' }))
-    Object.assign(document.createElement('a'), { href: url, download: name }).click()
-    setTimeout(() => URL.revokeObjectURL(url), 60_000)
-    setNote(t('{name} should be in your downloads now. If it is not, copy the report instead.', { name }))
+    try {
+      const saved = await saveFile(api, name, new Blob([report], { type: 'text/plain;charset=utf-8' }))
+      setError(''); setNote(t('{name} should be in your downloads now. If it is not, copy the report instead.', { name: saved }))
+    } catch (failure) { setNote(''); setError(errorMessage(failure)) }
   }
   const copy = async (report: string) => {
     try { await navigator.clipboard.writeText(report); setNote(t('Copied')) } catch { setNote(t('Select and copy manually')) }
@@ -78,7 +79,7 @@ export function ReportProblem({ workspace }: { workspace: string }) {
     {report !== undefined && <section className="space-y-2" aria-label={t('The report')}>
       <p className="muted">{t('This is the whole report, exactly as it is saved or copied. It is in English, so that whoever helps you can read it.')}</p>
       <pre ref={shown} className="report-text" tabIndex={0} role="region" aria-label={t('Text of the report')}>{report}</pre>
-      <div className="flex flex-wrap gap-2"><button type="button" className="btn" onClick={() => save(report)}><Download/>{t('Save as a file')}</button>
+      <div className="flex flex-wrap gap-2"><button type="button" className="btn" onClick={() => void save(report)}><Download/>{t('Save as a file')}</button>
         <button type="button" className="btn" onClick={() => void copy(report)}><Copy/>{t('Copy')}</button></div>
     </section>}
     <p role="status">{note}</p>

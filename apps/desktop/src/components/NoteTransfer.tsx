@@ -5,6 +5,7 @@ import { isImeEvent } from '../commandPalette'
 import { formatNumber, useI18n, type MessageKey } from '../i18n'
 import { inLocale } from '../i18n/said'
 import { useApi } from '../workspace'
+import { saveFile } from '../desktopFiles'
 import { errorMessage, Modal, SegmentedControl } from './ui'
 import { encode } from './uploads'
 
@@ -32,11 +33,7 @@ function useful(files: File[]) {
   return files.filter(file => file === settings || !pathOf(file).split('/').some(part => part.startsWith('.') || part === 'node_modules' || part === '__MACOSX'))
 }
 
-function save(base64: string, name: string) {
-  const url = URL.createObjectURL(new Blob([Uint8Array.from(atob(base64), char => char.charCodeAt(0))], { type: 'application/zip' }))
-  Object.assign(document.createElement('a'), { href: url, download: name }).click()
-  setTimeout(() => URL.revokeObjectURL(url), 60_000)
-}
+const zipOf = (base64: string) => new Blob([Uint8Array.from(atob(base64), char => char.charCodeAt(0))], { type: 'application/zip' })
 
 /** Notes of other apps come in, and records and memory pages go out, all on this computer. */
 export function NoteTransfer({ workspace, captures, records, shown, refresh, close }: { workspace: string; captures: number; records: OneDbRecord[]; shown: OneDbRecord[]; refresh: () => Promise<unknown>; close: () => void }) {
@@ -182,7 +179,7 @@ function Export({ workspace, busy, run, captures, records: all, shown: inView }:
   const take = () => void run('export', async () => {
     setDone(undefined)
     const answer = await api.exportNotes(workspace, { records: !!wanted.length, ...(scope !== 'all' && wanted.length && { ids: wanted.map(({ id }) => id) }), memory, ...(target && { folder: target }) })
-    if (answer.zipBase64) save(answer.zipBase64, `solum-notes-${new Date().toLocaleDateString('sv')}.zip`)
+    if (answer.zipBase64) await saveFile(api, `solum-notes-${new Date().toLocaleDateString('sv')}.zip`, zipOf(answer.zipBase64))
     setDone(answer)
   })
   const toggle = (id: string) => setChosen(now => { const next = new Set(now); if (!next.delete(id)) next.add(id); return next })

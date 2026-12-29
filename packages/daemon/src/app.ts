@@ -29,6 +29,7 @@ import { applySkill, lookAtSkill, skillRequestOf, takeSkill, wordsForSkill } fro
 import { problemReport } from "./problemReport.js";
 import { checkAndRecoverDatabase, readBackupFolder, recoveryJournalFingerprint, resolveRecoveryAfterRestore, resolveRecoveryAsEmpty, waitingRecoveryChoice, type DatabaseIntegrityReport, type DatabaseRecovery } from "@solum/core";
 import { HttpError, refuse } from "./refuse.js";
+import { openLink, saveDownload } from "./desktop.js";
 import { allowManagedHttp, type ManagedHttpVerifier } from "./managedLaunch.js";
 import { answerHere, queueBehind, sendQueued, unreachedChat, writtenFor } from "./offline.js";
 import { InboxServer } from "./inboxServer.js";
@@ -2047,6 +2048,8 @@ const ROUTES: Route[] = [
       db: ctx.db, version: VERSION, description: optString(body, "description") ?? "", parts: reportParts(body), doctor: () => checkSetup(ctx, signal),
     }),
   }))),
+  route("POST", "/api/desktop/link", startsPrograms(async ({ body }) => { await openLink(reqString(body, "url")); return { opened: true }; })),
+  route("POST", "/api/desktop/download", startsPrograms(async ({ body }) => ({ name: await saveDownload(reqString(body, "name"), decodeBase64(body.contentBase64)) }))),
   route("GET", "/api/settings", ({ ctx }) => ({ settings: getSettings(ctx.db) })),
   route("PATCH", "/api/settings", changeSettings),
   route("POST", "/api/settings/reset", restoreSettings),

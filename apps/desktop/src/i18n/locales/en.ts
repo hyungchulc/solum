@@ -2197,6 +2197,8 @@ export const en = {
   "Solum changes nothing, because the drive with {folder} lets other accounts read what is written there.": "Solum changes nothing, because the drive with {folder} lets other accounts read what is written there.",
   "{file} was changed by something else at this moment, so Solum has not touched it. Look at it again.": "{file} was changed by something else at this moment, so Solum has not touched it. Look at it again.",
   "Solum could not write {file}: {reason}": "Solum could not write {file}: {reason}",
+  "Solum could not save {name} in your downloads: {reason}": "Solum could not save {name} in your downloads: {reason}",
+  "macOS does not let Solum write there. Allow it in System Settings, under Privacy & Security, Files and Folders.": "macOS does not let Solum write there. Allow it in System Settings, under Privacy & Security, Files and Folders.",
   "{cli} has no documented way to read a secret from a variable, and Solum writes none into its file.": "{cli} has no documented way to read a secret from a variable, and Solum writes none into its file.",
   "{cli} passes a variable on only under its own name, and here {variable} should become {name}.": "{cli} passes a variable on only under its own name, and here {variable} should become {name}.",
   "{cli} cannot put a word like \"Basic\" in front of a secret.": "{cli} cannot put a word like \"Basic\" in front of a secret.",

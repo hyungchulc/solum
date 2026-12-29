@@ -2199,6 +2199,8 @@ export const ja = {
   "Solum changes nothing, because the drive with {folder} lets other accounts read what is written there.": "{folder} のあるドライブでは、ほかのアカウントも内容を読めるため、何も変更しません。",
   "{file} was changed by something else at this moment, so Solum has not touched it. Look at it again.": "ちょうど今ほかのプログラムが {file} を変更したので、Solum は触れていません。もう一度確認してください。",
   "Solum could not write {file}: {reason}": "{file} に書き込めませんでした: {reason}",
+  "Solum could not save {name} in your downloads: {reason}": "{name} をダウンロードフォルダに保存できませんでした: {reason}",
+  "macOS does not let Solum write there. Allow it in System Settings, under Privacy & Security, Files and Folders.": "macOS が Solum の書き込みを許可していません。システム設定の「プライバシーとセキュリティ」、「ファイルとフォルダ」で許可してください。",
   "{cli} has no documented way to read a secret from a variable, and Solum writes none into its file.": "{cli} のドキュメントには、変数から秘密の値を読む方法がありません。Solum は秘密の値をファイルに書きません。",
   "{cli} passes a variable on only under its own name, and here {variable} should become {name}.": "{cli} は変数を同じ名前でしか渡せません。ここでは {variable} を {name} として渡す必要があります。",
   "{cli} cannot put a word like \"Basic\" in front of a secret.": "{cli} は秘密の値の前に「Basic」のような語を付けられません。",
