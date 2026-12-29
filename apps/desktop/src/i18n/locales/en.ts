@@ -1569,5 +1569,7 @@ export const en = {
   "Also given, but not named in the answer: {count}": "Also given, but not named in the answer: {count}",
   "Records and memories that were not sent because of your excluded words: {count}.": "Records and memories that were not sent because of your excluded words: {count}.",
   "The search named no page, so check this answer yourself.": "The search named no page, so check this answer yourself.",
+  "{model} searches the web with what you write in this chat. Your notes, files and earlier answers are not part of the search.": "{model} searches the web with what you write in this chat. Your notes, files and earlier answers are not part of the search.",
+  "Another model would search the web now than the one you allowed it for, so nothing was sent. Check the model and try again.": "Another model would search the web now than the one you allowed it for, so nothing was sent. Check the model and try again.",
 } as const
 export type MessageKey = keyof typeof en

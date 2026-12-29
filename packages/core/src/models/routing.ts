@@ -182,7 +182,7 @@ export async function answerChat(
     modelId: request.modelId,
     onDevice: request.onDevice,
     task: classifyTask(request.message),
-    textLength: request.message.length + request.contextSnippets.join("").length + (request.history ?? []).reduce((sum, { text }) => sum + text.length, 0),
+    textLength: request.message.length + request.contextSnippets.join("").length + (request.findings?.length ?? 0) + (request.history ?? []).reduce((sum, { text }) => sum + text.length, 0),
     run: (modelId, standing) => generateAssistantReply({ ...request, ...standing, modelId }, options),
   }, { now });
 }

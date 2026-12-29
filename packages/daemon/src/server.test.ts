@@ -1230,6 +1230,15 @@ describe("settings", () => {
 });
 
 describe("models", () => {
+  it("lets only the model search the web that the user allowed", async () => {
+    // The default is another one by now.
+    const { status, data } = await call("POST", "/api/chat", { message: "Is it open?", web: "claude" });
+    expect([status, data.error]).toEqual([409, expect.stringContaining("nothing was sent")]);
+    expect((await call("POST", "/api/chat", { message: "Is it open?", modelId: "solum-local", web: "solum-local" })).data.error).toContain("Choose Claude or Codex");
+    expect((await call("POST", "/api/chat", { message: "Is it open?", web: true })).status).toBe(400);
+    expect((await ok("GET", "/api/conversations")).conversations).toEqual([]);
+  });
+
   it("asks Auto when the user turned it on, and shows what it did", async () => {
     expect((await ok("POST", "/api/chat", { message: "Hi" })).routing).toBeUndefined();
     await ok("PATCH", "/api/settings", { models: { routingMode: "auto", providerPriority: ["not-installed"] } });

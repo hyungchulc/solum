@@ -89,16 +89,24 @@ function Sources({ sources, openRecord }: { sources: TurnSource[]; openRecord: (
       : <span title={source.path}>{source.title}</span>}{source.kind === 'page' && <small> {new URL(source.url).host}</small>}</li>)}</ul>
 }
 
+/** What an answer rests on: the sources that it names, the others that the model got, and what was searched for. */
+export function AnswerSources({ sources, searched, openRecord = () => {} }: { sources: TurnSource[]; searched?: string[]; openRecord?: (id: string) => void }) {
+  const { t, locale } = useI18n(), others = sources.filter(({ cited }) => !cited)
+  return <>
+    <Sources sources={sources.filter(({ cited }) => cited)} openRecord={openRecord}/>
+    {!!others.length && <details><summary>{t('Also given, but not named in the answer: {count}', { count: formatNumber(locale, others.length) })}</summary>
+      <Sources sources={others} openRecord={openRecord}/></details>}
+    {searched && <p className="muted">{searched.length ? t('Searched the web for: {words}', { words: searched.join(' · ') }) : t('Nothing was searched for on the web.')}</p>}
+    {!!searched?.length && !sources.some(({ kind }) => kind === 'page') && <p className="muted">{t('The search named no page, so check this answer yourself.')}</p>}
+  </>
+}
+
 export function TurnAnswers({ help, models, openRecord }: { help: ReturnType<typeof useTurnHelp>; models: Bootstrap['models']; openRecord: (id: string) => void }) {
   const { t, locale } = useI18n()
   const show = (item: Given) => <>
     <p className="muted">{t('About “{text}”', { text: item.about.length > 80 ? item.about.slice(0, 80) + '…' : item.about })} · {models.find(({ id }) => id === item.modelUsed)?.name ?? item.modelUsed}</p>
     <Markdown text={item.answer}/>
-    <Sources sources={item.sources.filter(({ cited }) => cited)} openRecord={openRecord}/>
-    {item.sources.some(({ cited }) => !cited) && <details><summary>{t('Also given, but not named in the answer: {count}', { count: formatNumber(locale, item.sources.filter(({ cited }) => !cited).length) })}</summary>
-      <Sources sources={item.sources.filter(({ cited }) => !cited)} openRecord={openRecord}/></details>}
-    {item.searched && <p className="muted">{item.searched.length ? t('Searched the web for: {words}', { words: item.searched.join(' · ') }) : t('Nothing was searched for on the web.')}</p>}
-    {!!item.searched?.length && !item.sources.some(({ kind }) => kind === 'page') && <p className="muted">{t('The search named no page, so check this answer yourself.')}</p>}
+    <AnswerSources sources={item.sources} searched={item.searched} openRecord={openRecord}/>
     {item.leftOut > 0 && <p className="muted">{t('Records and memories that were not sent because of your excluded words: {count}.', { count: formatNumber(locale, item.leftOut) })}</p>}
     {item.withheld > 0 && <p className="muted">{t('Lines that were not sent because of your excluded words: {count}.', { count: formatNumber(locale, item.withheld) })}</p>}
     {!!item.rules.length && <RulesUsed ids={item.rules} models={models}/>}
