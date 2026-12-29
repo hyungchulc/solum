@@ -69,6 +69,17 @@ describe("jobs", () => {
     updateSettings(db, { scheduler: { evalAlertPct: 41 } });
     expect(await list()).toMatchObject([{ kind: "eval_low", score: 40, mark: 41, job: { type: "retrieval_eval" } }]);
   });
+
+  it("are one when a case that the user saved fails, apart from the score, and not when it only got no answer", async () => {
+    ran("answer_eval", "ok", { cases: 0, groundedPct: 0, savedCases: 2, savedPassed: 1, savedNotRun: 1 });
+    expect(await kinds()).toEqual([]);
+    ran("answer_eval", "ok", { cases: 4, groundedPct: 10, savedCases: 3, savedPassed: 1, savedNotRun: 1 });
+    expect(await list()).toMatchObject([{ kind: "case_failed", failed: 1, cases: 3, job: { type: "answer_eval" } }]);
+    updateSettings(db, { scheduler: { evalAlertPct: 50 } });
+    expect((await list()).map(({ kind }) => kind).sort()).toEqual(["case_failed", "eval_low"]);
+    ran("answer_eval", "ok", { cases: 4, groundedPct: 90, savedCases: 3, savedPassed: 3, savedNotRun: 0 });
+    expect(await kinds()).toEqual([]);
+  });
 });
 
 describe("memory proposals", () => {

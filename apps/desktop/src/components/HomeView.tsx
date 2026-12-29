@@ -4,7 +4,7 @@ import { ArrowUp, CalendarDays, File, Folder, History, Image, LoaderCircle, Mess
 import { useI18n, type MessageKey } from '../i18n'
 import { errorText, said, saidFirst, whyText } from '../i18n/said'
 import { inEnglish, LOCAL_TEXTS, PICK_TEXTS } from '../../../../packages/core/src/texts'
-import { type AttachmentMeta, type Conversation, type ConversationTurn, type Effort, type EvaluatedDashboard, type LiveActivity as LiveActivityData, type QueuedMessage, type ToolCall } from '../api'
+import { type AttachmentMeta, type Conversation, type ConversationTurn, type Effort, type EvaluatedDashboard, type LiveActivity as LiveActivityData, type QueuedMessage, type Rated, type ToolCall } from '../api'
 import { useApi } from '../workspace'
 import { insteadText } from '../limits'
 import { Disclosure, Mark, errorMessage, type ViewProps } from './ui'
@@ -13,6 +13,7 @@ import { EffortPicker, ModelPicker, OnDeviceSwitch } from './ModelPicker'
 import { effortsFor, MODE_NAMES } from '../modelChoice'
 import { DashboardPicker } from './Dashboard'
 import { emptyLiveActivity, LiveActivity } from './LiveActivity'
+import { AnswerRating } from './AnswerRating'
 import { chatOrigins } from './ChatImport'
 import { ConversationList } from './ConversationList'
 import { CopyButton, Markdown } from './Markdown'
@@ -30,7 +31,7 @@ const prompts = [
 ] as const satisfies readonly {icon:unknown;label:MessageKey;message:MessageKey}[]
 /** How often a chat with messages that wait is read again. */
 const LOOK_MS = 3000
-type Message = {text:string; model?:string; files?:string[]; context?:string[]; routing?:ConversationTurn['routing']; rules?:number[]; web?:ConversationTurn['web']; tools?:ConversationTurn['tools']; onDevice?:boolean}
+type Message = {text:string; model?:string; files?:string[]; context?:string[]; routing?:ConversationTurn['routing']; rules?:number[]; web?:ConversationTurn['web']; tools?:ConversationTurn['tools']; onDevice?:boolean; turnId?:number; pages?:string[]; rated?:Rated; question?:string}
 
 /** What the command palette asked for: the chat with this id, or a new one. */
 export type ChatIntent = {id?:string}
@@ -127,7 +128,7 @@ export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,i
       }
       // An answer on this computer can keep back what still waits here.
       if(queue.length) void look(result.conversation.id)
-      setMessages(list=>[...list,{text:result.reply,model:result.modelUsed,context:result.contextSnippets,routing:result.routing,rules:result.rules,web:result.web,tools:result.tools}])
+      setMessages(list=>[...list,{text:result.reply,model:result.modelUsed,context:result.contextSnippets,routing:result.routing,rules:result.rules,web:result.web,tools:result.tools,turnId:result.turnId,pages:result.pages,question:message,onDevice}])
       if(result.evaluatedDashboard||result.generatedDashboard){
         setGenerated(result.evaluatedDashboard??undefined)
         setDashboardId(result.evaluatedDashboard?.dashboard.id??result.generatedDashboard?.id)
@@ -171,7 +172,7 @@ export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,i
     // One that was imported can lack the question or the answer.
     setMessages(result.turns.flatMap(turn=>[
       ...(turn.imported&&!turn.message&&!turn.files.length?[]:[{text:turn.message,files:turn.files.map(f=>f.name),onDevice:turn.onDevice}]),
-      ...(turn.imported&&!turn.reply&&!turn.context.length?[]:[{text:turn.reply,model:turn.modelUsed,context:turn.context,routing:turn.routing,rules:turn.rules,web:turn.web,tools:turn.tools}])]))
+      ...(turn.imported&&!turn.reply&&!turn.context.length?[]:[{text:turn.reply,model:turn.modelUsed,context:turn.context,routing:turn.routing,rules:turn.rules,web:turn.web,tools:turn.tools,turnId:turn.id,pages:turn.pages,rated:turn.rated,question:turn.message,onDevice:turn.onDevice}])]))
   }
   /** Reads the open chat again. Nothing comes of it when the user has gone on meanwhile. */
   async function look(id:string,still=()=>true) {
@@ -236,7 +237,7 @@ export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,i
         <button className="icon" title={t('Chats')} aria-label={t('Chats')} aria-expanded={listOpen} onClick={()=>setListOpen(!listOpen)}><History/></button>
         <button className="icon" disabled={busy||!!uploads.pending} title={t('New chat')} aria-label={t('New chat')} onClick={startNew}><MessageSquarePlus/></button>
       </div>
-      {listOpen && <ConversationList workspace={data.workspaceDir} forest={data.forestTakes==='asked'} current={conversation} opening={opening} disabled={busy||!!uploads.pending} open={id=>void open(id)} close={()=>setListOpen(false)} changed={(id,next)=>{
+      {listOpen && <ConversationList workspace={data.workspaceDir} models={data.models} forest={data.forestTakes==='asked'} current={conversation} opening={opening} disabled={busy||!!uploads.pending} open={id=>void open(id)} close={()=>setListOpen(false)} changed={(id,next)=>{
         if (id!==conversation?.id) return
         if (next) setConversation(next); else startNew()
       }}/>}
@@ -258,6 +259,8 @@ export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,i
             {!!m.rules?.length&&<RulesUsed ids={m.rules} models={data.models}/>}
             {!!m.context?.length&&<Disclosure title={t('Context ({count})',{count:m.context.length})}>
               {m.context.map((c,j)=><p key={j} className="mt-2 break-words">{c}</p>)}</Disclosure>}
+            {conversation&&m.turnId!==undefined&&!!m.text&&<AnswerRating chat={conversation.id} turn={m.turnId} rated={m.rated} question={m.question??''} pages={m.pages??[]} onDevice={!!m.onDevice} models={data.models}
+              changed={rated=>setMessages(list=>list.map(one=>one.turnId===m.turnId?{...one,rated}:one))}/>}
           </article>:<div key={i} className="message-user">
             {m.text}{m.files?.map((f,j)=><div key={j} className="muted mt-1">{f}</div>)}
           </div>})}

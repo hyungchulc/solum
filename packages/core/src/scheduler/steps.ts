@@ -10,6 +10,7 @@ import { ForestPasses, type PageChange, type PassSettings } from "../memory/fore
 import type { ForestPass } from "../memory/forestTools.js";
 import type { MemoryHub } from "../memory/memoryHub.js";
 import { trustedWrite } from "../memory/memoryForest.js";
+import { runEvalCases } from "../models/answerEvalCases.js";
 import { AUTO_MODEL, generateAssistantReply, LOCAL_MODEL } from "../models/modelRouter.js";
 import { canAsk, canUseTools, ModelError, placeOf } from "../models/providers.js";
 import { classifyTask, roleOf, runRouted } from "../models/routing.js";
@@ -165,9 +166,9 @@ export const STEPS: Record<StepKind, StepDefinition> = {
   },
   answer_eval: {
     ...plain, memory: true, model: "local", kind: "answer_eval", title: "Answer & Provenance Eval",
-    does: "Has Solum Local answer about up to 12 stored pages, and measures how many answers cite what is stored. It also checks that content from outside cannot approve a change of memory.",
-    reads: ["Pages of the memory in use"], writes: ["Only its scores, with the run"], job: "answer_eval",
-    counts: { groundedPct: "Grounded answers", cases: "Answers", untrustedRejected: "Untrusted rejected", provenanceChecks: "Provenance checks" }, run: ({ hub }) => evaluate(hub, true),
+    does: "Has Solum Local answer about up to 12 stored pages, and measures how many answers cite what is stored. It also checks that content from outside cannot approve a change of memory. After that it asks the cases that you saved from rated answers again, each with the model that you picked for it.",
+    reads: ["Pages of the memory in use", "Your saved cases"], writes: ["Only its scores, with the run", "The result of each saved case"], job: "answer_eval",
+    counts: { groundedPct: "Grounded answers", cases: "Answers", untrustedRejected: "Untrusted rejected", provenanceChecks: "Provenance checks", savedCases: "Saved cases", savedPassed: "Saved cases that passed", savedNotRun: "Saved cases without an answer" }, run: answerEval,
   },
   backup: {
     ...plain, kind: "backup", title: "Workspace Backup",
@@ -448,6 +449,16 @@ async function evaluate(hub: MemoryHub, answers: boolean): Promise<StepResult> {
   return {
     summary: `Top 1 ${pct(top1)}%, top 3 ${pct(top3)}%, hit at 5 ${pct(hit5)}% across ${cases.length} queries.`,
     metrics: { cases: cases.length, top1Pct: pct(top1), top3Pct: pct(top3), hit5Pct: pct(hit5) },
+  };
+}
+
+/** The cases of the user come after the pages. One that fails is a result, and one that got no answer does not stop the others. */
+async function answerEval({ db, hub, signal }: StepCall): Promise<StepResult> {
+  const pages = await evaluate(hub, true), saved = await runEvalCases({ db, hub, signal });
+  if (!saved.cases) return pages;
+  return {
+    summary: lines(pages.summary, `${saved.passed}/${saved.cases} saved cases passed.`, saved.errors && `${saved.errors} saved cases got no answer.`),
+    metrics: { ...pages.metrics, savedCases: saved.cases, savedPassed: saved.passed, savedNotRun: saved.errors }, log: saved.log,
   };
 }
 

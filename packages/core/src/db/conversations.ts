@@ -80,6 +80,8 @@ export interface Conversation {
 
 /** A message with its answer. A message that got no answer is not kept, unless it was imported so. */
 export interface ConversationTurn {
+  /** Missing before it is kept. */
+  id?: number;
   message: string;
   reply: string;
   modelUsed: string;
@@ -90,6 +92,8 @@ export interface ConversationTurn {
   rules?: number[];
   /** Only when the user let the model search the web for it. */
   web?: ChatWeb;
+  /** The memory pages that went along, by path. */
+  pages?: string[];
   /** The tools that were used for it, also when the user declined them. */
   tools?: ToolStep[];
   context: string[];
@@ -107,7 +111,7 @@ export interface EarlierMessage {
   imported?: true;
 }
 
-export type NewTurn = Omit<ConversationTurn, "createdAt" | "imported"> & { modelId?: string };
+export type NewTurn = Omit<ConversationTurn, "id" | "createdAt" | "imported"> & { modelId?: string; /** The call that wrote the answer. */ usageId?: string; };
 
 export class Conversations {
   constructor(private readonly db: OneDb, private readonly now: () => Date = () => new Date()) {
@@ -116,6 +120,9 @@ export class Conversations {
     addColumn(db, "conversation_turns", "rules", "TEXT");
     addColumn(db, "conversation_turns", "web", "TEXT");
     addColumn(db, "conversation_turns", "tools", "TEXT");
+    // The call that wrote the answer, in model_usage, and the memory pages that went along, by path.
+    addColumn(db, "conversation_turns", "usage_id", "TEXT");
+    addColumn(db, "conversation_turns", "pages", "TEXT");
     // Which forest has it.
     addColumn(db, "conversation_turns", "forest", "TEXT");
     addColumn(db, "conversation_turns", "imported", "INTEGER NOT NULL DEFAULT 0");
@@ -177,6 +184,11 @@ export class Conversations {
     return this.db.sqlite.prepare("SELECT * FROM conversation_turns WHERE conversation_id = ? ORDER BY id").all(id).map(toTurn);
   }
 
+  /** The number of the answer that came last. */
+  lastTurn(id: string): number | undefined {
+    return this.db.sqlite.prepare("SELECT max(id) AS id FROM conversation_turns WHERE conversation_id = ?").get(id)?.id as number | undefined;
+  }
+
   /**
    * What goes along with the next message, oldest first. Turns that the user wanted to keep on this computer are left out
    * unless this message stays here too. When it gets too long, the oldest turns are left out.
@@ -227,10 +239,11 @@ export class Conversations {
       const conversation = take ? this.db.sqlite.prepare("UPDATE conversations SET updated_at = ? WHERE id = ?").run(at, id!).changes ? id! : null
         : this.touch(id, turn.message, modelId, turn.onDevice);
       if (conversation === null) return null;
-      this.db.sqlite.prepare(`INSERT INTO conversation_turns (conversation_id, message, reply, model_used, on_device, routing, context, files, created_at, rules, web, tools)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(conversation, turn.message, turn.reply, turn.modelUsed, onDevice,
+      this.db.sqlite.prepare(`INSERT INTO conversation_turns (conversation_id, message, reply, model_used, on_device, routing, context, files, created_at, rules, web, tools, usage_id, pages)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(conversation, turn.message, turn.reply, turn.modelUsed, onDevice,
         turn.routing ? JSON.stringify(turn.routing) : null, JSON.stringify(turn.context), JSON.stringify(turn.files), at,
-        turn.rules ? JSON.stringify(turn.rules) : null, turn.web ? JSON.stringify(turn.web) : null, turn.tools ? JSON.stringify(turn.tools) : null);
+        turn.rules ? JSON.stringify(turn.rules) : null, turn.web ? JSON.stringify(turn.web) : null, turn.tools ? JSON.stringify(turn.tools) : null,
+        turn.usageId ?? null, turn.pages?.length ? JSON.stringify(turn.pages) : null);
       return this.get(conversation);
     });
   }
@@ -280,12 +293,14 @@ const toConversation = (row: Row): Conversation => ({
 });
 
 const toTurn = (row: Row): ConversationTurn => ({
+  id: row.id as number,
   message: row.message as string, reply: row.reply as string, modelUsed: row.model_used as string, onDevice: row.on_device === 1,
   ...(row.routing !== null && { routing: JSON.parse(row.routing as string) as Routing }),
   ...(row.rules !== null && { rules: JSON.parse(row.rules as string) as number[] }),
   ...(row.web !== null && { web: JSON.parse(row.web as string) as ChatWeb }),
   ...(row.tools !== null && { tools: JSON.parse(row.tools as string) as ToolStep[] }),
   context: JSON.parse(row.context as string) as string[], files: JSON.parse(row.files as string) as ConversationTurn["files"],
+  ...(row.pages !== null && { pages: JSON.parse(row.pages as string) as string[] }),
   ...(row.imported === 1 && { imported: true }),
   createdAt: row.created_at as string,
 });

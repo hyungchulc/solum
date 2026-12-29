@@ -178,7 +178,7 @@ A connected Agent Memory Forest and a plugin with its own `search` keep their ow
 - Built-in job handlers:
   - `nightly_maintenance`: Runs the steps of its pipeline, see 3.5.2. By default it removes what the retention settings say, and proposes one page of highlights from the newest daily notes, with repeated lines left out.
   - `retrieval_eval`: Runs structured retrieval test cases against the active `MemoryHub` and computes Top-1, Top-3, and Hit@5 accuracy.
-  - `answer_eval`: Checks whether an answer cites stored evidence, and that untrusted sources cannot write. Solum Local puts these answers together, so no model and none of the user's rules are tested.
+  - `answer_eval`: Checks whether an answer cites stored evidence, and that untrusted sources cannot write. Solum Local puts these answers together, so no model and none of the user's rules are tested. After that it asks the user's saved cases again (`packages/core/src/models/answerEvalCases.ts`). A case comes from an answer that was rated in a chat, keeps its own copy of the question, and says what a right answer must do: go by given memory pages, say that it does not know, or hold the numbers and most words of a given answer. These are plain rules, and no other model judges. Solum Local answers unless the user picked a model for that case. Then the question goes there on each run with the user's rules and the memory pages that fit, within the budget, and is in the list of what was sent. A question asked for this computer only never goes anywhere else. The last 20 results of each case are kept; a failed case does not fail the job, and is a notice of its own.
   - `brief`: Generates daily status digest from One DB + Memory.
 
 ### 3.5.1 Notices (`packages/core/src/notices.ts`)

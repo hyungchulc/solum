@@ -78,6 +78,7 @@ export * from "./models/chatQueue.js";
 export * from "./models/modelRouter.js";
 export * from "./models/usage.js";
 export * from "./models/answerFeedback.js";
+export * from "./models/answerEvalCases.js";
 export * from "./models/limits.js";
 export * from "./models/choice.js";
 export * from "./models/routing.js";

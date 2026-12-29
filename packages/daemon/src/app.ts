@@ -6,6 +6,7 @@ import path from "node:path";
 import { pipeline } from "node:stream/promises";
 import {
   Extensions, EXTENSION_TARGETS, OFFICIAL_PLACES, ServerSources, SourceError, type CliPlace,
+  AnswerEvalCases, AnswerFeedbackStore, FEEDBACK_RATINGS, FEEDBACK_REASONS, type AnswerEvalExpectation, type ConversationTurn,
   GITHUB, SKILL_FOLDERS, Skills, SkillSources,
   applyRestore, assertNoExchange, cancelRestore, clearBackupLeftovers, CONNECTED_DIRS_KEY, createBackup, encryptBackups, encryptionId, listBackups, PLUGIN_DIRS_KEY, clearStaging, prepareRestore, restoreStatus, stopEncryptingBackups, verifyBackup,
   FOREST_CHOICES, superseded, AgentInbox, checkTunnels, INBOX_KINDS, publicAddress, ForestAgent, ForestError, ForestPasses, McpError, McpServers, MCP_TOOL_MODES, ToolRun, type AssistantReply, type ToolStep, answerChat, answerChatFromWeb, answerFromRecords, CAPTION_LIMITS, CONTEXT_LINES, assertExecutionAllowed, AUTO_MODEL, budgetStatus, defaultModelOf, EFFORTS, quotaOrder, type Effort, CaptureStorage, ChannelError, ChannelRuntime, checkMcpServer,
@@ -960,7 +961,7 @@ async function answerQuestion(ctx: SolumContext, { message, history, attached = 
     ],
     modelId: chosen,
   }, { signal, ...(check && { check: (to) => check([message, ...(history ?? []).map(({ text }) => text), ...contextSnippets], to) }) });
-  return { ...answer, contextSnippets, recordStats };
+  return { ...answer, contextSnippets, recordStats, pages: hits.filter(({ excerpt }) => excerpt).map((hit) => hit.path) };
 }
 
 export interface ChatQuestion extends Question {
@@ -1142,22 +1143,54 @@ function dropCall({ ctx, params }: RouteCall) {
 }
 
 function finishChat(ctx: SolumContext, { message, modelId, onDevice, conversationId, files }: ChatQuestion, answer: Partial<Awaited<ReturnType<typeof answerQuestion>>> & AssistantReply & { contextSnippets: string[] }, steps: ToolStep[] = [], take?: () => boolean) {
-  const { reply, modelUsed, usage, routing, rules, web, generatedDashboard, contextSnippets } = answer, tools = steps.length ? steps : undefined;
-  const conversation = new Conversations(ctx.db).add(conversationId, {
-    message, reply, modelId, modelUsed, routing, rules, web, tools, onDevice, context: contextSnippets, files: files.map(({ id, name }) => ({ id, name })),
+  const { reply, modelUsed, usage, usageId, routing, rules, web, generatedDashboard, contextSnippets, pages } = answer, tools = steps.length ? steps : undefined;
+  const conversations = new Conversations(ctx.db), conversation = conversations.add(conversationId, {
+    message, reply, modelId, modelUsed, usageId, pages, routing, rules, web, tools, onDevice, context: contextSnippets, files: files.map(({ id, name }) => ({ id, name })),
   }, take);
   if (conversation && !take) ctx.chatQueue.chatChanged(conversation.id, onDevice ? undefined : { modelId });
   // An answer from a service is the best sign of a connection.
   if (!onDevice && modelUsed !== LOCAL_MODEL && !modelUsed.startsWith("ollama/")) ctx.chatQueue.hint();
   if (!conversation) throw refuse(409, "This chat was deleted while Solum was answering.");
   bringToForest(ctx);
-  if (!generatedDashboard) return { reply, modelUsed, usage, routing, rules, web, tools, contextSnippets, conversation };
+  // For a rating of this answer. Nothing else can have come into the chat in between.
+  const turnId = conversations.lastTurn(conversation.id);
+  if (!generatedDashboard) return { turnId, pages, reply, modelUsed, usage, routing, rules, web, tools, contextSnippets, conversation };
   const saved = ctx.db.createDashboard(generatedDashboard);
   return {
-    reply, modelUsed, contextSnippets, conversation,
+    turnId, reply, modelUsed, contextSnippets, conversation,
     generatedDashboard: saved,
     evaluatedDashboard: ctx.db.evaluateDashboard(saved.id),
   };
+}
+
+/** Each answer with what the user said about it. */
+function withRatings({ db }: SolumContext, conversationId: string, turns: ConversationTurn[]) {
+  const ratings = new Map(new AnswerFeedbackStore(db).list({ conversationId }).map(({ turnId, id, rating, reason }) => [turnId, { id, rating, ...(reason && { reason }) }]));
+  return turns.map((turn) => ({ ...turn, ...(ratings.has(turn.id!) && { rated: ratings.get(turn.id!)! }) }));
+}
+
+/** Nobody but the user rates an answer. It stays in One DB, and no model gets to know of it. */
+function rateAnswer({ ctx, params, body }: RouteCall) {
+  const { id, rating, reason } = new AnswerFeedbackStore(ctx.db).rate({
+    conversationId: params[0]!, turnId: Number(params[1]), rating: reqEnum(body, "rating", FEEDBACK_RATINGS), reason: optEnum(body, "reason", FEEDBACK_REASONS),
+  });
+  return { rated: { id, rating, ...(reason && { reason }) } };
+}
+
+function ratedAnswers({ ctx, query }: RouteCall) {
+  return { answers: new AnswerFeedbackStore(ctx.db).review({ rating: optEnum(query, "rating", FEEDBACK_RATINGS) }) };
+}
+
+const expectationOf = (body: Input) => asObject(body.expectation, "expectation") as unknown as AnswerEvalExpectation;
+
+function saveEvalCase({ ctx, body }: RouteCall) {
+  return { case: new AnswerEvalCases(ctx.db).add(reqString(body, "ratingId"), { question: optString(body, "question"), expectation: expectationOf(body), runWith: optString(body, "runWith") }) };
+}
+
+function changeEvalCase({ ctx, params, body }: RouteCall) {
+  return { case: found(new AnswerEvalCases(ctx.db).update(params[0]!, {
+    question: optString(body, "question"), runWith: optString(body, "runWith"), ...(body.expectation !== undefined && { expectation: expectationOf(body) }),
+  }), "Case") };
 }
 
 type Counts = ChatRequest["recordStats"];
@@ -1929,8 +1962,17 @@ const ROUTES: Route[] = [
   route("GET", "/api/conversations", ({ ctx, query }) => ({ conversations: new Conversations(ctx.db).list(optString(query, "q")) })),
   route("GET", "/api/conversations/:id", ({ ctx, params }) => {
     const conversations = new Conversations(ctx.db);
-    return { conversation: found(conversations.get(params[0]!), "Chat"), turns: conversations.turns(params[0]!), queue: ctx.chatQueue.of(params[0]!) };
+    return { conversation: found(conversations.get(params[0]!), "Chat"), turns: withRatings(ctx, params[0]!, conversations.turns(params[0]!)), queue: ctx.chatQueue.of(params[0]!) };
   }),
+  route("PUT", "/api/conversations/:id/answers/:turn/rating", rateAnswer),
+  route("DELETE", "/api/conversations/:id/answers/:turn/rating", ({ ctx, params }) => ({ removed: new AnswerFeedbackStore(ctx.db).remove(params[0]!, Number(params[1])) })),
+  route("GET", "/api/rated-answers", ratedAnswers),
+  // A file for the user to save. Solum sends it nowhere.
+  route("POST", "/api/rated-answers/export", ({ ctx, body }) => ({ jsonl: new AnswerFeedbackStore(ctx.db).exportJsonl(optStrings(body, "ids") ?? []) })),
+  route("GET", "/api/eval-cases", ({ ctx }) => ({ cases: new AnswerEvalCases(ctx.db).list() })),
+  route("POST", "/api/eval-cases", saveEvalCase),
+  route("PATCH", "/api/eval-cases/:id", changeEvalCase),
+  route("DELETE", "/api/eval-cases/:id", ({ ctx, params }) => ({ deleted: found(new AnswerEvalCases(ctx.db).remove(params[0]!) || null, "Case") })),
   route("PATCH", "/api/conversations/:id", ({ ctx, params, body }) => {
     const forest = optBoolean(body, "forest");
     if (forest && ctx.forest.info()?.conversations !== "asked") throw refuse(409, "No forest takes chats that you mark.");
