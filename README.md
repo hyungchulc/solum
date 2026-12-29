@@ -326,4 +326,12 @@ pnpm test
 
 ## License
 
-Solum is proprietary software, not open source. The app is free for individuals for personal, non-commercial use. Use by or on behalf of a company or organization requires a separate license from the owner; companies and organizations should contact the owner on GitHub at [@hyungchulc](https://github.com/hyungchulc). See [LICENSE](LICENSE).
+Solum is proprietary software, not open source.
+
+- **Personal self-build (free):** Where the source is made available by the owner, individuals may build Solum themselves and use their self-built copy free of charge for personal, non-commercial purposes.
+- **Official builds and updates:** Prebuilt, signed, packaged, or auto-updating official installers distributed by the owner are not granted free under the source terms and may be offered separately (free or paid).
+- **Companies and organizations:** Any use by or on behalf of a company or other organization (including work use by employees or contractors) requires a separate prior written license from the owner, regardless of whether Solum is built from source or installed from an official build. Contact [@hyungchulc](https://github.com/hyungchulc).
+- **No unauthorized resale or redistribution:** Selling, reselling, rebranding, repackaging, redistributing (including unchanged copies, modified copies/builds, or paid/free bundles), or hosting Solum as a service without prior written permission is prohibited.
+- **GitHub and third-party rights:** If and when the repository is made public on GitHub, GitHub Terms of Service platform rights (such as viewing and forking on GitHub) apply only on GitHub, and included third-party component licenses remain respected.
+
+See [LICENSE](LICENSE) for the full terms.

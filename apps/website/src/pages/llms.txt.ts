@@ -7,7 +7,7 @@ export const GET: APIRoute = () => {
 
 > Solum is a local-first desktop AI workspace. It sees what you are working on and knows you through one local memory shared across Claude Code, Codex, Antigravity, and other AI agents, including how you did past work, so your AI gets the work done without you explaining.
 
-Solum is proprietary software, not open source. It is free for individuals for personal, non-commercial use. Use by or on behalf of a company or organization requires a separate license; companies can use the contact form on the site or reach the owner on GitHub (${OWNER_GITHUB}).
+Solum is proprietary software, not open source. Where the source is made available by the owner, individuals may build from source for personal, non-commercial use free of charge; official prebuilt, signed, or auto-updating installers may be offered separately under separate terms (free or paid). Use by or on behalf of a company or organization requires a separate prior written license regardless of build method; unauthorized resale, rebranding, repackaging, or redistribution is prohibited. Companies can use the contact form on the site or reach the owner on GitHub (${OWNER_GITHUB}).
 
 ## Key facts
 

@@ -18,11 +18,12 @@ These authoritative owner decisions supersede Phase 1 design drafts:
 | 10 | **Provenance Execution Gate** | Only `user_direct` or explicitly `approved_plan` can trigger outbound/mutating actions. Untrusted data (`web`, `mail`, `message`, `notification`, `ocr`, `file`, `tool_output`, `agent_service`) is blocked by code and covered by automated tests. |
 | 11 | **Pre-ingest Exclude App & Exclude Notifications** | Exclusion filters execute before storage or memory ingest. |
 
-## Later Owner Decision (2026-12-29 10:01 KST)
+## Later Owner Decision (2026-12-29 10:01 KST; license terms tightened 2026-12-29 21:55–22:07 KST)
 
 | Decision | Impact on Solum |
 |---|---|
-| **Not open source for now; source stays private** | Supersedes the public open-source and license parts of decision 2; no Mac-only build assumption, no hardcoded personal paths and an English README still hold. Solum is distributed as a closed app under the proprietary license in `LICENSE`: free for individuals for personal, non-commercial use; use by or on behalf of a company or organization needs a separate license from the owner. The GitHub repository stays private. |
+| **Not open source; source stays private until fresh approval** | Supersedes the public open-source and license parts of decision 2; no Mac-only build assumption, no hardcoded personal paths and an English README still hold. As confirmed at 22:07 KST, the GitHub repository remains private with no publication or visibility change until fresh owner approval. |
+| **Tightened proprietary license and private-compatible CI** | `LICENSE` covers both authorized Source and Builds: individuals may self-build from authorized source free for personal, non-commercial use; official packaged/signed/auto-updating installers may be offered separately (free or paid, no price committed in the license); companies and organizations require a separate prior written license from `@hyungchulc` regardless of build method; unauthorized resale, rebranding, repackaging, redistribution (including unchanged copies, modified copies/builds, or paid/free bundles), and hosted service operation are explicitly prohibited; GitHub Terms of Service platform rights (if and when public) and third-party notices remain respected. CI remains private-compatible on existing self-hosted runners with hardened checkouts until fresh approval or hosted-minute availability. |
 
 ## How Models Are Chosen (2026-12-29 10:46 and 11:07 KST, issue 6)
 

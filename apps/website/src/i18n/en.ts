@@ -6,11 +6,11 @@ export const en = {
   "otherLangName": "Switch to Korean",
   "meta": {
     "title": "Solum | Save Your Breath. It Read the Screen.",
-    "description": "Solum sees what is on your screen and knows you through one local memory shared across Claude Code, Codex, Antigravity, and other AI agents, so your AI gets the work done without the explanation. Free for personal use. Join the waitlist for macOS, Windows, Linux, iOS, or Android.",
+    "description": "Solum sees what is on your screen and knows you through one local memory shared across Claude Code, Codex, Antigravity, and other AI agents, so your AI gets the work done without the explanation. Personal non-commercial self-builds from authorized source are free; official installers may be offered separately. Join the waitlist for macOS, Windows, Linux, iOS, or Android.",
     "privacyTitle": "Your memories stay yours",
     "privacyDescription": "See what Solum keeps on your device, what it shares with AI services, and what this site stores when you join the waitlist.",
-    "licenseTitle": "Free for personal use",
-    "licenseDescription": "Solum is free for personal, non-commercial use. Companies and organizations need a separate license.",
+    "licenseTitle": "License",
+    "licenseDescription": "Personal, non-commercial self-builds from authorized source are free. Official installers may be offered separately, and companies and organizations need a separate prior written license.",
     "notFoundTitle": "No memory of this page",
     "ogAlt": "Solum. Save your breath. It read the screen.",
     "ogTitle": "Save your breath. It read the screen.",
@@ -221,8 +221,8 @@ export const en = {
       },
       {
         "icon": "free",
-        "title": "Free for individuals",
-        "body": "Bring your own AI accounts. Personal, non-commercial use costs nothing."
+        "title": "Personal self-build free",
+        "body": "Bring your own AI accounts. Personal, non-commercial self-builds from authorized source are free; official installers with updates may be offered separately."
       }
     ],
     "moreLink": "See how we protect your privacy"
@@ -267,7 +267,7 @@ export const en = {
   "companies": {
     "label": "Teams & companies",
     "title": "Bring Solum to your team.",
-    "body": "Solum is free for personal use. If your company or organization wants to use it, tell us a bit about your team.",
+    "body": "Personal, non-commercial self-builds from authorized source are free, and official installers may be offered separately. If your company or organization wants to use Solum (built from source or from an official installer), tell us a bit about your team.",
     "licenseLink": "Read license summary",
     "form": {
       "company": "Company or organization",
@@ -374,24 +374,28 @@ export const en = {
   },
   "license": {
     "kicker": "License",
-    "title": "Free for personal use",
-    "lead": "A plain-language summary. The full license text shipped with the app is the binding version.",
+    "title": "Proprietary license",
+    "lead": "A plain-language summary. The full license text included with Solum is the binding version.",
     "rows": [
       [
-        "Individuals",
-        "Free for your own personal, non-commercial use."
+        "Personal self-build",
+        "Where the source is made available by the owner, individuals may build from source and use their self-built copy free of charge for personal, non-commercial purposes."
+      ],
+      [
+        "Official builds & updates",
+        "Prebuilt, signed, packaged, or auto-updating official installers are not granted free under the source terms and may be offered separately (free or paid)."
       ],
       [
         "Companies & organizations",
-        "Requires a separate written license, including work use by employees or contractors."
+        "Requires a separate prior written license, including work use by employees or contractors, regardless of whether Solum is built from source or installed from an official build."
       ],
       [
         "What is not allowed without permission",
-        "Copying, redistributing, modifying, reverse engineering, selling, renting, or offering Solum as a service to others."
+        "Reselling, selling, redistributing, rebranding, repackaging, distributing unchanged or modified copies or paid/free bundles, or hosting Solum as a service to others."
       ],
       [
-        "Third-party components",
-        "Bundled libraries and fonts keep their respective licenses."
+        "GitHub & third-party rights",
+        "If and when source is made public on GitHub, GitHub Terms of Service platform rights apply on GitHub only, and bundled third-party library and font licenses remain respected."
       ],
       [
         "Warranty",

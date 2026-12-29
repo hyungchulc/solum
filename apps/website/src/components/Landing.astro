@@ -57,15 +57,7 @@ const jsonLd = [
     publisher: { "@id": `${SITE_URL}/#organization` },
     inLanguage: ["en", "ko"],
     image: new URL(`/og-${locale}.png`, SITE_URL).href,
-    offers: {
-      "@type": "Offer",
-      price: "0",
-      priceCurrency: "USD",
-      description:
-        locale === "ko"
-          ? "개인의 비상업적 사용은 무료. 회사와 단체는 별도 라이선스."
-          : "Free for individuals for personal, non-commercial use. Companies and organizations need a separate license.",
-    },
+    license: `${SITE_URL}/license.txt`,
   },
 ];
 ---
