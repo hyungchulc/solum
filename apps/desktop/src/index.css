@@ -568,6 +568,14 @@
 .provider-priority { list-style: none; padding: 0; margin-block-start: 10px; }
 .provider-priority li { display: flex; align-items: center; gap: 6px; padding-block: 4px; }
 .provider-priority li span { flex: 1; }
+.provider-priority li[data-dragged] { opacity: .5; }
+.settings-role + .settings-role { border-block-start: 1px solid var(--separator); }
+.settings-role > .disclosure { padding: 0 16px var(--density-pad); }
+.settings-role .settings-row { padding-inline: 0; }
+.settings-role > .settings-row { padding-inline: 16px; }
+.settings-role .settings-row + .settings-row { border-block-start: 0; }
+.preset-changes { list-style: none; padding: 0; margin-block: 10px; }
+.preset-changes li { display: grid; gap: 2px; padding-block: 6px; overflow-wrap: anywhere; }
 .settings-footer { border-block-start: 1px solid var(--separator); padding: 12px 28px; display: flex; gap: 16px; align-items: center; justify-content: space-between; }
 .settings-footer [role="status"] { color: var(--label-tertiary); font: var(--type-caption); }
 .settings-footer [role="alert"] { color: var(--destructive); font: var(--type-caption); overflow-wrap: anywhere; }
@@ -623,8 +631,8 @@
 }
 /* The Usage tab buttons are outside the scroll pane and never shrink under a tall report.
    Grid breakpoints follow the actual content width, not the window including both sidebars. */
-.usage-tabs { flex-shrink: 0; min-inline-size: 0; }
-.usage-page { min-inline-size: 0; overflow-x: hidden; padding: 12px 4px 4px; }
+.usage-tabs { flex-shrink: 0; min-inline-size: 0; padding: 0 4px 12px; background: var(--bg-canvas); }
+.usage-page { min-inline-size: 0; overflow-x: hidden; padding: 4px 4px 16px; scroll-padding-block: 8px 16px; }
 .usage-view { display: flex; flex-direction: column; gap: 24px; inline-size: 100%; min-inline-size: 0; max-inline-size: 1440px; margin-inline: auto; container: usage / inline-size; overflow-wrap: anywhere; }
 .usage-toolbar, .usage-actions, .usage-panel-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 .usage-toolbar h2 { font: var(--type-title1); }

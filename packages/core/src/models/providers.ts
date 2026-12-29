@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import { access, constants, mkdtemp, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
-import type { ModelProviderInfo } from "../types.js";
+import type { Effort, ModelProviderInfo } from "../types.js";
 import { inEnglish, reasonOf, told, withText, type SolumText } from "../texts.js";
 import { afterAnswer, claudeLimits, codexLimits, hitLimit, limitText, type LimitReading } from "./limits.js";
 import type { SentPlace } from "./sentLog.js";
@@ -13,7 +13,9 @@ export interface ModelRequest {
   system: string;
   prompt: string;
   /** How long to think before answering. Models in Ollama have no such choice. Missing leaves it to the provider. */
-  effort?: "low" | "medium" | "high";
+  effort?: Effort;
+  /** The program's own name of the model. Missing leaves it to the program. */
+  model?: string;
   /** Lets the model search the web and use nothing else. What it searches for can hold any part of the request, so nothing private may be in it. */
   web?: boolean;
 }
@@ -77,6 +79,10 @@ interface CliProvider {
   /** Whether the instructions go in SYSTEM_FILE. Arguments are limited in length and visible to other programs. */
   systemFile?: boolean;
   effort(level: string): string[];
+  /** The levels that it has, from the least to the most. Low, medium and high where none are named. */
+  efforts?: readonly Effort[];
+  /** Tells it which of its models to use. Missing where Solum cannot. */
+  model?(name: string): string[];
   /** Asks the command itself whether an account is signed in. It exits with 0 when one is. */
   signInStatus: string[];
   /**
@@ -154,6 +160,9 @@ const CLI_PROVIDERS: Record<string, CliProvider> = {
       "--permission-mode", "dontAsk", "--no-session-persistence",
     ],
     effort: (level) => ["--effort", level],
+    // A model that lacks one takes the next lower one by itself.
+    efforts: ["low", "medium", "high", "xhigh", "max"],
+    model: (name) => ["--model", name],
     signInStatus: ["auth", "status"],
     input: ({ prompt }) => prompt,
     web: {
@@ -207,6 +216,9 @@ const CLI_PROVIDERS: Record<string, CliProvider> = {
       "-",
     ],
     effort: (level) => ["-c", `model_reasoning_effort="${level}"`],
+    // Some of its models have more, but it refuses a level that its model does not have.
+    efforts: ["low", "medium", "high", "xhigh"],
+    model: (name) => ["--model", name],
     signInStatus: ["login", "status"],
     input: ({ system, prompt }) => `${system}\n\n${prompt}`,
     web: {
@@ -412,7 +424,7 @@ async function runCli(id: string, provider: CliProvider, request: ModelRequest, 
     const { code, stderr } = await new Promise<{ code: number | null; stderr: string }>((resolve, reject) => {
       // After the first argument, because the last argument of Codex stands for its input. Each provider starts with one that takes no value.
       const base = request.web ? provider.web.args(provider.args) : provider.args;
-      const args = request.effort ? base.toSpliced(1, 0, ...provider.effort(request.effort)) : base;
+      const args = base.toSpliced(1, 0, ...(request.effort ? provider.effort(request.effort) : []), ...(request.model && provider.model ? provider.model(request.model) : []));
       const child = spawn(path, args, {
         cwd, signal, stdio: "pipe", windowsHide: true, env: { ...provider.env, ...process.env, ...once?.env, ...provider.lockEnv },
       });
@@ -436,7 +448,7 @@ async function runCli(id: string, provider: CliProvider, request: ModelRequest, 
       if (!hit || LIMIT_REPORT.test((error as Error).message)) throw once?.refused(stdout) ? Object.assign(error as Error, { unsent: true }) : error;
     }
     if (code === 0 && answer?.text.trim()) {
-      const left = afterAnswer(limits), said = left.length ? { limits: left } : {};
+      const left = afterAnswer(limits, request.model), said = left.length ? { limits: left } : {};
       if (!request.web) return { ...answer, ...said };
       const used = events.flatMap(provider.web.words);
       if (used.includes(OTHER_TOOL)) throw told(ModelError, "It used something else than a search of the web, so its answer was thrown away.");
@@ -461,6 +473,8 @@ function ollamaUrl(path: string) {
   if (!url.port && !host.includes("://")) url.port = "11434";
   // Ollama uses this address to listen everywhere. It is not one to connect to.
   if (url.hostname === "0.0.0.0") url.hostname = "127.0.0.1";
+  // The name of this computer is the address that only ever means this computer, whatever a resolver says.
+  if (url.hostname === "localhost") url.hostname = "127.0.0.1";
   return new URL(path, url);
 }
 
@@ -530,6 +544,12 @@ const OLLAMA_PREFIX = "ollama/";
 export const canAsk = (modelId: string) =>
   Object.hasOwn(CLI_PROVIDERS, modelId) || modelId === "ollama" || (modelId.startsWith(OLLAMA_PREFIX) && modelId.slice(OLLAMA_PREFIX.length).trim() !== "");
 
+/** How long a model can be told to think. Empty for one that has no such choice. */
+export const effortsOf = (modelId: string): readonly Effort[] => Object.hasOwn(CLI_PROVIDERS, modelId) ? CLI_PROVIDERS[modelId]!.efforts ?? ["low", "medium", "high"] : [];
+
+/** Whether Solum can tell a program which of its models to use. A name for any other would only look as if it did something. */
+export const takesModel = (modelId: string) => Object.hasOwn(CLI_PROVIDERS, modelId) && !!CLI_PROVIDERS[modelId]!.model;
+
 /** Whether a model can search the web here. The same list is in the app, where it says who can be chosen. */
 export const canSearchWeb = (modelId: string) => modelId === "claude" || modelId === "codex";
 
@@ -584,7 +604,11 @@ export async function placeOf(modelId: string): Promise<SentPlace> {
   if (Object.hasOwn(CLI_PROVIDERS, modelId)) return { at: "provider", name: CLI_PROVIDERS[modelId]!.name };
   if (ollamaElsewhere()) return { at: "host", name: ollamaUrl("/").hostname };
   try {
-    const { models } = await (await fetch(ollamaUrl("/api/tags"), { signal: AbortSignal.timeout(1500) })).json() as { models?: Json[] };
+    const url = ollamaUrl("/api/tags");
+    // Only a plain address of this computer can say that a model runs here. One with a name and password, or another scheme, cannot.
+    if (url.username || url.password || !["http:", "https:"].includes(url.protocol)) return { at: "unknown" };
+    // Another address would get the question too, and could answer as if it were this computer.
+    const { models } = await (await fetch(url, { redirect: "error", signal: AbortSignal.timeout(1500) })).json() as { models?: Json[] };
     const name = modelId.slice(OLLAMA_PREFIX.length), known = models?.find((model) => model.name === name || model.name === `${name}:latest`);
     if (known) return known.remote_host ? { at: "provider", name: "Ollama" } : { at: "here" };
   } catch {
@@ -715,6 +739,7 @@ export async function detectAvailableModels({ includeOllama = true }: { includeO
       note: !found ? "Command unavailable on PATH."
         : supported ? `Runs through the ${id} command, with the account signed in there. It receives your message and matching notes.`
         : "Installed, but Solum cannot use it yet.",
+      ...(supported && { efforts: effortsOf(id), takesModel: takesModel(id) }),
     };
   });
   return [
