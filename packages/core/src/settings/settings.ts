@@ -287,6 +287,7 @@ export function moveOldSettings(db: OneDb): void {
     for (const [key, convert] of Object.entries(old)) {
       // Explicit canonical choices always win, including false and empty arrays. Old aliases fill only absent fields.
       if (!db.sqlite.prepare("SELECT 1 FROM settings WHERE key = ?").get(key)) continue;
+      let checked: SettingsPatch | undefined;
       try {
         const value = db.getSetting(key);
         if (value !== null) {
@@ -295,13 +296,16 @@ export function moveOldSettings(db: OneDb): void {
             Object.entries(fields).filter(([field]) => !db.sqlite.prepare("SELECT 1 FROM settings WHERE key = ?").get(`${section}.${field}`)),
           )]));
           // Validate the complete subset before writing any field of one legacy alias.
-          store(db, validateSettingsPatch(missing));
+          checked = validateSettingsPatch(missing);
         }
-        db.sqlite.prepare("DELETE FROM settings WHERE key = ?").run(key);
       } catch {
         // A malformed alias is not a new choice. Preserve its raw row for diagnosis and leave existing values alone.
         console.error(`Kept the default or current setting, because the old setting ${key} is damaged.`);
+        continue;
       }
+      // Write outside validation catch: a failed database write rolls back the whole migration transaction.
+      if (checked) store(db, checked);
+      db.sqlite.prepare("DELETE FROM settings WHERE key = ?").run(key);
     }
   });
 }

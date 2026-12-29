@@ -383,7 +383,6 @@ describe("independent disposable legacy settings migration",()=>{
       const migrated=new OneDb({workspaceDir:root});try{
         expect(getSettings(migrated).connections.repriseCaptureEnabled).toBe(false);
         moveOldSettings(migrated);
-        console.log("synthetic legacy capture flag",{captureEnabled:getSettings(migrated).connections.repriseCaptureEnabled});
         expect(getSettings(migrated).connections.repriseCaptureEnabled).toBe(false);
       }finally{migrated.close();}
     }finally{rmSync(root,{recursive:true,force:true});}
@@ -405,7 +404,6 @@ describe("independent disposable legacy settings migration",()=>{
       insert.run("privacy",JSON.stringify({keepSentText:true}),"2026-12-27T00:00:00Z");insert.run("privacy",JSON.stringify({keepSentText:false}),"2026-12-29T00:00:00Z");raw.close();
       const migrated=new OneDb({workspaceDir:root});try{
         expect(migrated.sqlite.prepare("SELECT count(*) AS n FROM settings_legacy_backup").get()?.n).toBe(2);
-        console.log("synthetic duplicate legacy privacy flag",{keepSentText:getSettings(migrated).privacy.keepSentText});
         expect(getSettings(migrated).privacy.keepSentText).toBe(false);
       }finally{migrated.close();}
     }finally{rmSync(root,{recursive:true,force:true});}
