@@ -131,6 +131,35 @@
   --status-progress: var(--accent); --status-done: var(--success); --status-archived: var(--label-secondary);
 }
 
+/* Increase contrast: stronger secondary and tertiary text, separators and a solid focus ring. Same values as highContrastTokens in theme.ts. */
+[data-contrast="more"] {
+  --label-secondary: rgba(26, 25, 24, 0.82); --label-tertiary: rgba(26, 25, 24, 0.66);
+  --separator: rgba(26, 25, 24, 0.26); --fill-subtle: rgba(26, 25, 24, 0.08); --fill-active: rgba(26, 25, 24, 0.14);
+  --focus-ring: var(--accent);
+}
+[data-theme="dark"][data-contrast="more"] {
+  --label-secondary: rgba(237, 237, 239, 0.82); --label-tertiary: rgba(237, 237, 239, 0.66);
+  --separator: rgba(255, 255, 255, 0.26); --fill-subtle: rgba(255, 255, 255, 0.09); --fill-active: rgba(255, 255, 255, 0.15);
+}
+/* The same when the system already asks for more contrast. */
+@media (prefers-contrast: more) {
+  :root, [data-theme="light"] {
+    --label-secondary: rgba(26, 25, 24, 0.82); --label-tertiary: rgba(26, 25, 24, 0.66);
+    --separator: rgba(26, 25, 24, 0.26); --fill-subtle: rgba(26, 25, 24, 0.08); --fill-active: rgba(26, 25, 24, 0.14);
+    --focus-ring: var(--accent);
+  }
+  [data-theme="dark"] {
+    --label-secondary: rgba(237, 237, 239, 0.82); --label-tertiary: rgba(237, 237, 239, 0.66);
+    --separator: rgba(255, 255, 255, 0.26); --fill-subtle: rgba(255, 255, 255, 0.09); --fill-active: rgba(255, 255, 255, 0.15);
+  }
+}
+/* Reduce transparency: solid panels instead of vibrancy, and a stronger scrim behind dialogs. */
+@media (prefers-reduced-transparency: reduce) {
+  :root, [data-theme="light"] { --surface-sidebar: #F3F2ED; --surface-toolbar: #FAF9F6; --surface-inspector: #F7F6F2; --scrim: rgba(26, 25, 24, 0.5); }
+  [data-theme="dark"] { --surface-sidebar: #131314; --surface-toolbar: #18181A; --surface-inspector: #151517; --scrim: rgba(0, 0, 0, 0.8); }
+  .sidebar, .unified-toolbar, .inspector, dialog::backdrop { -webkit-backdrop-filter: none; backdrop-filter: none; }
+}
+
 @theme inline {
   --text-xs: calc(11px * var(--text-scale)); --text-xs--line-height: calc(15px * var(--text-scale));
   --text-sm: calc(13px * var(--text-scale)); --text-sm--line-height: calc(19px * var(--text-scale));
@@ -193,7 +222,7 @@
   .workspace-main { display: flex; flex: 1; flex-direction: column; min-width: 0; }
   .workspace-body { display: flex; flex: 1; min-height: 0; }
   .content-canvas { display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; position: relative; }
-  .sidebar, .unified-toolbar, .inspector { backdrop-filter: blur(24px) saturate(180%); -webkit-backdrop-filter: blur(24px) saturate(180%); }
+  .sidebar, .unified-toolbar, .inspector { -webkit-backdrop-filter: blur(24px) saturate(180%); backdrop-filter: blur(24px) saturate(180%); }
 
   /* Linear / Cursor / Claude calm monochrome sidebar */
   .sidebar { width: var(--sidebar-width); flex-shrink: 0; display: flex; flex-direction: column; padding: 12px 10px; background: var(--surface-sidebar); border-inline-end: 1px solid var(--separator); overflow-y: auto; }
@@ -444,6 +473,10 @@
 .settings-entry { inline-size: 100%; margin-block-end: 12px; }
 .settings-entry kbd { margin-inline-start: auto; color: var(--label-tertiary); font: var(--type-caption); }
 .settings-backdrop::backdrop { background: var(--scrim); backdrop-filter: blur(5px); }
+/* Same selector as above, so the reduced-transparency override has to come after it to win. */
+@media (prefers-reduced-transparency: reduce) {
+  .settings-backdrop::backdrop { -webkit-backdrop-filter: none; backdrop-filter: none; }
+}
 .settings-window {
   padding: 0; inline-size: min(920px, calc(100vw - 48px)); max-inline-size: none;
   block-size: min(740px, calc(100dvh - 64px)); max-block-size: none; overflow: hidden;
@@ -683,6 +716,11 @@ dialog.quick-capture { width: 560px; margin: 12vh auto auto; padding: 0; }
 .quick-capture-body > footer { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding-top: 10px; border-top: 1px solid var(--separator); }
 .quick-capture-body > footer .btn.primary { margin-inline-start: auto; }
 .shortcut-recorder { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; text-align: end; }
+
+/* The native window is already a small sheet, so it does not need a second floating margin. */
+.native-quick-capture-window { min-height: 100dvh; background: var(--bg-elevated); }
+.native-quick-capture-window dialog.quick-capture { width: 100%; max-width: 100%; max-height: 100dvh; margin: 0; border-radius: 0; box-shadow: none; overflow: auto; }
+.native-quick-capture-window dialog.quick-capture::backdrop { background: var(--bg-elevated); }
 
 /* Timeline (#12) */
 dialog.timeline[open] { display: grid; grid-template-rows: auto auto auto minmax(0, 1fr) auto auto auto; }
