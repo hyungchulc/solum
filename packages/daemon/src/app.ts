@@ -332,16 +332,20 @@ async function listModels({ db }: SolumContext): Promise<ModelProviderInfo[]> {
 }
 
 const USAGE_DAYS = 30;
+/** As long as a memory window can reach back; more is a typo and would make the date invalid. */
+const MAX_USAGE_DAYS = 3650;
+const MAX_USAGE_CALLS = 500;
 
 function usage({ ctx, query }: RouteCall) {
   const log = new UsageLog(ctx.db);
   const days = optCount(query, "days") || USAGE_DAYS;
+  if (days > MAX_USAGE_DAYS) throw new InputError(`days must be at most ${MAX_USAGE_DAYS}.`);
   const today = new Date();
   // Today and the days before it, from midnight, so that totals and days add up.
   const since = new Date(today.getFullYear(), today.getMonth(), today.getDate() - days + 1);
   return {
     days, totals: log.totals(since, today), daily: log.daily(since, today), budget: budgetStatus(ctx.db, today),
-    calls: log.list(optCount(query, "limit") ?? 50),
+    calls: log.list(Math.min(optCount(query, "limit") ?? 50, MAX_USAGE_CALLS)),
   };
 }
 
@@ -914,12 +918,14 @@ async function addPlugin({ ctx, body }: RouteCall) {
 }
 
 function removePlugin({ ctx, params }: RouteCall) {
-  const { [params[0]!]: dirPath, ...others } = storedPlugins(ctx.db);
-  found(dirPath, "Memory plugin");
-  authorizeUserAction(ctx, "settings_change", `remove memory plugin ${params[0]!}`);
-  ctx.memoryHub.removePlugin(`custom:${params[0]!}`);
+  const id = params[0]!, stored = storedPlugins(ctx.db);
+  // An own key only: names such as __proto__ or constructor are on every object, and are no plugin.
+  if (!Object.hasOwn(stored, id)) throw new HttpError(404, "Memory plugin not found.");
+  const others = Object.fromEntries(Object.entries(stored).filter(([key]) => key !== id));
+  authorizeUserAction(ctx, "settings_change", `remove memory plugin ${id}`);
+  ctx.memoryHub.removePlugin(`custom:${id}`);
   ctx.db.setSetting(MEMORY_PLUGINS_KEY, others);
-  return { removed: `custom:${params[0]!}` };
+  return { removed: `custom:${id}` };
 }
 
 function channelLogin({ ctx, params, body }: RouteCall) {
@@ -1398,8 +1404,9 @@ const ROUTES: Route[] = [
   route("POST", "/api/recording", ({ ctx, body }) => new Recordings(ctx.db).start(reqString(body, "title").trim().slice(0, 200), undefined, optString(body, "lease"))),
   route("POST", "/api/recording/audio", ({ ctx, body }) => {
     const { offset } = body;
-    if (typeof offset !== "number" || !Number.isSafeInteger(offset)) throw new InputError("offset must be a whole number.");
-    return new Recordings(ctx.db).add(reqString(body, "lease"), offset, Buffer.from(optString(body, "contentBase64") ?? "", "base64"));
+    if (typeof offset !== "number" || !Number.isSafeInteger(offset) || offset < 0) throw new InputError("offset must be a non-negative whole number.");
+    // The same check as an upload: Buffer.from would skip characters that are not base64 and keep corrupt audio.
+    return new Recordings(ctx.db).add(reqString(body, "lease"), offset, decodeBase64(optString(body, "contentBase64") ?? ""));
   }),
   route("POST", "/api/recording/end", endRecording),
   route("POST", "/api/views", ({ ctx, body }) => ({ view: new SavedViews(ctx.db).create(reqString(body, "name"), body.view, optBoolean(body, "pinned")) })),
