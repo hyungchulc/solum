@@ -68,3 +68,28 @@ The aggregate report separates:
 - paired answerable counts for oracle-correct/retrieved-wrong, both wrong, and no-context correct. A correct no-context answer is not grounded, and an excerpt can miss crucial evidence from the correct session. Use these counts to choose between retrieval, context selection, and answer-generation improvements.
 
 The reference answers and evidence mapping remain local to the grading closure, not in the bundle. Output includes aggregate counts by category and condition (no answer text or per-case gold IDs). This initial protocol does not score LoCoMo answers, invoke providers, record results in Scheduler, or claim official benchmark accuracy.
+
+### Explicit local adapter runner (developer use, POSIX)
+
+Instead of manually attaching response IDs, one may opt in to running a **trusted, local executable adapter**. This runner is not installed as an app or scheduler job, does not load the dataset directly, does not select a provider and never calls a model API itself.
+
+```sh
+# Keep redirected responses private as well.
+umask 077
+# Requires a prepared requests.json and an independently supplied executable adapter.
+# This explicit flag allows executing the adapter, not proof that it is offline.
+node packages/core/dist/benchmarks/runAnswerAdapter.js requests.json /path/to/new-private-checkpoint \
+  --allow-exec --adapter=/absolute/path/to/adapter \
+  --model='model version, settings, fixed seed if supported' --timeout-ms=120000 > responses.json
+node packages/core/dist/benchmarks/runAnswerDiagnostic.js grade /path/to/longmemeval_s_cleaned.json responses.json --limit=4
+```
+
+The adapter must be a regular executable file (up to 16 MiB, no symlink). It is copied from a bounded local snapshot into a new private temporary directory **for each request**. Use a self-contained executable or a wrapper with an absolute interpreter/dependency path; it runs without command arguments or shell interpolation, inherited environment, or user HOME/PATH. Stdin is the JSON `modelInput` object from precisely one request, with no ID, dataset hash, options, gold reference, or surrounding bundle. The adapter must write exactly one UTF-8 JSON object to stdout, with `answer`, `abstained`, and `citations` as above, **without** any request ID. Its stderr is not copied into the report. The runner attaches the original local ID. POSIX (macOS/Linux) only in this slice.
+
+**A process is not a sandbox.** Use only an adapter you wrote or trust and whose local/offline configuration you have independently verified. It may still access other files, call a service, spawn children, or ignore conversation-isolation rules. The runner neither grants API credentials nor enforces network denial or data access restrictions. Do not use a provider requiring paid or remote execution unless separately authorized and the benchmark license permits it; no provider was used or configured by this feature. The model/settings label and adapter byte hash are local provenance, not proof of which model or model configuration the executable actually used. Any model adapter must create an independent conversation per invocation.
+
+The checkpoint is a dedicated private directory (0700) bound to the exact prepared bundle bytes, dataset hash, adapter bytes, model/settings label and timeout. Each request has a durable pending marker written before execution and a separate validated completed response. A completed request is skipped on restart. An attempt without a valid completed response (including timeout, invalid response or failed exit) is **uncertain** and stops the run before another attempt; no automatic retry, fallback or replay. A lock prevents concurrent runs. A forced stop can leave that lock behind; remove it manually only after verifying the old runner and its adapter processes are no longer active. An interrupted pending attempt will still refuse to resume; use a fresh explicitly chosen run if you need to repeat it, rather than deleting markers. Completed responses are validated against the request and manifest before reuse. This preserves the process-crash boundary, not a claim of atomicity under OS/power failure or protection against a malicious adapter or another process with the same user's rights.
+
+The checkpoint contains locally generated responses and IDs but no copied source dataset or prompts. Keep it private. A successful run emits a complete grade-compatible response file (up to the existing 8 MiB grading limit); choose a smaller bundle if needed. Adapter output is bounded (1 MiB per request) and times out after 120 seconds by default (maximum 300 seconds). Re-running the identical completed checkpoint does not invoke the adapter, and it emits the same response document. To compare independent repetitions, supply a **new** checkpoint and the same fixed adapter/model/settings. This does not claim a real model is deterministic.
+
+Only synthetic local adapters and disposable fixture data are used in the tests.
