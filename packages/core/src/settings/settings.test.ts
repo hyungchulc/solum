@@ -64,7 +64,7 @@ describe("settings", () => {
   });
 
   it("refuses the whole change when nothing obeys one of the settings yet", () => {
-    expect(() => updateSettings(db, { appearance: { theme: "dark" }, connections: { tailscaleBridgeEnabled: true } })).toThrow("connections.tailscaleBridgeEnabled cannot be changed yet");
+    expect(() => updateSettings(db, { appearance: { theme: "dark" }, general: { launchAtLogin: true } })).toThrow("general.launchAtLogin cannot be changed yet");
     expect(getSettings(db)).toEqual(defaults);
     const all = settingPaths(defaults);
     expect([...STAGED_SETTINGS].filter((path) => !all.includes(path))).toEqual([]);

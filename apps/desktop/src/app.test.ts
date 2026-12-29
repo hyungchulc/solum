@@ -213,7 +213,7 @@ const fixture = (): Bootstrap => ({
   ], memoryProposals: [],
   jobs: [{ id: 'brief', name: 'Daily brief', type: 'brief', schedule: '0 9 * * *', owner: 'solum_daemon', enabled: true, description: 'Start the day' }], runs: [], overlaps: [], channels: [],
   agentServices: [{ id: 'grok-bot', name: 'Grok Bot', kind: 'mcp-client', connected: false, enabled: true, provenanceRequired: true, description: 'External assistant', configHint: 'Connect MCP' }],
-  grokBotMcpConfig: { mcpServers: { solum: { type: 'http', url: 'http://127.0.0.1:47821/mcp' } } },
+  grokBotBridge: { command: 'ssh …' }, grokBotMcpConfig: { mcpServers: { solum: { type: 'http', url: 'http://127.0.0.1:47821/mcp' } } },
   exclusionRules: { excludeApps: ['Diary'], excludeNotifications: { apps: [], keywords: [] } },
   repriseStatus: { enabled: false, capturing: false, stage: 'staged', platform: 'linux', platformSupported: false, nativeBackendAvailable: false, requiredPermissions: [], note: 'Capture is staged', config: { enabled: false, captureScreen: true, captureAudio: false, intervalSeconds: 10 } }, audit: [],
 })
@@ -475,6 +475,21 @@ describe('desktop workflow preservation', () => {
     expect(connect).not.toHaveBeenCalled()
     await click('Yes, connect')
     expect(connect).toHaveBeenCalledExactlyOnceWith('telegram', login, chat, [])
+  })
+
+  it('saves whether Grok Bot comes over the bridge, and shows what solumd says about it', async () => {
+    const data = fixture(); data.agentServices = [{ id: 'grok-bot', name: 'Grok Bot', kind: 'mcp-client', description: '', configHint: '', connected: false, enabled: false, provenanceRequired: true }]
+    const page = render(h(ConnectionsView, { data, refresh }))
+    const bridge = () => screen.getByRole('switch', { name: 'Tailscale SSH VM Bridge' })
+    expect([bridge().getAttribute('aria-checked'), screen.queryByText('ssh …')]).toEqual(['false', null])
+    await act(async () => { fireEvent.click(bridge()) })
+    expect(api.updateSettings).toHaveBeenCalledExactlyOnceWith({ connections: { tailscaleBridgeEnabled: true } })
+    expect(refresh).toHaveBeenCalled()
+    const on = { ...data, settings: mergeSettings(data.settings, { connections: { tailscaleBridgeEnabled: true } }), grokBotMcpConfig: { mcpServers: { solum: { type: 'http', url: 'http://127.0.0.1:47822/mcp' } } } }
+    page.rerender(h(ConnectionsView, { data: on, refresh }))
+    screen.getByText('ssh …'); screen.getByText('http://127.0.0.1:47822/mcp'); screen.getByText(/^No agent has asked through the bridge since Solum started/)
+    page.rerender(h(ConnectionsView, { data: { ...on, grokBotBridge: { command: 'ssh …', seenAt: '2026-12-02T10:00:00Z' } }, refresh }))
+    screen.getByText(/^An agent last asked through the bridge at/)
   })
 
   it('checks an external MCP server and shows its tools without calling any', async () => {

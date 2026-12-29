@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react'
 import { Monitor, Plug } from 'lucide-react'
-import { type Bootstrap, type McpServerCheck } from '../api'
+import { endpoint, type McpServerCheck } from '../api'
 import { useApi } from '../workspace'
 import { useI18n } from '../i18n'
 import { errorText, said } from '../i18n/said'
@@ -8,31 +8,28 @@ import { NOTE_TEXTS } from '../../../../packages/core/src/texts'
 import { ChannelCard } from './ChannelCard'
 import { McpAnswer, McpServersSection } from './McpServers'
 import { RepriseImport } from './RepriseImport'
-import { CopyText, Disclosure, EmptyState, StatusPill, Toggle, errorMessage, useAction, type ViewProps } from './ui'
+import { CopyText, Disclosure, EmptyState, StatusPill, Toggle, errorMessage, stamp, useAction, type ViewProps } from './ui'
 
-function GrokConfig({config}:{config:Bootstrap['grokBotMcpConfig']}) {
-  const {t} = useI18n()
-  const [bridge,setBridge] = useState(false)
-  const server = config.mcpServers.solum
-  const endpoint = new URL(server.url)
-  const localPort = endpoint.port
-  if (bridge) endpoint.port = '47822'
-  const url = endpoint.href
-  const client = bridge ? {mcpServers:{solum:{...server,url}}} : config
+function GrokConfig({data,refresh}:ViewProps) {
+  const {t,locale} = useI18n(), api = useApi()
+  const {busy,error,run} = useAction(refresh)
+  const config = data.grokBotMcpConfig, {command,seenAt} = data.grokBotBridge, bridge = data.settings.connections.tailscaleBridgeEnabled
 
   return <div className="space-y-3">
     <div className="flex items-center justify-between gap-2 border-t pt-3">
       {t('Tailscale SSH VM Bridge')}
-      <Toggle label={t('Tailscale SSH VM Bridge')} checked={bridge} onChange={setBridge}/>
+      <Toggle label={t('Tailscale SSH VM Bridge')} checked={bridge} disabled={!!busy} onChange={on=>void run('bridge',()=>api.updateSettings({connections:{tailscaleBridgeEnabled:on}}))}/>
     </div>
+    {error && <p role="alert">{error}</p>}
     {bridge && <>
       <p className="muted">{t('Run this on the VM with your Solum host’s Tailscale SSH address. Keep the tunnel open while Grok Bot uses it.')}</p>
-      <CopyText text={'ssh -N -L 127.0.0.1:47822:127.0.0.1:'+localPort+' user@solum-host'}/>
+      <CopyText text={command}/>
+      <p role="status">{seenAt ? t('An agent last asked through the bridge at {time}.',{time:stamp(seenAt,locale)}) : t('No agent has asked through the bridge since Solum started. Solum opens no tunnel itself, and sees the bridge only when it is used.')}</p>
     </>}
     <p className="muted">{t(bridge?'Forwarded MCP URL on the VM':'Local MCP URL')}</p>
-    <CopyText text={url}/>
+    <CopyText text={config.mcpServers.solum.url}/>
     <Disclosure title={t('MCP Connection Config')}>
-      <CopyText text={JSON.stringify(client,null,2)}/>
+      <CopyText text={JSON.stringify(config,null,2)}/>
     </Disclosure>
   </div>
 }
@@ -46,10 +43,10 @@ function McpServerCheckCard({defaultUrl}:{defaultUrl:string}) {
   const [error,setError] = useState('')
   async function submit(event:FormEvent) {
     event.preventDefault()
-    const endpoint = url.trim()
-    if (!endpoint) return
+    const address = url.trim()
+    if (!address) return
     setBusy(true); setError(''); setCheck(undefined)
-    try { setCheck((await api.checkMcp(endpoint)).check) }
+    try { setCheck((await api.checkMcp(address)).check) }
     catch (failure) { setError(errorMessage(failure)) }
     finally { setBusy(false) }
   }
@@ -78,7 +75,7 @@ function McpServerCheckCard({defaultUrl}:{defaultUrl:string}) {
 }
 
 export function ConnectionsView({data,refresh}:ViewProps) {
-  const {repriseStatus,agentServices,channels,grokBotMcpConfig} = data
+  const {repriseStatus,agentServices,channels} = data
   const {t,locale} = useI18n()
   return <>
     <div className="page">
@@ -103,7 +100,7 @@ export function ConnectionsView({data,refresh}:ViewProps) {
       <section className="space-y-3">
         <h2>{t('External Agents')}</h2>
         <div className="grid md:grid-cols-2 gap-4 items-start">
-          <McpServerCheckCard defaultUrl={grokBotMcpConfig.mcpServers.solum.url}/>
+          <McpServerCheckCard defaultUrl={endpoint+'/mcp'}/>
           {agentServices.map(service=><article className="card space-y-3" key={service.id}>
             <div className="flex items-center gap-2 flex-wrap">
               <Plug className="text-accent"/><h3>{service.name}</h3>
@@ -111,7 +108,7 @@ export function ConnectionsView({data,refresh}:ViewProps) {
               <span className="ml-auto"><StatusPill tone={service.connected?'success':'neutral'}>{t(service.connected?'Connected':'Disconnected')}</StatusPill></span>
             </div>
             <p>{said(service.description,NOTE_TEXTS,locale)}</p>
-            {service.id==='grok-bot' ? <GrokConfig config={grokBotMcpConfig}/> : <p className="muted">{said(service.configHint,NOTE_TEXTS,locale)}</p>}
+            {service.id==='grok-bot' ? <GrokConfig data={data} refresh={refresh}/> : <p className="muted">{said(service.configHint,NOTE_TEXTS,locale)}</p>}
           </article>)}
         </div>
       </section>
