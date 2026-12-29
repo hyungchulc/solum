@@ -28,6 +28,8 @@ const fixture = () => ({
 }) as unknown as Bootstrap
 beforeEach(() => {
   stored=structuredClone(DEFAULT_SOLUM_SETTINGS)
+  // First-run Setup now owns the whole window, so these workspace tests start after setup was finished.
+  stored.general.onboardingCompleted=true
   window.matchMedia=vi.fn(()=>Object.assign(new EventTarget(),{matches:false})) as unknown as typeof window.matchMedia
   HTMLDialogElement.prototype.showModal=function(){this.open=true}
   HTMLDialogElement.prototype.close=function(){this.open=false}
