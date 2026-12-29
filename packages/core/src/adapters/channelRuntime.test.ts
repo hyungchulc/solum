@@ -116,3 +116,20 @@ it("lets a messenger that cannot be reached rest, longer each time, until it ans
   mine.connector.receive = async () => { asked++; throw new ChannelError("refused"); };
   expect(await minutes(1)).toBe(12);
 });
+
+it("answers everything that was written over hours while Solum was closed, and still pauses for as many within minutes", async () => {
+  const mine = service(true), runtime = new ChannelRuntime(db, async ({ text }) => ({ reply: `Answer to ${text}` }), { imessage: () => mine.connector }, () => now), check = () => runtime.run(new AbortController().signal);
+  await runtime.connect("imessage", { url: "", password: "x" }, "chat", [PERSON]);
+  for (let i = 0; i < 20; i++) { now += 20 * 60_000; mine.ask(); }
+  now += 60_000;
+  await check();
+  expect(mine.sent).toHaveLength(20);
+  expect(runtime.status("imessage").problem).toBeUndefined();
+  // They do not count for what is written now either.
+  mine.ask();
+  await check();
+  expect(mine.sent).toHaveLength(21);
+  for (let i = 0; i < 12; i++) mine.ask();
+  await check();
+  expect(runtime.status("imessage").problem).toContain("so it has paused");
+});
