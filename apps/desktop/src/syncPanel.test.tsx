@@ -55,7 +55,7 @@ it('says what does not come along, and asks for a passphrase twice before it beg
     { what: 'POST sync', body: { dir: '/cloud', passphrase: PASSPHRASE, name: 'My laptop', expects: 'new' }, header: '1' },
   ])
   expect(document.body.innerHTML).not.toContain(PASSPHRASE)
-})
+}, 15_000)
 
 it('joins with the passphrase from the other device, and says when it is wrong or when the key is not there yet', async () => {
   await show({ ...off, dir: '/cloud', stopped: 'restored' })

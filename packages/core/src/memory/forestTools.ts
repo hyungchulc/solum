@@ -7,6 +7,7 @@ import { dirname, join, posix } from "node:path";
 import { told } from "../texts.js";
 import { ForestError } from "./agentForest.js";
 import { isPage, LANES, LAYERS } from "./forestCopy.js";
+import type { PrivateCover } from "../privacy/privateMode.js";
 import type { ToolServer } from "../models/providers.js";
 
 export const PASSES = ["daily", "filing", "upkeep"] as const;
@@ -72,6 +73,8 @@ export interface ToolsOptions {
   withheld(text: string): boolean;
   /** Called with everything that goes to the model, right before that. When it throws, nothing goes. */
   going(name: string, text: string): void;
+  /** Private mode, when the model is not on this computer: what goes to it is without personal data, and what it writes has it again. */
+  cover?(): Pick<PrivateCover, "hide" | "showIn"> | undefined;
   /** Called before each call. When it throws, the pass is over. */
   check(): void;
   /** Ends the pass. */
@@ -116,7 +119,7 @@ export class ForestTools {
       if (this.closed || this.over.signal.aborted) throw new Refused("This pass is over.");
       if (++this.calls > MAX_CALLS) throw told(ForestError, "The pass did not come to an end after {count} calls.", { count: MAX_CALLS });
       this.options.check();
-      answer = await this.run(name, input);
+      answer = await this.run(name, (this.options.cover?.()?.showIn(input) ?? input) as Record<string, unknown>);
       // The command may have waited. Who keeps the forest, the yes and the budget are looked at again right here, after the wait and
       // before any of the answer is given to the model: when the pass is no longer the one it was, nothing of it goes out.
       if (this.closed || this.over.signal.aborted) throw new Refused("This pass is over.");
@@ -126,6 +129,7 @@ export class ForestTools {
       answer = { about: name, text: say(error), failed: true };
     }
     try {
+      answer.text = this.options.cover?.()?.hide(answer.text) ?? answer.text;
       this.options.going(answer.about, answer.text);
     } catch (error) {
       this.options.stop(error);

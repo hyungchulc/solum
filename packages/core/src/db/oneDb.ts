@@ -21,7 +21,7 @@ import { noteBookmark, noteEdit, TRASH_SCHEMA } from "./recordTrash.js";
 import { rememberBackupFolder } from "./backupFolderPointer.js";
 import { holds } from "./searchIndex.js";
 import { pinWorkspaceIdentity } from "./workspaceIdentity.js";
-import { isBusyError, scrubDatabase, type ScrubResult } from "./scrub.js";
+import { isBusyError, scrubDatabase, scrubInThread, ScrubLater, type SCRUB_WAITS, type ScrubResult } from "./scrub.js";
 
 // One row, marked in the same transaction as a permanent delete. The generation grows with every mark and the row is
 // kept after a scrub with `pending = 0`, so a generation number is never reused: an older scrub that finishes late cannot
@@ -39,6 +39,11 @@ export interface OneDbOptions {
   workspaceDir: string;
   /** Defaults to `<workspaceDir>/solum.db`. */
   dbPath?: string;
+  /**
+   * For a process that others wait for: a scrub runs in a thread of its own, once nobody has written for a moment. What writes for
+   * somebody goes through `writing`.
+   */
+  scrubLater?: typeof SCRUB_WAITS;
 }
 
 export interface CreateRecordInput {
@@ -638,6 +643,15 @@ export class OneDb {
   readonly rights: DatabaseRights = "private";
   private readonly persistent: boolean;
   private transactionDepth = 0;
+  private readonly later: ScrubLater | undefined;
+  private closed = false;
+  /**
+   * While a scrub runs in its own thread, which has the database for itself for up to a few seconds. SQLite holds up the whole thread
+   * of who writes then, so everything that can wait awaits this before it writes. It never fails.
+   */
+  scrubbing: Promise<unknown> | undefined;
+  /** What `writing` has under way, and when the last of it ended. */
+  private readonly writes = { open: 0, endedAt: 0 };
 
   constructor(options: OneDbOptions) {
     this.workspaceDir = resolve(options.workspaceDir);
@@ -648,6 +662,7 @@ export class OneDb {
       mkdirSync(dirname(this.dbPath), { recursive: true, mode: 0o700 });
       this.rights = restrict(this.dbPath);
     }
+    if (this.persistent && options.scrubLater) this.later = new ScrubLater(() => this.finishScrub(), () => (this.writes.open ? 0 : Date.now() - this.writes.endedAt), options.scrubLater);
     this.sqlite = new DatabaseSync(this.dbPath);
     this.sqlite.function("nfc", { deterministic: true }, (text) => (typeof text === "string" ? text.normalize("NFC") : text));
     this.sqlite.exec(
@@ -681,6 +696,8 @@ export class OneDb {
   }
 
   close(): void {
+    this.closed = true;
+    this.later?.stop();
     this.sqlite.close();
   }
 
@@ -711,11 +728,72 @@ export class OneDb {
     return this.transactionDepth > 0 || (this.sqlite as { isTransaction?: boolean }).isTransaction === true;
   }
 
-  /** Runs the scrub if one is marked. Returns at once when nothing was deleted for good. */
+  /** Runs the scrub if one is marked, or has it run soon (`scrubLater`). Returns at once when nothing was deleted for good. */
   flushScrub(): ScrubResult {
     if (this.scrubGeneration() === null) return { scrubbed: true };
     if (this.inTransaction()) return { scrubbed: false, deferred: "transaction" };
-    return this.scrubNow();
+    if (!this.later) return this.scrubNow();
+    this.cutLog();
+    this.later.ask();
+    return { scrubbed: false, deferred: "later" };
+  }
+
+  /** Runs what may write, after a scrub that has the database now. The next one waits until this is over, for a while. */
+  async writing<T>(run: () => Promise<T>): Promise<T> {
+    this.writes.open++;
+    try {
+      await this.scrubbing;
+      return await run();
+    } finally {
+      this.writes.open--;
+      this.writes.endedAt = Date.now();
+    }
+  }
+
+  /** Runs a marked scrub now, and waits for it. With `scrubLater` everything else goes on meanwhile. */
+  async finishScrub(): Promise<ScrubResult> {
+    if (!this.later) return this.flushScrub();
+    while (this.scrubbing) await this.scrubbing;
+    const generation = this.closed ? null : this.scrubGeneration();
+    if (generation === null) return { scrubbed: true };
+    if (this.inTransaction()) return { scrubbed: false, deferred: "transaction" };
+    this.later.stop();
+    // Who writes all the same waits until it is over, as with a scrub in this thread, instead of failing after a few seconds.
+    const timeout = this.setTimeout(60_000);
+    const running = scrubInThread(this.sqlite, this.dbPath).finally(() => {
+      this.scrubbing = undefined;
+      if (!this.closed) this.setTimeout(timeout);
+    });
+    this.scrubbing = running.catch(() => {});
+    let result = await running;
+    // The database was closed meanwhile. The mark stays, and the next start does it again.
+    if (this.closed) return { scrubbed: false, deferred: "busy" };
+    if (result.scrubbed) result = this.clearMark(generation, result);
+    this.later.ended(result);
+    return result;
+  }
+
+  /** Returns what it was. */
+  private setTimeout(ms: number): number {
+    const { timeout } = this.sqlite.prepare("PRAGMA busy_timeout").get() as { timeout: number };
+    this.sqlite.exec(`PRAGMA busy_timeout = ${ms}`);
+    return timeout;
+  }
+
+  /**
+   * Copies the pages in which the deleted text is overwritten into the database and empties the log, which has it as it was. This
+   * takes milliseconds, so it does not wait for the scrub. When somebody else has the database, the scrub does this too.
+   */
+  private cutLog(): void {
+    if (this.scrubbing) return;
+    const timeout = this.setTimeout(0);
+    try {
+      this.sqlite.prepare("PRAGMA wal_checkpoint(TRUNCATE)").get();
+    } catch (error) {
+      if (!isBusyError(error)) throw error;
+    } finally {
+      this.setTimeout(timeout);
+    }
   }
 
   /**
@@ -730,7 +808,10 @@ export class OneDb {
     const generation = this.scrubGeneration();
     if (generation === null) return { scrubbed: true };
     const result = this.runScrub();
-    if (!result.scrubbed) return result;
+    return result.scrubbed ? this.clearMark(generation, result) : result;
+  }
+
+  private clearMark(generation: number, result: ScrubResult): ScrubResult {
     let cleared: number;
     try {
       cleared = Number(this.sqlite.prepare("UPDATE scrub_state SET pending = 0 WHERE id = 1 AND generation = ? AND pending = 1").run(generation).changes);

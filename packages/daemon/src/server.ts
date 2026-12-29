@@ -2,10 +2,11 @@
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
-import { startChannels, startChatQueue, startSync, startScheduler } from "@solum/core";
+import { startCalendars, startChannels, startChatQueue, startSync, startScheduler } from "@solum/core";
 import { createSolumContext, createSolumServer, isTrustedLocalHttpRequest, type SolumContext } from "./app.js";
 import { acquireDaemonWorkspace } from "./daemonOwnership.js";
 import { allowManagedHttp, announceManagedReady, readManagedLaunch, type ManagedLaunch } from "./managedLaunch.js";
+import { withProgramFolders } from "./programFolders.js";
 
 const port = Number(process.env.SOLUM_PORT) || 47821;
 // Own the port before constructing a database, applying a restore, loading
@@ -27,6 +28,7 @@ let release: (() => void) | undefined;
 let stopScheduler = async () => {};
 let stopChannels = async () => {};
 let stopChatQueue = async () => {};
+let stopCalendars = async () => {};
 let stopSync = async () => {};
 let stopping = false;
 let ready = false;
@@ -53,10 +55,11 @@ function shutdown() {
   if (shuttingDown) return;
   clearTimeout(startupDeadline);
   shuttingDown = true;
+  ctx?.closing?.abort();
   ctx?.appPlugins.close();
   // Stop accepting/writing new work. Keep the lease until existing work is
   // drained and the database is closed; a crash releases it automatically.
-  const stopped = Promise.all([stopScheduler(), stopChannels(), stopChatQueue(), stopSync(), ctx?.repriseImport.close(), ctx?.dataExport.close(), ctx?.mcpServers.close(), ctx?.inboxServer.close(), ctx?.deviceServer.close()]);
+  const stopped = Promise.all([stopScheduler(), stopChannels(), stopChatQueue(), stopSync(), stopCalendars(), ctx?.repriseImport.close(), ctx?.dataExport.close(), ctx?.mcpServers.close(), ctx?.modelDownloads.close(), ctx?.inboxServer.close(), ctx?.mcpListeners.close(), ctx?.deviceServer.close()]);
   const deadline = setTimeout(() => exitDaemon(1), 3000);
   deadline.unref();
   server.close(async () => {
@@ -79,6 +82,8 @@ process.once("SIGTERM", shutdown);
 
 try {
   managed = await readManagedLaunch();
+  // The app gives a short PATH, without what a version manager such as nvm adds in a terminal. Models, tools and `forest` are searched there.
+  if (managed) process.env.PATH = withProgramFolders(process.env.PATH, os.homedir());
   if (stopping) exitDaemon(1);
   await new Promise<void>((resolve, reject) => {
     server.once("error", reject);
@@ -98,11 +103,13 @@ try {
     // A workspace that waits for the owner's recovery choice has no scheduler, channel, chat queue or inbox server to start.
     if (!ctx.recoveryOnly) {
       stopScheduler = startScheduler(ctx.scheduler, async () => {
+        await ctx!.db.scrubbing;
         await ctx!.followSettings();
         return ctx!.memoryHub.unavailableDir() ? null : ctx!.memoryHub;
       });
       stopChannels = startChannels(ctx.channels);
       stopChatQueue = startChatQueue(ctx.chatQueue);
+      stopCalendars = startCalendars(ctx.calendars);
       stopSync = startSync(ctx.sync);
       // Only when the user has opened it.
       void ctx.inboxServer.start();

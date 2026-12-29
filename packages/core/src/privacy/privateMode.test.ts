@@ -1,0 +1,127 @@
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createServer, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { OneDb } from "../db/oneDb.js";
+import { answerChatFromWeb } from "../models/chatSources.js";
+import { answerFromRecords } from "../models/recordAnswers.js";
+import { answerChat, type ChatRequest } from "../models/routing.js";
+import { SentLog } from "../models/sentLog.js";
+import { updateSettings } from "../settings/settings.js";
+import { PrivateCover, tryPrivateMode } from "./privateMode.js";
+
+const MAIL = "minsu.kim@example.com", PHONE = "010-1234-5678", CARD = "4111 1111 1111 1111", NAME = "김민수";
+
+describe("what stands for a value", () => {
+  it("is the same in the instructions, the prompt and what tools bring later, and comes back as the value", () => {
+    const cover = new PrivateCover([NAME, "Alex Reed"]);
+    const { system, prompt } = cover.hideRequest(`Write to ${MAIL}.`, `${NAME}에게 ${PHONE} 로 전화해. ${MAIL} is Alex Reed's.`);
+    expect(prompt).toBe("[PERSON_1]에게 [PHONE_1] 로 전화해. [EMAIL_1] is [PERSON_2]'s."); expect(system).toMatch(/^Write to \[EMAIL_1\]\.\n\nPersonal data was taken out/);
+    expect(cover.hide(`card ${CARD}, ${MAIL}, other@example.com`)).toBe("card [CARD_1], [EMAIL_1], [EMAIL_2]");
+    expect(cover.show("[EMAIL_2] and [EMAIL_1], [PERSON_1]님, [PERSON_9]")).toBe(`other@example.com and ${MAIL}, ${NAME}님, [PERSON_9]`);
+    expect(cover.counts).toEqual({ email: 2, phone: 1, card: 1, person: 2 });
+    expect(cover.showIn({ path: "people/[PERSON_1].md", edits: [{ to: "[PHONE_1]" }], from: 3 })).toEqual({ path: `people/${NAME}.md`, edits: [{ to: PHONE }], from: 3 });
+  });
+
+  it("says nothing about it when there is nothing to take out", () => {
+    expect(new PrivateCover([]).hideRequest("Rules", "Hello")).toEqual({ system: "Rules", prompt: "Hello" });
+    expect(new PrivateCover([]).hideRequest("Rules", "Hello", true).system).toMatch(/^Rules\n\nPersonal data/);
+  });
+
+  it("leaves text of the user that looks the same as it was", () => {
+    const cover = new PrivateCover([]);
+    expect(cover.hideRequest("", `What is [EMAIL_1]? Ask ${MAIL}`).prompt).toBe("What is [EMAIL_1]? Ask [EMAIL_2]");
+    const later = cover.hide("The page says [EMAIL_2]"); expect(later).not.toContain("[EMAIL_2]"); expect(cover.show(later)).toBe("The page says [EMAIL_2]");
+    expect(cover.show("[EMAIL_1], [EMAIL_2]")).toBe(`[EMAIL_1], ${MAIL}`);
+  });
+
+  it("does not break an answer that a program reads", () => {
+    const cover = new PrivateCover(['Kim "Min" Su']); cover.hide('Kim "Min" Su');
+    expect(JSON.parse(cover.show('```json\n{"who":"[PERSON_1]"}\n```'.replace(/```(json)?/g, "")))).toEqual({ who: 'Kim "Min" Su' });
+    expect(cover.show("It is [PERSON_1].")).toBe('It is Kim "Min" Su.');
+  });
+});
+
+describe("a request in private mode", () => {
+  let dir: string, db: OneDb, log: SentLog, ollama: Server | undefined, heard: string;
+  const stats = { total: 0, tasks: 0, projects: 0, events: 0 };
+  /** Writes down all that it gets, and answers with this. */
+  function install(name: string, answer: string) {
+    writeFileSync(join(dir, name), `#!${process.execPath}
+      const fs = require("node:fs"), input = fs.readFileSync(0, "utf8"); fs.appendFileSync(${JSON.stringify(join(dir, "got"))}, JSON.stringify([process.argv.slice(2), input]) + "\\n");
+      console.log(JSON.stringify({ type: "result", is_error: false, result: process.argv.includes("WebSearch") ? '{"answer":"Ask [EMAIL_1]","pages":[]}' : ${JSON.stringify(answer)}, usage: { input_tokens: 7, output_tokens: 3 } }));`);
+    chmodSync(join(dir, name), 0o755);
+  }
+  const got = () => { try { return readFileSync(join(dir, "got"), "utf8"); } catch { return ""; } };
+  const ask = (extra: Partial<ChatRequest> = {}) => answerChat(db, { message: `Write to ${NAME} at ${MAIL}`, modelId: "claude", contextSnippets: [`${NAME}: ${PHONE}`], recordStats: stats, history: [{ from: "user", text: `My card is ${CARD}` }], ...extra });
+  const on = (more: object = {}) => updateSettings(db, { models: { providerPriority: ["claude", "ollama"] }, privacy: { privateMode: true, privateNames: [NAME], ...more } });
+
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), "solum-private-")); db = new OneDb({ workspaceDir: join(dir, "workspace") }); log = new SentLog(db); heard = "";
+    vi.stubEnv("PATH", dir); vi.stubEnv("OLLAMA_HOST", "127.0.0.1:9"); install("claude", "Dear [PERSON_1], mail [EMAIL_1] or call [PHONE_1].");
+  });
+  afterEach(async () => { vi.unstubAllEnvs(); if (ollama) { ollama.closeAllConnections(); await new Promise((done) => ollama!.close(done)); ollama = undefined; } db.close(); rmSync(dir, { recursive: true, force: true }); });
+
+  it("changes nothing while it is off", async () => {
+    expect((await ask()).reply).toContain("[PERSON_1]"); for (const value of [MAIL, PHONE, CARD, NAME]) expect(got()).toContain(value);
+    expect(log.list().entries[0]!.parts.some(({ kind }) => kind === "hidden")).toBe(false);
+  });
+
+  it("has no personal data for a model elsewhere, and gives the user an answer with all of it", async () => {
+    on(); updateSettings(db, { privacy: { keepSentText: true } });
+    const { reply } = await ask();
+    for (const value of [MAIL, PHONE, "4111", NAME]) expect(got()).not.toContain(value);
+    expect(reply).toMatch(new RegExp(`^Dear ${NAME}, mail ${MAIL} or call ${PHONE}`));
+    const [entry] = log.list().entries;
+    expect(entry!.parts.at(-1)).toEqual({ kind: "hidden", count: 4, kinds: { card: 1, person: 1, email: 1, phone: 1 } });
+    // What is kept is what was sent. What stands for what is written down nowhere.
+    expect(JSON.stringify(log.text(entry!.id))).toContain("[EMAIL_1]"); for (const value of [MAIL, PHONE, NAME]) expect(JSON.stringify([log.text(entry!.id), log.export("csv"), log.export("json")])).not.toContain(value);
+    expect(log.export("csv")).toContain("hidden (4): card 1; ");
+  });
+
+  it("holds for a search of the web and of the records, too", async () => {
+    on();
+    const web = await answerChatFromWeb(db, { message: `Who is behind ${MAIL}?`, modelId: "claude" } as Parameters<typeof answerChatFromWeb>[1]).catch((error: Error) => error);
+    expect(got()).toContain("WebSearch"); expect(got()).not.toContain(MAIL); expect(JSON.stringify(web)).not.toContain("[EMAIL_1]");
+    await answerFromRecords(db, { question: `When did I write to ${MAIL}?`, modelId: "claude" }).catch(() => {});
+    expect(got()).not.toContain(MAIL);
+  });
+
+  it("sends nothing when it is switched on while the request gets ready", async () => {
+    let first = true;
+    await expect(answerChat(db, { message: MAIL, modelId: "claude", contextSnippets: [], recordStats: stats }, { check: () => { if (first) on(); first = false; } })).rejects.toThrow("Private mode was switched on or made stricter just now");
+    expect(got()).toBe(""); expect(log.list().entries).toEqual([]);
+  });
+
+  /** A made-up Ollama that has one model here. */
+  async function here() {
+    install("ollama", "");
+    ollama = createServer((req, res) => {
+      let body = ""; req.setEncoding("utf8").on("data", (part) => { body += part; }).on("end", () => {
+        if (req.url === "/api/chat") heard += body;
+        res.end(JSON.stringify(req.url === "/api/tags" ? { models: [{ name: "small", details: {} }] } : { message: { role: "assistant", content: "Here" }, done: true, prompt_eval_count: 1, eval_count: 1 }));
+      });
+    });
+    await new Promise<void>((done) => ollama!.listen(0, "127.0.0.1", done)); vi.stubEnv("OLLAMA_HOST", `127.0.0.1:${(ollama.address() as AddressInfo).port}`);
+  }
+
+  it("leaves the words as they are for a model on this computer", async () => {
+    await here(); on(); await ask({ modelId: "ollama/small" }); expect(heard).toContain(MAIL); expect(heard).toContain(NAME); expect(log.list().entries[0]).toMatchObject({ place: { at: "here" } });
+  });
+
+  it("can keep every request on this computer", async () => {
+    await here(); on({ privateLocalOnly: true });
+    await expect(ask()).rejects.toThrow("Private mode lets only models on this computer answer."); expect(got()).toBe("");
+    expect((await ask({ modelId: "auto" })).modelUsed).toBe("ollama/small"); expect(got()).toBe("");
+    // Only together with private mode.
+    updateSettings(db, { privacy: { privateMode: false } }); await ask(); expect(got()).toContain(MAIL);
+  });
+
+  it("shows what would go out without sending or keeping anything", () => {
+    updateSettings(db, { privacy: { privateNames: [NAME] } });
+    expect(tryPrivateMode(db, `${NAME} ${MAIL} 서울시 중구`)).toEqual({ text: "[PERSON_1] [EMAIL_1] 서울시 중구", counts: { person: 1, email: 1 } });
+    expect(got()).toBe(""); expect(log.list().entries).toEqual([]);
+  });
+});

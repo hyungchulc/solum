@@ -48,6 +48,51 @@ async function ok(method: string, route: string, body?: unknown, headers?: Recor
 
 const rpc = (method: string, params?: unknown) => ok("POST", "/mcp", { jsonrpc: "2.0", id: 1, method, params });
 const tool = (name: string, args: unknown = {}) => rpc("tools/call", { name, arguments: args });
+/** An agent asks for a change, the user says yes, and the agent asks what became of it. */
+async function allowed(name: string, args: object) {
+  expect((await tool(name, args)).result.structuredContent.status).toBe("waiting");
+  const [{ id, digest }] = (await ok("GET", "/api/agent-asks")).asks;
+  await ok("POST", `/api/agent-asks/${id}`, { answer: "once", digest }, { "X-Solum-Request": "1" });
+  return tool(name, args);
+}
+
+describe("deleting for good", () => {
+  it("answers at once, and goes on answering while the database is compacted. What writes waits for it", async () => {
+    const { conversation } = await ok("POST", "/api/chat", { message: "Say hello to SYNTHETIC_CHAT_MARKER", modelId: "solum-local" });
+    const other = await ok("POST", "/api/chat", { message: "Say hello", modelId: "solum-local" });
+    const shown = ["/health", "/api/bootstrap", "/api/activity", "/api/settings", "/api/records?limit=5", "/api/dashboards", "/api/timeline", "/api/scheduler", "/api/usage", "/api/tray-status",
+      "/api/conversations", `/api/conversations/${other.conversation.id}`, "/api/memory/search?q=hello", "/api/memory/timeline", "/api/memory/status"];
+    // Some make their table when they are asked for the first time.
+    for (const route of shown) await ask(route);
+    const version = () => ctx.db.sqlite.prepare("PRAGMA schema_version").get()!.schema_version as number, before = version();
+    await ok("DELETE", `/api/conversations/${conversation.id}`);
+    expect(version()).toBe(before);
+    expect(ctx.db.hasPendingScrub).toBe(true);
+
+    // The other thread has the database for itself.
+    let release = () => {};
+    ctx.db.scrubbing = new Promise<void>((resolve) => { release = resolve; });
+    const thread = new DatabaseSync(ctx.db.dbPath);
+    thread.exec("BEGIN IMMEDIATE");
+    let written = false;
+    const writes = Promise.all([
+      ok("PATCH", `/api/conversations/${other.conversation.id}`, { title: "Mine" }), rpc("tools/list"),
+    ]).then(() => { written = true; });
+    // One that wrote would fail with "database is locked".
+    ctx.db.sqlite.exec("PRAGMA busy_timeout = 0");
+    for (const route of shown) await ask(route);
+    expect(written).toBe(false);
+    thread.exec("ROLLBACK");
+    thread.close();
+    ctx.db.scrubbing = undefined;
+    release();
+    await writes;
+    expect(written).toBe(true);
+    expect(await ctx.db.finishScrub()).toMatchObject({ scrubbed: true });
+    expect(version()).toBe(before + 1);
+    for (const file of ["solum.db", "solum.db-wal"]) expect((await readFile(path.join(workspaceDir, file))).includes("SYNTHETIC_CHAT_MARKER")).toBe(false);
+  });
+});
 
 describe("server basics", () => {
   it("reports health and a full bootstrap snapshot", async () => {
@@ -1476,11 +1521,11 @@ describe("settings", () => {
     expect((await tool("memory_propose_write", { path: "02-ltm/a.md", layer: "ltm", content: "x" })).result.structuredContent.proposal.status).toBe("pending");
     expect((await tool("db_query", {})).result.isError).toBe(false);
     await ok("PATCH", "/api/settings", { privacy: { gateStrictness: "standard" } });
-    expect((await tool("db_create_record", { type: "task", title: "From agent" })).result.isError).toBe(false);
+    expect((await tool("db_create_record", { type: "task", title: "From agent" })).result.structuredContent.status).toBe("waiting");
   });
 
   it("lets agents change appearance only, and audits the rest", async () => {
-    const dark = await tool("settings_update", { patch: { appearance: { theme: "dark" } } });
+    const dark = await allowed("settings_update", { patch: { appearance: { theme: "dark" } } });
     expect(dark.result.structuredContent.settings.appearance.theme).toBe("dark");
     expect((await tool("settings_get", { section: "appearance" })).result.structuredContent.settings)
       .toEqual({ appearance: dark.result.structuredContent.settings.appearance });
@@ -1875,7 +1920,7 @@ describe("MCP", () => {
     expect((await tool("memory_timeline")).result.isError).toBe(false);
     expect((await tool("db_query", { type: "task" })).result.structuredContent.records.length).toBeGreaterThan(0);
     expect((await tool("scheduler_list")).result.structuredContent.jobs).toHaveLength(5);
-    expect((await tool("scheduler_run", { jobId: "brief" })).result.structuredContent.run.status).toBe("ok");
+    expect((await allowed("scheduler_run", { jobId: "brief" })).result.structuredContent.run.status).toBe("ok");
   });
 
   it("serves 2026-07-28 requests with server/discover and per-request _meta, and keeps the initialize handshake for older revisions", async () => {
@@ -1899,7 +1944,7 @@ describe("MCP", () => {
     };
     const discovered = await modern("server/discover", { _meta: meta });
     expect(discovered.result).toMatchObject({
-      resultType: "complete", supportedVersions: ["2026-07-28", "2025-06-18", "2025-03-26", "2024-11-05"], capabilities,
+      resultType: "complete", supportedVersions: ["2026-07-28", "2025-06-18", "2025-03-26", "2024-11-05"], capabilities: { ...capabilities, resources: { subscribe: true, listChanged: true } },
       _meta: { "io.modelcontextprotocol/serverInfo": serverInfo }, ttlMs: 0, cacheScope: "private",
     });
     // 2026-07-28 works without initialize or a session id, on both transports.
@@ -1957,7 +2002,7 @@ describe("MCP", () => {
     const check = await checkMcpServer(endpoint);
     expect(check).toMatchObject({
       ok: true, protocolVersion: "2026-07-28", server: { name: "solum", version: "0.1.0" },
-      capabilities: { tools: { listChanged: false }, resources: { subscribe: false, listChanged: false }, prompts: { listChanged: false } }, toolsTruncated: false,
+      capabilities: { tools: { listChanged: false }, resources: { subscribe: true, listChanged: true }, prompts: { listChanged: false } }, toolsTruncated: false,
     });
     expect(check.tools?.map(({ name }) => name)).toEqual(expect.arrayContaining(["memory_search", "timeline_window"]));
   });
@@ -2365,7 +2410,7 @@ describe("MCP", () => {
   });
 
   it("tags created records and stdio callers as agent_service", async () => {
-    const created = await tool("db_create_record", { type: "task", title: "From agent", provenance: "user_direct" });
+    const created = await allowed("db_create_record", { type: "task", title: "From agent", provenance: "user_direct" });
     expect(created.result.structuredContent.record.provenance).toBe("agent_service");
     const denied = await handleMcpRequest(
       { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "memory_commit_write", arguments: { proposalId: "none" } } },

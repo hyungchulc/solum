@@ -1,6 +1,6 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -50,7 +50,7 @@ afterEach(async () => {
 });
 
 async function call(method: string, route: string, body?: unknown) {
-  const response = await fetch(url + route, { method, headers: { "Content-Type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
+  const response = await fetch(url + route, { method, headers: { "Content-Type": "application/json", "X-Solum-Request": "1" }, body: body === undefined ? undefined : JSON.stringify(body) });
   return { status: response.status, data: await response.json() as any };
 }
 const NIGHTLY = "/api/scheduler/nightly_maintenance";
@@ -115,6 +115,19 @@ it.each([["is killed", "SIGKILL", "interrupted"], ["is asked to end", "SIGTERM",
   expect(asked()).toHaveLength(1);
 }, 40_000);
 
+it("does not start a job of an agent a second time when solumd is killed in the middle of it, and says that it is unclear", async () => {
+  await save(prompt); hold();
+  const wanted = async () => (await call("POST", "/mcp", { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "scheduler_run", arguments: { jobId: "nightly_maintenance", agent: "codex" } } })).data.result.structuredContent.status;
+  expect(await wanted()).toBe("waiting");
+  const { id, digest } = (await call("GET", "/api/agent-asks")).data.asks[0];
+  void call("POST", `/api/agent-asks/${id}`, { answer: "once", digest }).catch(() => {});
+  await vi.waitFor(() => expect(asked()).toHaveLength(1), { timeout: 5000 });
+  expect(await wanted()).toBe("doing");
+  await end("SIGKILL"); rmSync(join(bin, "hold")); await start();
+  expect([await wanted(), asked().length, (await call("GET", `${NIGHTLY}/runs`)).data.runs.length]).toEqual(["unclear", 1, 1]);
+  expect((await call("GET", "/api/agent-asks")).data).toMatchObject({ asks: [], unclear: [{ id, agent: "codex", job: { id: "nightly_maintenance" } }] });
+}, 40_000);
+
 it("asks nobody after a restore whom the user had taken off the list by then, and refuses an editor from before it", async () => {
   const folder = join(dir, "backups"), models = (providerPriority: string[]) => call("PATCH", "/api/settings", { models: { providerPriority } });
   mkdirSync(folder);
@@ -137,3 +150,32 @@ it("asks nobody after a restore whom the user had taken off the list by then, an
   expect((await call("POST", `${NIGHTLY}/run`)).data.run).toMatchObject({ status: "ok", steps: 1 });
   expect(asked()).toEqual([]);
 }, 40_000);
+
+it("leaves no half backup when solumd is quit or killed in the middle of one, and says that there is none", async () => {
+  const folder = join(dir, "backups"), pages = join(dir, "workspace", "memory-forest", "many"), job = "/api/scheduler/backup";
+  mkdirSync(folder); mkdirSync(pages, { recursive: true });
+  for (let i = 0; i < 3000; i++) writeFileSync(join(pages, `${i}.md`), `page ${i}`);
+  expect((await call("PATCH", "/api/settings", { advanced: { backupDir: folder } })).status).toBe(200);
+  expect((await call("POST", `${job}/toggle`, { enabled: true })).status).toBe(200);
+  const partial = () => readdirSync(folder).filter((name) => name.endsWith(".partial"));
+  const failed = async () => (await call("GET", "/api/notices")).data.notices.filter(({ kind, job }: any) => kind === "job_failed" && job.id === "backup").map(({ summary }: any) => summary);
+  const cut = async (signal: NodeJS.Signals) => {
+    const run = call("POST", `${job}/run`).catch(() => undefined);
+    await vi.waitFor(() => expect(partial().some((name) => existsSync(join(folder, name, "memory-forest")))).toBe(true), { timeout: 10_000, interval: 5 });
+    await end(signal);
+    await run;
+  };
+  await cut("SIGTERM");
+  expect(partial()).toEqual([]);
+  await start();
+  expect(await failed()).toEqual(["Solum was stopped in the middle of this run."]);
+  await cut("SIGKILL");
+  expect(partial()).toHaveLength(1);
+  // One of another computer stays, and is named.
+  const other = ".solum-backup-20300101-000000-0a1b2c3d.partial";
+  mkdirSync(join(folder, other));
+  await start();
+  expect(await failed()).toEqual(["Solum was stopped or could not go on in the middle of this run."]);
+  await vi.waitFor(() => expect(partial()).toEqual([other]), { timeout: 10_000 });
+  expect((await call("GET", "/api/backups")).data).toMatchObject({ backups: [], unfinished: [other] });
+}, 60_000);

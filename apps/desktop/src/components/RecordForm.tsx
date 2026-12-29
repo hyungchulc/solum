@@ -30,6 +30,19 @@ function later(value:string,days:number) {
   date.setDate(date.getDate()+days)
   return value.length===10?dayKey(date):date.toISOString()
 }
+const pieces=(text:string)=>text.split(',').map(piece=>piece.trim()).filter(Boolean)
+/** The tags in the field. One that the record had already can have a comma in it, from a file or from Notion, and stays whole. */
+function tagsIn(text:string,had:string[]) {
+  if(text===had.join(', ').trim()) return had
+  const all=pieces(text), whole=had.map(tag=>({tag,parts:pieces(tag)})).filter(({parts})=>parts.length>1).sort((a,b)=>b.parts.length-a.parts.length)
+  const tags=new Set<string>()
+  for(let i=0;i<all.length;) {
+    const one=whole.find(({parts})=>parts.every((part,n)=>part===all[i+n]))
+    tags.add(one?.tag??all[i]!)
+    i+=one?.parts.length??1
+  }
+  return [...tags]
+}
 const pickFields=(from:Seen,names:RecordField[])=>Object.fromEntries(names.map(name=>[name,from[name]])) as UpdateRecordInput
 
 export function RecordForm(props:Props) {
@@ -97,7 +110,7 @@ function Form({record,records,flagDirectives,close,open,refresh,restart}:Props &
     const title=value('title')
     if(!title) return
     const common={title,type,priority:value('priority') as OneDbRecord['priority'],
-      status:value('status') as RecordStatus,tags:[...new Set(value('tags').split(',').map(tag=>tag.trim()).filter(Boolean))]}
+      status:value('status') as RecordStatus,tags:tagsIn(value('tags'),record?.tags??[])}
     const day=value('day')
     const days=day&&initialDay?Math.round((dateOf(day).getTime()-dateOf(initialDay).getTime())/86_400_000):0
     const date=day===initialDay?initial:initial&&days?later(initial,days):day||undefined

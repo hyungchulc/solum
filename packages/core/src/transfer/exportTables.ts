@@ -3,6 +3,7 @@ import { ENCRYPTION_KEY } from "../backup/encryption.js";
 import { SECURE_SKIPS_KEY } from "../reprise/nativeCaptureWriter.js";
 import { GENERATION_KEY } from "../db/workspaceKey.js";
 import { FOREST_AGENT_KEY } from "../memory/forestAgent.js";
+import { MODEL_DOWNLOADS_KEY } from "../models/modelName.js";
 import { SYNC_KEY } from "../sync/folderSync.js";
 import { scrubSecrets } from "../security/scrubSecrets.js";
 
@@ -126,6 +127,11 @@ export const EXPORTED: Record<string, Kept> = {
     },
     not: "id secret_file last_check offs",
   },
+  // Calendars that are read. The address of a calendar can be its own key or name its owner, so only the host goes out.
+  calendar_accounts: { file: "calendar-accounts", plain: "id kind name host username created_at last_ok", flags: "enabled", not: "secret_file tries next_at problem" },
+  calendars: { file: "calendars", plain: "id account_id name synced_at", flags: "chosen", not: "href token" },
+  // Which event became which record.
+  calendar_events: { file: "calendar-events", plain: "calendar_id uid day record_id", flags: "gone", not: "href starts seen" },
   // A rating of an answer in a chat, and the fixed reason for a down vote. The hash that matches it to the answer stays.
   answer_feedback: { file: "answer-feedback", plain: "id conversation_id turn_id rating reason model task created_at updated_at", json: "rules", not: "answer_revision" },
   // Servers that the user installed for every CLI at once. `spec` holds the names of secrets, never a value of one.
@@ -147,6 +153,17 @@ export const EXPORTED: Record<string, Kept> = {
   inbox_notes: { file: "inbox-notes", plain: "number task_id claim_id at text", not: "note_key" },
   // The phones and other devices of the user, never the hash of a token.
   devices: { file: "paired-devices", plain: "id name paired_at last_seen_at", json: "may", not: "token_hash" },
+  // Of a workspace that a company shares: who is in it, who may read what, and the log. An import gives nobody a right.
+  team_people: { file: "team-people", plain: "id name created_at", flags: "active" },
+  team_identities: { file: "team-identities", plain: "channel external_id person_id verified_at" },
+  team_groups: { file: "team-groups", plain: "id name created_at" },
+  team_members: { file: "team-members", plain: "group_id person_id" },
+  team_sources: { file: "team-sources", plain: "id name system place created_at" },
+  team_entries: { file: "team-entries", plain: "id kind ref source_id asker_id agent created_at", flags: "own_list" },
+  team_made_from: { file: "team-made-from", plain: "entry_id from_id" },
+  team_access: { file: "team-access", plain: "object who", flags: "can_write" },
+  team_log: { file: "team-log", plain: "id at person_id channel agent held model", json: "tools" },
+  team_log_given: { file: "team-log-given", plain: "log_id entry_id" },
 };
 
 /** The settings have rows of their own kinds, so `exportAll` goes through them by name. */
@@ -159,6 +176,8 @@ export const LEFT_SETTINGS: ReadonlySet<string> = new Set([
   ENCRYPTION_KEY, GENERATION_KEY, "workspace.id", "search.indexVersion", SECURE_SKIPS_KEY,
   // Which CLIs extensions are written to, and the open doors for agents and for devices: state of Solum's own files and server, not a setting.
   "extensions.choices", "agentInbox.door", "devices.door",
+  // Models that Ollama is getting for Solum right now, or was when it was stopped.
+  MODEL_DOWNLOADS_KEY,
   // Where the sync folder is, and how far this device is with it.
   SYNC_KEY,
   // What the last startup database recovery did, shown once as a notice: Solum's own work, not a setting of the user.
@@ -178,10 +197,16 @@ export const LEFT_SETTINGS: ReadonlySet<string> = new Set([
 export const LEFT_TABLES: ReadonlySet<string> = new Set([
   "search_docs", "search_index", "search_pending", "memory_vectors", "deleted_files", "channel_messages", "channel_sent", "notices_seen",
   "scheduler_cursors", "scheduler_seen_memory", "scheduler_open_runs", "native_capture_policy", "permission_grants", "permission_audit",
+  // What agents have asked to change. It waits for an hour at most, and what the user allowed is where it was made.
+  "agent_asks",
   // Where Solum has written extension entries in files of other programs: paths of this computer and what it wrote, which the export never carries.
   "extension_places",
+  // What was last read of each file of a calendar: marks of its server, without a word of an event.
+  "calendar_files",
   // What each program last reported about its limits; it comes again with the next answer.
   "model_limits",
+  // What the system of a source said about somebody last. It is asked again with the next question.
+  "team_checks",
   // Where the overwrite of deleted rows stands, with the generation of the last mark: bookkeeping of the database itself.
   "scrub_state",
   // What sync knows of versions and devices, by ids. The records and chats themselves are above.

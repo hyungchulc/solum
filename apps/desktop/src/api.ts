@@ -31,13 +31,16 @@ import type { HarnessVersion } from '../../../packages/core/src/models/harness'
 import type { MemoryPageOutline } from '../../../packages/core/src/memory/links'
 import type { MemoryBacklink, ResolvedMemoryLink } from '../../../packages/core/src/memory/pages'
 import type { McpSignIn } from '../../../packages/core/src/adapters/mcpAccounts'
+import type { CalendarAccountInfo, NewCalendarAccount } from '../../../packages/core/src/calendar/calendars'
 import type { McpGrants, McpServerInfo, McpToolMode, NewMcpServer } from '../../../packages/core/src/adapters/mcpServers'
+import type { AgentAsk, UnclearAsk } from '../../../packages/core/src/security/agentAsks'
 import type { AppPluginInfo, AppPluginPreview } from '../../../packages/core/src/appPlugins/appPlugins'
 import type { PluginBlock, PluginField, PluginPermission, PluginView } from '../../../packages/core/src/appPlugins/sdk'
 import type { Permission, PermissionList, TakenBack } from '../../../packages/core/src/security/permissionCenter'
 import type { PermissionLogEntry } from '../../../packages/core/src/security/permissions'
 import type { SentEntry, SentFilter } from '../../../packages/core/src/models/sentLog'
-import type { ExtensionChoices, ExtensionPreview, ExtensionRequest as CoreExtensionRequest, ExtensionResult, ExtensionsState, ExtensionTarget, NewExtension, ShownDraft } from '../../../packages/core/src/extensions/extensions'
+import type { OutboundKind } from '../../../packages/core/src/privacy/outboundRedaction'
+import type { ExtensionChoices, ExtensionPreview, ExtensionRequest as CoreExtensionRequest, ExtensionResult, ExtensionsState, ExtensionTarget, NewExtension, ShownDraft, AddedEntry, TakenEntry } from '../../../packages/core/src/extensions/extensions'
 import type { SkillPreview, SkillRequest, SkillResult, SkillsState } from '../../../packages/core/src/extensions/skills'
 import type { SkillFinds, SkillSource } from '../../../packages/core/src/extensions/skillSources'
 import type { Device, DeviceDoor, WaitingDevice } from '../../../packages/core/src/adapters/devices'
@@ -60,24 +63,28 @@ import type { ImportSource } from '../../../packages/core/src/transfer/notes'
 import type { ExportedNotes } from '../../../packages/core/src/transfer/exportNotes'
 import type { ElsewhereMemory, ExportPlan, ExportState, LeftOut } from '../../../packages/core/src/transfer/exportAll'
 import type { Place, PlaceKind, PlaceList, RemovalStep } from '../../../packages/core/src/removal/places'
+import type { AddedList } from '../../../packages/core/src/removal/added'
 import type { SyncChoice, SyncConflict, SyncStart, SyncStatus } from '../../../packages/core/src/sync/folderSync'
 export type { SyncChoice, SyncConflict, SyncStatus }
 import type { ChatPreview, PlannedChat } from '../../../packages/core/src/transfer/chats'
 export type { Place, PlaceKind, RemovalStep }
 /** `mcp` is the address that the user may have given to other programs. */
-export type StoredPlaces = PlaceList & {mcp:string}
+export type StoredPlaces = PlaceList & {mcp:string; added:AddedList}
+export type { AddedEntry, TakenEntry }
 export type { ElsewhereMemory, ExportPlan, ExportState, LeftOut }
 export type { ChatPreview, PlannedChat, ExportedNotes, ImportOptions, ImportPreview, ImportResult, ImportSource }
 import type { ModelLimit } from '../../../packages/core/src/models/limits'
 import type { BudgetStatus, ModelCall, ModelUsageTotal } from '../../../packages/core/src/models/usage'
 import type { Language } from '../../../packages/core/src/languages'
+import type { LocalModel, LocalModels, ModelDownload } from '../../../packages/core/src/models/localModels'
 import type { LiveActivity } from '../../../packages/core/src/activity/liveActivity'
 import type { RepriseCaptureStatus } from '../../../packages/core/src/reprise/repriseCapture'
 import type { McpServerCheck } from '../../../packages/core/src/adapters/mcpClient'
 import type { SolumText } from '../../../packages/core/src/texts'
 
 export type * from '../../../packages/core/src/types'
-export type { Conversation, ConversationTurn, McpServerInfo, NewMcpServer, QueuedMessage, SentEntry, SentFilter, ToolCall, ToolStep }
+export type HiddenKind = OutboundKind
+export type { CalendarAccountInfo, Conversation, ConversationTurn, McpServerInfo, NewMcpServer, QueuedMessage, SentEntry, SentFilter, ToolCall, ToolStep }
 export type { LiveActivity } from '../../../packages/core/src/activity/liveActivity'
 export type { ForestAnswers, ForestPreview, KeeperPreview, PageChange, PassOffer, PassSettings }
 export type { AppPluginInfo, AppPluginPreview, PluginBlock, PluginField, PluginPermission, PluginView }
@@ -112,7 +119,7 @@ export type ExtensionRequest = Exclude<CoreExtensionRequest,{action:'install'}> 
 export interface ForestStatus {version:string|null; agent?:ForestAgentInfo; waiting?:number; keeper?:PassOffer['keeper']; unfinished?:string; kept?:string; problem?:{error:string; text?:SolumText}}
 export type { McpSignIn }
 export type { ChannelChat, ChannelLogin, CleanupPlan, CleanupResult, HarnessVersion, StorageAudit }
-export type { BackupSummary, Notice, NoticeList, SavedView, DoctorReport, RestoreStatus }
+export type { AgentAsk, BackupSummary, Notice, NoticeList, SavedView, DoctorReport, RestoreStatus, UnclearAsk }
 export type { RecordAnswer, RecordChange, RecordField, TrashItem, TrashList, RecordSearchFilters, RecordSearchHit, SavedSearch }
 export type { BudgetStatus, EvaluatedDashboard, McpServerCheck, ModelCall, ModelLimit, ModelUsageTotal, SignInCheck, UpdateRecordInput }
 
@@ -124,6 +131,8 @@ export interface Backups {
   encryption?: string
   /** Newest first. */
   backups: (BackupSummary | {name:string; problem:string; text?:SolumText})[]
+  /** Hidden folders of backups that were cut off, and that this workspace knows nothing about. */
+  unfinished?: string[]
 }
 
 /** Today and the days before it. The budget has a period of its own. */
@@ -302,6 +311,8 @@ export interface MemoryPageList {
   /** False when the memory does not give out its list. */
   listed:boolean
   pages:Pick<MemoryPageOutline,'path'|'title'|'layer'|'updatedAt'>[]
+  /** Pages and folders that are left out, because they cannot be read at the moment. */
+  unreadable?:string[]
   dailyNotes:{date:string;path:string;title:string}[]
   /** Where a new note of a day goes. */
   dailyFolder:string
@@ -334,6 +345,8 @@ export const api = {
   places: () => request<StoredPlaces>('removal'),
   /** Steps for the user. solumd does none of them, and refuses when something is in another place than the list says. */
   planRemoval: async(workspace:string,digest:string,ids:string[]) => (await post<{steps:RemovalStep[]}>('removal/plan',{workspace,digest,ids})).steps,
+  /** Takes out exactly what goes in the list with this digest, or nothing. It can start the commands of other programs. */
+  takeOutAdded: async(workspace:string,digest:string) => (await request<{taken:TakenEntry[]}>('removal/added','POST',{workspace,digest},undefined,ASKED)).taken,
   backups: () => request<Backups>('backups'),
   /** Only as the user saw it: encrypted with the passphrase that was set then, or without encryption. */
   createBackup: (encryption?:string) => post<{backup:NewBackup}>('backups',{encryption:encryption??''}),
@@ -363,9 +376,20 @@ export const api = {
   usage: (signal?: AbortSignal) => request<UsageReport>('usage', 'GET', undefined, signal),
   subscriptionQuotas: (signal?:AbortSignal) => request<QuotaStatus[]>('usage/subscription-quotas','POST',{},signal,ASKED),
   sent: (filter:SentFilter,before?:number) => request<{entries:SentEntry[];next?:number;names:string[]}>('sent?'+sentQuery(filter,before!==undefined&&{before:String(before)})),
+  /** Nothing is sent or kept. */
+  tryPrivateMode: (text:string) => request<{text:string;counts:Partial<Record<HiddenKind,number>>}>('private-mode/try','POST',{text}),
   sentText: (entry:string) => request<{text:Record<string,unknown>|null}>('sent/'+id(entry)+'/text'),
   exportSent: (format:'json'|'csv',filter:SentFilter) => request<{content:string}>('sent/export?'+sentQuery(filter,{format})),
   deleteSent: () => request<{removed:number}>('sent','DELETE'),
+  localModels: () => request<{local:LocalModels;downloads:ModelDownload[]}>('local-models'),
+  modelDownloads: async() => (await request<{downloads:ModelDownload[]}>('local-models/downloads')).downloads,
+  /** `host` is the other server that the user has allowed for this name. */
+  getModel: async(model:string,host:string|undefined,preview:{endpoint:string;generation:string;allowInitialPull:true}) => (await request<{download:ModelDownload}>('local-models/downloads','POST',{model,host,...preview},undefined,ASKED)).download,
+  goOnWithModel: async(which:string,bytes:number|null|undefined,revision:string) => (await request<{download:ModelDownload}>('local-models/downloads/'+id(which)+'/go-on','POST',{bytes,revision},undefined,ASKED)).download,
+  stopModel: async(which:string,revision:string) => (await request<{download:ModelDownload}>('local-models/downloads/'+id(which)+'/stop','POST',{revision},undefined,ASKED)).download,
+  forgetModel: async(which:string,revision:string) => (await request<{downloads:ModelDownload[]}>('local-models/downloads/'+id(which),'DELETE',{revision},undefined,ASKED)).downloads,
+  /** With what the user has seen of it, so that nothing else is removed. */
+  removeModel: async({name,digest,sizeBytes}:LocalModel,preview:{endpoint:string;generation:string}) => (await request<{local:LocalModels}>('local-models/remove','POST',{model:name,digest,sizeBytes,...preview},undefined,ASKED)).local,
   signIn: (model: string) => request<SignInCheck>('models/'+id(model)+'/sign-in','GET',undefined,undefined,ASKED),
   /** Looks for installed CLIs. Does not ask whether they are signed in. */
   onboarding: (signal?:AbortSignal) => request<{connections:OnboardingConnections}>('onboarding','GET',undefined,signal),
@@ -387,6 +411,11 @@ export const api = {
   permissionLog: (before?:number) => request<{entries:PermissionLogEntry[]; next?:number}>('permissions/log'+(before===undefined?'':'?before='+before)),
   /** Exactly these, as they were shown with their revision. One that has changed since, or could not be taken back, is in `failed`. */
   takeBackPermissions: (items:{id:string;revision:string}[]) => request<TakenBack>('permissions/revoke','POST',{items},undefined,ASKED),
+  agentAsks: () => request<{asks:AgentAsk[]; unclear:UnclearAsk[]}>('agent-asks'),
+  /** Counts only for exactly what was shown. A yes does it at once. */
+  answerAgentAsk: ({id:ask,digest}:AgentAsk,answer:'once'|'refuse') => request<{done:boolean; asks:AgentAsk[]; unclear:UnclearAsk[]}>('agent-asks/'+id(ask),'POST',{answer,digest},undefined,ASKED),
+  /** The user has looked at what a stop left unclear. */
+  clearAgentAsk: (ask:string) => request<{asks:AgentAsk[]; unclear:UnclearAsk[]}>('agent-asks/'+id(ask),'DELETE'),
   dropCall: (call:string) => request<{dropped:boolean}>('chat/calls/'+id(call),'DELETE'),
   extensions: () => request<{state:ExtensionsState}>('extensions'),
   chooseClis: (change:Partial<ExtensionChoices>) => request<{state:ExtensionsState}>('extensions','PATCH',change),
@@ -407,6 +436,13 @@ export const api = {
   checkSkill: (key:string) => request<{skill:string|null}>('skills/'+id(key)+'/check','POST',{},undefined,ASKED),
   takeSkill: (path:string) => request<{state:SkillsState}>('skills/take','POST',{path},undefined,ASKED),
   releaseSkill: (key:string,folder:SkillsState['folders'][number]['id']) => request<{state:SkillsState}>('skills/'+id(key)+'/places/'+folder,'DELETE'),
+  calendars: () => request<{accounts:CalendarAccountInfo[]}>('calendars'),
+  addCalendar: (account:NewCalendarAccount) => request<{account:CalendarAccountInfo}>('calendars','POST',account,undefined,ASKED),
+  changeCalendar: (key:string,change:{enabled:boolean}|{calendar:string;chosen:boolean}|{address:string}|{password:string}) => request<{account:CalendarAccountInfo}>('calendars/'+id(key),'PATCH',change,undefined,ASKED),
+  removeCalendar: (key:string,records:'keep'|'trash') => request<{removed:boolean}>('calendars/'+id(key)+'?records='+records,'DELETE',undefined,undefined,ASKED),
+  lookForCalendars: (key:string) => request<{account:CalendarAccountInfo}>('calendars/'+id(key)+'/look','POST',{},undefined,ASKED),
+  /** Answers at once, while it reads. */
+  syncCalendar: (key:string) => request<{account:CalendarAccountInfo}>('calendars/'+id(key)+'/sync','POST',{},undefined,ASKED),
   mcpServers: () => request<{servers:McpServerInfo[]; grants:McpGrants}>('mcp/servers'),
   addMcpServer: (server:NewMcpServer) => request<{server:McpServerInfo}>('mcp/servers','POST',server,undefined,ASKED),
   refreshMcpServer: (key:string) => request<{server:McpServerInfo}>('mcp/servers/'+id(key)+'/refresh','POST',{},undefined,ASKED),

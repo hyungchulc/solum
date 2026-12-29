@@ -215,6 +215,7 @@ export function MemoryPages({workspace,memory,requested,refresh}:{workspace:stri
       <div className="memory-browser" role="group" aria-label={t('Pages by layer')}>
         <input className="field" type="search" aria-label={t('Filter pages')} placeholder={t('Filter pages')} value={filter} onChange={event=>setFilter(event.target.value)}/>
         {list&&!list.listed && <p className="muted">{t('This memory does not list its pages. Open a page from search.')}</p>}
+        {!!list?.unreadable?.length && <p role="status" className="muted break-all">{t('These cannot be read at the moment, so they are missing here and in the search: {paths}',{paths:list.unreadable.slice(0,5).join(', ')+(list.unreadable.length>5?', …':'')})}</p>}
         {list?.listed&&!groups.length && <p className="muted">{t('No pages yet.')}</p>}
         {groups.map(({layer,pages})=>{
           const count = counts[layer]??PART

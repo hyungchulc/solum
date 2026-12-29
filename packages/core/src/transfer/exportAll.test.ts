@@ -4,6 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { McpServers } from "../adapters/mcpServers.js";
+import { Calendars } from "../calendar/calendars.js";
+import { DEFAULT_EXCLUSION_RULES } from "../security/ingestFilter.js";
 import { AgentInbox } from "../adapters/agentInbox.js";
 import { Devices } from "../adapters/devices.js";
 import { AppPlugins } from "../appPlugins/appPlugins.js";
@@ -24,7 +26,6 @@ import { PermissionStore } from "../security/permissions.js";
 import { SentLog } from "../models/sentLog.js";
 import { UsageLog } from "../models/usage.js";
 import { Notices } from "../notices.js";
-import { moveOldSettings } from "../settings/settings.js";
 import { NativeCaptureWriter } from "../reprise/nativeCaptureWriter.js";
 import { CapturePictures } from "../timeline/pictureStorage.js";
 import { SchedulerEngine } from "../scheduler/scheduler.js";
@@ -38,7 +39,9 @@ import { createBackup } from "../backup/backup.js";
 import { encryptBackups } from "../backup/encryption.js";
 import { workspaceKey } from "../db/workspaceKey.js";
 import { updateSettings } from "../settings/settings.js";
+import { Team } from "../team/team.js";
 import { exportAll, planExport, type ExportOptions, type ExportSummary } from "./exportAll.js";
+import { AgentAsks } from "../security/agentAsks.js";
 import { decided, EXPORTED, isInternal, LEFT_SETTINGS, LEFT_TABLES, OTHER_SETTINGS, SETTINGS_TABLE } from "./exportTables.js";
 import { previewImport } from "./importNotes.js";
 
@@ -69,14 +72,13 @@ const put = (path: string, content: string) => { mkdirSync(join(path, ".."), { r
 /** Makes every table that Solum has. */
 async function everything() {
   await new SchedulerEngine(db).init();
-  moveOldSettings(db);
   new Notices(db, hub); new VectorIndex(db, async () => []); new NativeCaptureWriter(db, () => true); new CapturePictures(db);
-  new AgentInbox(db); new Devices(db); new AppPlugins(db); new AnswerFeedbackStore(db); new LimitLog(db); new FolderSync(db); new TaskAdmissions(db);
+  new AgentInbox(db); new Devices(db); new AppPlugins(db); new AnswerFeedbackStore(db); new LimitLog(db); new FolderSync(db); new TaskAdmissions(db); new Calendars(db, () => DEFAULT_EXCLUSION_RULES); Team.setUp(db, hub);
   const extensions = new Extensions(db, { home: workspace, env: {} }, () => ({ list: () => [], add: async () => { throw new Error("not used"); }, remove: () => false }));
   new Skills(db, { home: workspace, env: {} }, new SkillSources(workspace), () => extensions.choices());
   return {
     chats: new Conversations(db), usage: new UsageLog(db), sent: new SentLog(db), rules: new Harness(db), views: new SavedViews(db), search: new RecordSearch(db), servers: new McpServers(db),
-    profiles: new ProjectProfileStore(db), permissions: new PermissionStore(db),
+    profiles: new ProjectProfileStore(db), permissions: new PermissionStore(db), asks: new AgentAsks(db),
   };
 }
 const turn = (message: string, reply: string, more = {}) => ({ message, reply, modelUsed: "claude", onDevice: false, context: [], files: [], ...more });
@@ -96,8 +98,8 @@ describe("what somebody has decided about", () => {
     const sources = [join(import.meta.dirname, ".."), join(import.meta.dirname, "../../../daemon/src")]
       .flatMap((root) => files(root).filter((path) => path.endsWith(".ts") && !/\.test\.ts$|testVault/.test(path)).map((path) => readFileSync(join(root, path), "utf8")));
     const made = sources.flatMap((source) => [...source.matchAll(/CREATE (?:VIRTUAL )?TABLE (?:IF NOT EXISTS )?([a-z_]+)/g)].map((found) => found[1]!));
-    // solum_keyring_lock is in a lock database of its own beside a keyring index, never in One DB.
-    expect([...new Set(made)].filter((name) => name !== "solum_keyring_lock").sort()).toEqual(known.sort());
+    // solum_keyring_lock is in a lock database of its own beside a keyring index, and unfinished_backup in one in `locks`. Neither is in One DB.
+    expect([...new Set(made)].filter((name) => name !== "solum_keyring_lock" && name !== "unfinished_backup").sort()).toEqual(known.sort());
   });
 
   // A passphrase takes about a second, as in encryption.test.ts, and more when the computer is busy.
@@ -109,13 +111,14 @@ describe("what somebody has decided about", () => {
     db.setSetting("memory.connectedDirs", {}); db.setSetting("memory.plugins", {}); db.setSetting("memory.forestAgent", null); db.setSetting("memory.forestPassSeen", {}); db.setSetting("capture.skippedSecureFields", 2);
     db.setSetting("extensions.choices", { sync: true, out: [] }); db.setSetting("agentInbox.door", { enabled: false, port: 47823, url: "" }); db.setSetting("devices.door", { enabled: false }); db.setSetting("sync.folder", null);
     db.setSetting("database.recovery", { at: "2030-01-01T00:00:00.000Z", outcome: "empty" });
+    db.setSetting("ollama.downloads", []);
     updateSettings(db, { appearance: { theme: "dark" } });
     const rows = db.sqlite.prepare("SELECT key FROM settings").all().map(({ key }) => key as string).filter((key) => key !== "appearance.theme");
     expect(rows.sort()).toEqual([...OTHER_SETTINGS, ...LEFT_SETTINGS].sort());
     // Whoever adds another one, in any file, comes by here and decides about it in transfer/exportTables.ts.
     const src = join(import.meta.dirname, "../.."), roots = [join(src, "src"), join(src, "../daemon/src")];
     const stored = roots.flatMap((root) => files(root).filter((path) => path.endsWith(".ts") && !path.endsWith(".test.ts")).flatMap((path) => [...readFileSync(join(root, path), "utf8").matchAll(/\.setSetting\(([^,]+),/g)].map(([, key]) => key!)));
-    expect([...new Set(stored)].sort()).toEqual(['"advanced.backupDir"', '"database.recovery"', '"models.defaultProvider"',  '"models.learnsConsent"', '"models.providerPriority"', '"models.roles"', '"models.taskOverrides"', '"models.tierModels"', '"workspace.id"', "CHOICES_KEY", "DOOR_KEY", "ENCRYPTION_KEY", "FOREST_AGENT_KEY", "LEARNS_CLEARED", "LIST_CLEARED", "MEMORY_DIRS_KEY", "MEMORY_PLUGINS_KEY", "SECURE_SKIPS_KEY", "SEEN_KEY", "SYNC_KEY", "path"]);
+    expect([...new Set(stored)].sort()).toEqual(['"advanced.backupDir"', '"database.recovery"', '"models.defaultProvider"', '"models.learnsConsent"', '"models.providerPriority"', '"models.roles"', '"models.taskOverrides"', '"models.tierModels"', '"workspace.id"', "CHOICES_KEY", "DOOR_KEY", "ENCRYPTION_KEY", "FOREST_AGENT_KEY", "LEARNS_CLEARED", "LIST_CLEARED", "MEMORY_DIRS_KEY", "MEMORY_PLUGINS_KEY", "MODEL_DOWNLOADS_KEY", "SECURE_SKIPS_KEY", "SEEN_KEY", "SYNC_KEY", "path"]);
   }, 30_000);
 
   // A passphrase takes about a second, as in encryption.test.ts, and more when the computer is busy.
@@ -251,6 +254,10 @@ describe("an export of everything", () => {
     server.run("1", "Mail", "https://tools.example/s/SECRET-path/mcp?key=SECRET", null, '["Authorization"]', tools, '{"ok":false,"error":"SECRET-error","checkedAt":""}');
     server.run("2", "Files", null, '["npx","server","--token","SECRET-argument"]', '["TOKEN"]', tools, '{"ok":true,"checkedAt":""}');
     expect(servers.list()).toHaveLength(2);
+    put(join(workspace, "credentials-calendar/one"), "SECRET-calendar");
+    db.sqlite.exec(`INSERT INTO calendar_accounts VALUES ('c', 'ics', 'Team', 'calendar.example', NULL, 'SECRET-file', 1, '', NULL, 1, NULL, '{"error":"SECRET-problem"}');
+      INSERT INTO calendars VALUES ('d', 'c', 'https://calendar.example/SECRET-href', 'Team', 1, 'SECRET-token', NULL);
+      INSERT INTO calendar_files VALUES ('d', 'SECRET-href', 'SECRET-etag', NULL, 0, 0); INSERT INTO calendar_events VALUES ('d', 'u', '', 'SECRET-href', 'm', 0, 'SECRET-seen', 0);`);
     for (const target of ["add the MCP server Mail: https://tools.example/s/SECRET-path/mcp", "add the MCP server Files: npx server --token SECRET-argument"]) {
       db.recordAudit({ allowed: true, reason: "", provenance: "user_direct", action: "settings_change", target, checkedAt: "" });
     }

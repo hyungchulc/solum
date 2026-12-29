@@ -10,7 +10,7 @@ A backup is a folder named `solum-backup-` and its date, in the folder that you 
 
 | In it | Not in it |
 | --- | --- |
-| `solum.db`: records, trash, history, chats, rules, settings, job runs, usage, audit log | Passwords of connected messengers and secrets of MCP servers (`credentials*` files and the OS keychain / Secret Service items), secrets and sign-ins of MCP servers (`credentials-mcp/`), the key of a [sync folder](sync.md) (`credentials-sync/`) |
+| `solum.db`: records, trash, history, chats, rules, settings, job runs, usage, audit log | Passwords of connected messengers and secrets of MCP servers (`credentials*` files and the OS keychain / Secret Service items), secrets and sign-ins of MCP servers (`credentials-mcp/`), addresses and passwords of calendars (`credentials-calendar/`), the key of a [sync folder](sync.md) (`credentials-sync/`) |
 | `uploads/`: the files that the database lists | Files in `uploads/` that nothing lists |
 | `memory-forest/`, `llm-wiki/`, `memory-plugins/`: memory in the workspace | Memory folders elsewhere and the code of plugins. `manifest.json` says where they are. Back them up on their own |
 | The list of extensions with the files of the skills, in `solum.db` | Copies of the settings files of CLIs (`config-copies/`) and of skills that others had made (`skill-copies/`) |
@@ -20,11 +20,21 @@ The database is copied with `VACUUM INTO`, so it is right even while Solum write
 
 A file that the database lists and the disk does not have, and a link inside one of the folders, cannot be copied. (The folders themselves may be links. What they lead to is copied.) Such a backup is still made, and says "Not complete" with the path of each in the list, after a check, and before a restore.
 
+Names of memory pages with a colon or a backslash, such as `10:12 notes.md` (Finder shows that one as `10/12 notes.md`), are in the backup as they are. Windows cannot hold such files, so a backup that has one can be restored only on a Mac or on Linux, and Solum on Windows says so.
+
 What Finder and Explorer leave in a folder that you look at (`.DS_Store`, `desktop.ini`, `Thumbs.db`), and the `._name` that macOS puts beside a file `name` on a drive such as exFAT or a network share, is no part of a backup. It is not copied, and it does not make a backup count as damaged or changed.
 
 "Back up on a schedule" turns on the job "Workspace Backup". Its time can be changed in the Scheduler. A backup can also be a step of the nightly run, with or without that job. Permissions shows both as one, and taking it back there switches both off. It keeps the number of backups that you set. Before it removes older ones, it checks the newest. When that is damaged or has gaps, it also keeps the newest one that is complete and undamaged, however old it is. It never deletes a damaged one, the ones that you made yourself, those of another workspace, or anything else in the folder.
 
 When the folder is not there, such as on a disk that is not connected, no backup is made and the job fails. Solum tells you so.
+
+### When a backup is cut off
+
+Quitting Solum ends a backup that is being made, and what was written of it goes at once. After a crash, or when the disk was taken away, a hidden folder that ends in `.partial` can stay. It is no backup. Solum removes it at the next start and before the next backup, but only when a note in this workspace (in `locks/`) says that this workspace wrote it, and nobody is writing it now. While its disk is away, the note waits.
+
+A `.partial` folder that this workspace has no note about stays, and the Backups panel names it. It can be from an older version of Solum, or another computer that shares the folder is writing it at this moment. When none is, delete it yourself. One without encryption is readable.
+
+When this happens to a scheduled backup, or to one that you started in the Scheduler, the run is in the history of the job as failed, and a notice says so.
 
 ## Encrypted backups
 
@@ -46,7 +56,7 @@ When the folder is not there, such as on a disk that is not connected, no backup
 
 So whoever has the folder sees how many files there are, how big each one is and when the backup was made. They see no names, no text and no counts of records.
 
-While Solum makes one, nothing readable gets into the folder for backups, not even for a moment. SQLite can only copy the database into a file, so that copy is in the workspace (`.backup-copy-…`, mode 600) until it is encrypted. What a crash leaves of it goes at the next start. In the folder for backups a crash can leave a hidden folder that ends in `.partial`. It is no backup, and you can delete it. One from before you turned encryption on is readable. A plain backup that is being made while you turn encryption on is thrown away. The schedule then makes it again with encryption, and the app asks you to try again.
+While Solum makes one, nothing readable gets into the folder for backups, not even for a moment. SQLite can only copy the database into a file, so that copy is in the workspace (`.backup-copy-…`, mode 600) until it is encrypted. What a crash leaves of it goes at the next start. In the folder for backups a crash can leave a hidden folder that ends in `.partial`, see [below](#when-a-backup-is-cut-off). A plain backup that is being made while you turn encryption on is thrown away. The schedule then makes it again with encryption, and the app asks you to try again.
 
 ### What can be checked without the passphrase
 
@@ -85,11 +95,12 @@ Some things are changed on purpose:
 
 - **Messengers are off.** The backup would otherwise answer everything that arrived since it was made. Turning one on starts at the newest message. On another computer, connect it again, because its password is not in the backup.
 - **MCP servers are off.** A tool that you had allowed to go without a question asks again once its server is on.
-- **Rules about what may be done** that allow something are gone, and Solum asks again. Refusals stay, those of the backup and those of now. See [permissions](permissions.md).
+- **Rules about what may be done** that allow something are gone, and Solum asks again. Refusals stay, those of the backup and those of now. What an agent over MCP wanted to change then is gone. See [permissions](permissions.md).
 - **What you have switched off here stays off**, also when the backup has it on: access for agents, HTTP for them, capture, the strict gate, and a default model or Auto.
 - **Chat messages that wait for a connection** are not sent. They stay in their chats, and you can take them back and send them again.
 - **Steps of the nightly run are on only if this workspace had the same step on**, a prompt with the same words for the same model. The settings come back with the backup, so a step is also off when they let it do more than this workspace allowed just before: a prompt for Auto when its list or the choice for that kind of message names another model, or a limit of tokens is higher or gone, any prompt that may leave this computer when the budget is higher or gone, and a step that removes things when it would remove newer ones. Another order of the list is no reason. A setting that cannot be read is one. A pass that keeps a Memory Forest is always off, because Solum is an agent there only after a new yes. The Backups panel names the steps that are off.
 - **The inbox for agents is closed**, no agent has a good token, and tasks that were open in the backup are cancelled, because they can have been done since. Open the inbox again and make new tokens.
+- **On a server with a team**, somebody reads only what both the backup and the workspace of before let them read, or everybody is switched off when that cannot be told: [team access](team-access.md#export-removal-and-restore).
 - **No device is paired**, and the port for devices is closed, because one of then can be lost by now. Pair them again.
 - **App plugins** are all off, and each needs another look before it can be on. What they have stored is in the backup, their folders are not.
 - **Memory plugins** start only when this workspace already had the same plugin from the same folder. A plugin is a program, and a backup from someone else must not start one.

@@ -446,6 +446,7 @@ beforeEach(() => {
   let savedSettings = structuredClone(DEFAULT_SOLUM_SETTINGS)
   vi.spyOn(api, 'updateSettings').mockImplementation(async patch => { savedSettings=mergeSettings(savedSettings,patch); return {settings:savedSettings} })
   vi.spyOn(api, 'repriseImport').mockResolvedValue(null)
+  vi.spyOn(api, 'calendars').mockResolvedValue({accounts:[]})
   vi.spyOn(api, 'appPlugins').mockResolvedValue({ plugins: [], safeMode: false })
   vi.spyOn(api, 'mcpServers').mockResolvedValue({servers:[],grants:{chat:'c',meeting:'m'}})
   vi.spyOn(api, 'extensions').mockResolvedValue({ state: { clis: [], items: [], found: [], choices: { sync: true, out: [] } } })
@@ -656,7 +657,9 @@ describe('desktop workflow preservation', () => {
 
   it('groups connections and keeps MCP configuration collapsed', () => {
     render(h(ConnectionsView, { data: fixture(), refresh }))
-    for (const name of ['Installed Models', 'Messaging Channels', 'Registered memory systems', 'External Agents', 'Reprise Import']) expect(screen.getByRole('heading', { name })).toBeTruthy()
+    for (const name of ['Installed Models', 'Messaging Channels', 'Registered memory systems', 'External Agents']) expect(screen.getByRole('heading', { name })).toBeTruthy()
+    expect(screen.queryByRole('heading', { name: 'Reprise Import' })).toBeNull()
+    expect(screen.queryByText(/Reprise/)).toBeNull()
     expect(screen.getByText('MCP Connection Config').closest('details')?.open).toBe(false)
     screen.getByText(/Its token gives access only to its own tasks/)
   })

@@ -260,6 +260,22 @@ describe('the record form',()=>{
     fireEvent.keyDown(box.getByLabelText('Name of a new property'),{key:'Enter'}); fireEvent.change(box.getByLabelText('when'),{target:{value:'2026-05-06'}})
     save(); await waitFor(()=>expect(update).toHaveBeenCalledWith('b',{properties:{cost:-2.5,by:'2026-01-02',done:false,deep:{a:1},when:'2026-05-06'}},{properties:other.properties}))
   })
+  it('does not split a tag from a file or from Notion that has a comma in it',async()=>{
+    const update=vi.spyOn(api,'update').mockResolvedValue({record:other}), had=['Seoul, Korea','work','a','a, b']
+    const saved=async(tags?:string)=>{
+      cleanup(); update.mockClear(); form(record('a',{tags:had}))
+      fireEvent.change(screen.getByLabelText('Title'),{target:{value:'New'}})
+      if(tags!==undefined) fireEvent.change(screen.getByLabelText('Tags'),{target:{value:tags}})
+      save()
+      await waitFor(()=>expect(update).toHaveBeenCalled())
+      return update.mock.calls[0]![1]
+    }
+    expect(await saved()).toEqual({title:'New'})
+    expect((await saved('Seoul, Korea, work, a, a, b, new')).tags).toEqual([...had,'new'])
+    expect((await saved('new,Seoul , Korea')).tags).toEqual(['new','Seoul, Korea'])
+    expect((await saved('Korea, Seoul')).tags).toEqual(['Korea','Seoul'])
+    expect((await saved('work, x, Seoul, Korea,')).tags).toEqual(['work','x','Seoul, Korea'])
+  })
   it('keeps the time and the length of what is moved to another day',async()=>{
     const update=vi.spyOn(api,'update').mockResolvedValue({record:other}), at=(day:number,hour:number)=>new Date(2026,11,day,hour,30).toISOString()
     const move=async(item:Partial<OneDbRecord>,label:string,to:string,type?:string)=>{
