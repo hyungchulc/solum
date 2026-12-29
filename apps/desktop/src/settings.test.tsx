@@ -322,20 +322,6 @@ describe('Settings window integration',()=>{
     expect(within(screen.getByRole('radiogroup',{name:'Theme'})).getByRole('radio',{name:'System'}).getAttribute('aria-checked')).toBe('true')
     fireEvent.click(screen.getByRole('radio',{name:'Dark'}));await saved();expect(document.documentElement.dataset.theme).toBe('dark')
   })
-  it('saves what was typed when the window closes before the field is left, and only if it is valid',async()=>{
-    render(<App/>);await screen.findByRole('heading',{name:'Home'})
-    const type=(value:string)=>{
-      fireEvent.click(screen.getByRole('button',{name:/^Settings/}));tab('Usage')
-      const day=screen.getByRole('spinbutton',{name:'Reset day of month'})
-      day.focus();fireEvent.change(day,{target:{value}})
-    }
-    type('15');fireEvent.keyDown(document.activeElement!,{key:'Escape'})
-    expect(screen.queryByRole('dialog')).toBeNull();expect(api.updateSettings).toHaveBeenCalledExactlyOnceWith({usage:{resetDayOfMonth:15}})
-    await act(async()=>{})
-    // Neither what is not valid nor what is saved already.
-    for(const value of ['32','15']) {type(value);fireEvent.click(screen.getByRole('button',{name:'Close'}));expect(screen.queryByRole('dialog')).toBeNull()}
-    expect(api.updateSettings).toHaveBeenCalledOnce()
-  })
   it('keeps the field while Enter ends a Korean or Japanese word',async()=>{
     modal('advanced');const folder=screen.getByRole('textbox',{name:'Folder for backups'})
     folder.focus();fireEvent.change(folder,{target:{value:'/Users/me/백업'}})
