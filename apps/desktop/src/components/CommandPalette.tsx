@@ -1,4 +1,3 @@
-import type { HomeSearchInput } from '../homeSearchIntent'
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react'
 import {
   BarChart3, Bug, CalendarClock, Captions, CircleHelp, CornerDownLeft, Database, House, History, Keyboard, Languages, Moon, PanelLeft, PanelRight, Play, Plug, Plus,
@@ -33,7 +32,6 @@ export interface PaletteActions {
   newChat: () => void
   openChat: (id: string) => void
   openSearch: () => void
-  searchHandoff?: (input:HomeSearchInput)=>void
   toggleTheme: () => Promise<unknown>
   switchLanguage: (language: SupportedLocale) => Promise<unknown>
   refresh: () => Promise<unknown>
@@ -297,11 +295,6 @@ export function CommandPalette({ data, running, mode, dark, actions, close }: {
       event.preventDefault(); setActive(0)
     } else if (pressed(event, 'last') && !query) {
       event.preventDefault(); setActive(Math.max(flat.length - 1, 0))
-    } else if (event.key==='Enter' && (event.metaKey||event.ctrlKey) && !event.altKey && !event.shiftKey && term && actions.searchHandoff) {
-      event.preventDefault()
-      const handoff=actions.searchHandoff
-      close()
-      handoff({query:term,recordIds:records?.map(hit=>hit.recordId),memorySources:memory?.instance ? pages?.filter(hit=>hit.system===data.activeMemorySystem).map(hit=>({system:hit.system,instance:memory.instance!,path:hit.path,line:hit.line})) : []})
     } else if (pressed(event, 'run')) {
       event.preventDefault()
       const next = pending ?? current

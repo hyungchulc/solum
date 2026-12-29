@@ -171,24 +171,13 @@ describe('command palette in the app', () => {
     await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('searchbox', { name: 'Search records and memory' })))
   })
 
-  it('hands the same quick-search query to Home without asking a model or losing the draft',async()=>{
+  it('does not treat an app command palette query as a Home chat message',async()=>{
     const chat=vi.spyOn(api,'chat')
     await openApp()
     await openPalette()
     fireEvent.change(input(),{target:{value:'quarterly budget'}})
     fireEvent.keyDown(input(),{key:'Enter',metaKey:true})
-    await waitFor(()=>expect(palette()).toBeNull())
-    expect(await screen.findByRole('heading',{name:'Home',level:1})).toBeTruthy()
-    await waitFor(()=>expect((screen.getByRole('textbox',{name:'Message Solum'}) as HTMLTextAreaElement).value).toBe('quarterly budget'))
-    expect((screen.getByRole('searchbox',{name:'Search records and memory'}) as HTMLInputElement).value).toBe('quarterly budget')
-    expect(chat).not.toHaveBeenCalled()
-    await openPalette();fireEvent.change(input(),{target:{value:'another query'}})
-    fireEvent.keyDown(input(),{key:'Enter',ctrlKey:true})
-    await waitFor(()=>expect(palette()).toBeNull())
-    expect((screen.getByRole('textbox',{name:'Message Solum'}) as HTMLTextAreaElement).value).toBe('quarterly budget')
-    expect(screen.getByText('Keep your draft, or use the lookup query in chat.')).toBeTruthy()
-    fireEvent.click(screen.getByRole('button',{name:'Add lookup query'}))
-    expect((screen.getByRole('textbox',{name:'Message Solum'}) as HTMLTextAreaElement).value).toBe('quarterly budget\nanother query')
+    expect((screen.getByRole('textbox',{name:'Message Solum'}) as HTMLTextAreaElement).value).toBe('')
     expect(chat).not.toHaveBeenCalled()
   })
 
