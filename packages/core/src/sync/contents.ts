@@ -51,6 +51,8 @@ export const NOT_SYNCED: ReadonlySet<string> = new Set([
   "record_changes", "saved_searches", "saved_search_hits", "answer_feedback", "chat_queue", "recordings", "notices_seen", "deleted_files", "picture_compaction", "picture_compaction_pending",
   "scheduler_jobs", "scheduler_runs", "scheduler_pipelines", "scheduler_run_steps", "scheduler_open_runs", "scheduler_cursors", "scheduler_seen_memory",
   "model_usage", "model_limits", "sent_requests", "security_audit",
+  // Routing decisions of One DB tasks are kept on the device where they were made (#517).
+  "task_routing_audit",
   // What is allowed or connected here. A yes counts only on the device where it was given.
   "permission_grants", "permission_audit", "agent_asks", "native_capture_policy", "channel_connections", "channel_messages", "channel_sent", "mcp_servers",
   "extensions", "extension_places", "skill_files", "inbox_agents", "inbox_tasks", "inbox_claims", "inbox_notes", "task_admissions",

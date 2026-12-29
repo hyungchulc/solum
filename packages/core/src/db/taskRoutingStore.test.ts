@@ -14,6 +14,7 @@ import {
   resolveRecordTaskRouting,
   serializeTaskRoutingAuditEntry,
   TASK_EXECUTION_TARGET_PROPERTY,
+  TASK_ROUTING_AUDIT_LIMITS,
   TaskRoutingStore,
   taskRoutingInputFor,
   withTaskExecutionTarget,
@@ -528,5 +529,159 @@ describe("planning the routing of waiting tasks", () => {
       }
       expect(plan.counts.cloud).toBe(environment.hasQuotaHeadroom === true ? 1 : 0);
     }
+  });
+});
+
+describe("keeping the routing audit log on One DB", () => {
+  let dir: string, db: OneDb, store: TaskRoutingStore;
+
+  const addTask = (id: string, properties: Record<string, unknown> = {}) =>
+    db.createRecord({
+      id,
+      type: "task",
+      title: SECRET_TITLE,
+      body: SECRET_BODY,
+      tags: ["secret-tag"],
+      properties: { project: "solum", secretProperty: SECRET_PROPERTY, ...properties },
+      provenance: "user_direct",
+    });
+
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), "solum-task-routing-audit-"));
+    db = new OneDb({ workspaceDir: dir });
+    store = new TaskRoutingStore(db);
+  });
+
+  afterEach(() => {
+    db.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("creates task_routing_audit with the store, with only the audit columns", () => {
+    const columns = db.sqlite.prepare("SELECT name FROM pragma_table_info('task_routing_audit')").all().map(({ name }) => name as string);
+    expect(columns.sort()).toEqual(["actor", "assignee", "decided_at", "defaulted", "detail", "id", "inputs", "reason", "record_id", "resolved", "selected"]);
+    expect(TASK_ROUTING_AUDIT_LIMITS).toEqual({ default: 50, max: 200 });
+    // A second store on the same database is fine and keeps what is there.
+    new TaskRoutingStore(db);
+    expect(store.listAudit()).toEqual([]);
+  });
+
+  it("keeps a decision's fixed fields and never the task's title, body, tag or other property", () => {
+    addTask("t1");
+    const decision = store.resolve("t1", { hasQuotaHeadroom: true })!;
+    // Anything that is not an audit field is dropped, even when it sits on the decision.
+    const polluted = { ...decision, title: SECRET_TITLE, body: SECRET_BODY, properties: { apiKey: SECRET_PROPERTY } };
+    const kept = store.recordAudit(polluted, { at: "2026-12-30T03:00:00Z", actor: " desktop_ui " });
+    expect(kept).toEqual({
+      id: 1,
+      recordId: "t1",
+      selected: { target: "auto" },
+      defaulted: true,
+      resolved: "cloud",
+      reason: "cloud_selected",
+      detail: "Cloud has an eligible agent with confirmed quota headroom.",
+      inputs: {
+        requiresLocal: false, localOnly: false, privateOnly: false, offline: false,
+        localAvailable: true, cloudAvailable: true, quotaHeadroom: "confirmed",
+      },
+      at: "2026-12-30T03:00:00.000Z",
+      actor: "desktop_ui",
+    });
+    const row = db.sqlite.prepare("SELECT * FROM task_routing_audit").get() as Record<string, unknown>;
+    const storedText = JSON.stringify(row);
+    for (const secret of [SECRET_TITLE, SECRET_BODY, SECRET_PROPERTY, "secret-tag"]) expect(storedText).not.toContain(secret);
+    expect(row).toMatchObject({ id: 1, record_id: "t1", selected: '{"target":"auto"}', defaulted: 1, resolved: "cloud", reason: "cloud_selected" });
+    expect(JSON.parse(row.inputs as string)).toEqual({ ...kept.inputs });
+    expect(row).not.toHaveProperty("title");
+    expect(row).not.toHaveProperty("body");
+    expect(row).not.toHaveProperty("properties");
+  });
+
+  it("round-trips every field, newest first, filters by task and survives a reopen", () => {
+    addTask("t1", stored("delegate", " Mina "));
+    addTask("t2", stored("local"));
+    const first = store.recordAudit(store.resolve("t1")!, { at: "2026-12-30T03:00:00Z" });
+    const second = store.recordAudit(store.resolve("t2")!, { at: "2026-12-30T03:01:00Z", actor: "desktop_ui" });
+    expect(store.listAudit()).toEqual([second, first]);
+    expect(second).toMatchObject({ id: 2, recordId: "t2", selected: { target: "local" }, defaulted: false, resolved: "local", reason: "explicit_local", actor: "desktop_ui" });
+    expect(second.inputs).toEqual({ requiresLocal: false, localOnly: false, privateOnly: false, offline: false, localAvailable: true, cloudAvailable: true, quotaHeadroom: "unknown" });
+    expect(second).not.toHaveProperty("assignee");
+    expect(first).toMatchObject({ id: 1, recordId: "t1", selected: { target: "delegate", assignee: "Mina" }, resolved: "delegate", reason: "explicit_delegate", assignee: "Mina" });
+    expect(first).not.toHaveProperty("actor");
+    expect(store.listAudit({ recordId: "t1" })).toEqual([first]);
+    expect(store.listAudit({ recordId: "nobody" })).toEqual([]);
+
+    db.close();
+    db = new OneDb({ workspaceDir: dir });
+    store = new TaskRoutingStore(db);
+    expect(store.listAudit()).toEqual([second, first]);
+  });
+
+  it("routes the stored record and keeps the decision, writing nothing when the route fails", () => {
+    addTask("t1");
+    const kept = store.recordResolution("t1", { privateOnly: true }, {}, { at: "2026-12-30T03:00:00Z", actor: "desktop_ui" })!;
+    expect(kept).toMatchObject({ id: 1, recordId: "t1", defaulted: true, resolved: "local", reason: "private_only", actor: "desktop_ui" });
+    expect(kept.detail).toContain("Private-only policy applies");
+    expect(store.recordResolution("gone")).toBeNull();
+
+    db.createRecord({ id: "n1", type: "note", title: "Note", provenance: "user_direct" });
+    expect(() => store.recordResolution("n1")).toThrow(/Only a task/);
+    addTask("t2", { taskExecutionTarget: "bogus" });
+    expect(() => store.recordResolution("t2")).toThrow(/Unknown/);
+    expect(store.listAudit()).toEqual([kept]);
+  });
+
+  it("bounds the listing to 1..200 and defaults to 50", () => {
+    addTask("t1");
+    for (let i = 0; i < 205; i++) store.recordAudit(store.resolve("t1")!, { at: new Date(Date.UTC(2026, 11, 30, 3, 0, 0) + i * 1000) });
+    const latest = store.listAudit();
+    expect(latest).toHaveLength(50);
+    expect(latest[0]!.id).toBe(205);
+    expect(latest.at(-1)!.id).toBe(156);
+    expect(store.listAudit({ limit: 2 }).map(({ id }) => id)).toEqual([205, 204]);
+    expect(store.listAudit({ limit: 1000 })).toHaveLength(200);
+    expect(store.listAudit({ limit: 1000 })[0]!.id).toBe(205);
+    expect(store.listAudit({ limit: 0 }).map(({ id }) => id)).toEqual([205]);
+    expect(store.listAudit({ limit: 1.9 }).map(({ id }) => id)).toEqual([205]);
+    expect(store.listAudit({ limit: Number.NaN })).toHaveLength(50);
+    expect(() => store.listAudit({ recordId: "  " })).toThrow(/record id/);
+    expect(() => store.listAudit({ recordId: 5 as never })).toThrow(/record id/);
+  });
+
+  it("refuses a bad decision, actor or time and writes nothing", () => {
+    addTask("t1");
+    const decision = store.resolve("t1")!;
+    expect(() => store.recordAudit(null as never)).toThrow(/decision/);
+    expect(() => store.recordAudit({ ...decision, recordId: "  " })).toThrow(/record id/);
+    expect(() => store.recordAudit(decision, { at: "never" })).toThrow(/valid date/);
+    expect(() => store.recordAudit(decision, { actor: "   " })).toThrow(/actor/);
+    expect(() => store.recordAudit(decision, { actor: "bad\u0000actor" })).toThrow(/control/);
+    expect(store.listAudit()).toEqual([]);
+  });
+
+  it("refuses a stored row it cannot read instead of guessing", () => {
+    addTask("t1");
+    store.recordAudit(store.resolve("t1")!);
+    const update = (column: string, value: string) => db.sqlite.prepare(`UPDATE task_routing_audit SET ${column} = ?`).run(value);
+
+    update("inputs", "not json");
+    expect(() => store.listAudit()).toThrow(/unreadable inputs/);
+    update("inputs", '[]');
+    expect(() => store.listAudit()).toThrow(/unreadable inputs/);
+    update("inputs", "{}");
+    expect(store.listAudit()[0]!.inputs.quotaHeadroom).toBe("unknown");
+
+    update("selected", "bogus");
+    expect(() => store.listAudit()).toThrow(/Unknown/);
+    update("selected", '{"target":"local"}');
+
+    update("detail", "   ");
+    expect(() => store.listAudit()).toThrow(/explanation/);
+    update("detail", "Local execution was chosen.");
+
+    update("decided_at", "never");
+    expect(() => store.listAudit()).toThrow(/valid date/);
+    update("decided_at", "2026-12-30T03:00:00.000Z");
+    expect(store.listAudit()).toHaveLength(1);
   });
 });

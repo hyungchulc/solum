@@ -225,6 +225,9 @@ export const LEFT_TABLES: ReadonlySet<string> = new Set([
   "connector_accounts", "connector_services",
   // Brokered connection grants. A yes to an agent counts only on the device where it was given (#521).
   "connection_grants",
+  // Routing decisions of One DB tasks: a log of this workspace, which names ids and fixed codes only and is kept on this
+  // device (#517). The selector on the task itself is in records.properties and goes with the record.
+  "task_routing_audit",
 ]);
 
 /** FTS5 and AUTOINCREMENT have tables of their own. */

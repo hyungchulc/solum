@@ -51,6 +51,7 @@ import { declineForestRead, disableForestRead, enableForestRead, forestGrantStat
 import { connectionGrantsStatus, connectionToolsOf, disableConnectionGrant, enableConnectionGrant, grantConnection, revokeAllConnectionGrants, revokeConnectionGrant, revokeConnectionsOfInboxAgent } from "./connectionGrants.js";
 import { acceptCliBypass, cliBypassAudit, cliPermissionStatus, revokeCliBypass, setCliPreset } from "./cliPermissions.js";
 import { connectGoogleService, disconnectGoogle, listConnectors, saveGoogleClient, setGoogleServiceCapability } from "./connectors.js";
+import { clearTaskRouting, listTaskRoutingAudit, planTaskRouting, readTaskRouting, setTaskRouting } from "./taskRouting.js";
 import { timelineLines, timelineWindow } from "./timeline.js";
 import {
   asObject, InputError, MEMORY_LAYERS, optBoolean, optCount, optDate, optEnum, optString, optStrings,
@@ -2112,6 +2113,12 @@ const ROUTES: Route[] = [
   route("POST", "/api/captions/answer", answerCaptions),
   route("GET", "/api/records/:id/history", recordHistory),
   route("POST", "/api/records/:id/revert", revertRecord),
+  // One DB task execution target routing (#517): the selector on a task, its decision, a plan for waiting tasks and the audit log.
+  route("GET", "/api/tasks/routing/audit", listTaskRoutingAudit),
+  route("POST", "/api/tasks/routing/plan", planTaskRouting),
+  route("GET", "/api/tasks/:id/routing", readTaskRouting),
+  route("PUT", "/api/tasks/:id/routing", setTaskRouting),
+  route("DELETE", "/api/tasks/:id/routing", clearTaskRouting),
   route("GET", "/api/trash", ({ ctx, query }) => new RecordTrash(ctx.db).list({
     query: optString(query, "q"),
     before: query.before === undefined ? undefined : rowId(optString(query, "before"), "before"),
@@ -2460,7 +2467,7 @@ async function send(res: http.ServerResponse, status: number, body?: unknown) {
 }
 
 /** What the app shows. These only read, so they answer while the database is compacted. SQLite would hold them all up while one that writes waits. */
-const ONLY_READS = /^\/(health|api\/(bootstrap|activity|tray-status|settings|records|attachments|recording|timeline|dashboards|conversations|memory|usage|scheduler))(\/|$)/;
+const ONLY_READS = /^\/(health|api\/(bootstrap|activity|tray-status|settings|records|tasks|attachments|recording|timeline|dashboards|conversations|memory|usage|scheduler))(\/|$)/;
 
 async function handleMcp(req: http.IncomingMessage, res: http.ServerResponse, ctx: SolumContext) {
   if (req.method !== "POST") {
