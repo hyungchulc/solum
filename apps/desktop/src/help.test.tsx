@@ -79,7 +79,7 @@ describe('the Help window', () => {
   it('opens on the topic of each view, closes with Escape and gives the focus back', async () => {
     await open()
     for (const { label } of navigation) {
-      fireEvent.click(within(screen.getByRole('navigation', { name: 'Workspace navigation' })).getByRole('button', { name: label }))
+      fireEvent.click(label === 'Usage' ? screen.getByRole('button', { name: /Open usage dashboard/ }) : within(screen.getByRole('navigation', { name: 'Workspace navigation' })).getByRole('button', { name: label }))
       const opener = button('Help: ' + label)
       opener.focus(); fireEvent.click(opener)
       expect(inHelp().getByRole('heading', { name: label, level: 2 })).toBeTruthy()

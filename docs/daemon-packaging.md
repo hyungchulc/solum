@@ -235,11 +235,23 @@ and holds an exclusive build lock in the Tauri checkout. A pre-existing lock
 inspect it and ensure no build is running before manually clearing it.
 A pre-existing staging folder, overlay or destination image is untouched.
 
-The staged runtime and daemon resource trees are compared byte-for-byte with
+The local builder additionally requires a trusted installed Swift toolchain.
+It builds the dependency-free macOS speech file helper in invocation-owned
+SwiftPM scratch storage, with dependency resolution disabled, one worker and
+the selected arm64/x86-64 macOS 14 target. The thin Mach-O executable is
+staged as `Contents/Resources/speech/bin/solum-local-speech-file`; the
+SwiftPM scratch tree is not bundled. Even `--skip-build` builds this helper.
+It is inert: staging does not invoke it, ask for speech/microphone permission
+or transcribe anything. See [the native helper contract](../native/macos-speech/README.md).
+
+The staged runtime, daemon and speech resource trees are compared byte-for-byte with
 the regular canonical files in the resulting `.app` and with those in the
 `ditto` copy. A missing, extra, linked, non-regular, changed, or non-executable
-runtime file fails rather than modifying the built bundle. This is resource
-integrity verification, not signing, notarization or runtime acceptance.
+required binary fails rather than modifying the built bundle. This is resource
+integrity verification, not signing, notarization or runtime acceptance. Signed
+helper placement, nested-code signing and Speech TCC attribution must be
+verified with the exact signed distribution artifact before invoking it from
+the app; the local builder does not establish those properties.
 The build tools and checkout are trusted; this is not a sandbox against a
 same-user process concurrently replacing the checkout or a selected tool.
 
