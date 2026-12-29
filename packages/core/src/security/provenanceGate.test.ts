@@ -41,6 +41,7 @@ describe("evaluateExecutionGate", () => {
       sheets: true,
       slides: true,
       forms: true,
+      meet: true,
       tasks: true,
       message: true,
       notification: true,

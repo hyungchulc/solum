@@ -7,8 +7,8 @@
  * Google account is in `google.ts`, the Gmail read path in `gmail.ts`, the Contacts read path in `contacts.ts`,
  * the Google Calendar read path in `calendar.ts` (separate from the ICS/CalDAV calendar module of #143 in `src/calendar/`),
  * the Google Drive read path in `drive.ts`, the Google Docs read path in `docs.ts`, the Google Sheets read path in
- * `sheets.ts`, the Google Slides read path in `slides.ts`, the Google Tasks read path in `tasks.ts` and the Google
- * Forms read path in `forms.ts`.
+ * `sheets.ts`, the Google Slides read path in `slides.ts`, the Google Tasks read path in `tasks.ts`, the Google
+ * Forms read path in `forms.ts` and the Google Meet read path in `meet.ts`.
  *
  * Scope strings are the providers' own (Google's authorization scopes, read 2026-12-29/30). A capability that is not
  * in `available` has its scopes listed for the consent text and the catalog, but it is refused: no screen may show a
@@ -103,8 +103,9 @@ const gscope = (name: string, purpose: string, sensitivity: ScopeSensitivity, ad
  * (`contacts.readonly`), Google Calendar read (`calendar.events.readonly` + `calendar.calendarlist.readonly`), Google
  * Drive read (`drive.file` only; `drive.readonly` and `drive.metadata.readonly` stay advanced and off), Google Docs
  * read (`documents.readonly` only), Google Sheets read (`spreadsheets.readonly` only), Google Slides read
- * (`presentations.readonly` only), Google Tasks read (`tasks.readonly` only) and Google Forms read
- * (`forms.body.readonly` + `forms.responses.readonly` only) are the built read paths. Calendar two-way sync stays in #143 and Tasks two-way
+ * (`presentations.readonly` only), Google Tasks read (`tasks.readonly` only), Google Forms read
+ * (`forms.body.readonly` + `forms.responses.readonly` only) and Google Meet read (`meetings.space.readonly` only)
+ * are the built read paths. Calendar two-way sync stays in #143 and Tasks two-way
  * sync in #144, using this same Google account. The broad Gmail scope `https://mail.google.com/` (permanent delete)
  * is never listed and never asked for.
  */
@@ -198,9 +199,16 @@ const GOOGLE_SERVICES: readonly ConnectorService[] = [
     note: "Needs a Google Chat app configured in the Cloud project. Comes after the eight services above.",
   },
   {
-    id: "meet", name: "Google Meet", available: [],
-    scopes: { read: [gscope("meetings.space.readonly", "Read the details of your meeting spaces.", "sensitive")] },
-    note: "Meeting details only; recordings and transcripts sit in Drive.",
+    id: "meet", name: "Google Meet", available: ["read"],
+    scopes: {
+      read: [gscope("meetings.space.readonly", "Read the details of your meeting spaces and their conferences.", "sensitive")],
+      write: [
+        gscope("meetings.space.created", "Create and change the meeting spaces your app created, and end their conferences.", "sensitive"),
+        gscope("meetings.space.settings", "Change the settings for your Google Meet calls.", "non-sensitive"),
+        gscope("drive.meet.readonly", "Read the recordings and transcripts Google Meet saved in your Drive.", "restricted"),
+      ],
+    },
+    note: "Reading a meeting space's details and a bounded page of conference records with meetings.space.readonly is built; recordings and transcripts sit in Drive, and creating or changing spaces (meetings.space.created), changing settings (meetings.space.settings) and reading Meet files in Drive (drive.meet.readonly) are listed and refused.",
   },
   {
     id: "forms", name: "Google Forms", available: ["read"],

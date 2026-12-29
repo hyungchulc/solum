@@ -11,7 +11,7 @@ export type FakeAnswer = { status?: number; headers?: Record<string, string>; bo
 export interface FakeRequest { method: string; url: URL; headers: http.IncomingHttpHeaders; form: URLSearchParams; body: string; auth?: string }
 type Handler = (request: FakeRequest) => FakeAnswer | undefined | Promise<FakeAnswer | undefined>;
 
-/** Answers like Google's OAuth, token, revoke, userinfo, Gmail, People, Calendar, Drive, Docs, Sheets, Slides, Tasks and Forms endpoints, on 127.0.0.1. */
+/** Answers like Google's OAuth, token, revoke, userinfo, Gmail, People, Calendar, Drive, Docs, Sheets, Slides, Tasks, Forms and Meet endpoints, on 127.0.0.1. */
 export class FakeGoogle {
   private server?: http.Server;
   origin = "";
@@ -47,6 +47,7 @@ export class FakeGoogle {
       slides: `${this.origin}/slides/v1`,
       tasks: `${this.origin}/tasks/v1`,
       forms: `${this.origin}/forms/v1`,
+      meet: `${this.origin}/meet/v2`,
     };
   }
 

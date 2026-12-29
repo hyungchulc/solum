@@ -61,7 +61,10 @@ describe("the connector catalog (#521)", () => {
     expect(isCapabilityAvailable("google", "forms", "read")).toBe(true);
     expect(isCapabilityAvailable("google", "forms", "write")).toBe(false);
     expect(isCapabilityAvailable("google", "forms", "send")).toBe(false);
-    for (const service of connectorDefinition("google")!.services.filter((entry) => !["gmail", "contacts", "calendar", "drive", "docs", "sheets", "slides", "tasks", "forms"].includes(entry.id))) {
+    expect(isCapabilityAvailable("google", "meet", "read")).toBe(true);
+    expect(isCapabilityAvailable("google", "meet", "write")).toBe(false);
+    expect(isCapabilityAvailable("google", "meet", "send")).toBe(false);
+    for (const service of connectorDefinition("google")!.services.filter((entry) => !["gmail", "contacts", "calendar", "drive", "docs", "sheets", "slides", "tasks", "forms", "meet"].includes(entry.id))) {
       expect(isCapabilityAvailable("google", service.id, "read"), service.id).toBe(false);
     }
     expect(isCapabilityAvailable("google", "nope", "read")).toBe(false);
@@ -124,6 +127,15 @@ describe("the connector catalog (#521)", () => {
     ]);
     expect(scopesFor("google", "forms", "read").every((entry) => !entry.advanced)).toBe(true);
     expect(scopeStringsFor("google", "forms", "write")).toEqual(["https://www.googleapis.com/auth/forms.body"]);
+    // Meet read asks only for meetings.space.readonly; creation, settings and the Drive recording scope stay listed and refused.
+    expect(scopeStringsFor("google", "meet", "read")).toEqual(["https://www.googleapis.com/auth/meetings.space.readonly"]);
+    expect(scopeStringsFor("google", "meet", "read", { advanced: true })).toEqual(["https://www.googleapis.com/auth/meetings.space.readonly"]);
+    expect(scopesFor("google", "meet", "read").every((entry) => !entry.advanced)).toBe(true);
+    expect(scopeStringsFor("google", "meet", "write")).toEqual([
+      "https://www.googleapis.com/auth/meetings.space.created",
+      "https://www.googleapis.com/auth/meetings.space.settings",
+      "https://www.googleapis.com/auth/drive.meet.readonly",
+    ]);
     expect(connectorDefinition("google")?.identityScopes?.map((entry) => entry.scope)).toEqual(["openid", "email"]);
     expect(serviceScopeStrings("google", "gmail")).toEqual([
       "https://www.googleapis.com/auth/gmail.readonly", "https://www.googleapis.com/auth/gmail.compose", "https://www.googleapis.com/auth/gmail.send",
