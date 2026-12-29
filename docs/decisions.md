@@ -15,7 +15,7 @@ These authoritative owner decisions supersede Phase 1 design drafts:
 | 7 | **First-class drag-and-drop** | Drag-and-drop of files, images, and folders works directly in Chat and One-DB views, storing attachments locally and indexing metadata. |
 | 8 | **Grok Bot & multi-agent-service ecosystem** | Solum exposes a standard MCP server so Grok Bot connects cleanly out of the box, with optional Tailscale SSH VM bridge for power users. External agent services (Meta Muse, Pickle, generic MCP/HTTP/CLI agents) plug in through `AgentServiceAdapter`. |
 | 9 | **Notion-like One DB + Live Dashboards + Clean UI** | Table, Calendar, Board, and agent-drawn live Dashboard views over one local SQLite DB, styled with Claude/ChatGPT/ORBIT minimalism. |
-| 10 | **Provenance Execution Gate** | Only `user_direct` or explicitly `approved_plan` can trigger outbound/mutating actions. Untrusted data (`web`, `mail`, `contacts`, `calendar`, `drive`, `docs`, `sheets`, `tasks`, `message`, `notification`, `ocr`, `file`, `tool_output`, `agent_service`) is blocked by code and covered by automated tests. |
+| 10 | **Provenance Execution Gate** | Only `user_direct` or explicitly `approved_plan` can trigger outbound/mutating actions. Untrusted data (`web`, `mail`, `contacts`, `calendar`, `drive`, `docs`, `sheets`, `slides`, `tasks`, `message`, `notification`, `ocr`, `file`, `tool_output`, `agent_service`) is blocked by code and covered by automated tests. |
 | 11 | **Pre-ingest Exclude App & Exclude Notifications** | Exclusion filters execute before storage or memory ingest. |
 
 ## Later Owner Decision (2026-12-29 10:01 KST)

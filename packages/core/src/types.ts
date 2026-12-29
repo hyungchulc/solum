@@ -16,6 +16,7 @@ export type ProvenanceTag =
   | "drive"
   | "docs"
   | "sheets"
+  | "slides"
   | "tasks"
   | "message"
   | "notification"

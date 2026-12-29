@@ -162,7 +162,7 @@ describe("connection broker Sheets decisions (#521)", () => {
     expect(await broker.connectionsCall(call({ action: "appendValues", input: {} }))).toMatchObject({ decision: "denied", denial: "action_not_allowed" });
     expect(await broker.connectionsCall(call({ serviceId: "nope" }))).toMatchObject({ decision: "denied", denial: "unknown_service" });
     expect(await broker.connectionsCall(call({ connectorId: "apple-location", serviceId: "sheets" }))).toMatchObject({ decision: "denied", denial: "not_shareable" });
-    expect(await broker.connectionsCall(call({ serviceId: "slides", action: "readPresentation", input: {} }))).toMatchObject({ decision: "denied", denial: "adapter_missing" });
+    expect(await broker.connectionsCall(call({ serviceId: "chat", action: "listSpaces", input: {} }))).toMatchObject({ decision: "denied", denial: "adapter_missing" });
 
     google.store.setEnabled("google", "sheets", "read", false);
     expect(await broker.connectionsCall(call())).toMatchObject({ decision: "denied", denial: "capability_disabled" });

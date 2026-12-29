@@ -77,7 +77,7 @@ describe("the Google account: the user's own client", () => {
     await google.saveClient(client);
     await expect(google.beginSignIn({ serviceId: "gmail", capabilities: ["send"] })).rejects.toThrow(/Gmail send is not available in this build/);
     await expect(google.beginSignIn({ serviceId: "gmail", capabilities: ["write"] })).rejects.toThrow(/Gmail write is not available in this build/);
-    await expect(google.beginSignIn({ serviceId: "slides" })).rejects.toThrow(/Google Slides read is not available in this build/);
+    await expect(google.beginSignIn({ serviceId: "chat" })).rejects.toThrow(/Google Chat read is not available in this build/);
     await expect(google.beginSignIn({ serviceId: "keep" })).rejects.toThrow(/no service called keep/);
     await expect(google.beginSignIn({ serviceId: "gmail", capabilities: [] })).rejects.toThrow(/at least one capability/);
     expect(google.store.service("google", "gmail")?.state).toBe("discovered");
