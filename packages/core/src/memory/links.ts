@@ -59,7 +59,8 @@ export function withoutCode(content: string) {
   });
 }
 
-const LINK = /(!?)\[\[([^\]|#\n]+)(#[^\]|\n]*)?(?:\|([^\]\n]*))?\]\]|(!?)\[([^\]\n]*)\]\(<?([^)>#\n]+?)(#[^)>\n]*)?>?(?:\s+"[^"\n]*")?\)/g;
+/** In a table, the | before an alias is written as \|. */
+const LINK = /(!?)\[\[([^\]|#\n]+?)(#[^\]|\n]*?)?(?:\\?\|([^\]\n]*))?\]\]|(!?)\[([^\]\n]*)\]\(<?([^)>#\n]+?)(#[^)>\n]*)?>?(?:\s+"[^"\n]*")?\)/g;
 
 /** A link or an embedded file of a text, in whichever of the two ways it is written. */
 export interface WrittenLink {
@@ -72,6 +73,8 @@ export interface WrittenLink {
   text: string;
   /** Shows the file in place. */
   embed: boolean;
+  /** Stands in a table, where a | of its own has to be written as \|. */
+  inTable: boolean;
 }
 
 /** The text with some of its links written in another way. What is in code, and everything else, stays as it is. */
@@ -84,7 +87,7 @@ export function mapLinks(content: string, change: (link: WrittenLink) => string 
       const [raw, embed, wiki, wikiHeading, alias, image, label, file, fileHeading] = match;
       const next = change({
         kind: wiki === undefined ? "markdown" : "wiki", raw, target: (wiki ?? file ?? "").trim(), heading: (wikiHeading ?? fileHeading ?? "").slice(1).trim(),
-        text: (alias ?? label ?? "").trim(), embed: !!(embed || image),
+        text: (alias ?? label ?? "").trim(), embed: !!(embed || image), inTable: /^\s*\|/.test(line) || raw.includes("\\|"),
       });
       if (next === undefined) continue;
       text += line.slice(end, match.index) + next;

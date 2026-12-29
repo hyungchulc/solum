@@ -14,6 +14,7 @@ What Solum keeps when it stops unexpectedly, how a crash is noticed at the next 
 Safe mode starts Solum without the things that run on their own:
 
 - **memory plugins** do not load; their files and settings stay where they are, and a plugin that was the active memory system stands in as unavailable, so the built-in memories still work. A plugin that was already loaded when safe mode is turned on is gated at once: every call goes to an empty stand-in instead of its code, while it stays registered and selected, so turning safe mode off brings the same plugin back without loading it again;
+- **app plugins** do not run, add nothing to the app, and are killed when safe mode is turned on. They are on again after it;
 - **scheduled jobs** do not run by themselves (`nextRuns` is empty and nothing is due). A job the user runs now from the Scheduler still runs. The time that passed while safe mode was on is caught up once — only the latest missed time of each job — when safe mode is turned off, as after a pause. While a pass over due jobs is running, safe mode is checked again before each job is claimed, so turning it on halfway starts no further job and does not claim its slot.
 
 Everything else works as usual: chats, One DB, built-in memory systems, connectors, MCP.

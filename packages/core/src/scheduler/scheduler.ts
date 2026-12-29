@@ -7,7 +7,7 @@ import type { MemoryHub } from "../memory/memoryHub.js";
 import { ModelError } from "../models/providers.js";
 import { DEFAULT_SOLUM_SETTINGS, getSettings } from "../settings/settings.js";
 import type { SchedulerJob, SchedulerOwner, SchedulerRunRecord } from "../types.js";
-import { nextSlot, parseCron, previousSlot } from "./cron.js";
+import { followTimeZone, nextSlot, parseCron, previousSlot } from "./cron.js";
 import { lockJob } from "./jobLock.js";
 import { hasSteps, isDone, Pipelines, runMetrics, type PipelineView, type RunDetail, type StepEnd } from "./pipeline.js";
 import { STEPS, type PipelineStep, type StepCall, type StepKind } from "./steps.js";
@@ -103,6 +103,11 @@ function toRun(row: Row): SchedulerRunRecord {
 /** In place of a cron schedule: the job runs after the memory in use has changed, at most once every 15 minutes. */
 export const ON_MEMORY_CHANGE = "@memory-change";
 const CHANGE_GAP_MS = 15 * 60_000;
+/**
+ * How far ahead of the clock a handled time may be. Up to a day, the clock was set back, and what has run waits until that time is over
+ * instead of running again. A time beyond that is from a clock that was wrong, and would keep a job from running until then.
+ */
+const MOST_AHEAD_MS = 86_400_000;
 
 /** Throws for a schedule that is neither. */
 function checkSchedule(schedule: string) {
@@ -261,6 +266,21 @@ export class SchedulerEngine {
     this.db.sqlite.prepare("UPDATE scheduler_jobs SET enabled = 0 WHERE id = ?").run(id);
   }
 
+  /** Whether backups are made without anybody asking: by the job for them, or by a step of the nightly run. */
+  backupsByThemselves(): { on: boolean; lastRunAt?: string } {
+    const job = this.find(backupJob.id), last = this.pipelines.lastOf("backup");
+    const at = [job?.lastRunAt, last].filter((time) => time !== undefined).sort().at(-1);
+    return { on: !!job?.enabled || this.pipelines.withStep("backup").some((id) => this.find(id)?.enabled), ...(at && { lastRunAt: at }) };
+  }
+
+  /** Both of them, together. One that is being made is thrown away. */
+  stopBackups(): void {
+    this.db.transaction(() => {
+      this.switchOff(backupJob.id);
+      this.pipelines.switchOff("backup");
+    });
+  }
+
   /** A cron schedule or `ON_MEMORY_CHANGE`. The job waits for its next time, or for the next change. */
   async setSchedule(id: string, schedule: string) {
     checkSchedule(schedule);
@@ -289,10 +309,17 @@ export class SchedulerEngine {
     // Safe mode leaves scheduled jobs out until it is turned off; nothing is due while it is on.
     if (!enabled || isSafeMode(this.db.workspaceDir)) return next;
     for (const job of (await this.listJobs()).filter((job) => isScheduled(job) && job.schedule !== ON_MEMORY_CHANGE)) {
-      const slot = nextSlot(job.schedule, now, timeZone);
+      const slot = nextSlot(job.schedule, new Date(Math.max(now.getTime(), this.handledUntil(job.id, now).getTime())), timeZone);
       if (slot) next[job.id] = slot.toISOString();
     }
     return next;
+  }
+
+  /** Up to when the times of a job are done with. One that is too far ahead stands for nothing, and counts as now. */
+  private handledUntil(jobId: string, now: Date): Date {
+    const row = this.db.sqlite.prepare("SELECT handled_until FROM scheduler_cursors WHERE job_id = ?").get(jobId);
+    const until = row ? new Date(row.handled_until as string) : now;
+    return until.getTime() - now.getTime() > MOST_AHEAD_MS ? now : until;
   }
 
   /**
@@ -303,6 +330,8 @@ export class SchedulerEngine {
   private claim({ id, schedule }: SchedulerJob, now: Date) {
     return this.db.transaction(() => {
       const { enabled, timeZone } = getSettings(this.db).scheduler;
+      // Like a job that was just added, it waits for its next time. What ran while the clock was wrong does not run again.
+      if (this.handledUntil(id, now) === now) this.db.sqlite.prepare("UPDATE scheduler_cursors SET handled_until = ? WHERE job_id = ?").run(now.toISOString(), id);
       // Safe mode may have been turned on since the caller looked; then the slot stays unclaimed for later.
       const slot = enabled && !isSafeMode(this.db.workspaceDir) && previousSlot(schedule, now, timeZone);
       return slot ? this.take(id, slot.toISOString()) : false;
@@ -391,7 +420,7 @@ export class SchedulerEngine {
     let result: Result;
     let status: SchedulerRunRecord["status"] = "ok";
     try {
-      const { state, summary = "", metrics = {} } = job.type === "brief" ? await brief(hub) : await this.work(job.type, { db: this.db, hub, work: {} });
+      const { state, summary = "", metrics = {} } = job.type === "brief" ? await brief(hub) : await this.work(job.type, { db: this.db, hub, work: {}, isOn: () => !!this.find(job.id)?.enabled });
       result = { summary, metrics };
       if (state === "error") status = "error";
     } catch (error) {
@@ -473,7 +502,7 @@ export class SchedulerEngine {
 
   private async runSteps(job: SchedulerJob, hub: MemoryHub): Promise<SchedulerRunRecord> {
     const startedAt = new Date().toISOString(), { runId, steps } = this.pipelines.begin(job.id, startedAt);
-    const stop = new AbortController(), call: StepCall = { db: this.db, hub, work: {} };
+    const stop = new AbortController(), call = { db: this.db, hub, work: {} };
     this.running.set(job.id, stop);
     this.startedAt.set(job.id, startedAt);
     if (this.halted) stop.abort("halt");
@@ -488,7 +517,8 @@ export class SchedulerEngine {
         else {
           this.pipelines.start(runId, position);
           const done: StepCall["done"] = ({ problem: _, ...result }) => this.pipelines.end(runId, position, { ...result, state: "ok" });
-          end = await this.runStep(step, { ...call, run: { runId, position }, done }, stop.signal);
+          const isOn = () => this.pipelines.read(job.id).steps.some(({ id, enabled }) => id === step.id && enabled);
+          end = await this.runStep(step, { ...call, run: { runId, position }, done, isOn }, stop.signal);
           failed = end.state === "error" && step.onFailure === "stop";
         }
         this.pipelines.end(runId, position, end);
@@ -581,6 +611,8 @@ export function startScheduler(
 ): () => Promise<void> {
   let current: Promise<unknown> | undefined;
   const check = () => {
+    // Also during a long run, because the days and months of budgets go by the same zone.
+    followTimeZone();
     current ??= (async () => {
       const hub = await getHub();
       if (hub) await engine.runDue(hub);

@@ -1,20 +1,23 @@
 import { randomUUID } from "node:crypto";
 import { posix } from "node:path";
-import type { AttachmentMeta, MemoryAdapter } from "../types.js";
-import type { OneDb } from "../db/oneDb.js";
+import type { AttachmentMeta, MemoryAdapter, OneDbRecord } from "../types.js";
+import type { OneDb, UpdateRecordInput } from "../db/oneDb.js";
 import { linkRecords } from "../db/recordLinks.js";
 import { mapLinks, type WrittenLink } from "../memory/links.js";
 import { pageHash, StalePageError } from "../memory/memoryForest.js";
 import { checkReaderPath, layerOfPath, newPageFolder } from "../memory/pages.js";
 import { reasonOf, told, type SolumText } from "../texts.js";
 import { linkTarget, safeName } from "./names.js";
-import { readNotes, sha256, withoutNotionId, type Bundle, type ImportFormat, type ImportSource, type LeftOutFile, type ReadNote } from "./notes.js";
+import { withoutNotionId } from "./fields.js";
+import { readNotes, sha256, type Bundle, type Difference, type ImportFormat, type ImportSource, type LeftOutFile, type ReadNote } from "./notes.js";
 import { frontText } from "./yaml.js";
 import { tooMuch, TRANSFER_LIMITS, TransferError } from "./zip.js";
 
 export type ImportDestination = "records" | "memory";
 export type ConflictChoice = "skip" | "copy";
-export type ImportAction = "create" | "copy" | "duplicate" | "conflict";
+export type ImportAction = "create" | "copy" | "update" | "duplicate" | "conflict";
+/** What an import changes in a record that is here. */
+export type ImportedField = "title" | "body" | "type" | "status" | "priority" | "dueAt" | "startAt" | "endAt" | "tags" | "properties" | "partOf" | "files";
 
 export interface ImportOptions {
   destination: ImportDestination;
@@ -28,14 +31,22 @@ export interface PlannedNote {
   action: ImportAction;
   /** The title of the record, or the path of the memory page. */
   target: string;
-  /** Why it is not simply created: the same source, title or page is there, or the record it was exported from. */
-  because?: "source" | "title" | "page" | "record";
+  /**
+   * Why it is not simply created: the same source, title or page is there, or the record it was exported from. Or both sides have
+   * changed the same field since the last import, or the user has deleted the record.
+   */
+  because?: "source" | "title" | "page" | "record" | "edited" | "trash";
+  /** What is brought up to date, or for "edited", what both sides have changed. */
+  fields?: ImportedField[];
   tags: string[];
+  /** The titles of what it is a page or a row of. */
+  within: string[];
   /** How many links lead to other notes that are there. */
   links: number;
   files: number;
   missing: string[];
   unclear: string[];
+  differences: Difference[];
 }
 
 export interface ImportPreview extends ImportOptions {
@@ -53,6 +64,8 @@ export interface ImportPreview extends ImportOptions {
 
 export interface ImportResult {
   created: number;
+  /** Records that were here, and got what has changed since the last import. */
+  updated: number;
   /** Memory pages that wait for the user. */
   proposed: number;
   failed: { source: string; reason: string | SolumText }[];
@@ -75,31 +88,189 @@ interface Plan {
   because?: PlannedNote["because"];
   /** The record that is this note already. */
   existing?: string;
+  /** The one that links lead to, when there is also a copy of it. */
+  original?: string;
+  fields?: ImportedField[];
+  update?: Update;
 }
 
 const lower = (text: string) => text.normalize("NFC").trim().toLowerCase();
 
-function planRecords(db: OneDb, notes: ReadNote[], conflicts: ConflictChoice): Plan[] {
-  const titles = new Set<string>(), ids = new Set<string>();
-  for (const { id, title, type } of db.sqlite.prepare("SELECT id, title, type FROM records").all()) {
-    ids.add(id as string);
-    if (type !== "capture") titles.add(lower(title as string));
+/** What a record got from its last import. By it, the next one tells what the user has changed since, and what the source has. */
+interface Written {
+  /** In the source, and as the record was called. */
+  title: string;
+  named: string;
+  /** A digest of the text. */
+  body: string;
+  type: string;
+  status: string;
+  priority: string;
+  dueAt?: string;
+  startAt?: string;
+  endAt?: string;
+  tags: string[];
+  properties: Record<string, unknown>;
+  partOf: string[];
+  /** Digests of the files. */
+  files: string[];
+}
+
+const isCopy = ({ title, named }: Written) => title !== named;
+
+interface Update {
+  patch: UpdateRecordInput;
+  files: ReadNote["files"];
+  link: string[];
+  unlink: string[];
+}
+
+type IdOf = (identity: string) => string | undefined;
+const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+const wholesOf = (note: ReadNote, idOf: IdOf) => [...new Set(note.within.flatMap((identity) => idOf(identity) ?? []))];
+
+/** A link that the reader of Notion made for a relation or a table. Without a record to lead to, it is only its text. */
+const isInner = ({ format }: Bundle, target: string) => format === "notion" && target.startsWith("import:");
+
+/** The text of a record, with links to the records that the linked notes have become. */
+function bodyOf(bundle: Bundle, note: ReadNote, idOf: IdOf): string {
+  return mapLinks(note.body, (link) => {
+    const other = bundle.linked(note, link), id = other && idOf(other.identity), isOurs = isInner(bundle, link.target);
+    if (!id && !isOurs) return undefined;
+    const text = link.kind === "markdown" ? link.text : link.text || posix.basename(link.target).replace(/\.md$/i, "") + (link.heading && ` > ${link.heading}`);
+    return id ? `[${text.replaceAll("[", "(").replaceAll("]", ")")}](solum://record/${id})` : text;
+  });
+}
+
+function writtenBy(note: ReadNote, named: string, body: string, partOf: string[]): Written {
+  const { title, type = "note", status = "inbox", priority = "medium", dueAt, startAt, endAt, tags, properties, files } = note;
+  return { title, named, body: sha256(body), type, status, priority, dueAt, startAt, endAt, tags, properties, partOf, files: files.map((file) => file.sha256) };
+}
+
+/**
+ * What the source has changed since the last import goes into the record, unless the user has changed the same there. Tags, files and
+ * what it is a part of are taken one by one, and nothing that the user has added goes away.
+ */
+function compare(record: OneDbRecord, note: ReadNote, before: Written, body: string, partOf: string[]): { update: Update; fields: ImportedField[]; edited: ImportedField[] } {
+  const now = writtenBy(note, before.named, body, partOf), patch: UpdateRecordInput = {}, fields: ImportedField[] = [], edited: ImportedField[] = [];
+  const take = <T>(field: ImportedField, was: T, source: T, here: T, set: () => void) => {
+    if (same(was, source) || same(here, source)) return;
+    if (!same(here, was)) edited.push(field);
+    else {
+      fields.push(field);
+      set();
+    }
+  };
+  if (note.title !== before.title && record.title !== note.title) take("title", before.named, note.title, record.title, () => { patch.title = note.title; });
+  take("body", before.body, now.body, sha256(record.body), () => { patch.body = body; });
+  for (const field of ["type", "status", "priority"] as const) take<unknown>(field, before[field], now[field], record[field], () => Object.assign(patch, { [field]: now[field] }));
+  for (const field of ["dueAt", "startAt", "endAt"] as const) take(field, before[field] ?? null, now[field] ?? null, record[field] ?? null, () => Object.assign(patch, { [field]: now[field] ?? null }));
+
+  const merged = (was: string[], source: string[], here: string[]) => [...here.filter((item) => !was.includes(item) || source.includes(item)), ...source.filter((item) => !was.includes(item) && !here.includes(item))];
+  const tags = merged(before.tags, now.tags, record.tags);
+  if (!same(tags, record.tags)) {
+    patch.tags = tags;
+    fields.push("tags");
   }
-  const known = db.sqlite.prepare("SELECT record_id AS id, hash, identity = ?1 AS own FROM imported_notes WHERE identity = ?1 OR (source = ?2 AND hash = ?3) ORDER BY own DESC, record_id");
-  return notes.map((note) => {
-    const before = known.all(note.identity, note.source, note.hash) as { id: string; hash: string; own: number }[];
-    const same = before.find(({ hash }) => hash === note.hash);
-    if (same) return { note, action: "duplicate", target: note.title, because: "source", existing: same.id };
-    const original = note.recordId !== undefined && ids.has(note.recordId) ? note.recordId : undefined;
-    // Several notes of the same title in one folder are several notes. One that is here already may be the same.
-    const because = before.length ? "source" : original ? "record" : titles.has(lower(note.title)) ? "title" : undefined;
-    if (!because) return { note, action: "create", target: note.title };
-    if (conflicts === "skip") return { note, action: "conflict", target: note.title, because, existing: before[0]?.id ?? original };
+  const properties = new Map(Object.entries(record.properties)), changed: ImportedField[] = [], clash: ImportedField[] = [];
+  for (const key of new Set([...Object.keys(before.properties), ...Object.keys(now.properties)])) {
+    const own = (from: Record<string, unknown>) => (Object.hasOwn(from, key) ? from[key] : undefined), was = own(before.properties), source = own(now.properties), here = own(record.properties);
+    if (same(was, source) || same(here, source)) continue;
+    if (!same(here, was)) clash.push("properties");
+    else {
+      changed.push("properties");
+      if (source === undefined) properties.delete(key);
+      else properties.set(key, source);
+    }
+  }
+  if (clash.length) edited.push("properties");
+  else if (changed.length) {
+    fields.push("properties");
+    patch.properties = Object.fromEntries(properties);
+  }
+  const here = record.partOf ?? [], link = partOf.filter((id) => !before.partOf.includes(id) && !here.includes(id)), unlink = before.partOf.filter((id) => !partOf.includes(id) && here.includes(id));
+  if (link.length || unlink.length) fields.push("partOf");
+  const files = note.files.filter((file) => !before.files.includes(file.sha256));
+  if (files.length) fields.push("files");
+  return { update: { patch, files, link, unlink }, fields, edited };
+}
+
+interface Known {
+  id: string;
+  hash: string;
+  written: string | null;
+}
+
+function planRecords(db: OneDb, bundle: Bundle, notes: ReadNote[], conflicts: ConflictChoice): Plan[] {
+  const titles = new Set<string>(), apart = new Set<string>(), ids = new Set<string>();
+  for (const { id, title, type, notion } of db.sqlite.prepare("SELECT id, title, type, identity LIKE 'notion:%' AS notion FROM records LEFT JOIN imported_notes ON record_id = id").all()) {
+    ids.add(id as string);
+    if (type === "capture") continue;
+    titles.add(lower(title as string));
+    if (!notion) apart.add(lower(title as string));
+  }
+  const known = db.sqlite.prepare("SELECT record_id AS id, hash, written, identity = ?1 AS own FROM imported_notes WHERE identity = ?1 OR (source = ?2 AND hash = ?3) ORDER BY own DESC, record_id");
+  const deleted = new Map(db.sqlite.prepare("SELECT json_extract(imported, '$.identity') AS identity, json_extract(record, '$.id') AS id FROM trash WHERE imported IS NOT NULL ORDER BY id").all()
+    .map(({ identity, id }) => [identity as string, id as string]));
+  const copyOf = (note: ReadNote, because: PlannedNote["because"], existing?: string): Plan => {
+    if (conflicts === "skip") return { note, action: "conflict", target: note.title, because, ...(existing && { existing }) };
     let target = note.title;
     for (let i = 2; titles.has(lower(target)); i++) target = `${note.title} (${i})`;
     titles.add(lower(target));
     return { note, action: "copy", target, because };
+  };
+  const again = new Map<ReadNote, Known[]>();
+  const plans = notes.map((note): Plan => {
+    let before = known.all(note.identity, note.source, note.hash) as unknown as Known[];
+    if (!before.length && note.formerly) before = known.all(note.formerly, note.source, note.hash) as unknown as Known[];
+    const same = before.find(({ hash }) => hash === note.hash), original = before.find(({ written }) => written && !isCopy(JSON.parse(written) as Written))?.id;
+    if (same) before = [same];
+    if (before.length) {
+      if (!same || same.written) again.set(note, before);
+      return { note, action: same ? "duplicate" : "conflict", target: note.title, because: "source", existing: before[0]!.id, ...(original && { original }) };
+    }
+    // Links to it still lead to that record, in case it comes back.
+    const gone = deleted.get(note.identity) ?? deleted.get(note.formerly ?? "");
+    if (gone) return copyOf(note, "trash", gone);
+    const exported = note.recordId !== undefined && ids.has(note.recordId) ? note.recordId : undefined;
+    // Several notes of the same title in one folder are several notes. One that is here already may be the same. Notion gives each
+    // page an id, so another page that came from there is another one, whatever it is called.
+    const because = exported ? "record" : (note.identity.startsWith("notion:") ? apart : titles).has(lower(note.title)) ? "title" : undefined;
+    return because ? copyOf(note, because, exported) : { note, action: "create", target: note.title };
   });
+  // Only now it is known which notes have a record to link to. New ones have none yet, but whatever it is, it is another one.
+  const idOf = idsBy(plans, ({ note }) => "new:" + note.identity);
+  return plans.map((item): Plan => {
+    const { note } = item, before = again.get(note);
+    if (!before) return item;
+    const partOf = wholesOf(note, idOf), body = bodyOf(bundle, note, idOf);
+    // Links in the other notes lead where they did in this comparison, also when it is written.
+    const original = idOf(note.identity);
+    let edited: ImportedField[] | undefined;
+    for (const { id, written, hash } of before) {
+      // Versions of Solum before this one did not note what they wrote.
+      if (!written) continue;
+      const last = JSON.parse(written) as Written;
+      // The note is as it was. Only a page that it links to can have come since.
+      if (hash === note.hash && last.body === sha256(body) && same(last.partOf, partOf)) return item;
+      const found = compare(db.getRecord(id)!, note, last, body, partOf);
+      if (hash === note.hash && found.edited.length) return item;
+      if (!found.edited.length) return found.fields.length ? { note, action: "update", target: note.title, existing: id, original, fields: found.fields, update: found.update }
+        : { note, action: "duplicate", target: note.title, because: "source", existing: id, original };
+      edited ??= found.edited;
+    }
+    return { ...copyOf(note, edited ? "edited" : "source", before[0]!.id), original, ...(edited && { fields: edited }) };
+  });
+}
+
+/** The record of each note: the one that is here, or the one that it gets. */
+function idsBy(plans: Plan[], made: (item: Plan) => string): IdOf {
+  const ids = new Map<string, string>();
+  for (const item of plans) {
+    const id = item.original ?? item.existing ?? (isCreated(item) ? made(item) : undefined);
+    if (id) ids.set(item.note.identity, id);
+  }
+  return (identity) => ids.get(identity);
 }
 
 function pagePath(memory: MemoryAdapter, note: ReadNote): string {
@@ -115,16 +286,17 @@ function pagePath(memory: MemoryAdapter, note: ReadNote): string {
   return posix.join(newPageFolder(memory.kind, memory.kind === "llm-wiki" ? "wiki" : "stm"), "imported", ...parts, ...(row === undefined ? [] : [safeName(row)])) + ".md";
 }
 
-/** The page of a memory for a note. `at` gives the page that a linked note becomes. */
-function pageText(bundle: Bundle, note: ReadNote, target: string, at: (note: ReadNote) => string | undefined): string {
+/** The page of a memory for a note. `at` gives the page that a linked note becomes, and `names` how many pages have a name. */
+function pageText(bundle: Bundle, note: ReadNote, target: string, names: ReadonlyMap<string, number>, at: (note: ReadNote) => string | undefined): string {
   if (note.kind === "page") return note.body;
   const body = mapLinks(note.body, (link) => {
     const other = bundle.linked(note, link), page = other && at(other);
-    if (!page) return undefined;
+    if (!page) return isInner(bundle, link.target) ? link.text : undefined;
     const heading = link.heading && "#" + link.heading, sign = link.embed ? "!" : "";
     if (link.kind === "markdown") return `${sign}[${link.text}](${linkTarget(posix.relative(posix.dirname(target), page))}${heading && "#" + encodeURIComponent(link.heading)})`;
-    const name = page.slice(0, -3);
-    return lower(posix.basename(name)) === lower(posix.basename(link.target)) ? undefined : `${sign}[[${name}${heading}|${link.text || link.target}]]`;
+    const name = page.slice(0, -3), own = lower(posix.basename(name));
+    // The name alone still leads there. The folders of [[a/b]] are others in the memory, and one name of several pages leads to any of them.
+    return own === lower(link.target) && names.get(own) === 1 ? undefined : `${sign}[[${name}${heading}${link.inTable ? "\\|" : "|"}${link.text || link.target}]]`;
   });
   const front: [string, unknown][] = [["title", note.title], ...(note.tags.length ? [["tags", note.tags] as [string, unknown]] : [])];
   for (const key of ["type", "status", "priority"] as const) if (note[key]) front.push([key, note[key]]);
@@ -150,8 +322,13 @@ async function planPages(memory: MemoryAdapter, bundle: Bundle, notes: ReadNote[
     mine.add(lower(own));
     first.set(note, own);
   }
+  const names = new Map<string, number>();
+  for (const path of first.values()) {
+    const name = lower(posix.basename(path, ".md"));
+    names.set(name, (names.get(name) ?? 0) + 1);
+  }
   const plans = notes.map((note): Plan => {
-    const path = first.get(note)!, text = pageText(bundle, note, path, (other) => first.get(other));
+    const path = first.get(note)!, text = pageText(bundle, note, path, names, (other) => first.get(other));
     // An earlier import may have made a copy beside a page that was there.
     for (let i = 1, page = path; taken.has(lower(page)); page = `${path.slice(0, -3)}-${++i}.md`) {
       if ([there, waiting].some((pages) => pages.get(lower(page)) === text)) return { note, action: "duplicate", target: page, because: "page" };
@@ -163,15 +340,19 @@ async function planPages(memory: MemoryAdapter, bundle: Bundle, notes: ReadNote[
     return { note, action: "copy", target: copy, because: "page" };
   });
   const targets = new Map(plans.map(({ note, target }) => [note, target]));
-  return plans.map((plan) => ({ ...plan, text: pageText(bundle, plan.note, plan.target, (other) => targets.get(other)) }));
+  return plans.map((plan) => ({ ...plan, text: pageText(bundle, plan.note, plan.target, names, (other) => targets.get(other)) }));
 }
 
-const isWritten = ({ action }: Plan) => action === "create" || action === "copy";
+/** Something is made for it. */
+const isCreated = ({ action }: Plan) => action === "create" || action === "copy";
 
 function receiptOf({ db, instance }: ImportTarget, options: ImportOptions, plans: (Plan & { text?: string })[], leftOut: LeftOutFile[]): string {
   return sha256(JSON.stringify([
     options.destination, options.conflicts, db.workspaceDir, options.destination === "memory" ? instance : null,
-    plans.map(({ note, action, target, because, existing, text }) => [note.source, note.identity, note.hash, action, target, because ?? null, existing ?? null, text === undefined ? null : sha256(text)]),
+    plans.map(({ note, action, target, because, existing, fields, update, text }) => [
+      note.source, note.identity, note.hash, action, target, because ?? null, existing ?? null, fields ?? null,
+      update ? [update.patch, update.files.map((file) => file.sha256), update.link, update.unlink] : null, text === undefined ? null : sha256(text),
+    ]),
     leftOut.map(({ path, reason }) => [path, reason]),
   ]));
 }
@@ -183,18 +364,19 @@ function notesFor({ notes, pages }: Bundle, destination: ImportDestination): [Re
 
 async function plan(target: ImportTarget, bundle: Bundle, { destination, conflicts }: ImportOptions): Promise<(Plan & { text?: string })[]> {
   const [notes] = notesFor(bundle, destination);
-  return destination === "memory" ? planPages(target.memory, bundle, notes, conflicts) : planRecords(target.db, notes, conflicts);
+  return destination === "memory" ? planPages(target.memory, bundle, notes, conflicts) : planRecords(target.db, bundle, notes, conflicts);
 }
 
 export async function previewImport(target: ImportTarget, source: ImportSource, options: ImportOptions): Promise<ImportPreview> {
   const bundle = await readNotes(source), plans = await plan(target, bundle, options);
-  const counts: ImportPreview["counts"] = { create: 0, copy: 0, duplicate: 0, conflict: 0 };
-  const notes = plans.map(({ note, action, target: goesTo, because }): PlannedNote => {
+  const titles = new Map(bundle.notes.map(({ identity, title }) => [identity, title]));
+  const counts: ImportPreview["counts"] = { create: 0, copy: 0, update: 0, duplicate: 0, conflict: 0 };
+  const notes = plans.map(({ note, action, target: goesTo, because, fields }): PlannedNote => {
     counts[action]++;
     let links = 0;
-    if (note.kind === "note") mapLinks(note.body, (link) => void (bundle.linked(note, link) && links++));
-    const { source: from, kind, title, tags, files, missing, unclear } = note;
-    return { source: from, kind, title, action, target: goesTo, ...(because && { because }), tags, links, files: files.length, missing, unclear };
+    if (note.kind !== "page") mapLinks(note.body, (link) => void (bundle.linked(note, link) && links++));
+    const { source: from, kind, title, tags, files, missing, unclear, differences } = note;
+    return { source: from, kind, title, action, target: goesTo, ...(because && { because }), ...(fields && { fields }), tags, within: note.within.flatMap((identity) => titles.get(identity) ?? []), links, files: files.length, missing, unclear, differences };
   });
   return {
     ...options, receipt: receiptOf(target, options, plans, bundle.leftOut), format: bundle.format, counts, notes, leftOut: bundle.leftOut,
@@ -209,71 +391,87 @@ const MIME: Record<string, string> = {
 
 const stale = () => told(StaleImportError, "These notes, or what is here already, have changed since the preview. Nothing was imported. Look at the new preview first.");
 
+/** Who changed a record, for its history. */
+const ACTOR = "note-import";
+
 /** The records with their files and links, all of them or none. */
-function writeRecords({ db }: ImportTarget, bundle: Bundle, plans: Plan[], check: (now: Plan[]) => void, conflicts: ConflictChoice): number {
-  const written = plans.filter(isWritten);
-  if (written.reduce((sum, { note }) => sum + note.files.reduce((size, file) => size + file.bytes.byteLength, 0), 0) > TRANSFER_LIMITS.bytes) throw tooMuch();
-  const ids = new Map<ReadNote, string>(plans.flatMap((item) => (isWritten(item) ? [[item.note, randomUUID()]] : item.existing ? [[item.note, item.existing]] : [])));
-  const exported = new Map([...ids].flatMap(([{ recordId }, id]) => (recordId ? [[recordId, id]] : [])));
-  const linked = (note: ReadNote, link: WrittenLink) => {
-    const other = bundle.linked(note, link), id = other && ids.get(other);
-    if (!id) return undefined;
-    const text = link.kind === "markdown" ? link.text : link.text || posix.basename(link.target).replace(/\.md$/i, "") + (link.heading && ` > ${link.heading}`);
-    return `[${text.replaceAll("[", "(").replaceAll("]", ")")}](solum://record/${id})`;
-  };
+function writeRecords({ db }: ImportTarget, bundle: Bundle, plans: Plan[], check: (now: Plan[]) => void, conflicts: ConflictChoice): Pick<ImportResult, "created" | "updated"> {
+  // In the app, the newest is above. So the first one is written last.
+  const made = plans.filter(isCreated).reverse(), changed = plans.filter(({ action }) => action === "update");
+  const filesOf = (item: Plan) => item.update?.files ?? item.note.files;
+  if ([...made, ...changed].reduce((sum, item) => sum + filesOf(item).reduce((size, file) => size + file.bytes.byteLength, 0), 0) > TRANSFER_LIMITS.bytes) throw tooMuch();
+  const ids = new Map(made.map((item) => [item, randomUUID() as string])), idOf = idsBy(plans, (item) => ids.get(item)!);
+  const exported = new Map(plans.flatMap((item) => (item.note.recordId && (ids.get(item) ?? item.existing) ? [[item.note.recordId, (ids.get(item) ?? item.existing)!] as const] : [])));
   const stored = new Map<Plan, AttachmentMeta[]>();
   try {
     // The files are on the disk first, because the records are only there together with them.
-    for (const item of written) {
+    for (const item of [...made, ...changed]) {
       const files: AttachmentMeta[] = [];
       stored.set(item, files);
-      for (const { path, bytes } of item.note.files) files.push(db.storeFile({ name: posix.basename(path), mimeType: MIME[posix.extname(path).slice(1).toLowerCase()] ?? "application/octet-stream", bytes }));
+      for (const { path, bytes } of filesOf(item)) files.push(db.storeFile({ name: posix.basename(path), mimeType: MIME[posix.extname(path).slice(1).toLowerCase()] ?? "application/octet-stream", bytes }));
     }
     db.transaction(() => {
-      check(planRecords(db, plans.map(({ note }) => note), conflicts));
-      const remember = db.sqlite.prepare("INSERT INTO imported_notes (record_id, identity, source, hash) VALUES (?, ?, ?, ?)");
-      for (const item of written) {
-        const { note, target } = item, id = ids.get(note)!;
-        const { status, priority, dueAt, startAt, endAt, tags, properties } = note;
-        db.createRecord({ id, type: note.type ?? "note", title: target, body: mapLinks(note.body, (link) => linked(note, link)), status, priority, dueAt, startAt, endAt, tags, properties, provenance: "file" });
+      check(planRecords(db, bundle, plans.map(({ note }) => note), conflicts));
+      const remember = db.sqlite.prepare("INSERT OR REPLACE INTO imported_notes (record_id, identity, source, hash, written) VALUES (?, ?, ?, ?, ?)");
+      const note = (id: string, { note, target }: Plan, body: string) =>
+        void remember.run(id, note.identity, note.source, note.hash, JSON.stringify(writtenBy(note, target, body, wholesOf(note, idOf))));
+      for (const item of made) {
+        const id = ids.get(item)!, body = bodyOf(bundle, item.note, idOf), { status, priority, dueAt, startAt, endAt, tags, properties } = item.note;
+        db.createRecord({ id, type: item.note.type ?? "note", title: item.target, body, status, priority, dueAt, startAt, endAt, tags, properties, provenance: "file" });
         for (const file of stored.get(item)!) db.listFile(file, id);
-        remember.run(id, note.identity, note.source, note.hash);
+        note(id, item, body);
       }
-      for (const { note } of written) for (const whole of note.partOf) {
+      // All of them came at once. Without this, those without files would be above the others.
+      const at = db.sqlite.prepare("UPDATE records SET updated_at = ? WHERE id = ?"), now = new Date().toISOString();
+      for (const id of ids.values()) at.run(now, id);
+      for (const item of changed) {
+        const id = item.existing!, partOf = wholesOf(item.note, idOf), body = bodyOf(bundle, item.note, idOf);
+        const before = JSON.parse(db.sqlite.prepare("SELECT written FROM imported_notes WHERE record_id = ?").get(id)!.written as string) as Written;
+        const { update, fields } = compare(db.getRecord(id)!, item.note, before, body, partOf);
+        if (Object.keys(update.patch).length) db.editRecord(id, update.patch, ACTOR);
+        for (const file of stored.get(item)!) db.listFile(file, id);
+        for (const whole of update.unlink) db.sqlite.prepare("DELETE FROM record_links WHERE part_id = ? AND whole_id = ?").run(id, whole);
+        for (const whole of update.link) linkRecords(db.sqlite, id, whole);
+        // A copy keeps its own name until the source has another one.
+        note(id, { ...item, target: fields.includes("title") ? item.note.title : before.named }, body);
+      }
+      for (const item of made) {
         // What it was a part of came along, or is still here.
-        linkRecords(db.sqlite, ids.get(note)!, exported.get(whole) ?? whole);
+        for (const whole of [...item.note.partOf.map((id) => exported.get(id) ?? id), ...wholesOf(item.note, idOf)]) linkRecords(db.sqlite, ids.get(item)!, whole);
       }
     });
   } catch (error) {
     for (const files of stored.values()) for (const file of files) db.dropFile(file);
     throw error;
   }
-  return written.length;
+  return { created: made.length, updated: changed.length };
 }
 
-/** Writes what the preview with this receipt showed, and changes nothing that is there. */
+/** Writes what the preview with this receipt showed. A record that is here changes only where the user has not changed it. */
 export async function importNotes(target: ImportTarget, source: ImportSource, options: ImportOptions, receipt: string): Promise<ImportResult> {
   const bundle = await readNotes(source), plans = await plan(target, bundle, options);
   const check = (now: Plan[]) => {
     if (receiptOf(target, options, now, bundle.leftOut) !== receipt) throw stale();
   };
   check(plans);
-  if (options.destination === "records") return { created: writeRecords(target, bundle, plans, check, options.conflicts), proposed: 0, failed: [] };
+  if (options.destination === "records") return { ...writeRecords(target, bundle, plans, check, options.conflicts), proposed: 0, failed: [] };
 
-  const { memory } = target, result: ImportResult = { created: 0, proposed: 0, failed: [] };
-  let { readOnly, currentRevision: baseRevision } = await memory.status();
+  const { memory } = target, result: ImportResult = { created: 0, updated: 0, proposed: 0, failed: [] };
+  const { readOnly, currentRevision: baseRevision } = await memory.status();
   if (readOnly) throw told(TransferError, "This memory is read-only in Solum.");
-  for (const { note, target: path, text } of plans.filter(isWritten)) {
-    try {
-      const { status } = await memory.proposeWrite({
-        path, layer: layerOfPath(memory.kind, path) ?? "wiki", content: text!, mode: "replace", baseRevision, authorModel: "markdown-import",
-        // Only where there is no page, whatever happened since the plan.
-        provenance: "file", evidenceRefs: ["file:" + note.source], seen: pageHash(null),
-      });
-      result[status === "committed" ? "created" : "proposed"]++;
-      if (status === "committed") baseRevision = (await memory.status()).currentRevision;
-    } catch (error) {
-      result.failed.push({ source: note.source, reason: error instanceof StalePageError ? { key: "There is a page at {path} by now.", params: { path } } : reasonOf(error as Error) });
+  const written = plans.filter(isCreated);
+  const results = await memory.proposeAll(written.map(({ note, target: path, text }) => ({
+    path, layer: layerOfPath(memory.kind, path) ?? "wiki", content: text!, mode: "replace", baseRevision, authorModel: "markdown-import",
+    // Only where there is no page, whatever happened since the plan.
+    provenance: "file", evidenceRefs: ["file:" + note.source], seen: pageHash(null),
+  })));
+  for (let i = 0; i < written.length; i++) {
+    const outcome = results[i]!;
+    if (outcome instanceof Error) {
+      const { note, target: path } = written[i]!;
+      result.failed.push({ source: note.source, reason: outcome instanceof StalePageError ? { key: "There is a page at {path} by now.", params: { path } } : reasonOf(outcome) });
+    } else {
+      result[outcome.status === "committed" ? "created" : "proposed"]++;
     }
   }
   return result;
