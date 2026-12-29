@@ -49,6 +49,20 @@ describe("redactOutbound", () => {
     expect(restoreOutbound(result.text, result.replacements)).toBe(text);
   });
 
+  it("redacts two cards side by side and a card that follows a phone number by one space", () => {
+    const both = "Cards: 4242 4242 4242 4242 4111 1111 1111 1111 and next 5555 5555 5555 4444 12/30";
+    const result = redactOutbound(both);
+    expect(result.text).toBe("Cards: [CARD_1] [CARD_2] and next [CARD_3] 12/30");
+    expect(result.replacements.map((r) => r.value)).toEqual([
+      "4242 4242 4242 4242",
+      "4111 1111 1111 1111",
+      "5555 5555 5555 4444",
+    ]);
+    expect(restoreOutbound(result.text, result.replacements)).toBe(both);
+    expect(redactOutbound("4242 4242 4242 4242 4242 4242 4242 4242").text).toBe("[CARD_1] [CARD_1]");
+    expect(redactOutbound("Call 010-1234-5678 4242 4242 4242 4242").text).toBe("Call [PHONE_1] [CARD_1]");
+  });
+
   it("reads cards and phone numbers separated by no-break and other Unicode spaces", () => {
     const text = "Card 4242\u00A04242\u00A04242\u00A04242 and call 010\u00A01234\u00A05678 or +46\u00A073\u00A0968\u00A003\u00A095";
     expect(redactOutbound(text).text).toBe("Card [CARD_1] and call [PHONE_1] or [PHONE_2]");

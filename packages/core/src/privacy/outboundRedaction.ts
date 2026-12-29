@@ -65,11 +65,11 @@ const KOREAN_MOBILE_PLAIN = /(?<!\d)01[016789]\d{7,8}(?!\d)/g;
 /** (415) 555-0132, 415-555-0132, 415 555 0132. */
 const NORTH_AMERICAN_PHONE = new RegExp(`(?<!\\d)(?:\\(\\d{3}\\)[${H}.-]?|\\d{3}[${H}.-])\\d{3}[${H}.-]\\d{4}(?!\\d)`, "g");
 
-/** 13 to 19 digits, optionally grouped with horizontal spaces or dashes; only Luhn-valid windows count as cards. */
-const CARD_CANDIDATE = new RegExp(`(?<!\\d)[0-9](?:[${H}-]?[0-9]){12,26}(?!\\d)`, "g");
-
 /** Card lengths in the order they are believed before another valid length: most cards are 16 digits. */
 const CARD_LENGTHS = [16, 15, 13, 14, 19];
+
+/** A separator that may stand between the digit groups of a number. */
+const GAP_CHAR = new RegExp(`^[${H}-]$`);
 
 /** Korean resident registration number: YYMMDD, a dash or a space, then the sex/century digit and six more. */
 const KOREAN_ID = new RegExp(`(?<!\\d)\\d{6}[${H}-]?[1-8]\\d{6}(?!\\d)`, "g");
@@ -94,36 +94,65 @@ function luhn(digits: string): boolean {
 }
 
 /**
- * One card per candidate, as a bounded window of 13–19 digits. A candidate can run into a following number (an expiry
- * month, a reference, the next of two cards), so windows are tried, but only those that begin and end at a group
- * boundary (the candidate's edge or next to a separator) - a cut inside a group is not a card. Among valid windows a
- * usual card length (16 first) wins, then the longer one, then the earlier one.
+ * Cards as 13–19 digit windows. Digit runs (digits with single horizontal separators or dashes between them) are
+ * scanned; a window counts only when both its ends fall on a group boundary - a cut inside a group is not a card -
+ * and it passes Luhn with more than one distinct digit. Windows are taken by preference (a usual card length, 16
+ * first; then longer; then earlier) without overlap, so two cards side by side, or a card followed by an expiry or a
+ * reference number, are all covered. Linear in the number of digits.
  */
-function cardSpans(text: string, match: RegExpExecArray): Span[] {
-  const positions: number[] = [];
-  for (let i = 0; i < match[0].length; i++) {
-    const code = match[0].charCodeAt(i);
-    if (code >= 48 && code <= 57) positions.push((match.index ?? 0) + i);
-  }
-  const digits = positions.map((position) => text[position]!);
-  const startedAtBoundary = (index: number) => index === 0 || !/[0-9]/.test(text[positions[index]! - 1] ?? "");
-  const endedAtBoundary = (index: number) => index + 1 === positions.length || !/[0-9]/.test(text[positions[index]! + 1] ?? "");
-  let best: { span: Span; rank: number[] } | undefined;
-  for (let length = 13; length <= Math.min(19, digits.length); length++) {
-    for (let start = 0; start + length <= digits.length; start++) {
-      const end = start + length - 1;
-      if (!startedAtBoundary(start) || !endedAtBoundary(end)) continue;
-      const window = digits.slice(start, start + length).join("");
-      // All zeros (or one repeated digit) passes Luhn but is not a card.
-      if (new Set(window).size < 2 || !luhn(window)) continue;
-      const preferred = CARD_LENGTHS.indexOf(length);
-      const rank = [preferred < 0 ? CARD_LENGTHS.length : preferred, -(length), start];
-      if (!best || rank[0]! < best.rank[0]! || (rank[0] === best.rank[0] && (rank[1]! < best.rank[1]! || (rank[1] === best.rank[1] && rank[2]! < best.rank[2]!)))) {
-        best = { span: { start: positions[start]!, end: positions[end]! + 1, kind: "card" }, rank };
+function cardSpans(text: string, blocked: readonly Span[] = []): Span[] {
+  const isDigit = (ch: string | undefined) => ch !== undefined && ch >= "0" && ch <= "9";
+  const windows: { from: number; to: number; rank: number[] }[] = [];
+  let i = 0;
+  while (i < text.length) {
+    if (!isDigit(text[i]) || isDigit(text[i - 1])) {
+      i++;
+      continue;
+    }
+    const positions: number[] = [];
+    let j = i;
+    while (j < text.length) {
+      if (isDigit(text[j])) {
+        positions.push(j);
+        j++;
+      } else if (GAP_CHAR.test(text[j]!) && isDigit(text[j + 1])) {
+        j++;
+      } else {
+        break;
+      }
+    }
+    i = j;
+    const digits = positions.map((position) => text[position]!).join("");
+    const n = positions.length;
+    for (let start = 0; start < n; start++) {
+      if (isDigit(text[positions[start]! - 1])) continue; // begins inside a group
+      for (let length = 13; length <= 19 && start + length <= n; length++) {
+        const last = start + length - 1;
+        if (isDigit(text[positions[last]! + 1])) continue; // ends inside a group
+        const window = digits.slice(start, start + length);
+        // All zeros (or one repeated digit) passes Luhn but is not a card.
+        if (new Set(window).size < 2 || !luhn(window)) continue;
+        const from = positions[start]!, to = positions[last]! + 1;
+        // A window that runs across a phone number or a resident number (e.g. starting at the last group of a phone)
+        // is not a card of its own; it is left to that number.
+        if (blocked.some((other) => from < other.end && other.start < to)) continue;
+        const preferred = CARD_LENGTHS.indexOf(length);
+        windows.push({
+          from,
+          to,
+          rank: [preferred < 0 ? CARD_LENGTHS.length : preferred, -length, start],
+        });
       }
     }
   }
-  return best ? [best.span] : [];
+  windows.sort((a, b) => a.rank[0]! - b.rank[0]! || a.rank[1]! - b.rank[1]! || a.rank[2]! - b.rank[2]!);
+  const accepted: { from: number; to: number }[] = [];
+  for (const window of windows) {
+    if (accepted.some((other) => window.from < other.to && other.from < window.to)) continue;
+    accepted.push(window);
+  }
+  accepted.sort((a, b) => a.from - b.from);
+  return accepted.map((window) => ({ start: window.from, end: window.to, kind: "card" as const }));
 }
 
 function residentIdChecksum(digits: string): boolean {
@@ -191,17 +220,22 @@ function spansOf(text: string, options: OutboundRedactionOptions | undefined): S
   const found: Span[] = [];
   for (const span of secretSpans(text)) found.push({ ...span, kind: "secret" });
   for (const match of text.matchAll(EMAIL)) found.push({ start: match.index, end: match.index + match[0].length, kind: "email" });
-  for (const match of text.matchAll(CARD_CANDIDATE)) found.push(...cardSpans(text, match));
+  const phones: Span[] = [];
+  for (const match of text.matchAll(INTERNATIONAL_PHONE)) {
+    if (looksLikeInternationalPhone(match[0])) phones.push({ start: match.index, end: match.index + match[0].length, kind: "phone" });
+  }
+  for (const match of text.matchAll(KOREAN_PHONE)) phones.push({ start: match.index, end: match.index + match[0].length, kind: "phone" });
+  for (const match of text.matchAll(KOREAN_MOBILE_PLAIN)) phones.push({ start: match.index, end: match.index + match[0].length, kind: "phone" });
+  for (const match of text.matchAll(NORTH_AMERICAN_PHONE)) phones.push({ start: match.index, end: match.index + match[0].length, kind: "phone" });
+  const ids: Span[] = [];
   for (const match of text.matchAll(KOREAN_ID)) {
     const span = residentIdSpan(text, match);
-    if (span) found.push(span);
+    if (span) ids.push(span);
   }
-  for (const match of text.matchAll(INTERNATIONAL_PHONE)) {
-    if (looksLikeInternationalPhone(match[0])) found.push({ start: match.index, end: match.index + match[0].length, kind: "phone" });
-  }
-  for (const match of text.matchAll(KOREAN_PHONE)) found.push({ start: match.index, end: match.index + match[0].length, kind: "phone" });
-  for (const match of text.matchAll(KOREAN_MOBILE_PLAIN)) found.push({ start: match.index, end: match.index + match[0].length, kind: "phone" });
-  for (const match of text.matchAll(NORTH_AMERICAN_PHONE)) found.push({ start: match.index, end: match.index + match[0].length, kind: "phone" });
+  found.push(...phones, ...ids);
+  // A card window only stands on its own: one that runs across a phone number or resident number is that number's
+  // neighbour, not a card (e.g. a phone followed by a card by a single space).
+  found.push(...cardSpans(text, [...phones, ...ids]));
   found.push(...nameSpans(text, options?.names));
   return found;
 }
