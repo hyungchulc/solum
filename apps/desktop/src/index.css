@@ -828,3 +828,9 @@ dialog.timeline { width: 100vw; max-width: none; height: 100dvh; max-height: non
 .pipeline-text { max-height: 320px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; padding: 8px 10px; border-radius: var(--radius-control); background: var(--fill-subtle); font: var(--type-callout); }
 .pipeline-text.line-clamp-3 { padding-block: 0; border-block: 8px solid transparent; background-clip: border-box; }
 .pipeline-list { margin-block-start: 6px; padding-inline-start: 18px; list-style: disc; }
+
+/* Home lookup is an optional inline section, not a separate page or chat mode. */
+.home-local-lookup { flex: 0 1 auto; max-height: 44vh; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 12px 24px; }
+.home-lookup-content { display: grid; gap: 12px; }
+.home-lookup-content[hidden], .home-local-lookup[hidden] { display: none; }
+.home-lookup-filters summary { cursor: pointer; }
