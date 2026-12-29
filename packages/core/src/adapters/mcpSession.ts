@@ -2,6 +2,8 @@ import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { homedir } from "node:os";
 import { textOf, told, withText, type SolumText } from "../texts.js";
+import { bearerChallenge, type McpChallenge } from "./mcpOauth.js";
+import { McpError } from "./mcpReach.js";
 
 export const MCP_CLIENT_PROTOCOL_VERSIONS = ["2025-06-18", "2025-03-26", "2024-11-05"] as const;
 /** The modern revision Solum speaks: per-request `_meta` and `server/discover`, with no handshake and no session. */
@@ -32,6 +34,7 @@ const MODERN_ERRORS = new Set([-32020, -32021, -32022]);
 const INVALID_MESSAGE = "The server sent an invalid JSON-RPC message.";
 const INVALID_INITIALIZE = "The server sent an invalid initialize result.";
 const INVALID_TOOLS = "The server sent an invalid tools/list result.";
+const IN_HEADER = "The server wants a part of this input in a header too, and that part has a saved secret in it. So Solum did not send it.";
 const INVALID_DISCOVER = "The server sent an invalid server/discover result.";
 const INVALID_RESOURCES = "The server sent an invalid resources/list result.";
 const INVALID_RESOURCE_READ = "The server sent an invalid resources/read result.";
@@ -48,8 +51,20 @@ type JsonObject = Record<string, unknown>;
 const asObject = (value: unknown): JsonObject | undefined =>
   typeof value === "object" && value !== null && !Array.isArray(value) ? (value as JsonObject) : undefined;
 
+/** Signs the requests with what a sign-in of the user has given, when none of the headers does that. Every McpError in it is for the user. */
+export interface McpAuth {
+  /** Gets a new token when the one that is there ends soon. */
+  ready(signal: AbortSignal): Promise<void>;
+  /** The one for a request that goes out at this moment. Nothing when there was never a sign-in. Throws when there is none any more. */
+  token(): string | undefined;
+  /** The server did not take a request with this token. True when it is worth one more try. `again` when this was that. */
+  refused(status: 401 | 403, challenge: McpChallenge | undefined, token: string | undefined, again: boolean, signal: AbortSignal): Promise<boolean>;
+  /** Everything that the server must not repeat. */
+  secrets(): string[];
+}
+
 /** Where a server is. A command gets no shell, so nothing in it is expanded. */
-export type McpPlace = { url: URL; headers?: Record<string, string> } | { command: string[]; env?: Record<string, string> };
+export type McpPlace = { url: URL; headers?: Record<string, string>; auth?: McpAuth } | { command: string[]; env?: Record<string, string> };
 
 export interface McpTool {
   name: string;
@@ -123,8 +138,11 @@ export interface McpSession {
   toolsTruncated: boolean;
   /** Tools that are left out, because the server has put a secret of the user into what cannot be changed: their name or input. */
   toolsWithheld: number;
-  /** Whether the server did what the tool does is not known when this fails. */
-  call(name: string, input: JsonObject, signal?: AbortSignal): Promise<McpResult>;
+  /**
+   * Whether the server did what the tool does is not known when this fails, except with an McpError: then it did not. `check` is called
+   * right before every try, because a new token can be needed first. What it throws ends the call.
+   */
+  call(name: string, input: JsonObject, signal?: AbortSignal, check?: () => void): Promise<McpResult>;
   /** Resources the server offers, at most 200. Empty when it does not declare the resources capability. A resource whose uri would change when a secret is hidden is left out. */
   listResources(signal?: AbortSignal): Promise<McpResource[]>;
   /** Parameterized resource templates the server offers, at most 200. */
@@ -156,9 +174,16 @@ export function secretParts(secret: string): string[] {
  * The server may have them, but it can repeat them, by accident too. Not found is a secret that it writes in another way.
  */
 function hiding(place: McpPlace): <T>(value: T) => T {
-  const words = new Set(Object.values(("url" in place ? place.headers : place.env) ?? {}).flatMap(secretParts)
-    .filter((part) => part.length >= SHORTEST_SECRET).flatMap((part) => [part, encodeURIComponent(part)]));
-  const longestFirst = [...words].sort((a, b) => b.length - a.length);
+  const fixed = Object.values(("url" in place ? place.headers : place.env) ?? {});
+  let count = -1, words = new Set<string>(), longestFirst: string[] = [];
+  /** A sign-in gets new ones on the way, and none is taken out of the list. */
+  const learn = () => {
+    const signedIn = "url" in place ? place.auth?.secrets() ?? [] : [];
+    if (signedIn.length === count) return;
+    count = signedIn.length;
+    words = new Set([...fixed, ...signedIn].flatMap(secretParts).filter((part) => part.length >= SHORTEST_SECRET).flatMap((part) => [part, encodeURIComponent(part)]));
+    longestFirst = [...words].sort((a, b) => b.length - a.length);
+  };
   const inText = (text: string) => longestFirst.reduce((left, word) => left.replaceAll(word, "[secret]"), text);
   const hide = (value: unknown): unknown => {
     if (typeof value === "string") return inText(value);
@@ -166,12 +191,15 @@ function hiding(place: McpPlace): <T>(value: T) => T {
     if (Array.isArray(value)) return value.map(hide);
     return value && typeof value === "object" ? Object.fromEntries(Object.entries(value).map(([key, inner]) => [inText(key), hide(inner)])) : value;
   };
-  return <T,>(value: T) => (words.size ? hide(value) as T : value);
+  return <T,>(value: T) => { learn(); return words.size ? hide(value) as T : value; };
 }
 
 interface Transport {
-  /** Without an id, nothing comes back. `extra` holds the per-call `Mcp-Param-*` headers of a modern HTTP request. */
-  send(message: JsonObject, signal: AbortSignal, extra?: Record<string, string>): Promise<unknown>;
+  /**
+   * Without an id, nothing comes back. `check` runs right before every try. `extra` holds the per-call `Mcp-Param-*` headers of a
+   * modern HTTP request.
+   */
+  send(message: JsonObject, signal: AbortSignal, check?: () => void, extra?: Record<string, string>): Promise<unknown>;
   /** From now on, as the protocol wants it. */
   agreed(protocolVersion: string): void;
   close(): void;
@@ -282,6 +310,11 @@ function validInitialize(result: unknown): { protocolVersion: string; server: { 
     throw told(Error, INVALID_INITIALIZE);
   }
   return { protocolVersion, server: { name: info.name, version: info.version }, capabilities: caps };
+}
+
+/** The server wants to know who asks, or lets this one not in. */
+export class McpRefused extends Error {
+  constructor(message: string, readonly status: number, readonly challenge?: McpChallenge) { super(message); }
 }
 
 /** A result of a modern request. Solum asks nothing back, so only a `complete` result can be used (a missing `resultType` is complete). */
@@ -413,13 +446,17 @@ function errorObject(text: string, wantId: unknown): JsonObject | undefined {
 }
 
 /** Streamable HTTP, with plain JSON or server-sent events as answers. */
-function overHttp(url: URL, headers: Record<string, string> = {}, fetchImpl: typeof fetch = fetch): Transport {
+function overHttp({ url, headers = {}, auth }: Extract<McpPlace, { url: URL }>, fetchImpl: typeof fetch = fetch): Transport {
   let sessionId: string | undefined, negotiated: string | undefined;
+  const signed = (token: string | undefined): Record<string, string> => (token === undefined ? headers : { ...headers, Authorization: `Bearer ${token}` });
 
-  async function send(message: JsonObject, signal: AbortSignal, extra: Record<string, string> = {}): Promise<unknown> {
-    const modern = negotiated === MCP_CLIENT_MODERN_VERSION;
+  async function send(message: JsonObject, signal: AbortSignal, check?: () => void, extra: Record<string, string> = {}, again = false): Promise<unknown> {
+    if (!again) await auth?.ready(signal);
+    check?.();
+    const token = auth?.token(), modern = negotiated === MCP_CLIENT_MODERN_VERSION;
+    // Nothing from here to the request may wait.
     const all: Record<string, string> = {
-      ...headers,
+      ...signed(token),
       ...(modern ? extra : {}),
       "Content-Type": "application/json",
       Accept: "application/json, text/event-stream",
@@ -443,10 +480,22 @@ function overHttp(url: URL, headers: Record<string, string> = {}, fetchImpl: typ
       throw told(Error, "The server redirected to another address. Use its final address.");
     }
     if (!res.ok) {
+      const { status } = res, drop = () => res.body?.cancel().catch(() => undefined);
+      const failed = async () => errorObject(await readLimited(res, MAX_ERROR_BYTES).catch(() => ""), message.id);
+      if (status === 401 || status === 403) {
+        // About who asks, whatever the body says. So it says nothing about which revision the server speaks.
+        const challenge = bearerChallenge(res.headers.get("www-authenticate"));
+        let more: boolean | undefined;
+        try { more = await auth?.refused(status, challenge, token, again, signal); } catch (error) { await drop(); throw error; }
+        // Refused before it did anything, so the same request can go once more.
+        if (more) { await drop(); return send(message, signal, check, extra, true); }
+        const failure = await failed(), said = failure && rpcFailure(failure);
+        throw said && !textOf(said) ? new McpRefused(said.message, status, challenge) : told(McpRefused, "The server answered with HTTP {status}.", { status }, status, challenge);
+      }
       // A modern 4xx carries a JSON-RPC error (for example -32022 Unsupported protocol version); a legacy refusal has none.
-      const failure = errorObject(await readLimited(res, MAX_ERROR_BYTES).catch(() => ""), message.id);
+      const failure = await failed();
       if (failure) throw rpcFailure(failure);
-      throw told(HttpStatusError, "The server answered with HTTP {status}.", { status: res.status });
+      throw told(HttpStatusError, "The server answered with HTTP {status}.", { status });
     }
     if (!modern) sessionId ??= res.headers.get("mcp-session-id") ?? undefined;
     // A notification or any response without an id needs no answer.
@@ -499,9 +548,11 @@ function overHttp(url: URL, headers: Record<string, string> = {}, fetchImpl: typ
     agreed: (version) => { negotiated = version || undefined; },
     close: () => {
       if (!sessionId || negotiated === MCP_CLIENT_MODERN_VERSION) return;
+      let token: string | undefined;
+      try { token = auth?.token(); } catch { return; }
       // A server may refuse it, or not know it.
       void fetchImpl(url.href, { method: "DELETE", redirect: "manual", signal: AbortSignal.timeout(2000),
-        headers: { ...headers, "Mcp-Session-Id": sessionId, ...(negotiated && { "MCP-Protocol-Version": negotiated }) } })
+        headers: { ...signed(token), "Mcp-Session-Id": sessionId, ...(negotiated && { "MCP-Protocol-Version": negotiated }) } })
         .then((res) => res.body?.cancel(), () => undefined);
     },
   };
@@ -584,9 +635,10 @@ function overStdio([command = "", ...args]: string[], env: Record<string, string
   });
   return {
     agreed: () => {}, close,
-    send: async (message, signal) => {
+    send: async (message, signal, check) => {
       if (ended) throw ended;
       signal.throwIfAborted();
+      check?.();
       if (message.id === undefined) return void write(message);
       const answer = await new Promise<JsonObject>((resolve, reject) => {
         const stop = () => {
@@ -633,7 +685,8 @@ function toResult(value: unknown): McpResult {
  * revision; a recognized modern JSON-RPC error (-32020 to -32022) means a modern server that needs another revision,
  * so it is never answered with an `initialize` it does not have. Any other error on stdio, and an HTTP status without
  * a modern JSON-RPC error on HTTP, means a legacy server and the initialize handshake is used instead. It comes back
- * as `undefined` for a legacy server.
+ * as `undefined` for a legacy server. A 401 or 403 is about who asks and says nothing about the revision, so it is thrown
+ * as it is: an `initialize` after it would hide what the server wants.
  */
 async function probeModern(
   transport: Transport, kind: "http" | "stdio",
@@ -652,7 +705,7 @@ async function probeModern(
       if (error.code === -32022) throw told(Error, "The server does not support protocol version {version}.", { version: MCP_CLIENT_MODERN_VERSION });
       throw error;
     }
-    if (error instanceof HttpStatusError) return undefined; // a 4xx without a modern JSON-RPC error: a legacy server
+    if (error instanceof HttpStatusError) return undefined; // another status than 401 and 403, without a JSON-RPC error: a legacy server
     if (timeout?.aborted) return undefined; // stdio: a legacy program that does not answer a method it does not know
     throw error;
   }
@@ -661,19 +714,25 @@ async function probeModern(
 /** The modern or legacy handshake, and the list of tools. Calls no tool and sends nothing about the workspace. Close it in the end. */
 export async function openMcp(place: McpPlace, signal: AbortSignal, fetchImpl?: typeof fetch): Promise<McpSession> {
   const hide = hiding(place), kind = "url" in place ? "http" : "stdio";
-  const transport = "url" in place ? overHttp(place.url, place.headers, fetchImpl) : overStdio(place.command, place.env, hide);
+  const transport = "url" in place ? overHttp(place, fetchImpl) : overStdio(place.command, place.env, hide);
   let lastId = 0;
-  const send = async (message: JsonObject, during: AbortSignal, extra?: Record<string, string>) => {
+  const send = async (message: JsonObject, during: AbortSignal, check?: () => void, extra?: Record<string, string>) => {
     try {
-      return await transport.send(message, during, extra);
+      return await transport.send(message, during, check, extra);
     } catch (error) {
-      if (!(error instanceof Error) || textOf(error) || hide(error.message) === error.message) throw error;
-      throw error instanceof McpRpcError ? new McpRpcError(hide(error.message), error.code, error.data) : new Error(hide(error.message));
+      const text = textOf(error);
+      if (error instanceof McpRpcError) {
+        const hidden = new McpRpcError(hide(error.message), error.code, hide(error.data));
+        throw text ? withText(hidden, text) : hidden;
+      }
+      if (!(error instanceof Error) || text || hide(error.message) === error.message) throw error;
+      const said = hide(error.message);
+      throw error instanceof McpRefused ? new McpRefused(said, error.status, error.challenge) : new Error(said);
     }
   };
   /** As the server wrote it. */
-  const raw = (method: string, params: JsonObject, during: AbortSignal, extra?: Record<string, string>) => send({ jsonrpc: "2.0", id: ++lastId, method, params }, during, extra);
-  const request = async (method: string, params: JsonObject, during: AbortSignal, extra?: Record<string, string>) => hide(await raw(method, params, during, extra));
+  const raw = (method: string, params: JsonObject, during: AbortSignal, check?: () => void, extra?: Record<string, string>) => send({ jsonrpc: "2.0", id: ++lastId, method, params }, during, check, extra);
+  const request = async (method: string, params: JsonObject, during: AbortSignal, check?: () => void, extra?: Record<string, string>) => hide(await raw(method, params, during, check, extra));
   try {
     const discovered = await probeModern(transport, kind, request, signal);
     const modern = discovered !== undefined;
@@ -715,6 +774,12 @@ export async function openMcp(place: McpPlace, signal: AbortSignal, fetchImpl?: 
       if (toolsTruncated || next === undefined) break;
       cursor = next;
     }
+    /** Headers are written into more logs than a body is, so no secret of the user goes into one. Without it, the server would refuse the call. */
+    const mirrored = (name: string, input: JsonObject) => {
+      const headers = paramHeaders.get(name), values = paramHeaderValues(headers, input);
+      if (JSON.stringify(paramHeaderValues(headers, hide(input))) !== JSON.stringify(values)) throw told(McpError, IN_HEADER);
+      return values;
+    };
     /** One result of a resources or prompts method: a complete modern result, or a legacy object. Raw: secrets are hidden field by field below. */
     const rawResult = async (method: string, params: JsonObject, during: AbortSignal, invalid: SolumText["key"]): Promise<JsonObject> => {
       const answer = await raw(method, modern ? { ...params, _meta: MODERN_META } : params, during);
@@ -871,10 +936,9 @@ export async function openMcp(place: McpPlace, signal: AbortSignal, fetchImpl?: 
     };
     return {
       protocolVersion, server, capabilities, tools, toolsTruncated, toolsWithheld,
-      call: async (name, input, during = signal) => toResult(modern
-        ? completeResult(await request("tools/call", { name, arguments: input, _meta: MODERN_META }, during,
-          kind === "http" ? paramHeaderValues(paramHeaders.get(name), input) : undefined), INVALID_MESSAGE)
-        : await request("tools/call", { name, arguments: input }, during)),
+      call: async (name, input, during = signal, check) => toResult(modern
+        ? completeResult(await request("tools/call", { name, arguments: input, _meta: MODERN_META }, during, check, kind === "http" ? mirrored(name, input) : undefined), INVALID_MESSAGE)
+        : await request("tools/call", { name, arguments: input }, during, check)),
       listResources: (during = signal) => capabilities.resources ? listOf("resources/list", "resources", resourceOf, INVALID_RESOURCES, during) : Promise.resolve([]),
       listResourceTemplates: (during = signal) => capabilities.resources ? listOf("resources/templates/list", "resourceTemplates", templateOf, INVALID_RESOURCES, during) : Promise.resolve([]),
       readResource,
@@ -886,4 +950,11 @@ export async function openMcp(place: McpPlace, signal: AbortSignal, fetchImpl?: 
     transport.close();
     throw error;
   }
+}
+
+/** For the user, in the words that it has. */
+export function toMcpError(error: unknown): McpError {
+  if (error instanceof McpError) return error;
+  const text = textOf(error), problem = new McpError(error instanceof Error ? error.message : String(error));
+  return text ? withText(problem, text) : problem;
 }
