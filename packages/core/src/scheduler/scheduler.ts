@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync, renameSync } from "node:fs";
 import { join } from "node:path";
+import { StoppedBackupError } from "../backup/errors.js";
 import type { OneDb } from "../db/oneDb.js";
 import { ForestPasses } from "../memory/forestPasses.js";
 import type { MemoryHub } from "../memory/memoryHub.js";
@@ -123,11 +124,15 @@ function isValid(schedule: string) {
   }
 }
 
+/** A step or a job ended because it was told to, and not by a failure. */
+const isStop = (error: unknown) => error instanceof StoppedBackupError || error instanceof ModelError && error.kind === "stopped";
+const stoppedBy = (user: boolean): RunText => user ? "You stopped this run." : "Solum was stopped in the middle of this run.";
+
 const isScheduled = (job: SchedulerJob) => job.enabled && job.owner === "solum_daemon";
 
 export class SchedulerEngine {
   private readonly pipelines: Pipelines;
-  /** Runs with steps in this process, by their job. */
+  /** Runs in this process that can be stopped, by their job. */
   private readonly running = new Map<string, AbortController>();
   /** When each run in this process began. */
   private readonly startedAt = new Map<string, string>();
@@ -152,7 +157,7 @@ export class SchedulerEngine {
       for (const run of [...runs].reverse()) this.saveRun(run);
     });
     this.pipelines.init();
-    for (const job of (await this.listJobs()).filter(hasSteps)) this.settle(job.id);
+    for (const job of await this.listJobs()) this.settle(job.id);
     try {
       renameSync(this.legacyFile, this.legacyFile + ".imported");
     } catch (error) {
@@ -417,34 +422,40 @@ export class SchedulerEngine {
   /** The caller holds the job's lock. */
   private async run(jobId: string, hub: MemoryHub, check?: () => void): Promise<SchedulerRunRecord> {
     this.settleHeld(jobId);
-    const startedAt = new Date().toISOString();
+    const startedAt = new Date().toISOString(), stop = new AbortController();
     // The steps can change without the lock, also by another program. So they are read together with the job.
-    const { job, begun } = this.db.transaction(() => {
+    const { job, begun, runId } = this.db.transaction(() => {
       // Such a run would be cut off at once, so what allowed it is not used up.
       if (check && this.halted) throw told(Error, "Job is not started any more, because Solum is closing.");
       check?.();
       const job = this.find(jobId);
       if (!job) throw new Error("Unknown scheduler job: " + jobId);
       if (!isScheduled(job)) throw told(Error, "Job is disabled or has an external owner");
-      return { job, begun: hasSteps(job) ? this.pipelines.begin(jobId, startedAt) : undefined };
+      if (hasSteps(job)) return { job, begun: this.pipelines.begin(jobId, startedAt), runId: "" };
+      // A backup takes long, so it is also written down when it begins. One that is cut off is known at the next start then.
+      const takesLong = job.type === "backup", runId = takesLong ? this.pipelines.begin(jobId, startedAt, false).runId : randomUUID();
+      return { job, begun: undefined, runId };
     });
     if (begun) return this.runSteps(job, hub, startedAt, begun);
-    // Shown as running for as long as it is, but these jobs take no stop signal, so they are not put in `running`.
+    // The others are over in a moment and take no stop signal, so they are not put in `running`. A backup takes long, so it is in it.
+    if (job.type === "backup") this.running.set(job.id, stop);
     this.startedAt.set(job.id, startedAt);
+    if (this.halted) stop.abort("halt");
     let result: Result;
     let status: SchedulerRunRecord["status"] = "ok";
     try {
-      const { state, summary = "", metrics = {} } = job.type === "brief" ? await brief(hub) : await this.work(job.type, { db: this.db, hub, work: {}, isOn: () => !!this.find(job.id)?.enabled });
+      const { state, summary = "", metrics = {} } = job.type === "brief" ? await brief(hub) : await this.work(job.type, { db: this.db, hub, work: {}, isOn: () => !!this.find(job.id)?.enabled, signal: stop.signal });
       result = { summary, metrics };
       if (state === "error") status = "error";
     } catch (error) {
-      status = "error";
-      result = { summary: error instanceof Error ? error.message : String(error), metrics: {} };
+      const byUser = stop.signal.reason === "user";
+      status = byUser && isStop(error) ? "stopped" : "error";
+      result = { summary: isStop(error) ? stoppedBy(byUser) : error instanceof Error ? error.message : String(error), metrics: {} };
     } finally {
       this.running.delete(job.id);
       this.startedAt.delete(job.id);
     }
-    return this.finish(job, { id: randomUUID(), startedAt, status, ...result });
+    return this.finish(job, { id: runId, startedAt, status, ...result });
   }
 
   /** Jobs that are running in this process or still open after a stop. */
@@ -507,7 +518,7 @@ export class SchedulerEngine {
       return await this.work(kind, { ...call, prompt, pass, signal });
     } catch (error) {
       const known = textOf(error);
-      if (signal.aborted && error instanceof ModelError && error.kind === "stopped") return signal.reason === "user" ? { state: "stopped" } : { state: "interrupted" };
+      if (signal.aborted && isStop(error)) return signal.reason === "user" ? { state: "stopped" } : { state: "interrupted" };
       return { state: "error", summary: error instanceof Error ? error.message : String(error), ...(known && { problem: known }) };
     } finally {
       unlock();
@@ -549,7 +560,7 @@ export class SchedulerEngine {
       id: runId, startedAt, ...(steps.length && { steps: steps.length }), metrics: runMetrics(ends),
       status: errors.length || cut && !byUser ? "error" : cut ? "stopped" : "ok",
       summary: [...new Set([
-        ...errors, ...(cut ? [byUser ? "You stopped this run." : "Solum was stopped in the middle of this run.", `Finished steps: ${ends.filter(isDone).length} of ${ends.length}.`] : []), ...said,
+        ...errors, ...(cut ? [stoppedBy(byUser), `Finished steps: ${ends.filter(isDone).length} of ${ends.length}.`] : []), ...said,
       ])].join("\n") || ("Nothing had to be done." satisfies RunText),
     });
   }

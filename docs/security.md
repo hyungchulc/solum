@@ -13,9 +13,17 @@ What Solum protects, how, and what it does not protect against. Checked against 
 | A website | The browser sends its `Origin`, or `Sec-Fetch-Site` where it knows it | Nothing, with the limit for old browsers below. |
 | Text in mail, pages, captures and files | Its provenance tag | Nothing. It is data, and the execution gate refuses it whatever it says. |
 
-The user can switch off MCP over HTTP, or all of MCP, which also shuts out the agents of the inbox. It counts from the next request, also for an agent that is connected.
+The user can switch off MCP over HTTP, or all of MCP, which also shuts out the agents of the inbox. It counts from the next request, also for an agent that is connected. An open stream ends within about a second, and nothing is told on it after the switch.
 
 Text from elsewhere that reads like orders to an AI, in English, Korean or Japanese, gets a mark on memory proposals and in the record form. That is a hint for the user. What is allowed never depends on it, and text without a mark can hold orders too.
+
+An agent can ask to hear of changes (`subscriptions/listen` of MCP 2026-07-28, `packages/daemon/src/mcpListen.ts`) instead of reading again and again:
+
+- **What it hears.** That a memory page it named has changed, by its address, or that the list of pages has. Never a text, a title, who did it or how. A proposal changes no page, so it is no news before the user approves it. Records, screen captures, settings and jobs are no resources, so nothing is told of them.
+- **How long.** As long as it could read these pages. The switches and the memory connection are looked at again right before anything is sent. Switched off, another memory or folder connected, or Solum stopping: the stream ends with a reason. Switching on again brings no stream back, the agent has to ask anew. The addresses belong to one memory connection, so after a restart or a restore the old ones are not taken any more.
+- **How Solum notices.** It looks at the files and at its settings about once a second, but only while somebody listens. So it sees also what another program or `solum-mcp` has changed. A large memory is looked at less often. A connected Agent Memory Forest gives out no list and would have to be started for each look, so nothing is offered for it.
+- **Limits.** 32 streams over HTTP for all agents together, 8 for each `solum-mcp`, and 100 pages for each stream. There is no limit for one agent over HTTP, because Solum cannot tell one from another there, and the name that a client gives itself proves nothing. So one agent can take all 32 places, and the others are then refused until it closes some. For a client that reads slowly, changes are joined and not queued. One whose connection stays full for about a minute is cut off.
+- **Cancelling.** Over HTTP, closing the connection cancels a request of 2026-07-28, and over stdio `notifications/cancelled` does. One that has not begun is not carried out. A tool that has begun to change something is finished.
 
 An agent cannot claim more: what it says about its own provenance is ignored, and its calls always count as `agent_service`.
 

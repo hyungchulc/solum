@@ -22,7 +22,9 @@ import {
   type UpdateRecordInput,
 } from "@solum/core";
 import { handleMcpRequest, mcpHttpStatus, mcpParseError } from "./mcp.js";
+import { httpOut, McpListeners } from "./mcpListen.js";
 import { SCRUB_WAITS, type WorkspaceFilesystem } from "@solum/core";
+import { removeCutOff, unknownUnfinished } from "@solum/core";
 import { diagnose } from "./doctor.js";
 import { forgetSyncDevice, lookAtSync, settleSyncConflict, startSyncing, stopSyncing, syncNow, syncStatus } from "./sync.js";
 import { checkWorkspaceFilesystem, type WorkspaceFilesystemState } from "./workspaceFilesystemStatus.js";
@@ -76,6 +78,7 @@ export interface SolumContext {
   mcpServers: McpServers;
   /** One for all requests, because it knows which calendar is being read. Close it before the database. */
   calendars: Calendars;
+  /** Agents that wait to hear of changes. */ mcpListeners: McpListeners;
   /** Questions that wait until the user has decided about a call of a tool, by the id of the call. */
   toolRuns: Map<string, WaitingChat>;
   /** Chat messages that wait until the service of their model can be reached. */
@@ -102,6 +105,8 @@ export interface SolumContext {
   sync: FolderSync;
   port: number;
   mcpEndpointUrl: string;
+  /** Aborted when solumd ends, for what a request has begun and what would hold that up. */
+  closing?: AbortController;
   /** Whether the workspace is on a local, synced or network filesystem, and any warning about it (#242). */
   workspaceFilesystem: WorkspaceFilesystemState;
   /** When an agent last asked through the bridge, since solumd started. */
@@ -248,6 +253,8 @@ export async function createSolumContext(
       await clearSamples(workspaceDir);
       new SentLog(db).tidy();
       await clearBackupLeftovers(workspaceDir).catch((error: Error) => console.error(`What a backup or a restore has left in the workspace could not be removed yet: ${error.message}`));
+      // On a slow or missing disk this can take long, and nothing waits for it.
+      void removeCutOff(db);
     }
     const memoryHub = new MemoryHub(workspaceDir);
     await memoryHub.init();
@@ -279,9 +286,10 @@ export async function createSolumContext(
       extensions, skills, added: new AddedEntries(extensions, skills),
       serverSources: new ServerSources({ registry: process.env.SOLUM_MCP_REGISTRY || OFFICIAL_PLACES.registry, npm: process.env.SOLUM_NPM_REGISTRY || OFFICIAL_PLACES.npm }),
       appPlugins: new AppPlugins(db),
-      workspaceDir, workspaceKey: workspaceKey(db), db, memoryHub, vectors, scheduler, repriseCapture, repriseImport: new RepriseImport(db), dataExport: new DataExport(db), modelDownloads: new ModelDownloads(db), channels, mcpServers: new McpServers(db), calendars: new Calendars(db, () => exclusionRules(db)), sync: new FolderSync(db, { rules: () => exclusionRules(db) }), toolRuns: new Map(), chatQueue: new ChatQueue(db, (queued, options) => sendQueued(chatPartsOf(ctx), queued, options)), live: new LiveBoard(), liveCalls: new Map(), forest, devices, deviceServer: new DeviceServer(devices, () => ctx.port), inbox, inboxServer: new InboxServer(inbox, () => ctx.port, () => getSettings(db).connections.mcpServerEnabled), port, mcpEndpointUrl: endpointUrl(port), workspaceFilesystem, databaseIntegrity: integrity, databaseRecovery: storedRecovery, followSettings,
+      workspaceDir, workspaceKey: workspaceKey(db), db, memoryHub, vectors, scheduler, repriseCapture, repriseImport: new RepriseImport(db), dataExport: new DataExport(db), modelDownloads: new ModelDownloads(db), channels, mcpServers: new McpServers(db), mcpListeners: new McpListeners({ db, memoryHub, followSettings }), calendars: new Calendars(db, () => exclusionRules(db)), sync: new FolderSync(db, { rules: () => exclusionRules(db) }), toolRuns: new Map(), chatQueue: new ChatQueue(db, (queued, options) => sendQueued(chatPartsOf(ctx), queued, options)), live: new LiveBoard(), liveCalls: new Map(), forest, devices, deviceServer: new DeviceServer(devices, () => ctx.port), inbox, inboxServer: new InboxServer(inbox, () => ctx.port, () => getSettings(db).connections.mcpServerEnabled), port, mcpEndpointUrl: endpointUrl(port), workspaceFilesystem, databaseIntegrity: integrity, databaseRecovery: storedRecovery, followSettings,
       places: () => findPlaces(db, thisComputer(process.argv[1] && path.resolve(process.argv[1]))),
     };
+    ctx.closing = new AbortController();
     // What came in last may have been left when solumd stopped.
     if (options.finishRestore) { endOpenAsks(db); forest.start(); notePermissions(ctx, "solum"); bringToForest(ctx); ctx.modelDownloads.recall(); }
     return ctx;
@@ -372,6 +380,7 @@ function recoveryOnlyContext(workspaceDir: string, port: number, databaseIntegri
     inbox: unavailable("inbox") as AgentInbox, inboxServer, devices: unavailable("devices") as Devices, deviceServer,
     extensions: unavailable("extensions") as Extensions, serverSources: unavailable("serverSources") as ServerSources,
     mcpServers, calendars,
+    mcpListeners: new McpListeners({ db, memoryHub: unavailable("memoryHub") as MemoryHub, followSettings: async () => {} }),
     dataExport,
     modelDownloads,
     appPlugins,
@@ -380,7 +389,7 @@ function recoveryOnlyContext(workspaceDir: string, port: number, databaseIntegri
     chatQueue,
     skills: unavailable("skills") as Skills, added: unavailable("added") as AddedEntries,
     workspaceFilesystem: checkWorkspaceFilesystem(workspaceDir),
-    port, mcpEndpointUrl: endpointUrl(port), databaseIntegrity, databaseRecovery, followSettings: async () => {}, recoveryOnly: true,
+    port, mcpEndpointUrl: endpointUrl(port), closing: new AbortController(), databaseIntegrity, databaseRecovery, followSettings: async () => {}, recoveryOnly: true,
   };
 }
 
@@ -616,12 +625,12 @@ async function backups({ ctx }: RouteCall) {
     return { workspace: ctx.workspaceDir, folder: folder ?? null, restore: restoreStatus(ctx.workspaceDir), backups: list, recoveryOnly: true };
   }
   const folder = backupDir(ctx);
-  const backups = folder ? await listBackups(ctx.db, folder) : [], encryption = encryptionId(ctx.db);
-  return { workspace: ctx.workspaceDir, folder, restore: restoreStatus(ctx.workspaceDir), backups, ...(encryption && { encryption }) };
+  const backups = folder ? await listBackups(ctx.db, folder) : [], unfinished = folder ? await unknownUnfinished(ctx.db, folder) : [], encryption = encryptionId(ctx.db);
+  return { workspace: ctx.workspaceDir, folder, restore: restoreStatus(ctx.workspaceDir), backups, ...(unfinished.length && { unfinished }), ...(encryption && { encryption }) };
 }
 
 /** `encryption` is what the user saw, where empty means none. Without it, such as from a script, the setting of now decides. */
-const makeBackup = async ({ ctx, body }: RouteCall) => ({ backup: await createBackup(ctx.db, backupDir(ctx), { seen: "encryption" in body ? optString(body, "encryption") || null : undefined }) });
+const makeBackup = async ({ ctx, body }: RouteCall) => ({ backup: await createBackup(ctx.db, backupDir(ctx), { seen: "encryption" in body ? optString(body, "encryption") || null : undefined, signal: ctx.closing?.signal }) });
 
 /** A new passphrase, also in place of another one. `seen` stands for that one, as it was shown. */
 async function lockBackups({ ctx, body }: RouteCall) {
@@ -2414,8 +2423,12 @@ async function handleMcp(req: http.IncomingMessage, res: http.ServerResponse, ct
   }
   // Only a tunnel to here has this port, so this shows that it works, also when agents are switched off.
   if (new URL(`http://${req.headers.host}`).port === String(BRIDGE_PORT) && BRIDGE_PORT !== ctx.port) ctx.bridgeSeenAt = new Date().toISOString();
-  const response = await ctx.db.writing(() => handleMcpRequest(rpcBody, ctx, "http", req.headers));
-  send(res, response === undefined ? 202 : mcpHttpStatus(rpcBody, response, req.headers), response);
+  const out = httpOut(res), ask = () => handleMcpRequest(rpcBody, ctx, "http", req.headers, out);
+  // A subscription stays open until the client leaves, so it must not keep a scrub waiting meanwhile as `writing` does for a request.
+  const listening = (Array.isArray(rpcBody) ? rpcBody : [rpcBody]).some((message) => typeof message === "object" && message !== null && (message as { method?: unknown }).method === "subscriptions/listen");
+  const response = await (listening ? ask() : ctx.db.writing(ask));
+  if (res.headersSent) out.finish(response);
+  else if (!out.signal.aborted) send(res, response === undefined ? 202 : mcpHttpStatus(rpcBody, response, req.headers), response);
 }
 
 async function handle(req: http.IncomingMessage, res: http.ServerResponse, ctx: SolumContext) {
@@ -2428,7 +2441,7 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, ctx: 
   if (origin !== undefined) {
     res.setHeader("Access-Control-Allow-Origin", origin);
     res.setHeader("Access-Control-Allow-Methods", "GET, POST, PATCH, PUT, DELETE, OPTIONS");
-    res.setHeader("Access-Control-Allow-Headers", "Content-Type, Accept, Range, X-Solum-Request, X-Solum-Workspace, Mcp-Protocol-Version, Mcp-Session-Id");
+    res.setHeader("Access-Control-Allow-Headers", "Content-Type, Accept, Range, X-Solum-Request, X-Solum-Workspace, Mcp-Protocol-Version, Mcp-Session-Id, Mcp-Method, Mcp-Name");
   }
   if (req.method === "OPTIONS") {
     send(res, 204);

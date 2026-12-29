@@ -8,7 +8,7 @@ import { retrieve } from "./retrieval.js";
 import { assertExecutionAllowed } from "../security/provenanceGate.js";
 import type {
   ExecutionGateDecision, MemoryAdapter, MemoryAdapterStatus, MemoryApproval, MemoryExportEntry, MemoryLayer,
-  MemoryHitScores, MemoryProposal, MemorySearchHit, MemorySystemKind, MemoryTimelineEntry, ProvenanceTag,
+  MemoryHitScores, MemoryProposal, MemorySearchHit, MemorySystemKind, MemoryTimelineEntry, PageMark, ProvenanceTag,
 } from "../types.js";
 import { outlinedLinks, withoutCode, type MemoryPageOutline } from "./links.js";
 import { authorOf, isBy, linesIn, NOBODY } from "./authors.js";
@@ -634,6 +634,20 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
     clearTimeout(this.forgetting);
     this.forgetting = setTimeout(() => this.kept.clear(), KEPT.ms).unref();
     return pages;
+  }
+
+  async markOf(path: string, before?: PageMark | null): Promise<PageMark | null> {
+    this.checkPage(path);
+    try {
+      // Before the text, as in `outlines`. The time of a page that changed just now can stay the same with the next change.
+      const look = await this.stampOf(path), stamp = look?.settled ? look.stamp : undefined;
+      if (stamp !== undefined && before?.stamp === stamp) return before;
+      const content = await this.load(path);
+      return content === null ? null : { hash: hash(content), stamp };
+    } catch (error) {
+      if (missing(error)) return null;
+      throw error;
+    }
   }
 
   private outlined = new Map<string, { stamp?: string; outline: MemoryPageOutline }>();

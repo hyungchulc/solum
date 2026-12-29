@@ -18,6 +18,7 @@ export * from "./db/recovery.js";
 export * from "./db/workspaceIdentity.js";
 export * from "./db/backupFolderPointer.js";
 export * from "./db/workspaceFilesystem.js";
+export { removeCutOff, unknownUnfinished } from "./backup/cutOff.js";
 export { BackupError, StaleBackupError, CONNECTED_DIRS_KEY, PLUGIN_DIRS_KEY, createBackup, listBackups, removeOldBackups, verifyBackup } from "./backup/backup.js";
 export type { BackupManifest, BackupSummary, NewBackup } from "./backup/backup.js";
 export { encryptBackups, encryptionId, stopEncryptingBackups } from "./backup/encryption.js";

@@ -1,6 +1,13 @@
 import type { MessageKey } from './en'
 
 export const ko = {
+  "Unfinished backups that Solum does not know are hidden in this folder: {names}. One without encryption holds everything readable. Delete them yourself when no other computer is making a backup here.": "이 폴더에 Solum이 모르는 미완성 백업이 숨어 있습니다: {names}. 암호화하지 않은 것은 누구나 모든 내용을 읽을 수 있습니다. 다른 컴퓨터가 여기에 백업하는 중이 아닐 때 직접 삭제하십시오.",
+  "Solum was stopped while this backup was made, so it was thrown away.": "이 백업을 만드는 동안 Solum이 종료되어 백업을 버렸습니다.",
+  "You can add supported or custom connections after setup.": "설정을 마친 뒤 지원되는 연결 또는 사용자 지정 연결을 추가할 수 있습니다.",
+  "Registered memory systems appear here. You can add another system in Settings after setup.": "등록된 메모리 시스템이 여기에 표시됩니다. 설정을 마친 뒤 설정 화면에서 다른 시스템을 추가할 수 있습니다.",
+  "Ollama models ({count})": "Ollama 모델 ({count}개)",
+  "Setup completion could not be verified. Try again.": "설정 완료 상태를 확인하지 못했습니다. 다시 시도하세요.",
+  "The selected model is no longer available. Choose another.": "선택한 모델을 더 이상 사용할 수 없습니다. 다른 모델을 선택하세요.",
   "Offline retrieval benchmark": "오프라인 검색 벤치마크",
   "Manual public-dataset retrieval runs. They do not test your memory, use embeddings, or score answers. Run the offline benchmark command to add a report here.": "공개 데이터셋을 수동으로 평가한 검색 결과입니다. 내 메모리를 테스트하거나 임베딩을 사용하거나 답변을 채점하지 않습니다. 오프라인 벤치마크 명령으로 보고서를 추가할 수 있습니다.",
   "No benchmark reports yet.": "아직 벤치마크 보고서가 없습니다.",
@@ -3349,11 +3356,6 @@ export const ko = {
   "Only one of the two can stay, because the other one is deleted.": "한쪽이 삭제되어 둘 중 하나만 남길 수 있습니다.",
   "This device is not in the sync folder.": "이 기기는 동기화 폴더에 없습니다.",
   "Not everything of this device was read yet, so its files stay.": "이 기기의 내용을 아직 다 읽지 않아서 파일을 남겨 둡니다.",
-  "You can add supported or custom connections after setup.": "설정을 마친 뒤 지원되는 연결 또는 사용자 지정 연결을 추가할 수 있습니다.",
-  "Registered memory systems appear here. You can add another system in Settings after setup.": "등록된 메모리 시스템이 여기에 표시됩니다. 설정을 마친 뒤 설정 화면에서 다른 시스템을 추가할 수 있습니다.",
-  "Ollama models ({count})": "Ollama 모델 ({count}개)",
-  "Setup completion could not be verified. Try again.": "설정 완료 상태를 확인하지 못했습니다. 다시 시도하세요.",
-  "The selected model is no longer available. Choose another.": "선택한 모델을 더 이상 사용할 수 없습니다. 다른 모델을 선택하세요.",
   "Custom accent color": "사용자 지정 강조 색상",
   "Choose custom accent color": "사용자 지정 강조 색상 선택",
   "Custom accent hex": "사용자 지정 강조 색상 HEX",

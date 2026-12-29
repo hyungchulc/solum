@@ -1,6 +1,13 @@
 import type { MessageKey } from './en'
 
 export const ja = {
+  "Unfinished backups that Solum does not know are hidden in this folder: {names}. One without encryption holds everything readable. Delete them yourself when no other computer is making a backup here.": "このフォルダに、Solum が把握していない未完成のバックアップが隠れています: {names}。暗号化されていないものは、すべての内容がそのまま読めます。別のコンピュータがここにバックアップしていないときに、ご自身で削除してください。",
+  "Solum was stopped while this backup was made, so it was thrown away.": "このバックアップの作成中に Solum が終了したため、破棄しました。",
+  "You can add supported or custom connections after setup.": "セットアップ後、対応する接続やカスタム接続を追加できます。",
+  "Registered memory systems appear here. You can add another system in Settings after setup.": "登録済みのメモリシステムが表示されます。セットアップ後、設定で別のシステムを追加できます。",
+  "Ollama models ({count})": "Ollama モデル（{count}件）",
+  "Setup completion could not be verified. Try again.": "設定の完了を確認できませんでした。もう一度お試しください。",
+  "The selected model is no longer available. Choose another.": "選択したモデルは利用できなくなりました。別のモデルを選んでください。",
   "Offline retrieval benchmark": "オフライン検索ベンチマーク",
   "Manual public-dataset retrieval runs. They do not test your memory, use embeddings, or score answers. Run the offline benchmark command to add a report here.": "公開データセットの手動検索評価です。個人のメモリ、埋め込み、回答の採点は対象外です。オフラインベンチマークコマンドでレポートを追加できます。",
   "No benchmark reports yet.": "ベンチマークレポートはまだありません。",
@@ -3349,11 +3356,6 @@ export const ja = {
   "Only one of the two can stay, because the other one is deleted.": "一方が削除されているため、どちらか一つしか残せません。",
   "This device is not in the sync folder.": "このデバイスは同期フォルダにありません。",
   "Not everything of this device was read yet, so its files stay.": "このデバイスの内容をまだすべて読み取っていないため、ファイルは残します。",
-  "You can add supported or custom connections after setup.": "セットアップ後、対応する接続やカスタム接続を追加できます。",
-  "Registered memory systems appear here. You can add another system in Settings after setup.": "登録済みのメモリシステムが表示されます。セットアップ後、設定で別のシステムを追加できます。",
-  "Ollama models ({count})": "Ollama モデル（{count}件）",
-  "Setup completion could not be verified. Try again.": "設定の完了を確認できませんでした。もう一度お試しください。",
-  "The selected model is no longer available. Choose another.": "選択したモデルは利用できなくなりました。別のモデルを選んでください。",
   "Custom accent color": "カスタムアクセントカラー",
   "Choose custom accent color": "カスタムアクセントカラーを選択",
   "Custom accent hex": "カスタムアクセントカラーの HEX",
