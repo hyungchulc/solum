@@ -3706,5 +3706,15 @@ export const en = {
   "The password of this calendar is not on this computer, such as after a backup was restored. Enter it again.": "The password of this calendar is not on this computer, such as after a backup was restored. Enter it again.",
   "Stale choice: this calendar was changed elsewhere. Look at it again.": "Stale choice: this calendar was changed elsewhere. Look at it again.",
   "What is at this address is not a calendar that Solum can read.": "What is at this address is not a calendar that Solum can read.",
+  "{model} may learn from what you send": "{model} may learn from what you send",
+  "What you send to this model, with the notes and records that go along, may be used to improve it. OpenCode says so in the terms for this model.": "What you send to this model, with the notes and records that go along, may be used to improve it. OpenCode says so in the terms for this model.",
+  "“Don’t ask again for this model” is kept for the terms as they are now. When OpenCode changes its terms, Solum asks again. You can take it back in Settings → Models.": "“Don’t ask again for this model” is kept for the terms as they are now. When OpenCode changes its terms, Solum asks again. You can take it back in Settings → Models.",
+  "Use once": "Use once",
+  "Don’t ask again for this model": "Don’t ask again for this model",
+  "OpenCode says that what is sent to these free models may be used to improve them. A yes is kept for one model, for the terms as they are now. Take it back to be asked again the next time you pick it.": "OpenCode says that what is sent to these free models may be used to improve them. A yes is kept for one model, for the terms as they are now. Take it back to be asked again the next time you pick it.",
+  "Take back the yes for {model}": "Take back the yes for {model}",
+  "Models you let learn from what you send": "Models you let learn from what you send",
+  "These models may use what is sent to them to improve themselves, and you have agreed to that for the terms as they are now. Take a yes back to be asked again the next time you pick that model.": "These models may use what is sent to them to improve themselves, and you have agreed to that for the terms as they are now. Take a yes back to be asked again the next time you pick that model.",
+  "Agreed": "Agreed",
 } as const
 export type MessageKey = keyof typeof en

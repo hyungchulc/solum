@@ -36,6 +36,7 @@ beforeEach(() => {
   act(()=>{ initializeTheme().syncFromSettings(stored.appearance); initializeI18n().syncFromSettings(stored.general) })
   vi.spyOn(api,'bootstrap').mockImplementation(async()=>fixture())
   vi.spyOn(api,'updateSettings').mockImplementation(async patch=>{stored=mergeSettings(stored,patch);return {settings:structuredClone(stored)}})
+  vi.spyOn(api,'allowLearnOnce').mockImplementation(async()=>({allowed:true}))
   vi.spyOn(api,'resetSettings').mockImplementation(async section=>{
     stored=mergeSettings(stored,section ? {[section]:DEFAULT_SOLUM_SETTINGS[section]} : DEFAULT_SOLUM_SETTINGS)
     return {settings:structuredClone(stored)}
@@ -207,8 +208,12 @@ describe('Settings window integration',()=>{
     // Auto asks nothing new before the user adds it by name, and adding says what the model may learn.
     expect((screen.getByRole('combobox',{name:'Add a model to Provider priority'}) as HTMLSelectElement).querySelector('option[value="opencode/big-pickle"]')!.textContent).toBe('Big Pickle (OpenCode) · May learn from what you send')
     expect(stored.models.providerPriority).toEqual(['codex','claude','ollama'])
-    select('Add a model to Provider priority','opencode/big-pickle');await saved()
-    expect(stored.models.providerPriority).toEqual(['codex','claude','ollama','opencode/big-pickle'])
+    select('Add a model to Provider priority','opencode/big-pickle')
+    // A model whose terms say that what is sent to it may learn asks first, for that model alone.
+    const question=await screen.findByRole('dialog',{name:'Big Pickle (OpenCode) may learn from what you send'})
+    fireEvent.click(within(question).getByRole('button',{name:'Don’t ask again for this model'}))
+    await waitFor(()=>expect(stored.models.providerPriority).toEqual(['codex','claude','ollama','opencode/big-pickle']))
+    expect(stored.models.learnsConsent).toEqual({'opencode/big-pickle':'2026-12-29'})
     expect(screen.getByText('4. Big Pickle (OpenCode) · May learn from what you send')).toBeTruthy()
     fireEvent.click(screen.getByRole('button',{name:/^Remove Big Pickle \(OpenCode\)/}));await saved()
     expect(stored.models.providerPriority).toEqual(['codex','claude','ollama'])
