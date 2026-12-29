@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { KeychainVault, keychainAccount, type SecurityRun } from "./keychain.js";
 
 /** Every step that changes something asks here first, so that a test can stop the vault in front of it or right after it. */
-const steps = vi.hoisted(() => ({ at: 0, stopAt: 0, after: false, dead: false, crash: false, on: false, read: 0 }));
+const steps = vi.hoisted(() => ({ at: 0, stopAt: 0, after: false, dead: false, crash: false, on: false, read: 0, moving: undefined as undefined | ((to: string, done: boolean) => void) }));
 function step<T>(work: () => T): T {
   if (!steps.on) return work();
   if (steps.dead) throw new Error("stopped");
@@ -18,7 +18,9 @@ function step<T>(work: () => T): T {
 vi.mock("node:fs", async (original) => {
   const real = await original<typeof import("node:fs")>();
   const stepped = <A extends unknown[], R>(work: (...args: A) => R) => (...args: A) => step(() => work(...args));
-  return { ...real, writeFileSync: stepped(real.writeFileSync), renameSync: stepped(real.renameSync), rmSync: stepped(real.rmSync),
+  const move = stepped(real.renameSync);
+  return { ...real, writeFileSync: stepped(real.writeFileSync), linkSync: stepped(real.linkSync),
+    renameSync: (from: string, to: string) => { steps.moving?.(to, false); move(from, to); steps.moving?.(to, true); }, rmSync: stepped(real.rmSync),
     readSync: (...args: Parameters<typeof real.readSync>) => { const count = real.readSync(...args); steps.read += count; return count; },
     readFileSync: (...args: Parameters<typeof real.readFileSync>) => { const read = real.readFileSync(...args); steps.read += read.length; return read; } };
 });
@@ -51,7 +53,7 @@ const once = (command: string, done: boolean, work: () => void) => {
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "solum-keychain-steps-"));
   workspace = join(dir, "workspace"); items = new Map(); hook = undefined; refuse = false;
-  Object.assign(steps, { at: 0, stopAt: 0, after: false, dead: false, crash: false, on: false, read: 0 });
+  Object.assign(steps, { at: 0, stopAt: 0, after: false, dead: false, crash: false, on: false, read: 0, moving: undefined });
 });
 afterEach(() => { steps.on = false; rmSync(dir, { recursive: true, force: true }); });
 
@@ -116,6 +118,51 @@ describe("replacing a saved password", () => {
       vault().tidy([], LATER);
       expect([files(), items.size]).toEqual([[], 0]);
     }
+  });
+});
+
+describe("a save while the same name is removed", () => {
+  const entry = () => readFileSync(join(folder(), `${account("token")}.json`), "utf8");
+  /** Once, right before or after a removal takes the entry of the index away. */
+  const whenTaken = (done: boolean, work: () => void) => {
+    steps.moving = (to, was) => { if (to.endsWith(".aside") && was === done) { steps.moving = undefined; work(); } };
+  };
+
+  it.each([["before", false], ["after", true]] as const)("keeps its entry, also in the same millisecond: right %s the old one is taken", (_, done) => {
+    for (const value of ["new", NEW]) {
+      const at = () => 5, one = () => new KeychainVault(workspace, FOLDER, run, at);
+      one().set("token", "old");
+      let written = "";
+      whenTaken(done, () => { one().set("token", value); written = entry(); });
+      one().delete("token");
+      expect(written).not.toBe("");
+      expect([entry(), one().get("token"), files(".aside")]).toEqual([written, value, []]);
+      one().tidy(["token"], LATER);
+      expect(one().get("token")).toBe(value);
+      one().tidy([], LATER);
+      expect([files(), items.size]).toEqual([[], 0]);
+    }
+  });
+
+  it("finds an entry again that a crash has left aside, also in another keychain than the default", () => {
+    vault().set("token", "old");
+    let elsewhere = "";
+    whenTaken(false, () => { vault().set("token", "new"); elsewhere = entry(); steps.moving = (to, was) => { if (was && to.endsWith(".aside")) throw new Error("stopped"); }; });
+    expect(() => vault().delete("token")).toThrow("index cannot be read");
+    steps.moving = undefined;
+    expect(files(".aside")).toHaveLength(1);
+    vault().tidy(["token"], new Date(0));
+    expect([entry(), files(".aside"), vault().get("token")]).toEqual([elsewhere, [], "new"]);
+  });
+
+  it("does not put an old entry over a newer one", () => {
+    vault().set("token", "old");
+    const old = entry();
+    vault().set("token", "new");
+    const now = entry();
+    writeFileSync(join(folder(), `.${account("token")}.00000000.aside`), old);
+    vault().tidy(["token"], new Date(0));
+    expect([entry(), files(".aside")]).toEqual([now, []]);
   });
 });
 

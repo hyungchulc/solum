@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
-import { chmodSync, closeSync, constants, fstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, constants, fstatSync, linkSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 
 /** Where one folder of saved passwords keeps them, by name. */
@@ -72,7 +72,8 @@ export function keychainAccount(workspaceDir: string, folder: string, name: stri
 }
 
 /** One item this vault wrote: when, and the explicit keychain path it went to. */
-interface JournalItem { createdAt: number; keychain: string }
+/** `save` tells two saves apart that were in the same moment. */
+interface JournalItem { createdAt: number; keychain: string; save?: string }
 
 const badItem = () => new Error("The item in the macOS keychain is not one that Solum saved.");
 const indexError = () => new Error("The keychain index cannot be read.");
@@ -141,9 +142,9 @@ export class KeychainVault implements SecretVault {
     try {
       const value = JSON.parse(text) as unknown;
       if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;
-      const { createdAt, keychain } = value as Partial<JournalItem>;
+      const { createdAt, keychain, save } = value as Partial<JournalItem>;
       if (typeof createdAt !== "number" || !Number.isFinite(createdAt) || typeof keychain !== "string" || !keychain || /[\r\n"]|\\/.test(keychain)) return undefined;
-      return { createdAt, keychain };
+      return { createdAt, keychain, ...(typeof save === "string" && { save }) };
     } catch {
       return undefined;
     }
@@ -293,7 +294,7 @@ export class KeychainVault implements SecretVault {
     const account = this.account(name);
     const encoded = /^[\x20-\x7e]*$/.test(value) ? "v1:" + value : "v2:" + Buffer.from(value, "utf8").toString("base64");
     if (Buffer.byteLength(value) > MAX_VALUE) throw new Error("This password is too long to store in the macOS keychain.");
-    const keychain = this.whereOf(account), item: JournalItem = { createdAt: this.now(), keychain };
+    const keychain = this.whereOf(account), item: JournalItem = { createdAt: this.now(), keychain, save: randomBytes(8).toString("hex") };
     // The hex form doubles the text.
     const lineOf = (stored: string) => `add-generic-password -U -s "${SERVICE}" -a "${account}" -X ${Buffer.from(stored, "utf8").toString("hex")} "${keychain}"\n`;
     const version = Buffer.byteLength(lineOf(encoded)) >= MAX_LINE ? randomBytes(8).toString("hex") : undefined;
@@ -329,15 +330,41 @@ export class KeychainVault implements SecretVault {
   }
 
   /** The entry goes last, because it is what tells `tidy` about the other files. One that a save has written since stays. */
-  private forget(account: string, { createdAt }: JournalItem) {
-    if (!this.versionsOf(account).length && this.readEntry(account)?.createdAt === createdAt) rmSync(this.entryFile(account), { force: true });
+  private forget(account: string, item: JournalItem) {
+    const isSame = (found?: JournalItem) => found?.createdAt === item.createdAt && found.save === item.save;
+    if (this.versionsOf(account).length || !isSame(this.readEntry(account))) return;
+    // A save can write a new one between a look and a removal. So it is moved away in one step, and only then looked at.
+    const aside = join(this.indexDir(), `.${account}.${randomBytes(4).toString("hex")}.aside`);
+    try {
+      renameSync(this.entryFile(account), aside);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
+      throw indexError();
+    }
+    if (isSame(this.parseEntry(readFileSync(aside, "utf8")))) rmSync(aside, { force: true });
+    else this.putBack(account, aside);
   }
 
-  /** Entries that a crash has left half written. */
+  /** Unless there is one again, which is newer. */
+  private putBack(account: string, aside: string) {
+    try {
+      linkSync(aside, this.entryFile(account));
+    } catch (error) {
+      const { code } = error as NodeJS.ErrnoException;
+      // Gone means that another process has put it back.
+      if (code === "ENOENT") return;
+      // Not every drive has links.
+      if (code !== "EEXIST" && !statSync(this.entryFile(account), { throwIfNoEntry: false })) return renameSync(aside, this.entryFile(account));
+    }
+    rmSync(aside, { force: true });
+  }
+
+  /** Entries that a crash has left half written go. One that was moved away counts again, so that its item is not lost. */
   private dropTemporaries(cutoff: Date) {
     try {
       for (const name of readdirSync(this.indexDir())) {
-        const path = join(this.indexDir(), name);
+        const path = join(this.indexDir(), name), account = /^\.(.+)\.[0-9a-f]{8}\.aside$/.exec(name)?.[1];
+        if (account?.startsWith(`${this.scope}-`)) this.putBack(account, path);
         if (name.startsWith(`.${this.scope}-`) && name.endsWith(".new") && this.isOlder(path, cutoff)) rmSync(path, { force: true });
       }
     } catch { /* For the next time. */ }
@@ -358,8 +385,8 @@ export class KeychainVault implements SecretVault {
    */
   tidy(used: readonly string[], cutoff: Date): void {
     let accounts: string[];
-    try { accounts = this.listAccounts(); } catch { return; /* There is no folder yet, or it is for the next time. */ }
     this.dropTemporaries(cutoff);
+    try { accounts = this.listAccounts(); } catch { return; /* There is no folder yet, or it is for the next time. */ }
     const wanted = new Set(used.map((name) => {
       try { return this.account(name); } catch { return ""; }
     }));
