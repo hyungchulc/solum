@@ -358,6 +358,7 @@ export default function App() {
   const props = {data,refresh,inspector,openInspector}
   const current = navigation.find(item=>item.label===page)!
   return <WorkspaceApi value={here}><div className="workspace-window" data-macos-overlay={macOverlay}>
+    <a className="skip-link" href="#main-content" onClick={event => { event.preventDefault(); document.getElementById('main-content')?.focus() }}>{t('Skip to main content')}</a>
     <aside id="workspace-sidebar" className={'sidebar '+(macOverlay?'pt-9':'')} hidden={!sidebarOpen} aria-label={t('Sidebar')}>
       <div className="brand" data-tauri-drag-region><Mark width={25}/><span data-tauri-drag-region>Solum</span></div>
       <nav aria-label={t('Workspace navigation')}>
@@ -410,7 +411,7 @@ export default function App() {
         </div>
       </header>
       <div className="workspace-body">
-        <main className="content-canvas" aria-label={t(page)}>
+        <main id="main-content" tabIndex={-1} className="content-canvas" aria-label={t(page)}>
           <OfflineNotice/>
           <RecordingProblem/>
           {page==='Home' && general.showTips && <Tips general={general} done={()=>{ void showTips(false);helpButton.current?.focus() }}/>}

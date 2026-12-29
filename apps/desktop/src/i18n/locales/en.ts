@@ -1269,6 +1269,7 @@ export const en = {
   "Records in One DB": "Records in One DB",
   "Pages in the memory in use": "Pages in the memory in use",
   "When something of the same name is here": "When something of the same name is here",
+  "Skip to main content": "Skip to main content",
   "Skip the note": "Skip the note",
   "Import it under another name": "Import it under another name",
   "What would happen": "What would happen",
