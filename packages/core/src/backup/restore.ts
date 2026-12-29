@@ -11,6 +11,7 @@ import {
 import { RECORDINGS_FOLDER } from "../meetings/recordings.js";
 import { GENERATION_KEY } from "../db/workspaceKey.js";
 import { closeRestoredInbox } from "../adapters/agentInbox.js";
+import { closeRestoredSheets } from "../adapters/agentSheets.js";
 import { FOREST_AGENT_KEY } from "../memory/forestAgent.js";
 
 /** Everything of a workspace that a backup replaces. Passwords of messengers and Solum's locks stay as they are. */
@@ -279,6 +280,7 @@ function prepareDatabase(workspaceDir: string, before: string, state: RestoreSta
     if (sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'channel_connections'").get()) sqlite.exec("UPDATE channel_connections SET enabled = 0");
     if (sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'mcp_servers'").get()) sqlite.exec("UPDATE mcp_servers SET enabled = 0");
     closeRestoredInbox(sqlite);
+    closeRestoredSheets(sqlite);
     // Chats go to a forest only after a new yes.
     sqlite.prepare("DELETE FROM settings WHERE key = ?").run(FOREST_AGENT_KEY);
     // The window that recorded has to begin anew. What this one has can be finished.

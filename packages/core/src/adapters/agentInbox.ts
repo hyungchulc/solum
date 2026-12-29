@@ -23,7 +23,7 @@ CREATE TABLE IF NOT EXISTS inbox_agents (
   -- SHA-256 of the token, never the token. NULL when none is good for this agent.
   token_hash TEXT,
   token_made_at INTEGER NOT NULL,
-  -- Why there is none: "revoked" or "restored".
+  -- Why there is none: "revoked", "restored", or "sheet" when the agent has a sheet instead.
   token_ended TEXT,
   last_seen_at INTEGER,
   last_route TEXT
@@ -97,7 +97,7 @@ export const INBOX_LIMITS = {
 
 export const INBOX_KINDS = ["pickle", "muse", "other"] as const;
 export type InboxKind = typeof INBOX_KINDS[number];
-export type InboxRoute = "http" | "mcp";
+export type InboxRoute = "http" | "mcp" | "sheet";
 export type InboxTaskState = "waiting" | "claimed" | "done" | "failed" | "cancelled";
 /** Why a task ended without an answer that says "done". */
 export type InboxReason = "agent" | "leases" | "not_picked_up" | "user" | "revoked" | "restored";
@@ -129,7 +129,8 @@ export interface InboxAgent {
   kind: InboxKind;
   name: string;
   createdAt: string;
-  token: "active" | "revoked" | "restored";
+  /** "sheet": it comes through a Google Sheet, which has a secret of its own (agentSheets.ts). */
+  token: "active" | "revoked" | "restored" | "sheet";
   tokenMadeAt: string;
   /** Any request with its token, and the way that it took. */
   lastSeenAt?: string;
@@ -213,6 +214,13 @@ export class AgentInbox {
     return this.agent(id);
   }
 
+  /** From now on, it comes through a sheet. Its open tasks are cancelled, so that nothing goes both ways. */
+  useSheet(id: string): InboxAgent | null {
+    this.revoke(id);
+    this.db.sqlite.prepare("UPDATE inbox_agents SET token_ended = 'sheet' WHERE id = ?").run(id);
+    return this.agent(id);
+  }
+
   /** With its tasks and their answers. What was sent stays in the list of what left this computer. */
   remove(id: string): boolean {
     return this.db.transaction(() => {
@@ -230,14 +238,14 @@ export class AgentInbox {
     if (!key || key.length > INBOX_LIMITS.key) throw new TypeError("key must have 1 to 200 characters.");
     const id = this.act(() => {
       const { sqlite } = this.db;
-      const agent = sqlite.prepare("SELECT token_hash FROM inbox_agents WHERE id = ?").get(agentId);
+      const agent = sqlite.prepare("SELECT token_hash, token_ended FROM inbox_agents WHERE id = ?").get(agentId);
       if (!agent) return null;
       const before = sqlite.prepare("SELECT id, text FROM inbox_tasks WHERE agent_id = ? AND post_key = ?").get(agentId, key);
       if (before) {
         if (before.text !== text) throw new TypeError("This key belongs to another task.");
         return before.id as string;
       }
-      if (agent.token_hash === null) throw told(TypeError, "This agent has no token, so it cannot come for a task. Make a new token first.");
+      if (agent.token_hash === null && agent.token_ended !== "sheet") throw told(TypeError, "This agent has no token, so it cannot come for a task. Make a new token first.");
       if (this.open(agentId) >= INBOX_LIMITS.openTasks) throw told(TypeError, "{count} tasks are open for this agent already. Wait for an answer, or cancel one.", { count: INBOX_LIMITS.openTasks });
       const task = randomUUID();
       sqlite.prepare("INSERT INTO inbox_tasks (id, agent_id, post_key, text, created_at, state) VALUES (?, ?, ?, ?, ?, 'waiting')").run(task, agentId, key, text, this.now());
@@ -371,6 +379,25 @@ export class AgentInbox {
     });
   }
 
+  // A sheet, where the agent does not ask, but writes into a row. The id of the row is the claim.
+
+  /** Also for a task that is over, so that an answer that comes too late has its place. */
+  take(agentId: string, taskId: string, claim: string, sentId: string): void {
+    this.act(() => {
+      const { sqlite } = this.db;
+      if (!sqlite.prepare("SELECT 1 FROM inbox_tasks WHERE id = ? AND agent_id = ?").get(taskId, agentId)) return;
+      if (!sqlite.prepare("INSERT OR IGNORE INTO inbox_claims (id, task_id, agent_id, at, sent_id) VALUES (?, ?, ?, ?, ?)").run(claim, taskId, agentId, this.now(), sentId).changes) return;
+      sqlite.prepare("UPDATE inbox_tasks SET state = 'claimed', reason = NULL, finished_at = NULL, claims = claims + 1, claim_id = ?, lease_until = ? WHERE id = ? AND (state = 'waiting' OR reason = 'not_picked_up')")
+        .run(claim, this.now() + INBOX_LIMITS.leaseMs, taskId);
+    });
+  }
+
+  /** More time for the last claim, also when it had run out and nobody else has the task. Not without end: as long as it can have more notes. */
+  hold(claim: string): void {
+    this.db.sqlite.prepare(`UPDATE inbox_tasks SET state = 'claimed', reason = NULL, finished_at = NULL, lease_until = ? WHERE claim_id = ? AND (state IN ('waiting', 'claimed') OR reason IN ('leases', 'not_picked_up'))
+      AND (SELECT COUNT(*) FROM inbox_notes n WHERE n.task_id = inbox_tasks.id) < ?`).run(this.now() + INBOX_LIMITS.leaseMs, claim, INBOX_LIMITS.notes);
+  }
+
   /** What has ended by now ends first. A refusal is thrown after everything is saved, because some of them keep something. */
   private act<T>(work: () => T | InboxRefusal): T {
     const result = this.db.transaction(() => { this.settle(); return work(); });
@@ -468,7 +495,7 @@ const toClaimed = (task: Row, claim: unknown): ClaimedTask => ({ id: task.id as 
 
 const toAgent = (row: Row): InboxAgent => ({
   id: row.id as string, kind: row.kind as InboxKind, name: row.name as string, createdAt: iso(row.created_at),
-  token: row.token_hash !== null ? "active" : row.token_ended === "restored" ? "restored" : "revoked", tokenMadeAt: iso(row.token_made_at),
+  token: row.token_hash !== null ? "active" : row.token_ended === "restored" || row.token_ended === "sheet" ? row.token_ended : "revoked", tokenMadeAt: iso(row.token_made_at),
   ...(row.last_seen_at !== null && { lastSeenAt: iso(row.last_seen_at), lastRoute: row.last_route as InboxRoute }),
   waiting: row.waiting as number, claimed: row.claimed as number,
 });
