@@ -2011,7 +2011,7 @@ export const ja = {
   "{name} should be in your downloads now. If it is not, copy the report instead.": "{name} がダウンロードに保存されたはずです。見つからない場合は、報告書をコピーしてください。",
   "Privacy at a glance": "プライバシー概要",
   "How it is at this moment. A copy or a file holds the same: numbers, switches and fixed sentences, and no title, path or name. Solum sends it nowhere.": "今この時点の状態です。コピーやファイルの内容も同じで、数、スイッチ、決まった文だけです。タイトル、パス、名前は入りません。Solum はこれをどこにも送りません。",
-  "Go there": "変更する場所へ",
+  "Go there": "見に行く",
   "{name} should be in your downloads now. If it is not, copy it instead.": "{name} がダウンロードにあるはずです。なければ、代わりにコピーしてください。",
   "It could not be copied. Save it as a file instead.": "コピーできませんでした。代わりにファイルとして保存してください。",
   "Tips": "ヒント",

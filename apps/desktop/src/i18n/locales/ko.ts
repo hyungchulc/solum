@@ -2011,7 +2011,7 @@ export const ko = {
   "{name} should be in your downloads now. If it is not, copy the report instead.": "{name} 파일이 다운로드 폴더에 있을 것입니다. 없다면 보고서를 복사하십시오.",
   "Privacy at a glance": "한눈에 보는 프라이버시",
   "How it is at this moment. A copy or a file holds the same: numbers, switches and fixed sentences, and no title, path or name. Solum sends it nowhere.": "지금 이 순간의 상태입니다. 복사하거나 파일로 저장해도 내용은 같습니다: 숫자, 스위치, 정해진 문장뿐이고 제목, 경로, 이름은 없습니다. Solum은 이것을 어디에도 보내지 않습니다.",
-  "Go there": "바꾸는 곳으로",
+  "Go there": "보러 가기",
   "{name} should be in your downloads now. If it is not, copy it instead.": "{name} 파일이 다운로드 폴더에 있을 것입니다. 없으면 대신 복사하세요.",
   "It could not be copied. Save it as a file instead.": "복사하지 못했습니다. 대신 파일로 저장하세요.",
   "Tips": "팁",
