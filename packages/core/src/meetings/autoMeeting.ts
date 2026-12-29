@@ -98,10 +98,15 @@ export class AutoMeetingPolicy {
     if (owned?.phase==="stopping") return [];
     if (owned) {
       const exactEnd=snapshot.evidence.kind==="ended" && validIdentity(snapshot.evidence) &&
-        key({...snapshot.evidence,workspaceKey:snapshot.workspaceKey,includesSystemAudio:snapshot.includesSystemAudio})===key(owned.binding);
+        same({...snapshot.evidence,workspaceKey:snapshot.workspaceKey,includesSystemAudio:snapshot.includesSystemAudio},owned.binding);
       const safe=continuous && permitted(snapshot) && binding && same(binding,owned.binding) &&
         (owned.phase==="starting" ? snapshot.recorder==="idle" || snapshot.recorder==="owned" : snapshot.recorder==="owned");
-      if (!safe) return this.stopOwned(exactEnd && clockOk ? "meeting-ended" : !permitted(snapshot) || !continuous ? "privacy-or-permission" : "source-changed");
+      if (!safe) {
+        // A positively identified end is not a successful completion if the
+        // same observation also revoked consent/privacy or expired the source.
+        const confirmedEnd=exactEnd&&clockOk&&continuous&&permitted(snapshot)&&snapshot.recorder==="owned";
+        return this.stopOwned(confirmedEnd ? "meeting-ended" : !permitted(snapshot) || !continuous ? "privacy-or-permission" : "source-changed");
+      }
       return [];
     }
     if (!clockOk || !permitted(snapshot) || snapshot.recorder!=="idle" || !binding ||

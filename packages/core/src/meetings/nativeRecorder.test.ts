@@ -14,18 +14,19 @@ import { Recordings } from "./recordings.js";
 import { NativeMeetingRecorder, type NativeMeetingDriver, type NativeMeetingHandle } from "./nativeRecorder.js";
 import type { AutoMeetingSnapshot } from "./autoMeeting.js";
 
-let tmp:string,db:OneDb,raw:Omit<AutoMeetingSnapshot,"recorder">,visible:boolean,starts:NativeMeetingHandle[],stops:NativeMeetingHandle[],heldStart:Promise<void>|undefined,stopFails:boolean,callbacks:Parameters<NativeMeetingDriver["start"]>[1]|undefined;
+let tmp:string,db:OneDb,raw:Omit<AutoMeetingSnapshot,"recorder">,visible:boolean,starts:NativeMeetingHandle[],stops:NativeMeetingHandle[],heldStart:Promise<void>|undefined,stopFails:boolean,partialStop:boolean,wrongStop:boolean,callbacks:Parameters<NativeMeetingDriver["start"]>[1]|undefined;
 const pcm=new Uint8Array([1,0,2,0,3,0,4,0]);
 const driver:NativeMeetingDriver={
   snapshot:()=>({...raw}),
   visibleStop:()=>visible,
   start:async(handle,cb)=>{ if(!cb.check()) throw Error("preflight");starts.push(handle);callbacks=cb;await heldStart; },
-  stop:async(handle)=>{stops.push(handle);if(stopFails) throw Error("uncertain");},
+  activate:async()=>{},
+  stop:async(handle)=>{stops.push(handle);if(stopFails) throw Error("uncertain");return {requestId:handle.requestId,lease:wrongStop?"wrong":handle.lease,complete:!partialStop};},
 };
 beforeEach(()=>{
   tmp=mkdtempSync(join(tmpdir(),"solum-native-recorder-"));db=new OneDb({workspaceDir:join(tmp,"workspace")});
   raw={at:0,workspaceKey:workspaceKey(db),optedIn:true,interactiveSession:"active",nativeRecorderReady:true,microphone:"allowed",includesSystemAudio:false,systemAudio:"unknown",sourcePrivacy:"clear",evidence:{kind:"joined",sessionId:"fixture",appId:"fixture.test"}};
-  visible=true;starts=[];stops=[];heldStart=undefined;stopFails=false;callbacks=undefined;
+  visible=true;starts=[];stops=[];heldStart=undefined;stopFails=false;partialStop=false;wrongStop=false;callbacks=undefined;
 });
 afterEach(()=>{db.close();rmSync(tmp,{recursive:true,force:true});});
 const begin=async (rec:NativeMeetingRecorder)=>{await rec.observe();raw.at=2_000;await rec.observe()};
@@ -151,6 +152,25 @@ describe("trusted native recorder bridge, synthetic only",()=>{
     expect(await speech.run(second.id)).toBeNull();expect(recognized).toBe(1);expect(releaseCount).toBe(2);
     expect(new MeetingCompletion(db).status(second.id)?.state).toBe("waiting_transcript");
     expect(new MeetingCompletion(db).notices()).toEqual([]);
+  });
+
+  it("partial PCM stop never enrolls a complete summary, and a wrong lease receipt blocks restart",async()=>{
+    updateSettings(db,{privacy:{meetingAutoSummary:"solum-local"}});
+    const rec=new NativeMeetingRecorder(db,driver);await begin(rec);
+    expect(callbacks!.pcm(0,pcm)).toBe(true);const id=new Recordings(db).state()!.recordId;
+    wrongStop=true;await rec.stop();expect(rec.status.phase).toBe("stopping");
+    await advance(rec,{evidence:{kind:"joined",sessionId:"next",appId:"fixture.test"}});expect(starts).toHaveLength(1);
+    wrongStop=false;partialStop=true;await rec.retryStop();expect(rec.status.phase).toBe("idle");
+    expect(rec.status.completed).toBeUndefined();expect(new MeetingCompletion(db).status(id)).toBeNull();
+    expect(db.getRecord(id)?.attachments).toHaveLength(1);
+  });
+
+  it("an exact end reported with concurrent revoked microphone consent is partial",async()=>{
+    updateSettings(db,{privacy:{meetingAutoSummary:"solum-local"}});
+    const rec=new NativeMeetingRecorder(db,driver);await begin(rec);
+    expect(callbacks!.pcm(0,pcm)).toBe(true);const id=new Recordings(db).state()!.recordId;
+    await advance(rec,{evidence:{kind:"ended",sessionId:"fixture",appId:"fixture.test"},microphone:"denied"});
+    expect(rec.status.completed).toBeUndefined();expect(new MeetingCompletion(db).status(id)).toBeNull();
   });
 
 });

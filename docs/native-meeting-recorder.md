@@ -94,3 +94,16 @@ recording stays available for manual handling.
 Synthetic verification uses a real disposable WAV with invented PCM and
 fake authorized source/Speech owners only, not a real meeting, microphone,
 screen, Speech framework operation or provider.
+
+### Concrete native microphone source
+
+The standalone [macOS MeetingMicrophone library](../native/macos-meeting/README.md)
+provides a nonprompt AVAudioEngine input source, owned 16 kHz mono PCM
+conversion and bounded acknowledged mailbox. It supports no system audio,
+and does not infer any joined/end event or install a production host.
+NativeMeetingDriver now separately activates after the exact accepted lease
+startup acknowledgement, and requires an exact request+lease stop receipt
+with a complete/partial result before finalization. A wrong/missing stop
+receipt blocks new recording; a partial result cannot enroll #360. Native
+hardware/permission, provider-specific actual joined/end evidence and
+trusted native transport wiring remain explicit acceptance gates.
