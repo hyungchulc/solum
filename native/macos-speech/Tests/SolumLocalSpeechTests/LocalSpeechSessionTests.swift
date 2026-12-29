@@ -1,0 +1,341 @@
+import Foundation
+import XCTest
+@testable import SolumLocalSpeech
+
+@MainActor
+private final class FakeTask: LocalSpeechTask {
+    var cancelled = 0
+    var onCancel: (() -> Void)?
+    func cancel() { cancelled += 1; onCancel?() }
+}
+
+@MainActor
+private final class FakeBackend: LocalSpeechBackend {
+    var authorization: SpeechAuthorizationState = .authorized
+    var supported = LocalSpeechCapability(available: true, supportsOnDevice: true)
+    var capabilityCalls = 0
+    var starts = 0
+    var requestedURL: URL?
+    var requestedLocale: String?
+    var events: [@MainActor (LocalSpeechEvent) -> Void] = []
+    var tasks: [FakeTask] = []
+    var synchronousEvent: LocalSpeechEvent?
+    var startFailure = false
+    var beforeSynchronousEvent: (() -> Void)?
+    var onCapability: (() -> Void)?
+    func capability(localeIdentifier: String) -> LocalSpeechCapability? {
+        capabilityCalls += 1
+        let result = supported
+        onCapability?()
+        return result
+    }
+    func startOnDevice(fileURL: URL, localeIdentifier: String,
+                       onEvent: @escaping @MainActor (LocalSpeechEvent) -> Void) throws -> any LocalSpeechTask {
+        starts += 1
+        requestedURL = fileURL
+        requestedLocale = localeIdentifier
+        if startFailure { throw NSError(domain: "synthetic private path", code: 1) }
+        let task = FakeTask()
+        task.onCancel = { onEvent(.failed) }
+        tasks.append(task)
+        events.append(onEvent)
+        if let synchronousEvent { beforeSynchronousEvent?(); onEvent(synchronousEvent) }
+        return task
+    }
+}
+
+final class LocalSpeechSessionTests: XCTestCase {
+    // This is never audio or a real recording, only an owned local file to
+    // exercise the path gate. Every recognition call in this suite is fake.
+    private func fixture() throws -> (URL, URL) {
+        let base = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
+        let dir = base.appendingPathComponent("solum-speech-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false)
+        let file = dir.appendingPathComponent("fixture.wav")
+        try Data([1,2,3,4]).write(to: file)
+        return (dir, file)
+    }
+
+    @MainActor
+    private func waitForStart(_ backend: FakeBackend, count: Int = 1) async throws {
+        let deadline = ContinuousClock.now + .seconds(2)
+        while backend.starts < count {
+            if ContinuousClock.now >= deadline { throw NSError(domain: "fixture timeout", code: 1) }
+            try await Task.sleep(for: .milliseconds(1))
+        }
+    }
+
+    @MainActor
+    func testAuthorizationGateDoesNotConstructRecognizerOrStart() async throws {
+        let (dir,file) = try fixture()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let backend = FakeBackend(), session = LocalSpeechSession(backend: backend)
+        for state in [SpeechAuthorizationState.notDetermined, .denied, .restricted, .unknown] {
+            backend.authorization = state
+            XCTAssertEqual(session.authorization, state)
+            XCTAssertNil(session.capability(localeIdentifier: "en-US"))
+            let result = await session.transcribe(fileURL: file, localeIdentifier: "en-US")
+            XCTAssertEqual(result, .failed(.authorization(state)))
+        }
+        XCTAssertEqual(backend.capabilityCalls, 0)
+        XCTAssertEqual(backend.starts, 0)
+    }
+
+    @MainActor
+    func testUnsupportedAndUnavailableNeverStart() async throws {
+        let (dir,file) = try fixture()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let backend = FakeBackend(), session = LocalSpeechSession(backend: backend)
+        backend.supported = .init(available: true, supportsOnDevice: false)
+        let unsupported = await session.transcribe(fileURL: file, localeIdentifier: "en-US")
+        XCTAssertEqual(unsupported, .failed(.onDeviceUnsupported))
+        backend.supported = .init(available: false, supportsOnDevice: true)
+        let unavailable = await session.transcribe(fileURL: file, localeIdentifier: "en-US")
+        XCTAssertEqual(unavailable, .failed(.unavailable))
+        XCTAssertEqual(backend.starts, 0)
+    }
+
+    @MainActor
+    func testLocalFileGateRejectsRemoteMissingDirectorySymlinkAndEmptyFile() async throws {
+        let (dir,file) = try fixture()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let link = dir.appendingPathComponent("alias.wav")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: file)
+        let empty = dir.appendingPathComponent("empty.wav")
+        try Data().write(to: empty)
+        let backend = FakeBackend(), session = LocalSpeechSession(backend: backend)
+        for url in [URL(string: "https://fixture.invalid/audio.wav")!,
+                    URL(string: "file://fixture.invalid/audio.wav")!,
+                    dir, dir.appendingPathComponent("missing.wav"), link, empty] {
+            let result = await session.transcribe(fileURL: url, localeIdentifier: "en-US")
+            XCTAssertEqual(result, .failed(.invalidFile), url.absoluteString)
+        }
+        XCTAssertEqual(backend.starts, 0)
+    }
+
+    @MainActor
+    func testInvalidLocaleAndTimeoutPreventStart() async throws {
+        let (dir,file) = try fixture()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let backend = FakeBackend(), session = LocalSpeechSession(backend: backend)
+        let invalid = await session.transcribe(fileURL: file, localeIdentifier: "")
+        XCTAssertEqual(invalid, .failed(.invalidLocale))
+        for timeout in [Duration.zero, .seconds(-1), .seconds(121)] {
+            let result = await session.transcribe(fileURL: file, localeIdentifier: "en-US", timeout: timeout)
+            XCTAssertEqual(result, .failed(.invalidTimeout))
+        }
+        XCTAssertEqual(backend.starts, 0)
+    }
+
+    @MainActor
+    func testOnlyFinalCompletesAndLateCallbacksCannotCompleteNextTask() async throws {
+        let (dir,file) = try fixture()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let backend = FakeBackend(), session = LocalSpeechSession(backend: backend)
+        let first = Task { await session.transcribe(fileURL: file, localeIdentifier: "en-US") }
+        try await waitForStart(backend)
+        XCTAssertTrue(session.isRecognizing)
+        XCTAssertEqual(backend.requestedLocale, "en-US")
+        XCTAssertEqual(backend.requestedURL?.path, file.path)
+        backend.events[0](.partial)
+        XCTAssertTrue(session.isRecognizing)
+        let busy = await session.transcribe(fileURL: file, localeIdentifier: "en-US")
+        XCTAssertEqual(busy, .failed(.busy))
+        backend.events[0](.final("Synthetic result"))
+        backend.events[0](.failed)
+        let firstResult = await first.value
+        XCTAssertEqual(firstResult, .transcribed("Synthetic result"))
+        XCTAssertFalse(session.isRecognizing)
+        let second = Task { await session.transcribe(fileURL: file, localeIdentifier: "en-US") }
+        try await waitForStart(backend, count: 2)
+        backend.events[0](.final("Old result"))
+        XCTAssertTrue(session.isRecognizing)
+        backend.events[1](.final("New result"))
+        let secondResult = await second.value
+        XCTAssertEqual(secondResult, .transcribed("New result"))
+    }
+
+    @MainActor
+    func testCancellationCancelsOnceAndLateResultIgnored() async throws {
+        let (dir,file) = try fixture()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let backend = FakeBackend(), session = LocalSpeechSession(backend: backend)
+        let task = Task { await session.transcribe(fileURL: file, localeIdentifier: "en-US") }
+        try await waitForStart(backend)
+        task.cancel()
+        let result = await task.value
+        XCTAssertEqual(result, .cancelled)
+        XCTAssertEqual(backend.tasks[0].cancelled, 1)
+        backend.events[0](.final("Late"))
+        session.cancelActive()
+        XCTAssertEqual(backend.tasks[0].cancelled, 1)
+        XCTAssertFalse(session.isRecognizing)
+    }
+
+    @MainActor
+    func testCancellationRequestBeatsSameActorFinalBeforeCleanupYields() async throws {
+        let (dir,file) = try fixture()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let backend = FakeBackend(), session = LocalSpeechSession(backend: backend)
+        let task = Task { await session.transcribe(fileURL: file, localeIdentifier: "en-US") }
+        try await waitForStart(backend)
+        task.cancel()
+        // The cancellation handler has run but its MainActor task cannot yet
+        // run. A synchronous final callback must not expose a transcript.
+        backend.events[0](.final("Must not complete"))
+        XCTAssertFalse(session.isRecognizing)
+        let outcome = await task.value
+        XCTAssertEqual(outcome, .cancelled)
+        XCTAssertEqual(backend.tasks[0].cancelled, 1)
+    }
+
+    @MainActor
+    func testCancellationDuringCapabilityCheckNeverStartsBackend() async throws {
+        let (dir,file) = try fixture()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let backend = FakeBackend(), session = LocalSpeechSession(backend: backend)
+        backend.onCapability = {
+            withUnsafeCurrentTask { $0?.cancel() }
+        }
+        let task = Task { await session.transcribe(fileURL: file, localeIdentifier: "en-US") }
+        let outcome = await task.value
+        XCTAssertEqual(outcome, .cancelled)
+        XCTAssertEqual(backend.starts, 0)
+        XCTAssertFalse(session.isRecognizing)
+    }
+
+    @MainActor
+    func testCancellationDuringSynchronousStartDiscardsFinalAndCleansHandle() async throws {
+        let (dir,file) = try fixture()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let backend = FakeBackend(), session = LocalSpeechSession(backend: backend)
+        backend.synchronousEvent = .final("Must not complete")
+        backend.beforeSynchronousEvent = {
+            withUnsafeCurrentTask { $0?.cancel() }
+        }
+        let task = Task { await session.transcribe(fileURL: file, localeIdentifier: "en-US") }
+        let outcome = await task.value
+        XCTAssertEqual(outcome, .cancelled)
+        XCTAssertEqual(backend.tasks[0].cancelled, 1)
+        XCTAssertFalse(session.isRecognizing)
+    }
+
+    @MainActor
+    func testAcceptedFinalBeforeCancellationRemainsSuccess() async throws {
+        let (dir,file) = try fixture()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let backend = FakeBackend(), session = LocalSpeechSession(backend: backend)
+        let task = Task { await session.transcribe(fileURL: file, localeIdentifier: "en-US") }
+        try await waitForStart(backend)
+        backend.events[0](.final("First terminal result"))
+        task.cancel()
+        let outcome = await task.value
+        XCTAssertEqual(outcome, .transcribed("First terminal result"))
+        XCTAssertEqual(backend.tasks[0].cancelled, 0)
+    }
+
+    @MainActor
+    func testExplicitCancelAndDeadlineReturnDistinctTerminalOutcomes() async throws {
+        let (dir,file) = try fixture()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let backend = FakeBackend(), session = LocalSpeechSession(backend: backend)
+        let request = Task { await session.transcribe(fileURL: file, localeIdentifier: "en-US") }
+        try await waitForStart(backend)
+        session.cancelActive()
+        let result = await request.value
+        XCTAssertEqual(result, .cancelled)
+        let deadline = await session.transcribe(fileURL: file, localeIdentifier: "en-US", timeout: .milliseconds(20))
+        XCTAssertEqual(deadline, .timedOut)
+        XCTAssertEqual(backend.tasks.map(\.cancelled), [1,1])
+        backend.events[1](.final("Late"))
+        XCTAssertFalse(session.isRecognizing)
+    }
+
+    @MainActor
+    func testSynchronousCallbackAndStartFailureAreTerminal() async throws {
+        let (dir,file) = try fixture()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let backend = FakeBackend(), session = LocalSpeechSession(backend: backend)
+        backend.synchronousEvent = .final("Immediate")
+        let immediate = await session.transcribe(fileURL: file, localeIdentifier: "en-US")
+        XCTAssertEqual(immediate, .transcribed("Immediate"))
+        XCTAssertFalse(session.isRecognizing)
+        // The late-returned handle is cleaned up, even if cancel emits error.
+        XCTAssertEqual(backend.tasks[0].cancelled, 1)
+        backend.synchronousEvent = nil
+        backend.startFailure = true
+        let failed = await session.transcribe(fileURL: file, localeIdentifier: "en-US")
+        XCTAssertEqual(failed, .failed(.recognitionFailed))
+        XCTAssertFalse(session.isRecognizing)
+    }
+
+    @MainActor
+    func testFinalWithoutTextOversizeAndRevokedAuthorizationFailClosed() async throws {
+        let (dir,file) = try fixture()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let backend = FakeBackend(), session = LocalSpeechSession(backend: backend)
+        backend.synchronousEvent = .final(" ")
+        let empty = await session.transcribe(fileURL: file, localeIdentifier: "en-US")
+        XCTAssertEqual(empty, .failed(.emptyTranscript))
+        backend.synchronousEvent = .final(String(repeating: "x", count: 262_145))
+        let oversized = await session.transcribe(fileURL: file, localeIdentifier: "en-US")
+        XCTAssertEqual(oversized, .failed(.transcriptTooLarge))
+        backend.synchronousEvent = nil
+        let task = Task { await session.transcribe(fileURL: file, localeIdentifier: "en-US") }
+        try await waitForStart(backend, count: 3)
+        backend.authorization = .denied
+        backend.events[2](.final("Should not emit"))
+        let revoked = await task.value
+        XCTAssertEqual(revoked, .failed(.authorization(.denied)))
+        XCTAssertEqual(backend.tasks[2].cancelled, 1)
+    }
+
+    @MainActor
+    func testCapabilityAndPermissionRecheckedBeforeStart() async throws {
+        let (dir,file) = try fixture()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let backend = FakeBackend(), session = LocalSpeechSession(backend: backend)
+        backend.onCapability = { backend.authorization = .notDetermined }
+        let result = await session.transcribe(fileURL: file, localeIdentifier: "en-US")
+        XCTAssertEqual(result, .failed(.authorization(.notDetermined)))
+        XCTAssertEqual(backend.starts, 0)
+    }
+
+    @MainActor
+    func testAlreadyCancelledRequestNeverTouchesBackend() async throws {
+        let (dir,file) = try fixture()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let backend = FakeBackend(), session = LocalSpeechSession(backend: backend)
+        let task = Task { await session.transcribe(fileURL: file, localeIdentifier: "en-US") }
+        task.cancel()
+        let outcome = await task.value
+        XCTAssertEqual(outcome, .cancelled)
+        XCTAssertEqual(backend.capabilityCalls, 0)
+        XCTAssertEqual(backend.starts, 0)
+    }
+
+    @MainActor
+    func testCapabilityRevokedBeforeStartNeverPassesFileToBackend() async throws {
+        let (dir,file) = try fixture()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let backend = FakeBackend(), session = LocalSpeechSession(backend: backend)
+        backend.onCapability = { backend.supported = .init(available: true, supportsOnDevice: false) }
+        let result = await session.transcribe(fileURL: file, localeIdentifier: "en-US")
+        XCTAssertEqual(result, .failed(.onDeviceUnsupported))
+        XCTAssertEqual(backend.capabilityCalls, 2)
+        XCTAssertEqual(backend.starts, 0)
+    }
+
+    @MainActor
+    func testLateSynchronousFinalCannotWinAgainstDelayedTimer() async throws {
+        let (dir,file) = try fixture()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let backend = FakeBackend(), session = LocalSpeechSession(backend: backend)
+        backend.synchronousEvent = .final("Late result")
+        backend.beforeSynchronousEvent = { Thread.sleep(forTimeInterval: 0.03) }
+        let result = await session.transcribe(fileURL: file, localeIdentifier: "en-US", timeout: .milliseconds(5))
+        XCTAssertEqual(result, .timedOut)
+        XCTAssertEqual(backend.tasks[0].cancelled, 1)
+        XCTAssertFalse(session.isRecognizing)
+    }
+}

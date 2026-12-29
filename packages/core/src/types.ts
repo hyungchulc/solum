@@ -291,7 +291,7 @@ export interface SchedulerJob {
   enabled: boolean;
   description: string;
   lastRunAt?: string;
-  lastStatus?: "ok" | "error";
+  lastStatus?: SchedulerRunRecord["status"];
   lastSummary?: string;
 }
 
@@ -303,9 +303,12 @@ export interface SchedulerRunRecord {
   owner: SchedulerOwner;
   startedAt: string;
   finishedAt: string;
-  status: "ok" | "error";
+  /** "stopped" by the user, which is no failure. */
+  status: "ok" | "error" | "stopped";
   summary: string;
   metrics: Record<string, number | string>;
+  /** How many steps it has, when the job has some. */
+  steps?: number;
 }
 
 export interface ModelProviderInfo {
