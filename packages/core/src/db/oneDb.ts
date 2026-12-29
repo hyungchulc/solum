@@ -238,6 +238,14 @@ CREATE TABLE IF NOT EXISTS channel_messages (
   state TEXT NOT NULL,
   PRIMARY KEY (channel, message_id)
 );
+-- What Solum has sent, only as a digest, to know it again when it comes back. ended_at is null while it is on its way.
+CREATE TABLE IF NOT EXISTS channel_sent (
+  id INTEGER PRIMARY KEY,
+  channel TEXT NOT NULL,
+  digest TEXT NOT NULL,
+  began_at INTEGER NOT NULL,
+  ended_at INTEGER
+);
 CREATE TABLE IF NOT EXISTS settings (
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL,
