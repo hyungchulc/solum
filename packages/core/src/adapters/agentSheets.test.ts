@@ -212,7 +212,7 @@ describe("what somebody has written into the sheet", () => {
     expect(task(made.id)).toMatchObject({ state: "done", answer: { text: "Yes" }, late: [] });
     expect(sheets.notes(made.id)).toEqual([{ kind: "changed", status: "done", text: "No" }]);
     // Also after its text is taken out of the sheet.
-    await sheets.clear(agent); expect([sheets.notes(made.id).length, sheets.left(agent)]).toEqual([1, 0]);
+    await sheets.clear(agent); await sheets.clear(agent); sheets.forgetLeft(agent); expect([sheets.notes(made.id).length, sheets.left(agent)]).toEqual([1, 0]);
   });
 
   it("notes a row that is gone, there twice, or has another task in it, and offers none of them again", async () => {
@@ -381,7 +381,10 @@ describe("the user", () => {
     ({ secret } = sheets.choose(agent, sheetLink(SHEET))); google.secrets[APP] = secret; await sheets.connect(agent, webAppLink(APP));
     post("Second text"); await settled(); google.faults = ["page"]; await sheets.leave(agent);
     expect([sheet.all().includes("Second text"), sheets.left(agent)]).toEqual([true, 1]);
-    expect(await sheets.clear(agent)).toBe(0); expect(sheets.left(agent)).toBe(0);
+    // Clearing another sheet says nothing about that one.
+    ({ secret } = sheets.choose(agent, sheetLink(SHEET + "2"))); google.deploy(APP, sheetScript(SHEET + "2"), SHEET + "2"); google.secrets[APP] = secret; await sheets.connect(agent, webAppLink(APP));
+    expect([await sheets.clear(agent), sheets.left(agent)]).toEqual([0, 1]);
+    sheets.forgetLeft(agent); expect(sheets.left(agent)).toBe(0); await sheets.leave(agent);
     // The way back to the inbox.
     const { token } = inbox.renew(agent)!; expect([inbox.whose(token), inbox.agent(agent)!.token]).toEqual([agent, "active"]);
   });

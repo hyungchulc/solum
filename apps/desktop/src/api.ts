@@ -302,6 +302,8 @@ export const api = {
   leaveSheet: (agent:string) => request<InboxState>('inbox/agents/'+id(agent)+'/sheet','DELETE'),
   lookIntoSheet: (agent:string) => post<InboxState>('inbox/agents/'+id(agent)+'/sheet/look'),
   clearSheet: (agent:string) => post<InboxState&{cleared:number}>('inbox/agents/'+id(agent)+'/sheet/clear'),
+  /** The user has removed what `sheetRowsLeft` counts. */
+  forgetSheetRows: (agent:string) => post<InboxState>('inbox/agents/'+id(agent)+'/sheet/gone'),
   inboxTasks: (agent:string,before:number) => request<InboxTasks>('inbox/agents/'+id(agent)+'/tasks?before='+before),
   /** The same `key` again leaves one task. */
   postInboxTask: (agent:string,text:string,key:string) => post<InboxState>('inbox/agents/'+id(agent)+'/tasks',{text,key}),

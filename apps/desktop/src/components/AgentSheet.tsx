@@ -65,7 +65,7 @@ export function SheetPart({agent,secret,shown,made,forget}:{agent:Agent;secret?:
   const viaSheet = agent.token==='sheet'
   return <div className="space-y-3">
     {!!left && <div className="warning rounded-lg p-2 space-y-2"><p>{t('Texts of tasks may still stand in a sheet that Solum no longer reaches: {count}. Delete them there. {name} can still find them.',{count:formatNumber(locale,left),name})}</p>
-      <button className="btn" disabled={!!busy} onClick={clear}>{t('They are gone')}</button></div>}
+      <button className="btn" disabled={!!busy} onClick={()=>void act('gone',()=>api.forgetSheetRows(agent.id))}>{t('They are gone')}</button></div>}
     {viaSheet && <p className={sheet?.enabled?'muted':undefined}>{t('Google and everyone who can open the sheet can read the tasks and the answers. Everyone who can edit it can also change them, or leave a task for {name}. So share it with nobody else. The texts stay there until you clear them, and Google keeps earlier versions of the sheet even then.',{name})}</p>}
     {viaSheet && !sheet && <form className="space-y-1" onSubmit={e=>{ e.preventDefault();void run('choose',async()=>{ made(await api.chooseSheet(agent.id,link.trim()));setLink('') }) }}>
       <label className="block space-y-1"><span>{t('Link of a new, empty Google Sheet')}</span>

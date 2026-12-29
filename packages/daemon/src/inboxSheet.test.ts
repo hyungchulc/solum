@@ -87,6 +87,14 @@ it("takes the task out again when the user cancels it, gives the sheet up or rem
   expect(sheet.all()).not.toContain("Last one");
 });
 
+it("says how many rows it could not reach, until the user has removed them", async () => {
+  const { id, sheet } = await connect();
+  await ok("POST", `/agents/${id}/tasks`, { text: "Pay the rent", key: "a" }); await until(() => expect(sheet.rows()).toHaveLength(1));
+  google.faults = ["page"];
+  expect((await ok("DELETE", `/agents/${id}/sheet`)).agents[0]).toMatchObject({ token: "sheet", sheetRowsLeft: 1, tasks: [{ state: "cancelled" }] });
+  expect((await ok("POST", `/agents/${id}/sheet/gone`)).agents[0].sheetRowsLeft).toBe(0);
+});
+
 it("shows what is wrong, and lets only the user in the app do any of it", async () => {
   const { id } = await ok("POST", "/agents", { kind: "muse", name: "Muse", way: "sheet" });
   for (const [method, route, body, key] of [
@@ -102,7 +110,7 @@ it("shows what is wrong, and lets only the user in the app do any of it", async 
   expect((await ok("GET", "")).agents[0].sheet).toMatchObject({ enabled: false, webApp: webAppLink(APP) });
   expect((await app("PATCH", `/agents/${id}/sheet`, {})).status).toBe(400);
   expect((await app("POST", "/agents/none/sheet/secret")).status).toBe(404);
-  for (const headers of [{ Origin: "https://evil.example" }, { "X-Solum-Workspace": "another" }] as Record<string, string>[]) for (const [method, route] of [["POST", ""], ["PATCH", ""], ["DELETE", ""], ["POST", "/secret"], ["POST", "/clear"], ["POST", "/look"]] as const) {
+  for (const headers of [{ Origin: "https://evil.example" }, { "X-Solum-Workspace": "another" }] as Record<string, string>[]) for (const [method, route] of [["POST", ""], ["PATCH", ""], ["DELETE", ""], ["POST", "/secret"], ["POST", "/clear"], ["POST", "/gone"], ["POST", "/look"]] as const) {
     expect([403, 409], `${method} ${route}`).toContain((await app(method, `/agents/${id}/sheet${route}`, method === "DELETE" ? undefined : { enabled: false }, headers)).status);
   }
   const tools = await fetch(url("/mcp"), { method: "POST", body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }) });

@@ -1392,6 +1392,7 @@ const ROUTES: Route[] = [
   route("POST", "/api/inbox/agents/:id/sheet/secret", withInboxAgent("make a new secret for the Google Sheet of", async ({ sheets }, id) => ({ id, ...found(await sheets.renew(id), "Sheet") }))),
   route("POST", "/api/inbox/agents/:id/sheet/look", ({ ctx, params }) => { ctx.sheets.lookSoon(found(ctx.inbox.agent(params[0]!), "Agent").id); return inboxStatus(ctx); }),
   route("POST", "/api/inbox/agents/:id/sheet/clear", withInboxAgent("clear finished tasks in the Google Sheet of", async ({ sheets }, id) => ({ cleared: await sheets.clear(id) }))),
+  route("POST", "/api/inbox/agents/:id/sheet/gone", withInboxAgent("forget the rows in an earlier Google Sheet of", ({ sheets }, id) => sheets.forgetLeft(id))),
   route("GET", "/api/inbox/agents/:id/tasks", ({ ctx, params, query }) => inboxTasks(ctx, found(ctx.inbox.agent(params[0]!), "Agent").id, { before: query.before === undefined ? undefined : rowId(optString(query, "before"), "before") })),
   route("POST", "/api/inbox/agents/:id/tasks", postInboxTask),
   route("POST", "/api/inbox/tasks/:id/cancel", cancelInboxTask),

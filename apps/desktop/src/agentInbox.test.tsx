@@ -12,7 +12,7 @@ const agent = (extra:Partial<Agent>={}):Agent => ({id:'p',kind:'pickle',name:'Pi
 const task = (number:number,extra:Partial<InboxTask>={}):InboxTask => ({number,id:'t'+number,text:'Task '+number,createdAt:'2026-12-01T00:00:00Z',state:'waiting',claims:0,notes:[],noteCount:0,late:[],...extra})
 const TOKEN = 'solum_inbox_made-up'
 const api = {inbox:vi.fn(),changeInbox:vi.fn(),inboxTunnels:vi.fn(),addInboxAgent:vi.fn(),renewInboxToken:vi.fn(),revokeInboxToken:vi.fn(),removeInboxAgent:vi.fn(),inboxTasks:vi.fn(),postInboxTask:vi.fn(),cancelInboxTask:vi.fn(),deleteInboxTask:vi.fn(),
-  chooseSheet:vi.fn(),renewSheetSecret:vi.fn(),switchSheet:vi.fn(),leaveSheet:vi.fn(),lookIntoSheet:vi.fn(),clearSheet:vi.fn()}
+  chooseSheet:vi.fn(),renewSheetSecret:vi.fn(),switchSheet:vi.fn(),leaveSheet:vi.fn(),lookIntoSheet:vi.fn(),clearSheet:vi.fn(),forgetSheetRows:vi.fn()}
 const click = async(name:string|RegExp) => act(async()=>{ fireEvent.click(screen.getByRole('button',{name})) })
 const show = async(state:Partial<InboxState>,flag=true) => {
   api.inbox.mockResolvedValue({door,agents:[],...state})
@@ -186,7 +186,7 @@ it('shows what is odd in the sheet as such, apart from the answer, and only clai
   await click('Disconnect the sheet'); expect(api.leaveSheet).not.toHaveBeenCalled()
   api.leaveSheet.mockResolvedValueOnce(state({},{sheet:undefined,sheetRowsLeft:4})); await click('Disconnect the sheet')
   expect(view.container.textContent).not.toContain(SECRET); card().getByText(/no longer reaches: 4/); card().getByLabelText('Link of a new, empty Google Sheet')
-  api.clearSheet.mockResolvedValueOnce({...state({},{sheet:undefined}),cleared:0}); await click('They are gone'); expect(card().queryByText(/no longer reaches/)).toBeNull()
+  api.forgetSheetRows.mockResolvedValueOnce(state({},{sheet:undefined})); await click('They are gone'); expect(card().queryByText(/no longer reaches/)).toBeNull()
 })
 
 it('goes from the inbox to a sheet and back only after saying what ends',async()=>{

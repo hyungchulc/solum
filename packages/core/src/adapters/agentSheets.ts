@@ -161,8 +161,11 @@ export class AgentSheets {
 
   /** Rows that may still stand in a sheet that Solum has given up. */
   left(agentId: string): number {
-    return this.db.sqlite.prepare("SELECT COUNT(*) AS n FROM inbox_sheet_rows r WHERE agent_id = ? AND sheet <> '' AND NOT EXISTS (SELECT 1 FROM inbox_sheets s WHERE s.agent_id = r.agent_id AND s.sheet = r.sheet)").get(agentId)!.n as number;
+    return this.leftRows(agentId).length;
   }
+
+  /** The user has removed them. */
+  forgetLeft(agentId: string): void { this.dropRows(this.leftRows(agentId)); }
 
   /** What the user should know about the rows of this task. */
   notes(taskId: string): SheetNote[] {
@@ -232,11 +235,9 @@ export class AgentSheets {
 
   /**
    * Takes the texts of finished tasks out of the sheet. What was written since is looked at first, and a row that changes in between
-   * stays. For rows in a sheet that Solum has given up, it only forgets them, because the user has removed them.
+   * stays.
    */
   async clear(agentId: string): Promise<number> {
-    const { sqlite } = this.db;
-    sqlite.prepare("DELETE FROM inbox_sheet_rows WHERE agent_id = ? AND NOT EXISTS (SELECT 1 FROM inbox_sheets s WHERE s.agent_id = inbox_sheet_rows.agent_id AND s.sheet = inbox_sheet_rows.sheet)").run(agentId);
     if (!this.finished(agentId).length) return 0;
     if (!this.connection(agentId)) throw told(TypeError, "The sheet is off. Switch it on first.");
     let cleared = 0;
@@ -307,6 +308,10 @@ export class AgentSheets {
   private finished(agentId: string): string[] {
     return this.db.sqlite.prepare(`SELECT r.id FROM inbox_sheet_rows r JOIN inbox_sheets s ON s.agent_id = r.agent_id AND s.sheet = r.sheet LEFT JOIN inbox_tasks t ON t.id = r.task_id
       WHERE r.agent_id = ? AND r.there = 1 AND (t.id IS NULL OR t.state NOT IN ('waiting', 'claimed')) ORDER BY r.number`).all(agentId).map(({ id }) => id as string);
+  }
+
+  private leftRows(agentId: string): string[] {
+    return this.db.sqlite.prepare("SELECT id FROM inbox_sheet_rows r WHERE agent_id = ? AND sheet <> '' AND NOT EXISTS (SELECT 1 FROM inbox_sheets s WHERE s.agent_id = r.agent_id AND s.sheet = r.sheet)").all(agentId).map(({ id }) => id as string);
   }
 
   /** They are out of the sheet. What was odd about one stays with its task. */
