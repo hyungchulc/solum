@@ -2,23 +2,63 @@
 
 Pickle and Muse are personal agents that run in the cloud. They cannot reach an app on your computer, so Solum offers a place where they look by themselves: you leave a task in **Connections → Inbox for agents in the cloud**, the agent takes it, says how it goes and leaves its answer.
 
-**Not tried with a real account.** The inbox is tested with made-up agents over real HTTP and MCP. The texts for Pickle and Muse follow what their makers and other users have published (sources below). No real Pickle or Muse account and no real tunnel was used.
+**Not tried with a real account.** The inbox is tested with made-up agents over real HTTP and MCP, and the public address with a made-up `tailscale` program and a made-up https server. The texts for Pickle and Muse follow what their makers and other users have published (sources below). No real Pickle, Muse, Tailscale or Cloudflare account was used, no real tunnel was opened, and the real public name servers were not asked.
 
-## Setting it up
+## How a task goes over and comes back
+
+Directly, between the agent and Solum on your computer. Nothing lies in a shared document or on a server of Solum in between.
+
+1. You write a task in the card of the agent. It waits in One DB on your computer.
+2. About every 5 minutes the agent asks the public address of the inbox whether there is something. So a task can wait that long, and it waits while your computer is off or asleep.
+3. The agent takes the task with its token, says how it goes, and sends its answer to the same address.
+4. Solum shows the answer in the same card.
+
+## What you do once
 
 1. **Open the inbox.** Solum then listens on a second port of this computer, 47823 unless you choose another one. It is off until you do that, and nobody on the internet gets there yet.
-2. **Open a tunnel** to that port yourself. Solum shows the commands and runs none of them. "Look for Tailscale and cloudflared" only asks the installed programs whether they are signed in (`tailscale status --json`, `cloudflared tunnel list`).
-   - Tailscale Funnel: `tailscale funnel --bg 47823`. On a Mac, Funnel needs the open source variant of Tailscale. It is a beta.
-   - A named Cloudflare tunnel: needs a domain of yours at Cloudflare. Cloudflare can read what goes through.
-   - Never lead a tunnel to port 47821, the one of the app.
-3. **Give the https address** that the tunnel shows. It goes into the text for the agent. Solum does not check it.
-4. **Connect the agent.** Solum shows its token once. Copy the text into the chat of the agent, and put the token into Pickle's secret card or Muse's secure prompt when it asks. The token is not in the text.
+2. **Give it an address.** Pickle and Muse run in the cloud, so the inbox needs a public https address. "Get an address with Tailscale" does that with [Tailscale Funnel](#the-public-address). You need Tailscale on this computer and an account there.
+3. **Connect the agent.** Solum shows its token once. Copy the text into the chat of the agent, and put the token into Pickle's secret card or Muse's secure prompt when it asks. The token is not in the text.
 
-| Agent | Way in | Next, when that does not work |
+| Agent | Way in | Another way for the same agent |
 | --- | --- | --- |
-| Pickle | A scheduled task every 5 minutes. Its `check.sh` asks only how many tasks wait, and wakes Pickle when there is one. | A shared Google Sheet. **Not in Solum yet.** |
-| Muse | A custom connector for the MCP address, with a schedule every 5 minutes | A schedule over HTTPS, then the sheet |
+| Pickle | A scheduled task every 5 minutes. Its `check.sh` asks only how many tasks wait, and wakes Pickle when there is one. | |
+| Muse | A custom connector for the MCP address, with a schedule every 5 minutes | A schedule that asks over HTTPS |
 | Another agent | HTTPS or MCP | |
+
+## The public address
+
+The button first only looks (`tailscale status --json`, `tailscale funnel status --json`), also in the Mac app of Tailscale, whose command is not on the `PATH`. Then Solum shows the address and asks. After your yes it runs `tailscale funnel --bg --https=<port> 47823`.
+
+- **The first time**, Tailscale wants your approval on a page of its own. Solum shows the link, but only one that begins with `https://login.tailscale.com/`, and stops the waiting program. Allow Funnel there and go on in Solum.
+- **What else you serve with Tailscale stays as it is.** Funnel has three public ports: 443, 8443 and 10000. Solum takes the first one where nothing is, looks again right before it does so, and opens nothing when all are taken. With 8443 or 10000 the port is part of the address. When that would be another address than the one you said yes to, Solum asks again.
+- **It stays** after a restart of Solum or of the computer, until you switch it off in the card or close the inbox. Another port for the inbox takes the address along: for a moment it is off.
+- **Switching it off** runs `tailscale funnel --https=<port> off`, only for what Solum opened and what still leads to the inbox and nothing else. When that does not work, the card says that the address is still there and shows the command. Closing the inbox always closes it on this computer first, whatever Tailscale does.
+- **One that you opened yourself** to the same port is used as it is. Solum does not close it.
+- **On a Mac** it depends on which Tailscale is installed whether Funnel can lead to a port. By Tailscale's docs the open source one (`brew install tailscale`) can. Their pages do not say the same everywhere about the apps, so Solum promises nothing there. It shows what Tailscale answers.
+- **A restore from a backup** opens nothing. An address that Solum had opened before is still there afterwards, and the card shows it with the button to switch it off.
+
+**Another way.** The card also has the commands for a terminal: the same for Tailscale, and a named Cloudflare tunnel. That one needs a domain of yours at Cloudflare, and Cloudflare can read what goes through. Never lead a tunnel to port 47821, the one of the app. Solum does not close such a tunnel.
+
+### Does it reach this computer?
+
+Solum tries it once after it has opened the address, and whenever you press the button. It asks two public name servers, 1.1.1.1 (Cloudflare) and 8.8.8.8 (Google), for the name, connects to the public address that they give, and sends `GET /v1/inbox/count` with a value made for this one request. The inbox knows that value and notes that it came. The answer is the same 401 that a stranger gets.
+
+The name servers of this computer are not used, because on a computer with Tailscale they can give the address inside your tailnet. That one works without any public address.
+
+| Result | What it means |
+| --- | --- |
+| Yes | The request came in here |
+| Something else | Something answers, but the request did not arrive in this inbox |
+| Not public yet | The name is not known in public, or only with a private address. That can take up to 10 minutes after opening |
+| No answer | Nothing answers there |
+| No secure connection | The certificate is missing or not good for the name |
+| Name servers | They could not be asked |
+
+It says how it was at that time. It cannot say whether Pickle or Muse themselves get through. "Last check-in" in the card of the agent does.
+
+### A way for Muse without a public address
+
+Meta has a [Muse Gadget SDK](https://github.com/meta/muse-gadget-sdk) (Apache-2.0). A program with it keeps a connection of its own to Muse, and `musegadget send-user-msg --session-id … --wait` could hand over a task at once. Solum does not use it: it has to be paired over Bluetooth with the phone app, its token is for personal, non-commercial use, there is no official version for the Mac, and as it is, it lets Muse run commands on the computer.
 
 ## What a task goes through
 
@@ -82,18 +122,20 @@ Errors are `{"error": "…", "code": "…"}`. Over MCP a refused call has `isErr
 ## Safety
 
 - **The token** has 256 random bits. Solum keeps only its SHA-256 in One DB and shows it once. That is stricter than a copy in the keychain: there is no copy to read. When it is lost, make a new one. A new one, a revoke and a removal count from the next request on, also for a request that is on its way and a claim that is open.
-- **A tunnel reaches the inbox and nothing else.** It is a server of its own with only the paths above. The app, `/api` and the MCP server with your memory and records are on the other port.
+- **The public address reaches the inbox and nothing else.** It is a server of its own with only the paths above. The app, `/api` and the MCP server with your memory and records are on the other port.
 - **What an agent writes** is data (`agent_service`). It is shown as text, marked when it reads like orders to an AI, and starts nothing. It goes into no record, no memory and no model by itself.
 - **What leaves your computer** is in the list under Usage: each time a task is given out, before it goes. It counts as arrived once the agent uses its claim. What an agent asks with `count` or `result` is not in the list, because that gives out no text of yours.
 - **Only you, in the app,** can connect an agent, make a token, leave a task or open the inbox. No tool of Solum's MCP server can. Each of these is in the audit log, without the token and the text.
-- **After a restore** the inbox is closed, no token from the backup is good, and tasks that were open in it are cancelled, because they can have been done since.
+- **After a restore** the inbox is closed, no public address is opened, no token from the backup is good, and tasks that were open in it are cancelled, because they can have been done since.
 - Others have found that calls of a Muse connector show no approval card. So the text tells Muse to ask you in the chat before it pays, sends or deletes anything. Solum cannot make sure that an agent does.
 
-Not there yet: the Google Sheet for people who want no public address ([#199](https://github.com/hyungchulc/solum/issues/199)), files along with a task, and a notice in the bell when an answer comes.
+Not there yet: files along with a task, and a notice in the bell when an answer comes.
 
 ## Sources (read 2026-12-29)
 
 - Pickle: <https://github.com/Just-Simple0/nunchi> (`docs/providers/pickle-inbox.md`: vault, `check.sh`, 5 minutes, a round trip with a real account on 2026-12-21), <https://pickle.com/help/connect/save-secret>, <https://pickle.com/help/tasks/scheduled>
 - Muse: <https://www.meta.com/help/superintelligence/1687253048996149/>, <https://tokenrip.com/blog/meta-muse-custom-connector>, <https://github.com/alan8983/muse-mcp-bridge> (schedule, calls that arrive twice, no approval card)
-- Tunnels: <https://tailscale.com/kb/1223/funnel>, <https://tailscale.com/kb/1311/tailscale-funnel>, <https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/do-more-with-tunnels/local-management/create-local-tunnel/>
+- Tailscale: <https://tailscale.com/docs/features/tailscale-funnel>, <https://tailscale.com/docs/reference/tailscale-cli/funnel>, <https://tailscale.com/docs/reference/tailscale-cli> (ports, approval, `--bg`, where the command of the Mac app is)
+- Cloudflare: <https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/do-more-with-tunnels/local-management/create-local-tunnel/>
+- Muse Gadget SDK: <https://github.com/meta/muse-gadget-sdk>
 - The research behind it: [#18](https://github.com/hyungchulc/solum/issues/18), [#157](https://github.com/hyungchulc/solum/issues/157)
