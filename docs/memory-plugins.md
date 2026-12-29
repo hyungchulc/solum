@@ -1,5 +1,7 @@
 # Memory plugins
 
+This is about the place where the memory is kept. For commands and panels in the app, see [app plugins](plugins.md).
+
 A memory plugin lets Solum keep its memory somewhere else, such as in a database or in another app's notes. You write where pages are stored. Solum adds proposals, approvals, undo, search and migration on top, the same for every memory.
 
 **A plugin is a program.** Solum runs it with all the rights you have on this computer, so add only plugins you trust. Agents cannot add one.
