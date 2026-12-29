@@ -105,6 +105,18 @@ describe("permissions center", () => {
     // A target that climbs out of an allowed folder is refused, never matched against its prefix.
     store.decide(read("/Users/amy/Documents"), "always_allow");
     expect(() => store.evaluate(read("/Users/amy/Documents/../private/a.md"))).toThrow(/\. or \.\. segments/);
+    // Windows path aliases are refused: trailing dot/space, alternate data stream colon, reserved device names.
+    expect(() => store.evaluate(read("C:/Work/CON"))).toThrow(/reserved device name/);
+    expect(() => store.evaluate(read("C:/Work/nul.txt"))).toThrow(/reserved device name/);
+    expect(() => store.evaluate(read("C:/Work/COM1.log"))).toThrow(/reserved device name/);
+    expect(() => store.evaluate(read("C:/Work/file.txt:stream"))).toThrow(/colon segment/);
+    expect(() => store.evaluate(read("C:/Work/trail."))).toThrow(/ending in a dot or space/);
+    expect(() => store.evaluate(read("C:/Work/trail /a.md"))).toThrow(/ending in a dot or space/);
+    expect(() => store.evaluate(read("C:/Work/trail "))).toThrow(/whitespace/);
+    expect(() => store.decide(read("C:/Work/a.md"), "always_allow", { scope: "C:/Work/CON" })).toThrow(/reserved device name/);
+    // Ordinary names that merely contain those words are fine.
+    expect(store.evaluate(read("C:/Work/console/a.md")).decision).toBe("ask");
+    expect(store.evaluate(read("C:/Work/nulon/a.md")).decision).toBe("ask");
   });
 
   it("requires an outside action target to name the action and a non-empty target", () => {

@@ -28,9 +28,13 @@ Targets are canonical and ambiguous input is refused, never widened:
   path such as `C:/work`. Forward slashes, no trailing slash (a drive root is kept as `C:/` and normalising it again
   is a no-op), no empty segment, no `.` or `..` segment, no wildcard. Leading/trailing whitespace is refused rather
   than trimmed, and a POSIX path containing a backslash is refused as ambiguous (a backslash is only a separator in a
-  Windows drive path). A path with a Windows drive letter is compared without case. A relative path or a UNC path is
-  rejected. A folder grant covers the folder and everything under it, and never a sibling with the same text prefix
-  (`/Users/amy/Documents` does not cover `/Users/amy/DocumentsBackup`).
+  Windows drive path). A Windows path also refuses a colon segment (alternate data stream, `file.txt:stream`), a
+  segment ending in a dot or space, and reserved device names (`CON`, `PRN`, `AUX`, `NUL`, `COM1`–`COM9`,
+  `LPT1`–`LPT9`, with or without an extension). A path with a Windows drive letter is compared without case. A
+  relative path or a UNC path is rejected. A folder grant covers the folder and everything under it, and never a
+  sibling with the same text prefix (`/Users/amy/Documents` does not cover `/Users/amy/DocumentsBackup`). The
+  executor that acts on an allow must resolve symlinks/reparse points and re-check the folder identity at the moment
+  it acts (this store validates the path spelling only).
 - **Hosts** (`network`): a lower-case host name, optionally with a port (`1`–`65535`, checked and dropped), without
   scheme, path, user name or wildcard; bracketed IPv6 literals are accepted. A scope may be a plain host or `*.host`,
   which covers subdomains only, not `host` itself.

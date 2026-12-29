@@ -132,6 +132,7 @@ const MAX_ID = 200, MAX_TARGET = 1000, MAX_ACTOR = 200, MAX_REASON = 500, MAX_AU
 const CONTROL_CHARS = /[\x00-\x1f\x7f]/;
 const HOST_LABEL = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 const OUTSIDE_TARGET = /^[a-z][a-z0-9_.-]{0,63}:(.+)$/;
+const WINDOWS_RESERVED = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\..*)?$/i;
 
 const isSubjectKind = (value: unknown): value is PermissionSubjectKind =>
   (SUBJECT_KINDS as readonly unknown[]).includes(value);
@@ -188,6 +189,15 @@ function normalizePath(value: unknown, field: string): string {
   if (path.length > 1 && path.endsWith("/") && !/^[a-z]:\/$/.test(path)) path = path.replace(/\/+$/, "");
   if (path.split("/").some((segment) => segment === "." || segment === "..")) {
     throw new TypeError(`${field} must not contain . or .. segments.`);
+  }
+  if (windows) {
+    // Windows strips trailing dots/spaces, treats `name:stream` as an alternate data stream and reserves device names.
+    for (const segment of path.slice(2).split("/")) {
+      if (!segment) continue;
+      if (segment.includes(":")) throw new TypeError(`${field} must not contain a colon segment.`);
+      if (segment.endsWith(".") || segment.endsWith(" ")) throw new TypeError(`${field} must not have a segment ending in a dot or space.`);
+      if (WINDOWS_RESERVED.test(segment)) throw new TypeError(`${field} must not use a reserved device name.`);
+    }
   }
   return path;
 }
