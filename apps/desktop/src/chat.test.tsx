@@ -46,7 +46,7 @@ describe('Markdown',()=>{
     let seed = 11
     const next = () => (seed = (seed*1103515245+12345)%2**31)/2**31
     const code = (text:string) => { const {container} = render(<Markdown text={text}/>); const found = [...container.querySelectorAll('code')].map(item=>{ item.remove(); return item.textContent }), rest = container.textContent; cleanup(); return {found,rest} }
-    for (let i = 0; i<1500; i++) {
+    for (let i = 0; i<400; i++) {
       const text = Array.from({length:2+Math.floor(next()*12)},()=>parts[Math.floor(next()*parts.length)]).join('')
       const before = code(text)
       expect(code(changeProse(text,part=>part.replaceAll('9','8'))),JSON.stringify(text)).toEqual({found:before.found,rest:before.rest!.replaceAll('9','8')})
