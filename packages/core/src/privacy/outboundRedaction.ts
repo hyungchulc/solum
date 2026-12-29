@@ -101,7 +101,8 @@ function luhn(digits: string): boolean {
  * cards side by side, or a card followed by an expiry or a reference number, are all covered.
  *
  * Work is bounded: each window costs at most 19 digit checks against a per-run byte map and one logarithmic lookup
- * against the sorted blocked spans, so the scan is O(digits × log(blocked spans)) rather than quadratic.
+ * against the sorted blocked spans, and selecting maximal windows is a linear prefix sweep over the digit run, so the
+ * scan is O(digits × log(blocked spans)) rather than quadratic.
  */
 function cardSpans(text: string, blocked: readonly Span[] = []): Span[] {
   const isDigit = (ch: string | undefined) => ch !== undefined && ch >= "0" && ch <= "9";
@@ -151,6 +152,9 @@ function cardSpans(text: string, blocked: readonly Span[] = []): Span[] {
     const digits = positions.map((position) => text[position]!).join("");
     const n = positions.length;
     const windows: { start: number; length: number; from: number; to: number; rank: number[] }[] = [];
+    // Bit mask per start digit: bit `length` (13..19) is set when a Luhn-valid window of that length starts there, so
+    // the expiry check asks in O(1) whether a shorter valid window begins at the same digit.
+    const lengthsAtStart = new Uint32Array(n);
     for (let start = 0; start < n; start++) {
       if (isDigit(text[positions[start]! - 1])) continue; // begins inside a group
       for (let length = 13; length <= 19 && start + length <= n; length++) {
@@ -164,17 +168,36 @@ function cardSpans(text: string, blocked: readonly Span[] = []): Span[] {
         // there is none the crossing window is still covered together with that number (union), never left half redacted.
         const crosses = crossesBlocked(from, to) ? 1 : 0;
         const preferred = CARD_LENGTHS.indexOf(length);
+        lengthsAtStart[start] = lengthsAtStart[start]! | (1 << length);
         windows.push({ start, length, from, to, rank: [crosses, preferred < 0 ? CARD_LENGTHS.length : preferred, -length, start] });
       }
     }
-    // A window that is only part of a bigger valid window (a suffix that happens to pass Luhn too, e.g. 15 of a
-    // 19-digit PAN) is not taken while the whole one stands. A window that ends with a two-digit expiry month right
-    // before "/YY" is dropped when a shorter valid window starting at the same digit exists, so the expiry stays.
-    const maximal = windows.filter((window) => {
-      if (text[window.to] === "/" && /^\d{2}/.test(text.slice(window.to + 1, window.to + 3)) && window.length > 13 &&
-          windows.some((other) => other.from === window.from && other.to < window.to)) return false;
-      return !windows.some((other) => other !== window && other.from <= window.from && other.to >= window.to &&
-        (other.from < window.from || other.to > window.to));
+    // A window that ends with a two-digit expiry month right before "/YY" is dropped when a shorter valid window
+    // starting at the same digit exists, so the expiry stays. Expiry candidates are removed before dominance is judged,
+    // so such a window can never suppress the valid window it contains.
+    const candidates = windows.filter((window) => {
+      if (window.length <= 13 || text[window.to] !== "/" || !/^\d{2}/.test(text.slice(window.to + 1, window.to + 3))) return true;
+      return (lengthsAtStart[window.start]! & ((1 << window.length) - 1)) === 0;
+    });
+    // A window that is only part of a bigger candidate (a suffix that happens to pass Luhn too, e.g. 15 of a 19-digit
+    // PAN) is not taken while the whole one stands. Dominance is a bounded sweep over the digit run: the longest
+    // candidate at the same start, and the largest end among candidates that start earlier.
+    const longestAtStart = new Uint8Array(n);
+    const maxEndAtStart = new Int32Array(n).fill(-1);
+    for (const window of candidates) {
+      if (window.length > longestAtStart[window.start]!) longestAtStart[window.start] = window.length;
+      const end = window.start + window.length;
+      if (end > maxEndAtStart[window.start]!) maxEndAtStart[window.start] = end;
+    }
+    const prefixMaxEnd = new Int32Array(n);
+    let runningEnd = -1;
+    for (let start = 0; start < n; start++) {
+      if (maxEndAtStart[start]! > runningEnd) runningEnd = maxEndAtStart[start]!;
+      prefixMaxEnd[start] = runningEnd;
+    }
+    const maximal = candidates.filter((window) => {
+      if (longestAtStart[window.start]! > window.length) return false;
+      return !(window.start > 0 && prefixMaxEnd[window.start - 1]! >= window.start + window.length);
     });
     maximal.sort((a, b) => a.rank[0]! - b.rank[0]! || a.rank[1]! - b.rank[1]! || a.rank[2]! - b.rank[2]! || a.rank[3]! - b.rank[3]!);
     const used = new Uint8Array(n);

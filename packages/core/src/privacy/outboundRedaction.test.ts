@@ -84,6 +84,18 @@ describe("redactOutbound", () => {
     expect(restoreOutbound(result.text, result.replacements)).toBe(text);
   });
 
+  it("keeps the card when an expiry month completes a longer Luhn-valid window over it", () => {
+    // 4111 1111 1111 1111 2 01 (19 digits) passes Luhn and ends in an expiry month, so that window is dropped as an
+    // expiry; it must not also suppress the 16-digit card it contains.
+    const text = "Card 4111 1111 1111 1111 2 01/28";
+    const result = redactOutbound(text);
+    expect(result.text).toBe("Card [CARD_1] 2 01/28");
+    expect(result.replacements).toEqual([
+      { placeholder: "[CARD_1]", kind: "card", value: "4111 1111 1111 1111" },
+    ]);
+    expect(restoreOutbound(result.text, result.replacements)).toBe(text);
+  });
+
   it("covers the phone tail when a 19-digit card is followed by a phone by one space", () => {
     const text = "4000 0000 0000 0000 006 010-1234-5678";
     const result = redactOutbound(text);
