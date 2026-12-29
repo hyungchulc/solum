@@ -46,6 +46,8 @@ export interface SolumContext {
   repriseCapture: RepriseCaptureController;
   repriseImport: RepriseImport;
   channels: ChannelRuntime;
+  /** One for all requests, because it knows which sign-in waits. Close it before the database. */
+  mcpServers: McpServers;
   /** Questions that wait until the user has decided about a call of a tool, by the id of the call. */
   toolRuns: Map<string, WaitingChat>;
   /** Solum as an agent of a Memory Forest, if the user has set that up. */
@@ -158,9 +160,9 @@ export async function createSolumContext(
     const cliPlace = options.cliPlace ?? (process.env.VITEST ? { home: workspaceDir, env: {} } : { home: os.homedir(), env: process.env });
     const inbox = new AgentInbox(db);
     const ctx: SolumContext = {
-      extensions: new Extensions(db, cliPlace, () => new McpServers(db)),
+      extensions: new Extensions(db, cliPlace, () => ctx.mcpServers),
       serverSources: new ServerSources({ registry: process.env.SOLUM_MCP_REGISTRY || OFFICIAL_PLACES.registry, npm: process.env.SOLUM_NPM_REGISTRY || OFFICIAL_PLACES.npm }),
-      workspaceDir, workspaceKey: workspaceKey(db), db, memoryHub, vectors, scheduler, repriseCapture, repriseImport: new RepriseImport(db), channels, toolRuns: new Map(), forest, inbox, inboxServer: new InboxServer(inbox, () => ctx.port, () => getSettings(db).connections.mcpServerEnabled), port, mcpEndpointUrl: endpointUrl(port), followSettings,
+      workspaceDir, workspaceKey: workspaceKey(db), db, memoryHub, vectors, scheduler, repriseCapture, repriseImport: new RepriseImport(db), channels, mcpServers: new McpServers(db), toolRuns: new Map(), forest, inbox, inboxServer: new InboxServer(inbox, () => ctx.port, () => getSettings(db).connections.mcpServerEnabled), port, mcpEndpointUrl: endpointUrl(port), followSettings,
     };
     // What came in last may have been left when solumd stopped.
     if (options.finishRestore) { forest.start(); bringToForest(ctx); }
@@ -741,8 +743,7 @@ interface WaitingChat {
 }
 
 /** The user has let the model use the tools that were on then, in the window where they said so. */
-function allowedTools({ db }: SolumContext, body: Input, use: keyof McpGrants): McpServers {
-  const servers = new McpServers(db);
+function allowedTools({ mcpServers: servers }: SolumContext, body: Input, use: keyof McpGrants): McpServers {
   if (reqString(body, "toolsGrant") !== servers.grants()[use]) throw refuse(409, "Your tools have changed since you let a model use them here, so nothing was sent. Look at them and allow it again.");
   return servers;
 }
@@ -1314,11 +1315,11 @@ async function addMcpServer({ ctx, body, signal }: RouteCall) {
     secrets[key] = value;
   }
   authorizeUserAction(ctx, "settings_change", `add the MCP server ${name}: ${url ?? command}`);
-  return { server: await new McpServers(ctx.db).add({ name, url, command, secrets, keep: optBoolean(body, "keep") }, signal) };
+  return { server: await ctx.mcpServers.add({ name, url, command, secrets, keep: optBoolean(body, "keep") }, signal) };
 }
 
 function changeMcpServer({ ctx, params, body }: RouteCall) {
-  const servers = new McpServers(ctx.db), id = params[0]!, enabled = optBoolean(body, "enabled"), title = optString(body, "name"), mode = optEnum(body, "mode", MCP_TOOL_MODES);
+  const servers = ctx.mcpServers, id = params[0]!, enabled = optBoolean(body, "enabled"), title = optString(body, "name"), mode = optEnum(body, "mode", MCP_TOOL_MODES);
   const { name } = found(servers.get(id), "MCP server");
   if (enabled !== undefined) {
     authorizeUserAction(ctx, "settings_change", `switch the MCP server ${name} ${enabled ? "on" : "off"}`);
@@ -1334,8 +1335,22 @@ function changeMcpServer({ ctx, params, body }: RouteCall) {
   return { server: found(servers.allow(id, tool, mode), "MCP server") };
 }
 
+/** Asks the server and the service that it names, and answers with an address for the browser. The app shows where that leads and opens it. */
+async function signInMcpServer({ ctx, params, body, signal }: RouteCall) {
+  const id = params[0]!, { name } = found(ctx.mcpServers.get(id), "MCP server"), clientId = optString(body, "clientId"), clientSecret = optString(body, "clientSecret");
+  authorizeUserAction(ctx, "settings_change", `sign in at the MCP server ${name}`);
+  const signIn = found(await ctx.mcpServers.signIn(id, { clientId, clientSecret }, signal), "MCP server");
+  return { signIn, server: found(ctx.mcpServers.get(id), "MCP server") };
+}
+
+async function signOutMcpServer({ ctx, params }: RouteCall) {
+  const { name } = found(ctx.mcpServers.get(params[0]!), "MCP server");
+  authorizeUserAction(ctx, "settings_change", `sign out of the MCP server ${name}`);
+  return found(await ctx.mcpServers.signOut(params[0]!), "MCP server");
+}
+
 function removeMcpServer({ ctx, params }: RouteCall) {
-  const servers = new McpServers(ctx.db), { name } = found(servers.get(params[0]!), "MCP server");
+  const servers = ctx.mcpServers, { name } = found(servers.get(params[0]!), "MCP server");
   authorizeUserAction(ctx, "settings_change", `remove the MCP server ${name}`);
   return { removed: servers.remove(params[0]!) };
 }
@@ -1407,11 +1422,14 @@ function reportParts(body: Input): ReportPart[] {
 }
 
 const ROUTES: Route[] = [
-  route("GET", "/api/mcp/servers", ({ ctx }) => { const servers = new McpServers(ctx.db); return { servers: servers.list(), grants: servers.grants() }; }),
+  route("GET", "/api/mcp/servers", ({ ctx }) => { const servers = ctx.mcpServers; return { servers: servers.list(), grants: servers.grants() }; }),
   route("POST", "/api/mcp/servers", startsPrograms(addMcpServer)),
-  route("POST", "/api/mcp/servers/:id/refresh", startsPrograms(async ({ ctx, params, signal }) => ({ server: found(await new McpServers(ctx.db).refresh(params[0]!, signal), "MCP server") }))),
+  route("POST", "/api/mcp/servers/:id/refresh", startsPrograms(async ({ ctx, params, signal }) => ({ server: found(await ctx.mcpServers.refresh(params[0]!, signal), "MCP server") }))),
   route("PATCH", "/api/mcp/servers/:id", changeMcpServer),
-  route("DELETE", "/api/mcp/servers/:id", removeMcpServer),
+  route("DELETE", "/api/mcp/servers/:id", startsPrograms(removeMcpServer)),
+  route("POST", "/api/mcp/servers/:id/sign-in", startsPrograms(signInMcpServer)),
+  route("DELETE", "/api/mcp/servers/:id/sign-in", ({ ctx, params }) => ({ server: found(ctx.mcpServers.cancelSignIn(params[0]!), "MCP server") })),
+  route("DELETE", "/api/mcp/servers/:id/account", startsPrograms(signOutMcpServer)),
   route("GET", "/api/extensions", async ({ ctx }) => ({ state: await ctx.extensions.state() })),
   route("PATCH", "/api/extensions", ({ ctx, body }) => chooseClis(ctx, body)),
   // These ask servers on the internet, so another website must not start them either.

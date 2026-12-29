@@ -4,7 +4,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { MCP_CLIENT_MODERN_VERSION, openMcp } from "./mcpSession.js";
+import { MCP_CLIENT_MODERN_VERSION, McpRefused, openMcp } from "./mcpSession.js";
 
 const VERSION = "io.modelcontextprotocol/protocolVersion", CAPS = "io.modelcontextprotocol/clientCapabilities";
 const SERVER_INFO = "io.modelcontextprotocol/serverInfo";
@@ -196,6 +196,19 @@ describe("a 2026-07-28 server over HTTP", () => {
     }, async (url) => {
       await expect(openMcp({ url: new URL(url) }, AbortSignal.timeout(5000))).rejects.toThrow("The server does not support protocol version 2026-07-28.");
     });
+  });
+
+  it.each([401, 403])("takes HTTP %i on the probe for a refusal and not for a legacy server, whatever the body says", async (status) => {
+    const seen: string[] = [];
+    await withHttp((body, _headers, res) => {
+      seen.push(String(body.method));
+      json(res, { jsonrpc: "2.0", id: body.id, error: { code: -32601, message: "No entry for made-up-key" } }, status, { "WWW-Authenticate": 'Bearer scope="read"' });
+    }, async (url) => {
+      const error = await openMcp({ url: new URL(url), headers: { "X-Key": "made-up-key" } }, AbortSignal.timeout(5000)).catch((failure: unknown) => failure);
+      expect(error).toBeInstanceOf(McpRefused);
+      expect(error).toMatchObject({ message: "No entry for [secret]", status, challenge: { scope: "read" } });
+    });
+    expect(seen).toEqual(["server/discover"]);
   });
 
   it("falls back to initialize when the HTTP answer to the probe is a status without a modern JSON-RPC error", async () => {
