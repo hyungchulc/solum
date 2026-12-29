@@ -74,6 +74,10 @@ async function expectNoViolations(where: string, context: Element = document.bod
 
 const settle = () => act(async () => { await new Promise(resolve => setTimeout(resolve, 20)) })
 
+// Each aggregate test runs ten sequential axe scans; allow loaded CI runners
+// time for all scans without weakening assertions or the default test timeout.
+const AGGREGATE_AXE_TIMEOUT_MS = 15_000
+
 describe('automated accessibility check', () => {
   it('finds no violations in the main views', async () => {
     render(<App />)
@@ -86,7 +90,7 @@ describe('automated accessibility check', () => {
       await settle()
       await expectNoViolations(page)
     }
-  })
+  }, AGGREGATE_AXE_TIMEOUT_MS)
 
   it('finds no violations in the Settings tabs and the Help window', async () => {
     render(<App />)
@@ -102,7 +106,7 @@ describe('automated accessibility check', () => {
     const help = await screen.findByRole('dialog', { name: 'Solum Help' })
     await settle()
     await expectNoViolations('Help', help)
-  })
+  }, AGGREGATE_AXE_TIMEOUT_MS)
 
   it('finds no violations in the quick capture and timeline dialogs', async () => {
     render(<App />)
@@ -146,6 +150,33 @@ describe('keyboard and landmarks', () => {
     skip.focus()
     fireEvent.click(skip)
     expect(document.activeElement).toBe(main)
+  })
+
+  it('keeps focus off the page heading on the first load, and moves it to the new heading when another view is chosen', async () => {
+    render(<App />)
+    const home = await screen.findByRole('heading', { name: 'Home', level: 1 })
+    await settle()
+    expect(document.activeElement).not.toBe(home)
+    fireEvent.click(within(screen.getByRole('navigation')).getByRole('button', { name: 'Search' }))
+    const search = await screen.findByRole('heading', { name: 'Search', level: 1 })
+    await settle()
+    expect(document.activeElement).toBe(search)
+    expect(search.tabIndex).toBe(-1)
+    fireEvent.click(within(screen.getByRole('navigation')).getByRole('button', { name: 'Memory' }))
+    await settle()
+    expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'Memory', level: 1 }))
+  })
+
+  it('keeps a control that was focused on purpose after choosing a view', async () => {
+    render(<App />)
+    await screen.findByRole('heading', { name: 'Home', level: 1 })
+    await settle()
+    const palette = screen.getByRole('button', { name: /Open command palette/ })
+    fireEvent.click(within(screen.getByRole('navigation')).getByRole('button', { name: 'Search' }))
+    palette.focus()
+    await settle()
+    expect(screen.getByRole('heading', { name: 'Search', level: 1 })).toBeTruthy()
+    expect(document.activeElement).toBe(palette)
   })
 
   it('lets an empty state keep the page heading order', () => {

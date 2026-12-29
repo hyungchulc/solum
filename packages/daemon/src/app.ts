@@ -30,6 +30,7 @@ import {
   asObject, InputError, MEMORY_LAYERS, optBoolean, optCount, optDate, optEnum, optString, optStrings,
   parseWidgets, PRIORITIES, RECORD_STATUSES, RECORD_TYPES, reqEnum, reqString, searchFilters, WRITE_MODES, type Input,
 } from "./validate.js";
+import { changeSafeMode, clearRecoveryLog, readRecovery } from "./recoveryRoutes.js";
 
 export interface SolumContext {
   workspaceDir: string;
@@ -1509,6 +1510,9 @@ const ROUTES: Route[] = [
   route("GET", "/api/reprise/import", ({ ctx }) => ({ import: ctx.repriseImport.current() })),
   route("POST", "/api/reprise/import", startRepriseImport),
   route("DELETE", "/api/reprise/import/:id", async ({ ctx, params }) => ({ import: await ctx.repriseImport.stop(params[0]!) })),
+  route("GET", "/api/recovery", readRecovery),
+  route("PUT", "/api/recovery/safe-mode", changeSafeMode),
+  route("DELETE", "/api/recovery/crashes", clearRecoveryLog),
 ];
 
 /**
