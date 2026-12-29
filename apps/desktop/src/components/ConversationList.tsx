@@ -1,11 +1,13 @@
 import { useEffect, useState } from 'react'
-import { Pencil, Pin, PinOff, Trash2, X } from 'lucide-react'
+import { Pencil, Pin, PinOff, Trash2, Trees, X } from 'lucide-react'
 import { type Conversation } from '../api'
 import { useApi } from '../workspace'
 import { useI18n } from '../i18n'
 import { errorMessage, stamp, useAction } from './ui'
 
-export function ConversationList({current,opening,disabled,open,changed,close}:{
+export function ConversationList({forest,current,opening,disabled,open,changed,close}:{
+  /** The user marks which chats go to the Memory Forest. */
+  forest:boolean
   current?:Conversation; opening?:string; disabled:boolean; open:(id:string)=>void
   /** After a rename or a pin. Nothing after the chat was deleted. */
   changed:(id:string,conversation?:Conversation)=>void; close:()=>void
@@ -64,6 +66,8 @@ export function ConversationList({current,opening,disabled,open,changed,close}:{
         <button className="chat-open" disabled={locked} aria-current={chat.id===current?.id||undefined} aria-busy={opening===chat.id||undefined} onClick={()=>open(chat.id)}>
           <span className="truncate">{chat.title}</span><small>{stamp(chat.updatedAt,locale)}</small></button>
         <span className="chat-tools">
+          {forest && !chat.onDevice && <button className="icon" disabled={locked} aria-pressed={!!chat.forest} title={t(chat.forest?'Bring no more of this chat into the forest':'Bring this chat into the forest')} aria-label={t(chat.forest?'Bring no more of {item} into the forest':'Bring {item} into the forest',{item:chat.title})}
+            onClick={()=>void act(chat.id,()=>api.updateConversation(chat.id,{forest:!chat.forest}))}><Trees className={chat.forest?'text-accent':undefined}/></button>}
           <button className="icon" disabled={locked} aria-pressed={chat.pinned} title={t(chat.pinned?'Unpin':'Pin')} aria-label={t(chat.pinned?'Unpin {item}':'Pin {item}',{item:chat.title})}
             onClick={()=>void act(chat.id,()=>api.updateConversation(chat.id,{pinned:!chat.pinned}))}>{chat.pinned?<PinOff/>:<Pin/>}</button>
           <button className="icon" disabled={locked} title={t('Rename')} aria-label={t('Rename {item}',{item:chat.title})} onClick={()=>setRenaming(chat.id)}><Pencil/></button>

@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { FOREST_AGENT_KEY } from "../memory/forestAgent.js";
 import { OneDb } from "../db/oneDb.js";
 import { RecordTrash } from "../db/recordTrash.js";
 import { AUDIO, Recordings } from "../meetings/recordings.js";
@@ -492,6 +493,7 @@ describe("a restore", () => {
       for (const id of ["a", "b", "backup"]) db.sqlite.prepare("INSERT INTO scheduler_jobs (id, name, type, schedule, owner, enabled, description) VALUES (?, ?, 'backup', '0 0 * * *', 'x', ?, '')").run(id, id, on.includes(id) ? 1 : 0);
     };
     db.setSetting(CONNECTED_DIRS_KEY, { "llm-wiki": "/mine/wiki", "memory-forest": "/theirs/forest" });
+    db.setSetting(FOREST_AGENT_KEY, { dir: "/theirs/forest", id: "solum" });
     updateSettings(db, { advanced: { backupDir: "/theirs/backups" } });
     jobs(["a", "b", "backup"]);
     const { name } = await createBackup(db, folder);
@@ -501,6 +503,7 @@ describe("a restore", () => {
     await prepareRestore(db, folder, name);
     expect(await restart()).toMatchObject({ done: true, foldersLeftOut: ["/theirs/forest"], jobsOff: ["b", "backup"] });
     expect(db.getSetting(CONNECTED_DIRS_KEY)).toEqual({ "llm-wiki": "/mine/wiki" });
+    expect(db.getSetting(FOREST_AGENT_KEY) ?? null).toBeNull();
     expect(getSettings(db).advanced.backupDir).toBe(folder);
     expect(db.sqlite.prepare("SELECT id FROM scheduler_jobs WHERE enabled = 1").all()).toEqual([{ id: "a" }]);
   });

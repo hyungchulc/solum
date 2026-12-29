@@ -1,0 +1,98 @@
+// @vitest-environment jsdom
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { apiOf, showWorkspace, type Api, type Conversation, type ForestStatus } from './api'
+import { ConversationList } from './components/ConversationList'
+import { ForestPanel } from './components/ForestPanel'
+import { initializeI18n } from './i18n'
+import { WorkspaceApi } from './workspace'
+
+const agent:ForestStatus['agent'] = {dir:'/made up/forest',id:'solum',name:'Solum',main:true,conversations:'all',keeper:'nobody',real:'/made up/forest',record:'r',key:'k',began:0,after:0}
+const api = {forest:vi.fn(),previewForest:vi.fn(),setUpForest:vi.fn(),checkForest:vi.fn(),bringToForest:vi.fn(),leaveForest:vi.fn(),conversations:vi.fn(),updateConversation:vi.fn()}
+const refresh = vi.fn(async()=>{})
+const click = (name:string|RegExp,within_:{getByRole:typeof screen.getByRole}=screen) => act(async()=>{ fireEvent.click(within_.getByRole('button',{name})) })
+async function open(status:ForestStatus) {
+  api.forest.mockResolvedValue(status)
+  render(<WorkspaceApi value={api as unknown as Api}><ForestPanel refresh={refresh}/></WorkspaceApi>)
+  expect(api.forest).not.toHaveBeenCalled()
+  const details = screen.getByText('Agent Memory Forest').closest('details')!
+  await act(async()=>{ details.open = true; fireEvent(details,new Event('toggle')) })
+}
+
+beforeEach(()=>act(()=>initializeI18n().setPreference('en')))
+afterEach(()=>{ cleanup(); vi.resetAllMocks() })
+
+it('says with every request to solumd that it may start the program',async()=>{
+  const send = vi.fn(async(_:string,__:RequestInit)=>new Response('{}')), answers = {root:'/f',name:'Solum',main:true,conversations:'none',keeper:'nobody'} as const
+  vi.stubGlobal('fetch',send)
+  try {
+    showWorkspace('key'); const api = apiOf('key')
+    for (const ask of [()=>api.forest(),()=>api.previewForest(answers),()=>api.setUpForest(answers,'d'),()=>api.checkForest(true),()=>api.bringToForest(),()=>api.leaveForest()]) await ask()
+  } finally { vi.unstubAllGlobals() }
+  expect(send.mock.calls.map(([path,{method,headers}])=>[method,path,(headers as Record<string,string>)['X-Solum-Request']])).toEqual([['GET',''],['POST','/preview'],['POST','/setup'],['POST','/doctor'],['POST','/bring'],['DELETE','']].map(([method,path])=>[method,'/api/forest'+path,'1']))
+})
+
+it('says how to install the program, and installs nothing',async()=>{
+  await open({version:null})
+  screen.getByText('python3 -m pip install "agent-memory-forest==1.0.0b6"'); expect(screen.queryByRole('form')).toBeNull()
+})
+
+it('answers no question by itself, and sets up only what was shown',async()=>{
+  await open({version:'1.0.0b6'})
+  const look = () => screen.getByRole('button',{name:'Show what would be written'}) as HTMLButtonElement
+  const pick = (question:string,answer:string) => fireEvent.click(within(screen.getByRole('group',{name:new RegExp('^'+question)})).getByRole('radio',{name:answer}))
+  expect(screen.getAllByRole('radio').some(radio=>(radio as HTMLInputElement).checked)).toBe(false)
+  fireEvent.change(screen.getByLabelText(/^Where does the forest live/),{target:{value:' /made up/forest '}})
+  fireEvent.change(screen.getByLabelText('Time zone of a new forest'),{target:{value:'Asia/Seoul'}})
+  pick('Is Solum your main agent','Yes'); pick('Which chats','All, from now on'); pick('Who keeps','Nobody yet')
+  expect(look().disabled).toBe(true)
+  pick('Do chats from before','No')
+  api.previewForest.mockResolvedValue({preview:{isNew:true,agent:{id:'solum',name:'Solum'},changes:['a new forest in /made up/forest'],digest:'d1'}})
+  await click('Show what would be written')
+  const answers = {root:'/made up/forest',name:'Solum',main:true,conversations:'all',earlier:false,keeper:'nobody',timezone:'Asia/Seoul'}
+  expect(api.previewForest).toHaveBeenCalledExactlyOnceWith(answers)
+  screen.getByText('a new forest in /made up/forest')
+  // Another answer needs another look.
+  pick('Which chats','None'); expect(screen.queryByRole('button',{name:'Set it up'})).toBeNull()
+  expect(screen.queryByText(/^Do chats from before/)).toBeNull()
+  await click('Show what would be written')
+  const {earlier:_,...none} = answers
+  expect(api.previewForest).toHaveBeenLastCalledWith({...none,conversations:'none'})
+  api.setUpForest.mockRejectedValueOnce(new Error('Stale preview'))
+  await click('Set it up'); expect(screen.getByRole('alert').textContent).toBe('Stale preview'); expect(screen.queryByRole('button',{name:'Set it up'})).toBeNull()
+  await click('Show what would be written')
+  api.setUpForest.mockResolvedValue({version:'1.0.0b6',agent:{...agent,conversations:'none'},waiting:0})
+  await click('Set it up')
+  expect(api.setUpForest).toHaveBeenLastCalledWith({...none,conversations:'none'},'d1')
+  screen.getByText(/No chats come in\.$/); expect(refresh).toHaveBeenCalledOnce()
+})
+
+it('shows what waits and why, checks with a proof, and stops after a second step',async()=>{
+  await open({version:'1.0.0b6',agent,waiting:2,problem:{error:'Memory Forest: busy'}})
+  screen.getByText('Chat messages with their answers that wait to be brought in: 2'); screen.getByText(/^The last time failed: Memory Forest: busy/)
+  api.bringToForest.mockResolvedValue({brought:2}); api.forest.mockResolvedValue({version:'1.0.0b6',agent,waiting:0})
+  await click('Bring them in now'); expect(screen.queryByText(/that wait/)).toBeNull()
+  const checks = [{name:'turns',state:'todo',evidence:'no phrase yet'},{name:'later',state:'ok',evidence:'new in the forest'}]
+  api.checkForest.mockResolvedValueOnce({report:{result:'todo',checks}}).mockResolvedValueOnce({report:{result:'todo',checks,phrase:'forest doctor phrase a b c'}})
+  await click('Check everything')
+  const shown = within(screen.getByRole('status'))
+  shown.getByText('Chats come in'); shown.getByText('To do'); shown.getByText('later'); shown.getByText('no phrase yet')
+  await click('Prove that chats come in'); expect(api.checkForest.mock.calls).toEqual([[false],[true]]); screen.getByText('forest doctor phrase a b c')
+  await click('Bring in nothing more'); expect(api.leaveForest).not.toHaveBeenCalled()
+  api.leaveForest.mockResolvedValue({version:'1.0.0b6'})
+  await click('Stop'); screen.getByRole('form',{name:'Set up a Memory Forest'})
+})
+
+it('lets the user mark chats only for a forest that takes the marked ones, and none that stays on this computer',async()=>{
+  const chat = (id:string,extra:Partial<Conversation>={}):Conversation => ({id,title:id,pinned:false,onDevice:false,createdAt:'2026-12-01T00:00:00Z',updatedAt:'2026-12-01T00:00:00Z',...extra})
+  api.conversations.mockResolvedValue({conversations:[chat('one'),chat('two',{forest:true}),chat('here',{onDevice:true})]})
+  api.updateConversation.mockImplementation(async(id:string,patch:object)=>({conversation:chat(id,patch)}))
+  const list = (forest:boolean) => <WorkspaceApi value={api as unknown as Api}><ConversationList forest={forest} disabled={false} open={()=>{}} changed={()=>{}} close={()=>{}}/></WorkspaceApi>
+  const page = render(list(false)); await screen.findByText('one')
+  expect(screen.queryByRole('button',{name:/into the forest/})).toBeNull()
+  page.rerender(list(true))
+  expect(screen.getAllByRole('button',{name:/into the forest/}).map(button=>button.getAttribute('aria-label'))).toEqual(['Bring one into the forest','Bring no more of two into the forest'])
+  await click('Bring one into the forest'); expect(api.updateConversation).toHaveBeenLastCalledWith('one',{forest:true})
+  await screen.findByRole('button',{name:'Bring no more of two into the forest'})
+  await click('Bring no more of two into the forest'); expect(api.updateConversation).toHaveBeenLastCalledWith('two',{forest:false})
+})

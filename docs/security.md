@@ -59,6 +59,13 @@ This is about file modes on macOS and Linux. Access lists are not checked, and W
 - In a meeting, anybody in the room can say something that looks like a wish of the user. There the request gets only the lines that may be sent, and only tools whose server says that they change nothing. It needs a switch that ends with the listening and with the model. When the user excludes other words meanwhile, what goes out is looked at again right before each tool and each model, and nothing more is sent when they are in it.
 - The yes to "Use my tools", in the chat and in a meeting, is for the tools that are on at that moment, which the app names. solumd takes a request only with the mark of exactly these, so it ends when one is switched on or off or says something else, also from another window and also when everything looks the same again.
 
+## Agent Memory Forest
+
+- Solum changes a forest only through the `forest` command. Before it is set up there, the user sees what would be written, and only exactly that is written.
+- Chats go there only as the user has answered, from that answer on. A new answer lets in no older message that the one before kept out, and leaving, or choosing another folder, wins over a setup that is still on its way. A message that was kept to models on this computer never goes, because the agents that read the forest may use others.
+- For the hand-over, a file with the words as they were said is in the workspace for a moment, with mode 600. Solum takes away what a crash has left of it when it starts, and when the user leaves the forest. It is in no backup that Solum makes. The forest masks what looks like a secret when it takes them. What it has stays there when a chat is deleted in Solum.
+- The yes is for one forest: the folder without links, and the record that `forest setup` keeps there of the answers. When either is another one, nothing goes there and Solum does not read it as its agent, until the user sets it up again. Solum looks right before it starts `forest`, not while that runs.
+
 ## Tools of MCP servers
 
 - A server that is a program runs with all the rights of the user, so only the user can add one, in the app. On Windows, what the program itself has started can go on after it is stopped. It starts without a shell, and gets the usual variables and its own secrets, not the others that solumd was started with.
