@@ -54,7 +54,7 @@ describe("server basics", () => {
     expect(await ok("GET", "/health")).toEqual({ ok: true, workspaceDir, version: "0.1.0" });
     const data = await ok("GET", "/api/bootstrap");
     expect(Object.keys(data).sort()).toEqual([
-      "activeMemorySystem", "activity", "agentServices", "audit", "budget", "captures", "channels", "dashboards", "databaseIntegrity", "databaseRights", "evaluatedDashboards",
+      "activeMemorySystem", "activity", "agentServices", "appPlugins", "audit", "budget", "captures", "channels", "dashboards", "databaseIntegrity", "databaseRights", "evaluatedDashboards",
       "exclusionRules", "grokBotBridge", "grokBotMcpConfig", "jobs", "limits", "memoryProposals", "memoryStatuses", "models", "nextRuns",
       "overlaps", "providerActivity", "records", "repriseStatus", "runs", "savedViews", "schedulerTimeZone", "settings", "workspaceDir", "workspaceFilesystem", "workspaceKey",
     ]);
@@ -867,6 +867,8 @@ describe("memory", () => {
 
     const { proposal } = await ok("POST", "/api/memory/reject", { proposalId: outdated });
     expect(proposal).toMatchObject({ id: outdated, status: "rejected" });
+    // The app asks for this again and again, and shows only what waits.
+    expect([(await ok("GET", "/api/bootstrap")).memoryProposals, (await ok("GET", "/api/memory/status")).proposals]).toEqual([[], []]);
     const { statuses } = await ok("GET", "/api/memory/status");
     expect(statuses[0]).toMatchObject({ kind: "memory-forest", pendingProposals: 0 });
     for (const action of ["reject", "commit"]) {
@@ -1447,7 +1449,7 @@ describe("settings", () => {
   it("refuses bad values and settings that do nothing yet, and then saves none of the change", async () => {
     const before = await ok("GET", "/api/settings");
     for (const [patch, reason] of [
-      [{ appearance: { theme: "dark", accent: "teal" } }, "appearance.accent must be one of"],
+      [{ appearance: { theme: "dark", accent: "teal" } }, "appearance.accent must be a preset or #RRGGBB."],
       [{ appearance: { theme: "dark" }, general: { launchAtLogin: true } }, "general.launchAtLogin cannot be changed yet"],
       [{ models: { claudeAuthMode: "oauth" } }, "Unknown setting"],
     ] as const) {
