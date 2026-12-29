@@ -46,6 +46,9 @@ describe('editing',()=>{
   it('goes on with a list, and ends it at an empty item',()=>{
     const go=(source:string)=>{const [text,cursor]=at(source);return after(text,continueLine(text,cursor))}
     expect([go('- a|'),go('  9. a|b'),go('- [x] a|'),go('> a|'),go('* |'),go('x\n- [ ] |'),go('a|'),go('-a|')]).toEqual(['- a\n- |','  9. a\n  10. |b','- [x] a\n- [ ] |','> a\n> |','|','x\n|',undefined,undefined])
+    // Korean dates are no items. An item can begin with one, or with a number.
+    expect(['2026. 12. 29.|','2026. 12. 29. 회의|','  2026. 12. |','12. 29. 3시 회의|'].map(go)).toEqual([undefined,undefined,undefined,undefined])
+    expect(['1. 12. 29. 회의|','3. 1.5배|','1. 3 GB|','2026. 새해|'].map(go)).toEqual(['1. 12. 29. 회의\n2. |','3. 1.5배\n4. |','1. 3 GB\n2. |','2026. 새해\n2027. |'])
   })
   it('ticks the box that was meant, in every kind of list, and changes nothing else',()=>{
     const source='- [ ] a\r\n\r\n```\r\n- [ ] code\r\n```\r\n> 1. [ ] b [ ]\r\n>    - [X] c\n\n- - [ ] d\n- [ ]\n'
