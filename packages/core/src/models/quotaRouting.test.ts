@@ -10,6 +10,7 @@ import { needOf } from "./choice.js";
 import { Harness } from "./harness.js";
 import { LimitLog } from "./limits.js";
 import { SentLog } from "./sentLog.js";
+import { checkSignIn } from "./providers.js";
 import { answerChat, quotaOrder, roleOf, runRouted, type ChatRequest } from "./routing.js";
 import { budgetStatus, UsageLog } from "./usage.js";
 
@@ -473,4 +474,17 @@ it("pins the actual named Auto choice across a selected conversation turn and ke
   expect(calls("claude")).toHaveLength(2);
   expect(calls("claude").every(call=>call.includes("--model opus"))).toBe(true);
   expect(calls("claude")[1]).toContain("--effort high");
+});
+
+it("Auto does not invoke unchecked Grok and only uses it after explicit compatible help evidence",async()=>{
+  models({routingMode:"auto",autoDifficulty:false,providerPriority:["grok","claude"]});
+  const help=["Options:",...["--no-auto-update","--no-memory","--prompt-file","--output-format","--verbatim","--tools","--disallowed-tools","--no-subagents","--no-plan","--disable-web-search","--max-turns","--sandbox","--permission-mode"].map(flag=>"  "+flag),"Commands:","  whoami  Read status"].join("\n");
+  install("grok",`if(args[0]==="--help")console.log(${JSON.stringify(help)});else if(args[0]==="whoami")say({isAuthenticated:true});else say({text:"From verified synthetic Grok"});`);
+  const first=await chat({modelId:"auto"});
+  expect(first.modelUsed).toBe("claude");expect(first.routing?.skipped[0]).toMatchObject({model:"grok",reason:expect.stringContaining("have not been checked")});
+  expect(calls("grok")).toEqual([]);
+  expect(await checkSignIn("grok")).toMatchObject({compatibility:"compatible",signedIn:true});
+  const second=await chat({modelId:"auto"});
+  expect(second.modelUsed).toBe("grok");expect(second.reply).toBe("From verified synthetic Grok");
+  expect(calls("grok").filter(call=>call==="--help")).toHaveLength(2);
 });

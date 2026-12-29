@@ -195,7 +195,17 @@ export const DASHBOARD_TEXTS = [
 ] as const;
 
 /** About a model (`note`), a sign-in, an agent service (`description` and `configHint`) and the capture. */
+export const GROK_COMPATIBILITY_NOTES = {
+  unchecked:"Grok is installed, but its required safety controls have not been checked. Check compatibility before choosing it.",
+  compatible:"Grok advertises the required safety controls. Solum checks again before every request. Account status is separate.",
+  incompatible:"Grok is installed, but this version lacks required safety controls. Solum will not send requests to it.",
+  unknown:"Grok is installed, but its safety controls could not be verified. Check compatibility again before choosing it.",
+} as const;
 export const NOTE_TEXTS = [
+  ...Object.values(GROK_COMPATIBILITY_NOTES),
+  "This Grok CLI version does not advertise a read-only account status command. Solum did not start sign-in.",
+  "Grok's account status could not be checked. Solum did not start sign-in.",
+
   "Picks for each message and says why. It may ask {models}.",
   "None of the models Auto may ask is available.",
   "Picks by what is left of your subscriptions and when that expires, and says why. It may ask {models}.",
@@ -223,6 +233,12 @@ export const NOTE_TEXTS = [
 
 /** Errors, and since they come with their keys too, the reasons in `why`. So none of them has to be recognized by its words. */
 export const ERROR_TEXTS = [
+  ...Object.values(GROK_COMPATIBILITY_NOTES),
+  "Grok compatibility could not be verified. Solum did not send your request.",
+  "This Grok CLI version does not advertise all required no-tools, no-memory and no-update controls. Solum did not send your request.",
+  "This Grok CLI version does not advertise a thinking-level option. Solum did not send your request.",
+  "The Grok executable changed after compatibility was checked. Solum did not send your request.",
+
   // models/routing.ts: why a model was asked. The first two are above as well, for what earlier versions of Solum have stored.
   "Your choice for {task}.",
   "First available in your list for {task}.",

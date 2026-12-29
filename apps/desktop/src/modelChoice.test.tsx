@@ -9,6 +9,8 @@ import { api, type Bootstrap, type UsageReport } from './api'
 import App from './App'
 import { mockHome, homeConversationFixture } from './homeTestFixture'
 import { SettingsModal } from './components/SettingsModal'
+import { ModelPicker } from './components/ModelPicker'
+import { GROK_COMPATIBILITY_NOTES } from '../../../packages/core/src/texts'
 import { UsageView } from './components/UsageView'
 import { initializeI18n } from './i18n'
 import { whyText } from './i18n/said'
@@ -194,3 +196,21 @@ describe('why a model was asked',()=>{
     await waitFor(()=>expect(screen.queryByText('Number 1 for Quota now.')).toBeNull())
   })
 })
+
+it('keeps installed unchecked Grok disabled but offers a safe explicit compatibility check and refresh',async()=>{
+  const grok={id:'grok',name:'Grok',kind:'cli' as const,command:'grok',installed:true,available:false,compatibility:'unchecked' as const,note:GROK_COMPATIBILITY_NOTES.unchecked}
+  const data={...fixture(),models:[...fixture().models,grok]}
+  const refresh=vi.fn(async()=>{}),probe=vi.spyOn(api,'signIn').mockResolvedValue({signedIn:null,compatibility:'compatible',
+    compatibilityNote:GROK_COMPATIBILITY_NOTES.compatible,note:'This Grok CLI version does not advertise a read-only account status command. Solum did not start sign-in.'})
+  const screenView=render(<><ModelPicker models={data.models} label="Fixture picker" picked="" defaultModel="grok" disabled={false} onChange={vi.fn()}/><SettingsModal data={data} initialTab="models" close={vi.fn()} onSettings={vi.fn()} onData={refresh}/></>)
+  expect([...box('Fixture picker').options].find(option=>option.value==='grok')?.disabled).toBe(true)
+  expect(box('Fixture picker').options[0].disabled).toBe(true)
+  expect(probe).not.toHaveBeenCalled()
+  expect(screen.getByText(GROK_COMPATIBILITY_NOTES.unchecked)).toBeTruthy()
+  fireEvent.click(screen.getByRole('button',{name:'Check compatibility and sign-in'}))
+  await waitFor(()=>expect(refresh).toHaveBeenCalledTimes(1));expect(probe).toHaveBeenCalledExactlyOnceWith('grok')
+  expect(screen.getByText(GROK_COMPATIBILITY_NOTES.compatible)).toBeTruthy()
+  const ready={...data,models:[...fixture().models,{...grok,available:true,compatibility:'compatible' as const,note:GROK_COMPATIBILITY_NOTES.compatible}]}
+  screenView.rerender(<><ModelPicker models={ready.models} label="Fixture picker" picked="" defaultModel="grok" disabled={false} onChange={vi.fn()}/><SettingsModal data={ready} initialTab="models" close={vi.fn()} onSettings={vi.fn()} onData={refresh}/></>)
+  expect([...box('Fixture picker').options].find(option=>option.value==='grok')?.disabled).toBe(false)
+});

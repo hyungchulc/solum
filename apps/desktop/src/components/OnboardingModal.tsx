@@ -38,18 +38,18 @@ const memoryIdentity = (data: ViewProps['data'], kind: ViewProps['data']['active
 const chosenModel = (settings: ViewProps['data']['settings']) =>
   isChoosing(settings.models.routingMode) ? settings.models.routingMode : settings.models.defaultProvider
 
-type ModelCard={id:string;name:string;available:boolean;note:string;status:MessageKey;tone:'success'|'warning'|'neutral'}
+type ModelCard={id:string;name:string;available:boolean;note:string;accountNote?:string;status:MessageKey;tone:'success'|'warning'|'neutral'}
 function modelCards(models:ViewProps['data']['models'],found?:OnboardingConnections):ModelCard[]{
   const detected=new Map(found?.clis.map(cli=>[cli.id,cli]))
   const rows:ModelCard[]=models.map(model=>{
     const cli=detected.get(model.id)
     detected.delete(model.id)
-    const status:MessageKey=cli&&!cli.installed?'Not installed':cli&&!cli.runnable?'Installed, not used yet':cli?.signedIn===true?'Signed in':cli?.signedIn===false?'Not signed in':cli&&found?.signInChecked?'Unknown':model.kind==='cli'&&model.available?'Installed':model.available?'Available':'Unavailable'
-    return {id:model.id,name:model.name,available:model.available&&cli?.signedIn!==false&&(!cli||cli.runnable),note:cli?.note??model.note,status,tone:status==='Signed in'||status==='Available'?'success':status==='Not signed in'?'warning':'neutral'}
+    const status:MessageKey=cli&&!cli.installed?'Not installed':cli&&!cli.runnable?'Installed, not used yet':cli?.signedIn===true?'Signed in':cli?.signedIn===false?'Not signed in':cli&&found?.signInChecked?'Unknown':model.kind==='cli'&&model.available?'Installed':model.id==='grok'&&model.installed?'Installed, not used yet':model.available?'Available':'Unavailable'
+    return {id:model.id,name:model.name,available:model.available&&cli?.signedIn!==false&&(!cli||cli.runnable),note:cli?.compatibility?cli.compatibilityNote??model.note:cli?.note??model.note,...(cli?.compatibility&&found?.signInChecked&&{accountNote:cli.note}),status,tone:status==='Signed in'||status==='Available'?'success':status==='Not signed in'?'warning':'neutral'}
   })
   for(const cli of detected.values()){
     const status:MessageKey=!cli.installed?'Not installed':!cli.runnable?'Installed, not used yet':cli.signedIn===true?'Signed in':cli.signedIn===false?'Not signed in':found?.signInChecked?'Unknown':'Installed'
-    rows.push({id:cli.id,name:cli.name,available:false,note:cli.note,status,tone:status==='Signed in'?'success':status==='Not signed in'?'warning':'neutral'})
+    rows.push({id:cli.id,name:cli.name,available:false,note:cli.compatibility?cli.compatibilityNote??cli.note:cli.note,...(cli.compatibility&&found?.signInChecked&&{accountNote:cli.note}),status,tone:status==='Signed in'?'success':status==='Not signed in'?'warning':'neutral'})
   }
   if(found&&!models.some(model=>model.id==='ollama'||model.id.startsWith('ollama/'))){
     const status:MessageKey=found.ollama.installed?'Installed':'Not installed'
@@ -169,7 +169,7 @@ export function OnboardingModal({data,refresh,defaultModel,close,firstRun=false,
     <input className="sr-only" type="radio" name="model" checked={model===card.id} disabled={!card.available} onChange={()=>setModel(card.id)}/>
     <span className="setup-provider-mark" aria-hidden="true"><ProviderMark id={card.id}/></span>
     <span className="setup-provider-content"><strong>{card.name}</strong><StatusPill tone={card.tone}>{t(card.status)}</StatusPill>
-      <span className="setup-provider-note muted" title={said(card.note,NOTE_TEXTS,locale)}>{said(card.note,NOTE_TEXTS,locale)}</span></span>
+      <span className="setup-provider-note muted" title={said(card.note,NOTE_TEXTS,locale)}>{said(card.note,NOTE_TEXTS,locale)}</span>{card.accountNote&&card.accountNote!==card.note&&<span className="setup-provider-note muted">{said(card.accountNote,NOTE_TEXTS,locale)}</span>}</span>
     {model===card.id&&<Check className="setup-provider-check" aria-hidden="true"/>}
   </label>
   return <SetupFrame firstRun={firstRun} close={close} busy={!!busy}>

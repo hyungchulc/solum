@@ -74,7 +74,7 @@ function PillList({ label, items, onChange }: { label: string; items: string[]; 
 }
 
 /** Asks the command itself, and only when the user wants to know. */
-function SignIn({ model }: { model: string }) {
+function SignIn({ model,onChecked }: { model: string;onChecked?:()=>Promise<void> }) {
   const api = useApi()
   const { t, locale } = useI18n()
   const [busy, setBusy] = useState(false)
@@ -82,11 +82,12 @@ function SignIn({ model }: { model: string }) {
   const [error, setError] = useState('')
   return <>
     {result && <StatusPill tone={result.signedIn ? 'success' : 'warning'}>{t(result.signedIn ? 'Signed in' : result.signedIn === false ? 'Not signed in' : 'Unknown')}</StatusPill>}
+    {result?.compatibilityNote&&<span className="muted">{said(result.compatibilityNote,NOTE_TEXTS,locale)}</span>}
     {(error || (result && !result.signedIn)) && <span className="muted">{error || (result && said(result.note, NOTE_TEXTS, locale))}</span>}
     <button type="button" className="btn" disabled={busy} onClick={async () => {
       setBusy(true); setError('')
-      try { setResult(await api.signIn(model)) } catch (failure) { setError(errorMessage(failure)) } finally { setBusy(false) }
-    }}>{t(busy ? 'Checking…' : 'Check sign-in')}</button>
+      try { setResult(await api.signIn(model));if(model==="grok")await onChecked?.() } catch (failure) { setError(errorMessage(failure)) } finally { setBusy(false) }
+    }}>{t(busy ? 'Checking…' : model==='grok'?'Check compatibility and sign-in':'Check sign-in')}</button>
   </>
 }
 function NativeNoticeSetting() {
@@ -179,13 +180,13 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
     const staged = STAGED_SETTINGS.has(path)
     return <Row key={id} label={t(label)} id={id} hint={staged ? t('Not available yet.') : hint && t(hint)}>
       {typeof value === 'boolean' ? <button id={id} disabled={staged} type="button" role="switch" className="mac-switch" aria-label={t(label)} aria-checked={value} onClick={() => update(!value)}><span/></button>
-        : choices ? <select id={id} disabled={staged} aria-label={t(label)} value={String(value)} onChange={event => update(event.target.value)}>{choices.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}</select>
+        : choices ? <select id={id} disabled={staged} aria-label={t(label)} value={String(value)} onChange={event => update(event.target.value)}>{choices.map(option => <option key={option.value} value={option.value} disabled={option.value==="grok"&&!data.models.some(model=>model.id==="grok"&&model.available)}>{option.label}</option>)}</select>
           : <ValueInput id={id} disabled={staged} label={t(label)} value={value as string | number} min={range?.[0]} max={range?.[1]} onChange={update}/>}
     </Row>
   }
   // What Solum can ask now, and what is already chosen. Auto is the routing mode and not a model of its own.
   const providerOptions = [...new Set([...data.models.filter(model => model.available && !isChoosing(model.id)).map(model => model.id), settings.models.defaultProvider, ...Object.values(settings.models.taskOverrides).filter(Boolean)])]
-    .map(id => ({ value: id, label: data.models.find(model => model.id === id)?.name ?? id }))
+    .map(id => ({ value: id, label: (data.models.find(model => model.id === id)?.name ?? id)+(id==="grok"&&!data.models.some(model=>model.id===id&&model.available)?" · "+t("Unavailable"):"") }))
   // Models on this computer cost nothing. One that has a limit is shown wherever it is, so that it can be taken away.
   const limited = [...new Set([...data.models.filter(model => model.available && model.kind === 'cli').map(model => model.id), ...Object.keys(settings.models.tokenLimits), ...Object.keys(settings.models.dailyTokenLimits)])]
     .map(id => ({ value: id, label: data.models.find(model => model.id === id)?.name ?? id }))
@@ -269,7 +270,7 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
           {field('models','openaiAuthMode','OpenAI / GPT auth mode',options([['codex-cli','Codex CLI (Default)'],['chatgpt-oauth','ChatGPT Login']]))}
         </Group>
         <Group title={t('Detected CLI providers')} hint={t('Installed does not mean signed in. Each CLI manages its own authentication.')}>
-          {data.models.filter(model => model.kind === 'cli').map(model => <Row key={model.id} label={model.name} hint={model.available ? undefined : said(model.note, NOTE_TEXTS, locale)}>{model.available ? <SignIn model={model.id}/> : <StatusPill>{t('Unavailable')}</StatusPill>}</Row>)}
+          {data.models.filter(model => model.kind === 'cli').map(model => <Row key={model.id} label={model.name} hint={model.available&&model.id!=="grok" ? undefined : said(model.note, NOTE_TEXTS, locale)}>{model.available||model.id==='grok'&&model.installed ? <SignIn model={model.id} onChecked={onData}/> : <StatusPill>{t('Unavailable')}</StatusPill>}</Row>)}
         </Group>
         <Group title={t('Models and budget')}>
           {field('models','defaultProvider','Default provider',providerOptions)}

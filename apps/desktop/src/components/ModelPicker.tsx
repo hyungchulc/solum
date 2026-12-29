@@ -8,9 +8,10 @@ export function ModelPicker({models,label,picked,defaultModel,disabled,onChange}
   models:Bootstrap['models']; label:string; picked:string; defaultModel:string; disabled:boolean; onChange:(id:string)=>void
 }) {
   const {t}=useI18n()
+  const unavailableDefault=defaultModel==="grok"&&!models.some(model=>model.id==="grok"&&model.available)
   const name=(id:string)=>isChoosing(id)?t(MODE_NAMES[id]):models.find(m=>m.id===id)?.name??id
   return <select className="field model-picker" aria-label={label} value={picked} disabled={disabled} onChange={e=>onChange(e.target.value)}>
-    <option value="">{t('Workspace default: {model}',{model:name(defaultModel)})}</option>
+    <option value="" disabled={unavailableDefault}>{t('Workspace default: {model}',{model:name(defaultModel)})}{unavailableDefault?' · '+t('Unavailable'):''}</option>
     {picked&&!models.some(m=>m.id===picked)&&<option value={picked}>{picked+' · '+t('Unavailable')}</option>}
     {models.map(m=><option value={m.id} key={m.id} disabled={!m.available}>{name(m.id)}{m.available?'':' · '+t('Unavailable')}</option>)}
   </select>

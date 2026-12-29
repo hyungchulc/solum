@@ -8,7 +8,7 @@ import { countsFor, hitLimit, LIMIT_NAMES, LimitLog, limitText, type HitLimit } 
 import { askModel, canAsk, checkSignIn, detectAvailableModels, effortsOf, ModelError, placeOf, takesModel, type CallOptions, type Destination, type ModelAnswer, type ModelRequest } from "./providers.js";
 import { SentLog, type SentPart, type SentUse } from "./sentLog.js";
 import { budgetStatus, countsForCap, UsageLog, type ModelCall } from "./usage.js";
-import { inEnglish, reasonOf, told, type SolumText } from "../texts.js";
+import { inEnglish, reasonOf, told, GROK_COMPATIBILITY_NOTES, type SolumText } from "../texts.js";
 
 export interface ChatRequest extends Omit<AssistantRequest, "system"> {
   /** Ask only models that run on this computer. */
@@ -171,7 +171,8 @@ function refusal(db: OneDb, { id, model, tier, out }: Attempt, asked: Asked, mod
   const { settings, chosen, order } = listed(db, asked, models), here = isOnDevice(id, models);
   if (!chosen.includes(id) && !order.includes(id)) return { reason: { key: "It is no longer in your list." } };
   if (asked.onDevice && !here) return { reason: { key: "It does not run on this computer." } };
-  if (!models.some((one) => one.id === id && one.available)) return { reason: { key: "It is not available." } };
+  const available=models.find(one=>one.id===id);
+  if(!available?.available)return {reason:{key:id==="grok"&&available?.compatibility?GROK_COMPATIBILITY_NOTES[available.compatibility]:"It is not available."}};
   if (out) return { reason: { key: "Its models are weaker or stronger than you allow for this kind of message." } };
   const over = overLimit(db, id, here, now);
   if (over) return { reason: over };
@@ -306,7 +307,7 @@ export async function runRouted(
   /** How long it is to think, and what to say about that. Nothing when that is left to the provider. */
   const thinking = (modelId: string, models: ModelProviderInfo[]): { effort?: Effort; why: SolumText[] } => {
     const { effort } = listed(db, asked, models), wish = picked ?? (effort === "auto" ? need()?.effort : effort);
-    const found = wish && nearestEffort(wish, effortsOf(modelId));
+    const found = wish && nearestEffort(wish, models.find(model=>model.id===modelId)?.efforts??effortsOf(modelId));
     if (!found) return { why: [] };
     const level = LEVEL_TEXTS[found];
     return { effort: found, why: [found === wish ? { key: "Thinking: {level}.", params: { level } } : { key: "Thinking: {level}, because it has no level “{asked}”.", params: { level, asked: LEVEL_TEXTS[wish] } }] };
@@ -381,6 +382,10 @@ export async function runRouted(
 
   if (mode === "manual") {
     const models = await detectAvailableModels();
+    if(wanted==="grok"){
+      const grok=models.find(model=>model.id===wanted);
+      if(!grok?.available)throw Object.assign(told(ModelError,grok?.compatibility?GROK_COMPATIBILITY_NOTES[grok.compatibility]:"It is not available."),{unsent:true as const});
+    }
     if (onDevice && !isOnDevice(wanted, models)) {
       throw told(ModelError, "This message may only go to a model on this computer. Choose one of those.");
     }

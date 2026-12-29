@@ -3393,5 +3393,17 @@ export const en = {
   "Exceeded task budget": "Exceeded task budget",
   "{count} need review": "{count} need review",
   "Queued": "Queued",
+  "Grok is installed, but its required safety controls have not been checked. Check compatibility before choosing it.": "Grok is installed, but its required safety controls have not been checked. Check compatibility before choosing it.",
+  "Grok advertises the required safety controls. Solum checks again before every request. Account status is separate.": "Grok advertises the required safety controls. Solum checks again before every request. Account status is separate.",
+  "Grok is installed, but this version lacks required safety controls. Solum will not send requests to it.": "Grok is installed, but this version lacks required safety controls. Solum will not send requests to it.",
+  "Grok is installed, but its safety controls could not be verified. Check compatibility again before choosing it.": "Grok is installed, but its safety controls could not be verified. Check compatibility again before choosing it.",
+  "This Grok CLI version does not advertise a read-only account status command. Solum did not start sign-in.": "This Grok CLI version does not advertise a read-only account status command. Solum did not start sign-in.",
+  "Grok's account status could not be checked. Solum did not start sign-in.": "Grok's account status could not be checked. Solum did not start sign-in.",
+  "Grok compatibility could not be verified. Solum did not send your request.": "Grok compatibility could not be verified. Solum did not send your request.",
+  "This Grok CLI version does not advertise all required no-tools, no-memory and no-update controls. Solum did not send your request.": "This Grok CLI version does not advertise all required no-tools, no-memory and no-update controls. Solum did not send your request.",
+  "This Grok CLI version does not advertise a thinking-level option. Solum did not send your request.": "This Grok CLI version does not advertise a thinking-level option. Solum did not send your request.",
+  "The Grok executable changed after compatibility was checked. Solum did not send your request.": "The Grok executable changed after compatibility was checked. Solum did not send your request.",
+  "Check compatibility and sign-in": "Check compatibility and sign-in",
+  "{model} may search the web when the selected model decides it is needed. Your notes, files and earlier answers are not part of the search.": "{model} may search the web when the selected model decides it is needed. Your notes, files and earlier answers are not part of the search.",
 } as const
 export type MessageKey = keyof typeof en

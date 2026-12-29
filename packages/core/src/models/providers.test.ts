@@ -1,11 +1,11 @@
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync,renameSync } from "node:fs";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { generateAssistantReply } from "./modelRouter.js";
-import { askModel, checkSignIn, embedOnDevice, detectAvailableModels, nobodyGot, saysNotReached } from "./providers.js";
+import { askModel, checkSignIn, embedOnDevice, detectAvailableModels, GROK_COMPATIBILITY_TTL_MS,nobodyGot, saysNotReached } from "./providers.js";
 import { staysWithin, type Reach } from "./routing.js";
 
 let dir: string;
@@ -35,7 +35,7 @@ function install(command: string, script = "") {
 
 const grokHelp = ["Options:", ...["--no-auto-update", "--no-memory", "--prompt-file", "--output-format",
   "--verbatim", "--tools", "--disallowed-tools", "--no-subagents", "--no-plan", "--disable-web-search",
-  "--max-turns", "--sandbox", "--permission-mode"].map(flag => "  " + flag), "", "Commands:", "  whoami  Show account status"].join("\n");
+  "--max-turns", "--sandbox", "--permission-mode","--effort"].map(flag => "  " + flag), "", "Commands:", "  whoami  Show account status"].join("\n");
 function installGrok(script: string, help = grokHelp) {
   install("grok", `if (process.argv[2] === "--help") { console.log(${JSON.stringify(help)}); process.exit(0); } ${script}`);
 }
@@ -104,7 +104,7 @@ describe("checkSignIn", () => {
       const signed = process.argv.slice(2).join(" ") === "whoami --format json";
       console.log(JSON.stringify({ isAuthenticated: signed, userEmail: "john@example.com" }));
     `);
-    expect(await checkSignIn("grok")).toEqual({ signedIn: true, note: "Grok is signed in." });
+    expect(await checkSignIn("grok")).toMatchObject({ signedIn: true, note: "Grok is signed in.",compatibility:"compatible" });
     installGrok('console.log(JSON.stringify({ isAuthenticated: false, userEmail: "john@example.com" }));');
     expect(await checkSignIn("grok")).toMatchObject({ signedIn: false, note: expect.stringContaining("grok") });
     installGrok('console.log("Not logged in john@example.com");');
@@ -271,12 +271,55 @@ describe("detectAvailableModels", () => {
   it("offers only what Solum can run, without starting anything", async () => {
     expect(await available()).toEqual(["solum-local"]);
     for (const command of ["claude", "codex", "grok", "agy", "cursor-agent", "ollama"]) install(command);
-    expect(await available()).toEqual(["solum-local", "claude", "codex", "grok", "agy"]);
+    expect(await available()).toEqual(["solum-local", "claude", "codex", "agy"]);
     const notes = Object.fromEntries((await detectAvailableModels()).map((model) => [model.id, model.note]));
-    expect(notes).toMatchObject({ "cursor-agent": expect.stringContaining("cannot use it yet"), grok: expect.stringContaining("grok command"), agy: expect.stringContaining("agy command"), ollama: expect.stringContaining("not running") });
+    expect(notes).toMatchObject({ "cursor-agent": expect.stringContaining("cannot use it yet"), grok: expect.stringContaining("safety controls have not been checked"), agy: expect.stringContaining("agy command"), ollama: expect.stringContaining("not running") });
     expect(existsSync(join(dir, "call.json"))).toBe(false);
   });
 
+  it("passive Grok inventory never runs a command, and explicit compatibility is independent of account status",async()=>{
+    const grok=async()=> (await detectAvailableModels({includeOllama:false})).find(model=>model.id==="grok")!;
+    installGrok('console.log(JSON.stringify({isAuthenticated:true,userEmail:"fixture@example.invalid"}))',grokHelp.replace("  --no-memory\n",""));
+    expect(await grok()).toMatchObject({installed:true,available:false,compatibility:"unchecked"});
+    expect(existsSync(join(dir,"call.json"))).toBe(false);
+    expect(await checkSignIn("grok")).toMatchObject({signedIn:true,compatibility:"incompatible"});
+    expect(await grok()).toMatchObject({installed:true,available:false,compatibility:"incompatible"});
+    expect(lastCall().args).toEqual(["whoami","--format","json"]);
+    // Replacing the executable invalidates the cached observation. This build has safety flags, but no account status.
+    installGrok('throw Error("must not start login")',grokHelp.replace("  whoami  Show account status","  login  Sign in"));
+    expect(await grok()).toMatchObject({available:false,compatibility:"unchecked"});
+    expect(await checkSignIn("grok")).toMatchObject({signedIn:null,compatibility:"compatible"});
+    expect(lastCall().args).toEqual(["--help"]);
+    expect(await grok()).toMatchObject({available:true,compatibility:"compatible"});
+    install("grok",'process.exit(5)');
+    expect(await checkSignIn("grok")).toMatchObject({signedIn:null,compatibility:"unknown"});
+    expect(await grok()).toMatchObject({available:false,compatibility:"unknown"});
+  });
+  it("expires compatible evidence and rejects path replacement even when the prior executable was approved",async()=>{
+    const grok=async()=> (await detectAvailableModels({includeOllama:false})).find(model=>model.id==="grok")!;
+    installGrok('console.log(JSON.stringify({isAuthenticated:false}))');
+    const now=performance.now(),clock=vi.spyOn(performance,"now").mockReturnValue(now);
+    try{
+      expect(await checkSignIn("grok")).toMatchObject({signedIn:false,compatibility:"compatible"});
+      expect(await grok()).toMatchObject({available:true,compatibility:"compatible"});
+      clock.mockReturnValue(now+GROK_COMPATIBILITY_TTL_MS+1);
+      expect(await grok()).toMatchObject({available:false,compatibility:"unchecked"});
+      clock.mockReturnValue(now+GROK_COMPATIBILITY_TTL_MS+2);
+      expect(await checkSignIn("grok")).toMatchObject({compatibility:"compatible"});
+      renameSync(join(dir,"grok"),join(dir,"grok-old"));installGrok('throw Error("no prompt")',grokHelp.replace("  --no-auto-update\n",""));
+      expect(await grok()).toMatchObject({available:false,compatibility:"unchecked"});
+      await expect(askModel("grok",request)).rejects.toMatchObject({unsent:true,message:expect.stringContaining("did not send your request")});
+      expect(lastCall().args).toEqual(["--help"]);
+    }finally{clock.mockRestore();}
+  });
+  it("refuses a Grok executable replaced during its help probe before creating any prompt",async()=>{
+    const target=join(dir,"grok"),replacement=join(dir,"new-grok");
+    writeFileSync(replacement,`#!${process.execPath}\nthrow Error("unexpected launch");`);chmodSync(replacement,0o755);
+    install("grok",`if(process.argv[2]==="--help"){require("node:fs").renameSync(${JSON.stringify(replacement)},${JSON.stringify(target)}); console.log(${JSON.stringify(grokHelp)});}else throw Error("unexpected prompt");`);
+    await expect(askModel("grok",request)).rejects.toMatchObject({unsent:true,message:expect.stringContaining("did not send your request")});
+    expect(lastCall().args).toEqual(["--help"]);
+    expect((await detectAvailableModels({includeOllama:false})).find(model=>model.id==="grok")).toMatchObject({available:false,compatibility:"unchecked"});
+  });
   it("lists each Ollama model and says which ones leave this computer", async () => {
     install("ollama");
     const models = [{ name: "qwen3:8b" }, { name: "big:cloud", remote_host: "https://ollama.com:443" }];

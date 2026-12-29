@@ -12,6 +12,8 @@ export interface OnboardingCli {
   /** Null when the command was not asked, or gave no clear answer. */
   signedIn: boolean | null;
   note: string;
+  compatibility?:import("../types.js").GrokCompatibility;
+  compatibilityNote?:string;
 }
 
 export interface OnboardingOllama {
@@ -59,19 +61,20 @@ export async function detectOnboardingConnections({
 } & CallOptions): Promise<OnboardingConnections> {
   const models = await detectAvailableModels({ includeOllama: askSignIn });
   const clis = await Promise.all(models.filter((model) => model.kind === "cli").map(async (model): Promise<OnboardingCli> => {
-    const installed = model.note !== "Command unavailable on PATH.";
+    const installed = model.installed??model.note !== "Command unavailable on PATH.";
     let signedIn: boolean | null = null;
-    let note = model.note;
-    if (askSignIn && installed && model.available) {
+    let note = model.note,runnable=model.available,compatibility=model.compatibility,compatibilityNote=model.compatibility?model.note:undefined;
+    if (askSignIn && installed && (model.available||model.id==="grok")) {
       const auth: SignInCheck | null = await checkSignIn(model.id, { signal }).catch(() => null);
       if (auth) {
         signedIn = auth.signedIn;
         note = auth.note;
+        if(model.id==="grok"){compatibility=auth.compatibility??"unknown";compatibilityNote=auth.compatibilityNote??model.note;runnable=compatibility==="compatible";}
       }
     }
     return {
       id: model.id, name: model.name, command: model.command ?? model.id,
-      installed, runnable: model.available, signedIn, note,
+      installed, runnable, signedIn, note,...(compatibility&&{compatibility}),...(compatibilityNote&&{compatibilityNote}),
     };
   }));
   const ollamaModels = models.filter((model) => model.command === "ollama");

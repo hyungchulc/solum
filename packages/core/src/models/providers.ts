@@ -1,9 +1,9 @@
 import { spawn } from "node:child_process";
-import { access, constants, mkdtemp, rm, stat, writeFile } from "node:fs/promises";
+import { access, constants, mkdtemp, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
-import type { Effort, ModelProviderInfo } from "../types.js";
-import { inEnglish, reasonOf, told, withText, type SolumText } from "../texts.js";
+import type { Effort, ModelProviderInfo, GrokCompatibility } from "../types.js";
+import { inEnglish, reasonOf, told, withText, GROK_COMPATIBILITY_NOTES, type SolumText } from "../texts.js";
 import { afterAnswer, claudeLimits, codexLimits, hitLimit, limitText, type LimitReading } from "./limits.js";
 import type { SentPlace } from "./sentLog.js";
 import { parseOllamaTags } from "./ollamaInventory.js";
@@ -317,7 +317,7 @@ const CLI_PROVIDERS: Record<string, CliProvider> = {
     ],
     effort: (level) => ["--effort", level],
     // The flag is not enough on every version. The environment variable is the documented force-disable.
-    lockEnv: { GROK_MEMORY: "0" },
+    lockEnv: { GROK_MEMORY: "0", GROK_DISABLE_AUTOUPDATER: "1" },
     signInStatus: ["whoami", "--format", "json"],
     // whoami exits 0 when nobody is signed in. Only the boolean is read.
     signedIn(stdout) {
@@ -430,7 +430,7 @@ async function grokHelp(path: string, signal?: AbortSignal): Promise<string | nu
   return new Promise((resolve) => {
     const child = spawn(path, ["--help"], {
       cwd: tmpdir(), signal: combined, killSignal: "SIGKILL", stdio: ["ignore", "pipe", "ignore"], windowsHide: true,
-      env: { ...process.env, GROK_MEMORY: "0" },
+      env: { ...process.env, GROK_MEMORY: "0", GROK_DISABLE_AUTOUPDATER: "1" },
     });
     let stdout = "", oversized = false;
     child.stdout.setEncoding("utf8").on("data", (chunk: string) => {
@@ -460,6 +460,43 @@ function grokHasWhoami(help: string): boolean {
   return !!commands?.split(/\r?\n\s*Options:/)[0]?.split(/\r?\n/).some((line) => /^  whoami(?:\s|$)/.test(line));
 }
 
+/** Passive inventory does not execute Grok or claim an account is signed in. A current bounded explicit help
+ * probe is the only compatibility evidence; a changed executable or old observation must be checked again.
+ * Help is a required contract, not proof of complete CLI isolation. */
+export const GROK_COMPATIBILITY_TTL_MS=5*60_000;
+interface GrokIdentity { key:string; executable:string }
+interface GrokEvidence { identity:GrokIdentity;status:Exclude<GrokCompatibility,"unchecked">;whoami:boolean;effort:boolean;checkedAt:number }
+let grokEvidence:GrokEvidence|undefined;
+
+async function grokIdentity(lexical:string):Promise<GrokIdentity|undefined>{
+  try{
+    const executable=await realpath(lexical);
+    const info=await stat(executable,{bigint:true}),current=await stat(lexical,{bigint:true});
+    const keyOf=(value:typeof info)=>[value.dev,value.ino,value.size,value.mode,value.mtimeNs,value.ctimeNs].map(String);
+    const fingerprint=JSON.stringify(keyOf(info));
+    if(!info.isFile()||fingerprint!==JSON.stringify(keyOf(current))||await realpath(lexical)!==executable)return;
+    return {key:JSON.stringify([lexical,executable,fingerprint]),executable};
+  }catch{return;}
+}
+async function cachedGrok(path:string):Promise<GrokEvidence|undefined>{
+  const observed=await grokIdentity(path),cached=grokEvidence,age=cached?performance.now()-cached.checkedAt:Infinity;
+  return observed&&cached?.identity.key===observed.key&&age>=0&&age<GROK_COMPATIBILITY_TTL_MS?cached:undefined;
+}
+async function probeGrok(path:string,signal?:AbortSignal):Promise<GrokEvidence|undefined>{
+  const identity=await grokIdentity(path);
+  if(!identity)return;
+  const help=await grokHelp(identity.executable,signal);
+  const after=await grokIdentity(path);
+  if(after?.key!==identity.key){
+    // The path changed during the local help probe; no evidence applies to the replacement.
+    return;
+  }
+  const evidence:GrokEvidence={identity,status:help===null||!help.trim()?"unknown":grokCanRun(help)?"compatible":"incompatible",
+    whoami:help!==null&&grokHasWhoami(help),effort:help!==null&&grokHasOption(help,"--effort"),checkedAt:performance.now()};
+  grokEvidence=evidence;
+  return evidence;
+}
+
 /** A program goes to this computer directly, also when it goes elsewhere through a proxy. */
 const LOOPBACK = "127.0.0.1";
 const direct = (env: NodeJS.ProcessEnv) => Object.fromEntries(["NO_PROXY", "no_proxy"].map((name) => [name, [env[name] ?? env.NO_PROXY ?? env.no_proxy, LOOPBACK].filter(Boolean).join(",")]));
@@ -468,11 +505,13 @@ async function runCli(id: string, provider: CliProvider, request: ModelRequest, 
   const { tools } = request;
   const path = await findExecutable(id);
   if (!path) throw told(ModelError, "The {command} command was not found on PATH.", { command: id });
+  let executable=path,grok:GrokEvidence|undefined;
   if (id === "grok") {
-    const help = await grokHelp(path, signal);
-    if (!help || !grokCanRun(help)) {
-      throw new ModelError("This Grok CLI version does not advertise all required no-tools, no-memory and no-update controls. Solum did not send your request.");
-    }
+    grok=await probeGrok(path,signal);
+    if(!grok||grok.status==="unknown")throw told(ModelError,"Grok compatibility could not be verified. Solum did not send your request.");
+    if(grok.status!=="compatible")throw told(ModelError,"This Grok CLI version does not advertise all required no-tools, no-memory and no-update controls. Solum did not send your request.");
+    if(request.effort&&!grok.effort)throw told(ModelError,"This Grok CLI version does not advertise a thinking-level option. Solum did not send your request.");
+    executable=grok.identity.executable;
   }
   const cwd = await mkdtemp(join(tmpdir(), "solum-model-"));
   let limits: LimitReading[] | undefined, began = new Date(), stdout = "";
@@ -480,13 +519,14 @@ async function runCli(id: string, provider: CliProvider, request: ModelRequest, 
     if (provider.systemFile) await writeFile(join(cwd, SYSTEM_FILE), request.system);
     if (provider.promptFile) await writeFile(join(cwd, PROMPT_FILE), `${request.system}\n\n${request.prompt}`);
     for (const [name, text] of Object.entries(tools ? provider.tools?.files?.(tools) ?? {} : {})) await writeFile(join(cwd, name), text, { mode: 0o600 });
+    if(grok&&(await grokIdentity(path))?.key!==grok.identity.key)throw told(ModelError,"The Grok executable changed after compatibility was checked. Solum did not send your request.");
     check();
     began = new Date();
     const { code, stderr } = await new Promise<{ code: number | null; stderr: string }>((resolve, reject) => {
       // After the first argument, because the last argument of Codex stands for its input. Each provider starts with one that takes no value.
       const base = tools ? provider.tools!.args(provider.args, tools) : request.web ? provider.web.args(provider.args) : provider.args;
       const args = base.toSpliced(1, 0, ...(request.effort ? provider.effort(request.effort) : []), ...(request.model && provider.model ? provider.model(request.model) : []));
-      const child = spawn(path, args, {
+      const child = spawn(executable, args, {
         cwd, ...(tools ? { detached: process.platform !== "win32" } : { signal }), stdio: "pipe", windowsHide: true,
         env: { ...provider.env, ...process.env, ...once?.env, ...provider.lockEnv, ...(tools && { ...provider.tools?.env, ...direct(process.env), [TOKEN]: tools.token }) },
       });
@@ -762,6 +802,8 @@ export interface SignInCheck {
   /** Null when the command gave no clear answer. */
   signedIn: boolean | null;
   note: string;
+  compatibility?:GrokCompatibility;
+  compatibilityNote?:string;
 }
 
 /**
@@ -775,26 +817,33 @@ export async function checkSignIn(modelId: string, { signal, timeoutMs = 15_000 
   if (!path) return { signedIn: null, note: `The ${modelId} command was not found on PATH.` };
   const timeout = AbortSignal.timeout(timeoutMs);
   const combined = signal ? AbortSignal.any([signal, timeout]) : timeout;
+  let executable=path,verifiedIdentity:GrokIdentity|undefined;
+  let compatibility:Pick<SignInCheck,"compatibility"|"compatibilityNote">={};
   if (modelId === "grok") {
-    const help = await grokHelp(path, combined);
-    if (!help || !grokHasWhoami(help)) {
-      return { signedIn: null, note: "This Grok CLI version does not advertise a read-only account status command. Solum did not start sign-in." };
-    }
+    const evidence=await probeGrok(path,combined),status=evidence?.status??"unknown";
+    compatibility={compatibility:status,compatibilityNote:GROK_COMPATIBILITY_NOTES[status]};
+    if(!evidence||status==="unknown"||combined.aborted)
+      return {signedIn:null,note:"Grok's account status could not be checked. Solum did not start sign-in.",...compatibility};
+    if((await grokIdentity(path))?.key!==evidence.identity.key)
+      return {signedIn:null,note:"Grok's account status could not be checked. Solum did not start sign-in.",compatibility:"unchecked",compatibilityNote:GROK_COMPATIBILITY_NOTES.unchecked};
+    if(!evidence.whoami)return {signedIn:null,note:"This Grok CLI version does not advertise a read-only account status command. Solum did not start sign-in.",...compatibility};
+    executable=evidence.identity.executable;verifiedIdentity=evidence.identity;
   }
   const { code, stdout } = await new Promise<{ code: number | null; stdout: string }>((resolve) => {
-    const child = spawn(path, signInStatus, {
-      cwd: tmpdir(), signal: combined,
-      stdio: signedIn ? ["ignore", "pipe", "ignore"] : "ignore", windowsHide: true, env: { ...env, ...process.env, ...(modelId === "grok" && { GROK_MEMORY: "0" }) },
+    const child = spawn(executable, signInStatus, {
+      cwd: tmpdir(), signal: combined, ...(modelId === "grok" && { killSignal: "SIGKILL" }),
+      stdio: signedIn ? ["ignore", "pipe", "ignore"] : "ignore", windowsHide: true, env: { ...env, ...process.env, ...(modelId === "grok" && { GROK_MEMORY: "0", GROK_DISABLE_AUTOUPDATER: "1" }) },
     });
     let stdout = "";
     child.stdout?.setEncoding("utf8").on("data", (chunk: string) => { stdout = (stdout + chunk).slice(0, 4000); });
     child.on("error", () => resolve({ code: null, stdout: "" }));
     child.on("close", (code) => resolve({ code, stdout }));
   });
+  if(verifiedIdentity&&(await grokIdentity(path))?.key!==verifiedIdentity.key)return {signedIn:null,note:"Grok's account status could not be checked. Solum did not start sign-in.",compatibility:"unchecked",compatibilityNote:GROK_COMPATIBILITY_NOTES.unchecked};
   const known = signedIn ? (code === 0 ? signedIn(stdout) : null) : code === 0 ? true : code === 1 ? false : null;
-  if (known === true) return { signedIn: true, note: `${name} is signed in.` };
-  if (known === false) return { signedIn: false, note: `${name} is not signed in. Run "${modelId}" in a terminal and sign in there.` };
-  return { signedIn: null, note: `${name} did not say whether an account is signed in. An older version may not be able to.` };
+  if (known === true) return { signedIn: true, note: `${name} is signed in.`, ...compatibility };
+  if (known === false) return { signedIn: false, note: `${name} is not signed in. Run "${modelId}" in a terminal and sign in there.`, ...compatibility };
+  return { signedIn: null, note: `${name} did not say whether an account is signed in. An older version may not be able to.`, ...compatibility };
 }
 
 async function ollamaModels(): Promise<ModelProviderInfo[]> {
@@ -824,7 +873,14 @@ export async function detectAvailableModels({ includeOllama = true }: { includeO
     ...Object.entries(UNSUPPORTED).map(([id, name]) => ({ id, name, supported: false })),
   ];
   const clis = commands.map(async ({ id, name, supported }): Promise<ModelProviderInfo> => {
-    const found = (await findExecutable(id)) !== undefined;
+    const executable=await findExecutable(id),found=executable!==undefined;
+    if(id==="grok"){
+      const evidence=executable?await cachedGrok(executable):undefined;
+      const compatibility=found?evidence?.status??"unchecked":undefined;
+      return {id,name,kind:"cli",command:id,installed:found,available:compatibility==="compatible",
+        ...(compatibility&&{compatibility}),note:compatibility?GROK_COMPATIBILITY_NOTES[compatibility]:"Command unavailable on PATH.",
+        ...(evidence?.status==="compatible"&&{efforts:evidence.effort?effortsOf(id):[],takesModel:false})};
+    }
     return {
       id, name, kind: "cli", command: id, available: found && supported,
       note: !found ? "Command unavailable on PATH."

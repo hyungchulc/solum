@@ -328,11 +328,16 @@ export interface SchedulerRunRecord {
   steps?: number;
 }
 
+export type GrokCompatibility = "unchecked" | "compatible" | "incompatible" | "unknown";
+
 export interface ModelProviderInfo {
   id: string;
   name: string;
   kind: "cli" | "local" | "api" | "builtin";
   available: boolean;
+  /** Installed executable and separate runtime-safety compatibility evidence (currently Grok). */
+  installed?: boolean;
+  compatibility?: GrokCompatibility;
   command?: string;
   model?: string;
   note: string;

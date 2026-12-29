@@ -49,7 +49,7 @@ describe("detectOnboardingConnections", () => {
       note: 'Codex is not signed in. Run "codex" in a terminal and sign in there.',
     });
     expect(found.clis.find((cli) => cli.id === "grok")).toMatchObject({
-      installed: true, runnable: true, signedIn: true, note: "Grok is signed in.",
+      installed: true, runnable: false, signedIn: true, note: "Grok is signed in.",compatibility:"incompatible",
     });
     expect(found.clis.find((cli) => cli.id === "agy")).toMatchObject({
       installed: true, runnable: true, signedIn: true, note: "Gemini is signed in.",
@@ -65,6 +65,14 @@ describe("detectOnboardingConnections", () => {
     expect(found).not.toHaveProperty("mcpUrl");
   });
 
+  it("can explicitly verify installed but unchecked Grok without assuming signed-in status",async()=>{
+    const help=["Options:",...["--no-auto-update","--no-memory","--prompt-file","--output-format","--verbatim","--tools","--disallowed-tools","--no-subagents","--no-plan","--disable-web-search","--max-turns","--sandbox","--permission-mode"].map(flag=>"  "+flag),"Commands:","  login  No status"].join("\n");
+    install("grok",`if(process.argv[2]==="--help")console.log(${JSON.stringify(help)});else throw Error("no login or prompt");`);
+    const passive=await detectOnboardingConnections({inboxOpen:false});
+    expect(passive.clis.find(cli=>cli.id==="grok")).toMatchObject({installed:true,runnable:false,compatibility:"unchecked",signedIn:null});
+    const checked=await detectOnboardingConnections({inboxOpen:false,checkSignIn:true});
+    expect(checked.clis.find(cli=>cli.id==="grok")).toMatchObject({installed:true,runnable:true,compatibility:"compatible",signedIn:null});
+  });
   it("treats an inbox place as configured until the agent has an active token and has been seen", async () => {
     const found = await detectOnboardingConnections({
       inboxOpen: true,
