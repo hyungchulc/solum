@@ -41,10 +41,13 @@ export const DEFAULT_EXCLUSION_RULES: ExclusionRules = {
 
 const SHORT_ASCII_RULE = /^[a-z0-9]{1,4}$/;
 
+/** The Finder and some apps keep "은행" in parts, and people type it as whole letters. */
+const plain = (text: string) => text.normalize("NFC").toLowerCase();
+
 function findRule(rules: readonly string[], values: readonly (string | undefined)[]): string | undefined {
-  const haystacks = values.filter((v): v is string => Boolean(v)).map((v) => v.toLowerCase());
+  const haystacks = values.filter((v): v is string => Boolean(v)).map(plain);
   return rules.find((rule) => {
-    const needle = rule.trim().toLowerCase();
+    const needle = plain(rule.trim());
     if (!needle) return false; // An empty rule would otherwise match everything.
     if (SHORT_ASCII_RULE.test(needle)) {
       // Short rules match whole words only: "otp" must not hit "footprint".
