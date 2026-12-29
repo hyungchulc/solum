@@ -77,6 +77,23 @@ const props = {data,refresh:vi.fn(async()=>{}),visible:true,picked:'',defaultMod
 const click = (name:string) => act(async()=>{ fireEvent.click(screen.getByRole('button',{name})) })
 
 describe('Chats',()=>{
+  it('renders logical Home memory sources directly, with historical status and no file links',async()=>{
+    const source={system:'memory-forest' as const,instance:'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee',path:'04-stm/fixture.md',title:'<Fixture source>',line:7}
+    const memoryContext={revision:'1',sources:[source]}
+    vi.spyOn(api,'conversations').mockResolvedValue({conversations:[chat('a')]})
+    vi.spyOn(api,'conversation').mockResolvedValue({conversation:chat('a'),turns:[turn('Question',{memoryContext})]})
+    const current={...data,memoryStatuses:[{kind:'memory-forest' as const,rootDir:'/synthetic',fileCount:1,pendingProposals:0,currentRevision:'1',instance:source.instance}]}
+    const page=render(<HomeView {...props} data={current} selectModel={vi.fn()}/>)
+    await click('Chats');fireEvent.click(await screen.findByRole('button',{name:/^Chat a/}))
+    expect(await screen.findByText('<Fixture source>')).toBeTruthy()
+    expect(screen.getByText(/04-stm\/fixture.md · Line 7/)).toBeTruthy()
+    expect(screen.getByText(/Memory sources supplied/)).toBeTruthy()
+    expect(screen.queryByText('Historical source (live revision not confirmed)')).toBeNull()
+    expect(page.container.querySelector('a[href*="fixture.md"]')).toBeNull()
+    page.rerender(<HomeView {...props} data={{...current,memoryStatuses:[{...current.memoryStatuses[0]!,currentRevision:'2'}]}} selectModel={vi.fn()}/>)
+    expect(screen.getByText('Historical source (live revision not confirmed)')).toBeTruthy()
+  })
+
   it('shows an imported chat as it was, without empty messages, and says what goes along',async()=>{
     vi.spyOn(api,'conversations').mockResolvedValue({conversations:[chat('a',{importedFrom:'chatgpt'})]})
     vi.spyOn(api,'conversation').mockResolvedValue({conversation:chat('a',{importedFrom:'chatgpt'}),turns:[

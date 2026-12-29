@@ -28,7 +28,7 @@ const prompts = [
 ] as const satisfies readonly {icon:unknown;label:MessageKey;message:MessageKey}[]
 /** How often a chat with messages that wait is read again. */
 const LOOK_MS = 3000
-type Message = {text:string; model?:string; files?:string[]; context?:string[]; routing?:ConversationTurn['routing']; rules?:number[]; web?:ConversationTurn['web']; tools?:ConversationTurn['tools']; onDevice?:boolean}
+type Message = {text:string; model?:string; files?:string[]; context?:string[]; memoryContext?:ConversationTurn['memoryContext']; routing?:ConversationTurn['routing']; rules?:number[]; web?:ConversationTurn['web']; tools?:ConversationTurn['tools']; onDevice?:boolean}
 
 /** What the command palette asked for: the chat with this id, or a new one. */
 export type ChatIntent = {id?:string}
@@ -124,7 +124,7 @@ export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,i
       }
       // An answer on this computer can keep back what still waits here.
       if(queue.length) void look(result.conversation.id)
-      setMessages(list=>[...list,{text:result.reply,model:result.modelUsed,context:result.contextSnippets,routing:result.routing,rules:result.rules,web:result.web,tools:result.tools}])
+      setMessages(list=>[...list,{text:result.reply,model:result.modelUsed,context:result.contextSnippets,memoryContext:result.memoryContext,routing:result.routing,rules:result.rules,web:result.web,tools:result.tools}])
       if(result.evaluatedDashboard||result.generatedDashboard){
         setGenerated(result.evaluatedDashboard??undefined)
         setDashboardId(result.evaluatedDashboard?.dashboard.id??result.generatedDashboard?.id)
@@ -168,7 +168,7 @@ export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,i
     // One that was imported can lack the question or the answer.
     setMessages(result.turns.flatMap(turn=>[
       ...(turn.imported&&!turn.message&&!turn.files.length?[]:[{text:turn.message,files:turn.files.map(f=>f.name),onDevice:turn.onDevice}]),
-      ...(turn.imported&&!turn.reply&&!turn.context.length?[]:[{text:turn.reply,model:turn.modelUsed,context:turn.context,routing:turn.routing,rules:turn.rules,web:turn.web,tools:turn.tools}])]))
+      ...(turn.imported&&!turn.reply&&!turn.context.length?[]:[{text:turn.reply,model:turn.modelUsed,context:turn.context,memoryContext:turn.memoryContext,routing:turn.routing,rules:turn.rules,web:turn.web,tools:turn.tools}])]))
   }
   /** Reads the open chat again. Nothing comes of it when the user has gone on meanwhile. */
   async function look(id:string,still=()=>true) {
@@ -252,6 +252,17 @@ export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,i
             {m.routing && <p className="routing-rationale"><span>{t('Routing rationale')}</span> {said(m.routing.reason,PICK_TEXTS,locale)}</p>}
             {instead && <p className="routing-rationale">{instead}</p>}
             {!!m.rules?.length&&<RulesUsed ids={m.rules} models={data.models}/>}
+            {m.memoryContext&&<section className="mt-3 border-t pt-2 space-y-1"><h4>{t('Memory sources supplied ({count})',{count:m.memoryContext.sources.length})}</h4>
+              <p className="muted">{t(m.model==='solum-local'?'These are the memory passages quoted in this answer.':'These memory passages were supplied with the request. They do not prove which claims the model used.')}</p>
+              <ul className="divide-y">{m.memoryContext.sources.map((source,index)=>{
+                const current=data.memoryStatuses.find(item=>item.kind===source.system)
+                const stale=!current||current.instance!==source.instance||current.currentRevision!==m.memoryContext!.revision||!!current.unavailableDir||!!current.readOnly
+                return <li key={index} className="py-2 break-words"><strong>{source.title}</strong>
+                  <p className="muted">{source.system} · {source.path} · {t('Line {line}',{line:source.line})}</p>
+                  {stale&&<p role="status" className="muted">{t('Historical source (live revision not confirmed)')}</p>}
+                </li>
+              })}</ul>
+            </section>}
             {!!m.context?.length&&<Disclosure title={t('Context ({count})',{count:m.context.length})}>
               {m.context.map((c,j)=><p key={j} className="mt-2 break-words">{c}</p>)}</Disclosure>}
           </article>:<div key={i} className="message-user">

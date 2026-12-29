@@ -2763,4 +2763,11 @@ export const ja = {
   "Exports that were cut off earlier are still there, and are not encrypted. Solum cannot tell whose they are. Delete only your own, when no other Solum is writing one: {folders}": "以前に途中で止まった書き出しが、暗号化されないまま残っています。誰のものかは Solum には分かりません。別の Solum が書き込み中でないときに、ご自身のものだけを削除してください: {folders}",
   "Encrypted ones among them: {count}. Each opens only with the passphrase that was set when it was made. Without that, nobody can open it, and Solum cannot either.": "このうち暗号化されたもの: {count} 件。それぞれ、作成時に設定されていたパスフレーズでしか開けません。パスフレーズがなければ誰にも開けず、Solum にも開けません。",
   "If you count on an encrypted backup, make sure that you have the passphrase that was set when it was made. Without that, nobody can open it, and Solum cannot either.": "暗号化されたバックアップを頼りにする場合は、作成時に設定されていたパスフレーズが手元にあることを確認してください。パスフレーズがなければ誰にも開けず、Solum にも開けません。",
+  "Memory sources supplied ({count})": "提供されたメモリ出典（{count}件）",
+  "These are the memory passages quoted in this answer.": "この回答で引用されたメモリの箇所です。",
+  "These memory passages were supplied with the request. They do not prove which claims the model used.": "リクエストとともに提供されたメモリの箇所です。モデルがどの主張に使用したかを証明するものではありません。",
+  "Historical source (live revision not confirmed)": "過去の出典（現在のリビジョン未確認）",
+  "The memory changed while the answer was being prepared. Nothing was sent. Try again.": "回答の準備中にメモリが変更されました。何も送信していません。再試行してください。",
+  "The memory or model settings changed while the answer was being prepared. Nothing more was sent.": "回答準備中にメモリまたはモデル設定が変更されました。追加の送信は行いませんでした。",
+  "Another model would receive the message. Nothing more was sent.": "別のモデルがメッセージを受け取ることになるため、追加の送信を停止しました。",
 } satisfies Record<MessageKey, string>

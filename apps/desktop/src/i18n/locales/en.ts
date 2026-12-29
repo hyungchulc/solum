@@ -2761,5 +2761,12 @@ export const en = {
   "Exports that were cut off earlier are still there, and are not encrypted. Solum cannot tell whose they are. Delete only your own, when no other Solum is writing one: {folders}": "Exports that were cut off earlier are still there, and are not encrypted. Solum cannot tell whose they are. Delete only your own, when no other Solum is writing one: {folders}",
   "Encrypted ones among them: {count}. Each opens only with the passphrase that was set when it was made. Without that, nobody can open it, and Solum cannot either.": "Encrypted ones among them: {count}. Each opens only with the passphrase that was set when it was made. Without that, nobody can open it, and Solum cannot either.",
   "If you count on an encrypted backup, make sure that you have the passphrase that was set when it was made. Without that, nobody can open it, and Solum cannot either.": "If you count on an encrypted backup, make sure that you have the passphrase that was set when it was made. Without that, nobody can open it, and Solum cannot either.",
+  "Memory sources supplied ({count})": "Memory sources supplied ({count})",
+  "These are the memory passages quoted in this answer.": "These are the memory passages quoted in this answer.",
+  "These memory passages were supplied with the request. They do not prove which claims the model used.": "These memory passages were supplied with the request. They do not prove which claims the model used.",
+  "Historical source (live revision not confirmed)": "Historical source (live revision not confirmed)",
+  "The memory changed while the answer was being prepared. Nothing was sent. Try again.": "The memory changed while the answer was being prepared. Nothing was sent. Try again.",
+  "The memory or model settings changed while the answer was being prepared. Nothing more was sent.": "The memory or model settings changed while the answer was being prepared. Nothing more was sent.",
+  "Another model would receive the message. Nothing more was sent.": "Another model would receive the message. Nothing more was sent.",
 } as const
 export type MessageKey = keyof typeof en

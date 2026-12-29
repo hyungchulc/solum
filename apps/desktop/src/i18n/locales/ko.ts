@@ -2763,4 +2763,11 @@ export const ko = {
   "Exports that were cut off earlier are still there, and are not encrypted. Solum cannot tell whose they are. Delete only your own, when no other Solum is writing one: {folders}": "전에 중단된 내보내기가 암호화되지 않은 채 남아 있습니다. 누구의 것인지는 Solum이 알 수 없습니다. 다른 Solum이 쓰는 중이 아닐 때 본인의 것만 삭제하십시오: {folders}",
   "Encrypted ones among them: {count}. Each opens only with the passphrase that was set when it was made. Without that, nobody can open it, and Solum cannot either.": "이 가운데 암호화된 백업: {count}개. 저마다 만들 때 정해져 있던 암호 문구로만 열립니다. 암호 문구가 없으면 아무도 열 수 없고, Solum도 열 수 없습니다.",
   "If you count on an encrypted backup, make sure that you have the passphrase that was set when it was made. Without that, nobody can open it, and Solum cannot either.": "암호화된 백업을 남겨 두고 쓰려면 그 백업을 만들 때 정해져 있던 암호 문구가 있는지 확인하십시오. 암호 문구가 없으면 아무도 열 수 없고, Solum도 열 수 없습니다.",
+  "Memory sources supplied ({count})": "제공된 메모리 출처 ({count}개)",
+  "These are the memory passages quoted in this answer.": "이 답변에서 인용된 메모리 내용입니다.",
+  "These memory passages were supplied with the request. They do not prove which claims the model used.": "요청과 함께 제공된 메모리 내용입니다. 모델이 어떤 주장에 활용했는지는 확인할 수 없습니다.",
+  "Historical source (live revision not confirmed)": "이전 출처 (현재 버전 확인 불가)",
+  "The memory changed while the answer was being prepared. Nothing was sent. Try again.": "답변을 준비하는 동안 메모리가 변경되었습니다. 아무것도 전송하지 않았습니다. 다시 시도하세요.",
+  "The memory or model settings changed while the answer was being prepared. Nothing more was sent.": "답변을 준비하는 동안 메모리 또는 모델 설정이 변경되었습니다. 추가 전송은 하지 않았습니다.",
+  "Another model would receive the message. Nothing more was sent.": "다른 모델로 메시지가 전송될 수 있어 추가 전송을 중단했습니다.",
 } satisfies Record<MessageKey, string>

@@ -448,11 +448,52 @@ describe("records, uploads and dashboards", () => {
     expect(answer.reply).toContain("Heron");
     expect(answer.contextSnippets.join("\n")).toContain("daily journal");
     expect(answer.generatedDashboard).toBeUndefined();
+    expect(answer.memoryContext.sources.length).toBeGreaterThan(0);
+    expect(answer.memoryContext.sources.every((source:{system:string;instance:string;path:string;line:number})=>
+      source.system===ctx.memoryHub.activeKind&&source.instance===ctx.memoryHub.instance()&&!source.path.startsWith("/")&&source.line>=1)).toBe(true);
+    expect(answer.memoryContext.sources.every((source:{path:string})=>source.path!=="notes.txt")).toBe(true);
+    const reopened=await ok("GET","/api/conversations/"+answer.conversation.id);
+    expect(reopened.turns[0].memoryContext).toEqual(answer.memoryContext);
+
 
     const built = await ok("POST", "/api/chat", { message: "Build a dashboard for #website", modelId: "solum-local" });
+    expect(built.memoryContext).toBeUndefined();
     expect(built.evaluatedDashboard.dashboard.id).toBe(built.generatedDashboard.id);
     expect(built.evaluatedDashboard.widgets.length).toBeGreaterThan(0);
     expect(ctx.db.getDashboard(built.generatedDashboard.id)).toEqual(built.generatedDashboard);
+  });
+
+  it("does not answer from a memory replaced while Home retrieval is pending",async()=>{
+    const adapter=ctx.memoryHub.active, original=adapter.search.bind(adapter);
+    const search=vi.spyOn(adapter,"search").mockImplementationOnce(async(...args)=>{
+      const hits=await original(...args);
+      await ctx.memoryHub.switchSystem("llm-wiki");
+      return hits;
+    });
+    const {status,data}=await call("POST","/api/chat",{message:"daily journal",modelId:"solum-local"});
+    expect(status).toBe(409);
+    expect(data.error).toContain("memory changed");
+    expect((await ok("GET","/api/conversations")).conversations).toHaveLength(0);
+    search.mockRestore();
+  });
+
+  it("refuses changed Home model settings before any fake external dispatch",async()=>{
+    const bin=path.join(workspaceDir,"fake-bin"), called=path.join(workspaceDir,"called");
+    await mkdir(bin);
+    await writeFile(path.join(bin,"claude"),`#!${process.execPath}\nrequire("node:fs").writeFileSync(${JSON.stringify(called)},"sent");`,{mode:0o755});
+    vi.stubEnv("PATH",bin);vi.stubEnv("OLLAMA_HOST","127.0.0.1:1");
+    const adapter=ctx.memoryHub.active, original=adapter.search.bind(adapter);
+    const search=vi.spyOn(adapter,"search").mockImplementationOnce(async(...args)=>{
+      const hits=await original(...args);
+      updateSettings(ctx.db,{models:{defaultProvider:"solum-local"}});
+      return hits;
+    });
+    try{
+      updateSettings(ctx.db,{models:{routingMode:"manual",defaultProvider:"claude"}});
+      const reply=await call("POST","/api/chat",{message:"daily journal",modelId:"claude"});
+      expect(reply.status).not.toBe(200);
+      expect(await readFile(called,"utf8").catch(()=>"")).toBe("");
+    } finally {search.mockRestore();vi.unstubAllEnvs();}
   });
 
   it("sends the key of its own errors along, and none for anyone else's", async () => {

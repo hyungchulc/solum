@@ -9,7 +9,7 @@ import {
   GITHUB, SKILL_FOLDERS, Skills, SkillSources,
   applyRestore, assertNoExchange, cancelRestore, clearBackupLeftovers, CONNECTED_DIRS_KEY, createBackup, encryptBackups, encryptionId, listBackups, PLUGIN_DIRS_KEY, clearStaging, prepareRestore, restoreStatus, stopEncryptingBackups, verifyBackup,
   FOREST_CHOICES, superseded, AgentInbox, checkTunnels, INBOX_KINDS, publicAddress, ForestAgent, ForestError, McpError, McpServers, MCP_TOOL_MODES, ToolRun, type AssistantReply, type ToolStep, answerChat, answerChatFromWeb, answerFromRecords, CAPTION_LIMITS, CONTEXT_LINES, assertExecutionAllowed, AUTO_MODEL, budgetStatus, CaptureStorage, ChannelError, ChannelRuntime, checkMcpServer,
-  ChatQueue, checkSignIn, chosenNow, Conversations, homePolicy, requireHomePolicy, type HomePolicy,
+  ChatQueue, checkSignIn, chosenNow, Conversations, homePolicy, requireHomePolicy, snapshotChatMemory, ChatMemoryChanged, localContextIndices, checkedChatMemoryContext, type HomePolicy, told,
   agentEndpoint, BRIDGE_PORT, bridgeCommand, detectAvailableModels, embedOnDevice, evaluateExecutionGate, generateGrokBotMcpConfig, getDefaultAgentServices,
   getDefaultChannelAdapters, getSettings, Harness, inEnglish, isDashboardRequest, LimitLog, isDay, isPluginKind, LANGUAGES, LOCAL_MODEL, mediaType, MemoryHub, migrateRepriseExport, MODEL_TASKS,
   ModelError, REPORT_PARTS, moveOldSettings, findPlaces, planRemoval, thisComputer, Notices, OneDb, readManifest, reasonOf, Recordings, RecordSearch, RecordTrash, RepriseCaptureController, resetSettings,
@@ -739,13 +739,31 @@ function chosenModel(ctx: SolumContext, modelId: string | undefined, ...allowed:
 async function answerQuestion(ctx: SolumContext, { message, history, attached = [], files = [], modelId, onDevice, web, findings, answered = [], usedFor, because, home }: Question, signal: AbortSignal, check?: QueueCheck) {
   if (home) requireHomePolicy(ctx.db, home);
   const chosen = chosenModel(ctx, modelId, web);
-  // A local-only Home chat uses built-in lexical search or no memory. An arbitrary plugin can run code, and a
-  // configured embedding service may have changed address; neither is needed for a local-only search.
-  const hits = home && onDevice
-    ? isPluginKind(ctx.memoryHub.activeKind) ? [] : await ctx.memoryHub.active.search(message, { limit: 5 })
-    : await ctx.memoryHub.search(message, { limit: 5 });
-  if (home) requireHomePolicy(ctx.db, home);
-  const contextSnippets = [...attached, ...hits.map((hit) => hit.excerpt).filter(Boolean)];
+  const beforeSettings = getSettings(ctx.db);
+  const fingerprint = (settings: typeof beforeSettings) => JSON.stringify([settings.models, settings.memory]);
+  const initialSettings = fingerprint(beforeSettings);
+  const allowedPlugin = () => {
+    const kind = ctx.memoryHub.activeKind, configured = storedPlugins(ctx.db);
+    if (!isPluginKind(kind) || onDevice || home?.localOnly) return false;
+    const id = kind.slice("custom:".length);
+    return Object.hasOwn(configured,id) && configured[id] === ctx.memoryHub.pluginDir(kind)
+      && getSettings(ctx.db).memory.activeSystem === kind;
+  };
+  const memory = home && !isDashboardRequest(message)
+    ? await snapshotChatMemory(ctx.memoryHub,message,allowedPlugin).catch(error=>{
+      if(error instanceof ChatMemoryChanged)throw refuse(409,"The memory changed while the answer was being prepared. Nothing was sent. Try again.");
+      throw error;
+    }) : undefined;
+  // Non-Home use (connected channels etc) retains the existing separate path.
+  const hits = home ? memory?.hits ?? [] : await ctx.memoryHub.search(message,{limit:5});
+  const requireCurrent = () => {
+    if(!home)return;
+    requireHomePolicy(ctx.db,home);
+    if(fingerprint(getSettings(ctx.db))!==initialSettings || memory && !memory.current())
+      throw told(ModelError,"The memory or model settings changed while the answer was being prepared. Nothing more was sent.",undefined,"stopped");
+  };
+  requireCurrent();
+  const contextSnippets = [...attached, ...hits.map(hit=>hit.excerpt).filter(Boolean)];
   const recordStats = {
     total: ctx.db.countRecords(), tasks: ctx.db.countRecords({ type: "task" }), projects: ctx.db.countRecords({ type: "project" }), events: ctx.db.countRecords({ type: "event" }),
   };
@@ -756,8 +774,18 @@ async function answerQuestion(ctx: SolumContext, { message, history, attached = 
       ...(findings ? [{ kind: "tool_answers" as const, names: answered }] : []),
     ],
     modelId: chosen,
-  }, { signal, ...((check || home) && { check: (to) => { if(home) requireHomePolicy(ctx.db,home); check?.([message, ...(history ?? []).map(({ text }) => text), ...contextSnippets], to); } }) });
-  return { ...answer, contextSnippets, recordStats };
+  }, { signal, ...((check || home) && { check: (to) => {
+    requireCurrent();
+    if(home && chosen!==AUTO_MODEL && to.model!==chosen)
+      throw told(ModelError,"Another model would receive the message. Nothing more was sent.",undefined,"stopped");
+    check?.([message, ...(history ?? []).map(({ text }) => text), ...contextSnippets], to);
+  } }) });
+  const memoryContext = memory && !answer.generatedDashboard ? checkedChatMemoryContext({
+    revision:memory.revision,
+    sources:(answer.modelUsed===LOCAL_MODEL?localContextIndices(message,contextSnippets):contextSnippets.map((_,index)=>index))
+      .map(index=>memory.citations[index-attached.length]).filter(Boolean),
+  }):undefined;
+  return { ...answer, contextSnippets, recordStats, ...(memoryContext&&{memoryContext}) };
 }
 
 export interface ChatQuestion extends Question {
@@ -882,16 +910,16 @@ function dropCall({ ctx, params }: RouteCall) {
 }
 
 function finishChat(ctx: SolumContext, { message, modelId, onDevice, conversationId, files }: ChatQuestion, answer: Partial<Awaited<ReturnType<typeof answerQuestion>>> & AssistantReply & { contextSnippets: string[] }, steps: ToolStep[] = [], take?: () => boolean) {
-  const { reply, modelUsed, usage, routing, rules, web, generatedDashboard, contextSnippets } = answer, tools = steps.length ? steps : undefined;
+  const { reply, modelUsed, usage, routing, rules, web, generatedDashboard, contextSnippets, memoryContext } = answer, tools = steps.length ? steps : undefined;
   const conversation = new Conversations(ctx.db).add(conversationId, {
-    message, reply, modelId, modelUsed, routing, rules, web, tools, onDevice, context: contextSnippets, files: files.map(({ id, name }) => ({ id, name })),
+    message, reply, modelId, modelUsed, routing, rules, web, tools, onDevice, context: contextSnippets, ...(memoryContext&&{memoryContext}), files: files.map(({ id, name }) => ({ id, name })),
   }, take);
   if (conversation && !take) ctx.chatQueue.chatChanged(conversation.id, onDevice ? undefined : { modelId });
   // An answer from a service is the best sign of a connection.
   if (!onDevice && modelUsed !== LOCAL_MODEL && !modelUsed.startsWith("ollama/")) ctx.chatQueue.hint();
   if (!conversation) throw refuse(409, "This chat was deleted while Solum was answering.");
   bringToForest(ctx);
-  if (!generatedDashboard) return { reply, modelUsed, usage, routing, rules, web, tools, contextSnippets, conversation };
+  if (!generatedDashboard) return { reply, modelUsed, usage, routing, rules, web, tools, contextSnippets, ...(memoryContext&&{memoryContext}), conversation };
   const saved = ctx.db.createDashboard(generatedDashboard);
   return {
     reply, modelUsed, contextSnippets, conversation,

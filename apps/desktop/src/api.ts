@@ -156,6 +156,7 @@ interface Reply {
   reply:string
   modelUsed:string
   contextSnippets:string[]
+  memoryContext?:ConversationTurn['memoryContext']
   rules?:number[]
   web?:ConversationTurn['web']
   tools?:ToolStep[]

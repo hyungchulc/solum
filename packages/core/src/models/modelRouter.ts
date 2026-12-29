@@ -54,6 +54,18 @@ export interface AssistantReply {
   generatedDashboard?: LiveDashboardSpec;
 }
 
+/** First occurrence of each trimmed snippet, ranked exactly as Solum Local quotes it. */
+export function localContextIndices(message:string,contextSnippets:readonly string[]):number[] {
+  const words=new Set(message.toLowerCase().match(/[\p{L}\p{N}]+/gu));
+  const seen=new Set<string>();
+  return contextSnippets.flatMap((value,index)=>{
+    const text=value.trim();
+    if(!text||seen.has(text))return [];
+    seen.add(text);
+    return [{index,score:[...words].filter(word=>text.toLowerCase().includes(word)).length}];
+  }).sort((a,b)=>b.score-a.score).slice(0,4).map(({index})=>index);
+}
+
 /** `send` takes it to the model. Solum Local needs none. */
 export async function generateAssistantReply(input: AssistantRequest, send?: (request: ModelRequest) => Promise<ModelAnswer>): Promise<AssistantReply> {
   const { message, contextSnippets, recordStats, history = [] } = input;
@@ -69,13 +81,10 @@ export async function generateAssistantReply(input: AssistantRequest, send?: (re
     const generatedDashboard = dashboard(message);
     return { reply: `Created “${generatedDashboard.title}” with live One DB queries.`, modelUsed, generatedDashboard };
   }
-  const words = new Set(message.toLowerCase().match(/[\p{L}\p{N}]+/gu));
-  const snippets = [...new Set(contextSnippets.map(value => value.trim()).filter(Boolean))]
-    .map(text => ({ text, score: [...words].filter(word => text.toLowerCase().includes(word)).length }))
-    .sort((a, b) => b.score - a.score).slice(0, 4);
+  const snippets = localContextIndices(message,contextSnippets).map(index=>contextSnippets[index]!.trim());
   const { total, tasks, projects, events } = recordStats;
   const reply = snippets.length
-    ? ["From your workspace", "", ...snippets.map(item => "- " + item.text)].join("\n")
+    ? ["From your workspace", "", ...snippets.map(text => "- " + text)].join("\n")
     : `I couldn’t find supporting notes for that question. One DB has ${total} records, including ${tasks} tasks, ${projects} projects and ${events} events. Try a project name or a tag.`;
   return { reply, modelUsed };
 }

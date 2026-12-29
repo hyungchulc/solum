@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { checkedChatMemoryContext, decodeChatMemoryContext, type ChatMemoryContext } from "../models/chatMemory.js";
 import type { ChatWeb } from "../models/chatSources.js";
 import type { ToolStep } from "../models/chatTools.js";
 import type { Routing } from "../models/routing.js";
@@ -93,6 +94,8 @@ export interface ConversationTurn {
   /** The tools that were used for it, also when the user declined them. */
   tools?: ToolStep[];
   context: string[];
+  /** Validated memory contexts supplied to this answer or quoted by Solum Local. */
+  memoryContext?: ChatMemoryContext;
   /** Those of an imported message have no `id`, because only their names came along. */
   files: { id: string; name: string }[];
   /** It was said in another app. */
@@ -116,6 +119,7 @@ export class Conversations {
     addColumn(db, "conversation_turns", "rules", "TEXT");
     addColumn(db, "conversation_turns", "web", "TEXT");
     addColumn(db, "conversation_turns", "tools", "TEXT");
+    addColumn(db, "conversation_turns", "memory_context", "TEXT");
     // Which forest has it.
     addColumn(db, "conversation_turns", "forest", "TEXT");
     addColumn(db, "conversation_turns", "imported", "INTEGER NOT NULL DEFAULT 0");
@@ -227,10 +231,11 @@ export class Conversations {
       const conversation = take ? this.db.sqlite.prepare("UPDATE conversations SET updated_at = ? WHERE id = ?").run(at, id!).changes ? id! : null
         : this.touch(id, turn.message, modelId, turn.onDevice);
       if (conversation === null) return null;
-      this.db.sqlite.prepare(`INSERT INTO conversation_turns (conversation_id, message, reply, model_used, on_device, routing, context, files, created_at, rules, web, tools)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(conversation, turn.message, turn.reply, turn.modelUsed, onDevice,
+      this.db.sqlite.prepare(`INSERT INTO conversation_turns (conversation_id, message, reply, model_used, on_device, routing, context, files, created_at, rules, web, tools, memory_context)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(conversation, turn.message, turn.reply, turn.modelUsed, onDevice,
         turn.routing ? JSON.stringify(turn.routing) : null, JSON.stringify(turn.context), JSON.stringify(turn.files), at,
-        turn.rules ? JSON.stringify(turn.rules) : null, turn.web ? JSON.stringify(turn.web) : null, turn.tools ? JSON.stringify(turn.tools) : null);
+        turn.rules ? JSON.stringify(turn.rules) : null, turn.web ? JSON.stringify(turn.web) : null, turn.tools ? JSON.stringify(turn.tools) : null,
+        turn.memoryContext ? JSON.stringify(checkedChatMemoryContext(turn.memoryContext) ?? null) : null);
       return this.get(conversation);
     });
   }
@@ -279,13 +284,17 @@ const toConversation = (row: Row): Conversation => ({
   onDevice: row.on_device === 1, ...(row.forest === 1 && { forest: true }), ...(row.unsent === 1 && { unsent: true }), ...(row.imported_from !== null && { importedFrom: row.imported_from as ChatOrigin }), createdAt: row.created_at as string, updatedAt: row.updated_at as string,
 });
 
-const toTurn = (row: Row): ConversationTurn => ({
+const toTurn = (row: Row): ConversationTurn => {
+  const memoryContext=decodeChatMemoryContext(row.memory_context);
+  return ({
   message: row.message as string, reply: row.reply as string, modelUsed: row.model_used as string, onDevice: row.on_device === 1,
   ...(row.routing !== null && { routing: JSON.parse(row.routing as string) as Routing }),
   ...(row.rules !== null && { rules: JSON.parse(row.rules as string) as number[] }),
   ...(row.web !== null && { web: JSON.parse(row.web as string) as ChatWeb }),
   ...(row.tools !== null && { tools: JSON.parse(row.tools as string) as ToolStep[] }),
+  ...(memoryContext && {memoryContext}),
   context: JSON.parse(row.context as string) as string[], files: JSON.parse(row.files as string) as ConversationTurn["files"],
   ...(row.imported === 1 && { imported: true }),
   createdAt: row.created_at as string,
-});
+  });
+};
