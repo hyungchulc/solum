@@ -21,7 +21,7 @@ const basics = {
 } as const satisfies Record<string, { title: MessageKey; text: readonly MessageKey[] }>
 
 const views = {
-  Home: 'Write a message and press Enter. The model that is picked below it answers, with the notes and records that fit. Chats are saved, and you can rename, pin and search them. Ask for a dashboard, and it appears in the inspector.',
+  Home: 'Write a message and press Enter. The model that is picked below it answers, with the notes and records that fit. Chats are saved, and you can rename, pin and search them. Ask for a dashboard, and it appears in the inspector. The inspector also shows live activity: which model or agent is working, on what task, and whether it is running, waiting, done or failed. Projects in progress are listed together when more than one is under way.',
   Search: 'Search finds records by their words, on this computer. “Ask” lets a model write an answer from the records that are found, and names them as its sources. Mark a record with the star to find it under Bookmarks.',
   'One DB': 'Tasks, events, notes, projects and captures are records in one place. Look at them as a table, a board, a gallery, a calendar or a dashboard, and save a view with its filters. Deleted records go to the trash, and a record can go back to an earlier version.',
   Memory: 'Memory is a set of Markdown pages that models get when they fit a question. Read and edit the pages here, follow their links, and approve or reject the pages that are proposed. Further down, you can connect another folder, add a plugin or change the memory in use.',

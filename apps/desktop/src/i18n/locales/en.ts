@@ -2904,5 +2904,19 @@ export const en = {
   "Stale choice: this memory folder leads to another place than when you looked. Nothing was exported. Look at the list again.": "Stale choice: this memory folder leads to another place than when you looked. Nothing was exported. Look at the list again.",
   "Exports that were cut off earlier are still there, and are not encrypted. Solum cannot tell whose they are. Delete only your own, when no other Solum is writing one: {folders}": "Exports that were cut off earlier are still there, and are not encrypted. Solum cannot tell whose they are. Delete only your own, when no other Solum is writing one: {folders}",
   "Encrypted ones among them: {count}. Each opens only with the passphrase that was set when it was made. Without that, nobody can open it, and Solum cannot either.": "Encrypted ones among them: {count}. Each opens only with the passphrase that was set when it was made. Without that, nobody can open it, and Solum cannot either.",
-  "If you count on an encrypted backup, make sure that you have the passphrase that was set when it was made. Without that, nobody can open it, and Solum cannot either.": "If you count on an encrypted backup, make sure that you have the passphrase that was set when it was made. Without that, nobody can open it, and Solum cannot either.",} as const
+  "If you count on an encrypted backup, make sure that you have the passphrase that was set when it was made. Without that, nobody can open it, and Solum cannot either.": "If you count on an encrypted backup, make sure that you have the passphrase that was set when it was made. Without that, nobody can open it, and Solum cannot either.",  "Write a message and press Enter. The model that is picked below it answers, with the notes and records that fit. Chats are saved, and you can rename, pin and search them. Ask for a dashboard, and it appears in the inspector. The inspector also shows live activity: which model or agent is working, on what task, and whether it is running, waiting, done or failed. Projects in progress are listed together when more than one is under way.": "Write a message and press Enter. The model that is picked below it answers, with the notes and records that fit. Chats are saved, and you can rename, pin and search them. Ask for a dashboard, and it appears in the inspector. The inspector also shows live activity: which model or agent is working, on what task, and whether it is running, waiting, done or failed. Projects in progress are listed together when more than one is under way.",
+  "Live activity": "Live activity",
+  "No agents are currently running.": "No agents are currently running.",
+  "Start a chat, a job or a task for an agent, and it shows up here with the model, the task and the status.": "Start a chat, a job or a task for an agent, and it shows up here with the model, the task and the status.",
+  "Not in a project": "Not in a project",
+  "Projects in progress": "Projects in progress",
+  "Matched by name in the task": "Matched by name in the task",
+  "Project in progress": "Project in progress",
+  "Just finished": "Just finished",
+  "Running": "Running",
+  "{count} running": "{count} running",
+  "{count} waiting": "{count} waiting",
+  "{running} running, {waiting} waiting": "{running} running, {waiting} waiting",
+  "Open live activity": "Open live activity",
+} as const
 export type MessageKey = keyof typeof en
