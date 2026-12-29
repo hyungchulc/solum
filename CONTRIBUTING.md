@@ -76,3 +76,7 @@ Do not open a public issue with exploit details. Use the repository's private se
 ## Release hygiene
 
 Before the repository becomes public, the checklist in [`docs/release-checklist.md`](docs/release-checklist.md) covers history scanning, screenshots, documentation and owner sign-off.
+
+## Review flow (#218)
+
+The merge queue is observe-only. See [`docs/review-flow.md`](docs/review-flow.md). It cannot change branches, labels or comments, or merge. All PRs require green **CI required**, exact-current-head FINAL from every participating reviewer including independent review, no unresolved HOLD, and current-main integration verification before an authorized manual merge. Neither green CI nor observer output grants merge approval.
