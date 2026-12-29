@@ -329,6 +329,7 @@ export const ko = {
   "Ask {assistant}": "{assistant}에게 질문하기",
   "Go to a view, record, or memory page…": "보기, 기록, 메모리 페이지로 이동…",
   "Search views, records, memory, and commands…": "보기, 기록, 메모리, 명령 검색…",
+  "The shared draft changed. Review it before sending.": "공유 초안이 변경되었습니다. 전송 전에 확인하세요.",
   "The draft changed in another window. Choose which version to keep.": "다른 창에서 초안이 변경되었습니다. 어떤 버전을 유지할지 선택하세요.",
   "Keep this draft": "이 초안 유지",
   "Use shared draft": "공유 초안 사용",

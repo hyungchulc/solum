@@ -329,6 +329,7 @@ export const ja = {
   "Ask {assistant}": "{assistant} に聞く",
   "Go to a view, record, or memory page…": "ビュー、記録、メモリページへ移動…",
   "Search views, records, memory, and commands…": "ビュー、記録、メモリ、コマンドを検索…",
+  "The shared draft changed. Review it before sending.": "共有の下書きが変更されました。送信前に確認してください。",
   "The draft changed in another window. Choose which version to keep.": "別のウィンドウで下書きが変更されました。保持するバージョンを選択してください。",
   "Keep this draft": "この下書きを保持",
   "Use shared draft": "共有下書きを使用",

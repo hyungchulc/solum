@@ -327,6 +327,7 @@ export const en = {
   "Ask {assistant}": "Ask {assistant}",
   "Go to a view, record, or memory page…": "Go to a view, record, or memory page…",
   "Search views, records, memory, and commands…": "Search views, records, memory, and commands…",
+  "The shared draft changed. Review it before sending.": "The shared draft changed. Review it before sending.",
   "The draft changed in another window. Choose which version to keep.": "The draft changed in another window. Choose which version to keep.",
   "Keep this draft": "Keep this draft",
   "Use shared draft": "Use shared draft",

@@ -5,12 +5,14 @@ import {useI18n} from '../i18n'
 import {nativeTimelineWindow} from '../nativeTimelineWindow'
 import {AllowCall,alwaysOf,ToolsUsed,type Decision} from './ChatTools'
 import {Markdown} from './Markdown'
+import {AssistantAvatar,type Identity} from './AssistantIdentity'
+import {RecordContextSources} from './RecordContextSources'
 import {errorMessage} from './ui'
 
 /** Presentation only. Both Home and Timeline edit the same daemon-owned
  * revisioned draft and read the same conversation. No automatic submit,
  * local storage, conversation creation, or prompt handoff. */
-export function TimelineConversation({workspaceKey,onExpandHome,nativeOverlay,beforeClose}:{workspaceKey:string;onExpandHome:()=>void|Promise<void>;nativeOverlay:boolean;beforeClose:RefObject<(()=>Promise<boolean>)|undefined>}) {
+export function TimelineConversation({workspaceKey,onExpandHome,nativeOverlay,beforeClose,identity}:{workspaceKey:string;onExpandHome:()=>void|Promise<void>;nativeOverlay:boolean;beforeClose:RefObject<(()=>Promise<boolean>)|undefined>;identity?:Identity}) {
   const api=useApi(),{t}=useI18n(),canonical=useCanonicalHome(workspaceKey)
   const {snapshot,draft,ready,conflict,saving,error,editDraft,flush,refresh,retryLocal,useRemote}=canonical
   const [pending,setPending]=useState(false),[sending,setSending]=useState(false),[failure,setFailure]=useState('')
@@ -57,11 +59,16 @@ export function TimelineConversation({workspaceKey,onExpandHome,nativeOverlay,be
   }
   const send=async()=>{
     if(submitting.current||!ready||conflict||snapshot?.active||snapshot?.queue.length||!draft.value.trim())return
+    const clicked={value:draft.value.trim(),modelId:draft.modelId,attachmentIds:[...draft.attachmentIds],onDevice:draft.onDevice||snapshot?.conversation?.onDevice===true}
     submitting.current=true;setSending(true);setFailure('')
     try {
       const accepted=await flush()
-      if(!accepted||!accepted.value.trim())return
-      await api.askHome({message:accepted.value,attachmentIds:accepted.attachmentIds,onDevice:accepted.onDevice,expectedRevision:accepted.revision})
+      if(!accepted)return
+      // A remote window may have edited the shared draft while our CAS was
+      // in flight. Never submit a model/message/files different from the click.
+      if(accepted.value.trim()!==clicked.value||accepted.modelId!==clicked.modelId||JSON.stringify(accepted.attachmentIds)!==JSON.stringify(clicked.attachmentIds)){setFailure(t('The shared draft changed. Review it before sending.'));return}
+      if(accepted.onDevice!==clicked.onDevice){setFailure(t('Home chat privacy settings changed. Nothing more was sent. Check Settings and try again.'));return}
+      await api.askHome({message:accepted.value,modelId:accepted.modelId,attachmentIds:accepted.attachmentIds,onDevice:accepted.onDevice,expectedRevision:accepted.revision})
     }catch(problem){if(alive.current)setFailure(errorMessage(problem))}
     finally{if(alive.current){await refresh();if(alive.current)setSending(false)}submitting.current=false}
   }
@@ -71,24 +78,25 @@ export function TimelineConversation({workspaceKey,onExpandHome,nativeOverlay,be
     void action(()=>api.decideHomeCall(waiting.id,choice!==false,...alwaysOf(waiting,choice)))
   }
   return <section className="timeline-conversation" data-timeline-conversation aria-label={t('Home')}>
-    <header className="timeline-conversation-header"><strong>{t('Home')}</strong><button className="btn" type="button" onClick={()=>void expand()}>{t('Home')} <kbd>⌘↵</kbd></button></header>
+    <header className="timeline-conversation-header"><strong className="flex items-center gap-2"><AssistantAvatar icon={identity?.assistantIcon} size={20}/><span dir="auto">{identity?.assistantName||t('Home')}</span></strong><button className="btn" type="button" onClick={()=>void expand()}>{t('Home')} <kbd>⌘↵</kbd></button></header>
     <div className="timeline-conversation-log" role="log" aria-label={t('Home')}>
       {!ready&&<p role="status">{t('Loading…')}</p>}
       {snapshot?.turns.map((turn,index)=><div key={turn.createdAt+':'+index} className="timeline-conversation-turn">
         <p className="message-user whitespace-pre-wrap">{turn.message}</p>
-        <article className="message-assistant"><p className="muted">{turn.modelUsed}</p><Markdown text={turn.reply}/>{!!turn.tools?.length&&<ToolsUsed steps={turn.tools}/>}</article>
+        <article className="message-assistant"><p className="muted">{turn.modelUsed}</p><Markdown text={turn.reply}/>{turn.recordContext&&<RecordContextSources context={turn.recordContext}/>} {!!turn.tools?.length&&<ToolsUsed steps={turn.tools}/>}</article>
       </div>)}
       {snapshot?.queue.map(item=><p key={item.id} className="muted">{t('Waiting')}: {item.message}</p>)}
       {snapshot?.active&&<div><p className="message-user whitespace-pre-wrap">{snapshot.active.message}</p><p role="status">{t(snapshot.active.phase==='waiting'?'Waiting for your approval':snapshot.active.phase==='interrupted'?'Interrupted':snapshot.active.phase==='cancelling'?'Stopping…':'Running…')}</p>
-        {waiting&&<AllowCall call={waiting} model={snapshot.conversation?.modelId??t('Home')} busy={pending} decide={decide}/>}
+        {!!snapshot.active.tools?.length&&<ToolsUsed steps={snapshot.active.tools}/>}
+        {waiting&&<AllowCall call={waiting} model={snapshot.active.modelId??snapshot.conversation?.modelId??t('Home')} busy={pending} decide={decide}/>}
         {!waiting&&snapshot.active.phase!=='interrupted'&&<button type="button" className="btn" disabled={pending||snapshot.active.phase==='cancelling'} onClick={()=>void action(()=>api.cancelHome(snapshot.active!.id))}>{t('Stop')}</button>}
       </div>}
     </div>
     <form className="timeline-conversation-compose" onSubmit={event=>{event.preventDefault();void send()}}>
       {conflict&&<div role="alert"><p>{t('The draft changed in another window. Choose which version to keep.')}</p><button className="btn" type="button" disabled={saving} onClick={()=>void retryLocal()}>{t('Keep this draft')}</button><button className="btn" type="button" disabled={saving} onClick={()=>void useRemote()}>{t('Use shared draft')}</button></div>}
       {!!draft.attachmentIds.length&&<p className="muted">{t('Files: {count}',{count:draft.attachmentIds.length})} {draft.attachments.map(item=>item.name).join(' · ')}</p>}
-      <textarea className="field" rows={3} maxLength={16000} aria-label={t('Message Solum')} placeholder={t('Ask Solum anything…')} disabled={!ready||pending||sending} value={draft.value} onChange={event=>editDraft({value:event.target.value})}/>
-      <div className="actions"><label><input type="checkbox" checked={draft.onDevice||snapshot?.conversation?.onDevice===true} disabled={!ready||pending||sending||snapshot?.conversation?.onDevice===true} onChange={event=>editDraft({onDevice:event.target.checked})}/> {t('Only on this computer')}</label>
+      <textarea className="field" rows={3} maxLength={16000} aria-label={identity?.assistantName?t('Message {assistant}',{assistant:identity.assistantName}):t('Message Solum')} placeholder={identity?.assistantName?t('Ask {assistant} anything…',{assistant:identity.assistantName}):t('Ask Solum anything…')} disabled={!ready||pending||sending} value={draft.value} onChange={event=>editDraft({value:event.target.value})}/>
+      <div className="actions"><span className="muted" title={t('Chat model')}>{t('Chat model')}: {draft.modelId==='auto'?t('Auto'):draft.modelId??t('Default model')}</span><label><input type="checkbox" checked={draft.onDevice||snapshot?.conversation?.onDevice===true} disabled={!ready||pending||sending||snapshot?.conversation?.onDevice===true} onChange={event=>editDraft({onDevice:event.target.checked})}/> {t('Only on this computer')}</label>
         <button type="submit" className="btn primary" disabled={!ready||pending||sending||conflict||!!snapshot?.active||!!snapshot?.queue.length||!draft.value.trim()}>{t('Ask')}</button>
       </div>
       {saving&&<span role="status" className="muted">{t('Saving…')}</span>}

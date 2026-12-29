@@ -577,6 +577,12 @@ fn canonical_timeline_request(request: &NativeRequest) -> bool {
                         .all(|v| v.as_str().is_some_and(transport::valid_request_id))
             })
     };
+    let model_id = |key: &str| {
+        fields
+            .get(key)
+            .and_then(|v| v.as_str())
+            .is_some_and(|s| !s.is_empty() && s.len() <= 256 && !s.chars().any(char::is_control))
+    };
     let boolean = |key: &str| fields.get(key).is_some_and(|v| v.is_boolean());
     let optional = |key: &str, checked: bool| !fields.contains_key(key) || checked;
     match (request.method.as_str(), request.path.as_str()) {
@@ -585,16 +591,20 @@ fn canonical_timeline_request(request: &NativeRequest) -> bool {
                 && text("value", 64 * 1024)
                 && boolean("onDevice")
                 && optional("attachmentIds", ids("attachmentIds"))
+                && optional(
+                    "modelId",
+                    fields.get("modelId").is_some_and(|v| v.is_null()) || model_id("modelId"),
+                )
                 && fields.keys().all(|k| {
                     matches!(
                         k.as_str(),
-                        "value" | "onDevice" | "attachmentIds" | "expectedRevision"
+                        "value" | "onDevice" | "attachmentIds" | "expectedRevision" | "modelId"
                     )
                 })
         }
         ("POST", "/api/home/ask") => {
             revision() && text("message",64*1024) && fields["message"].as_str().is_some_and(|s|!s.trim().is_empty())
-            && ids("attachmentIds") && optional("onDevice",boolean("onDevice")) && optional("modelId",text("modelId",256))
+            && ids("attachmentIds") && optional("onDevice",boolean("onDevice")) && optional("modelId",model_id("modelId"))
             // The compact composer offers no extra web/tool grant or arbitrary source ID.
             && fields.keys().all(|k|matches!(k.as_str(),"message"|"attachmentIds"|"onDevice"|"modelId"|"expectedRevision"))
         }
@@ -1260,6 +1270,23 @@ mod timeline_scope_tests {
             r#"{"value":"fixture","onDevice":true,"attachmentIds":[],"expectedRevision":0}"#.into(),
         );
         assert!(timeline_request(&request));
+        request.body = Some(
+            r#"{"value":"fixture","onDevice":true,"expectedRevision":0,"modelId":"auto"}"#.into(),
+        );
+        assert!(timeline_request(&request));
+        request.body = Some(
+            r#"{"value":"fixture","onDevice":true,"expectedRevision":0,"modelId":null}"#.into(),
+        );
+        assert!(timeline_request(&request));
+        for bad in [
+            r#"{"value":"fixture","onDevice":true,"expectedRevision":0,"modelId":5}"#,
+            r#"{"value":"fixture","onDevice":true,"expectedRevision":0,"modelId":{"id":"auto"}}"#,
+            r#"{"value":"fixture","onDevice":true,"expectedRevision":0,"modelId":""}"#,
+            r#"{"value":"fixture","onDevice":true,"expectedRevision":0,"selection":{"modelId":"auto"}}"#,
+        ] {
+            request.body = Some(bad.into());
+            assert!(!timeline_request(&request));
+        }
         request.body = Some(
             r#"{"value":"fixture","onDevice":true,"expectedRevision":0,"workspaceKey":"other"}"#
                 .into(),
