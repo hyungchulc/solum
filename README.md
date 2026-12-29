@@ -280,7 +280,7 @@ node packages/daemon/dist/mcpStdio.js
 
 ## System notifications
 
-The installed Tauri desktop app can optionally show an operating-system notification when new notices arrive while Solum is open. In Settings → General, enable **System notifications on this device** and grant permission if requested. This is off by default and device-local (not included in database backups or writable through an agent's settings API). The OS sees only a generic message, never the notice's job, memory path, author, cost, or summary. Existing notices and notices accumulated before enabling are still in the bell, not sent to the OS. Browser-only development mode has no system-notification switch. Delivery depends on installed-app and operating-system permission settings; the in-app bell always works independently.
+The installed Tauri desktop app can optionally show an operating-system notification when new notices arrive while Solum is open. In Settings → General, enable **System notifications on this device** and grant permission if requested. This is off by default and device-local (not included in database backups or writable through an agent's settings API). The OS sees only a generic message, never the notice's job, memory path, author, cost, or summary. Existing notices and notices accumulated before enabling are still in the bell, not sent to the OS. Clicking the system notification brings Solum to the front and opens the notices list, where the notice leads to its own view; the notification itself still carries no notice content. Browser-only development mode has no system-notification switch. Delivery depends on installed-app and operating-system permission settings; the in-app bell always works independently.
 
 ## Troubleshooting: `solum doctor`
 

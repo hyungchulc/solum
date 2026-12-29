@@ -360,6 +360,15 @@ describe('HIG design contracts', () => {
     expect(source('./components/RecordingBar.tsx')).toContain('data-tauri-drag-region="false"')
     expect(source('./App.tsx')).toContain('pt-9')
   })
+
+  it('lets a clicked system notification bring the main window forward', () => {
+    const capability = JSON.parse(source('../src-tauri/capabilities/default.json'))
+    // Clicking a notice in the OS brings Solum forward, even when closing the window hid it (#77).
+    for (const permission of ['core:window:allow-show', 'core:window:allow-unminimize', 'core:window:allow-set-focus']) {
+      expect(capability.permissions).toContain(permission)
+    }
+    expect(source('./components/NoticeCenter.tsx')).toContain('nativeNotices.onTap(')
+  })
 })
 
 const record: OneDbRecord = { id: 'task-1', type: 'task', title: 'Plan the launch', body: 'Review the checklist', status: 'todo', priority: 'medium', tags: ['launch'], properties: {}, provenance: 'user_direct', attachments: [], createdAt: '2026-12-01T10:00:00Z', updatedAt: '2026-12-01T10:00:00Z' }
