@@ -217,6 +217,7 @@ export function SettingsModal({ data, initialTab = 'general', close, onSettings,
           <Row label={t('Accent color')}><div className="accent-picker" role="group" aria-label={t('Accent color')}>
             {accentColors.map(accent => <button type="button" key={accent} className="accent-swatch" data-accent={accent} title={t((accent[0].toUpperCase()+accent.slice(1)) as MessageKey)} aria-label={t((accent[0].toUpperCase()+accent.slice(1)) as MessageKey)} aria-pressed={settings.appearance.accent === accent} onClick={() => change('appearance','accent',accent)}/>)}</div></Row>
           {field('appearance','density','Interface density',options([['compact','Compact'],['comfortable','Comfortable'],['spacious','Spacious']]))}
+          {field('appearance','textSize','Text size',options([['default','Default'],['large','Large'],['larger','Extra large']]))}
         </Group>
         <Group title={t('Layout')} hint={t('Saved for the next workspace launch.')}>
           {field('appearance','sidebarDefaultOpen','Open sidebar by default')}{field('appearance','inspectorDefaultOpen','Open inspector by default')}
