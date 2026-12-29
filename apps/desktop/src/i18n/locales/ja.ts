@@ -1589,7 +1589,7 @@ export const ja = {
   "Meeting automation": "会議の自動化",
   "Automatic summary after recording": "録音後に自動要約",
   "Local sentence extraction": "ローカルで文を抽出",
-  "Only for completed Solum recordings with a verified on-device transcript. No model receives the transcript. This does not enable recording or transcription.": "完了した Solum の録音に検証済みのオンデバイス文字起こしがある場合にのみ実行します。モデルに文字起こしを送信しません。録音や文字起こしを有効にはしません。",
+  "Only for completed Solum recordings with a verified on-device transcript. No model receives the transcript. Native automatic transcription is not connected in this build yet.": "完了した Solum の録音に検証済みのオンデバイス文字起こしがある場合にのみ実行します。モデルに文字起こしを送信しません。このビルドではネイティブの自動文字起こしはまだ接続されていません。",
   "Automatic summary waits for a verified local transcript.": "自動要約は検証済みのローカル文字起こしを待っています。",
   "Waiting for the local transcription result.": "ローカル文字起こしの結果を待っています。",
   "A local automatic summary was saved.": "ローカル自動要約を保存しました。",

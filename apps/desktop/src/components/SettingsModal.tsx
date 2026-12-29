@@ -328,7 +328,7 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
           {field('privacy','homeWebSearch','Allow automatic web search in Home',undefined,'Claude and Codex can look up what your message needs. No web search when Home chats stay on this computer.')}
         </Group>
         <Group title={t('Meeting automation')}>
-          {field('privacy','meetingAutoSummary','Automatic summary after recording',options([['off','Off'],['solum-local','Local sentence extraction']]),'Only for completed Solum recordings with a verified on-device transcript. No model receives the transcript. This does not enable recording or transcription.') }
+          {field('privacy','meetingAutoSummary','Automatic summary after recording',options([['off','Off'],['solum-local','Local sentence extraction']]),'Only for completed Solum recordings with a verified on-device transcript. No model receives the transcript. Native automatic transcription is not connected in this build yet.') }
         </Group>
         <Group title={t('Execution policy')} hint={t('Structural provenance always controls execution. External content and agents cannot gain execution authority by changing these preferences.')}>
           {field('privacy','gateStrictness','Execution Gate strictness',options([['standard','Standard'],['strict','Strict']]),'For agents that are connected through MCP. Standard is how it has worked so far. Strict lets them read, and propose changes to memory. They cannot add records, run jobs or change how Solum looks. It does not hold back other programs on this computer.')}

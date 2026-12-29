@@ -7,6 +7,7 @@ import { OneDb } from "../db/oneDb.js";
 import { GENERATION_KEY } from "../db/workspaceKey.js";
 import { updateSettings } from "../settings/settings.js";
 import { MemoryHub } from "../memory/memoryHub.js";
+import { setSafeMode } from "../recovery/recovery.js";
 import { Notices } from "../notices.js";
 import { Recordings } from "./recordings.js";
 import { MeetingCompletion } from "./meetingCompletion.js";
@@ -129,4 +130,14 @@ it("only one concurrent native claim wins and off/on during file verification wi
     updateSettings(other,{privacy:{meetingAutoSummary:"off"}});enable();
     expect(await pending).toBeNull();expect(service.status(two.id)?.state).toBe("cancelled");
   }finally{other.close();}
+});
+
+
+it("Safe Mode blocks pending local completion and does not revive it afterward",async()=>{
+  enable();const record=stopOwned(),ticket=await claim(record.id);
+  setSafeMode(dir,true);
+  expect(new MeetingCompletion(db).complete(ticket,terminal,true)?.state).toBe("cancelled");
+  setSafeMode(dir,false);
+  expect(new MeetingCompletion(db).complete(ticket,terminal,true)?.state).toBe("cancelled");
+  expect(new MeetingCompletion(db).notices()).toEqual([]);
 });

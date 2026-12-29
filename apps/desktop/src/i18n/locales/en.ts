@@ -1587,7 +1587,7 @@ export const en = {
   "Meeting automation": "Meeting automation",
   "Automatic summary after recording": "Automatic summary after recording",
   "Local sentence extraction": "Local sentence extraction",
-  "Only for completed Solum recordings with a verified on-device transcript. No model receives the transcript. This does not enable recording or transcription.": "Only for completed Solum recordings with a verified on-device transcript. No model receives the transcript. This does not enable recording or transcription.",
+  "Only for completed Solum recordings with a verified on-device transcript. No model receives the transcript. Native automatic transcription is not connected in this build yet.": "Only for completed Solum recordings with a verified on-device transcript. No model receives the transcript. Native automatic transcription is not connected in this build yet.",
   "Automatic summary waits for a verified local transcript.": "Automatic summary waits for a verified local transcript.",
   "Waiting for the local transcription result.": "Waiting for the local transcription result.",
   "A local automatic summary was saved.": "A local automatic summary was saved.",
