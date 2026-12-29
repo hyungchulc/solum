@@ -534,3 +534,40 @@ it("retains readable exclusions and defaults when a newer alias is unparseable, 
     } finally { db.close(); }
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
+
+it("does not let a timezone-less timestamp void a legacy protected exclusion", async () => {
+  const { DatabaseSync } = await import("node:sqlite");
+  const { getSettings, moveOldSettings } = await import("../settings/settings.js");
+  const root = mkdtempSync(join(tmpdir(), "solum-legacy-exclusions-no-zone-"));
+  try {
+    const raw = new DatabaseSync(join(root, "solum.db"));
+    raw.exec("CREATE TABLE settings(section TEXT,value_json TEXT); CREATE TABLE internal_preferences(key TEXT,value TEXT,updated_at TEXT)");
+    const insert = raw.prepare("INSERT INTO internal_preferences VALUES (?,?,?)");
+    const rules = (apps: string[]) => JSON.stringify({ excludeApps: apps, excludeNotifications: { apps: [], keywords: [] } });
+    insert.run("security.exclusionRules", rules(["Protected App"]), "2026-12-27T00:00:00Z");
+    insert.run("security.exclusionRules", rules([]), "2026-12-29T00:00:00");
+    raw.close();
+    const db = new OneDb({ workspaceDir: root });
+    try { moveOldSettings(db); expect(getSettings(db).privacy.excludeApps).toEqual(["Protected App"]); }
+    finally { db.close(); }
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+it("rejects normalized impossible dates and honors a genuinely newer zoned leap-day choice", async () => {
+  const { DatabaseSync } = await import("node:sqlite");
+  const { getSettings, moveOldSettings } = await import("../settings/settings.js");
+  for (const [newTime, expected] of [["2027-02-30T00:00:00Z", ["Protected App"]], ["2028-02-29T02:00:00+01:00", []]] as const) {
+    const root = mkdtempSync(join(tmpdir(), "solum-legacy-exclusions-date-"));
+    try {
+      const raw = new DatabaseSync(join(root, "solum.db"));
+      raw.exec("CREATE TABLE settings(key TEXT,value TEXT,updated_at TEXT)");
+      const insert = raw.prepare("INSERT INTO settings VALUES (?,?,?)");
+      insert.run("privacy.excludeApps", JSON.stringify(["Protected App"]), "2027-02-28T23:00:00Z");
+      insert.run("privacy.excludeApps", JSON.stringify([]), newTime);
+      raw.close();
+      const db = new OneDb({ workspaceDir: root });
+      try { moveOldSettings(db); expect(getSettings(db).privacy.excludeApps).toEqual(expected); }
+      finally { db.close(); }
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  }
+});

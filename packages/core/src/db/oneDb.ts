@@ -275,6 +275,23 @@ function nextBackupTableName(sqlite: DatabaseSync, base: string): string {
 }
 
 type LegacySetting = { value: string; updatedAt: string; time: number | null };
+/** Only a complete zoned ISO timestamp with a real calendar date and time establishes precedence. Date.parse alone
+ * accepts local time and normalizes impossible dates, which can accidentally let an undated restrictive choice lose. */
+function reliableLegacyTime(value: unknown): number | null {
+  if (typeof value !== "string") return null;
+  const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d+)?(Z|[+-](\d{2}):(\d{2}))$/.exec(value);
+  if (!match) return null;
+  const year = Number(match[1]), month = Number(match[2]), day = Number(match[3]);
+  const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
+  if (month < 1 || month > 12 || day < 1 || day > [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][month - 1]!) return null;
+  if (Number(match[4]) > 23 || Number(match[5]) > 59 || Number(match[6]) > 59) return null;
+  if (match[7] !== "Z" && (Number(match[8]) > 23 || Number(match[9]) > 59)) return null;
+  // RFC 3339 -00:00 signals unknown local offset, so is not evidence to supersede a restrictive value.
+  if (match[7] === "-00:00") return null;
+  const time = Date.parse(value);
+  return Number.isFinite(time) ? time : null;
+}
+
 const restrictiveLegacyValue: Record<string, unknown> = {
   "connections.repriseCaptureEnabled": false, "reprise.enabled": false,
   "connections.mcpServerEnabled": false, "connections.mcpHttpEnabled": false,
@@ -366,8 +383,8 @@ export function migrateLegacySettingsTable(sqlite: DatabaseSync): void {
     const insert = sqlite.prepare("INSERT OR IGNORE INTO settings (key, value, updated_at) VALUES (?, ?, ?)");
     const now = new Date().toISOString();
     const collect = (into: Map<string, LegacySetting[]>, key: string, raw: string, at: unknown) => {
-      const time = typeof at === "string" && /^\d{4}-\d{2}-\d{2}T/.test(at) ? Date.parse(at) : NaN;
-      const item = { value: raw, updatedAt: typeof at === "string" && at ? at : now, time: Number.isFinite(time) ? time : null };
+      const time = reliableLegacyTime(at);
+      const item = { value: raw, updatedAt: typeof at === "string" && at ? at : now, time };
       const list = into.get(key) ?? []; list.push(item); into.set(key, list);
     };
     const flush = (rows: Map<string, LegacySetting[]>) => {
