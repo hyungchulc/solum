@@ -163,3 +163,9 @@ This is about file modes on macOS and Linux. Access lists are not checked, and W
 - [ ] Screenshots and examples show made-up data only.
 - [ ] The history is checked for secrets and private paths.
 - [ ] The owner signs off (#21).
+
+### Legacy settings migration
+
+When older settings tables are migrated, the original rows remain in a separate backup table. Explicit current choices take precedence over obsolete aliases. Ambiguous legacy exclusion lists retain their readable protections; damaged lists also retain the protective defaults and older readable entries. A valid, reliably newer explicit list (including an empty one) remains the user's choice.
+
+A workspace already migrated by an earlier version may have a current setting that differs from an old backup. Solum cannot tell from that backup whether the current setting was changed by the earlier migration or by the user afterward; it does not silently revert current settings. Review capture and connection switches and exclusion lists in Settings before enabling capture or connecting services after upgrading from one of those older versions.

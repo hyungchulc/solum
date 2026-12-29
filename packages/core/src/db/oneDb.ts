@@ -13,6 +13,7 @@ import type {
   RecordStatus,
   RecordType,
 } from "../types.js";
+import { DEFAULT_EXCLUSION_RULES } from "../security/ingestFilter.js";
 import { LINKS_SCHEMA } from "./recordLinks.js";
 import { RECORDINGS_SCHEMA } from "../meetings/recordings.js";
 import { NEWEST_CAPTURES, TIMELINE_SCHEMA } from "../timeline/captureWindow.js";
@@ -286,21 +287,49 @@ const restrictiveLegacyValue: Record<string, unknown> = {
   "models.whenOffline": "tell",
 };
 
+const legacyExclusionDefaults: Record<string, readonly string[]> = {
+  "privacy.excludeApps": DEFAULT_EXCLUSION_RULES.excludeApps,
+  "privacy.excludeNotificationApps": DEFAULT_EXCLUSION_RULES.excludeNotifications.apps,
+  "privacy.excludeNotificationKeywords": DEFAULT_EXCLUSION_RULES.excludeNotifications.keywords,
+};
+const isLegacyExclusion = (key: string) => key === "security.exclusionRules" || Object.hasOwn(legacyExclusionDefaults, key);
+function legacyJson(raw: string): unknown { try { return JSON.parse(raw); } catch { return undefined; } }
+const legacyField = (value: unknown, key: string): unknown => value && typeof value === "object" ? (value as Record<string, unknown>)[key] : undefined;
+
+/** A valid newer list (including an empty one) wins. Ties union lists. A damaged/missing list cannot erase an older
+ * readable exclusion: retain readable strings, older readable lists, and the protective defaults for that field. */
+function selectLegacyExclusions(choices: LegacySetting[], all: LegacySetting[], read: (raw: unknown) => unknown, defaults: readonly string[]): string[] {
+  const lists = choices.map(({ value }) => read(legacyJson(value)));
+  const valid = (list: unknown): list is string[] => Array.isArray(list) && list.every((item) => typeof item === "string");
+  const strings = (list: unknown): string[] => Array.isArray(list) ? list.filter((item): item is string => typeof item === "string") : [];
+  const values = lists.every(valid) ? lists.flatMap(strings) : [...defaults, ...all.flatMap(({ value }) => strings(read(legacyJson(value))))];
+  return [...new Set(values.map((value) => value.trim()).filter(Boolean))].sort();
+}
+
 /** Pick by a reliable timestamp, never row order. Conflicting unknown/equal times do not grant new permissions. */
 function selectLegacySetting(key: string, candidates: LegacySetting[], now: string): LegacySetting | undefined {
   if (candidates.length === 0) return undefined;
   const allDated = candidates.every(({ time }) => time !== null);
   const latest = allDated ? candidates.reduce((max, { time }) => Math.max(max, time!), -Infinity) : null;
   const choices = latest === null ? candidates : candidates.filter(({ time }) => time === latest);
+  // Legacy aggregate aliases carry all three lists. Merge them before the generic ambiguity branch so distinct
+  // protective choices do not disappear merely because the aggregate JSON differs.
+  if (isLegacyExclusion(key)) {
+    const list = (read: (raw: unknown) => unknown, defaults: readonly string[]) => selectLegacyExclusions(choices, candidates, read, defaults);
+    const value = key === "security.exclusionRules" ? {
+      excludeApps: list((raw) => legacyField(raw, "excludeApps"), DEFAULT_EXCLUSION_RULES.excludeApps),
+      excludeNotifications: {
+        apps: list((raw) => legacyField(legacyField(raw, "excludeNotifications"), "apps"), DEFAULT_EXCLUSION_RULES.excludeNotifications.apps),
+        keywords: list((raw) => legacyField(legacyField(raw, "excludeNotifications"), "keywords"), DEFAULT_EXCLUSION_RULES.excludeNotifications.keywords),
+      },
+    } : list((raw) => raw, legacyExclusionDefaults[key]!);
+    return { value: JSON.stringify(value), updatedAt: latest !== null ? new Date(latest).toISOString() : now, time: latest };
+  }
   if (choices.every(({ value }) => value === choices[0]!.value)) {
     return { ...choices[0]!, updatedAt: latest !== null ? new Date(latest).toISOString() : now };
   }
   // The original rows remain in the backup. Explicit restrictive values avoid a permissive default on ambiguity.
   if (Object.hasOwn(restrictiveLegacyValue, key)) return { value: JSON.stringify(restrictiveLegacyValue[key]), updatedAt: now, time: null };
-  if (["privacy.excludeApps", "privacy.excludeNotificationApps", "privacy.excludeNotificationKeywords"].includes(key)) {
-    const values = choices.flatMap(({ value }) => { try { const parsed: unknown = JSON.parse(value); return Array.isArray(parsed) ? parsed.filter((item): item is string => typeof item === "string") : []; } catch { return []; } });
-    return { value: JSON.stringify([...new Set(values)].sort()), updatedAt: now, time: null };
-  }
   // Unknown contradictory choices remain only in their original backup table, rather than selecting arbitrarily.
   return undefined;
 }
@@ -356,7 +385,10 @@ export function migrateLegacySettingsTable(sqlite: DatabaseSync): void {
         if (typeof row.key !== "string" || !row.key) continue;
         const raw = jsonValue(row.value);
         // Invalid JSON must not become an active internal preference that later getSetting() cannot read.
-        try { JSON.parse(raw); } catch { collect(into, `legacy.${row.key}`, raw, row.updated_at); continue; }
+        try { JSON.parse(raw); } catch {
+          // Exclusion migration needs even damaged candidates to distinguish an unknown list from an explicit empty one.
+          if (!isLegacyExclusion(row.key)) { collect(into, `legacy.${row.key}`, raw, row.updated_at); continue; }
+        }
         collect(into, row.key, raw, row.updated_at);
       }
     };

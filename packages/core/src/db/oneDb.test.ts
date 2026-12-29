@@ -459,3 +459,78 @@ it("does not activate malformed JSON inside an internal preference and preserves
     const migrated=new OneDb({workspaceDir:root});try{expect(migrated.getSetting("reprise.enabled")).toBeNull();moveOldSettings(migrated);expect(getSettings(migrated).connections.repriseCaptureEnabled).toBe(false);expect(migrated.sqlite.prepare("SELECT value FROM internal_preferences WHERE key='reprise.enabled'").get()?.value).toBe("not-json");}finally{migrated.close();}
   }finally{rmSync(root,{recursive:true,force:true});}
 });
+
+it("unions ambiguous aggregate exclusion aliases, preserves malformed partial protections, and retains originals", async () => {
+  const { DatabaseSync } = await import("node:sqlite");
+  const { getSettings, moveOldSettings } = await import("../settings/settings.js");
+  const root = mkdtempSync(join(tmpdir(), "solum-legacy-exclusions-"));
+  try {
+    const raw = new DatabaseSync(join(root, "solum.db"));
+    raw.exec("CREATE TABLE settings(section TEXT,value_json TEXT); CREATE TABLE internal_preferences(key TEXT,value TEXT)");
+    const insert = raw.prepare("INSERT INTO internal_preferences VALUES (?,?)");
+    insert.run("security.exclusionRules", JSON.stringify({ excludeApps: ["Synthetic A"], excludeNotifications: { apps: ["Fixture A"], keywords: ["guard A"] } }));
+    insert.run("security.exclusionRules", JSON.stringify({ excludeApps: ["Synthetic B"], excludeNotifications: { apps: ["Fixture B", 123], keywords: ["guard B"] } }));
+    raw.close();
+    for (let i = 0; i < 2; i++) {
+      const db = new OneDb({ workspaceDir: root });
+      try {
+        moveOldSettings(db);
+        const { privacy } = getSettings(db);
+        expect(privacy.excludeApps).toEqual(["Synthetic A", "Synthetic B"]);
+        expect(privacy.excludeNotificationApps).toEqual(expect.arrayContaining(["Fixture A", "Fixture B", "1Password"]));
+        expect(privacy.excludeNotificationKeywords).toEqual(["guard A", "guard B"]);
+        expect(db.sqlite.prepare("SELECT count(*) AS n FROM internal_preferences").get()?.n).toBe(2);
+      } finally { db.close(); }
+    }
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+it("keeps an explicitly newer empty exclusion list but retains older readable values when the new field is damaged", async () => {
+  const { DatabaseSync } = await import("node:sqlite");
+  const { getSettings, moveOldSettings } = await import("../settings/settings.js");
+  const root = mkdtempSync(join(tmpdir(), "solum-legacy-exclusions-dated-"));
+  try {
+    const raw = new DatabaseSync(join(root, "solum.db"));
+    raw.exec("CREATE TABLE settings(section TEXT,value_json TEXT); CREATE TABLE internal_preferences(key TEXT,value TEXT,updated_at TEXT)");
+    const insert = raw.prepare("INSERT INTO internal_preferences VALUES (?,?,?)");
+    insert.run("security.exclusionRules", JSON.stringify({ excludeApps: ["Old App"], excludeNotifications: { apps: ["Old Notification"], keywords: ["old keyword"] } }), "2026-12-27T00:00:00Z");
+    insert.run("security.exclusionRules", JSON.stringify({ excludeApps: [], excludeNotifications: { apps: null, keywords: [] } }), "2026-12-29T00:00:00Z");
+    raw.close();
+    const db = new OneDb({ workspaceDir: root });
+    try {
+      moveOldSettings(db);
+      const { privacy } = getSettings(db);
+      expect(privacy.excludeApps).toEqual([]);
+      expect(privacy.excludeNotificationKeywords).toEqual([]);
+      expect(privacy.excludeNotificationApps).toEqual(expect.arrayContaining(["Old Notification", "1Password"]));
+    } finally { db.close(); }
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+it("retains readable exclusions and defaults when a newer alias is unparseable, without changing modern settings from history", async () => {
+  const { DatabaseSync } = await import("node:sqlite");
+  const { getSettings, moveOldSettings, updateSettings } = await import("../settings/settings.js");
+  const root = mkdtempSync(join(tmpdir(), "solum-legacy-exclusions-invalid-"));
+  try {
+    const raw = new DatabaseSync(join(root, "solum.db"));
+    raw.exec("CREATE TABLE settings(section TEXT,value_json TEXT); CREATE TABLE internal_preferences(key TEXT,value TEXT,updated_at TEXT)");
+    raw.prepare("INSERT INTO settings VALUES (?,?)").run("connections", JSON.stringify({ repriseCaptureEnabled: false }));
+    const insert = raw.prepare("INSERT INTO internal_preferences VALUES (?,?,?)");
+    insert.run("security.exclusionRules", JSON.stringify({ excludeApps: ["Protected App"], excludeNotifications: { apps: ["Protected Notice"], keywords: ["protected phrase"] } }), "2026-12-27T00:00:00Z");
+    insert.run("security.exclusionRules", "not-json", "2026-12-29T00:00:00Z");
+    raw.close();
+    let db = new OneDb({ workspaceDir: root });
+    try {
+      moveOldSettings(db);
+      const { privacy } = getSettings(db);
+      expect(privacy.excludeApps).toEqual(expect.arrayContaining(["Protected App", "1Password"]));
+      expect(privacy.excludeNotificationApps).toEqual(expect.arrayContaining(["Protected Notice", "1Password"]));
+      expect(privacy.excludeNotificationKeywords).toEqual(expect.arrayContaining(["protected phrase", "OTP"]));
+      updateSettings(db, { connections: { repriseCaptureEnabled: true }, privacy: { excludeApps: [] } });
+      db.close(); db = new OneDb({ workspaceDir: root }); moveOldSettings(db);
+      expect(getSettings(db)).toMatchObject({ connections: { repriseCaptureEnabled: true }, privacy: { excludeApps: [] } });
+      expect(db.sqlite.prepare("SELECT count(*) AS n FROM settings_legacy_backup").get()?.n).toBe(1);
+      expect(db.sqlite.prepare("SELECT count(*) AS n FROM internal_preferences").get()?.n).toBe(2);
+    } finally { db.close(); }
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
