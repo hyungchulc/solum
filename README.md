@@ -60,6 +60,7 @@ These screenshots are from the current build on `main` (7e4890d, 2026-12-29), ta
   - **Memory Forest** (default): hierarchical Markdown (`01-xltm` to `05-daily`), with an approval queue for writes to upper layers.
   - **LLM Wiki**: an interlinked Markdown wiki (`index.md`, `entities/`, `topics/`, `log.md`).
   - **A folder of Markdown notes**, or **your own memory** as a [plugin](docs/memory-plugins.md).
+  - **Mem0**, on a server that you run yourself, with an [example plugin](docs/memory-mem0.md). Tested only against a stand-in for the server so far.
 - Connect an existing folder, start fresh, or migrate between Memory Forest and LLM Wiki.
 - **Set Solum up in an Agent Memory Forest.** Solum asks the questions of `forest setup` in the app and shows what would be written before it writes anything. It then brings your chats there as you answered, and shows what `forest doctor` finds. Needs [Agent Memory Forest](https://github.com/hyungchulc/agent-memory-forest) on this computer.
 - **Let Solum keep that forest.** After a yes of its own, and a second one when another agent keeps it, you can add its three passes to the steps of the nightly run: the daily record, filing it, and upkeep. Each has the model that you choose, Claude or Codex, and is off until you have said yes to exactly this forest, agent, model and pass. The model works on a copy, with a few tools of Solum and nothing else. The pages go into the forest only when `forest check` and `forest lint` find nothing worse than before and nobody has changed it meanwhile, all of them or none. The run shows every page with what has changed in it. See [security](docs/security.md#the-passes-that-keep-a-forest) for what Solum enforces and what is up to the program of the model.
@@ -167,8 +168,9 @@ Other open issues have a first slice on `main`:
 - Web app ([#157](https://github.com/hyungchulc/solum/issues/157))
 - iOS and Android apps. Solum can already pair devices for them, and the [research](docs/research/mobile.md) recommends one app with React Native and Expo ([#158](https://github.com/hyungchulc/solum/issues/158))
 - Team and enterprise use. The [research](docs/research/multi-user.md) recommends one central server for each company, with an access list on every entry ([#159](https://github.com/hyungchulc/solum/issues/159))
+- A backend for opt-in usage and crash reports, licenses and company inquiries. The [research](docs/research/backend.md) recommends a small Cloudflare Worker with its own database in the EU ([#172](https://github.com/hyungchulc/solum/issues/172)). Solum sends nothing today
 - More models: OpenCode, Apple's on-device model and your own API keys ([#132](https://github.com/hyungchulc/solum/issues/132))
-- Other memory backends such as Mem0 ([#52](https://github.com/hyungchulc/solum/issues/52)), and more languages ([#31](https://github.com/hyungchulc/solum/issues/31))
+- More languages ([#31](https://github.com/hyungchulc/solum/issues/31))
 
 The full plan is in [docs/ROADMAP.md](docs/ROADMAP.md).
 
@@ -319,6 +321,7 @@ pnpm test
 - [Engineering Blueprint](docs/blueprint.md)
 - [Architecture & Owner Decisions](docs/decisions.md)
 - [Memory Plugins](docs/memory-plugins.md)
+- [Mem0 as the Memory](docs/memory-mem0.md)
 - [Messaging Channels](docs/channels.md)
 - [Inbox for Agents in the Cloud](docs/integrations/agent-inbox.md)
 - [Your Phone and Other Devices](docs/devices.md)

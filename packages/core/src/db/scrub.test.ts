@@ -554,3 +554,148 @@ describe("secure delete and scrub", () => {
     expect(db.hasPendingScrub).toBe(false);
   });
 });
+
+describe("a scrub in the background", () => {
+  /** A VACUUM raises the number of the schema by one, and nothing else here does. */
+  const vacuums = () => db.sqlite.prepare("PRAGMA schema_version").get()!.schema_version as number;
+  const start = (waits = { quietMs: 20, mostMs: 60_000, againMs: 20 }) => {
+    db.close();
+    db = new OneDb({ workspaceDir: dir, scrubLater: waits });
+    trash = new RecordTrash(db);
+    return new Conversations(db);
+  };
+  /** Somebody writes until this is called. */
+  const write = () => {
+    let stop!: () => void;
+    const until = new Promise<void>((resolve) => { stop = resolve; });
+    void db.writing(() => until);
+    return stop;
+  };
+  const talk = (chats: Conversations, message: string) => chats.add(undefined, { message, reply: "hi", modelUsed: "solum-local", onDevice: false, context: [], files: [] })!.id;
+  const done = () => vi.waitFor(() => expect(db.hasPendingScrub).toBe(false), 10_000);
+
+  it("leaves the VACUUM out of a deletion, and runs one for several of them once nobody writes any more", async () => {
+    const chats = start(), stop = write(), ids = ["one", "two", "three"].map((n) => talk(chats, `SYNTHETIC_LATER_${n}`)), before = vacuums();
+    for (const id of ids) {
+      expect(chats.delete(id)).toBe(true);
+      // What stands in the way of an answer is only the short copy of the log, which held the text as it was.
+      expect(inRawBytes(`SYNTHETIC_LATER_${["one", "two", "three"][ids.indexOf(id)]}`)).toBe(false);
+    }
+    expect(vacuums()).toBe(before);
+    expect(db.hasPendingScrub).toBe(true);
+    stop();
+    await done();
+    expect(vacuums()).toBe(before + 1);
+    expect(inRawBytes("SYNTHETIC_LATER_")).toBe(false);
+  });
+
+  it("does not wait for ever when somebody writes all the time", async () => {
+    const chats = start({ quietMs: 20, mostMs: 60, againMs: 20 });
+    write();
+    chats.delete(talk(chats, "hello"));
+    await done();
+  });
+
+  it("goes on with everything else and reads the database while it runs", async () => {
+    const chats = start({ quietMs: 60_000, mostMs: 60_000, againMs: 60_000 });
+    db.transaction(() => { for (let i = 0; i < 4000; i++) add(`r${i}`, `word${i}end `.repeat(500)); });
+    const search = new RecordSearch(db);
+    for (const id of ["r1", "r2", "r3"]) trash.put(id, "me");
+    const id = talk(chats, "hello");
+    expect(await search.search("word77end")).toHaveLength(1);
+    trash.empty(trash.list().through);
+    const here = vi.spyOn(db.sqlite, "exec");
+    let over = false, turns = 0;
+    const scrub = db.finishScrub().finally(() => { over = true; });
+    while (!over) {
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(chats.turns(id)).toHaveLength(1);
+      if (db.scrubbing) turns++;
+    }
+    expect(await scrub).toEqual({ scrubbed: true, freedBytes: expect.any(Number) });
+    expect(turns).toBeGreaterThan(5);
+    expect(here.mock.calls.flat().filter((sql) => /VACUUM|optimize/.test(sql))).toEqual([]);
+    expect(db.scrubbing).toBeUndefined();
+    expect(db.sqlite.prepare("PRAGMA busy_timeout").get()).toEqual({ timeout: 5000 });
+    // The connection here goes on with the database and the index as they are now.
+    expect(await search.search("word77end")).toHaveLength(1);
+    expect(await search.search("word2end")).toEqual([]);
+    expect(db.sqlite.prepare("SELECT COUNT(*) AS n FROM records").get()).toEqual({ n: 3997 });
+  }, 20_000);
+
+  it("takes what is deleted while it runs in another round", async () => {
+    const chats = start(), first = talk(chats, "SYNTHETIC_ROUND_1"), second = talk(chats, "SYNTHETIC_ROUND_2"), before = vacuums();
+    chats.delete(first);
+    await vi.waitFor(() => expect(db.scrubbing).toBeDefined(), { timeout: 5000, interval: 1 });
+    chats.delete(second);
+    expect(pendingRow()).toEqual({ generation: 2 });
+    await done();
+    expect(vacuums()).toBe(before + 2);
+    expect(inRawBytes("SYNTHETIC_ROUND_")).toBe(false);
+  });
+
+  it("tries again when a program reads or writes at the moment", async () => {
+    const chats = start(), other = new DatabaseSync(join(dir, "solum.db")), search = new RecordSearch(db);
+    add("a", "zebraquartzmarker");
+    expect(await search.search("zebraquartzmarker")).toHaveLength(1);
+    other.exec("BEGIN");
+    other.prepare("SELECT COUNT(*) AS n FROM records").get();
+    trash.put("a", "me");
+    trash.empty(trash.list().through);
+    expect(await db.finishScrub()).toEqual({ scrubbed: false, deferred: "busy" });
+    expect(db.hasPendingScrub).toBe(true);
+    other.exec("COMMIT");
+    await done();
+    expect(inRawBytes("zebraquartzmarker")).toBe(false);
+
+    const id = talk(chats, "hello");
+    chats.delete(id);
+    other.exec("BEGIN IMMEDIATE");
+    expect(await db.finishScrub()).toEqual({ scrubbed: false, deferred: "busy" });
+    other.exec("ROLLBACK");
+    other.close();
+    await done();
+  }, 20_000);
+
+  it("is done at the next start when the database was closed in the middle", async () => {
+    const chats = start();
+    chats.delete(talk(chats, "hello"));
+    const scrub = db.finishScrub();
+    db.close();
+    expect(await scrub).toEqual({ scrubbed: false, deferred: "busy" });
+    // This one does it in the background too, so opening does not wait for it.
+    db = new OneDb({ workspaceDir: dir, scrubLater: { quietMs: 20, mostMs: 60_000, againMs: 20 } });
+    expect(db.hasPendingScrub).toBe(true);
+    await done();
+  });
+
+  it("is over before a backup is copied, so no word of what was deleted gets into it", async () => {
+    start({ quietMs: 60_000, mostMs: 60_000, againMs: 60_000 });
+    const folder = mkdtempSync(join(tmpdir(), "solum-scrub-backup-"));
+    try {
+      add("a", "zebraquartzmarker");
+      expect(await new RecordSearch(db).search("zebraquartzmarker")).toHaveLength(1);
+      trash.put("a", "me");
+      trash.empty(trash.list().through);
+      expect(db.hasPendingScrub).toBe(true);
+      const { name } = await createBackup(db, folder);
+      expect(db.hasPendingScrub).toBe(false);
+      expect(inRawBytes("zebraquartzmarker", join(folder, name))).toBe(false);
+    } finally {
+      rmSync(folder, { recursive: true, force: true });
+    }
+  });
+
+  it("builds a damaged index again", async () => {
+    start();
+    add("gone", "a zebraquartzmarker");
+    add("stays", "a note that stays");
+    const search = new RecordSearch(db);
+    await search.search("note");
+    trash.put("gone", "me");
+    damageSearchIndex();
+    trash.empty(trash.list().through);
+    await done();
+    expect((await search.search("stays")).map(({ recordId }) => recordId)).toEqual(["stays"]);
+  });
+});
