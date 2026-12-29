@@ -128,7 +128,7 @@ const busy = () => told(BackupError, "Another restore is being prepared or cance
  * ready, also when this one fails. With `seen`, only exactly that backup is restored, and only in that workspace. An encrypted one
  * is decrypted here, so its passphrase is needed now and never again.
  */
-export async function prepareRestore(db: OneDb, folder: string, name: string, seen?: SeenBackup, passphrase?: string): Promise<RestoreStatus> {
+export async function prepareRestore(db: Pick<OneDb, "workspaceDir">, folder: string, name: string, seen?: SeenBackup, passphrase?: string): Promise<RestoreStatus> {
   const { workspaceDir } = db;
   // Before anything else, so that nobody can be told that there is nothing to cancel while this one is on its way.
   return alone(workspaceDir, busy, async () => {
@@ -195,6 +195,13 @@ export async function cancelRestore(workspaceDir: string, id?: string): Promise<
   });
 }
 
+/** SQLITE_CORRUPT (11) and SQLITE_NOTADB (26), also with extended error codes. */
+function isDamaged(error: unknown): boolean {
+  const failure = error as { errcode?: number; message?: string } | null;
+  const code = typeof failure?.errcode === "number" ? failure.errcode & 0xff : undefined;
+  return code === 11 || code === 26 || /malformed|not a database|corrupt/i.test(failure?.message ?? "");
+}
+
 /** Fails when any other program has the database open. Also writes everything into its main file. */
 function closeDatabase(path: string): void {
   if (!existsSync(path)) return;
@@ -204,8 +211,12 @@ function closeDatabase(path: string): void {
     const mode = Object.values(sqlite.prepare("PRAGMA journal_mode = DELETE").get()!)[0];
     if (mode !== "delete") throw new Error("database is locked");
   } catch (error) {
-    if (!/locked|busy/i.test((error as Error).message)) throw error;
-    throw told(BackupError, "Another program is using this workspace, such as an agent that is connected through solum-mcp. Close it and restart Solum.");
+    if (/locked|busy/i.test((error as Error).message)) {
+      throw told(BackupError, "Another program is using this workspace, such as an agent that is connected through solum-mcp. Close it and restart Solum.");
+    }
+    // A damaged database cannot be open in a working program; the restore is meant to move it aside and replace it.
+    if (isDamaged(error)) return;
+    throw error;
   } finally {
     sqlite.close();
   }
@@ -283,6 +294,10 @@ function prepareDatabase(workspaceDir: string, before: string, state: RestoreSta
     const old = new DatabaseSync(before, { readOnly: true });
     try {
       Object.assign(now, { plugins: dirs(old, PLUGIN_DIRS_KEY), folders: dirs(old, CONNECTED_DIRS_KEY), jobs: jobsOn(old), backupDir: setting(old, BACKUP_DIR_KEY), encryption: setting(old, ENCRYPTION_KEY) });
+    } catch (error) {
+      // A damaged workspace from before cannot say which settings it had. The restore goes on with defaults (and the
+      // backup folder remembered beside the workspace).
+      if (!isDamaged(error)) throw error;
     } finally {
       old.close();
     }

@@ -21,6 +21,7 @@ import {
 import { handleMcpRequest, mcpHttpStatus, mcpParseError } from "./mcp.js";
 import { diagnose } from "./doctor.js";
 import { problemReport } from "./problemReport.js";
+import { checkAndRecoverDatabase, readBackupFolder, type DatabaseIntegrityResult, type DatabaseRecovery } from "@solum/core";
 import { HttpError, refuse } from "./refuse.js";
 import { RepriseImport, type Migrate } from "./repriseImport.js";
 import { bringChats, bringNotes, previewChatImport, previewNotes, takeNotes } from "./noteTransfer.js";
@@ -50,6 +51,10 @@ export interface SolumContext {
   mcpEndpointUrl: string;
   /** When an agent last asked through the bridge, since solumd started. */
   bridgeSeenAt?: string;
+  /** Result of the startup database quick_check(1) (#240). */
+  databaseIntegrity: DatabaseIntegrityResult;
+  /** A damaged database found at start, what was done, and where the damaged copy is kept. */
+  databaseRecovery?: DatabaseRecovery;
   /**
    * Makes the memory in use and the capture preference follow the stored settings. Another process on the workspace may
    * have changed them, so every request and scheduled check does this first. Everything else reads settings when it needs them.
@@ -96,6 +101,22 @@ export async function createSolumContext(
     else if (restored) console.log(`Restored ${restored.backup.name}. The workspace from before is in ${path.join(workspaceDir, restored.aside)}.`);
   }
   assertNoExchange(workspaceDir);
+  // The live database is checked only by the daemon (finishRestore) at start. solum-mcp and CLI one-shot opens do not pay for it.
+  let integrity: DatabaseIntegrityResult = { status: "skipped", reason: options.finishRestore ? "disabled" : "not-daemon", durationMs: 0 };
+  let recovery: DatabaseRecovery | undefined;
+  if (options.finishRestore && process.env.SOLUM_SKIP_DB_CHECK !== "1") {
+    const checked = await checkAndRecoverDatabase(workspaceDir);
+    integrity = checked.integrity;
+    recovery = checked.recovery;
+    if (recovery) {
+      const damaged = path.join(workspaceDir, recovery.damagedDir);
+      if (recovery.outcome === "restored" && recovery.backup) {
+        console.warn(`Solum found a damaged database and restored the backup "${recovery.backup.name}" from ${recovery.backup.folder}. The damaged copy is kept in ${damaged}.`);
+      } else {
+        console.warn(`Solum found a damaged database. No verified backup could be restored, so Solum started with an empty workspace. The damaged copy is kept in ${damaged}.`);
+      }
+    }
+  }
   const db = new OneDb({ workspaceDir });
   try {
     // One that started just now.
@@ -107,9 +128,21 @@ export async function createSolumContext(
   if (db.rights === "shared") {
     console.warn(`Other accounts on this computer may be able to read ${db.dbPath}, because its drive does not take file modes.`);
   }
+  let storedRecovery: DatabaseRecovery | undefined;
   try {
+    // A restore from a damaged workspace could not read its old settings; the remembered backup folder still applies.
+    if (options.finishRestore && !getSettings(db).advanced.backupDir) {
+      const remembered = readBackupFolder(workspaceDir);
+      if (remembered) db.setSetting("advanced.backupDir", remembered);
+    }
+    if (recovery) {
+      db.setSetting("database.recovery", recovery);
+      if (recovery.outcome === "restored" && recovery.backup) db.setSetting("advanced.backupDir", recovery.backup.folder);
+    }
+    storedRecovery = recovery ?? db.getSetting<DatabaseRecovery>("database.recovery") ?? undefined;
     moveOldSettings(db);
-    db.seedDemoDataIfEmpty();
+    // An empty workspace after a damaged database stays empty: the notice tells the user why there is no data.
+    if (!storedRecovery) db.seedDemoDataIfEmpty();
     // Solum may have stopped after deleting a record and before removing its files.
     db.removeDeletedFiles();
     // The same in the middle of an import. Only solumd knows that nobody is importing.
@@ -138,7 +171,7 @@ export async function createSolumContext(
     await followSettings();
     const channels = new ChannelRuntime(db, (message, signal) => answerMessage(ctx, message, signal));
     const ctx: SolumContext = {
-      workspaceDir, workspaceKey: workspaceKey(db), db, memoryHub, vectors, scheduler, repriseCapture, repriseImport: new RepriseImport(db), channels, toolRuns: new Map(), forest, port, mcpEndpointUrl: endpointUrl(port), followSettings,
+      workspaceDir, workspaceKey: workspaceKey(db), db, memoryHub, vectors, scheduler, repriseCapture, repriseImport: new RepriseImport(db), channels, toolRuns: new Map(), forest, port, mcpEndpointUrl: endpointUrl(port), databaseIntegrity: integrity, databaseRecovery: storedRecovery, followSettings,
     };
     // What came in last may have been left when solumd stopped.
     if (options.finishRestore) { forest.start(); bringToForest(ctx); }
@@ -427,6 +460,8 @@ async function bootstrap({ ctx }: RouteCall) {
     repriseStatus: ctx.repriseCapture.status(),
     settings: getSettings(ctx.db),
     budget: budgetStatus(ctx.db),
+    databaseIntegrity: ctx.databaseIntegrity,
+    ...(ctx.databaseRecovery && { databaseRecovery: ctx.databaseRecovery }),
     ...securityStatus(ctx),
   };
 }

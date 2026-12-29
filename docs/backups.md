@@ -89,4 +89,10 @@ An app window that was open before the restore gets no answer for what it still 
 
 Settings, Advanced, Backups says which of these were left out, so you can turn them on again.
 
+## If the database is damaged at start
+
+solumd runs `PRAGMA quick_check(1)` on `solum.db` before opening it. If SQLite reports damage, Solum never deletes the file: it moves `solum.db` together with its `-wal`, `-shm` and `-journal` sidecars into a new `damaged-<timestamp>/` folder inside the workspace. It then looks in the configured backup folder (the folder is also remembered in `.backup-folder` beside the workspace, so a damaged settings table cannot hide it) for the newest backup that passes the manifest and SHA-256 checks and its own `quick_check`; a damaged backup is skipped for the next older verified one. That backup is restored with the normal restore steps above, and `/api/bootstrap` (`databaseRecovery`) and the start log say which backup was used and where the damaged copy is kept.
+
+If no verified backup of this workspace exists, solumd starts with a new, empty database and says so, leaving the damaged files and the damaged backups where they are. An encrypted backup needs its passphrase, so it is not opened automatically at start; restore it yourself from Settings with the passphrase. `solum doctor` reports the state as `database.integrity` without writing to the file. `SOLUM_SKIP_DB_CHECK=1` skips the startup check for development; solum-mcp and one-shot opens do not run it.
+
 To move to another computer, copy the backup folder there, choose the folder that it is in, and restore.

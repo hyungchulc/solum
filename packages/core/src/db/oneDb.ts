@@ -17,6 +17,7 @@ import { LINKS_SCHEMA } from "./recordLinks.js";
 import { RECORDINGS_SCHEMA } from "../meetings/recordings.js";
 import { NEWEST_CAPTURES, TIMELINE_SCHEMA } from "../timeline/captureWindow.js";
 import { noteBookmark, noteEdit, TRASH_SCHEMA } from "./recordTrash.js";
+import { rememberBackupFolder } from "./backupFolderPointer.js";
 
 export interface OneDbOptions {
   /** Holds the database and the uploads directory. Created when missing. */
@@ -723,6 +724,10 @@ export class OneDb {
          ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
       )
       .run(key, JSON.stringify(value ?? null), new Date().toISOString());
+    // A damaged database cannot be read for this setting later. Keep the folder path beside the workspace as well (#240).
+    if (key === "advanced.backupDir" && this.dbPath !== ":memory:") {
+      rememberBackupFolder(this.workspaceDir, typeof value === "string" ? value : "");
+    }
   }
 
   // Demo data
