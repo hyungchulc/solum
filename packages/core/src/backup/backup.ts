@@ -326,6 +326,8 @@ async function copyDatabase(db: OneDb, shelf: Shelf, before: () => void): Promis
     for (const folder of [UPLOADS, RECORDINGS_FOLDER]) await shelf.drop(folder);
     // SQLite writes into an empty file too, and this one has its rights from the first byte on.
     await writeFile(shelf.database, "", { mode: 0o600, flag: "wx" });
+    // Words of deleted records may still wait in the search index, and nothing takes them out of a backup. One that cannot be done, such as on a full disk, is no reason to go without a backup.
+    await db.finishScrub().catch((error: Error) => console.error(`Deleted data could not be scrubbed from the database yet: ${error.message}`));
     before();
     db.sqlite.prepare("VACUUM INTO ?").run(shelf.database);
     const copy = new DatabaseSync(shelf.database, { readOnly: true });

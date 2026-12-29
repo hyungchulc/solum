@@ -15,8 +15,10 @@ import { PrivacyOverview } from './PrivacyOverview'
 import { RemovalPanel } from './RemovalPanel'
 import { isImeEvent } from '../commandPalette'
 import type { HelpPlace } from '../help'
+import { PrivateModeTry } from './PrivateModeTry'
 import { ShortcutRecorder } from './ShortcutRecorder'
 import { isNativeQuickCapture, type NativeCaptureStatus } from '../nativeQuickCapture'
+import { LocalModels } from './LocalModels'
 import { StoragePanel } from './StoragePanel'
 import { DoctorPanel } from './DoctorPanel'
 import { isNativeNoticeAvailable, nativeNotices } from '../nativeNotices'
@@ -277,6 +279,7 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
         <Group title={t('Detected CLI providers')} hint={t('Installed does not mean signed in. Each CLI manages its own authentication.')}>
           {data.models.filter(model => model.kind === 'cli').map(model => <Row key={model.id} label={model.name} hint={model.available ? undefined : said(model.note, NOTE_TEXTS, locale)}>{model.available ? <SignIn model={model.id}/> : <StatusPill>{t('Unavailable')}</StatusPill>}</Row>)}
         </Group>
+        <LocalModels settings={settings} nameOf={id => data.models.find(model => model.id === id)?.name ?? id} save={save} changed={onData}/>
         <Group title={t('Models and budget')}>
           {field('models','defaultProvider','Default provider',providerOptions)}
           {field('models','reasoningEffort','Reasoning effort',levels,'How long a model thinks. It is apart from which model answers. “Automatic” leaves it to Auto where that goes by how hard a message is, and to the program everywhere else. A model that lacks a level uses the next lower one, and says so.')}
@@ -347,6 +350,12 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
           {field('privacy','sentRetentionDays','Keep the list for (days)',undefined,'0 keeps it until you delete it.')}
           {field('privacy','keepSentText','Keep the exact words, too',undefined,'From now on. It is a second copy of your messages, notes and files in this workspace and its backups, and it stays when you delete the original. Switching it off deletes the words that were kept here, not those in backups.')}
           {openSent && <Row label={t('The list')}><button type="button" className="btn" onClick={openSent}>{t('Open the list')}</button></Row>}
+        </Group>
+        <Group title={t('Private mode')} hint={t('Takes personal data out of every request to a model that does not run on this computer: chats, notes, files, meetings, scheduled runs and what it searches the web for. It puts the data back into the answer here. Your tools, messengers and agents get what they need as before.')}>
+          {field('privacy','privateMode','Private mode',undefined,'It recognizes email addresses, phone and card numbers, Korean resident numbers, many keys and passwords, and the names in your list below. It does not recognize street addresses, health or money matters, or names that are not in the list.')}
+          {field('privacy','privateLocalOnly','Only models on this computer',undefined,'With private mode on, no other model is asked at all. What needs one, such as a search of the web, does not work then.')}
+          <PillList id="settings-privacy-privateNames" label={t('Names and words to take out')} items={settings.privacy.privateNames} onChange={value => change('privacy','privateNames',value)}/>
+          <PrivateModeTry/>
         </Group>
         <Group title={t('Captured text')} hint={t('For what Solum takes from the screen, and for captures from Reprise. Your own notes and chats and the transcripts of meetings are never changed.')}>
           {field('privacy','scrubCaptures','Remove keys and passwords from captured text',undefined,'Before it is stored. Known kinds of keys, and what stands behind a label such as “password:”, become [redacted]. Not everything can be recognized: a password without a label stays, and so does one in a picture. A change here counts for new captures, and for those that another import of the same Reprise library finds again.')}

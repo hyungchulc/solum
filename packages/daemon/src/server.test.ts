@@ -49,6 +49,44 @@ async function ok(method: string, route: string, body?: unknown, headers?: Recor
 const rpc = (method: string, params?: unknown) => ok("POST", "/mcp", { jsonrpc: "2.0", id: 1, method, params });
 const tool = (name: string, args: unknown = {}) => rpc("tools/call", { name, arguments: args });
 
+describe("deleting for good", () => {
+  it("answers at once, and goes on answering while the database is compacted. What writes waits for it", async () => {
+    const { conversation } = await ok("POST", "/api/chat", { message: "Say hello to SYNTHETIC_CHAT_MARKER", modelId: "solum-local" });
+    const other = await ok("POST", "/api/chat", { message: "Say hello", modelId: "solum-local" });
+    const shown = ["/health", "/api/bootstrap", "/api/activity", "/api/settings", "/api/records?limit=5", "/api/dashboards", "/api/timeline", "/api/scheduler", "/api/usage", "/api/tray-status",
+      "/api/conversations", `/api/conversations/${other.conversation.id}`, "/api/memory/search?q=hello", "/api/memory/timeline", "/api/memory/status"];
+    // Some make their table when they are asked for the first time.
+    for (const route of shown) await ask(route);
+    const version = () => ctx.db.sqlite.prepare("PRAGMA schema_version").get()!.schema_version as number, before = version();
+    await ok("DELETE", `/api/conversations/${conversation.id}`);
+    expect(version()).toBe(before);
+    expect(ctx.db.hasPendingScrub).toBe(true);
+
+    // The other thread has the database for itself.
+    let release = () => {};
+    ctx.db.scrubbing = new Promise<void>((resolve) => { release = resolve; });
+    const thread = new DatabaseSync(ctx.db.dbPath);
+    thread.exec("BEGIN IMMEDIATE");
+    let written = false;
+    const writes = Promise.all([
+      ok("PATCH", `/api/conversations/${other.conversation.id}`, { title: "Mine" }), rpc("tools/list"),
+    ]).then(() => { written = true; });
+    // One that wrote would fail with "database is locked".
+    ctx.db.sqlite.exec("PRAGMA busy_timeout = 0");
+    for (const route of shown) await ask(route);
+    expect(written).toBe(false);
+    thread.exec("ROLLBACK");
+    thread.close();
+    ctx.db.scrubbing = undefined;
+    release();
+    await writes;
+    expect(written).toBe(true);
+    expect(await ctx.db.finishScrub()).toMatchObject({ scrubbed: true });
+    expect(version()).toBe(before + 1);
+    for (const file of ["solum.db", "solum.db-wal"]) expect((await readFile(path.join(workspaceDir, file))).includes("SYNTHETIC_CHAT_MARKER")).toBe(false);
+  });
+});
+
 describe("server basics", () => {
   it("reports health and a full bootstrap snapshot", async () => {
     expect(await ok("GET", "/health")).toEqual({ ok: true, workspaceDir, version: "0.1.0" });
