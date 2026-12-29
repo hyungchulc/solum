@@ -16,7 +16,7 @@ concurrency:
 jobs:
   changes:
     name: Detect native changes
-    runs-on: [self-hosted, solum-linux]
+    runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
       native: ${{ steps.filter.outputs.native }}
@@ -47,7 +47,7 @@ jobs:
 
   linux:
     name: Linux build and tests
-    runs-on: [self-hosted, solum-linux]
+    runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
@@ -68,7 +68,7 @@ jobs:
 
   website:
     name: Website build and tests
-    runs-on: [self-hosted, solum-linux]
+    runs-on: ubuntu-latest
     timeout-minutes: 20
     defaults:
       run:
@@ -90,7 +90,7 @@ jobs:
 
   rust:
     name: Rust tests (Linux)
-    runs-on: [self-hosted, solum-linux]
+    runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
@@ -109,7 +109,7 @@ jobs:
     name: macOS native tests
     needs: changes
     if: needs.changes.outputs.native == 'true'
-    runs-on: [self-hosted, solum-mac]
+    runs-on: macos-latest
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
@@ -131,7 +131,7 @@ jobs:
     name: CI required
     needs: [changes, linux, website, rust, macos]
     if: always()
-    runs-on: [self-hosted, solum-linux]
+    runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - name: Require Linux jobs, and macOS when it ran
