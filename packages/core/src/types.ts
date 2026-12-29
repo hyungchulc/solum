@@ -413,7 +413,9 @@ export interface RepriseImportState {
 }
 
 export type ThemePreference = "light" | "dark" | "system";
-export type AccentPreference = "blue" | "purple" | "pink" | "orange" | "green" | "graphite";
+export type AccentPreset = "blue" | "purple" | "pink" | "orange" | "green" | "graphite";
+/** Custom values are canonical #RRGGBB after settings validation. */
+export type AccentPreference = AccentPreset | `#${string}`;
 export type DensityMode = "compact" | "comfortable" | "spacious";
 /** How large text is drawn in the app. */
 export type TextSize = "default" | "large" | "larger";
@@ -530,6 +532,9 @@ export interface SolumSettings {
     evalAlertPct: number;
   };
   privacy: {
+    /** Restricts Home chat only, including queued chat. */
+    homeLocalOnly: boolean;
+    homeWebSearch: boolean;
     gateStrictness: GateStrictness;
     /** Marks text from elsewhere that reads like orders to a model. It changes nothing about what is allowed. */
     flagSuspiciousDirectives: boolean;

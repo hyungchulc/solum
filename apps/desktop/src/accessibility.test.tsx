@@ -53,6 +53,7 @@ beforeEach(() => {
   vi.spyOn(api, 'rules').mockResolvedValue({ rules: [] })
   vi.spyOn(api, 'ruleVersions').mockResolvedValue({ versions: [] })
   vi.spyOn(api, 'recording').mockResolvedValue({ recording: null })
+  vi.spyOn(api, 'sync').mockResolvedValue({ sync: { on: false, dir: '', name: '', suggestedName: 'laptop', running: false, toSend: 0, waiting: [], excluded: 0, others: 0, devices: [], conflicts: [], conflictCount: 0, filesThere: false } })
   vi.spyOn(api, 'extensions').mockResolvedValue({ state: {
     clis: [{ id: 'codex', name: 'Codex', file: '/home/me/.codex/config.toml', here: true }], choices: { sync: true, out: [] },
     items: [{ id: 'docs', kind: 'mcp', name: 'docs', title: 'Docs', source: { type: 'registry', ref: 'a/docs', version: '1.0.0' }, url: 'https://docs.example/mcp', settings: {}, secrets: [], addedAt: '2026-12-01T00:00:00Z', leaving: false, places: [{ target: 'solum', state: 'absent' }, { target: 'codex', state: 'gone', file: '/home/me/.codex/config.toml' }] }],
@@ -63,6 +64,7 @@ beforeEach(() => {
     agents: [{ id: 'p', kind: 'pickle', name: 'Pickle', createdAt: '2026-12-01T00:00:00Z', token: 'active', tokenMadeAt: '2026-12-01T00:00:00Z', waiting: 1, claimed: 0,
       tasks: [{ number: 1, id: 't1', text: 'Find a florist', createdAt: '2026-12-01T00:00:00Z', state: 'waiting', claims: 0, notes: [], noteCount: 0, late: [] }] }],
   })
+  vi.spyOn(api, 'appPlugins').mockResolvedValue({ plugins: [], safeMode: false })
   vi.spyOn(api, 'mcpServers').mockResolvedValue({ servers: [], grants: { chat: 'c', meeting: 'm' } })
   vi.spyOn(api, 'permissions').mockResolvedValue({ recordedSince: '2026-12-01T00:00:00Z', permissions: [
     { id: 'mcp:m', revision: 'r-mcp:m', kind: 'mcp-server', name: 'Mail', level: 'on', server: 'm', place: 'npx mail', toolsOff: 1, tracked: true },
@@ -101,7 +103,7 @@ describe('automated accessibility check', () => {
     await settle()
     await expectNoViolations('Home')
     for (const page of ['Search', 'One DB', 'Memory', 'Meetings', 'Scheduler', 'Rules', 'Connections', 'Usage', 'Security']) {
-      fireEvent.click(within(screen.getByRole('navigation')).getByRole('button', { name: page }))
+      fireEvent.click(page === 'Usage' ? screen.getByRole('button', { name: /Open usage dashboard/ }) : within(screen.getByRole('navigation')).getByRole('button', { name: page }))
       await screen.findByRole('heading', { name: page })
       await settle()
       await expectNoViolations(page)
@@ -168,8 +170,8 @@ describe('visible label in accessible name (WCAG 2.5.3)', () => {
     await screen.findByRole('heading', { name: 'Home' })
     await settle()
     expect(screen.getByRole('button', { name: /^Search\s.*Open command palette$/ })).toBeTruthy()
-    expect(screen.getByRole('button', { name: /^(?:Auto|Manual)\s.*Open usage dashboard$/ })).toBeTruthy()
-    fireEvent.click(within(screen.getByRole('navigation')).getByRole('button', { name: 'Usage' }))
+    expect(screen.getByRole('button', { name: /^Usage\s.*Open usage dashboard$/ })).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: /Open usage dashboard/ }))
     await screen.findByRole('heading', { name: 'Usage' })
     await settle()
     expect(screen.getByRole('button', { name: /^(?:Auto|Manual)\s.*Open model routing settings$/ })).toBeTruthy()

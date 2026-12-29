@@ -92,8 +92,9 @@ it("signs in for a tool of the chat, and no token gets to the app, the log, a ba
   expect(out).toMatchObject({ status: 200, data: { revoked: false, server: { account: { state: "out" }, tools: [{ mode: "ask" }] } } });
   expect((await keep("POST", `/api/chat/calls/${late.id}`, { approved: true })).data.tools).toMatchObject([{ outcome: "unused" }]);
   expect((await ask(grants.chat)).status).toBe(409);
-  const again = (await call("GET", "/api/mcp/servers")).data.grants.chat, { waiting: next } = (await ask(again)).data;
-  expect((await keep("POST", `/api/chat/calls/${next.id}`, { approved: true })).data.tools).toMatchObject([{ outcome: "unused", text: expect.stringContaining("You are signed out") }]);
+  // Home offers only tools of a server that is signed in: after signing out, the chat is refused before the model plans anything, and says why.
+  const again = (await call("GET", "/api/mcp/servers")).data.grants.chat, refused = await ask(again);
+  expect(refused).toMatchObject({ status: 502, data: { error: expect.stringContaining("You are signed out") } });
   expect(calls).toHaveLength(2);
 
   for (const route of ["/api/bootstrap", "/api/security", "/api/settings", "/api/conversations", "/api/doctor", "/api/mcp/servers"]) await keep("GET", route);

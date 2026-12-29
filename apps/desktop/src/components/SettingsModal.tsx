@@ -3,12 +3,15 @@ import { BarChart3, CalendarClock, CircleHelp, Cpu, Palette, Plug, ShieldCheck, 
 import { type Bootstrap, type SettingsPatch, type SettingsSection, type SignInCheck, type SolumSettings } from '../api'
 import { useApi } from '../workspace'
 import { SETTING_RANGES, SETTINGS_SECTIONS, STAGED_SETTINGS, isChoosing, mergeSettings } from '../../../../packages/core/src/settings/settings'
-import { accentColors, initializeTheme } from '../theme'
+import { accentColors, accentMetadata, initializeTheme, isCustomAccent } from '../theme'
+import { normalizeAccent } from '../../../../packages/core/src/settings/accent'
 import { initializeI18n, LOCALES, SUPPORTED_LOCALES, useI18n, type MessageKey } from '../i18n'
 import { said } from '../i18n/said'
 import { NOTE_TEXTS } from '../../../../packages/core/src/texts'
 import { BackupPanel } from './BackupPanel'
+import { SyncPanel } from './SyncPanel'
 import { ExportPanel } from './ExportPanel'
+import { PrivacyOverview } from './PrivacyOverview'
 import { RemovalPanel } from './RemovalPanel'
 import type { HelpPlace } from '../help'
 import { ShortcutRecorder } from './ShortcutRecorder'
@@ -17,7 +20,7 @@ import { StoragePanel } from './StoragePanel'
 import { DoctorPanel } from './DoctorPanel'
 import { isNativeNoticeAvailable, nativeNotices } from '../nativeNotices'
 import { AutoAndQuota, OrderList, Presets, Roles, RoutingMode } from './ModelChoice'
-import { Group, Row, ValueInput } from './settingsParts'
+import { Group, Row, useFocusOn, ValueInput } from './settingsParts'
 import { EFFORT_NAMES, effortsToSet } from '../modelChoice'
 import { SegmentedControl, StatusPill, errorMessage, memoryNames } from './ui'
 
@@ -42,14 +45,31 @@ export function syncSettingsPresentation(settings: SolumSettings) {
   initializeI18n().syncFromSettings(settings.general)
 }
 
-function PillList({ label, items, onChange }: { label: string; items: string[]; onChange: (items: string[]) => void }) {
+function CustomAccent({value,disabled,onChange}:{value:SolumSettings['appearance']['accent'];disabled:boolean;onChange:(value:SolumSettings['appearance']['accent'])=>Promise<boolean>}) {
+  const {t}=useI18n()
+  const initial=()=>isCustomAccent(value)?value:accentMetadata[value].light
+  const [draft,setDraft]=useState<string>(initial)
+  useEffect(()=>setDraft(initial()),[value])
+  const valid=isCustomAccent(draft)
+  const apply=()=>{if (valid&&!disabled) void onChange(normalizeAccent(draft)!)}
+  return <div className="flex flex-wrap items-center gap-2">
+    <input type="color" aria-label={t('Choose custom accent color')} value={valid?draft.toLowerCase():initial().toLowerCase()} disabled={disabled} onChange={e=>setDraft(e.target.value.toUpperCase())}/>
+    <input type="text" aria-label={t('Custom accent hex')} className="field w-28!" value={draft} maxLength={7} spellCheck={false} autoComplete="off" aria-invalid={!valid} disabled={disabled}
+      onChange={e=>setDraft(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();apply()}}}/>
+    <button type="button" className="btn" disabled={disabled||!valid} onClick={apply}>{t('Apply custom color')}</button>
+    {isCustomAccent(value)&&<span className="chip">{t('Custom color active')}</span>}
+    {!valid&&<p className="muted" role="status">{t('Enter a color in #RRGGBB format.')}</p>}
+  </div>
+}
+
+function PillList({ id, label, items, onChange }: { id: string; label: string; items: string[]; onChange: (items: string[]) => void }) {
   const { t } = useI18n()
   const [entry, setEntry] = useState('')
   const add = () => { const value = entry.trim(); if (value && !items.includes(value)) onChange([...items, value]); setEntry('') }
   return <div className="settings-list"><h4>{label}</h4><ul className="pill-list" aria-label={label}>
     {items.map(item => <li key={item}><span>{item}</span><button type="button" className="icon" aria-label={t('Remove {item}', { item })} onClick={() => onChange(items.filter(value => value !== item))}><X/></button></li>)}
   </ul>{!items.length && <p className="muted">{t('No entries')}</p>}
-    <div className="settings-list-add"><input aria-label={`${label}: ${t('New entry')}`} maxLength={256} value={entry} onChange={event => setEntry(event.target.value)}
+    <div className="settings-list-add"><input id={id} aria-label={`${label}: ${t('New entry')}`} maxLength={256} value={entry} onChange={event => setEntry(event.target.value)}
       onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); add() } }}/><button type="button" className="btn" disabled={!entry.trim()} onClick={add}>{t('Add')}</button></div>
   </div>
 }
@@ -151,6 +171,13 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
     } catch (failure) { setError(errorMessage(failure)) }
     finally { lock.current = false; setBusy(false) }
   }
+  const focusOn = useFocusOn()
+  /** To the setting itself, or to its tab when that has no field of its own. */
+  function goTo(to: SettingsSection, id?: string) {
+    const find = () => (id && document.getElementById(id)) || document.getElementById(`settings-tab-${to}`)
+    if (to === tab) find()?.focus()
+    else { focusOn(find); setTab(to); setReset(undefined) }
+  }
   const options = (values: readonly [string, MessageKey][]): Option[] => values.map(([value, label]) => ({ value, label: t(label) }))
   function field<K extends SettingsSection, F extends keyof SolumSettings[K]>(section: K, key: F, label: MessageKey, choices?: Option[], hint?: MessageKey) {
     const value = settings[section][key], id = `settings-${section}-${String(key)}`
@@ -225,6 +252,7 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
           <Row label={t('Theme')}><SegmentedControl label={t('Theme')} value={settings.appearance.theme} options={options([['system','System'],['light','Light'],['dark','Dark']])} onChange={value => change('appearance','theme', value as SolumSettings['appearance']['theme'])}/></Row>
           <Row label={t('Accent color')}><div className="accent-picker" role="group" aria-label={t('Accent color')}>
             {accentColors.map(accent => <button type="button" key={accent} className="accent-swatch" data-accent={accent} title={t((accent[0].toUpperCase()+accent.slice(1)) as MessageKey)} aria-label={t((accent[0].toUpperCase()+accent.slice(1)) as MessageKey)} aria-pressed={settings.appearance.accent === accent} onClick={() => change('appearance','accent',accent)}/>)}</div></Row>
+          <Row label={t('Custom accent color')} hint={t('Colors adjust for readability in light and dark themes.')}><CustomAccent value={settings.appearance.accent} disabled={busy} onChange={value=>change('appearance','accent',value)}/></Row>
           {field('appearance','density','Interface density',options([['compact','Compact'],['comfortable','Comfortable'],['spacious','Spacious']]))}
           {field('appearance','textSize','Text size',options([['default','Default'],['large','Large'],['larger','Extra large']]))}
         </Group>
@@ -300,6 +328,13 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
         {field('scheduler','evalAlertPct','Tell me when an evaluation scores below (%)',undefined,'By top 1 for retrieval and grounded answers for answers. 0 turns it off.')}
       </Group>
       case 'privacy': return <>
+        <Group title={t('Privacy at a glance')} hint={t('How it is at this moment. A copy or a file holds the same: numbers, switches and fixed sentences, and no title, path or name. Solum sends it nowhere.')}>
+          <PrivacyOverview settings={data.settings} open={goTo} openSent={openSent}/>
+        </Group>
+        <Group title={t('Home chat privacy')}>
+          {field('privacy','homeLocalOnly','Keep Home chats on this computer',undefined,'No web search or tools. Existing private chats and drafts stay private; start a new chat after switching this off. Messages that wait are held.')}
+          {field('privacy','homeWebSearch','Allow automatic web search in Home',undefined,'Claude and Codex can look up what your message needs. No web search when Home chats stay on this computer.')}
+        </Group>
         <Group title={t('Execution policy')} hint={t('Structural provenance always controls execution. External content and agents cannot gain execution authority by changing these preferences.')}>
           {field('privacy','gateStrictness','Execution Gate strictness',options([['standard','Standard'],['strict','Strict']]),'For agents that are connected through MCP. Standard is how it has worked so far. Strict lets them read, and propose changes to memory. They cannot add records, run jobs or change how Solum looks. It does not hold back other programs on this computer.')}
           {field('privacy','flagSuspiciousDirectives','Flag suspicious directives',undefined,'Marks text from elsewhere that reads like orders to an AI. It is never followed either way.')}
@@ -317,7 +352,7 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
           {field('privacy','skipSecureFields','Skip capture while a password field is active',undefined,'The whole capture is left out, and only how often that happened is counted. It only works where an app tells the system that it is a password field. Solum does not record the screen in this build, so this counts from when it does.')}
         </Group>
         <Group title={t('Capture exclusions')} hint={t('Exclusions apply before ingestion and take effect immediately.')}>
-          {([['excludeApps','Excluded Apps'],['excludeNotificationApps','Excluded Notification Apps'],['excludeNotificationKeywords','Excluded Notification Keywords']] as const).map(([key,label]) => <PillList key={key} label={t(label)} items={settings.privacy[key]} onChange={value => change('privacy',key,value)}/>)}
+          {([['excludeApps','Excluded Apps'],['excludeNotificationApps','Excluded Notification Apps'],['excludeNotificationKeywords','Excluded Notification Keywords']] as const).map(([key,label]) => <PillList key={key} id={`settings-privacy-${key}`} label={t(label)} items={settings.privacy[key]} onChange={value => change('privacy',key,value)}/>)}
         </Group>
         <Group title={t('Extensions')} hint={t('When you search for a server under Connections, your words go to the MCP Registry, and the name of a package goes to npm. Nothing else is sent there, and nothing at all while you do not search.')}>
           <Row label={t('MCP Registry and npm')}><StatusPill>{t('Only when you search')}</StatusPill></Row>
@@ -333,7 +368,7 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
         </Group>
       </>
       case 'usage': return <Group title={t('Usage preferences')} hint={t('Every request to a model is counted. Its text is not stored there.')}>
-        {field('usage','showCompactIndicator','Show compact usage indicator')}{field('usage','showEstimatedBadges','Show Measured vs Estimated badges')}
+        {field('usage','showCompactIndicator','Show subscription quotas in sidebar')}{field('usage','showEstimatedBadges','Show Measured vs Estimated badges')}
         {field('usage','quotaWarningThresholdPct','Budget warning at (%)')}{field('usage','resetDayOfMonth','Reset day of month')}
       </Group>
       case 'advanced': return <>
@@ -348,6 +383,7 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
           {field('advanced','backupsKept','Scheduled backups to keep',undefined,'Older scheduled ones of this workspace are deleted. The ones you make yourself stay.')}
           <BackupPanel folder={data.settings.advanced.backupDir} jobs={data.jobs} changed={onData}/>
         </Group>
+        <Group title={t('Sync between your devices')}><SyncPanel changed={onData}/></Group>
         {openSetup && <Group title={t('Setup Wizard')} hint={t('Opens the first-start questions again: memory, the default model, and exclusions.')}>
           <Row label={t('Run setup again')}><button type="button" className="btn" onClick={openSetup}>{t('Run setup again')}</button></Row>
         </Group>}
