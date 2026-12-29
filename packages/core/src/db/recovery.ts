@@ -1,4 +1,4 @@
-import { closeSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { mkdir, readdir, rename } from "node:fs/promises";
 import { join } from "node:path";
@@ -24,7 +24,7 @@ export type DatabaseIntegrityReport = DatabaseIntegrityResult & { reason?: Datab
 export type RecoveryOutcome = "restored" | "empty" | "awaiting-choice";
 export type RecoveryReason =
   | "identity-unverified" | "backup-identity-mismatch" | "encrypted" | "backup-damaged" | "restore-failed"
-  | "folder-unavailable" | "journal-invalid";
+  | "folder-unavailable" | "journal-invalid" | "recovery-incomplete";
 
 /** What happened to a damaged database at start, kept for the app and for the user. */
 export interface DatabaseRecovery {
@@ -62,7 +62,7 @@ const BACKUP_NAME = /^solum-backup-\d{8}-\d{6}(-\d{1,3})?$/;
 const OUTCOMES: readonly RecoveryOutcome[] = ["restored", "empty", "awaiting-choice"];
 const REASONS: readonly RecoveryReason[] = [
   "identity-unverified", "backup-identity-mismatch", "encrypted", "backup-damaged", "restore-failed",
-  "folder-unavailable", "journal-invalid",
+  "folder-unavailable", "journal-invalid", "recovery-incomplete",
 ];
 
 interface RecoveryJournal {
@@ -211,6 +211,17 @@ function newDamagedDir(workspaceDir: string, now: Date): string {
   return name;
 }
 
+/** The newest existing `damaged-…/` folder in the workspace, if any. */
+function latestDamagedDirName(workspaceDir: string): string | undefined {
+  try {
+    return readdirSync(workspaceDir, { withFileTypes: true })
+      .filter((entry) => entry.isDirectory() && DAMAGED_DIR_NAME.test(entry.name))
+      .map((entry) => entry.name).sort().reverse()[0];
+  } catch {
+    return undefined;
+  }
+}
+
 const entry = (path: string) => lstatSync(path, { throwIfNoEntry: false });
 
 /** A journal or workspace state that cannot be acted on safely; handled fail-closed as `journal-invalid`. */
@@ -318,8 +329,10 @@ async function decide(workspaceDir: string, journal: RecoveryJournal): Promise<v
   if (names.length === 0) return finish("empty", { folder: root });
 
   // Ownership has to be proven by the identity pinned beside the workspace; the damaged database cannot be trusted or read.
+  // Both folders are compared in canonical form, so a workspace reached through a symlink alias (such as /var ->
+  // /private/var on macOS) still matches the real path that was pinned for it.
   const identity = readWorkspaceIdentity(workspaceDir);
-  if (!identity || identity.folder !== canonicalWorkspaceFolder(workspaceDir)) {
+  if (!identity || canonicalWorkspaceFolder(identity.folder) !== canonicalWorkspaceFolder(workspaceDir)) {
     return finish("awaiting-choice", { reason: "identity-unverified", folder: root });
   }
 
@@ -462,9 +475,14 @@ export async function checkAndRecoverDatabase(
 export function waitingRecoveryChoice(workspaceDir: string, now = new Date()): DatabaseRecovery | undefined {
   const reading = readJournal(workspaceDir);
   if (reading.kind === "invalid") return { at: now.toISOString(), outcome: "awaiting-choice", reason: "journal-invalid" };
-  if (reading.kind === "valid" && reading.journal.step === "done" && reading.journal.outcome === "awaiting-choice" && !reading.journal.resolved) {
-    return recoveryOf(reading.journal);
+  if (reading.kind === "absent") return undefined;
+  const journal = reading.journal;
+  // An interrupted recovery (the journal still says moving/moved) is not a workspace a one-shot open may write into either:
+  // the damaged files may be half moved and the next daemon start has to resume it under the lease.
+  if (journal.step !== "done") {
+    return { at: journal.at, outcome: "awaiting-choice", reason: "recovery-incomplete", ...(journal.damagedDir && { damagedDir: journal.damagedDir }) };
   }
+  if (journal.outcome === "awaiting-choice" && !journal.resolved) return recoveryOf(journal);
   return undefined;
 }
 
@@ -525,15 +543,24 @@ export async function resolveRecoveryAsEmpty(workspaceDir: string, options: { no
 
 /**
  * Marks an awaiting-choice journal as resolved after the owner's prepared restore was put in place. Keeps the journal
- * (and the damaged folder it names) as the record of what happened. Does nothing when there is no waiting journal.
+ * (and the damaged folder it names) as the record of what happened. An untrusted marker is replaced by a valid resolved
+ * journal, so a confirmed restore also ends a `journal-invalid` waiting state instead of holding the restored workspace
+ * in recovery-only forever. Does nothing when there is no waiting or unfinished journal.
  */
-export function markRecoveryResolvedByRestore(workspaceDir: string): void {
+export function markRecoveryResolvedByRestore(workspaceDir: string, now = new Date()): void {
   const reading = readJournal(workspaceDir);
-  if (reading.kind !== "valid") return;
-  const journal = reading.journal;
-  if (journal.step !== "done" || journal.outcome !== "awaiting-choice" || journal.resolved) return;
-  journal.resolved = "restore";
   try {
+    if (reading.kind === "invalid") {
+      writeJournal(workspaceDir, {
+        version: 1, at: now.toISOString(), damagedDir: latestDamagedDirName(workspaceDir) ?? `damaged-${stamp(now)}`, files: [],
+        step: "done", outcome: "awaiting-choice", resolved: "restore",
+      });
+      return;
+    }
+    if (reading.kind !== "valid") return;
+    const journal = reading.journal;
+    if (journal.step !== "done" || journal.outcome !== "awaiting-choice" || journal.resolved) return;
+    journal.resolved = "restore";
     writeJournal(workspaceDir, journal);
   } catch {
     // The restore itself succeeded; a journal that cannot be updated must not block the healthy restored database.
