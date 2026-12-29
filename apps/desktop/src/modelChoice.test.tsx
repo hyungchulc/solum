@@ -11,6 +11,7 @@ import { SettingsModal } from './components/SettingsModal'
 import { UsageView } from './components/UsageView'
 import { initializeI18n } from './i18n'
 import { whyText } from './i18n/said'
+import { insteadText } from './limits'
 
 let stored: SolumSettings
 const levels = ['low','medium','high'] as const
@@ -75,8 +76,11 @@ describe('Auto, Quota, roles and levels in the settings',()=>{
   it('goes by the arrow keys, and switches on what is new only for who chooses Auto here',async()=>{
     modal();const radio=(name:string)=>screen.getByRole('radio',{name})
     expect(screen.getByRole('switch',{name:'Go by how hard a message is'}).getAttribute('aria-checked')).toBe('false')
-    radio('Manual').focus();fireEvent.keyDown(radio('Manual'),{key:'ArrowLeft'});await saved()
-    expect(document.activeElement).toBe(radio('Auto + Quota'));expect(stored.models).toMatchObject({routingMode:'auto_quota',autoDifficulty:true,tierModels:{claude:{light:'haiku',top:'opus'}}})
+    // The keys only move the focus: on the way to another mode, none may be saved that asks other services.
+    radio('Manual').focus();for(const [from,to] of [['Manual','Auto + Quota'],['Auto + Quota','Quota'],['Quota','Auto'],['Auto','Quota'],['Quota','Auto + Quota']]) {
+      fireEvent.keyDown(radio(from),{key:to==='Auto + Quota'&&from==='Quota'||from==='Auto'?'ArrowRight':'ArrowLeft'});expect(document.activeElement).toBe(radio(to))
+    }
+    expect(api.updateSettings).not.toHaveBeenCalled();fireEvent.click(radio('Auto + Quota'));await saved();expect(stored.models).toMatchObject({routingMode:'auto_quota',autoDifficulty:true,tierModels:{claude:{light:'haiku',top:'opus'}}})
     fireEvent.click(screen.getByRole('switch',{name:'Go by how hard a message is'}));await saved()
     // Someone who has Auto keeps it as it is.
     fireEvent.click(radio('Auto'));await saved();expect(stored.models).toMatchObject({routingMode:'auto',autoDifficulty:false})
@@ -92,7 +96,7 @@ describe('Auto, Quota, roles and levels in the settings',()=>{
     expect([...box('Strongest for Main model').options].map(option=>option.disabled)).toEqual([true,false,false])
     press('Use an order of its own');await saved()
     const list=()=>within(screen.getByRole('list',{name:'Order for Main model'}))
-    fireEvent.click(list().getByRole('button',{name:'Move claude up'}));await saved()
+    fireEvent.click(list().getByRole('button',{name:'Move Claude up'}));await saved()
     fireEvent.click(list().getByRole('button',{name:'Remove grok from Order for Main model'}));await saved()
     expect(stored.models.roles.chat).toEqual({effort:'max',min:'standard',max:'top',order:['claude','codex','agy','cursor-agent','ollama']})
     expect(stored.models.providerPriority[0]).toBe('codex')
@@ -104,6 +108,20 @@ describe('Auto, Quota, roles and levels in the settings',()=>{
     fireEvent.dragStart(items()[1]);fireEvent.dragOver(items()[0]);fireEvent.drop(items()[0]);await saved()
     expect(stored.models.providerPriority.slice(0,2)).toEqual(['claude','codex'])
     await select('Add a model to Provider priority','ollama/small');expect(stored.models.providerPriority.at(-1)).toBe('ollama/small')
+  })
+  it('keeps the focus of the keyboard when the button that was pressed is gone or has nothing left to do',async()=>{
+    modal();const button=(name:string)=>screen.getByRole('button',{name}),press=async(name:string)=>{button(name).focus();fireEvent.click(button(name));await saved()}
+    await press('Move Claude up');expect(stored.models.providerPriority[0]).toBe('claude')
+    // It is the first one now, so it can only go down.
+    await waitFor(()=>expect(document.activeElement).toBe(button('Move Claude down')))
+    await press('Move Claude down');await waitFor(()=>expect(document.activeElement).toBe(button('Move Claude down')))
+    await press('Remove Claude from Provider priority');await waitFor(()=>expect(document.activeElement).toBe(button('Remove grok from Provider priority')))
+    await press('Remove ollama from Provider priority');await waitFor(()=>expect(document.activeElement).toBe(button('Remove cursor-agent from Provider priority')))
+    for (const end of ['Cancel','Use this preset']) {
+      fireEvent.change(box('Preset'),{target:{value:'all'}});button(end).focus();press(end)
+      await waitFor(()=>expect(document.activeElement).toBe(box('Preset')))
+    }
+    expect(stored.models.routingMode).toBe('quota')
   })
   it('takes the names of a program, reserves and limits for a day, and puts back what is refused',async()=>{
     modal();const set=(role:string,name:string,value:string)=>{const input=screen.getByRole(role,{name}) as HTMLInputElement;fireEvent.change(input,{target:{value}});fireEvent.blur(input);return input}
@@ -139,6 +157,11 @@ describe('the level of thinking in the chat',()=>{
 })
 
 describe('why a model was asked',()=>{
+  it('names the program once when a limit was for one of its models alone',()=>{
+    const routing=(answered:string)=>insteadText('en',{task:'chat',reason:'',skipped:[{model:'claude',reason:'',limit:{window:'seven_day_opus'}}]},answered,id=>id)
+    expect(routing('claude')).toBe('claude: weekly Opus limit reached · reset time not known · another model of claude answered')
+    expect(routing('codex')).toMatch(/codex answered instead$/)
+  })
   it('is said in the language of the app, also with a time and for what an earlier version has stored',()=>{
     const why: SolumText[]=[{key:'{left}% of its {window} limit is left by its last report, and that resets on {resetsAt}.',params:{left:62,window:{key:'weekly'},resetsAt:'2030-01-10T12:00:00.000Z'}},{key:'Thinking: {level}.',params:{level:{key:'Low'}}}]
     expect(whyText({why,reason:'x'},'ko')).toMatch(/^마지막으로 알려 준 값으로 주간 한도가 62% 남았고, .*에 초기화됩니다\. 생각 수준: 낮음\.$/)

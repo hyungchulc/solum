@@ -10,7 +10,7 @@ export const PRESET_NAMES: Record<Preset, MessageKey> = { best: 'Best quality', 
 export const PRESET_HINTS: Record<Preset, MessageKey> = {
   best: 'The strongest models first, and more thinking.',
   balanced: 'Auto: a light model for easy messages, a strong one for hard ones.',
-  more: 'No top models, and your subscriptions take turns.',
+  more: 'No model that is named as a top model, and your subscriptions take turns.',
   all: 'Quota: what would expire first is used first.',
   here: 'Auto asks only models in Ollama that run on this computer. A model that you pick yourself is still asked.',
 }
@@ -40,7 +40,7 @@ export function changeText(t: T, models: Bootstrap['models'], key: keyof SolumSe
   const name = (id: string) => modelName(models, id), list = (parts: string[]) => parts.join(', ') || t('None')
   switch (key) {
     case 'routingMode': return { name: t('Routing mode'), value: t(MODE_NAMES[value as ModelRoutingMode]) }
-    case 'reasoningEffort': return { name: t('Reasoning effort'), value: value === 'auto' ? t('Set by the provider') : t(EFFORT_NAMES[value as Effort]) }
+    case 'reasoningEffort': return { name: t('Reasoning effort'), value: value === 'auto' ? t('Automatic') : t(EFFORT_NAMES[value as Effort]) }
     case 'autoDifficulty': return { name: t('Go by how hard a message is'), value: t(value ? 'On' : 'Off') }
     case 'quotaTurns': return { name: t('Take turns'), value: t(value ? 'On' : 'Off') }
     case 'providerPriority': return { name: t('Provider priority'), value: list((value as string[]).map(name)) }

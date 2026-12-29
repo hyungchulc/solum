@@ -161,7 +161,7 @@ function parseTierModels(path: string, value: unknown) {
       const model = typeof name === "string" ? name.trim() : undefined;
       if (model === undefined || (model && !MODEL_NAME.test(model))) throw told(TypeError, "\"{name}\" is not a name of a model that Solum can pass on. Use letters, digits and . _ : / - only.", { name: String(name) });
       // Claude can bill these beyond the plan: https://code.claude.com/docs/en/model-config
-      if (provider === "claude" && /\bfable\b/i.test(model)) throw told(TypeError, "Claude can charge for {name} beyond your subscription, so Auto and Quota do not use it.", { name: model });
+      if (provider === "claude" && /fable/i.test(model)) throw told(TypeError, "Claude can charge for {name} beyond your subscription, so Auto and Quota do not use it.", { name: model });
       return [tier, model];
     }))];
   }));
@@ -247,7 +247,7 @@ export function mergeSettings(current: SolumSettings, patch: SettingsPatch): Sol
   const { models } = current, changed = (valid.models ?? {}) as Partial<SolumSettings["models"]>;
   next.models.taskOverrides = { ...models.taskOverrides, ...changed.taskOverrides };
   next.models.roles = mergeRoles(models.roles, changed.roles);
-  for (const role of MODEL_ROLES) {
+  for (const role of Object.keys(changed.roles ?? {}) as ModelRole[]) {
     const { min, max } = next.models.roles[role];
     if (TIERS.indexOf(min) > TIERS.indexOf(max)) throw told(TypeError, "The weakest model for a role must not be stronger than the strongest one.");
   }

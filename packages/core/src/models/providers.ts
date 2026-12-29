@@ -245,7 +245,7 @@ async function runCli(id: string, provider: CliProvider, request: ModelRequest, 
       if (!hit || LIMIT_REPORT.test((error as Error).message)) throw error;
     }
     if (code === 0 && answer?.text.trim()) {
-      const left = afterAnswer(limits), said = left.length ? { limits: left } : {};
+      const left = afterAnswer(limits, request.model), said = left.length ? { limits: left } : {};
       if (!request.web) return { ...answer, ...said };
       const used = events.flatMap(provider.web.words);
       if (used.includes(OTHER_TOOL)) throw told(ModelError, "It used something else than a search of the web, so its answer was thrown away.");
@@ -310,6 +310,9 @@ export const canAsk = (modelId: string) =>
 
 /** How long a model can be told to think. Empty for one that has no such choice. */
 export const effortsOf = (modelId: string): readonly Effort[] => Object.hasOwn(CLI_PROVIDERS, modelId) ? CLI_PROVIDERS[modelId]!.efforts ?? ["low", "medium", "high"] : [];
+
+/** Whether Solum can tell a program which of its models to use. A name for any other would only look as if it did something. */
+export const takesModel = (modelId: string) => Object.hasOwn(CLI_PROVIDERS, modelId) && !!CLI_PROVIDERS[modelId]!.model;
 
 /** Whether a model can search the web here. The same list is in the app, where it says who can be chosen. */
 export const canSearchWeb = (modelId: string) => Object.hasOwn(CLI_PROVIDERS, modelId);
@@ -478,7 +481,7 @@ export async function detectAvailableModels({ includeOllama = true }: { includeO
       note: !found ? "Command unavailable on PATH."
         : supported ? `Runs through the ${id} command, with the account signed in there. It receives your message and matching notes.`
         : "Installed, but Solum cannot use it yet.",
-      ...(supported && { efforts: effortsOf(id), takesModel: !!CLI_PROVIDERS[id]!.model }),
+      ...(supported && { efforts: effortsOf(id), takesModel: takesModel(id) }),
     };
   });
   return [

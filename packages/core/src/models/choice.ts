@@ -85,7 +85,10 @@ export function roomOf(id: string, { limits, reserve, now }: Pick<QuotaState, "l
     return timeLeft !== undefined && isFresh(age, length) ? [{ state: "room", rate: usable / (timeLeft / DAY_MS), left, ...known }] : [];
   });
   // All of its limits hold at once, so the tightest one counts.
-  return rooms.sort((a, b) => RANK[b.state] - RANK[a.state] || a.rate - b.rate)[0] ?? { state: "unknown", rate: EVEN_RATE };
+  const [tightest] = rooms.sort((a, b) => RANK[b.state] - RANK[a.state] || a.rate - b.rate), unknown = { state: "unknown", rate: EVEN_RATE } as const;
+  // Much room for a few hours says nothing about the week that it is a part of.
+  const isWeekKnown = rooms.some(({ window }) => window && WINDOW_MS[window] > DAY_MS);
+  return !tightest || (tightest.state === "room" && !isWeekKnown && tightest.rate > EVEN_RATE) ? unknown : tightest;
 }
 
 export interface Ranked { id: string; model?: string; room: Room }

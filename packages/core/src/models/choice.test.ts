@@ -32,6 +32,8 @@ describe("Quota", () => {
     ["turns among the unknown, first the one that is not busy", "b a", [], { busy: new Map([["a", 1]]) }],
     ["what is left before turns", "a b", [report("a", "seven_day", 20, 48)], { last: "a" }],
     ["turns before what is left, when the user wants that", "b a", [report("a", "seven_day", 20, 48)], { last: "a", turns: true }],
+    ["one with much of five hours left only as unknown, while nobody knows about its week", "b a", [report("a", "five_hour", 5, 4)], { last: "a" }],
+    ["one with little of five hours left after an unknown one all the same", "b a", [report("a", "five_hour", 98, 4.9)]],
     ["no turn for one that has only its reserve", "a b", [report("b", "seven_day", 95, 48)], { last: "a", turns: true }],
   ])("puts first: %s", (_, expected, limits, more) => {
     expect(order(["a", "b"], limits, more)).toBe(expected);

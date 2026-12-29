@@ -100,6 +100,7 @@ export const ERROR_TEXTS = [
   // models/routing.ts: why a model was asked. The first two are above as well, for what earlier versions of Solum have stored.
   "Your choice for {task}.",
   "First available in your list for {task}.",
+  "First available in your list for {task} with a {tier}.",
   "You asked for a quick answer, so Auto looks for a {tier}.",
   "You asked for care, so Auto looks for a {tier}.",
   "It is long or comes with files or findings, so Auto looks for a {tier}.",
@@ -111,7 +112,7 @@ export const ERROR_TEXTS = [
   "Thinking: {level}.",
   "Thinking: {level}, because it has no level “{asked}”.",
   "{left}% of its {window} limit is left by its last report, and that resets on {resetsAt}.",
-  "It has not reported lately how much is left, so it takes its place as if a week's limit were used evenly.",
+  "It has not reported lately how much of its weekly limit is left, so it takes its place as if that were used evenly.",
   "It is its turn.",
   "No other can be asked before it, so it uses the {reserve}% that you keep.",
   "Only the {reserve}% that you keep is left.",

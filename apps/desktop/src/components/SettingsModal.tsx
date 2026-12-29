@@ -114,6 +114,9 @@ export function SettingsModal({ data, nativeCaptureStatus='inactive', nativeCapt
     return () => { element.close(); previous?.focus() }
   }, [])
   useEffect(() => { setSettings(data.settings) }, [data.settings])
+  // What is switched off while a change is saved loses the focus, so it gets that back.
+  const focused = useRef<HTMLElement>(null)
+  useEffect(() => { if (!busy && document.activeElement === document.body && focused.current?.isConnected) focused.current.focus() }, [busy])
 
   async function save(patch: SettingsPatch) {
     if (lock.current) return false
@@ -163,7 +166,7 @@ export function SettingsModal({ data, nativeCaptureStatus='inactive', nativeCapt
   const limited = [...new Set([...data.models.filter(model => model.available && model.kind === 'cli').map(model => model.id), ...Object.keys(settings.models.tokenLimits), ...Object.keys(settings.models.dailyTokenLimits)])]
     .map(id => ({ value: id, label: data.models.find(model => model.id === id)?.name ?? id }))
   const choice = { models: data.models, settings: settings.models, save: (patch: SettingsPatch['models']) => save({ models: patch }), busy }
-  const levels: Option[] = [{ value: 'auto', label: t('Set by the provider') }, ...effortsToSet(data.models, '', settings.models.reasoningEffort).map(level => ({ value: level, label: t(EFFORT_NAMES[level]) }))]
+  const levels: Option[] = [{ value: 'auto', label: t('Automatic') }, ...effortsToSet(data.models, '', settings.models.reasoningEffort).map(level => ({ value: level, label: t(EFFORT_NAMES[level]) }))]
   const pane = () => {
     switch (tab) {
       case 'general': return <>
@@ -231,7 +234,7 @@ export function SettingsModal({ data, nativeCaptureStatus='inactive', nativeCapt
         </Group>
         <Group title={t('Models and budget')}>
           {field('models','defaultProvider','Default provider',providerOptions)}
-          {field('models','reasoningEffort','Reasoning effort',levels,'How long a model thinks. It is apart from which model answers. One that lacks a level uses the next lower one, and says so.')}
+          {field('models','reasoningEffort','Reasoning effort',levels,'How long a model thinks. It is apart from which model answers. “Automatic” leaves it to Auto where that goes by how hard a message is, and to the program everywhere else. A model that lacks a level uses the next lower one, and says so.')}
           {field('models','monthlyBudgetUsd','Monthly budget (USD)',undefined,'0 means no budget cap. Only the cost that a provider reports counts.')}
           {field('models','autoFallbackOnRateLimit','Auto-fallback on rate limit')}
           <div className="settings-list"><h4>{t('Provider priority')}</h4><p className="muted">{t('Highest priority first.')}</p>
@@ -338,7 +341,7 @@ export function SettingsModal({ data, nativeCaptureStatus='inactive', nativeCapt
       <button type="button" className="icon" aria-label={t('Help: {topic}', { topic: t(current.title) })} title={t('Help: {topic}', { topic: t(current.title) })} aria-haspopup="dialog" onClick={() => help(`settings:${tab}`)}><CircleHelp/></button>
       <button type="button" className="icon" aria-label={t('Close')} disabled={busy} onClick={close}><X/></button></div></div>
       <div className="settings-pane" role="tabpanel" id={`settings-pane-${tab}`} aria-labelledby={`settings-tab-${tab}`} tabIndex={0} key={tab}>
-        <fieldset disabled={busy} className="settings-fields">{pane()}</fieldset>
+        <fieldset disabled={busy} className="settings-fields" onFocus={event => { focused.current = event.target }}>{pane()}</fieldset>
         {reset && <section className="settings-confirm" role="alertdialog" aria-label={reset==='all' ? t('Reset all settings to defaults?') : t('Reset {section}?',{section:t(settingsTabs.find(item=>item.id===reset)!.title)})}>
           <h3>{reset==='all' ? t('Reset all settings to defaults?') : t('Reset {section}?',{section:t(settingsTabs.find(item=>item.id===reset)!.title)})}</h3><p>{t('Your saved preferences will be replaced with defaults. This cannot be undone.')}</p>
           <div><button className="btn" disabled={busy} onClick={() => setReset(undefined)}>{t('Cancel')}</button><button className="btn danger" disabled={busy} onClick={confirmReset}>{t('Reset')}</button></div>

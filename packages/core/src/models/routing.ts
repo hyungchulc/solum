@@ -5,7 +5,7 @@ import { attempts, byQuota, LEVEL_TEXTS, nearestEffort, needOf, TIER_TEXTS, with
 import { Harness } from "./harness.js";
 import { generateAssistantReply, isDashboardRequest, LOCAL_MODEL, type AssistantReply, type AssistantRequest } from "./modelRouter.js";
 import { countsFor, hitLimit, LIMIT_NAMES, LimitLog, limitText, type HitLimit } from "./limits.js";
-import { askModel, canAsk, checkSignIn, detectAvailableModels, effortsOf, ModelError, placeOf, type CallOptions, type ModelAnswer, type ModelRequest } from "./providers.js";
+import { askModel, canAsk, checkSignIn, detectAvailableModels, effortsOf, ModelError, placeOf, takesModel, type CallOptions, type ModelAnswer, type ModelRequest } from "./providers.js";
 import { SentLog, type SentPart, type SentUse } from "./sentLog.js";
 import { budgetStatus, countsForCap, UsageLog, type ModelCall } from "./usage.js";
 import { inEnglish, reasonOf, told, type SolumText } from "../texts.js";
@@ -60,13 +60,17 @@ export const roleOf = (message: string, task: ModelTask): ModelRole => task === 
 /** What decides about one request. `role` is missing where it is the task itself. */
 type Asked = Pick<RoutedCall, "task" | "role" | "onDevice" | "paced"> & { quota: boolean };
 
+/** The user's names of the models of a program. None for one that Solum cannot tell which one to use. */
+const namesFor = (db: OneDb, id: string) => takesModel(id) ? getSettings(db).models.tierModels[id] ?? {} : {};
+
 /** The user's choices for the role and the list, as they are now. A role without a choice of its own goes by the task. */
 function listed(db: OneDb, { task, role = task, onDevice }: Asked, models: ModelProviderInfo[]) {
   const settings = getSettings(db).models, roles: ModelRole[] = onDevice ? ["local_private"] : [role, task];
   const from = (has: (of: ModelRole) => boolean) => roles.find(has);
   const picked = from((of) => !!settings.taskOverrides[of]), ordered = from((of) => settings.roles[of].order.length > 0), leveled = from((of) => settings.roles[of].effort !== "");
   return {
-    settings, picked, range: settings.roles[roles[0]!],
+    settings, picked, // Models that run here have neither names nor strengths.
+    range: onDevice ? { min: "light", max: "top" } as const : settings.roles[role],
     effort: leveled ? settings.roles[leveled].effort as Exclude<typeof settings.reasoningEffort, ""> : settings.reasoningEffort,
     chosen: resolveModels(picked ? [settings.taskOverrides[picked]] : [], models),
     order: resolveModels(ordered ? settings.roles[ordered].order : settings.providerPriority, models),
@@ -85,13 +89,17 @@ function quotaState(db: OneDb, ids: string[], now: Date): QuotaState {
 /** The models that may be asked, best first. It never adds one that is not in the user's settings. */
 function candidates(db: OneDb, asked: Asked, need: Need | undefined, models: ModelProviderInfo[], now: Date): Attempt[] {
   const { settings, chosen, order, range } = listed(db, asked, models);
-  return attempts({
+  const list = attempts({
     picked: chosen, order, isOnDevice: (id) => isOnDevice(id, models),
     // Models on this computer are usually small, so harder work goes to the others first.
     harder: asked.task === "coding" || asked.task === "analysis" || need?.tier === "top",
-    tier: within(need?.tier ?? "standard", range), range, names: settings.tierModels,
+    tier: within(need?.tier ?? "standard", range), range, names: Object.fromEntries([...chosen, ...order].map((id) => [id, namesFor(db, id)])),
     ...(asked.quota && { quota: quotaState(db, order, now) }),
   });
+  // Those at their limit are passed over. Where the user wants no fallback they are asked all the same, but only after what runs here.
+  if (settings.autoFallbackOnRateLimit) return list;
+  const usedUp = ({ picked, room }: Attempt) => !picked && room?.state === "used";
+  return [...list.filter((attempt) => !usedUp(attempt)), ...list.filter(usedUp)];
 }
 
 function roomText({ state, window, left, resetsAt }: Room, reserve: number, turns: boolean): SolumText {
@@ -99,7 +107,7 @@ function roomText({ state, window, left, resetsAt }: Room, reserve: number, turn
   if (state === "used") return { key: "It says that its limit is used up. Every other one is too, or cannot be asked." };
   if (turns) return { key: "It is its turn." };
   return state === "room" ? { key: "{left}% of its {window} limit is left by its last report, and that resets on {resetsAt}.", params: { left: left!, window: { key: LIMIT_NAMES[window!] }, resetsAt: resetsAt! } }
-    : { key: "It has not reported lately how much is left, so it takes its place as if a week's limit were used evenly." };
+    : { key: "It has not reported lately how much of its weekly limit is left, so it takes its place as if that were used evenly." };
 }
 
 const NEED_TEXTS = {
@@ -117,7 +125,8 @@ function whyOf(db: OneDb, attempt: Attempt, asked: Asked, need: Need | undefined
     attempt.picked ? asked.onDevice ? { key: "Your choice for messages that stay on this computer." } : { key: "Your choice for {task}.", params: { task: (picked ?? asked.task).replace("_", " ") } }
       : attempt.room ? roomText(attempt.room, settings.reserves[attempt.id] ?? DEFAULT_RESERVE, settings.quotaTurns)
         : attempt.later ? { key: asked.quota ? "It runs on this computer and uses up no subscription." : "The others in your list come first for this kind of task." }
-          : { key: "First available in your list for {task}.", params: { task } },
+          : attempt.model && wanted !== "standard" && attempt.tier === wanted ? { key: "First available in your list for {task} with a {tier}.", params: { task, tier } }
+            : { key: "First available in your list for {task}.", params: { task } },
     ...(!attempt.tier && wanted !== "standard" ? [{ key: "It has no {tier} here, so it uses its own choice." as const, params: { tier } }]
       : attempt.tier && attempt.tier !== wanted ? [{ key: "No other could answer as a {wanted}, so this is a {tier}." as const, params: { wanted: tier, tier: TIER_TEXTS[attempt.tier] } }] : []),
   ];
@@ -125,6 +134,18 @@ function whyOf(db: OneDb, attempt: Attempt, asked: Asked, need: Need | undefined
 
 /** A reason not to ask. `only` is about one of the models of a program and not about the program. */
 interface Refusal { reason: SolumText; limit?: HitLimit; only?: true }
+
+/** Which limit of the user a model is at. Those of the programs are not in it. */
+function overLimit(db: OneDb, id: string, here: boolean, now: Date): SolumText | undefined {
+  const budget = budgetStatus(db, now);
+  if (budget.usedUp && !here) return { key: "This month's budget of ${limit} is used up.", params: { limit: budget.limitUsd } };
+  const own = budget.models.find((one) => one.model === id);
+  const cap = budget.caps?.find((one) => one.usedUp && (one.model ? one.model === id : !here && countsForCap(id)));
+  const count = (limitTokens: number) => ({ limit: limitTokens.toLocaleString("en-US") });
+  if (own?.usedUp) return { key: "Your limit for Auto of {limit} tokens a month for it is reached.", params: count(own.limitTokens) };
+  return cap && { key: cap.model ? "Your limit for Auto of {limit} tokens a day for it is reached."
+    : cap.period === "day" ? "Your limit for Auto of {limit} tokens a day for all models is reached." : "Your limit for Auto of {limit} tokens a month for all models is reached.", params: count(cap.limitTokens) };
+}
 
 /**
  * Why a model must not be asked now. Checked right before each attempt: while the model before it was at work, another request
@@ -136,23 +157,16 @@ function refusal(db: OneDb, { id, model, tier, out }: Attempt, asked: Asked, mod
   if (asked.onDevice && !here) return { reason: { key: "It does not run on this computer." } };
   if (!models.some((one) => one.id === id && one.available)) return { reason: { key: "It is not available." } };
   if (out) return { reason: { key: "Its models are weaker or stronger than you allow for this kind of message." } };
-  const budget = budgetStatus(db, now);
-  if (budget.usedUp && !here) return { reason: { key: "This month's budget of ${limit} is used up.", params: { limit: budget.limitUsd } } };
-  const own = budget.models.find((one) => one.model === id);
-  const cap = budget.caps?.find((one) => one.usedUp && (one.model ? one.model === id : !here && countsForCap(id)));
-  const count = (limitTokens: number) => ({ limit: limitTokens.toLocaleString("en-US") });
-  if (own?.usedUp) return { reason: { key: "Your limit for Auto of {limit} tokens a month for it is reached.", params: count(own.limitTokens) } };
-  if (cap) {
-    return { reason: { key: cap.model ? "Your limit for Auto of {limit} tokens a day for it is reached."
-      : cap.period === "day" ? "Your limit for Auto of {limit} tokens a day for all models is reached." : "Your limit for Auto of {limit} tokens a month for all models is reached.", params: count(cap.limitTokens) } };
-  }
+  const over = overLimit(db, id, here, now);
+  if (over) return { reason: over };
   const room = asked.quota && !here ? byQuota([{ id, model }], quotaState(db, [], now))[0]!.room : undefined;
-  if (asked.paced && (room?.state === "reserve" || room?.state === "used")) return { reason: { key: "Only the part of its limit that you keep is left, and nothing that runs by itself uses that." } };
-  if (!settings.autoFallbackOnRateLimit) return undefined;
+  if (asked.paced && room?.state === "reserve") return { reason: { key: "Only the part of its limit that you keep is left, and nothing that runs by itself uses that." } };
+  if (!settings.autoFallbackOnRateLimit && !(asked.paced && room?.state === "used")) return undefined;
   const last = new UsageLog(db).lastOutcome(id);
   // Only as long as the program itself said. Without a time, asking it is the only way to know. An answer in between ends it, too.
-  // One that is for some of its models does not stand in the way of the others that the user has named.
-  if (last?.status === "limit" && last.limit?.resetsAt && last.limit.resetsAt > now.toISOString() && (!tier || countsFor(last.limit.window, model))) {
+  // One that is for some of its models does not stand in the way of the others that the user has named. It does for the program's own
+  // choice, when that is what met it.
+  if (last?.status === "limit" && last.limit?.resetsAt && last.limit.resetsAt > now.toISOString() && (!tier || countsFor(last.limit.window, model) || (!model && !last.named))) {
     return { reason: limitText(last.limit), limit: last.limit, ...(last.limit.window && !countsFor(last.limit.window) && { only: true }) };
   }
   // An answer of another model of the same program says nothing about a limit that is only for this one.
@@ -168,11 +182,18 @@ function refusal(db: OneDb, { id, model, tier, out }: Attempt, asked: Asked, mod
 /** The order in which Quota would ask the programs now, and why. For the usage view: it asks nobody anything. */
 export function quotaOrder(db: OneDb, now = new Date()): { model: string; why: SolumText; reserve: number }[] {
   const { providerPriority, reserves, quotaTurns } = getSettings(db).models, ids = providerPriority.filter((id) => canAsk(id) && countsForCap(id));
-  return byQuota(ids.map((id) => ({ id })), quotaState(db, ids, now)).map(({ id, room }) => {
-    const reserve = reserves[id] ?? DEFAULT_RESERVE;
-    return { model: id, reserve, why: room.state === "used" ? limitText(room) : room.state === "reserve" ? { key: "Only the {reserve}% that you keep is left.", params: { reserve } }
-      : quotaTurns ? { key: "Your subscriptions take turns." } : roomText(room, reserve, false) };
+  const rows = byQuota(ids.map((id) => ({ id })), quotaState(db, ids, now)).map(({ id, room }) => {
+    const reserve = reserves[id] ?? DEFAULT_RESERVE, over = overLimit(db, id, false, now);
+    return { over: !!over, model: id, reserve, why: over ?? (room.state === "used" ? limitText(room) : room.state === "reserve" ? { key: "Only the {reserve}% that you keep is left.", params: { reserve } }
+      : quotaTurns ? { key: "Your subscriptions take turns." } : roomText(room, reserve, false)) };
   });
+  // Quota passes over one at a limit of the user, so it comes last here.
+  return rows.sort((a, b) => Number(a.over) - Number(b.over)).map(({ over: _, ...row }) => row);
+}
+
+/** Thrown when something changed between the choice and the call, so nothing was sent. */
+class PassedOver extends Error {
+  constructor(readonly refused: Refusal) { super(inEnglish(refused.reason)); }
 }
 
 /** Sends the request to the model of this attempt. It is written down right before that, and nothing goes to a model in another way. */
@@ -226,7 +247,9 @@ export async function runRouted(
   };
 
   const skipped: Routing["skipped"] = [];
-  const ask = async (modelId: string, name: string | undefined, because: SolumText[], models: ModelProviderInfo[] = []) => {
+  const ask = async (modelId: string, name: string | undefined, because: SolumText[], models: ModelProviderInfo[] = [], refusedNow?: () => Refusal | undefined) => {
+    // Without a name it is the program's own choice, which can be any of its models.
+    const asName = name ?? (Object.values(namesFor(db, modelId)).some(Boolean) ? null : undefined);
     const { effort, why: level } = thinking(modelId, models);
     // Requests without the rules of the user bring a level of their own.
     const why = [...because, ...(name ? [{ key: "Model: {model}." as const, params: { model: name } }] : []), ...(canAsk(modelId) && !bare ? level : [])], reason = why.map(inEnglish).join(" ");
@@ -235,19 +258,23 @@ export async function runRouted(
     const sent = new Map<string, string[] | undefined>(), unsent = new Set<string>();
     const send: Send = async (request, options = {}) => {
       const place = await placeOf(modelId);
+      // The last word on where it runs. A model in Ollama can have been replaced since it was chosen.
+      if (onDevice && (place.at === "provider" || place.at === "host")) throw told(ModelError, "It does not run on this computer.");
       let entry = "";
       const answer = await askModel(modelId, { ...request, ...(name && { model: name }) }, { ...options, check: () => {
         options.check?.();
+        const refused = refusedNow?.();
+        if (refused) throw new PassedOver(refused);
         const { system, prompt, web } = request;
         entry = log.begin({ usedFor, name: modelId, place, task, reason, parts: about, web, text: { system, prompt } });
         sent.set(entry, undefined);
       } }).catch((error: unknown) => {
         if (error instanceof ModelError && error.unsent) unsent.add(entry);
-        if (error instanceof ModelError && error.limits) limits.save(modelId, error.limits, { answered: false, name, now: now() });
+        if (error instanceof ModelError && error.limits) limits.save(modelId, error.limits, { answered: false, now: now() });
         throw error;
       });
       sent.set(entry, answer.searched);
-      limits.save(modelId, answer.limits ?? [], { answered: true, name, now: now() });
+      limits.save(modelId, answer.limits ?? [], { answered: true, name: asName, now: now() });
       return answer;
     };
     const record = (call: Pick<ModelCall, "status"> & Partial<ModelCall>) => {
@@ -283,7 +310,7 @@ export async function runRouted(
     if (onDevice && !isOnDevice(wanted, await detectAvailableModels())) {
       throw told(ModelError, "This message may only go to a model on this computer. Choose one of those.");
     }
-    const { routing, ...reply } = await ask(wanted, getSettings(db).models.tierModels[wanted]?.standard, [{ key: "Chosen by you." }]);
+    const { routing, ...reply } = await ask(wanted, namesFor(db, wanted).standard, [{ key: "Chosen by you." }]);
     return reply.modelUsed === LOCAL_MODEL ? reply : { ...reply, routing };
   }
 
@@ -294,11 +321,18 @@ export async function runRouted(
     reasons.push({ key: "{name}: {reason}", params: { name: model, reason } });
   };
   const first = candidates(db, asked, need(), models, now()), done = new Set<string>(), key = ({ id, tier }: Attempt) => `${id}\n${tier}`;
+  const passOver = (attempt: Attempt, { reason, limit, only }: Refusal) => {
+    done.add(only ? key(attempt) : attempt.id);
+    skip(attempt.id, reason, limit);
+  };
   const open = (attempt: Attempt) => !done.has(attempt.id) && !done.has(key(attempt));
   while (true) {
-    // The model before this one can have worked for minutes, so Quota looks again at what is left.
-    const attempt = (asked.quota && done.size ? candidates(db, asked, need(), models, now()).find(open) : undefined) ?? first.find(open);
-    if (!attempt) break;
+    // The model before this one can have worked for minutes, so the settings are read again, and Quota looks again at what is left.
+    const latest = done.size ? candidates(db, asked, need(), models, now()).filter(open) : first;
+    const next = (asked.quota ? latest[0] : undefined) ?? first.find(open);
+    if (!next) break;
+    // The same program as it is set now. One that is no longer there is passed over with a reason.
+    const attempt = latest.find((one) => key(one) === key(next)) ?? latest.find(({ id }) => id === next.id) ?? next;
     const { id, model } = attempt;
     // Only after a failure, and by the program's own word. It asks no model.
     let refused = refusal(db, attempt, asked, models, now());
@@ -306,16 +340,13 @@ export async function runRouted(
       const signedOut = (await checkSignIn(id, { timeoutMs: 5000 }))?.signedIn === false;
       refused = refusal(db, attempt, asked, models, now()) ?? (signedOut ? { reason: { key: "It is not signed in." } } : undefined);
     }
-    if (refused) {
-      done.add(refused.only ? key(attempt) : id);
-      skip(id, refused.reason, refused.limit);
-      continue;
-    }
-    // Never twice in one request, whatever else it could answer with.
-    done.add(id);
+    if (refused) { passOver(attempt, refused); continue; }
     try {
-      return await ask(id, model, whyOf(db, attempt, asked, need(), models), models);
+      return await ask(id, model, whyOf(db, attempt, asked, need(), models), models, () => refusal(db, attempt, asked, models, now()));
     } catch (error) {
+      if (error instanceof PassedOver) { passOver(attempt, error.refused); continue; }
+      // Never twice in one request, whatever else it could answer with.
+      done.add(id);
       if (!(error instanceof ModelError) || error.kind === "stopped" || error.kind === "timeout") throw error;
       if (error.kind === "limit" && !getSettings(db).models.autoFallbackOnRateLimit) throw error;
       skip(id, reasonOf(error), error.kind === "limit" ? hitLimit(error.limits) ?? {} : undefined);

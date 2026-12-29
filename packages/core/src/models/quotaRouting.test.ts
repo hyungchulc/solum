@@ -5,7 +5,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { OneDb } from "../db/oneDb.js";
 import { updateSettings } from "../settings/settings.js";
 import type { SettingsPatch } from "../types.js";
+import { Harness } from "./harness.js";
 import { LimitLog } from "./limits.js";
+import { SentLog } from "./sentLog.js";
 import { answerChat, quotaOrder, roleOf, runRouted, type ChatRequest } from "./routing.js";
 import { budgetStatus, UsageLog } from "./usage.js";
 
@@ -21,7 +23,7 @@ beforeEach(() => {
   claude(); codex();
   models({ routingMode: "quota", providerPriority: ["claude", "codex"] });
 });
-afterEach(() => { vi.unstubAllEnvs(); db.close(); rmSync(dir, { recursive: true, force: true }); });
+afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.unstubAllEnvs(); db.close(); rmSync(dir, { recursive: true, force: true }); });
 
 const models = (patch: SettingsPatch["models"]) => updateSettings(db, { models: patch });
 /** A stand-in that writes down each call with its arguments. `body` runs for a request, and `signedIn` answers a question about the sign-in. */
@@ -41,6 +43,16 @@ const claude = (windows: object = {}) => install("claude", `
 const codex = () => install("codex", 'say({ type: "item.completed", item: { type: "agent_message", text: "From Codex" } }); say({ type: "turn.completed", usage: { input_tokens: 10, output_tokens: 5 } });');
 const calls = (command: string) => existsSync(join(dir, `${command}.log`)) ? readFileSync(join(dir, `${command}.log`), "utf8").trim().split("\n") : [];
 /** What Claude has reported before. */
+/** Ollama on this computer. Returns the models that it was asked for. */
+const ollama = (tags: object) => {
+  const asked: string[] = [];
+  vi.stubGlobal("fetch", async (url: URL, init?: { body: string }) => {
+    if (url.pathname === "/api/tags") return new Response(JSON.stringify(tags));
+    asked.push(JSON.parse(init!.body).model);
+    return new Response(JSON.stringify({ message: { content: "From Ollama" } }));
+  });
+  return asked;
+};
 const reported = (usedPct: number, hours: number, more: object = {}, at = now) => new LimitLog(db).save("claude", [{ window: "seven_day", usedPct, reached: false, resetsAt: inHours(hours).toISOString(), ...more }], { answered: false, now: at });
 
 const chat = (request: Partial<ChatRequest> = {}, at = now) => answerChat(db, {
@@ -62,7 +74,7 @@ describe("Quota", () => {
 
   it("goes by what each answer reports, and takes turns where nothing is reported", async () => {
     claude({ seven_day: window(100, 0.95) });
-    expect((await chat()).routing).toMatchObject({ reason: "It has not reported lately how much is left, so it takes its place as if a week's limit were used evenly." });
+    expect((await chat()).routing).toMatchObject({ reason: "It has not reported lately how much of its weekly limit is left, so it takes its place as if that were used evenly." });
     // Claude has only the reserve by now, so Codex answers every time.
     expect([(await chat()).modelUsed, (await chat()).modelUsed]).toEqual(["codex", "codex"]);
     models({ reserves: { claude: 0 } });
@@ -155,6 +167,18 @@ describe("Quota", () => {
     expect((await chat({ modelId: "claude" })).routing).toMatchObject({ mode: "manual", reason: "Chosen by you." });
   });
 
+  it("goes on with a workspace from before there were modes, and counts what was used there", async () => {
+    // As an earlier version made the table, without the columns that came since.
+    db.sqlite.exec(`DROP TABLE IF EXISTS model_usage; CREATE TABLE model_usage (id TEXT PRIMARY KEY, at TEXT NOT NULL, model TEXT NOT NULL, task TEXT NOT NULL, reason TEXT NOT NULL, status TEXT NOT NULL, error TEXT,
+      input_tokens INTEGER NOT NULL, cached_input_tokens INTEGER NOT NULL, output_tokens INTEGER NOT NULL, usage_source TEXT NOT NULL, cost_usd REAL, duration_ms INTEGER NOT NULL);
+      INSERT INTO model_usage VALUES ('1', '${now.toISOString()}', 'claude', 'chat', 'First available in your list for chat.', 'limit', NULL, 40, 0, 20, 'measured', NULL, 1);`);
+    expect(new UsageLog(db).list()).toEqual([expect.not.objectContaining({ mode: expect.anything(), why: expect.anything() })]);
+    // Nobody said until when that limit holds, so it is asked.
+    expect((await chat()).modelUsed).toBe("claude");
+    models({ dailyTokenLimits: { claude: 60 } });
+    expect(await chat({ modelId: "auto" })).toMatchObject({ modelUsed: "codex", routing: { skipped: [{ model: "claude" }] } });
+  });
+
   it("counts a day and all models together", async () => {
     const at = new Date(2030, 0, 10, 23, 59), next = new Date(2030, 0, 11), auto = { modelId: "auto" };
     models({ dailyTokenLimits: { claude: 15 } });
@@ -168,10 +192,103 @@ describe("Quota", () => {
     await expect(chat({}, next)).rejects.toThrow("a month for all models is reached");
   });
 
+  it("tells what runs by itself which limit is used up, also without a fallback, and never asks then", async () => {
+    models({ providerPriority: ["claude"], autoFallbackOnRateLimit: false });
+    reported(100, 100);
+    const paced = runRouted(db, { usedFor: "chat", about: [], modelId: "quota", task: "chat", textLength: 1, paced: true, run: async () => { throw new Error("asked"); } }, { now: () => now });
+    await expect(paced).rejects.toThrow("Its weekly limit is used up. It resets on");
+  });
+
+  it("asks what runs here before one whose limit is used up when the user wants no fallback", async () => {
+    install("ollama", "");
+    ollama({ models: [{ name: "small" }] });
+    models({ providerPriority: ["claude", "ollama"], autoFallbackOnRateLimit: false });
+    reported(100, 5);
+    expect(await chat()).toMatchObject({ modelUsed: "ollama/small", routing: { reason: "It runs on this computer and uses up no subscription.", skipped: [] } });
+    models({ providerPriority: ["claude"] });
+    expect((await chat()).routing!.reason).toBe("It says that its limit is used up. Every other one is too, or cannot be asked.");
+  });
+
+  it("counts only all of a limit as used up, and not almost all", async () => {
+    models({ providerPriority: ["claude"], reserves: { claude: 0 } });
+    claude({ seven_day: window(100, 0.996) });
+    await chat();
+    expect(new LimitLog(db).list()).toMatchObject([{ usedPct: 99, reached: false }]);
+    expect((await chat()).modelUsed).toBe("claude");
+  });
+
+  it("looks at the limits of the user, the list and the limits of the program once more right before the call", async () => {
+    const between = (change: () => void) => {
+      const begin = SentLog.prototype.begin;
+      // Reading the rules comes after the choice and before the call.
+      vi.spyOn(Harness.prototype, "compose").mockImplementationOnce(() => { change(); return { prompt: "", versions: [] }; });
+      vi.spyOn(SentLog.prototype, "begin").mockImplementation(function (this: SentLog, entry) { begun.push(entry.name); return begin.call(this, entry); });
+    };
+    const begun: string[] = [], used = () => new UsageLog(db).record({ at: now.toISOString(), model: "claude", task: "chat", reason: "", status: "ok", inputTokens: 100, cachedInputTokens: 0, outputTokens: 0, usageSource: "measured", durationMs: 1 });
+    reported(0, 10);
+    for (const [change, reason] of [
+      [() => { models({ dailyTokenLimits: { claude: 50 } }); used(); }, "Your limit for Auto of 50 tokens a day for it is reached."],
+      [() => { models({ dailyTokenLimits: { claude: 0 }, providerPriority: ["codex"] }); }, "It is no longer in your list."],
+      [() => { models({ providerPriority: ["claude", "codex"] }); }, undefined],
+      [() => { reported(100, 9); }, "Its weekly limit is used up"],
+    ] as const) {
+      if (reason?.startsWith("Its")) reported(0, 10);
+      else if (reason?.includes("list")) models({ dailyTokenLimits: { claude: 0 } });
+      else if (!reason) models({ providerPriority: ["claude", "codex"] });
+      begun.length = 0;
+      between(change);
+      const { modelUsed, routing } = await chat();
+      expect([modelUsed, begun, routing!.skipped.map(({ model }) => model)], reason).toEqual(reason ? ["codex", ["codex"], ["claude"]] : ["claude", ["claude"], []]);
+      if (reason) expect(routing!.skipped[0]!.reason).toContain(reason);
+      vi.restoreAllMocks();
+    }
+    // What was passed over in that way was no failure.
+    expect(new UsageLog(db).list().filter(({ status }) => status !== "ok")).toEqual([]);
+  });
+
   it("shows its order without asking anybody", () => {
     reported(95, 100);
     expect(quotaOrder(db, now).map(({ model, reserve, why }) => [model, reserve, why.key.slice(0, 20)])).toEqual([["codex", 10, "It has not reported "], ["claude", 10, "Only the {reserve}% "]]);
+    // One that Quota would pass over because of a limit of the user has no place before the others, and the reason says so.
+    models({ dailyTokenLimits: { codex: 1 } });
+    new UsageLog(db).record({ at: now.toISOString(), model: "codex", task: "chat", reason: "", status: "ok", inputTokens: 1, cachedInputTokens: 0, outputTokens: 1, usageSource: "measured", durationMs: 1 });
+    expect(quotaOrder(db, now).map(({ model, why }) => [model, why.key])).toEqual([["claude", "Only the {reserve}% that you keep is left."], ["codex", "Your limit for Auto of {limit} tokens a day for it is reached."]]);
     expect([calls("claude"), calls("codex")]).toEqual([[], []]);
+  });
+});
+
+describe("a message that stays on this computer", () => {
+  it("goes nowhere else, whatever the mode, the roles, the names and the order say", async () => {
+    install("ollama", "");
+    const asked = ollama({ models: [{ name: "small" }, { name: "big:cloud", remote_host: "https://ollama.com" }] });
+    models({ autoDifficulty: true, tierModels: { claude: { light: "haiku", top: "opus" }, "ollama/small": { light: "tiny", top: "huge" } }, reasoningEffort: "high" });
+    const roles = Object.fromEntries(["chat", "coding", "analysis", "quick_lookup", "summary", "writing", "local_private"].map((role) => [role, { min: "top", max: "top", order: ["claude", "ollama/big:cloud", "codex", "ollama"] }]));
+    for (const picked of ["", "claude", "ollama/big:cloud"]) for (const mode of ["auto", "quota", "auto_quota"]) for (const message of ["Hi", "Summarize this", "Compare both plans carefully", "Fix this bug"]) for (const fallback of [true, false]) {
+      models({ routingMode: "auto", roles, autoFallbackOnRateLimit: fallback, taskOverrides: Object.fromEntries(Object.keys(roles).map((role) => [role, picked])) });
+      const { modelUsed, routing } = await chat({ modelId: mode, message, onDevice: true, effort: "max" });
+      expect(modelUsed).toBe("ollama/small");
+      // Models here have neither names nor strengths, so the reason speaks of none.
+      expect(routing!.reason).not.toMatch(/model|Thinking/i);
+    }
+    expect(new Set(asked)).toEqual(new Set(["small"]));
+    for (const modelId of ["claude", "codex", "ollama/big:cloud"]) await expect(chat({ modelId, onDevice: true })).rejects.toThrow("only go to a model on this computer");
+    expect([calls("claude"), calls("codex")]).toEqual([[], []]);
+  }, 30_000);
+
+  it("is not sent when its model was replaced by one that runs elsewhere since it was chosen", async () => {
+    install("ollama", "");
+    const asked: string[] = [];
+    let looked = 0;
+    vi.stubGlobal("fetch", async (url: URL, init?: { body: string }) => {
+      if (init?.body) asked.push(JSON.parse(init.body).model);
+      return new Response(JSON.stringify({ models: [{ name: "small", ...(looked++ && { remote_host: "https://ollama.com" }) }] }));
+    });
+    for (const modelId of ["quota", "ollama/small"]) {
+      looked = 0;
+      models({ providerPriority: ["ollama"] });
+      await expect(chat({ modelId, onDevice: true })).rejects.toThrow("It does not run on this computer.");
+    }
+    expect(asked).toEqual([]);
   });
 });
 
@@ -181,7 +298,7 @@ describe("Auto by how hard a message is", () => {
   it("picks the strength of the model and how long it thinks, and says both", async () => {
     const easy = await chat({ modelId: "auto" });
     expect(calls("claude")).toEqual([expect.stringMatching(/^-p --effort low --model haiku --output-format/)]);
-    expect(easy.routing).toMatchObject({ mode: "auto", reason: "It looks like quick lookup, so Auto looks for a light model. First available in your list for quick lookup. Model: haiku. Thinking: Low." });
+    expect(easy.routing).toMatchObject({ mode: "auto", reason: "It looks like quick lookup, so Auto looks for a light model. First available in your list for quick lookup with a light model. Model: haiku. Thinking: Low." });
     await chat({ modelId: "auto", message: "Compare both plans carefully" });
     expect(calls("claude")[1]).toMatch(/--effort high --model opus/);
     // Codex has no names here, so it is the first in the list for a standard one.
@@ -229,6 +346,35 @@ describe("Auto by how hard a message is", () => {
     // Once it has reset, the program is asked for it again, and says that it is used up still.
     await expect(chat(hard, inHours(51))).rejects.toThrow("Opus");
     expect(calls("claude").filter((call) => call.includes("opus"))).toHaveLength(2);
+    // An answer of the program's own choice does not end a limit of one of the others, also when it reports that limit itself.
+    for (const reports of ["", `say({ type: "rate_limit_event", rate_limit_info: { status: "allowed", unifiedWindows: { seven_day_opus: { status: "rejected", utilization: 1, resetsAt: ${Math.floor(inHours(50).getTime() / 1000)} } } } });`]) {
+      install("claude", `if (args.includes("opus")) { ${refused} } else { ${reports} say({ type: "result", is_error: false, result: "From Claude" }); }`);
+      for (const at of [1, 2, 3]) expect((await chat({ ...hard }, inHours(at / 100))).routing!.skipped).toMatchObject([{ limit: { window: "seven_day_opus" } }]);
+    }
+    expect(calls("claude").filter((call) => call.includes("opus"))).toHaveLength(2);
+  });
+
+  it("passes over the program's own choice when that is what met a limit for some of its models", async () => {
+    models({ providerPriority: ["claude", "codex"] });
+    install("claude", `say({ type: "rate_limit_event", rate_limit_info: { status: "rejected", rateLimitType: "seven_day_sonnet", resetsAt: ${Math.floor(inHours(50).getTime() / 1000)} } }); say({ type: "result", is_error: true, result: "You've hit your Sonnet limit" });`);
+    const usual = { modelId: "auto", message: "Fix this bug" };
+    expect([(await chat(usual)).modelUsed, (await chat(usual)).modelUsed]).toEqual(["codex", "codex"]);
+    expect(calls("claude")).toHaveLength(1);
+  });
+
+  it("goes by the names and the range as they are when the next model is asked", async () => {
+    models({ tierModels: { codex: { light: "mini" } }, providerPriority: ["codex", "claude"] });
+    install("codex", "process.exitCode = 1;");
+    const log = new UsageLog(db), record = log.record.bind(log);
+    const during = (change: () => void) => vi.spyOn(UsageLog.prototype, "record").mockImplementationOnce((call) => { change(); return record(call); });
+    during(() => models({ tierModels: { claude: { light: "sonnet" } } }));
+    expect((await chat({ modelId: "auto" })).modelUsed).toBe("claude");
+    expect(calls("claude").at(-1)).toContain("--model sonnet");
+    vi.restoreAllMocks();
+    during(() => models({ roles: { quick_lookup: { min: "top" } } }));
+    expect((await chat({ modelId: "auto" })).modelUsed).toBe("claude");
+    expect(calls("claude").at(-1)).toContain("--model opus");
+    vi.restoreAllMocks();
   });
 });
 

@@ -51,9 +51,18 @@ describe("the settings of models", () => {
     } finally { db.close(); rmSync(dir, { recursive: true, force: true }); }
   });
 
+  it("save another setting although a range that was stored makes no sense", () => {
+    const broken = structuredClone(defaults);
+    Object.assign(broken.models.roles.coding, { min: "top", max: "light" });
+    expect(mergeSettings(broken, { appearance: { theme: "dark" } }).appearance.theme).toBe("dark");
+    expect(mergeSettings(broken, { models: { roles: { chat: { min: "standard" } } } }).models.roles.chat.min).toBe("standard");
+    expect(() => mergeSettings(broken, { models: { roles: { coding: { effort: "low" } } } })).toThrow("weakest");
+  });
+
   it.each<[string, unknown]>([
     ["an option in place of a name", { tierModels: { claude: { top: "--dangerously-skip-permissions" } } }], ["a name with a space", { tierModels: { codex: { top: "a -c b" } } }],
     ["a strength that there is not", { tierModels: { claude: { best: "opus" } } }], ["a model that can cost more than the plan", { tierModels: { claude: { top: "claude-fable-5" } } }],
+    ["one of these by a name without a dash", { tierModels: { claude: { top: "fable5" } } }],
     ["the long context by its name", { tierModels: { claude: { top: "opus[1m]" } } }],
     ["a floor above the ceiling", { roles: { coding: { min: "top", max: "light" } } }], ["a role that there is not", { roles: { painting: { min: "top" } } }],
     ["a level that there is not", { roles: { coding: { effort: "ultra" } } }], ["another mode", { routingMode: "smart" }], ["all of it as a reserve", { reserves: { claude: 100 } }],

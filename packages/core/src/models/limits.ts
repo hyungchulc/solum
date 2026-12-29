@@ -41,8 +41,8 @@ function claudeReading(window: LimitWindow, info: Json, now: Date): LimitReading
   const { utilization, resetsAt, status } = info, left = resetsAt * 1000 - now.getTime();
   return {
     window, ...(REACHED.has(status) && { reached: REACHED.get(status) }),
-    // A part of 1, not of 100.
-    ...(typeof utilization === "number" && utilization >= 0 && utilization <= 1 && { usedPct: Math.round(utilization * 100) }),
+    // A part of 1, not of 100. Only all of it is 100, because nothing asks a program of which 100% is used.
+    ...(typeof utilization === "number" && utilization >= 0 && utilization <= 1 && { usedPct: utilization === 1 ? 100 : Math.min(99, Math.round(utilization * 100)) }),
     ...(Number.isInteger(resetsAt) && { ...resetTime(resetsAt * 1000, now, window), ...(left <= 0 && left > -WINDOW_MS[window] && { over: true }) }),
   };
 }
@@ -104,8 +104,12 @@ export function codexLimits(events: Json[], began: Date, now: Date): LimitReadin
   return [{ ...at, ...resetTime(time.getTime(), now) }];
 }
 
-/** What is left of the readings once there was an answer: no limit stood in its way. */
-export const afterAnswer = (readings: LimitReading[]): LimitReading[] => readings.flatMap((reading) => (reading.window ? { ...reading, reached: false } : []));
+/**
+ * What is left of the readings once there was an answer: no limit stood in its way. One that is only for other models of the program
+ * than the one that was asked for (`name`) can be reached all the same.
+ */
+export const afterAnswer = (readings: LimitReading[], name?: string): LimitReading[] =>
+  readings.flatMap((reading) => (!reading.window ? [] : countsFor(reading.window, name) ? { ...reading, reached: false } : reading));
 
 /** The limit that stands in the way. Of several, the one that lasts longest, because all of them have to be over. */
 export function hitLimit(readings: LimitReading[] = []): HitLimit | undefined {
@@ -159,14 +163,15 @@ export class LimitLog {
 
   /**
    * `answered` ends every limit that the program does not report again: it could not have answered otherwise. When it was told which
-   * of its models to use (`name`), the limits of its others stay as they are.
+   * of its models to use (`name`), the limits of its others stay as they are. `null` is its own choice next to models with names: nobody
+   * knows which one that was, so a limit that is only for some of them stays.
    */
-  save(model: string, readings: LimitReading[], { answered, name, now }: { answered: boolean; name?: string; now: Date }): void {
+  save(model: string, readings: LimitReading[], { answered, name, now }: { answered: boolean; name?: string | null; now: Date }): void {
     const { sqlite } = this.db;
     this.db.transaction(() => {
       if (answered) {
         const end = sqlite.prepare("UPDATE model_limits SET reached = 0, used_pct = NULL WHERE model = ? AND window = ? AND reached = 1");
-        for (const window of ["", ...Object.keys(WINDOW_MS)]) if (!name || !window || countsFor(window as LimitWindow, name)) end.run(model, window);
+        for (const window of ["", ...Object.keys(WINDOW_MS)]) if (name === undefined || !window || countsFor(window as LimitWindow, name ?? undefined)) end.run(model, window);
       }
       for (const { window = "", usedPct, reached, resetsAt, over } of readings) {
         if (over) continue;

@@ -1,4 +1,4 @@
-import { useId, useState, type ReactNode } from 'react'
+import { useId, useRef, useState, type ReactNode } from 'react'
 import { ArrowDown, ArrowUp, X } from 'lucide-react'
 import type { Bootstrap, Effort, SettingsPatch, SolumSettings, Tier } from '../api'
 import { DEFAULT_RESERVE, isChoosing, SETTING_RANGES, TIERS } from '../../../../packages/core/src/settings/settings'
@@ -6,7 +6,7 @@ import { PRESETS, presetChanges, presetOf, startAuto, type Preset } from '../../
 import { changeText, EFFORT_NAMES, effortsToSet, MODE_NAMES, modelName, PRESET_HINTS, PRESET_NAMES, ROLES, TIER_NAMES } from '../modelChoice'
 import { useI18n } from '../i18n'
 import { Disclosure, SegmentedControl } from './ui'
-import { Group, Row, ValueInput } from './settingsParts'
+import { Group, Row, useFocusOn, ValueInput } from './settingsParts'
 
 type Models = SolumSettings['models']
 interface Props {
@@ -21,10 +21,12 @@ interface Props {
 export function Presets({ models, settings, save, busy }: Props) {
   const { t } = useI18n()
   const [looked, setLooked] = useState<Preset>()
-  const current = presetOf(settings), id = useId()
+  const current = presetOf(settings), id = useId(), choice = useRef<HTMLSelectElement>(null), focusOn = useFocusOn()
+  // The button that was pressed goes away with the preview, and the focus must not go with it.
+  const close = () => { setLooked(undefined); focusOn(() => choice.current) }
   const shown = looked === current ? undefined : looked, changes = shown && presetChanges(shown, settings)
   return <Group title={t('Presets')} hint={t('A preset fills in the settings below, and nothing else. It keeps the models that you picked for a role, your reserves and your limits, except that “Only on this computer” takes out what is elsewhere. When you change one of them later, this says “Custom”.')}>
-    <Row label={t('Preset')} id={id} hint={current && t(PRESET_HINTS[current])}><select id={id} disabled={busy} value={shown ?? current ?? ''} onChange={event => setLooked(event.target.value as Preset || undefined)}>
+    <Row label={t('Preset')} id={id} hint={current && t(PRESET_HINTS[current])}><select ref={choice} id={id} disabled={busy} value={shown ?? current ?? ''} onChange={event => setLooked(event.target.value as Preset || undefined)}>
       {!current && <option value="">{t('Custom')}</option>}
       {PRESETS.map(preset => <option key={preset} value={preset}>{t(PRESET_NAMES[preset])}</option>)}
     </select></Row>
@@ -34,15 +36,15 @@ export function Presets({ models, settings, save, busy }: Props) {
         const after = changeText(t, models, key, changes[key])
         return <li key={key}><strong>{after.name}</strong><span><span className="muted">{t('Now:')}</span> {changeText(t, models, key, settings[key]).value}</span><span><span className="muted">{t('Then:')}</span> {after.value}</span></li>
       })}</ul>
-      <div className="actions"><button type="button" className="btn" disabled={busy} onClick={() => setLooked(undefined)}>{t('Cancel')}</button>
-        <button type="button" className="btn primary" disabled={busy} onClick={() => void save(changes).then(saved => { if (saved) setLooked(undefined) })}>{t('Use this preset')}</button></div>
+      <div className="actions"><button type="button" className="btn" disabled={busy} onClick={close}>{t('Cancel')}</button>
+        <button type="button" className="btn primary" disabled={busy} onClick={() => void save(changes).then(saved => { if (saved) close() })}>{t('Use this preset')}</button></div>
     </div>}
   </Group>
 }
 
 export function RoutingMode({ settings, save }: Pick<Props, 'settings' | 'save'>) {
   const { t } = useI18n(), { routingMode } = settings
-  return <Row label={t('Routing mode')}><SegmentedControl label={t('Routing mode')} value={routingMode} options={(['auto', 'quota', 'auto_quota', 'manual'] as const).map(value => ({ value, label: t(MODE_NAMES[value]) }))}
+  return <Row label={t('Routing mode')}><SegmentedControl confirm label={t('Routing mode')} value={routingMode} options={(['auto', 'quota', 'auto_quota', 'manual'] as const).map(value => ({ value, label: t(MODE_NAMES[value]) }))}
     // Who switches Auto on here gets it as it is described here. It stays as it was for whoever has it.
     onChange={next => void save({ routingMode: next, ...(next.startsWith('auto') && !routingMode.startsWith('auto') && startAuto(settings)) })}/></Row>
 }
@@ -58,12 +60,19 @@ export function OrderList({ label, order, models, save }: { label: string; order
   // By its name, because the order can change in another window meanwhile.
   const move = (id: string, to: number) => { const next = order.filter(other => other !== id); if (order.includes(id)) save([...next.slice(0, to), id, ...next.slice(to)]) }
   const others = models.filter(({ id }) => !isChoosing(id) && !order.includes(id))
-  return <><ol className="provider-priority" aria-label={label}>
-    {order.map((id, index) => <li key={id} draggable data-dragged={dragged === id || undefined} onDragStart={event => { event.dataTransfer?.setData('text/plain', id); setDragged(id) }} onDragEnd={() => setDragged(undefined)}
+  const list = useRef<HTMLOListElement>(null), focusOn = useFocusOn()
+  // A button that was pressed can be gone or have nothing left to do. The focus goes to the one next to it then.
+  const pressed = (id: string, index: number, button: number) => focusOn(() => {
+    const rows = [...list.current?.children ?? []] as HTMLElement[], row = rows.find(({ dataset }) => dataset.id === id) ?? rows[Math.min(index, rows.length - 1)]
+    const buttons = [...row?.querySelectorAll('button') ?? []]
+    return buttons[button]?.disabled === false ? buttons[button] : buttons.find(({ disabled }) => !disabled)
+  })
+  return <><ol ref={list} className="provider-priority" aria-label={label}>
+    {order.map((id, index) => <li key={id} data-id={id} draggable data-dragged={dragged === id || undefined} onDragStart={event => { event.dataTransfer?.setData('text/plain', id); setDragged(id) }} onDragEnd={() => setDragged(undefined)}
       onDragOver={event => { if (dragged !== undefined) event.preventDefault() }} onDrop={event => { event.preventDefault(); if (dragged !== undefined && dragged !== id) move(dragged, index); setDragged(undefined) }}>
       <span>{index + 1}. {modelName(models, id)}</span>{([-1, 1] as const).map(direction => <button key={direction} type="button" className="icon" disabled={index + direction < 0 || index + direction >= order.length}
-        aria-label={t(direction === -1 ? 'Move {item} up' : 'Move {item} down', { item: id })} onClick={() => move(id, index + direction)}>{direction === -1 ? <ArrowUp/> : <ArrowDown/>}</button>)}
-      <button type="button" className="icon" aria-label={t('Remove {item} from {label}', { item: id, label })} onClick={() => save(order.filter(other => other !== id))}><X/></button></li>)}
+        aria-label={t(direction === -1 ? 'Move {item} up' : 'Move {item} down', { item: modelName(models, id) })} onClick={() => { pressed(id, index, direction === -1 ? 0 : 1); move(id, index + direction) }}>{direction === -1 ? <ArrowUp/> : <ArrowDown/>}</button>)}
+      <button type="button" className="icon" aria-label={t('Remove {item} from {label}', { item: modelName(models, id), label })} onClick={() => { pressed(id, index, 2); save(order.filter(other => other !== id)) }}><X/></button></li>)}
   </ol>
   {!!others.length && <select aria-label={t('Add a model to {label}', { label })} value="" onChange={event => save([...order, event.target.value])}>
     <option value="">{t('Add a model…')}</option>{others.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}</select>}
@@ -81,14 +90,14 @@ export function Roles({ models, settings, save, options }: Props & { options: { 
       const { effort, min, max, order } = settings.roles[role], picked = settings.taskOverrides[role]
       const change = (values: Partial<Models['roles'][typeof role]>) => void save({ roles: { [role]: values } })
       const label = role === 'chat' ? t('Main model') : t(name)
-      const summary = [effort && (effort === 'auto' ? t('Set by the provider') : t(EFFORT_NAMES[effort])), (min !== 'light' || max !== 'top') && (min === max ? t(TIER_NAMES[min]) : t('{from} to {to}', { from: t(TIER_NAMES[min]), to: t(TIER_NAMES[max]) })), order.length > 0 && t('own order')].filter(Boolean).join(', ')
+      const summary = [effort && (effort === 'auto' ? t('Automatic') : t(EFFORT_NAMES[effort])), (min !== 'light' || max !== 'top') && (min === max ? t(TIER_NAMES[min]) : t('{from} to {to}', { from: t(TIER_NAMES[min]), to: t(TIER_NAMES[max]) })), order.length > 0 && t('own order')].filter(Boolean).join(', ')
       return <div className="settings-role" key={role}>
         <Row id={`override-${role}`} label={t(name)} hint={role === 'chat' ? t('The main model, for conversation.') : undefined}><select id={`override-${role}`} value={picked} onChange={event => void save({ taskOverrides: { [role]: event.target.value } })}>
           <option value="">{t('Use default')}</option>{options.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}</select></Row>
         <Disclosure title={t('More for {role}', { role: label }) + (summary && `: ${summary}`)} onOpen={shown => setOpen(all => shown ? [...all, role] : all.filter(other => other !== role))}>{open.includes(role) && <>
           {/* Models in Ollama have neither levels nor strengths. */}
           {role !== 'local_private' && <>{select(`role-${role}-effort`, t('Thinking for {role}', { role: label }), effort, <>
-            <option value="">{t('Same as in general')}</option><option value="auto">{t('Set by the provider')}</option>
+            <option value="">{t('Same as in general')}</option><option value="auto">{t('Automatic')}</option>
             {effortsToSet(models, picked, effort).map(level => <option key={level} value={level}>{t(EFFORT_NAMES[level])}</option>)}</>, value => change({ effort: value as Effort }))}
             {select(`role-${role}-min`, t('Weakest for {role}', { role: label }), min, TIERS.map(tier => <option key={tier} value={tier} disabled={TIERS.indexOf(tier) > TIERS.indexOf(max)}>{t(TIER_NAMES[tier])}</option>), value => change({ min: value as Tier }))}
             {select(`role-${role}-max`, t('Strongest for {role}', { role: label }), max, TIERS.map(tier => <option key={tier} value={tier} disabled={TIERS.indexOf(tier) < TIERS.indexOf(min)}>{t(TIER_NAMES[tier])}</option>), value => change({ max: value as Tier }))}

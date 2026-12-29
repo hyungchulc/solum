@@ -29,7 +29,7 @@ These authoritative owner decisions supersede Phase 1 design drafts:
 | Decision | Impact on Solum |
 |---|---|
 | **Auto and Quota are two modes** | Auto picks how strong a model answers and how long it thinks, by how hard a message is. Quota picks whose subscription answers, by the room left until its reset, and never a weaker model because a message looks easy. Both can be on. Manual asks what the user has set. |
-| **The level of thinking is apart from the model** | A choice of its own in the chat, for each role and in general, with the levels that a program has. One that lacks a level uses the nearest one and says so. |
+| **The level of thinking is apart from the model** | A choice of its own in the chat, for each role and in general, with the levels that a program has. One that lacks a level uses the next lower one, or its lowest, and says so. |
 | **One main model, others as subs, and presets** | Roles for the chat, coding, analysis, quick lookup, summarizing, writing and what stays here. A preset only fills in the settings that are shown, after a preview, and any later change makes it "Custom". |
 | **Use up what is included, and no more** | A reserve (10% unless changed) is kept until a day before a reset. A program at its limit is skipped until the reset, and a name that Claude can bill beyond the plan is refused. Whether a program may go on as paid extra use is a setting of that account, which Solum never changes. A share that nobody reported is called unknown and never shown as a number. |
 
