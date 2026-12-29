@@ -1,6 +1,6 @@
 # Solum
 
-**Solum** is a local-first **Agent OS** desktop workspace. It keeps your notes, tasks, projects, chats, memory, meetings and screen history in one local database, and lets AI models work with them. Models run through their official command-line tools (Claude Code, Codex) or a local Ollama, each with its own existing login. Other agents, such as Claude Code, Codex or Grok Bot, can reach the same workspace over MCP.
+**Solum** is a local-first **Agent OS** desktop workspace. It keeps your notes, tasks, projects, chats, memory, meetings and screen history in one local database, and lets AI models work with them. Models run through their official command-line tools (Claude Code, Codex, Grok, Antigravity) or a local Ollama, each with its own existing login. Other agents, such as Claude Code, Codex or Grok Bot, can reach the same workspace over MCP.
 
 Solum is built with Tauri and Node, not as a Mac-only app. Today it is developed and run on macOS, in the native Tauri window or in a browser during development. Windows and Linux builds, a web app, mobile apps and multi-user use are planned (see [Status](#status)).
 
@@ -29,8 +29,8 @@ These screenshots are from the current build on `main` (7e4890d, 2026-12-29), ta
 - **Chat on Home.** Saved chats you can rename, pin, search and continue. Answers are shown as Markdown. Attach files or drop folders into a chat. Unsent text is kept as a plain-text draft in this window's local storage for each workspace, so it survives closing the app, and is cleared when the message is sent. If the app closes while a message is on its way, the text may come back as a draft and is not sent again automatically. Draft text is not part of the workspace database or its backups.
 - **Bring your chats along.** Import chats from the data export of ChatGPT or Claude, with a preview first. They are marked as imported, and nothing comes in twice. See [docs/notes-import-export.md](docs/notes-import-export.md#chats-from-chatgpt-and-claude).
 - **Web lookup.** The chat option **Look it up on the web** lets Claude or Codex search for an answer. The answer cites its sources, and the links stay with the chat.
-- **Models through their CLIs.** Claude (`claude`), Codex (`codex`) and local Ollama models answer chat. **Auto** picks a model per task and records why. Reasoning effort is a setting, and Solum checks a CLI's sign-in before the first message. Grok, Gemini (`agy`) and Cursor CLIs are detected but not run yet.
-- **Without a connection.** What is on this computer goes on working: models in Ollama, memory, records, notes and search. When a chat message cannot reach the service of its model, Solum says so. In **Settings → Models → When there is no connection**, you can have a model on this computer answer instead, which the answer then says, or let the message wait. One that waits is shown in its chat with **Cancel** and is sent once, in its order, when the service can be reached. Only a message that certainly did not arrive waits: one to Claude, or to an Ollama on another computer. Codex and web lookups leave no proof of that, so Solum says that such a message may have arrived. It is not sent when you have changed the setting, the models that Auto may ask or the budget by then, have kept the chat on this computer, or have restored a backup. Solum asks no other host whether there is a connection. See [docs/decisions.md](docs/decisions.md#without-a-connection).
+- **Models through their CLIs.** Claude (`claude`), Codex (`codex`), Grok (`grok`), Gemini (`agy`) and local Ollama models answer chat. **Auto** picks a model per task and records why. Reasoning effort is a setting, and Solum checks a CLI's sign-in before the first message. The Cursor CLI is detected but not run yet. Opened from the Dock, Solum looks for these commands on your login shell's `PATH`, including `~/.grok/bin` and `~/.local/bin`.
+- **Without a connection.** What is on this computer goes on working: models in Ollama, memory, records, notes and search. When a chat message cannot reach the service of its model, Solum says so. In **Settings → Models → When there is no connection**, you can have a model on this computer answer instead, which the answer then says, or let the message wait. One that waits is shown in its chat with **Cancel** and is sent once, in its order, when the service can be reached. Only a message that certainly did not arrive waits: one to Claude, or to an Ollama on another computer. Codex, Grok, Gemini and web lookups leave no proof of that, so Solum says that such a message may have arrived. It is not sent when you have changed the setting, the models that Auto may ask or the budget by then, have kept the chat on this computer, or have restored a backup. Solum asks no other host whether there is a connection. See [docs/decisions.md](docs/decisions.md#without-a-connection).
 - **Live dashboards.** Ask in chat for a dashboard, and Solum builds widgets from live One DB queries.
 - **Rules.** Standing instructions for every model, for one model, or for a kind of message, with version history and a preview of what a model gets. Each answer can show which rules it used.
 - **Usage.** Tokens, reported cost and daily totals per model, budget and monthly per-model limits, and the log of routing decisions. Claude's 5-hour and weekly limits show how much is used, when they reset and how old the value is, with a hint when one resets soon with room left. Codex reports only when a limit that was hit resets. A notice warns once for each window (80% unless you change it, or off), and an answer that came from another model because of a limit says which limit, when it resets and who answered. Solum never buys or turns on paid extra use. The usage charts also open as a table.
@@ -44,6 +44,7 @@ These screenshots are from the current build on `main` (7e4890d, 2026-12-29), ta
 - **Trash and history.** Deleted records go to the trash and can be restored. Earlier versions of a record can be viewed and restored.
 - **Import and export.** Import Markdown notes from an Obsidian vault, a Notion "Markdown & CSV" export, any folder of Markdown notes, or a Solum export, with a preview first. Export records and memory pages as Markdown in a zip file or folder. See [docs/notes-import-export.md](docs/notes-import-export.md).
 - **Quick capture.** Save a note or task from anywhere in the app with a shortcut (default `Cmd/Ctrl+Shift+C`). The shortcut works while Solum is in front.
+- **Menu bar and system tray.** On macOS, a monochrome menu bar icon shows whether Solum is idle, recording a meeting, or running an agent task, and whether capture is paused. On Windows, the same status and actions sit in the notification-area tray. The menu opens Solum, opens the timeline, pauses or resumes capture, and quits. Closing the main window hides it and leaves the icon in place.
 
 ### Search
 
@@ -94,10 +95,12 @@ Solum does not record the screen itself yet (see [Status](#status)). The timelin
 
 ### Settings, language and data
 
-- **Settings** window with General, Appearance, Models, Memory, Connections, Scheduler, Privacy & Security, Usage and Advanced.
+- **Settings** window with General, Appearance, Models, Memory, Connections, Scheduler, Privacy & Security, Usage and Advanced. Open it from the sidebar **Settings** row or with `Cmd/Ctrl+,`. **Advanced → Run setup again** opens the Setup Wizard.
 - **Languages.** English, Korean and Japanese, picked in Settings or from the system language.
 - **Command palette** (`Cmd/Ctrl+K`) to go to any view, record or memory page and run commands.
 - **Backups.** Make, check, schedule and restore workspace backups, and encrypt new ones with a passphrase if you want (off by default). Encrypted ones are in the [age](https://age-encryption.org) format, so they also open without Solum. See [docs/backups.md](docs/backups.md).
+- **Export everything.** Take out all of a workspace in open formats: Markdown for notes, chats, memory pages and meetings, JSON for everything else, and your files as they are, with a list of checksums. See [docs/notes-import-export.md](docs/notes-import-export.md#everything).
+- **Prepare to remove Solum.** See every place where Solum has stored something, and get a plan for moving what you choose to the trash. Solum itself deletes nothing. See [docs/removing-solum.md](docs/removing-solum.md).
 - **Storage.** Storage overview and cleanup of old captures. On a Mac, old capture pictures can also be made half the size every night (`advanced.shrinkCapturePicturesDays`).
 - **Help.** A help button in every view and every Settings tab explains it in a few sentences, in the language of the app. `?` opens the list of all keyboard shortcuts, with those that you changed. A few tips on Home can be skipped and shown again.
 - **Report a problem.** Write what happened, choose what goes along, read the whole report, and save or copy it. Solum never sends it. See [Reporting a problem](#reporting-a-problem).
@@ -235,6 +238,8 @@ Run `pnpm build` before `pnpm typecheck`: the daemon's type check reads the buil
 
 ### Run as a native desktop app (Tauri v2)
 
+**Packaged desktop workspace access is temporarily disabled until an authenticated native daemon connection is available (#20).** The app does not auto-start or adopt an unverified service, and it does not open a workspace in packaged mode. The explicit development workflow above remains available.
+
 The Tauri CLI is not one of the packages that `pnpm install` brings ([#20](https://github.com/hyungchulc/solum/issues/20)), so `pnpm tauri:dev` and `pnpm tauri:build` need a `tauri` command on your PATH. Without one, run a pinned version once from the folder of the app. On a Mac this has built a debug app:
 
 ```bash
@@ -243,6 +248,8 @@ pnpm dlx @tauri-apps/cli@2.13.1 build --debug --bundles app
 ```
 
 The native window uses a separately running `solumd`. A packaged app that starts the daemon itself is still in progress ([#20](https://github.com/hyungchulc/solum/issues/20), [docs/daemon-packaging.md](docs/daemon-packaging.md)).
+
+The native app also places a menu bar icon on macOS and a system tray icon on Windows. Click the icon for the status and the quick actions. Closing the window does not quit Solum while that icon is present; use **Quit Solum** in the menu. Browser development has no menu bar or tray icon. Live status and pause or resume use the development daemon in a debug build. A packaged release does not contact an unverified local service, so those actions stay unavailable until the authenticated daemon connection exists.
 
 ### Connect an MCP client
 
@@ -304,7 +311,8 @@ pnpm test
 - [Inbox for Agents in the Cloud](docs/integrations/agent-inbox.md)
 - [Backup and Restore](docs/backups.md)
 - [Crash Recovery and Safe Mode](docs/recovery.md)
-- [Import and Export Notes](docs/notes-import-export.md)
+- [Import and Export](docs/notes-import-export.md)
+- [Removing Solum](docs/removing-solum.md)
 - [Native Packaging](docs/daemon-packaging.md)
 - [Security Boundaries](docs/security.md)
 - [Roadmap](docs/ROADMAP.md)

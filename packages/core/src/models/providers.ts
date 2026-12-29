@@ -78,9 +78,18 @@ interface CliProvider {
   effort(level: string): string[];
   /** Asks the command itself whether an account is signed in. It exits with 0 when one is. */
   signInStatus: string[];
+  /**
+   * When the command exits 0 both signed in and signed out, this reads only the yes or no.
+   * The rest of the output can name the account, so it is not kept.
+   */
+  signedIn?: (stdout: string) => boolean | null;
+  /** The prompt goes in PROMPT_FILE. The command does not read it from its input or its arguments. */
+  promptFile?: boolean;
   input(request: ModelRequest): string;
   /** Used where the user has not set the variable. */
   env?: Record<string, string>;
+  /** Wins over the environment of this process, for a limit that the user's own setting must not lift. */
+  lockEnv?: Record<string, string>;
   /**
    * How to prove that nobody got a request. A command that tries again by itself names only its last failure, and an earlier try may
    * have arrived. So `env` makes it try once, whatever the user has set, and `refused` knows the output of a try that nobody took.
@@ -99,7 +108,14 @@ interface CliProvider {
 }
 
 const SYSTEM_FILE = "instructions.txt";
+const PROMPT_FILE = "prompt.txt";
 const OTHER_TOOL = Symbol();
+/** Deny every tool class Antigravity documents. `--settings` lasts for this run only and is not saved. */
+const AGY_NO_TOOLS = JSON.stringify({
+  agentMode: "",
+  toolPermission: "strict",
+  permissions: { deny: ["command(*)", "read_file(*)", "write_file(*)", "mcp(*)", "read_url(*)", "execute_url(*)", "download_url(*)"] },
+});
 
 type Json = Record<string, any>;
 
@@ -220,10 +236,82 @@ const CLI_PROVIDERS: Record<string, CliProvider> = {
     },
     limits: codexLimits,
   },
+  grok: {
+    name: "Grok",
+    promptFile: true,
+    // An empty --tools list is ignored, so one allowed name is denied again. MCP dispatchers survive an allowlist unless denied.
+    args: [
+      "--no-auto-update", "--prompt-file", PROMPT_FILE, "--output-format", "json", "--verbatim",
+      "--tools", "read_file",
+      "--disallowed-tools", "read_file,grep,list_dir,search_replace,run_terminal_cmd,web_search,web_fetch,todo_write,task,search_tool,use_tool,Agent",
+      "--no-subagents", "--no-plan", "--no-memory", "--disable-web-search", "--max-turns", "1",
+      "--sandbox", "read-only", "--permission-mode", "default",
+    ],
+    effort: (level) => ["--effort", level],
+    // The flag is not enough on every version. The environment variable is the documented force-disable.
+    lockEnv: { GROK_MEMORY: "0" },
+    signInStatus: ["whoami", "--format", "json"],
+    // whoami exits 0 when nobody is signed in. Only the boolean is read.
+    signedIn(stdout) {
+      const value = parseJson(stdout.trim())?.isAuthenticated;
+      return typeof value === "boolean" ? value : null;
+    },
+    input: () => "",
+    web: { args: (args) => args, words: () => [] },
+    parse(stdout) {
+      const result = parseJson(stdout.trim()) ?? eventsOf(stdout).findLast((event) => typeof event.text === "string" || event.type === "error");
+      if (result?.type === "error" && typeof result.message === "string") throw new ModelError(result.message);
+      if (typeof result?.text !== "string") return null;
+      const usage = result.usage;
+      return {
+        text: result.text,
+        ...(usage && {
+          usage: {
+            inputTokens: count(usage.input_tokens) + count(usage.cache_read_input_tokens) + count(usage.cache_creation_input_tokens),
+            cachedInputTokens: count(usage.cache_read_input_tokens),
+            outputTokens: count(usage.output_tokens),
+            ...(typeof result.total_cost_usd === "number" && { costUsd: result.total_cost_usd }),
+          },
+        }),
+      };
+    },
+    limits: () => [],
+  },
+  agy: {
+    name: "Gemini",
+    args: [
+      "--disable-slash-commands", "--no-server", "--sandbox",
+      "--input-format", "stream-json", "--output-format", "stream-json",
+      "--settings", AGY_NO_TOOLS,
+    ],
+    effort: (level) => ["--effort", level],
+    signInStatus: ["login", "--status"],
+    input: ({ system, prompt }) => `${JSON.stringify({ event: "user", message: { content: `${system}\n\n${prompt}` } })}\n`,
+    web: { args: (args) => args, words: () => [] },
+    parse(stdout) {
+      const events = eventsOf(stdout);
+      const result = events.findLast((event) => event.event === "result")?.result ?? parseJson(stdout.trim());
+      if (result?.status && result.status !== "SUCCESS") throw new ModelError(String(result.error || result.status));
+      if (typeof result?.response !== "string") return null;
+      const usage = result.usage;
+      return {
+        text: result.response,
+        ...(usage && {
+          usage: {
+            // Antigravity's total is input plus output. Cached and thinking tokens are already inside those two.
+            inputTokens: count(usage.input_tokens),
+            cachedInputTokens: count(usage.cache_read_tokens),
+            outputTokens: count(usage.output_tokens),
+          },
+        }),
+      };
+    },
+    limits: () => [],
+  },
 };
 
 /** Commands Solum can find but not run yet. */
-const UNSUPPORTED = { grok: "Grok", agy: "Gemini", "cursor-agent": "Cursor" };
+const UNSUPPORTED = { "cursor-agent": "Cursor" };
 
 export async function findExecutable(command: string): Promise<string | undefined> {
   const extensions = process.platform === "win32"
@@ -268,14 +356,15 @@ async function runCli(id: string, provider: CliProvider, request: ModelRequest, 
   let limits: LimitReading[] | undefined, began = new Date(), stdout = "";
   try {
     if (provider.systemFile) await writeFile(join(cwd, SYSTEM_FILE), request.system);
+    if (provider.promptFile) await writeFile(join(cwd, PROMPT_FILE), `${request.system}\n\n${request.prompt}`);
     check();
     began = new Date();
     const { code, stderr } = await new Promise<{ code: number | null; stderr: string }>((resolve, reject) => {
-      // After "exec" or "-p", because the last argument of Codex stands for its input.
+      // After the first argument, because the last argument of Codex stands for its input. Each provider starts with one that takes no value.
       const base = request.web ? provider.web.args(provider.args) : provider.args;
       const args = request.effort ? base.toSpliced(1, 0, ...provider.effort(request.effort)) : base;
       const child = spawn(path, args, {
-        cwd, signal, stdio: "pipe", windowsHide: true, env: { ...provider.env, ...process.env, ...once?.env },
+        cwd, signal, stdio: "pipe", windowsHide: true, env: { ...provider.env, ...process.env, ...once?.env, ...provider.lockEnv },
       });
       let stderr = "";
       child.stdout.setEncoding("utf8").on("data", (chunk: string) => { stdout += chunk; });
@@ -370,7 +459,7 @@ export const canAsk = (modelId: string) =>
   Object.hasOwn(CLI_PROVIDERS, modelId) || modelId === "ollama" || (modelId.startsWith(OLLAMA_PREFIX) && modelId.slice(OLLAMA_PREFIX.length).trim() !== "");
 
 /** Whether a model can search the web here. The same list is in the app, where it says who can be chosen. */
-export const canSearchWeb = (modelId: string) => Object.hasOwn(CLI_PROVIDERS, modelId);
+export const canSearchWeb = (modelId: string) => modelId === "claude" || modelId === "codex";
 
 /** Asks one model once. It never falls back to another, because each one sends the user's text somewhere else. */
 export async function askModel(
@@ -380,7 +469,7 @@ export async function askModel(
 ): Promise<ModelAnswer> {
   const cli = Object.hasOwn(CLI_PROVIDERS, modelId) ? CLI_PROVIDERS[modelId]! : undefined;
   if (!cli && !modelId.startsWith(OLLAMA_PREFIX)) throw told(ModelError, "Solum cannot run the model \"{model}\".", { model: modelId });
-  if (request.web && !cli) throw cannotSearch();
+  if (request.web && !canSearchWeb(modelId)) throw cannotSearch();
   const name = cli?.name ?? "Ollama";
   const timeout = AbortSignal.timeout(timeoutMs);
   const combined = signal ? AbortSignal.any([signal, timeout]) : timeout;
@@ -493,19 +582,23 @@ export interface SignInCheck {
  */
 export async function checkSignIn(modelId: string, { signal, timeoutMs = 15_000 }: CallOptions = {}): Promise<SignInCheck | null> {
   if (!Object.hasOwn(CLI_PROVIDERS, modelId)) return null;
-  const { name, signInStatus, env } = CLI_PROVIDERS[modelId]!;
+  const { name, signInStatus, env, signedIn } = CLI_PROVIDERS[modelId]!;
   const path = await findExecutable(modelId);
   if (!path) return { signedIn: null, note: `The ${modelId} command was not found on PATH.` };
   const timeout = AbortSignal.timeout(timeoutMs);
-  const code = await new Promise<number | null>((resolve) => {
+  const { code, stdout } = await new Promise<{ code: number | null; stdout: string }>((resolve) => {
     const child = spawn(path, signInStatus, {
-      cwd: tmpdir(), signal: signal ? AbortSignal.any([signal, timeout]) : timeout, stdio: "ignore", windowsHide: true, env: { ...env, ...process.env },
+      cwd: tmpdir(), signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+      stdio: signedIn ? ["ignore", "pipe", "ignore"] : "ignore", windowsHide: true, env: { ...env, ...process.env },
     });
-    child.on("error", () => resolve(null));
-    child.on("close", resolve);
+    let stdout = "";
+    child.stdout?.setEncoding("utf8").on("data", (chunk: string) => { stdout = (stdout + chunk).slice(0, 4000); });
+    child.on("error", () => resolve({ code: null, stdout: "" }));
+    child.on("close", (code) => resolve({ code, stdout }));
   });
-  if (code === 0) return { signedIn: true, note: `${name} is signed in.` };
-  if (code === 1) return { signedIn: false, note: `${name} is not signed in. Run "${modelId}" in a terminal and sign in there.` };
+  const known = signedIn ? (code === 0 ? signedIn(stdout) : null) : code === 0 ? true : code === 1 ? false : null;
+  if (known === true) return { signedIn: true, note: `${name} is signed in.` };
+  if (known === false) return { signedIn: false, note: `${name} is not signed in. Run "${modelId}" in a terminal and sign in there.` };
   return { signedIn: null, note: `${name} did not say whether an account is signed in. An older version may not be able to.` };
 }
 

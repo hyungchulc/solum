@@ -210,6 +210,24 @@ it('waits longer between tries while solumd cannot be reached, and tries at once
   expect(get).toHaveBeenCalledTimes(6)
 })
 
+it('opens the Notices panel outside the toolbar so the inspector cannot clip it',async()=>{
+  vi.spyOn(api,'notices').mockResolvedValue({notices:[failed('a')],unchecked:[]})
+  render(<div className="workspace-window"><div className="workspace-main">
+    <header className="unified-toolbar"><NoticeCenter fresh={1} popups memory="memory-forest" go={go}/></header>
+    <div className="workspace-body"><main><button className="btn">Refresh</button></main><aside className="inspector">Workspace</aside></div>
+  </div></div>)
+  await settle()
+  fireEvent.click(button('Notices, 1 new'))
+  const panel=screen.getByRole('region',{name:'Notices'})
+  // The toolbar's backdrop-filter traps z-index, so a panel left inside it paints under the inspector and page buttons.
+  expect(panel.closest('.unified-toolbar')).toBeNull()
+  expect(panel.parentElement).toBe(document.body)
+  fireEvent.pointerDown(panel)
+  expect(screen.getByRole('region',{name:'Notices'})).toBeTruthy()
+  fireEvent.pointerDown(document.body)
+  expect(screen.queryByRole('region',{name:'Notices'})).toBeNull()
+})
+
 it('keeps polling when marking a notice seen overlaps a look that was already on its way',async()=>{
   let release: (value: NoticeList) => void = () => {}
   const get=vi.spyOn(api,'notices')

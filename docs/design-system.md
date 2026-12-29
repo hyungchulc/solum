@@ -38,6 +38,7 @@ Solum uses the canonical macOS 3-pane workspace geometry on an **8pt spacing gri
 - **Unified Toolbar (`--toolbar-height: 48px`):** Translucent header material (`--surface-toolbar`), hairline bottom separator. Leading: sidebar toggle + view title + concise count/subtitle. Trailing: contextual segmented control or search, primary action button, inspector toggle (`⌘⌥I`).
 - **Inspector (`--inspector-width: 292px`):** Collapsible right-hand inspector pane showing contextual properties, live generated dashboards, or metadata without cluttering the main canvas.
 - **Layout tokens** live in `apps/desktop/src/index.css`: `--sidebar-width`, `--inspector-width`, `--toolbar-height`, `--radius-control` (`7px`) and `--radius-card` (`11px`).
+- **Locked shell:** `html`, `body`, `#root`, and `.workspace-window` stay at the viewport height with no document scroll or rubber-band. The sidebar, content canvas, and inspector each scroll on their own (`overflow-y: auto; overscroll-behavior: contain`). The unified toolbar stays pinned.
 
 ---
 

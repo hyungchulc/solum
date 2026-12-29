@@ -1,0 +1,40 @@
+---
+import Base from "../layouts/Base.astro";
+import { en } from "../i18n/en";
+import { ko } from "../i18n/ko";
+
+// One static 404 serves every missing URL. It ships in English; when the missing
+// path is under /ko/, site.js swaps the page to Korean before
+// the first paint, so Korean visitors see Korean navigation and text.
+---
+<Base locale="en" title={en.meta.notFoundTitle} noindex>
+  <div hidden id="nf-ko-data"
+    data-title={`${ko.meta.notFoundTitle} · Solum`}
+    data-day={ko.nav.day} data-forest={ko.nav.forest} data-privacy={ko.nav.privacy}
+    data-companies={ko.nav.companies} data-waitlist={ko.nav.waitlist}
+    data-home={ko.nav.home} data-menu={ko.nav.menu} data-theme={ko.nav.theme} data-skip={ko.nav.skip} data-main={ko.nav.main}
+    data-tagline={ko.footer.tagline} data-fprivacy={ko.footer.privacy} data-license={ko.footer.license} data-github={ko.footer.github}
+    data-switch-label={ko.otherLangLabel} data-switch-name={ko.otherLangName}></div>
+  <article class="doc wrap">
+    <div class="nf-en">
+      <h1>{en.notFound.title}</h1>
+      <p class="lead">{en.notFound.body}</p>
+      <p><a href="/">{en.notFound.link}</a></p>
+    </div>
+    <div class="nf-ko" lang="ko">
+      <h1>{ko.notFound.title}</h1>
+      <p class="lead">{ko.notFound.body}</p>
+      <p><a href="/ko/">{ko.notFound.link}</a></p>
+    </div>
+    <div class="nf-en nf-alt" lang="ko">
+      <h2>{ko.notFound.title}</h2>
+      <p><a href="/ko/">{ko.notFound.link}</a></p>
+    </div>
+  </article>
+</Base>
+<style>
+  .nf-ko { display: none; }
+  :global(html[data-nf-ko]) .nf-ko { display: block; }
+  :global(html[data-nf-ko]) .nf-en { display: none; }
+  .nf-alt { margin-top: 48px; }
+</style>

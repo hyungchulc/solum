@@ -1,9 +1,11 @@
-#[cfg(all(desktop, unix))]
+#[cfg(target_os = "macos")]
 mod managed_daemon;
 #[cfg(desktop)]
 mod native_shortcuts;
+#[cfg(desktop)]
+mod tray;
 use serde::Serialize;
-#[cfg(all(desktop, unix))]
+#[cfg(target_os = "macos")]
 use tauri::Manager;
 use tauri_plugin_notification::NotificationExt;
 
@@ -33,7 +35,8 @@ fn nonempty_env(key: &str) -> Option<String> {
     std::env::var(key).ok().filter(|value| !value.is_empty())
 }
 
-pub(crate) fn resolve_default_workspace_dir() -> String {
+#[tauri::command]
+fn default_workspace_dir() -> String {
     let home = nonempty_env("HOME")
         .or_else(|| nonempty_env("USERPROFILE"))
         .unwrap_or_else(|| ".".to_string());
@@ -41,11 +44,6 @@ pub(crate) fn resolve_default_workspace_dir() -> String {
         .join(".solum")
         .to_string_lossy()
         .into_owned()
-}
-
-#[tauri::command]
-fn default_workspace_dir() -> String {
-    resolve_default_workspace_dir()
 }
 
 // Generic OS text is fixed in the native boundary. Webview callers cannot pass a notice body,
@@ -95,18 +93,21 @@ mod tests {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let builder = tauri::Builder::default().plugin(tauri_plugin_notification::init());
-    #[cfg(all(desktop, unix))]
-    let builder = builder.manage(managed_daemon::ManagedDaemonHost::default());
     #[cfg(desktop)]
     let builder = builder
         .manage(native_shortcuts::NativeShortcuts::default())
         .setup(|app| {
-            #[cfg(unix)]
-            managed_daemon::start_for_app(app);
-            native_shortcuts::setup(app)
+            native_shortcuts::setup(app)?;
+            if let Err(error) = tray::setup(app) {
+                eprintln!("Tray icon could not start: {error}");
+            }
+            Ok(())
         })
         .on_window_event(native_shortcuts::on_window_event);
-    let app = builder
+    // This state owns no process at startup. A future vetted launcher may admit one.
+    #[cfg(target_os = "macos")]
+    let builder = builder.manage(managed_daemon::ManagedDaemonHost::default());
+    builder
         .invoke_handler(tauri::generate_handler![
             get_runtime_info,
             default_workspace_dir,
@@ -118,17 +119,28 @@ pub fn run() {
             #[cfg(desktop)]
             native_shortcuts::open_quick_capture,
             #[cfg(desktop)]
-            native_shortcuts::hide_quick_capture
+            native_shortcuts::hide_quick_capture,
+            #[cfg(desktop)]
+            tray::set_tray_labels
         ])
         .build(tauri::generate_context!())
-        .expect("error while building tauri application");
-
-    app.run(|app_handle, event| {
-        if let tauri::RunEvent::Exit = event {
-            #[cfg(all(desktop, unix))]
-            {
-                let _ = app_handle.state::<managed_daemon::ManagedDaemonHost>().shutdown();
+        .expect("error while building tauri application")
+        .run(|app, event| {
+            #[cfg(target_os = "macos")]
+            if matches!(event, tauri::RunEvent::Reopen { .. }) {
+                tray::show_main(app);
             }
-        }
-    });
+            if matches!(event, tauri::RunEvent::Exit) {
+                #[cfg(desktop)]
+                tray::shutdown(app);
+                // ExitRequested may be cancelled; close admission only at final exit.
+                #[cfg(target_os = "macos")]
+                if let Some(host) = app.try_state::<managed_daemon::ManagedDaemonHost>() {
+                    if let Some(Err(error)) = host.close() {
+                        // Sanitized enum; child logs, arguments and paths are never printed.
+                        eprintln!("Managed daemon shutdown did not complete: {error:?}");
+                    }
+                }
+            }
+        });
 }
