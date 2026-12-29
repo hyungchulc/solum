@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 import { act, cleanup, createEvent, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { spawn, type ChildProcess } from 'node:child_process'
+import { execFileSync, spawn, type ChildProcess } from 'node:child_process'
 import { once } from 'node:events'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { createServer, type AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -212,3 +212,58 @@ it('goes back to the default once the user has seen what goes, and lets a run be
   expect((await api.jobRuns(NIGHTLY, 10)).runs).toHaveLength(1)
   expect(readFileSync(join(bin, 'asked'), 'utf8')).toBe('One kind sentence.\n')
 }, 40_000)
+
+const python = process.platform === 'win32' ? '' : execFileSync('sh', ['-c', 'command -v python3 || true'], { encoding: 'utf8' }).trim()
+
+it.skipIf(!python)('adds a pass in the forest only by a yes to what is shown, and shows with the run what became of each page', async () => {
+  const root = join(realpathSync(dir), 'forest'), fixtures = join(import.meta.dirname, '../../../packages/core/fixtures')
+  for (const [name, file] of [['forest', 'forest.cjs'], ['claude', 'model.cjs']]) { writeFileSync(join(bin, name), `#!${process.execPath}\n` + readFileSync(join(fixtures, file), 'utf8')); chmodSync(join(bin, name), 0o755) }
+  symlinkSync(python, join(bin, 'python3'))
+  for (const folder of ['.forest/setup', '03 mtm', '04 stm']) mkdirSync(join(root, folder), { recursive: true })
+  writeFileSync(join(root, 'forest.toml'), ''); writeFileSync(join(root, '04 stm/kiln.md'), 'Blue.\n'); writeFileSync(join(root, '.forest/setup/solum.json'), JSON.stringify({ name: 'Solum', answers: {} }))
+  writeFileSync(join(root, '.forest/setup/fern.json'), JSON.stringify({ name: 'Fern', answers: { main: 'yes', conversations: 'none', keeper: 'this' } }))
+  await show()
+  const open = async () => { fireEvent.click(screen.getByRole('button', { name: 'Add a step' })); fireEvent.click(await screen.findByRole('button', { name: 'Add File the daily record of the forest' })); return within(await screen.findByRole('dialog', { name: 'File the daily record of the forest' })) }
+  let form = await open()
+  await form.findByText(/^Solum is not set up in a forest yet/)
+  fireEvent.click(form.getByRole('button', { name: 'Cancel' }))
+
+  const answers = { root, name: 'Solum', main: true, conversations: 'none', keeper: 'other' } as const
+  await api.setUpForest(answers, (await api.previewForest(answers)).preview.digest)
+  form = await open(); await form.findByText('Fern keeps this forest now, so Solum does not. Only one agent may do that.')
+  expect((form.getByRole('button', { name: 'Add this step' }) as HTMLButtonElement).disabled).toBe(true)
+  fireEvent.click(form.getByRole('button', { name: 'Cancel' }))
+  const { preview } = await api.previewKeeper()
+  await expect(api.keepForest(preview.digest)).rejects.toThrow('Taking that over needs a yes of its own')
+  expect((await api.keepForest(preview.digest, 'fern')).keeper).toEqual({ name: 'Solum', self: true })
+
+  form = await open()
+  const model = await form.findByLabelText('Model')
+  expect(within(model).getAllByRole('option').map(option => [option.textContent, (option as HTMLOptionElement).disabled])).toEqual([['Choose a model', true], ['Claude', false], ['Codex · Unavailable', true]])
+  expect(form.getByText(/^Ollama: Ollama only answers/)).toBeTruthy()
+  fireEvent.change(model, { target: { value: 'claude' } })
+  const submit = form.getByRole('button', { name: 'Add this step' }) as HTMLButtonElement, shown = within(form.getByRole('group', { name: 'What you say yes to' }))
+  expect(submit.disabled).toBe(true)
+  for (const text of [root, 'Solum', 'Claude']) expect(shown.getByText(text)).toBeTruthy()
+  fireEvent.click(shown.getByRole('checkbox', { name: 'Yes, Claude may do this in this forest each time the job runs.' }))
+  fireEvent.click(submit)
+  await waitFor(() => expect(names().at(-1)).toBe('File the daily record of the forest'))
+  expect(within(card('File the daily record of the forest')).getByText('Claude')).toBeTruthy()
+
+  writeFileSync(join(bin, 'act'), 'await write("04 stm/kiln.md", "Red.\\n"); end("I filed it.");')
+  const region = within(screen.getByRole('region', { name: 'Steps of Nightly Memory Maintenance' }))
+  fireEvent.click(region.getByRole('button', { name: 'Run Now' }))
+  await waitFor(() => expect(within(card('File the daily record of the forest')).getByText('Added 1 pages, changed 1 and took out 0.')).toBeTruthy(), { timeout: 15_000 })
+  expect(readFileSync(join(root, '04 stm/kiln.md'), 'utf8')).toBe('Red.\n')
+  fireEvent.click(within(card('File the daily record of the forest')).getByRole('button', { name: /^Log of/ }))
+  const run = within(await screen.findByRole('dialog', { name: 'What this run did' })), pages = within(await run.findByRole('list', { name: 'Pages' }))
+  expect(pages.getAllByRole('listitem').map(item => item.querySelector('summary')!.textContent)).toEqual(['New 03 mtm/board.md', 'Changed 04 stm/kiln.md'])
+  expect([...pages.getAllByRole('listitem')[1]!.querySelectorAll('.diff-line')].map(line => [line.getAttribute('data-mark'), line.textContent])).toEqual([['@', '@ 1\n'], ['-', '-Blue.\n'], ['+', '+Red.\n']])
+  expect(run.getByText('I filed it.')).toBeTruthy()
+  fireEvent.click(run.getByRole('button', { name: /close/i }))
+
+  // Somebody else keeps it by now. The step says so, and does nothing.
+  writeFileSync(join(root, '.forest/setup/fern.json'), JSON.stringify({ name: 'Fern', answers: { main: 'yes', conversations: 'none', keeper: 'this' } }))
+  cleanup(); await show()
+  await waitFor(() => expect(within(card('File the daily record of the forest')).getByText(/^This step does nothing now/)).toBeTruthy())
+}, 60_000)

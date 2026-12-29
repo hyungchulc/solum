@@ -61,6 +61,12 @@ const count = (description: string) => ({ type: "integer", minimum: 0, descripti
 const oneOf = (values: readonly string[]) => ({ type: "string", enum: values });
 const strings = (description: string) => ({ type: "array", items: { type: "string" }, description });
 
+function optLabel(args: Input, key: string): string | undefined {
+  const value = optString(args, key)?.trim();
+  if (value && (value.length > 100 || /\p{C}/u.test(value))) throw new InputError(`${key} must be a line of 100 characters at most.`);
+  return value || undefined;
+}
+
 function assertAllowed(ctx: SolumContext, action: ProtectedActionType, actor: string, target: string, summary: string) {
   try {
     assertExecutionAllowed(
@@ -123,7 +129,9 @@ const TOOLS: Record<string, Tool> = {
       layer: oneOf(MEMORY_LAYERS),
       content: text("Markdown content"),
       mode: oneOf(WRITE_MODES),
+      agent: text("Your name as an agent, always the same, such as codex or claude-code. The user can look at what each agent wrote"),
       authorModel: text("Model that wrote the content"),
+      session: text("Id of your session"),
       evidenceRefs: strings("Supporting sources"),
     },
     required: ["path", "layer", "content"],
@@ -135,6 +143,8 @@ const TOOLS: Record<string, Tool> = {
         mode: optEnum(args, "mode", WRITE_MODES),
         baseRevision: (await ctx.memoryHub.status()).currentRevision,
         authorModel: optString(args, "authorModel") || "unknown",
+        agent: optLabel(args, "agent"),
+        session: optLabel(args, "session"),
         provenance: MCP_PROVENANCE,
         evidenceRefs: optStrings(args, "evidenceRefs") ?? [],
       });
