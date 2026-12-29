@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { performance } from "node:perf_hooks";
 import type { OneDb } from "../db/oneDb.js";
-import { evaluateIngestFilter } from "../security/ingestFilter.js";
+import { checkSecureField, evaluateIngestFilter } from "../security/ingestFilter.js";
 import { removeSecrets } from "../security/scrubSecrets.js";
 import { getSettings, settingsToExclusionRules } from "../settings/settings.js";
 import type { OneDbRecord, SolumSettings } from "../types.js";
@@ -128,9 +128,7 @@ export class NativeCaptureWriter {
 
   /** Before anything else is looked at, so that a capture of a password field leaves only a number. */
   private meetsSecureField(context: NativeCaptureContext, settings: SolumSettings): boolean {
-    const { allowed } = evaluateIngestFilter(
-      { kind: "capture", secureField: settings.privacy.skipSecureFields && context.secureFieldActive !== false },
-      { excludeApps: [], excludeNotifications: { apps: [], keywords: [] } });
+    const { allowed } = checkSecureField(context.secureFieldActive, settings.privacy.skipSecureFields);
     if (!allowed) this.db.setSetting(SECURE_SKIPS_KEY, Number(this.db.getSetting(SECURE_SKIPS_KEY) ?? 0) + 1);
     return !allowed;
   }

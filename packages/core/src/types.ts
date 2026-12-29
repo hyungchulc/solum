@@ -67,8 +67,6 @@ export interface IngestCandidate {
   site?: string;
   title?: string;
   body?: string;
-  /** A password field was active, as the system says, and the user wants no capture then. It is left out whole. */
-  secureField?: boolean;
 }
 
 export interface IngestFilterResult {

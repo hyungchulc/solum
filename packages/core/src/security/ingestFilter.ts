@@ -55,10 +55,16 @@ function findRule(rules: readonly string[], values: readonly (string | undefined
   });
 }
 
+/**
+ * The one check for password fields, shared by the preflight and the native writer. While the user wants no captures of them (`skip`),
+ * only an explicit `false` lets a capture through: a missing or any other answer is not known, and counts as a password field.
+ */
+export function checkSecureField(secureFieldActive: unknown, skip: boolean): IngestFilterResult {
+  return skip && secureFieldActive !== false ? { allowed: false, matchedRule: "secureField" } : { allowed: true };
+}
+
 /** Callers must run this BEFORE persisting or indexing the candidate. */
 export function evaluateIngestFilter(candidate: IngestCandidate, rules: ExclusionRules): IngestFilterResult {
-  if (candidate.secureField) return { allowed: false, matchedRule: "secureField" };
-
   const source = [candidate.appName, candidate.bundleId, candidate.site];
   const appRule = findRule(rules.excludeApps, source);
   if (appRule) return { allowed: false, matchedRule: `excludeApps:${appRule}` };

@@ -994,12 +994,13 @@ describe("security and Reprise", () => {
   });
 
   it("asks before a capture whether a password field is active, as the setting says", async () => {
-    const capture = { appName: "Browser", secureField: true };
+    const capture = { appName: "Browser", secureFieldActive: true }, silent = { appName: "Browser" } as typeof capture;
     await ok("PATCH", "/api/settings", { connections: { repriseCaptureEnabled: true } });
     expect(ctx.repriseCapture.shouldCapture(capture)).toEqual({ allowed: false, matchedRule: "secureField" });
-    expect(ctx.repriseCapture.shouldCapture({ appName: "Browser" })).toEqual({ allowed: true });
+    expect(ctx.repriseCapture.shouldCapture(silent)).toEqual({ allowed: false, matchedRule: "secureField" });
+    expect(ctx.repriseCapture.shouldCapture({ ...capture, secureFieldActive: false })).toEqual({ allowed: true });
     await ok("PATCH", "/api/settings", { privacy: { skipSecureFields: false } });
-    expect(ctx.repriseCapture.shouldCapture(capture)).toEqual({ allowed: true });
+    for (const candidate of [capture, silent]) expect(ctx.repriseCapture.shouldCapture(candidate)).toEqual({ allowed: true });
     // An agent cannot switch either of them off.
     for (const field of ["skipSecureFields", "scrubCaptures"]) expect(JSON.stringify(await tool("settings_update", { patch: { privacy: { [field]: false } } }))).toMatch(/error|not/i);
     expect(getSettings(ctx.db).privacy.scrubCaptures).toBe(true);

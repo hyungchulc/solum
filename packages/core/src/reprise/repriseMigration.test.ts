@@ -6,7 +6,7 @@ import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { OneDb } from "../db/oneDb.js";
 import { DEFAULT_EXCLUSION_RULES as rules } from "../security/ingestFilter.js";
-import { RepriseCaptureController } from "./repriseCapture.js";
+import { RepriseCaptureController, type CapturePreflight } from "./repriseCapture.js";
 import { migrateRepriseExport } from "./repriseMigration.js";
 
 let dir: string;
@@ -339,11 +339,28 @@ describe("RepriseCaptureController", () => {
     let current = rules;
     const controller = new RepriseCaptureController({ getRules: () => current, platform: "plan9" });
     expect(controller.status().platformSupported).toBe(false);
-    expect(controller.shouldCapture({ appName: "Editor" }).allowed).toBe(false);
+    const editor = { appName: "Editor", secureFieldActive: false };
+    expect(controller.shouldCapture(editor)).toEqual({ allowed: false, matchedRule: "capture:disabled" });
     controller.enable();
-    expect(controller.shouldCapture({ appName: "Editor" }).allowed).toBe(true);
-    expect(controller.shouldCapture({ appName: "1Password" }).allowed).toBe(false);
+    expect(controller.shouldCapture(editor)).toEqual({ allowed: true });
+    expect(controller.shouldCapture({ ...editor, appName: "1Password" })).toEqual({ allowed: false, matchedRule: "excludeApps:1Password" });
     current = { ...rules, excludeApps: ["Editor"] };
-    expect(controller.shouldCapture({ appName: "Editor" }).allowed).toBe(false);
+    expect(controller.shouldCapture(editor)).toEqual({ allowed: false, matchedRule: "excludeApps:Editor" });
+  });
+
+  it("asks for an explicit no about password fields before a capture, unless the user switched that off", () => {
+    let skip = true;
+    const controller = new RepriseCaptureController({ getRules: () => rules, skipSecureFields: () => skip, config: { enabled: true } });
+    const unknown = [{}, { secureFieldActive: undefined }, { secureFieldActive: null }, { secureFieldActive: "false" }, { secureFieldActive: 0 },
+      { secureFieldActive: true }, { secureField: false }].map((state) => ({ appName: "Editor", ...state }) as unknown as CapturePreflight);
+    for (const candidate of unknown) expect(controller.shouldCapture(candidate)).toEqual({ allowed: false, matchedRule: "secureField" });
+    expect(controller.shouldCapture({ appName: "Editor", secureFieldActive: false })).toEqual({ allowed: true });
+    // Without a setting to read it is on.
+    expect(new RepriseCaptureController({ getRules: () => rules, config: { enabled: true } }).shouldCapture(unknown[0]!).allowed).toBe(false);
+    skip = false;
+    for (const candidate of unknown) {
+      expect(controller.shouldCapture(candidate)).toEqual({ allowed: true });
+      expect(controller.shouldCapture({ ...candidate, appName: "1Password" }).allowed).toBe(false);
+    }
   });
 });

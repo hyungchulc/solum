@@ -12,13 +12,17 @@ Part of #11. The native foreground-window acquisition and Vision OCR work (#29/#
 
 ## Password fields
 
-`NativeCaptureContext.secureFieldActive` must be in the context of both `begin` and `commit`:
+`secureFieldActive` must be sent three times: to the preflight `RepriseCaptureController.shouldCapture(...)`, and in the `NativeCaptureContext` of both `begin` and `commit`:
 
 - `true` when `IsSecureEventInputEnabled()` returned true, or the focused accessibility element was an `AXSecureTextField` (role or subrole).
 - `true` also when that could not be found out: no accessibility permission, a timeout, or an error. Ask with a short timeout.
 - `false` only when both checks were made and said no. Anything else, also a missing field, counts as `true`.
 
-In `begin` it is the state right before the acquisition. In `commit` it is `true` if it was so at any check since then; check again at least right after the pixels were taken, because a field can get the focus in between. While `privacy.skipSecureFields` is on, either one drops the capture whole, before anything else about it is stored: no record, title, app or time, only one more in `capture.skippedSecureFields`. The native side should then not acquire pixels at all (`begin` returns null) and log nothing about the window. `RepriseCaptureController.shouldCapture({ ..., secureField })` gives the same answer for a preflight.
+In `begin` it is the state right before the acquisition. In `commit` it is `true` if it was so at any check since then; check again at least right after the pixels were taken, because a field can get the focus in between. While `privacy.skipSecureFields` is on, either one drops the capture whole, before anything else about it is stored: no record, title, app or time, only one more in `capture.skippedSecureFields`. The native side should then not acquire pixels at all (`begin` returns null) and log nothing about the window.
+
+The preflight and the writer use one check, `checkSecureField` in `ingestFilter.ts`, so they cannot answer differently. A preflight without an explicit `secureFieldActive: false` is refused with `matchedRule: "secureField"`, and the owner must stop there, before it acquires pixels or sound. The preflight only answers and does not count, so an attempt that it refused is not in `capture.skippedSecureFields`. With `privacy.skipSecureFields` off, the state is not asked for: a missing one is allowed, and the exclusion rules still apply.
+
+No Swift or Rust code in this repository calls the preflight or the writer yet. Whoever connects one has to send the field under exactly this name at all three places. The import of an existing Reprise database does not use this check, because old captures do not say whether a password field was active.
 
 Both privacy switches belong to the policy generation: changing one invalidates a ticket that is out.
 

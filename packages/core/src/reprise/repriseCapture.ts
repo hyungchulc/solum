@@ -1,5 +1,9 @@
-import { evaluateIngestFilter } from "../security/ingestFilter.js";
+import { checkSecureField, evaluateIngestFilter } from "../security/ingestFilter.js";
 import type { ExclusionRules, IngestCandidate, IngestFilterResult } from "../types.js";
+import type { NativeCaptureContext } from "./nativeCaptureWriter.js";
+
+/** What the owner knows before it acquires anything. The password field state means the same as at the writer, and is not optional. */
+export type CapturePreflight = Omit<IngestCandidate, "kind"> & Pick<NativeCaptureContext, "secureFieldActive">;
 
 export interface RepriseCaptureConfig {
   enabled: boolean;
@@ -77,10 +81,10 @@ export class RepriseCaptureController {
   }
 
   /** A backend must call this before reading pixels or audio from the source app. */
-  shouldCapture(candidate: Omit<IngestCandidate, "kind">): IngestFilterResult {
+  shouldCapture(candidate: CapturePreflight): IngestFilterResult {
     if (!this.config.enabled) return { allowed: false, matchedRule: "capture:disabled" };
-    const secureField = candidate.secureField && this.skipSecureFields();
-    return evaluateIngestFilter({ ...candidate, secureField, kind: "capture" }, this.getRules());
+    const secureField = checkSecureField(candidate.secureFieldActive, this.skipSecureFields());
+    return secureField.allowed ? evaluateIngestFilter({ ...candidate, kind: "capture" }, this.getRules()) : secureField;
   }
 
   status(): RepriseCaptureStatus {

@@ -5,9 +5,12 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { OneDb } from "../db/oneDb.js";
 import { RecordSearch } from "../db/recordSearch.js";
-import { updateSettings, resetSettings } from "../settings/settings.js";
+import { getSettings, resetSettings, settingsToExclusionRules, updateSettings } from "../settings/settings.js";
 import { NativeCaptureWriter, SECURE_SKIPS_KEY, type NativeCaptureContext } from "./nativeCaptureWriter.js";
+import { RepriseCaptureController } from "./repriseCapture.js";
 
+/** Every answer about password fields that the owner could give. Only `false` is a no. */
+const ANSWERS: unknown[] = [undefined, null, "false", 0, true, false];
 const app = (name = "Notes", bundleId = "example.notes") => ({ name, bundleId });
 const context: NativeCaptureContext = {
   activeApp: app(), windowTitle: "Synthetic window", windowIdentity: "window-1",
@@ -116,7 +119,24 @@ describe("native OCR write boundary", () => {
     await noStorage();
     updateSettings(other, { privacy: { skipSecureFields: false } });
     expect(commit(writer.begin(secure)!, "syntheticheron", secure)).not.toBeNull();
+    const quiet = silent as NativeCaptureContext;
+    expect(commit(writer.begin(quiet)!, "syntheticheron", quiet)).not.toBeNull();
     expect(db.getSetting(SECURE_SKIPS_KEY)).toBe(6);
+  });
+
+  it("gives the same answer about password fields as the preflight", () => {
+    arm();
+    const preflight = new RepriseCaptureController({ getRules: () => settingsToExclusionRules(getSettings(db)),
+      skipSecureFields: () => getSettings(db).privacy.skipSecureFields, config: { enabled: true } });
+    for (const skipSecureFields of [true, false]) {
+      updateSettings(other, { privacy: { skipSecureFields } });
+      for (const answer of ANSWERS) {
+        const secureFieldActive = answer as boolean, expected = !skipSecureFields || answer === false;
+        const ticket = writer.begin({ ...context, secureFieldActive });
+        if (ticket) writer.cancel(ticket);
+        expect([preflight.shouldCapture({ appName: "Notes", secureFieldActive }).allowed, ticket !== null]).toEqual([expected, expected]);
+      }
+    }
   });
 
   it("watches the newer settings also in a workspace of an earlier version", () => {
