@@ -1,0 +1,106 @@
+// Package a pinned, previously downloaded official macOS Node archive. No download,
+// developer runtime copy, installer, or app startup is performed here.
+import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { constants, realpathSync } from 'node:fs';
+import { lstat, mkdir, open, rm, writeFile } from 'node:fs/promises';
+import { resolve, join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+
+export const NODE_RELEASE = Object.freeze({
+  version: '24.24.0',
+  // https://nodejs.org/dist/v24.24.0/SHASUMS256.txt, signed 2026-12-09.
+  signer: '5BE8A3F6C8A5C01D106C0AD820B1A390B168D356',
+  targets: Object.freeze({
+    'darwin-arm64': Object.freeze({bytes: 53_188_409, sha256: 'a729e07b7a04780eaf657544ab0a6d6c25a64a06f835cbc4caf50d9fe4126e14'}),
+    'darwin-x64': Object.freeze({bytes: 54_598_457, sha256: '584e8ea7a28ae61bd74d550c23883026b6febf7c0def35588a0ff62128875272'}),
+  }),
+});
+
+const MAX_ARCHIVE = 128 * 1024 * 1024;
+
+/** Extract exactly one known member to a newly created regular file, not the archive's paths. */
+async function member(archive, name, path, mode) {
+  const file = await open(path, 'wx', mode);
+  try {
+    // The checked immutable in-memory snapshot is what tar receives. Do not pass
+    // the original filename to tar, and do not inherit TAR_OPTIONS or PATH.
+    const result = spawnSync('/usr/bin/tar', ['-xOzf', '-', '--', name], {
+      input: archive, stdio: ['pipe', file.fd, 'pipe'], env: {PATH:'/usr/bin:/bin', LANG:'C'},
+      timeout: 120_000, maxBuffer: 1024 * 1024,
+    });
+    if (result.error || result.status !== 0 || !(await file.stat()).size) {
+      throw Error('Cannot extract '+name+': '+(result.error?.message || String(result.stderr)));
+    }
+    await file.chmod(mode);
+  } finally {
+    await file.close();
+  }
+}
+
+/** The CLI only calls this with NODE_RELEASE. An explicit spec enables small deterministic tests. */
+export async function stageNodeRelease(archivePath, output, spec) {
+  const {version,target,bytes,sha256} = spec;
+  if (!/^\d+\.\d+\.\d+$/.test(version) || !Object.hasOwn(NODE_RELEASE.targets,target) ||
+      !Number.isSafeInteger(bytes) || bytes < 1 || bytes > MAX_ARCHIVE || !/^[a-f0-9]{64}$/.test(sha256)) {
+    throw Error('Invalid Node release specification');
+  }
+  const file = await open(archivePath, constants.O_RDONLY | constants.O_NOFOLLOW);
+  let archive;
+  try {
+    const info = await file.stat();
+    if (!info.isFile() || info.size !== bytes) throw Error('Unexpected archive size or type');
+    // One bounded snapshot, not a second read of a potentially replaced file.
+    archive = Buffer.alloc(bytes);
+    let offset=0;
+    while(offset<bytes) {
+      const {bytesRead}=await file.read(archive,offset,bytes-offset,offset);
+      if (!bytesRead) break;
+      offset+=bytesRead;
+    }
+    if (offset !== bytes || (await file.stat()).size !== bytes) throw Error('Archive size changed');
+  } finally {
+    await file.close();
+  }
+  if (createHash('sha256').update(archive).digest('hex') !== sha256) {
+    throw Error('Node archive SHA-256 does not match the pinned release');
+  }
+  const prefix = `node-v${version}-${target}`;
+  try { await mkdir(output,{mode:0o700}); }
+  catch (error) {
+    if (error.code === 'EEXIST') throw Error('Output already exists: '+output);
+    throw error;
+  }
+  const identity=await lstat(output,{bigint:true});
+  try {
+    await mkdir(join(output,'bin'));
+    await member(archive,prefix+'/bin/node',join(output,'bin','node'),0o755);
+    await member(archive,prefix+'/LICENSE',join(output,'LICENSE'),0o644);
+    const archiveName=prefix+'.tar.gz';
+    await writeFile(join(output,'runtime.json'),JSON.stringify({
+      version,target,archive:archiveName,bytes,sha256,
+      source:`https://nodejs.org/dist/v${version}/${archiveName}`,
+    },null,2)+'\n',{flag:'wx'});
+  } catch (error) {
+    // Clean only the directory newly created here; don't remove a replaced destination.
+    const found=await lstat(output,{bigint:true}).catch(()=>null);
+    if(found?.isDirectory() && found.dev===identity.dev && found.ino===identity.ino) {
+      await rm(output,{recursive:true,force:true});
+    }
+    throw error;
+  }
+}
+
+if (process.argv[1] && pathToFileURL(realpathSync(process.argv[1])).href === import.meta.url) {
+  try {
+    const [target,archive,output,...rest]=process.argv.slice(2);
+    if (!target || !archive || !output || rest.length || !Object.hasOwn(NODE_RELEASE.targets,target)) {
+      throw Error('Usage: node scripts/stage-node.mjs <darwin-arm64|darwin-x64> <official-archive.tar.gz> <new-output-directory>');
+    }
+    await stageNodeRelease(resolve(archive),resolve(output),{version:NODE_RELEASE.version,target,...NODE_RELEASE.targets[target]});
+    console.log('Staged verified Node runtime at '+resolve(output));
+  } catch(error) {
+    console.error(error instanceof Error ? error.message : String(error));
+    process.exitCode=1;
+  }
+}

@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import type { ModelProviderInfo } from "../types.js";
 import { inEnglish, reasonOf, told, withText } from "../texts.js";
-import { claudeLimits, codexLimits, hitLimit, limitText, type LimitReading } from "./limits.js";
+import { afterAnswer, claudeLimits, codexLimits, hitLimit, limitText, type LimitReading } from "./limits.js";
 import { OPENCODE_CONFIG, OPENCODE_MODELS, OPENCODE_NOTES, openCodeEnv } from "./openCode.js";
 import type { SentPlace } from "./sentLog.js";
 
@@ -310,7 +310,6 @@ async function runCli({ command, cli: provider, model }: Runner, request: ModelR
     });
     const events = eventsOf(stdout);
     limits = provider.limits(events, began, new Date());
-    const said = limits.length ? { limits } : {};
     const hit = hitLimit(limits);
     let answer: ModelAnswer | null = null;
     try {
@@ -320,6 +319,7 @@ async function runCli({ command, cli: provider, model }: Runner, request: ModelR
       if (!hit || LIMIT_REPORT.test((error as Error).message)) throw error;
     }
     if (code === 0 && answer?.text.trim()) {
+      const left = afterAnswer(limits), said = left.length ? { limits: left } : {};
       if (!request.web) return { ...answer, ...said };
       const used = events.flatMap(provider.web!.words);
       if (used.includes(OTHER_TOOL)) throw told(ModelError, "It used something else than a search of the web, so its answer was thrown away.");

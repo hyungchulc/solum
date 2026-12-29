@@ -1,0 +1,158 @@
+// @vitest-environment jsdom
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import axe from 'axe-core'
+import { api, type Bootstrap, type OneDbRecord, type UsageReport } from './api'
+import App from './App'
+import { EmptyState } from './components/ui'
+import { DEFAULT_SOLUM_SETTINGS, mergeSettings } from '../../../packages/core/src/settings/settings'
+import { initializeTheme } from './theme'
+import { initializeI18n } from './i18n'
+
+const record: OneDbRecord = { id: 'task-1', type: 'task', title: 'Plan the launch', body: 'Review the checklist', status: 'todo', priority: 'medium', tags: ['launch'], properties: {}, provenance: 'user_direct', attachments: [], createdAt: '2026-12-01T10:00:00Z', updatedAt: '2026-12-01T10:00:00Z' }
+const report: UsageReport = {
+  days: 30,
+  budget: { limitUsd: 0, spentUsd: 0, callsWithoutCost: 0, since: '2026-12-01T00:00:00Z', resetsAt: '2027-01-01T00:00:00Z', warning: false, usedUp: false, models: [] },
+  limits: [],
+  totals: [{ model: 'claude', calls: 2, failures: 0, inputTokens: 1000, cachedInputTokens: 0, outputTokens: 500, estimatedCalls: 0, unknownCalls: 0, callsWithoutCost: 0, costUsd: 1 }],
+  daily: [{ date: '2026-12-28', model: 'claude', calls: 2, failures: 0, inputTokens: 1000, cachedInputTokens: 0, outputTokens: 500, estimatedCalls: 0, unknownCalls: 0, callsWithoutCost: 0, costUsd: 1 }],
+  calls: [{ id: '1', at: '2026-12-28T12:00:00Z', model: 'claude', task: 'chat', reason: 'First available in your list for chat.', status: 'ok', inputTokens: 1, cachedInputTokens: 0, outputTokens: 1, usageSource: 'measured', durationMs: 5 }],
+}
+const fixture = (): Bootstrap => ({
+  settings: structuredClone(DEFAULT_SOLUM_SETTINGS),
+  budget: { limitUsd: 0, spentUsd: 0, callsWithoutCost: 0, since: '2026-12-01T00:00:00Z', resetsAt: '2027-01-01T00:00:00Z', warning: false, usedUp: false, models: [] },
+  databaseRights: 'private', nextRuns: {}, schedulerTimeZone: 'UTC',
+  workspaceDir: '/tmp/solum-test', workspaceKey: 'key',
+  models: [
+    { id: 'solum-local', name: 'Solum Local', kind: 'builtin', available: true, note: 'Local model' },
+    { id: 'claude', name: 'Claude', kind: 'cli', command: 'claude', available: true, note: '' },
+    { id: 'ollama/small', name: 'Small (Ollama)', kind: 'local', command: 'ollama', available: true, note: '' },
+    { id: 'auto', name: 'Auto', kind: 'builtin', available: true, note: 'Picks for each message' },
+  ],
+  savedViews: [], captures: { total: 0, listed: 0 }, records: [{ ...record }], dashboards: [], evaluatedDashboards: [], activeMemorySystem: 'memory-forest',
+  memoryStatuses: [
+    { kind: 'memory-forest', rootDir: '/memory/forest', fileCount: 12, pendingProposals: 0, currentRevision: 'revision-1' },
+    { kind: 'llm-wiki', rootDir: '/memory/wiki', fileCount: 3, pendingProposals: 0, currentRevision: 'revision-2' },
+  ], memoryProposals: [],
+  jobs: [{ id: 'brief', name: 'Daily brief', type: 'brief', schedule: '0 9 * * *', owner: 'solum_daemon', enabled: true, description: 'Start the day' }], runs: [], overlaps: [], channels: [],
+  agentServices: [{ id: 'grok-bot', name: 'Grok Bot', kind: 'mcp-client', connected: false, enabled: true, provenanceRequired: true, description: 'External assistant', configHint: 'Connect MCP' }],
+  grokBotBridge: { command: 'ssh …' }, grokBotMcpConfig: { mcpServers: { solum: { type: 'http', url: 'http://127.0.0.1:47821/mcp' } } },
+  exclusionRules: { excludeApps: ['Diary'], excludeNotifications: { apps: [], keywords: [] } },
+  repriseStatus: { enabled: false, capturing: false, stage: 'staged', platform: 'linux', platformSupported: false, nativeBackendAvailable: false, requiredPermissions: [], note: 'Capture is staged', config: { enabled: false, captureScreen: true, captureAudio: false, intervalSeconds: 10 } }, audit: [],
+})
+
+beforeAll(() => {
+  // axe cannot read colors in jsdom (no layout). Contrast is checked against the theme tokens in app.test.ts.
+  HTMLCanvasElement.prototype.getContext = (() => null) as never
+})
+beforeEach(() => {
+  vi.spyOn(api, 'bootstrap').mockResolvedValue(fixture())
+  vi.spyOn(api, 'updateSettings').mockImplementation(async patch => ({ settings: mergeSettings(structuredClone(DEFAULT_SOLUM_SETTINGS), patch) }))
+  vi.spyOn(api, 'usage').mockResolvedValue(report)
+  vi.spyOn(api, 'searches').mockResolvedValue({ searches: [] })
+  vi.spyOn(api, 'rules').mockResolvedValue({ rules: [] })
+  vi.spyOn(api, 'ruleVersions').mockResolvedValue({ versions: [] })
+  vi.spyOn(api, 'recording').mockResolvedValue({ recording: null })
+  vi.spyOn(api, 'mcpServers').mockResolvedValue({ servers: [], grants: { chat: 'c', meeting: 'm' } })
+  vi.spyOn(api, 'memoryPages').mockImplementation(async instance => ({ instance, readOnly: false, listed: true, pages: [], dailyNotes: [], dailyFolder: '05-daily' }))
+  vi.spyOn(api, 'repriseImport').mockResolvedValue(null)
+  vi.spyOn(api, 'timeline').mockResolvedValue({ frames: [], older: false, newer: false })
+  vi.spyOn(api, 'timelineLines').mockResolvedValue({ lines: [], older: false, newer: false } as never)
+  window.matchMedia = vi.fn(() => Object.assign(new EventTarget(), { matches: false, media: '' })) as unknown as typeof window.matchMedia
+  HTMLDialogElement.prototype.showModal = function () { this.open = true }
+  HTMLDialogElement.prototype.close = function () { this.open = false }
+  localStorage.clear(); window.history.replaceState({}, '', '/')
+  act(() => { initializeTheme().setMode('system'); initializeTheme().setAccent('blue'); initializeI18n().setPreference('en') })
+})
+afterEach(() => { cleanup(); vi.restoreAllMocks() })
+
+/** Runs the WCAG 2.2 A/AA rules of axe on the screen that is open now. */
+async function expectNoViolations(where: string, context: Element = document.body) {
+  const results = await axe.run(context, { runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'] }, rules: { 'color-contrast': { enabled: false } } })
+  const found = results.violations.map(violation => `${violation.id}: ${violation.nodes.map(node => node.target.join(' ')).join(', ')}`)
+  expect(found, `${where}\n${found.join('\n')}`).toEqual([])
+}
+
+const settle = () => act(async () => { await new Promise(resolve => setTimeout(resolve, 20)) })
+
+describe('automated accessibility check', () => {
+  it('finds no violations in the main views', async () => {
+    render(<App />)
+    await screen.findByRole('heading', { name: 'Home' })
+    await settle()
+    await expectNoViolations('Home')
+    for (const page of ['Search', 'One DB', 'Memory', 'Meetings', 'Scheduler', 'Rules', 'Connections', 'Usage', 'Security']) {
+      fireEvent.click(within(screen.getByRole('navigation')).getByRole('button', { name: page }))
+      await screen.findByRole('heading', { name: page })
+      await settle()
+      await expectNoViolations(page)
+    }
+  })
+
+  it('finds no violations in the Settings tabs and the Help window', async () => {
+    render(<App />)
+    await screen.findByRole('heading', { name: 'Home' })
+    fireEvent.keyDown(window, { key: ',', metaKey: true })
+    const dialog = await screen.findByRole('dialog', { name: 'Settings' })
+    for (const name of ['General', 'Appearance', 'Models', 'Memory', 'Connections', 'Scheduler', 'Privacy & Security', 'Usage', 'Advanced']) {
+      fireEvent.click(screen.getByRole('tab', { name }))
+      await settle()
+      await expectNoViolations(`Settings > ${name}`, dialog)
+    }
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Help: Advanced' }))
+    const help = await screen.findByRole('dialog', { name: 'Solum Help' })
+    await settle()
+    await expectNoViolations('Help', help)
+  })
+
+  it('finds no violations in the quick capture and timeline dialogs', async () => {
+    render(<App />)
+    await screen.findByRole('heading', { name: 'Home' })
+    fireEvent.click(screen.getByRole('button', { name: 'Quick capture' }))
+    await expectNoViolations('Quick capture', await screen.findByRole('dialog', { name: 'Quick capture' }))
+    fireEvent.keyDown(document.activeElement!, { key: 'Escape' })
+    fireEvent.click(screen.getByRole('button', { name: 'Timeline' }))
+    const timeline = await screen.findByRole('dialog', { name: 'Timeline' })
+    await settle()
+    await expectNoViolations('Timeline', timeline)
+  })
+})
+
+describe('visible label in accessible name (WCAG 2.5.3)', () => {
+  it('keeps the visible text in the accessible name of the compact controls', async () => {
+    render(<App />)
+    await screen.findByRole('heading', { name: 'Home' })
+    await settle()
+    expect(screen.getByRole('button', { name: /^Search\s.*Open command palette$/ })).toBeTruthy()
+    expect(screen.getByRole('button', { name: /^(?:Auto|Manual)\s.*Open usage dashboard$/ })).toBeTruthy()
+    fireEvent.click(within(screen.getByRole('navigation')).getByRole('button', { name: 'Usage' }))
+    await screen.findByRole('heading', { name: 'Usage' })
+    await settle()
+    expect(screen.getByRole('button', { name: /^(?:Auto|Manual)\s.*Open model routing settings$/ })).toBeTruthy()
+  })
+})
+
+describe('keyboard and landmarks', () => {
+  it('puts a skip link first and moves the focus to the main content', async () => {
+    render(<App />)
+    await screen.findByRole('heading', { name: 'Home' })
+    const skip = screen.getByRole('link', { name: 'Skip to main content' })
+    const main = screen.getByRole('main', { name: 'Home' })
+    expect(skip.getAttribute('href')).toBe('#main-content')
+    expect(main.id).toBe('main-content')
+    expect(main.tabIndex).toBe(-1)
+    // Before the navigation in DOM order: the first Tab of the window reaches it.
+    expect(skip.compareDocumentPosition(screen.getByRole('navigation')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(document.querySelector('.workspace-window')?.firstElementChild).toBe(skip)
+    skip.focus()
+    fireEvent.click(skip)
+    expect(document.activeElement).toBe(main)
+  })
+
+  it('lets an empty state keep the page heading order', () => {
+    const { container } = render(<EmptyState level={2} title="No meetings yet" description="Record one." />)
+    expect(within(container).getByRole('heading', { level: 2, name: 'No meetings yet' })).toBeTruthy()
+    const plain = render(<EmptyState title="A place for everything" description="Add one." />)
+    expect(within(plain.container).getByRole('heading', { level: 3, name: 'A place for everything' })).toBeTruthy()
+  })
+})

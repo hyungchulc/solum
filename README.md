@@ -8,24 +8,17 @@ Solum is built with Tauri and Node, not as a Mac-only app. Today it is developed
 
 ## Screenshots
 
-These screenshots are from the first build. The current app also has Search, Meetings, Rules and Usage in the sidebar, and a Gallery view in One DB.
+These screenshots are from the current build on `main` (7e4890d, 2026-12-29), taken in a browser with the synthetic sample workspace. Each screen is shown in English with the light theme and in Korean with the dark theme.
 
-| Home chat and live dashboard | One DB |
-| --- | --- |
-| ![Home chat and live dashboard](screenshots/01-home-chat.png) | ![One DB table view](screenshots/02-one-db.png) |
-
-| Memory | Scheduler and evals |
-| --- | --- |
-| ![Memory](screenshots/03-memory-hub.png) | ![Scheduler and evals](screenshots/04-scheduler-evals.png) |
-
-| Connections and Reprise import | Security |
-| --- | --- |
-| ![Connections and Reprise import](screenshots/05-connections-reprise.png) | ![Privacy exclusions and provenance gate](screenshots/06-security-gate.png) |
-
-Command palette, in Korean and English:
-
-![Command palette in Korean](screenshots/v9/dark-command-palette-ko.png)
-![Command palette in English](screenshots/v9/light-command-palette-en.png)
+| Screen | English, light | Korean, dark |
+| --- | --- | --- |
+| Home chat and live dashboard | ![Home chat and live dashboard, English, light](screenshots/current/01-home-chat-en-light.png) | ![홈 채팅과 라이브 대시보드, 한국어, 다크](screenshots/current/01-home-chat-ko-dark.png) |
+| One DB table view | ![One DB table view, English, light](screenshots/current/02-one-db-en-light.png) | ![One DB 표 보기, 한국어, 다크](screenshots/current/02-one-db-ko-dark.png) |
+| Memory | ![Memory, English, light](screenshots/current/03-memory-hub-en-light.png) | ![메모리, 한국어, 다크](screenshots/current/03-memory-hub-ko-dark.png) |
+| Scheduler and evals | ![Scheduler and evals, English, light](screenshots/current/04-scheduler-evals-en-light.png) | ![스케줄러와 평가, 한국어, 다크](screenshots/current/04-scheduler-evals-ko-dark.png) |
+| Connections | ![Connections, English, light](screenshots/current/05-connections-reprise-en-light.png) | ![연결, 한국어, 다크](screenshots/current/05-connections-reprise-ko-dark.png) |
+| Security | ![Security, English, light](screenshots/current/06-security-gate-en-light.png) | ![보안, 한국어, 다크](screenshots/current/06-security-gate-ko-dark.png) |
+| Command palette | ![Command palette, English, light](screenshots/current/command-palette-en-light.png) | ![명령 팔레트, 한국어, 다크](screenshots/current/command-palette-ko-dark.png) |
 
 ---
 
@@ -33,13 +26,13 @@ Command palette, in Korean and English:
 
 ### Chat and models
 
-- **Chat on Home.** Saved chats you can rename, pin, search and continue. Answers are shown as Markdown. Attach files or drop folders into a chat.
+- **Chat on Home.** Saved chats you can rename, pin, search and continue. Answers are shown as Markdown. Attach files or drop folders into a chat. Unsent text is kept as a plain-text draft in this window's local storage for each workspace, so it survives closing the app, and is cleared when the message is sent. If the app closes while a message is on its way, the text may come back as a draft and is not sent again automatically. Draft text is not part of the workspace database or its backups.
 - **Bring your chats along.** Import chats from the data export of ChatGPT or Claude, with a preview first. They are marked as imported, and nothing comes in twice. See [docs/notes-import-export.md](docs/notes-import-export.md#chats-from-chatgpt-and-claude).
 - **Web lookup.** The chat option **Look it up on the web** lets Claude or Codex search for an answer. The answer cites its sources, and the links stay with the chat.
 - **Models through their CLIs.** Claude (`claude`), Codex (`codex`), the free models of OpenCode 2 (`opencode`, no account needed) and local Ollama models answer chat. **Auto** picks a model per task and records why. It asks a new program only after you press **Let Auto ask it** in Settings. For each free model, the app says whether OpenCode may use what you send to improve it. Reasoning effort is a setting, and Solum checks a CLI's sign-in before the first message. Grok, Antigravity (`agy`) and Cursor CLIs are found but not asked yet, and Connections says why. See [docs/research/cli-programs.md](docs/research/cli-programs.md).
 - **Live dashboards.** Ask in chat for a dashboard, and Solum builds widgets from live One DB queries.
 - **Rules.** Standing instructions for every model, for one model, or for a kind of message, with version history and a preview of what a model gets. Each answer can show which rules it used.
-- **Usage.** Tokens, reported cost and daily totals per model, budget and monthly per-model limits, and the log of routing decisions. Claude's 5-hour and weekly limits show how much is used, when they reset and how old the value is, with a hint when one resets soon with room left. Codex reports only when a limit that was hit resets. A notice warns once for each window (80% unless you change it, or off), and an answer that came from another model because of a limit says which limit, when it resets and who answered. Solum never buys or turns on paid extra use.
+- **Usage.** Tokens, reported cost and daily totals per model, budget and monthly per-model limits, and the log of routing decisions. Claude's 5-hour and weekly limits show how much is used, when they reset and how old the value is, with a hint when one resets soon with room left. Codex reports only when a limit that was hit resets. A notice warns once for each window (80% unless you change it, or off), and an answer that came from another model because of a limit says which limit, when it resets and who answered. Solum never buys or turns on paid extra use. The usage charts also open as a table.
 - **What leaves your computer.** A list, under Usage, of every request to a model and every call of your tools: when, where to, what was in it by name, and how much. It can be filtered, exported and deleted. The exact words are kept only if you switch that on.
 
 ### One DB
@@ -89,8 +82,8 @@ Solum does not record the screen itself yet (see [Status](#status)). The timelin
 
 ### Connections
 
-- **MCP server.** A JSON-RPC 2.0 endpoint (`POST http://127.0.0.1:47821/mcp`) and `solum-mcp` over stdio, so other agents can search and read memory, records, the timeline, meetings and usage, create records, and list or run jobs. Memory writes and most settings stay with you. It answers MCP revision 2026-07-28 request bodies (`server/discover` and per-request `_meta` protocol version and client capabilities, with `tools`, `resources` and `prompts`) over both transports, validates the Streamable HTTP headers (`MCP-Protocol-Version`, `Mcp-Method`, `Mcp-Name`) for modern requests, and stays compatible with the older `initialize` handshake revisions 2025-06-18, 2025-03-26 and 2024-11-05. Modern `subscriptions/listen` and client-side 2026-07-28 negotiation are not implemented yet, so this is partial 2026-07-28 support.
-- **Agent services.** Connections lists Grok Bot (with an optional Tailscale SSH VM bridge), Meta Muse, Pickle and a generic MCP/webhook agent. The *Check an MCP server* card does a read-only `initialize` + `tools/list` handshake with an HTTP MCP endpoint. The Tailscale bridge has one saved switch in **Connections**, which shows the bridge address and when the last request with the port of the bridge came in. That is a hint and no proof of who asked, and the switch neither starts nor stops the tunnel itself.
+- **MCP server.** A JSON-RPC 2.0 endpoint (`POST http://127.0.0.1:47821/mcp`) and `solum-mcp` over stdio, so other agents can search and read memory, records, the timeline, meetings and usage, create records, and list or run jobs. Memory writes and most settings stay with you. It answers MCP revision 2026-07-28 request bodies (`server/discover` and per-request `_meta` protocol version and client capabilities, with `tools`, `resources` and `prompts`) over both transports, validates the Streamable HTTP headers (`MCP-Protocol-Version`, `Mcp-Method`, `Mcp-Name`) for modern requests, and stays compatible with the older `initialize` handshake revisions 2025-06-18, 2025-03-26 and 2024-11-05. Solum's own MCP client (server checks and chat tools) also speaks 2026-07-28: it probes with `server/discover`, sends the per-request `_meta` and HTTP headers (including a Base64 `Mcp-Name` when a name is not safe ASCII, and `Mcp-Param-*` headers for tool parameters a server annotates with `x-mcp-header`, leaving out tool definitions whose annotation breaks the 2026-07-28 rules), uses no session, and falls back to the `initialize` handshake for legacy servers. The client can list and read a server's resources, resource templates and prompts with bounded payloads (at most 200 items per list and 100,000 characters per read or prompt), though no Solum screen uses resources or prompts from outside servers yet. Modern `subscriptions/listen` and multi-round-trip requests are not implemented yet, so this is partial 2026-07-28 support.
+- **Agent services.** Connections lists Grok Bot (with an optional Tailscale SSH VM bridge), Meta Muse, Pickle and a generic MCP/webhook agent. The *Check an MCP server* card does a read-only `server/discover` or `initialize` handshake plus `tools/list` with an HTTP MCP endpoint. The Tailscale bridge has one saved switch in **Connections**, which shows the bridge address and when the last request with the port of the bridge came in. That is a hint and no proof of who asked, and the switch neither starts nor stops the tunnel itself.
 - **Your own tools in the chat.** Add MCP servers by address or command under **Connections → Tools for the chat**, and choose tool by tool whether a model may use it. Each call is shown with its exact input and waits for your yes, unless you allow a tool that says it changes nothing to go ahead. The model that chooses the calls sees what you wrote and what the tools said, never your notes, files or memory. In a meeting, the assistant can use the tools that change nothing, for what was just said.
 - **Messaging channels.** Solum answers in one chat of yours on **iMessage**, through [BlueBubbles Server](https://bluebubbles.app) on a Mac, or on **Telegram**, through a bot of your own. Messages are treated as untrusted and can only be answered. See [docs/channels.md](docs/channels.md). Slack and WhatsApp are not there yet.
 
@@ -99,27 +92,34 @@ Solum does not record the screen itself yet (see [Status](#status)). The timelin
 - **Settings** window with General, Appearance, Models, Memory, Connections, Scheduler, Privacy & Security, Usage and Advanced.
 - **Languages.** English, Korean and Japanese, picked in Settings or from the system language.
 - **Command palette** (`Cmd/Ctrl+K`) to go to any view, record or memory page and run commands.
-- **Backups.** Make, check, schedule and restore workspace backups. See [docs/backups.md](docs/backups.md).
+- **Backups.** Make, check, schedule and restore workspace backups, and encrypt new ones with a passphrase if you want (off by default). Encrypted ones are in the [age](https://age-encryption.org) format, so they also open without Solum. See [docs/backups.md](docs/backups.md).
 - **Storage.** Storage overview and cleanup of old captures.
 - **Help.** A help button in every view and every Settings tab explains it in a few sentences, in the language of the app. `?` opens the list of all keyboard shortcuts, with those that you changed. A few tips on Home can be skipped and shown again.
 - **Report a problem.** Write what happened, choose what goes along, read the whole report, and save or copy it. Solum never sends it. See [Reporting a problem](#reporting-a-problem).
 - **Setup health.** `solum doctor` and Settings → Advanced → Setup health check the setup without changing anything.
+- **Offline notice.** When the browser reports that it is offline, a notice at the top of the content area says that local models, memory, records and notes keep working, and that network models and web search need a connection. It follows the browser's own online status (`navigator.onLine`), not a test of whether the internet is reachable.
 
 ### Security
 
 - **Provenance Execution Gate.** Only `user_direct` requests or target-bound `approved_plan` requests can authorize outbound or mutating actions. Content from `web`, `mail`, `message`, `notification`, `ocr`, `file`, `tool_output` and external `agent_service` calls is untrusted data.
 - **Privacy exclusions.** `Exclude App` and `Exclude Notifications` rules filter sensitive content before it is stored.
+- **Keys and passwords in captures.** What looks like a key or a password is taken out of the text of a capture before it is stored, and each capture says how many there were. It is on by default, and Settings → Privacy & Security can switch it off. It knows common formats and labels such as `password:`, so it cannot find every secret, and it does not look at pictures. A second switch leaves out captures whole while a password field is active; it counts once Solum records the screen itself.
 - The daemon listens on loopback only, refuses requests from other websites, and keeps the database private to your account. See [docs/security.md](docs/security.md).
 
 ---
 
 ## Status
 
-**In progress** (open pull requests):
+**In progress** (selected open pull requests, as of December 2026; not an exhaustive list):
 
 - Optional encrypted local vault for the database and attachments ([#104](https://github.com/hyungchulc/solum/pull/104), [#16](https://github.com/hyungchulc/solum/issues/16))
 - Native global quick capture window ([#121](https://github.com/hyungchulc/solum/pull/121), [#65](https://github.com/hyungchulc/solum/issues/65))
 - Native screen capture on macOS ([#29](https://github.com/hyungchulc/solum/pull/29), [#32](https://github.com/hyungchulc/solum/pull/32), [#11](https://github.com/hyungchulc/solum/issues/11)) and macOS packaging ([#145](https://github.com/hyungchulc/solum/pull/145), [#20](https://github.com/hyungchulc/solum/issues/20))
+- MCP client sign-in with OAuth ([#207](https://github.com/hyungchulc/solum/pull/207), [#164](https://github.com/hyungchulc/solum/issues/164))
+- Optional passphrase-encrypted backups ([#208](https://github.com/hyungchulc/solum/pull/208), [#166](https://github.com/hyungchulc/solum/issues/166))
+- Refreshed README screenshots from current `main` ([#202](https://github.com/hyungchulc/solum/pull/202))
+
+The complete list is the pull request list on GitHub.
 
 **Partly done.** These work inside the app, but the parts that live outside it are missing: a window over other apps, a global shortcut that works while another app is in front, system audio, or automatic meeting detection.
 
@@ -128,6 +128,12 @@ Solum does not record the screen itself yet (see [Status](#status)). The timelin
 - Live translated captions overlay ([#14](https://github.com/hyungchulc/solum/issues/14))
 - Live meeting assistant overlay ([#15](https://github.com/hyungchulc/solum/issues/15))
 - Global quick capture ([#65](https://github.com/hyungchulc/solum/issues/65))
+
+Other open issues have a first slice on `main`:
+
+- Crash recovery ([#190](https://github.com/hyungchulc/solum/issues/190)): unsent chat drafts are kept for each workspace in the app window's local storage after the app closes.
+- Offline mode ([#191](https://github.com/hyungchulc/solum/issues/191)): a notice, shown when the browser reports offline, says what still works without a network connection and what needs one.
+- Accessibility pass ([#192](https://github.com/hyungchulc/solum/issues/192)): the usage charts open as a table.
 
 **Planned:**
 
@@ -138,7 +144,7 @@ Solum does not record the screen itself yet (see [Status](#status)). The timelin
 - Windows and Linux desktop builds ([#156](https://github.com/hyungchulc/solum/issues/156))
 - Web app ([#157](https://github.com/hyungchulc/solum/issues/157))
 - iOS and Android apps ([#158](https://github.com/hyungchulc/solum/issues/158))
-- Team and enterprise use, starting with research on a central server versus an install on each person's computer ([#159](https://github.com/hyungchulc/solum/issues/159))
+- Team and enterprise use. The [research](docs/research/multi-user.md) recommends one central server for each company, with an access list on every entry ([#159](https://github.com/hyungchulc/solum/issues/159))
 - More models: OpenCode, Apple's on-device model and your own API keys ([#132](https://github.com/hyungchulc/solum/issues/132))
 - Other memory backends such as Mem0 ([#52](https://github.com/hyungchulc/solum/issues/52)), and more languages ([#31](https://github.com/hyungchulc/solum/issues/31))
 
