@@ -134,8 +134,8 @@ it('says why a step cannot go somewhere, and changes nothing then', async () => 
   expect((await screen.findByRole('alert')).textContent).toBe('"Leave out repeated lines" works with what "Collect daily notes" reads. So "Collect daily notes" has to be on and come first.')
   expect([names(), (await stored()).version]).toEqual([DEFAULT, 1])
   act(() => initializeI18n().setPreference('ko'))
-  fireEvent.click(screen.getByRole('switch', { name: '일일 노트 모으기 실행' }))
-  await waitFor(() => expect(screen.getByRole('alert').textContent).toMatch(/^‘반복되는 줄 빼기’ 단계는 ‘일일 노트 모으기’ 단계가 읽은 내용으로/))
+  fireEvent.click(screen.getByRole('switch', { name: '일일 메모 모으기 실행' }))
+  await waitFor(() => expect(screen.getByRole('alert').textContent).toMatch(/^‘반복되는 줄 빼기’ 단계는 ‘일일 메모 모으기’ 단계가 읽은 내용으로/))
 }, 30_000)
 
 it('never writes over what another window has changed, and keeps what the user is writing', async () => {
@@ -200,8 +200,8 @@ it('goes back to the default once the user has seen what goes, and lets a run be
   await waitFor(() => expect(region.getByRole('switch', { name: 'Run Propose highlights' }).getAttribute('aria-checked')).toBe('false'))
   fireEvent.click(region.getByRole('button', { name: 'Stop' }))
   await waitFor(() => expect(within(card('Kind words')).getByText('Stopped')).toBeTruthy(), { timeout: 5000 })
-  // The steps and the list of runs are read one after the other.
-  await waitFor(() => expect(data.runs[0]).toMatchObject({ status: 'stopped', steps: 4 }))
+  // The list of all runs is read on its own.
+  await waitFor(() => expect(data.runs[0]).toMatchObject({ status: 'stopped', steps: 4 }), { timeout: 5000 })
 
   fireEvent.click(region.getByRole('button', { name: 'Back to the default' }))
   const dialog = within(await screen.findByRole('dialog', { name: 'Back to the default' }))

@@ -3,7 +3,7 @@ import { chmod, cp, mkdir, mkdtemp, readdir, readFile, rename, rm, stat, truncat
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
-import { checkMcpServer, createBackup, getSettings, prepareRestore, updateSettings } from "@solum/core";
+import { checkMcpServer, createBackup, getSettings, prepareRestore, updateSettings, PLUGIN_DIRS_KEY } from "@solum/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
 import { handleMcpRequest } from "./mcp.js";
@@ -36,7 +36,7 @@ async function call(method: string, route: string, body?: unknown, headers: Reco
   return { status: response.status, headers: response.headers, data: text ? JSON.parse(text) : undefined };
 }
 
-/** For a GET that can start programs. */
+/** For a request that can start programs or load code. */
 const ASKED = { "X-Solum-Request": "1" };
 const ask = (route: string) => ok("GET", route, undefined, ASKED);
 
@@ -935,6 +935,77 @@ describe("security and Reprise", () => {
     } finally { source.close(); }
   });
 
+  it("lets no key or password of a capture into a file, a search, an answer or a memory, and says how many there were", async () => {
+    const secrets = ["ghp_synthetic0123456789ABCDEFGHIJKLMNOPQR", "syntheticPhrase7", "syntheticTitle8", "syntheticQuery9"];
+    const line = { app_name: "Terminal", window_title: `Deploy password: ${secrets[2]}`, captured_at: "2030-01-02T03:04:05Z",
+      ocr_text: `osprey ${secrets[0]}\n비밀번호: ${secrets[1]}입니다\nhttps://a.test/?token=${secrets[3]}` };
+    const folder = await mkdtemp(path.join(os.tmpdir(), "solum-reprise-"));
+    let spoken: { mock: { calls: unknown[][] }; mockRestore(): void }[] = [];
+    const stored = async () => {
+      const names = await readdir(workspaceDir, { recursive: true, withFileTypes: true });
+      return Promise.all(names.filter((entry) => entry.isFile()).map(async (entry) => [entry.name, await readFile(path.join(entry.parentPath, entry.name), "latin1")] as const));
+    };
+    try {
+      const library = new DatabaseSync(path.join(folder, "library.sqlite"));
+      library.exec("CREATE TABLE moments (id TEXT, timestamp REAL, app_name TEXT, window_title TEXT, text TEXT, kind TEXT, url TEXT)");
+      library.prepare("INSERT INTO moments VALUES ('a', ?, 'Browser', ?, ?, 'screen', ?)").run(Date.now() / 1000, line.window_title, line.ocr_text, `https://a.test/?token=${secrets[3]}`);
+      library.close();
+      spoken = [vi.spyOn(console, "log"), vi.spyOn(console, "error"), vi.spyOn(console, "warn")];
+      expect((await ok("POST", "/api/reprise/migrate", { sampleJsonl: JSON.stringify(line) })).report).toMatchObject({ imported: 1, indexedInMemory: 1, secretsRemoved: 4, errors: [] });
+      expect((await importLibrary({ sourcePath: folder })).report).toMatchObject({ imported: 1, indexedInMemory: 1, secretsRemoved: 5, errors: [] });
+
+      const answers = [await ok("GET", "/api/bootstrap"), await ok("GET", "/api/security"), await ok("POST", "/api/search", { query: "osprey" }), await ask("/api/memory/search?q=osprey"), await tool("db_search", { query: "osprey" })];
+      expect(answers[2].hits).toHaveLength(2);
+      expect(answers[3].hits).toHaveLength(2);
+      for (const secret of secrets) {
+        expect((await ok("POST", "/api/search", { query: secret })).hits.filter(({ excerpt }: { excerpt: string }) => excerpt.includes(secret))).toEqual([]);
+        expect(JSON.stringify([answers, spoken.map((spy) => spy.mock.calls)])).not.toContain(secret);
+        expect((await stored()).filter(([, bytes]) => bytes.toLowerCase().includes(secret.toLowerCase())).map(([name]) => name)).toEqual([]);
+      }
+      expect(ctx.db.listRecords({ type: "capture" }).map(({ properties }) => properties.secretsRemoved).sort()).toEqual([4, 5]);
+      // The words are only looked for in captures. What the user writes stays, in every way in.
+      const { record } = await ok("POST", "/api/records", { type: "note", title: "Mine", body: `password: ${secrets[1]}`, provenance: "user_direct" });
+      expect(ctx.db.getRecord(record.id)!.body).toBe(`password: ${secrets[1]}`);
+
+      await ok("PATCH", "/api/settings", { privacy: { scrubCaptures: false } });
+      expect((await importLibrary({ sourcePath: folder })).report).toMatchObject({ updated: 1, errors: [] });
+      expect(ctx.db.listRecords({ search: secrets[0] })).toHaveLength(1);
+      await ok("PATCH", "/api/settings", { privacy: { scrubCaptures: true } });
+      expect((await importLibrary({ sourcePath: folder })).report).toMatchObject({ updated: 1, secretsRemoved: 5, errors: [] });
+      expect(ctx.db.listRecords({ search: secrets[0] })).toEqual([]);
+      expect((await ask(`/api/memory/search?q=${secrets[1]}`)).hits.filter(({ excerpt = "" }: { excerpt?: string }) => excerpt.includes(secrets[1]!))).toEqual([]);
+    } finally {
+      for (const spy of spoken) spy.mockRestore();
+      await rm(folder, { recursive: true, force: true });
+    }
+  });
+
+  it("removes a sample that solumd left behind when it stopped, and nothing with another name", async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), "solum-sample-"));
+    const names = [".reprise-sample-0b0e6a3c-1111-4222-8333-444455556666.jsonl", ".reprise-sample-mine.jsonl"];
+    try {
+      for (const name of names) await writeFile(path.join(dir, name), "{}");
+      const other = await createSolumContext({ workspaceDir: dir, port: 0, finishRestore: true });
+      other.db.close();
+      expect((await readdir(dir)).filter((name) => name.startsWith(".reprise-sample"))).toEqual([names[1]]);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("asks before a capture whether a password field is active, as the setting says", async () => {
+    const capture = { appName: "Browser", secureFieldActive: true }, silent = { appName: "Browser" } as typeof capture;
+    await ok("PATCH", "/api/settings", { connections: { repriseCaptureEnabled: true } });
+    expect(ctx.repriseCapture.shouldCapture(capture)).toEqual({ allowed: false, matchedRule: "secureField" });
+    expect(ctx.repriseCapture.shouldCapture(silent)).toEqual({ allowed: false, matchedRule: "secureField" });
+    expect(ctx.repriseCapture.shouldCapture({ ...capture, secureFieldActive: false })).toEqual({ allowed: true });
+    await ok("PATCH", "/api/settings", { privacy: { skipSecureFields: false } });
+    for (const candidate of [capture, silent]) expect(ctx.repriseCapture.shouldCapture(candidate)).toEqual({ allowed: true });
+    // An agent cannot switch either of them off.
+    for (const field of ["skipSecureFields", "scrubCaptures"]) expect(JSON.stringify(await tool("settings_update", { patch: { privacy: { [field]: false } } }))).toMatch(/error|not/i);
+    expect(getSettings(ctx.db).privacy.scrubCaptures).toBe(true);
+  });
+
   it("keeps captures out of memory while the user wants that, and adds them later", async () => {
     const sampleJsonl = JSON.stringify({ app_name: "Notes", window_title: "Plan", ocr_text: "quietheron" });
     const pages = async () => (await ask("/api/memory/search?q=quietheron")).hits;
@@ -1050,6 +1121,42 @@ describe("settings", () => {
     }
   });
 
+  it("requires the local request guard before loading a memory plugin, including reloads", async () => {
+    const dirPath = path.join(workspaceDir, "mock-plugin");
+    const kind = "custom:mock-plugin";
+    const registered = ctx.db.getSetting(PLUGIN_DIRS_KEY);
+    const auditCount = ctx.db.listAudit().length;
+    // Only a manifest and an inert placeholder; the loader is replaced, no plugin code runs.
+    await mkdir(dirPath);
+    await writeFile(path.join(dirPath, "solum-memory.json"), JSON.stringify({ id: "mock-plugin", name: "Mock", main: "placeholder.txt" }));
+    await writeFile(path.join(dirPath, "placeholder.txt"), "");
+    const load = vi.spyOn(ctx.memoryHub, "usePlugin").mockResolvedValue(kind);
+    const getAdapter = ctx.memoryHub.getAdapter.bind(ctx.memoryHub);
+    const adapter = vi.spyOn(ctx.memoryHub, "getAdapter").mockImplementation(id => getAdapter(id === kind ? "memory-forest" : id));
+    try {
+      for (const [body, headers] of [
+        [{ dirPath: path.join(workspaceDir, "nonexistent") }, {}],
+        [{ dirPath }, {}],
+        [{ dirPath, reload: kind }, {}],
+        [{ dirPath }, { "X-Solum-Request": "0" }],
+      ] as const) {
+        expect(await call("POST", "/api/memory/plugins", body, headers)).toMatchObject({
+          status: 403, data: { error: expect.stringContaining("X-Solum-Request: 1") },
+        });
+      }
+      expect(load).not.toHaveBeenCalled();
+      expect(ctx.db.getSetting(PLUGIN_DIRS_KEY)).toEqual(registered);
+      expect(ctx.db.listAudit()).toHaveLength(auditCount);
+      expect(await ok("POST", "/api/memory/plugins", { dirPath }, ASKED)).toMatchObject({ kind });
+      expect(load).toHaveBeenCalledExactlyOnceWith(dirPath);
+      expect(ctx.db.getSetting(PLUGIN_DIRS_KEY)).toEqual({ "mock-plugin": dirPath });
+      expect(ctx.db.listAudit().length).toBeGreaterThan(auditCount);
+    } finally {
+      adapter.mockRestore();
+      load.mockRestore();
+    }
+  });
+
   it("adds, follows and removes a memory plugin, for the user alone", async () => {
     const dirPath = await mkdtemp(path.join(os.tmpdir(), "solum-plugin-"));
     const moved = await mkdtemp(path.join(os.tmpdir(), "solum-plugin-"));
@@ -1059,24 +1166,24 @@ describe("settings", () => {
     const kind = "custom:one-file";
     try {
       expect((await call("PATCH", "/api/settings", { memory: { activeSystem: kind } })).status).toBe(400);
-      expect((await call("POST", "/api/memory/plugins", { dirPath })).status).toBe(400);
+      expect((await call("POST", "/api/memory/plugins", { dirPath }, ASKED)).status).toBe(400);
       await cp(example, dirPath, { recursive: true });
       await writeFile(path.join(dirPath, "index.mjs"), 'export default () => { throw new Error("no database") }');
-      expect(await call("POST", "/api/memory/plugins", { dirPath })).toMatchObject({ status: 400, data: { error: expect.stringContaining("no database") } });
+      expect(await call("POST", "/api/memory/plugins", { dirPath }, ASKED)).toMatchObject({ status: 400, data: { error: expect.stringContaining("no database") } });
       await cp(example, dirPath, { recursive: true });
-      expect(await ok("POST", "/api/memory/plugins", { dirPath })).toMatchObject({ kind, status: { name: "One file", fileCount: 0 } });
+      expect(await ok("POST", "/api/memory/plugins", { dirPath }, ASKED)).toMatchObject({ kind, status: { name: "One file", fileCount: 0 } });
       expect((await ok("GET", "/api/memory/plugins")).plugins).toEqual([{ kind, dirPath }]);
       const shown = async () => (await ok("GET", "/api/bootstrap")).memoryStatuses.find((status: { kind: string }) => status.kind === kind);
       expect((await shown()).pluginDir).toBe(dirPath);
-      expect(await ok("POST", "/api/memory/plugins", { dirPath, reload: kind })).toMatchObject({ kind });
+      expect(await ok("POST", "/api/memory/plugins", { dirPath, reload: kind }, ASKED)).toMatchObject({ kind });
       // Another client loads the same plugin from another folder, so the first folder is not run again.
       await cp(example, moved, { recursive: true });
-      await ok("POST", "/api/memory/plugins", { dirPath: moved });
+      await ok("POST", "/api/memory/plugins", { dirPath: moved }, ASKED);
       expect((await shown()).pluginDir).toBe(moved);
-      expect(await call("POST", "/api/memory/plugins", { dirPath, reload: kind })).toMatchObject({ status: 409, data: { error: expect.stringContaining("Nothing was run") } });
-      expect((await call("POST", "/api/memory/plugins", { dirPath: moved, reload: "custom:else" })).status).toBe(409);
+      expect(await call("POST", "/api/memory/plugins", { dirPath, reload: kind }, ASKED)).toMatchObject({ status: 409, data: { error: expect.stringContaining("Nothing was run") } });
+      expect((await call("POST", "/api/memory/plugins", { dirPath: moved, reload: "custom:else" }, ASKED)).status).toBe(409);
       expect((await shown()).pluginDir).toBe(moved);
-      await ok("POST", "/api/memory/plugins", { dirPath });
+      await ok("POST", "/api/memory/plugins", { dirPath }, ASKED);
       await ok("POST", "/api/memory/migrate", { from: "memory-forest", to: kind });
       await ok("PATCH", "/api/settings", { memory: { activeSystem: kind } });
       expect((await call("DELETE", "/api/memory/plugins/one-file")).status).toBe(409);
@@ -1352,6 +1459,60 @@ describe("backups", () => {
     await rm(folder, { recursive: true, force: true });
     expect((await call("GET", "/api/backups")).data.error).toContain("not there");
     await ok("PATCH", "/api/settings", { advanced: { backupDir: "" } });
+  });
+
+  it("encrypts them with a passphrase that no answer, file or log has, and restores only with it", async () => {
+    const words = "correct horse battery", folder = await mkdtemp(path.join(os.tmpdir(), "solum-locked-")), said: string[] = [];
+    const logged = (["log", "warn", "error"] as const).map((name) => vi.spyOn(console, name).mockImplementation((...all) => { said.push(all.join(" ")); }));
+    const ask = async (method: string, route: string, body?: unknown) => { const answer = await call(method, route, body); said.push(JSON.stringify(answer.data)); return answer; };
+    try {
+      await ok("PATCH", "/api/settings", { advanced: { backupDir: folder } });
+      for (const body of [{}, { passphrase: "short" }, { passphrase: 5 }, { passphrase: words, seen: "another" }]) expect((await ask("PUT", "/api/backups/encryption", body)).status).toBe("seen" in body ? 409 : 400);
+      const { encryption } = (await ask("PUT", "/api/backups/encryption", { passphrase: words })).data;
+      expect((await ask("GET", "/api/backups")).data).toMatchObject({ encryption, backups: [] });
+      // A window that still shows that they are not encrypted, or that they are when they are not.
+      expect((await ask("POST", "/api/backups", { encryption: "" })).status).toBe(409);
+      const { backup } = (await ask("POST", "/api/backups", { encryption })).data;
+      expect(backup).toMatchObject({ encrypted: true, complete: true });
+      const { counts, leftOut, outside, ...open } = backup;
+      expect((await ask("GET", "/api/backups")).data.backups).toEqual([open]);
+      expect((await ask("POST", "/api/backups/verify", { name: backup.name })).data).toEqual({ backup: open });
+      const seen = { workspace: ctx.workspaceDir, folder, name: backup.name, digest: backup.digest, confirm: true };
+      for (const [body, key] of [[seen, "This backup is encrypted. Enter the passphrase that was set when it was made."], [{ ...seen, passphrase: "wrong horse battery" }, "This passphrase does not open this backup. Nothing was changed."]] as const) {
+        expect(await ask("POST", "/api/backups/restore", body)).toMatchObject({ status: 400, data: { text: { key } } });
+      }
+      expect((await ask("GET", "/api/backups")).data.restore).toBeNull();
+      const { restore } = (await ask("POST", "/api/backups/restore", { ...seen, passphrase: words })).data;
+      expect(restore).toMatchObject({ done: false, backup });
+      expect((await ask("DELETE", `/api/backups/restore/${restore.id}`)).status).toBe(200);
+      for (const route of ["/api/bootstrap", "/api/settings", "/api/security"]) await ask("GET", route);
+      expect((await ask("DELETE", "/api/backups/encryption/another")).status).toBe(409);
+      expect((await ask("DELETE", `/api/backups/encryption/${encryption}`)).data).toEqual({ encryption: null });
+      expect((await ask("GET", "/api/backups")).data).not.toHaveProperty("encryption");
+      expect((await ask("POST", "/api/backups", { encryption })).status).toBe(409);
+      expect((await ask("POST", "/api/backups", { encryption: "" })).data.backup).not.toHaveProperty("encrypted");
+      // The key in the settings is locked, and no answer has even that.
+      for (const mark of [words, "wrong horse", "AGE-SECRET-KEY", "age1", "\"locked\""]) expect(said.filter((text) => text.includes(mark)), mark).toEqual([]);
+      const written = async (dir: string): Promise<string[]> => (await Promise.all((await readdir(dir, { withFileTypes: true })).map((entry) => (entry.isDirectory() ? written(path.join(dir, entry.name)) : [path.join(dir, entry.name)])))).flat();
+      for (const file of [...await written(ctx.workspaceDir), ...await written(folder)]) for (const mark of [words, "wrong horse", "AGE-SECRET-KEY"]) expect((await readFile(file)).includes(mark), file).toBe(false);
+    } finally {
+      for (const spy of logged) spy.mockRestore();
+      await ok("PATCH", "/api/settings", { advanced: { backupDir: "" } });
+      await rm(folder, { recursive: true, force: true });
+    }
+  }, 30_000);
+
+  it("clears away what a stop left without encryption, but only when solumd starts", async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), "solum-swept-")), left = [path.join(dir, ".backup-copy-x.db"), path.join(dir, "restore/ready-stopped/solum.db")];
+    (await createSolumContext({ workspaceDir: dir })).db.close();
+    for (const place of left) { await mkdir(path.dirname(place), { recursive: true }); await writeFile(place, "readable"); }
+    const there = () => Promise.all(left.map((place) => stat(place).then(() => true, () => false)));
+    // The program of an agent starts while solumd may be making one.
+    (await createSolumContext({ workspaceDir: dir })).db.close();
+    expect(await there()).toEqual([true, true]);
+    (await createSolumContext({ workspaceDir: dir, finishRestore: true })).db.close();
+    expect(await there()).toEqual([false, false]);
+    await rm(dir, { recursive: true, force: true });
   });
 
   it("puts a restore in place when solumd starts", async () => {

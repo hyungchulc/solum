@@ -34,6 +34,22 @@ it('sends the workspace of the caller with every request, and only asks which on
   expect([late.status, now.status, headers()]).toEqual(['rejected', 'fulfilled', { 'X-Solum-Workspace': 'two' }])
 })
 
+it('sends the request guard when adding or reloading a memory plugin', async () => {
+  const send = sends()
+  showWorkspace('one')
+  const one = apiOf('one')
+  await one.addMemoryPlugin('/synthetic/plugin')
+  await one.addMemoryPlugin('/synthetic/plugin', 'custom:fixture')
+  expect(send.mock.calls).toEqual([
+    ['/api/memory/plugins', expect.objectContaining({ method: 'POST', headers: {
+      'Content-Type': 'application/json', 'X-Solum-Workspace': 'one', 'X-Solum-Request': '1',
+    }, body: JSON.stringify({ dirPath: '/synthetic/plugin' }) })],
+    ['/api/memory/plugins', expect.objectContaining({ method: 'POST', headers: {
+      'Content-Type': 'application/json', 'X-Solum-Workspace': 'one', 'X-Solum-Request': '1',
+    }, body: JSON.stringify({ dirPath: '/synthetic/plugin', reload: 'custom:fixture' }) })],
+  ])
+})
+
 it('gives nobody an answer or an error of the workspace from before, and tells whether it was done', async () => {
   let answer!: (response: Response) => void
   sends(() => new Promise<Response>(resolve => { answer = resolve }))
