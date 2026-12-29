@@ -100,7 +100,8 @@ export const EXPORTED: Record<string, Kept> = {
   // The steps that the user put in order for a job, with a prompt of their own when they added one.
   scheduler_pipelines: { file: "job-steps", plain: "job_id version", json: "steps" },
   scheduler_run_steps: {
-    file: "job-run-steps", plain: "run_id position job_id step_id state started_at finished_at", json: "step metrics", scrubbed: "summary problem log",
+    // `pages` holds what a pass of a Memory Forest would change, with the lines as they are (kept-out words and secrets masked).
+    file: "job-run-steps", plain: "run_id position job_id step_id state started_at finished_at", json: "step metrics pages", scrubbed: "summary problem log",
   },
   model_usage: {
     // `why` holds the reasons of Auto and Quota as texts with keys, in every language; `mode` says which of them picked the model.
@@ -151,6 +152,8 @@ export const LEFT_SETTINGS: ReadonlySet<string> = new Set([
   "database.recovery",
   // That programs that Solum could not run were taken once off the list of Auto: a note of Solum about a list it has cleaned, not a choice of the user.
   "auto.listCleared",
+  // Which pages each pass of a Memory Forest has last seen: a note of Solum about its own work, made again with the next pass.
+  "memory.forestPassSeen",
 ]);
 
 /**
@@ -166,6 +169,9 @@ export const LEFT_TABLES: ReadonlySet<string> = new Set([
   "model_limits",
   // Where the overwrite of deleted rows stands, with the generation of the last mark: bookkeeping of the database itself.
   "scrub_state",
+  // What a Task was admitted with and whether that admission still holds in this workspace generation. The exported Task record
+  // carries the user's request; the ledger itself is Solum's own authorization record and is never restored (a restored Task gets no plan back).
+  "task_admissions",
   // Which old capture pictures were already made half the size, and the note of a run that stopped partway: bookkeeping of the files themselves, which stay as they are.
   "picture_compaction", "picture_compaction_pending",
 ]);
