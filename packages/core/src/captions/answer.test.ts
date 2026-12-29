@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { OneDb } from "../db/oneDb.js";
 import { UsageLog } from "../models/usage.js";
 import { updateSettings } from "../settings/settings.js";
-import { answerTurn } from "./answer.js";
+import { answerTurn, saidForTools } from "./answer.js";
 import { withheldLines } from "./withheld.js";
 
 let dir: string, db: OneDb;
@@ -52,6 +52,29 @@ it("keeps lines with excluded words here, and the code that comes after them", a
   updateSettings(db, { privacy: { excludeNotificationKeywords: ["Bluebird"] } });
   await expect(answerTurn(db, { lines: ["About project bluebird"], modelId: "claude" })).rejects.toThrow("nothing was sent");
   expect(asked()).toBeUndefined();
+});
+
+it("answers with what tools of the user found, and says what they did", async () => {
+  const steps = [{ server: "Mail", tool: "find", input: { q: "ship" }, outcome: "answered" as const, text: "On Friday" }];
+  const answer = await answerTurn(db, { lines: ["When do we ship?"], modelId: "claude" }, { tools: { steps, findings: () => "WHAT TOOLS SAID" } });
+  expect(answer).toEqual({ answer: "On Friday.", modelUsed: "claude", withheld: [], rules: [], tools: steps });
+  expect(asked()).toMatch(/WHAT TOOLS SAID\s+What was said:\s+\["When do we ship\?"\]/);
+});
+
+it("gives tools only the lines that may go out, and nothing after other words are excluded", () => {
+  updateSettings(db, { privacy: { excludeNotificationKeywords: ["verification code"] } });
+  const turn = { lines: ["When does the heron fly?", "The verification code is", "482913"] }, said = saidForTools(db, turn);
+  expect(said()).toBe('["When does the heron fly?"]');
+  // Words that change nothing about these lines stop nothing.
+  updateSettings(db, { privacy: { excludeNotificationKeywords: ["verification code", "bluebird"] } });
+  expect(said()).toBe('["When does the heron fly?"]');
+  for (const words of [["verification code", "heron"], []]) {
+    updateSettings(db, { privacy: { excludeNotificationKeywords: words } });
+    expect(said).toThrow("have changed meanwhile");
+  }
+  expect(() => saidForTools(db, { lines: ["482913"], before: ["The verification", "code is"] })).not.toThrow();
+  updateSettings(db, { privacy: { excludeNotificationKeywords: ["heron"] } });
+  expect(() => saidForTools(db, { lines: ["The heron"] })).toThrow("nothing was sent");
 });
 
 it("asks nobody for what it cannot or may not do", async () => {

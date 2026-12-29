@@ -282,6 +282,8 @@ export const ERROR_TEXTS = [
   "A tool can send what it gets anywhere. Switch the tools off, or allow other models.",
   "Solum Local cannot use tools. Choose another model.",
   "No tool is switched on. Choose some under Connections.",
+  "No tool that changes nothing is switched on. Choose one under Connections.",
+  "The words that you exclude have changed meanwhile, so nothing more was sent. Ask again.",
   "Stale question: this call does not wait for an answer any more.",
   "The tool {tool} was switched off or has changed meanwhile, so it was not used.",
   "The server says something else about the tool {tool} than when you allowed it, so it was not used. Look at it again under Connections.",

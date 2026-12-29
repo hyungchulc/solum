@@ -178,3 +178,39 @@ it("refuses a plan that it cannot read or that is not in the list, ends after a 
   list = [];
   expect(() => run()).toThrow("No tool is switched on");
 });
+
+it("in a meeting takes only tools that change nothing, and stops when what was said may not go out any more", async () => {
+  let blocked = false;
+  const said = () => { if (blocked) throw new Error("Not any more"); return '["When does the heron fly?"]'; };
+  const meeting = () => new ToolRun(db, servers, { modelId: "claude", said }, authorize);
+  plans(use("s1.find", { q: "heron" }), done);
+  const run = meeting();
+  expect(await run.next()).toBeUndefined();
+  expect(calls).toEqual(['mail.find {"q":"heron"}']);
+  expect(asked()[0]).toContain('["When does the heron fly?"]');
+  expect(asked()[0]).toContain("anybody in the room can have said it");
+  expect(asked().join()).not.toContain("send");
+  expect(run.findings()).toContain("find says hello");
+  blocked = true;
+  expect(() => run.findings()).toThrow("Not any more");
+
+  // One that changes something is not there, also when the model names it.
+  blocked = false; calls.length = 0;
+  plans(use("s1.send", { to: "Kim" }));
+  await expect(meeting().next()).rejects.toThrow("form that Solum can read");
+  expect(calls).toEqual([]);
+
+  // Changed while the call waits, and while the server starts.
+  list = [{ ...list[0]!, tools: [tool("find", "ask")] }];
+  plans(use("s1.find"), done);
+  const waits = meeting(), call = await waits.next();
+  blocked = true;
+  await expect(waits.next({ id: call!.id, approved: true })).rejects.toThrow("Not any more");
+  blocked = false; list = [{ ...list[0]!, tools: [tool("find", "free")] }]; opening = () => { blocked = true; };
+  plans(use("s1.find"), done);
+  await expect(meeting().next()).rejects.toThrow("Not any more");
+  expect(calls).toEqual([]);
+
+  list = [{ ...list[0]!, tools: [tool("send", "ask", false)] }];
+  expect(meeting).toThrow("No tool that changes nothing is switched on.");
+});

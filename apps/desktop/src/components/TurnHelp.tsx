@@ -1,23 +1,24 @@
 import { useEffect, useRef, useState } from 'react'
 import { LoaderCircle, MessageCircleQuestion, Square } from 'lucide-react'
 import { CAPTION_LIMITS, WEB_MODELS, type TurnSource } from '../../../../packages/core/src/captions/captions'
-import type { Bootstrap } from '../api'
+import type { Bootstrap, ToolCall, ToolStep } from '../api'
 import { linesBefore } from '../captions'
 import { formatNumber, useI18n } from '../i18n'
 import type { SpeechState } from '../speech'
 import { useApi } from '../workspace'
+import { AllowCall, ToolsUsed } from './ChatTools'
 import { Markdown } from './Markdown'
 import { RulesUsed } from './RulesUsed'
 import { errorMessage } from './ui'
 
-interface Given { id: number; about: string; answer: string; modelUsed: string; withheld: number; rules: number[]; sources: TurnSource[]; searched?: string[]; leftOut: number }
+interface Given { id: number; about: string; answer: string; modelUsed: string; withheld: number; rules: number[]; sources: TurnSource[]; searched?: string[]; tools: ToolStep[]; leftOut: number }
 const KEPT = 20
 
 /**
  * Answers to what was said last. What an answer was about is not sent again, and nothing is stored. By itself it asks only while
  * `byItself` is on, once for each pause, and never again after a failure.
  */
-export function useTurnHelp({ heard, modelId, onDevice, pauseMs }: { heard: SpeechState; modelId: string; onDevice: boolean; pauseMs: number }) {
+export function useTurnHelp({ heard, modelId, onDevice, pauseMs, looking }: { heard: SpeechState; modelId: string; onDevice: boolean; pauseMs: number; /** The options are open, so what they offer is looked up again. */ looking: boolean }) {
   const api = useApi()
   const [allowed, setAllowed] = useState<string>(), [asking, setAsking] = useState(false)
   const [given, setGiven] = useState<Given[]>([]), [problem, setProblem] = useState<unknown>()
@@ -27,9 +28,12 @@ export function useTurnHelp({ heard, modelId, onDevice, pauseMs }: { heard: Spee
   const terms = JSON.stringify([modelId, onDevice, heard.session]), byItself = heard.step !== 'off' && allowed === terms
   const setByItself = (on: boolean) => setAllowed(on ? terms : undefined)
   // The same for what the model may get besides, or do. Another model or another session begins without it, and so does coming back.
-  const [recordsFor, setRecordsFor] = useState<string>(), [webFor, setWebFor] = useState<string>()
+  const [recordsFor, setRecordsFor] = useState<string>(), [webFor, setWebFor] = useState<string>(), [toolsFor, setToolsFor] = useState<string>()
   const canSearch = !onDevice && WEB_MODELS.includes(modelId)
   const records = heard.step !== 'off' && recordsFor === terms, web = heard.step !== 'off' && canSearch && webFor === terms
+  const [hasTools, setHasTools] = useState(false), canUseTools = !onDevice && hasTools && modelId !== 'solum-local', tools = heard.step !== 'off' && canUseTools && toolsFor === terms
+  /** The call that waits for the user, and what ends the waiting. */
+  const [deciding, setDeciding] = useState<{ call: ToolCall; decide: (approved: boolean) => void }>()
   const fresh = heard.lines.filter(({ id }) => id > done), last = fresh.at(-1)
   // The newest ones without a gap, as many as solumd takes.
   let room = CAPTION_LIMITS.characters
@@ -37,8 +41,8 @@ export function useTurnHelp({ heard, modelId, onDevice, pauseMs }: { heard: Spee
   const turn = newest.slice(0, full < 0 ? newest.length : full).reverse()
 
   /** Taken away first, so that whatever comes late belongs to nobody. */
-  const letGo = () => { const mine = running.current; running.current = undefined; mine?.abort() }
-  const forbid = () => { setRecordsFor(undefined); setWebFor(undefined) }
+  const letGo = () => { const mine = running.current; running.current = undefined; mine?.abort(); setDeciding(undefined) }
+  const forbid = () => { setRecordsFor(undefined); setWebFor(undefined); setToolsFor(undefined) }
   const stop = () => { letGo(); setAsking(false); setAllowed(undefined) }
   const ask = async () => {
     if (!turn.length || running.current) return
@@ -46,11 +50,22 @@ export function useTurnHelp({ heard, modelId, onDevice, pauseMs }: { heard: Spee
     tried.current = upTo.id
     setAsking(true); setProblem(undefined)
     try {
-      const { help } = await api.answerTurn({ lines: turn.map(({ text }) => text), before, modelId, onDevice, ...(records && { records }), ...(web && { web }) }, mine.signal)
+      let result = await api.answerTurn({ lines: turn.map(({ text }) => text), before, modelId, onDevice, ...(records && { records }), ...(web && { web }), ...(tools && { tools }) }, mine.signal)
+      while (result.waiting) {
+        const { waiting } = result
+        const approved = running.current === mine ? await new Promise<boolean | undefined>(decide => {
+          setDeciding({ call: waiting, decide })
+          mine.signal.addEventListener('abort', () => decide(undefined), { once: true })
+        }) : undefined
+        if (approved === undefined || running.current !== mine) { void api.dropCall(waiting.id).catch(() => {}); return }
+        setDeciding(undefined)
+        result = await api.decideTurnCall(waiting.id, approved, mine.signal)
+      }
       if (running.current !== mine) return
+      const { help } = result
       setDone(upTo.id)
       setGiven(all => [{ id: upTo.id, about: upTo.text, answer: help.answer, modelUsed: help.modelUsed, withheld: help.withheld.length, rules: help.rules,
-        sources: help.sources ?? [], searched: help.searched, leftOut: help.leftOut ?? 0 }, ...all].slice(0, KEPT))
+        sources: help.sources ?? [], searched: help.searched, tools: help.tools ?? [], leftOut: help.leftOut ?? 0 }, ...all].slice(0, KEPT))
     } catch (failure) {
       if (running.current !== mine) return
       setProblem(failure); setAllowed(undefined)
@@ -63,10 +78,17 @@ export function useTurnHelp({ heard, modelId, onDevice, pauseMs }: { heard: Spee
   allowedNow.current = byItself ? terms : undefined
 
   useEffect(() => letGo, [])
+  useEffect(() => {
+    let here = true
+    // When none is left, another one later is no new yes.
+    const know = (has: boolean) => { if (here) { setHasTools(has); if (!has) setToolsFor(undefined) } }
+    api.mcpServers().then(({ servers }) => know(servers.some(({ enabled, tools }) => enabled && tools.some(({ mode, readOnly }) => mode !== 'off' && readOnly))), () => know(false))
+    return () => { here = false }
+  }, [api, looking])
   // Who gets it is something else now, so what is on its way is let go.
   useEffect(() => { stop(); forbid(); setProblem(undefined) }, [api, modelId, onDevice])
   // What it may use has changed while it was asked.
-  useEffect(() => { letGo(); setAsking(false) }, [records, web])
+  useEffect(() => { letGo(); setAsking(false) }, [records, web, tools])
   // The answers say what was heard, so they go away with it.
   const listening = heard.step !== 'off'
   useEffect(() => { stop(); forbid(); setProblem(undefined); setGiven([]); setDone(-1); tried.current = -1 }, [listening, heard.session])
@@ -77,7 +99,8 @@ export function useTurnHelp({ heard, modelId, onDevice, pauseMs }: { heard: Spee
   }, [byItself, heard.step, heard.interim, asking, last?.id, pauseMs, terms])
 
   return {
-    records, setRecords: (on: boolean) => setRecordsFor(on ? terms : undefined), web, setWeb: (on: boolean) => setWebFor(on ? terms : undefined), canSearch,
+    modelId, records, setRecords: (on: boolean) => setRecordsFor(on ? terms : undefined), web, setWeb: (on: boolean) => setWebFor(on ? terms : undefined), canSearch,
+    tools, setTools: (on: boolean) => setToolsFor(on ? terms : undefined), canUseTools, hasTools, deciding,
     byItself, setByItself, asking, given, problem, ready: turn.length > 0 && !asking, ask: () => void asked.current(), stop,
   }
 }
@@ -102,11 +125,12 @@ export function AnswerSources({ sources, searched, openRecord = () => {} }: { so
 }
 
 export function TurnAnswers({ help, models, openRecord }: { help: ReturnType<typeof useTurnHelp>; models: Bootstrap['models']; openRecord: (id: string) => void }) {
-  const { t, locale } = useI18n()
+  const { t, locale } = useI18n(), name = (model: string) => models.find(({ id }) => id === model)?.name ?? model
   const show = (item: Given) => <>
-    <p className="muted">{t('About “{text}”', { text: item.about.length > 80 ? item.about.slice(0, 80) + '…' : item.about })} · {models.find(({ id }) => id === item.modelUsed)?.name ?? item.modelUsed}</p>
+    <p className="muted">{t('About “{text}”', { text: item.about.length > 80 ? item.about.slice(0, 80) + '…' : item.about })} · {name(item.modelUsed)}</p>
     <Markdown text={item.answer}/>
     <AnswerSources sources={item.sources} searched={item.searched} openRecord={openRecord}/>
+    {!!item.tools.length && <ToolsUsed steps={item.tools}/>}
     {item.leftOut > 0 && <p className="muted">{t('Records and memories that were not sent because of your excluded words: {count}.', { count: formatNumber(locale, item.leftOut) })}</p>}
     {item.withheld > 0 && <p className="muted">{t('Lines that were not sent because of your excluded words: {count}.', { count: formatNumber(locale, item.withheld) })}</p>}
     {!!item.rules.length && <RulesUsed ids={item.rules} models={models}/>}
@@ -114,7 +138,8 @@ export function TurnAnswers({ help, models, openRecord }: { help: ReturnType<typ
   const [newest, ...older] = help.given
   if (!newest && !help.asking && help.problem === undefined) return null
   return <section className="captions-answers" aria-label={t('Answers')}>
-    {help.asking && <p role="status" className="flex items-center gap-2"><LoaderCircle className="animate-spin" size={14}/>{t('Looking for an answer…')}<button className="btn" onClick={help.stop}><Square/>{t('Stop')}</button></p>}
+    {help.deciding && <AllowCall call={help.deciding.call} model={name(help.modelId)} busy={false} decide={help.deciding.decide}/>}
+    {help.asking && <p role="status" className="flex items-center gap-2">{!help.deciding && <LoaderCircle className="animate-spin" size={14}/>}{t(help.deciding ? 'It waits for you.' : 'Looking for an answer…')}<button className="btn" onClick={help.stop}><Square/>{t('Stop')}</button></p>}
     {help.problem !== undefined && <p role="alert">{errorMessage(help.problem)}</p>}
     {newest && <div aria-live="polite">{show(newest)}</div>}
     {!!older.length && <details><summary>{t('Earlier answers')}</summary>{older.map(item => <div key={item.id}>{show(item)}</div>)}</details>}

@@ -1647,4 +1647,9 @@ export const ko = {
   "This address has no encryption of its own. Unless a tunnel or a VPN like Tailscale protects it, others in the network can read and change what a tool gets and answers.": "이 주소는 자체 암호화가 없습니다. 터널이나 Tailscale 같은 VPN으로 보호되지 않으면, 네트워크의 다른 사람이 도구가 주고받는 내용을 읽고 바꿀 수 있습니다.",
   "Tools left out, because the server has put one of your secrets into their name or input: {count}": "서버가 이름이나 입력에 비밀 값을 넣어서 제외한 도구: {count}",
   "A secret needs at least {count} characters. A short setting that is no secret can be a part of the command.": "비밀 값은 {count}자 이상이어야 합니다. 비밀이 아닌 짧은 설정은 명령어에 넣을 수 있습니다.",
+  "{model} chooses tools from what was said, only ones that change nothing by the word of their server. A tool that you allowed without a question gets what it needs of it at once. Your records and memory are never part of that.": "{model} 모델이 나온 말을 보고 도구를 고릅니다. 서버가 아무것도 바꾸지 않는다고 말한 도구만 씁니다. 묻지 않고 쓰도록 허용한 도구는 필요한 내용을 바로 받습니다. 내 기록과 기억은 절대 함께 가지 않습니다.",
+  "Switch a tool that changes nothing on under Connections first.": "먼저 연결 화면에서 아무것도 바꾸지 않는 도구를 켜세요.",
+  "It waits for you.": "허용할지 정해 주세요.",
+  "No tool that changes nothing is switched on. Choose one under Connections.": "아무것도 바꾸지 않는 도구 중에 켜진 것이 없습니다. 연결 화면에서 고르세요.",
+  "The words that you exclude have changed meanwhile, so nothing more was sent. Ask again.": "그사이 제외할 단어가 바뀌어서 더 보내지 않았습니다. 다시 물어보세요.",
 } satisfies Record<MessageKey, string>

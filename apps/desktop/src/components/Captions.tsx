@@ -81,7 +81,7 @@ export function Captions({ data, defaultModel, asked, save, savePause, close, op
   const interim = playing ? '' : heard.interim, listening = heard.step !== 'off'
 
   const stopTranslating = () => setSession(undefined)
-  const help = useTurnHelp({ heard, modelId, onDevice: stays, pauseMs: data.settings.general.answerPauseMs })
+  const help = useTurnHelp({ heard, modelId, onDevice: stays, pauseMs: data.settings.general.answerPauseMs, looking: options })
   const answered = useRef(asked)
   useEffect(() => { if (answered.current !== asked) { answered.current = asked; help.ask() } })
   const translate = () => setSession({ source, terms, translator: createTranslator((ask, signal) => api.translateCaptions({ ...ask, to, modelId, onDevice: stays }, signal), redraw) })
@@ -158,6 +158,8 @@ export function Captions({ data, defaultModel, asked, save, savePause, close, op
         <p className="muted">{t('What fits what is said goes to {model} with it, until the listening ends or you change the model.', { model: model?.name ?? modelId })}</p>
         <label className="flex items-start gap-2"><input type="checkbox" checked={help.web} disabled={!listening || !help.canSearch} onChange={event => help.setWeb(event.target.checked)}/>{t('Look it up on the web')}</label>
         <p className="muted">{help.canSearch ? t('{model} searches the web for what was said. The words of the search leave this computer. Your records and memory are never in that request.', { model: model?.name ?? modelId }) : t('Only Claude and Codex can search the web here.')}</p>
+        <label className="flex items-start gap-2"><input type="checkbox" checked={help.tools} disabled={!listening || !help.canUseTools} onChange={event => help.setTools(event.target.checked)}/>{t('Use my tools')}</label>
+        <p className="muted">{help.hasTools ? t('{model} chooses tools from what was said, only ones that change nothing by the word of their server. A tool that you allowed without a question gets what it needs of it at once. Your records and memory are never part of that.', { model: model?.name ?? modelId }) : t('Switch a tool that changes nothing on under Connections first.')}</p>
         <p className="muted">{t('It gets only what was said since the last answer. Answers go away when nobody listens any more.')}</p>
       </fieldset>
       <fieldset><legend>{t('Look')}</legend>

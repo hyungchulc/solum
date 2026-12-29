@@ -1647,4 +1647,9 @@ export const ja = {
   "This address has no encryption of its own. Unless a tunnel or a VPN like Tailscale protects it, others in the network can read and change what a tool gets and answers.": "このアドレス自体は暗号化されません。トンネルや Tailscale などの VPN で保護されていない場合、ネットワーク上のほかの人が、ツールとやり取りする内容を読んだり変えたりできます。",
   "Tools left out, because the server has put one of your secrets into their name or input: {count}": "サーバーが名前や入力に秘密の値を入れたため除外したツール: {count}",
   "A secret needs at least {count} characters. A short setting that is no secret can be a part of the command.": "秘密の値は {count} 文字以上にしてください。秘密ではない短い設定は、コマンドに含めることができます。",
+  "{model} chooses tools from what was said, only ones that change nothing by the word of their server. A tool that you allowed without a question gets what it needs of it at once. Your records and memory are never part of that.": "{model} が話された内容からツールを選びます。何も変更しないとサーバーが言っているツールだけを使います。確認なしで許可したツールには、必要な内容がすぐに渡ります。レコードとメモリは決して含まれません。",
+  "Switch a tool that changes nothing on under Connections first.": "先に「接続」で、何も変更しないツールをオンにしてください。",
+  "It waits for you.": "許可するかどうかを選んでください。",
+  "No tool that changes nothing is switched on. Choose one under Connections.": "何も変更しないツールがオンになっていません。「接続」で選んでください。",
+  "The words that you exclude have changed meanwhile, so nothing more was sent. Ask again.": "その間に除外する単語が変わったため、これ以上は送信していません。もう一度質問してください。",
 } satisfies Record<MessageKey, string>

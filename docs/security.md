@@ -56,6 +56,7 @@ This is about file modes on macOS and Linux. Access lists are not checked, and W
 - Notes are marked as data in every call. A model can still be misled by them, so nothing that it answers is carried out, except as the next two lines say.
 - A search of the web is a request of its own, which has only what the user wrote or what was just said in a meeting. What it finds goes as data into a request that has the notes and no tools.
 - Tools of MCP servers are chosen by a request that has only what the user wrote in this chat, the tools and what they answered. The user sees and allows each call, unless they allowed that tool to go ahead and nothing from another server has come in before. Whether a tool changes nothing is the word of its server.
+- In a meeting, anybody in the room can say something that looks like a wish of the user. There the request gets only the lines that may be sent, and only tools whose server says that they change nothing. It needs a switch that ends with the listening and with the model. When the user excludes other words while a call waits, nothing more is sent.
 
 ## Tools of MCP servers
 

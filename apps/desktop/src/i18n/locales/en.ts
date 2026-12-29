@@ -1645,5 +1645,10 @@ export const en = {
   "This address has no encryption of its own. Unless a tunnel or a VPN like Tailscale protects it, others in the network can read and change what a tool gets and answers.": "This address has no encryption of its own. Unless a tunnel or a VPN like Tailscale protects it, others in the network can read and change what a tool gets and answers.",
   "Tools left out, because the server has put one of your secrets into their name or input: {count}": "Tools left out, because the server has put one of your secrets into their name or input: {count}",
   "A secret needs at least {count} characters. A short setting that is no secret can be a part of the command.": "A secret needs at least {count} characters. A short setting that is no secret can be a part of the command.",
+  "{model} chooses tools from what was said, only ones that change nothing by the word of their server. A tool that you allowed without a question gets what it needs of it at once. Your records and memory are never part of that.": "{model} chooses tools from what was said, only ones that change nothing by the word of their server. A tool that you allowed without a question gets what it needs of it at once. Your records and memory are never part of that.",
+  "Switch a tool that changes nothing on under Connections first.": "Switch a tool that changes nothing on under Connections first.",
+  "It waits for you.": "It waits for you.",
+  "No tool that changes nothing is switched on. Choose one under Connections.": "No tool that changes nothing is switched on. Choose one under Connections.",
+  "The words that you exclude have changed meanwhile, so nothing more was sent. Ask again.": "The words that you exclude have changed meanwhile, so nothing more was sent. Ask again.",
 } as const
 export type MessageKey = keyof typeof en
