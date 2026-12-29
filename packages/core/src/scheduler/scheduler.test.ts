@@ -145,6 +145,21 @@ describe("jobs", () => {
 });
 
 describe("runJobNow", () => {
+  it("shows a job without steps as running, but does not pretend that it can be stopped", async () => {
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    const status = hub.status.bind(hub);
+    const spy = vi.spyOn(hub, "status").mockImplementation(async () => { await held; return status(); });
+    try {
+      const running = engine.runJobNow("brief", hub);
+      await vi.waitFor(() => expect(engine.runningJobs()).toMatchObject([{ id: "brief" }]));
+      expect(() => engine.stopRun("brief")).toThrow(/^Job is not running/);
+      release();
+      expect((await running).status).toBe("ok");
+      expect(engine.runningJobs()).toEqual([]);
+    } finally { spy.mockRestore(); }
+  });
+
   it("compacts daily notes into one pending proposal", async () => {
     await addPages("daily", {
       "05-daily/2001-01-01.md": "# Monday\n\n- Ship the parser\n- Water the plants\n",

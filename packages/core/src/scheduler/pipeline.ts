@@ -1,11 +1,12 @@
 import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
-import type { OneDb } from "../db/oneDb.js";
-import { classifyTask } from "../models/routing.js";
+import { addColumn, type OneDb } from "../db/oneDb.js";
+import type { PageChange } from "../memory/forestPasses.js";
+import { classifyTask, roleOf } from "../models/routing.js";
 import { AUTO_MODEL, LOCAL_MODEL } from "../models/modelRouter.js";
-import { DEFAULT_SOLUM_SETTINGS, settingsIn } from "../settings/settings.js";
+import { DEFAULT_RESERVE, DEFAULT_SOLUM_SETTINGS, isChoosing, settingsIn, TIERS } from "../settings/settings.js";
 import { told, type RUN_TEXTS, type SolumText } from "../texts.js";
-import type { SchedulerJob, SchedulerRunRecord } from "../types.js";
+import type { ModelRole, SchedulerJob, SchedulerRunRecord, SolumSettings } from "../types.js";
 import { defaultSteps, readSteps, STEPS, stepWarnings, type PipelineStep, type PromptSettings, type StepKind } from "./steps.js";
 
 type Row = Record<string, unknown>;
@@ -40,6 +41,8 @@ CREATE TABLE IF NOT EXISTS scheduler_run_steps (
   problem TEXT,
   metrics TEXT NOT NULL DEFAULT '{}',
   log TEXT,
+  -- Of a pass in a forest: what became of each page, as JSON.
+  pages TEXT,
   PRIMARY KEY (run_id, position)
 );
 CREATE INDEX IF NOT EXISTS idx_scheduler_run_steps ON scheduler_run_steps(job_id, step_id);
@@ -76,7 +79,7 @@ export interface RunDetail {
   startedAt: string;
   /** Missing while it goes on. */
   run?: SchedulerRunRecord;
-  steps: (StepRun & { log?: string; prompt?: PromptSettings })[];
+  steps: (StepRun & { log?: string; prompt?: PromptSettings; pages?: PageChange[] })[];
 }
 
 export interface Pipeline {
@@ -94,7 +97,7 @@ export interface PipelineView extends Pipeline {
   running: RunDetail | null;
 }
 
-export type StepEnd = { state: Exclude<StepState, "waiting" | "running" | "off">; summary?: string; problem?: SolumText; metrics?: SchedulerRunRecord["metrics"]; log?: string };
+export type StepEnd = { state: Exclude<StepState, "waiting" | "running" | "off">; summary?: string; problem?: SolumText; metrics?: SchedulerRunRecord["metrics"]; log?: string; pages?: PageChange[] };
 
 /** For now there is one job with steps. */
 export const hasSteps = ({ type }: Pick<SchedulerJob, "type">) => type === "nightly_maintenance";
@@ -105,7 +108,7 @@ function toStepRun(row: Row): StepRun {
   const step = JSON.parse(row.step as string) as PipelineStep;
   return {
     runId: row.run_id as string, stepId: row.step_id as string, kind: step.kind, onFailure: step.onFailure, state: row.state as StepState,
-    ...(step.prompt && { name: step.prompt.name, modelId: step.prompt.modelId }),
+    ...(step.prompt && { name: step.prompt.name, modelId: step.prompt.modelId }), ...(step.pass && { modelId: step.pass.modelId }),
     ...(row.started_at !== null && { startedAt: row.started_at as string }), ...(row.finished_at !== null && { finishedAt: row.finished_at as string }),
     ...(row.summary !== null && { summary: row.summary as string }), ...(row.problem !== null && { problem: JSON.parse(row.problem as string) as SolumText }),
     metrics: JSON.parse(row.metrics as string) as StepRun["metrics"], hasLog: row.log !== null,
@@ -117,6 +120,7 @@ const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
 export class Pipelines {
   constructor(private readonly db: OneDb) {
     db.sqlite.exec(SCHEMA);
+    addColumn(db, "scheduler_run_steps", "pages", "TEXT");
   }
 
   /** Writes the default down, so that it stays what it is now when a later version has another one. */
@@ -132,8 +136,12 @@ export class Pipelines {
   }
 
   /** Counts from the next run on. One that goes on has the steps that it began with. */
-  save(jobId: string, version: number, steps: unknown): void {
-    this.change(jobId, version, (current) => readSteps(steps, current));
+  save(jobId: string, version: number, steps: unknown, check: (step: PipelineStep) => void = () => {}): void {
+    this.change(jobId, version, (current) => {
+      const next = readSteps(steps, current);
+      next.forEach(check);
+      return next;
+    });
   }
 
   /** Touches no history. */
@@ -166,7 +174,7 @@ export class Pipelines {
   stepsOf(runId: string): RunDetail["steps"] {
     return this.db.sqlite.prepare("SELECT * FROM scheduler_run_steps WHERE run_id = ? ORDER BY position").all(runId).map((row) => {
       const { prompt } = JSON.parse(row.step as string) as PipelineStep;
-      return { ...toStepRun(row), ...(row.log !== null && { log: row.log as string }), ...(prompt && { prompt }) };
+      return { ...toStepRun(row), ...(row.log !== null && { log: row.log as string }), ...(prompt && { prompt }), ...(row.pages !== null && { pages: JSON.parse(row.pages as string) as PageChange[] }) };
     });
   }
 
@@ -191,9 +199,9 @@ export class Pipelines {
     this.db.sqlite.prepare("UPDATE scheduler_run_steps SET state = 'running', started_at = ? WHERE run_id = ? AND position = ?").run(now(), runId, position);
   }
 
-  end(runId: string, position: number, { state, summary, problem, metrics = {}, log }: StepEnd): void {
-    this.db.sqlite.prepare("UPDATE scheduler_run_steps SET state = ?, finished_at = CASE WHEN started_at IS NULL THEN NULL ELSE ? END, summary = ?, problem = ?, metrics = ?, log = ? WHERE run_id = ? AND position = ?")
-      .run(state, now(), summary ?? null, problem ? JSON.stringify(problem) : null, JSON.stringify(metrics), log ?? null, runId, position);
+  end(runId: string, position: number, { state, summary, problem, metrics = {}, log, pages }: StepEnd): void {
+    this.db.sqlite.prepare("UPDATE scheduler_run_steps SET state = ?, finished_at = CASE WHEN started_at IS NULL THEN NULL ELSE ? END, summary = ?, problem = ?, metrics = ?, log = ?, pages = ? WHERE run_id = ? AND position = ?")
+      .run(state, now(), summary ?? null, problem ? JSON.stringify(problem) : null, JSON.stringify(metrics), log ?? null, pages ? JSON.stringify(pages) : null, runId, position);
   }
 
   /** The caller saves the run in the same transaction. */
@@ -257,7 +265,7 @@ export function pipelinesIn(sqlite: DatabaseSync): PipelinesThen {
   };
 }
 
-const DAYS = { old_captures: ["dataRetentionDays"], old_sound: ["soundRetentionDays"], old_trash: ["trashRetentionDays", "dataRetentionDays"] } as const;
+const DAYS = { old_captures: ["dataRetentionDays"], old_pictures: ["shrinkCapturePicturesDays"], old_sound: ["soundRetentionDays"], old_trash: ["trashRetentionDays", "dataRetentionDays"] } as const;
 
 /**
  * Whether a step could do more with the settings in `to` than with those in `from`: ask another model, spend more, or delete what
@@ -273,23 +281,35 @@ function reachesFurther({ kind, prompt }: PipelineStep, from: PipelinesThen["rea
       return unread(`advanced.${field}`) || now > 0 && (before === 0 || now < before);
     });
   }
-  // No other step asks a model that sends anything.
+  // No other step asks a model that sends anything. A pass in a forest is always more: Solum is an agent there only after a new yes.
   if (STEPS[kind]?.model !== "chosen") return false;
   if (!prompt) return true;
   if (!prompt.onDevice && (unread("models.monthlyBudgetUsd") || above(to.settings.models.monthlyBudgetUsd, from.settings.models.monthlyBudgetUsd))) return true;
+  // Another name is another model of the same program, and it can cost more.
+  const { models: then } = from.settings, { models: next } = to.settings;
+  const renamed = (id: string) => TIERS.some((tier) => then.tierModels[id]?.[tier] !== next.tierModels[id]?.[tier]);
+  if (!prompt.onDevice && unread("models.tierModels")) return true;
   // The user has picked that one model for this step, whatever the list of Auto says.
-  if (prompt.modelId !== AUTO_MODEL) return false;
-  if (unread("models.providerPriority", "models.taskOverrides", "models.tokenLimits", "models.autoFallbackOnRateLimit")) return true;
+  if (!isChoosing(prompt.modelId)) return renamed(prompt.modelId);
+  if (unread("models.providerPriority", "models.taskOverrides", "models.roles", "models.autoDifficulty", "models.tokenLimits", "models.dailyTokenLimits", "models.tokenCapDay", "models.tokenCapMonth", "models.reserves", "models.autoFallbackOnRateLimit")) return true;
   // With it, a limit of the first one sends the same prompt on to the next.
   if (to.settings.models.autoFallbackOnRateLimit && !from.settings.models.autoFallbackOnRateLimit) return true;
   const ofOllama = (id: string) => id === "ollama" || id.startsWith("ollama/");
-  const asks = ({ settings: { models } }: PipelinesThen["reach"]) => new Set([models.taskOverrides[prompt.onDevice ? "local_private" : classifyTask(prompt.prompt)], ...models.providerPriority]
+  const task = classifyTask(prompt.prompt), roles: ModelRole[] = prompt.onDevice ? ["local_private"] : [roleOf(prompt.prompt, task), task];
+  // As in `listed` of models/routing.ts: the first of the roles that has a choice of its own, and else what holds for all of them.
+  const order = ({ models }: SolumSettings) => roles.map((role) => models.roles[role].order).find((own) => own.length) ?? models.providerPriority;
+  const asks = ({ settings }: PipelinesThen["reach"]) => new Set([roles.map((role) => settings.models.taskOverrides[role]).find(Boolean) ?? "", ...order(settings)]
     // Solum Local sends nothing. A prompt that stays here can only go to Ollama.
     .filter((id) => id && id !== LOCAL_MODEL && (!prompt.onDevice || ofOllama(id))));
   const before = asks(from), now = asks(to);
   // "ollama" stands for the models on this computer alone, so a model of Ollama by its name can be more than that.
   if ([...now].some((id) => !before.has(id) && !(prompt.onDevice && before.has("ollama")))) return true;
-  return Object.entries(from.settings.models.tokenLimits).some(([id, limit]) => (now.has(id) || ofOllama(id) && now.has("ollama")) && above(to.settings.models.tokenLimits[id] ?? 0, limit));
+  const limits = (["tokenLimits", "dailyTokenLimits"] as const).some((key) => Object.entries(from.settings.models[key]).some(([id, limit]) => (now.has(id) || ofOllama(id) && now.has("ollama")) && above(to.settings.models[key][id] ?? 0, limit)));
+  if (limits || prompt.onDevice) return limits;
+  if ((["tokenCapDay", "tokenCapMonth"] as const).some((key) => above(to.settings.models[key], from.settings.models[key]))) return true;
+  // A stronger model than before, or less that is kept from what runs by itself.
+  if ([...now].some((id) => renamed(id) || (next.reserves[id] ?? DEFAULT_RESERVE) < (then.reserves[id] ?? DEFAULT_RESERVE))) return true;
+  return next.autoDifficulty !== then.autoDifficulty || (["min", "max"] as const).some((end) => TIERS.indexOf(next.roles[roles[0]!][end]) > TIERS.indexOf(then.roles[roles[0]!][end]));
 }
 
 /**

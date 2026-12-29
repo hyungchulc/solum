@@ -1,6 +1,8 @@
 packages:
   - "packages/*"
-  - "apps/*"
+  - "apps/desktop"
+# Explicitly preserve pnpm 11's default day-long age gate in pnpm 10 CI too.
+minimumReleaseAge: 1440
 allowBuilds:
   esbuild: true
 onlyBuiltDependencies:
