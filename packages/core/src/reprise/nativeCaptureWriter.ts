@@ -33,7 +33,7 @@ export interface NativeCaptureSample {
 }
 
 const POLICY_KEYS = [
-  "connections.repriseCaptureEnabled", "privacy.excludeApps",
+  "connections.repriseCaptureEnabled", "connections.captureIntervalSec", "workspace.generation", "privacy.excludeApps",
   "privacy.excludeNotificationApps", "privacy.excludeNotificationKeywords", "privacy.skipSecureFields", "privacy.scrubCaptures",
 ].map(key => `'${key}'`).join(",");
 const BUMP = "UPDATE native_capture_policy SET generation = generation + 1 WHERE singleton = 1";
@@ -136,6 +136,10 @@ export class NativeCaptureWriter {
   private generation(): number {
     return Number(this.db.sqlite.prepare("SELECT generation FROM native_capture_policy WHERE singleton = 1").get()!.generation);
   }
+
+  /** Private native owner snapshot only. The trigger generation defeats
+   * change/revert races even if the effective privacy JSON is identical. */
+  policyGeneration(): number { return this.generation(); }
 
   /** Explicit process-local opt-in as well as the persisted setting. Arming never starts capture. */
   arm(): boolean {

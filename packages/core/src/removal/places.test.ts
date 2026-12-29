@@ -433,7 +433,7 @@ describe("what this list goes by", () => {
       "libc", "sha2", "hmac",
       // The remaining crates buffer/parse messages, drive one direct HTTP/1 loopback stream, bound its lifetime, or parse a URL.
       // No disk cache, credential store, persistent service, external connection or new removal location is used by these calls.
-      "bytes", "http-body-util", "hyper", "hyper-util", "tokio", "futures-util", "url",
+      "bytes", "base64", "http-body-util", "hyper", "hyper-util", "tokio", "futures-util", "url",
     ]);
     // Tray icon/image decoding are in-process UI only. The bundled icon bytes are compile-time assets,
     // not writable removal locations. Keep the exact added Tauri features visible in this audit.

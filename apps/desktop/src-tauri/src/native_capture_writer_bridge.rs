@@ -1,0 +1,830 @@
+//! Private writer-bridge framing. No native renderer command or production
+//! daemon fd injection yet: the signed helper and native issuer remain dormant.
+#![allow(dead_code)]
+use base64::{engine::general_purpose::STANDARD, Engine as _};
+use hmac::{Hmac, KeyInit, Mac};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use solum_managed_launch::CaptureWriterKey;
+use std::{
+    io::{self, Read, Write},
+    net::Shutdown,
+    os::unix::net::UnixStream,
+    time::{Duration, Instant},
+};
+const MAX_BODY: usize = 7 * 1024 * 1024;
+const MAX_FRAME: usize = MAX_BODY.div_ceil(3) * 4 + 256;
+const FRESHNESS: Duration = Duration::from_secs(15);
+fn invalid() -> io::Error {
+    io::Error::new(
+        io::ErrorKind::InvalidData,
+        "private capture writer bridge rejected",
+    )
+}
+fn hex(data: &[u8]) -> String {
+    data.iter().map(|v| format!("{v:02x}")).collect()
+}
+fn unhex(value: &str) -> Option<[u8; 32]> {
+    if value.len() != 64
+        || !value
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    {
+        return None;
+    }
+    let mut out = [0u8; 32];
+    for (i, x) in out.iter_mut().enumerate() {
+        *x = u8::from_str_radix(&value[2 * i..2 * i + 2], 16).ok()?;
+    }
+    Some(out)
+}
+fn hash(domain: &str, value: &[u8]) -> String {
+    let mut h = Sha256::new();
+    h.update(domain.as_bytes());
+    h.update([0]);
+    h.update(value);
+    hex(&h.finalize())
+}
+fn nonce() -> String {
+    let mut data = [0u8; 32];
+    unsafe { libc::arc4random_buf(data.as_mut_ptr().cast(), data.len()) };
+    hex(&data)
+}
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Envelope {
+    body: String,
+    mac: String,
+}
+fn auth(key: &[u8; 32], direction: &str, salt: &str, body: &[u8]) -> Hmac<Sha256> {
+    let mut h = Hmac::<Sha256>::new_from_slice(key).expect("fixed HMAC key");
+    h.update(b"solum-capture-writer-frame-v1\0");
+    h.update(direction.as_bytes());
+    h.update(&[0]);
+    h.update(salt.as_bytes());
+    h.update(&[0]);
+    h.update(body);
+    h
+}
+fn encode<T: Serialize>(
+    key: &[u8; 32],
+    direction: &str,
+    salt: &str,
+    value: &T,
+) -> io::Result<Vec<u8>> {
+    let body = serde_json::to_vec(value).map_err(|_| invalid())?;
+    if body.len() > MAX_BODY {
+        return Err(invalid());
+    }
+    let envelope = Envelope {
+        body: STANDARD.encode(&body),
+        mac: hex(&auth(key, direction, salt, &body).finalize().into_bytes()),
+    };
+    let mut out = serde_json::to_vec(&envelope).map_err(|_| invalid())?;
+    out.push(b'\n');
+    Ok(out)
+}
+fn decode<T: for<'de> Deserialize<'de> + Serialize>(
+    key: &[u8; 32],
+    direction: &str,
+    salt: &str,
+    frame: &[u8],
+) -> io::Result<T> {
+    if frame.len() > MAX_FRAME {
+        return Err(invalid());
+    }
+    let envelope: Envelope = serde_json::from_slice(frame).map_err(|_| invalid())?;
+    if serde_json::to_vec(&envelope).map_err(|_| invalid())? != frame {
+        return Err(invalid());
+    }
+    let body = STANDARD.decode(&envelope.body).map_err(|_| invalid())?;
+    if body.len() > MAX_BODY || STANDARD.encode(&body) != envelope.body {
+        return Err(invalid());
+    }
+    let tag = unhex(&envelope.mac).ok_or_else(invalid)?;
+    auth(key, direction, salt, &body)
+        .verify_slice(&tag)
+        .map_err(|_| invalid())?;
+    let value: T = serde_json::from_slice(&body).map_err(|_| invalid())?;
+    // All expected daemon responses use declared field order; enforce exact
+    // serialization and reject unknown/duplicate fields with typed structs.
+    if serde_json::to_vec(&value).map_err(|_| invalid())? != body {
+        return Err(invalid());
+    }
+    Ok(value)
+}
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Binding {
+    workspace: String,
+    generation: String,
+    policy: String,
+}
+impl Binding {
+    fn from_snapshot(workspace: &str, generation: &str, policy: &str) -> Self {
+        Self {
+            workspace: hash("solum-capture-workspace-v2", workspace.as_bytes()),
+            generation: hash("solum-capture-generation-v2", generation.as_bytes()),
+            policy: hash("solum-capture-policy-v2", policy.as_bytes()),
+        }
+    }
+}
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct HelloRequest {
+    #[serde(rename = "type")]
+    kind: String,
+    version: u8,
+    seq: u64,
+    host_nonce: String,
+}
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct HelloResponse {
+    #[serde(rename = "type")]
+    kind: String,
+    version: u8,
+    seq: u64,
+    host_nonce: String,
+    daemon_nonce: String,
+    workspace_key: String,
+    launch_digest: String,
+    canonical_policy: String,
+    binding: Binding,
+}
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct AdmitRequest {
+    #[serde(rename = "type")]
+    kind: String,
+    version: u8,
+    seq: u64,
+    binding: Binding,
+    session: String,
+    explicit_consent: bool,
+    helper_nonce: String,
+    helper_host_nonce: String,
+}
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AdmittedResponse {
+    #[serde(rename = "type")]
+    kind: String,
+    version: u8,
+    seq: u64,
+    session: String,
+    binding: Binding,
+}
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct AppSource {
+    name: String,
+    bundle_id: String,
+}
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Context {
+    active_app: AppSource,
+    window_title: String,
+    window_identity: String,
+    display_id: u64,
+    visible_apps: Vec<AppSource>,
+    visible_notification_apps: Vec<AppSource>,
+    visible_window_titles: Vec<String>,
+    has_complete_source_inventory: bool,
+    secure_field_active: bool,
+}
+impl Context {
+    fn digest(&self) -> io::Result<String> {
+        if !self.has_complete_source_inventory
+            || self.secure_field_active
+            || self.display_id == 0
+            || self.display_id > 9_007_199_254_740_991
+        {
+            return Err(invalid());
+        }
+        let pair = |a: &AppSource| [a.name.clone(), a.bundle_id.clone()];
+        let bytes = serde_json::to_vec(&(
+            pair(&self.active_app),
+            &self.window_title,
+            &self.window_identity,
+            self.display_id,
+            self.visible_apps.iter().map(pair).collect::<Vec<_>>(),
+            self.visible_notification_apps
+                .iter()
+                .map(pair)
+                .collect::<Vec<_>>(),
+            &self.visible_window_titles,
+            self.has_complete_source_inventory,
+            self.secure_field_active,
+        ))
+        .map_err(|_| invalid())?;
+        if bytes.len() > 64 * 1024 {
+            return Err(invalid());
+        }
+        Ok(hash("solum-capture-writer-context-v1", &bytes))
+    }
+}
+#[derive(Serialize)]
+struct PrepareRequest<'a> {
+    #[serde(rename = "type")]
+    kind: &'static str,
+    version: u8,
+    seq: u64,
+    binding: &'a Binding,
+    session: &'a str,
+    context: &'a Context,
+}
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Prepared {
+    #[serde(rename = "type")]
+    kind: String,
+    version: u8,
+    seq: u64,
+    session: String,
+    binding: Binding,
+    receipt: String,
+    context: String,
+}
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct RevalidateRequest<'a> {
+    #[serde(rename = "type")]
+    kind: &'static str,
+    version: u8,
+    seq: u64,
+    binding: &'a Binding,
+    session: &'a str,
+    receipt: &'a str,
+    context: &'a Context,
+    acquisition_id: u64,
+    acquisition_nonce: &'a str,
+    context_digest: &'a str,
+}
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Grant {
+    #[serde(rename = "type")]
+    kind: String,
+    version: u8,
+    seq: u64,
+    session: String,
+    binding: Binding,
+    receipt: String,
+    acquisition_id: u64,
+    acquisition_nonce: String,
+    context: String,
+}
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Sample<'a> {
+    context: &'a Context,
+    text: &'a str,
+    captured_at: &'a str,
+}
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct CommitRequest<'a> {
+    #[serde(rename = "type")]
+    kind: &'static str,
+    version: u8,
+    seq: u64,
+    binding: &'a Binding,
+    session: &'a str,
+    receipt: &'a str,
+    acquisition_id: u64,
+    acquisition_nonce: &'a str,
+    sample: Sample<'a>,
+}
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Committed {
+    #[serde(rename = "type")]
+    kind: String,
+    version: u8,
+    seq: u64,
+    session: String,
+    binding: Binding,
+    stored: bool,
+}
+/// No production issuer. Future native-only direct gesture + same helper
+/// generation closure must be supplied; no public serializer or IPC.
+struct WriterWire<V> {
+    stream: UnixStream,
+    key: CaptureWriterKey,
+    salt: String,
+    deadline: Instant,
+    current: V,
+}
+impl<V> Drop for WriterWire<V> {
+    fn drop(&mut self) {
+        let _ = self.stream.shutdown(Shutdown::Both);
+    }
+}
+impl<V: FnMut() -> bool> WriterWire<V> {
+    fn check(&mut self) -> io::Result<Duration> {
+        if !(self.current)() {
+            return Err(invalid());
+        }
+        self.deadline
+            .checked_duration_since(Instant::now())
+            .filter(|x| !x.is_zero())
+            .map(|x| x.min(Duration::from_millis(50)))
+            .ok_or_else(invalid)
+    }
+    fn exchange<Q: Serialize, R: for<'de> Deserialize<'de> + Serialize>(
+        &mut self,
+        request: &Q,
+    ) -> io::Result<R> {
+        let bytes = encode(self.key.as_bytes(), "host", &self.salt, request)?;
+        let mut offset = 0;
+        while offset < bytes.len() {
+            self.check()?;
+            match self.stream.write(&bytes[offset..]) {
+                Ok(0) => return Err(invalid()),
+                Ok(n) => offset += n,
+                Err(e)
+                    if matches!(
+                        e.kind(),
+                        io::ErrorKind::Interrupted
+                            | io::ErrorKind::WouldBlock
+                            | io::ErrorKind::TimedOut
+                    ) =>
+                {
+                    continue
+                }
+                Err(e) => return Err(e),
+            }
+        }
+        let mut out = Vec::new();
+        // Replies contain only control metadata and receipts, not capture text.
+        loop {
+            self.check()?;
+            let mut b = [0u8; 1];
+            match self.stream.read(&mut b) {
+                Ok(1) if b[0] == b'\n' => break,
+                Ok(1) if out.len() < MAX_FRAME => out.push(b[0]),
+                Ok(_) => return Err(invalid()),
+                Err(e)
+                    if matches!(
+                        e.kind(),
+                        io::ErrorKind::Interrupted
+                            | io::ErrorKind::WouldBlock
+                            | io::ErrorKind::TimedOut
+                    ) =>
+                {
+                    continue
+                }
+                Err(e) => return Err(e),
+            }
+        }
+        self.check()?;
+        decode(self.key.as_bytes(), "daemon", &self.salt, &out)
+    }
+    fn hello(
+        stream: UnixStream,
+        key: CaptureWriterKey,
+        expected_workspace: &str,
+        expected_launch: &str,
+        current: V,
+    ) -> io::Result<Offered<V>> {
+        // Configure once while peer is live. On Darwin changing timeout
+        // after peer closes can fail EINVAL even with a buffered final reply.
+        stream.set_read_timeout(Some(Duration::from_millis(50)))?;
+        stream.set_write_timeout(Some(Duration::from_millis(50)))?;
+        let mut wire = Self {
+            stream,
+            key,
+            salt: "initial".into(),
+            deadline: Instant::now() + FRESHNESS,
+            current,
+        };
+        let own = nonce();
+        let reply: HelloResponse = wire.exchange(&HelloRequest {
+            kind: "hello".into(),
+            version: 1,
+            seq: 1,
+            host_nonce: own.clone(),
+        })?;
+        if reply.kind != "hello"
+            || reply.version != 1
+            || reply.seq != 1
+            || reply.host_nonce != own
+            || unhex(&reply.daemon_nonce).is_none()
+            || own == reply.daemon_nonce
+            || reply.workspace_key != expected_workspace
+            || reply.launch_digest != expected_launch
+            || reply.binding
+                != Binding::from_snapshot(
+                    &reply.workspace_key,
+                    &reply.launch_digest,
+                    &reply.canonical_policy,
+                )
+        {
+            return Err(invalid());
+        }
+        wire.salt = own + &reply.daemon_nonce;
+        Ok(Offered {
+            wire,
+            binding: reply.binding,
+            canonical_policy: reply.canonical_policy,
+        })
+    }
+}
+struct Offered<V> {
+    wire: WriterWire<V>,
+    binding: Binding,
+    canonical_policy: String,
+}
+struct Admitted<V> {
+    wire: WriterWire<V>,
+    binding: Binding,
+    session: String,
+}
+struct Pending<V> {
+    admitted: Admitted<V>,
+    receipt: String,
+    context: String,
+}
+struct Granted<V> {
+    pending: Pending<V>,
+    receipt: String,
+    id: u64,
+    nonce: String,
+}
+impl<V: FnMut() -> bool> Offered<V> {
+    /// Caller must bind this exact offer to a fresh direct native consent and
+    /// verified helper receipt; no production caller exists.
+    fn admit(
+        mut self,
+        session: &str,
+        confirmed_binding: &Binding,
+        helper_nonce: &str,
+        helper_host_nonce: &str,
+    ) -> io::Result<Admitted<V>> {
+        let expected = hex(&Sha256::digest(
+            [
+                "solum-capture-session-v2",
+                helper_nonce,
+                helper_host_nonce,
+                &self.binding.workspace,
+                &self.binding.generation,
+                &self.binding.policy,
+            ]
+            .join("\0")
+            .as_bytes(),
+        ));
+        if unhex(session).is_none()
+            || *confirmed_binding != self.binding
+            || unhex(helper_nonce).is_none()
+            || unhex(helper_host_nonce).is_none()
+            || helper_nonce == helper_host_nonce
+            || session != expected
+        {
+            return Err(invalid());
+        }
+        let request = AdmitRequest {
+            kind: "admit".into(),
+            version: 1,
+            seq: 2,
+            binding: self.binding.clone(),
+            session: session.into(),
+            explicit_consent: true,
+            helper_nonce: helper_nonce.into(),
+            helper_host_nonce: helper_host_nonce.into(),
+        };
+        let reply: AdmittedResponse = self.wire.exchange(&request)?;
+        if reply.kind != "admitted"
+            || reply.version != 1
+            || reply.seq != 2
+            || reply.binding != self.binding
+            || reply.session != session
+        {
+            return Err(invalid());
+        }
+        Ok(Admitted {
+            wire: self.wire,
+            binding: self.binding,
+            session: session.into(),
+        })
+    }
+}
+impl<V: FnMut() -> bool> Admitted<V> {
+    fn prepare(mut self, context: &Context) -> io::Result<Pending<V>> {
+        let digest = context.digest()?;
+        let reply: Prepared = self.wire.exchange(&PrepareRequest {
+            kind: "prepare",
+            version: 1,
+            seq: 3,
+            binding: &self.binding,
+            session: &self.session,
+            context,
+        })?;
+        if reply.kind != "prepared"
+            || reply.version != 1
+            || reply.seq != 3
+            || reply.binding != self.binding
+            || reply.session != self.session
+            || reply.context != digest
+            || unhex(&reply.receipt).is_none()
+        {
+            return Err(invalid());
+        }
+        Ok(Pending {
+            admitted: self,
+            receipt: reply.receipt,
+            context: digest,
+        })
+    }
+}
+impl<V: FnMut() -> bool> Pending<V> {
+    fn grant(
+        mut self,
+        context: &Context,
+        id: u64,
+        helper_nonce: &str,
+        helper_context_digest: &str,
+    ) -> io::Result<Granted<V>> {
+        if id == 0
+            || id > 9_007_199_254_740_991
+            || unhex(helper_nonce).is_none()
+            || context.digest()? != self.context
+            || helper_context_digest != self.context
+        {
+            return Err(invalid());
+        }
+        let a = &mut self.admitted;
+        let reply: Grant = a.wire.exchange(&RevalidateRequest {
+            kind: "revalidate",
+            version: 1,
+            seq: 4,
+            binding: &a.binding,
+            session: &a.session,
+            receipt: &self.receipt,
+            context,
+            acquisition_id: id,
+            acquisition_nonce: helper_nonce,
+            context_digest: &self.context,
+        })?;
+        if reply.kind != "grant"
+            || reply.version != 1
+            || reply.seq != 4
+            || reply.binding != a.binding
+            || reply.session != a.session
+            || reply.context != self.context
+            || reply.acquisition_id != id
+            || reply.acquisition_nonce != helper_nonce
+            || unhex(&reply.receipt).is_none()
+            || reply.receipt == self.receipt
+        {
+            return Err(invalid());
+        }
+        Ok(Granted {
+            pending: self,
+            receipt: reply.receipt,
+            id,
+            nonce: helper_nonce.into(),
+        })
+    }
+}
+impl<V: FnMut() -> bool> Granted<V> {
+    /// Ownership consumed even on timeout; no retry of a potentially committed sample.
+    fn commit(mut self, context: &Context, text: &str, captured_at: &str) -> io::Result<()> {
+        if context.digest()? != self.pending.context || text.len() > 1024 * 1024 {
+            return Err(invalid());
+        }
+        let a = &mut self.pending.admitted;
+        let reply: Committed = a.wire.exchange(&CommitRequest {
+            kind: "commit",
+            version: 1,
+            seq: 5,
+            binding: &a.binding,
+            session: &a.session,
+            receipt: &self.receipt,
+            acquisition_id: self.id,
+            acquisition_nonce: &self.nonce,
+            sample: Sample {
+                context,
+                text,
+                captured_at,
+            },
+        })?;
+        if reply.kind != "committed"
+            || reply.version != 1
+            || reply.seq != 5
+            || reply.binding != a.binding
+            || reply.session != a.session
+            || !reply.stored
+        {
+            return Err(invalid());
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn writer_wire_actual_socketpair_complete_one_use_typed_sequence() {
+        use serde_json::Value;
+        use solum_managed_launch::LaunchChallenge;
+        let challenge = LaunchChallenge::new().unwrap();
+        let key = challenge.capture_writer_key();
+        let peer_key = *key.as_bytes();
+        let (host, mut peer) = UnixStream::pair().unwrap();
+        let workspace = "abcd".repeat(8);
+        let launch = "12".repeat(32);
+        let policy = "[1,true,5,[],[],[],true,true]".to_owned();
+        let binding = Binding::from_snapshot(&workspace, &launch, &policy);
+        let peer_binding = binding.clone();
+        let helper_nonce = "ab".repeat(32);
+        let helper_host_nonce = "cd".repeat(32);
+        let session = hex(&Sha256::digest(
+            [
+                "solum-capture-session-v2",
+                &helper_nonce,
+                &helper_host_nonce,
+                &binding.workspace,
+                &binding.generation,
+                &binding.policy,
+            ]
+            .join("\0")
+            .as_bytes(),
+        ));
+        let context = Context {
+            active_app: AppSource {
+                name: "Fixture editor".into(),
+                bundle_id: "example.fixture".into(),
+            },
+            window_title: "Invented window".into(),
+            window_identity: "fixture:1".into(),
+            display_id: 1,
+            visible_apps: vec![],
+            visible_notification_apps: vec![],
+            visible_window_titles: vec!["Invented window".into()],
+            has_complete_source_inventory: true,
+            secure_field_active: false,
+        };
+        let context_hash = context.digest().unwrap();
+        let peer_context = context_hash.clone();
+        let peer_session = session.clone();
+        let w = workspace.clone();
+        let l = launch.clone();
+        let worker = std::thread::spawn(move || {
+            peer.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+            fn receive(peer: &mut UnixStream, key: &[u8; 32], salt: &str) -> Value {
+                let mut buf = Vec::new();
+                loop {
+                    let mut b = [0];
+                    peer.read_exact(&mut b).unwrap();
+                    if b[0] == b'\n' {
+                        break;
+                    }
+                    buf.push(b[0]);
+                }
+                let env: Envelope = serde_json::from_slice(&buf).unwrap();
+                let body = STANDARD.decode(env.body).unwrap();
+                auth(key, "host", salt, &body)
+                    .verify_slice(&unhex(&env.mac).unwrap())
+                    .unwrap();
+                serde_json::from_slice(&body).unwrap()
+            }
+            fn send(peer: &mut UnixStream, key: &[u8; 32], salt: &str, value: &impl Serialize) {
+                peer.write_all(&encode(key, "daemon", salt, value).unwrap())
+                    .unwrap();
+            }
+            let hello = receive(&mut peer, &peer_key, "initial");
+            let host_nonce = hello["hostNonce"].as_str().unwrap().to_owned();
+            let daemon_nonce = "ef".repeat(32);
+            send(
+                &mut peer,
+                &peer_key,
+                "initial",
+                &HelloResponse {
+                    kind: "hello".into(),
+                    version: 1,
+                    seq: 1,
+                    host_nonce: host_nonce.clone(),
+                    daemon_nonce: daemon_nonce.clone(),
+                    workspace_key: w,
+                    launch_digest: l,
+                    canonical_policy: policy,
+                    binding: peer_binding.clone(),
+                },
+            );
+            let salt = host_nonce + &daemon_nonce;
+            let admit = receive(&mut peer, &peer_key, &salt);
+            assert_eq!(admit["session"], peer_session);
+            assert_eq!(admit["explicitConsent"], true);
+            send(
+                &mut peer,
+                &peer_key,
+                &salt,
+                &AdmittedResponse {
+                    kind: "admitted".into(),
+                    version: 1,
+                    seq: 2,
+                    session: peer_session.clone(),
+                    binding: peer_binding.clone(),
+                },
+            );
+            let prepare = receive(&mut peer, &peer_key, &salt);
+            assert_eq!(prepare["type"], "prepare");
+            assert_eq!(prepare["seq"], 3);
+            let receipt = "01".repeat(32);
+            send(
+                &mut peer,
+                &peer_key,
+                &salt,
+                &Prepared {
+                    kind: "prepared".into(),
+                    version: 1,
+                    seq: 3,
+                    session: peer_session.clone(),
+                    binding: peer_binding.clone(),
+                    receipt: receipt.clone(),
+                    context: peer_context.clone(),
+                },
+            );
+            let grant = receive(&mut peer, &peer_key, &salt);
+            assert_eq!(grant["receipt"], receipt);
+            assert_eq!(grant["contextDigest"], peer_context);
+            let helper = grant["acquisitionNonce"].as_str().unwrap().to_owned();
+            let final_receipt = "02".repeat(32);
+            send(
+                &mut peer,
+                &peer_key,
+                &salt,
+                &Grant {
+                    kind: "grant".into(),
+                    version: 1,
+                    seq: 4,
+                    session: peer_session.clone(),
+                    binding: peer_binding.clone(),
+                    receipt: final_receipt.clone(),
+                    acquisition_id: 2,
+                    acquisition_nonce: helper,
+                    context: peer_context,
+                },
+            );
+            let commit = receive(&mut peer, &peer_key, &salt);
+            assert_eq!(commit["receipt"], final_receipt);
+            assert_eq!(commit["sample"]["text"], "invented");
+            send(
+                &mut peer,
+                &peer_key,
+                &salt,
+                &Committed {
+                    kind: "committed".into(),
+                    version: 1,
+                    seq: 5,
+                    session: peer_session,
+                    binding: peer_binding,
+                    stored: true,
+                },
+            );
+        });
+        let offered = WriterWire::hello(host, key, &workspace, &launch, || true).unwrap();
+        let admitted = offered
+            .admit(&session, &binding, &helper_nonce, &helper_host_nonce)
+            .unwrap();
+        let pending = admitted.prepare(&context).unwrap();
+        let granted = pending
+            .grant(&context, 2, &"99".repeat(32), &context_hash)
+            .unwrap();
+        granted
+            .commit(&context, "invented", "2026-01-01T00:00:00.000Z")
+            .unwrap();
+        worker.join().unwrap();
+    }
+    #[test]
+    fn writer_wire_known_vector_and_domain_separation() {
+        let key: [u8; 32] = Sha256::digest(
+            [
+                b"solum-capture-writer-key-v1\0".as_slice(),
+                b"00".repeat(32).as_slice(),
+            ]
+            .concat(),
+        )
+        .into();
+        let request = HelloRequest {
+            kind: "hello".into(),
+            version: 1,
+            seq: 1,
+            host_nonce: "12".repeat(32),
+        };
+        let frame = encode(&key, "host", "initial", &request).unwrap();
+        let outer: Envelope = serde_json::from_slice(&frame).unwrap();
+        assert_eq!(
+            outer.mac,
+            "3b88ad23da9bea09ef101fd2c277a971a13159bcdfe7e6d09020ab362f08cac7"
+        );
+        assert!(decode::<HelloRequest>(&key, "host", "initial", &frame[..frame.len() - 1]).is_ok());
+        assert!(
+            decode::<HelloRequest>(&key, "daemon", "initial", &frame[..frame.len() - 1]).is_err()
+        );
+        assert!(decode::<HelloRequest>(&key, "host", "other", &frame[..frame.len() - 1]).is_err());
+    }
+}

@@ -10,6 +10,8 @@ mod media_permissions;
 mod native_capture_identity;
 #[cfg(target_os = "macos")]
 mod native_capture_transport;
+#[cfg(target_os = "macos")]
+mod native_capture_writer_bridge;
 #[cfg(desktop)]
 mod native_shortcuts;
 #[cfg(target_os = "macos")]
