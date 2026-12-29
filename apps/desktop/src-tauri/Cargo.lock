@@ -2994,6 +2994,7 @@ name = "solum-desktop"
 version = "0.1.0"
 dependencies = [
  "bytes",
+ "cc",
  "futures-util",
  "hmac",
  "http-body-util",
