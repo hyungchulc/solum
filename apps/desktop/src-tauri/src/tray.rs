@@ -279,14 +279,25 @@ fn daemon_request(
     path: &str,
     body: Option<&str>,
 ) -> Option<String> {
-    #[cfg(all(desktop, unix))]
+    #[cfg(target_os = "macos")]
     if let Some(token) = app
         .try_state::<crate::managed_daemon::ManagedDaemonHost>()
         .and_then(|host| host.http_token())
     {
         return managed_request(&token, method, path, body);
     }
-    plain_request(method, path, body)
+    // Packaged release builds must not adopt an unverified loopback service (#20, #330).
+    // Debug/dev builds may use the separately started development daemon.
+    #[cfg(debug_assertions)]
+    {
+        let _ = app;
+        return plain_request(method, path, body);
+    }
+    #[cfg(not(debug_assertions))]
+    {
+        let _ = (app, method, path, body);
+        None
+    }
 }
 
 fn plain_request(method: &str, path: &str, body: Option<&str>) -> Option<String> {
@@ -310,7 +321,7 @@ fn connect() -> Option<TcpStream> {
     Some(stream)
 }
 
-#[cfg(all(desktop, unix))]
+#[cfg(target_os = "macos")]
 fn managed_request(token: &[u8; 64], method: &str, path: &str, body: Option<&str>) -> Option<String> {
     let mut stream = connect()?;
     let nonce = solum_managed_launch::fresh_nonce().ok()?;
@@ -340,7 +351,7 @@ fn managed_request(token: &[u8; 64], method: &str, path: &str, body: Option<&str
     http_body(&response)
 }
 
-#[cfg(all(desktop, unix))]
+#[cfg(target_os = "macos")]
 fn read_headers(stream: &mut TcpStream) -> Option<String> {
     let mut buf = Vec::new();
     let mut byte = [0u8; 1];
@@ -354,7 +365,7 @@ fn read_headers(stream: &mut TcpStream) -> Option<String> {
     None
 }
 
-#[cfg(all(desktop, unix))]
+#[cfg(target_os = "macos")]
 fn header_value<'a>(headers: &'a str, name: &str) -> Option<&'a str> {
     headers.lines().find_map(|line| {
         let (key, value) = line.split_once(':')?;
