@@ -19,6 +19,7 @@ import { ConnectionsView } from './components/ConnectionsView'
 import { SecurityView } from './components/SecurityView'
 import { NoticeCenter } from './components/NoticeCenter'
 import { OnboardingModal } from './components/OnboardingModal'
+import { nativeSetupAvailable,setNativeSetupWindow } from './setupWindow'
 import { SettingsModal, settingsTabFromUrl, syncSettingsPresentation } from './components/SettingsModal'
 import { CommandPalette, type PaletteActions, type PaletteMode } from './components/CommandPalette'
 import { isImeEvent, paletteShortcut } from './commandPalette'
@@ -33,6 +34,7 @@ import { Captions } from './components/Captions'
 import { HelpWindow } from './components/HelpWindow'
 import { Tips } from './components/Tips'
 import { RecordingBar, RecordingProblem } from './components/RecordingBar'
+import { PluginWindow } from './components/AppPlugins'
 import { emptyLiveActivity, RunningIndicator } from './components/LiveActivity'
 import { recorder } from './recorder'
 import type { OneDbIntent } from './components/OneDbView'
@@ -68,6 +70,10 @@ export default function App() {
   /** The saved view that is open in One DB. A click in the sidebar changes `start`, so that One DB starts again from what is saved. */
   const [oneDb,setOneDb] = useState<{view?:string;start:number}>({start:0})
   const [setup,setSetup] = useState(false)
+  const [firstRun,setFirstRun] = useState(false)
+  const firstRunNow = useRef(true)
+  const setupWindowRequested=useRef(false)
+  const setupWindowQueue=useRef(Promise.resolve())
   /** The workspace whose first-run Setup was already offered in this window. */
   const offeredSetup = useRef('')
   const [data,setData] = useState<Bootstrap>()
@@ -109,6 +115,8 @@ export default function App() {
   }
   const nativeOpening=useRef(false)
   const captureNow = useRef(0)
+  /** What a command of a plugin has left the user with. */
+  const [pluginWindow,setPluginWindow] = useState<Pick<Parameters<typeof PluginWindow>[0],'plugin'|'show'>>()
   const [nativeTimelineEnabled,setNativeTimelineEnabled] = useState(()=>nativeTimelinePreference.enabled())
   const [nativeTimelineStatus,setNativeTimelineStatus] = useState<NativeCaptureStatus>('inactive')
   const [nativeTimelinePreferenceFailed,setNativeTimelinePreferenceFailed] = useState(false)
@@ -149,7 +157,7 @@ export default function App() {
         showWorkspace(state.workspaceKey)
         setData(state)
         setActivity(state.activity ?? emptyLiveActivity())
-        if (workspace.current !== state.workspaceKey) { setQuotaStatus(undefined); setPicked(''); setMemoryPage(undefined); setMeeting(undefined); setKept(''); setOneDbIntent(undefined); setChatIntent(undefined); setOneDb(({start})=>({start:start+1})) }
+        if (workspace.current !== state.workspaceKey) { setQuotaStatus(undefined); setPicked(''); setMemoryPage(undefined); setMeeting(undefined); setKept(''); setOneDbIntent(undefined); setPluginWindow(undefined); setChatIntent(undefined); setOneDb(({start})=>({start:start+1})) }
         workspace.current = state.workspaceKey
         workspaceFolder.current = state.workspaceDir
         settingsRef.current = state.settings
@@ -162,7 +170,10 @@ export default function App() {
         }
         if (offeredSetup.current !== state.workspaceKey) {
           offeredSetup.current = state.workspaceKey
-          setSetup(!state.settings.general.onboardingCompleted)
+          firstRunNow.current = !state.settings.general.onboardingCompleted
+          setFirstRun(firstRunNow.current)
+          setSetup(false)
+          if(firstRunNow.current)setSettingsTab(undefined)
         }
       }
     } catch (e) {
@@ -214,6 +225,7 @@ export default function App() {
   },[])
   useEffect(()=>{
     const onKey = (event:KeyboardEvent) => {
+      if(firstRunNow.current)return
       const hit = (id:ShortcutId) => !isImeEvent(event) && pressed(event,id,settingsRef.current?.general)
       if (hit('quickCapture')) {
         // Also over another dialog: it takes nothing away there. A key that is held down opens it once.
@@ -271,9 +283,9 @@ export default function App() {
       if (timelineNow.current || !document.querySelector('dialog[open]')) showTimeline(!timelineNow.current)
     }
     const nativeTimelineToggle=()=>{
-      if(nativeTimelineActive.current) toggleTimelineFromShortcut()
+      if(!firstRunNow.current&&nativeTimelineActive.current) toggleTimelineFromShortcut()
     }
-    const nativeFallback=()=>setCapture(++captureNow.current)
+    const nativeFallback=()=>{if(!firstRunNow.current)setCapture(++captureNow.current)}
     window.addEventListener('keydown',onKey)
     window.addEventListener('solum:quick-capture-fallback',nativeFallback)
     window.addEventListener('solum:native-timeline-toggle',nativeTimelineToggle)
@@ -284,19 +296,25 @@ export default function App() {
     return ()=>{window.removeEventListener('keydown',onKey);window.removeEventListener('solum:quick-capture-fallback',nativeFallback);window.removeEventListener('solum:native-timeline-toggle',nativeTimelineToggle);window.removeEventListener('solum:tray-open-timeline',trayTimeline);window.removeEventListener('solum:tray-refresh',trayRefresh)}
   },[])
 
+  useEffect(()=>{
+    if(!nativeSetupAvailable()||(!firstRun&&!setupWindowRequested.current))return
+    setupWindowRequested.current=firstRun
+    setupWindowQueue.current=setupWindowQueue.current.then(()=>setNativeSetupWindow(firstRun)).catch(()=>{})
+  },[firstRun])
+
   const quickCaptureShortcut=data?.settings.general.quickCaptureShortcut
   useEffect(()=>{
     if(!isNativeQuickCapture()||!quickCaptureShortcut)return
-    void nativeQuickCapture.register(nativeCaptureEnabled?quickCaptureShortcut:null,setNativeCaptureStatus)
-  },[quickCaptureShortcut,nativeCaptureEnabled])
+    void nativeQuickCapture.register(!firstRun&&nativeCaptureEnabled?quickCaptureShortcut:null,setNativeCaptureStatus)
+  },[quickCaptureShortcut,nativeCaptureEnabled,firstRun])
   const timelineShortcut=data?.settings.general.globalShortcut
   useEffect(()=>{
     if(!isNativeQuickCapture()||!timelineShortcut)return
-    void nativeTimeline.register(nativeTimelineEnabled?timelineShortcut:null,status=>{
-      nativeTimelineActive.current=status==='active'
+    void nativeTimeline.register(!firstRun&&nativeTimelineEnabled?timelineShortcut:null,status=>{
+      nativeTimelineActive.current=!firstRunNow.current&&status==='active'
       setNativeTimelineStatus(status)
     })
-  },[timelineShortcut,nativeTimelineEnabled])
+  },[timelineShortcut,nativeTimelineEnabled,firstRun])
   useEffect(()=>{
     if(!isNativeQuickCapture())return
     void publishTrayLabels(trayLabels(key=>t(key))).catch(()=>{})
@@ -410,6 +428,15 @@ export default function App() {
 
   const here = apiOf(data.workspaceKey)
   const defaultModel = defaultModelOf(data.settings.models)
+  // First-run is its own presentation in the trusted main renderer: no workspace
+  // views, notices, history, recording controls or settings are mounted behind it.
+  if(firstRun) return <WorkspaceApi value={here}><OnboardingModal key={'first-run '+data.workspaceKey} data={data} refresh={refresh} defaultModel={defaultModel} firstRun close={()=>{}} complete={verified=>{
+    if(workspace.current!==verified.workspaceKey||!verified.settings.general.onboardingCompleted)return
+    firstRunNow.current=false
+    setFirstRun(false)
+    setData(current=>current?.workspaceKey===verified.workspaceKey&&!current.settings.general.onboardingCompleted?verified:current)
+    setSettingsTab(undefined)
+  }}/></WorkspaceApi>
   const modelId = picked || defaultModel
   const View = page==='Home' || page==='One DB' || page==='Memory' || page==='Meetings' || page==='Search' || page==='Rules' || page==='Usage' ? null : views[page]
   const openView = (view?:string) => setOneDb(({start})=>({view,start:start+1}))
@@ -463,6 +490,13 @@ export default function App() {
     runJob: id => once('job:'+id,async()=>{ await here.run(id); await refresh() }),
     // After a refusal too: what the palette shows is old then.
     switchMemory: (kind,instance) => once('memory',async()=>{ try { await here.switchMemory(kind,instance); setMemoryPage(undefined) } finally { await refresh() } }),
+    runPlugin: (plugin,command) => once('plugin:'+plugin.id+':'+command,async()=>{
+      const {workspaceKey} = data
+      try {
+        const {outcome} = await here.runPluginCommand(plugin.id,command)
+        if (workspace.current===workspaceKey) setPluginWindow({plugin,show:outcome&&'panel' in outcome?outcome:{command,message:outcome?.message}})
+      } finally { await refresh() }
+    }),
     stale: refresh,
     failed: setCommandError,
   }
@@ -564,6 +598,7 @@ export default function App() {
       showTimeline(false);setCommandError('')
       void paletteActions.openRecord(id).catch(failure=>setCommandError(errorMessage(failure)))
     }}/>}
+    {pluginWindow && <PluginWindow key={'plugin '+data.workspaceKey} {...pluginWindow} refresh={refresh} close={()=>setPluginWindow(undefined)}/>}
     {setup && <OnboardingModal key={'setup '+data.workspaceKey} {...props} defaultModel={defaultModel} close={()=>setSetup(false)}/>}
   </div></WorkspaceApi>
 }
