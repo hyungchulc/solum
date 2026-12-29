@@ -325,6 +325,7 @@ export class AgentForestAdapter implements MemoryAdapter {
   }
 
   proposeWrite() { return this.refuse(); }
+  proposeAll() { return this.refuse(); }
   commitWrite() { return this.refuse(); }
   rejectWrite() { return this.refuse(); }
   rollback() { return this.refuse(); }

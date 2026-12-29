@@ -457,19 +457,21 @@ export async function importNotes(target: ImportTarget, source: ImportSource, op
   if (options.destination === "records") return { ...writeRecords(target, bundle, plans, check, options.conflicts), proposed: 0, failed: [] };
 
   const { memory } = target, result: ImportResult = { created: 0, updated: 0, proposed: 0, failed: [] };
-  let { readOnly, currentRevision: baseRevision } = await memory.status();
+  const { readOnly, currentRevision: baseRevision } = await memory.status();
   if (readOnly) throw told(TransferError, "This memory is read-only in Solum.");
-  for (const { note, target: path, text } of plans.filter(isCreated)) {
-    try {
-      const { status } = await memory.proposeWrite({
-        path, layer: layerOfPath(memory.kind, path) ?? "wiki", content: text!, mode: "replace", baseRevision, authorModel: "markdown-import",
-        // Only where there is no page, whatever happened since the plan.
-        provenance: "file", evidenceRefs: ["file:" + note.source], seen: pageHash(null),
-      });
-      result[status === "committed" ? "created" : "proposed"]++;
-      if (status === "committed") baseRevision = (await memory.status()).currentRevision;
-    } catch (error) {
-      result.failed.push({ source: note.source, reason: error instanceof StalePageError ? { key: "There is a page at {path} by now.", params: { path } } : reasonOf(error as Error) });
+  const written = plans.filter(isCreated);
+  const results = await memory.proposeAll(written.map(({ note, target: path, text }) => ({
+    path, layer: layerOfPath(memory.kind, path) ?? "wiki", content: text!, mode: "replace", baseRevision, authorModel: "markdown-import",
+    // Only where there is no page, whatever happened since the plan.
+    provenance: "file", evidenceRefs: ["file:" + note.source], seen: pageHash(null),
+  })));
+  for (let i = 0; i < written.length; i++) {
+    const outcome = results[i]!;
+    if (outcome instanceof Error) {
+      const { note, target: path } = written[i]!;
+      result.failed.push({ source: note.source, reason: outcome instanceof StalePageError ? { key: "There is a page at {path} by now.", params: { path } } : reasonOf(outcome) });
+    } else {
+      result[outcome.status === "committed" ? "created" : "proposed"]++;
     }
   }
   return result;
