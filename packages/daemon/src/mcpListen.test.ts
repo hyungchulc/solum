@@ -114,7 +114,8 @@ it("says nothing about a proposal, a page that was only touched, or one that nob
   const other = await createSolumContext({ workspaceDir, port: 0 });
   try {
     const text = await readFile(file(PAGE), "utf8");
-    const asked = await handleMcpRequest({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "memory_propose_write", arguments: { path: PAGE, layer: "ltm", content: SECRET } } }, other, "stdio");
+    forestGrantsOf(other.db).grant("pickle", { scope: { kind: "all" }, mode: "propose", agentName: "pickle" });
+    const asked = await handleMcpRequest({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "memory_propose_write", arguments: { path: PAGE, layer: "ltm", content: SECRET, agent: "pickle" } } }, other, "stdio");
     expect(asked).toMatchObject({ result: { isError: false } });
     await put(PAGE, text);
     await put("02-ltm/quiet.md", "# Quiet\n");

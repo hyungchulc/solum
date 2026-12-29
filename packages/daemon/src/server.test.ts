@@ -13,7 +13,7 @@ let workspaceDir: string;
 let ctx: SolumContext;
 let server: http.Server;
 
-/** The agent these tests speak as over MCP, and the Memory Forest grant it reads with (#524). */
+/** The agent these tests speak as over MCP, and the Memory Forest grant it reads and proposes with (#524). */
 const TEST_AGENT = "test-agent", CLIENT_INFO_KEY = "io.modelcontextprotocol/clientInfo";
 const AGENT_META = { [CLIENT_INFO_KEY]: { name: TEST_AGENT, version: "1" } };
 /** Gives the test agent its client name in `_meta` when the params object names no metadata of its own. */
@@ -26,7 +26,7 @@ const asTestAgent = (params: unknown) => {
 beforeEach(async () => {
   workspaceDir = await mkdtemp(path.join(os.tmpdir(), "solum-daemon-"));
   ctx = await createSolumContext({ workspaceDir, port: 0 });
-  forestGrantsOf(ctx.db).grant(TEST_AGENT, { scope: { kind: "all" }, agentName: TEST_AGENT });
+  forestGrantsOf(ctx.db).grant(TEST_AGENT, { scope: { kind: "all" }, mode: "propose", agentName: TEST_AGENT });
   server = createSolumServer(ctx);
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
 });
@@ -1411,8 +1411,9 @@ describe("settings", () => {
       expect((await call("DELETE", "/api/memory/plugins/one-file")).status).toBe(409);
 
       // An agent's own process uses the same pages, and only proposes.
+      forestGrantsOf(other.db).grant(TEST_AGENT, { scope: { kind: "all" }, mode: "propose", agentName: TEST_AGENT });
       const propose = async () => (await handleMcpRequest({ jsonrpc: "2.0", id: 1, method: "tools/call", params: {
-        name: "memory_propose_write", arguments: { path: "02-ltm/a.md", layer: "ltm", content: "# A" },
+        name: "memory_propose_write", arguments: { path: "02-ltm/a.md", layer: "ltm", content: "# A" }, _meta: AGENT_META,
       } }, other, "stdio") as { result: { isError: boolean } }).result;
       expect((await propose()).isError).toBe(false);
       const { proposals } = await ok("GET", "/api/memory/status");
@@ -1448,8 +1449,9 @@ describe("settings", () => {
     const started = await createSolumContext({ workspaceDir, port: 0 });
     try {
       const page = { path: "topics/a.md", layer: "wiki", content: "# A" };
+      forestGrantsOf(started.db).grant(TEST_AGENT, { scope: { kind: "all" }, mode: "propose", agentName: TEST_AGENT });
       const propose = async () => (await handleMcpRequest(
-        { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "memory_propose_write", arguments: page } }, started, "stdio",
+        { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "memory_propose_write", arguments: page, _meta: AGENT_META } }, started, "stdio",
       )) as { result: { isError: boolean; content: { text: string }[] } };
       expect((await propose()).result).toMatchObject({ isError: true, content: [{ text: expect.stringContaining("cannot be reached") }] });
       expect(started.memoryHub.unavailableDir()).toBe(dirPath);

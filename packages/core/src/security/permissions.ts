@@ -634,7 +634,7 @@ export class PermissionStore {
   }
 
   /**
-   * One Memory Forest read that the per-agent grant of #524 allowed or refused: the agent that asked, the tool, the
+   * One Memory Forest read or proposal that the per-agent grant of #524 allowed or refused: the agent that asked, the tool, the
    * grant's scope and the decision. Never the page or what is in it. It is only in the log (capability `read_files`):
    * no rule is made, and `list()` and `evaluate()` never read it.
    */
