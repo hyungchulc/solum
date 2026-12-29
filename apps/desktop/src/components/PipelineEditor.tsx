@@ -204,7 +204,7 @@ export function PipelineEditor({ job, jobs, models, latest, starting = false, ac
   const [resetting, setResetting] = useState<PipelineReply['pipeline']>()
   const [shownRun, setShownRun] = useState<string>()
   const asked = useRef(0), sending = useRef(false), list = useRef<HTMLOListElement>(null), focus = useRef<{ id: string; control: string }>(undefined)
-  const { held, over, hold } = useRowDrag(list, drop)
+  const { held, over, hold } = useRowDrag(list, job.id, drop)
 
   const load = useCallback(async () => {
     // What it would read can be from before the change.

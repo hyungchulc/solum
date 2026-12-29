@@ -61,7 +61,7 @@ export function OrderList({ label, order, models, save }: { label: string; order
   const move = (id: string, to: number) => { const next = order.filter(other => other !== id); if (order.includes(id)) save([...next.slice(0, to), id, ...next.slice(to)]) }
   const others = models.filter(({ id }) => !isChoosing(id) && !order.includes(id))
   const list = useRef<HTMLOListElement>(null), focusOn = useFocusOn()
-  const { held, over, hold } = useRowDrag(list, (id, at) => { if (id !== at.id && order.includes(at.id)) move(id, order.indexOf(at.id)) })
+  const { held, over, hold } = useRowDrag(list, label, (id, at) => { if (id !== at.id && order.includes(at.id)) move(id, order.indexOf(at.id)) })
   // A button that was pressed can be gone or have nothing left to do. The focus goes to the one next to it then.
   const pressed = (id: string, index: number, button: number) => focusOn(() => {
     const rows = [...list.current?.children ?? []] as HTMLElement[], row = rows.find(({ dataset }) => dataset.id === id) ?? rows[Math.min(index, rows.length - 1)]
