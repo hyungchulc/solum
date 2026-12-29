@@ -14,6 +14,7 @@ export { workspaceKey } from "./workspaceKey.js";
 export * from "./recordViews.js";
 export * from "./savedViews.js";
 export * from "./conversations.js";
+export * from "./taskRouting.js";
 
 export * from "./homeConversationSchema.js";
 export type { HomeConversationState,HomeDraft,HomeActive } from "./homeConversationState.js";
