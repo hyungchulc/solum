@@ -61,6 +61,8 @@ export interface SolumContext {
   repriseImport: RepriseImport;
   /** Models that Ollama is getting for Solum. */
   modelDownloads: ModelDownloads;
+  /** Absent until canonical Home/Task model-use and deletion serialization is wired. */
+  modelDeletionGuard?: {withExclusiveDelete<T>(model:string,perform:(verify:()=>void)=>Promise<T>):Promise<T>};
   dataExport: DataExport;
   /** Where this Solum has something, on this computer. */
   places(): Promise<PlaceList>;
@@ -427,6 +429,7 @@ interface RouteCall {
   signal: AbortSignal;
   /** The request has the header of `startsPrograms`. */
   asked: boolean;
+  workspaceSeen?:string;
   /** What the user had said about waiting when the request came in, before anything was waited for. */
   waiting: string;
   /** The Home chat privacy policy; absent while the workspace waits for a recovery choice and has no database to read it from. */
@@ -1995,7 +1998,7 @@ const ROUTES: Route[] = [
     return { conversation };
   }),
   route("DELETE", "/api/conversations/:id", ({ ctx, params }) => ({ deleted: found(new Conversations(ctx.db).delete(params[0]!) || null, "Chat") })),
-  route("GET", "/api/local-models", ({ ctx, signal }) => localModels(ctx, signal)),
+  route("GET", "/api/local-models", ({ ctx, signal,workspaceSeen }) => localModels(ctx, signal,workspaceSeen)),
   route("GET", "/api/local-models/downloads", ({ ctx }) => ({ downloads: ctx.modelDownloads.list() })),
   route("POST", "/api/local-models/downloads", startsPrograms(askForDownload)),
   route("POST", "/api/local-models/downloads/:id/go-on", startsPrograms(goOnWithDownload)),
@@ -2310,7 +2313,7 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, ctx: 
   if (!ctx.recoveryOnly) await ctx.followSettings();
   let answer: unknown;
   try {
-    answer = await match.handler({ ctx, params, query, body, signal: gone.signal, asked: req.headers["x-solum-request"] === "1", waiting, home });
+    answer = await match.handler({ ctx, params, query, body, signal: gone.signal, asked: req.headers["x-solum-request"] === "1",workspaceSeen:typeof req.headers["x-solum-workspace"]==="string"?req.headers["x-solum-workspace"]:undefined, waiting, home });
   } finally {
     // A look at a server can end what was allowed before, and that is not the user's doing.
     if (req.method !== "GET" && ALLOWS.test(url.pathname)) notePermissions(ctx, url.pathname.endsWith("/refresh") ? "solum" : "user");

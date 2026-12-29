@@ -3,6 +3,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { told, type SolumText } from "../texts.js";
 import { enrichOllamaModel, parseOllamaTags, type OllamaInventoryModel } from "./ollamaInventory.js";
+import { sameModel } from "./modelName.js";
 import { findExecutable, localOllamaUrl, ModelError, ollamaElsewhere, ollamaUrl } from "./providers.js";
 
 // All of this asks the one address of Ollama that Solum uses for answers. What it says is not taken on trust: answers have
@@ -26,6 +27,10 @@ export interface LocalModels {
   state: "ready" | "stopped" | "missing" | "unclear";
   /** Host and port, as Solum asks it. */
   address: string;
+  /** Only a literal local endpoint can receive mutation consent. */
+  endpoint?:string;
+  generation?:string;
+  deletionAvailable?:boolean;
   /** That address is another computer. */
   elsewhere: boolean;
   /** Without the command, Solum does not offer the models in the chat. */
@@ -85,14 +90,17 @@ async function readJson(response: Response): Promise<Json | undefined> {
  * The Ollama on this computer, by its literal address. What changes something there goes to exactly this one until it has ended,
  * and what was agreed to for one address does not hold for another.
  */
-export function ollamaHere(): string {
+export function ollamaHere(expected?:string): string {
   const url = localOllamaUrl(ollamaUrl("/"));
   if (!url) throw told(Error, "Ollama runs on another computer. Get and delete its models there.");
+  if(expected!==undefined&&url.origin!==expected)throw told(Error,"Stale request: this download has changed meanwhile. Look at it again.");
   return url.origin;
 }
 
 function send(path: string, { method = "GET", body, signal, at }: { method?: string; body?: Json; signal: AbortSignal; at?: string }): Promise<Response> {
-  return fetch(at ? new URL(path, at) : ollamaUrl(path), {
+  const url=at?new URL(path,at):ollamaUrl(path);
+  if(at&&!localOllamaUrl(url))throw told(Error,"Ollama runs on another computer. Get and delete its models there.");
+  return fetch(url, {
     // Another address could be another computer.
     method, signal, redirect: "error", ...(body && { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }),
   });
@@ -149,30 +157,32 @@ async function loadedNow(signal: AbortSignal, at?: string) {
   const answer = await look("/api/ps", signal, undefined, at);
   if (answer?.status !== 200 || !Array.isArray(answer.body?.models)) return undefined;
   const rows = answer.body.models.map(object);
-  return rows.every((row) => row && (typeof row.name === "string" || typeof row.model === "string")) ? rows as Json[] : undefined;
+  return rows.length<=MAX_MODELS&&rows.every(row=>row&&[row.name,row.model].some(name=>typeof name==="string"&&name.trim().length>0))?rows as Json[]:undefined;
 }
 
 export async function readLocalModels({ signal = new AbortController().signal, home }: { signal?: AbortSignal; home?: string } = {}): Promise<LocalModels> {
+  let endpoint:string|undefined;try{endpoint=ollamaHere()}catch{/* Remote inventory remains read-only. */}
+  const address=ollamaUrl("/").host,elsewhere=ollamaElsewhere()!==undefined;
   const [{ answered, list }, version, commandFound, freeBytes] = await Promise.all([
-    tags(signal), look("/api/version", signal), findExecutable("ollama").then((path) => path !== undefined), freeForModels({ home }),
+    tags(signal,endpoint), look("/api/version", signal,undefined,endpoint), findExecutable("ollama").then((path) => path !== undefined), freeForModels({ home }),
   ]);
   const found: LocalModels = {
     state: list ? "ready" : answered ? "unclear" : commandFound || ollamaElsewhere() ? "stopped" : "missing",
-    address: ollamaUrl("/").host, elsewhere: ollamaElsewhere() !== undefined, commandFound,
+    address, elsewhere, ...(endpoint&&{endpoint}), commandFound,
     version: list && typeof version?.body?.version === "string" ? clip(version.body.version) : null,
     models: [], loadedKnown: false, listedBytes: list?.localListedSizeBytes ?? null, freeBytes,
   };
   if (!list) return found;
 
-  const rows = await loadedNow(signal);
+  const rows = await loadedNow(signal,endpoint);
   found.loadedKnown = rows !== undefined;
   // What a model can do takes a question for each. One that is slow or fails leaves its facts open, and the list still comes.
   const enough = AbortSignal.any([signal, AbortSignal.timeout(SHOW_ALL_MS)]), queue = list.models.entries();
   await Promise.all(Array.from({ length: SHOW_AT_ONCE }, async () => {
     for (const [index, model] of queue) {
-      const show = enough.aborted ? null : await look("/api/show", enough, named(model.name)).catch(() => null);
+      const show = enough.aborted ? null : await look("/api/show", enough, named(model.name),endpoint).catch(() => null);
       const { capabilities, ...facts } = enrichOllamaModel(model, show?.status === 200 ? show.body : undefined);
-      const row = rows?.find((each) => each.name === model.name || each.model === model.name);
+      const row = rows?.find((each) => [each.name,each.model].some(name=>typeof name==="string"&&sameModel(name,model.name))||!!model.digest&&each.digest===model.digest);
       const memoryBytes = bytes(row?.size), gpuBytes = bytes(row?.size_vram);
       found.models[index] = {
         ...facts, digest: clip(facts.digest), family: clip(facts.family), parameterSize: clip(facts.parameterSize), quantization: clip(facts.quantization),
@@ -291,6 +301,8 @@ export async function hasOllamaModel(address: string, is: (name: string) => bool
 export interface RemovalYes {
   /** Host and port of the Ollama whose list it was. */
   address: string;
+  /** Full literal origin for a daemon-owned inventory confirmation. */
+  endpoint?:string;
   model: string;
   digest: string | null;
   sizeBytes: number | null;
@@ -301,20 +313,20 @@ export interface RemovalYes {
  * before it does. Between the last look and the end of it, another program can still begin to use the model.
  */
 export async function removeOllamaModel(yes: RemovalYes, check: () => void, signal: AbortSignal): Promise<void> {
-  const at = ollamaHere();
-  const loaded = await loadedNow(signal, at);
+  const at = ollamaHere(yes.endpoint);
   const { answered, list } = await tags(signal, at);
   if (!list) throw answered ? notOllama() : notRunning();
   const model = list.models.find(({ name }) => name === yes.model);
   if (!model || new URL(at).host !== yes.address || clip(model.digest) !== yes.digest || model.sizeBytes !== yes.sizeBytes) throw told(Error, "Stale list: this model has changed or is gone since you looked. Nothing was deleted.");
   if (model.location !== "this-computer") throw told(Error, "This model is not on this computer, so there is nothing to delete here.");
   // Without it, nothing shows that this is the one that the user has seen.
-  if (!model.digest) throw told(Error, "Ollama does not say which version of this model it has, so Solum does not delete it.");
+  if(!model.digest||clip(model.digest)!==model.digest||model.sizeBytes===null)throw told(Error,"Stale list: this model has changed or is gone since you looked. Nothing was deleted.");
+  const loaded=await loadedNow(signal,at);
   if (!loaded) throw told(Error, "Ollama does not say which models are loaded, so Solum does not know whether this one is in use. Nothing was deleted.");
-  if (loaded.some((row) => row.name === model.name || row.model === model.name || row.digest === model.digest)) {
+  if (loaded.some(row=>[row.name,row.model].some(name=>typeof name==="string"&&sameModel(name,model.name))||row.digest===model.digest)) {
     throw told(Error, "Stale list: this model is loaded now, so something may be using it. Nothing was deleted. Ollama lets go of it some minutes after its last use.");
   }
-  check();
+  signal.throwIfAborted();ollamaHere(at);check();
   let response: Response;
   try {
     response = await send("/api/delete", { at, method: "DELETE", body: named(model.name), signal: AbortSignal.timeout(60_000) });
@@ -339,6 +351,8 @@ export interface ModelDownload extends PullProgress {
   host: string;
   /** The Ollama on this computer that gets it. A yes holds only there. */
   address: string;
+  /** Lifecycle revision, renewed on restart and transitions. */
+  revision?:string;
   /** "asks" waits for a yes to the size. "unclear": Ollama said that it is done, and then not whether the model is there. "interrupted": solumd was ended meanwhile. */
   state: DownloadState;
   /** The size that the user has agreed to, or "unknown" when they have agreed without one. */

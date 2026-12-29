@@ -356,12 +356,12 @@ export const api = {
   localModels: () => request<{local:LocalModels;downloads:ModelDownload[]}>('local-models'),
   modelDownloads: async() => (await request<{downloads:ModelDownload[]}>('local-models/downloads')).downloads,
   /** `host` is the other server that the user has allowed for this name. */
-  getModel: async(model:string,host?:string) => (await request<{download:ModelDownload}>('local-models/downloads','POST',{model,host},undefined,ASKED)).download,
-  goOnWithModel: async(which:string,bytes?:number|null) => (await request<{download:ModelDownload}>('local-models/downloads/'+id(which)+'/go-on','POST',{bytes},undefined,ASKED)).download,
-  stopModel: async(which:string) => (await request<{download:ModelDownload}>('local-models/downloads/'+id(which)+'/stop','POST',{},undefined,ASKED)).download,
-  forgetModel: async(which:string) => (await request<{downloads:ModelDownload[]}>('local-models/downloads/'+id(which),'DELETE',undefined,undefined,ASKED)).downloads,
+  getModel: async(model:string,host:string|undefined,preview:{endpoint:string;generation:string;allowInitialPull:true}) => (await request<{download:ModelDownload}>('local-models/downloads','POST',{model,host,...preview},undefined,ASKED)).download,
+  goOnWithModel: async(which:string,bytes:number|null|undefined,revision:string) => (await request<{download:ModelDownload}>('local-models/downloads/'+id(which)+'/go-on','POST',{bytes,revision},undefined,ASKED)).download,
+  stopModel: async(which:string,revision:string) => (await request<{download:ModelDownload}>('local-models/downloads/'+id(which)+'/stop','POST',{revision},undefined,ASKED)).download,
+  forgetModel: async(which:string,revision:string) => (await request<{downloads:ModelDownload[]}>('local-models/downloads/'+id(which),'DELETE',{revision},undefined,ASKED)).downloads,
   /** With what the user has seen of it, so that nothing else is removed. */
-  removeModel: async({name,digest,sizeBytes}:LocalModel,address:string) => (await request<{local:LocalModels}>('local-models/remove','POST',{address,model:name,digest,sizeBytes},undefined,ASKED)).local,
+  removeModel: async({name,digest,sizeBytes}:LocalModel,preview:{endpoint:string;generation:string}) => (await request<{local:LocalModels}>('local-models/remove','POST',{model:name,digest,sizeBytes,...preview},undefined,ASKED)).local,
   signIn: (model: string) => request<SignInCheck>('models/'+id(model)+'/sign-in','GET',undefined,undefined,ASKED),
   /** Looks for installed CLIs. Does not ask whether they are signed in. */
   onboarding: (signal?:AbortSignal) => request<{connections:OnboardingConnections}>('onboarding','GET',undefined,signal),

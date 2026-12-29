@@ -32,7 +32,7 @@ export class ModelDownloads {
   /** For solumd at its start: what was running then was ended with it. */
   recall(): void {
     const stored = this.db.getSetting<ModelDownload[]>(MODEL_DOWNLOADS_KEY);
-    this.jobs = (Array.isArray(stored) ? stored : []).map((job) => job.state === "running" ? { ...job, state: "interrupted" } : job);
+    this.jobs = (Array.isArray(stored) ? stored : []).map(job=>({...job,revision:randomUUID(),...(job.state==="running"&&{state:"interrupted" as const})}));
   }
 
   /** The newest first. */
@@ -44,29 +44,36 @@ export class ModelDownloads {
     return this.jobs.some((job) => this.running.has(job.id) && sameModel(job.model, model));
   }
 
-  async start({ name, host }: OllamaModelName): Promise<ModelDownload> {
-    const address = ollamaHere();
+  async start({ name, host }: OllamaModelName,expectedEndpoint?:string): Promise<ModelDownload> {
+    const address = ollamaHere(expectedEndpoint);
     this.mayRun(name);
     const job: ModelDownload = {
-      id: randomUUID(), model: name, host, address, state: "running", step: "looking", totalBytes: null, doneBytes: null, firstPart: null, agreed: null, freeBytes: null,
+      id: randomUUID(), model: name, host, address,revision:randomUUID(), state: "running", step: "looking", totalBytes: null, doneBytes: null, firstPart: null, agreed: null, freeBytes: null,
       startedAt: new Date().toISOString(),
     };
     // Only the last try counts. This also takes away one that waits for an answer.
-    this.jobs = [...this.jobs.filter((other) => !sameModel(other.model, name)), job].slice(-KEPT);
+    this.jobs = [...this.jobs.filter((other) => !sameModel(other.model, name)), job];
+    // Never evict live jobs from stop/duplicate and deletion checks.
+    while(this.jobs.length>KEPT){
+      const index=this.jobs.findIndex(other=>other!==job&&!this.running.has(other.id));
+      if(index<0)break;
+      this.jobs.splice(index,1);
+    }
     this.run(job);
     return { ...job };
   }
 
   /** `seen` is the size in the question that the user has answered. It says nothing about a download that had its yes already. */
-  async goOn(id: string, seen: number | null | undefined): Promise<ModelDownload> {
+  async goOn(id: string, seen: number | null | undefined,expectedRevision?:string,check?:()=>void): Promise<ModelDownload> {
     const job = this.find(id);
-    const { state } = job, asked = state === "asks";
+    const { state,revision } = job, asked = state === "asks";
+    if(expectedRevision!==undefined&&expectedRevision!==revision)throw changed();
     if (state === "running" || state === "done" || (asked && seen !== job.totalBytes)) throw changed();
     this.mayGoOn(job);
     const free = await this.free();
     // Others can have asked for the same while Solum was looking.
-    if (!this.jobs.includes(job) || job.state !== state || (asked && seen !== job.totalBytes)) throw changed();
-    this.mayGoOn(job);
+    if (!this.jobs.includes(job) || job.state !== state || job.revision!==revision || (asked && seen !== job.totalBytes)) throw changed();
+    this.mayGoOn(job);check?.();
     job.freeBytes = free;
     const others = this.jobs.filter((other) => this.running.has(other.id)).reduce((sum, other) => sum + rest(other), 0);
     if (free !== null && rest(job) + others > free) {
@@ -74,7 +81,7 @@ export class ModelDownloads {
       throw told(ModelError, "There is not enough free space for this model.");
     }
     if (asked) job.agreed = job.totalBytes ?? "unknown";
-    job.state = "running";
+    job.state = "running";job.revision=randomUUID();
     job.step = "looking";
     delete job.error;
     delete job.errorText;
@@ -84,8 +91,9 @@ export class ModelDownloads {
   }
 
   /** Resolves when Solum has let go of it. */
-  async stop(id: string): Promise<ModelDownload> {
+  async stop(id: string,expectedRevision?:string): Promise<ModelDownload> {
     const job = this.find(id), work = this.running.get(id);
+    if(expectedRevision!==undefined&&expectedRevision!==job.revision)throw changed();
     if (work) {
       work.stop.abort();
       await work.ended;
@@ -94,8 +102,9 @@ export class ModelDownloads {
   }
 
   /** Takes it off the list. Ollama keeps what has come of it. */
-  forget(id: string): void {
+  forget(id: string,expectedRevision?:string): void {
     const job = this.find(id);
+    if(expectedRevision!==undefined&&expectedRevision!==job.revision)throw changed();
     if (this.running.has(id)) throw changed();
     this.jobs = this.jobs.filter((other) => other !== job);
     this.save();
@@ -122,7 +131,7 @@ export class ModelDownloads {
   }
 
   private mayGoOn({ model, address }: ModelDownload) {
-    if (address !== ollamaHere()) throw told(Error, "Stale request: this download began at another Ollama ({address}) than the one that Solum asks now. Take it off the list and get the model again.", { address: address ? new URL(address).host : "?" });
+    if (!address || address !== ollamaHere()) throw told(Error, "Stale request: this download began at another Ollama ({address}) than the one that Solum asks now. Take it off the list and get the model again.", { address: address ? new URL(address).host : "?" });
     this.mayRun(model);
   }
 
@@ -163,7 +172,7 @@ export class ModelDownloads {
   }
 
   private end(job: ModelDownload, state: ModelDownload["state"]) {
-    job.state = state;
+    job.state = state;job.revision=randomUUID();
     if (state === "asks") delete job.endedAt;
     else job.endedAt = new Date().toISOString();
     this.save();

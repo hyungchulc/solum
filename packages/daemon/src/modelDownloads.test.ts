@@ -63,14 +63,19 @@ afterEach(async () => {
   await rm(home, { recursive: true, force: true });
 });
 
-async function call(method: string, route: string, body?: unknown, headers: Record<string, string> = { "X-Solum-Request": "1" }) {
+async function call(method: string, route: string, body?: unknown, headers: Record<string, string> = { "X-Solum-Request": "1","X-Solum-Workspace":ctx.workspaceKey }) {
   const response = await fetch(`http://127.0.0.1:${ctx.port}/api/local-models${route}`, { method, headers: { "Content-Type": "application/json", ...headers }, ...(body !== undefined && { body: JSON.stringify(body) }) });
   return { status: response.status, data: await response.json() as any };
 }
 const list = async (): Promise<ModelDownload[]> => (await call("GET", "/downloads")).data.downloads;
 const until = (check: (job: ModelDownload) => boolean) => vi.waitFor(async () => { const [job] = await list(); if (!job || !check(job)) throw new Error(JSON.stringify(job)); return job; }, { timeout: 3000, interval: 10 });
-const get = async (model: string, host?: string) => (await call("POST", "/downloads", { model, host })).data.download as ModelDownload;
-const goOn = (id: string, bytes?: number | null) => call("POST", `/downloads/${id}/go-on`, { bytes });
+const preview=async()=>{const {data}=await call("GET","");return {endpoint:data.local.endpoint,generation:data.local.generation,allowInitialPull:true}};
+const getCall=async(model:string,host?:string,offer?:Awaited<ReturnType<typeof preview>>)=>call("POST","/downloads",{model,host,...(offer??await preview())});
+const get=async(model:string,host?:string)=>(await getCall(model,host)).data.download as ModelDownload;
+const revision=(id:string)=>ctx.modelDownloads.list().find(job=>job.id===id)?.revision;
+const goOn = (id: string, bytes?: number | null) => call("POST", `/downloads/${id}/go-on`, { bytes,revision:revision(id) });
+const stop=(id:string)=>call("POST",`/downloads/${id}/stop`,{revision:revision(id)});
+const forget=(id:string)=>call("DELETE",`/downloads/${id}`,{revision:revision(id)});
 
 describe("downloads of models", () => {
   it("asks with the size before the rest is loaded, goes on after a yes to that size, and says when it is there", async () => {
@@ -91,7 +96,7 @@ describe("downloads of models", () => {
     const targets = ctx.db.listAudit({ limit: 10 }).map(({ target }) => target);
     expect(targets).toContain("let Ollama get the model chat:latest from registry.ollama.ai");
     expect(targets).toContain("let Ollama go on with the model chat:latest from registry.ollama.ai, 4000000000 bytes");
-    expect((await call("DELETE", `/downloads/${id}`)).data).toEqual({ downloads: [] });
+    expect((await forget(id)).data).toEqual({ downloads: [] });
   });
 
   it("asks again when it turns out to be larger than the yes, and not for the small files at the end", async () => {
@@ -112,20 +117,27 @@ describe("downloads of models", () => {
     await vi.waitFor(() => expect(pulls).toHaveLength(2));
     more(1, GB);
     await until(({ doneBytes }) => doneBytes === GB);
-    expect((await call("POST", `/downloads/${id}/stop`)).data.download).toMatchObject({ state: "stopped", doneBytes: GB });
+    expect((await stop(id)).data.download).toMatchObject({ state: "stopped", doneBytes: GB });
     await vi.waitFor(() => expect(pulls[1]!.open).toBe(false));
     expect((await goOn(id)).status).toBe(200);
     expect(await until(({ state, step }) => state === "running" && step === "downloading")).toMatchObject({ doneBytes: GB });
   });
 
   it("gets a model once, whatever it is called and however many ask at the same moment, and a few at a time", async () => {
-    const both = await Promise.all(["chat", "Chat:latest", "library/chat"].map((model) => call("POST", "/downloads", { model })));
+    const offered=await preview();
+    const both = await Promise.all(["chat", "Chat:latest", "library/chat"].map(model=>getCall(model,undefined,offered)));
     expect(both.map(({ status }) => status).sort()).toEqual([200, 409, 409]);
     const { id } = await until(({ state }) => state === "asks");
     expect((await Promise.all([goOn(id, 4 * GB), goOn(id, 4 * GB)])).map(({ status }) => status).sort()).toEqual([200, 409]);
     await vi.waitFor(() => expect(pulls).toHaveLength(2));
-    await get("b"); await get("c");
-    const { status, data } = await call("POST", "/downloads", { model: "d" });
+    // Each initial pull may already pause for size while the next inventory
+    // is refreshed. Hold three explicitly approved running jobs to test capacity.
+    for(const model of ["b","c"]){
+      const next=await get(model);await until(job=>job.id===next.id&&job.state==="asks");
+      expect((await goOn(next.id,4*GB)).status).toBe(200);
+      await until(job=>job.id===next.id&&job.state==="running");
+    }
+    const { status, data } = await getCall("d");
     expect([status, data.text.params]).toEqual([409, { count: 3 }]);
   });
 
@@ -133,10 +145,10 @@ describe("downloads of models", () => {
     expect((await call("POST", "/downloads", { model: "chat" }, {})).status).toBe(403);
     expect((await call("POST", "/remove", { model: "chat" }, {})).status).toBe(403);
     for (const host of [undefined, "ollama.com"]) {
-      const { status, data } = await call("POST", "/downloads", { model: "hf.co/a/b", host });
+      const { status, data } = await getCall("hf.co/a/b",host);
       expect([status, data.text.params]).toEqual([400, { host: "hf.co" }]);
     }
-    for (const model of ["127.0.0.1/a/b", "https://ollama.com/library/chat", "a b", ""]) expect((await call("POST", "/downloads", { model })).status).toBe(400);
+    for (const model of ["127.0.0.1/a/b", "https://ollama.com/library/chat", "a b", ""]) expect((await getCall(model)).status).toBe(400);
     expect(pulls).toHaveLength(0);
     expect((await get("hf.co/a/b", "hf.co")).host).toBe("hf.co");
     await vi.waitFor(() => expect(pulls[0]!.model).toBe("hf.co/a/b:latest"));
@@ -204,6 +216,35 @@ async function another() {
   return { asked, host: `127.0.0.1:${(other.address() as AddressInfo).port}`, close: () => { other.closeAllConnections(); other.close(); } };
 }
 
+it("requires an explicit initial pull, exact current scope and job revision; running jobs survive history eviction",async()=>{
+  const offered=await preview();
+  const body={model:"chat",...offered};
+  for(const request of [
+    call("POST","/downloads",body,{"X-Solum-Request":"1"}),
+    call("POST","/downloads",{...body,generation:"wrong"}),
+    call("POST","/downloads",{...body,allowInitialPull:false}),
+  ])expect((await request).status).toBeGreaterThanOrEqual(400);
+  expect(pulls).toHaveLength(0);
+  const here=process.env.OLLAMA_HOST!,other=await another();
+  try{
+    vi.stubEnv("OLLAMA_HOST",other.host);
+    expect((await call("POST","/downloads",body)).status).toBe(409);
+    expect(other.asked).toEqual([]);
+  }finally{vi.stubEnv("OLLAMA_HOST",here);other.close()}
+  const {id}=await get("chat");await until(job=>job.state==="asks");
+  const seen=revision(id);
+  await stop(id);
+  expect((await call("POST",`/downloads/${id}/go-on`,{bytes:4*GB,revision:seen})).status).toBe(409);
+  await goOn(id);await vi.waitFor(()=>expect(pulls).toHaveLength(2));
+  // Stopped before consent: this re-pull asks again.
+  await until(job=>job.state==="asks");await goOn(id,4*GB);await vi.waitFor(()=>expect(pulls).toHaveLength(3));
+  for(let counter=0;counter<20;counter++){await get("other"+counter);await until(job=>job.state==="asks");}
+  expect(ctx.modelDownloads.isGetting("chat:latest")).toBe(true);
+  expect(ctx.modelDownloads.list().some(job=>job.id===id)).toBe(true);
+  expect((await getCall("chat")).status).toBe(409);
+  expect(pulls.filter(p=>p.model==="chat:latest")).toHaveLength(3);
+},15000);
+
 describe("a yes to a download", () => {
   const paused = async () => {
     const { id } = await get("chat");
@@ -212,7 +253,7 @@ describe("a yes to a download", () => {
     await vi.waitFor(() => expect(pulls).toHaveLength(2));
     more(1, GB);
     await until(({ doneBytes }) => doneBytes === GB);
-    await call("POST", `/downloads/${id}/stop`);
+    await stop(id);
     return id;
   };
 
@@ -265,30 +306,40 @@ describe("a yes to a download", () => {
 
 describe("removing a model", () => {
   const chat = { name: "chat:latest", size: 4 * GB, digest: "d" };
-  const yes = { model: "chat:latest", sizeBytes: 4 * GB, digest: "d", get address() { return process.env.OLLAMA_HOST!; } };
+  const yes = { model: "chat:latest", sizeBytes: 4 * GB, digest: "d" };
+  const allowSyntheticGuard=()=>{ctx.modelDeletionGuard={withExclusiveDelete:async(_model,perform)=>perform(()=>{})}};
+  const remove=async(more:Record<string,unknown>={},offer?:Awaited<ReturnType<typeof preview>>)=>call("POST","/remove",{...yes,...(offer??await preview()),...more});
+
 
   it("removes it after the yes, and writes that down", async () => {
     models = [chat];
-    const { status, data } = await call("POST", "/remove", yes);
+    expect((await remove()).status).toBe(409);expect(deletes).toEqual([]);
+    ctx.modelDeletionGuard={withExclusiveDelete:async()=>{throw Error("active canonical fixture")}};
+    expect((await remove()).status).not.toBe(200);expect(deletes).toEqual([]);
+    allowSyntheticGuard();
+    const { status, data } = await remove();
     expect([status, data.local.models, deletes]).toEqual([200, [], ["chat:latest"]]);
     expect(ctx.db.listAudit({ limit: 1 })[0]).toMatchObject({ target: "the model chat:latest in Ollama, 4000000000 bytes" });
   });
 
   it("refuses one that the settings use, one that is being downloaded, and one that is not what was seen", async () => {
     models = [chat];
-    expect((await call("POST", "/remove", { ...yes, digest: "e" })).status).toBe(409);
-    expect((await call("POST", "/remove", { address: yes.address, model: "chat:latest" })).status).toBe(409);
-    expect((await call("POST", "/remove", { ...yes, address: "127.0.0.1:1" })).status).toBe(409);
-    loaded = [chat];
-    expect((await call("POST", "/remove", yes)).data.error).toContain("is loaded now");
+    allowSyntheticGuard();
+    expect((await remove({digest:"e"})).status).toBe(409);
+    expect((await remove({digest:null,sizeBytes:null})).status).toBe(409);
+    expect((await remove({endpoint:"http://127.0.0.1:1"})).status).toBe(409);
+    const offered=await preview();loaded=[chat];
+    expect((await remove({},offered)).data.error).toContain("is loaded now");
     loaded = [];
     updateSettings(ctx.db, { memory: { embeddingModel: "chat" } });
-    expect((await call("POST", "/remove", yes)).data.error).toContain("use this model");
+    expect((await remove()).data.error).toContain("use this model");
     updateSettings(ctx.db, { memory: { embeddingModel: "" }, models: { defaultProvider: "ollama/chat:latest" } });
-    expect((await call("POST", "/remove", yes)).status).toBe(409);
+    expect((await remove()).status).toBe(409);
     updateSettings(ctx.db, { models: { defaultProvider: "solum-local" } });
-    await get("chat");
-    expect((await call("POST", "/remove", yes)).data.error).toContain("being downloaded");
+    const job=await get("chat");await until(current=>current.id===job.id&&current.state==="asks");
+    expect((await goOn(job.id,4*GB)).status).toBe(200);
+    await until(current=>current.id===job.id&&current.state==="running");
+    expect((await remove()).data.error).toContain("being downloaded");
     expect(deletes).toEqual([]);
   });
 
