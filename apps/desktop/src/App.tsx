@@ -67,6 +67,8 @@ export default function App() {
   /** The saved view that is open in One DB. A click in the sidebar changes `start`, so that One DB starts again from what is saved. */
   const [oneDb,setOneDb] = useState<{view?:string;start:number}>({start:0})
   const [setup,setSetup] = useState(false)
+  /** The workspace whose first-run Setup was already offered in this window. */
+  const offeredSetup = useRef('')
   const [data,setData] = useState<Bootstrap>()
   const [activity,setActivity] = useState<LiveActivity>(emptyLiveActivity)
   const [quotaStatus,setQuotaStatus] = useState<{ workspace:string; results:QuotaStatus[] }>()
@@ -156,6 +158,10 @@ export default function App() {
           setPage(state.settings.general.defaultLandingView)
           setSidebarOpen(state.settings.appearance.sidebarDefaultOpen && !over('sidebar'))
           setInspectorOpen(state.settings.appearance.inspectorDefaultOpen && !over('inspector'))
+        }
+        if (offeredSetup.current !== state.workspaceKey) {
+          offeredSetup.current = state.workspaceKey
+          setSetup(!state.settings.general.onboardingCompleted)
         }
       }
     } catch (e) {
@@ -558,6 +564,6 @@ export default function App() {
       showTimeline(false);setCommandError('')
       void paletteActions.openRecord(id).catch(failure=>setCommandError(errorMessage(failure)))
     }}/>}
-    {setup && <OnboardingModal {...props} defaultModel={defaultModel} close={()=>setSetup(false)}/>}
+    {setup && <OnboardingModal key={'setup '+data.workspaceKey} {...props} defaultModel={defaultModel} close={()=>setSetup(false)}/>}
   </div></WorkspaceApi>
 }

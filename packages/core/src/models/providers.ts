@@ -311,7 +311,7 @@ const CLI_PROVIDERS: Record<string, CliProvider> = {
 };
 
 /** Commands Solum can find but not run yet. */
-const UNSUPPORTED = { "cursor-agent": "Cursor" };
+const UNSUPPORTED = { "cursor-agent": "Cursor", opencode: "OpenCode" };
 
 export async function findExecutable(command: string): Promise<string | undefined> {
   const extensions = process.platform === "win32"
