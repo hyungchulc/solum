@@ -70,5 +70,6 @@ export { importChats, previewChats, type ChatAction, type ChatPreview, type Plan
 export * from "./transfer/exportNotes.js";
 
 export * from "./doctorReport.js";
+export * from "./problemReport.js";
 export * from "./memory/links.js";
 export * from "./memory/pages.js";

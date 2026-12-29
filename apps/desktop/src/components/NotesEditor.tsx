@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from
 import { Code, Heading1, Heading2, Heading3, Link2, List, ListChecks, ListOrdered, Minus, Quote, Table2, type LucideIcon } from 'lucide-react'
 import type { OneDbRecord } from '../api'
 import { useI18n, type MessageKey } from '../i18n'
+import { pressed } from '../shortcuts'
 import { blockKinds, continueLine, insertBlock, insertRecordLink, slashAt, toggleLink, toggleMark, type BlockKind, type Edit } from '../markdown/editing'
 
 /** `words` find a block in both languages, whichever one the app speaks. */
@@ -94,10 +95,8 @@ export function NotesEditor({value,change,records,own}:{value:string;change:(tex
       // Not the form around it.
       if(event.key==='Escape') {event.preventDefault();event.stopPropagation();closed.current=menu!.from;setMenu(undefined);return}
     }
-    if((event.metaKey||event.ctrlKey)&&!event.altKey&&!event.shiftKey) {
-      const mark={b:'**',i:'*',e:'`'}[event.key.toLowerCase()]
-      if(mark||event.key.toLowerCase()==='k') {event.preventDefault();event.stopPropagation();write(mark?toggleMark(value,from,to,mark):toggleLink(value,from,to));return}
-    }
+    const mark=pressed(event,'bold')?'**':pressed(event,'italic')?'*':pressed(event,'code')?'`':undefined
+    if(mark||pressed(event,'link')) {event.preventDefault();event.stopPropagation();write(mark?toggleMark(value,from,to,mark):toggleLink(value,from,to));return}
     if(event.key==='Enter'&&!event.shiftKey&&!event.metaKey&&!event.ctrlKey&&from===to) {
       const next=continueLine(value,from)
       if(next) {event.preventDefault();write(next)}

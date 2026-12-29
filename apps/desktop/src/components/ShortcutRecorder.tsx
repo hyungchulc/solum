@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
-import { isApplePlatform, isImeEvent } from '../commandPalette'
+import { isImeEvent } from '../commandPalette'
+import { isApplePlatform } from '../shortcuts'
 import { useI18n } from '../i18n'
 import { formatShortcut, shortcutFromEvent } from '../../../../packages/core/src/shortcuts/shortcuts'
 
