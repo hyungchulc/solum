@@ -5,6 +5,7 @@ import { useApi } from '../workspace'
 import { useI18n } from '../i18n'
 import { errorText, said } from '../i18n/said'
 import { NOTE_TEXTS } from '../../../../packages/core/src/texts'
+import { AgentInbox } from './AgentInbox'
 import { ChannelCard } from './ChannelCard'
 import { ExtensionsSection } from './Extensions'
 import { McpAnswer, McpServersSection } from './McpServers'
@@ -108,13 +109,13 @@ export function ConnectionsView({data,refresh}:ViewProps) {
           {agentServices.map(service=><article className="card space-y-3" key={service.id}>
             <div className="flex items-center gap-2 flex-wrap">
               <Plug className="text-accent"/><h3>{service.name}</h3>
-              {service.id==='pickle' && service.provenanceRequired && <span className="chip good">{t('Provenance-Gated')}</span>}
               <span className="ml-auto"><StatusPill tone={service.connected?'success':'neutral'}>{t(service.connected?'Connected':'Disconnected')}</StatusPill></span>
             </div>
             <p>{said(service.description,NOTE_TEXTS,locale)}</p>
             {service.id==='grok-bot' ? <GrokConfig data={data} refresh={refresh}/> : <p className="muted">{said(service.configHint,NOTE_TEXTS,locale)}</p>}
           </article>)}
         </div>
+        <AgentInbox flag={data.settings.privacy.flagSuspiciousDirectives}/>
       </section>
       <RepriseImport status={repriseStatus} refresh={refresh}/>
     </div>

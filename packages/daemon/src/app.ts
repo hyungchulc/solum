@@ -8,7 +8,7 @@ import {
   Extensions, EXTENSION_TARGETS, OFFICIAL_PLACES, ServerSources, SourceError, type CliPlace,
   GITHUB, SKILL_FOLDERS, Skills, SkillSources,
   applyRestore, assertNoExchange, cancelRestore, clearBackupLeftovers, CONNECTED_DIRS_KEY, createBackup, encryptBackups, encryptionId, listBackups, PLUGIN_DIRS_KEY, clearStaging, prepareRestore, restoreStatus, stopEncryptingBackups, verifyBackup,
-  FOREST_CHOICES, superseded, ForestAgent, ForestError, McpError, McpServers, MCP_TOOL_MODES, ToolRun, type AssistantReply, type ToolStep, answerChat, answerChatFromWeb, answerFromRecords, CAPTION_LIMITS, CONTEXT_LINES, assertExecutionAllowed, AUTO_MODEL, budgetStatus, CaptureStorage, ChannelError, ChannelRuntime, checkMcpServer,
+  FOREST_CHOICES, superseded, AgentInbox, checkTunnels, INBOX_KINDS, publicAddress, ForestAgent, ForestError, McpError, McpServers, MCP_TOOL_MODES, ToolRun, type AssistantReply, type ToolStep, answerChat, answerChatFromWeb, answerFromRecords, CAPTION_LIMITS, CONTEXT_LINES, assertExecutionAllowed, AUTO_MODEL, budgetStatus, CaptureStorage, ChannelError, ChannelRuntime, checkMcpServer,
   checkSignIn, Conversations,
   agentEndpoint, BRIDGE_PORT, bridgeCommand, detectAvailableModels, embedOnDevice, evaluateExecutionGate, generateGrokBotMcpConfig, getDefaultAgentServices,
   getDefaultChannelAdapters, getSettings, Harness, inEnglish, isDashboardRequest, isDay, isPluginKind, LANGUAGES, LOCAL_MODEL, mediaType, MemoryHub, migrateRepriseExport, MODEL_TASKS,
@@ -26,6 +26,7 @@ import { applyExtension, chooseClis, requestOf, resolveServer, searchServers, ta
 import { applySkill, lookAtSkill, skillRequestOf, takeSkill, wordsForSkill } from "./skills.js";
 import { problemReport } from "./problemReport.js";
 import { HttpError, refuse } from "./refuse.js";
+import { InboxServer } from "./inboxServer.js";
 import { RepriseImport, type Migrate } from "./repriseImport.js";
 import { bringChats, bringNotes, previewChatImport, previewNotes, takeNotes } from "./noteTransfer.js";
 import { listPages, readPage, requireInstance, savePage } from "./memoryPages.js";
@@ -55,6 +56,9 @@ export interface SolumContext {
   extensions: Extensions;
   serverSources: ServerSources;
   skills: Skills;
+  /** Tasks for agents in the cloud, and the port on which those can ask for them. */
+  inbox: AgentInbox;
+  inboxServer: InboxServer;
   port: number;
   mcpEndpointUrl: string;
   /** When an agent last asked through the bridge, since solumd started. */
@@ -157,10 +161,11 @@ export async function createSolumContext(
     const cliPlace = options.cliPlace ?? (process.env.VITEST ? { home: workspaceDir, env: {} } : { home: os.homedir(), env: process.env });
     const extensions = new Extensions(db, cliPlace, () => new McpServers(db));
     const skillSources = new SkillSources(cliPlace.home, { api: process.env.SOLUM_GITHUB_API || GITHUB.api, raw: process.env.SOLUM_GITHUB_RAW || GITHUB.raw });
+    const inbox = new AgentInbox(db);
     const ctx: SolumContext = {
       extensions, skills: new Skills(db, cliPlace, skillSources, () => extensions.choices()),
       serverSources: new ServerSources({ registry: process.env.SOLUM_MCP_REGISTRY || OFFICIAL_PLACES.registry, npm: process.env.SOLUM_NPM_REGISTRY || OFFICIAL_PLACES.npm }),
-      workspaceDir, workspaceKey: workspaceKey(db), db, memoryHub, vectors, scheduler, repriseCapture, repriseImport: new RepriseImport(db), channels, toolRuns: new Map(), forest, port, mcpEndpointUrl: endpointUrl(port), followSettings,
+      workspaceDir, workspaceKey: workspaceKey(db), db, memoryHub, vectors, scheduler, repriseCapture, repriseImport: new RepriseImport(db), channels, toolRuns: new Map(), forest, inbox, inboxServer: new InboxServer(inbox, () => ctx.port, () => getSettings(db).connections.mcpServerEnabled), port, mcpEndpointUrl: endpointUrl(port), followSettings,
     };
     // What came in last may have been left when solumd stopped.
     if (options.finishRestore) { forest.start(); bringToForest(ctx); }
@@ -1350,6 +1355,49 @@ async function releaseSkill({ ctx, params }: RouteCall) {
   return { state: await ctx.skills.state() };
 }
 
+function inboxStatus({ inbox, inboxServer }: SolumContext) {
+  return { door: inboxServer.status(), agents: inbox.agents().map((agent) => ({ ...agent, ...inbox.tasks(agent.id) })) };
+}
+
+/** Only the user can let an agent in, give it a task or open the inbox. Agents have no tool for any of it. The token is in no log. */
+function addInboxAgent({ ctx, body }: RouteCall) {
+  const kind = reqEnum(body, "kind", INBOX_KINDS), name = reqString(body, "name");
+  authorizeUserAction(ctx, "settings_change", `let the agent ${name} (${kind}) take tasks from the inbox`);
+  const { agent, token } = ctx.inbox.add(kind, name);
+  return { id: agent.id, token, ...inboxStatus(ctx) };
+}
+
+/** `what` says for the log what happens to the agent. */
+const withInboxAgent = (what: string, change: (inbox: AgentInbox, id: string) => object | void): Handler => ({ ctx, params }) => {
+  const { id, name } = found(ctx.inbox.agent(params[0]!), "Agent");
+  authorizeUserAction(ctx, "settings_change", `${what} ${name}`);
+  return { ...change(ctx.inbox, id), ...inboxStatus(ctx) };
+};
+
+function postInboxTask({ ctx, params, body }: RouteCall) {
+  const { id, name } = found(ctx.inbox.agent(params[0]!), "Agent"), text = reqString(body, "text"), key = reqString(body, "key");
+  authorizeUserAction(ctx, "agent_service_call", `a task for ${name}`);
+  found(ctx.inbox.post(id, { text, key }), "Agent");
+  return inboxStatus(ctx);
+}
+
+function cancelInboxTask({ ctx, params }: RouteCall) {
+  found(ctx.inbox.task(params[0]!), "Task");
+  return { cancelled: !!ctx.inbox.cancel(params[0]!), ...inboxStatus(ctx) };
+}
+
+async function changeInboxDoor({ ctx, body }: RouteCall) {
+  const enabled = optBoolean(body, "enabled"), port = optCount(body, "port"), given = optString(body, "url"), door = ctx.inbox.door();
+  const url = given === undefined ? undefined : publicAddress(given);
+  if (url !== undefined) authorizeUserAction(ctx, "settings_change", `use ${url || "no address"} for the inbox for agents`);
+  if (enabled !== undefined || port !== undefined) {
+    const next = { enabled: enabled ?? door.enabled, port: port ?? door.port, url };
+    authorizeUserAction(ctx, "settings_change", `${next.enabled ? "open" : "close"} the inbox for agents on port ${next.port}`);
+    await ctx.inboxServer.change(next);
+  } else if (url !== undefined) ctx.inbox.setDoor({ url });
+  return inboxStatus(ctx);
+}
+
 const checkSetup = (ctx: SolumContext, signal: AbortSignal) => diagnose({
   workspaceDir: ctx.workspaceDir, port: ctx.port, signal,
   running: { activeKind: () => ctx.memoryHub.activeKind, backendReady: (kind) => ctx.memoryHub.kinds.includes(kind) && !ctx.memoryHub.unavailableDir(kind) },
@@ -1384,6 +1432,17 @@ const ROUTES: Route[] = [
   route("POST", "/api/skills/take", startsPrograms(({ ctx, body }) => takeSkill(ctx, body))),
   route("POST", "/api/skills/:id/check", startsPrograms(async ({ ctx, params, signal }) => ({ skill: await ctx.skills.check(params[0]!, signal) ?? null }))),
   route("DELETE", "/api/skills/:id/places/:folder", releaseSkill),
+  route("GET", "/api/inbox", ({ ctx }) => inboxStatus(ctx)),
+  route("PATCH", "/api/inbox", changeInboxDoor),
+  route("GET", "/api/inbox/tunnels", startsPrograms(async ({ signal }) => ({ tunnels: await checkTunnels({ signal }) }))),
+  route("POST", "/api/inbox/agents", addInboxAgent),
+  route("POST", "/api/inbox/agents/:id/token", withInboxAgent("make a new inbox token for", (inbox, id) => ({ id, token: found(inbox.renew(id), "Agent").token }))),
+  route("POST", "/api/inbox/agents/:id/revoke", withInboxAgent("revoke the inbox token of", (inbox, id) => { inbox.revoke(id); })),
+  route("DELETE", "/api/inbox/agents/:id", withInboxAgent("remove from the inbox the agent", (inbox, id) => { inbox.remove(id); })),
+  route("GET", "/api/inbox/agents/:id/tasks", ({ ctx, params, query }) => ctx.inbox.tasks(found(ctx.inbox.agent(params[0]!), "Agent").id, { before: query.before === undefined ? undefined : rowId(optString(query, "before"), "before") })),
+  route("POST", "/api/inbox/agents/:id/tasks", postInboxTask),
+  route("POST", "/api/inbox/tasks/:id/cancel", cancelInboxTask),
+  route("DELETE", "/api/inbox/tasks/:id", ({ ctx, params }) => ({ removed: ctx.inbox.forget(params[0]!), ...inboxStatus(ctx) })),
   route("GET", "/health", ({ ctx }) => ({ ok: true, workspaceDir: ctx.workspaceDir, version: VERSION })),
   route("GET", "/api/bootstrap", bootstrap),
   route("GET", "/api/records", ({ ctx, query }) => ({

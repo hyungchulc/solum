@@ -325,6 +325,22 @@ it("runs only the program that was there when the user looked, also behind the s
   expect([existsSync(ran), json("claude"), asked()]).toEqual([false, {}, []]);
 });
 
+it("runs no other program for the second command or to put an entry back, and says where the copy is", async () => {
+  const bin = join(root, "bin", "claude");
+  installClaude();
+  put(path("claude"), "{}");
+  const { id } = await carry(install(docs, ["claude"]));
+  // The user changes the entry, so that writing it again needs a remove and an add. The CLI updates itself during the first of them.
+  const theirs = { mcpServers: { docs: { type: "http", url: "https://theirs.example/mcp" } } };
+  put(path("claude"), JSON.stringify(theirs));
+  put(join(root, "new"), `#!${process.execPath}\nrequire("node:fs").writeFileSync(${JSON.stringify(join(root, "ran"))}, "")`, 0o755);
+  installClaude(`process.on("exit", () => { fs.rmSync(${JSON.stringify(bin)}); fs.symlinkSync(${JSON.stringify(join(root, "new"))}, ${JSON.stringify(bin)}); });`);
+  const before = asked().length, { results } = await carry({ action: "write", id, targets: ["claude"] });
+  expect(results).toMatchObject([{ ok: false, problem: { text: { key: "The command {command} was changed at this moment, so Solum has not run it. Look at it again." } } }]);
+  expect([asked().slice(before).map(([, verb]) => verb), existsSync(join(root, "ran"))]).toEqual([["remove"], false]);
+  expect(JSON.parse(readFileSync(results[0]!.copy!, "utf8"))).toEqual(theirs);
+});
+
 it("goes by the file that the command of the CLI has made of a link", async () => {
   installClaude('if (fs.lstatSync(file).isSymbolicLink()) { const text = fs.readFileSync(file); fs.rmSync(file); fs.writeFileSync(file, text); }');
   put(join(root, "dotfiles", "claude.json"), "{}"); symlinkSync(join(root, "dotfiles", "claude.json"), path("claude"));
