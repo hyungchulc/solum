@@ -2675,5 +2675,6 @@ export const ja = {
   "Running": "実行中",
   "{count} running": "{count} 件実行中",
   "{count} waiting": "{count} 件待機中",
+  "{running} running, {waiting} waiting": "{running} 件実行中、{waiting} 件待機中",
   "Open live activity": "ライブアクティビティを開く",
 } satisfies Record<MessageKey, string>

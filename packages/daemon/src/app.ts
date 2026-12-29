@@ -862,7 +862,7 @@ async function goOn(ctx: SolumContext, { run, finish }: Pick<WaitingChat, "run" 
     if (call) {
       signal.throwIfAborted();
       waiting = true;
-      const timer = setTimeout(() => letGo(ctx, call.id)?.run.close(), DECIDE_MS);
+      const timer = setTimeout(() => expireCall(ctx, call.id), DECIDE_MS);
       timer.unref();
       ctx.toolRuns.set(call.id, { run, finish, timer });
       return { waiting: call, tools: run.steps };
@@ -878,6 +878,14 @@ function letGo({ toolRuns }: SolumContext, id: string): WaitingChat | undefined 
   clearTimeout(chat?.timer);
   toolRuns.delete(id);
   return chat;
+}
+
+/** The question is no longer open, so the chat must not stay waiting on the Dashboard. */
+function expireCall(ctx: SolumContext, id: string): void {
+  letGo(ctx, id)?.run.close();
+  const live = ctx.liveCalls.get(id);
+  ctx.liveCalls.delete(id);
+  if (live) ctx.live.end(live, "failed");
 }
 
 /** Taken away first, so that no call is made twice. */

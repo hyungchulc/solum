@@ -2675,5 +2675,6 @@ export const ko = {
   "Running": "실행 중",
   "{count} running": "{count}개 실행 중",
   "{count} waiting": "{count}개 대기 중",
+  "{running} running, {waiting} waiting": "{running}개 실행 중, {waiting}개 대기 중",
   "Open live activity": "실시간 활동 열기",
 } satisfies Record<MessageKey, string>

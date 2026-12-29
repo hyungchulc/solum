@@ -44,4 +44,14 @@ describe('Live activity', () => {
     expect(open).toHaveBeenCalledOnce()
     expect(screen.getByText('1 running')).toBeTruthy()
   })
+
+  it('names running and waiting apart when both are under way', () => {
+    const activity = assembleLiveActivity([
+      { id: '1', kind: 'chat', agent: 'claude', model: 'claude', task: 'Hello', status: 'running', startedAt: '2026-12-29T00:00:00Z' },
+      { id: '2', kind: 'inbox', agent: 'Pickle', task: 'Book a table', status: 'waiting', startedAt: '2026-12-29T00:00:01Z' },
+    ], [], [])
+    render(<RunningIndicator activity={activity} open={() => {}}/>)
+    expect(screen.getByText('1 running, 1 waiting')).toBeTruthy()
+    expect(screen.queryByText('2 running')).toBeNull()
+  })
 })

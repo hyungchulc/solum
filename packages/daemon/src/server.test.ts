@@ -83,6 +83,24 @@ describe("server basics", () => {
     expect(after.recent.some((item: { kind: string; status: string }) => item.kind === "chat" && item.status === "done")).toBe(true);
   });
 
+  it("keeps waiting and claimed inbox tasks when newer finished tasks fill the newest page", async () => {
+    const { agent } = ctx.inbox.add("pickle", "Pickle");
+    const waiting = ctx.inbox.post(agent.id, { text: "Find a florist for Website refresh", key: "keep-waiting" })!;
+    const claimed = ctx.inbox.post(agent.id, { text: "Hold the booking", key: "keep-claimed" })!;
+    expect(ctx.inbox.claim(agent.id, { key: "claim-1" })?.id).toBe(waiting.id);
+    for (let n = 0; n < 20; n++) {
+      const task = ctx.inbox.post(agent.id, { text: `Finished ${n}`, key: `done-${n}` })!;
+      ctx.inbox.cancel(task.id);
+    }
+    expect(ctx.inbox.tasks(agent.id, { limit: 20 }).tasks.some((task) => task.id === waiting.id || task.id === claimed.id)).toBe(false);
+    const activity = await ok("GET", "/api/activity");
+    expect(activity.items).toEqual(expect.arrayContaining([
+      expect.objectContaining({ kind: "inbox", agent: "Pickle", task: "Find a florist for Website refresh", status: "running" }),
+      expect.objectContaining({ kind: "inbox", agent: "Pickle", task: "Hold the booking", status: "waiting" }),
+    ]));
+    expect(activity).toMatchObject({ running: 1, waiting: 1 });
+  });
+
   it("returns a redacted manual doctor report about the running daemon, without creating records or exposing paths", async () => {
     const bin = path.join(workspaceDir, "fixture-bin"); await mkdir(bin);
     vi.stubEnv("PATH", bin); vi.stubEnv("OLLAMA_HOST", "127.0.0.1:1");

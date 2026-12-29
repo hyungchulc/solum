@@ -49,7 +49,9 @@ export function RunningIndicator({ activity, open }: { activity: LiveActivityDat
   const { t } = useI18n()
   const count = activity.running + activity.waiting
   if (!count) return null
-  const label = activity.waiting && !activity.running ? t('{count} waiting', { count }) : t('{count} running', { count })
+  const label = activity.running && activity.waiting
+    ? t('{running} running, {waiting} waiting', { running: activity.running, waiting: activity.waiting })
+    : activity.waiting ? t('{count} waiting', { count: activity.waiting }) : t('{count} running', { count: activity.running })
   return <button type="button" className="running-indicator" onClick={open} aria-label={t('Open live activity')}>
     <StatusDot tone={activity.running ? 'info' : 'warning'}/>
     <span>{label}</span>

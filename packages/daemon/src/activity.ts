@@ -8,11 +8,23 @@ const projectsOf = (db: SolumContext["db"]): LiveProject[] =>
 
 const modelName = (id: string) => id === "auto" ? "Auto" : id;
 
+/** Newest first, across every page, so an older waiting task is not hidden behind finished ones. */
+function inboxTasks(ctx: SolumContext, agentId: string) {
+  const tasks = [];
+  let before: number | undefined;
+  do {
+    const page = ctx.inbox.tasks(agentId, { before });
+    tasks.push(...page.tasks);
+    before = page.next;
+  } while (before !== undefined);
+  return tasks;
+}
+
 function inboxWork(ctx: SolumContext): { live: LiveWork[]; recent: LiveWork[] } {
   const live: LiveWork[] = [], recent: LiveWork[] = [];
   const since = Date.now() - 10 * 60_000;
   for (const agent of ctx.inbox.agents()) {
-    for (const task of ctx.inbox.tasks(agent.id, { limit: 20 }).tasks) {
+    for (const task of inboxTasks(ctx, agent.id)) {
       const item: LiveWork = {
         id: "inbox-" + task.id, kind: "inbox", agent: agent.name, task: task.text,
         status: task.state === "claimed" ? "running" : task.state === "waiting" ? "waiting" : task.state === "failed" ? "failed" : "done",

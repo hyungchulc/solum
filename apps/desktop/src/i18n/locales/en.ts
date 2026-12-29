@@ -2673,6 +2673,7 @@ export const en = {
   "Running": "Running",
   "{count} running": "{count} running",
   "{count} waiting": "{count} waiting",
+  "{running} running, {waiting} waiting": "{running} running, {waiting} waiting",
   "Open live activity": "Open live activity",
 } as const
 export type MessageKey = keyof typeof en
