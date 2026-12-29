@@ -8,7 +8,7 @@ import { setImmediate } from "node:timers/promises";
 import type { OneDb } from "../db/oneDb.js";
 import { RecordTrash } from "../db/recordTrash.js";
 import { evaluateIngestFilter } from "../security/ingestFilter.js";
-import { scrubSecrets } from "../security/scrubSecrets.js";
+import { scrubSecrets, cleanCaptureUrl } from "../security/scrubSecrets.js";
 import { copyRepriseFile, NoRoomError, type RepriseFiles } from "./repriseFiles.js";
 import { meetingText } from "./repriseMeeting.js";
 import { repriseLibraryAt } from "./repriseVault.js";
@@ -318,12 +318,10 @@ async function importItem(
   const { meeting } = item;
   const rawBody = meeting ? meetingText({ ...meeting, text: item.transcript ?? "" }, options.language ?? "en")
     : [item.ocrText, item.transcript].filter(Boolean).join("\n\n");
-  // Screen text is captured without the user typing it, so credential-shaped strings never reach storage or the index.
-  // A meeting is what was said, and keeps its text as it is.
-  const body = meeting ? rawBody : scrubSecrets(rawBody);
 
+  // Exclusions are checked on the raw candidate, before any scrubbing, as at the native capture boundary.
   const verdict = evaluateIngestFilter(
-    { kind: "capture", appName: item.appName, bundleId: item.bundleId, title: item.windowTitle, body, site: item.url && (URL.canParse(item.url) ? new URL(item.url).host : item.url) },
+    { kind: "capture", appName: item.appName, bundleId: item.bundleId, title: item.windowTitle, body: rawBody, site: item.url && (URL.canParse(item.url) ? new URL(item.url).host : item.url) },
     rules,
   );
   if (!verdict.allowed) {
@@ -335,6 +333,9 @@ async function importItem(
     report.tooOld = (report.tooOld ?? 0) + 1;
     return;
   }
+  // Screen text is captured without the user typing it, so credential-shaped strings never reach storage or the index.
+  // A meeting is what was said, and keeps its text as it is.
+  const body = meeting ? rawBody : scrubSecrets(rawBody);
   if (!body && !item.windowTitle && !item.picture && !meeting?.sound) {
     report.errors.push(`${item.source}: skipped because it has no text.`);
     return;
@@ -343,6 +344,8 @@ async function importItem(
   const id = recordIdFor(item);
   const rawTitle = item.windowTitle ?? item.appName ?? "Imported capture";
   const title = meeting ? rawTitle : scrubSecrets(rawTitle);
+  // An address with a token or a password in it is not kept as a link that would no longer work.
+  const url = cleanCaptureUrl(item.url);
   const native = !!item.nativeMomentId;
   const incomingHash = sourceHash(title, body, item.capturedAt, item.appName, item.bundleId);
   const sourceProps = {
@@ -353,7 +356,7 @@ async function importItem(
     ...(item.capturedAt && { capturedAt: item.capturedAt }),
     // Something that was said, with no screen to it.
     ...(meeting ? { kind: "meeting" } : item.transcript && !item.ocrText && { kind: "transcript" }),
-    ...(item.url && { url: item.url }),
+    ...(url && { url }),
     ...(native && { repriseSourceHash: incomingHash }),
   };
   const type = meeting ? "event" : "capture";
@@ -362,7 +365,7 @@ async function importItem(
   if (!record) {
     record = db.createRecord({
       id, type, title, body, provenance: "ocr", startAt: item.capturedAt, endAt,
-      tags: ["reprise"], properties: { ...sourceProps, ...(native && { repriseSeen: { ...(item.url && { url: item.url }), ...(endAt && { endAt }) } }) },
+      tags: ["reprise"], properties: { ...sourceProps, ...(native && { repriseSeen: { ...(url && { url }), ...(endAt && { endAt }) } }) },
     });
     report.imported += 1;
     // An earlier version brought meetings as captures.
@@ -385,7 +388,7 @@ async function importItem(
     })!;
     report.updated = (report.updated ?? 0) + 1;
   }
-  if (native) bringRest(record, { ...(item.url && { url: item.url }), ...(endAt && { endAt }), ...(item.bookmarked && { bookmarked: true }) }, db);
+  if (native) bringRest(record, { ...(url && { url }), ...(endAt && { endAt }), ...(item.bookmarked && { bookmarked: true }) }, db);
 
   if (options.files && item.inMovie) report.inMovies = (report.inMovies ?? 0) + 1;
   await bringFile(record.id, item, options, staging, report);
@@ -426,11 +429,13 @@ async function importItem(
 /** The address, the end and the bookmark, also for a record that an earlier import brought without them. What the user has changed stays. */
 function bringRest({ id }: OneDbRecord, now: Seen, db: OneDb): void {
   const { properties, endAt, bookmarkedAt } = db.getRecord(id)!, seen = (properties.repriseSeen ?? {}) as Seen;
-  if (now.url === seen.url && now.endAt === seen.endAt && now.bookmarked === seen.bookmarked && properties.repriseSeen) return;
+  // An address stored by an earlier import that carries a credential is taken out too, when nothing of it changed otherwise.
+  const unsafeUrl = typeof properties.url === "string" && scrubSecrets(properties.url) !== properties.url;
+  if (now.url === seen.url && now.endAt === seen.endAt && now.bookmarked === seen.bookmarked && properties.repriseSeen && !unsafeUrl) return;
   // Somebody who took the bookmark off does not want it back.
   if (now.bookmarked && !seen.bookmarked && !bookmarkedAt && !new RecordTrash(db).history(id).some(({ action }) => action === "unbookmark")) db.setBookmark(id, true);
   const next: Record<string, unknown> = { ...properties, repriseSeen: now };
-  if (properties.url === seen.url) {
+  if (properties.url === seen.url || unsafeUrl) {
     delete next.url;
     if (now.url) next.url = now.url;
   }

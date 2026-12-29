@@ -39,8 +39,8 @@ This is about file modes on macOS and Linux. Access lists are not checked, and W
 
 ## Captured text
 
-- Screen text that comes in as a capture (a Reprise import or the native capture writer) has credential-shaped strings replaced by `[redacted]` before it is stored or put into the memory index: `Bearer`/`Basic` headers, tokens with a known prefix (OpenAI/Anthropic, Stripe, GitHub, Slack, AWS, Google, JWT), PEM private key blocks, a password in an address, and `?token=`/`password=`-like values. User-written records, chats and meeting transcripts are not changed.
-- This is a pattern-based safety net, not a proof that no secret is there: a password typed into an ordinary field, a secret in a picture, or one written in an unusual way is not recognised, and an excluded-app rule is still the main protection. Skipping capture while macOS Secure Input or a secure text field is active belongs with the native capture work (#165).
+- Screen text that comes in as a capture (a Reprise import or the native capture writer) has credential-shaped strings replaced by `[redacted]` before it is stored or put into the memory index: `Bearer`/`Basic` headers, tokens with a known prefix (OpenAI/Anthropic, Stripe, GitHub, Slack, AWS, Google, JWT), PEM private key blocks, a password in an address, and `?token=`/`password=`-like values (including quoted values with spaces). A captured address that carries such a part is dropped instead of kept as a link. User-written records, chats and meeting transcripts are not changed.
+- This is a pattern-based safety net, not a proof that no secret is there: a password typed into an ordinary field, a secret in a picture, or one written in an unusual way is not recognised, and an excluded-app rule is still the main protection. Skipping capture while macOS Secure Input or a secure text field is active belongs with the native capture work (#165). What was stored before this change, record revisions, and the pixels of pictures are not rewritten or scanned.
 
 ## Deleted and changed records
 

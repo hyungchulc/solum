@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { scrubSecrets } from "./scrubSecrets.js";
+import { cleanCaptureUrl, scrubSecrets } from "./scrubSecrets.js";
 
 describe("scrubSecrets", () => {
   it("takes out authorization headers and prefixed tokens", () => {
@@ -33,6 +33,16 @@ describe("scrubSecrets", () => {
     expect(scrubSecrets('password: "syntheticPass1" and api_key=synthetic_key_123')).toBe("password: \"[redacted]\" and api_key=[redacted]");
     expect(scrubSecrets('{"client_secret": "syntheticSecretValue", "name": "mail"}')).toBe('{"client_secret": "[redacted]", "name": "mail"}');
     expect(scrubSecrets("https://hooks.slack.com/services/T00000000/B00000000/syntheticWebhookValue")).toBe("[redacted]");
+  });
+
+  it("redacts quoted assignments with spaces and escaped quotes, and keeps only clean capture urls", () => {
+    expect(scrubSecrets('password="synthetic phrase 123"')).toBe('password="[redacted]"');
+    expect(scrubSecrets(`'client_secret': "synthetic space value 123"`)).toBe(`'client_secret': "[redacted]"`);
+    expect(scrubSecrets("password = 'synthetic \\'quoted\\' value'")).toBe("password = '[redacted]'");
+    expect(cleanCaptureUrl("https://a.test/view?id=1")).toBe("https://a.test/view?id=1");
+    expect(cleanCaptureUrl("https://a.test/view?api_key=syntheticKey123")).toBeUndefined();
+    expect(cleanCaptureUrl("https://me:pass123@a.test/")).toBeUndefined();
+    expect(cleanCaptureUrl(undefined)).toBeUndefined();
   });
 
   it("leaves ordinary text and short or word-like values alone, and is idempotent", () => {

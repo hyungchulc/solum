@@ -18,8 +18,8 @@ const URL_PASSWORD = /\b([a-z][a-z0-9+.-]*:\/\/[^/\s:@]+:)([^/\s@]{1,256})(@)/gi
 const AUTH_SCHEME = /\b(Bearer|Basic)\s+([A-Za-z0-9._~+/=-]{8,})/gi;
 /** `?token=…`, `&api_key=…` in an address. */
 const QUERY_SECRET = /([?&](?:access[_-]?token|refresh[_-]?token|id[_-]?token|token|secret|password|passwd|pwd|api[_-]?key|apikey|client[_-]?secret|auth|signature|sig)=)[^&#\s]{4,}/gi;
-/** `password: …`, `"api_key": "…"`, `token=…` in config or JSON text. */
-const ASSIGNMENT_SECRET = /\b(password|passwd|pwd|secret|client[_-]?secret|api[_-]?key|apikey|access[_-]?token|refresh[_-]?token|auth[_-]?token)\b(["']?)(\s*[:=]\s*)(["']?)([^\s"'&,;]{6,})\4/gi;
+/** `password: …`, `"api_key": "…"`, `token=…` in config or JSON text. A quoted value may hold spaces and escaped quotes. */
+const ASSIGNMENT_SECRET = /\b(password|passwd|pwd|secret|client[_-]?secret|api[_-]?key|apikey|access[_-]?token|refresh[_-]?token|auth[_-]?token)\b(["']?)(\s*[:=]\s*)(?:(["'])((?:\\.|[^"'\r\n]){1,1024})\4|([^\s"'&,;]{6,}))/gi;
 
 /** A value that looks like a value rather than an ordinary word. */
 const looksSecret = (value: string) => value.length >= 12 || /[0-9_\-+/=.!@#$%^&*?]/.test(value);
@@ -33,7 +33,14 @@ export function scrubSecrets(text: string): string {
   out = out.replace(URL_PASSWORD, `$1${REDACTED}$3`);
   out = out.replace(AUTH_SCHEME, `$1 ${REDACTED}`);
   out = out.replace(QUERY_SECRET, `$1${REDACTED}`);
-  out = out.replace(ASSIGNMENT_SECRET, (whole, key: string, closing: string, sep: string, quote: string, value: string) =>
-    looksSecret(value) ? `${key}${closing}${sep}${quote}${REDACTED}${quote}` : whole);
+  out = out.replace(ASSIGNMENT_SECRET, (whole, key: string, closing: string, sep: string, quote: string | undefined, _quoted: string | undefined, plain: string | undefined) => {
+    if (quote !== undefined) return `${key}${closing}${sep}${quote}${REDACTED}${quote}`;
+    return plain !== undefined && looksSecret(plain) ? `${key}${closing}${sep}${REDACTED}` : whole;
+  });
   return out;
+}
+
+/** A capture's address when it carries no credential-shaped part; otherwise nothing, since a redacted link would no longer work. */
+export function cleanCaptureUrl(url: string | undefined): string | undefined {
+  return url !== undefined && scrubSecrets(url) === url ? url : undefined;
 }
