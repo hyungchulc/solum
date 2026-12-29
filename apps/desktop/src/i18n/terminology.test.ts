@@ -20,7 +20,7 @@ const rules: Record<Locale, readonly Rule[]> = {
   ],
 }
 const identical: Record<Locale, ReadonlySet<MessageKey>> = {
-  ko: new Set(['One DB', 'Node.js', '{name}: {reason}', 'Agent Memory Forest']),
+  ko: new Set(['One DB', 'Node.js', '{name}: {reason}', '{cli}: {problem}', 'Agent Memory Forest']),
   ja: new Set(['One DB', 'Node.js', 'Memory Forest', 'Agent Memory Forest', 'LLM Wiki', 'Wiki']),
 }
 

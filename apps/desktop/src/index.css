@@ -567,6 +567,11 @@
 .help-keys th, .help-keys td { padding-block: 6px; border-block-start: 1px solid var(--separator); }
 .help-keys td { text-align: end; white-space: nowrap; }
 .help-keys kbd { margin-inline-start: 6px; padding: 2px 7px; border: 1px solid var(--separator); border-radius: 5px; font: var(--type-callout); }
+.extension-diff { max-block-size: 320px; overflow: auto; padding: 10px 12px; border-radius: 8px; background: var(--fill-subtle); font-size: calc(12px * var(--text-scale)); white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+.extension-diff .put { color: var(--success); }
+.extension-diff .taken { color: var(--destructive); }
+.extension-facts { display: grid; grid-template-columns: minmax(90px, max-content) minmax(0, 1fr); gap: 6px 16px; }
+.extension-facts dt { color: var(--label-secondary); }
 .report-text { max-block-size: 320px; overflow: auto; padding: 12px; border: 1px solid var(--separator); border-radius: 8px; background: var(--fill-subtle); font-family: ui-monospace, monospace; font-size: calc(12px * var(--text-scale)); white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
 @media (max-width: 700px) { .help-window .settings-sidebar { max-block-size: 30dvh; } }
 .settings-control .accent-picker { gap: 10px; padding: 4px; }
@@ -797,3 +802,18 @@ dialog.timeline { width: 100vw; max-width: none; height: 100dvh; max-height: non
 .captions-answers { display: grid; gap: 6px; padding: 8px 12px; border-top: 1px solid var(--separator); max-height: 40vh; overflow: auto; }
 .captions-answers p { margin: 0; }
 .captions-sources { margin: 0; padding: 0; list-style: none; font-size: 0.8rem; }
+
+/* The steps of a scheduled job. The line shows where a dragged one would go. */
+.pipeline-step { position: relative; padding: 14px 16px; }
+.pipeline-step[data-off] > :not(:first-child):not(:last-child):not([role="group"]) { opacity: 0.7; }
+.pipeline-step[data-drop]::before { content: ""; position: absolute; inset-inline: 0; height: 3px; border-radius: 2px; background: var(--accent); }
+.pipeline-step[data-drop="before"]::before { inset-block-start: -8px; }
+.pipeline-step[data-drop="after"]::before { inset-block-end: -8px; }
+.pipeline-handle { cursor: grab; }
+.pipeline-step .icon[aria-disabled="true"] { opacity: 0.4; cursor: default; }
+.pipeline-facts { display: grid; grid-template-columns: repeat(auto-fit,minmax(150px,1fr)); gap: 10px 16px; font: var(--type-callout); }
+.pipeline-facts dt { color: var(--label-secondary); }
+.pipeline-facts .field { width: auto; max-width: 100%; margin-block-start: 2px; }
+.pipeline-text { max-height: 320px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; padding: 8px 10px; border-radius: var(--radius-control); background: var(--fill-subtle); font: var(--type-callout); }
+.pipeline-text.line-clamp-3 { padding-block: 0; border-block: 8px solid transparent; background-clip: border-box; }
+.pipeline-list { margin-block-start: 6px; padding-inline-start: 18px; list-style: disc; }
