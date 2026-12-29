@@ -6,7 +6,7 @@ import type { Effort, SolumSettings } from "../types.js";
 
 /**
  * Newly released models, noticed without ever switching anything (#527, Slice 1; comparison and change reason in
- * Slice 4).
+ * Slice 4; the decision list, expired-snooze pruning and reopening one model in Slice 5).
  *
  * This module is pure: it compares free metadata lists that the caller already fetched (API model list, installed CLI
  * models, local Ollama tags) with the snapshot seen last time. It makes no network call, no paid or prompted model
@@ -594,6 +594,120 @@ export function unmuteProvider(state: ModelUpdateState, provider: string): Model
     version: MODEL_UPDATES_SCHEMA,
     decisions: { ...state.decisions },
     mutedProviders: state.mutedProviders.filter((id) => id !== provider),
+  };
+}
+
+/** One ignore, dismiss or snooze decision as the management list shows it (#527, Slice 5). */
+export interface ModelSuggestionStateEntry {
+  provider: string;
+  modelId: string;
+  status: ModelDecisionStatus;
+  /** The version/capability the decision was made for. */
+  fingerprint: string;
+  updatedAt: string;
+  /** End of the snooze as ISO time. Only with `snoozed`. */
+  snoozedUntil?: string;
+  /** True when this is a snooze whose end has passed: the next check asks about the model again. */
+  expired: boolean;
+}
+
+/** What the user decided about new-model suggestions, for Settings → Models (#527, Slice 5). */
+export interface ModelSuggestionStateView {
+  /** Every decision, ordered by provider and then model id. */
+  entries: ModelSuggestionStateEntry[];
+  /** Providers the user said "Don't ask about this provider" for. */
+  mutedProviders: string[];
+  counts: { ignored: number; dismissed: number; snoozed: number; expiredSnoozes: number };
+}
+
+/** A snooze whose end has passed (or whose end cannot be read) asks again on the next check. */
+function snoozeEnded(decision: Pick<ModelDecision, "status" | "snoozedUntil">, nowMs: number): boolean {
+  if (decision.status !== "snoozed") return false;
+  const until = decision.snoozedUntil ? Date.parse(decision.snoozedUntil) : NaN;
+  return !Number.isFinite(until) || until <= nowMs;
+}
+
+/**
+ * Lists what the user decided about new-model suggestions — ignored, dismissed and snoozed models, with the end of
+ * each snooze and whether it has passed — plus the muted providers and the counts (#527, Slice 5). Pure read: nothing
+ * is pruned, written or changed, so Settings → Models can show "show again" / "release" beside each one. An expired
+ * snooze stays listed with `expired: true` until the next recorded check prunes it and asks about the model again.
+ */
+export function listModelSuggestionState(state: ModelUpdateState, now: Date = new Date()): ModelSuggestionStateView {
+  const nowMs = now.getTime();
+  const entries: ModelSuggestionStateEntry[] = [];
+  for (const [provider, decisions] of Object.entries(state.decisions)) {
+    for (const [modelId, decision] of Object.entries(decisions)) {
+      entries.push({
+        provider, modelId, status: decision.status, fingerprint: decision.fingerprint, updatedAt: decision.updatedAt,
+        ...(decision.status === "snoozed" && decision.snoozedUntil ? { snoozedUntil: decision.snoozedUntil } : {}),
+        expired: snoozeEnded(decision, nowMs),
+      });
+    }
+  }
+  entries.sort((a, b) => (a.provider === b.provider ? (a.modelId < b.modelId ? -1 : a.modelId > b.modelId ? 1 : 0) : (a.provider < b.provider ? -1 : 1)));
+  const counts = { ignored: 0, dismissed: 0, snoozed: 0, expiredSnoozes: 0 };
+  for (const entry of entries) {
+    counts[entry.status]++;
+    if (entry.expired) counts.expiredSnoozes++;
+  }
+  return { entries, mutedProviders: [...state.mutedProviders], counts };
+}
+
+export interface PrunedModelSnoozes {
+  state: ModelUpdateState;
+  /** How many expired snooze decisions were dropped. */
+  pruned: number;
+}
+
+/**
+ * Drops every snooze whose end has passed (#527, Slice 5). A snooze already dropped the model from the snapshot when
+ * it was made, so the check after the end announces the model again; this only removes the left-over decision from
+ * the store. Ignored and dismissed decisions, snoozes that still run and muted providers stay. Pure: the input state
+ * is not mutated.
+ */
+export function pruneExpiredSnoozes(state: ModelUpdateState, now: Date = new Date()): PrunedModelSnoozes {
+  const nowMs = now.getTime();
+  const decisions: Record<string, Record<string, ModelDecision>> = {};
+  let pruned = 0;
+  for (const [provider, forProvider] of Object.entries(state.decisions)) {
+    const kept: Record<string, ModelDecision> = {};
+    for (const [modelId, decision] of Object.entries(forProvider)) {
+      if (snoozeEnded(decision, nowMs)) { pruned++; continue; }
+      kept[modelId] = decision;
+    }
+    if (Object.keys(kept).length > 0) decisions[provider] = kept;
+  }
+  if (pruned === 0) return { state, pruned: 0 };
+  return { state: { version: MODEL_UPDATES_SCHEMA, decisions, mutedProviders: [...state.mutedProviders] }, pruned };
+}
+
+export interface ReopenedModelSuggestion {
+  state: ModelUpdateState;
+  snapshot: ModelCatalogSnapshot;
+  /** True when a decision was taken back and the model is asked about again on the next check. */
+  reopened: boolean;
+}
+
+/**
+ * "Show again" for one model (#527, Slice 5): takes back the user's ignore, dismiss or snooze decision for that
+ * provider and model, and drops the model's seen record from the snapshot so the next check announces it again
+ * instead of treating it as already seen. Other decisions and the muted providers stay as they were; a provider that
+ * is still muted keeps the model quiet (unmute it separately). A model with no decision is left alone (`reopened:
+ * false`), and the snapshot is not touched for it. Pure: the inputs are not mutated.
+ */
+export function reopenModelSuggestion(
+  state: ModelUpdateState, snapshot: ModelCatalogSnapshot, provider: string, modelId: string,
+): ReopenedModelSuggestion {
+  const providerId = provider.trim(), id = modelId.trim();
+  if (!providerId || !id || state.decisions[providerId]?.[id] === undefined) {
+    return { state, snapshot, reopened: false };
+  }
+  const hadSeen = snapshot.providers[providerId]?.models?.[id] !== undefined;
+  return {
+    state: clearModelDecision(state, providerId, id),
+    snapshot: hadSeen ? forgetSeenModel(snapshot, providerId, id) : snapshot,
+    reopened: true,
   };
 }
 

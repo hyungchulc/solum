@@ -496,3 +496,179 @@ describe("suggestion comparison and change reason (#527 Slice 4)", () => {
     expect(await summary()).toMatchObject({ count: 0, byProvider: {} });
   });
 });
+
+interface SuggestionStateEntry {
+  provider: string; modelId: string; status: string; fingerprint: string; updatedAt: string;
+  snoozedUntil?: string; expired: boolean;
+}
+interface SuggestionStateAnswer {
+  entries: SuggestionStateEntry[]; mutedProviders: string[];
+  counts: { ignored: number; dismissed: number; snoozed: number; expiredSnoozes: number };
+}
+const stateList = async (workspace: string | null = ctx.workspaceKey) => {
+  const answer = await call("GET", "/api/models/suggestions/state", undefined, workspace);
+  expect(answer.status).toBe(200);
+  return answer.data as SuggestionStateAnswer;
+};
+
+describe("ignored and snoozed suggestion state (#527 Slice 5)", () => {
+  it("lists ignored, dismissed and snoozed models with their snooze end, without checking a provider or writing", async () => {
+    await suggestions();
+    tags.push({ name: "qwen4:72b", digest: "sha256:qwen4-a", context: 262144 });
+    tags.push({ name: "qwen5:32b", digest: "sha256:qwen5-a", context: 131072 });
+    const [ignored, snoozedModel] = (await suggestions()).suggestions;
+    expect(ignored).toBeDefined();
+    expect(snoozedModel).toBeDefined();
+    expect((await call("POST", "/api/models/suggestions/ignore", bodyOf(ignored!))).status).toBe(200);
+    const past = new Date(Date.now() - 60_000).toISOString();
+    expect((await call("POST", "/api/models/suggestions/snooze", { ...bodyOf(snoozedModel!), until: past })).status).toBe(200);
+
+    const before = await readFile(storeFile(), "utf8"), hits = ollamaHits;
+    // A plain read: no workspace key needed, no provider asked, nothing written.
+    const view = await stateList(null);
+    expect(ollamaHits).toBe(hits);
+    expect(await readFile(storeFile(), "utf8")).toBe(before);
+    expect(Object.keys(view).sort()).toEqual(["counts", "entries", "mutedProviders"]);
+    expect(view.counts).toEqual({ ignored: 1, dismissed: 0, snoozed: 1, expiredSnoozes: 1 });
+    expect(view.entries.map((entry) => `${entry.provider}/${entry.modelId}/${entry.status}`)).toEqual([
+      "ollama/ollama/qwen4:72b/ignored",
+      "ollama/ollama/qwen5:32b/snoozed",
+    ]);
+    expect(view.entries[0]).toMatchObject({ expired: false, fingerprint: ignored!.fingerprint });
+    expect("snoozedUntil" in view.entries[0]!).toBe(false);
+    expect(view.entries[1]).toMatchObject({ expired: true, snoozedUntil: past, fingerprint: snoozedModel!.fingerprint });
+
+    // A muted provider is listed too, and the read still consumes no suggestion.
+    expect((await call("POST", "/api/models/providers/ollama/mute")).status).toBe(200);
+    expect(await stateList()).toMatchObject({ mutedProviders: ["ollama"] });
+    expect(await summary()).toMatchObject({ count: 0, byProvider: {} });
+  });
+
+  it("drops an expired snooze on the next recorded check and asks again, while the summary stays non-consuming", async () => {
+    await suggestions();
+    tags.push({ name: "qwen4:72b", digest: "sha256:qwen4-a", context: 262144 });
+    const [found] = (await suggestions()).suggestions;
+    expect(found).toBeDefined();
+    const until = new Date(Date.now() + 150).toISOString();
+    expect((await call("POST", "/api/models/suggestions/snooze", { ...bodyOf(found!), until })).status).toBe(200);
+
+    // While the snooze runs, the summary counts nothing and the stored decision is the snooze.
+    const countedWhileSnoozed = await summary();
+    expect(Object.keys(countedWhileSnoozed).sort()).toEqual(["baseline", "byProvider", "checkedAt", "count", "enabled", "mutedProviders", "requiresConsent"]);
+    expect(countedWhileSnoozed).toMatchObject({ count: 0 });
+    expect(JSON.parse(await readFile(storeFile(), "utf8")).state.decisions.ollama["ollama/qwen4:72b"]).toMatchObject({ status: "snoozed", snoozedUntil: until });
+
+    // After the end the summary counts the model again and still writes nothing.
+    let seen: SummaryAnswer | undefined;
+    for (let tries = 0; tries < 60 && !(seen && seen.count > 0); tries++) {
+      await sleep(50);
+      seen = await summary();
+    }
+    expect(seen).toMatchObject({ count: 1, byProvider: { ollama: 1 } });
+    const beforeSummary = await readFile(storeFile(), "utf8");
+    await summary();
+    expect(await readFile(storeFile(), "utf8")).toBe(beforeSummary);
+    // The state list still shows the expired snooze with its end until a recorded check prunes it.
+    expect(await stateList()).toMatchObject({
+      counts: { ignored: 0, dismissed: 0, snoozed: 1, expiredSnoozes: 1 },
+      entries: [expect.objectContaining({ modelId: "ollama/qwen4:72b", status: "snoozed", snoozedUntil: until, expired: true })],
+    });
+
+    // A read without the workspace key announces the model but cannot write: the expired decision stays.
+    const peek = await call("GET", "/api/models/suggestions", undefined, null);
+    expect(peek.data).toMatchObject({ stored: false });
+    expect(peek.data.suggestions.map((s: ModelUpdateSuggestion) => s.modelId)).toEqual(["ollama/qwen4:72b"]);
+    expect(JSON.parse(await readFile(storeFile(), "utf8")).state.decisions.ollama["ollama/qwen4:72b"]).toBeDefined();
+
+    // The recorded check announces it and drops the expired snooze in the same write.
+    const back = await suggestions();
+    expect(back.suggestions.map((s) => s.modelId)).toEqual(["ollama/qwen4:72b"]);
+    expect(JSON.parse(await readFile(storeFile(), "utf8")).state.decisions.ollama?.["ollama/qwen4:72b"]).toBeUndefined();
+    expect(await stateList()).toMatchObject({ entries: [], mutedProviders: [], counts: { ignored: 0, dismissed: 0, snoozed: 0, expiredSnoozes: 0 } });
+    expect(await summary()).toMatchObject({ count: 0, byProvider: {} });
+    expect((await suggestions()).suggestions).toEqual([]);
+  });
+
+  it("reopens one ignored or snoozed model so the next check announces it again, audited as user_direct", async () => {
+    await suggestions();
+    // A manual default that the catalog lists, so the reopened suggestion carries a verified comparison.
+    expect((await call("PATCH", "/api/settings", { models: { defaultProvider: "ollama/qwen3:32b" } })).status).toBe(200);
+    tags.push({ name: "qwen4:72b", digest: "sha256:qwen4-a", context: 262144 });
+    const [found] = (await suggestions()).suggestions;
+    expect(found).toBeDefined();
+    expect((await call("POST", "/api/models/suggestions/ignore", bodyOf(found!))).status).toBe(200);
+    expect((await suggestions()).suggestions).toEqual([]);
+
+    // Without the header X-Solum-Request: 1 the request is refused (403) before anything is read.
+    const before = await readFile(storeFile(), "utf8"), auditBefore = ctx.db.listAudit({ limit: 500 }).length;
+    const refused = await fetch(`http://127.0.0.1:${ctx.port}/api/models/suggestions/unignore`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Solum-Workspace": ctx.workspaceKey },
+      body: JSON.stringify({ provider: "ollama", modelId: "ollama/qwen4:72b" }),
+    });
+    expect(refused.status).toBe(403);
+    expect((await refused.json() as { error: string }).error).toMatch(/X-Solum-Request: 1/);
+    expect(await readFile(storeFile(), "utf8")).toBe(before);
+    expect(ctx.db.listAudit({ limit: 500 }).length).toBe(auditBefore);
+
+    // A bad provider or modelId is 400, and another (or no) workspace key is 409; nothing changes or is audited.
+    for (const bad of [
+      {}, { provider: "", modelId: "ollama/qwen4:72b" }, { provider: "ollama", modelId: "  " },
+      { provider: 7, modelId: "ollama/qwen4:72b" }, { provider: "ollama", modelId: "a".repeat(201) },
+    ] as unknown[]) {
+      expect((await call("POST", "/api/models/suggestions/unignore", bad)).status, JSON.stringify(bad).slice(0, 60)).toBe(400);
+    }
+    expect((await call("POST", "/api/models/suggestions/unignore", { provider: "ollama", modelId: "ollama/qwen4:72b" }, null)).status).toBe(409);
+    expect((await call("POST", "/api/models/suggestions/unignore", { provider: "ollama", modelId: "ollama/qwen4:72b" }, "another-workspace")).status).toBe(409);
+    expect(await readFile(storeFile(), "utf8")).toBe(before);
+    expect(ctx.db.listAudit({ limit: 500 }).length).toBe(auditBefore);
+
+    // Reopening clears the ignore and drops the seen record, records the change as the user's own, and asks no provider.
+    const hits = ollamaHits;
+    const reopened = await call("POST", "/api/models/suggestions/unignore", { provider: "ollama", modelId: "ollama/qwen4:72b" });
+    expect(reopened.status).toBe(200);
+    expect(reopened.data.reopened).toBe(true);
+    expect(reopened.data.state.decisions.ollama?.["ollama/qwen4:72b"]).toBeUndefined();
+    expect(ollamaHits).toBe(hits);
+    const audit = ctx.db.listAudit({ limit: 500 });
+    expect(audit.length).toBe(auditBefore + 1);
+    expect(audit.some((entry) => entry.action === "settings_change" && entry.provenance === "user_direct" && entry.actor === "desktop_ui"
+      && entry.allowed && entry.target.includes("ollama/qwen4:72b"))).toBe(true);
+
+    // The next check announces it again with the verified comparison and no stale previousFingerprint.
+    const [again] = await compared();
+    expect(again!.modelId).toBe("ollama/qwen4:72b");
+    expect(again!.previousFingerprint).toBeUndefined();
+    expect(again!.comparison.defaultModel).toBe("ollama/qwen3:32b");
+    expect(again!.comparison.comparison).toMatchObject({
+      fromModelId: "ollama/qwen3:32b", toModelId: "ollama/qwen4:72b", contextLength: { from: 8192, to: 262144, delta: 253952 },
+    });
+
+    // A model with no decision changes nothing, answers reopened: false and leaves no audit entry.
+    const noop = await call("POST", "/api/models/suggestions/unignore", { provider: "ollama", modelId: "ollama/qwen9:1b" });
+    expect(noop.status).toBe(200);
+    expect(noop.data.reopened).toBe(false);
+    expect(ctx.db.listAudit({ limit: 500 }).length).toBe(auditBefore + 1);
+
+    // A snoozed model comes back at once when it is reopened, before the snooze would end.
+    tags.push({ name: "qwen5:32b", digest: "sha256:qwen5-a", context: 131072 });
+    const [next] = (await suggestions()).suggestions;
+    expect(next).toBeDefined();
+    expect((await call("POST", "/api/models/suggestions/snooze", { ...bodyOf(next!), until: "2099-01-01T00:00:00.000Z" })).status).toBe(200);
+    expect((await suggestions()).suggestions).toEqual([]);
+    expect(await stateList()).toMatchObject({ counts: { ignored: 0, dismissed: 0, snoozed: 1, expiredSnoozes: 0 } });
+    const fromSnooze = await call("POST", "/api/models/suggestions/unignore", bodyOf(next!));
+    expect(fromSnooze.status).toBe(200);
+    expect(fromSnooze.data.reopened).toBe(true);
+    expect((await suggestions()).suggestions.map((s) => s.modelId)).toEqual(["ollama/qwen5:32b"]);
+
+    // A provider that is still muted keeps the reopened model quiet: reopening does not unmute it.
+    expect((await call("POST", "/api/models/suggestions/snooze", { ...bodyOf(next!), until: "2099-01-01T00:00:00.000Z" })).status).toBe(200);
+    expect((await call("POST", "/api/models/providers/ollama/mute")).status).toBe(200);
+    expect((await call("POST", "/api/models/suggestions/unignore", bodyOf(next!))).status).toBe(200);
+    expect((await suggestions()).suggestions).toEqual([]);
+    expect((await call("DELETE", "/api/models/providers/ollama/mute")).status).toBe(200);
+    expect((await suggestions()).suggestions).toEqual([]);
+    expect(await stateList()).toMatchObject({ entries: [], mutedProviders: [], counts: { ignored: 0, dismissed: 0, snoozed: 0, expiredSnoozes: 0 } });
+  });
+});

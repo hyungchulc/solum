@@ -1,19 +1,21 @@
 import { join } from "node:path";
 import {
-  canDetectProvider, catalogsFromDetectedModels, catalogsFromLocalModels, clearModelDecision, compareWithDefaultModel,
-  detectAvailableModels, diffModelCatalogs, dismissModel, dismissModels, forgetSeenModel, getSettings, ignoreModel,
-  MODEL_UPDATES_FILE, modelUpdatePolicy, muteProvider, ollamaElsewhere, readLocalModels, readModelUpdatesFile,
-  snoozeModel, summarizeModelSuggestions, unmuteProvider, workspaceKey, writeModelUpdatesFile,
-  type ModelDefaultComparison, type ModelProviderInfo, type ModelUpdateState, type ModelUpdateSuggestion,
-  type ModelUpdateSummary, type ModelUpdatesStore, type ProviderCatalog,
+  assertExecutionAllowed, canDetectProvider, catalogsFromDetectedModels, catalogsFromLocalModels, clearModelDecision,
+  compareWithDefaultModel, detectAvailableModels, diffModelCatalogs, dismissModel, dismissModels, forgetSeenModel,
+  getSettings, ignoreModel, listModelSuggestionState, MODEL_UPDATES_FILE, modelUpdatePolicy, muteProvider,
+  ollamaElsewhere, pruneExpiredSnoozes, readLocalModels, readModelUpdatesFile, reopenModelSuggestion, snoozeModel,
+  summarizeModelSuggestions, unmuteProvider, workspaceKey, writeModelUpdatesFile,
+  type ModelDefaultComparison, type ModelProviderInfo, type ModelSuggestionStateView, type ModelUpdateState,
+  type ModelUpdateSuggestion, type ModelUpdateSummary, type ModelUpdatesStore, type ProviderCatalog,
 } from "@solum/core";
 import type { SolumContext } from "./app.js";
-import { refuse } from "./refuse.js";
+import { HttpError, refuse } from "./refuse.js";
 import { asObject, InputError, optString, reqString } from "./validate.js";
 
 /**
  * The daemon side of new model detection (#527, Slice 2; summary and batch dismiss in Slice 3; comparison against
- * the current default and the change reason in Slice 4).
+ * the current default and the change reason in Slice 4; the decision list, expired-snooze cleanup and reopening one
+ * model in Slice 5).
  *
  * A check reads free metadata only: which CLI programs are on PATH, OpenCode's compiled-in list, and the tags of the
  * configured Ollama. No model request is sent, nothing is bought, and nothing is switched here — a check only records
@@ -22,6 +24,9 @@ import { asObject, InputError, optString, reqString } from "./validate.js";
  * the same file through the same workspace guard as other model changes. `GET /api/models/suggestions/summary` runs
  * the same check but never records it (a badge that polls cannot swallow a notice), and
  * `POST /api/models/suggestions/dismiss-all` dismisses the suggestions the caller lists in one atomic write.
+ * `GET /api/models/suggestions/state` lists the decisions (with each snooze's end and whether it has passed) and
+ * `POST /api/models/suggestions/unignore` takes one back so the next check announces the model again; a recorded
+ * check also drops snoozes whose end has passed (#527, Slice 5).
  */
 
 interface ModelCall {
@@ -29,6 +34,8 @@ interface ModelCall {
   params: string[];
   body: Record<string, unknown>;
   signal: AbortSignal;
+  /** The request has the `X-Solum-Request: 1` header of the user's app. */
+  asked: boolean;
   workspaceSeen?: string;
 }
 
@@ -118,7 +125,11 @@ export async function modelSuggestions(call: ModelCall): Promise<ModelSuggestion
       ...suggestion, comparison: compareWithDefaultModel(suggestion, models, catalogs),
     }));
     const stored = !ctx.recoveryOnly && workspaceKey(ctx.db) === ctx.workspaceKey && workspaceSeen === ctx.workspaceKey;
-    if (stored) writeModelUpdatesFile(storePath(ctx), { snapshot: diff.snapshot, state: store.state });
+    if (stored) {
+      // An expired snooze is announced again by this check; its left-over decision leaves in the same write (#527, Slice 5).
+      const { state } = pruneExpiredSnoozes(store.state, now);
+      writeModelUpdatesFile(storePath(ctx), { snapshot: diff.snapshot, state });
+    }
     return {
       suggestions, baseline: diff.baseline, checkedAt: now.toISOString(), enabled: true, stored,
       mutedProviders: store.state.mutedProviders,
@@ -231,6 +242,50 @@ export function clearSuggestion(call: ModelCall) {
   const provider = reqString(call.body, "provider").trim(), modelId = reqString(call.body, "modelId").trim();
   if (provider.length > 200 || modelId.length > 200) throw new InputError("provider and modelId must each name one provider and one model.");
   return changeState(call, (store) => ({ ...store, state: clearModelDecision(store.state, provider, modelId) }));
+}
+
+const UI_ACTOR = "desktop_ui";
+
+/** The user's own change of a suggestion decision is recorded in the audit log as `user_direct`, with fixed wording. */
+function authorizeSuggestionChange(ctx: SolumContext, target: string) {
+  assertExecutionAllowed(
+    { action: "settings_change", target, provenance: "user_direct", actor: UI_ACTOR },
+    (decision) => ctx.db.recordAudit({ ...decision, actor: UI_ACTOR }),
+  );
+}
+
+/**
+ * `GET /api/models/suggestions/state`: what the user ignored, dismissed or snoozed, with the end of each snooze and
+ * whether it has passed, plus the muted providers and the counts (#527, Slice 5). It reads only the stored decisions:
+ * no provider is checked, nothing is written, and an expired snooze stays listed with `expired: true` until the next
+ * recorded check prunes it and asks about the model again. A plain read needs no `X-Solum-Request` header and no
+ * workspace key.
+ */
+export function modelSuggestionState({ ctx }: Pick<ModelCall, "ctx">): ModelSuggestionStateView {
+  return listModelSuggestionState(readModelUpdatesFile(storePath(ctx)).state, new Date());
+}
+
+/**
+ * `POST /api/models/suggestions/unignore`: "show again" for one model (#527, Slice 5). Clears the ignore, dismiss or
+ * snooze decision for `{ provider, modelId }` and drops the model's seen record, so the next check announces it again
+ * — with the comparison metadata it can verify. Needs the header `X-Solum-Request: 1` (403 without it, before
+ * anything is read), a valid provider and modelId (400) and this workspace's key (409). The change is the user's own
+ * and is audited as a `user_direct` `settings_change`; a model with no decision changes nothing and leaves no audit
+ * entry (`reopened: false`). A muted provider stays muted, so its models stay quiet until it is unmuted.
+ */
+export function unignoreSuggestion(call: ModelCall) {
+  if (!call.asked) throw new HttpError(403, "Reopening a new-model suggestion needs the header X-Solum-Request: 1.");
+  const provider = reqString(call.body, "provider").trim(), modelId = reqString(call.body, "modelId").trim();
+  if (provider.length > 200 || modelId.length > 200) throw new InputError("provider and modelId must each name one provider and one model.");
+  requireScope(call);
+  return serialized(call.ctx, () => {
+    const path = storePath(call.ctx), store = readModelUpdatesFile(path);
+    const reopened = reopenModelSuggestion(store.state, store.snapshot, provider, modelId);
+    if (!reopened.reopened) return { reopened: false, state: store.state };
+    authorizeSuggestionChange(call.ctx, `show the new-model suggestion for ${provider}/${modelId} again`);
+    writeModelUpdatesFile(path, { snapshot: reopened.snapshot, state: reopened.state });
+    return { reopened: true, state: reopened.state };
+  });
 }
 
 function providerOf(call: ModelCall): string {
