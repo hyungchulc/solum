@@ -17,6 +17,7 @@ export * from "./limits.js";
 export * from "./choice.js";
 export * from "./routing.js";
 export * from "./recordAnswers.js";
+export * from "./modelUpdates.js";
 
 export * from "./noAi.js";
 export * from "./namedChoices.js";
