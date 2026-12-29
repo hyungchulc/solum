@@ -10,11 +10,12 @@ import {
   type BackupSummary, type OpenedBackup,
 } from "./backup.js";
 import { ENCRYPTION_KEY, isKey } from "./encryption.js";
-import { narrower } from "./restoredSettings.js";
+import { narrower, setText } from "./restoredSettings.js";
 import { RECORDINGS_FOLDER } from "../meetings/recordings.js";
 import { GENERATION_KEY } from "../db/workspaceKey.js";
 import { closeRestoredInbox } from "../adapters/agentInbox.js";
 import { FOREST_AGENT_KEY } from "../memory/forestAgent.js";
+import { NO_PIPELINES, pipelinesIn, restoredPipelines } from "../scheduler/pipeline.js";
 
 /** Everything of a workspace that a backup replaces. Passwords of messengers and Solum's locks stay as they are. */
 const ITEMS = [DATABASE, `${DATABASE}-wal`, `${DATABASE}-shm`, "uploads", RECORDINGS_FOLDER, ...MEMORY_FOLDERS];
@@ -48,6 +49,8 @@ interface RestoreState {
   foldersLeftOut?: string[];
   /** The ids of jobs that the backup had on and this workspace had off. They are off. */
   jobsOff?: string[];
+  /** The same for the steps of a job, also when its settings let one reach further than those of this workspace did. By the user's name for them or Solum's. */
+  stepsOff?: string[];
   finishedAt?: string;
 }
 /** `id` stands for this one restore. */
@@ -284,7 +287,7 @@ const setting = (sqlite: DatabaseSync, key: string): unknown => { try { return J
 const dirs = (sqlite: DatabaseSync, key: string) => (setting(sqlite, key) ?? {}) as Record<string, string>;
 const jobsOn = (sqlite: DatabaseSync) => sqlite.prepare("SELECT id FROM scheduler_jobs WHERE enabled = 1").all().map((row) => row.id as string);
 /** What reaches beyond a workspace, or decides about its backups. */
-const reaches = (sqlite: DatabaseSync) => ({ plugins: dirs(sqlite, PLUGIN_DIRS_KEY), folders: dirs(sqlite, CONNECTED_DIRS_KEY), jobs: jobsOn(sqlite), encryption: textIn(sqlite, ENCRYPTION_KEY) });
+const reaches = (sqlite: DatabaseSync) => ({ plugins: dirs(sqlite, PLUGIN_DIRS_KEY), folders: dirs(sqlite, CONNECTED_DIRS_KEY), jobs: jobsOn(sqlite), pipelines: pipelinesIn(sqlite), encryption: textIn(sqlite, ENCRYPTION_KEY) });
 
 /** Reads all that `prepareDatabase` will read, while everything is as it was. There, a database that it cannot read would leave Solum without a workspace. */
 function requireReadable(ready: string, before: string): void {
@@ -304,13 +307,13 @@ function requireReadable(ready: string, before: string): void {
  * Makes an old state safe to go on from. A connected chat would answer everything that came in since the backup, so messengers
  * are off until the user turns them on, which starts at the newest message. The inbox for agents is closed, and no token is good.
  * What reaches beyond the workspace is on only if this workspace already had it on: plugins, which are programs, and memory
- * folders, each from the same place, and jobs. So a backup from elsewhere starts nothing and opens nothing by itself. The folder
- * for backups stays the one of now, and so does their encryption. Only a workspace that never had an answer to that takes the one
- * of an encrypted backup, if that is locked with the very key that the user has just opened. Otherwise it would go on without
- * encryption, and nobody would have said so.
+ * folders, each from the same place, and jobs with their steps, which may reach no further than before. So a backup from
+ * elsewhere starts nothing and opens nothing by itself. The folder for backups stays the one of now, and so do how many stay in
+ * it and their encryption. Only a workspace that never had an answer to that last one takes that of an encrypted backup, if it is
+ * locked with the very key that the user has just opened. Otherwise it would go on without encryption, and nobody would have said so.
  */
 function prepareDatabase(workspaceDir: string, before: string, state: RestoreState): void {
-  const now = existsSync(before) ? withDatabase(before, reaches) : { plugins: {}, folders: {}, jobs: [], encryption: undefined };
+  const now = existsSync(before) ? withDatabase(before, reaches) : { plugins: {}, folders: {}, jobs: [], pipelines: NO_PIPELINES, encryption: undefined };
   const sqlite = new DatabaseSync(join(workspaceDir, DATABASE));
   try {
     // Everything that has no code of its own below, as `RESTORED` says. First and by itself, so that the rest sees the settings as they
@@ -329,10 +332,12 @@ function prepareDatabase(workspaceDir: string, before: string, state: RestoreSta
     };
     const plugins = split(PLUGIN_DIRS_KEY, now.plugins), folders = split(CONNECTED_DIRS_KEY, now.folders);
     const jobs = jobsOn(sqlite).filter((id) => !now.jobs.includes(id));
+    const pipelines = restoredPipelines(sqlite, now.pipelines);
     const add = (list: string[] | undefined, more: string[]) => { const both = [...new Set([...list ?? [], ...more])]; return both.length ? both : undefined; };
     state.pluginsLeftOut = add(state.pluginsLeftOut, plugins.out.map(([id]) => id));
     state.foldersLeftOut = add(state.foldersLeftOut, folders.out.map(([, dir]) => dir));
     state.jobsOff = add(state.jobsOff, jobs);
+    state.stepsOff = add(state.stepsOff, pipelines.off);
     // Written down first. After a stop below, the database no longer tells what was taken out of it.
     writeState(workspaceDir, state);
 
@@ -344,15 +349,14 @@ function prepareDatabase(workspaceDir: string, before: string, state: RestoreSta
     // The window that recorded has to begin anew. What this one has can be finished.
     if (sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'recordings'").get()) sqlite.prepare("UPDATE recordings SET lease = ?").run(randomUUID());
     for (const id of jobs) sqlite.prepare("UPDATE scheduler_jobs SET enabled = 0 WHERE id = ?").run(id);
-    const setText = (key: string, text: string) => sqlite.prepare("INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at")
-      .run(key, text, new Date().toISOString());
-    const set = (key: string, value: unknown) => setText(key, JSON.stringify(value));
+    pipelines.write();
+    const set = (key: string, value: unknown) => setText(sqlite, key, JSON.stringify(value));
     // Also in the place of one that cannot be read.
     for (const [key, { kept }] of [[PLUGIN_DIRS_KEY, plugins], [CONNECTED_DIRS_KEY, folders]] as const) if (textIn(sqlite, key) !== undefined) set(key, kept);
     // As it is stored, so that one that cannot be read still stops backups instead of making plain ones.
     const from = setting(sqlite, ENCRYPTION_KEY), encryption = now.encryption ?? (isKey(from) && from.recipient === state.opened?.recipient ? textIn(sqlite, ENCRYPTION_KEY) : undefined);
     if (encryption === undefined) sqlite.prepare("DELETE FROM settings WHERE key = ?").run(ENCRYPTION_KEY);
-    else setText(ENCRYPTION_KEY, encryption);
+    else setText(sqlite, ENCRYPTION_KEY, encryption);
     const active = setting(sqlite, ACTIVE_MEMORY_KEY);
     // What an app still shows is of the workspace from before.
     set(GENERATION_KEY, randomUUID());

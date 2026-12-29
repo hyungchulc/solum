@@ -73,7 +73,7 @@ it('restores only after it has said what that does, and can take it back',async(
   expect(restore).toHaveBeenCalledOnce()
   // What was on the screen with the question, and not what is there by now.
   expect(restore.mock.calls[0]).toMatchObject([{workspace:'/w',folder:'/b'},{name:'one',digest:'d-one'}])
-  get.mockResolvedValue(list({restore:{backup:backup('one'),id:'r1',aside:'before-restore-1',done:true,settingsKept:['connections.mcpServerEnabled','models.somethingNewer'],serversOff:['Files'],chatsKept:['a','b'],pluginsLeftOut:['notes'],foldersLeftOut:['/elsewhere'],jobsOff:['backup']}}))
+  get.mockResolvedValue(list({restore:{backup:backup('one'),id:'r1',aside:'before-restore-1',done:true,settingsKept:['connections.mcpServerEnabled','models.somethingNewer'],serversOff:['Files'],chatsKept:['a','b'],pluginsLeftOut:['notes'],foldersLeftOut:['/elsewhere'],jobsOff:['backup'],stepsOff:['Remove old captures','My words']}}))
   await waitFor(()=>expect((button('Cancel the restore') as HTMLButtonElement).disabled).toBe(false))
   fireEvent.click(button('Cancel the restore'))
   expect(await screen.findByText(/in the folder before-restore-1/)).toBeTruthy()
@@ -85,6 +85,7 @@ it('restores only after it has said what that does, and can take it back',async(
   expect(screen.getByText(/did not have them: notes/)).toBeTruthy()
   expect(screen.getByText(/did not have them connected: \/elsewhere/)).toBeTruthy()
   expect(screen.getByText(/as they were before the restore: backup/)).toBeTruthy()
+  expect(screen.getByText(/did not have the same ones on, or they could do more now than its settings allowed: Remove old captures, My words\./)).toBeTruthy()
 })
 
 it('has words for every setting that a restore can keep narrower',()=>{

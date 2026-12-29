@@ -6,9 +6,11 @@ import { McpServers } from "../adapters/mcpServers.js";
 import { OneDb } from "../db/oneDb.js";
 import { DEFAULT_SOLUM_SETTINGS, getSettings, OLD_SETTINGS, moveOldSettings, SETTINGS_SECTIONS, updateSettings } from "../settings/settings.js";
 import type { SettingsPatch } from "../types.js";
+import { LimitLog } from "../models/limits.js";
 import { budgetStatus, UsageLog } from "../models/usage.js";
 import { ProjectProfileStore } from "../profiles/projectProfiles.js";
 import { SchedulerEngine } from "../scheduler/scheduler.js";
+import { Credentials } from "../security/credentials.js";
 import { PermissionStore, type PermissionChoice, type PermissionRequest } from "../security/permissions.js";
 import { createBackup, listBackups, PLUGIN_DIRS_KEY } from "./backup.js";
 import { encryptBackups, ENCRYPTION_KEY } from "./encryption.js";
@@ -104,6 +106,7 @@ const CASES: [path: string, backup: unknown, now: unknown, after: unknown][] = [
     .flatMap((path) => [[path, 7, 0, 0], [path, 0, 7, 0], [path, 7, 90, 90], [path, 90, 7, 90]] as [string, unknown, unknown, unknown][]),
   ["advanced.backupsKept", 1, 9, 9], ["advanced.backupsKept", 9, 1, 1],
   ["appearance.theme", "dark", "light", "dark"], ["appearance.highContrast", true, false, true], ["appearance.textSize", "large", "default", "large"], ["general.language", "ko", "en", "ko"], ["memory.embeddingModel", "nomic", "", "nomic"],
+  ["models.limitWarnings", false, true, false], ["models.limitWarningPct", 50, 90, 50],
 ];
 
 describe("a restore", () => {
@@ -216,6 +219,56 @@ describe("a restore", () => {
     ]);
     for (const { id } of servers().list()) servers().setEnabled(id, true);
     expect(servers().grants().chat).not.toBe(before);
+  });
+
+  it("leaves the sign-in at an MCP server as it is here", async () => {
+    const files = new Credentials(workspace, "credentials-mcp"), issuer = "https://id.test/", url = "https://a.test/";
+    const signedIn = (file: string) => { files.add(file, JSON.stringify({ url, issuer, tokens: { access: "made-up" } })); return { state: "in", issuer, file, asked: ["read"] }; };
+    const put = (id: string, account: object | null) => db.sqlite.prepare("INSERT OR REPLACE INTO mcp_servers (id, name, url, secrets, enabled, tools, last_check, account) VALUES (?, ?, ?, '[]', 1, '[]', '{}', ?)").run(id, id, url, account && JSON.stringify(account));
+    const states = () => new McpServers(db).list().map(({ id, enabled, account }) => [id, enabled, account?.state]);
+    new McpServers(db);
+    put("a renewed", signedIn("then-a")); put("b out", signedIn("then-b")); put("c none", null); put("d wants none", { state: "needed" }); put("e only then", signedIn("then-e"));
+    const status = await restored(() => {
+      db.sqlite.exec("DELETE FROM mcp_servers");
+      // A new token has a new file, and signing out takes the file away.
+      for (const file of ["then-a", "then-b"]) files.delete(file);
+      put("a renewed", signedIn("now-a")); put("b out", { state: "out", issuer }); put("c none", signedIn("now-c")); put("d wants none", null);
+    });
+    expect(states()).toEqual([["a renewed", false, "in"], ["b out", false, "out"], ["c none", false, "in"], ["d wants none", false, undefined], ["e only then", false, "needed"]]);
+    expect(status.serversOff).toHaveLength(5);
+    // Not even when the file is still there: this workspace has no such server.
+    expect(JSON.stringify(db.sqlite.prepare("SELECT account FROM mcp_servers WHERE id = 'e only then'").get())).not.toContain("then-e");
+
+    // From before there were sign-ins.
+    db.sqlite.exec("ALTER TABLE mcp_servers DROP COLUMN account");
+    await restored(() => { new McpServers(db); put("a renewed", signedIn("later")); });
+    expect(states()[0]).toEqual(["a renewed", false, "in"]);
+    // And over a workspace from then.
+    await restored(() => db.sqlite.exec("ALTER TABLE mcp_servers DROP COLUMN account"));
+    expect(states()[0]).toEqual(["a renewed", false, undefined]);
+  });
+
+  it("says no more about the limits of an account than what is known now", async () => {
+    const now = new Date(), later = new Date(now.getTime() + 3_600_000).toISOString();
+    const say = (model: string, usedPct: number) => new LimitLog(db).save(model, [{ window: "five_hour", usedPct, reached: usedPct === 100, resetsAt: later }], { answered: false, now });
+    const known = () => new LimitLog(db).list(now).map(({ model, usedPct, reached }) => [model, usedPct, reached]);
+    say("claude", 100); say("codex", 10);
+    await restored(() => { db.sqlite.exec("DELETE FROM model_limits"); say("claude", 5); });
+    expect(known()).toEqual([["claude", 5, false]]);
+    await restored(() => db.sqlite.exec("DROP TABLE model_limits"));
+    expect(known()).toEqual([]);
+    await restored(() => say("codex", 100));
+    expect(known()).toEqual([["codex", 100, true]]);
+  });
+
+  it.each([
+    [{ sync: true, out: ["codex"] }, { sync: true, out: ["cursor"] }, { sync: true, out: ["codex", "cursor"] }], [undefined, { sync: false, out: [] }, { sync: false, out: [] }],
+    [{ sync: false, out: [] }, undefined, { sync: false, out: [] }], [{ sync: true, out: [] }, "{", { sync: false, out: [] }], ["{", undefined, { sync: false, out: [] }],
+  ])("means new servers only for the CLIs of both: %j over %j gives %j", async (backup, now, after) => {
+    const choose = (to: unknown) => { db.sqlite.exec("DELETE FROM settings WHERE key = 'extensions.choices'"); if (to) raw("extensions.choices", typeof to === "string" ? to : JSON.stringify(to)); };
+    choose(backup);
+    await restored(() => choose(now));
+    expect(db.getSetting("extensions.choices")).toEqual(after);
   });
 
   it("lets a chat that is here too reach no further, and leaves the others as they were", async () => {

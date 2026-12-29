@@ -8,9 +8,10 @@ A backup is a folder named `solum-backup-` and its date, in the folder that you 
 
 | In it | Not in it |
 | --- | --- |
-| `solum.db`: records, trash, history, chats, rules, settings, job runs, usage, audit log | Passwords of connected messengers and secrets of MCP servers (`credentials*` files and the OS keychain / Secret Service items) |
+| `solum.db`: records, trash, history, chats, rules, settings, job runs, usage, audit log | Passwords of connected messengers and secrets of MCP servers (`credentials*` files and the OS keychain / Secret Service items), secrets and sign-ins of MCP servers (`credentials-mcp/`) |
 | `uploads/`: the files that the database lists | Files in `uploads/` that nothing lists |
 | `memory-forest/`, `llm-wiki/`, `memory-plugins/`: memory in the workspace | Memory folders elsewhere and the code of plugins. `manifest.json` says where they are. Back them up on their own |
+| The list of extensions, in `solum.db` | Copies of the settings files of CLIs (`config-copies/`) |
 | `manifest.json`: format, date, counts, and the size and SHA-256 of every file | What Claude, Codex or Ollama keep. Solum never reads it |
 
 The database is copied with `VACUUM INTO`, so it is right even while Solum writes. The files are the ones that this copy lists. Memory folders are copied again when something changes in them meanwhile. A backup gets its name only when everything is in it. Solum asks the system to write it to the disk before that. Some network and removable drives do not support this or answer too early, so check a backup there before you rely on it.
@@ -79,17 +80,19 @@ After a crash in the middle, the next start goes on where it stopped. Until then
 Some things are changed on purpose:
 
 - **Messengers are off.** The backup would otherwise answer everything that arrived since it was made. Turning one on starts at the newest message. On another computer, connect it again, because its password is not in the backup.
+- **Steps of the nightly run are on only if this workspace had the same step on**, a prompt with the same words for the same model. The [settings](#settings-after-a-restore) that say how far a step reaches (the models for Auto, the budget, the limits, the days until something is deleted) allow no more than they did here, so a step asks and removes no more than it would have without the restore. When one of those settings could not be read here, or a step for Auto would ask another model than here, the step is off. A run that was going on when the backup was made is shown as stopped. The Backups panel names the steps that are off.
 - **The inbox for agents is closed**, no agent has a good token, and tasks that were open in the backup are cancelled, because they can have been done since. Open the inbox again and make new tokens.
 - **Memory plugins** start only when this workspace already had the same plugin from the same folder. A plugin is a program, and a backup from someone else must not start one.
 - **Memory folders elsewhere** are connected only when this workspace already had the same folder connected.
 - **Chats go to no Memory Forest** until you set that up again under Memory.
+- **Extensions** of both are in the list. A restore touches no settings file of a CLI, so for those that this workspace has, Solum keeps what it knows it has written there. One that only the backup has is in the list again, and Solum shows which CLIs do not have it or have it in another way. It writes nothing into a CLI until you ask for it. New servers are meant for a CLI only when they were here and in the backup.
 - **Jobs** are on only when they were on in this workspace too.
-- **MCP servers** are off. When you turn one on, its tools allow no more than they did in this workspace: a tool that was off here stays off, and one that asked first asks. The tools of a server that this workspace did not have are all off.
+- **MCP servers** are off. When you turn one on, its tools allow no more than they did in this workspace: a tool that was off here stays off, and one that asked first asks. The tools of a server that this workspace did not have are all off. A sign-in stays as it is here: signed in, or signed out. For a server that only the backup has, sign in again.
 - **Settings** never allow more than they did here, see [below](#settings-after-a-restore).
 - **Chats** that are in both keep the model that they have now, or Solum on this computer if the backup had that. One that stays on this computer now goes on doing so.
 - **Permissions** of agents, servers and skills: a refusal from before or after the backup stays, and what was allowed stays allowed only if it is in both. Anything else asks again. No screen shows them yet.
 - **Project profiles** that this workspace has, and the folders that they are for, stay as they are now. One that only the backup has comes back for no folder. The default profile is the one of now. No screen shows them yet either.
-- **What models have cost** since the backup still counts for your budget and limits.
+- **What models have cost** since the backup still counts for your budget and limits. What their programs have last reported about the limits of your accounts stays as it is known here.
 - **The folder for backups** and how many stay in it are the ones that are set now. So is their [encryption](#encrypted-backups).
 
 An app window that was open before the restore gets no answer for what it still shows (409) until it is refreshed.
@@ -98,7 +101,7 @@ Settings, Advanced, Backups says which of these were left out, so you can turn t
 
 ### Settings after a restore
 
-A restore is no new yes. What you have switched off or narrowed since the backup stays so, and the list after the restore names each such setting. Everything else, such as the look, the language, shortcuts and the search, comes back as it was.
+A restore is no new yes. What you have switched off or narrowed since the backup stays so, and the list after the restore names each such setting. Everything else, such as the look, the language, shortcuts and the search, comes back as it was, warnings before a limit too.
 
 | Setting | After a restore |
 | --- | --- |

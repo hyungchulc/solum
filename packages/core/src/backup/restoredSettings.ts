@@ -1,5 +1,6 @@
 import { existsSync } from "node:fs";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
+import type { McpAccount } from "../adapters/mcpAccounts.js";
 import { MCP_TOOL_MODES, type McpToolChoice, type McpToolMode } from "../adapters/mcpServers.js";
 import { DEFAULT_PROFILE_ID } from "../profiles/projectProfiles.js";
 import { DEFAULT_SOLUM_SETTINGS, OLD_SETTINGS, validateSettingsPatch } from "../settings/settings.js";
@@ -71,6 +72,8 @@ export const RESTORED: {
         pick: (now, backup) => Object.fromEntries([...new Set([...Object.keys(backup), ...Object.keys(now)])].map((id) => [id, least(now[id] ?? 0, backup[id] ?? 0)])),
         narrowest: Object.fromEntries(models.providerPriority.map((id) => [id, 1])),
       },
+      // A notice. It stops nothing and lets nothing through.
+      limitWarnings: "back", limitWarningPct: "back",
     },
     memory: {
       // One that this workspace does not have is taken out where the plugins are.
@@ -109,14 +112,19 @@ export const RESTORED: {
     "memory.connectedDirs": "narrower", "memory.plugins": "narrower", "memory.forestAgent": "narrower",
     // Closed, see `closeRestoredInbox`.
     "agentInbox.door": "narrower",
+    // The CLIs that new servers are meant for.
+    "extensions.choices": "narrower",
   },
   tables: {
     settings: "narrower",
     // No token is good, and no task is open. What agents have answered comes back.
     inbox_agents: "narrower", inbox_tasks: "narrower", inbox_claims: "back", inbox_notes: "back",
-    // Off, all of them.
+    // Off, all of them. The sign-in at an MCP server is the one of now, because the tokens are in no backup.
     channel_connections: "narrower", mcp_servers: "narrower",
-    scheduler_jobs: "narrower",
+    // The files of the CLIs stay as they are, so what Solum has written there stays as it is known now. An extension that only the backup has comes back into the list.
+    extensions: "narrower", extension_places: "narrower",
+    // A step is on only if it was on here, and only if it can do no more, see `restoredPipelines`. A run in the middle of the backup is over. What each step did comes back.
+    scheduler_jobs: "narrower", scheduler_pipelines: "narrower", scheduler_open_runs: "narrower", scheduler_run_steps: "back",
     // The model of a chat, and whether it stays on this computer.
     conversations: "narrower",
     // The window that recorded has to begin anew.
@@ -128,6 +136,8 @@ export const RESTORED: {
     project_profiles: "narrower", project_profile_folders: "now",
     // The calls of both, or a restore would give back the budget that was used up since.
     model_usage: "narrower",
+    // What the programs have reported last about the limits of the user's accounts. A report from the time of the backup says nothing about now.
+    model_limits: "now",
     // What the user has, and what was. Nothing in these lets Solum do anything.
     records: "back", record_changes: "back", record_links: "back", bookmarks: "back", dashboards: "back", attachments: "back", deleted_files: "back", trash: "back", trash_links: "back",
     saved_views: "back", saved_searches: "back", saved_search_hits: "back", search_docs: "back", search_index: "back", search_pending: "back", imported_notes: "back", conversation_turns: "back", harness_versions: "back",
@@ -143,6 +153,9 @@ export const NARROWED_SETTINGS = RULES.filter(([, rule]) => typeof rule === "obj
 const at = (settings: object, path: string) => path.split(".").reduce<unknown>((value, key) => (value as Record<string, unknown>)[key], settings);
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 const has = (sqlite: DatabaseSync, table: string) => !!sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = ?").get(table);
+
+/** As it is to be stored. */
+export const setText = (sqlite: DatabaseSync, key: string, text: string) => sqlite.prepare("INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at").run(key, text, new Date().toISOString());
 
 /** The settings as they count in a database that nobody has open. `values` has only what can be read, `rows` what is stored. */
 function read(sqlite: DatabaseSync) {
@@ -189,6 +202,8 @@ export function narrower(sqlite: DatabaseSync, before: string): NarrowerThanBack
     usageOfBoth(sqlite, old, writes);
     narrowerPermissions(sqlite, old, writes);
     narrowerProfiles(sqlite, old, writes);
+    extensionsOfBoth(sqlite, old, writes);
+    replaceRows(sqlite, old, "model_limits", rowsOf(old, "model_limits"), writes);
     return { settings: narrowerSettings(sqlite, old, writes), servers, chats, write: () => { for (const write of writes) write(); } };
   } finally {
     old.close();
@@ -207,7 +222,7 @@ function narrowerSettings(sqlite: DatabaseSync, old: DatabaseSync, writes: (() =
   const auto = ["models.providerPriority", "models.taskOverrides"].flatMap((path) => Object.values(readable(path)));
   if (now.values.get("models.routingMode") === "auto" && next.get("models.routingMode") === "manual" && !auto.includes(next.get("models.defaultProvider") as string)) next.set("models.defaultProvider", LOCAL);
 
-  const set = (key: string, text: string) => sqlite.prepare("INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at").run(key, text, new Date().toISOString());
+  const set = (key: string, text: string) => setText(sqlite, key, text);
   const remove = (key: string) => sqlite.prepare("DELETE FROM settings WHERE key = ?").run(key);
   const kept: string[] = [];
   for (const [path, rule] of RULES) {
@@ -235,11 +250,20 @@ function toolsOf(text: unknown): McpToolChoice[] {
   } catch { return []; }
 }
 
+/** Of a server that is not here: who it was, without the files that only another workspace can have. */
+function signedOut(text: unknown): string | null {
+  try {
+    const { file: _, next: __, ...account } = JSON.parse(text as string) as McpAccount & { file?: string; next?: string };
+    return JSON.stringify({ ...account, state: account.state === "in" ? "needed" : account.state });
+  } catch { return null; }
+}
+
 /** Every server is off until the user turns it on. Its tools then allow no more than here: the same tool of the same server, or it is off. */
 function narrowerServers(sqlite: DatabaseSync, old: DatabaseSync, writes: (() => void)[]): string[] {
   if (!has(sqlite, "mcp_servers")) return [];
-  const find = has(old, "mcp_servers") ? old.prepare("SELECT tools, offs FROM mcp_servers WHERE id = ? AND url IS ? AND command IS ?") : undefined;
-  return sqlite.prepare("SELECT id, name, url, command, enabled, tools, offs FROM mcp_servers ORDER BY name COLLATE NOCASE, id").all().flatMap((row) => {
+  const find = has(old, "mcp_servers") ? old.prepare("SELECT * FROM mcp_servers WHERE id = ? AND url IS ? AND command IS ?") : undefined;
+  if (!columnsOf(sqlite, "mcp_servers").has("account")) writes.push(() => sqlite.exec("ALTER TABLE mcp_servers ADD COLUMN account TEXT"));
+  return sqlite.prepare("SELECT * FROM mcp_servers ORDER BY name COLLATE NOCASE, id").all().flatMap((row) => {
     const was = find?.get(row.id!, row.url!, row.command!), allowed = toolsOf(was?.tools), backup = toolsOf(row.tools);
     const tools = backup.map((tool) => {
       const here = allowed.find(({ name, digest }) => name === tool.name && digest === tool.digest);
@@ -247,7 +271,9 @@ function narrowerServers(sqlite: DatabaseSync, old: DatabaseSync, writes: (() =>
     });
     // Above both, so that no yes from before counts for it.
     const offs = Math.max(row.offs as number, was?.offs as number ?? 0) + 1;
-    writes.push(() => sqlite.prepare("UPDATE mcp_servers SET enabled = 0, tools = ?, offs = ? WHERE id = ?").run(JSON.stringify(tools), offs, row.id!));
+    // The names of the files with the tokens change all the time, and signing out deletes them. So the one of the backup would end a sign-in that is good, or call one good that is over.
+    const account = was ? was.account ?? null : signedOut(row.account);
+    writes.push(() => sqlite.prepare("UPDATE mcp_servers SET enabled = 0, tools = ?, offs = ?, account = ? WHERE id = ?").run(JSON.stringify(tools), offs, account, row.id!));
     return row.enabled || !same(tools, backup) ? [row.name as string] : [];
   });
 }
@@ -268,6 +294,7 @@ function narrowerChats(sqlite: DatabaseSync, old: DatabaseSync, writes: (() => v
 }
 
 type Row = Record<string, SQLInputValue>;
+const columnsOf = (sqlite: DatabaseSync, table: string) => new Set(sqlite.prepare("SELECT name FROM pragma_table_info(?)").all(table).map(({ name }) => name as string));
 const rowsOf = (sqlite: DatabaseSync, table: string) => (has(sqlite, table) ? sqlite.prepare(`SELECT * FROM ${table}`).all() : []) as Row[];
 
 /** Puts these rows in the place of all in a table. The first of two with the same key counts. The table gets the form of now, also when the backup is from before there was one. */
@@ -277,7 +304,7 @@ function replaceRows(sqlite: DatabaseSync, old: DatabaseSync, table: string, row
   writes.push(() => {
     // Its indexes are made again when it is used.
     sqlite.exec(form ? `DROP TABLE IF EXISTS ${table}; ${form}` : `DELETE FROM ${table}`);
-    const known = new Set(sqlite.prepare("SELECT name FROM pragma_table_info(?)").all(table).map(({ name }) => name as string));
+    const known = columnsOf(sqlite, table);
     for (const row of rows) {
       const names = Object.keys(row).filter((name) => known.has(name));
       sqlite.prepare(`INSERT OR IGNORE INTO ${table} (${names.join(", ")}) VALUES (${names.map(() => "?").join(", ")})`).run(...names.map((name) => row[name]!));
@@ -304,4 +331,30 @@ function narrowerProfiles(sqlite: DatabaseSync, old: DatabaseSync, writes: (() =
   const now = rowsOf(old, "project_profiles"), known = new Set([DEFAULT_PROFILE_ID, ...now.map(({ id }) => id)]);
   replaceRows(sqlite, old, "project_profiles", [...now, ...rowsOf(sqlite, "project_profiles").filter(({ id }) => !known.has(id!))], writes);
   replaceRows(sqlite, old, "project_profile_folders", rowsOf(old, "project_profile_folders"), writes);
+}
+
+/**
+ * The catalog has the extensions of both, as they are here when they are in both. A restore touches no file of a CLI, so what Solum has
+ * written into those is what this workspace knows: also where one was added, taken out or released since. The servers of the chat
+ * come back with the backup, and so does which one of them an extension has made.
+ */
+function extensionsOfBoth(sqlite: DatabaseSync, old: DatabaseSync, writes: (() => void)[]): void {
+  const now = rowsOf(old, "extensions"), ids = new Set(now.map(({ id }) => id)), nameOf = ({ name }: Row) => String(name).toLowerCase(), names = new Set(now.map(nameOf));
+  // One with the name of another one of now was removed here and added anew.
+  const more = rowsOf(sqlite, "extensions").filter((row) => !ids.has(row.id!) && !names.has(nameOf(row))), back = new Set(more.map(({ id }) => id));
+  const inChat = ({ target }: Row) => target === "solum";
+  // The places after the extensions, because they go with them.
+  replaceRows(sqlite, old, "extensions", [...now, ...more], writes);
+  replaceRows(sqlite, old, "extension_places", [...rowsOf(old, "extension_places").filter((row) => !inChat(row)), ...rowsOf(sqlite, "extension_places").filter((row) => back.has(row.extension_id!) || inChat(row) && ids.has(row.extension_id!))], writes);
+
+  const chosen = (from: DatabaseSync) => {
+    const text = has(from, "settings") ? from.prepare("SELECT value FROM settings WHERE key = 'extensions.choices'").get()?.value as string | undefined : undefined;
+    if (text === undefined) return undefined;
+    try {
+      const { sync = true, out = [] } = JSON.parse(text) as { sync?: boolean; out?: string[] };
+      return { sync: sync === true, out: Array.isArray(out) ? out : [] };
+    } catch { return { sync: false, out: [] }; }
+  };
+  const here = chosen(old), then = chosen(sqlite);
+  if (here || then) writes.push(() => setText(sqlite, "extensions.choices", JSON.stringify({ sync: (here?.sync ?? true) && (then?.sync ?? true), out: [...new Set([...then?.out ?? [], ...here?.out ?? []])] })));
 }
