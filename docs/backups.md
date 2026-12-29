@@ -2,6 +2,8 @@
 
 Settings, Advanced, Backups. Solum does not send a backup anywhere. Unless you [encrypt your backups](#encrypted-backups), treat them like the workspace itself: anyone who can open the folder can read them.
 
+Keep the workspace (`solum.db` and its `-wal`/`-shm` files) on a local disk. Sync folders such as iCloud Drive, Dropbox, OneDrive and Google Drive, and network filesystems such as SMB/NFS/FUSE, can copy or lock the database and its sidecar files out of step and corrupt SQLite; Solum warns for sync folders and refuses a network filesystem unless `SOLUM_ALLOW_NETWORK_WORKSPACE=1` is set (see [security](security.md)). Backups are the supported way to keep a copy somewhere else: choose a folder outside the workspace, including on another disk or cloud backup service, in Advanced, Backups.
+
 ## What is in a backup
 
 A backup is a folder named `solum-backup-` and its date, in the folder that you chose.
