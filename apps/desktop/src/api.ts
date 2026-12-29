@@ -354,8 +354,9 @@ export const api = {
   security: (signal:AbortSignal) => request<Pick<Bootstrap,'audit'|'exclusionRules'>>('security','GET',undefined,signal),
   /** Without a model, solumd uses the default of the workspace as it is at that moment. */
   /** Without a conversation, solumd starts one. Otherwise its earlier messages go along. */
-  chat: (message:string,modelId:string|undefined,attachmentIds:string[],onDevice=false,conversationId?:string,/** The models that may search the web for it, and use the tools of the user. */ web?:string,tools?:string,/** The tools that were on when the user said so. */ toolsGrant?:string) =>
-    post<Reply|Waiting|Queued>('chat',{message,modelId,attachmentIds,onDevice,conversationId,web,tools,toolsGrant}),
+  chat: (message:string,modelId:string|undefined,attachmentIds:string[],onDevice=false,conversationId?:string,/** The models that may search the web for it, and use the tools of the user. */ web?:string,tools?:string,/** The tools that were on when the user said so. */ toolsGrant?:string,localSearchSessionId?:string) =>
+    localSearchSessionId!==undefined ? request<Reply|Waiting|Queued>('chat','POST',{message,modelId,attachmentIds,onDevice,conversationId,web,tools,toolsGrant,localSearchSessionId},undefined,ASKED)
+      : post<Reply|Waiting|Queued>('chat',{message,modelId,attachmentIds,onDevice,conversationId,web,tools,toolsGrant}),
   /** With `always`, the tool of this call needs no question from now on. `warned` says that the user has read what that means for one that acts. */
   decideCall: (call:string,approved:boolean,always?:{warned:boolean}) => post<Reply|Waiting>('chat/calls/'+id(call),{approved,...(always&&{always:true,...always})}),
   decideTurnCall: (call:string,approved:boolean,signal?:AbortSignal,always?:{warned:boolean}) => request<TurnReply|Waiting>('chat/calls/'+id(call),'POST',{approved,...(always&&{always:true,...always})},signal),

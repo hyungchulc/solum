@@ -43,7 +43,7 @@ import {
 } from "./validate.js";
 import { changeSafeMode, clearRecoveryLog, readRecovery } from "./recoveryRoutes.js";
 import { liveActivity } from "./activity.js";
-import { createLocalSearch, getLocalSearch, rememberLocalSearch, requireSearchWorkspace } from "./searchSession.js";
+import { createLocalSearch, getLocalSearch, rememberLocalSearch, requireSearchWorkspace, resolveComposerSearch, type VerifiedComposerSearch } from "./searchSession.js";
 
 export interface SolumContext {
   workspaceDir: string;
@@ -767,6 +767,8 @@ export interface Question {
   because?: string;
   /** Home requests only; channels/meeting answers do not use Home settings. */
   home?: HomePolicy;
+  /** In-memory verified local lookup attachment; never persisted or automatically used as a model prompt. */
+  localSearchSession?: VerifiedComposerSearch;
 }
 
 /** The default can have changed since the user allowed a model to search or to use tools. */
@@ -877,7 +879,7 @@ async function chat(call: RouteCall) {
   }
 }
 
-async function answerChatRequest({ ctx, body, signal, waiting, home }: RouteCall) {
+async function answerChatRequest({ ctx, body, signal, waiting, home, asked }: RouteCall) {
   requireHomePolicy(ctx.db,home);
   const conversationId = optString(body, "conversationId"), onDevice = home.localOnly || (optBoolean(body, "onDevice") ?? false);
   const tools = onDevice ? undefined : optString(body, "tools");
@@ -885,8 +887,11 @@ async function answerChatRequest({ ctx, body, signal, waiting, home }: RouteCall
   if (conversationId !== undefined) found(conversations.get(conversationId), "Chat");
   const files = attachmentsOf(ctx, optStrings(body, "attachmentIds") ?? []);
   const modelId = optString(body, "modelId") || undefined;
+  const message=reqString(body,"message"), sessionId=optString(body,"localSearchSessionId");
+  if(sessionId!==undefined&&!asked)throw new HttpError(403,"A local lookup attached to a chat requires an explicit app request.");
+  const localSearchSession=sessionId===undefined?undefined:await resolveComposerSearch(ctx,sessionId,message,signal);
   const question: ChatQuestion = {
-    message: reqString(body, "message"), modelId, chosen: chosenNow(ctx.db, modelId), onDevice, web: onDevice || !home.web ? undefined : optString(body, "web"), conversationId, files, home,
+    message, localSearchSession, modelId, chosen: chosenNow(ctx.db, modelId), onDevice, web: onDevice || !home.web ? undefined : optString(body, "web"), conversationId, files, home,
     history: conversationId === undefined ? [] : conversations.history(conversationId, onDevice),
     attached: await attachmentSnippets(ctx, files),
   };
