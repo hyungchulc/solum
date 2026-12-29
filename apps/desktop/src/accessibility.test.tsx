@@ -86,8 +86,7 @@ describe('automated accessibility check', () => {
       await settle()
       await expectNoViolations(page)
     }
-    // axe over ten views takes a few seconds; the 5s default timed out on a loaded CI runner.
-  }, 30_000)
+  })
 
   it('finds no violations in the Settings tabs and the Help window', async () => {
     render(<App />)
