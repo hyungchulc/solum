@@ -14,10 +14,11 @@ const v = t.vignette;
           <span class="vignette-time">{v.step1Time}</span>
         </div>
         <p class="vignette-msg">{v.step1Msg}</p>
-        <div class="vignette-input" aria-hidden="true">
-          <span class="vignette-caret"></span>
-          <span>{v.step1Placeholder}</span>
-        </div>
+        <ul class="vignette-todo">
+          {v.step1Items.map((it) => (
+            <li><span class="vignette-box" aria-hidden="true"></span><span>{it}</span></li>
+          ))}
+        </ul>
       </div>
       <p class="vignette-foot">{v.step1Foot}</p>
     </div>
@@ -48,7 +49,19 @@ const v = t.vignette;
         <div class="vignette-meta">
           <span class="vignette-badge">{v.step3Badge}</span>
         </div>
-        <p class="vignette-draft">{v.step3Draft}</p>
+        <ul class="vignette-done-list">
+          {v.step3Items.map((it) => (
+            <li>
+              <span class="vignette-check" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12.5 4.5 4.5L19 7.5" /></svg>
+              </span>
+              <span class="vignette-done-text">
+                <span>{it.text}</span>
+                <span class="vignette-done-by">{it.by}</span>
+              </span>
+            </li>
+          ))}
+        </ul>
       </div>
       <p class="vignette-foot">{v.step3Foot}</p>
     </div>

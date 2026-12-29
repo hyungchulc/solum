@@ -5,13 +5,14 @@ import { SITE_URL, OWNER_GITHUB } from "../site.config.mjs";
 export const GET: APIRoute = () => {
   const text = `# Solum
 
-> Solum is a local-first desktop AI workspace. It reads your current app's context via Accessibility, combines it with one local memory shared across Claude Code, Codex, Antigravity, and other AI agents, and drafts or acts right at your cursor.
+> Solum is a local-first desktop AI workspace. It sees what you are working on and knows you through one local memory shared across Claude Code, Codex, Antigravity, and other AI agents, including how you did past work, so your AI gets the work done without you explaining.
 
 Solum is proprietary software, not open source. It is free for individuals for personal, non-commercial use. Use by or on behalf of a company or organization requires a separate license; companies can use the contact form on the site or reach the owner on GitHub (${OWNER_GITHUB}).
 
 ## Key facts
 
-- Screen-aware Quick write: reads the current app's context via OS Accessibility, combines it with relevant entries from your local memory, and drafts or acts in place at your cursor without copy-pasting prompts.
+- Screen-aware and knows you: reads the current app's context via OS Accessibility and combines it with relevant entries from your local memory, so your AI agents carry out the work without you re-explaining.
+- Features include Quick write (drafts or acts right at your cursor), voice mode, a nightly memory tidy-up, and widgets.
 - Local-first shared memory: notes, tasks, meetings, chats, and memory are stored in a local workspace folder on the user's own computer. Claude Code, Codex, Antigravity, local Ollama models, and other compatible agents share one memory via Solum's local MCP server, with each entry tagged by the agent that wrote it.
 - Shared in plain sight: data stays on the device, and an in-app local log shows every outbound AI request, when it ran, which tool sent it, and what screen context or memory was included.
 - Platforms: macOS desktop beta ships first. Windows and Linux desktop builds, iOS and Android companion apps paired with your solumd, and end-to-end encrypted sync across your own devices are on the roadmap.

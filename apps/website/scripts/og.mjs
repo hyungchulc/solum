@@ -18,13 +18,13 @@ const copy = {
   en: {
     k: "Solum gets it",
     lines: ["Save your breath.", "It read the screen."],
-    sub: "Reads what is open, remembers across your AIs, drafts at your cursor.",
+    sub: "Sees your screen, knows you across every AI, gets the work done.",
     p: "macOS · Windows · Linux · iOS · Android",
   },
   ko: {
     k: "눈치 있는 AI, Solum",
     lines: ["설명은 됐어요.", "화면 봤으니까요."],
-    sub: "화면 보고, 기억하고, 커서 자리에 바로 써주는 Solum.",
+    sub: "화면을 보고, 모든 AI와 함께 기억하고, 설명 없이 일을 끝내요.",
     p: "macOS · Windows · Linux · iOS · Android",
   },
 };

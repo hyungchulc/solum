@@ -8,7 +8,7 @@ export const ko: Dict = {
   "otherLangName": "영어로 보기",
   "meta": {
     "title": "Solum | 설명은 됐어요. 화면 봤으니까요.",
-    "description": "지금 보고 있는 화면과 Claude Code, Codex, Antigravity 등 여러 AI의 기억을 하나로 이어 커서 자리에 바로 써드려요. 기억은 내 기기에, 개인 사용은 무료. macOS, Windows, Linux, iOS, Android 사전 신청 중.",
+    "description": "지금 보고 있는 화면과 Claude Code, Codex, Antigravity 등 여러 AI가 함께 쌓은 기억으로 나를 이미 알고, 설명 없이도 일을 알아서 끝내요. 기억은 내 기기에, 개인 사용은 무료. macOS, Windows, Linux, iOS, Android 사전 신청 중.",
     "privacyTitle": "내 기억은 내 곁에",
     "privacyDescription": "Solum이 내 기기에 보관하는 정보와 AI에 보내는 정보, 이 사이트가 저장하는 사전 신청 정보를 공개해요.",
     "licenseTitle": "개인은 무료",
@@ -16,7 +16,7 @@ export const ko: Dict = {
     "notFoundTitle": "이 페이지는 기억에 없네요",
     "ogAlt": "Solum. 설명은 됐어요. 화면 봤으니까요.",
     "ogTitle": "설명은 됐어요. 화면 봤으니까요.",
-    "ogDescription": "화면 보고, 기억하고, 커서 자리에 바로 써주는 Solum."
+    "ogDescription": "화면을 보고, 모든 AI가 함께 쌓은 기억으로 나를 알아요. 설명 없이도 일은 알아서 끝나요."
   },
   "nav": {
     "day": "어떻게 쓰나요",
@@ -33,10 +33,10 @@ export const ko: Dict = {
     "kicker": "눈치 있는 AI, Solum",
     "titleA": "설명은 됐어요.",
     "titleB": "화면 봤으니까요.",
-    "lead": "지금 뭘 하는지 화면을 보고 알아채요.\n쌓인 기억을 더해, 커서 자리에 바로 써드려요.",
+    "lead": "지금 뭘 하는지 화면을 보고, 모든 AI가 함께 쌓은 기억으로 나를 이미 알아요.\n설명하지 않아도, 쓰던 AI가 알아서 일을 끝내요.",
     "note": "사전 신청하면 출시 소식을 알려드려요. 첫 베타는 macOS, 이어서 Windows, Linux, iOS, Android 차례예요.",
     "compare": {
-      "aria": "Solum이 없으면 매번 설명하고 복사해 붙여넣어야 하지만, Solum이 있으면 화면과 기억을 알아서 읽고 커서 자리에 바로 써줘요.",
+      "aria": "Solum이 없으면 매번 설명하고 복사해 붙여넣어야 하지만, Solum이 있으면 화면과 기억을 알아서 읽고 설명 없이 일을 끝내요.",
       "beforeTag": "늘 하던 대로",
       "before": [
         {
@@ -57,48 +57,69 @@ export const ko: Dict = {
         }
       ],
       "afterTag": "Solum과 함께",
-      "afterBig": "“설명 안 해도\n알아서 써 뒀어요.”",
-      "afterNote": "열린 화면을 보고, 쌓인 기억을 더해, 커서 자리에 바로."
+      "afterBig": "“설명 안 해도\n벌써 끝내 뒀어요.”",
+      "afterNote": "열린 화면을 보고, 모든 AI가 쌓은 기억으로 나를 알고, 알아서 끝내요."
     },
     "cta": "베타 소식 먼저 받기",
     "secondary": "얼마나 눈치 빠른지 보기",
     "devices": "macOS · Windows · Linux · iOS · Android"
   },
   "vignette": {
-    "label": "화면에서 답장까지",
-    "title": "메일만 열었을 뿐인데.\n답장이 나와 있어요.",
-    "lead": "지금 보고 있는 화면과 여러 AI가 남긴 기억을 합쳐, 커서 자리에 먼저 써드려요.",
-    "aria": "열린 메일을 보고 Solum이 Claude Code, Codex, Antigravity의 기억을 모아 답장 초안을 커서 자리에 바로 채워두는 3단계 예시.",
-    "step1Tag": "01 · 열린 화면",
-    "step1From": "지윤 · 오픈 일정",
-    "step1Time": "오후 5:52",
-    "step1Msg": "“지난번에 말씀하신 오픈 일정, 목요일 확정일까요? 결제 오류도 해결됐는지 궁금해요.”",
-    "step1Placeholder": "답장 입력…",
-    "step1Foot": "오후 5시 52분. 하필 지금.",
-    "step2Tag": "02 · Solum이 알아채요",
+    "label": "화면에서 끝난 일까지",
+    "title": "할 일 목록만 열었을 뿐인데.\n일은 벌써 끝나 있어요.",
+    "lead": "지금 하는 일을 화면에서 알아보고, 여러 AI가 함께 쌓은 기억으로 나를 이미 알아요. 설명하지 않아도 쓰던 AI가 이어서 끝내요.",
+    "aria": "오픈 준비 할 일 목록을 열자 Solum이 Claude Code, Codex, Antigravity가 남긴 기억과 지난번 일하는 방식을 떠올리고, AI들이 설명 없이 남은 일을 끝내는 3단계 예시.",
+    "step1Tag": "01 · 지금 하는 일",
+    "step1From": "할 일 · 목요일 오픈 준비",
+    "step1Time": "오전 9:10",
+    "step1Msg": "월요일 아침. 금요일에 멈춘 자리에서 다시 시작해요.",
+    "step1Items": [
+      "결제 오류 수정 확인",
+      "첫 화면 최종안 정리",
+      "지윤에게 오픈 일정 답장"
+    ],
+    "step1Foot": "뭘 해야 하는지는 아직 말 안 했어요.",
+    "step2Tag": "02 · Solum은 이미 알아요",
     "step2ScreenLabel": "지금 화면",
-    "step2ScreenText": "오픈 일정·결제 오류 문의 메일",
+    "step2ScreenText": "목요일 오픈 준비 목록",
     "step2Memories": [
       {
         "agent": "Claude Code",
-        "text": "오픈 일정 목요일 확정"
+        "text": "오픈 일정 목요일로 확정"
       },
       {
         "agent": "Codex",
-        "text": "결제 오류 수정 완료"
+        "text": "결제 오류 금요일에 수정 완료"
       },
       {
         "agent": "Antigravity",
         "text": "첫 화면 B안으로 확정"
+      },
+      {
+        "agent": "지난번 방식",
+        "text": "일정 답장은 결론부터, 짧게"
       }
     ],
-    "step2Foot": "따로 설명하거나 붙여넣지 않았어요.",
-    "step3Tag": "03 · 커서 자리에 바로",
-    "step3Badge": "전송 전 초안",
-    "step3Draft": "“네, 목요일 오픈으로 확정했어요. 말씀 주신 결제 오류도 수정해서 함께 나갑니다.”",
-    "step3Foot": "읽어보고, 보내기만 하면 끝.",
-    "sharedLabel": "이번 초안에 AI와 공유된 내용",
-    "sharedDetail": "열린 메일 1통, 관련 기억 2개",
+    "step2Foot": "어느 AI가 남긴 기억이든, 하던 방식까지 기억해요.",
+    "step3Tag": "03 · 설명 없이, 끝",
+    "step3Badge": "쓰던 AI가 끝냈어요",
+    "step3Items": [
+      {
+        "text": "결제 오류 수정 확인 완료",
+        "by": "Codex"
+      },
+      {
+        "text": "첫 화면 B안으로 정리 완료",
+        "by": "Antigravity"
+      },
+      {
+        "text": "지윤에게 오픈 일정 답장까지 정리",
+        "by": "Claude Code"
+      }
+    ],
+    "step3Foot": "나는 확인하고 넘어가기만 하면 돼요.",
+    "sharedLabel": "이번 일에 AI와 공유된 내용",
+    "sharedDetail": "열린 할 일 목록 1개, 관련 기억 3개",
     "sharedLink": "항상 직접 확인해요"
   },
   "pain": {
@@ -124,7 +145,7 @@ export const ko: Dict = {
   },
   "moments": {
     "label": "일상에서",
-    "title": "말 꺼내기 전에, 이미 준비돼 있어요.",
+    "title": "말 꺼내기 전에, 이미 알고 있어요.",
     "items": [
       {
         "time": "월요일 아침 9시",
@@ -139,10 +160,41 @@ export const ko: Dict = {
         "body": "Claude Code가 정한 일을 Codex와 Antigravity도 바로 알아요."
       },
       {
-        "time": "쓰던 자리 그대로",
+        "time": "하던 방식 그대로",
         "icon": "evening",
-        "title": "채팅창으로 옮겨 다니지 마세요.",
-        "body": "내 말투와 맥락 그대로, 커서 자리에 초안이 놓여요."
+        "title": "지난번에 어떻게 했더라?",
+        "body": "전에 이렇게 해서 끝냈다는 기록까지 기억해요. 다음에도 그 방식대로 이어가요."
+      }
+    ]
+  },
+  "features": {
+    "label": "기능",
+    "title": "편한 기능도 더 있어요.",
+    "items": [
+      {
+        "icon": "memory",
+        "title": "모든 AI, 하나의 기억",
+        "body": "Claude Code든 Codex든, 같은 기억을 읽고 써요."
+      },
+      {
+        "icon": "cursor",
+        "title": "커서 자리에 바로 쓰기",
+        "body": "쓰던 창을 떠나지 않고, 커서 자리에서 바로 초안을 받아요."
+      },
+      {
+        "icon": "voice",
+        "title": "음성 모드",
+        "body": "키보드 대신 말로 툭 던지면, 하던 일을 그대로 이어가요."
+      },
+      {
+        "icon": "night",
+        "title": "밤사이 기억 정리",
+        "body": "자는 동안 쌓인 기억을 가지런히 정리해 둬요."
+      },
+      {
+        "icon": "widget",
+        "title": "위젯",
+        "body": "폰 홈 화면에서도 기억과 할 일을 바로 봐요."
       }
     ]
   },
@@ -269,7 +321,7 @@ export const ko: Dict = {
     "note": "이메일 한 줄이면 끝. 내 기기가 열리면 먼저 알려드릴게요."
   },
   "footer": {
-    "tagline": "화면 보고, 기억하고, 커서 자리에 바로.",
+    "tagline": "화면을 보고, 모든 AI와 기억하고, 알아서 끝내요.",
     "privacy": "개인정보",
     "license": "라이선스",
     "github": "GitHub"

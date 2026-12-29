@@ -6,7 +6,7 @@ export const en = {
   "otherLangName": "Switch to Korean",
   "meta": {
     "title": "Solum | Save Your Breath. It Read the Screen.",
-    "description": "Solum reads what is on your screen, shares one local memory across Claude Code, Codex, Antigravity, and other AI agents, and drafts right at your cursor. Free for personal use. Join the waitlist for macOS, Windows, Linux, iOS, or Android.",
+    "description": "Solum sees what is on your screen and knows you through one local memory shared across Claude Code, Codex, Antigravity, and other AI agents, so your AI gets the work done without the explanation. Free for personal use. Join the waitlist for macOS, Windows, Linux, iOS, or Android.",
     "privacyTitle": "Your memories stay yours",
     "privacyDescription": "See what Solum keeps on your device, what it shares with AI services, and what this site stores when you join the waitlist.",
     "licenseTitle": "Free for personal use",
@@ -14,7 +14,7 @@ export const en = {
     "notFoundTitle": "No memory of this page",
     "ogAlt": "Solum. Save your breath. It read the screen.",
     "ogTitle": "Save your breath. It read the screen.",
-    "ogDescription": "Reads what is open, remembers across your AIs, and drafts right at your cursor."
+    "ogDescription": "Sees your screen, knows you across every AI, and gets the work done without the explanation."
   },
   "nav": {
     "day": "How it works",
@@ -31,10 +31,10 @@ export const en = {
     "kicker": "Solum gets it",
     "titleA": "Save your breath.",
     "titleB": "It read the screen.",
-    "lead": "Solum sees what you’re working on and remembers what came before.\nThen it drafts the next step, right at your cursor.",
+    "lead": "Solum sees what you’re working on, and every AI you use shares one memory of you.\nSo it already knows you, and your AI gets the work done.",
     "note": "We’ll email you when Solum opens on your devices. First beta on macOS, with Windows, Linux, iOS, and Android coming.",
     "compare": {
-      "aria": "Without Solum, you keep explaining yourself to every AI. With Solum, it reads your screen, pulls shared memory, and drafts in place.",
+      "aria": "Without Solum, you keep explaining yourself to every AI. With Solum, it reads your screen, knows you from shared memory, and gets the work done.",
       "beforeTag": "The usual",
       "before": [
         {
@@ -55,27 +55,31 @@ export const en = {
         }
       ],
       "afterTag": "With Solum",
-      "afterBig": "“Already caught up.\nDraft’s at your cursor.”",
-      "afterNote": "Reads what’s open, pulls shared memory, and writes in place."
+      "afterBig": "“Already caught up.\nAlready handled.”",
+      "afterNote": "Reads what’s open, knows you from every AI’s memory, and gets it done."
     },
     "cta": "Get on the list",
     "secondary": "Watch it catch on",
     "devices": "macOS · Windows · Linux · iOS · Android"
   },
   "vignette": {
-    "label": "From screen to draft",
-    "title": "You opened an email.\nThat was the prompt.",
-    "lead": "Solum reads the app you’re in, connects what your AIs already know, and puts the draft right where you’re typing.",
-    "aria": "Three-step sequence showing an open email, Solum connecting screen context with memories from Claude Code, Codex, and Antigravity, and a ready draft in the reply box.",
-    "step1Tag": "01 · On screen",
-    "step1From": "Dana · Launch timing",
-    "step1Time": "5:52 pm",
-    "step1Msg": "“Are we still on for Thursday’s launch? And did the checkout bug get fixed?”",
-    "step1Placeholder": "Reply…",
-    "step1Foot": "5:52 pm. Naturally.",
-    "step2Tag": "02 · Solum catches on",
-    "step2ScreenLabel": "Open screen",
-    "step2ScreenText": "Launch date & checkout question",
+    "label": "From screen to done",
+    "title": "You opened your to-do list.\nThe work was already done.",
+    "lead": "Solum sees what you’re working on and knows you from the memory all your AIs share, including how you did it last time. Then your AI finishes the job without a briefing.",
+    "aria": "Three-step sequence: a launch to-do list is open, Solum recalls memories left by Claude Code, Codex, and Antigravity plus how the work was done before, and the AIs finish the remaining tasks without explanation.",
+    "step1Tag": "01 · What you’re doing",
+    "step1From": "To-do · Thursday launch",
+    "step1Time": "9:10 am",
+    "step1Msg": "Monday morning. Picking up where Friday stopped.",
+    "step1Items": [
+      "Confirm the checkout fix",
+      "Finalize the homepage",
+      "Reply to Dana about launch day"
+    ],
+    "step1Foot": "You haven’t said a word yet.",
+    "step2Tag": "02 · Solum already knows",
+    "step2ScreenLabel": "On screen",
+    "step2ScreenText": "Thursday launch checklist",
     "step2Memories": [
       {
         "agent": "Claude Code",
@@ -83,20 +87,37 @@ export const en = {
       },
       {
         "agent": "Codex",
-        "text": "Checkout bug fixed"
+        "text": "Checkout bug fixed on Friday"
       },
       {
         "agent": "Antigravity",
         "text": "Homepage locked on v2"
+      },
+      {
+        "agent": "Last time",
+        "text": "Launch replies: answer first, keep it short"
       }
     ],
-    "step2Foot": "No prompt. No copy-paste.",
-    "step3Tag": "03 · Ready at your cursor",
-    "step3Badge": "Draft · Unsent",
-    "step3Draft": "“Hi Dana, yes — Thursday’s a go. Checkout is fixed too, and it’s in the launch.”",
-    "step3Foot": "Give it a read. Hit send.",
-    "sharedLabel": "Shared with AI for this draft",
-    "sharedDetail": "1 open email, 2 memories",
+    "step2Foot": "Whoever wrote it down, it remembers how you work.",
+    "step3Tag": "03 · Done, no briefing",
+    "step3Badge": "Your AIs handled it",
+    "step3Items": [
+      {
+        "text": "Checkout fix confirmed",
+        "by": "Codex"
+      },
+      {
+        "text": "Homepage finalized on v2",
+        "by": "Antigravity"
+      },
+      {
+        "text": "Dana’s launch question, answered first",
+        "by": "Claude Code"
+      }
+    ],
+    "step3Foot": "You just look it over and move on.",
+    "sharedLabel": "Shared with AI for this work",
+    "sharedDetail": "1 open to-do list, 3 memories",
     "sharedLink": "Always visible"
   },
   "pain": {
@@ -122,7 +143,7 @@ export const en = {
   },
   "moments": {
     "label": "In your day",
-    "title": "Ready before you start typing.",
+    "title": "It knows before you say a word.",
     "items": [
       {
         "time": "Monday, 9:00 am",
@@ -137,10 +158,41 @@ export const en = {
         "body": "What Claude Code decided, Codex and Antigravity already know."
       },
       {
-        "time": "In place",
+        "time": "The way you work",
         "icon": "evening",
-        "title": "Skip the chat window.",
-        "body": "Your tone and context, drafted right at your cursor."
+        "title": "How did we do this last time?",
+        "body": "It remembers how past work got done, and picks up the same way next time."
+      }
+    ]
+  },
+  "features": {
+    "label": "Features",
+    "title": "And it does a few more tricks.",
+    "items": [
+      {
+        "icon": "memory",
+        "title": "One memory, every AI",
+        "body": "Claude Code, Codex, and the rest read and write the same memory."
+      },
+      {
+        "icon": "cursor",
+        "title": "Quick write",
+        "body": "Need a draft? Get it right at your cursor, without leaving the window."
+      },
+      {
+        "icon": "voice",
+        "title": "Voice mode",
+        "body": "Say it out loud. It gets what you mean."
+      },
+      {
+        "icon": "night",
+        "title": "Nightly tidy-up",
+        "body": "While you sleep, your memory gets sorted and cleaned up."
+      },
+      {
+        "icon": "widget",
+        "title": "Widgets",
+        "body": "Your memory and to-dos, right on your phone’s home screen."
       }
     ]
   },
@@ -267,7 +319,7 @@ export const en = {
     "note": "Just leave your email. No life story required."
   },
   "footer": {
-    "tagline": "Reads the screen. Remembers across your AIs.",
+    "tagline": "Reads the screen. Knows you across your AIs. Gets it done.",
     "privacy": "Privacy",
     "license": "License",
     "github": "GitHub"
