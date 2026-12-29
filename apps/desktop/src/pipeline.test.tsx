@@ -134,8 +134,8 @@ it('says why a step cannot go somewhere, and changes nothing then', async () => 
   expect((await screen.findByRole('alert')).textContent).toBe('"Leave out repeated lines" works with what "Collect daily notes" reads. So "Collect daily notes" has to be on and come first.')
   expect([names(), (await stored()).version]).toEqual([DEFAULT, 1])
   act(() => initializeI18n().setPreference('ko'))
-  fireEvent.click(screen.getByRole('switch', { name: '일일 노트 모으기 실행' }))
-  await waitFor(() => expect(screen.getByRole('alert').textContent).toMatch(/^‘반복되는 줄 빼기’ 단계는 ‘일일 노트 모으기’ 단계가 읽은 내용으로/))
+  fireEvent.click(screen.getByRole('switch', { name: '일일 메모 모으기 실행' }))
+  await waitFor(() => expect(screen.getByRole('alert').textContent).toMatch(/^‘반복되는 줄 빼기’ 단계는 ‘일일 메모 모으기’ 단계가 읽은 내용으로/))
 }, 30_000)
 
 it('never writes over what another window has changed, and keeps what the user is writing', async () => {
