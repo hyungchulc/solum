@@ -10,7 +10,7 @@ A backup is a folder named `solum-backup-` and its date, in the folder that you 
 
 | In it | Not in it |
 | --- | --- |
-| `solum.db`: records, trash, history, chats, rules, settings, job runs, usage, audit log | Passwords of connected messengers and secrets of MCP servers (`credentials*` files and the OS keychain / Secret Service items), secrets and sign-ins of MCP servers (`credentials-mcp/`) |
+| `solum.db`: records, trash, history, chats, rules, settings, job runs, usage, audit log | Passwords of connected messengers and secrets of MCP servers (`credentials*` files and the OS keychain / Secret Service items), secrets and sign-ins of MCP servers (`credentials-mcp/`), the key of a [sync folder](sync.md) (`credentials-sync/`) |
 | `uploads/`: the files that the database lists | Files in `uploads/` that nothing lists |
 | `memory-forest/`, `llm-wiki/`, `memory-plugins/`: memory in the workspace | Memory folders elsewhere and the code of plugins. `manifest.json` says where they are. Back them up on their own |
 | The list of extensions with the files of the skills, in `solum.db` | Copies of the settings files of CLIs (`config-copies/`) and of skills that others had made (`skill-copies/`) |
@@ -20,7 +20,9 @@ The database is copied with `VACUUM INTO`, so it is right even while Solum write
 
 A file that the database lists and the disk does not have, and a link inside one of the folders, cannot be copied. (The folders themselves may be links. What they lead to is copied.) Such a backup is still made, and says "Not complete" with the path of each in the list, after a check, and before a restore.
 
-"Back up on a schedule" turns on the job "Workspace Backup". Its time can be changed in the Scheduler. It keeps the number of backups that you set. Before it removes older ones, it checks the newest. When that is damaged or has gaps, it also keeps the newest one that is complete and undamaged, however old it is. It never deletes a damaged one, the ones that you made yourself, those of another workspace, or anything else in the folder.
+What Finder and Explorer leave in a folder that you look at (`.DS_Store`, `desktop.ini`, `Thumbs.db`), and the `._name` that macOS puts beside a file `name` on a drive such as exFAT or a network share, is no part of a backup. It is not copied, and it does not make a backup count as damaged or changed.
+
+"Back up on a schedule" turns on the job "Workspace Backup". Its time can be changed in the Scheduler. A backup can also be a step of the nightly run, with or without that job. Permissions shows both as one, and taking it back there switches both off. It keeps the number of backups that you set. Before it removes older ones, it checks the newest. When that is damaged or has gaps, it also keeps the newest one that is complete and undamaged, however old it is. It never deletes a damaged one, the ones that you made yourself, those of another workspace, or anything else in the folder.
 
 When the folder is not there, such as on a disk that is not connected, no backup is made and the job fails. Solum tells you so.
 
@@ -89,12 +91,16 @@ Some things are changed on purpose:
 - **Steps of the nightly run are on only if this workspace had the same step on**, a prompt with the same words for the same model. The settings come back with the backup, so a step is also off when they let it do more than this workspace allowed just before: a prompt for Auto when its list or the choice for that kind of message names another model, or a limit of tokens is higher or gone, any prompt that may leave this computer when the budget is higher or gone, and a step that removes things when it would remove newer ones. Another order of the list is no reason. A setting that cannot be read is one. A pass that keeps a Memory Forest is always off, because Solum is an agent there only after a new yes. The Backups panel names the steps that are off.
 - **The inbox for agents is closed**, no agent has a good token, and tasks that were open in the backup are cancelled, because they can have been done since. Open the inbox again and make new tokens.
 - **On a server with a team**, somebody reads only what both the backup and the workspace of before let them read, or everybody is switched off when that cannot be told: [team access](team-access.md#export-removal-and-restore).
+- **No device is paired**, and the port for devices is closed, because one of then can be lost by now. Pair them again.
+- **App plugins** are all off, and each needs another look before it can be on. What they have stored is in the backup, their folders are not.
 - **Memory plugins** start only when this workspace already had the same plugin from the same folder. A plugin is a program, and a backup from someone else must not start one.
 - **Memory folders elsewhere** are connected only when this workspace already had the same folder connected.
 - **Chats go to no Memory Forest** until you set that up again under Memory.
 - **Extensions** are in the list again, and Solum shows which ones the CLIs do not have or have in another way. It writes nothing into a CLI until you ask for it.
 - **Jobs** are on only when they were on in this workspace too.
 - **The folder for backups**, how many scheduled ones stay in it, and their [encryption](#encrypted-backups) are what is set now.
+
+[Sync](sync.md) is off after a restore. When you join the folder again, what is newer there counts.
 
 An app window that was open before the restore gets no answer for what it still shows (409) until it is refreshed.
 

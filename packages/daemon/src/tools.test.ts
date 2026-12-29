@@ -206,3 +206,20 @@ it("ends a waiting chat when its tool question expires, without leaving it on th
     spy.mockRestore();
   }
 });
+
+it("gives a tool the real values in private mode, and the model elsewhere none of them", async () => {
+  writeFileSync(join(dir, "claude"), `#!${process.execPath}
+    const fs = require("node:fs"), input = fs.readFileSync(0, "utf8"), plans = input.includes("The tools, as JSON"), used = input.includes("The calls until now"); fs.appendFileSync(${JSON.stringify(join(dir, "got"))}, input + process.argv.join(" "));
+    console.log(JSON.stringify({ type: "result", is_error: false, result: plans ? used ? '{"done":true}' : '{"call":{"tool":"s1.send","input":{"to":"[EMAIL_1]"}}}' : "Sent to [EMAIL_1] for [PERSON_1]." }));`);
+  chmodSync(join(dir, "claude"), 0o755);
+  const { id, tools: [send] } = await add(true);
+  await call("PATCH", `/api/mcp/servers/${id}`, { tool: "send", digest: send!.digest, mode: "free" });
+  await call("PATCH", "/api/settings", { privacy: { privateMode: true, privateNames: ["Kim Fern"] } });
+  expect((await call("POST", "/api/chat", { message: "Tell Kim Fern at kim@example.com", modelId: "claude", tools: "claude", toolsGrant: (await grants()).chat })).data.reply).toBe("Sent to kim@example.com for Kim Fern.");
+  expect(log().join()).toContain('"to":"kim@example.com"'); expect(readFileSync(join(dir, "got"), "utf8")).not.toMatch(/kim@example|Kim Fern/);
+  const { entries } = (await call("GET", "/api/sent")).data as { entries: { usedFor: string; parts: { kind: string; kinds?: object }[] }[] };
+  expect(entries.filter(({ usedFor }) => usedFor !== "tool").every(({ parts }) => parts.at(-1)!.kind === "hidden")).toBe(true);
+
+  expect((await call("POST", "/api/private-mode/try", { text: "Kim Fern, 010-1234-5678" })).data).toEqual({ text: "[PERSON_1], [PHONE_1]", counts: { person: 1, phone: 1 } });
+  expect((await call("POST", "/api/private-mode/try", {})).status).toBe(400); expect((await call("GET", "/api/sent")).data.entries).toHaveLength(entries.length);
+});

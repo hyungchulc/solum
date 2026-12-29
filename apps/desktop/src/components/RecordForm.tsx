@@ -24,6 +24,12 @@ interface Props {
 type Seen=Required<Pick<UpdateRecordInput,RecordField>>
 /** As it is compared and sent. No date is null. */
 const seenOf=({title,type,body,status,priority,tags,properties,dueAt=null,startAt=null,endAt=null}:OneDbRecord|Seen):Seen=>({title,type,body,status,priority,tags,properties,dueAt,startAt,endAt})
+/** The same time so many days later. A date without a time stays one. */
+function later(value:string,days:number) {
+  const date=dateOf(value)
+  date.setDate(date.getDate()+days)
+  return value.length===10?dayKey(date):date.toISOString()
+}
 const pickFields=(from:Seen,names:RecordField[])=>Object.fromEntries(names.map(name=>[name,from[name]])) as UpdateRecordInput
 
 export function RecordForm(props:Props) {
@@ -44,6 +50,9 @@ function Form({record,records,flagDirectives,close,open,refresh,restart}:Props &
   /** Notes are shown as they look until the user wants to change them. */
   const [writing,setWriting]=useState(!record?.body)
   const [properties,setProperties]=useState(record?.properties??{})
+  /** What waits for the user to say whether the draft may go. */
+  const [leaving,setLeaving]=useState<{go:()=>void}>()
+  const before=useRef<Element|null>(null)
   const {run,busy,error,clear}=useAction(refresh)
   /** The record as the user has seen it here. A draft is what differs from it. A ticked box is in both. */
   const seen=useRef(record&&seenOf(record))
@@ -72,6 +81,15 @@ function Form({record,records,flagDirectives,close,open,refresh,restart}:Props &
     if(saved) seen.current={...base,body:next}
     else setBody(body)
   }
+  function change() {setChanged(true);setLeaving(undefined)}
+  /** Escape, which also ends the input of Korean or Japanese, must not take what was written with it. */
+  function leave(go=close) {
+    if(!changed) {go();return}
+    if(!leaving) before.current=document.activeElement
+    setDeleting(false);setLeaving({go})
+  }
+  function stay() {setLeaving(undefined);if(before.current instanceof HTMLElement) before.current.focus()}
+  const revert=(id:number)=>leave(async()=>{setLeaving(undefined);if(await run('revert',()=>api.revertRecord(record!.id,id))) close()})
   const initial=record?.type==='event'?record.startAt:record?.dueAt
   const initialDay=initial?dayKey(dateOf(initial)):''
   async function save(form:FormData) {
@@ -81,7 +99,8 @@ function Form({record,records,flagDirectives,close,open,refresh,restart}:Props &
     const common={title,type,priority:value('priority') as OneDbRecord['priority'],
       status:value('status') as RecordStatus,tags:[...new Set(value('tags').split(',').map(tag=>tag.trim()).filter(Boolean))]}
     const day=value('day')
-    const date=day===initialDay?initial:day||undefined
+    const days=day&&initialDay?Math.round((dateOf(day).getTime()-dateOf(initialDay).getTime())/86_400_000):0
+    const date=day===initialDay?initial:initial&&days?later(initial,days):day||undefined
     const isEvent=type==='event'
     if(!record||!seen.current) {
       if(await run('save',()=>api.create({...common,body,...(Object.keys(properties).length>0&&{properties}),provenance:'user_direct',...(isEvent?{startAt:date}:{dueAt:date})}))) close()
@@ -89,7 +108,7 @@ function Form({record,records,flagDirectives,close,open,refresh,restart}:Props &
     }
     const base=seen.current
     const next:Seen={...base,...common,body,properties,...(day!==initialDay||isEvent!==(record.type==='event')?isEvent
-      ?{startAt:date??null,endAt:null,dueAt:null}:{dueAt:date??null,...(record.type==='event'&&{startAt:null,endAt:null})}:{})}
+      ?{startAt:date??null,endAt:date&&base.endAt&&record.type==='event'?later(base.endAt,days):null,dueAt:null}:{dueAt:date??null,...(record.type==='event'&&{startAt:null,endAt:null})}:{})}
     // Only what was changed here. Everything else may have changed elsewhere since the form opened.
     const mine=(Object.keys(next) as RecordField[]).filter(name=>JSON.stringify(next[name])!==JSON.stringify(base[name]))
     if(!mine.length) {close();return}
@@ -102,11 +121,12 @@ function Form({record,records,flagDirectives,close,open,refresh,restart}:Props &
     })
     if(ok&&!other) close()
   }
-  return <Modal title={t(deleting?'Delete record?':record?'Edit record':'New Record')} close={close} busy={!!busy}>
-    {deleting&&record?<div className="space-y-5"><p>{t('Move “{title}” and its attachments to the trash? You can restore it there.',{title:record.title})}</p>
+  return <Modal title={t(deleting?'Delete record?':record?'Edit record':'New Record')} close={()=>leave()} busy={!!busy}>
+    {deleting&&record&&<div className="space-y-5"><p>{t('Move “{title}” and its attachments to the trash? You can restore it there.',{title:record.title})}</p>
       <div className="actions"><button className="btn" disabled={!!busy} onClick={()=>setDeleting(false)}>{t('Cancel')}</button>
         <button className="btn text-destructive" disabled={!!busy} onClick={async()=>{if(await run('delete',()=>api.remove(record.id))) close()}}>{t('Delete record')}</button></div>
-    </div>:<form className="space-y-4" onSubmit={e=>{e.preventDefault();void save(new FormData(e.currentTarget))}} onChange={e=>{if((e.target as unknown as HTMLInputElement).name) setChanged(true)}}>
+    </div>}
+    <form className="space-y-4" hidden={deleting} onSubmit={e=>{e.preventDefault();void save(new FormData(e.currentTarget))}} onChange={e=>{if((e.target as unknown as HTMLInputElement).name) change()}}>
       <label>{t('Title')}<input autoFocus required pattern=".*\S.*" className="field" name="title" defaultValue={record?.title} placeholder={t('Record title')}/></label>
       <div className="grid grid-cols-2 gap-4">
         <label>{t('Type')}<select className="field" name="type" value={type} onChange={e=>setType(e.target.value as RecordType)}>{types.map(item=><option key={item} value={item}>{t(recordTypes[item])}</option>)}</select></label>
@@ -117,24 +137,28 @@ function Form({record,records,flagDirectives,close,open,refresh,restart}:Props &
       <label>{t('Tags')}<input className="field" name="tags" placeholder={t('Separate with commas')} defaultValue={record?.tags.join(', ')}/></label>
       <div><div className="flex items-center justify-between mb-1.5"><span>{t('Notes')}</span>
         {!!body.trim()&&<button type="button" className="btn" disabled={!!busy} onClick={()=>setWriting(!writing)}>{writing?<><Eye/>{t('Show as it looks')}</>:<><Pencil/>{t('Edit notes')}</>}</button>}</div>
-        {writing?<NotesEditor value={body} change={text=>{setBody(text);setChanged(true)}} records={records} own={record?.id}/>
+        {writing?<NotesEditor value={body} change={text=>{setBody(text);change()}} records={records} own={record?.id}/>
           :<div className="card !p-3 max-h-80 overflow-y-auto"><Markdown text={body} note={{records,open:changed?undefined:open,tick:busy?undefined:(line,done)=>void tick(line,done)}}/></div>}</div>
       {flagDirectives&&record&&record.provenance!=='user_direct'&&<DirectiveWarning text={record.title+'\n'+body}/>}
       {record?.type==='capture'&&typeof properties.secretsRemoved==='number'&&<p className="muted">{t('Keys and passwords that were taken out before this was stored: {count}. Which ones is written nowhere.',{count:new Intl.NumberFormat(locale).format(properties.secretsRemoved)})}</p>}
-      <RecordProperties values={properties} change={values=>{setProperties(values);setChanged(true)}} records={records} fixed={record?.type==='capture'}/>
+      <RecordProperties values={properties} change={values=>{setProperties(values);change()}} records={records} fixed={record?.type==='capture'}/>
       {record?.attachments.map(a=><p key={a.id} className="muted break-all">{a.name}</p>)}
       {record&&<RecordLinks record={record} records={records} busy={!!busy} run={run} open={changed?undefined:open}/>}
       {conflict&&<div className="card !p-3 space-y-2"><p role="alert">{t('This record was changed elsewhere while it was open here. Nothing was saved. This is what is stored now:')}</p>
         <dl className="muted break-words whitespace-pre-wrap max-h-64 overflow-y-auto" tabIndex={0} aria-label={t('What is stored now')}>{conflict.names.map(name=><div key={name}><dt className="inline font-medium">{t(fields[name])}: </dt><dd className="inline">{fieldText(name,conflict.stored[name])}</dd></div>)}</dl>
         <button type="button" className="btn" disabled={!!busy} onClick={()=>{clear();restart(conflict.stored)}}>{t('Go on with what is stored')}</button></div>}
+      {leaving&&<div role="alertdialog" aria-label={t('What you changed here is not saved.')} className="warning rounded-lg p-3 space-y-2">
+        <p>{t('What you changed here is not saved.')}</p>
+        <div className="flex gap-2"><button type="button" className="btn" autoFocus onClick={stay}>{t('Keep writing')}</button>
+          <button type="button" className="btn text-destructive" disabled={!!busy} onClick={leaving.go}>{t('Discard')}</button></div></div>}
       <div className="actions">
         {record&&<button type="button" className="icon" aria-label={t('Delete record')} onClick={()=>setDeleting(true)}><Trash2/></button>}
         {record&&<button type="button" className="icon" aria-label={t('History')} aria-expanded={history} onClick={()=>setHistory(!history)}><History/></button>}
-        <button type="button" className="btn ml-auto" onClick={close} disabled={!!busy}>{t('Cancel')}</button>
+        <button type="button" className="btn ml-auto" onClick={()=>leave()} disabled={!!busy}>{t('Cancel')}</button>
         <button className="btn primary" disabled={!!busy}>{t(conflict&&changed?'Save mine anyway':record?'Save changes':'Create record')}</button>
       </div>
-    </form>}
-    {history&&!deleting&&record&&<div className="mt-4"><RecordHistory recordId={record.id} busy={!!busy} revert={async change=>{if(await run('revert',()=>api.revertRecord(record.id,change.id))) close()}}/></div>}
+    </form>
+    {history&&!deleting&&record&&<div className="mt-4"><RecordHistory recordId={record.id} busy={!!busy} revert={async({id})=>revert(id)}/></div>}
     {error&&<p role="alert">{error}</p>}
   </Modal>
 }

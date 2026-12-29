@@ -1,6 +1,6 @@
 import { posix } from "node:path";
 import type { MemoryHitScores, SolumSettings } from "../types.js";
-import { queryTerms, scorePages, terms, type SearchablePage } from "./ranking.js";
+import { countPages, queryTerms, scorePages, terms, type SearchablePage } from "./ranking.js";
 
 export interface RetrievalOptions {
   mode: SolumSettings["memory"]["retrievalMode"];
@@ -60,6 +60,8 @@ export async function retrieve<P extends SearchablePage>(
   { mode, weights, rerank, similar }: RetrievalOptions,
   limit: number,
 ): Promise<Retrieved<P>[]> {
+  // Here and not where they are used, because this can wait in between.
+  await countPages(pages.map(headingsOf));
   const { ranked, cite } = scorePages(query, pages);
   const keyword = relative(ranked.map(({ page, score }) => [page.path, score]));
   const similarities = (mode === "hybrid" || mode === "vector") ? await similar?.(query, pages) : undefined;
@@ -119,11 +121,18 @@ function aboveTypical(similarities: Map<string, Similarity>): Scores {
   return relative(related.map(([path, { similarity }]) => [path, Math.max(0, similarity - from)]));
 }
 
+const headings = new WeakMap<SearchablePage, SearchablePage>();
+
+/** The page with only its headings, one for each page, so that its words are counted once. */
+function headingsOf(page: SearchablePage): SearchablePage {
+  let found = headings.get(page);
+  if (!found) headings.set(page, found = { path: page.path, title: page.title, content: (page.content.match(/^#{1,6} .*$/gm) ?? []).join("\n") });
+  return found;
+}
+
 /** Finds pages by their names, folders and headings, then follows the links on them, two steps far. */
 function walk(query: string, pages: readonly SearchablePage[], start: Scores): Scores {
-  const outlines = pages.map(({ path, title, content }) =>
-    ({ path, title, content: (content.match(/^#{1,6} .*$/gm) ?? []).join("\n") }));
-  const scores = relative(scorePages(query, outlines).ranked.map(({ page, score }) => [page.path, score]));
+  const scores = relative(scorePages(query, pages.map(headingsOf)).ranked.map(({ page, score }) => [page.path, score]));
   const links = linksOf(pages);
   let from = new Map(scores);
   for (const [path, score] of start) from.set(path, Math.max(score, from.get(path) ?? 0));
@@ -154,7 +163,7 @@ function linksOf(pages: readonly SearchablePage[]): (path: string) => string[] {
   }
   return (path) => {
     const targets = new Set<string | undefined>();
-    for (const [, wiki, file] of (content.get(path) ?? "").matchAll(/\[\[([^\]|#\n]+)[^\]\n]*\]\]|\]\(<?([^)>#\n]+\.md)[^)\n]*\)/g)) {
+    for (const [, wiki, file] of (content.get(path) ?? "").matchAll(/\[\[([^\]|#\n]+?)(?:\\?[|#][^\]\n]*)?\]\]|\]\(<?([^)>#\n]+\.md)[^)\n]*\)/g)) {
       if (wiki !== undefined) targets.add(byName.get(key(wiki)));
       else targets.add(byName.get(key(posix.join(posix.dirname(path), decoded(file!)))));
     }
