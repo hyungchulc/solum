@@ -38,7 +38,23 @@ describe("redactOutbound", () => {
     );
   });
 
-  it("redacts only checksum-valid Korean resident registration numbers", () => {
+  it("finds a valid card window when an expiry or reference follows it, without swallowing the expiry", () => {
+    const text = "Card 4242 4242 4242 4242 12/30 and 4111 1111 1111 1111 09/28, then order 12345 4242 4242 4242 4242 shipped.";
+    const result = redactOutbound(text);
+    expect(result.text).toBe("Card [CARD_1] 12/30 and [CARD_2] 09/28, then order 12345 [CARD_1] shipped.");
+    expect(result.replacements.map((r) => [r.placeholder, r.value])).toEqual([
+      ["[CARD_1]", "4242 4242 4242 4242"],
+      ["[CARD_2]", "4111 1111 1111 1111"],
+    ]);
+    expect(restoreOutbound(result.text, result.replacements)).toBe(text);
+  });
+
+  it("reads cards and phone numbers separated by no-break and other Unicode spaces", () => {
+    const text = "Card 4242\u00A04242\u00A04242\u00A04242 and call 010\u00A01234\u00A05678 or +46\u00A073\u00A0968\u00A003\u00A095";
+    expect(redactOutbound(text).text).toBe("Card [CARD_1] and call [PHONE_1] or [PHONE_2]");
+  });
+
+  it("redacts a checksum-valid Korean resident number and leaves an unlabeled invalid one alone", () => {
     const text = "ID 900101-1234568 and wrong 900101-1234567; also 900101 1234568.";
     const result = redactOutbound(text);
     expect(result.text).toBe("ID [ID_1] and wrong 900101-1234567; also [ID_2].");
@@ -63,6 +79,17 @@ describe("redactOutbound", () => {
     ]);
   });
 
+  it("accepts a labelled modern resident number without the legacy checksum but rejects an impossible date", () => {
+    const text = "주민등록번호 050101-3234567 and unlabeled 050101-3234567; 주민번호 900101-1234567; 주민등록번호 900230-1234568";
+    const result = redactOutbound(text);
+    expect(result.text).toBe("주민등록번호 [ID_1] and unlabeled 050101-3234567; 주민번호 [ID_2]; 주민등록번호 900230-1234568");
+    expect(result.replacements.map((r) => r.value)).toEqual(["050101-3234567", "900101-1234567"]);
+  });
+
+  it("keeps RFC 5322 punctuation in the local part of an address", () => {
+    expect(redactOutbound("a!b@example.invalid and first.last+tag@sub.example.co.kr").text).toBe("[EMAIL_1] and [EMAIL_2]");
+  });
+
   it("lets the higher-priority kind win when two matches overlap", () => {
     const result = redactOutbound("dana@example.com and dana", { names: ["dana"] });
     expect(result.text).toBe("[EMAIL_1] and [PERSON_1]");
@@ -70,6 +97,14 @@ describe("redactOutbound", () => {
       { placeholder: "[EMAIL_1]", kind: "email", value: "dana@example.com" },
       { placeholder: "[PERSON_1]", kind: "person", value: "dana" },
     ]);
+  });
+
+  it("covers an overlap as one span so no part of the longer match is left behind", () => {
+    const text = "password: 4242 4242 4242 4242";
+    const result = redactOutbound(text);
+    expect(result.text).toBe("password: [SECRET_1]");
+    expect(result.replacements).toEqual([{ placeholder: "[SECRET_1]", kind: "secret", value: "4242 4242 4242 4242" }]);
+    expect(restoreOutbound(result.text, result.replacements)).toBe(text);
   });
 
   it("uses the scrubSecrets spans for keys and labelled passwords", () => {
