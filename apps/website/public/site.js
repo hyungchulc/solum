@@ -1,0 +1,181 @@
+(function () {
+  var root = document.documentElement;
+
+  // Appearance toggle: light <-> dark, remembered on this device.
+  var toggle = document.querySelector("[data-theme-toggle]");
+  if (toggle) {
+    toggle.addEventListener("click", function () {
+      var current = root.getAttribute("data-theme");
+      if (!current) current = matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+      var next = current === "dark" ? "light" : "dark";
+      root.setAttribute("data-theme", next);
+      try { localStorage.setItem("solum_theme", next); } catch (e) {}
+    });
+  }
+
+  // Remember a language picked by hand, so "/" does not redirect again.
+  document.querySelectorAll("[data-set-lang]").forEach(function (a) {
+    a.addEventListener("click", function () {
+      var lang = a.getAttribute("data-set-lang");
+      document.cookie = "solum_lang=" + lang + "; Path=/; Max-Age=31536000; SameSite=Lax" + (location.protocol === "https:" ? "; Secure" : "");
+    });
+  });
+
+  // Gentle reveal on scroll.
+  var reveals = document.querySelectorAll(".reveal");
+  if ("IntersectionObserver" in window && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    var io = new IntersectionObserver(function (entries) {
+      entries.forEach(function (en) {
+        if (en.isIntersecting) { en.target.classList.add("in"); io.unobserve(en.target); }
+      });
+    }, { rootMargin: "0px 0px -8% 0px" });
+    reveals.forEach(function (el) { io.observe(el); });
+  } else {
+    reveals.forEach(function (el) { el.classList.add("in"); });
+  }
+
+  // Forms
+  var turnstileLoading = null;
+  function loadTurnstile() {
+    if (turnstileLoading) return turnstileLoading;
+    turnstileLoading = new Promise(function (resolve) {
+      window.__solumTurnstileReady = resolve;
+      var s = document.createElement("script");
+      s.src = "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit&onload=__solumTurnstileReady";
+      s.async = true;
+      s.defer = true;
+      document.head.appendChild(s);
+    });
+    return turnstileLoading;
+  }
+
+  function sourceTag() {
+    var p = new URLSearchParams(location.search);
+    return p.get("utm_source") || p.get("ref") || p.get("source") || "";
+  }
+
+  document.querySelectorAll("form[data-form]").forEach(function (form) {
+    var kind = form.getAttribute("data-form");
+    var id = form.id;
+    var status = document.querySelector('[data-status-for="' + id + '"]');
+    var holder = document.querySelector('[data-turnstile-for="' + id + '"]');
+    var siteKey = form.getAttribute("data-sitekey");
+    var widgetId = null;
+    var button = form.querySelector('button[type="submit"]');
+    var buttonText = button ? button.textContent : "";
+
+    function say(text, kindOf) {
+      if (!status) return;
+      status.textContent = text;
+      status.setAttribute("data-kind", kindOf || "");
+    }
+
+    function token() {
+      if (!siteKey) return Promise.resolve("");
+      return loadTurnstile().then(function () {
+        return new Promise(function (resolve) {
+          if (widgetId !== null) { try { window.turnstile.reset(widgetId); } catch (e) {} }
+          var dark = root.getAttribute("data-theme") === "dark" || (!root.getAttribute("data-theme") && matchMedia("(prefers-color-scheme: dark)").matches);
+          widgetId = window.turnstile.render(holder, {
+            sitekey: siteKey,
+            action: kind,
+            theme: dark ? "dark" : "light",
+            appearance: "interaction-only",
+            callback: function (t) { resolve(t); },
+            "error-callback": function () { resolve(""); },
+            "timeout-callback": function () { resolve(""); }
+          });
+          if (widgetId === undefined) resolve("");
+        });
+      });
+    }
+
+    // Render early so the invisible check is done by the time the visitor submits.
+    var early = null;
+    if (siteKey && holder) {
+      early = loadTurnstile().then(function () {
+        return new Promise(function (resolve) {
+          var dark = root.getAttribute("data-theme") === "dark" || (!root.getAttribute("data-theme") && matchMedia("(prefers-color-scheme: dark)").matches);
+          widgetId = window.turnstile.render(holder, {
+            sitekey: siteKey,
+            action: kind,
+            theme: dark ? "dark" : "light",
+            appearance: "interaction-only",
+            callback: function (t) { resolve(t); },
+            "error-callback": function () { resolve(""); }
+          });
+        });
+      });
+    }
+
+    form.addEventListener("submit", function (ev) {
+      ev.preventDefault();
+      var data = new FormData(form);
+      var payload = {};
+      data.forEach(function (v, k) { payload[k] = typeof v === "string" ? v : ""; });
+      payload.locale = document.documentElement.lang === "ko" ? "ko" : "en";
+      payload.referrer = document.referrer || "";
+      payload.source = sourceTag();
+
+      if (kind === "waitlist") {
+        var email = (payload.email || "").trim();
+        if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+          say(form.getAttribute("data-msg-invalid"), "error");
+          form.querySelector("input[type=email]").focus();
+          return;
+        }
+      }
+
+      if (button) { button.disabled = true; button.textContent = form.getAttribute("data-msg-sending") || buttonText; }
+      say("", "");
+
+      var getToken = early ? early.then(function (t) { if (t) { early = null; return t; } return token(); }) : token();
+      getToken
+        .then(function (t) {
+          payload.turnstileToken = t;
+          return fetch(form.action, {
+            method: "POST",
+            headers: { "content-type": "application/json", accept: "application/json" },
+            body: JSON.stringify(payload)
+          });
+        })
+        .then(function (res) {
+          return res.json().catch(function () { return {}; }).then(function (body) { return { res: res, body: body }; });
+        })
+        .then(function (r) {
+          var b = r.body || {};
+          if (r.res.ok && b.ok) {
+            if (kind === "waitlist") {
+              say(b.status === "already" ? form.getAttribute("data-msg-already") : form.getAttribute("data-msg-joined"), "ok");
+            } else {
+              say(form.getAttribute("data-msg-sent"), "ok");
+            }
+            form.reset();
+            return;
+          }
+          var err = b.error;
+          if (err === "invalid_email") say(form.getAttribute("data-msg-invalid"), "error");
+          else if (err === "invalid_fields") {
+            say(form.getAttribute("data-msg-invalid"), "error");
+            (b.fields || []).forEach(function (f) {
+              var el = form.querySelector('[name="' + f + '"]');
+              if (el) el.setAttribute("aria-invalid", "true");
+            });
+          }
+          else if (err === "verification_failed") say(form.getAttribute("data-msg-verify"), "error");
+          else if (r.res.status === 429 || err === "rate_limited") say(form.getAttribute("data-msg-limited"), "error");
+          else say(form.getAttribute("data-msg-error"), "error");
+        })
+        .catch(function () { say(form.getAttribute("data-msg-error"), "error"); })
+        .then(function () {
+          if (button) { button.disabled = false; button.textContent = buttonText; }
+          early = null;
+          if (widgetId !== null && window.turnstile) { try { window.turnstile.reset(widgetId); } catch (e) {} }
+        });
+    });
+
+    form.addEventListener("input", function (ev) {
+      if (ev.target && ev.target.removeAttribute) ev.target.removeAttribute("aria-invalid");
+    });
+  });
+})();

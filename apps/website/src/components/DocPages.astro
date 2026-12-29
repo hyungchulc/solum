@@ -1,0 +1,64 @@
+---
+import Base from "../layouts/Base.astro";
+import { dict, localePath, type Locale } from "../i18n";
+import { SITE_URL, OWNER_GITHUB } from "../site.config.mjs";
+
+interface Props { locale: Locale; page: "privacy" | "license" }
+const { locale, page } = Astro.props;
+const t = dict(locale);
+const path = `/${page}/`;
+const title = page === "privacy" ? t.meta.privacyTitle : t.meta.licenseTitle;
+const description = page === "privacy" ? t.meta.privacyDescription : t.meta.licenseDescription;
+const ids = ["computer", "ai", "reports", "website"];
+const jsonLd = [
+  {
+    "@context": "https://schema.org",
+    "@type": "BreadcrumbList",
+    itemListElement: [
+      { "@type": "ListItem", position: 1, name: "Solum", item: new URL(localePath(locale), SITE_URL).href },
+      { "@type": "ListItem", position: 2, name: title, item: new URL(localePath(locale, path), SITE_URL).href },
+    ],
+  },
+];
+---
+<Base locale={locale} path={path} title={title} description={description} jsonLd={jsonLd}>
+  {page === "privacy" ? (
+    <article class="doc wrap">
+      <div class="doc-grid">
+        <p class="label">{t.privacy.kicker}</p>
+        <div>
+          <h1>{t.privacy.title}</h1>
+          <p class="updated">{t.privacy.updated}</p>
+        </div>
+      </div>
+      {t.privacy.sections.map((s, i) => (
+        <section class="doc-section" id={ids[i]}>
+          <h2>{s.h}</h2>
+          <div>{s.p.map((p) => <p>{p}</p>)}</div>
+        </section>
+      ))}
+      <p style="margin-top:40px"><a href={OWNER_GITHUB} rel="noopener">{t.footer.github}</a></p>
+    </article>
+  ) : (
+    <article class="doc wrap">
+      <div class="doc-grid">
+        <p class="label">{t.license.kicker}</p>
+        <div>
+          <h1>{t.license.title}</h1>
+          <p class="lead">{t.license.lead}</p>
+        </div>
+      </div>
+      <section class="doc-section">
+        <span></span>
+        <dl class="license-rows">
+          {t.license.rows.map(([k, v]) => <div><dt>{k}</dt><dd>{v}</dd></div>)}
+        </dl>
+      </section>
+      <p style="margin-top:40px; max-width:40em; color: var(--label-secondary)">{t.license.contact}</p>
+      <p style="display:flex; gap:24px; flex-wrap:wrap">
+        <a class="arrow-link" href={`${localePath(locale)}#companies`}>{t.license.formLink}<span aria-hidden="true">→</span></a>
+        <a href={OWNER_GITHUB} rel="noopener">{t.footer.github}</a>
+      </p>
+    </article>
+  )}
+</Base>

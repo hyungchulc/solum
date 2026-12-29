@@ -1,0 +1,83 @@
+---
+import type { Dict } from "../i18n";
+interface Props { t: Dict }
+const { t } = Astro.props;
+
+// A hand-drawn-feeling cross-section of a memory forest: five inked trees,
+// one per layer, tallest at the top layer. Lines are deliberately a little
+// uneven. Each tree sways slightly from its base on hover.
+const trees = [
+  { x: 118, base: 92, h: 70, w: 30 },
+  { x: 214, base: 150, h: 60, w: 27 },
+  { x: 96, base: 208, h: 50, w: 24 },
+  { x: 226, base: 266, h: 42, w: 21 },
+  { x: 140, base: 324, h: 34, w: 18 },
+];
+
+function pine(x: number, base: number, h: number, w: number) {
+  const top = base - h;
+  const t1 = top + h * 0.38;
+  const t2 = top + h * 0.7;
+  return [
+    `M${x} ${top} C${x - w * 0.25} ${top + h * 0.18}, ${x - w * 0.55} ${t1 - 4}, ${x - w * 0.62} ${t1}`,
+    `C${x - w * 0.4} ${t1 + 2}, ${x - w * 0.8} ${t2 - 5}, ${x - w * 0.95} ${t2}`,
+    `C${x - w * 0.6} ${t2 + 2}, ${x - w * 1.05} ${base - 4}, ${x - w * 1.1} ${base}`,
+    `C${x - w * 0.4} ${base + 2.5}, ${x + w * 0.45} ${base - 1.5}, ${x + w * 1.08} ${base + 1}`,
+    `C${x + w * 1.0} ${base - 5}, ${x + w * 0.62} ${t2 + 1}, ${x + w * 0.92} ${t2 - 1}`,
+    `C${x + w * 0.75} ${t2 - 6}, ${x + w * 0.42} ${t1 + 1}, ${x + w * 0.6} ${t1 - 1}`,
+    `C${x + w * 0.5} ${t1 - 5}, ${x + w * 0.22} ${top + h * 0.16}, ${x} ${top} Z`,
+  ].join(" ");
+}
+---
+<figure class="forest reveal">
+  <svg viewBox="0 0 470 372" role="img" aria-label={t.memory.layersCaption}>
+    <g class="ground" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" fill="none" opacity="0.55">
+      {trees.map((tr, i) => (
+        <path d={`M24 ${tr.base + 3} C 110 ${tr.base + (i % 2 ? 1 : 4.5)}, 230 ${tr.base + (i % 2 ? 4 : 1.5)}, 446 ${tr.base + 2.5}`} />
+      ))}
+    </g>
+    {trees.map((tr, i) => (
+      <g class="tree" style={`--i:${i}`}>
+        <path d={pine(tr.x, tr.base, tr.h, tr.w)} fill="var(--forest)" fill-opacity={0.16 + i * 0.03} stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" />
+        <path d={`M${tr.x} ${tr.base} l0.5 9`} stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
+        <path d={`M${tr.x - 1} ${tr.base - tr.h * 0.45} q 3 8 -1 18`} stroke="currentColor" stroke-width="0.9" fill="none" opacity="0.5" />
+      </g>
+    ))}
+    <g class="labels" font-family="var(--font-sans)">
+      {t.memory.layers.map((layer, i) => (
+        <g transform={`translate(0 ${trees[i].base})`}>
+          <text x="262" y="-8" class="lid" font-size="12" fill="var(--label-tertiary)">{layer.id}</text>
+          <text x="282" y="-8" font-size="15" font-weight="580" fill="var(--label-primary)">{layer.name}</text>
+          <text x="262" y="12" font-size="12.5" fill="var(--label-secondary)">{layer.note}</text>
+        </g>
+      ))}
+    </g>
+    <!-- small sprouts and a mushroom, the cute part, kept quiet -->
+    <g stroke="var(--forest)" stroke-width="1.4" fill="none" stroke-linecap="round">
+      <path d="M52 330 c 0 -7 1 -10 1 -12 M53 322 c -4 -1 -6 -4 -5 -7 M53 323 c 4 -1 6 -3 6 -7" />
+      <path d="M420 150 c 0 -6 0 -9 1 -11 M421 143 c -3 -1 -5 -3 -4 -6 M421 144 c 3 -1 5 -3 5 -6" />
+    </g>
+    <g>
+      <path d="M396 322 c 0 -6 8 -6 8 0 z" fill="var(--forest)" fill-opacity="0.35" stroke="currentColor" stroke-width="1.2" />
+      <path d="M399 322 l0 6 M401.5 322 l0 6" stroke="currentColor" stroke-width="1.2" />
+    </g>
+  </svg>
+  <figcaption>{t.memory.layersCaption}</figcaption>
+</figure>
+
+<style>
+  .forest { color: var(--label-primary); }
+  .tree {
+    transform-box: fill-box;
+    transform-origin: 50% 100%;
+    transition: transform 200ms var(--ease);
+  }
+  .forest:hover .tree { animation: sway 1.6s var(--ease) infinite alternate; animation-delay: calc(var(--i) * -0.35s); }
+  @keyframes sway {
+    from { transform: rotate(-1.4deg); }
+    to { transform: rotate(1.4deg); }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .forest:hover .tree { animation: none; }
+  }
+</style>

@@ -1,0 +1,16 @@
+---
+import Base from "../layouts/Base.astro";
+import { en } from "../i18n/en";
+import { ko } from "../i18n/ko";
+---
+<Base locale="en" title={en.meta.notFoundTitle} noindex>
+  <article class="doc wrap">
+    <h1>{en.notFound.title}</h1>
+    <p class="lead">{en.notFound.body}</p>
+    <p><a href="/">{en.notFound.link}</a></p>
+    <div lang="ko" style="margin-top:48px">
+      <h2>{ko.notFound.title}</h2>
+      <p><a href="/ko/">{ko.notFound.link}</a></p>
+    </div>
+  </article>
+</Base>
