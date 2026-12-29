@@ -14,4 +14,5 @@ export { workspaceKey } from "./workspaceKey.js";
 export * from "./recordViews.js";
 export * from "./savedViews.js";
 export * from "./conversations.js";
+export * from "./taskRouting.js";
 
