@@ -201,7 +201,7 @@ function Add({state,done}:{state:SkillsState; done:(changed:Changed)=>void}) {
   if (wanted) return <div className="card"><Preview wanted={wanted} folders={state.folders} cancel={()=>{ setBack(true);setWanted(undefined) }} done={done}/></div>
   return <div className="space-y-3">
     <form className="flex gap-2 flex-wrap" onSubmit={event=>{ event.preventDefault(); void find() }}>
-      <input className="field flex-1 min-w-52" autoFocus={back} aria-label={t('Address on GitHub, or a folder on this computer')} placeholder="https://github.com/owner/skills" spellCheck={false} value={text} disabled={!!busy} onChange={event=>setText(event.target.value)}/>
+      <input className="field flex-1 min-w-52" autoFocus={back} aria-label={t('Address on GitHub, or a folder on this computer')} placeholder={'https://github.com/owner/skills'} spellCheck={false} value={text} disabled={!!busy} onChange={event=>setText(event.target.value)}/>
       <button className="btn" disabled={!!busy||!text.trim()}><Search/>{t(busy?'Looking…':'Continue')}</button></form>
     <p className="muted">{t('The address of a repository, of a folder in it or of a SKILL.md, or the whole path of a folder on this computer. Solum asks GitHub without a sign-in, so only for what is public. Nobody has checked what others publish there.')}</p>
     {error && <p role="alert">{error}</p>}
