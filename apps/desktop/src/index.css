@@ -265,7 +265,7 @@
   [data-macos-overlay="true"] .unified-toolbar[data-sidebar-hidden="true"] { padding-left: 88px; }
   .toolbar-heading { min-width: 0; flex: 1; display: flex; align-items: baseline; gap: 10px; }
   .toolbar-heading h1 { font: 600 calc(13.5px * var(--text-scale))/calc(18px * var(--text-scale)) var(--font-sans); letter-spacing: -0.016em; }
-  .toolbar-heading span { font: var(--type-caption); color: var(--label-tertiary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .toolbar-heading > span { font: var(--type-caption); color: var(--label-tertiary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .toolbar-actions { display: flex; align-items: center; gap: 6px; }
   .notices { position: relative; }
   .notice-count { position: absolute; top: -2px; inset-inline-end: -4px; min-width: 15px; padding: 0 4px; border-radius: 99px; background: var(--accent); color: var(--accent-contrast); font-size: calc(10px * var(--text-scale)); line-height: 15px; text-align: center; font-variant-numeric: tabular-nums; }
@@ -469,7 +469,7 @@
   .search-filters { grid-template-columns: repeat(2,minmax(0,1fr)); }
   .sidebar { position: absolute; inset-block: var(--toolbar-height) 0; inset-inline-start: 0; inset-inline-end: auto; z-index: 21; box-shadow: calc(8px * var(--panel-shadow-direction)) 0 32px var(--shadow-color); }
   .unified-toolbar { gap: 8px; }
-  .toolbar-heading span { display: none; }
+  .toolbar-heading > span { display: none; }
   .page, .compose-area, .chat-thread-inner { padding: 16px; }
   .home-actions, .view-actions { padding-inline-end: 16px; }
   .metric-grid { grid-template-columns: 1fr; }
@@ -857,3 +857,12 @@ dialog.timeline { width: 100vw; max-width: none; height: 100dvh; max-height: non
 .pipeline-text { max-height: 320px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; padding: 8px 10px; border-radius: var(--radius-control); background: var(--fill-subtle); font: var(--type-callout); }
 .pipeline-text.line-clamp-3 { padding-block: 0; border-block: 8px solid transparent; background-clip: border-box; }
 .pipeline-list { margin-block-start: 6px; padding-inline-start: 18px; list-style: disc; }
+
+/* Cosmetic assistant identity uses only app-owned icons and the current accent. */
+.assistant-avatar { display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; color: var(--accent); vertical-align: middle; }
+.assistant-avatar svg, .source-row .assistant-avatar svg { color: var(--accent); flex-shrink: 0; }
+.toolbar-heading h1 { display: flex; gap: 8px; align-items: center; min-width: 0; }
+.toolbar-heading h1 > span:last-child { min-width: 0; }
+.assistant-icon-choice[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft); }
+.assistant-icon-choice:focus-visible { outline: var(--focus-width) solid var(--focus-ring); }
+.assistant-identity-fields { min-width: 0; }

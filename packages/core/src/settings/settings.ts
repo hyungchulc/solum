@@ -7,11 +7,13 @@ import type { ExclusionRules, SettingsPatch, SettingsSection, SolumSettings } fr
 import { isTakenShortcut, isValidShortcut, normalizeShortcut, shortcutsClash } from "../shortcuts/shortcuts.js";
 import { told } from "../texts.js";
 import { normalizeAccent } from "./accent.js";
+import { ASSISTANT_ICONS, normalizeAssistantName } from "./assistantIdentity.js";
 
 // The desktop app imports this file too, so nothing here may need Node at run time.
 
 export const DEFAULT_SOLUM_SETTINGS: SolumSettings = {
   general: {
+    assistantName: "", assistantIcon: "solum",
     launchAtLogin: false, defaultLandingView: "Home", globalShortcut: "CommandOrControl+Shift+Space",
     quickCaptureShortcut: "CommandOrControl+Shift+C", meetingShortcut: "CommandOrControl+Shift+M", captionsShortcut: "CommandOrControl+Shift+L",
     answerShortcut: "CommandOrControl+Shift+A", answerPauseMs: 2500, language: "system", noticePopups: true, showTips: true,
@@ -64,6 +66,7 @@ export const STAGED_SETTINGS: ReadonlySet<string> = new Set([
 export const isAgentWritable = (path: string) => path.startsWith("appearance.");
 
 const CHOICES: Record<string, readonly string[]> = {
+  "general.assistantIcon": ASSISTANT_ICONS,
   "general.defaultLandingView": ["Home", "One DB", "Memory", "Scheduler", "Connections", "Security"],
   "general.language": ["system", ...LANGUAGES],
   "appearance.theme": ["light", "dark", "system"],
@@ -150,6 +153,11 @@ function parse(path: string, value: unknown, fallback: unknown): unknown {
   }
   if (typeof value !== typeof fallback) throw new TypeError(`${path} must be a ${typeof fallback}.`);
   if (typeof value === "string") {
+    if (path === "general.assistantName") {
+      const name = normalizeAssistantName(value);
+      if (name === undefined) throw new TypeError("general.assistantName must be at most 40 characters without control characters.");
+      return name;
+    }
     if (path === "appearance.accent") {
       const accent = normalizeAccent(value);
       if (!accent) throw new TypeError("appearance.accent must be a preset or #RRGGBB.");
