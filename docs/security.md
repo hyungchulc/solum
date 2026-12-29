@@ -45,15 +45,23 @@ This is about file modes on macOS and Linux. Access lists are not checked, and W
 
 ## Backups
 
-- A backup has the text of the whole workspace and is not encrypted. It gets the modes 700 and 600, where the drive has them. Passwords of messengers are not in it.
+- A backup has the text of the whole workspace and is not encrypted. It gets the modes 700 and 600, where the drive has them. Passwords of messengers and secrets of MCP servers are not in it.
 - A restore takes only files that its manifest lists, inside the folders of a workspace. Their checksums find damage. They do not prove who made a backup, so restore only your own.
-- A restored backup cannot send a message or start a plugin by itself. See [backups](backups.md).
+- A restored backup cannot send a message, use an MCP server or start a plugin by itself. See [backups](backups.md).
 
 ## Models
 
 - Claude and Codex run as commands in an empty folder, with the account that is signed in there. Claude runs without tools. Codex has no single switch for that, so every tool that Solum knows of is switched off, and a new one still meets its read-only sandbox. Solum never reads their credentials.
 - What they receive is the message, the user's rules, and the notes and records that match. "On this device" keeps all of it on the computer.
-- Notes are marked as data in every call. A model can still be misled by them, so nothing that it answers is carried out.
+- Notes are marked as data in every call. A model can still be misled by them, so nothing that it answers is carried out, except as the next two lines say.
+- A search of the web is a request of its own, which has only what the user wrote or what was just said in a meeting. What it finds goes as data into a request that has the notes and no tools.
+- Tools of MCP servers are chosen by a request that has only what the user wrote in this chat, the tools and what they answered. The user sees and allows each call, unless they allowed that tool to go ahead and nothing from another server has come in before. Whether a tool changes nothing is the word of its server.
+
+## Tools of MCP servers
+
+- A server that is a program runs with all the rights of the user, so only the user can add one, in the app. It starts without a shell, and gets the usual variables and its own secrets, not the others that solumd was started with.
+- What the user allowed is bound to what the server said about the tool. When it says something else, the tool is off.
+- Secrets have a file of their own with mode 600. They are not in the database or in a backup, and go only over https or to this computer.
 
 ## Known limits
 
