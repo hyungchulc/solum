@@ -593,14 +593,16 @@ describe("a restore", () => {
     void new McpServers(db);
     const tools = [{ name: "send", mode: "free", warned: true }, { name: "find", mode: "free" }, { name: "read", mode: "ask" }, { name: "x", mode: "off" }];
     db.sqlite.prepare("INSERT INTO mcp_servers (id, name, secrets, enabled, tools, last_check) VALUES ('m', 'Mail', '[]', 1, ?, '{\"ok\":true}')").run(JSON.stringify(tools));
-    updateSettings(db, { models: { defaultProvider: "claude", routingMode: "auto" }, connections: { repriseCaptureEnabled: true } });
+    updateSettings(db, { models: { defaultProvider: "claude", routingMode: "auto" }, connections: { repriseCaptureEnabled: true }, privacy: { privateNames: ["Heron"] } });
     const { name } = await createBackup(db, folder);
-    updateSettings(db, { models: { routingMode: "manual" }, connections: { mcpServerEnabled: false, repriseCaptureEnabled: false }, privacy: { gateStrictness: "strict" } });
+    updateSettings(db, { models: { routingMode: "manual" }, connections: { mcpServerEnabled: false, repriseCaptureEnabled: false }, privacy: { gateStrictness: "strict", privateMode: true, privateNames: ["Fern"] } });
     await prepareRestore(db, folder, name);
     expect(await restart()).toMatchObject({ done: true });
     const { models, connections, privacy } = getSettings(db);
     // The default model was not taken back, so it is the one of the backup.
     expect([models.routingMode, models.defaultProvider, connections.mcpServerEnabled, connections.mcpHttpEnabled, connections.repriseCaptureEnabled, privacy.gateStrictness]).toEqual(["manual", "claude", false, true, false, "strict"]);
+    // Nothing that is taken out of requests now goes out after the restore.
+    expect(privacy).toMatchObject({ privateMode: true, privateLocalOnly: false, privateNames: ["Fern", "Heron"] });
     expect(new McpServers(db).get("m")).toMatchObject({ enabled: false, tools: [{ name: "send", mode: "ask" }, { name: "find", mode: "ask" }, { mode: "ask" }, { mode: "off" }] });
     expect(new McpServers(db).get("m")!.tools[0]).not.toHaveProperty("warned");
   });
