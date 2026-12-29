@@ -2519,4 +2519,5 @@ export const ko = {
   "Steps": "단계",
   "These steps of jobs are off, because this workspace did not have the same ones on, or they could do more now than its settings allowed: {names}. Look at them in the Scheduler before you turn them on.": "이 작업 공간에서 똑같이 켜져 있지 않았거나, 이제 이 작업 공간의 설정이 허용하던 것보다 많은 일을 할 수 있는 작업 단계는 꺼 두었습니다: {names}. 스케줄러에서 확인한 다음 켜십시오.",
   "Your prompt in a scheduled run": "예약 실행의 내 프롬프트",
-  "The server wants a part of this input in a header too, and that part has a saved secret in it. So Solum did not send it.": "서버가 이 입력의 일부를 헤더로도 보내 달라고 하는데, 그 부분에 저장된 비밀 값이 들어 있습니다. 그래서 Solum이 보내지 않았습니다.",} satisfies Record<MessageKey, string>
+  "The server wants a part of this input in a header too, and that part has a saved secret in it. So Solum did not send it.": "서버가 이 입력의 일부를 헤더로도 보내 달라고 하는데, 그 부분에 저장된 비밀 값이 들어 있습니다. 그래서 Solum이 보내지 않았습니다.",
+} satisfies Record<MessageKey, string>

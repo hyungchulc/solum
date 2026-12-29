@@ -135,3 +135,14 @@ it("goes on after a restart, with a new token for one that has ended", async () 
   expect(readdirSync(join(workspaceDir, "credentials-mcp"))).toHaveLength(1);
   expect(existsSync(join(workspaceDir, "credentials"))).toBe(false);
 });
+
+it("ends a sign-in under way when Extensions takes its server out", async () => {
+  const apply = async (request: unknown, values = {}) => (await call("POST", "/api/extensions/apply", { request, values, digest: (await call("POST", "/api/extensions/preview", { request })).data.preview.digest })).data;
+  const { state } = await apply({ action: "install", targets: ["solum"], server: { name: "mail", url: `${origin}/mcp` } }), { id } = await now();
+  const { signIn } = (await call("POST", `/api/mcp/servers/${id}/sign-in`, {})).data;
+  await apply({ action: "remove", id: state.items[0].id });
+  expect(await now()).toBeUndefined();
+  // The browser comes back after all, and nobody waits for it.
+  await fetch(signIn.address).catch(() => {});
+  expect(calls).toEqual([]);
+});

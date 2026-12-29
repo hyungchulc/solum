@@ -2519,4 +2519,5 @@ export const ja = {
   "Steps": "ステップ",
   "These steps of jobs are off, because this workspace did not have the same ones on, or they could do more now than its settings allowed: {names}. Look at them in the Scheduler before you turn them on.": "このワークスペースで同じものがオンになっていなかったか、このワークスペースの設定が許していた範囲を超えてしまうため、ジョブの次のステップはオフにしました: {names}。オンにする前に「スケジューラ」で確認してください。",
   "Your prompt in a scheduled run": "定期実行のあなたのプロンプト",
-  "The server wants a part of this input in a header too, and that part has a saved secret in it. So Solum did not send it.": "サーバーはこの入力の一部をヘッダーでも送るよう求めていますが、その部分に保存済みの秘密の値が含まれています。そのため Solum は送信しませんでした。",} satisfies Record<MessageKey, string>
+  "The server wants a part of this input in a header too, and that part has a saved secret in it. So Solum did not send it.": "サーバーはこの入力の一部をヘッダーでも送るよう求めていますが、その部分に保存済みの秘密の値が含まれています。そのため Solum は送信しませんでした。",
+} satisfies Record<MessageKey, string>

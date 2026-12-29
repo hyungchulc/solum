@@ -2517,5 +2517,6 @@ export const en = {
   "Steps": "Steps",
   "These steps of jobs are off, because this workspace did not have the same ones on, or they could do more now than its settings allowed: {names}. Look at them in the Scheduler before you turn them on.": "These steps of jobs are off, because this workspace did not have the same ones on, or they could do more now than its settings allowed: {names}. Look at them in the Scheduler before you turn them on.",
   "Your prompt in a scheduled run": "Your prompt in a scheduled run",
-  "The server wants a part of this input in a header too, and that part has a saved secret in it. So Solum did not send it.": "The server wants a part of this input in a header too, and that part has a saved secret in it. So Solum did not send it.",} as const
+  "The server wants a part of this input in a header too, and that part has a saved secret in it. So Solum did not send it.": "The server wants a part of this input in a header too, and that part has a saved secret in it. So Solum did not send it.",
+} as const
 export type MessageKey = keyof typeof en

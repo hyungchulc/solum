@@ -160,7 +160,7 @@ export async function createSolumContext(
     const cliPlace = options.cliPlace ?? (process.env.VITEST ? { home: workspaceDir, env: {} } : { home: os.homedir(), env: process.env });
     const inbox = new AgentInbox(db);
     const ctx: SolumContext = {
-      extensions: new Extensions(db, cliPlace, () => new McpServers(db)),
+      extensions: new Extensions(db, cliPlace, () => ctx.mcpServers),
       serverSources: new ServerSources({ registry: process.env.SOLUM_MCP_REGISTRY || OFFICIAL_PLACES.registry, npm: process.env.SOLUM_NPM_REGISTRY || OFFICIAL_PLACES.npm }),
       workspaceDir, workspaceKey: workspaceKey(db), db, memoryHub, vectors, scheduler, repriseCapture, repriseImport: new RepriseImport(db), channels, mcpServers: new McpServers(db), toolRuns: new Map(), forest, inbox, inboxServer: new InboxServer(inbox, () => ctx.port, () => getSettings(db).connections.mcpServerEnabled), port, mcpEndpointUrl: endpointUrl(port), followSettings,
     };
