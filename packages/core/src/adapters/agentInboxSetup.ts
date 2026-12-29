@@ -27,7 +27,7 @@ type Write = (address: string) => string;
 const http = {
   claim: (address: string) => `POST ${address}/v1/inbox/claim  {"key": "…"}`,
   progress: (address: string) => `POST ${address}/v1/inbox/progress  {"claim": "…", "text": "…", "key": "…"}`,
-  reply: (address: string) => `POST ${address}/v1/inbox/reply  {"claim": "…", "text": "…", "status": "done", "key": "…"}`,
+  reply: (address: string) => `POST ${address}/v1/inbox/reply  {"claim": "…", "text": "…", "status": "done"}`,
 };
 
 /** What to do with a task, over HTTP. The same for every agent that asks by itself. */

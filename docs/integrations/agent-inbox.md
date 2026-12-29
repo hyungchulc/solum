@@ -46,21 +46,21 @@ Every request needs `Authorization: Bearer <token>`. A POST has a JSON body. Tim
 | `GET /v1/inbox/count` | | `{"count": 1}`: how many tasks wait |
 | `POST /v1/inbox/claim` | `{"key"?}` | `{"task": {"id", "claim", "attempt", "leaseUntil", "notice", "text"}}`, or `{"task": null}` |
 | `POST /v1/inbox/progress` | `{"claim", "text", "key"?}` | `{"leaseUntil", "replayed"}` |
-| `POST /v1/inbox/reply` | `{"claim", "text", "status": "done" \| "failed", "key"?}` | `{"task", "state", "replayed"}` |
+| `POST /v1/inbox/reply` | `{"claim", "text", "status": "done" \| "failed"}` | `{"task", "state", "replayed"}` |
 | `GET /v1/inbox/result?task=<id>` | | `{"task", "state", "reason"?, "attempts", "answer"?}`, without the text of the task |
 | `POST /mcp` | JSON-RPC | The same five as MCP tools: `inbox_count`, `inbox_claim`, `inbox_progress`, `inbox_reply`, `inbox_result` |
 
 `text` is what you wrote. `notice` is from Solum and always the same: a task is no permission to pay, send or delete, and with `attempt` above 1 the agent has to look at what is done already.
 
-**Keys.** `key` is a value of the agent's choice for one request. The same request with the same key again changes nothing: a claim gives the same task again (5 times at most), progress adds no note and no time, and a reply answers `"replayed": true`. A reply with the same words as before counts as the same one also without a key. Another reply for the same claim gets 409.
+**Keys.** `key` is a value of the agent's choice for one request. The same request with the same key again changes nothing: a claim gives the same task again (5 times at most), and progress answers `"replayed": true` and adds no note and no time. Another note with the same key gets 409. A reply needs no key, because a claim has only one: the same reply again answers `"replayed": true`, and another one gets 409.
 
 | Status | When |
 | --- | --- |
-| 400 | The body is no JSON, or something is missing in it |
+| 400 | The body is no JSON or no UTF-8, or something is missing in it |
 | 401 | No token, a wrong one, a revoked one. The same answer for every path |
 | 403 | The request comes from a browser (`Origin` or `Sec-Fetch-Site`), or you have switched off the MCP server in the settings, which shuts out every agent |
 | 404 | With a good token: no such path, claim or task for this agent |
-| 409 | `claim_over`: stop, the task is not yours any more. `conflict`: this claim has another answer |
+| 409 | `claim_over`: stop, the task is not yours any more. `conflict`: this claim has another answer, or this key another note |
 | 413 | Too long |
 | 429 | Too many requests. Wait a minute |
 
@@ -74,7 +74,7 @@ Errors are `{"error": "…", "code": "…"}`. Over MCP a refused call has `isErr
 | Agents, open tasks of one agent, notes of one task | 20, 20, 100 |
 | Body, headers | 128 KB, 16 KB |
 | Time for the headers, the request, a connection | 5, 15 and 30 seconds. One request for each connection |
-| Connections | 64. When all are taken, one without a good token has to go |
+| Connections | 64. When all are taken, the oldest has to go, those without a good token first |
 | Requests in a minute | 120 for each agent. 30 without a good token for everybody together, then they get 429. A good token is not held up by that |
 
 ## Safety

@@ -61,11 +61,16 @@ function Written({text,flag}:{text:string;flag:boolean}) {
 
 function Task({task,name,flag,shown}:{task:InboxTask;name:string;flag:boolean;shown:Shown}) {
   const api = useApi(), {t,locale} = useI18n(), {busy,error,run} = useAction()
+  const [sure,setSure] = useState(false)
   const {state,answer,notes,noteCount,late} = task, over = state!=='waiting' && state!=='claimed', why = outcome(task)
   return <li className="py-3 space-y-2">
     <div className="flex items-center gap-2 flex-wrap"><StatusPill tone={STATES[state].tone}>{t(STATES[state].label)}</StatusPill><time className="muted" dateTime={task.createdAt}>{stamp(task.createdAt,locale)}</time>
       <button className="btn ml-auto" disabled={!!busy} aria-label={t(over?'Delete the task: {task}':'Cancel the task: {task}',{task:task.text.slice(0,60)})}
-        onClick={()=>void run('end',async()=>shown(await (over?api.deleteInboxTask(task.id):api.cancelInboxTask(task.id))))}>{t(over?'Delete':'Cancel')}</button></div>
+        onClick={()=>{ if (over) setSure(true); else void run('end',async()=>shown(await api.cancelInboxTask(task.id))) }}>{t(over?'Delete':'Cancel')}</button></div>
+    {/* The task can end, and the button change, while the user is about to press Cancel. So the answer goes only after a second yes. */}
+    {over && sure && <div role="group" aria-label={t('Delete for good')} className="space-y-2"><p>{t('This deletes the task for good, with everything that the agent wrote about it.')}</p>
+      <div className="actions"><button className="btn" autoFocus disabled={!!busy} onClick={()=>setSure(false)}>{t('Cancel')}</button>
+        <button className="btn danger" disabled={!!busy} onClick={()=>void run('end',async()=>shown(await api.deleteInboxTask(task.id)))}>{t('Delete for good')}</button></div></div>}
     <LongText text={task.text}/>
     {why && <p className={over&&!task.claims?'muted':'warning rounded-lg p-2'}>{t(why)}</p>}
     {state==='claimed' && <p className="muted">{t('{name} has it until {time}, and longer when it says how it goes.',{name,time:stamp(task.leaseUntil!,locale)})}</p>}
@@ -90,7 +95,9 @@ function Tasks({agent,flag,shown}:{agent:Agent;flag:boolean;shown:Shown}) {
   const send = (event:FormEvent) => {
     event.preventDefault()
     key.current ||= crypto.randomUUID()
-    void run('send',async()=>{ shown(await api.postInboxTask(agent.id,text,key.current));key.current='';setText('') })
+    void run('send',async()=>{ shown(await api.postInboxTask(agent.id,text,key.current));key.current='';setText('')
+      // The first page has moved on by one, and older ones would no longer follow it.
+      setOlder(undefined) })
   }
   const more = () => {
     if (most<all.length) { setMost(most+10);return }
@@ -148,7 +155,7 @@ function AgentCard({agent,door,token,flag,shown,made,forget}:{agent:Agent;door:D
     {agent.token==='restored' && <p className="warning rounded-lg p-2">{t('A backup was restored, so the token from before is no longer good. Make a new one.')}</p>}
     {active && !door.open && <p className="warning rounded-lg p-2">{t('The inbox is closed, so {name} cannot come in. Open it above.',{name})}</p>}
     {(viaSheet||!!agent.sheetRowsLeft) && <SheetPart key={agent.sheet?.link} agent={agent} secret={token} shown={shown} made={made} forget={forget}/>}
-    {token && !viaSheet && <NewToken agent={agent} token={token} forget={forget}/>}
+    {active && token && <NewToken agent={agent} token={token} forget={forget}/>}
     {active && <Disclosure title={t('Set up {name}',{name})} defaultOpen={!lastSeenAt}>
       {door.url ? <div className="space-y-2">
         <p>{t(kind==='muse'?'Copy this text into the chat with {name}. When it opens its secure prompt, put the token there.':kind==='pickle'?'Copy this text into the chat with {name}. When it shows its secret card, put the token there.':'Copy this text to {name}. Put the token only where it keeps secrets.',{name})}</p>

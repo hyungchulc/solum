@@ -8,7 +8,7 @@ import { OneDb } from "../db/oneDb.js";
 import { LANGUAGES } from "../languages.js";
 import { SentLog } from "../models/sentLog.js";
 import { AgentInbox, INBOX_KINDS, INBOX_LIMITS } from "./agentInbox.js";
-import { FakeGoogle, type FakeSheet } from "./agentSheet.fake.js";
+import { FakeGoogle, type FakeSheet, FakeTab } from "./agentSheet.fake.js";
 import { deploymentId, SHEET_CLIENT_LIMITS, sheetId } from "./agentSheetClient.js";
 import { SHEET_COLUMNS, SHEET_SECRET, SHEET_TAB, sheetLink, sheetScript, sheetSetupText, webAppLink } from "./agentSheetScript.js";
 import { AgentSheets, SHEET_TIMES } from "./agentSheets.js";
@@ -174,6 +174,8 @@ describe("what somebody has written into the sheet", () => {
     progress.shown = "Progress"; await look();
     expect([problem(), sheet.rows().length]).toEqual([undefined, 3]);
     sheet.tabs.clear(); await look(); expect(problem()).toBe("The tab “{tab}” is gone from the sheet. Switch the sheet off and on again to make a new one.");
+    // Also when somebody has made an empty one.
+    for (const tab of [undefined, new FakeTab()]) { sheet.tabs.clear(); if (tab) sheet.tabs.set(SHEET_TAB, tab); await sheets.connect(agent); await settled(); expect([problem(), sheet.tab.cells[0]!.length]).toEqual([undefined, SHEET_COLUMNS.length]); }
   });
 
   it("takes no answer that belongs to another task, is empty, or has another word as its status", async () => {

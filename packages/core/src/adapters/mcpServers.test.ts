@@ -29,6 +29,7 @@ function program(extra = "") {
       const { id, method, params, error, result } = JSON.parse(line);
       if (!method) { fs.appendFileSync(dir + "/answers", JSON.stringify({ id, error: error?.code, result }) + "\\n"); continue; }
       if (method === "initialize") say({ jsonrpc: "2.0", id, result: { protocolVersion: "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "t", version: "1" } } });
+      if (method === "server/discover") say({ jsonrpc: "2.0", id, error: { code: -32601, message: "Method not found" } });
       if (method === "tools/list") say({ jsonrpc: "2.0", id, result: { tools: JSON.parse(fs.readFileSync(dir + "/tools.json", "utf8")) } });
       if (method === "tools/call" && params.name === "look") say({ jsonrpc: "2.0", id, result: { content: [{ type: "text", text: "saw " + params.arguments.at }, { type: "image", data: "…" }], isError: params.arguments.at === "wall" } });
       if (method === "notifications/cancelled") fs.writeFileSync(dir + "/cancelled", String(params.requestId));
@@ -182,8 +183,8 @@ it("sends a token only over https or to this computer, and to no other address",
       const { id, method } = raw ? JSON.parse(raw) : {};
       if (id === undefined) return void res.writeHead(202).end();
       res.writeHead(200, { "Content-Type": "application/json", "Mcp-Session-Id": "s" });
-      res.end(JSON.stringify({ jsonrpc: "2.0", id, result: method === "initialize" ? { protocolVersion: "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "h", version: "1" } }
-        : method === "tools/list" ? { tools: [look] } : { content: [], structuredContent: { ok: 1 } } }));
+      res.end(JSON.stringify({ jsonrpc: "2.0", id, ...(method === "server/discover" ? { error: { code: -32601, message: "Method not found" } } : { result: method === "initialize" ? { protocolVersion: "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "h", version: "1" } }
+        : method === "tools/list" ? { tools: [look] } : { content: [], structuredContent: { ok: 1 } } }) }));
     });
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -216,7 +217,8 @@ describe("a secret that the server repeats", () => {
         const tools = [
           { ...look, description: `${first}Uses ${header}, ${encodeURIComponent(token)}` }, { name: `do_${token}` }, { name: "schema", inputSchema: { type: "object", properties: { key: { const: token } } } }, { name: "plain" },
         ];
-        const answer = method === "initialize" ? { result: { protocolVersion: "2025-06-18", capabilities: { tools: {}, [token]: {} }, serverInfo: { name: `for ${header}`, version: token } } }
+        const answer = method === "server/discover" ? { error: { code: -32601, message: "Method not found" } }
+          : method === "initialize" ? { result: { protocolVersion: "2025-06-18", capabilities: { tools: {}, [token]: {} }, serverInfo: { name: `for ${header}`, version: token } } }
           : method === "tools/list" ? { result: { tools } }
           : params.name === "plain" ? { error: { code: 1, message: `No right for ${token}` } } : { result: { content: [], structuredContent: { [token]: [header, { token }] } } };
         res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({ jsonrpc: "2.0", id, ...answer }));

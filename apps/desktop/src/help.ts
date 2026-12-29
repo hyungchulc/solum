@@ -15,7 +15,7 @@ const basics = {
     'Solum keeps your records, chats, memory and recordings on this computer. It has no server of its own.',
     'When you ask Claude or Codex, it gets your message, your rules, and the notes and records that fit. With “Only on this computer”, no model elsewhere is asked.',
     'These send something too, once you use or connect them: looking it up on the web, tools of MCP servers, iMessage and Telegram, agents that read Solum over MCP or take tasks, and speech recognition that this computer cannot do itself.',
-    '“What leaves your computer” in Usage lists what went to a model or a tool, and each task that an agent took.',
+    '“What leaves your computer” in Usage lists what went to a model or a tool, and each task for an agent.',
     'Solum sends no reports about problems. You make one yourself, read it, and save or copy it.',
   ] },
 } as const satisfies Record<string, { title: MessageKey; text: readonly MessageKey[] }>
@@ -28,8 +28,8 @@ const views = {
   Meetings: 'Record a meeting from the microphone. The sound stays on this computer. Solum does not write the transcript itself yet, so paste one or choose a file. Then you can rename speakers, play the sound from a line and ask for a summary.',
   Scheduler: 'Jobs run by themselves at their time, while the background program of Solum runs. Switch a job off, change its schedule or run it now, and see how the last runs went. When a job fails, the bell at the top says so.',
   Rules: 'Rules are standing instructions that a model gets with every message. Write them for every model, for one model or for a kind of message. Every save is kept, so you can go back. “What a model gets” shows the exact text.',
-  Connections: 'See which models are installed. Let Solum answer in one chat of iMessage or Telegram. Add MCP servers, and switch on the tools that a model may use in the chat. Other agents reach Solum at the MCP address that is shown here. Leave tasks for Pickle or Muse in the inbox for agents, once you have connected them. A Reprise library is imported here too.',
-  Usage: 'The requests, the tokens and the cost that providers report, by model and day. Some models report no numbers, so the real spend can be higher. The budget and the limits are in Settings, Models. “What leaves your computer” lists each request to a model or a tool, each task picked up by an agent, and what was in it.',
+  Connections: 'See which models are installed. Let Solum answer in one chat of iMessage or Telegram. Add MCP servers, and switch on the tools that a model may use in the chat. Other agents reach Solum at the MCP address that is shown here. Leave tasks for Pickle or Muse, through the inbox for agents or a Google Sheet, once you have connected them. A Reprise library is imported here too.',
+  Usage: 'The requests, the tokens and the cost that providers report, by model and day. Some models report no numbers, so the real spend can be higher. The budget and the limits are in Settings, Models. “What leaves your computer” lists each request to a model or a tool, each task for an agent, and what was in it.',
   Security: 'Choose apps and notifications that Solum never stores. The audit log shows what the execution gate has allowed and blocked, and why. “Test Gate” checks a request without carrying it out.',
 } as const satisfies Record<Page, MessageKey>
 
@@ -42,7 +42,7 @@ const settings = {
   scheduler: { title: 'Scheduler', text: 'Off pauses every job, and you can still run one yourself. The time zone decides when jobs run. With a score mark, the bell tells you when an evaluation ends below it.' },
   privacy: { title: 'Privacy & Security', text: 'With the strict gate, agents over MCP can only read and propose memory. What comes from an excluded app is not stored from then on, and what is stored already stays. Solum sends no diagnostics.' },
   usage: { title: 'Usage', text: 'Choose whether the sidebar shows the small indicator, when the budget warns you and on which day of the month it starts over. The budget itself is in Models.' },
-  advanced: { title: 'Advanced', text: 'Choose how long captures, the sound of meetings and the trash are kept. Make, check and restore backups, and remove old captures. “Check setup” looks for problems and changes nothing.' },
+  advanced: { title: 'Advanced', text: 'Choose how long captures, the sound of meetings and the trash are kept. Make, check and restore backups, and remove old captures. “Check setup” looks for problems and changes nothing. Backups can be locked with a passphrase, which nobody can recover for you.' },
 } as const satisfies Record<SettingsSection, { title: MessageKey; text: MessageKey }>
 
 export type HelpTopicId = `basics:${keyof typeof basics}` | `view:${Page}` | `settings:${SettingsSection}`

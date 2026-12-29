@@ -64,8 +64,8 @@ function say(answer) {
 function work(ask) {
   const book = SpreadsheetApp.openById(SHEET);
   let tab = book.getSheetByName(TAB);
-  if (!tab && ask.do === 'hello') {
-    tab = book.insertSheet(TAB);
+  if (ask.do === 'hello' && (!tab || !tab.getLastRow())) {
+    tab = tab || book.insertSheet(TAB);
     tab.getRange(1, 1, 1, COLUMNS.length).setNumberFormat('@').setValues([COLUMNS]);
     tab.setFrozenRows(1);
   }

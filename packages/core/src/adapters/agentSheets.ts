@@ -134,7 +134,9 @@ export class AgentSheets {
   /** Only solumd calls this, when it starts. Before that, and in any other program, nothing goes to Google by itself. */
   start(): void {
     this.running = true;
-    this.credentials.removeUnused(this.db.sqlite.prepare("SELECT secret FROM inbox_sheets WHERE secret IS NOT NULL").all().map(({ secret }) => secret as string));
+    try {
+      this.credentials.removeUnused(this.db.sqlite.prepare("SELECT secret FROM inbox_sheets WHERE secret IS NOT NULL").all().map(({ secret }) => secret as string));
+    } catch (error) { console.error(`The secrets for the sheets of agents: ${(error as Error).message}`); }
     for (const { agent_id: agent } of this.db.sqlite.prepare(`SELECT agent_id FROM inbox_sheets s WHERE ${CONNECTED}`).all()) this.lookSoon(agent as string);
   }
 
