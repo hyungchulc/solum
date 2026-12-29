@@ -61,7 +61,7 @@ export function HelpWindow({ general, workspace, place, go, close, showTips }: {
       <button type="button" className="icon" aria-label={t('Close')} onClick={close}><X/></button></header>
       <div ref={pane} className="settings-pane" role="region" aria-labelledby="help-title" tabIndex={0} key={place}>
         {topic ? <div className="space-y-3 help-text">{topic.text.map(text => <p key={text}>{t(text)}</p>)}</div>
-          : place === 'shortcuts' ? <ShortcutList general={general}/> : <ReportProblem key={workspace}/>}
+          : place === 'shortcuts' ? <ShortcutList general={general}/> : <ReportProblem key={workspace} workspace={workspace}/>}
       </div>
     </div>
   </dialog>

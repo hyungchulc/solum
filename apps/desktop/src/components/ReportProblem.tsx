@@ -13,14 +13,20 @@ const parts: Record<ReportPart, { name: MessageKey; holds: MessageKey }> = {
   jobs: { name: 'Failed jobs', holds: 'Which kinds of jobs failed and how often. Not their names or messages.' },
 }
 
-/** What the user wrote. It outlives the window, so closing Help loses nothing. It is never written to the disk. */
-export const reportDraft = { text: '' }
+/**
+ * What the user wrote. It outlives the window, so closing Help loses nothing. It is never written to the disk, and is gone once
+ * another workspace is open, also a restored one: what was written about one must not get into the report of the other.
+ */
+export const reportDraft = { workspace: '', text: '' }
 
 /** The report is made by solumd. What it answers is one text, and exactly that is shown, saved and copied. */
-export function ReportProblem() {
+export function ReportProblem({ workspace }: { workspace: string }) {
   const { t } = useI18n()
   const api = useApi()
-  const [text, setText] = useState(reportDraft.text)
+  const [text, setText] = useState(() => {
+    if (reportDraft.workspace !== workspace) Object.assign(reportDraft, { workspace, text: '' })
+    return reportDraft.text
+  })
   const [chosen, setChosen] = useState<readonly ReportPart[]>(REPORT_PARTS)
   const [report, setReport] = useState<string>()
   const [busy, setBusy] = useState(false)

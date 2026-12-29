@@ -12,9 +12,9 @@ import { initializeI18n, SUPPORTED_LOCALES, translate } from './i18n'
 import { en, type MessageKey } from './i18n/locales/en'
 import { initializeTheme } from './theme'
 
-let stored: SolumSettings
+let stored: SolumSettings, key = 'key'
 const bootstrap = (): Bootstrap => ({
-  settings: structuredClone(stored), workspaceDir: '/workspace/solum', workspaceKey: 'key', databaseRights: 'private', nextRuns: {}, schedulerTimeZone: 'UTC',
+  settings: structuredClone(stored), workspaceDir: '/workspace/solum', workspaceKey: key, databaseRights: 'private', nextRuns: {}, schedulerTimeZone: 'UTC',
   budget: { limitUsd: 0, spentUsd: 0, callsWithoutCost: 0, since: '2026-12-01T00:00:00Z', resetsAt: '2027-01-01T00:00:00Z', warning: false, usedUp: false, models: [] },
   models: [], savedViews: [], captures: { total: 0, listed: 0 }, records: [], dashboards: [], evaluatedDashboards: [], activeMemorySystem: 'memory-forest',
   memoryStatuses: [{ kind: 'memory-forest', rootDir: '/f', fileCount: 1, pendingProposals: 0, currentRevision: '1' }], memoryProposals: [],
@@ -42,7 +42,7 @@ beforeEach(() => {
   window.matchMedia = vi.fn(() => Object.assign(new EventTarget(), { matches: false })) as unknown as typeof window.matchMedia
   HTMLDialogElement.prototype.showModal = function () { this.open = true }
   HTMLDialogElement.prototype.close = function () { this.open = false }
-  localStorage.clear(); reportDraft.text = ''
+  localStorage.clear(); Object.assign(reportDraft, { workspace: '', text: '' }); key = 'key'
   act(() => { initializeTheme().syncFromSettings(stored.appearance); initializeI18n().syncFromSettings({ ...stored.general, language: 'en' }) })
   stored.general.language = 'en'
 })
@@ -251,6 +251,27 @@ describe('the report about a problem', () => {
     await act(async () => waiting[0]!(Response.json({ report: 'Old' }))); expect(text()).toBeNull()
     await act(async () => waiting[1]!(Response.json({ report: 'New' }))); expect(text()!.textContent).toBe('New')
     expect(reports().map(({ parts }) => parts.includes('counts'))).toEqual([true, true, false])
+  })
+
+  it('never takes what was written about one workspace into the report about another, and keeps it within the same', async () => {
+    const again = () => { fireEvent.click(button('Help: Home')); fireEvent.click(inHelp().getByRole('button', { name: 'Report a problem' })) }
+    await start(); write('Only about the first')
+    press('Escape'); again()
+    expect(field().value).toBe('Only about the first')
+    // Another workspace is open now, or this one was restored. The window of Help is still there.
+    key = 'other'
+    fireEvent.click(button('Refresh workspace'))
+    await waitFor(() => expect(field().value).toBe(''))
+    await show()
+    expect(reports().map(({ description }) => description)).toEqual([''])
+    write('About the second')
+    // Coming back brings nothing back, also while the window was closed.
+    press('Escape')
+    key = 'key'
+    fireEvent.click(button('Refresh workspace'))
+    await act(async () => {})
+    again()
+    expect(field().value).toBe('')
   })
 
   it('says when it could not be made, and never loses what was written', async () => {
