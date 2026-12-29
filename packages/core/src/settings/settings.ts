@@ -63,7 +63,7 @@ export const DEFAULT_SOLUM_SETTINGS: SolumSettings = {
     excludeApps: DEFAULT_EXCLUSION_RULES.excludeApps,
     excludeNotificationApps: DEFAULT_EXCLUSION_RULES.excludeNotifications.apps,
     excludeNotificationKeywords: DEFAULT_EXCLUSION_RULES.excludeNotifications.keywords,
-    skipSecureFields: true, scrubCaptures: true, keepSentText: false, sentRetentionDays: 30,
+    skipSecureFields: true, scrubCaptures: true, privateMode: false, privateLocalOnly: false, privateNames: [], keepSentText: false, sentRetentionDays: 30,
     telemetryAsked: false, telemetryShare: false, telemetryCollectionAuthorized: false,
   },
   usage: { showCompactIndicator: true, showEstimatedBadges: true, quotaWarningThresholdPct: 80, resetDayOfMonth: 1 },

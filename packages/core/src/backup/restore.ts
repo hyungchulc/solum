@@ -74,8 +74,10 @@ const ACTIVE_MEMORY_KEY = "memory.activeSystem", BACKUP_KEYS = ["advanced.backup
 /** What lets somebody else in or something out, with the value that stops it. */
 const SWITCHED_OFF: readonly (readonly [key: string, off: unknown])[] = [
   ["connections.mcpServerEnabled", false], ["connections.mcpHttpEnabled", false], ["connections.repriseCaptureEnabled", false], ["privacy.gateStrictness", "strict"],
-  ["models.routingMode", "manual"], ["models.defaultProvider", "solum-local"],
+  ["privacy.privateMode", true], ["privacy.privateLocalOnly", true], ["models.routingMode", "manual"], ["models.defaultProvider", "solum-local"],
 ];
+/** What private mode takes out. A name of now goes on being taken out, whatever the backup knew. */
+const PRIVATE_NAMES_KEY = "privacy.privateNames";
 const home = (workspaceDir: string) => join(workspaceDir, "restore");
 const stateFile = (workspaceDir: string) => join(home(workspaceDir), "state.json");
 
@@ -352,11 +354,11 @@ function prepareDatabase(workspaceDir: string, before: string, state: RestoreSta
   };
   const dirs = (sqlite: DatabaseSync, key: string) => (setting(sqlite, key) ?? {}) as Record<string, string>;
   const jobsOn = (sqlite: DatabaseSync) => sqlite.prepare("SELECT id FROM scheduler_jobs WHERE enabled = 1").all().map((row) => row.id as string);
-  const now = { plugins: {} as Record<string, string>, folders: {} as Record<string, string>, jobs: [] as string[], pipelines: NO_PIPELINES, backups: [] as (string | undefined)[], encryption: undefined as unknown, off: [] as typeof SWITCHED_OFF, refusals: [] as PermissionGrant[] };
+  const now = { plugins: {} as Record<string, string>, folders: {} as Record<string, string>, jobs: [] as string[], pipelines: NO_PIPELINES, backups: [] as (string | undefined)[], encryption: undefined as unknown, off: [] as typeof SWITCHED_OFF, names: [] as string[], refusals: [] as PermissionGrant[] };
   if (existsSync(before)) {
     const old = new DatabaseSync(before, { readOnly: true });
     try {
-      Object.assign(now, { plugins: dirs(old, PLUGIN_DIRS_KEY), folders: dirs(old, CONNECTED_DIRS_KEY), jobs: jobsOn(old), pipelines: pipelinesIn(old), backups: BACKUP_KEYS.map((key) => old.prepare("SELECT value FROM settings WHERE key = ?").get(key)?.value), encryption: setting(old, ENCRYPTION_KEY), off: SWITCHED_OFF.filter(([key, off]) => setting(old, key) === off), refusals: refusalsIn(old) });
+      Object.assign(now, { plugins: dirs(old, PLUGIN_DIRS_KEY), folders: dirs(old, CONNECTED_DIRS_KEY), jobs: jobsOn(old), pipelines: pipelinesIn(old), backups: BACKUP_KEYS.map((key) => old.prepare("SELECT value FROM settings WHERE key = ?").get(key)?.value), encryption: setting(old, ENCRYPTION_KEY), off: SWITCHED_OFF.filter(([key, off]) => setting(old, key) === off), names: (setting(old, PRIVATE_NAMES_KEY) ?? []) as string[], refusals: refusalsIn(old) });
     } catch (error) {
       // A damaged workspace from before cannot say which settings it had. The restore goes on with defaults (and the
       // backup folder remembered beside the workspace).
@@ -409,6 +411,7 @@ function prepareDatabase(workspaceDir: string, before: string, state: RestoreSta
     if (plugins.out.length) set(PLUGIN_DIRS_KEY, JSON.stringify(plugins.kept));
     if (folders.out.length) set(CONNECTED_DIRS_KEY, JSON.stringify(folders.kept));
     for (const [key, off] of now.off) set(key, JSON.stringify(off));
+    if (now.names.length) set(PRIVATE_NAMES_KEY, JSON.stringify([...new Set([...now.names, ...(setting(sqlite, PRIVATE_NAMES_KEY) ?? []) as string[]])]));
     const from = setting(sqlite, ENCRYPTION_KEY), encryption = now.encryption ?? (isKey(from) && from.recipient === state.opened?.recipient ? from : undefined);
     const kept = [...BACKUP_KEYS.map((key, index) => [key, now.backups[index]] as const), [ENCRYPTION_KEY, encryption === undefined ? undefined : JSON.stringify(encryption)] as const];
     for (const [key, value] of kept) {

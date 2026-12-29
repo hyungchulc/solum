@@ -7,6 +7,7 @@ export * from "./security/agentAsks.js";
 export * from "./security/ingestFilter.js";
 export * from "./security/scrubSecrets.js";
 export * from "./privacy/outboundRedaction.js";
+export * from "./privacy/privateMode.js";
 export * from "./db/oneDb.js";
 export { SCRUB_WAITS } from "./db/scrub.js";
 export * from "./db/recordSearch.js";
