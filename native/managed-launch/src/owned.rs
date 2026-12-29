@@ -1,5 +1,5 @@
 //! Bounded startup and direct-child shutdown on Unix (macOS/Linux); no app or daemon command selection.
-use crate::{LaunchChallenge, ReceiptError, ReceiptState};
+use crate::{LaunchChallenge, ManagedHttpToken, ReceiptError, ReceiptState};
 use std::{
     io::{self, Read, Write},
     os::fd::AsRawFd,
@@ -28,6 +28,7 @@ pub enum StartupError {
     StderrLimit,
     Exited,
     Timeout,
+    Cancelled,
     Drain,
 }
 
@@ -230,6 +231,38 @@ pub fn start_owned(
     port: u16,
     timeout: Duration,
 ) -> Result<OwnedChild, StartupError> {
+    start_owned_authenticated(command, port, timeout).map(|(child, _token)| child)
+}
+
+/// As start_owned, additionally returns the secret in native memory for HTTP.
+/// A failed receipt or failed child launch yields no token.
+pub fn start_owned_authenticated(
+    command: &mut Command,
+    port: u16,
+    timeout: Duration,
+) -> Result<(OwnedChild, ManagedHttpToken), StartupError> {
+    start_owned_with_cancel(command, port, timeout, None)
+}
+
+/// Native owner can end an admission in progress before exiting its event loop.
+pub fn start_owned_authenticated_cancellable(
+    command: &mut Command,
+    port: u16,
+    timeout: Duration,
+    cancel: &AtomicBool,
+) -> Result<(OwnedChild, ManagedHttpToken), StartupError> {
+    start_owned_with_cancel(command, port, timeout, Some(cancel))
+}
+fn start_owned_with_cancel(
+    command: &mut Command,
+    port: u16,
+    timeout: Duration,
+    cancel: Option<&AtomicBool>,
+) -> Result<(OwnedChild, ManagedHttpToken), StartupError> {
+    let cancelled = || cancel.is_some_and(|flag| flag.load(Ordering::Acquire));
+    if cancelled() {
+        return Err(StartupError::Cancelled);
+    }
     if port == 0 || timeout.is_zero() {
         return Err(StartupError::InvalidExpectation);
     }
@@ -237,6 +270,10 @@ pub fn start_owned(
         .checked_add(timeout)
         .ok_or(StartupError::InvalidExpectation)?;
     let challenge = LaunchChallenge::new().map_err(|_| StartupError::Random)?;
+    let token = challenge.http_token();
+    if cancelled() {
+        return Err(StartupError::Cancelled);
+    }
     let child = command
         .env("SOLUM_MANAGED_LAUNCH", "1")
         .stdin(Stdio::piped())
@@ -267,6 +304,9 @@ pub fn start_owned(
     let mut stderr_seen = 0;
 
     loop {
+        if cancelled() {
+            return Err(StartupError::Cancelled);
+        }
         if Instant::now() >= deadline {
             return Err(StartupError::Timeout);
         }
@@ -319,7 +359,10 @@ pub fn start_owned(
             if owned.try_wait().map_err(|_| StartupError::Pipe)?.is_some() {
                 return Err(StartupError::Exited);
             }
-            return Ok(owned);
+            if cancelled() {
+                return Err(StartupError::Cancelled);
+            }
+            return Ok((owned, token));
         }
         thread::sleep(TICK.min(deadline.saturating_duration_since(Instant::now())));
     }

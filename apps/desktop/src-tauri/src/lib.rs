@@ -1,5 +1,7 @@
 #[cfg(target_os = "macos")]
 mod managed_daemon;
+#[cfg(target_os = "macos")]
+mod managed_transport;
 #[cfg(desktop)]
 mod native_shortcuts;
 use serde::Serialize;
@@ -15,7 +17,7 @@ pub struct RuntimeInfo {
     pub version: String,
     pub platform: String,
     pub arch: String,
-    pub daemon_url: String,
+    pub daemon_url: Option<String>,
 }
 
 #[tauri::command]
@@ -25,7 +27,7 @@ fn get_runtime_info() -> RuntimeInfo {
         version: env!("CARGO_PKG_VERSION").to_string(),
         platform: std::env::consts::OS.to_string(),
         arch: std::env::consts::ARCH.to_string(),
-        daemon_url: DAEMON_URL.to_string(),
+        daemon_url: tauri::is_dev().then(|| DAEMON_URL.to_string()),
     }
 }
 
@@ -91,16 +93,32 @@ mod tests {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let builder = tauri::Builder::default().plugin(tauri_plugin_notification::init());
+    #[cfg(target_os = "macos")]
+    let builder = builder
+        .register_asynchronous_uri_scheme_protocol("solum-media", managed_daemon::media_protocol);
     #[cfg(desktop)]
     let builder = builder
         .manage(native_shortcuts::NativeShortcuts::default())
-        .setup(|app| native_shortcuts::setup(app))
+        .setup(|app| {
+            native_shortcuts::setup(app)?;
+            #[cfg(target_os = "macos")]
+            managed_daemon::start_for_app(app);
+            Ok(())
+        })
         .on_window_event(native_shortcuts::on_window_event);
-    // This state owns no process at startup. A future vetted launcher may admit one.
+    // The state starts empty; setup may admit only a verified, directly owned child.
     #[cfg(target_os = "macos")]
     let builder = builder.manage(managed_daemon::ManagedDaemonHost::default());
     builder
         .invoke_handler(tauri::generate_handler![
+            #[cfg(target_os = "macos")]
+            managed_daemon::managed_daemon_status,
+            #[cfg(target_os = "macos")]
+            managed_daemon::managed_daemon_request,
+            #[cfg(target_os = "macos")]
+            managed_daemon::managed_daemon_cancel,
+            #[cfg(target_os = "macos")]
+            managed_daemon::managed_daemon_media_ready,
             get_runtime_info,
             default_workspace_dir,
             show_generic_notice,
