@@ -170,12 +170,36 @@ describe("connecting an Agent Memory Forest", () => {
   it("refuses to read a path that could leave the forest, even when a layer names its first folder", async () => {
     await connect();
     const before = run.mock.calls.length;
-    for (const path of ["04 stm/../../outside.md", "04 stm/./page.md", "04 stm/page.md/..", "04 stm\\..\\page.md", "04 stm/page.md "]) {
+    for (const path of [
+      "04 stm/../../outside.md", "04 stm/./page.md", "04 stm/page.md/..", "04 stm\\..\\page.md",
+      "04 stm/page.md ", "04 stm/page.md/../outside.md#Limits",
+    ]) {
       await expect(hub.read(path), path).rejects.toThrow(/Invalid relative memory path/);
     }
+    // A layer is an own key of the folder map, not an inherited object property.
+    for (const path of ["constructor/x.md", "toString/x.md", "__proto__/x.md"]) {
+      await expect(hub.read(path), path).rejects.toThrow(/Invalid memory page path/);
+    }
     expect(run.mock.calls).toHaveLength(before);
-    // A section marker on a page inside the forest still reads.
-    expect((await hub.read("04 stm/studio/kiln/settings.md#Limits")).content).toContain("Glaze loads");
+  });
+
+  it("checks the page part of a page#section path and hands the whole value to the forest", async () => {
+    await connect();
+    const path = "04 stm/studio/kiln/settings.md";
+    // The forest splits page and section itself: a section heading may hold spaces or end in one,
+    // and the value goes to the forest unchanged.
+    for (const selector of ["#Limits", "#Limits ", "#Glaze loads"]) {
+      const read = await hub.read(path + selector);
+      expect(read.path).toBe(path + selector);
+      expect(read.content).toContain("Glaze loads");
+      expect(run.mock.lastCall![0]).toEqual(["read", "--json", "--root", forest, "--", path + selector]);
+    }
+    // The page before the section is still checked; an empty page is not a page.
+    const before = run.mock.calls.length;
+    await expect(hub.read("04 stm/studio/kiln/settings #Limits")).rejects.toThrow(/Invalid relative memory path/);
+    await expect(hub.read("#Limits")).rejects.toThrow(/Invalid relative memory path/);
+    await expect(hub.read("06 istm/kiln-bot/2042-05-14.jsonl#Limits")).rejects.toThrow(/Invalid memory page/);
+    expect(run.mock.calls).toHaveLength(before);
   });
 
   it("dates each timeline line by itself, not by when it was superseded", async () => {
