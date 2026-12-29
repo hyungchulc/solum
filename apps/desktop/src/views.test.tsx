@@ -171,6 +171,15 @@ it('shows the first picture of a record in the gallery',async()=>{
   expect(screen.getAllByText('Picture not available')).toHaveLength(1)
 })
 
+it('finds a record whose title came from the Finder, where Korean letters are kept in parts, in the table and to link',()=>{
+  const title='한글.pdf'.normalize('NFD')
+  data.records.push(record('k',{title}))
+  show()
+  pick('Search records','한글'); expect(screen.getAllByRole('button',{name:title})).toHaveLength(1)
+  pick('Search records',''); fireEvent.click(button('Title p')); fireEvent.click(button('Link a record')); pick('Find a record to link','한글')
+  expect(button(title+' Task')).toBeTruthy()
+})
+
 it('links records from both sides, and does not lose what was typed',async()=>{
   const link=vi.spyOn(api,'linkRecord').mockResolvedValue({record:data.records[0]})
   show(); fireEvent.click(button('Title p'))

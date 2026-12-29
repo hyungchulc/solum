@@ -146,6 +146,13 @@ export const en = {
   "System": "System",
   "Light": "Light",
   "Dark": "Dark",
+  "Custom accent color": "Custom accent color",
+  "Choose custom accent color": "Choose custom accent color",
+  "Custom accent hex": "Custom accent hex",
+  "Apply custom color": "Apply custom color",
+  "Custom color active": "Custom color active",
+  "Enter a color in #RRGGBB format.": "Enter a color in #RRGGBB format.",
+  "Colors adjust for readability in light and dark themes.": "Colors adjust for readability in light and dark themes.",
   "Accent color": "Accent color",
   "Blue": "Blue",
   "Purple": "Purple",
@@ -3378,5 +3385,6 @@ export const en = {
   "Only one of the two can stay, because the other one is deleted.": "Only one of the two can stay, because the other one is deleted.",
   "This device is not in the sync folder.": "This device is not in the sync folder.",
   "Not everything of this device was read yet, so its files stay.": "Not everything of this device was read yet, so its files stay.",
+  "What you changed here is not saved.": "What you changed here is not saved.",
 } as const
 export type MessageKey = keyof typeof en
