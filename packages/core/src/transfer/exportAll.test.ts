@@ -19,6 +19,7 @@ import { SavedViews } from "../db/savedViews.js";
 import { AUDIO, Recordings } from "../meetings/recordings.js";
 import { withSummary, withTranscript } from "../meetings/transcript.js";
 import { MemoryHub } from "../memory/memoryHub.js";
+import { ForestReadGrants } from "../memory/forestGrants.js";
 import { VectorIndex } from "../memory/vectors.js";
 import { Harness } from "../models/harness.js";
 import { ProjectProfileStore } from "../profiles/projectProfiles.js";
@@ -71,6 +72,7 @@ const attach = (recordId: string | undefined, name: string, bytes = name) => db.
 const put = (path: string, content: string) => { mkdirSync(join(path, ".."), { recursive: true }); writeFileSync(path, content); };
 /** Makes every table that Solum has. */
 async function everything() {
+  void new ForestReadGrants(db);
   await new SchedulerEngine(db).init();
   new Notices(db, hub); new VectorIndex(db, async () => []); new NativeCaptureWriter(db, () => true); new CapturePictures(db);
   new AgentInbox(db); new Devices(db); new AppPlugins(db); new AnswerFeedbackStore(db); new LimitLog(db); new FolderSync(db); new TaskAdmissions(db); new Calendars(db, () => DEFAULT_EXCLUSION_RULES); Team.setUp(db, hub);

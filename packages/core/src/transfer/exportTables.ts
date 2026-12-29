@@ -212,6 +212,8 @@ export const LEFT_TABLES: ReadonlySet<string> = new Set([
   "task_admissions",
   // Which old capture pictures were already made half the size, and the note of a run that stopped partway: bookkeeping of the files themselves, which stay as they are.
   "picture_compaction", "picture_compaction_pending",
+  // Per-agent Memory Forest read grants and their one-time prompts. A yes counts only where it was given, so a restore shows none (#524).
+  "forest_read_grants", "forest_read_prompts",
 ]);
 
 /** FTS5 and AUTOINCREMENT have tables of their own. */
