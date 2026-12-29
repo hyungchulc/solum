@@ -121,15 +121,16 @@ describe("Auto", () => {
     expect(await chat({ message: "Fix this bug" })).toMatchObject({ reply: "From Codex", routing: { reason: "Your choice for coding." } });
   });
 
-  it("moves on when a model fails, says why, and leaves a used-up one alone for a while", async () => {
+  it("moves on when a model fails, says why, and asks one at a limit again as long as nobody said when that resets", async () => {
     allow("claude", "codex");
     claude({ is_error: true, result: "You've hit your session limit · resets 3pm" });
     const first = await chat();
     expect(first).toMatchObject({ reply: "From Codex", modelUsed: "codex" });
-    expect(first.routing!.skipped).toEqual([{ model: "claude", reason: "Claude: You've hit your session limit · resets 3pm" }]);
+    expect(first.routing!.skipped).toEqual([{ model: "claude", reason: "Claude: You've hit your session limit · resets 3pm", limit: { window: "five_hour" } }]);
 
+    expect((await chat({}, later(1))).routing!.skipped).toMatchObject([{ model: "claude", limit: { window: "five_hour" } }]);
+    expect(new UsageLog(db).list().filter(({ model }) => model === "claude")).toHaveLength(2);
     claude({ result: "From Claude" });
-    expect((await chat({}, later(14))).routing!.skipped).toEqual([{ model: "claude", reason: "Its limit was used up a moment ago." }]);
     expect((await chat({}, later(16))).modelUsed).toBe("claude");
     expect((await chat({}, later(17))).modelUsed).toBe("claude");
 
@@ -194,7 +195,7 @@ describe("Auto", () => {
     const { modelUsed, routing } = await chat();
     expect(modelUsed).toBe("ollama/small");
     expect(routing!.skipped).toEqual([
-      { model: "claude", reason: expect.stringContaining("session limit") },
+      { model: "claude", reason: expect.stringContaining("session limit"), limit: { window: "five_hour" } },
       { model: "codex", reason: "Your limit for Auto of 100 tokens a month for it is reached." },
       { model: "grok", reason: "It is no longer in your list." },
     ]);

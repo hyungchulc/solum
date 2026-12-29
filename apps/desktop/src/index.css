@@ -615,6 +615,11 @@
 progress::-webkit-progress-bar { background: var(--border-subtle); }
 progress::-webkit-progress-value { background: var(--accent); border-radius: 5px; }
 progress::-moz-progress-bar { background: var(--accent); border-radius: 5px; }
+.limit-window { margin-block-start: 16px; }
+.limit-window .usage-panel-heading { align-items: baseline; }
+.limit-window .limit-name { display: inline-block; }
+.limit-window .limit-name::first-letter { text-transform: uppercase; }
+.limit-window progress { block-size: 8px; border: 1px solid var(--label-tertiary); }
 .usage-cli { display: inline-block; margin-block-start: 8px; color: var(--label-tertiary); font: var(--type-caption); }
 .routing-feed { list-style: none; padding: 0; margin: 12px 0 0; }
 .routing-feed > li { padding-block: 16px; border-block-start: 1px solid var(--border-subtle); }
@@ -803,3 +808,18 @@ dialog.timeline { width: 100vw; max-width: none; height: 100dvh; max-height: non
 .captions-answers { display: grid; gap: 6px; padding: 8px 12px; border-top: 1px solid var(--separator); max-height: 40vh; overflow: auto; }
 .captions-answers p { margin: 0; }
 .captions-sources { margin: 0; padding: 0; list-style: none; font-size: 0.8rem; }
+
+/* The steps of a scheduled job. The line shows where a dragged one would go. */
+.pipeline-step { position: relative; padding: 14px 16px; }
+.pipeline-step[data-off] > :not(:first-child):not(:last-child):not([role="group"]) { opacity: 0.7; }
+.pipeline-step[data-drop]::before { content: ""; position: absolute; inset-inline: 0; height: 3px; border-radius: 2px; background: var(--accent); }
+.pipeline-step[data-drop="before"]::before { inset-block-start: -8px; }
+.pipeline-step[data-drop="after"]::before { inset-block-end: -8px; }
+.pipeline-handle { cursor: grab; }
+.pipeline-step .icon[aria-disabled="true"] { opacity: 0.4; cursor: default; }
+.pipeline-facts { display: grid; grid-template-columns: repeat(auto-fit,minmax(150px,1fr)); gap: 10px 16px; font: var(--type-callout); }
+.pipeline-facts dt { color: var(--label-secondary); }
+.pipeline-facts .field { width: auto; max-width: 100%; margin-block-start: 2px; }
+.pipeline-text { max-height: 320px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; padding: 8px 10px; border-radius: var(--radius-control); background: var(--fill-subtle); font: var(--type-callout); }
+.pipeline-text.line-clamp-3 { padding-block: 0; border-block: 8px solid transparent; background-clip: border-box; }
+.pipeline-list { margin-block-start: 6px; padding-inline-start: 18px; list-style: disc; }

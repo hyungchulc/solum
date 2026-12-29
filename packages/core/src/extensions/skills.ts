@@ -6,7 +6,7 @@ import { told } from "../texts.js";
 import { CLI_IDS, CLIS, commandOf, type CliId, type CliPlace } from "./clis.js";
 import { EXTENSION_TABLES, note, saidOf, type ExtensionChoices, type Said } from "./extensions.js";
 import { aboutSkill, checkedPaths, differences, digestOf, isSkillName, readFront, SKILL_FILE, SKILL_LIMITS, textOfFile, visible, type FileDifference, type SkillAbout, type SkillFile } from "./skill.js";
-import { failed, folderPath, foldersFor, foldersOf, isSameFolder, keepSkill, lookAt, putSkill, readSkill, realOf, recoverSkill, SKILL_FOLDERS, skillsIn, standingKey, takesOne, type Owner, type SkillFolderId, type Standing } from "./skillFolders.js";
+import { failed, folderPath, foldersFor, foldersOf, hasOwnGeminiHome, isSameFolder, keepSkill, lookAt, putSkill, readSkill, realOf, recoverSkill, SKILL_FOLDERS, skillsIn, standingKey, takesOne, type Owner, type SkillFolderId, type Standing } from "./skillFolders.js";
 import { checkedSource, type SkillFinds, type SkillSource, type SkillSources } from "./skillSources.js";
 
 // The skill itself is one of the extensions, and its folders are their places. This has its files, so that Solum can write them again.
@@ -107,7 +107,10 @@ export class Skills {
     const here = await this.here(), { sync, out } = this.choices(), wanted = foldersFor(here.filter((cli) => sync && !out.includes(cli)), this.place);
     this.settle();
     const rows = this.rows(), names = new Set(rows.map(({ name }) => name));
-    const folders = SKILL_FOLDERS.map((id): SkillFolderInfo => {
+    // The Gemini folder is its own only with GEMINI_CLI_HOME, or while something Solum put there remains.
+    const hasGeminiPlace = rows.some((row) => this.known(row).has("gemini"));
+    const folderIds = SKILL_FOLDERS.filter((id) => id !== "gemini" || hasOwnGeminiHome(this.place) || hasGeminiPlace);
+    const folders = folderIds.map((id): SkillFolderInfo => {
       const path = folderPath(id, this.place), same = id !== "agents" && isSameFolder(path, folderPath("agents", this.place));
       return { id, path, clis: this.readers(path, here), chosen: sync && here.length > 0 && wanted.includes(id), ...(same && { same: "agents" as const }) };
     });

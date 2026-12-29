@@ -13,6 +13,7 @@ const record: OneDbRecord = { id: 'task-1', type: 'task', title: 'Plan the launc
 const report: UsageReport = {
   days: 30,
   budget: { limitUsd: 0, spentUsd: 0, callsWithoutCost: 0, since: '2026-12-01T00:00:00Z', resetsAt: '2027-01-01T00:00:00Z', warning: false, usedUp: false, models: [] },
+  limits: [],
   totals: [{ model: 'claude', calls: 2, failures: 0, inputTokens: 1000, cachedInputTokens: 0, outputTokens: 500, estimatedCalls: 0, unknownCalls: 0, callsWithoutCost: 0, costUsd: 1 }],
   daily: [{ date: '2026-12-28', model: 'claude', calls: 2, failures: 0, inputTokens: 1000, cachedInputTokens: 0, outputTokens: 500, estimatedCalls: 0, unknownCalls: 0, callsWithoutCost: 0, costUsd: 1 }],
   calls: [{ id: '1', at: '2026-12-28T12:00:00Z', model: 'claude', task: 'chat', reason: 'First available in your list for chat.', status: 'ok', inputTokens: 1, cachedInputTokens: 0, outputTokens: 1, usageSource: 'measured', durationMs: 5 }],

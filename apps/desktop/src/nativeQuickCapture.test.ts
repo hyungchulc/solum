@@ -53,6 +53,20 @@ describe('native quick capture registration bridge',()=>{
     await adapter.register(null,report)
     expect(report.mock.calls.at(-1)).toEqual(['inactive'])
   })
+  it('separates timeline preference and command from capture',async()=>{
+    const memory=new Map<string,string>()
+    const storage={getItem:(k:string)=>memory.get(k)??null,setItem:(k:string,v:string)=>void memory.set(k,v)}
+    const quick=createNativeCapturePreference(storage,()=>true)
+    const timeline=createNativeCapturePreference(storage,()=>true,'solum.native-timeline.enabled')
+    expect(timeline.enabled()).toBe(false)
+    timeline.setEnabled(true)
+    expect(quick.enabled()).toBe(false)
+    expect(timeline.enabled()).toBe(true)
+    const invoke=vi.fn().mockResolvedValue({active:true,reason:'active'})
+    const adapter=createNativeCaptureController(invoke,'set_timeline_shortcut')
+    await adapter.register('CommandOrControl+Shift+Space',vi.fn())
+    expect(invoke.mock.calls).toEqual([['set_timeline_shortcut',{shortcut:'CommandOrControl+Shift+Space'}]])
+  })
   it('uses fixed commands without any note data',async()=>{
     const invoke=vi.fn().mockResolvedValue(undefined), adapter=createNativeCaptureController(invoke)
     await adapter.open();await adapter.hide()

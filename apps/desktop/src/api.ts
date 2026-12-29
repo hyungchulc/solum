@@ -22,9 +22,12 @@ import type { CleanupPlan, CleanupResult, StorageAudit } from '../../../packages
 import type { BackupSummary, NewBackup } from '../../../packages/core/src/backup/backup'
 import type { RestoreStatus } from '../../../packages/core/src/backup/restore'
 import type { Notice, NoticeList } from '../../../packages/core/src/notices'
+import type { PipelineView, RunDetail, StepRun, StepState } from '../../../packages/core/src/scheduler/pipeline'
+import type { PipelineStep, PromptSettings, StepInfo } from '../../../packages/core/src/scheduler/steps'
 import type { HarnessVersion } from '../../../packages/core/src/models/harness'
 import type { MemoryPageOutline } from '../../../packages/core/src/memory/links'
 import type { MemoryBacklink, ResolvedMemoryLink } from '../../../packages/core/src/memory/pages'
+import type { McpSignIn } from '../../../packages/core/src/adapters/mcpAccounts'
 import type { McpGrants, McpServerInfo, McpToolMode, NewMcpServer } from '../../../packages/core/src/adapters/mcpServers'
 import type { SentEntry, SentFilter } from '../../../packages/core/src/models/sentLog'
 import type { ExtensionChoices, ExtensionPreview, ExtensionRequest as CoreExtensionRequest, ExtensionResult, ExtensionsState, ExtensionTarget, NewExtension, ShownDraft } from '../../../packages/core/src/extensions/extensions'
@@ -45,6 +48,7 @@ import type { ImportSource } from '../../../packages/core/src/transfer/notes'
 import type { ExportedNotes } from '../../../packages/core/src/transfer/exportNotes'
 import type { ChatPreview, PlannedChat } from '../../../packages/core/src/transfer/chats'
 export type { ChatPreview, PlannedChat, ExportedNotes, ImportOptions, ImportPreview, ImportResult, ImportSource }
+import type { ModelLimit } from '../../../packages/core/src/models/limits'
 import type { BudgetStatus, ModelCall, ModelUsageTotal } from '../../../packages/core/src/models/usage'
 import type { Language } from '../../../packages/core/src/languages'
 import type { RepriseCaptureStatus } from '../../../packages/core/src/reprise/repriseCapture'
@@ -54,6 +58,11 @@ import type { SolumText } from '../../../packages/core/src/texts'
 export type * from '../../../packages/core/src/types'
 export type { Conversation, ConversationTurn, McpServerInfo, NewMcpServer, SentEntry, SentFilter, ToolCall, ToolStep }
 export type { ForestAnswers, ForestPreview }
+export type { PipelineStep, PromptSettings, RunDetail, StepInfo, StepRun, StepState }
+/** The steps of a job, and what there is to know about each kind. */
+export interface PipelineReply {pipeline:PipelineView; catalog:StepInfo[]}
+/** solumd gives a new one its id. */
+export type NewStep = Omit<PipelineStep,'id'>&{id?:string}
 export type { InboxKind, InboxTask, TunnelCheck }
 /** `next` when there are older ones. */
 export interface InboxTasks { tasks:InboxTask[]; next?:number }
@@ -69,10 +78,11 @@ export type { SkillFinds, SkillPreview, SkillRequest, SkillResult, SkillSource, 
 export type ExtensionRequest = Exclude<CoreExtensionRequest,{action:'install'}> | {action:'install'; server:Omit<NewExtension,'command'>&{command?:string}; targets:ExtensionTarget[]}
 /** `version` is null while the forest program is not installed. */
 export interface ForestStatus {version:string|null; agent?:ForestAgentInfo; waiting?:number; problem?:{error:string; text?:SolumText}}
+export type { McpSignIn }
 export type { ChannelChat, ChannelLogin, CleanupPlan, CleanupResult, HarnessVersion, StorageAudit }
 export type { BackupSummary, Notice, NoticeList, SavedView, DoctorReport, RestoreStatus }
 export type { RecordAnswer, RecordChange, RecordField, TrashItem, TrashList, RecordSearchFilters, RecordSearchHit, SavedSearch }
-export type { BudgetStatus, EvaluatedDashboard, McpServerCheck, ModelCall, ModelUsageTotal, SignInCheck, UpdateRecordInput }
+export type { BudgetStatus, EvaluatedDashboard, McpServerCheck, ModelCall, ModelLimit, ModelUsageTotal, SignInCheck, UpdateRecordInput }
 
 export interface Backups {
   workspace: string
@@ -93,6 +103,8 @@ export interface UsageReport {
   budget: BudgetStatus
   /** Newest first. */
   calls: ModelCall[]
+  /** What the program of each model last reported about its limits. */
+  limits: ModelLimit[]
 }
 
 export interface Bootstrap {
@@ -306,7 +318,11 @@ export const api = {
   renameMcpServer: (key:string,name:string) => request<{server:McpServerInfo}>('mcp/servers/'+id(key),'PATCH',{name}),
   switchMcpServer: (key:string,enabled:boolean) => request<{server:McpServerInfo}>('mcp/servers/'+id(key),'PATCH',{enabled}),
   allowMcpTool: (key:string,{name,digest}:{name:string;digest:string},mode:McpToolMode) => request<{server:McpServerInfo}>('mcp/servers/'+id(key),'PATCH',{tool:name,digest,mode}),
-  removeMcpServer: (key:string) => request<{removed:boolean}>('mcp/servers/'+id(key),'DELETE'),
+  removeMcpServer: (key:string) => request<{removed:boolean}>('mcp/servers/'+id(key),'DELETE',undefined,undefined,ASKED),
+  /** Gives the address to open. Whether it worked is in the server, once the browser is back at solumd. */
+  signInMcpServer: (key:string,client:{clientId?:string; clientSecret?:string}) => request<{signIn:McpSignIn; server:McpServerInfo}>('mcp/servers/'+id(key)+'/sign-in','POST',client,undefined,ASKED),
+  cancelMcpSignIn: (key:string) => request<{server:McpServerInfo}>('mcp/servers/'+id(key)+'/sign-in','DELETE'),
+  signOutMcpServer: (key:string) => request<{server:McpServerInfo; revoked:boolean}>('mcp/servers/'+id(key)+'/account','DELETE',undefined,undefined,ASKED),
   inbox: () => request<InboxState>('inbox'),
   changeInbox: (change:Partial<InboxDoor>) => request<InboxState>('inbox','PATCH',change),
   /** Starts the programs that are installed, only to ask whether they are signed in. */
@@ -398,6 +414,13 @@ export const api = {
   cleanStorage: ({before,receipt}:CleanupPlan) => post<CleanupResult>('storage/clean',{before,receipt,confirm:true}),
   /** Newest first. */
   jobRuns: (key:string,limit:number) => request<{runs:SchedulerRunRecord[]}>('scheduler/'+id(key)+'/runs?limit='+limit),
+  /** With what each step did. `run` is missing while it goes on. */
+  jobRun: (key:string,run:string) => request<{detail:RunDetail}>('scheduler/'+id(key)+'/runs/'+id(run)),
+  pipeline: (key:string) => request<PipelineReply>('scheduler/'+id(key)+'/pipeline'),
+  /** All of the steps, for the version that was on the screen. solumd refuses when they were changed since. */
+  savePipeline: (key:string,version:number,steps:NewStep[]) => request<PipelineReply>('scheduler/'+id(key)+'/pipeline','PUT',{version,steps}),
+  resetPipeline: (key:string,version:number) => post<PipelineReply>('scheduler/'+id(key)+'/pipeline/reset',{version}),
+  stopRun: (key:string) => post<{stopping:boolean}>('scheduler/'+id(key)+'/stop'),
   schedule: (key:string,schedule:string) => post<{job:SchedulerJob}>('scheduler/'+id(key)+'/schedule',{schedule}),
   /** With `instance`, of that connection of a memory only. solumd refuses when another one is in use by then. */
   async search(q:string,signal:AbortSignal,instance?:string) {

@@ -8,10 +8,12 @@ import { checkedPaths, digestOf, isLeftover, SKILL_FILE, SKILL_LIMITS, type Skil
 /**
  * The folders that Solum writes to. Nearly every CLI reads the first one. Claude Code does not, and it is the only one that has to have its own.
  */
-export const SKILL_FOLDERS = ["agents", "claude"] as const;
+export const SKILL_FOLDERS = ["agents", "claude", "gemini"] as const;
 export type SkillFolderId = (typeof SKILL_FOLDERS)[number];
 
 const agents = ({ home }: CliPlace) => join(home, ".agents", "skills");
+/** Gemini CLI on its own home reads skills beside its settings there, not in the shared home folder. */
+const geminiAgents = ({ home, env }: CliPlace) => join(env.GEMINI_CLI_HOME || home, ".agents", "skills");
 /** Others read this one also when Claude Code itself uses another. */
 const claudeOfAll = ({ home }: CliPlace) => join(home, ".claude", "skills");
 const isOff = (value: string | undefined) => /^(false|0|off|no)$/i.test(value ?? "");
@@ -43,7 +45,7 @@ const READS: Record<CliId, {
   opencode: { takesOne: true, folders: (place) => [join(place.home, ".config", "opencode", "skills"), agents(place), claudeOfAll(place)] },
 };
 
-export const folderPath = (id: SkillFolderId, place: CliPlace) => (id === "agents" ? agents(place) : READS.claude.folders(place)[0]!);
+export const folderPath = (id: SkillFolderId, place: CliPlace) => (id === "agents" ? agents(place) : id === "gemini" ? geminiAgents(place) : READS.claude.folders(place)[0]!);
 /** Every folder in which one of these looks. */
 export const foldersOf = (clis: readonly CliId[], place: CliPlace) => [...new Set(clis.flatMap((cli) => READS[cli].folders(place)))];
 export const takesOne = (cli: CliId) => !!READS[cli].takesOne;
@@ -58,11 +60,21 @@ export function realOf(path: string, links = 40): string {
 /** Whether two of the folders are one, because one is a link to the other. */
 export const isSameFolder = (one: string, other: string) => realOf(one) === realOf(other);
 
+/** True when GEMINI_CLI_HOME points at a Gemini home whose skills folder is not the shared one. */
+export const hasOwnGeminiHome = (place: CliPlace) => !!place.env.GEMINI_CLI_HOME && !isSameFolder(geminiAgents(place), agents(place));
+
 /** The fewest folders that reach all of these CLIs. */
 export function foldersFor(clis: readonly CliId[], place: CliPlace): SkillFolderId[] {
-  const claude = folderPath("claude", place), needs = clis.includes("claude") ? clis.filter((cli) => !foldersOf([cli], place).includes(claude)) : clis;
-  if (clis.includes("claude") && isSameFolder(claude, agents(place))) return ["agents"];
-  return SKILL_FOLDERS.filter((id) => (id === "claude" ? clis.includes("claude") : needs.length));
+  if (!clis.length) return [];
+  const claude = folderPath("claude", place);
+  const reads = (cli: CliId, path: string) => foldersOf([cli], place).some((one) => one === path || isSameFolder(one, path));
+  const needs = clis.includes("claude") ? clis.filter((cli) => !reads(cli, claude)) : clis;
+  const claudeSame = isSameFolder(claude, agents(place));
+  const chosen: SkillFolderId[] = [];
+  if (needs.some((cli) => reads(cli, agents(place))) || (clis.includes("claude") && claudeSame)) chosen.push("agents");
+  if (clis.includes("claude") && !claudeSame) chosen.push("claude");
+  if (hasOwnGeminiHome(place) && needs.some((cli) => reads(cli, geminiAgents(place)))) chosen.push("gemini");
+  return chosen;
 }
 
 const code = (error: unknown) => (error as NodeJS.ErrnoException).code;
@@ -237,6 +249,11 @@ export function skillsIn(folder: string): SeenSkill[] {
   // Claude Code keeps what comes from an account in "synced".
   return names.filter((name) => !name.startsWith(".") && name !== "synced").flatMap((name) => {
     const path = join(folder, name);
-    try { return statSync(join(path, SKILL_FILE)).isFile() ? [{ path, real: realOf(path), name }] : []; } catch { return []; }
+    try {
+      // Check the names the folder itself has: on a disk that ignores capitals
+      // stat("SKILL.md") also finds "skill.md", which aboutSkill refuses to take.
+      if (!readdirSync(path).includes(SKILL_FILE)) return [];
+      return statSync(join(path, SKILL_FILE)).isFile() ? [{ path, real: realOf(path), name }] : [];
+    } catch { return []; }
   });
 }

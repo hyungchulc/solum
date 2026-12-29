@@ -61,6 +61,34 @@ it("reaches every CLI with the fewest folders, and says which CLIs read each", a
   ]);
 });
 
+it("installs for Gemini CLI under GEMINI_CLI_HOME instead of the shared home folder", async () => {
+  const custom = join(root, "custom-gemini");
+  env.GEMINI_CLI_HOME = custom;
+  put(join(custom, ".gemini", "settings.json"), "");
+  const place = { home, env };
+  expect(foldersFor(["gemini"], place)).toEqual(["gemini"]);
+  expect(foldersFor(["codex", "gemini"], place)).toEqual(["agents", "gemini"]);
+  const state = await skills.state();
+  expect(state.folders).toContainEqual({ id: "gemini", path: join(custom, ".agents", "skills"), clis: ["Gemini CLI"], chosen: true });
+  expect(state.folders.some((one) => one.id === "agents" && one.chosen)).toBe(false);
+  const key = await look(), request: SkillRequest = { action: "install", skill: key, folders: ["gemini"] };
+  const preview = await skills.preview(request);
+  expect(preview.changes).toMatchObject([{ folder: "gemini", path: join(custom, ".agents", "skills", "notes"), clis: ["Gemini CLI"], change: "add" }]);
+  const { results } = await skills.apply(request, preview.digest);
+  expect(results).toEqual([{ folder: "gemini", path: join(custom, ".agents", "skills", "notes"), ok: true }]);
+  expect(read(join(custom, ".agents", "skills", "notes", "SKILL.md"))).toBe(md("notes"));
+  expect(existsSync(join(home, ".agents", "skills", "notes"))).toBe(false);
+});
+
+it("does not discover a folder whose main file is only lowercase skill.md", async () => {
+  // A disk that ignores capitals would find skill.md for stat("SKILL.md"), but import refuses it.
+  install("codex");
+  put(join(home, ".agents", "skills", "lower", "skill.md"), md("lower"));
+  const state = await skills.state();
+  expect(state.found.map((one) => one.name)).not.toContain("lower");
+  await expect(skills.take(join(home, ".agents", "skills", "lower"))).rejects.toThrow("This skill is not there any more");
+});
+
 it("shows all of a skill, writes nothing before the yes, and then exactly that", async () => {
   install("claude", "codex", "cursor");
   const key = await look(), request: SkillRequest = { action: "install", skill: key, folders: ["agents", "claude"] }, preview = await skills.preview(request);
