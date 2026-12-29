@@ -7,6 +7,7 @@ import { folders, MemoryForestAdapter, type MemoryAudit } from "./memoryForest.j
 import { LlmWikiAdapter } from "./llmWiki.js";
 import type { RetrievalOptions } from "./retrieval.js";
 import { openStore, PluginAdapter, readManifest, type MemoryStore } from "./plugin.js";
+import { isSafeMode } from "../recovery/recovery.js";
 import { told } from "../texts.js";
 
 function builtIn(kind: MemorySystemKind, rootDir: string, onAudit?: MemoryAudit): MemoryAdapter {
@@ -135,6 +136,8 @@ export class MemoryHub {
 
   /** Runs the plugin's code. Loading the same folder again picks up a changed main file. Does not switch to it. */
   async usePlugin(pluginDir: string): Promise<MemorySystemKind> {
+    // Safe mode: no plugin's code runs. Its pages and settings stay as they are; leaving safe mode loads it again.
+    if (isSafeMode(this.workspaceDir)) throw new Error("Safe mode is on, so memory plugins do not start.");
     const { id, name, mainPath } = await readManifest(pluginDir);
     const kind = `custom:${id}` as const;
     const dataDir = join(this.pluginState(kind), "data");

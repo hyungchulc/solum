@@ -4,6 +4,7 @@ import { mkdir, readdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { setSafeMode } from "../recovery/recovery.js";
 import { MemoryHub } from "./memoryHub.js";
 import { checkStore, openStore, readManifest, type MemoryStore } from "./plugin.js";
 
@@ -31,6 +32,20 @@ const memory = (more = "") => `const pages = new Map();
     write: async (p, c) => { pages.set(p, c); }, remove: async (p) => { pages.delete(p); } ${more} });`;
 
 describe("memory plugins", () => {
+  it("does not start a plugin's code in safe mode, and starts it again once safe mode is off", async () => {
+    const ws = join(dir, "ws"), hub = new MemoryHub(ws);
+    await hub.init();
+    const folder = await plugin(memory());
+    setSafeMode(ws, true, new Date("2026-01-02T00:00:00Z"));
+    await expect(hub.usePlugin(folder)).rejects.toThrow("Safe mode is on, so memory plugins do not start.");
+    expect(hub.kinds).toEqual(["memory-forest", "llm-wiki"]);
+    expect(hub.pluginDir("custom:mine")).toBeUndefined();
+
+    setSafeMode(ws, false);
+    expect(await hub.usePlugin(folder)).toBe("custom:mine");
+    expect(hub.kinds).toContain("custom:mine");
+  });
+
   it("runs the example like a built-in memory, with approvals, undo, search and migration", async () => {
     const hub = new MemoryHub(join(dir, "ws"));
     await hub.init();

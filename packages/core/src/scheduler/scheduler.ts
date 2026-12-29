@@ -13,6 +13,7 @@ import { DEFAULT_SOLUM_SETTINGS, getSettings } from "../settings/settings.js";
 import type { MemoryExportEntry, ProvenanceTag, SchedulerJob, SchedulerOwner, SchedulerRunRecord } from "../types.js";
 import { nextSlot, parseCron, previousSlot } from "./cron.js";
 import { lockJob } from "./jobLock.js";
+import { isSafeMode } from "../recovery/recovery.js";
 import { told } from "../texts.js";
 
 type Row = Record<string, unknown>;
@@ -266,7 +267,8 @@ export class SchedulerEngine {
   async nextRuns(now = new Date()): Promise<Record<string, string>> {
     const { enabled, timeZone } = getSettings(this.db).scheduler;
     const next: Record<string, string> = {};
-    if (!enabled) return next;
+    // Safe mode leaves scheduled jobs out until it is turned off; nothing is due while it is on.
+    if (!enabled || isSafeMode(this.db.workspaceDir)) return next;
     for (const job of (await this.listJobs()).filter((job) => isScheduled(job) && job.schedule !== ON_MEMORY_CHANGE)) {
       const slot = nextSlot(job.schedule, now, timeZone);
       if (slot) next[job.id] = slot.toISOString();
@@ -317,6 +319,9 @@ export class SchedulerEngine {
   /** Runs the jobs whose time has come, or whose memory has changed. After a break, only the latest missed time of each job runs. */
   async runDue(hub: MemoryHub, now = new Date()): Promise<SchedulerRunRecord[]> {
     const runs: SchedulerRunRecord[] = [];
+    // Safe mode: no job runs on its own. One the user runs now (`runJobNow`) still runs, and the slots that passed meanwhile
+    // are caught up once, like after a pause, when safe mode is turned off.
+    if (isSafeMode(this.db.workspaceDir)) return runs;
     for (const { id } of (await this.listJobs()).filter(isScheduled)) {
       // A run in progress, here or in another process, keeps the slot open for the next check.
       const unlock = lockJob(this.db, id);

@@ -1,0 +1,79 @@
+# Crash recovery and safe mode
+
+What Solum keeps when it stops unexpectedly, how a crash is noticed at the next start, and how to start without extensions and scheduled jobs (#190).
+
+## What is already safe without doing anything
+
+- **Recordings** write their audio to a file from the first seconds, and the next start (or the next recording) finishes one that nobody is making any more; a record of a meeting that was recorded always stays.
+- **Restores** keep a small state file and go on from where they stopped at the next start (`docs/backups.md`).
+- **Chat drafts** are kept by the app on this computer, one for each workspace, until the message is sent.
+- **Records, chats and settings** live in One DB (SQLite with WAL), so a crash keeps what was committed.
+
+## Safe mode
+
+Safe mode starts Solum without the things that run on their own:
+
+- **memory plugins** do not load; their files and settings stay where they are, and a plugin that was the active memory system stands in as unavailable, so the built-in memories still work;
+- **scheduled jobs** do not run by themselves (`nextRuns` is empty and nothing is due). A job the user runs now from the Scheduler still runs. The time that passed while safe mode was on is caught up once — only the latest missed time of each job — when safe mode is turned off, as after a pause.
+
+Everything else works as usual: chats, One DB, built-in memory systems, connectors, MCP.
+
+Safe mode is on while either is true:
+
+- the variable `SOLUM_SAFE_MODE` is `1`, `true`, `yes` or `on` (case-insensitive) for the process, or
+- the file `<workspace>/recovery/safe-mode.json` exists (mode 600, the folder mode 700). A damaged or empty file still turns safe mode on.
+
+The file is what the app's **Start in safe mode** writes before it restarts the daemon, and what `PUT /api/recovery/safe-mode` writes:
+
+```http
+PUT /api/recovery/safe-mode
+{ "on": true }
+```
+
+Turning it off is `{ "on": false }` (or removing the file / unsetting the variable). The file stays until it is taken away; a clean stop does not remove it.
+
+## An unclean stop and the local crash log
+
+While a daemon owns a workspace (`acquireDaemonWorkspace`), it writes a marker `<workspace>/recovery/run.json`:
+
+```json
+{ "pid": 12345, "startedAt": "2026-12-29T03:00:00.000Z", "safeMode": false, "uncleanShutdown": false }
+```
+
+- A **clean exit** (exit code 0) removes the marker, also when nobody calls the release function (the process exit hook does it).
+- A **kill** (`SIGKILL`), a crash or a failed start (any other exit code) leaves the marker.
+- At the next start, a marker that is still there means the previous run did not shut down cleanly. The new run:
+  - adds one `unclean_stop` entry to `<workspace>/recovery/crashes.jsonl`,
+  - writes `"uncleanShutdown": true` into its own marker, so the status says so for the whole run,
+  - returns that in `beginRun`.
+
+The local crash log keeps at most the last 20 entries, one JSON object a line:
+
+```json
+{ "at": "2026-12-29T03:10:00.000Z", "kind": "unclean_stop", "pid": 12345, "startedAt": "2026-12-29T03:00:00.000Z", "safeMode": false }
+```
+
+It holds only a time, the kind, and the process id, start time and safe-mode flag of the run that did not end — nothing the user wrote or named, no file path, no error text. A damaged line is skipped when it is read; a damaged marker still counts as an unclean stop (without its details). Solum sends the log nowhere; the app shows it and the user chooses whether to share it (#170).
+
+## API
+
+- `GET /api/recovery` → `{ recovery: { safeMode: { on, source?, requestedAt? }, running, uncleanShutdown, crashes } }`.
+  `running` is true when the marker belongs to a process that is alive; `uncleanShutdown` is true when the last run left its marker behind or the current run started after such a run.
+- `PUT /api/recovery/safe-mode` with `{ on: boolean }` → turns safe mode on or off for the file above and returns the new recovery status. Audited as `settings_change` (`safe mode on` / `safe mode off`).
+- `DELETE /api/recovery/crashes` → empties the local crash log and returns the new recovery status.
+
+## Files
+
+Everything is in `<workspace>/recovery/` (folder 700, files 600 where the drive has modes) and is written in one step (temporary file and rename), so a crash leaves the old file or the new one. These files are not in a backup (`docs/backups.md`).
+
+| File | Holds |
+| --- | --- |
+| `safe-mode.json` | `{ requestedAt }` while safe mode is on from the file |
+| `run.json` | the marker of the running daemon, or of the last run that did not clean up |
+| `crashes.jsonl` | the local crash log, up to the last 20 entries |
+
+## Still open in #190
+
+- Keeping partial model answers that were streaming when the app stopped (the answers of Claude, Codex and Ollama are requested whole today).
+- The notice in the app after an unclean stop, with Recover, Discard, Start in safe mode and View log; the app's **Reopen last session** setting.
+- Extensions other than memory plugins (for example MCP servers) do not change in safe mode yet.
