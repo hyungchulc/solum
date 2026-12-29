@@ -629,63 +629,75 @@ describe("records, uploads and dashboards", () => {
     expect(all.evaluated).toHaveLength(all.dashboards.length);
   });
 
-  it("answers chat from memory and attachments, and builds dashboards", async () => {
-    const { attachment } = await ok("POST", "/api/upload", {
-      name: "notes.txt", mimeType: "text/plain", kind: "file",
-      contentBase64: Buffer.from("The launch codename is Heron").toString("base64"),
-    });
-    const answer = await ok("POST", "/api/chat", {
-      message: "daily journal launch codename", modelId: "solum-local", attachmentIds: [attachment.id],
-    });
-    expect(answer.reply).toContain("Heron");
-    expect(answer.contextSnippets.join("\n")).toContain("daily journal");
-    expect(answer.generatedDashboard).toBeUndefined();
-    expect(answer.memoryContext.sources.length).toBeGreaterThan(0);
-    expect(answer.memoryContext.sources.every((source:{system:string;instance:string;path:string;line:number})=>
-      source.system===ctx.memoryHub.activeKind&&source.instance===ctx.memoryHub.instance()&&!source.path.startsWith("/")&&source.line>=1)).toBe(true);
-    expect(answer.memoryContext.sources.every((source:{path:string})=>source.path!=="notes.txt")).toBe(true);
-    const reopened=await ok("GET","/api/conversations/"+answer.conversation.id);
-    expect(reopened.turns[0].memoryContext).toEqual(answer.memoryContext);
-
-
-    const built = await ok("POST", "/api/chat", { message: "Build a dashboard for #website", modelId: "solum-local" });
-    expect(built.memoryContext).toBeUndefined();
-    expect(built.evaluatedDashboard.dashboard.id).toBe(built.generatedDashboard.id);
-    expect(built.evaluatedDashboard.widgets.length).toBeGreaterThan(0);
-    expect(ctx.db.getDashboard(built.generatedDashboard.id)).toEqual(built.generatedDashboard);
-  });
-
-  it("does not answer from a memory replaced while Home retrieval is pending",async()=>{
-    const adapter=ctx.memoryHub.active, original=adapter.search.bind(adapter);
-    const search=vi.spyOn(adapter,"search").mockImplementationOnce(async(...args)=>{
-      const hits=await original(...args);
-      await ctx.memoryHub.switchSystem("llm-wiki");
-      return hits;
-    });
-    const {status,data}=await call("POST","/api/chat",{message:"daily journal",modelId:"solum-local"});
-    expect(status).toBe(409);
-    expect(data.error).toContain("memory changed");
-    expect((await ok("GET","/api/conversations")).conversations).toHaveLength(0);
-    search.mockRestore();
-  });
-
-  it("refuses changed Home model settings before any fake external dispatch",async()=>{
-    const bin=path.join(workspaceDir,"fake-bin"), called=path.join(workspaceDir,"called");
+  async function fakeHomeModel(replies:string[]) {
+    const bin=path.join(workspaceDir,"fake-home-bin"), called=path.join(workspaceDir,"fake-home-prompts");
     await mkdir(bin);
-    await writeFile(path.join(bin,"claude"),`#!${process.execPath}\nrequire("node:fs").writeFileSync(${JSON.stringify(called)},"sent");`,{mode:0o755});
+    await writeFile(path.join(bin,"claude"),`#!${process.execPath}
+const fs=require("node:fs"), path=${JSON.stringify(called)};
+const previous=fs.existsSync(path)?JSON.parse(fs.readFileSync(path,"utf8")):[];
+const prompt=fs.readFileSync(0,"utf8"); previous.push(prompt); fs.writeFileSync(path,JSON.stringify(previous));
+const replies=${JSON.stringify(replies)}; console.log(JSON.stringify({type:"result",result:replies[previous.length-1]??"unexpected extra dispatch"}));`,{mode:0o755});
     vi.stubEnv("PATH",bin);vi.stubEnv("OLLAMA_HOST","127.0.0.1:1");
-    const adapter=ctx.memoryHub.active, original=adapter.search.bind(adapter);
-    const search=vi.spyOn(adapter,"search").mockImplementationOnce(async(...args)=>{
-      const hits=await original(...args);
-      updateSettings(ctx.db,{models:{defaultProvider:"solum-local"}});
-      return hits;
-    });
+    return async()=>JSON.parse(await readFile(called,"utf8").catch(()=>"[]")) as string[];
+  }
+
+  it("real selected Home model chooses scoped record and memory tools, reformulates, and cites actual results",async()=>{
+    const record=ctx.db.createRecord({type:"note",title:"Nightjar only",body:"Nightjar launch 2031",provenance:"user_direct"});
+    const ignored=ctx.db.createRecord({type:"note",title:"Unrelated",body:"private irrelevant octopus",provenance:"user_direct"});
+    const folder=path.join(ctx.memoryHub.rootDir,"02-ltm");
+    await mkdir(folder,{recursive:true});await writeFile(path.join(folder,"nightjar.md"),"# Nightjar\nContext for nightjar");
+    const prompts=await fakeHomeModel([
+      JSON.stringify({tool:"search_records",query:"nightjar"}),JSON.stringify({tool:"search_memory",query:"nightjar"}),
+      JSON.stringify({done:true}),"Launch [R1], background [M1], fabricated [R70].",
+    ]);
     try{
-      updateSettings(ctx.db,{models:{routingMode:"manual",defaultProvider:"claude"}});
-      const reply=await call("POST","/api/chat",{message:"daily journal",modelId:"claude"});
-      expect(reply.status).not.toBe(200);
-      expect(await readFile(called,"utf8").catch(()=>"")).toBe("");
+      const a=await ok("POST","/api/chat",{message:"Tell me about the launch",modelId:"claude"});
+      expect(a.reply).toContain("[R1]");expect(a.reply).toContain("[M1]");expect(a.reply).toContain("[?]");
+      expect(a.recordContext.sources).toEqual([expect.objectContaining({recordId:record.id,cited:true})]);
+      expect(a.memoryContext.sources).toEqual([expect.objectContaining({path:"02-ltm/nightjar.md"})]);
+      const sent=await prompts();expect(sent).toHaveLength(4);
+      expect(sent[0]).not.toContain("Nightjar launch 2031");
+      expect(sent[1]).toContain("Nightjar launch 2031");
+      expect(sent.join("")).not.toContain(ignored.body);
+      const reopened=await ok("GET","/api/conversations/"+a.conversation.id);
+      expect(reopened.turns[0].recordContext).toEqual(a.recordContext);
+      expect(reopened.turns[0].memoryContext).toEqual(a.memoryContext);
+    } finally {vi.unstubAllEnvs();}
+  });
+
+  it("does not retrieve any private sources when the Home model does not request tools",async()=>{
+    const search=vi.spyOn(ctx.memoryHub.active,"search");
+    const prompts=await fakeHomeModel([JSON.stringify({done:true}),"Hello."]);
+    try {
+      const a=await ok("POST","/api/chat",{message:"Hello",modelId:"claude"});
+      expect(a.reply).toBe("Hello.");expect(a.memoryContext).toBeUndefined();expect(a.recordContext).toBeUndefined();
+      expect(search).not.toHaveBeenCalled();expect(await prompts()).toHaveLength(2);
+      const local=await ok("POST","/api/chat",{message:"daily journal",modelId:"solum-local"});
+      expect(local.reply).toContain("No language model");expect(search).not.toHaveBeenCalled();
     } finally {search.mockRestore();vi.unstubAllEnvs();}
+  });
+
+  it("stops before another model dispatch after memory changes during LLM-requested retrieval",async()=>{
+    const prompts=await fakeHomeModel([JSON.stringify({tool:"search_memory",query:"daily journal"})]);
+    const adapter=ctx.memoryHub.active,original=adapter.search.bind(adapter);
+    const search=vi.spyOn(adapter,"search").mockImplementationOnce(async(...args)=>{
+      const hits=await original(...args);await ctx.memoryHub.switchSystem("llm-wiki");return hits;
+    });
+    try {
+      const response=await call("POST","/api/chat",{message:"daily journal",modelId:"claude"});
+      expect(response.status).not.toBe(200);expect(await prompts()).toHaveLength(1);
+      expect((await ok("GET","/api/conversations")).conversations).toHaveLength(0);
+    } finally {search.mockRestore();vi.unstubAllEnvs();}
+  });
+
+  it("requires an actual LLM dashboard tool choice rather than a keyword",async()=>{
+    const prompts=await fakeHomeModel([JSON.stringify({done:true}),"A dashboard is a display.",JSON.stringify({tool:"create_dashboard"})]);
+    try {
+      const a=await ok("POST","/api/chat",{message:"What is a dashboard?",modelId:"claude"});
+      expect(a.generatedDashboard).toBeUndefined();expect(a.reply).toContain("display");
+      const b=await ok("POST","/api/chat",{message:"Build a dashboard",modelId:"claude"});
+      expect(b.generatedDashboard).toBeDefined();expect(await prompts()).toHaveLength(3);
+    } finally {vi.unstubAllEnvs();}
   });
 
   it("sends the key of its own errors along, and none for anyone else's", async () => {

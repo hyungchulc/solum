@@ -278,7 +278,7 @@ export async function answerChat(
   request: ChatRequest,
   { now, ...options }: CallOptions & { now?: () => Date } = {},
 ): Promise<AssistantReply & { routing?: Routing }> {
-  if (isDashboardRequest(request.message)) return generateAssistantReply({ ...request, modelId: LOCAL_MODEL });
+  if (!request.noImplicitDashboard && isDashboardRequest(request.message)) return generateAssistantReply({ ...request, modelId: LOCAL_MODEL });
   const { usedFor = "chat", history = [], contextSnippets, findings, about = [
     ...(contextSnippets.length ? [{ kind: "memory" as const, count: contextSnippets.length }] : []), ...(findings ? [{ kind: "tool_answers" as const }] : []),
   ] } = request;

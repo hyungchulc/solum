@@ -26,7 +26,7 @@ export async function answerChatFromWeb(
   db: OneDb, request: ChatRequest, options: CallOptions = {},
 ): Promise<AssistantReply & { routing?: Routing; web?: ChatWeb }> {
   const { message, history = [], modelId, onDevice } = request;
-  if (isDashboardRequest(message)) return answerChat(db, request, options);
+  if (!request.noImplicitDashboard && isDashboardRequest(message)) return answerChat(db, request, options);
   const earlier = history.filter(({ from, imported }) => from === "user" && !imported).slice(-EARLIER).map(({ text }) => text.slice(0, EARLIER_LENGTH));
   const text = [...(earlier.length ? [`What the user wrote before, as JSON:\n${JSON.stringify(earlier)}`] : []), `Look up what is needed to answer this message:\n${message}`].join("\n\n");
   const { answer, searched, pages: found } = await searchWeb(db, { text, about: [{ kind: "message" }, { kind: "earlier", count: earlier.length }], modelId, onDevice }, options);

@@ -35,6 +35,8 @@ export const HAPPENED_MS = `unixepoch(${HAPPENED}, CASE length(${HAPPENED}) WHEN
 
 export interface RecordSearchFilters {
   type?: RecordType;
+  /** Restrict to actual saved meeting events, not arbitrary calendar events. */
+  meeting?:true;
   /** The app a capture came from. */
   app?: string;
   since?: string;
@@ -76,7 +78,7 @@ const toSaved = (row: Row): SavedSearch => ({
 
 const SAVED = "SELECT s.*, (SELECT COUNT(*) FROM saved_search_hits h WHERE h.search_id = s.id) AS hit_count FROM saved_searches s";
 
-function conditions({ type, app, since, until }: RecordSearchFilters) {
+function conditions({ type, app, since, until, meeting }: RecordSearchFilters) {
   const clauses: string[] = [];
   const params: SQLInputValue[] = [];
   const filter = (clause: string, value: SQLInputValue | undefined) => {
@@ -85,6 +87,7 @@ function conditions({ type, app, since, until }: RecordSearchFilters) {
     params.push(value);
   };
   filter("r.type = ?", type);
+  filter("json_extract(r.properties, '$.kind') = ?",meeting?"meeting":undefined);
   filter("lower(json_extract(r.properties, '$.appName')) = lower(?)", app);
   filter(`${HAPPENED_MS} >= ?`, since && toMillis(since));
   filter(`${HAPPENED_MS} <= ?`, until && toMillis(until, true));
@@ -105,13 +108,13 @@ export class RecordSearch {
   }
 
   /** Best first. Records that were added or changed since the last search are indexed before it. */
-  async search(query: string, { type, app, since, until, limit = 50 }: RecordSearchFilters & { limit?: number } = {}): Promise<RecordSearchHit[]> {
+  async search(query: string, { type, app, since, until, meeting, limit = 50 }: RecordSearchFilters & { limit?: number } = {}): Promise<RecordSearchHit[]> {
     const wanted = queryTerms(query);
     if (!wanted.length) return [];
     await this.catchUp();
 
     const match = wanted.map((term) => `"${term}"${matchesPrefix(term) ? "*" : ""}`).join(" OR ");
-    const { clauses, params } = conditions({ type, app, since, until });
+    const { clauses, params } = conditions({ type, app, since, until, meeting });
 
     const found = this.db.sqlite
       .prepare(
@@ -140,7 +143,7 @@ export class RecordSearch {
 
   /** Keeps a search for later. The same search again replaces the earlier one. Only which records it found is stored, not their text. */
   save(query: string, filters: RecordSearchFilters, hits: RecordSearchHit[]): SavedSearch {
-    const kept = JSON.stringify(Object.fromEntries((["type", "app", "since", "until"] as const).flatMap((key) =>
+    const kept = JSON.stringify(Object.fromEntries((["type", "app", "since", "until", "meeting"] as const).flatMap((key) =>
       filters[key] === undefined ? [] : [[key, filters[key]]])));
     return this.db.transaction(() => {
       const { sqlite } = this.db;
