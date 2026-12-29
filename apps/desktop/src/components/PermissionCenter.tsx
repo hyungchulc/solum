@@ -175,8 +175,9 @@ export function PermissionCenter({ data, refresh }: Pick<ViewProps, 'data' | 're
   ]
   const items: Item[] = [...found?.permissions ?? [], ...own], toolsOf = (server: string) => items.filter((item): item is Permission => item.kind === 'mcp-tool' && item.server === server)
   const allowed = items.filter(item => item.kind !== 'mcp-tool' && !isRefusal(item))
-  const query = words.trim().toLocaleLowerCase(locale)
-  const fits = (item: Item): boolean => !query || [title(item), 'place' in item ? item.place : '', 'description' in item ? item.description : '', ...('people' in item ? item.people ?? [] : [])].some(text => text?.toLocaleLowerCase(locale).includes(query))
+  // The Finder keeps Korean names of folders in parts.
+  const plain = (text = '') => text.normalize('NFC').toLocaleLowerCase(locale), query = plain(words.trim())
+  const fits = (item: Item): boolean => !query || [title(item), 'place' in item ? item.place : '', 'description' in item ? item.description : '', ...('people' in item ? item.people ?? [] : [])].some(text => plain(text).includes(query))
   const nameOf = (item: Item) => item.name || title(item)
 
   /** The focus goes to what became of it, because its button is gone. */

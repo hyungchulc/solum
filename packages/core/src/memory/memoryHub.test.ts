@@ -179,6 +179,9 @@ describe("MemoryForestAdapter", () => {
     expect((await forest.timeline({ since: "2001-02-01", until })).map(entry => entry.date))
       .toEqual(["2001-02-03", "2001-03-09"]);
     expect((await forest.timeline({ subject: "KICKOFF" })).map(entry => entry.date)).toEqual(["2001-02-03"]);
+    writeFileSync(file("04-stm/kiln.md"), "# 가마\n\n- 2001-04-01 유약\n".normalize("NFD"));
+    expect((await forest.timeline({ subject: "가마" })).map(entry => entry.date)).toEqual(["2001-04-01"]);
+    rmSync(file("04-stm/kiln.md"));
     expect(await forest.timeline({ until, limit: 1 })).toEqual([all[0]]);
     expect(await forest.timeline({ until, limit: 2, newest: true })).toEqual([all[2], all[1]]);
   });

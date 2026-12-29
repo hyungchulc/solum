@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { lstat, mkdir, readFile, readdir, rename, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
-import { excerptAround, queryTerms, rankPages, type SearchablePage } from "./ranking.js";
+import { excerptAround, plain, queryTerms, rankPages, type SearchablePage } from "./ranking.js";
 import { retrieve } from "./retrieval.js";
 import { assertExecutionAllowed } from "../security/provenanceGate.js";
 import type {
@@ -289,8 +289,7 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
       const add = (date: string, excerpt: string) => {
         if (options.since && date < options.since.slice(0, 10)) return;
         if (options.until && date > options.until.slice(0, 10)) return;
-        if (options.subject && ![title, path, excerpt].join(" ").toLowerCase()
-            .includes(options.subject.toLowerCase())) return;
+        if (options.subject && !plain([title, path, excerpt].join(" ")).includes(plain(options.subject))) return;
         if (!isDay(date)) return;
         const entry = { date, title, path, layer: this.checkPage(path), excerpt: excerpt.slice(0, 280), authors: by(excerpt) };
         options.onAuthors?.(entry.authors);
