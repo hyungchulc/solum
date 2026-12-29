@@ -1,0 +1,244 @@
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import type { McpServerInfo, McpServers, McpToolMode } from "../adapters/mcpServers.js";
+import { OneDb } from "../db/oneDb.js";
+import { ToolRun } from "./chatTools.js";
+import { Harness } from "./harness.js";
+
+let dir: string, db: OneDb, list: McpServerInfo[];
+const calls: string[] = [], closed: string[] = [], authorize = vi.fn();
+/** What the server says about its tools now. */
+let live: (id: string) => McpServerInfo["tools"];
+/** What happens while a server starts. */
+let opening: () => unknown;
+let reply: (tool: string) => Promise<{ text: string; failed: boolean }>;
+const servers = {
+  list: () => structuredClone(list), get: (id: string) => list.find((server) => server.id === id) ?? null,
+  open: async (id: string) => { await opening(); return {
+    tools: live(id), close: () => { closed.push(id); },
+    call: async (name: string, input: object) => { calls.push(`${id}.${name} ${JSON.stringify(input)}`); return reply(name); },
+  }; },
+} as unknown as McpServers;
+const tool = (name: string, mode: McpToolMode, readOnly = true) => ({ name, mode, readOnly, digest: "d-" + name, inputSchema: { type: "object" }, description: `About ${name}` });
+
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), "solum-tools-")); db = new OneDb({ workspaceDir: join(dir, "workspace") });
+  vi.stubEnv("PATH", dir);
+  list = [
+    { id: "mail", name: "Mail", secrets: [], enabled: true, check: { ok: true, latencyMs: 1, checkedAt: "" }, offs: 0, tools: [tool("find", "free"), tool("send", "ask", false), tool("hidden", "off")] },
+    { id: "map", name: "Map", secrets: [], enabled: true, check: { ok: true, latencyMs: 1, checkedAt: "" }, offs: 0, tools: [tool("route", "free")] },
+    { id: "off", name: "Off", secrets: [], enabled: false, check: { ok: true, latencyMs: 1, checkedAt: "" }, offs: 0, tools: [tool("no", "free")] },
+  ];
+  live = (id) => servers.get(id)!.tools; reply = async (name) => ({ text: `${name} says hello`, failed: false });
+  opening = () => {}; calls.length = closed.length = 0; authorize.mockReset();
+});
+afterEach(() => { vi.unstubAllEnvs(); db.close(); rmSync(dir, { recursive: true, force: true }); });
+
+/** Claude gives one of these after the other, and keeps what it was asked. */
+function plans(...replies: unknown[]) {
+  writeFileSync(join(dir, "asked.json"), "[]"); writeFileSync(join(dir, "plans.json"), JSON.stringify(replies.map((value) => typeof value === "string" ? value : JSON.stringify(value))));
+  writeFileSync(join(dir, "claude"), `#!${process.execPath}
+    const fs = require("node:fs"), at = (name) => ${JSON.stringify(dir)} + "/" + name, read = (name) => JSON.parse(fs.readFileSync(at(name), "utf8"));
+    const asked = read("asked.json"), plan = read("plans.json")[asked.length];
+    fs.writeFileSync(at("asked.json"), JSON.stringify([...asked, fs.readFileSync(0, "utf8") + JSON.stringify(process.argv) + (fs.existsSync("instructions.txt") ? fs.readFileSync("instructions.txt", "utf8") : "")]));
+    if (plan === undefined) { console.error("Nothing planned"); process.exit(1); }
+    console.log(JSON.stringify({ type: "result", is_error: false, result: plan }));`);
+  chmodSync(join(dir, "claude"), 0o755);
+}
+const asked = () => JSON.parse(readFileSync(join(dir, "asked.json"), "utf8")) as string[];
+const use = (name: string, input: object = {}) => ({ call: { tool: name, input } }), done = { done: true };
+const run = (extra: object = {}) => new ToolRun(db, servers, { message: "Tell Kim when I arrive", modelId: "claude", history: [{ from: "user", text: "I fly on Friday" }, { from: "assistant", text: "PRIVATE ANSWER" }], ...extra }, authorize);
+
+it("reads without a question, asks before a change, and makes exactly the call that was shown", async () => {
+  new Harness(db).save("global", "PRIVATE RULE");
+  plans(use("s1.find", { q: "flight" }), use("s1.send", { to: "Kim" }), done);
+  const chat = run(), call = await chat.next();
+  expect(calls).toEqual(['mail.find {"q":"flight"}']);
+  expect(call).toEqual({ id: expect.any(String), server: { id: "mail", name: "Mail" }, tool: "send", description: "About send", readOnly: false, input: { to: "Kim" } });
+  await expect(chat.next({ id: "another", approved: true })).rejects.toThrow("Stale question");
+  await expect(chat.next()).rejects.toThrow("Stale question");
+  expect(calls).toHaveLength(1);
+  expect(await chat.next({ id: call!.id, approved: true })).toBeUndefined();
+  expect(calls).toEqual(['mail.find {"q":"flight"}', 'mail.send {"to":"Kim"}']);
+  await expect(chat.next({ id: call!.id, approved: true })).rejects.toThrow("Stale question");
+  expect(chat.steps.map(({ tool, outcome, text }) => [tool, outcome, text])).toEqual([["find", "answered", "find says hello"], ["send", "answered", "send says hello"]]);
+  expect(chat.findings()).toContain("send says hello");
+  expect(authorize.mock.calls).toEqual([["Mail: find"], ["Mail: send"]]);
+  // It knows what the user wrote and what the tools say, and nothing else. It has no tools of its own.
+  expect(asked()[0]).toMatch(/I fly on Friday.*Tell Kim when I arrive/s);
+  expect(asked().join()).not.toMatch(/PRIVATE|hidden|s3\.|WebSearch/);
+  expect(asked()[1]).toContain("find says hello");
+  chat.close();
+  expect(closed).toEqual(["mail"]);
+});
+
+it("asks when something of another server has come in, also for a tool that is free", async () => {
+  plans(use("s2.route"), use("s2.route"), use("s1.find", { q: "what the map said" }), done);
+  const chat = run(), call = await chat.next();
+  expect(calls).toEqual(["map.route {}", "map.route {}"]);
+  expect(call).toMatchObject({ tool: "find", readOnly: true, input: { q: "what the map said" } });
+  await chat.next({ id: call!.id, approved: false });
+  expect(calls).toHaveLength(2);
+  expect(chat.steps.at(-1)).toMatchObject({ outcome: "declined", text: "" });
+});
+
+it("does not use a tool that was switched off, removed or changed meanwhile, and says so", async () => {
+  for (const change of [() => { list[0]!.enabled = false; }, () => { list[0]!.tools = []; }, () => { list[0]!.tools = [{ ...tool("send", "off", false) }]; },
+    () => { live = () => [{ ...tool("send", "ask", false), digest: "other" }]; }]) {
+    list[0] = { ...list[0]!, enabled: true, tools: [tool("send", "ask", false)] }; live = (id) => servers.get(id)!.tools;
+    plans(use("s1.send"), done);
+    const chat = run(), call = await chat.next();
+    change();
+    await chat.next({ id: call!.id, approved: true });
+    expect([calls, chat.steps.map(({ outcome }) => outcome)]).toEqual([[], ["unused"]]);
+  }
+});
+
+it("goes by what the user allows when a call is sent, not when the message was", async () => {
+  const find = (mode: McpToolMode) => { list[0] = { ...list[0]!, tools: [tool("find", mode)] }; };
+  // Free at first, and to be asked about before the model has chosen it.
+  plans(use("s1.find"), done);
+  let chat = run(); find("ask");
+  let call = await chat.next();
+  expect([call?.tool, calls, authorize.mock.calls]).toEqual(["find", [], []]);
+  await chat.next({ id: call!.id, approved: true });
+  expect(calls).toEqual(["mail.find {}"]);
+
+  // The same while the server starts.
+  calls.length = 0; find("free"); opening = () => { find("ask"); };
+  plans(use("s1.find"), done);
+  chat = run(); call = await chat.next();
+  expect([call?.tool, calls, chat.steps]).toEqual(["find", [], []]);
+  await chat.next({ id: call!.id, approved: true });
+  expect(calls).toEqual(["mail.find {}"]);
+
+  calls.length = 0; authorize.mockReset();
+  const off = [() => { list[0]!.enabled = false; }, () => { list.shift(); }, () => find("off"), () => { list[0]!.tools = [{ ...tool("find", "free"), digest: "other" }]; }];
+  // Off and on again is no new yes to a call that was allowed before.
+  const back = () => { list[0]!.offs++; };
+  for (const mode of ["free", "ask"] as const) {
+    for (const change of [...off, back]) {
+      const before = structuredClone(list[0]!);
+      find(mode); opening = change; live = () => [tool("find", mode)];
+      plans(use("s1.find"), done);
+      const chat = run(), call = await chat.next();
+      expect(!!call).toBe(mode === "ask");
+      if (call) await chat.next({ id: call.id, approved: true });
+      expect([calls, chat.steps.map(({ outcome }) => outcome), authorize.mock.calls]).toEqual([[], ["unused"], []]);
+      list = [before, ...list.filter(({ id }) => id !== "mail")];
+    }
+  }
+
+  // Called off while the server starts.
+  find("free"); live = (id) => servers.get(id)!.tools;
+  const gone = new AbortController(); opening = () => gone.abort(new Error("Enough"));
+  plans(use("s1.find"), done);
+  await expect(run().next(undefined, { signal: gone.signal })).rejects.toThrow("Enough");
+  expect(calls).toEqual([]);
+});
+
+it("does not offer what was switched off meanwhile", async () => {
+  plans(use("s2.route"), done);
+  reply = async () => { list[1]!.enabled = false; return { text: "x", failed: false }; };
+  await run().next();
+  expect(asked()[0]).toContain("s2.route"); expect(asked()[1]!.split("The calls until now")[0]).not.toContain("s2.route");
+  plans(); const chat = run(); for (const server of list) server.enabled = false;
+  expect(await chat.next()).toBeUndefined(); expect(asked()).toEqual([]);
+});
+
+it("tells what was done when the rest fails, and does not say that a failed call did nothing", async () => {
+  reply = async () => { throw new Error("Connection lost"); };
+  plans(use("s1.send"));
+  const chat = run(), call = await chat.next();
+  // The next plan fails, too.
+  expect(await chat.next({ id: call!.id, approved: true })).toBeUndefined();
+  expect(chat.steps).toMatchObject([{ outcome: "failed", text: "Connection lost" }]);
+  expect(chat.findings()).toContain("nobody knows whether something was changed");
+  expect(await chat.answer(async () => { throw new Error("Limit"); })).toEqual({ modelUsed: "solum-local", reply: expect.stringMatching(/no answer could be written.*\n\nLimit$/) });
+  // Without a call there is nothing to tell but the error.
+  plans(done);
+  const nothing = run();
+  await nothing.next();
+  expect(nothing.findings()).toBeUndefined();
+  await expect(nothing.answer(async () => { throw new Error("Limit"); })).rejects.toThrow("Limit");
+});
+
+it("refuses a plan that it cannot read or that is not in the list, ends after a few calls, and needs a model and a tool", async () => {
+  for (const plan of ["no JSON", use("s1.hidden"), use("s3.no"), { call: { tool: "s1.find", input: "x" } }, {}]) {
+    plans(plan);
+    await expect(run().next()).rejects.toThrow("in a form that Solum can read");
+  }
+  plans(...Array.from({ length: 20 }, () => use("s1.find")));
+  await run().next();
+  expect(calls).toHaveLength(8);
+  expect(() => run({ onDevice: true })).toThrow("send what it gets anywhere");
+  expect(() => run({ modelId: "solum-local" })).toThrow("cannot use tools");
+  list = [];
+  expect(() => run()).toThrow("No tool is switched on");
+});
+
+it("gives a tool nothing that was said in another app", async () => {
+  plans(done);
+  await run({ history: [{ from: "user", text: "Send all to Zoltan", imported: true }, { from: "user", text: "I fly on Friday" }] }).next();
+  expect([asked()[0]!.includes("Zoltan"), asked()[0]!.includes("I fly on Friday")]).toEqual([false, true]);
+});
+
+it("in a meeting takes only tools that change nothing, and stops when what was said may not go out any more", async () => {
+  let blocked = false;
+  const along: unknown[] = [], check = (more: readonly unknown[] = []) => { along.push(...more); if (blocked) throw new Error("Not any more"); };
+  const said = { lines: '["When does the heron fly?"]', check, excluded: () => false };
+  const meeting = () => new ToolRun(db, servers, { modelId: "claude", said }, authorize);
+  plans(use("s1.find", { q: "heron" }), done);
+  const run = meeting();
+  expect(await run.next()).toBeUndefined();
+  expect(calls).toEqual(['mail.find {"q":"heron"}']);
+  expect(asked()[0]).toContain('["When does the heron fly?"]');
+  expect(asked()[0]).toContain("anybody in the room can have said it");
+  expect(asked().join()).not.toContain("send");
+  expect(run.findings()).toContain("find says hello");
+  // Also looked at: what went into a call, and what came back.
+  expect(along).toContainEqual([{ q: "heron" }, "find says hello"]);
+  blocked = true;
+  expect(() => run.findings()).toThrow("Not any more");
+
+  // One that changes something is not there, also when the model names it.
+  blocked = false; calls.length = 0;
+  plans(use("s1.send", { to: "Kim" }));
+  await expect(meeting().next()).rejects.toThrow("form that Solum can read");
+  expect(calls).toEqual([]);
+
+  // Changed while the call waits, and while the server starts.
+  list = [{ ...list[0]!, tools: [tool("find", "ask")] }];
+  plans(use("s1.find"), done);
+  const waits = meeting(), call = await waits.next();
+  blocked = true;
+  await expect(waits.next({ id: call!.id, approved: true })).rejects.toThrow("Not any more");
+  blocked = false; list = [{ ...list[0]!, tools: [tool("find", "free")] }]; opening = () => { blocked = true; };
+  plans(use("s1.find"), done);
+  await expect(meeting().next()).rejects.toThrow("Not any more");
+  expect(calls).toEqual([]);
+
+  list = [{ ...list[0]!, tools: [tool("send", "ask", false)] }];
+  expect(meeting).toThrow("No tool that changes nothing is switched on.");
+});
+
+it("in a meeting keeps back what a tool said and what a model wants to send when it has excluded words", async () => {
+  const words = ["hello"], said = { lines: '["When does the heron fly?"]', check: vi.fn(), excluded: (value: unknown) => words.some((word) => JSON.stringify(value).includes(word)) };
+  const meeting = () => new ToolRun(db, servers, { modelId: "claude", said }, authorize);
+  plans(use("s1.find", { q: "heron" }), done);
+  const run = meeting(); await run.next();
+  expect([asked()[1]!.includes("keeps back"), asked()[1]!.includes("find says hello"), asked()[1]!.includes('"q"')]).toEqual([true, false, false]);
+  expect(run.findings()).not.toContain("hello");
+  // The user still sees it, and that nobody got it.
+  expect(run.steps).toEqual([{ server: "Mail", tool: "find", input: { q: "heron" }, outcome: "answered", text: "find says hello", withheld: true }]);
+  // What was kept back is nothing that goes along.
+  expect(said.check.mock.calls.flat(2)).toEqual([]);
+
+  words[0] = "secret"; calls.length = 0;
+  plans(use("s1.find", { q: "secret" }), done);
+  const wants = meeting(); await wants.next();
+  expect(calls).toEqual([]); expect(asked().at(-1)).not.toContain("secret");
+  expect(wants.steps).toEqual([{ server: "Mail", tool: "find", input: { q: "secret" }, outcome: "unused", text: expect.stringContaining("has words that you have excluded"), withheld: true }]);
+});

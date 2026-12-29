@@ -1,5 +1,18 @@
 import type { AgentServiceInfo } from "../types.js";
 
+/** Where the VM of the bridge finds Solum on itself, so that it does not get in the way of a Solum there. */
+export const BRIDGE_PORT = 47822;
+
+/** The address that an agent uses: the one here, or the one on a VM where a tunnel to it ends. */
+export function agentEndpoint(mcpEndpointUrl: string, bridge: boolean): string {
+  const url = new URL(mcpEndpointUrl);
+  if (bridge) url.port = String(BRIDGE_PORT);
+  return url.href;
+}
+
+/** To run on the VM. The user puts in their own name and the address of this computer. */
+export const bridgeCommand = (mcpEndpointUrl: string) => `ssh -N -L 127.0.0.1:${BRIDGE_PORT}:127.0.0.1:${new URL(mcpEndpointUrl).port} user@solum-host`;
+
 export function generateGrokBotMcpConfig(mcpEndpointUrl: string) {
   return { mcpServers: { solum: { type: "http", url: mcpEndpointUrl } } };
 }

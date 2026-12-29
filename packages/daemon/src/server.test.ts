@@ -55,7 +55,7 @@ describe("server basics", () => {
     const data = await ok("GET", "/api/bootstrap");
     expect(Object.keys(data).sort()).toEqual([
       "activeMemorySystem", "agentServices", "audit", "budget", "captures", "channels", "dashboards", "databaseRights", "evaluatedDashboards",
-      "exclusionRules", "grokBotMcpConfig", "jobs", "memoryProposals", "memoryStatuses", "models", "nextRuns",
+      "exclusionRules", "grokBotBridge", "grokBotMcpConfig", "jobs", "memoryProposals", "memoryStatuses", "models", "nextRuns",
       "overlaps", "records", "repriseStatus", "runs", "savedViews", "schedulerTimeZone", "settings", "workspaceDir", "workspaceKey",
     ]);
     expect(data.records.length).toBeGreaterThan(0);
@@ -1178,7 +1178,7 @@ describe("settings", () => {
     const before = await ok("GET", "/api/settings");
     for (const [patch, reason] of [
       [{ appearance: { theme: "dark", accent: "teal" } }, "appearance.accent must be one of"],
-      [{ appearance: { theme: "dark" }, connections: { tailscaleBridgeEnabled: true } }, "connections.tailscaleBridgeEnabled cannot be changed yet"],
+      [{ appearance: { theme: "dark" }, general: { launchAtLogin: true } }, "general.launchAtLogin cannot be changed yet"],
       [{ models: { claudeAuthMode: "oauth" } }, "Unknown setting"],
     ] as const) {
       expect(await call("PATCH", "/api/settings", patch)).toMatchObject({ status: 400, data: { error: expect.stringContaining(reason) } });
@@ -1230,6 +1230,15 @@ describe("settings", () => {
 });
 
 describe("models", () => {
+  it("lets only the model search the web that the user allowed", async () => {
+    // The default is another one by now.
+    const { status, data } = await call("POST", "/api/chat", { message: "Is it open?", web: "claude" });
+    expect([status, data.error]).toEqual([409, expect.stringContaining("nothing was sent")]);
+    expect((await call("POST", "/api/chat", { message: "Is it open?", modelId: "solum-local", web: "solum-local" })).data.error).toContain("Choose Claude or Codex");
+    expect((await call("POST", "/api/chat", { message: "Is it open?", web: true })).status).toBe(400);
+    expect((await ok("GET", "/api/conversations")).conversations).toEqual([]);
+  });
+
   it("asks Auto when the user turned it on, and shows what it did", async () => {
     expect((await ok("POST", "/api/chat", { message: "Hi" })).routing).toBeUndefined();
     await ok("PATCH", "/api/settings", { models: { routingMode: "auto", providerPriority: ["not-installed"] } });
@@ -1446,8 +1455,11 @@ describe("MCP", () => {
     const { result } = await rpc("tools/list");
     expect(result.tools.map((t: { name: string }) => t.name)).toEqual([
       "memory_search", "memory_read", "memory_timeline", "memory_propose_write", "memory_commit_write",
-      "memory_rollback", "db_query", "db_search", "db_create_record", "settings_get", "settings_update", "scheduler_list",
+      "memory_rollback", "db_query", "db_search", "db_get_record", "timeline_window", "timeline_lines", "meeting_read", "usage_status", "db_create_record", "settings_get", "settings_update", "scheduler_list",
       "scheduler_run",
+    ]);
+    expect(result.tools.filter((t: { annotations: { readOnlyHint: boolean } }) => !t.annotations.readOnlyHint).map((t: { name: string }) => t.name)).toEqual([
+      "memory_propose_write", "memory_commit_write", "memory_rollback", "db_create_record", "settings_update", "scheduler_run",
     ]);
     const search = await tool("memory_search", { query: "enduring principles" });
     expect(search.result.isError).toBe(false);
@@ -1459,12 +1471,285 @@ describe("MCP", () => {
     expect((await tool("scheduler_run", { jobId: "brief" })).result.structuredContent.run.status).toBe("ok");
   });
 
+  it("serves 2026-07-28 requests with server/discover and per-request _meta, and keeps the initialize handshake for older revisions", async () => {
+    const VERSION = "io.modelcontextprotocol/protocolVersion", CAPS = "io.modelcontextprotocol/clientCapabilities";
+    const meta = { [VERSION]: "2026-07-28", [CAPS]: {} };
+    const serverInfo = { name: "solum", version: "0.1.0" };
+    const capabilities = { tools: { listChanged: false }, resources: { subscribe: false, listChanged: false }, prompts: { listChanged: false } };
+    const modernHeaders = (method: string, params?: unknown) => {
+      const p = typeof params === "object" && params !== null && !Array.isArray(params) ? params as Record<string, unknown> : {};
+      const inside = typeof p._meta === "object" && p._meta !== null && !Array.isArray(p._meta) ? p._meta as Record<string, unknown> : {};
+      const headers: Record<string, string> = { "MCP-Protocol-Version": typeof inside[VERSION] === "string" ? inside[VERSION] as string : "2026-07-28", "Mcp-Method": method };
+      const name = method === "tools/call" || method === "prompts/get" ? p.name : method === "resources/read" ? p.uri : undefined;
+      if (typeof name === "string") headers["Mcp-Name"] = name;
+      return headers;
+    };
+    const post = (method: string, params?: unknown, id: number | string = 1, headers: Record<string, string> = modernHeaders(method, params)) => call("POST", "/mcp", { jsonrpc: "2.0", id, method, ...(params !== undefined && { params }) }, headers);
+    const modern = async (method: string, params?: unknown) => {
+      const res = await post(method, params);
+      expect(res.status, JSON.stringify(res.data)).toBe(200);
+      return res.data;
+    };
+    const discovered = await modern("server/discover", { _meta: meta });
+    expect(discovered.result).toMatchObject({
+      resultType: "complete", supportedVersions: ["2026-07-28", "2025-06-18", "2025-03-26", "2024-11-05"], capabilities,
+      _meta: { "io.modelcontextprotocol/serverInfo": serverInfo }, ttlMs: 0, cacheScope: "private",
+    });
+    // 2026-07-28 works without initialize or a session id, on both transports.
+    const listed = await modern("tools/list", { _meta: meta });
+    expect(listed.result).toMatchObject({ resultType: "complete", _meta: { "io.modelcontextprotocol/serverInfo": serverInfo }, ttlMs: 0, cacheScope: "private" });
+    expect(listed.result.tools.map((t: { name: string }) => t.name)).toContain("memory_search");
+    const search = await modern("tools/call", { _meta: meta, name: "memory_search", arguments: { query: "enduring principles" } });
+    expect(search.result).toMatchObject({ resultType: "complete", isError: false });
+    expect(search.result).not.toHaveProperty("ttlMs");
+    const instance = ctx.memoryHub.instance() as string, uri = `solum://memory/${instance}/01-xltm/index.md`;
+    expect((await modern("resources/read", { _meta: meta, uri })).result).toMatchObject({ resultType: "complete", ttlMs: 0, cacheScope: "private" });
+    const viaStdio = await handleMcpRequest({ jsonrpc: "2.0", id: 1, method: "tools/list", params: { _meta: meta } }, ctx, "stdio");
+    expect(viaStdio).toMatchObject({ result: { resultType: "complete", _meta: { "io.modelcontextprotocol/serverInfo": serverInfo } } });
+    // An unsupported revision fails with the spec error, the supported list and HTTP 400, not an internal error.
+    const unsupported = await post("tools/list", { _meta: { [VERSION]: "1900-01-01" } });
+    expect(unsupported.status).toBe(400);
+    expect(unsupported.data.error).toEqual({ code: -32022, message: "Unsupported protocol version", data: { supported: ["2026-07-28", "2025-06-18", "2025-03-26", "2024-11-05"], requested: "1900-01-01" } });
+    // Modern requests must carry both required _meta fields as object/string; missing or malformed metadata is -32602 with HTTP 400.
+    for (const badMeta of [{ [VERSION]: "2026-07-28" }, { [CAPS]: {} }, { [VERSION]: "2026-07-28", [CAPS]: null }, { [VERSION]: "2026-07-28", [CAPS]: [] }, { [VERSION]: "2026-07-28", [CAPS]: "x" }, { [VERSION]: 20260728, [CAPS]: {} }, { [CAPS]: "x" }]) {
+      const bad = await post("tools/list", { _meta: badMeta }, 11);
+      expect(bad.status, JSON.stringify(badMeta)).toBe(400);
+      expect(bad.data).toMatchObject({ id: 11, error: { code: -32602 } });
+      const stdio = await handleMcpRequest({ jsonrpc: "2.0", id: 12, method: "tools/list", params: { _meta: badMeta } }, ctx, "stdio");
+      expect(stdio).toMatchObject({ id: 12, error: { code: -32602 } });
+    }
+    expect((await rpc("tools/list", { _meta: "x" })).error.code).toBe(-32602);
+    expect((await post("server/discover", {}, 13)).status).toBe(400);
+    expect((await post("server/discover", { _meta: { [VERSION]: "2026-07-28" } }, 14)).data).toMatchObject({ id: 14, error: { code: -32602 } });
+    // Malformed params are a JSON-RPC error with the request id on both transports, legacy and modern.
+    for (const bad of [[], "x", 1]) {
+      expect(await rpc("tools/list", bad)).toMatchObject({ id: 1, error: { code: -32602 } });
+      expect(await handleMcpRequest({ jsonrpc: "2.0", id: 7, method: "tools/list", params: bad }, ctx, "stdio")).toMatchObject({ id: 7, error: { code: -32602 } });
+    }
+    // Removed in 2026-07-28: handshake and ping. Legacy requests keep them.
+    const modernPing = await post("ping", { _meta: meta });
+    expect([modernPing.status, modernPing.data.error.code]).toEqual([404, -32601]);
+    const modernInit = await post("initialize", { _meta: meta, protocolVersion: "2026-07-28" });
+    expect([modernInit.status, modernInit.data.error.code]).toEqual([404, -32601]);
+    expect((await rpc("ping")).result).toEqual({});
+    const legacy = await rpc("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "t", version: "1" } });
+    expect(legacy.result).toMatchObject({ protocolVersion: "2025-06-18", capabilities, serverInfo });
+    expect(legacy.result).not.toHaveProperty("resultType");
+    expect((await rpc("tools/list")).result).not.toHaveProperty("resultType");
+    // Resource not found is Invalid Params (HTTP 400) in 2026-07-28, and the old code stays for older revisions.
+    const missing = `solum://memory/${instance}/01-xltm/missing.md`;
+    const modernMissing = await post("resources/read", { _meta: meta, uri: missing });
+    expect([modernMissing.status, modernMissing.data.error.code]).toEqual([400, -32602]);
+    expect((await rpc("resources/read", { uri: missing })).error.code).toBe(-32002);
+    // A declared legacy revision in _meta is still answered the legacy way (HTTP 200).
+    expect((await rpc("tools/list", { _meta: { [VERSION]: "2025-06-18" } })).result).not.toHaveProperty("resultType");
+  });
+
+  it("validates 2026-07-28 Streamable HTTP headers against the request body", async () => {
+    const VERSION = "io.modelcontextprotocol/protocolVersion", CAPS = "io.modelcontextprotocol/clientCapabilities";
+    const meta = { [VERSION]: "2026-07-28", [CAPS]: {} };
+    const body = (method: string, params: unknown, id: number | string = 1) => ({ jsonrpc: "2.0", id, method, params });
+    const base = { "MCP-Protocol-Version": "2026-07-28", "Mcp-Method": "tools/list" };
+    const headers = (extra: Record<string, string> = {}) => ({ ...base, ...extra });
+    const ok = await call("POST", "/mcp", body("tools/list", { _meta: meta }), headers());
+    expect(ok.status).toBe(200);
+    expect(ok.data.result.resultType).toBe("complete");
+    // Header names are case-insensitive.
+    const lower = await call("POST", "/mcp", body("tools/list", { _meta: meta }), { "mcp-protocol-version": "2026-07-28", "mcp-method": "tools/list" });
+    expect(lower.status).toBe(200);
+    // MCP-Protocol-Version: missing or disagreeing with _meta.
+    const noVersion = await call("POST", "/mcp", body("tools/list", { _meta: meta }, 21), { "Mcp-Method": "tools/list" });
+    expect([noVersion.status, noVersion.data.id, noVersion.data.error.code]).toEqual([400, 21, -32020]);
+    const wrongVersion = await call("POST", "/mcp", body("tools/list", { _meta: meta }, 22), headers({ "MCP-Protocol-Version": "2025-06-18" }));
+    expect([wrongVersion.status, wrongVersion.data.id, wrongVersion.data.error.code]).toEqual([400, 22, -32020]);
+    // Mcp-Method: missing or wrong.
+    const noMethod = await call("POST", "/mcp", body("tools/list", { _meta: meta }, 23), { "MCP-Protocol-Version": "2026-07-28" });
+    expect([noMethod.status, noMethod.data.error.code]).toEqual([400, -32020]);
+    const wrongMethod = await call("POST", "/mcp", body("tools/list", { _meta: meta }, 24), headers({ "Mcp-Method": "tools/call" }));
+    expect([wrongMethod.status, wrongMethod.data.error.code]).toEqual([400, -32020]);
+    // Mcp-Name is required for tools/call, resources/read and prompts/get and must match params.name/uri.
+    const callParams = { _meta: meta, name: "memory_read", arguments: { path: "01-xltm/index.md" } };
+    const called = await call("POST", "/mcp", body("tools/call", callParams, 25), headers({ "Mcp-Method": "tools/call", "Mcp-Name": "memory_read" }));
+    expect(called.status).toBe(200);
+    expect(called.data.result.isError).toBe(false);
+    for (const [overrides, id] of [[{}, 26], [{ "Mcp-Name": "db_query" }, 27], [{ "Mcp-Name": "=?base64?!!!?=" }, 28]] as const) {
+      const bad = await call("POST", "/mcp", body("tools/call", callParams, id), headers({ "Mcp-Method": "tools/call", ...overrides }));
+      expect([bad.status, bad.data.id, bad.data.error.code]).toEqual([400, id, -32020]);
+    }
+    // The Base64 sentinel is decoded before comparing.
+    const encodedName = `=?base64?${Buffer.from("memory_read").toString("base64")}?=`;
+    const sentinel = await call("POST", "/mcp", body("tools/call", callParams, 29), headers({ "Mcp-Method": "tools/call", "Mcp-Name": encodedName }));
+    expect(sentinel.status).toBe(200);
+    expect(sentinel.data.result.isError).toBe(false);
+    // resources/read uses params.uri, and prompts/get uses params.name.
+    const uri = `solum://memory/${ctx.memoryHub.instance() as string}/01-xltm/index.md`;
+    const resource = await call("POST", "/mcp", body("resources/read", { _meta: meta, uri }, 30), headers({ "Mcp-Method": "resources/read", "Mcp-Name": uri }));
+    expect(resource.status).toBe(200);
+    const badResource = await call("POST", "/mcp", body("resources/read", { _meta: meta, uri }, 31), headers({ "Mcp-Method": "resources/read" }));
+    expect([badResource.status, badResource.data.error.code]).toEqual([400, -32020]);
+    const prompt = await call("POST", "/mcp", body("prompts/get", { _meta: meta, name: "summarize_day" }, 32), headers({ "Mcp-Method": "prompts/get", "Mcp-Name": "summarize_day" }));
+    expect(prompt.status).toBe(200);
+    // A refused header never runs the tool: memory_propose_write with a wrong Mcp-Name leaves no proposal.
+    const before = (await ctx.memoryHub.listProposals()).length;
+    const refused = await call("POST", "/mcp", body("tools/call", { _meta: meta, name: "memory_propose_write", arguments: { path: "04-stm/x.md", layer: "stm", content: "Not allowed" } }, 33), headers({ "Mcp-Method": "tools/call", "Mcp-Name": "memory_search" }));
+    expect([refused.status, refused.data.error.code]).toEqual([400, -32020]);
+    expect((await ctx.memoryHub.listProposals()).length).toBe(before);
+    // Legacy requests without modern _meta are not asked for these headers.
+    expect((await rpc("tools/list")).result).not.toHaveProperty("resultType");
+    expect((await call("POST", "/mcp", { jsonrpc: "2.0", id: 34, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "t", version: "1" } } }, { "MCP-Protocol-Version": "2025-06-18" })).status).toBe(200);
+    // The modern era is recognised from either side: a modern header with no body version or a legacy body version is refused, not served as legacy.
+    const headerOnly = await call("POST", "/mcp", body("tools/list", {}, 35), { "MCP-Protocol-Version": "2026-07-28", "Mcp-Method": "tools/list" });
+    expect([headerOnly.status, headerOnly.data.id, headerOnly.data.error.code]).toEqual([400, 35, -32020]);
+    const headerModernBodyLegacy = await call("POST", "/mcp", body("tools/list", { _meta: { [VERSION]: "2025-06-18" } }, 36), { "MCP-Protocol-Version": "2026-07-28", "Mcp-Method": "tools/list" });
+    expect([headerModernBodyLegacy.status, headerModernBodyLegacy.data.id, headerModernBodyLegacy.data.error.code]).toEqual([400, 36, -32020]);
+    const bodyModernHeaderLegacy = await call("POST", "/mcp", body("tools/list", { _meta: meta }, 37), { "MCP-Protocol-Version": "2025-06-18", "Mcp-Method": "tools/list" });
+    expect([bodyModernHeaderLegacy.status, bodyModernHeaderLegacy.data.id, bodyModernHeaderLegacy.data.error.code]).toEqual([400, 37, -32020]);
+  });
+
+  it("lists memory pages as read-only MCP resources and reads one", async () => {
+    const init = await rpc("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "t", version: "1" } });
+    expect(init.result.capabilities).toEqual({ tools: { listChanged: false }, resources: { subscribe: false, listChanged: false }, prompts: { listChanged: false } });
+    const instance = ctx.memoryHub.instance() as string, mainUri = `solum://memory/${instance}/01-xltm/index.md`;
+    const listed = await rpc("resources/list");
+    expect(listed.result.resources).toContainEqual({ uri: mainUri, name: "Memory Forest", title: "Memory Forest", description: "Memory page (xltm)", mimeType: "text/markdown" });
+    expect(listed.result.resources.length).toBeGreaterThanOrEqual(2);
+    expect(listed.result).not.toHaveProperty("nextCursor");
+    expect((await rpc("resources/templates/list")).result.resourceTemplates).toEqual([
+      { uriTemplate: "solum://memory/{instance}/{+path}", name: "Memory page", description: "A page of Solum's memory, read-only. `instance` and the path come from resources/list.", mimeType: "text/markdown" },
+    ]);
+    const page = await rpc("resources/read", { uri: mainUri });
+    expect(page.result.contents).toEqual([{ uri: mainUri, mimeType: "text/markdown", text: "# Memory Forest\n\nKeep enduring workspace principles here.\n" }]);
+    // Nothing that is not a memory page of this connection, missing, or out of bounds becomes a resource.
+    const code = async (method: string, params: object) => (await rpc(method, params)).error.code;
+    expect(await code("resources/read", { uri: `solum://memory/${instance}/01-xltm/missing.md` })).toBe(-32002);
+    expect([await code("resources/read", { uri: "solum://record/x" }), await code("resources/read", { uri: `solum://memory/${instance}/../etc/passwd` }),
+      await code("resources/read", {}), await code("resources/list", { cursor: "x" }),
+      await code("resources/read", { uri: "solum://memory/another-instance/01-xltm/index.md" })]).toEqual([-32602, -32602, -32602, -32602, -32002]);
+  });
+
+  it("paginates memory resources with cursors bound to the memory connection, and round-trips a Unicode page path", async () => {
+    const root = ctx.memoryHub.active.rootDir, instance = ctx.memoryHub.instance() as string, daily = path.join(root, "05-daily");
+    await mkdir(daily, { recursive: true });
+    await writeFile(path.join(daily, "회의 노트.md"), "# 회의 노트\n\n결정 사항\n");
+    for (let i = 0; i < 55; i++) await writeFile(path.join(daily, `note-${String(i).padStart(2, "0")}.md`), `# Note ${i}\n\nbody ${i}\n`);
+    const first = await rpc("resources/list");
+    expect(first.result.resources).toHaveLength(50);
+    expect(typeof first.result.nextCursor).toBe("string");
+    const second = await rpc("resources/list", { cursor: first.result.nextCursor });
+    expect(second.result.resources).toHaveLength(8);
+    expect(second.result).not.toHaveProperty("nextCursor");
+    const all: { uri: string; name: string }[] = [...first.result.resources, ...second.result.resources];
+    expect(new Set(all.map(({ uri }) => uri)).size).toBe(58);
+    const korean = all.find(({ name }) => name === "회의 노트")!;
+    expect(korean.uri).toBe(`solum://memory/${instance}/05-daily/${encodeURIComponent("회의 노트.md")}`);
+    expect((await rpc("resources/read", { uri: korean.uri })).result.contents).toEqual([{ uri: korean.uri, mimeType: "text/markdown", text: "# 회의 노트\n\n결정 사항\n" }]);
+    // Another memory connection: the old cursor and old URIs are stale, and the new list carries the new instance.
+    await ok("POST", "/api/memory/switch", { kind: "llm-wiki" });
+    const other = ctx.memoryHub.instance() as string;
+    expect(other).not.toBe(instance);
+    expect((await rpc("resources/list", { cursor: first.result.nextCursor })).error.code).toBe(-32602);
+    expect((await rpc("resources/read", { uri: korean.uri })).error.code).toBe(-32002);
+    const relisted = await rpc("resources/list");
+    expect(relisted.result.resources.every(({ uri }: { uri: string }) => uri.startsWith(`solum://memory/${other}/`))).toBe(true);
+    expect(JSON.stringify(relisted.result.resources)).not.toContain(instance);
+    // The same folder connected again is another connection, so the old memory-forest URI stays stale too.
+    await ok("POST", "/api/memory/connect", { kind: "memory-forest", dirPath: root });
+    const reconnected = ctx.memoryHub.instance() as string;
+    expect(reconnected).not.toBe(instance);
+    expect((await rpc("resources/read", { uri: korean.uri })).error.code).toBe(-32002);
+    const again = await rpc("resources/list");
+    expect(again.result.resources.some(({ uri }: { uri: string }) => uri.startsWith(`solum://memory/${reconnected}/`))).toBe(true);
+    expect(again.result.resources.some(({ uri }: { uri: string }) => uri === korean.uri)).toBe(false);
+  });
+
+  it("gives no resource after HTTP MCP is switched off while the settings are read", async () => {
+    const uri = `solum://memory/${ctx.memoryHub.instance() as string}/01-xltm/index.md`;
+    const original = ctx.followSettings;
+    let holding = true, blocked = 0, release!: () => void;
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    ctx.followSettings = async () => { if (holding) { blocked += 1; await held; } await original(); };
+    try {
+      const pendingRead = rpc("resources/read", { uri }), pendingList = rpc("resources/list");
+      for (let i = 0; i < 100 && blocked < 2; i++) await new Promise((resolve) => setTimeout(resolve, 10));
+      expect(blocked).toBe(2);
+      holding = false;
+      await ok("PATCH", "/api/settings", { connections: { mcpHttpEnabled: false } });
+      release();
+      expect((await pendingRead).error.code).toBe(-32001);
+      expect((await pendingList).error.code).toBe(-32001);
+    } finally {
+      holding = false;
+      ctx.followSettings = original;
+      release();
+      await ok("PATCH", "/api/settings", { connections: { mcpHttpEnabled: true } });
+    }
+  });
+
+  it("gives agents the address of the bridge while the user wants that, and tells when one has come through it", async () => {
+    const shown = async () => { const { grokBotMcpConfig, grokBotBridge, agentServices } = await ok("GET", "/api/bootstrap"); return { url: grokBotMcpConfig.mcpServers.solum.url, hint: agentServices[0].configHint, ...grokBotBridge }; };
+    const here = `http://127.0.0.1:${ctx.port}/mcp`, there = "http://127.0.0.1:47822/mcp";
+    expect(await shown()).toEqual({ url: here, hint: expect.stringContaining(here), command: `ssh -N -L 127.0.0.1:47822:127.0.0.1:${ctx.port} user@solum-host` });
+    await ok("PATCH", "/api/settings", { connections: { tailscaleBridgeEnabled: true } });
+    await rpc("ping");
+    // Saved, and nothing has come through a tunnel yet.
+    expect(await shown()).toMatchObject({ url: there, hint: expect.stringContaining(there) });
+    expect(await shown()).not.toHaveProperty("seenAt");
+    // The tunnel ends here as it is, so the address is still the one on the VM.
+    const answer = await new Promise<string>((resolve, reject) => {
+      const request = http.request({ host: "127.0.0.1", port: ctx.port, path: "/mcp", method: "POST", headers: { Host: "127.0.0.1:47822", "Content-Type": "application/json" } }, (res) => {
+        let text = "";
+        res.on("data", (chunk) => (text += chunk)).on("end", () => resolve(text));
+      });
+      request.on("error", reject).end(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "ping" }));
+    });
+    expect(JSON.parse(answer)).toEqual({ jsonrpc: "2.0", id: 1, result: {} });
+    expect(Date.now() - Date.parse((await shown()).seenAt)).toBeLessThan(5000);
+  });
+
+  it("opens what an agent has found: records, the timeline, meetings and the usage, a part at a time", async () => {
+    const read = async (name: string, args: unknown = {}) => (await tool(name, args)).result.structuredContent, wrong = async (name: string, args: unknown) => (await tool(name, args)).error?.code;
+    const at = (minute: number) => new Date(Date.UTC(2026, 0, 2, 9, minute)).toISOString(), before = JSON.stringify(ctx.db.listRecords({ limit: 1000 }).map(({ id, updatedAt }) => [id, updatedAt]));
+    const lines = Array.from({ length: 600 }, (_, index) => `- [${String(Math.floor(index / 60)).padStart(2, "0")}:${String(index % 60).padStart(2, "0")}] Ana: Line ${index}`).join("\n");
+    const talk = ctx.db.createRecord({ id: "talk", type: "event", title: "Heron talk", startAt: at(0), body: `Mine\n\n## Summary\n\nWe ship.\n\n## Transcript\n\n${lines}\n`, tags: ["x"], provenance: "user_direct", properties: { kind: "meeting" } });
+    ctx.db.addAttachment({ name: "talk.wav", mimeType: "audio/wav", bytes: Buffer.from("SOUND"), recordId: "talk" });
+    ctx.db.createRecord({ id: "shot", type: "capture", title: "Window", body: "On the screen", startAt: at(1), provenance: "ocr" });
+
+    const [hit] = (await read("db_search", { query: "Heron talk" })).hits;
+    const { records, missing } = await read("db_get_record", { ids: [hit.recordId, "gone", hit.recordId] });
+    expect([records, missing]).toEqual([[expect.objectContaining({ id: "talk", body: talk.body, tags: ["x"], attachments: [expect.objectContaining({ name: "talk.wav" })] })], ["gone"]]);
+    expect([await wrong("db_get_record", { ids: [] }), await wrong("db_get_record", { ids: Array.from({ length: 21 }, (_, i) => String(i)) }), await wrong("db_get_record", {})]).toEqual([-32602, -32602, -32602]);
+
+    // The same as the app gets.
+    expect(await read("timeline_window", { around: at(1) })).toEqual(await ok("GET", `/api/timeline?around=${at(1)}`));
+    expect((await read("timeline_window", { around: at(1) })).frames).toContainEqual(expect.objectContaining({ id: "shot", text: "On the screen" }));
+    const said = await read("timeline_lines", { at: at(1) });
+    expect(said).toEqual(await ok("GET", `/api/timeline/lines?at=${at(1)}`));
+    expect(said.lines.length).toBeLessThan(600);
+    expect([await wrong("timeline_lines", {}), await wrong("timeline_window", { around: "yesterday" })]).toEqual([-32602, -32602]);
+
+    expect((await read("meeting_read")).meetings).toContainEqual({ id: "talk", title: "Heron talk", startAt: at(0), lines: 600, hasSummary: true });
+    const meeting = await read("meeting_read", { id: "talk" });
+    expect(meeting).toMatchObject({ title: "Heron talk", summary: "We ship.", total: 600, from: 0 });
+    expect([meeting.lines.length, meeting.lines[61]]).toEqual([500, { ms: 61_000, speaker: "Ana", text: "Line 61" }]);
+    expect((await read("meeting_read", { id: "talk", from: 598, limit: 9999 })).lines.map(({ text }: { text: string }) => text)).toEqual(["Line 598", "Line 599"]);
+    expect(JSON.stringify(meeting)).not.toMatch(/SOUND|uploads|Mine/);
+    expect(await wrong("meeting_read", { id: "shot" })).toBe(-32602);
+
+    expect((await call("POST", "/api/chat", { message: "SECRET WORDS", modelId: "not-installed" })).status).toBe(502);
+    const { budget, calls } = await read("usage_status", { calls: 5 });
+    expect(budget).toEqual((await ok("GET", "/api/usage")).budget);
+    expect([calls[0].model, calls[0].status, JSON.stringify(calls).includes("SECRET"), "error" in calls[0]]).toEqual(["not-installed", "error", false, false]);
+    expect((await read("usage_status")).calls).toEqual([]);
+    // None of it has changed anything.
+    expect(JSON.stringify(ctx.db.listRecords({ limit: 1000 }).filter(({ id }) => !["talk", "shot"].includes(id)).map(({ id, updatedAt }) => [id, updatedAt]))).toBe(before);
+  });
+
   it("lets agents in only while the user allows it", async () => {
     const stdio = (method: string) => handleMcpRequest({ jsonrpc: "2.0", id: 1, method, params: {} }, ctx, "stdio") as Promise<any>;
     const denied = { error: { code: -32001, message: expect.stringContaining("switched off") } };
 
     await ok("PATCH", "/api/settings", { connections: { mcpHttpEnabled: false } });
-    for (const method of ["initialize", "tools/list"]) expect(await rpc(method)).toMatchObject(denied);
+    for (const method of ["initialize", "tools/list", "resources/list", "prompts/list"]) expect(await rpc(method)).toMatchObject(denied);
     expect(await tool("db_query")).toMatchObject(denied);
     expect((await stdio("tools/list")).result.tools.length).toBeGreaterThan(0);
 
@@ -1479,6 +1764,69 @@ describe("MCP", () => {
     expect((await rpc("tools/list")).result.tools.length).toBeGreaterThan(0);
   });
 
+  it("stops a tool that was waiting on the settings pass when HTTP MCP is switched off", async () => {
+    const original = ctx.followSettings;
+    let holding = true, blocked = 0, release!: () => void;
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    ctx.followSettings = async () => { if (holding) { blocked += 1; await held; } await original(); };
+    try {
+      const pending = tool("memory_search", { query: "enduring principles" });
+      for (let i = 0; i < 100 && blocked < 1; i++) await new Promise((resolve) => setTimeout(resolve, 10));
+      expect(blocked).toBe(1);
+      holding = false;
+      await ok("PATCH", "/api/settings", { connections: { mcpHttpEnabled: false } });
+      release();
+      const answer = await pending;
+      expect(answer.error).toMatchObject({ code: -32001, message: expect.stringContaining("switched off") });
+      expect(answer.result).toBeUndefined();
+    } finally {
+      holding = false;
+      ctx.followSettings = original;
+      release();
+      await ok("PATCH", "/api/settings", { connections: { mcpHttpEnabled: true } });
+    }
+    expect((await tool("memory_search", { query: "enduring principles" })).result.isError).toBe(false);
+  });
+
+  it("does not return a tool's diagnostic after HTTP MCP is switched off while the tool runs", async () => {
+    const originalSearch = ctx.memoryHub.search.bind(ctx.memoryHub);
+    let release!: () => void, entered = 0;
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    ctx.memoryHub.search = async () => { entered += 1; await held; throw new Error("synthetic tool diagnostic"); };
+    try {
+      const pending = tool("memory_search", { query: "enduring principles" });
+      for (let i = 0; i < 100 && entered < 1; i++) await new Promise((resolve) => setTimeout(resolve, 10));
+      expect(entered).toBe(1);
+      await ok("PATCH", "/api/settings", { connections: { mcpHttpEnabled: false } });
+      release();
+      const answer = await pending;
+      expect(answer.error).toMatchObject({ code: -32001, message: expect.stringContaining("switched off") });
+      expect(answer.result).toBeUndefined();
+      expect(JSON.stringify(answer)).not.toContain("synthetic tool diagnostic");
+    } finally {
+      release();
+      ctx.memoryHub.search = originalSearch;
+      await ok("PATCH", "/api/settings", { connections: { mcpHttpEnabled: true } });
+    }
+    expect((await tool("memory_search", { query: "enduring principles" })).result.isError).toBe(false);
+  });
+
+  it("offers read-only prompt templates and validates their arguments", async () => {
+    const { prompts } = (await rpc("prompts/list")).result;
+    expect(prompts.map(({ name }: { name: string }) => name)).toEqual(["summarize_day", "find_in_memory", "meeting_follow_up"]);
+    expect(prompts.find(({ name }: { name: string }) => name === "summarize_day").arguments).toEqual([{ name: "date", description: "Day to summarize as YYYY-MM-DD; today when omitted." }]);
+    const summary = (await rpc("prompts/get", { name: "summarize_day" })).result.messages[0];
+    expect(summary).toEqual({ role: "user", content: { type: "text", text: expect.stringContaining("today") } });
+    expect(summary.content.text).toContain("keep timeline_window, timeline_lines and memory_search to that day");
+    expect((await rpc("prompts/get", { name: "summarize_day", arguments: { date: "2026-12-29" } })).result.messages[0].content.text).toContain('on "2026-12-29"');
+    expect((await rpc("prompts/get", { name: "find_in_memory", arguments: { question: "synthetic bluebird?" } })).result.messages[0].content.text).toContain('"synthetic bluebird?"');
+    expect((await rpc("prompts/get", { name: "meeting_follow_up", arguments: { meetingId: "talk" } })).result.messages[0].content.text).toContain('"talk"');
+    const code = async (params: object) => (await rpc("prompts/get", params)).error.code;
+    expect([await code({ name: "nope" }), await code({ name: "find_in_memory" }), await code({ name: "find_in_memory", arguments: { question: "x", extra: "y" } }),
+      await code({ name: "summarize_day", arguments: { date: "2026-02-31" } }), await code({ name: "find_in_memory", arguments: { question: "   " } }),
+      await code({ name: "find_in_memory", arguments: { question: 5 } }), await code({ name: "find_in_memory", arguments: [] })]).toEqual([-32602, -32602, -32602, -32602, -32602, -32602, -32602]);
+  });
+
   it("reports protocol and tool errors", async () => {
     const parse = await call("POST", "/mcp", "{broken");
     expect(parse).toMatchObject({ status: 400, data: { id: null, error: { code: -32700 } } });
@@ -1489,6 +1837,81 @@ describe("MCP", () => {
     expect((await tool("memory_search")).error.code).toBe(-32602);
     const missing = await tool("memory_read", { path: "02-ltm/missing.md" });
     expect(missing.result).toMatchObject({ isError: true, content: [{ text: "Memory page not found." }] });
+  });
+
+  it("enforces MCP request IDs and batch envelope rules", async () => {
+    // IDs are a string or an integer, never null/boolean/object/array/non-integer.
+    for (const bad of [null, 1.5, true, {}, []]) {
+      const res = await call("POST", "/mcp", { jsonrpc: "2.0", id: bad, method: "ping" });
+      expect(res.status, JSON.stringify(bad)).toBe(200);
+      expect(res.data, JSON.stringify(bad)).toEqual({ jsonrpc: "2.0", id: null, error: { code: -32600, message: "Invalid request" } });
+      expect(await handleMcpRequest({ jsonrpc: "2.0", id: bad, method: "ping" }, ctx, "stdio")).toMatchObject({ id: null, error: { code: -32600 } });
+    }
+    for (const id of ["abc", "", 0, -7, 42]) {
+      const res = await call("POST", "/mcp", { jsonrpc: "2.0", id, method: "ping" });
+      expect(res.status).toBe(200);
+      expect(res.data).toEqual({ jsonrpc: "2.0", id, result: {} });
+    }
+    // An empty batch is one Invalid Request; a batch of only notifications has no response (202).
+    const empty = await call("POST", "/mcp", []);
+    expect(empty).toMatchObject({ status: 200, data: { jsonrpc: "2.0", id: null, error: { code: -32600 } } });
+    const notifications = await call("POST", "/mcp", [
+      { jsonrpc: "2.0", method: "notifications/initialized" },
+      { jsonrpc: "2.0", method: "notifications/cancelled", params: { requestId: 1 } },
+    ]);
+    expect(notifications).toMatchObject({ status: 202, data: undefined });
+    // Mixed batch: responses keep the order, notifications are left out, and non-object items are Invalid Request.
+    const mixed = await call("POST", "/mcp", [
+      { jsonrpc: "2.0", id: "a", method: "ping" },
+      { jsonrpc: "2.0", method: "notifications/initialized" },
+      42,
+      { jsonrpc: "2.0", id: 2, method: "nope" },
+    ]);
+    expect(mixed.status).toBe(200);
+    expect(mixed.data).toEqual([
+      { jsonrpc: "2.0", id: "a", result: {} },
+      { jsonrpc: "2.0", id: null, error: { code: -32600, message: "Invalid request" } },
+      { jsonrpc: "2.0", id: 2, error: { code: -32601, message: "Method not found: nope" } },
+    ]);
+  });
+
+  it("refuses a JSON-RPC batch that names a revision without batching, before any member runs", async () => {
+    const VERSION = "io.modelcontextprotocol/protocolVersion", CAPS = "io.modelcontextprotocol/clientCapabilities";
+    const modern = { [VERSION]: "2026-07-28", [CAPS]: {} };
+    const invalid = { jsonrpc: "2.0", id: null, error: { code: -32600, message: "Invalid request" } };
+    const pingBatch = [{ jsonrpc: "2.0", id: 1, method: "ping" }, { jsonrpc: "2.0", id: 2, method: "ping" }];
+    // 2026-07-28 sends one message in each HTTP POST or stdio line: an explicitly modern batch is refused whole (HTTP 400),
+    // whether the revision comes from member metadata, the HTTP header, server/discover, or only one member.
+    const batches: [string, unknown, Record<string, string>][] = [
+      ["member metadata", [{ jsonrpc: "2.0", id: 1, method: "tools/list", params: { _meta: modern } }, { jsonrpc: "2.0", id: 2, method: "tools/call", params: { _meta: modern, name: "memory_search", arguments: { query: "x" } } }], {}],
+      ["HTTP header", pingBatch, { "MCP-Protocol-Version": "2026-07-28" }],
+      ["server/discover", [{ jsonrpc: "2.0", id: 1, method: "server/discover", params: { _meta: modern } }, { jsonrpc: "2.0", id: 2, method: "ping" }], {}],
+      ["mixed with a legacy member", [pingBatch[0], { jsonrpc: "2.0", id: 2, method: "tools/list", params: { _meta: modern } }], {}],
+      ["clientCapabilities alone", [{ jsonrpc: "2.0", id: 1, method: "tools/list", params: { _meta: { [CAPS]: {} } } }, pingBatch[0]], {}],
+    ];
+    for (const [label, body, headers] of batches) {
+      const http = await call("POST", "/mcp", body, headers);
+      expect([label, http.status, http.data], label).toEqual([label, 400, invalid]);
+    }
+    expect(await handleMcpRequest([
+      { jsonrpc: "2.0", id: 1, method: "tools/list", params: { _meta: modern } },
+      { jsonrpc: "2.0", id: 2, method: "tools/list", params: { _meta: modern } },
+    ], ctx, "stdio")).toEqual(invalid);
+    // 2025-06-18 also removed JSON-RPC batching, named by header or member metadata; the whole batch is Invalid Request.
+    expect(await call("POST", "/mcp", pingBatch, { "MCP-Protocol-Version": "2025-06-18" })).toMatchObject({ status: 400, data: invalid });
+    expect(await handleMcpRequest([
+      { jsonrpc: "2.0", id: 1, method: "tools/list", params: { _meta: { [VERSION]: "2025-06-18" } } },
+      { jsonrpc: "2.0", id: 2, method: "ping" },
+    ], ctx, "stdio")).toEqual(invalid);
+    // Revisions before 2025-06-18, and unversioned clients, keep JSON-RPC batching for compatibility.
+    for (const version of ["2025-03-26", "2024-11-05"]) {
+      expect(await handleMcpRequest([
+        { jsonrpc: "2.0", id: 1, method: "ping", params: { _meta: { [VERSION]: version } } }, pingBatch[1],
+      ], ctx, "stdio")).toEqual([{ jsonrpc: "2.0", id: 1, result: {} }, { jsonrpc: "2.0", id: 2, result: {} }]);
+      expect(await call("POST", "/mcp", pingBatch, { "MCP-Protocol-Version": version })).toMatchObject({ status: 200, data: [{ id: 1, result: {} }, { id: 2, result: {} }] });
+    }
+    // A single legacy request that declares a revision in _meta is still answered the legacy way.
+    expect((await rpc("ping", { _meta: { [VERSION]: "2025-06-18" } })).result).toEqual({});
   });
 
   it("denies and audits commits with forged provenance on every layer", async () => {

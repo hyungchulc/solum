@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react'
 import {
-  BarChart3, CalendarClock, Captions, CornerDownLeft, Database, House, History, Languages, Moon, PanelLeft, PanelRight, Play, Plug, Plus,
+  BarChart3, Bug, CalendarClock, Captions, CircleHelp, CornerDownLeft, Database, House, History, Keyboard, Languages, Moon, PanelLeft, PanelRight, Play, Plug, Plus,
   RefreshCw, ScrollText, Search, Settings2, ShieldCheck, SquarePen, MessageSquare, MessageSquarePlus, Mic, Sun, Users, Trees, ArrowRightLeft, BookOpen
 } from 'lucide-react'
 import { useRecorder } from './RecordingBar'
@@ -8,11 +8,12 @@ import { type Bootstrap, type Conversation, type MemorySearchHit, type MemorySys
 import { useApi } from '../workspace'
 import { LOCALES, SUPPORTED_LOCALES, useI18n, type MessageKey, type SupportedLocale } from '../i18n'
 import { settingsTabs } from './SettingsModal'
+import { helpTopics, type HelpPlace } from '../help'
 import { jobName } from '../i18n/jobLabels'
-import { formatShortcut } from '../../../../packages/core/src/shortcuts/shortcuts'
+import { pressed, shownKeys, type ShortcutId } from '../shortcuts'
 import { errorMessage, memoryNames, recordTypes } from './ui'
 import {
-  isApplePlatform, isImeEvent, rankItems, readRecent, rememberRecent, type PaletteGroup,
+  isImeEvent, rankItems, readRecent, rememberRecent, type PaletteGroup,
 } from '../commandPalette'
 
 export type PaletteMode = 'commands' | 'goto'
@@ -36,6 +37,7 @@ export interface PaletteActions {
   refresh: () => Promise<unknown>
   toggleSidebar: () => void
   toggleInspector: () => void
+  openHelp: (place: HelpPlace) => void
   runJob: (id: string) => Promise<unknown>
   /** To the connection that was confirmed, and to no other one of that kind. */
   switchMemory: (kind: MemorySystemKind, instance?: string) => Promise<unknown>
@@ -52,7 +54,7 @@ interface Item {
   detail?: string
   keywords?: string[]
   icon: ReactNode
-  shortcut?: string
+  shortcut?: ShortcutId
   run: () => void | Promise<unknown>
   /** Changing the memory in use asks once more, as the Memory view does not switch on a stray key. */
   confirm?: true
@@ -71,17 +73,15 @@ const views = [
 ] as const
 
 const groupLabels = {
-  recent: 'Recent', views: 'Views', settings: 'Settings', chats: 'Chats', records: 'One DB records', memory: 'Memory pages', actions: 'Commands',
+  recent: 'Recent', views: 'Views', settings: 'Settings', chats: 'Chats', records: 'One DB records', memory: 'Memory pages', actions: 'Commands', help: 'Help',
 } satisfies Record<PaletteGroup, MessageKey>
 
 const groupOrder: Record<PaletteMode, PaletteGroup[]> = {
-  commands: ['recent', 'views', 'settings', 'actions', 'chats', 'records', 'memory'],
-  goto: ['recent', 'views', 'settings', 'chats', 'records', 'memory'],
+  commands: ['recent', 'views', 'settings', 'actions', 'chats', 'records', 'memory', 'help'],
+  goto: ['recent', 'views', 'settings', 'chats', 'records', 'memory', 'help'],
 }
 
 const perGroup = 6
-const apple = isApplePlatform()
-const mod = apple ? '⌘' : 'Ctrl+'
 
 /** What solumd found, and for what it was asked. */
 interface Answer { scope: string; records?: RecordSearchHit[]; pages?: MemorySearchHit[]; chats: Conversation[]; problem?: string }
@@ -168,23 +168,30 @@ export function CommandPalette({ data, running, mode, dark, actions, close }: {
     })
     for (const tab of settingsTabs) items.push({
       id: 'settings:' + tab.id, group: 'settings', title: t('Settings: {tab}', { tab: t(tab.title) }), keywords: [tab.title, 'settings', '설정', t(tab.title)],
-      icon: <Settings2 />, ...(tab.id === 'general' ? { shortcut: mod + ',' } : {}),
+      icon: <Settings2 />, ...(tab.id === 'general' ? { shortcut: 'settings' as const } : {}),
       run: () => actions.openSettings(tab.id),
     })
     const command = (item: Omit<Item, 'group'>) => items.push({ ...item, group: 'actions' })
     command({ id: 'action:new-record', title: t('New record'), keywords: ['new record', 'create', '새 기록', '추가'], icon: <Plus />, run: actions.newRecord })
-    command({ id: 'action:quick-capture', title: t('Quick capture'), keywords: ['quick capture', 'note', 'task', '빠른 캡처', '메모'], icon: <SquarePen />, shortcut: formatShortcut(data.settings.general.quickCaptureShortcut, apple), run: actions.quickCapture })
-    command({ id: 'action:timeline', title: t('Timeline'), keywords: ['timeline', 'history', 'screen', 'rewind', '타임라인', '화면 기록'], icon: <History />, shortcut: formatShortcut(data.settings.general.globalShortcut, apple), run: actions.timeline })
-    command({ id: 'action:captions', title: t('Live captions'), keywords: ['captions', 'subtitles', 'translate', 'listen', '자막', '번역'], icon: <Captions />, shortcut: formatShortcut(data.settings.general.captionsShortcut, apple), run: actions.captions }),
-    command({ id: 'action:meeting', title: t(recording ? 'End the recording' : 'Record a meeting'), keywords: ['meeting', 'record', 'microphone', '회의', '녹음'], icon: <Mic />, shortcut: formatShortcut(data.settings.general.meetingShortcut, apple), run: actions.meeting })
+    command({ id: 'action:quick-capture', title: t('Quick capture'), keywords: ['quick capture', 'note', 'task', '빠른 캡처', '메모'], icon: <SquarePen />, shortcut: 'quickCapture', run: actions.quickCapture })
+    command({ id: 'action:timeline', title: t('Timeline'), keywords: ['timeline', 'history', 'screen', 'rewind', '타임라인', '화면 기록'], icon: <History />, shortcut: 'timeline', run: actions.timeline })
+    command({ id: 'action:captions', title: t('Live captions'), keywords: ['captions', 'subtitles', 'translate', 'listen', '자막', '번역'], icon: <Captions />, shortcut: 'captions', run: actions.captions }),
+    command({ id: 'action:meeting', title: t(recording ? 'End the recording' : 'Record a meeting'), keywords: ['meeting', 'record', 'microphone', '회의', '녹음'], icon: <Mic />, shortcut: 'meeting', run: actions.meeting })
     command({ id: 'action:new-chat', title: t('New chat'), keywords: ['new chat', '새 채팅'], icon: <MessageSquarePlus />, run: actions.newChat })
     command({ id: 'action:search', title: t('Search records'), keywords: ['search', 'find', '검색'], icon: <Search />, run: actions.openSearch })
     command({ id: 'action:theme', title: t(dark ? 'Switch to light theme' : 'Switch to dark theme'), keywords: ['theme', 'dark', 'light', '테마', '다크', '라이트'], icon: dark ? <Sun /> : <Moon />, run: actions.toggleTheme })
     for (const code of SUPPORTED_LOCALES) if (code !== locale) command({ id: 'action:language-' + code, title: t('Switch to {language}', { language: LOCALES[code].name }), keywords: ['language', '언어', '言語', new Intl.DisplayNames(['en'], { type: 'language' }).of(code)!], icon: <Languages />, run: () => actions.switchLanguage(code) })
-    command({ id: 'action:settings', title: t('Open Settings'), keywords: ['settings', 'preferences', '설정'], icon: <Settings2 />, shortcut: mod + ',', run: () => actions.openSettings('general') })
+    command({ id: 'action:settings', title: t('Open Settings'), keywords: ['settings', 'preferences', '설정'], icon: <Settings2 />, shortcut: 'settings', run: () => actions.openSettings('general') })
     command({ id: 'action:refresh', title: t('Refresh workspace'), keywords: ['refresh', 'reload', '새로고침'], icon: <RefreshCw />, run: actions.refresh })
-    command({ id: 'action:sidebar', title: t('Toggle sidebar'), keywords: ['sidebar', '사이드바'], icon: <PanelLeft />, shortcut: mod + (apple ? '⌥' : 'Alt+') + 'S', run: actions.toggleSidebar })
-    command({ id: 'action:inspector', title: t('Toggle inspector'), keywords: ['inspector', '인스펙터'], icon: <PanelRight />, shortcut: mod + (apple ? '⌥' : 'Alt+') + 'I', run: actions.toggleInspector })
+    command({ id: 'action:sidebar', title: t('Toggle sidebar'), keywords: ['sidebar', '사이드바'], icon: <PanelLeft />, shortcut: 'sidebar', run: actions.toggleSidebar })
+    command({ id: 'action:inspector', title: t('Toggle inspector'), keywords: ['inspector', '인스펙터'], icon: <PanelRight />, shortcut: 'inspector', run: actions.toggleInspector })
+    const help = ['help', '도움말', 'ヘルプ']
+    command({ id: 'action:help', title: t('Solum Help'), keywords: help, icon: <CircleHelp />, run: () => actions.openHelp(helpTopics[0].id) })
+    command({ id: 'action:shortcuts', title: t('Keyboard shortcuts'), keywords: [...help, 'keyboard', 'shortcuts', 'keys', '단축키', '키보드', 'ショートカット'], icon: <Keyboard />, shortcut: 'help', run: () => actions.openHelp('shortcuts') })
+    command({ id: 'action:report', title: t('Report a problem'), keywords: [...help, 'report', 'problem', 'bug', 'feedback', 'diagnostics', '문제', '신고', '진단', '問題', '診断'], icon: <Bug />, run: () => actions.openHelp('report') })
+    for (const topic of helpTopics) items.push({
+      id: 'help:' + topic.id.replace(':', '-'), group: 'help', title: t('Help: {topic}', { topic: t(topic.title) }), keywords: help, icon: <CircleHelp />, run: () => actions.openHelp(topic.id),
+    })
     for (const job of data.jobs) {
       if (!job.enabled || job.owner !== 'solum_daemon') continue
       command({ id: 'action:run:' + job.id, title: t('Run now: {job}', { job: jobName(job.id, job.type, job.name, t) }), keywords: ['run', 'job', '실행', job.name], icon: <Play />, flight: 'job:' + job.id, once: true, run: () => actions.runJob(job.id) })
@@ -249,7 +256,7 @@ export function CommandPalette({ data, running, mode, dark, actions, close }: {
       else add('records', data.records.slice(0, perGroup).map(record => recordItem({ id: record.id, title: record.title, detail: t(recordTypes[record.type]) })))
     } else {
       const local = catalog.filter(item => mode === 'commands' || item.group !== 'actions')
-      for (const group of ['views', 'settings', 'actions'] as const) {
+      for (const group of ['views', 'settings', 'actions', 'help'] as const) {
         const matches = rankItems(term, local.filter(item => item.group === group))
         if (matches.length) add(group, matches.slice(0, group === 'actions' ? 8 : perGroup))
       }
@@ -280,19 +287,19 @@ export function CommandPalette({ data, running, mode, dark, actions, close }: {
 
   const onKeyDown = (event: ReactKeyboardEvent) => {
     if (isImeEvent(event) || composing.current) return
-    if (event.key === 'ArrowDown' || (event.key === 'Tab' && !event.shiftKey) || (event.ctrlKey && event.key === 'n')) {
+    if (pressed(event, 'next')) {
       event.preventDefault(); if (flat.length) setActive((index + 1) % flat.length)
-    } else if (event.key === 'ArrowUp' || (event.key === 'Tab' && event.shiftKey) ) {
+    } else if (pressed(event, 'previous')) {
       event.preventDefault(); if (flat.length) setActive((index - 1 + flat.length) % flat.length)
-    } else if (event.key === 'Home' && !query) {
+    } else if (pressed(event, 'first') && !query) {
       event.preventDefault(); setActive(0)
-    } else if (event.key === 'End' && !query) {
+    } else if (pressed(event, 'last') && !query) {
       event.preventDefault(); setActive(Math.max(flat.length - 1, 0))
-    } else if (event.key === 'Enter') {
+    } else if (pressed(event, 'run')) {
       event.preventDefault()
       const next = pending ?? current
       if (next) void execute(next)
-    } else if (event.key === 'Escape') {
+    } else if (pressed(event, 'close')) {
       event.preventDefault()
       if (pending) setAsked(undefined)
       else close()
@@ -314,7 +321,7 @@ export function CommandPalette({ data, running, mode, dark, actions, close }: {
           placeholder={t(mode === 'goto' ? 'Go to a view, chat, record, or memory page…' : 'Search views, chats, records, memory, and commands…')}
           value={query} onChange={event => setQuery(event.target.value)}
           onCompositionStart={() => { composing.current = true }} onCompositionEnd={() => { composing.current = false }} />
-        <kbd className="command-palette-key">{mode === 'goto' ? mod + 'P' : mod + 'K'}</kbd>
+        <kbd className="command-palette-key">{shownKeys(mode === 'goto' ? 'goto' : 'palette', data.settings.general)[0]}</kbd>
       </div>
       <div ref={list} id="command-palette-list" role="listbox" aria-label={t('Results')} className="command-palette-list">
         {sections.map(section => <div role="group" aria-label={t(groupLabels[section.group])} key={section.group} className="command-palette-group">
@@ -327,7 +334,7 @@ export function CommandPalette({ data, running, mode, dark, actions, close }: {
               <span className="command-palette-icon" aria-hidden>{item.icon}</span>
               <span className="command-palette-text"><span className="command-palette-title">{item.title}</span>
                 {runs(item) ? <span className="command-palette-detail">{t('Running…')}</span> : item.detail && <span className="command-palette-detail">{item.detail}</span>}</span>
-              {item.shortcut && <kbd className="command-palette-key">{item.shortcut}</kbd>}
+              {item.shortcut && <kbd className="command-palette-key">{shownKeys(item.shortcut, data.settings.general)[0]}</kbd>}
               {position === index && <CornerDownLeft className="command-palette-enter" aria-hidden />}
             </div>
           })}

@@ -4,6 +4,7 @@ import { CAPTION_LANGUAGES } from '../../../../packages/core/src/captions/captio
 import type { Bootstrap, SolumSettings } from '../api'
 import { createTranslator, nowPlaying, type SaidLine, type Translator } from '../captions'
 import { formatNumber, useI18n, type MessageKey } from '../i18n'
+import { pressed } from '../shortcuts'
 import { speech } from '../speech'
 import { useApi } from '../workspace'
 import { ModelPicker, OnDeviceSwitch } from './ModelPicker'
@@ -21,10 +22,11 @@ const clamp = (value: number) => Math.round(Math.max(0, Math.min(100, value)))
  * What is said, over the page. It listens and translates only after a press here, and only for as long as it is open: neither is
  * saved, so opening it again starts nothing. Only how it looks and the languages are settings.
  */
-export function Captions({ data, defaultModel, asked, save, savePause, close }: {
+export function Captions({ data, defaultModel, asked, save, savePause, close, openRecord }: {
   data: Bootstrap; defaultModel: string
   /** Goes up when the user asks for an answer with the shortcut. */
   asked: number
+  openRecord: (id: string) => void
   save: (patch: Partial<Look>) => Promise<void>; savePause: (ms: number) => void; close: () => void
 }) {
   const { t, locale } = useI18n()
@@ -80,7 +82,7 @@ export function Captions({ data, defaultModel, asked, save, savePause, close }: 
   const interim = playing ? '' : heard.interim, listening = heard.step !== 'off'
 
   const stopTranslating = () => setSession(undefined)
-  const help = useTurnHelp({ heard, modelId, onDevice: stays, pauseMs: data.settings.general.answerPauseMs })
+  const help = useTurnHelp({ heard, modelId, onDevice: stays, pauseMs: data.settings.general.answerPauseMs, looking: options })
   const answered = useRef(asked)
   useEffect(() => { if (answered.current !== asked) { answered.current = asked; help.ask() } })
   const translate = () => setSession({ source, terms, translator: createTranslator((ask, signal) => api.translateCaptions({ ...ask, to, modelId, onDevice: stays }, signal), redraw) })
@@ -95,8 +97,8 @@ export function Captions({ data, defaultModel, asked, save, savePause, close }: 
   }
   const drop = () => { if (grabbed.current) { grabbed.current = undefined; change({ captionX: look.captionX, captionY: look.captionY }) } }
   const nudge = (event: KeyboardEvent) => {
-    const [x, y] = ({ ArrowLeft: [-5, 0], ArrowRight: [5, 0], ArrowUp: [0, -5], ArrowDown: [0, 5] } as Record<string, [number, number]>)[event.key] ?? []
-    if (x === undefined || y === undefined) return
+    if (!pressed(event, 'moveCaptions')) return
+    const [x, y] = ({ ArrowLeft: [-5, 0], ArrowRight: [5, 0], ArrowUp: [0, -5], ArrowDown: [0, 5] } as Record<string, [number, number]>)[event.key]!
     event.preventDefault()
     change({ captionX: clamp(look.captionX + x), captionY: clamp(look.captionY + y) })
   }
@@ -124,7 +126,7 @@ export function Captions({ data, defaultModel, asked, save, savePause, close }: 
       {lines.map(line => { const other = translator?.of(line); return <p key={line.id}>{other ?? line.text}{other ? other !== line.text && <small>{line.text}</small> : other === null && <small>{t('Not sent, because of your excluded words')}</small>}</p> })}
       {interim && <p className="captions-interim">{interim}</p>}
     </div>
-    <TurnAnswers help={help} models={data.models}/>
+    <TurnAnswers help={help} models={data.models} openRecord={openRecord}/>
     {heard.problem && <p role="alert">{t(heard.problem)}</p>}
     {problem !== undefined && <p role="alert">{errorMessage(problem)} <button className="btn" onClick={() => translator!.again()}>{t('Try again')}</button></p>}
     {options && <div className="captions-options">
@@ -153,6 +155,12 @@ export function Captions({ data, defaultModel, asked, save, savePause, close }: 
         <label className="captions-choice">{t('Length of a pause')}
           <select className="field" value={data.settings.general.answerPauseMs} onChange={event => savePause(Number(event.target.value))}>
             {[...new Set([1000, 2500, 4000, 6000, 10_000, data.settings.general.answerPauseMs])].sort((a, b) => a - b).map(ms => <option key={ms} value={ms}>{t('{count} seconds', { count: formatNumber(locale, ms / 1000) })}</option>)}</select></label>
+        <label className="flex items-start gap-2"><input type="checkbox" checked={help.records} disabled={!listening} onChange={event => help.setRecords(event.target.checked)}/>{t('Use my records and memory')}</label>
+        <p className="muted">{t('What fits what is said goes to {model} with it, until the listening ends or you change the model.', { model: model?.name ?? modelId })}</p>
+        <label className="flex items-start gap-2"><input type="checkbox" checked={help.web} disabled={!listening || !help.canSearch} onChange={event => help.setWeb(event.target.checked)}/>{t('Look it up on the web')}</label>
+        <p className="muted">{help.canSearch ? t('{model} searches the web for what was said. The words of the search leave this computer. Your records and memory are never in that request.', { model: model?.name ?? modelId }) : t('Only Claude and Codex can search the web here.')}</p>
+        <label className="flex items-start gap-2"><input type="checkbox" checked={help.tools} disabled={!listening || !help.canUseTools} onChange={event => help.setTools(event.target.checked)}/>{t('Use my tools')}</label>
+        <p className="muted">{help.toolNames.length ? <>{t('{model} chooses tools from what was said, only ones that change nothing by the word of their server. A tool that you allowed without a question gets what it needs of it at once. Your records and memory are never part of that.', { model: model?.name ?? modelId })} <span className="break-words">{help.toolNames.join(' · ')}</span></> : t('Switch a tool that changes nothing on under Connections first.')}</p>
         <p className="muted">{t('It gets only what was said since the last answer. Answers go away when nobody listens any more.')}</p>
       </fieldset>
       <fieldset><legend>{t('Look')}</legend>

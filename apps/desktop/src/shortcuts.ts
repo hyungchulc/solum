@@ -1,0 +1,83 @@
+import type { SolumSettings } from '../../../packages/core/src/types'
+import { formatShortcut, matchesKeys, matchesShortcut, type ShortcutKeyboardEvent } from '../../../packages/core/src/shortcuts/shortcuts'
+import type { MessageKey } from './i18n'
+
+export const isApplePlatform = (platform = typeof navigator === 'undefined' ? '' : navigator.platform + ' ' + navigator.userAgent) => /Mac|iPhone|iPad/.test(platform)
+
+type General = SolumSettings['general']
+
+/** Where the keys work, in the order of the list. */
+export const shortcutPlaces = {
+  app: 'Everywhere in Solum', chat: 'In a message', palette: 'In the command palette', capture: 'In quick capture', timeline: 'In the timeline',
+  notes: 'In the notes of a record', page: 'In the editor of a memory page', captions: 'On the handle of the live captions',
+} as const satisfies Record<string, MessageKey>
+
+interface Shortcut {
+  place: keyof typeof shortcutPlaces
+  does: MessageKey
+  /** Each of them does it. */
+  keys?: readonly string[]
+  /** The user chooses the keys in Settings. */
+  setting?: { [K in keyof General]: K extends `${string}Shortcut` ? K : never }[keyof General]
+  /** Command and Control both work, on every computer. */
+  either?: true
+  /** The text field does this itself. */
+  native?: true
+}
+
+/**
+ * Every key that Solum listens to beyond what buttons, menus, tabs and forms do everywhere. The handlers ask `pressed` and the
+ * list in Help shows the same rows, so neither can say something else than the other. A new shortcut starts here.
+ */
+export const shortcuts = {
+  palette: { place: 'app', does: 'Open or close the command palette', keys: ['CommandOrControl+K'] },
+  goto: { place: 'app', does: 'Go to a view, chat, record or page', keys: ['CommandOrControl+P'] },
+  quickCapture: { place: 'app', does: 'Write a note or a task', setting: 'quickCaptureShortcut' },
+  timeline: { place: 'app', does: 'Open or close the timeline', setting: 'globalShortcut' },
+  meeting: { place: 'app', does: 'Start or end the recording of a meeting', setting: 'meetingShortcut' },
+  captions: { place: 'app', does: 'Show or hide the live captions', setting: 'captionsShortcut' },
+  answer: { place: 'app', does: 'Look for an answer to what was said last', setting: 'answerShortcut' },
+  settings: { place: 'app', does: 'Open or close Settings', keys: ['Command+Comma'] },
+  sidebar: { place: 'app', does: 'Show or hide the sidebar', keys: ['Command+Alt+S'] },
+  inspector: { place: 'app', does: 'Show or hide the inspector', keys: ['Command+Alt+I'] },
+  help: { place: 'app', does: 'Show this list, while no text field has the focus', keys: ['?'] },
+  close: { place: 'app', does: 'Close what is in front', keys: ['Escape'] },
+  send: { place: 'chat', does: 'Send the message', keys: ['Enter'] },
+  newLine: { place: 'chat', does: 'Start a new line', keys: ['Shift+Enter'], native: true },
+  next: { place: 'palette', does: 'Next result', keys: ['Down', 'Tab', 'Control+N'] },
+  previous: { place: 'palette', does: 'Previous result', keys: ['Up', 'Shift+Tab'] },
+  first: { place: 'palette', does: 'First result, while nothing is typed', keys: ['Home'] },
+  last: { place: 'palette', does: 'Last result, while nothing is typed', keys: ['End'] },
+  run: { place: 'palette', does: 'Open the result', keys: ['Enter'] },
+  save: { place: 'capture', does: 'Save the note or task', keys: ['Enter'] },
+  captureLine: { place: 'capture', does: 'Start a new line', keys: ['Shift+Enter'], native: true },
+  older: { place: 'timeline', does: 'One capture back', keys: ['Left'] },
+  newer: { place: 'timeline', does: 'One capture on', keys: ['Right'] },
+  jumpBack: { place: 'timeline', does: '30 seconds back', keys: ['Shift+Left'] },
+  jumpOn: { place: 'timeline', does: '30 seconds on', keys: ['Shift+Right'] },
+  oldest: { place: 'timeline', does: 'The oldest capture', keys: ['Home'] },
+  newest: { place: 'timeline', does: 'The newest capture', keys: ['End'] },
+  bold: { place: 'notes', does: 'Bold', keys: ['CommandOrControl+B'], either: true },
+  italic: { place: 'notes', does: 'Italic', keys: ['CommandOrControl+I'], either: true },
+  code: { place: 'notes', does: 'Code', keys: ['CommandOrControl+E'], either: true },
+  link: { place: 'notes', does: 'Link', keys: ['CommandOrControl+K'], either: true },
+  savePage: { place: 'page', does: 'Save the page', keys: ['CommandOrControl+S'], either: true },
+  stopEditing: { place: 'page', does: 'Stop editing', keys: ['Escape'] },
+  moveCaptions: { place: 'captions', does: 'Move the captions', keys: ['Left', 'Right', 'Up', 'Down'] },
+} as const satisfies Record<string, Shortcut>
+export type ShortcutId = keyof typeof shortcuts
+const row = (id: ShortcutId): Shortcut => shortcuts[id]
+
+/** Whether these keys were pressed. Look at `isImeEvent` before, and at `repeat` for what a held key must not do again. */
+export function pressed(event: ShortcutKeyboardEvent | { nativeEvent: ShortcutKeyboardEvent }, id: ShortcutId, general?: General, mac = isApplePlatform()): boolean {
+  const native = 'nativeEvent' in event ? event.nativeEvent : event
+  const { keys, setting, either } = row(id)
+  if (setting) return !!general && matchesShortcut(native, general[setting], mac)
+  return keys!.some(key => matchesKeys(native, key, mac) || !!either && matchesKeys(native, key, !mac))
+}
+
+/** The keys as this computer writes them. */
+export function shownKeys(id: ShortcutId, general: General, mac = isApplePlatform()): string[] {
+  const { keys, setting } = row(id)
+  return (setting ? [general[setting]] : keys!).map(key => formatShortcut(key, mac))
+}

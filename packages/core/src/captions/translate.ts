@@ -1,11 +1,11 @@
 import type { OneDb } from "../db/oneDb.js";
 import { SOLUM_RULES } from "../models/harness.js";
 import { LOCAL_MODEL } from "../models/modelRouter.js";
-import { askModel, ModelError, type CallOptions } from "../models/providers.js";
+import { ModelError, type CallOptions } from "../models/providers.js";
 import { runRouted } from "../models/routing.js";
 import { told } from "../texts.js";
 import { CAPTION_LANGUAGES, CAPTION_LIMITS, type CaptionContext, type CaptionLanguage } from "./captions.js";
-import { withheldLines } from "./withheld.js";
+import { sendable } from "./withheld.js";
 
 export interface TranslatedCaptions {
   /** One for each line, in the same order. Null for a line that no model got, because of the words that the user has excluded. */
@@ -44,15 +44,16 @@ export async function translateCaptions(
   }
   const unable = () => told(ModelError, "Solum Local cannot translate. Choose another model.");
   if (modelId === LOCAL_MODEL) throw unable();
-  const withheld = withheldLines(db, lines, before, after), kept = lines.filter((_, index) => !withheld.includes(index));
+  const { withheld, kept, check } = sendable(db, { lines, before, after });
   if (!kept.length) return { translations: lines.map(() => null) };
   const prompt = request(new Intl.DisplayNames(["en"], { type: "language" }).of(to)!, kept);
   let translations: string[] | undefined;
   const { modelUsed } = await runRouted(db, {
+    usedFor: "captions", about: [{ kind: "said", count: kept.length }],
     modelId, onDevice, task: "quick_lookup", textLength: prompt.length,
-    run: async (id, { system = SOLUM_RULES, effort }) => {
+    run: async (id, { system = SOLUM_RULES, effort }, send) => {
       if (id === LOCAL_MODEL) throw unable();
-      const { text, usage } = await askModel(id, { system, prompt, effort }, options);
+      const { text, usage } = await send({ system, prompt, effort }, { ...options, check });
       // Checked here, so that it counts as a failure of this model, and Auto can go on to the next.
       translations = readTranslations(text, kept.length);
       if (!translations) throw told(ModelError, "{model} did not answer in a form that Solum can read.", { model: id });

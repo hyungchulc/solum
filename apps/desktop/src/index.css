@@ -502,6 +502,21 @@
   .settings-control { max-inline-size: 100%; }
   .settings-control select, .settings-control input { inline-size: 180px; }
 }
+/* Help stands in the same window as Settings. */
+.help-nav button { display: flex; align-items: center; gap: 10px; inline-size: 100%; padding: 7px 12px; border-radius: 7px; color: var(--label-secondary); text-align: start; font: var(--type-callout); }
+.help-nav button svg { inline-size: 15px; block-size: 15px; flex-shrink: 0; stroke-width: 1.75; }
+.help-nav button:hover { background: var(--fill-subtle); }
+.help-nav button[aria-current="page"] { background: var(--accent-soft); color: var(--accent); }
+.help-nav h3 { font: var(--type-caption); color: var(--label-tertiary); margin: 16px 12px 6px; }
+.help-text { font: var(--type-body); line-height: 1.65; }
+.help-keys { inline-size: 100%; margin-block-end: 20px; border-collapse: collapse; }
+.help-keys caption { font: var(--type-headline); text-align: start; padding-block-end: 6px; }
+.help-keys th { font: var(--type-body); text-align: start; }
+.help-keys th, .help-keys td { padding-block: 6px; border-block-start: 1px solid var(--separator); }
+.help-keys td { text-align: end; white-space: nowrap; }
+.help-keys kbd { margin-inline-start: 6px; padding: 2px 7px; border: 1px solid var(--separator); border-radius: 5px; font: var(--type-callout); }
+.report-text { max-block-size: 320px; overflow: auto; padding: 12px; border: 1px solid var(--separator); border-radius: 8px; background: var(--fill-subtle); font-family: ui-monospace, monospace; font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+@media (max-width: 700px) { .help-window .settings-sidebar { max-block-size: 30dvh; } }
 .settings-control .accent-picker { gap: 10px; padding: 4px; }
 .settings-control .accent-swatch { inline-size: 18px; block-size: 18px; flex-shrink: 0; }
 
@@ -529,6 +544,9 @@
 .usage-panel h3, .usage-section-title { font: var(--type-title3); }
 .usage-section-title { margin-block-end: 12px; }
 .evil-chart { inline-size: 100%; min-inline-size: 0; overflow: hidden; }
+.chart-table { margin-block-start: 8px; font: var(--type-caption); }
+.chart-table summary { cursor: pointer; color: var(--label-secondary); }
+.chart-table .table-wrap { margin-block-start: 8px; }
 .usage-chart-tooltip { background: var(--bg-elevated); border: 1px solid var(--border-subtle); color: var(--label-primary); border-radius: 8px; box-shadow: var(--card-shadow); padding: 12px; font: var(--type-caption); min-inline-size: 140px; }
 .usage-chart-tooltip > div { display: flex; justify-content: space-between; gap: 20px; margin-block-start: 8px; color: var(--label-secondary); }
 .provider-quota-grid { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(240px,100%),1fr)); gap: 12px; }
@@ -541,7 +559,8 @@ progress::-webkit-progress-value { background: var(--accent); border-radius: 5px
 progress::-moz-progress-bar { background: var(--accent); border-radius: 5px; }
 .usage-cli { display: inline-block; margin-block-start: 8px; color: var(--label-tertiary); font: var(--type-caption); }
 .routing-feed { list-style: none; padding: 0; margin: 12px 0 0; }
-.routing-feed li { padding-block: 16px; border-block-start: 1px solid var(--border-subtle); }
+.routing-feed > li { padding-block: 16px; border-block-start: 1px solid var(--border-subtle); }
+.sent-parts { margin-block-start: 8px; padding-inline-start: 18px; list-style: disc; color: var(--label-secondary); line-height: 1.6; overflow-wrap: anywhere; }
 .routing-feed-header { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .routing-feed time { margin-inline-start: auto; font: var(--type-caption); color: var(--label-tertiary); }
 .routing-feed p { margin-block-start: 8px; color: var(--label-secondary); line-height: 1.6; overflow-wrap: anywhere; }
@@ -720,3 +739,4 @@ dialog.timeline { width: 100vw; max-width: none; height: 100dvh; max-height: non
 .captions-choice .field { width: auto; }
 .captions-answers { display: grid; gap: 6px; padding: 8px 12px; border-top: 1px solid var(--separator); max-height: 40vh; overflow: auto; }
 .captions-answers p { margin: 0; }
+.captions-sources { margin: 0; padding: 0; list-style: none; font-size: 0.8rem; }

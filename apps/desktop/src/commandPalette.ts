@@ -3,7 +3,12 @@
  * Works for English and Korean: plain substrings, word starts, fuzzy subsequences, and Hangul choseong (초성) such as ㅁㅁㄹ for 메모리.
  */
 
-export type PaletteGroup = 'recent' | 'views' | 'settings' | 'chats' | 'records' | 'memory' | 'actions'
+import type { ShortcutKeyboardEvent } from '../../../packages/core/src/shortcuts/shortcuts'
+import { isApplePlatform, pressed } from './shortcuts'
+
+export { isApplePlatform }
+
+export type PaletteGroup = 'recent' | 'views' | 'settings' | 'chats' | 'records' | 'memory' | 'actions' | 'help'
 
 const CHOSEONG = ['ㄱ','ㄲ','ㄴ','ㄷ','ㄸ','ㄹ','ㅁ','ㅂ','ㅃ','ㅅ','ㅆ','ㅇ','ㅈ','ㅉ','ㅊ','ㅋ','ㅌ','ㅍ','ㅎ']
 const COMPAT_CHOSEONG = new Set(CHOSEONG)
@@ -88,26 +93,15 @@ export function isImeEvent(event: KeyLike): boolean {
   return Boolean(event.isComposing || native.isComposing || event.keyCode === 229 || native.keyCode === 229)
 }
 
-export const isApplePlatform = (platform = typeof navigator === 'undefined' ? '' : navigator.platform + ' ' + navigator.userAgent) => /Mac|iPhone|iPad/.test(platform)
-
-interface ShortcutLike { key: string; code?: string; metaKey: boolean; ctrlKey: boolean; altKey: boolean; shiftKey: boolean; repeat?: boolean }
-
 /** Cmd+K / Cmd+P on Apple platforms, Ctrl+K / Ctrl+P elsewhere. Returns the palette mode it opens. */
-export function paletteShortcut(event: ShortcutLike, apple = isApplePlatform()): 'commands' | 'goto' | null {
-  if (event.altKey || event.shiftKey) return null
-  const modifier = apple ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey
-  if (!modifier) return null
-  const key = event.key.toLowerCase()
-  if (key === 'k' || event.code === 'KeyK') return 'commands'
-  if (key === 'p' || event.code === 'KeyP') return 'goto'
-  return null
-}
+export const paletteShortcut = (event: ShortcutKeyboardEvent, apple = isApplePlatform()): 'commands' | 'goto' | null =>
+  pressed(event, 'palette', undefined, apple) ? 'commands' : pressed(event, 'goto', undefined, apple) ? 'goto' : null
 
 /** An earlier draft kept titles and excerpts here. */
 const oldRecentKey = 'solum.commandPalette.recent'
 export const recentStorageKey = 'solum.commandPalette.recentIds'
 const recentLimit = 6
-const recentId = /^(view|settings|action):[\w -]{1,80}$/
+const recentId = /^(view|settings|action|help):[\w -]{1,80}$/
 
 /**
  * The views, settings and commands that were chosen last, by id. This storage of the browser outlives a workspace, so nothing

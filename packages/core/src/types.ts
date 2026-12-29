@@ -275,6 +275,7 @@ export type SchedulerJobType =
   | "nightly_maintenance"
   | "retrieval_eval"
   | "answer_eval"
+  | "benchmark_eval"
   | "backup"
   | "reprise_sync"
   | "custom";
@@ -412,6 +413,8 @@ export interface SolumSettings {
     language: LanguagePreference;
     /** A small message in the app when something new needs the user. The bell counts them either way. */
     noticePopups: boolean;
+    /** A few tips for the start, at the top of Home. Off once the user is done with them. */
+    showTips: boolean;
   };
   appearance: {
     theme: ThemePreference; accent: AccentPreference; density: DensityMode;
@@ -443,7 +446,9 @@ export interface SolumSettings {
   };
   connections: {
     mcpServerEnabled: boolean; mcpHttpEnabled: boolean; repriseCaptureEnabled: boolean;
-    captureIntervalSec: number; tailscaleBridgeEnabled: boolean;
+    captureIntervalSec: number;
+    /** The address for Grok Bot is the one on a VM that a tunnel leads from. The tunnel itself is the user's. */
+    tailscaleBridgeEnabled: boolean;
   };
   scheduler: {
     /** Off pauses every job. Each one can still be run by hand. */
@@ -458,6 +463,10 @@ export interface SolumSettings {
     /** Marks text from elsewhere that reads like orders to a model. It changes nothing about what is allowed. */
     flagSuspiciousDirectives: boolean;
     excludeApps: string[]; excludeNotificationApps: string[]; excludeNotificationKeywords: string[];
+    /** Keeps word for word what goes to models and tools, in the log of it. Off forgets what was kept. */
+    keepSentText: boolean;
+    /** How long that log goes back. 0 keeps it all. */
+    sentRetentionDays: number;
   };
   usage: {
     showCompactIndicator: boolean; showEstimatedBadges: boolean;
@@ -466,6 +475,8 @@ export interface SolumSettings {
   advanced: {
     /** Captures older than this are removed every night. 0 keeps them all. */
     dataRetentionDays: number;
+    /** The sound of meetings older than this is removed every night, and their text stays. 0 keeps it all. */
+    soundRetentionDays: number;
     /** Records that have been in the trash for longer are removed for good every night. 0 keeps them all. */
     trashRetentionDays: number;
     /** Where backups go. Empty until the user has chosen a folder. */

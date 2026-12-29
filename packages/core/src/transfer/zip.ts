@@ -48,9 +48,9 @@ function findEnd(view: DataView): number {
 
 /**
  * Reads every file of a zip archive. Refuses all of it when a path leads out of the folder, or when it unpacks too far. `odd` gets
- * the files whose names not every system takes, such as "Icon\\r" of a Mac.
+ * the files whose names not every system takes, such as "Icon\\r" of a Mac. With `wanted`, only those files are looked at and unpacked.
  */
-export function readZip(data: Uint8Array, odd: string[] = [], budget = { entries: 0, bytes: 0 }, depth = 0): BundleFile[] {
+export function readZip(data: Uint8Array, odd: string[] = [], budget = { entries: 0, bytes: 0 }, depth = 0, wanted?: (path: string) => boolean): BundleFile[] {
   const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
   const end = findEnd(view);
   const count = view.getUint16(end + 10, true);
@@ -71,7 +71,7 @@ export function readZip(data: Uint8Array, odd: string[] = [], budget = { entries
     const localAt = view.getUint32(at + 42, true);
     const rawName = Buffer.from(data.subarray(at + 46, at + 46 + nameLength)).toString("utf8");
     at += 46 + nameLength + extraLength + commentLength;
-    if (rawName.endsWith("/")) continue;
+    if (rawName.endsWith("/") || (wanted && !wanted(rawName))) continue;
     // Unix symbolic links are stored as files whose content is the target. They are left out.
     if (((external >>> 16) & 0xf000) === 0xa000) continue;
     if (/[:\x00-\x1f]/.test(rawName) && !leadsAway(rawName)) {

@@ -102,7 +102,7 @@ function fixture(): Bootstrap {
       { id: 'paused', name: 'Paused job', type: 'memory_reindex', schedule: '0 3 * * *', owner: 'solum_daemon', enabled: false, description: '' },
     ],
     runs: [], overlaps: [], channels: [], agentServices: [],
-    grokBotMcpConfig: { mcpServers: { solum: { type: 'http', url: 'http://localhost:47821/mcp' } } },
+    grokBotBridge: { command: 'ssh …' }, grokBotMcpConfig: { mcpServers: { solum: { type: 'http', url: 'http://localhost:47821/mcp' } } },
     exclusionRules: { excludeApps: [], excludeNotifications: { apps: [], keywords: [] } }, audit: [],
     repriseStatus: { enabled: false, capturing: false, stage: 'staged', platform: 'linux', platformSupported: true, nativeBackendAvailable: false, requiredPermissions: [], note: 'Staged', config: { enabled: false, captureScreen: true, captureAudio: false, intervalSeconds: 10 } },
   } as unknown as Bootstrap

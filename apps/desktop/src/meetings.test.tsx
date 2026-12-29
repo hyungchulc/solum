@@ -40,6 +40,12 @@ beforeEach(() => {
 })
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks() })
 
+it('says when and why the sound of a meeting is gone', async () => {
+  await show([meeting('1', { body, properties: { kind: 'meeting', soundRemovedAt: '2026-12-20T10:00:00Z' } })])
+  screen.getByText('The recording was deleted on Dec 20, 2026, because your settings keep sound only for a time.')
+  expect([screen.queryByText('This meeting has no recording.'), screen.getByRole('list', { name: 'Transcript' }).children.length > 0]).toEqual([null, true])
+})
+
 it('lists the meetings, and shows the transcript of the newest or the chosen one', async () => {
   await show([meeting('1', { body }), meeting('2'), meeting('3', { properties: {} })])
   expect(within(screen.getByRole('list', { name: 'Meetings' })).getAllByRole('button').map(item => item.textContent)).toEqual(['Meeting 2Dec 2, 2026', 'Meeting 1Dec 1, 2026'])

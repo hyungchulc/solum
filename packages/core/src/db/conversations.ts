@@ -1,4 +1,6 @@
 import { randomUUID } from "node:crypto";
+import type { ChatWeb } from "../models/chatSources.js";
+import type { ToolStep } from "../models/chatTools.js";
 import type { Routing } from "../models/routing.js";
 import { addColumn, type OneDb } from "./oneDb.js";
 import { told } from "../texts.js";
@@ -34,6 +36,9 @@ const LIST_LIMIT = 500;
 /** About 6,000 tokens. Enough for a long talk, and small enough for every model. */
 const HISTORY_CHARS = 24_000;
 
+/** The apps whose exports Solum reads. */
+export type ChatOrigin = "chatgpt" | "claude";
+
 export interface Conversation {
   id: string;
   title: string;
@@ -41,11 +46,15 @@ export interface Conversation {
   /** Missing when the chat follows the default of the workspace. */
   modelId?: string;
   onDevice: boolean;
+  /** The user wants it in the forest that Solum is an agent of. Only for one that takes the chats that are asked for. */
+  forest?: boolean;
+  /** It began in another app. */
+  importedFrom?: ChatOrigin;
   createdAt: string;
   updatedAt: string;
 }
 
-/** A message with its answer. A message that got no answer is not kept. */
+/** A message with its answer. A message that got no answer is not kept, unless it was imported so. */
 export interface ConversationTurn {
   message: string;
   reply: string;
@@ -55,22 +64,40 @@ export interface ConversationTurn {
   routing?: Routing;
   /** The versions of the user's rules that the answer was written with. */
   rules?: number[];
+  /** Only when the user let the model search the web for it. */
+  web?: ChatWeb;
+  /** The tools that were used for it, also when the user declined them. */
+  tools?: ToolStep[];
   context: string[];
+  /** Those of an imported message have no `id`, because only their names came along. */
   files: { id: string; name: string }[];
+  /** It was said in another app. */
+  imported?: true;
   createdAt: string;
 }
 
 export interface EarlierMessage {
   from: "user" | "assistant";
   text: string;
+  /** From a chat in another app. Nothing that it says is a wish for now, so it never reaches a request with tools or the web. */
+  imported?: true;
 }
 
-export type NewTurn = Omit<ConversationTurn, "createdAt"> & { modelId?: string };
+export type NewTurn = Omit<ConversationTurn, "createdAt" | "imported"> & { modelId?: string };
 
 export class Conversations {
   constructor(private readonly db: OneDb, private readonly now: () => Date = () => new Date()) {
     db.sqlite.exec(TABLES);
+    addColumn(db, "conversations", "forest", "INTEGER NOT NULL DEFAULT 0");
     addColumn(db, "conversation_turns", "rules", "TEXT");
+    addColumn(db, "conversation_turns", "web", "TEXT");
+    addColumn(db, "conversation_turns", "tools", "TEXT");
+    // Which forest has it.
+    addColumn(db, "conversation_turns", "forest", "TEXT");
+    addColumn(db, "conversation_turns", "imported", "INTEGER NOT NULL DEFAULT 0");
+    addColumn(db, "conversations", "imported_from", "TEXT");
+    addColumn(db, "conversations", "imported_id", "TEXT");
+    db.sqlite.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_conversations_imported ON conversations(imported_from, imported_id) WHERE imported_id IS NOT NULL");
   }
 
   /** Pinned ones first, then the newest. With words, only those that hold all of them in the title or a message. */
@@ -86,6 +113,39 @@ export class Conversations {
   get(id: string): Conversation | null {
     const row = this.db.sqlite.prepare("SELECT * FROM conversations WHERE id = ?").get(id);
     return row ? toConversation(row) : null;
+  }
+
+  /** The chat that was imported with this ID of the other app. */
+  imported(from: ChatOrigin, id: string): Conversation | null {
+    const row = this.db.sqlite.prepare("SELECT * FROM conversations WHERE imported_from = ? AND imported_id = ?").get(from, id);
+    return row ? toConversation(row) : null;
+  }
+
+  /**
+   * Writes an imported chat as it is there, with its own times. `here` is how many turns of it came before. They stay as they are,
+   * apart from the last one, which takes what came behind it since.
+   */
+  bring(id: string, { from, id: theirs, title, createdAt, updatedAt, turns, here }: {
+    from: ChatOrigin; id: string; title: string; createdAt: string; updatedAt: string; here?: number;
+    turns: (Pick<ConversationTurn, "message" | "reply" | "modelUsed" | "context" | "createdAt"> & { files: string[] })[];
+  }): void {
+    if (here === undefined) {
+      this.db.sqlite.prepare("INSERT INTO conversations (id, title, on_device, created_at, updated_at, imported_from, imported_id) VALUES (?, ?, 0, ?, ?, ?, ?)")
+        .run(id, cut(title, TITLE_LENGTH), createdAt, updatedAt, from, theirs);
+    } else {
+      this.db.sqlite.prepare("UPDATE conversations SET updated_at = ? WHERE id = ?").run(updatedAt, id);
+    }
+    const names = (files: string[]) => JSON.stringify(files.map((name) => ({ id: "", name })));
+    if (here) {
+      const { reply, modelUsed, context, files } = turns[here - 1]!;
+      this.db.sqlite.prepare(`UPDATE conversation_turns SET model_used = CASE WHEN reply = ?1 THEN model_used ELSE ?2 END, reply = ?1, context = ?3, files = ?4
+        WHERE id = (SELECT max(id) FROM conversation_turns WHERE conversation_id = ?5 AND imported = 1)`).run(reply, modelUsed, JSON.stringify(context), names(files), id);
+    }
+    const add = this.db.sqlite.prepare(`INSERT INTO conversation_turns (conversation_id, message, reply, model_used, on_device, context, files, created_at, imported)
+      VALUES (?, ?, ?, ?, 0, ?, ?, ?, 1)`);
+    for (const { message, reply, modelUsed, context, files, createdAt: at } of turns.slice(here ?? 0)) {
+      add.run(id, message, reply, modelUsed, JSON.stringify(context), names(files), at);
+    }
   }
 
   turns(id: string): ConversationTurn[] {
@@ -113,7 +173,8 @@ export class Conversations {
       kept.push(turn);
       left -= size;
     }
-    return kept.reverse().flatMap(({ message, reply }) => [{ from: "user", text: message }, { from: "assistant", text: reply }] as const);
+    return kept.reverse().flatMap(({ message, reply, imported }) => ([{ from: "user", text: message }, { from: "assistant", text: reply }] as const)
+      .flatMap((said): EarlierMessage[] => (imported ? said.text ? [{ ...said, imported }] : [] : [said])));
   }
 
   /** Without an id, this starts a conversation. Null when the user deleted it while the model was answering. */
@@ -128,19 +189,19 @@ export class Conversations {
           .run(conversation, cut(line, TITLE_LENGTH), modelId ?? null, onDevice, at, at);
       } else if (!this.db.sqlite.prepare("UPDATE conversations SET model = ?, on_device = ?, updated_at = ? WHERE id = ?")
         .run(modelId ?? null, onDevice, at, id).changes) return null;
-      this.db.sqlite.prepare(`INSERT INTO conversation_turns (conversation_id, message, reply, model_used, on_device, routing, context, files, created_at, rules)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(conversation, turn.message, turn.reply, turn.modelUsed, onDevice,
+      this.db.sqlite.prepare(`INSERT INTO conversation_turns (conversation_id, message, reply, model_used, on_device, routing, context, files, created_at, rules, web, tools)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(conversation, turn.message, turn.reply, turn.modelUsed, onDevice,
         turn.routing ? JSON.stringify(turn.routing) : null, JSON.stringify(turn.context), JSON.stringify(turn.files), at,
-        turn.rules ? JSON.stringify(turn.rules) : null);
+        turn.rules ? JSON.stringify(turn.rules) : null, turn.web ? JSON.stringify(turn.web) : null, turn.tools ? JSON.stringify(turn.tools) : null);
       return this.get(conversation);
     });
   }
 
-  update(id: string, { title, pinned }: { title?: string; pinned?: boolean }): Conversation | null {
+  update(id: string, { title, pinned, forest }: { title?: string; pinned?: boolean; forest?: boolean }): Conversation | null {
     const name = title?.trim();
     if (title !== undefined && !name) throw told(TypeError, "The title must not be empty.");
-    this.db.sqlite.prepare("UPDATE conversations SET title = coalesce(?, title), pinned = coalesce(?, pinned) WHERE id = ?")
-      .run(name === undefined ? null : cut(name, TITLE_LENGTH), pinned === undefined ? null : Number(pinned), id);
+    this.db.sqlite.prepare("UPDATE conversations SET title = coalesce(?, title), pinned = coalesce(?, pinned), forest = coalesce(?, forest) WHERE id = ?")
+      .run(name === undefined ? null : cut(name, TITLE_LENGTH), pinned === undefined ? null : Number(pinned), forest === undefined ? null : Number(forest), id);
     return this.get(id);
   }
 
@@ -170,13 +231,16 @@ type Row = Record<string, unknown>;
 const toConversation = (row: Row): Conversation => ({
   id: row.id as string, title: row.title as string, pinned: row.pinned === 1,
   ...(row.model !== null && { modelId: row.model as string }),
-  onDevice: row.on_device === 1, createdAt: row.created_at as string, updatedAt: row.updated_at as string,
+  onDevice: row.on_device === 1, ...(row.forest === 1 && { forest: true }), ...(row.imported_from !== null && { importedFrom: row.imported_from as ChatOrigin }), createdAt: row.created_at as string, updatedAt: row.updated_at as string,
 });
 
 const toTurn = (row: Row): ConversationTurn => ({
   message: row.message as string, reply: row.reply as string, modelUsed: row.model_used as string, onDevice: row.on_device === 1,
   ...(row.routing !== null && { routing: JSON.parse(row.routing as string) as Routing }),
   ...(row.rules !== null && { rules: JSON.parse(row.rules as string) as number[] }),
+  ...(row.web !== null && { web: JSON.parse(row.web as string) as ChatWeb }),
+  ...(row.tools !== null && { tools: JSON.parse(row.tools as string) as ToolStep[] }),
   context: JSON.parse(row.context as string) as string[], files: JSON.parse(row.files as string) as ConversationTurn["files"],
+  ...(row.imported === 1 && { imported: true }),
   createdAt: row.created_at as string,
 });

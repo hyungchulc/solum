@@ -37,6 +37,11 @@ This is about file modes on macOS and Linux. Access lists are not checked, and W
 - Memory paths cannot leave the memory folder, by `..` or by a symbolic link.
 - The database is not encrypted. Anyone who can read the user's files, or a backup of them, can read it. Encryption is open in #16.
 
+## Captured text
+
+- Screen text that comes in as a capture (a Reprise import or the native capture writer) has credential-shaped strings replaced by `[redacted]` before it is stored or put into the memory index: `Bearer`/`Basic` headers, tokens with a known prefix (OpenAI/Anthropic, Stripe, GitHub, Slack, AWS, Google, JWT), PEM private key blocks, a password in an address, and `?token=`/`password=`-like values (including quoted values with spaces). A captured address that carries such a part is dropped instead of kept as a link. User-written records, chats and meeting transcripts are not changed.
+- This is a pattern-based safety net, not a proof that no secret is there: a password typed into an ordinary field, a secret in a picture, or one written in an unusual way is not recognised, and an excluded-app rule is still the main protection. Skipping capture while macOS Secure Input or a secure text field is active belongs with the native capture work (#165). What was stored before this change, record revisions, and the pixels of pictures are not rewritten or scanned.
+
 ## Deleted and changed records
 
 - A deleted record goes to the trash with its text, history and files. They stay in the workspace until the user deletes them for good, or until the days in the settings have passed. An old capture in the trash also goes with the nightly cleanup of captures.
@@ -45,15 +50,53 @@ This is about file modes on macOS and Linux. Access lists are not checked, and W
 
 ## Backups
 
-- A backup has the text of the whole workspace and is not encrypted. It gets the modes 700 and 600, where the drive has them. Passwords of messengers are not in it.
+- A backup has the text of the whole workspace and is not encrypted. It gets the modes 700 and 600, where the drive has them. Passwords of messengers and secrets of MCP servers are not in it.
 - A restore takes only files that its manifest lists, inside the folders of a workspace. Their checksums find damage. They do not prove who made a backup, so restore only your own.
-- A restored backup cannot send a message or start a plugin by itself. See [backups](backups.md).
+- A restored backup cannot send a message, use an MCP server or start a plugin by itself. See [backups](backups.md).
 
 ## Models
 
 - Claude and Codex run as commands in an empty folder, with the account that is signed in there. Claude runs without tools. Codex has no single switch for that, so every tool that Solum knows of is switched off, and a new one still meets its read-only sandbox. Solum never reads their credentials.
 - What they receive is the message, the user's rules, and the notes and records that match. "On this device" keeps all of it on the computer.
-- Notes are marked as data in every call. A model can still be misled by them, so nothing that it answers is carried out.
+- Notes are marked as data in every call. A model can still be misled by them, so nothing that it answers is carried out, except as the next two lines say.
+- A search of the web is a request of its own, which has only what the user wrote or what was just said in a meeting. What it finds goes as data into a request that has the notes and no tools.
+- Tools of MCP servers are chosen by a request that has only what the user wrote in this chat, the tools and what they answered. The user sees and allows each call, unless they allowed that tool to go ahead and nothing from another server has come in before. Whether a tool changes nothing is the word of its server.
+- In a meeting, anybody in the room can say something that looks like a wish of the user. There the request gets only the lines that may be sent, and only tools whose server says that they change nothing. It needs a switch that ends with the listening and with the model. What a tool or the web has answered, and what a model wants to give to a tool, goes no further when it has words that the user excludes. The user sees it, and that it was kept back. When the user excludes other words meanwhile, what goes out is looked at again right before each tool and each model, and nothing more is sent when they are in it.
+- The yes to "Use my tools", in the chat and in a meeting, is for the tools that are on at that moment, which the app names. solumd takes a request only with the mark of exactly these, so it ends when one is switched on or off or says something else, also from another window and also when everything looks the same again.
+
+## The list of what was sent
+
+- Every request to a model, and every call of a tool of an MCP server, gets an entry in One DB right before it goes out. When the entry cannot be written, nothing is sent. So one that Solum did not live to see answered is there too, as "running".
+- Only an answer shows that a request got there. After a failure or a stop, the list says that this is not known. When it is certain that nobody got it, because the program did not start or nobody took the connection, the entry stays as "Not sent".
+- An entry has the time, the purpose, the model or tool and why that model was asked, where it went, the kinds of content with counts and names (titles of pages and records, names of files, addresses of web pages), the size, the tokens, the words of web searches where the model reports them, and the versions of the rules.
+- The text itself is kept only while `privacy.keepSentText` is on, for the requests from then on. It is then a second copy, which stays when the original is deleted. Switching it off removes the texts, and changing `privacy.sentRetentionDays` (30, 0 for no limit) removes older entries at once. Backups keep what they had.
+- "Left this computer" is what Solum can know: Claude and Codex send to their providers, an Ollama model can be local, on another computer or on Ollama's servers, and a program on this computer that offers tools can send on what it gets. Solum does not see what such a program adds or does.
+- Not in it: answers that go back through a connected messenger, the texts for the search by meaning, which only go to an Ollama model on this computer, and requests without content of the user, such as asking a server for its tools.
+- Solum sends the list nowhere. Agents that are connected through MCP have no tool for it, but a program that can read the user's files can read it.
+
+## Agent Memory Forest
+
+- Solum changes a forest only through the `forest` command. Before it is set up there, the user sees what would be written, and only exactly that is written.
+- Chats go there only as the user has answered, from that answer on. A new answer lets in no older message that the one before kept out, and leaving, or choosing another folder, wins over a setup that is still on its way. A message that was kept to models on this computer never goes, because the agents that read the forest may use others.
+- For the hand-over, a file with the words as they were said is in the workspace for a moment, with mode 600. Solum takes away what a crash has left of it when it starts, and when the user leaves the forest. It is in no backup that Solum makes. The forest masks what looks like a secret when it takes them. What it has stays there when a chat is deleted in Solum.
+- The yes is for one forest: the folder without links, and the record that `forest setup` keeps there of the answers. When either is another one, nothing goes there and Solum does not read it as its agent, until the user sets it up again. Solum looks right before it starts `forest`, not while that runs.
+
+## Tools of MCP servers
+
+- A server that is a program runs with all the rights of the user, so only the user can add one, in the app. On Windows, what the program itself has started can go on after it is stopped. It starts without a shell, and gets the usual variables and its own secrets, not the others that solumd was started with.
+- What the user allowed is bound to what the server said about the tool. When it says something else, the tool is off. How a look at the server went is kept apart from that: a look allows nothing, and one that fails takes nothing back.
+- What the user allows at the moment when a call is sent decides about it, not what was allowed when the message was. When a tool or its server was switched off after a yes, that yes does not count any more, also when it is on again.
+- Secrets of MCP servers and messenger passwords are kept in the user's default keychain by the app on macOS (usually the login keychain; Solum asks macOS once with `security default-keychain -d user` and passes that keychain explicitly to every command, without changing the default keychain or the search list): generic-password items with service `com.solum.credentials` and an account made of a hash of the physical workspace folder and the folder name plus the secret's name, so a symbolic link to the same folder is the same workspace. Values are written through `security -i` on stdin so they are not in process arguments. A small index in the workspace (`.solum-keychain/<folder>/<account>.json`, one file for each item) records only the item names this workspace wrote, when, and which explicit keychain path each went to, never a secret value; an item that is older than an hour and no longer used is removed from the index and its recorded keychain at startup, so a crash between the keychain write and the database write is cleaned up without listing or reading any other keychain item. One file for each item means the daemon and the stdio program writing different names at the same time cannot overwrite each other's entry. Each item stays bound to its recorded keychain if the user later changes the default keychain. In tests (NODE_ENV=test / VITEST) and on other systems they have a file of their own with mode 600; `SOLUM_CREDENTIALS=file` keeps files on macOS too. A password saved as a file before moves to the keychain on its first read. They are not in the database or in a backup, and go only over https or to this computer.
+- A server can repeat its secret, so Solum takes it out of everything that the server says before it is saved, shown, logged or given to a model. A tool that has it in its name or input is left out. A secret needs at least 6 characters, because a shorter one could not be found. One that the server writes in another way is not found either.
+- What a tool gets can also go over plain http to another computer, because a tunnel or a VPN may protect that. The app warns about it.
+
+## Reports about a problem
+
+- Solum has no telemetry and sends no report. A report is a text that solumd makes when the user asks for it. The app shows it whole, and saves or copies that same text. solumd keeps neither the report nor what the user wrote for it.
+- It is made from fixed lines and values of a known form (`packages/daemon/src/problemReport.ts`), and not by taking things out of a log: versions, the kind of system, the messages of `solum doctor`, numbers, switches, choices from fixed lists, and the kinds of jobs that failed. A setting that holds anything else is only "(default)" or "(changed)", so a new setting with text cannot get in by mistake. When a part cannot be read, the report says so without the error.
+- solumd writes no log file, so none goes along.
+- `POST /api/problem-report` needs the header `X-Solum-Request: 1`, because the setup check asks installed commands whether they are signed in. Agents cannot ask for a report over MCP.
+- What the user writes is not looked through. The app says so beside the field.
 
 ## Known limits
 
