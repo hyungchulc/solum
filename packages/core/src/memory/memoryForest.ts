@@ -1,7 +1,8 @@
 import { createHash, randomUUID } from "node:crypto";
 import { lstat, mkdir, readFile, readdir, rename, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
-import { excerptAround, queryTerms, rankPages, type SearchablePage } from "./ranking.js";
+import { setTimeout as sleep } from "node:timers/promises";
+import { countPages, excerptAround, queryTerms, rankPages, type SearchablePage } from "./ranking.js";
 import { retrieve } from "./retrieval.js";
 import { assertExecutionAllowed } from "../security/provenanceGate.js";
 import type {
@@ -11,9 +12,17 @@ import type {
 import { outlinedLinks, withoutCode, type MemoryPageOutline } from "./links.js";
 import { authorOf, isBy, linesIn, NOBODY } from "./authors.js";
 import { isDay, Newest } from "./newest.js";
+import { lockJob } from "../scheduler/jobLock.js";
 import { told } from "../texts.js";
 
 const READ_AT_ONCE = 32;
+const LOOK_AT_ONCE = 128;
+/** How much text of one memory stays here between two searches, and for how long. What is over it is read each time. */
+const KEPT = { characters: 64_000_000, ms: 30 * 60_000 };
+/** A file that changed just now can change again without a new time, because some disks count in steps of up to two seconds. */
+const SETTLED_MS = 2_000;
+/** How long a change waits for another program that changes the same memory. That takes some milliseconds. */
+const LOCK_WAIT_MS = 10_000;
 
 export const folders = {
   xltm: "01-xltm", ltm: "02-ltm", mtm: "03-mtm", stm: "04-stm", daily: "05-daily",
@@ -23,6 +32,7 @@ export const folders = {
 export type MemoryAudit = (entry: ExecutionGateDecision & { actor: string; summary: string }) => void;
 
 type WriteInput = Parameters<MemoryAdapter["proposeWrite"]>[0];
+type Page = SearchablePage & { layer: MemoryLayer };
 type State = {
   revision: string;
   /** The text of one that is committed or rejected is in `textFile`, because this is read and written whole each time. */
@@ -91,7 +101,8 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
   protected abstract importPath(entry: MemoryExportEntry): string;
   protected async onChange(_paths: string[], _action: string) {}
 
-  constructor(rootDir: string, private readonly onAudit?: MemoryAudit) {
+  /** With a workspace, changes also wait for the other programs on it, such as the solum-mcp of each agent. */
+  constructor(rootDir: string, private readonly onAudit?: MemoryAudit, private readonly workspaceDir?: string) {
     this.rootDir = resolve(rootDir);
   }
 
@@ -107,6 +118,32 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
     }
   }
 
+  /**
+   * For everything that reads the state and writes it back. Without the lock, the later of two programs would undo what the
+   * other had just kept.
+   */
+  private async changing<T>(work: () => Promise<T>): Promise<T> {
+    return this.exclusive(async () => {
+      const unlock = await this.lock();
+      try {
+        return await work();
+      } finally {
+        unlock();
+      }
+    });
+  }
+
+  private async lock(): Promise<() => void> {
+    const { workspaceDir } = this;
+    if (!workspaceDir) return () => {};
+    for (const until = performance.now() + LOCK_WAIT_MS; ;) {
+      const unlock = lockJob({ workspaceDir, dbPath: join(workspaceDir, "solum.db") }, `memory ${this.rootDir}`);
+      if (unlock) return unlock;
+      if (performance.now() > until) throw told(Error, "Another program is changing this memory right now. Nothing was changed here. Try again in a moment.");
+      await sleep(2 + Math.random() * 10);
+    }
+  }
+
   protected checkPage(path: string) {
     validatePath(path);
     const layer = this.layerOf(path);
@@ -114,25 +151,28 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
     return layer;
   }
 
-  // Validate every component, including existing parents of files yet to be created.
-  private async local(path: string) {
+  // Validate every component, including existing parents of files yet to be created. `checked` holds folders that were looked at
+  // a moment ago, for many pages at once.
+  private async local(path: string, checked?: Set<string>) {
     validatePath(path);
     let current = this.rootDir;
     for (const part of path.split("/")) {
       current = join(current, part);
+      if (checked?.has(current)) continue;
       try {
         if ((await lstat(current)).isSymbolicLink()) throw new Error("Memory path contains a symlink");
       } catch (error) {
         if (!missing(error)) throw error;
         break;
       }
+      checked?.add(current);
     }
     return join(this.rootDir, path);
   }
 
-  protected async load(path: string): Promise<string | null> {
+  protected async load(path: string, checked?: Set<string>): Promise<string | null> {
     try {
-      return await readFile(await this.local(path), "utf8");
+      return await readFile(await this.local(path, checked), "utf8");
     } catch (error) {
       if (missing(error)) return null;
       throw error;
@@ -140,6 +180,7 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
   }
 
   protected async save(path: string, content: string) {
+    this.kept.delete(path);
     const target = await this.local(path);
     await mkdir(dirname(target), { recursive: true });
     const tmp = target + "." + randomUUID() + ".tmp";
@@ -152,6 +193,7 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
   }
 
   protected async remove(path: string) {
+    this.kept.delete(path);
     await rm(await this.local(path), { force: true });
   }
 
@@ -196,7 +238,7 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
   }
 
   async init(): Promise<void> {
-    await this.exclusive(async () => {
+    await this.changing(async () => {
       for (const folder of [...this.directories, meta + "/revisions"]) {
         await mkdir(await this.local(folder), { recursive: true });
       }
@@ -235,15 +277,8 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
     if (!limit || !queryTerms(query).length) return [];
     const wanted = (path: string) => !options.layer || this.checkPage(path) === options.layer;
     // Links lead across layers, and vectors are kept for all pages, so then the layer is applied at the end.
-    const paths = retrieval ? await this.pages() : (await this.pages()).filter(wanted);
-    const pages: (SearchablePage & { layer: MemoryLayer })[] = [];
-    for (let i = 0; i < paths.length; i += READ_AT_ONCE) {
-      const batch = paths.slice(i, i + READ_AT_ONCE);
-      for (const [j, content] of (await Promise.all(batch.map((path) => this.load(path)))).entries()) {
-        const path = batch[j]!;
-        if (content !== null) pages.push({ path, layer: this.checkPage(path), content, title: titleOf(path, content) });
-      }
-    }
+    const pages = await this.texts(retrieval ? undefined : wanted);
+    await countPages(pages);
     const found: { page: typeof pages[number]; score: number; line: number; at: number; passage?: string; scores?: MemoryHitScores }[] = retrieval
       ? (await retrieve(query, pages, retrieval, options.layer ? Infinity : limit)).filter(({ page }) => wanted(page.path)).slice(0, limit)
       : rankPages(query, pages, limit);
@@ -281,11 +316,9 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
     const entries: MemoryTimelineEntry[] = [];
     const newest = options.newest ? new Newest(Math.max(0, options.limit ?? Infinity)) : undefined;
     const authors = await this.authors();
-    for (const path of await this.pages()) {
+    for (const { path, title, content: text } of await this.texts(undefined, options.signal)) {
       if (options.signal?.aborted) break;
-      const text = await this.load(path);
-      if (text === null) continue;
-      const title = titleOf(path, text), by = await authors(path);
+      const by = await authors(path);
       const add = (date: string, excerpt: string) => {
         if (options.since && date < options.since.slice(0, 10)) return;
         if (options.until && date > options.until.slice(0, 10)) return;
@@ -321,7 +354,7 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
   }
 
   async proposeWrite(input: WriteInput): Promise<MemoryProposal> {
-    return this.exclusive(async () => {
+    return this.changing(async () => {
       const state = await this.state(), proposal = await this.propose(state, input);
       if ((input.layer === "stm" || input.layer === "daily") && trustedWrite(input.provenance)) {
         await this.commit(state, proposal, input.authorModel, input.provenance);
@@ -333,7 +366,7 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
   }
 
   async proposeAll(inputs: WriteInput[]): Promise<(MemoryProposal | Error)[]> {
-    return this.exclusive(async () => {
+    return this.changing(async () => {
       const state = await this.state(), results: (MemoryProposal | Error)[] = [];
       for (const input of inputs) results.push(await this.propose(state, input).catch((error: Error) => error));
       await this.keep(state);
@@ -361,7 +394,7 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
   }
 
   async commitWrite(proposalId: string, actor: string, provenance: ProvenanceTag, approval: MemoryApproval = {}) {
-    return this.exclusive(async () => {
+    return this.changing(async () => {
       const state = await this.state();
       const proposal = this.pending(state, proposalId);
       const summary = `Commit ${proposal.path} (${proposal.layer})`;
@@ -375,7 +408,7 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
   }
 
   async rejectWrite(proposalId: string, provenance: ProvenanceTag) {
-    return this.exclusive(async () => {
+    return this.changing(async () => {
       if (provenance !== "user_direct") throw new Error("Rejecting a proposal requires user_direct provenance");
       const state = await this.state();
       const proposal = this.pending(state, proposalId);
@@ -436,7 +469,7 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
   }
 
   async rollback(revisionId: string, actor: string, provenance: ProvenanceTag) {
-    return this.exclusive(async () => {
+    return this.changing(async () => {
       if (provenance !== "user_direct") throw new Error("Rollback requires user_direct provenance");
       if (!/^[\da-f-]{36}$/.test(revisionId)) throw new Error("Invalid revision id");
       const data = await this.load(meta + "/revisions/" + revisionId + ".json");
@@ -470,9 +503,56 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
   }
 
   /** What a page has while it is the same, or undefined where only its text can tell. */
-  protected async stampOf(path: string): Promise<string | undefined> {
-    const { mtimeNs, ctimeNs, size, ino } = await stat(await this.local(path), { bigint: true });
-    return [mtimeNs, ctimeNs, size, ino].join(":");
+  protected async stampOf(path: string, checked?: Set<string>): Promise<{ stamp: string; settled: boolean } | undefined> {
+    const folder = dirname(path);
+    if (folder !== ".") await this.local(folder, checked);
+    // One look at the file itself is enough, because this comes by for every page at every search. A link is left to `load`, which refuses it.
+    const file = join(this.rootDir, path), look = await lstat(file, { bigint: true }), { mtimeNs, ctimeNs, size, ino } = look;
+    if (!look.isSymbolicLink()) checked?.add(file);
+    const changed = Number((mtimeNs > ctimeNs ? mtimeNs : ctimeNs) / 1_000_000n);
+    return { stamp: [mtimeNs, ctimeNs, size, ino].join(":"), settled: Date.now() - changed > SETTLED_MS };
+  }
+
+  private readonly kept = new Map<string, { stamp: string; page: Page }>();
+  private forgetting: NodeJS.Timeout | undefined;
+
+  /**
+   * The pages with their texts, by path. Each file is looked at every time, and read when it is not the one from the last time. What
+   * was changed or deleted since then is never used, and leaves here with the next look at the latest.
+   */
+  private async texts(wanted: (path: string) => boolean = () => true, signal?: AbortSignal): Promise<Page[]> {
+    const listed = await this.pages(), there = new Set(listed), paths = listed.filter(wanted), pages: Page[] = [];
+    let room = KEPT.characters;
+    for (const [path, { page }] of this.kept) {
+      if (there.has(path)) room -= page.content.length;
+      else this.kept.delete(path);
+    }
+    for (let i = 0; i < paths.length && !signal?.aborted; i += LOOK_AT_ONCE) {
+      const batch = paths.slice(i, i + LOOK_AT_ONCE), checked = new Set<string>();
+      // Before the texts, so that a change in between counts as one the next time.
+      const now = await Promise.all(batch.map((path) => this.stampOf(path, checked).catch((error: unknown) => { if (!missing(error)) throw error; })));
+      const found = batch.map((path, j) => {
+        const old = this.kept.get(path);
+        if (old && old.stamp === now[j]?.stamp) return old.page;
+        if (this.kept.delete(path)) room += old!.page.content.length;
+        return undefined;
+      });
+      const changed = batch.flatMap((_, j) => (found[j] ? [] : [j]));
+      for (let k = 0; k < changed.length; k += READ_AT_ONCE) {
+        await Promise.all(changed.slice(k, k + READ_AT_ONCE).map(async (j) => {
+          const path = batch[j]!, content = await this.load(path, checked);
+          if (content === null) return;
+          const page = found[j] = { path, layer: this.checkPage(path), content, title: titleOf(path, content) };
+          if (!now[j]?.settled || content.length > room) return;
+          this.kept.set(path, { stamp: now[j]!.stamp, page });
+          room -= content.length;
+        }));
+      }
+      for (const page of found) if (page) pages.push(page);
+    }
+    clearTimeout(this.forgetting);
+    this.forgetting = setTimeout(() => this.kept.clear(), KEPT.ms).unref();
+    return pages;
   }
 
   private outlined = new Map<string, { stamp?: string; outline: MemoryPageOutline }>();
@@ -480,10 +560,10 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
   /** Reads only the pages that have changed since the last time, because a memory can be large. */
   async outlines(): Promise<MemoryPageOutline[]> {
     const paths = await this.pages(), known = this.outlined, next: typeof known = new Map();
-    const outline = async (path: string) => {
+    const outline = async (path: string, checked: Set<string>) => {
       try {
         // Before the text, so that a change in between counts as one the next time.
-        const stamp = await this.stampOf(path), old = known.get(path);
+        const stamp = (await this.stampOf(path, checked))?.stamp, old = known.get(path);
         if (stamp !== undefined && old?.stamp === stamp) return old;
         const content = await this.load(path);
         if (content === null) return undefined;
@@ -495,8 +575,8 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
       }
     };
     for (let i = 0; i < paths.length; i += READ_AT_ONCE) {
-      const batch = paths.slice(i, i + READ_AT_ONCE);
-      for (const [j, found] of (await Promise.all(batch.map(outline))).entries()) if (found) next.set(batch[j]!, found);
+      const batch = paths.slice(i, i + READ_AT_ONCE), checked = new Set<string>();
+      for (const [j, found] of (await Promise.all(batch.map((path) => outline(path, checked)))).entries()) if (found) next.set(batch[j]!, found);
     }
     this.outlined = next;
     return [...next.values()].map((found) => found.outline);
@@ -504,7 +584,7 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
 
   /** Only the dedicated Reprise importer pages are eligible for guarded replacement. */
   async upsertImportedCapture(entry: MemoryExportEntry, previousPageHash?: string, copiedPageHashes: string[] = []): Promise<string> {
-    return this.exclusive(async () => {
+    return this.changing(async () => {
       if (entry.layer !== "daily" || !/^05-daily\/reprise\/reprise-[0-9a-f]{32}\.md$/.test(entry.path)) {
         throw new Error("Invalid imported capture path");
       }
@@ -532,7 +612,7 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
   }
 
   async importEntries(entries: MemoryExportEntry[], actor: string) {
-    return this.exclusive(async () => {
+    return this.changing(async () => {
       const state = await this.state();
       const pages = entries.map(entry => {
         validatePath(entry.path);
@@ -580,7 +660,8 @@ export class MemoryForestAdapter extends MarkdownAdapter implements MemoryAdapte
   protected async seed(paths: string[]) {
     if (paths.length) return;
     await this.save("01-xltm/index.md", "# Memory Forest\n\nKeep enduring workspace principles here.\n");
-    const day = new Date().toISOString().slice(0, 10);
+    // The local day. Before nine in the morning in Seoul, it is still yesterday in UTC.
+    const now = new Date(), day = new Date(now.getTime() - now.getTimezoneOffset() * 60_000).toISOString().slice(0, 10);
     await this.save("05-daily/" + day + ".md", "# Welcome to Solum\n\nCapture today's notes in your daily journal.\n");
   }
 

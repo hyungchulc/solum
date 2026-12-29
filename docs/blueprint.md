@@ -214,7 +214,7 @@ A connected Agent Memory Forest and a plugin with its own `search` keep their ow
 - All mutating MCP calls pass through the Provenance Execution Gate.
 
 ### 3.8 External Agent Services & Channels (`packages/core/src/adapters/`)
-- Channels: `ChannelRuntime` answers in one confirmed chat of a messenger. `BlueBubbles` (iMessage) and `Telegram` are its `ChannelConnector`s; see `docs/channels.md`.
+- Channels: `ChannelRuntime` answers in one confirmed chat of a messenger. `BlueBubbles` (iMessage), `Telegram` and `Slack` (Socket Mode) are its `ChannelConnector`s; see `docs/channels.md`.
 - Agent Services:
   - `GrokBotAdapter`: Auto-generates MCP server connection config for Grok Bot + optional Tailscale SSH VM bridge config.
   - `MetaMuseAdapter`: Personal AI agent bridge interface.
