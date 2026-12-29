@@ -45,7 +45,7 @@ export function readTranscript(input: string): SpokenLine[] {
       if (named) row = row.slice(named[0].length);
       const bare = row.replace(/<[^>]*>/g, ""), text = (cue === undefined ? bare : withSigns(bare)).trim();
       // A line that says neither when nor who goes on with the one before it.
-      if (open && !lead && !named) { if (text) open.text = `${open.text} ${text}`.trim(); continue; }
+      if (open && !lead && !named) { if (text) open.text += (open.text && " ") + text; continue; }
       open = { ...(ms !== undefined && { ms }), speaker: voice ? speakerName(withSigns(voice[1]!)) : named?.[1]!.trim() ?? "", text };
       lines.push(open);
     }

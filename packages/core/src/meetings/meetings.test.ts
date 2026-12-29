@@ -36,6 +36,13 @@ describe("a transcript", () => {
     expect(readTranscript("Ana: Write &amp; there")).toEqual([{ speaker: "Ana", text: "Write &amp; there" }]);
   });
 
+  it("is read in a moment, also when a very long one is a single paragraph", () => {
+    const row = "We talk about the plan today", began = performance.now();
+    const [line, ...more] = readTranscript(`${row}\n`.repeat(40_000));
+    expect(performance.now() - began).toBeLessThan(2000);
+    expect([line!.text.length, more.length]).toEqual([40_000 * (row.length + 1) - 1, 0]);
+  });
+
   it("is a part of the record that can be replaced alone, in any language", () => {
     const lines = [{ ms: 1000, speaker: "Ana", text: "Hello" }, { speaker: "", text: "Hi there" }, { ms: 3_700_000, speaker: "Bob", text: "Bye: see you" }];
     const body = withTranscript("What I noted\n\n- a point", lines, "대화 내용");
