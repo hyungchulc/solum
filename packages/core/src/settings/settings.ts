@@ -40,7 +40,7 @@ export const DEFAULT_SOLUM_SETTINGS: SolumSettings = {
     excludeApps: DEFAULT_EXCLUSION_RULES.excludeApps,
     excludeNotificationApps: DEFAULT_EXCLUSION_RULES.excludeNotifications.apps,
     excludeNotificationKeywords: DEFAULT_EXCLUSION_RULES.excludeNotifications.keywords,
-    keepSentText: false, sentRetentionDays: 30,
+    skipSecureFields: true, scrubCaptures: true, keepSentText: false, sentRetentionDays: 30,
   },
   usage: { showCompactIndicator: true, showEstimatedBadges: true, quotaWarningThresholdPct: 80, resetDayOfMonth: 1 },
   advanced: { dataRetentionDays: 0, shrinkCapturePicturesDays: 7, soundRetentionDays: 0, trashRetentionDays: 0, backupDir: "", backupsKept: 7 },
