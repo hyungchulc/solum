@@ -51,8 +51,9 @@ Things that are easy to get wrong:
 
 - **One feature or fix per branch and PR**, branched from current `main`. Never push directly to `main`.
 - **Link the issue** the PR works on (`Part of #N` for a slice, `Closes #N` only when every acceptance criterion is met).
+- **Keep the README current.** A PR that adds or changes a user-visible feature updates `README.md` (features and status) in the same PR.
 - **Tests for behaviour changes.** Add or update Vitest tests in the package you changed. Bug fixes need a regression test that fails before the fix.
-- **UI text goes through i18n.** Add keys to both `apps/desktop/src/i18n/locales/en.ts` and `ko.ts` (the tests fail on missing or extra keys and mismatched placeholders). Never translate user-entered names or content.
+- **UI text goes through i18n.** Add keys to every catalog in `apps/desktop/src/i18n/locales/` (`en.ts`, `ko.ts`, `ja.ts`) (the tests fail on missing or extra keys and mismatched placeholders). Never translate user-entered names or content.
 - **Keep the boundary crisp.** No new runtime dependency without a clear reason; prefer Node built-ins and the existing React/Tailwind stack.
 - **Progressive disclosure and calm UI.** Follow `docs/design-system.md`: semantic CSS variables, accessible labels, logical CSS properties (`margin-inline`, `border-inline-start`, …) and keyboard operation.
 - **Verification in the PR description.** Paste the exact commands you ran and their results (`pnpm typecheck`, `pnpm build`, `pnpm test` and any package-specific test). For UI changes, describe or attach before/after screenshots taken with synthetic data only.
