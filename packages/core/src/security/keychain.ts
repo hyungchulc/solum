@@ -370,6 +370,8 @@ export class KeychainVault implements SecretVault {
       if (version && now !== undefined && now !== version) this.drop(account, version);
       throw new Error("The password could not be saved in the macOS keychain.");
     }
+    // The answer took a moment. Only what this folder still has is said to be saved.
+    this.still();
     if (before) this.drop(account, before);
   }
 
@@ -387,6 +389,7 @@ export class KeychainVault implements SecretVault {
     const version = this.versionsOf(account).length ? this.inUse(account, keychain) : undefined;
     this.still();
     const { status } = this.run(["delete-generic-password", "-s", SERVICE, "-a", account, keychain]);
+    this.still();
     if (status !== 0 && status !== 44) return false;
     if (version) this.drop(account, version);
     return true;
