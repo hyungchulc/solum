@@ -10,6 +10,7 @@ import { Disclosure, Mark, errorMessage, type ViewProps } from './ui'
 import { useUploads } from './uploads'
 import { ModelPicker, OnDeviceSwitch } from './ModelPicker'
 import { DashboardPicker } from './Dashboard'
+import { chatOrigins } from './ChatImport'
 import { ConversationList } from './ConversationList'
 import { CopyButton, Markdown } from './Markdown'
 import { RulesUsed } from './RulesUsed'
@@ -129,9 +130,10 @@ export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,i
     if(wish.current!==mine) return
     setOpening(undefined)
     setConversation(result.conversation);forbid()
+    // One that was imported can lack the question or the answer.
     setMessages(result.turns.flatMap(turn=>[
-      {text:turn.message,files:turn.files.map(f=>f.name),onDevice:turn.onDevice},
-      {text:turn.reply,model:turn.modelUsed,context:turn.context,rationale:turn.routing?.reason,rules:turn.rules,web:turn.web,tools:turn.tools}]))
+      ...(turn.imported&&!turn.message&&!turn.files.length?[]:[{text:turn.message,files:turn.files.map(f=>f.name),onDevice:turn.onDevice}]),
+      ...(turn.imported&&!turn.reply&&!turn.context.length?[]:[{text:turn.reply,model:turn.modelUsed,context:turn.context,rationale:turn.routing?.reason,rules:turn.rules,web:turn.web,tools:turn.tools}])]))
     // What waits in the field was written for this computer only, so opening a chat never loosens that.
     const keep=waiting.current
     setOnDevice(on=>result.conversation.onDevice||(on&&keep));selectModel(result.conversation.modelId??'')
@@ -156,12 +158,13 @@ export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,i
         <button className="icon" title={t('Chats')} aria-label={t('Chats')} aria-expanded={listOpen} onClick={()=>setListOpen(!listOpen)}><History/></button>
         <button className="icon" disabled={busy||!!uploads.pending} title={t('New chat')} aria-label={t('New chat')} onClick={startNew}><MessageSquarePlus/></button>
       </div>
-      {listOpen && <ConversationList forest={data.forestTakes==='asked'} current={conversation} opening={opening} disabled={busy||!!uploads.pending} open={id=>void open(id)} close={()=>setListOpen(false)} changed={(id,next)=>{
+      {listOpen && <ConversationList workspace={data.workspaceDir} forest={data.forestTakes==='asked'} current={conversation} opening={opening} disabled={busy||!!uploads.pending} open={id=>void open(id)} close={()=>setListOpen(false)} changed={(id,next)=>{
         if (id!==conversation?.id) return
         if (next) setConversation(next); else startNew()
       }}/>}
       {!empty && <div ref={chat} role="log" className="chat-thread">
         <div className="chat-thread-inner">
+          {conversation?.importedFrom&&<p className="muted">{t('Imported from {app}. When you go on here, the end of this chat goes along to the model that you choose. Tools and searches of the web never get it.',{app:chatOrigins[conversation.importedFrom]})}</p>}
           {messages.map((m,i)=>{
             // Solum Local quotes the user's notes under its first line.
             const text=m.model==='solum-local'?saidFirst(m.text,LOCAL_TEXTS,locale):m.text
