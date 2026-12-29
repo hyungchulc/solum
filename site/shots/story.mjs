@@ -1,0 +1,88 @@
+// The made-up person whose workspace is on the screenshots. Nobody here is real, and the answers were written by hand, not by a model.
+// Days count from today, so that a calendar taken next year is not empty.
+export const STORY = {
+  en: {
+    dashboard: { title: 'This week', description: 'Open work, progress and what is coming up.', kpis: ['Tasks', 'Overdue', 'Completed'], bar: 'Tasks by status', next: 'Coming up' },
+    projects: [
+      ['Spring concert', 'Choir evening in the old library hall. Eight songs, forty minutes, coffee afterwards.', 'in_progress', 38, ['choir']],
+      ['Balcony garden', 'Herbs on the rail, tomatoes in the corner that gets the sun until four.', 'todo', 60, ['home']],
+    ],
+    tasks: [
+      ['Print the song sheets', 'Large type for the back row. Forty copies.', 'todo', 'high', 2, ['choir']],
+      ['Ask the library about the piano', 'Is it tuned before the concert, or do we call someone?', 'in_progress', 'high', 1, ['choir']],
+      ['Write the programme text', 'One paragraph for each song, no longer.', 'in_progress', 'medium', 4, ['choir', 'writing']],
+      ['Order seed potatoes', '', 'todo', 'low', 9, ['home']],
+      ['Measure the balcony rail', 'Width and depth, for the planters.', 'done', 'medium', -3, ['home']],
+      ['Choose the eighth song', 'Between the lullaby and the sea shanty.', 'done', 'medium', -2, ['choir']],
+      ['Renew the library card', '', 'inbox', 'low', 14, ['errands']],
+      ['Return the folding chairs', 'Borrowed from the rowing club.', 'inbox', 'low', 40, ['choir']],
+    ],
+    events: [['Choir rehearsal', 0, 18, 20, ['choir']], ['Sound check in the hall', 3, 16, 17, ['choir']], ['Coffee with Ines', 1, 10, 11, ['friends']], ['Garden centre', 5, 11, 12, ['home']]],
+    notes: [
+      ['Songs in order', '1. Morning on the river\n2. The lighthouse keeper\n3. Lullaby for a snow day\n4. Two boats', ['choir']],
+      ['What grows in half shade', '- Mint, in a pot of its own\n- Parsley\n- Chives\n- Lettuce until June', ['home']],
+    ],
+    meeting: {
+      title: 'Choir committee', summary: '### Decisions\n- The concert starts at 19:00, and the doors open at 18:30.\n- The eighth song is the lullaby.\n\n### To do\n- [ ] Ines asks the library when the piano is tuned.\n- [ ] Tomas prints forty song sheets in large type.\n\n### Also said\n- The rowing club lends thirty folding chairs.',
+      heads: ['Summary', 'Transcript'],
+      lines: [[4, 'Ines', 'Shall we start with the hall? They have us from five.'], [12, 'Tomas', 'Then doors at half past six and we sing at seven.'], [21, 'Ines', 'Good. I ask them when the piano gets tuned.'], [33, 'Noor', 'The rowing club can lend us thirty chairs.'], [41, 'Tomas', 'And the lullaby stays, as the eighth song?'], [46, 'Noor', 'Yes. Nobody could agree on the shanty.'], [58, 'Tomas', 'I print the song sheets then. Forty, in large type.']],
+    },
+    others: ['Monthly planning', 'Garden plans with Noor'],
+    pages: {
+      '03-mtm/spring-concert.md': '# Spring concert\n\nThe choir sings in the **old library hall**. The hall is ours from 17:00, and the concert starts at 19:00.\n\n## What we decided\n\n- Eight songs, about forty minutes. The order is in [[songs]].\n- No microphones. The hall carries the sound on its own.\n- Coffee afterwards, on the long table by the window.\n\n## Still open\n\n- [ ] When the piano is tuned. Ines asks the library\n- [ ] Forty song sheets, in large type\n- [ ] Who brings the folding chairs back to the rowing club\n\nSee also [[people]].\n',
+      '03-mtm/songs.md': '# Songs\n\nThe order for the [[spring-concert]], with who leads.\n',
+      '03-mtm/people.md': '# People\n\nInes talks to the library. Tomas prints. Noor knows the rowing club.\n\nPart of the [[spring-concert]].\n',
+      '03-mtm/balcony.md': '# Balcony\n\nSun until four in the corner, half shade along the rail.\n',
+      '02-ltm/how-i-plan.md': '# How I plan\n\nOne thing in the morning, small things after lunch.\n',
+      '02-ltm/recipes.md': '# Recipes\n\nThe bread that works, and the soup for ten.\n',
+      '01-xltm/index.md': '# What stays\n\nShort lists. Kind reminders. Nothing that needs a manual.\n',
+    },
+    page: 'Spring concert', daily: ['Rehearsal went well. The second voice knows its part now.', 'Tomas found a printer that does large type.'],
+    chats: ['What still has to happen before the concert?', 'Which herbs get along in one planter?', 'Turn my notes into a programme text', 'A soup for ten people', 'Plan a quiet Sunday'],
+    answer: 'Three things are still open:\n\n1. **The piano.** Ines asks the library when it is tuned.\n2. **The song sheets.** Forty copies, in large type. The order of the songs is settled, so they can be printed.\n3. **The folding chairs.** Nobody has said yet who brings them back to the rowing club.\n\nThe hall is yours from 17:00, two hours before the concert starts.',
+    context: ['The hall is ours from 17:00, and the concert starts at 19:00.', 'Ines talks to the library. Tomas prints. Noor knows the rowing club.', '- [ ] Forty song sheets, in large type'],
+    sent: { memory: ['Spring concert', 'People'], file: 'programme-draft.md', search: 'herbs that grow well together in half shade', meeting: 'Choir committee' },
+  },
+  ko: {
+    dashboard: { title: '이번 주', description: '남은 일과 진행 상황, 다가오는 일정이에요.', kpis: ['할 일', '기한 지남', '완료'], bar: '상태별 할 일', next: '다가오는 일정' },
+    projects: [
+      ['봄 정기 연주회', '옛 도서관 강당에서 여는 합창 공연. 여덟 곡, 40분, 끝나고 다과.', 'in_progress', 38, ['합창단']],
+      ['베란다 텃밭', '난간에는 허브, 네 시까지 해가 드는 구석에는 토마토.', 'todo', 60, ['집']],
+    ],
+    tasks: [
+      ['악보 인쇄하기', '뒷줄도 보이게 큰 글씨로 40부.', 'todo', 'high', 2, ['합창단']],
+      ['도서관에 피아노 조율 물어보기', '공연 전에 조율해 두는지, 우리가 불러야 하는지.', 'in_progress', 'high', 1, ['합창단']],
+      ['프로그램 해설 쓰기', '곡마다 한 문단을 넘기지 않기.', 'in_progress', 'medium', 4, ['합창단', '글쓰기']],
+      ['씨감자 주문하기', '', 'todo', 'low', 9, ['집']],
+      ['베란다 난간 재기', '화분 걸이용 폭과 깊이.', 'done', 'medium', -3, ['집']],
+      ['여덟 번째 곡 정하기', '자장가와 뱃노래 중에서.', 'done', 'medium', -2, ['합창단']],
+      ['도서관 카드 갱신', '', 'inbox', 'low', 14, ['볼일']],
+      ['접이식 의자 돌려주기', '조정부에서 빌린 것.', 'inbox', 'low', 40, ['합창단']],
+    ],
+    events: [['합창 연습', 0, 18, 20, ['합창단']], ['강당 음향 점검', 3, 16, 17, ['합창단']], ['다온이랑 커피', 1, 10, 11, ['친구']], ['화훼 단지', 5, 11, 12, ['집']]],
+    notes: [
+      ['곡 순서', '1. 강가의 아침\n2. 등대지기\n3. 눈 오는 날의 자장가\n4. 배 두 척', ['합창단']],
+      ['반그늘에서 잘 자라는 것', '- 민트는 따로 심기\n- 파슬리\n- 쪽파\n- 상추는 6월까지', ['집']],
+    ],
+    meeting: {
+      title: '합창단 운영 회의', summary: '### 결정\n- 공연은 19시에 시작하고, 문은 18시 30분에 연다.\n- 여덟 번째 곡은 자장가로 한다.\n\n### 할 일\n- [ ] 다온이 피아노 조율 날짜를 도서관에 물어본다.\n- [ ] 시우가 악보를 큰 글씨로 40부 인쇄한다.\n\n### 그 밖의 이야기\n- 조정부에서 접이식 의자 서른 개를 빌려준다.',
+      heads: ['요약', '대화 내용'],
+      lines: [[4, '다온', '강당 얘기부터 할까요? 다섯 시부터 쓸 수 있대요.'], [12, '시우', '그럼 여섯 시 반에 문 열고 일곱 시에 시작하죠.'], [21, '다온', '좋아요. 피아노 조율은 제가 물어볼게요.'], [33, '이든', '의자는 조정부에서 서른 개 빌려준대요.'], [41, '시우', '여덟 번째 곡은 자장가 그대로 가나요?'], [46, '이든', '네. 뱃노래는 의견이 안 모였어요.'], [58, '시우', '그럼 악보는 제가 큰 글씨로 40부 뽑을게요.']],
+    },
+    others: ['월간 계획', '이든과 텃밭 의논'],
+    pages: {
+      '03-mtm/봄-연주회.md': '# 봄 연주회\n\n합창단이 **옛 도서관 강당**에서 노래해요. 강당은 17시부터 쓸 수 있고, 공연은 19시에 시작해요.\n\n## 정한 것\n\n- 여덟 곡, 40분쯤. 순서는 [[곡-목록]]에 있어요.\n- 마이크는 쓰지 않아요. 강당 울림이 좋아요.\n- 끝나고 창가 긴 탁자에서 다과.\n\n## 남은 것\n\n- [ ] 피아노 조율 날짜. 다온이 도서관에 묻기로\n- [ ] 악보 40부, 큰 글씨로\n- [ ] 접이식 의자를 누가 조정부에 돌려줄지\n\n[[사람들]]도 같이 보세요.\n',
+      '03-mtm/곡-목록.md': '# 곡 목록\n\n[[봄-연주회]] 순서와 이끄는 사람.\n',
+      '03-mtm/사람들.md': '# 사람들\n\n다온은 도서관 연락, 시우는 인쇄, 이든은 조정부.\n\n[[봄-연주회]] 준비.\n',
+      '03-mtm/베란다.md': '# 베란다\n\n구석은 네 시까지 해가 들고, 난간 쪽은 반그늘.\n',
+      '02-ltm/계획-세우는-법.md': '# 계획 세우는 법\n\n오전에는 하나만, 점심 뒤에는 작은 일들.\n',
+      '02-ltm/요리법.md': '# 요리법\n\n실패 없는 빵과 열 명 몫 수프.\n',
+      '01-xltm/index.md': '# 오래 남길 것\n\n목록은 짧게, 알림은 다정하게.\n',
+    },
+    page: '봄 연주회', daily: ['연습이 잘 됐다. 2성부가 이제 자기 파트를 안다.', '시우가 큰 글씨로 뽑아 주는 인쇄소를 찾았다.'],
+    chats: ['공연 전에 뭐가 남았어?', '한 화분에 같이 심어도 되는 허브는?', '메모를 프로그램 해설로 바꿔 줘', '열 명이 먹을 수프', '조용한 일요일 계획'],
+    answer: '아직 세 가지가 남았어요.\n\n1. **피아노.** 다온이 도서관에 조율 날짜를 물어보기로 했어요.\n2. **악보.** 큰 글씨로 40부예요. 곡 순서는 정해졌으니 바로 인쇄할 수 있어요.\n3. **접이식 의자.** 누가 조정부에 돌려줄지 아직 정하지 않았어요.\n\n강당은 공연 두 시간 전인 17시부터 쓸 수 있어요.',
+    context: ['강당은 17시부터 쓸 수 있고, 공연은 19시에 시작해요.', '다온은 도서관 연락, 시우는 인쇄, 이든은 조정부.', '- [ ] 악보 40부, 큰 글씨로'],
+    sent: { memory: ['봄 연주회', '사람들'], file: '프로그램-초안.md', search: '반그늘에서 같이 심기 좋은 허브', meeting: '합창단 운영 회의' },
+  },
+}

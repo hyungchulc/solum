@@ -291,6 +291,7 @@ pnpm test
 - [Security Boundaries](docs/security.md)
 - [Roadmap](docs/ROADMAP.md)
 - [Release Checklist](docs/release-checklist.md)
+- [Website (draft, not published)](site/README.md)
 - [Contributing](CONTRIBUTING.md)
 
 ## License
