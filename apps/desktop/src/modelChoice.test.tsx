@@ -12,6 +12,7 @@ import { UsageView } from './components/UsageView'
 import { initializeI18n } from './i18n'
 import { whyText } from './i18n/said'
 import { insteadText } from './limits'
+import { layRows, pointer } from './rowPointer'
 
 let stored: SolumSettings
 const levels = ['low','medium','high'] as const
@@ -105,8 +106,17 @@ describe('Auto, Quota, roles and levels in the settings',()=>{
   })
   it('sorts by dragging, and adds a model that is not in the list',async()=>{
     modal();const items=()=>within(screen.getByRole('list',{name:'Provider priority'})).getAllByRole('listitem')
-    fireEvent.dragStart(items()[1]);fireEvent.dragOver(items()[0]);fireEvent.drop(items()[0]);await saved()
-    expect(stored.models.providerPriority.slice(0,2)).toEqual(['claude','codex'])
+    layRows(()=>screen.getByRole('list',{name:'Provider priority'}))
+    // Escape ends the drag and leaves the settings open, and a drag that ends outside changes nothing.
+    pointer('down',items()[1],100,120);pointer('move',window,100,10)
+    expect([items()[1].dataset.dragged,items()[0].dataset.dragging,items()[1].draggable]).toEqual(['true','true',false])
+    const closing=vi.fn();window.addEventListener('keydown',closing);fireEvent.keyDown(document.body,{key:'Escape'});window.removeEventListener('keydown',closing)
+    expect([closing.mock.calls.length,items()[1].dataset.dragged,items()[0].dataset.dragging]).toEqual([0,undefined,undefined]);pointer('up',window,100,10)
+    pointer('down',items()[1],100,120);pointer('move',window,900,10);pointer('up',window,900,10)
+    pointer('down',within(items()[1]).getByRole('button',{name:'Move Claude down'}),100,120);pointer('move',window,100,10);pointer('up',window,100,10)
+    expect(api.updateSettings).not.toHaveBeenCalled()
+    pointer('down',items()[1],100,120);pointer('move',window,100,10);pointer('up',window,100,10);await saved()
+    expect(api.updateSettings).toHaveBeenCalledOnce();expect(stored.models.providerPriority.slice(0,2)).toEqual(['claude','codex'])
     await select('Add a model to Provider priority','ollama/small');expect(stored.models.providerPriority.at(-1)).toBe('ollama/small')
   })
   it('keeps the focus of the keyboard when the button that was pressed is gone or has nothing left to do',async()=>{
