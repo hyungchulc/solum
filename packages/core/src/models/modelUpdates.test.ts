@@ -3,10 +3,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
-  DEFAULT_SNOOZE_MS, MODEL_UPDATES_FILE, canDetectProvider, canSwitchModel, clearModelDecision, compareModels,
-  diffModelCatalogs, dismissModel, dismissModels, eligibleCatalogs, emptyModelUpdatesStore, ignoreModel, modelFingerprint,
-  modelUpdateStatus, muteProvider, readModelUpdatesFile, snoozeModel, summarizeModelSuggestions, unmuteProvider,
-  writeModelUpdatesFile, type CatalogModel, type ModelUpdateState, type ProviderCatalog,
+  DEFAULT_SNOOZE_MS, MODEL_UPDATES_FILE, canDetectProvider, canSwitchModel, changedModelFields, clearModelDecision,
+  compareModels, compareWithDefaultModel, diffModelCatalogs, dismissModel, dismissModels, eligibleCatalogs,
+  emptyModelUpdatesStore, ignoreModel, modelFingerprint, modelUpdateStatus, muteProvider, readModelUpdatesFile,
+  snoozeModel, summarizeModelSuggestions, unmuteProvider, writeModelUpdatesFile, type CatalogModel,
+  type ModelCatalogSnapshot, type ModelUpdateState, type ProviderCatalog,
 } from "./modelUpdates.js";
 
 const at = (iso = "2026-12-30T00:00:00.000Z") => new Date(iso);
@@ -310,6 +311,141 @@ describe("suggestion summary and batch dismiss (#527 Slice 3)", () => {
   });
 });
 
+describe("suggestion comparison and change reason (#527 Slice 4)", () => {
+  const defaultCatalog = (defaultModel: CatalogModel, candidate: CatalogModel): ProviderCatalog => apiCatalog([defaultModel, candidate]);
+
+  it("compares a suggestion with the current manual default model using verified facts only", () => {
+    const current = model("gpt-5.2", { contextLength: 200_000, efforts: ["low", "high"], fast: true, pricingNote: "$1/$8", version: "1" });
+    const candidate = model("gpt-5.3", {
+      contextLength: 1_000_000, efforts: ["medium", "high", "max"], fast: null, pricingNote: "$2/$16", version: "2", learns: true,
+    });
+    const snapshot = baseline([apiCatalog([current])]);
+    const catalogs = [defaultCatalog(current, candidate)];
+    const [suggestion] = diffModelCatalogs({ catalogs, snapshot, now: at() }).suggestions;
+    expect(suggestion!.changedFields).toBeUndefined();
+    expect(suggestion!.previousFingerprint).toBeUndefined();
+
+    const result = compareWithDefaultModel(suggestion!, { routingMode: "manual", defaultProvider: "gpt-5.2" }, catalogs);
+    expect(result.defaultModel).toBe("gpt-5.2");
+    expect(result.unavailable).toBeUndefined();
+    expect(result.comparison).toEqual({
+      fromModelId: "gpt-5.2", toModelId: "gpt-5.3",
+      contextLength: { from: 200_000, to: 1_000_000, delta: 800_000 },
+      efforts: { from: ["low", "high"], to: ["medium", "high", "max"], added: ["medium", "max"], removed: ["low"] },
+      fast: { from: true, to: null },
+      learns: { from: false, to: true },
+      pricingNote: { from: "$1/$8", to: "$2/$16" },
+      version: { from: "1", to: "2" },
+    });
+    // Nothing was switched by building the comparison.
+    expect(suggestion!.autoSwitched).toBe(false);
+  });
+
+  it("keeps unknown values unknown when the default model's facts were not verified", () => {
+    const snapshot = baseline([apiCatalog([{ id: "sparse-default" }])]);
+    const catalogs = [apiCatalog([{ id: "sparse-default" }, model("gpt-5.3", { contextLength: 128_000, version: "2" })])];
+    const [suggestion] = diffModelCatalogs({ catalogs, snapshot, now: at() }).suggestions;
+    const result = compareWithDefaultModel(suggestion!, { routingMode: "manual", defaultProvider: "sparse-default" }, catalogs);
+    expect(result.comparison).toEqual({
+      fromModelId: "sparse-default", toModelId: "gpt-5.3",
+      contextLength: { from: null, to: 128_000, delta: null },
+      efforts: { from: [], to: ["low", "medium", "high"], added: ["low", "medium", "high"], removed: [] },
+      fast: { from: null, to: true },
+      learns: { from: false, to: false },
+      pricingNote: { from: null, to: null },
+      version: { from: null, to: "2" },
+    });
+  });
+
+  it("reports why no comparison can be made instead of inventing one", () => {
+    const snapshot = baseline([apiCatalog([model("gpt-5.2")])]);
+    const catalogs = [apiCatalog([model("gpt-5.2"), model("gpt-5.3")])];
+    const [suggestion] = diffModelCatalogs({ catalogs, snapshot, now: at() }).suggestions;
+    const manual = (defaultProvider: string) => ({ routingMode: "manual" as const, defaultProvider });
+
+    // A default that the checked catalogs do not list (Solum Local, a CLI account model): no facts are borrowed.
+    expect(compareWithDefaultModel(suggestion!, manual("solum-local"), catalogs))
+      .toEqual({ defaultModel: "solum-local", comparison: null, unavailable: "default-not-in-catalog" });
+    // Auto, Quota and Auto+Quota pick a route, not one model.
+    for (const routingMode of ["auto", "quota", "auto_quota"] as const) {
+      expect(compareWithDefaultModel(suggestion!, { routingMode, defaultProvider: "gpt-5.2" }, catalogs))
+        .toEqual({ defaultModel: routingMode, comparison: null, unavailable: "not-manual" });
+    }
+    // The suggestion is a new version of the default model itself: nothing else to compare with.
+    expect(compareWithDefaultModel(suggestion!, manual("gpt-5.3"), catalogs))
+      .toEqual({ defaultModel: "gpt-5.3", comparison: null, unavailable: "same-as-default" });
+
+    const candidate = { modelId: "gpt-5.4", facts: suggestion!.facts };
+    const disagreeing = [
+      apiCatalog([model("gpt-5.3", { contextLength: 100_000 })]),
+      { provider: "other", kind: "api" as const, models: [model("gpt-5.3", { contextLength: 200_000 })] },
+    ];
+    expect(compareWithDefaultModel(candidate, manual("gpt-5.3"), disagreeing))
+      .toEqual({ defaultModel: "gpt-5.3", comparison: null, unavailable: "ambiguous" });
+    const agreeing = [
+      apiCatalog([model("gpt-5.3", { contextLength: 100_000 })]),
+      { provider: "other", kind: "api" as const, models: [model("gpt-5.3", { contextLength: 100_000 })] },
+    ];
+    expect(compareWithDefaultModel(candidate, manual("gpt-5.3"), agreeing).comparison?.fromModelId).toBe("gpt-5.3");
+  });
+
+  it("names the verified fields that changed since the previously seen version, and no cosmetic ones", () => {
+    const before = model("gpt-5.3", { version: "1", contextLength: 200_000, efforts: ["low", "high"], fast: true });
+    const snapshot = baseline([apiCatalog([model("gpt-5.2"), before])]);
+    const oldFingerprint = snapshot.providers.openai!.models["gpt-5.3"]!.fingerprint;
+    expect(snapshot.providers.openai!.models["gpt-5.3"]!.facts).toMatchObject({ version: "1", contextLength: 200_000 });
+
+    const after = model("gpt-5.3", {
+      version: "2", contextLength: 400_000, efforts: ["high", "max"], fast: false, learns: true,
+      name: "GPT-5.3", pricingNote: "$2/$16", releasedAt: "2026-12-02",
+    });
+    const diff = diffModelCatalogs({ catalogs: [apiCatalog([model("gpt-5.2"), after])], snapshot, now: at("2026-12-31T00:00:00.000Z") });
+    expect(diff.suggestions).toHaveLength(1);
+    const [suggestion] = diff.suggestions;
+    expect(suggestion!.previousFingerprint).toBe(oldFingerprint);
+    expect(suggestion!.changedFields).toEqual([
+      { field: "version", from: "1", to: "2" },
+      { field: "contextLength", from: 200_000, to: 400_000 },
+      { field: "efforts", from: ["low", "high"], to: ["high", "max"] },
+      { field: "fast", from: true, to: false },
+      { field: "learns", from: false, to: true },
+    ]);
+
+    const facts = suggestion!.facts;
+    expect(changedModelFields({ ...facts, name: "Renamed", pricingNote: "$9/$27", releasedAt: "2026-12-03" }, facts)).toEqual([]);
+    expect(changedModelFields(null, facts)).toBeNull();
+    expect(changedModelFields(undefined, facts)).toBeNull();
+  });
+
+  it("re-announces a changed model without naming fields when the previous facts are unknown", () => {
+    const legacySnapshot: ModelCatalogSnapshot = {
+      version: 1,
+      providers: {
+        openai: {
+          kind: "api", lastCheckedAt: "2026-12-30T00:00:00.000Z",
+          models: {
+            "gpt-5.2": { fingerprint: modelFingerprint("openai", model("gpt-5.2")), firstSeenAt: "2026-12-30T00:00:00.000Z", lastSeenAt: "2026-12-30T00:00:00.000Z" },
+            "gpt-5.3": { fingerprint: modelFingerprint("openai", model("gpt-5.3", { version: "1" })), firstSeenAt: "2026-12-30T00:00:00.000Z", lastSeenAt: "2026-12-30T00:00:00.000Z" },
+          },
+        },
+      },
+    };
+    const oldFingerprint = legacySnapshot.providers.openai!.models["gpt-5.3"]!.fingerprint;
+    const diff = diffModelCatalogs({
+      catalogs: [apiCatalog([model("gpt-5.2"), model("gpt-5.3", { version: "2" })])], snapshot: legacySnapshot, now: at(),
+    });
+    const [suggestion] = diff.suggestions;
+    expect(suggestion!.previousFingerprint).toBe(oldFingerprint);
+    expect(suggestion!.changedFields).toBeUndefined();
+    expect("changedFields" in suggestion!).toBe(false);
+    // The facts of this version are recorded, so the next change can name its fields.
+    expect(diff.snapshot.providers.openai!.models["gpt-5.3"]!.facts?.version).toBe("2");
+    // An unchanged legacy record gains its facts on the next check.
+    const backfilled = diffModelCatalogs({ catalogs: [apiCatalog([model("gpt-5.2")])], snapshot: legacySnapshot, now: at() });
+    expect(backfilled.snapshot.providers.openai!.models["gpt-5.2"]!.facts).toMatchObject({ contextLength: 200_000 });
+  });
+});
+
 describe("verified model facts and fingerprints", () => {
   it("changes the fingerprint for version/capability changes, not for cosmetic ones", () => {
     const base = model("gpt-5.3", { name: "GPT-5.3", pricingNote: "$1/$8", releasedAt: "2026-12-01" });
@@ -426,6 +562,39 @@ describe("model updates JSON store", () => {
       expect(Object.keys(store.snapshot.providers.openai!.models)).toEqual(["good"]);
       expect(Object.keys(store.state.decisions.openai!)).toEqual(["good"]);
       expect(store.state.mutedProviders).toEqual(["claude"]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("keeps stored facts for the next change, and drops malformed ones instead of guessing", () => {
+    const dir = mkdtempSync(join(tmpdir(), "solum-model-updates-"));
+    try {
+      const path = join(dir, MODEL_UPDATES_FILE);
+      const snapshot = baseline([apiCatalog([model("gpt-5.3", { version: "1" })])]);
+      writeModelUpdatesFile(path, { snapshot, state: emptyState() });
+      expect(readModelUpdatesFile(path).snapshot.providers.openai!.models["gpt-5.3"]!.facts)
+        .toEqual(snapshot.providers.openai!.models["gpt-5.3"]!.facts);
+      writeFileSync(path, JSON.stringify({
+        snapshot: {
+          version: 1,
+          providers: {
+            openai: {
+              kind: "api", lastCheckedAt: "2026-12-30T00:00:00.000Z",
+              models: {
+                bad: {
+                  fingerprint: "fp", firstSeenAt: "2026-12-30T00:00:00.000Z", lastSeenAt: "2026-12-30T00:00:00.000Z",
+                  facts: { name: null, version: "1", contextLength: 100, efforts: ["low"], fast: null, learns: "yes", pricingNote: null, releasedAt: null },
+                },
+              },
+            },
+          },
+        },
+        state: emptyState(),
+      }));
+      const record = readModelUpdatesFile(path).snapshot.providers.openai!.models.bad!;
+      expect(record.fingerprint).toBe("fp");
+      expect(record.facts).toBeUndefined();
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
