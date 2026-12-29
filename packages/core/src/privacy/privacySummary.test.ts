@@ -186,7 +186,7 @@ describe("privacy at a glance", () => {
     const here = keyed(buildPrivacySummary(input({ settings, backups: { encrypted: false, folder: "this-computer" } })));
     expect(here["backups"]).toMatchObject({ group: "on-this-computer", tag: "local", key: "backups.this-computer.not-encrypted", params: { kept: 4 } });
     expect(privacySummaryLine(here["backups"]!, "en")).toContain("which is on this computer");
-    expect(privacySummaryLine(here["backups"]!, "en")).toContain("is a copy of the database (including the list of what was sent and any exact request words kept then), the files in uploads it lists and the memory folders in the workspace");
+    expect(privacySummaryLine(here["backups"]!, "en")).toContain("is a copy of the database (including the list of what was sent and any exact request words kept then), the files in uploads and recordings that it lists and the memory folders in the workspace");
     expect(privacySummaryLine(here["backups"]!, "en")).toContain("What you delete later stays in older backups, and retention does not delete them");
 
     const folders: (PrivacySummaryInput["backups"]["folder"])[] = ["elsewhere", "unknown", undefined, "/Users/Alice/Backups" as PrivacySummaryInput["backups"]["folder"]];
