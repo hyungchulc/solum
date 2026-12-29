@@ -75,13 +75,13 @@ const PARTS: [PartKind, RegExp][] = [
   ["files", /^(?:uploads|recordings)$/],
   ["memory", /^(?:memory-forest|llm-wiki|memory-plugins)$/],
   ["passwords", /^(?:credentials(?:-mcp)?|\.solum-keychain|\.solum-keyring)$/],
-  ["before_restore", /^(?:before-restore-[\d_-]+|restore)$/],
-  ["upkeep", /^(?:locks|forest|recovery|config-copies|\.reprise-import|\.reprise-sample-[\da-f-]{36}\.jsonl|(?:daemon-ownership\.sqlite|restore\.lock)(?:-journal|-wal|-shm)?|scheduler\.json(?:\.imported)?)$/],
+  ["before_restore", /^(?:before-restore-[\d_-]+|damaged-\d{8}-\d{6}(?:_\d+)?|restore)$/],
+  ["upkeep", /^(?:locks|forest|recovery|config-copies|\.reprise-import|\.reprise-sample-[\da-f-]{36}\.jsonl|(?:daemon-ownership\.sqlite|restore\.lock)(?:-journal|-wal|-shm)?|scheduler\.json(?:\.imported)?|\.backup-folder(?:\.[0-9a-f-]{36}\.tmp)?|\.workspace-identity(?:\.[0-9a-f-]{36}\.tmp)?|\.recovery-journal\.json(?:\.[0-9a-f-]{36}\.tmp)?)$/],
 ];
 /** What Finder and Explorer leave in a folder that was opened. */
 const OF_THE_SYSTEM = /^(?:\.DS_Store|desktop\.ini|Thumbs\.db)$/i;
 /** How Solum names its temporary folders. Anybody can name one so, and nothing in them says who made them, so they are only shown. */
-const TEMPORARY = /^solum-(?:model|memory-check|retrieval-eval|answer-adapter)-[A-Za-z0-9]{6}$/;
+const TEMPORARY = /^solum-(?:model|plugin|memory-check|retrieval-eval|answer-adapter)-[A-Za-z0-9]{6}$/;
 const UNFINISHED_BACKUP = /^\.solum-(?:backup|export)-\d{8}-\d{6}(?:-\d{1,3})?-[0-9a-f]{8}\.partial$/;
 /** A copy of the database that was to become a backup. */
 const DATABASE_COPY = /^\.backup-copy-.+$/;

@@ -67,6 +67,19 @@ it("adds a plugin only for the app and after its files were shown, and runs only
   expect(ctx.db.listAudit().map(({ target }) => target)).toEqual(expect.arrayContaining([`add the app plugin in ${dir}`, "stop allowing records.create for the app plugin reading-list", "switch the app plugin reading-list off", "remove the app plugin reading-list"]));
 });
 
+it("is in the list of what the user has allowed, with its last use, and can be taken back there", async () => {
+  await add();
+  const mine = async () => ((await call("GET", "permissions")).data.permissions as { id: string; revision: string; kind: string; lastUsed?: string }[]).filter(({ kind }) => kind === "app-plugin");
+  expect(await mine()).toMatchObject([{ id: "app-plugin:reading-list", level: "on", place: dir, tracked: true }]);
+  expect((await mine())[0]!.lastUsed).toBeUndefined();
+  await call("POST", "app-plugins/reading-list/commands/open");
+  const [item] = await mine();
+  expect(item!.lastUsed).toMatch(/^\d{4}-/);
+  expect(await call("POST", "permissions/revoke", { items: [{ id: item!.id, revision: item!.revision }] })).toMatchObject({ status: 200, data: { failed: [] } });
+  expect(await mine()).toEqual([]);
+  expect((await call("POST", "app-plugins/reading-list/commands/open")).data.error).toBe("This plugin is off.");
+});
+
 it("offers nothing of a changed plugin or in safe mode", async () => {
   await add();
   await call("PUT", "recovery/safe-mode", { on: true });

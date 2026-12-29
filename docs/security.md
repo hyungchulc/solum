@@ -140,7 +140,7 @@ This is about file modes on macOS and Linux. Access lists are not checked, and W
 - For agents over MCP there are three switches: all of it, HTTP, and with the strict gate everything but reading and proposing. Solum cannot tell one agent from another, so it cannot allow one and not the other.
 - Closing the inbox for agents keeps their tokens, which are then on the list as switched off. Taking an agent back makes its token worthless and cancels its open tasks. A task that it has got already cannot be called back.
 - `permission_audit` in One DB says when something was allowed, refused, taken back or used, by the name of the server, the tool or the messenger, and who did it. It never has the input or the answer. Of uses and refusals, the last 1,000 stay for each area, so an agent that asks a lot pushes out nothing but entries of agents, and never the last use of each. Nothing is allowed because of this record, agents have no tool for it, and a program that can read the user's files can read it.
-- "Since" and "last used" are said only where they are known. What was allowed before the record began is shown like that. Solum does not record when a default model, a folder, a plugin or the capture was used, and says so. After a restore, the record is that of the backup.
+- "Since" and "last used" are said only where they are known. What was allowed before the record began is shown like that. Solum does not record when a default model, a folder, a memory plugin or the capture was used, and says so. After a restore, the record is that of the backup.
 - System notifications and a speech recognition that listens belong to one window on one device. They are in the list there, but not in the record.
 
 ## Tools of MCP servers
@@ -168,6 +168,7 @@ The whole account is in [plugins.md](plugins.md#what-holds-a-plugin-and-what-doe
 
 - Only the user can add one, after the app has shown its permissions and its files. The yes is for the SHA-256 of exactly these files, and what runs is a copy that was made from the bytes that were checked. With any change it is off until the next yes.
 - It runs in a process of its own with the permission model of Node.js, without `node:sqlite`, with an empty environment, and only while the user wants something from it. solumd checks each of its calls with what the user allows at that moment, and writes records that it makes, refusals and stops to the audit log. Searches are not in the audit log.
+- Each one that is on stands in the list of what is allowed (Security view), with its last use, and can be taken back there.
 - What it wants to show is checked data, which the app draws as text. Nothing of it is HTML or a script, and the window says which plugin it is from.
 - **It is not kept from the network, and so not from the REST API of solumd either** (known limit 1). A plugin that is made to do harm can go around its permissions. The app says so before the yes.
 - Its commands, settings, storage and the yes are in One DB (`app_plugins`, `app_plugin_storage`) and in backups. After a restore every plugin is off, and needs a new look.

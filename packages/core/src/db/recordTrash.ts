@@ -115,12 +115,13 @@ export function noteBookmark(sqlite: DatabaseSync, recordId: string, actor: stri
   note(sqlite, recordId, actor, on ? "bookmark" : "unbookmark");
 }
 
-/** Captures in the trash that the capture cleanup would remove: by when they were taken, not when they were deleted. */
-const OLD_CAPTURES_WHERE = (() => {
+/** Captures in the trash that the capture cleanup would remove: by when they were taken, not when they were deleted. Put together
+ * only when it is needed, because `recordSearch.ts` may not be loaded yet here. */
+const oldCapturesWhere = () => {
   const column = (name: string) => `json_extract(record, '$.${name}') AS ${name}`;
   return `id IN (SELECT r.id FROM (SELECT id, bookmarked_at, ${["type", "status", "start_at", "due_at", "created_at"].map(column).join(", ")} FROM trash) r
          WHERE r.type = 'capture' AND r.status IN ('inbox', 'archived') AND r.bookmarked_at IS NULL AND ${HAPPENED_MS} < ?)`;
-})();
+};
 
 /** Deleted records that can come back, and what a record was like before each change. */
 export class RecordTrash {
@@ -218,7 +219,7 @@ export class RecordTrash {
    * were deleted. One that was bookmarked or in use would have stayed there too, so only `purgeOld` ends its time.
    */
   purgeOldCaptures(days: number, now = new Date()): PurgeResult {
-    return this.remove(OLD_CAPTURES_WHERE, limitOf(days, now));
+    return this.remove(oldCapturesWhere(), limitOf(days, now));
   }
 
   /**
@@ -227,7 +228,7 @@ export class RecordTrash {
    */
   purgeOldRetention(trashDays: number, captureDays: number, now = new Date()): PurgeResult {
     const byDeleted = trashDays > 0 ? this.remove("deleted_at < ?", new Date(limitOf(trashDays, now)).toISOString(), false) : null;
-    const byCaptured = captureDays > 0 ? this.remove(OLD_CAPTURES_WHERE, limitOf(captureDays, now), false) : null;
+    const byCaptured = captureDays > 0 ? this.remove(oldCapturesWhere(), limitOf(captureDays, now), false) : null;
     const removed = (byDeleted?.removed ?? 0) + (byCaptured?.removed ?? 0);
     // The second call already counted every file that is still there, including any the first could not remove.
     const filesLeft = byCaptured?.filesLeft ?? byDeleted?.filesLeft ?? 0;

@@ -1,14 +1,17 @@
-import type { DatabaseSync } from "node:sqlite";
 import type { OneDb } from "../db/oneDb.js";
 import { RecordSearch } from "../db/recordSearch.js";
 import { isSafeMode } from "../recovery/recovery.js";
+import { PermissionStore } from "../security/permissions.js";
 import { evaluateExecutionGate } from "../security/provenanceGate.js";
-import { inEnglish, textOf, told, type SolumText } from "../texts.js";
+import { textOf, told } from "../texts.js";
 import type { ProtectedActionType } from "../types.js";
 import { readPlugin, type CheckedManifest, type PluginCopy } from "./folder.js";
+import { StaleAppPluginError, toNote, type AppPluginNote } from "./note.js";
 import { AppPluginError, PluginProcess, PluginRefused } from "./process.js";
 import { PLUGIN_LIMITS, type PluginJson, type PluginOutcome, type PluginPermission, type PluginRecordHit, type PluginRecordType, type PluginView } from "./sdk.js";
 import { checkAction, checkOutcome, checkView, PluginShapeError } from "./view.js";
+
+export { StaleAppPluginError, type AppPluginNote } from "./note.js";
 
 const TABLES = `
 CREATE TABLE IF NOT EXISTS app_plugins (
@@ -30,11 +33,6 @@ CREATE TABLE IF NOT EXISTS app_plugin_storage (
   PRIMARY KEY (plugin_id, key)
 ) WITHOUT ROWID;`;
 
-/** What the user has looked at is not what is there now. */
-export class StaleAppPluginError extends Error {}
-
-export interface AppPluginNote { at: string; error: string; text?: SolumText }
-
 export type AppPluginInfo = Pick<CheckedManifest, "id" | "name" | "version" | "description" | "contributes"> & {
   dir: string;
   enabled: boolean;
@@ -52,6 +50,8 @@ export type AppPluginPreview = CheckedManifest & {
 };
 
 const UI_ACTOR = "desktop_ui";
+/** What one is called in the list of what the user has allowed. */
+export const appPluginPermission = (id: string) => `app-plugin:${id}`;
 const FOUND: readonly PluginRecordType[] = ["task", "note", "event", "project", "artifact"];
 const DAY = /^\d{4}-\d\d-\d\d$/, MOMENT = /^\d{4}-\d\d-\d\dT\d\d:\d\d(:\d\d(\.\d{1,3})?)?Z$/;
 
@@ -225,6 +225,7 @@ export class AppPlugins {
     if (now && !now.process.ended && now.digest === copy.digest) return now.process;
     now?.process.stop();
     this.db.recordAudit({ ...evaluateExecutionGate({ action: "shell_exec", target: `start the app plugin ${id}`, provenance: "user_direct", actor: UI_ACTOR }), actor: UI_ACTOR });
+    new PermissionStore(this.db).noteFeature("used", { id: appPluginPermission(id), name: copy.manifest.name }, "user");
     const { digest } = copy, denied = new Set<PluginPermission>();
     const entry = { digest, process: undefined as unknown as PluginProcess };
     entry.process = new PluginProcess(copy, (method, params) => this.answer(id, digest, entry.process, denied, method, params), (fault) => {
@@ -324,13 +325,6 @@ export class AppPlugins {
   }
 }
 
-/** After a backup was restored, no plugin starts until the user has looked at it again. A backup can be somebody else's. */
-export function switchOffRestoredPlugins(sqlite: DatabaseSync): void {
-  if (!sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'app_plugins'").get()) return;
-  const why = told(StaleAppPluginError, "A backup was restored, so this plugin is off. Look at it again before you switch it on.");
-  sqlite.prepare("UPDATE app_plugins SET enabled = 0, digest = NULL, note = ?").run(JSON.stringify(toNote(why)));
-}
-
 const invalid = (message: string) => new PluginRefused("invalid", message);
 
 function fields(given: Record<string, unknown>, known: string[]): Record<string, unknown> {
@@ -359,8 +353,3 @@ const toRow = (row: Record<string, unknown>): Row => ({
 const toInfo = ({ id, dir, digest, manifest: { name, version, description, permissions, contributes }, granted, enabled, note }: Row): AppPluginInfo => ({
   id, name, version, description, contributes, dir, enabled, unread: digest === null, permissions: permissions.map((one) => ({ name: one, allowed: granted.includes(one) })), ...(note && { note }),
 });
-
-const toNote = (why: Error): AppPluginNote => {
-  const text = textOf(why);
-  return { at: new Date().toISOString(), error: text ? inEnglish(text) : why.message, ...(text && { text }) };
-};
