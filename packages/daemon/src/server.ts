@@ -3,14 +3,21 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { startChannels, startChatQueue, startScheduler } from "@solum/core";
-import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
+import { createSolumContext, createSolumServer, isTrustedLocalHttpRequest, type SolumContext } from "./app.js";
 import { acquireDaemonWorkspace } from "./daemonOwnership.js";
-import { announceManagedReady, readManagedLaunch } from "./managedLaunch.js";
+import { allowManagedHttp, announceManagedReady, readManagedLaunch, type ManagedLaunch } from "./managedLaunch.js";
 
 const port = Number(process.env.SOLUM_PORT) || 47821;
 // Own the port before constructing a database, applying a restore, loading
 // plugins, creating directories or otherwise touching a workspace.
-const starting: http.RequestListener = (_req, res) => {
+let managed: ManagedLaunch | undefined;
+const starting: http.RequestListener = (req, res) => {
+  if (!allowManagedHttp(req, res, managed?.verifyHttpToken)) return;
+  if (managed && !isTrustedLocalHttpRequest(req)) {
+    res.writeHead(403, { "Content-Type": "application/json", "Connection": "close" });
+    res.end('{"error":"Only Solum and local programs may use this server."}');
+    return;
+  }
   res.writeHead(503, { "Content-Type": "application/json", "Connection": "close" });
   res.end('{"error":"Solum is starting."}');
 };
@@ -69,7 +76,7 @@ process.once("SIGINT", shutdown);
 process.once("SIGTERM", shutdown);
 
 try {
-  const managedDigest = await readManagedLaunch();
+  managed = await readManagedLaunch();
   if (stopping) exitDaemon(1);
   await new Promise<void>((resolve, reject) => {
     server.once("error", reject);
@@ -83,7 +90,7 @@ try {
   if (!stopping) ctx = await createSolumContext({ port, finishRestore: true });
   if (!stopping && ctx) {
     server.off("request", starting);
-    createSolumServer(ctx, server);
+    createSolumServer(ctx, server, managed?.verifyHttpToken);
     // The listener was bound before the context. A production port is fixed;
     // do not announce readiness until the actual context and handler exist.
     stopScheduler = startScheduler(ctx.scheduler, async () => {
@@ -99,7 +106,7 @@ try {
       shutdown();
     });
     ready = true;
-    if (managedDigest !== undefined) announceManagedReady(managedDigest, ctx.port);
+    if (managed) announceManagedReady(managed.digest, ctx.port);
     console.log(`Solum daemon listening on http://127.0.0.1:${ctx.port}`);
   } else {
     ready = true;

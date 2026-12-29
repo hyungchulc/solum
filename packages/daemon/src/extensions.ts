@@ -4,7 +4,7 @@ import { asObject, InputError, optBoolean, optEnum, optString, reqEnum, reqStrin
 
 const SOURCES = ["address", "command", "npm", "registry", "found"] as const;
 
-function listOf<T extends string>(input: Input, key: string, allowed: readonly T[]): T[] {
+export function listOf<T extends string>(input: Input, key: string, allowed: readonly T[]): T[] {
   const value = input[key];
   if (!Array.isArray(value) || !value.every((one): one is T => allowed.includes(one as T))) throw new InputError(`${key} must be a list of: ${allowed.join(", ")}.`);
   return [...new Set(value)];

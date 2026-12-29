@@ -6,6 +6,7 @@ import path from "node:path";
 import { pipeline } from "node:stream/promises";
 import {
   Extensions, EXTENSION_TARGETS, OFFICIAL_PLACES, ServerSources, SourceError, type CliPlace,
+  GITHUB, SKILL_FOLDERS, Skills, SkillSources,
   applyRestore, assertNoExchange, cancelRestore, clearBackupLeftovers, CONNECTED_DIRS_KEY, createBackup, encryptBackups, encryptionId, listBackups, PLUGIN_DIRS_KEY, clearStaging, prepareRestore, restoreStatus, stopEncryptingBackups, verifyBackup,
   FOREST_CHOICES, superseded, AgentInbox, checkTunnels, INBOX_KINDS, publicAddress, ForestAgent, ForestError, McpError, McpServers, MCP_TOOL_MODES, ToolRun, type AssistantReply, type ToolStep, answerChat, answerChatFromWeb, answerFromRecords, CAPTION_LIMITS, CONTEXT_LINES, assertExecutionAllowed, AUTO_MODEL, budgetStatus, CaptureStorage, ChannelError, ChannelRuntime, checkMcpServer,
   ChatQueue, checkSignIn, chosenNow, Conversations,
@@ -20,10 +21,14 @@ import {
   type UpdateRecordInput,
 } from "@solum/core";
 import { handleMcpRequest, mcpHttpStatus, mcpParseError } from "./mcp.js";
+import type { WorkspaceFilesystem } from "@solum/core";
 import { diagnose } from "./doctor.js";
+import { checkWorkspaceFilesystem, type WorkspaceFilesystemState } from "./workspaceFilesystemStatus.js";
 import { applyExtension, chooseClis, requestOf, resolveServer, searchServers, takeServer, wordsFor } from "./extensions.js";
+import { applySkill, lookAtSkill, skillRequestOf, takeSkill, wordsForSkill } from "./skills.js";
 import { problemReport } from "./problemReport.js";
 import { HttpError, refuse } from "./refuse.js";
+import { allowManagedHttp, type ManagedHttpVerifier } from "./managedLaunch.js";
 import { answerHere, queueBehind, sendQueued, unreachedChat, writtenFor } from "./offline.js";
 import { InboxServer } from "./inboxServer.js";
 import { RepriseImport, type Migrate } from "./repriseImport.js";
@@ -58,11 +63,14 @@ export interface SolumContext {
   /** What the user has installed for all CLIs at once. */
   extensions: Extensions;
   serverSources: ServerSources;
+  skills: Skills;
   /** Tasks for agents in the cloud, and the port on which those can ask for them. */
   inbox: AgentInbox;
   inboxServer: InboxServer;
   port: number;
   mcpEndpointUrl: string;
+  /** Whether the workspace is on a local, synced or network filesystem, and any warning about it (#242). */
+  workspaceFilesystem: WorkspaceFilesystemState;
   /** When an agent last asked through the bridge, since solumd started. */
   bridgeSeenAt?: string;
   /**
@@ -99,10 +107,9 @@ const endpointUrl = (port: number) => `http://127.0.0.1:${port}/mcp`;
 export async function createSolumContext(
   options: {
     workspaceDir?: string; port?: number;
-    /** Puts a restore in place that waits for a start. Only for solumd. */
-    finishRestore?: boolean;
-    /** Whose CLIs these are. */
-    cliPlace?: CliPlace;
+    /** Puts a restore in place that waits for a start. Only for solumd. */ finishRestore?: boolean;
+    /** Test seam: classifies the workspace folder instead of probing the real one. */ filesystem?: (path: string) => WorkspaceFilesystem;
+    /** Whose CLIs these are. */ cliPlace?: CliPlace;
   } = {},
 ): Promise<SolumContext> {
   const chosen = options.workspaceDir || process.env.SOLUM_WORKSPACE_DIR;
@@ -110,6 +117,8 @@ export async function createSolumContext(
   await mkdir(workspaceDir, { recursive: true, mode: 0o700 });
   // Earlier versions left it readable for other accounts. A folder that the user chose keeps its own rights.
   if (!chosen) await chmod(workspaceDir, 0o700);
+  // Refuse a network workspace before anything opens the database in WAL mode on it.
+  const workspaceFilesystem = checkWorkspaceFilesystem(workspaceDir, { classify: options.filesystem });
   const port = options.port ?? (Number(process.env.SOLUM_PORT) || DEFAULT_PORT);
   if (options.finishRestore) {
     const restored = await applyRestore(workspaceDir);
@@ -161,11 +170,13 @@ export async function createSolumContext(
     const channels = new ChannelRuntime(db, (message, signal) => answerMessage(ctx, message, signal));
     // A test that forgets to give a home must not meet the one of a person.
     const cliPlace = options.cliPlace ?? (process.env.VITEST ? { home: workspaceDir, env: {} } : { home: os.homedir(), env: process.env });
+    const extensions = new Extensions(db, cliPlace, () => ctx.mcpServers);
+    const skillSources = new SkillSources(cliPlace.home, { api: process.env.SOLUM_GITHUB_API || GITHUB.api, raw: process.env.SOLUM_GITHUB_RAW || GITHUB.raw });
     const inbox = new AgentInbox(db);
     const ctx: SolumContext = {
-      extensions: new Extensions(db, cliPlace, () => ctx.mcpServers),
+      extensions, skills: new Skills(db, cliPlace, skillSources, () => extensions.choices()),
       serverSources: new ServerSources({ registry: process.env.SOLUM_MCP_REGISTRY || OFFICIAL_PLACES.registry, npm: process.env.SOLUM_NPM_REGISTRY || OFFICIAL_PLACES.npm }),
-      workspaceDir, workspaceKey: workspaceKey(db), db, memoryHub, vectors, scheduler, repriseCapture, repriseImport: new RepriseImport(db), channels, mcpServers: new McpServers(db), toolRuns: new Map(), chatQueue: new ChatQueue(db, (queued, options) => sendQueued(chatPartsOf(ctx), queued, options)), forest, inbox, inboxServer: new InboxServer(inbox, () => ctx.port, () => getSettings(db).connections.mcpServerEnabled), port, mcpEndpointUrl: endpointUrl(port), followSettings,
+      workspaceDir, workspaceKey: workspaceKey(db), db, memoryHub, vectors, scheduler, repriseCapture, repriseImport: new RepriseImport(db), channels, mcpServers: new McpServers(db), toolRuns: new Map(), chatQueue: new ChatQueue(db, (queued, options) => sendQueued(chatPartsOf(ctx), queued, options)), forest, inbox, inboxServer: new InboxServer(inbox, () => ctx.port, () => getSettings(db).connections.mcpServerEnabled), port, mcpEndpointUrl: endpointUrl(port), workspaceFilesystem, followSettings,
     };
     // What came in last may have been left when solumd stopped.
     if (options.finishRestore) { forest.start(); bringToForest(ctx); }
@@ -443,6 +454,7 @@ async function bootstrap({ ctx }: RouteCall) {
   return {
     workspaceDir: ctx.workspaceDir,
     workspaceKey: ctx.workspaceKey,
+    workspaceFilesystem: ctx.workspaceFilesystem,
     models,
     ...ctx.db.recordsAtHand(),
     savedViews: new SavedViews(ctx.db).list(),
@@ -1402,6 +1414,18 @@ async function releaseExtension({ ctx, params }: RouteCall) {
   return { state: await ctx.extensions.state() };
 }
 
+/** Writes into folders of other programs, so only the user can do it and it is audited. */
+async function carryOutSkill({ ctx, body }: RouteCall) {
+  authorizeUserAction(ctx, "settings_change", await wordsForSkill(ctx, skillRequestOf(body)));
+  return applySkill(ctx, body);
+}
+
+async function releaseSkill({ ctx, params }: RouteCall) {
+  const folder = SKILL_FOLDERS.find((id) => id === params[1]);
+  if (!folder || !ctx.skills.release(params[0]!, folder)) throw new HttpError(404, "Place not found.");
+  return { state: await ctx.skills.state() };
+}
+
 function inboxStatus({ inbox, inboxServer }: SolumContext) {
   return { door: inboxServer.status(), agents: inbox.agents().map((agent) => ({ ...agent, ...inbox.tasks(agent.id) })) };
 }
@@ -1446,7 +1470,7 @@ async function changeInboxDoor({ ctx, body }: RouteCall) {
 }
 
 const checkSetup = (ctx: SolumContext, signal: AbortSignal) => diagnose({
-  workspaceDir: ctx.workspaceDir, port: ctx.port, signal,
+  workspaceDir: ctx.workspaceDir, port: ctx.port, signal, filesystem: () => ctx.workspaceFilesystem,
   running: { activeKind: () => ctx.memoryHub.activeKind, backendReady: (kind) => ctx.memoryHub.kinds.includes(kind) && !ctx.memoryHub.unavailableDir(kind) },
 });
 
@@ -1474,6 +1498,14 @@ const ROUTES: Route[] = [
   route("POST", "/api/extensions/apply", startsPrograms(carryOutExtension)),
   route("POST", "/api/extensions/take", startsPrograms(({ ctx, body }) => takeServer(ctx, body))),
   route("DELETE", "/api/extensions/:id/places/:target", releaseExtension),
+  route("GET", "/api/skills", async ({ ctx }) => ({ state: await ctx.skills.state() })),
+  route("POST", "/api/skills/find", startsPrograms(async ({ ctx, body, signal }) => ({ found: await ctx.skills.find(reqString(body, "text"), signal) }))),
+  route("POST", "/api/skills/look", startsPrograms(({ ctx, body, signal }) => lookAtSkill(ctx, body, signal))),
+  route("POST", "/api/skills/preview", startsPrograms(async ({ ctx, body }) => ({ preview: await ctx.skills.preview(skillRequestOf(body)) }))),
+  route("POST", "/api/skills/apply", startsPrograms(carryOutSkill)),
+  route("POST", "/api/skills/take", startsPrograms(({ ctx, body }) => takeSkill(ctx, body))),
+  route("POST", "/api/skills/:id/check", startsPrograms(async ({ ctx, params, signal }) => ({ skill: await ctx.skills.check(params[0]!, signal) ?? null }))),
+  route("DELETE", "/api/skills/:id/places/:folder", releaseSkill),
   route("GET", "/api/inbox", ({ ctx }) => inboxStatus(ctx)),
   route("PATCH", "/api/inbox", changeInboxDoor),
   route("GET", "/api/inbox/tunnels", startsPrograms(async ({ signal }) => ({ tunnels: await checkTunnels({ signal }) }))),
@@ -1694,6 +1726,13 @@ function isLocalHost(host: string | undefined): boolean {
   return host !== undefined && URL.canParse(url) && LOCAL_HOSTS.has(new URL(url).hostname);
 }
 
+/** The same local request boundary applies to managed startup and ordinary ready routes. */
+export function isTrustedLocalHttpRequest(req: http.IncomingMessage): boolean {
+  const { origin } = req.headers;
+  const foreign = origin === undefined ? fromOtherSite(req.headers["sec-fetch-site"]) : !isOwnOrigin(origin, req.headers.host!);
+  return isLocalHost(req.headers.host) && !foreign;
+}
+
 async function readBody(req: http.IncomingMessage): Promise<string> {
   const chunks: Buffer[] = [];
   let size = 0;
@@ -1776,8 +1815,7 @@ async function handleMcp(req: http.IncomingMessage, res: http.ServerResponse, ct
 async function handle(req: http.IncomingMessage, res: http.ServerResponse, ctx: SolumContext) {
   // REST calls carry the user's authority, so other websites and rebound DNS names must not reach them.
   const { origin } = req.headers;
-  const foreign = origin === undefined ? fromOtherSite(req.headers["sec-fetch-site"]) : !isOwnOrigin(origin, req.headers.host!);
-  if (!isLocalHost(req.headers.host) || foreign) {
+  if (!isTrustedLocalHttpRequest(req)) {
     throw new HttpError(403, "Only Solum and local programs may use this server.");
   }
   res.setHeader("Vary", "Origin");
@@ -1840,8 +1878,10 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, ctx: 
   await send(res, 200, await match.handler({ ctx, params, query, body, signal: gone.signal, asked: req.headers["x-solum-request"] === "1", waiting }));
 }
 
-export function createSolumServer(ctx: SolumContext, server = http.createServer()): http.Server {
+export function createSolumServer(ctx: SolumContext, server = http.createServer(), managed?: ManagedHttpVerifier): http.Server {
+  if (process.env.SOLUM_MANAGED_LAUNCH !== undefined && !managed) throw new Error("Managed daemon HTTP authentication is not initialized.");
   server.on("request", (req, res) => {
+    if (!allowManagedHttp(req, res, managed)) return;
     handle(req, res, ctx).catch((error: unknown) => {
       if (res.headersSent || req.destroyed && !req.complete) {
         res.destroy();

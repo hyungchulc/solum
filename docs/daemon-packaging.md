@@ -145,10 +145,38 @@ startup wait. It must not claim a daemon based on a log message or a
 successful `/health` response alone. Failed launch, missing receipt, exited
 child or inconsistent metadata is not readiness; terminate only the child
 the launcher owns. This receipt attributes startup to that process, not
-to another listener. It is not a credential for HTTP/MCP requests, does
-not authenticate those requests, and does not supervise the child if the
-launcher later exits. The native lifecycle and authentication decisions
-remain separate work.
+to another listener. The receipt digest is public and is **not** an HTTP
+credential. Managed HTTP instead requires exactly one `X-Solum-Managed-Token`
+header on every main daemon data request (including health, bootstrap, MCP and
+media). Its lowercase hex value is SHA-256 of the ASCII bytes
+`solum-managed-http-v1` followed by one NUL byte and the exact 64 ASCII hex
+challenge characters (no LF). Both processes keep the derived credential
+only in private memory. Before sending any credential or body, the trusted
+native launcher must establish a fresh HTTP/1.1 TCP connection to the owned
+endpoint and send exactly one bodyless `GET /api/managed-proof` with
+`X-Solum-Managed-Nonce` (fresh 32 random bytes as lowercase ASCII hex).
+This is the only unauthenticated managed route. It returns status 204,
+no body, and `X-Solum-Managed-Proof`: lowercase hex HMAC-SHA256 keyed by
+the ASCII derived credential, over ASCII `solum-managed-proof-v1`, one NUL
+byte and the exact nonce characters. No workspace or readiness information
+is returned. The launcher verifies the proof in constant time and sends
+one authenticated data request **on that same TCP connection**, within
+five seconds, with no redirect, reconnect, retry or connection pool reuse.
+The daemon consumes the proof on the next request and closes the connection.
+Malformed or repeated proofs, duplicate raw Host/Origin and credentials,
+noncanonical Host or wrong port are refused. Proof computation is globally
+rate-limited (512 burst, 256/second) and socket state is weakly held. Never
+put the credential in a URL,
+webview JavaScript, local storage, logs or the receipt. An authenticated
+request still passes the existing Host/Origin checks and route-specific
+workspace and user-action guards. No anonymous media or preflight exception
+is provided: a future trusted native IPC/proxy must authenticate media too.
+Manual daemon and browser development launches retain their existing local
+HTTP workflow. The separate opt-in inbox listener retains its own scoped
+agent token protocol, not this app capability.
+
+The receipt does not supervise the child if the launcher later exits. Native
+lifecycle and authenticated IPC/proxy integration remain separate work.
 
 This is **not** a self-contained macOS app or distribution build. It does not
 bundle Node itself, add a Tauri resource mapping, start/stop a sidecar in the
@@ -179,3 +207,45 @@ global process search or unowned listener adoption. The owned child tests
 use a disposable test executable, not a live daemon. Issue #20 still
 requires authenticated request binding and signed/installed lifecycle QA
 before enabling packaged workspace requests.
+
+### Local headless macOS bundle/DMG (no Finder automation)
+
+On a macOS release host, install a trusted **exact** Tauri CLI version first
+(local desktop `node_modules/.bin/tauri` or an installed `cargo tauri`). The
+builder does not run `pnpm dlx`, install packages, or download a runtime itself.
+Supply the official pinned Node archive that `stage-node.mjs` verifies; an
+existing pinned-name archive in the system temp `solum-node-cache` is also
+accepted only after that verification. For example, substituting the exact
+version of the trusted CLI you installed:
+
+```sh
+pnpm release:mac:local --tauri-cli-version X.Y.Z \
+  --node-archive /absolute/path/to/official-node-archive.tar.gz \
+  --output /absolute/path/to/new-Solum.dmg
+```
+
+`SOLUM_TAURI_CLI_VERSION` and `SOLUM_NODE_ARCHIVE` are equivalent inputs.
+`--skip-build` skips the initial workspace build; it does not skip Tauri's
+own build. The command stages resources under an invocation-owned directory
+and holds an exclusive build lock in the Tauri checkout. A pre-existing lock
+(including one left by a terminated build) is never removed automatically;
+inspect it and ensure no build is running before manually clearing it.
+A pre-existing staging folder, overlay or destination image is untouched.
+
+The staged runtime and daemon resource trees are compared byte-for-byte with
+the regular canonical files in the resulting `.app` and with those in the
+`ditto` copy. A missing, extra, linked, non-regular, changed, or non-executable
+runtime file fails rather than modifying the built bundle. This is resource
+integrity verification, not signing, notarization or runtime acceptance.
+The build tools and checkout are trusted; this is not a sandbox against a
+same-user process concurrently replacing the checkout or a selected tool.
+
+`hdiutil create` writes a temporary sibling image, with no overwrite flag;
+`hdiutil verify` must succeed before it is hashed and published. An atomic
+same-filesystem hard link creates the requested final name only if it does
+not exist (there is no overwriting rename fallback, so filesystems without
+hard links fail safely). No partial image is published; if a subsequent durability or cleanup check fails, a complete image may already exist and the command reports the error. Cleanup
+removes only the invocation-owned temporary paths. A successful command
+prints a local path, byte count and SHA-256; it never publishes a release,
+installs the app or drives Finder. This script's fake-command regression tests
+are not proof of a usable native installer or packaged daemon lifecycle.
