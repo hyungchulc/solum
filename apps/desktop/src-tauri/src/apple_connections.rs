@@ -67,6 +67,7 @@ pub struct ApplePermission {
 }
 
 extern "C" {
+    fn solum_apple_mail_read_preflight() -> i32;
     fn solum_apple_permission_status(service: i32) -> i32;
     fn solum_apple_permission_pending(service: i32) -> i32;
     fn solum_apple_request_permission(service: i32) -> i32;
@@ -189,9 +190,77 @@ pub async fn verify_apple_connection_access(
     u32::try_from(count).map_err(|_| "Local access could not be checked.".into())
 }
 
+/// Apple Events read preflight is deliberately not a permission or connector row.
+#[derive(Clone, Copy, Serialize, PartialEq, Eq, Debug)]
+#[serde(rename_all = "kebab-case")]
+pub enum MailReadPreflight {
+    TargetNotRunning,
+    EventPermitted,
+    ConsentRequired,
+    NotPermitted,
+    Unavailable,
+}
+fn mail_preflight(status: i32) -> MailReadPreflight {
+    match status {
+        1 => MailReadPreflight::TargetNotRunning,
+        2 => MailReadPreflight::EventPermitted,
+        3 => MailReadPreflight::ConsentRequired,
+        4 => MailReadPreflight::NotPermitted,
+        _ => MailReadPreflight::Unavailable,
+    }
+}
+#[tauri::command]
+pub async fn check_apple_mail_read_permission(
+    window: WebviewWindow,
+) -> Result<MailReadPreflight, String> {
+    if !trusted(&window) || !window.is_focused().unwrap_or(false) {
+        return Err("Invalid native caller.".into());
+    }
+    // SDK documents thread safety and warns against the main thread. This
+    // status-only read never supplies askUserIfNeeded=true. No late result.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+    let caller = window.clone();
+    let (tx, rx) = std::sync::mpsc::sync_channel(1);
+    std::thread::Builder::new()
+        .spawn(move || {
+            let answer = if std::time::Instant::now() >= deadline
+                || !trusted(&caller)
+                || !caller.is_focused().unwrap_or(false)
+            {
+                MailReadPreflight::Unavailable
+            } else {
+                mail_preflight(unsafe { solum_apple_mail_read_preflight() })
+            };
+            let _ = tx.send(answer);
+        })
+        .map_err(|_| "Mail preflight unavailable.")?;
+    let answer = tauri::async_runtime::spawn_blocking(move || {
+        rx.recv_timeout(deadline.saturating_duration_since(std::time::Instant::now()))
+    })
+    .await
+    .map_err(|_| "Mail preflight unavailable.")?
+    .unwrap_or(MailReadPreflight::Unavailable);
+    if std::time::Instant::now() >= deadline
+        || !trusted(&window)
+        || !window.is_focused().unwrap_or(false)
+    {
+        return Ok(MailReadPreflight::Unavailable);
+    }
+    Ok(answer)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn mail_preflight_is_not_a_connector_and_unknown_fails_closed() {
+        assert_eq!(mail_preflight(1), MailReadPreflight::TargetNotRunning);
+        assert_eq!(mail_preflight(2), MailReadPreflight::EventPermitted);
+        assert_eq!(mail_preflight(3), MailReadPreflight::ConsentRequired);
+        assert_eq!(mail_preflight(4), MailReadPreflight::NotPermitted);
+        assert_eq!(mail_preflight(0), MailReadPreflight::Unavailable);
+        assert_eq!(mail_preflight(-1), MailReadPreflight::Unavailable);
+    }
     #[test]
     fn status_does_not_infer_read_permission() {
         assert_eq!(permission(AppleService::Calendar, 4), Permission::WriteOnly);

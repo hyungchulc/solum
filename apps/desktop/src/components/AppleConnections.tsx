@@ -1,6 +1,6 @@
 import {useEffect,useRef,useState} from 'react'
 import {useI18n,type MessageKey} from '../i18n'
-import {appleConnectionClient,appleServices,type AppleConnectionClient,type ApplePermissionRow,type AppleService} from '../appleConnections'
+import {appleConnectionClient,appleServices,type AppleConnectionClient,type ApplePermissionRow,type AppleService,type MailReadPreflight} from '../appleConnections'
 import {StatusPill} from './ui'
 
 const names:Record<AppleService,MessageKey>={contacts:'Contacts',calendar:'Calendar',reminders:'Reminders',location:'Location',photos:'Photos'}
@@ -13,6 +13,13 @@ const descriptions:Record<AppleService,MessageKey>={
 }
 const states:Record<ApplePermissionRow['permission'],MessageKey>={
   'not-asked':'Not asked yet',restricted:'Restricted by system',denied:'Not allowed',allowed:'Permission allowed','write-only':'Write-only permission',limited:'Limited permission',unknown:'Unknown',
+}
+const mailPreflightText:Record<MailReadPreflight,MessageKey>={
+  'target-not-running':'Mail must already be open.',
+  'event-permitted':'Mail read-event preflight permitted. Mailbox access has not been verified.',
+  'consent-required':'Mail read-event preflight would require consent.',
+  'not-permitted':'Mail read-event preflight not permitted.',
+  'unavailable':'Mail read-event preflight unavailable.',
 }
 const deferred=[
   {name:'Mail',note:'Mail requires a separate scoped mailbox or Apple Automation integration.'},
@@ -29,6 +36,10 @@ export function AppleConnections({client=appleConnectionClient}:{client?:AppleCo
   const [counts,setCounts]=useState<Partial<Record<AppleService,number>>>({})
   const [error,setError]=useState(false)
   const [available,setAvailable]=useState(client.here())
+  const [mailStatus,setMailStatus]=useState<MailReadPreflight>()
+  const [mailBusy,setMailBusy]=useState(false)
+  const mailGeneration=useRef(0)
+  const mailBusyRef=useRef(false)
   const generation=useRef(0)
   const timer=useRef<ReturnType<typeof setTimeout>|undefined>(undefined)
   const load=async(mine:number,initial=false)=>{
@@ -51,11 +62,23 @@ export function AppleConnections({client=appleConnectionClient}:{client?:AppleCo
     if(client.here())void load(mine,true)
     // Returning from System Settings rechecks statuses only; no permission
     // request or container list access is made automatically.
-    const focus=()=>{if(client.here()&&!busyRef.current)void load(++generation.current)}
+    const clearMail=()=>{mailGeneration.current++;mailBusyRef.current=false;setMailBusy(false);setMailStatus(undefined)}
+    const focus=()=>{clearMail();if(client.here()&&!busyRef.current)void load(++generation.current)}
     window.addEventListener('focus',focus)
-    return()=>{generation.current++;clearTimeout(timer.current);window.removeEventListener('focus',focus);busyRef.current=undefined}
+    window.addEventListener('blur',clearMail)
+    return()=>{generation.current++;mailGeneration.current++;mailBusyRef.current=false;clearTimeout(timer.current);window.removeEventListener('focus',focus);window.removeEventListener('blur',clearMail);busyRef.current=undefined}
   },[client])
 
+  async function checkMail(){
+    if(!client.here()||busyRef.current||mailBusyRef.current)return
+    const mine=++mailGeneration.current
+    mailBusyRef.current=true;setMailBusy(true);setMailStatus(undefined)
+    try{
+      const result=await client.mailPreflight()
+      if(mine===mailGeneration.current)setMailStatus(result)
+    }catch{if(mine===mailGeneration.current)setMailStatus('unavailable')}
+    finally{if(mine===mailGeneration.current){mailBusyRef.current=false;setMailBusy(false)}}
+  }
   async function request(service:AppleService){
     const mine=++generation.current
     clearTimeout(timer.current);setOperation(service);setError(false);setCounts({})
@@ -125,6 +148,11 @@ export function AppleConnections({client=appleConnectionClient}:{client?:AppleCo
       {deferred.map(item=><article key={item.name} className="card space-y-3">
         <div className="flex flex-wrap items-center gap-2"><h3>{t(item.name)}</h3><StatusPill tone="neutral">{t('Not available yet')}</StatusPill></div>
         <p>{t(item.note)}</p>
+        {item.name==='Mail'&&available&&<>
+          <p className="muted">{t('The check does not open Mail, read messages, send an event, or request permission.')}</p>
+          <button type="button" className="btn" disabled={!!busy||mailBusy} onClick={()=>void checkMail()}>{t('Check Mail read-event permission')}</button>
+          {mailStatus&&<p role="status">{t(mailPreflightText[mailStatus])}</p>}
+        </>}
       </article>)}
     </div>
     {client.here()&&<button className="btn" disabled={!!busy} onClick={()=>{void load(++generation.current)}}>{t('Check permissions again')}</button>}

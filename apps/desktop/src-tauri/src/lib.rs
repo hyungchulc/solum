@@ -151,6 +151,8 @@ pub fn run() {
             #[cfg(target_os = "macos")]
             apple_connections::apple_connection_permissions,
             #[cfg(target_os = "macos")]
+            apple_connections::check_apple_mail_read_permission,
+            #[cfg(target_os = "macos")]
             apple_connections::request_apple_connection_permission,
             #[cfg(target_os = "macos")]
             apple_connections::open_apple_permission_settings,

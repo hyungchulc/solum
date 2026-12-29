@@ -1,11 +1,12 @@
 // Narrow system authorization bridge. No item reads, writes, filesystem
-// access, location acquisition, Apple Events, network, or subprocesses.
+// access, location acquisition, sent Apple Events, network, or subprocesses.
 #import <Foundation/Foundation.h>
 #import <AppKit/AppKit.h>
 #import <Photos/Photos.h>
 #import <Contacts/Contacts.h>
 #import <EventKit/EventKit.h>
 #import <CoreLocation/CoreLocation.h>
+#import <CoreServices/CoreServices.h>
 #import <stdatomic.h>
 #import <limits.h>
 
@@ -172,5 +173,40 @@ int solum_apple_open_permission_settings(int service) {
         NSString *address = [@"x-apple.systempreferences:com.apple.preference.security?" stringByAppendingString:pane];
         if ([[NSWorkspace sharedWorkspace] openURL:[NSURL URLWithString:address]]) return 1;
         return [[NSWorkspace sharedWorkspace] openURL:[NSURL URLWithString:@"x-apple.systempreferences:com.apple.preference.security?Privacy"]] ? 1 : -1;
+    }
+}
+
+
+// Fixed, read-event *preflight* only. Never construct/send an event, ask for
+// consent or launch Mail. A local status is not proof of mailbox access.
+static atomic_bool mailPreflightRunning;
+int solum_apple_mail_read_preflight(void) {
+    @autoreleasepool {
+        if (@available(macOS 10.14, *)) {
+            if (atomic_exchange(&mailPreflightRunning, true)) return -1;
+            NSArray<NSRunningApplication *> *running = [NSRunningApplication runningApplicationsWithBundleIdentifier:@"com.apple.mail"];
+            if (running.count != 1 || running.firstObject.terminated) {
+                atomic_store(&mailPreflightRunning, false);
+                return running.count == 0 ? 1 : -1;
+            }
+            // An exact local PID avoids an arbitrary target or auto-launch.
+            pid_t pid = running.firstObject.processIdentifier;
+            AEAddressDesc address = {typeNull, NULL};
+            if (pid <= 0 || AECreateDesc(typeKernelProcessID, &pid, sizeof(pid), &address) != noErr) {
+                atomic_store(&mailPreflightRunning, false);
+                return -1;
+            }
+            OSStatus status = AEDeterminePermissionToAutomateTarget(&address, kAECoreSuite, kAEGetData, false);
+            AEDisposeDesc(&address);
+            // If Mail exited or changed during the observation, discard it.
+            NSRunningApplication *current = [NSRunningApplication runningApplicationWithProcessIdentifier:pid];
+            BOOL same = current && !current.terminated && [current.bundleIdentifier isEqualToString:@"com.apple.mail"];
+            atomic_store(&mailPreflightRunning, false);
+            if (!same || status == procNotFound) return 1;
+            if (status == noErr) return 2;
+            if (status == errAEEventWouldRequireUserConsent) return 3;
+            if (status == errAEEventNotPermitted) return 4;
+        }
+        return -1;
     }
 }
