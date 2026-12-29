@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import type { OneDb } from "../db/oneDb.js";
 import { workspaceKey } from "../db/workspaceKey.js";
 import type { Destination } from "../models/providers.js";
+import { isChoosing } from "../settings/settings.js";
 import { planQueue } from "./queuePlan.js";
 
 /** Admission only. No model, inbox, tool, provider, process, claim, reservation or fallback is started here. */
@@ -122,8 +123,8 @@ function inputsOf(value: unknown): TaskInputRef[] {
 }
 function destinationOf(value: unknown): Destination {
   const row = object(value, ["model", "place"]), model = id(row.model);
-  // "auto"/bare "ollama" are selectors, not the exact model identity a worker is admitted for.
-  if (!/^[A-Za-z0-9][A-Za-z0-9._:/-]*$/.test(model) || model === "auto" || model === "ollama") throw new TypeError("A task needs an exact model identity.");
+  // Auto, Quota, Auto+Quota and bare Ollama are selectors, not exact model identities.
+  if (!/^[A-Za-z0-9][A-Za-z0-9._:/-]*$/.test(model) || isChoosing(model) || model === "ollama") throw new TypeError("A task needs an exact model identity.");
   const place = object(row.place, ["at"], ["name"]);
   if (place.at === "here" && !Object.hasOwn(place, "name")) return { model, place: { at: "here" } };
   if (place.at === "provider" || place.at === "host" || place.at === "program") return { model, place: { at: place.at, name: id(place.name) } };

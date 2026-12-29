@@ -204,3 +204,119 @@ it("reserved but unsent is waiting, not running; cancelled in-flight model retai
   expect(activity.live.some(item=>item.status==="running")).toBe(false);
   expect(activity.recent.some(item=>item.taskRunId===run.id&&item.status==="done")).toBe(false);
 });
+
+
+it("reconciles only the exact terminal unknown receipt without replay, clearing reservations or pretending non-delivery",async()=>{
+  await api.close();let unknownId="";const sent:{runId:string;worker:string}[]=[];
+  api=new TaskLifecycle(db,(_db,runId)=>({run:async(worker,{check})=>{
+    check(worker.destination);sent.push({runId,worker:worker.id});
+    if(runId===unknownId)throw Error("Invented receipt lost after pre-send");
+    return {text:"Synthetic completion",status:"succeeded"};
+  }}));
+  const prior=api.admit(fixture("unknown-reconcile"));unknownId=prior.id;
+  const uncertain=await api.start(prior.id,approve(api,prior.id),signal());
+  expect(uncertain.start).toBe("uncertain");expect(uncertain.dispatch.workers.every(w=>w.uncertain&&w.state==="held")).toBe(true);
+  const oldReserved=db.sqlite.prepare("SELECT reserved_cost FROM task_api_starts WHERE run_id=?").get(prior.id);
+  const oldTokens=db.sqlite.prepare("SELECT * FROM task_api_tokens WHERE run_id=? ORDER BY model").all(prior.id);
+  const pending=api.admit(fixture("next-independent")),exact=approve(api,pending.id);
+  await expect(api.start(pending.id,exact,signal())).rejects.toThrow("running, uncertain");
+  const before=api.reconciliationBlockers().blockers[0]!;
+  expect(before).toMatchObject({runId:prior.id,eligible:true,reason:"ready",reservedCostMicros:3000,reservedTokens:[{model:"claude",tokens:100},{model:"codex",tokens:100}]});
+  expect(before.workers.every(w=>w.possiblySent&&w.uncertain)).toBe(true);
+  expect(()=>api.reconcile(prior.id,{receiptDigest:before.digest,acknowledgesPossibleDelivery:false})).toThrow("Explicit acknowledgement");
+  expect(()=>api.reconcile(prior.id,{receiptDigest:"0".repeat(64),acknowledgesPossibleDelivery:true})).toThrow("Review it again");
+  // An invented late receipt changes evidence AFTER preview; the stale digest must not acknowledge it.
+  const peerDb=new OneDb({workspaceDir:db.workspaceDir});
+  try{peerDb.sqlite.prepare("UPDATE task_dispatch_workers SET receipt_at=?,result=?,late=1 WHERE run_id=? AND worker_id='0'").run(Date.now(),"Invented late receipt",prior.id);}finally{peerDb.close();}
+  expect(()=>api.reconcile(prior.id,{receiptDigest:before.digest,acknowledgesPossibleDelivery:true})).toThrow("Review it again");
+  const fresh=api.reconciliationBlockers().blockers[0]!;expect(fresh.digest).not.toBe(before.digest);
+  const retained=db.sqlite.prepare("SELECT * FROM task_dispatch_workers WHERE run_id=? ORDER BY ordinal").all(prior.id);
+  const grant={receiptDigest:fresh.digest,acknowledgesPossibleDelivery:true};
+  const acknowledged=api.reconcile(prior.id,grant).reconciliation;
+  expect(acknowledged).toMatchObject({eligible:false,reason:"acknowledged",digest:fresh.digest,acknowledgedAt:expect.any(String)});
+  expect(api.reconcile(prior.id,grant).reconciliation).toEqual(acknowledged);
+  const reviewDb=new OneDb({workspaceDir:db.workspaceDir}),reviewApi=new TaskLifecycle(reviewDb);
+  try{expect(reviewApi.reconcile(prior.id,grant).reconciliation).toEqual(acknowledged);}finally{await reviewApi.close();reviewDb.close();}
+  expect(api.reconciliationBlockers().blockers).toEqual([]);
+  expect(api.inspect(prior.id)).toMatchObject({start:"uncertain",run:{state:"held",uncertain:true},payloads:[],reconciliation:{reason:"acknowledged"}});
+  expect(db.sqlite.prepare("SELECT * FROM task_dispatch_workers WHERE run_id=? ORDER BY ordinal").all(prior.id)).toEqual(retained);
+  expect(db.sqlite.prepare("SELECT reserved_cost FROM task_api_starts WHERE run_id=?").get(prior.id)).toEqual(oldReserved);
+  expect(db.sqlite.prepare("SELECT * FROM task_api_tokens WHERE run_id=? ORDER BY model").all(prior.id)).toEqual(oldTokens);
+  await expect(api.start(prior.id,{payloadDigests:[],acceptsSoftBudget:true},signal())).rejects.toThrow("changed");
+  expect((await api.start(pending.id,exact,signal())).start).toBe("finished");
+  expect(sent.filter(item=>item.runId===prior.id)).toHaveLength(2);expect(sent.filter(item=>item.runId===pending.id)).toHaveLength(2);
+  // Both durable monthly reservations count, including the acknowledged unknown.
+  updateSettings(db,{models:{monthlyBudgetUsd:0.007}});const another=api.admit(fixture("budget-after-ack"));
+  await expect(api.start(another.id,approve(api,another.id),signal())).rejects.toThrow("monthly budget");
+});
+
+it("will not reconcile a running/unverified owner or an unknown start with live claims; old workspace evidence is not exposed",async()=>{
+  const old=api.admit(fixture("unowned"));db.sqlite.prepare("INSERT INTO task_api_starts(run_id,workspace,state,reserved_cost,started_at) VALUES(?,?,'running',?,?)").run(old.id,old.workspace,3000,new Date().toISOString());
+  for(const model of ["claude","codex"])db.sqlite.prepare("INSERT INTO task_api_tokens VALUES(?,?,?)").run(old.id,model,100);
+  expect(api.inspect(old.id)).toMatchObject({start:"uncertain",reconciliation:{eligible:false,reason:"owner_unverified"}});
+  expect(()=>api.reconcile(old.id,{receiptDigest:"0".repeat(64),acknowledgesPossibleDelivery:true})).toThrow("Review it again");
+  api.cancel(old.id);expect(api.inspect(old.id).reconciliation?.reason).toBe("owner_unverified");
+  db.sqlite.prepare("UPDATE task_api_starts SET state='uncertain' WHERE run_id=?").run(old.id);
+  db.sqlite.prepare("INSERT INTO task_dispatch_workers(run_id,worker_id,ordinal,state,lease_until) VALUES(?,? ,0,'sending',?)").run(old.id,"0",Date.now()+60000);
+  // Read-only global preview must not settle the live claim or allow acknowledgement.
+  expect(api.reconciliationBlockers().blockers[0]).toMatchObject({eligible:false,reason:"worker_still_claimed"});
+  expect(()=>api.reconcile(old.id,{receiptDigest:"0".repeat(64),acknowledgesPossibleDelivery:true})).toThrow("Review it again");
+  db.setSetting("workspace.generation","reconciled-other-workspace");
+  expect(api.reconciliationBlockers()).toEqual({blockers:[],otherWorkspace:1,truncated:false});
+  expect(()=>api.reconcile(old.id,{receiptDigest:"0".repeat(64),acknowledgesPossibleDelivery:true})).toThrow("not found");
+});
+
+
+it("reconciliation list and explicit acknowledgment require managed same-socket workspace/user proof",async()=>{
+  const old=api.admit(fixture("managed-unknown"));
+  db.sqlite.prepare("INSERT INTO task_api_starts(run_id,workspace,state,reserved_cost,started_at,finished_at) VALUES(?,?,'uncertain',?,?,?)").run(old.id,old.workspace,3000,new Date().toISOString(),new Date().toISOString());
+  // An incomplete prior reservation must not be acknowledged. This synthetic
+  // row is repaired only to the exact approved test-plan totals before review.
+  expect(api.reconciliationBlockers().blockers[0]).toMatchObject({eligible:false,reason:"evidence_unavailable"});
+  db.sqlite.prepare("INSERT INTO task_api_tokens VALUES(?,?,?)").run(old.id,"claude",99);
+  db.sqlite.prepare("INSERT INTO task_api_tokens VALUES(?,?,?)").run(old.id,"codex",100);
+  expect(api.reconciliationBlockers().blockers[0]).toMatchObject({eligible:false,reason:"evidence_unavailable"});
+  db.sqlite.prepare("UPDATE task_api_tokens SET reserved_tokens=100 WHERE run_id=? AND model='claude'").run(old.id);
+  const context={db,workspaceKey:workspaceKey(db),chatQueue:{consent:()=>""},followSettings:async()=>{}} as unknown as SolumContext;
+  const challenge=randomBytes(32).toString("hex"),token=createHash("sha256").update("solum-managed-http-v1\0").update(challenge).digest("hex");
+  const server=createSolumServer(context,http.createServer(),managedHttpVerifier(Buffer.from(challenge)));
+  await new Promise<void>(resolve=>server.listen(0,"127.0.0.1",resolve));const port=(server.address() as import("node:net").AddressInfo).port;
+  const send=async(path:string,method:string,body:unknown,extra:Record<string,string>)=>{
+    const agent=new http.Agent({keepAlive:true,maxSockets:1});
+    const request=(path:string,method:string,headers:Record<string,string>,text?:string)=>new Promise<{status?:number;data:any}>((resolve,reject)=>{
+      const req=http.request({host:"127.0.0.1",port,path,method,headers,agent},res=>{
+        let text="";res.on("data",chunk=>text+=chunk);res.on("end",()=>resolve({status:res.statusCode,data:text?JSON.parse(text):undefined}));
+      });req.on("error",reject);req.end(text);
+    });
+    try{expect((await request("/api/managed-proof","GET",{[MANAGED_NONCE_HEADER]:randomBytes(32).toString("hex")})).status).toBe(204);
+      const text=body===undefined?undefined:JSON.stringify(body);
+      return await request(path,method,{[MANAGED_HTTP_HEADER]:token,...(text!==undefined&&{"Content-Type":"application/json","Content-Length":String(Buffer.byteLength(text))}),...extra},text);
+    }finally{agent.destroy();}
+  };
+  const header={"X-Solum-Request":"1","X-Solum-Workspace":context.workspaceKey},path="/api/task-runs/reconciliation",ackPath=`/api/task-runs/${old.id}/reconcile`;
+  try{
+    expect((await fetch(`http://127.0.0.1:${port}${path}`)).status).toBe(401);
+    expect((await send(path,"GET",undefined,{"X-Solum-Workspace":context.workspaceKey})).status).toBe(403);
+    const listed=await send(path,"GET",undefined,header);expect(listed.status).toBe(200);expect(listed.data.blockers[0]).toMatchObject({runId:old.id,eligible:true});
+    const receiptDigest=listed.data.blockers[0].digest,ack={receiptDigest,acknowledgesPossibleDelivery:true};
+    expect((await send(ackPath,"POST",ack,{"X-Solum-Workspace":context.workspaceKey})).status).toBe(403);
+    expect((await send(ackPath,"POST",ack,{...header,"X-Solum-Workspace":"wrong"})).status).toBe(409);
+    expect((await send(ackPath,"POST",{...ack,acknowledgesPossibleDelivery:false},header)).status).toBe(400);
+    expect((await send(path,"GET",undefined,header)).data.blockers).toHaveLength(1);
+    const done=await send(ackPath,"POST",ack,header);expect(done.status).toBe(200);expect(done.data.reconciliation.reason).toBe("acknowledged");
+    expect((await send(path,"GET",undefined,header)).data.blockers).toEqual([]);
+    expect(existsSync(join(dir,"claude.started"))).toBe(false);
+  }finally{server.closeAllConnections();await new Promise<void>(resolve=>server.close(()=>resolve()));await context.taskLifecycle?.close();}
+});
+
+
+it("migrates an old start ledger without manufacturing a finish or an acknowledgment",async()=>{
+  const legacy=new OneDb({workspaceDir:join(dir,"legacy")});
+  legacy.sqlite.exec("CREATE TABLE task_api_starts(run_id TEXT PRIMARY KEY,workspace TEXT NOT NULL,state TEXT NOT NULL CHECK(state IN ('running','finished','uncertain')),reserved_cost INTEGER NOT NULL,started_at TEXT NOT NULL)");
+  legacy.sqlite.prepare("INSERT INTO task_api_starts VALUES(?,?,'uncertain',?,?)").run("legacy",workspaceKey(legacy),3000,new Date().toISOString());
+  const lifecycle=new TaskLifecycle(legacy);
+  try{
+    expect(legacy.sqlite.prepare("SELECT state,reserved_cost,finished_at,reconciled_at,reconciliation_digest FROM task_api_starts WHERE run_id='legacy'").get()).toEqual({state:"uncertain",reserved_cost:3000,finished_at:null,reconciled_at:null,reconciliation_digest:null});
+    expect(lifecycle.reconciliationBlockers().blockers[0]).toMatchObject({runId:"legacy",eligible:false,reason:"evidence_unavailable"});
+  }finally{await lifecycle.close();legacy.close();}
+});

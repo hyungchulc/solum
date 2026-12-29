@@ -10,6 +10,20 @@ import { HttpError } from "./refuse.js";
 const hash = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 const MAX_CONCURRENT = 4;
 const MAX_PROVIDER_WORKERS = 2;
+// An acknowledged terminal unknown is still uncertain: only the global start
+// blocker is taken away. A live or unverified running owner is never cleared.
+const BLOCKS_START="(state='running' OR (state='uncertain' AND (reconciled_at IS NULL OR datetime(reconciled_at) IS NULL OR reconciliation_digest IS NULL OR length(reconciliation_digest)<>64 OR reconciliation_digest GLOB '*[^0-9a-f]*')))";
+const digestValid=(value:unknown):value is string=>typeof value==="string"&&/^[a-f0-9]{64}$/.test(value);
+const whenValid=(value:unknown):value is string=>typeof value==="string"&&Number.isFinite(Date.parse(value));
+const nonnegative=(value:unknown):value is number=>typeof value==="number"&&Number.isSafeInteger(value)&&value>=0;
+export type TaskReconciliationReason="ready"|"acknowledged"|"running"|"owner_unverified"|"worker_still_claimed"|"evidence_unavailable";
+export interface TaskReconciliationPreview {
+  runId:string; recordId?:string; admissionState?:string; startedAt?:string;finishedAt?:string;
+  eligible:boolean; reason:TaskReconciliationReason; digest?:string; acknowledgedAt?:string;
+  reservedCostMicros?:number; reservedTokens:{model:string;tokens:number}[];
+  workers:{workerId:string;state:string;possiblySent:boolean;uncertain:boolean;sentAt?:number;receiptAt?:number}[];
+}
+
 const strings = (raw: unknown): string[] => {
   if (!Array.isArray(raw) || raw.length > 16 || raw.some(v => typeof v !== "string" || !/^[a-f0-9]{64}$/.test(v)) || new Set(raw).size !== raw.length)
     throw new HttpError(400, "Invalid exact payload approval.");
@@ -114,6 +128,88 @@ export class TaskLifecycle {
     return this.start(runId,{payloadDigests:run.payloads.map(({digest})=>digest),acceptsSoftBudget:true},signal,
       payload=>bound.allowCreate===true&&bound.localOnly===false&&current(bound)&&grant.acceptsSoftBudget===true&&grant.permits(payload)===true);
   }
+  /** Read the exact durable evidence, without exposing worker result/payload text
+   * or borrowing another workspace's authority. Call only inside a transaction. */
+  private reconciliationEvidence(runId:string):TaskReconciliationPreview|null {
+    const start=this.db.sqlite.prepare("SELECT * FROM task_api_starts WHERE run_id=?").get(runId);
+    if(!start||start.workspace!==workspaceKey(this.db)||!(start.state==="running"||start.state==="uncertain"))return null;
+    const admission=this.db.sqlite.prepare("SELECT id,record_id,workspace_key,request_digest,state,reason,uncertain,plan,updated_at FROM task_admissions WHERE id=?").get(runId);
+    const workers=this.db.sqlite.prepare("SELECT * FROM task_dispatch_workers WHERE run_id=? ORDER BY ordinal,worker_id").all(runId);
+    const tokens=this.db.sqlite.prepare("SELECT model,reserved_tokens FROM task_api_tokens WHERE run_id=? ORDER BY model").all(runId);
+    const optionalNumber=(value:unknown)=>value===null||nonnegative(value);
+    const optionalText=(value:unknown)=>value===null||typeof value==="string";
+    const workerEvidence=workers.every(row=>typeof row.worker_id==="string"&&nonnegative(row.ordinal)&&
+      ["queued","claimed","sending","succeeded","failed","held","cancelled"].includes(String(row.state))&&
+      [row.lease_until,row.sent_at,row.finished_at,row.receipt_at,row.usage_tokens,row.usage_cost_micros].every(optionalNumber)&&
+      nonnegative(row.reserved_tokens)&&nonnegative(row.reserved_cost_micros)&&[row.over_budget,row.uncertain,row.late].every(value=>value===0||value===1)&&
+      [row.reason,row.claim_id,row.owner_id,row.result].every(optionalText));
+    // The acknowledgement may not make corrupted/missing reservation evidence
+    // disappear from the next budget check. Actual starts reserve all workers
+    // and plan cost atomically. Deleted projections retain the token rows.
+    let reserved=nonnegative(start.reserved_cost)&&start.reserved_cost>0&&tokens.length>0&&
+      tokens.every(row=>(row.model==="claude"||row.model==="codex")&&nonnegative(row.reserved_tokens)&&row.reserved_tokens>0);
+    if(reserved&&typeof admission?.plan==="string"){
+      try{
+        const plan=JSON.parse(admission.plan) as TaskPlan;allowed(plan);
+        const planned=new Map<string,number>();
+        for(const worker of plan.workers){
+          if(!nonnegative(worker.budget.maxTokens)||worker.budget.maxTokens===0)throw Error("Invalid reservation");
+          const total=(planned.get(worker.destination.model)??0)+worker.budget.maxTokens;
+          if(!nonnegative(total))throw Error("Invalid reservation");planned.set(worker.destination.model,total);
+        }
+        reserved=plan.budget.maxCostMicros===start.reserved_cost&&planned.size===tokens.length&&tokens.every(row=>planned.get(String(row.model))===row.reserved_tokens);
+      }catch{reserved=false;}
+    }else if(reserved&&!(admission?.plan===null&&admission.state==="cancelled"))reserved=false;
+    const known=!!admission&&admission.workspace_key===start.workspace&&digestValid(admission.request_digest)&&["admitted","held","cancelled"].includes(String(admission.state))&&
+      reserved&&whenValid(start.started_at)&&(start.finished_at===null||whenValid(start.finished_at))&&workerEvidence;
+    const acknowledged=start.state==="uncertain"&&whenValid(start.reconciled_at)&&digestValid(start.reconciliation_digest);
+    const live=workers.some(row=>row.state==="claimed"||row.state==="sending");
+    // A partial/invalid marker is not a prior acknowledgement; fail closed.
+    const markerPresent=start.reconciled_at!==null||start.reconciliation_digest!==null;
+    const reason:TaskReconciliationReason=acknowledged?"acknowledged":!known||markerPresent?"evidence_unavailable":this.active.has(runId)?"running":start.state==="running"?"owner_unverified":live?"worker_still_claimed":"ready";
+    const receiptDigest=reason==="ready"?hash({domain:"solum-task-uncertainty-v1",runId,workspace:start.workspace,state:start.state,reservedCost:start.reserved_cost,startedAt:start.started_at,finishedAt:start.finished_at,
+      admission:admission&&{...admission,plan:admission.plan===null?null:hash(admission.plan)},
+      workers:workers.map(row=>({...row,result:row.result===null?null:hash(row.result)})),tokens}):undefined;
+    return {runId,...(typeof admission?.record_id==="string"&&{recordId:admission.record_id}),...(typeof admission?.state==="string"&&{admissionState:admission.state}),
+      ...(whenValid(start.started_at)&&{startedAt:start.started_at}),...(whenValid(start.finished_at)&&{finishedAt:start.finished_at}),eligible:reason==="ready",reason,
+      ...(receiptDigest&&{digest:receiptDigest}),...(acknowledged&&{digest:start.reconciliation_digest as string,acknowledgedAt:start.reconciled_at as string}),
+      ...(nonnegative(start.reserved_cost)&&{reservedCostMicros:start.reserved_cost}),reservedTokens:tokens.flatMap(row=>typeof row.model==="string"&&nonnegative(row.reserved_tokens)?[{model:row.model,tokens:row.reserved_tokens}]:[]),
+      workers:workers.map(row=>({workerId:String(row.worker_id),state:String(row.state),possiblySent:row.sent_at!==null||row.uncertain===1||row.state==="claimed"||row.state==="sending",uncertain:row.uncertain===1,
+        ...(nonnegative(row.sent_at)&&{sentAt:row.sent_at}),...(nonnegative(row.receipt_at)&&{receiptAt:row.receipt_at})}))};
+  }
+  /** Bounded current-workspace list for the native client's review UI, even if
+   * the old Task projection was deleted. Do not reveal other workspace IDs. */
+  reconciliationBlockers() {
+    return this.db.transaction(()=>{
+      const workspace=workspaceKey(this.db);
+      const rows=this.db.sqlite.prepare(`SELECT run_id FROM task_api_starts WHERE workspace=? AND ${BLOCKS_START} ORDER BY started_at,run_id LIMIT 64`).all(workspace);
+      const other=Number(this.db.sqlite.prepare(`SELECT COUNT(*) AS n FROM task_api_starts WHERE workspace<>? AND ${BLOCKS_START}`).get(workspace)!.n);
+      const total=Number(this.db.sqlite.prepare(`SELECT COUNT(*) AS n FROM task_api_starts WHERE workspace=? AND ${BLOCKS_START}`).get(workspace)!.n);
+      return {blockers:rows.flatMap(row=>{const preview=this.reconciliationEvidence(String(row.run_id));return preview?[preview]:[]}),otherWorkspace:other,truncated:total>rows.length};
+    });
+  }
+  /** Explicit acknowledgement of a terminal unknown only. It does not establish
+   * worker non-delivery, release any reservation, repeat work or clear a living
+   * owner. Exact reviewed evidence is compared under the same SQLite write lock. */
+  reconcile(runId:string,raw:unknown) {
+    this.requireOpen();
+    const body=object(raw,["receiptDigest","acknowledgesPossibleDelivery"]),receiptDigest=body.receiptDigest;
+    if(body.acknowledgesPossibleDelivery!==true||!digestValid(receiptDigest))throw new HttpError(400,"Explicit acknowledgement of possible Task delivery and the exact receipt are required.");
+    return this.db.transaction(()=>{
+      const preview=this.reconciliationEvidence(runId);
+      if(!preview)throw new HttpError(404,"Task reconciliation not found.");
+      if(preview.reason==="acknowledged"&&preview.digest===receiptDigest)return {reconciliation:preview};
+      if(!preview.eligible||preview.digest!==receiptDigest)throw new HttpError(409,"Task reconciliation evidence or owner changed. Review it again; nothing was acknowledged.");
+      const at=new Date().toISOString();
+      // Do not erase state or any worker receipt. Inert admission remains held
+      // (or cancelled), protecting even a direct internal dispatcher from reuse.
+      const changed=this.db.sqlite.prepare("UPDATE task_api_starts SET reconciled_at=?,reconciliation_digest=? WHERE run_id=? AND workspace=? AND state='uncertain' AND reconciled_at IS NULL AND reconciliation_digest IS NULL").run(at,receiptDigest,runId,workspaceKey(this.db)).changes;
+      if(changed!==1)throw new HttpError(409,"Task reconciliation receipt changed.");
+      if(this.db.sqlite.prepare("UPDATE task_admissions SET state=CASE WHEN state='cancelled' THEN state ELSE 'held' END,reason=CASE WHEN state='admitted' THEN 'uncertain' ELSE COALESCE(reason,'uncertain') END,uncertain=1,updated_at=? WHERE id=? AND workspace_key=?").run(at,runId,workspaceKey(this.db)).changes!==1)
+        throw new HttpError(409,"Task admission changed during reconciliation.");
+      return {reconciliation:this.reconciliationEvidence(runId)!};
+    });
+  }
   inspect(runId:string) {
     const run=this.admissions.read(runId);
     if(!run||run.workspace!==workspaceKey(this.db)) throw new HttpError(404,"Task not found.");
@@ -126,7 +222,8 @@ export class TaskLifecycle {
     const dispatch=start==="uncertain"||start==="finished"?{workers:snapshot.workers.map(worker=>
       worker.state==="claimed"||worker.state==="sending"?{...worker,state:"held" as const,reason:"owner_unverified",uncertain:true,leaseUntil:undefined}:
       worker.state==="queued"?{...worker,state:"held" as const,reason:"not_started"}:worker),waiting:[]}:snapshot;
-    return {run,dispatch,start,payloads};
+    const reconciliation=state==="running"||state==="uncertain"?this.db.transaction(()=>this.reconciliationEvidence(runId)):null;
+    return {run,dispatch,start,payloads,...(reconciliation&&{reconciliation})};
   }
   async start(runId:string,raw:unknown,signal:AbortSignal,currentGrant?:(payload:TaskPayloadIdentity)=>boolean) {
     this.requireOpen();
@@ -140,13 +237,13 @@ export class TaskLifecycle {
     allowed(plan);
     const authority=()=>this.authority(plan);
     const before=authority(), reserved=plan.budget.maxCostMicros;
-    // Serialize Task runs across processes. A crash/unknown outcome blocks further starts, never retries.
+    // Serialize Task runs across processes. A running or unacknowledged unknown outcome blocks further starts, never retries.
     // Count every Task reservation in the monthly period plus recorded usage (deliberately conservative double count).
     // Independently dispatched Home/other work and provider fees cannot be made hard limits by CLI contracts.
     this.db.transaction(()=>{
       const current=authority(), now=new Date(), budget=budgetStatus(this.db,now);
       if(current.localOnly||current.workspace!==inspected.run.workspace||current.policyRevision!==inspected.run.policyRevision||
-        current.policyRevision!==before.policyRevision||this.db.sqlite.prepare("SELECT 1 FROM task_api_starts WHERE state IN ('running','uncertain')").get())
+        current.policyRevision!==before.policyRevision||this.db.sqlite.prepare(`SELECT 1 FROM task_api_starts WHERE ${BLOCKS_START}`).get())
         throw new HttpError(409,"A Task is running, uncertain, or the policy changed.");
       const previous=Number(this.db.sqlite.prepare("SELECT COALESCE(SUM(reserved_cost),0) AS total FROM task_api_starts WHERE started_at>=?").get(budget.since)!.total);
       const max=Math.floor(getSettings(this.db).models.monthlyBudgetUsd*1_000_000), measured=Math.ceil(budget.spentUsd*1_000_000);

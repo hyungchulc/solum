@@ -30,6 +30,18 @@ const authority = (): TaskAdmissionAuthority => ({provenance:"user_direct",works
 const count = () => db.countRecords({type:"task"});
 
 describe("durable Task admission (no dispatch)",()=>{
+ it("rejects every chooser alias in a plan or in an authority grant before admission",()=>{
+  for(const model of ["auto","quota","auto_quota","ollama"]){
+    const destination:Destination={model,place:{at:"provider",name:"Synthetic selector"}};
+    const approved=authority(),spec=request();spec.plan.workers[0]!.destination=destination;
+    approved.recipients.push({destination,inputs:[ref()]});
+    expect(()=>store.admit(spec,approved)).toThrow("exact model identity");
+    expect(()=>store.admit(request(),approved)).toThrow("exact model identity");
+    const fallback=request();fallback.plan.main.fallback=[destination];
+    expect(()=>store.admit(fallback,authority())).toThrow("exact model identity");
+  }
+  expect(count()).toBe(0);
+ });
  it("admits different main/worker providers, retains an immutable plan, and creates exactly one visible Task",()=>{
   const input=request(), approved=authority(), result=store.admit(input,approved);
   expect(result.state).toBe("admitted");expect(result.plan).toEqual(input.plan);

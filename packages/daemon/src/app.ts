@@ -2396,7 +2396,9 @@ const ROUTES: Route[] = [
   route("POST", "/api/reprise/import", startRepriseImport),
   route("DELETE", "/api/reprise/import/:id", async ({ ctx, params }) => ({ import: await ctx.repriseImport.stop(params[0]!) })),
   route("POST", "/api/task-runs", managedTask((task,{body})=>task.admit(body))),
+  route("GET", "/api/task-runs/reconciliation", managedTask(task=>task.reconciliationBlockers())),
   route("GET", "/api/task-runs/:id", managedTask((task,{params})=>task.inspect(params[0]!))),
+  route("POST", "/api/task-runs/:id/reconcile", managedTask((task,{params,body})=>task.reconcile(params[0]!,body))),
   route("POST", "/api/task-runs/:id/start", managedTask((task,{params,body,signal})=>task.start(params[0]!,body,signal))),
   route("POST", "/api/task-runs/:id/cancel", managedTask((task,{params,body})=>{
     if(Object.keys(body).length)throw new HttpError(400,"Cancel takes no other fields.");
