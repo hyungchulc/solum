@@ -190,10 +190,28 @@ describe("ICS calendar feed parser", () => {
       `BEGIN:VEVENT`, "UID:long-tzid", `DTSTART;TZID=${'Z'.repeat(201)}:20260101T090000`, "SUMMARY:Bad", "END:VEVENT",
       "BEGIN:VEVENT", "UID:bad-duration", "DTSTART:20260101T090000Z", "DURATION:1H", "SUMMARY:Bad", "END:VEVENT",
       "BEGIN:VEVENT", "UID:negative-duration", "DTSTART:20260101T090000Z", "DURATION:-PT1H", "SUMMARY:Bad", "END:VEVENT",
+      "BEGIN:VEVENT", "UID:empty-duration", "DTSTART:20260101T090000Z", "DURATION:P", "SUMMARY:Bad", "END:VEVENT",
+      "BEGIN:VEVENT", "UID:empty-time-duration", "DTSTART:20260101T090000Z", "DURATION:PT", "SUMMARY:Bad", "END:VEVENT",
+      "BEGIN:VEVENT", "UID:zero-day-duration", "DTSTART:20260101T090000Z", "DURATION:P0D", "SUMMARY:Bad", "END:VEVENT",
+      "BEGIN:VEVENT", "UID:zero-second-duration", "DTSTART:20260101T090000Z", "DURATION:PT0S", "SUMMARY:Bad", "END:VEVENT",
+      "BEGIN:VEVENT", "UID:dangling-t-duration", "DTSTART:20260101T090000Z", "DURATION:P1DT", "SUMMARY:Bad", "END:VEVENT",
     ]);
     const parsed = parseIcs(ics);
-    expect(parsed.skippedEvents).toBe(10);
+    expect(parsed.skippedEvents).toBe(15);
     expect(parsed.events.map((event) => event.uid)).toEqual(["feb29-leap"]);
+  });
+
+  it("rejects malformed, bare or duplicated parameters on event properties", () => {
+    const ics = calendar([
+      "BEGIN:VEVENT", "UID:dup-param", "DTSTART;VALUE=DATE;VALUE=DATE-TIME:20260101", "SUMMARY:Bad", "END:VEVENT",
+      "BEGIN:VEVENT", "UID:bare-param", "DTSTART;VALUE:20260101T090000Z", "SUMMARY:Bad", "END:VEVENT",
+      "BEGIN:VEVENT", "UID:empty-param", "DTSTART;TZID=:20260101T090000", "SUMMARY:Bad", "END:VEVENT",
+      "BEGIN:VEVENT", "UID:dup-summary-param", "DTSTART:20260101T090000Z", "SUMMARY;LANGUAGE=en;LANGUAGE=fr:Hi", "END:VEVENT",
+      "BEGIN:VEVENT", "UID:good", "DTSTART;TZID=Europe/Stockholm:20260101T090000", "SUMMARY;LANGUAGE=en:Hi", "END:VEVENT",
+    ]);
+    const parsed = parseIcs(ics);
+    expect(parsed.skippedEvents).toBe(4);
+    expect(parsed.events.map((event) => event.uid)).toEqual(["good"]);
   });
 
   it("skips duplicate single properties, DTEND with DURATION, an end before the start and kind mismatches", () => {
@@ -203,11 +221,14 @@ describe("ICS calendar feed parser", () => {
       "BEGIN:VEVENT", "UID:both", "DTSTART:20261229T090000Z", "DTEND:20261229T100000Z", "DURATION:PT1H", "SUMMARY:Both", "END:VEVENT",
       "BEGIN:VEVENT", "UID:backwards", "DTSTART:20261229T100000Z", "DTEND:20261229T090000Z", "SUMMARY:Backwards", "END:VEVENT",
       "BEGIN:VEVENT", "UID:mixed-kind", "DTSTART:20261229T090000Z", "DTEND;VALUE=DATE:20261230", "SUMMARY:Mixed", "END:VEVENT",
+      "BEGIN:VEVENT", "UID:equal-end", "DTSTART:20261229T090000Z", "DTEND:20261229T090000Z", "SUMMARY:Equal end", "END:VEVENT",
+      "BEGIN:VEVENT", "UID:all-day-hour-duration", "DTSTART;VALUE=DATE:20261229", "DURATION:PT1H", "SUMMARY:All day with hours", "END:VEVENT",
+      "BEGIN:VEVENT", "UID:all-day-day-duration", "DTSTART;VALUE=DATE:20261229", "DURATION:P1D", "SUMMARY:All day", "END:VEVENT",
       "BEGIN:VEVENT", "UID:good", "DTSTART:20261229T090000Z", "DTEND:20261229T100000Z", "SUMMARY:Good", "END:VEVENT",
     ]);
     const parsed = parseIcs(ics);
-    expect(parsed.skippedEvents).toBe(5);
-    expect(parsed.events.map((event) => event.uid)).toEqual(["good"]);
+    expect(parsed.skippedEvents).toBe(7);
+    expect(parsed.events.map((event) => event.uid)).toEqual(["all-day-day-duration", "good"]);
   });
 
   it("skips an event with a malformed or mismatched RECURRENCE-ID or an invalid SEQUENCE instead of losing its identity", () => {
@@ -223,6 +244,32 @@ describe("ICS calendar feed parser", () => {
     expect(parsed.skippedEvents).toBe(4);
     expect(parsed.events.map((event) => event.uid)).toEqual(["master", "zero"]);
     expect(parsed.events[1]!.sequence).toBe(0);
+  });
+
+  it("keeps UID whitespace and case as part of the identity instead of trimming distinct IDs together", () => {
+    const ics = calendar([
+      "BEGIN:VEVENT", "UID:a", "DTSTART:20261229T090000Z", "END:VEVENT",
+      "BEGIN:VEVENT", "UID: a", "DTSTART:20261229T090000Z", "END:VEVENT",
+      "BEGIN:VEVENT", "UID:A", "DTSTART:20261229T090000Z", "END:VEVENT",
+      "BEGIN:VEVENT", "UID:   ", "DTSTART:20261229T090000Z", "END:VEVENT",
+    ]);
+    const parsed = parseIcs(ics);
+    expect(parsed.skippedEvents).toBe(1);
+    expect(parsed.events.map((event) => event.uid)).toEqual(["a", " a", "A"]);
+  });
+
+  it("rejects an override without a UID and preserves or rejects the RECURRENCE-ID RANGE", () => {
+    const ics = calendar([
+      "BEGIN:VEVENT", "UID:weekly", "DTSTART:20261201T090000Z", "RRULE:FREQ=WEEKLY", "SUMMARY:Weekly", "END:VEVENT",
+      "BEGIN:VEVENT", "DTSTART:20261229T090000Z", "RECURRENCE-ID:20261229T090000Z", "SUMMARY:No uid", "END:VEVENT",
+      "BEGIN:VEVENT", "UID:weekly", "DTSTART:20261229T100000Z", "RECURRENCE-ID;RANGE=THISANDFUTURE:20261229T090000Z", "SUMMARY:Moved from now on", "END:VEVENT",
+      "BEGIN:VEVENT", "UID:weekly", "DTSTART:20261229T110000Z", "RECURRENCE-ID;RANGE=BOGUS:20261229T090000Z", "SUMMARY:Bad range", "END:VEVENT",
+    ]);
+    const parsed = parseIcs(ics);
+    expect(parsed.skippedEvents).toBe(2);
+    expect(parsed.events.map((event) => event.uid)).toEqual(["weekly", "weekly"]);
+    expect(parsed.events[1]!.recurrenceRange).toBe("THISANDFUTURE");
+    expect(parsed.events[1]!.recurrenceId).toEqual({ value: "2026-12-29T09:00:00", kind: "date-time", utc: true });
   });
 
   it("rejects an overlong UID instead of shortening it into a collision, and keeps long distinct UIDs whole", () => {

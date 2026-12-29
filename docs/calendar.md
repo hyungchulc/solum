@@ -15,14 +15,18 @@ CalDAV and read-only ICS subscriptions. This page describes what exists today.
   mixed into the event. A date must exist on the calendar (no 30 February), `VALUE` must agree with the written value
   (`VALUE=DATE` date-only, `VALUE=DATE-TIME` with a time; another `VALUE` is refused), and a `TZID` is refused on a
   date or on a UTC value.
-- **Fields kept**: UID (never shortened; over 1000 characters is malformed), summary, description, location, URL,
-  start, end, all-day, duration (as written when there is no `DTEND`), RRULE (as written), recurrence id, status,
-  sequence, organizer, attendees, transparency. The calendar name comes from `X-WR-CALNAME`.
+- **Fields kept**: UID (exactly as written — no trim, no shortening; leading/trailing spaces and case are part of the
+  identity; over 1000 characters or blank is malformed), summary, description, location, URL, start, end, all-day,
+  duration (as written when there is no `DTEND`), RRULE (as written), recurrence id, recurrence range
+  (`RANGE=THISANDFUTURE` recorded; occurrences are not expanded so it is not applied), status, sequence, organizer,
+  attendees, transparency. The calendar name comes from `X-WR-CALNAME`.
 - **Event rules**: properties that may appear once (UID, SUMMARY, DESCRIPTION, LOCATION, URL, DTSTART, DTEND, DURATION,
-  RRULE, RECURRENCE-ID, SEQUENCE, STATUS, ORGANIZER, TRANSP) are refused when repeated; `DTEND` and `DURATION` cannot
-  both be present; `DTEND` must have the same kind as `DTSTART` and cannot be before it in the same zone; `DURATION`
-  must be a positive RFC 5545 duration; `RECURRENCE-ID` must parse and match the kind of `DTSTART`; `SEQUENCE` must be
-  an integer from 0 to 2147483647.
+  RRULE, RECURRENCE-ID, SEQUENCE, STATUS, ORGANIZER, TRANSP) are refused when repeated; a bare, empty or duplicated
+  parameter on any event property makes the event malformed; `DTEND` and `DURATION` cannot both be present; `DTEND`
+  must have the same kind as `DTSTART` and must be strictly later in the same zone; `DURATION` must be a strictly
+  positive RFC 5545 duration (no `P`, `PT`, `P0D`, `PT0S`, `P1DT`, sign) and an all-day (`DATE`) start accepts only a
+  day or week duration; `RECURRENCE-ID` must parse, match the kind of `DTSTART`, belong to an event with a UID, and its
+  `RANGE`, if given, must be `THISANDFUTURE`; `SEQUENCE` must be an integer from 0 to 2147483647.
 - **Limits and errors**: text up to 5 MB; at most 5000 VEVENT starts (every `BEGIN:VEVENT` counts); long text fields
   are shortened (summary 2000, description 20 000, location 1000, URL 2000 characters). Structure is strict: the text
   must hold exactly one `VCALENDAR` with matching `BEGIN`/`END` pairs, a `VEVENT` must sit directly inside `VCALENDAR`

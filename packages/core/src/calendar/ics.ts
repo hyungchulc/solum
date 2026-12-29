@@ -31,6 +31,8 @@ export interface IcsEvent {
   recurrence?: string;
   /** RECURRENCE-ID as written when this event overrides one occurrence of a recurring event. */
   recurrenceId?: IcsDateTime;
+  /** The RANGE parameter of RECURRENCE-ID (`THISANDFUTURE`) as written. Occurrences are not expanded here, so it is recorded, not applied. */
+  recurrenceRange?: string;
   status?: string;
   sequence?: number;
   organizer?: string;
@@ -67,6 +69,8 @@ interface Prop {
   name: string;
   params: Record<string, string>;
   value: string;
+  /** Set when the property's parameters are malformed (a bare parameter, an empty value or a duplicated name). */
+  invalid?: boolean;
 }
 
 /** Replaces `\n`, `\,`, `\;` and `\\` in a TEXT value. */
@@ -113,13 +117,17 @@ function parseProperty(line: string): Prop | undefined {
   const [name, ...rawParams] = splitOutsideQuotes(split.left, ";");
   if (!name) return undefined;
   const params: Record<string, string> = Object.create(null);
+  let invalid = false;
   for (const raw of rawParams) {
     const eq = raw.indexOf("=");
-    if (eq <= 0) continue;
+    if (eq <= 0) { invalid = true; continue; }
     const key = raw.slice(0, eq).trim().toUpperCase();
-    params[key] = unquote(raw.slice(eq + 1));
+    if (!key || Object.hasOwn(params, key)) { invalid = true; continue; }
+    const value = unquote(raw.slice(eq + 1));
+    if (value === "") { invalid = true; continue; }
+    params[key] = value;
   }
-  return { name: name.trim().toUpperCase(), params, value: split.value };
+  return { name: name.trim().toUpperCase(), params, value: split.value, ...(invalid && { invalid: true }) };
 }
 
 /** RFC 5545 §3.1: a CRLF (or LF) followed by one space or tab continues the previous line. */
@@ -137,7 +145,23 @@ function unfoldLines(text: string): string[] {
 }
 
 const DATE_VALUE = /^(\d{4})(\d{2})(\d{2})(?:T(\d{2})(\d{2})(\d{2})(Z)?)?$/;
-const DURATION_VALUE = /^P(?:(?:\d+W)|(?:(?:\d+D)?(?:T(?:\d+H)?(?:\d+M)?(?:\d+S)?)?))$/;
+
+/** RFC 5545 dur-value: a positive number of weeks, or of days with optional whole hours, minutes and seconds. Zero and malformed values are refused. */
+function isPositiveDuration(value: string): boolean {
+  if (/^P[+-]/.test(value) || value.startsWith("-") || value.startsWith("+")) return false;
+  const weeks = /^P(\d+)W$/.exec(value);
+  if (weeks) return Number(weeks[1]) > 0;
+  const match = /^P(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)?$/.exec(value);
+  if (!match) return false;
+  const [, days, hours, minutes, seconds] = match;
+  if (days === undefined && hours === undefined && minutes === undefined && seconds === undefined) return false;
+  if (value.includes("T") && hours === undefined && minutes === undefined && seconds === undefined) return false;
+  return [days, hours, minutes, seconds].some((part) => part !== undefined && Number(part) > 0);
+}
+
+function hasTimePart(duration: string): boolean {
+  return duration.includes("T");
+}
 
 function isLeapYear(year: number): boolean {
   return year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
@@ -196,6 +220,8 @@ function buildEvent(props: Record<string, Prop[]>): IcsEvent | undefined {
   for (const name of SINGLETONS) {
     if ((props[name]?.length ?? 0) > 1) return undefined;
   }
+  // A property with a bare, empty or duplicated parameter makes the event malformed; it is never silently dropped.
+  if (Object.values(props).some((list) => list.some((prop) => prop.invalid))) return undefined;
   const first = (name: string) => props[name]?.[0];
   const textOf = (name: string, max: number) => {
     const prop = first(name);
@@ -209,8 +235,9 @@ function buildEvent(props: Record<string, Prop[]>): IcsEvent | undefined {
 
   let uid: string | undefined;
   if (first("UID")) {
-    const rawUid = unescapeText(first("UID")!.value.trim());
-    if (!rawUid || rawUid.length > MAX_UID) return undefined;
+    // UID is kept exactly as written (no trim, no shortening): leading or trailing spaces are part of the identity.
+    const rawUid = unescapeText(first("UID")!.value);
+    if (!rawUid.trim() || rawUid.length > MAX_UID || /[\x00-\x1f\x7f]/.test(rawUid)) return undefined;
     uid = rawUid;
   }
 
@@ -221,18 +248,31 @@ function buildEvent(props: Record<string, Prop[]>): IcsEvent | undefined {
   if (dtend && !end) return undefined;
   if (end) {
     if (end.kind !== start.kind) return undefined;
-    if (sameComparableZone(start, end) && end.value < start.value) return undefined;
+    // An explicit end must be later than the start in a comparable zone (equal is not a span).
+    if (sameComparableZone(start, end) && end.value <= start.value) return undefined;
   }
   let duration: string | undefined;
   if (durationProp) {
     const value = durationProp.value.trim();
-    if (!DURATION_VALUE.test(value)) return undefined;
+    if (!isPositiveDuration(value)) return undefined;
+    // A DATE start (all-day) takes a day or week duration only, never hours or minutes.
+    if (start.kind === "date" && hasTimePart(value)) return undefined;
     duration = value;
   }
 
   const repeated = first("RECURRENCE-ID");
   const recurrenceId = repeated ? parseDateTime(repeated) : undefined;
-  if (repeated && (!recurrenceId || recurrenceId.kind !== start.kind)) return undefined;
+  if (repeated) {
+    if (!recurrenceId || recurrenceId.kind !== start.kind) return undefined;
+    // An override belongs to a recurring master by UID; without a UID it cannot be attached to anything.
+    if (uid === undefined) return undefined;
+  }
+  let recurrenceRange: string | undefined;
+  if (recurrenceId && repeated?.params.RANGE !== undefined) {
+    const range = repeated.params.RANGE.toUpperCase();
+    if (range !== "THISANDFUTURE") return undefined;
+    recurrenceRange = range;
+  }
 
   const sequenceProp = first("SEQUENCE");
   let sequence: number | undefined;
@@ -264,6 +304,7 @@ function buildEvent(props: Record<string, Prop[]>): IcsEvent | undefined {
     ...(duration !== undefined && { duration }),
     ...(recurrence && { recurrence }),
     ...(recurrenceId && { recurrenceId }),
+    ...(recurrenceRange && { recurrenceRange }),
     ...(status && { status }),
     ...(sequence !== undefined && { sequence }),
     ...(organizer && { organizer }),
