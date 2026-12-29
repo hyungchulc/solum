@@ -69,7 +69,9 @@ export function claudeLimits(events: Json[], now: Date): LimitReading[] {
   if (name) add({ window: CLAUDE_NAMES[name.toLowerCase()]!, reached: true });
   const readings = [...found.values()];
   // A limit that Solum has no name for is one all the same, and no later event is known to be about it.
-  const unnamed = events.some(({ type, rate_limit_info: info }) => type === "rate_limit_event" && info?.status === "rejected" && !isWindow(info.rateLimitType));
+  const refused = (window: unknown, part: unknown) => !isWindow(window) && (part as Json | null)?.status === "rejected";
+  const unnamed = events.some(({ type, rate_limit_info: info }) => type === "rate_limit_event" && info && typeof info === "object"
+    && (refused(info.rateLimitType, info) || Object.entries((info as Json).unifiedWindows ?? {}).some(([window, part]) => refused(window, part))));
   return unnamed && !hitLimit(readings) ? [...readings, { reached: true }] : readings;
 }
 

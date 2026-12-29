@@ -64,6 +64,12 @@ describe("what Claude reports", () => {
     // Solum does not know this window, so it cannot tell what takes the limit back either. Only an answer does.
     expect(claudeLimits([refused, event({ rateLimitType: "seven_day_new", status: "allowed" })], noon)).toEqual([{ reached: true }]);
     expect(afterAnswer(claudeLimits([refused, { type: "result", is_error: false, result: "Hi" }], noon))).toEqual([]);
+    // The same when it stands among the windows of an event that allows another one, also a later one.
+    const nested = event({ rateLimitType: "seven_day", status: "allowed", unifiedWindows: { seven_day_new: { status: "rejected", utilization: 1 }, five_hour: { status: "allowed" } } });
+    for (const events of [[nested], [nested, event({ rateLimitType: "five_hour", status: "allowed" })], [event({ status: "allowed", unifiedWindows: { seven_day_new: { status: "rejected" } } })]]) {
+      expect(claudeLimits(events, noon).filter(({ reached }) => reached)).toEqual([{ reached: true }]);
+      expect(afterAnswer(claudeLimits([...events, { type: "result", is_error: false, result: "Hi" }], noon)).some(({ reached }) => reached)).toBe(false);
+    }
   });
 
   it("goes by the last word on each window, and marks one that has started over meanwhile", () => {
