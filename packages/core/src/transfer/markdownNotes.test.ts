@@ -1,7 +1,7 @@
 import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { OneDb } from "../db/oneDb.js";
 import { setPartOf } from "../db/recordLinks.js";
 import { RecordTrash } from "../db/recordTrash.js";
@@ -363,17 +363,23 @@ describe("importing into a memory", () => {
     expect((await memory.read("04-stm/imported/Meeting notes.md")).content).toBe("# Mine\n");
   });
 
+  it("writes what waits once for all notes, not once more for each", async () => {
+    const root = await put("many", Object.fromEntries(Array.from({ length: 40 }, (_, i) => [`Note ${i}.md`, `Text ${i}`])));
+    const save = vi.spyOn(memory as unknown as { save(path: string): Promise<void> }, "save");
+    expect(await bring(root, PAGES)).toMatchObject({ created: 0, proposed: 40, failed: [] });
+    expect(save.mock.calls.filter(([file]) => file === ".solum-meta/state.json")).toHaveLength(1);
+    expect((await memory.status()).pendingProposals).toBe(40);
+  });
+
   it("goes only into the memory and the pages that the preview was for", async () => {
     const root = await vault(), seen = await preview(root, PAGES);
     await expect(importNotes({ ...target(), instance: "b" }, { path: root }, PAGES, seen.receipt)).rejects.toThrow(StaleImportError);
     // A page that appears right after the plan stays, and the rest goes on.
-    const propose = memory.proposeWrite.bind(memory), page = path.join(memory.rootDir, "04-stm/imported/Meeting notes.md");
-    memory.proposeWrite = async (input) => {
-      if (input.path.endsWith("Meeting notes.md")) {
-        await mkdir(path.dirname(page), { recursive: true });
-        await writeFile(page, "Theirs");
-      }
-      return propose(input);
+    const propose = memory.proposeAll.bind(memory), page = path.join(memory.rootDir, "04-stm/imported/Meeting notes.md");
+    memory.proposeAll = async (inputs) => {
+      await mkdir(path.dirname(page), { recursive: true });
+      await writeFile(page, "Theirs");
+      return propose(inputs);
     };
     expect(await importNotes(target(), { path: root }, PAGES, seen.receipt)).toEqual({
       created: 0, proposed: 1, failed: [{ source: "Meeting notes.md", reason: { key: "There is a page at {path} by now.", params: { path: "04-stm/imported/Meeting notes.md" } } }],

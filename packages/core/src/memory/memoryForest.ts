@@ -321,21 +321,7 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
 
   async proposeWrite(input: WriteInput): Promise<MemoryProposal> {
     return this.exclusive(async () => {
-      if (this.checkPage(input.path) !== input.layer) throw new Error("Path and memory layer do not match");
-      const state = await this.state();
-      const { seen, ...rest } = input;
-      const before = await this.load(input.path);
-      if (seen === undefined) {
-        if (state.revision !== input.baseRevision) throw told(Error, "Stale baseRevision");
-      } else if (hash(before) !== seen) {
-        throw told(StalePageError, "This page was changed elsewhere while it was open here. Nothing was saved.", undefined, before);
-      }
-      const proposal: MemoryProposal = {
-        ...rest, baseRevision: state.revision, mode: input.mode ?? "append", id: randomUUID(), system: this.kind,
-        status: "pending", createdAt: new Date().toISOString(),
-      };
-      state.baseHashes[proposal.id] = hash(before);
-      state.proposals.push(proposal);
+      const state = await this.state(), proposal = await this.propose(state, input);
       if ((input.layer === "stm" || input.layer === "daily") && trustedWrite(input.provenance)) {
         await this.commit(state, proposal, input.authorModel, input.provenance);
       } else {
@@ -343,6 +329,34 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
       }
       return proposal;
     });
+  }
+
+  async proposeAll(inputs: WriteInput[]): Promise<(MemoryProposal | Error)[]> {
+    return this.exclusive(async () => {
+      const state = await this.state(), results: (MemoryProposal | Error)[] = [];
+      for (const input of inputs) results.push(await this.propose(state, input).catch((error: Error) => error));
+      await this.keep(state);
+      return results;
+    });
+  }
+
+  /** Puts it into the state, which the caller keeps. */
+  private async propose(state: State, input: WriteInput): Promise<MemoryProposal> {
+    if (this.checkPage(input.path) !== input.layer) throw new Error("Path and memory layer do not match");
+    const { seen, ...rest } = input;
+    const before = await this.load(input.path);
+    if (seen === undefined) {
+      if (state.revision !== input.baseRevision) throw told(Error, "Stale baseRevision");
+    } else if (hash(before) !== seen) {
+      throw told(StalePageError, "This page was changed elsewhere while it was open here. Nothing was saved.", undefined, before);
+    }
+    const proposal: MemoryProposal = {
+      ...rest, baseRevision: state.revision, mode: input.mode ?? "append", id: randomUUID(), system: this.kind,
+      status: "pending", createdAt: new Date().toISOString(),
+    };
+    state.baseHashes[proposal.id] = hash(before);
+    state.proposals.push(proposal);
+    return proposal;
   }
 
   async commitWrite(proposalId: string, actor: string, provenance: ProvenanceTag, approval: MemoryApproval = {}) {
