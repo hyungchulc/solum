@@ -3520,11 +3520,6 @@ export const en = {
   "The Grok executable changed after compatibility was checked. Solum did not send your request.": "The Grok executable changed after compatibility was checked. Solum did not send your request.",
   "Check compatibility and sign-in": "Check compatibility and sign-in",
   "{model} may search the web when the selected model decides it is needed. Your notes, files and earlier answers are not part of the search.": "{model} may search the web when the selected model decides it is needed. Your notes, files and earlier answers are not part of the search.",
-  "Solum looks for official command-line tools on this computer. It asks each one whether it is signed in, and chooses that one for you. You can change it. It never reads a CLI token or signs in for you. A sign-in check does not prove that a model will answer.": "Solum looks for official command-line tools on this computer. It asks each one whether it is signed in, and chooses that one for you. You can change it. It never reads a CLI token or signs in for you. A sign-in check does not prove that a model will answer.",
-  "No AI on this computer is signed in yet. Sign in to one, then press “Check again”.": "No AI on this computer is signed in yet. Sign in to one, then press “Check again”.",
-  "What Solum filters": "What Solum filters",
-  "Permissions of this computer": "Permissions of this computer",
-  "The computer asks for each one when you first use what needs it, such as the microphone when you record. Solum shows what this window can tell.": "The computer asks for each one when you first use what needs it, such as the microphone when you record. Solum shows what this window can tell.",
   "Use settings default": "Use settings default",
 } as const
 export type MessageKey = keyof typeof en

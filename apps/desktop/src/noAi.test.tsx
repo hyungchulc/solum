@@ -1,12 +1,12 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { DEFAULT_SOLUM_SETTINGS } from '../../../packages/core/src/settings/settings'
 import { NO_AI_TEXTS } from '../../../packages/core/src/models/noAi'
 import type { Bootstrap } from './api'
 import { ChatAnswer } from './components/ChatAnswer'
 import { HomeView } from './components/HomeView'
-import { mockHome } from './homeTestFixture'
+import { homeConversationFixture, homeTurnFixture, mockHome } from './homeTestFixture'
 import { initializeI18n } from './i18n'
 
 const OLD = 'No language model was used. Solum Local cannot choose search tools or reason over workspace sources. Select an available model to ask the assistant.'
@@ -14,22 +14,14 @@ const local = { id: 'solum-local', name: 'Solum Local', kind: 'local', available
 const claude = { id: 'claude', name: 'Claude', kind: 'cli', available: true, note: '' } as Bootstrap['models'][number]
 afterEach(() => { cleanup(); vi.restoreAllMocks(); act(() => initializeI18n().setPreference('en')) })
 
-function home(models: Bootstrap['models'], openSetup?: () => void) {
-  const canonical = mockHome('key')
+/** `asked` is a question that nobody could answer. */
+function home(models: Bootstrap['models'], openSetup?: () => void, asked?: string) {
+  mockHome('key', asked ? { conversation: homeConversationFixture(), turns: [homeTurnFixture(asked, { reply: NO_AI_TEXTS.none, modelUsed: 'solum-local' })] } : {})
   render(<HomeView data={{ settings: DEFAULT_SOLUM_SETTINGS, workspaceKey: 'key', models, conversations: [], evaluatedDashboards: [], records: [] } as unknown as Bootstrap}
     refresh={async () => {}} visible picked="" defaultModel="solum-local" selectModel={() => {}} openSetup={openSetup}/>)
-  return canonical
 }
 const composer = () => screen.getByRole('textbox') as HTMLTextAreaElement
 const connect = () => screen.queryAllByRole('button', { name: 'Connect an AI' })
-async function ask(canonical: ReturnType<typeof mockHome>, message: string, reply: string) {
-  canonical.ask.mockImplementationOnce(async req => canonical.accept(req, { reply, modelUsed: 'solum-local', contextSnippets: [] } as never))
-  await waitFor(() => expect(composer().disabled).toBe(false))
-  fireEvent.change(composer(), { target: { value: message } })
-  await waitFor(() => expect(screen.getByRole('button', { name: 'Send message' })).toHaveProperty('disabled', false))
-  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Send message' })) })
-}
-
 describe('Home without an AI', () => {
   it('says what is missing before the first question, with a button that connects one', async () => {
     const openSetup = vi.fn()
@@ -41,8 +33,8 @@ describe('Home without an AI', () => {
   })
 
   it('says it once after a question, and puts the question back to be sent again', async () => {
-    const openSetup = vi.fn(), canonical = home([local], openSetup)
-    await ask(canonical, 'What is due on Friday?', NO_AI_TEXTS.none)
+    const openSetup = vi.fn()
+    home([local], openSetup, 'What is due on Friday?')
     expect(await screen.findByText(NO_AI_TEXTS.none)).toBeTruthy()
     expect(screen.getAllByText(NO_AI_TEXTS.none, { exact: false })).toHaveLength(1)
     expect(connect()).toHaveLength(1)
@@ -53,8 +45,8 @@ describe('Home without an AI', () => {
   })
 
   it('keeps what was written meanwhile', async () => {
-    const canonical = home([local], () => {})
-    await ask(canonical, 'First', NO_AI_TEXTS.none)
+    home([local], () => {}, 'First')
+    await screen.findByText(NO_AI_TEXTS.none)
     fireEvent.change(composer(), { target: { value: 'Second' } })
     await act(async () => { fireEvent.click(connect()[0]) })
     expect(composer().value).toBe('Second')

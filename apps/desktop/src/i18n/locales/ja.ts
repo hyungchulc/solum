@@ -3522,10 +3522,5 @@ export const ja = {
   "The Grok executable changed after compatibility was checked. Solum did not send your request.": "互換性の確認後に Grok の実行ファイルが変更されました。Solum はリクエストを送信しませんでした。",
   "Check compatibility and sign-in": "互換性とサインインを確認",
   "{model} may search the web when the selected model decides it is needed. Your notes, files and earlier answers are not part of the search.": "選択したモデルが必要と判断した場合、{model} はウェブを検索できます。ノート、ファイル、以前の回答は検索に含まれません。",
-  "Solum looks for official command-line tools on this computer. It asks each one whether it is signed in, and chooses that one for you. You can change it. It never reads a CLI token or signs in for you. A sign-in check does not prove that a model will answer.": "Solum はこのコンピュータの公式コマンドラインツールを探します。サインインしているかをそれぞれに確認し、サインイン済みのものを先に選んでおきます。変更もできます。CLI トークンを読んだり、代わりにサインインしたりはしません。サインインの確認は、モデルが答えることの証明ではありません。",
-  "No AI on this computer is signed in yet. Sign in to one, then press “Check again”.": "このコンピュータには、サインイン済みの AI がまだありません。どれかにサインインしてから「もう一度確認」を押してください。",
-  "What Solum filters": "Solum が取り除くもの",
-  "Permissions of this computer": "このコンピュータの権限",
-  "The computer asks for each one when you first use what needs it, such as the microphone when you record. Solum shows what this window can tell.": "権限は、それが必要な機能を初めて使うときにコンピュータが尋ねます。たとえばマイクは録音のときです。Solum は、このウィンドウで分かることだけを表示します。",
   "Use settings default": "設定の既定モデルを使う",
 } satisfies Record<MessageKey, string>

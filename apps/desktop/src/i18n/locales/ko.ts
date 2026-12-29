@@ -3522,10 +3522,5 @@ export const ko = {
   "The Grok executable changed after compatibility was checked. Solum did not send your request.": "호환성을 확인한 뒤 Grok 실행 파일이 변경되었습니다. Solum은 요청을 보내지 않았습니다.",
   "Check compatibility and sign-in": "호환성 및 로그인 확인",
   "{model} may search the web when the selected model decides it is needed. Your notes, files and earlier answers are not part of the search.": "선택한 모델이 필요하다고 판단하면 {model}이 웹을 검색할 수 있습니다. 메모, 파일 및 이전 답변은 검색에 포함되지 않습니다.",
-  "Solum looks for official command-line tools on this computer. It asks each one whether it is signed in, and chooses that one for you. You can change it. It never reads a CLI token or signs in for you. A sign-in check does not prove that a model will answer.": "Solum은 이 컴퓨터의 공식 명령줄 도구를 찾습니다. 로그인되어 있는지 각각 확인하고, 로그인된 것을 미리 골라 둡니다. 다른 것으로 바꿀 수 있습니다. CLI 토큰을 읽거나 대신 로그인하지 않습니다. 로그인이 확인되어도 모델이 답한다는 보장은 아닙니다.",
-  "No AI on this computer is signed in yet. Sign in to one, then press “Check again”.": "이 컴퓨터에 아직 로그인된 AI가 없습니다. 하나에 로그인한 뒤 ‘다시 확인’을 누르세요.",
-  "What Solum filters": "Solum이 걸러 내는 것",
-  "Permissions of this computer": "이 컴퓨터의 권한",
-  "The computer asks for each one when you first use what needs it, such as the microphone when you record. Solum shows what this window can tell.": "권한은 필요한 기능을 처음 쓸 때 컴퓨터가 묻습니다. 예를 들어 마이크는 녹음할 때 묻습니다. Solum은 이 창에서 알 수 있는 것만 보여 줍니다.",
   "Use settings default": "설정의 기본 모델 사용",
 } satisfies Record<MessageKey, string>
