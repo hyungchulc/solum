@@ -65,19 +65,24 @@ export function keychainAccount(workspaceDir: string, folder: string, name: stri
   return account;
 }
 
+/** One item this vault wrote: when, and the explicit keychain path it went to. */
+interface JournalItem { createdAt: number; keychain: string }
+
 const badItem = () => new Error("The item in the macOS keychain is not one that Solum saved.");
 
 /**
  * Generic-password items in the user's default keychain, which Solum asks macOS once with `default-keychain -d user`
- * (normally the login keychain) and then passes explicitly to every find, add and delete command. Neither the default
- * keychain nor the search list is changed. A value is stored as printable text (`v1:` + the value when it is printable
+ * (normally the login keychain) and then passes explicitly to every find, add and delete command; items already in the
+ * index use the explicit keychain path recorded with them instead of the current default. Neither the default keychain
+ * nor the search list is changed. A value is stored as printable text (`v1:` + the value when it is printable
  * ASCII, otherwise `v2:` + canonical base64) so `find-generic-password -w` prints it back unchanged. Writes and deletes
  * go through `security -i` on stdin with the stored text hex-encoded (`-X`), so a secret never appears in process
  * arguments, and a save is read back to confirm it.
  *
- * A small index file in the workspace (`<workspace>/.solum-keychain/<folder>.json`) lists only the keychain item names
- * this vault wrote and when, never a secret value. The name is written before the keychain write, so an item left by a
- * crash between the keychain and the database can be found and removed by `tidy` without reading any other keychain item.
+ * A small index file in the workspace (`<workspace>/.solum-keychain/<folder>.json`) lists only the keychain item names,
+ * when and which explicit keychain path each was written to, never a secret value. The name is written before the keychain
+ * write, so an item left by a crash between the keychain and the database can be found and removed by `tidy` without
+ * reading any other keychain item. Each item stays bound to its recorded keychain if the user later changes the default.
  */
 export class KeychainVault implements SecretVault {
   private readonly scope: string;
@@ -96,8 +101,8 @@ export class KeychainVault implements SecretVault {
     return keychainAccount(this.workspaceDir, this.folder, name);
   }
 
-  /** The user's default keychain, used explicitly for reads, writes and deletes alike. */
-  private keychain(): string {
+  /** The user's default keychain now, asked once and used explicitly for new items. */
+  private defaultKeychain(): string {
     if (this.path === undefined) {
       const result = this.run(["default-keychain", "-d", "user"]);
       const match = result.status === 0 ? /"([^"]+)"/.exec(result.stdout) : null;
@@ -112,8 +117,8 @@ export class KeychainVault implements SecretVault {
     return join(this.workspaceDir, ".solum-keychain", `${safe}.json`);
   }
 
-  /** Item names and times of this scope, or undefined when the index is unreadable (so nothing is written over or removed). */
-  private readJournal(): Record<string, number> | undefined {
+  /** Item names, times and explicit keychain paths of this scope, or undefined when the index is unreadable (so nothing is written over or removed). */
+  private readJournal(): Record<string, JournalItem> | undefined {
     let text: string;
     try {
       text = readFileSync(this.journalFile(), "utf8");
@@ -123,10 +128,13 @@ export class KeychainVault implements SecretVault {
     try {
       const parsed = JSON.parse(text) as unknown;
       if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return undefined;
-      const items: Record<string, number> = {};
-      for (const [account, createdAt] of Object.entries(parsed as Record<string, unknown>)) {
-        if (typeof createdAt !== "number" || !Number.isFinite(createdAt) || !account.startsWith(this.scope + "-") || !/^[a-z0-9]{24}-[A-Za-z0-9_.-]+$/.test(account)) return undefined;
-        items[account] = createdAt;
+      const items: Record<string, JournalItem> = {};
+      for (const [account, value] of Object.entries(parsed as Record<string, unknown>)) {
+        if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;
+        const { createdAt, keychain } = value as Partial<JournalItem>;
+        if (typeof createdAt !== "number" || !Number.isFinite(createdAt) || typeof keychain !== "string" || !keychain || /[\r\n"]|\\/.test(keychain)
+          || !account.startsWith(this.scope + "-") || !/^[a-z0-9]{24}-[A-Za-z0-9_.-]+$/.test(account)) return undefined;
+        items[account] = { createdAt, keychain };
       }
       return items;
     } catch {
@@ -134,7 +142,7 @@ export class KeychainVault implements SecretVault {
     }
   }
 
-  private writeJournal(items: Record<string, number>) {
+  private writeJournal(items: Record<string, JournalItem>) {
     const directory = dirname(this.journalFile());
     mkdirSync(directory, { recursive: true, mode: 0o700 });
     const temporary = `${this.journalFile()}.${process.pid}.new`;
@@ -147,8 +155,15 @@ export class KeychainVault implements SecretVault {
     }
   }
 
+  /** Where an item lives: the keychain recorded with it, so changing the default keychain never hides or forgets it. */
+  private whereOf(account: string): string {
+    const recorded = this.readJournal()?.[account]?.keychain;
+    return recorded ?? this.defaultKeychain();
+  }
+
   get(name: string): string | undefined {
-    const result = this.run(["find-generic-password", "-s", SERVICE, "-a", this.account(name), "-w", this.keychain()]);
+    const account = this.account(name);
+    const result = this.run(["find-generic-password", "-s", SERVICE, "-a", account, "-w", this.whereOf(account)]);
     if (result.status === 44) return undefined;
     if (result.status !== 0) throw new Error("The saved password cannot be read from the macOS keychain.");
     const stored = result.stdout.replace(/\r?\n$/, "");
@@ -175,14 +190,15 @@ export class KeychainVault implements SecretVault {
     const encoded = /^[\x20-\x7e]*$/.test(value) ? "v1:" + value : "v2:" + Buffer.from(value, "utf8").toString("base64");
     // The hex form doubles the text; reject what cannot fit even in a short keychain path before asking macOS anything.
     if (Buffer.byteLength(encoded, "utf8") * 2 + 256 >= MAX_LINE) throw new Error("This password is too long to store in the macOS keychain.");
-    const keychain = this.keychain();
+    const journal = this.readJournal();
+    if (journal === undefined) throw new Error("The keychain index cannot be read.");
+    const existing = journal[account];
+    const keychain = existing?.keychain ?? this.defaultKeychain();
     const hex = Buffer.from(encoded, "utf8").toString("hex");
     const line = `add-generic-password -U -s "${SERVICE}" -a "${account}" -X ${hex} "${keychain}"\n`;
     if (Buffer.byteLength(line) >= MAX_LINE) throw new Error("This password is too long to store in the macOS keychain.");
-    // Remember the item name before writing it, so a crash before the database row is saved leaves it findable.
-    const journal = this.readJournal();
-    if (journal === undefined) throw new Error("The keychain index cannot be read.");
-    journal[account] = journal[account] ?? this.now();
+    // Remember the item's keychain and name before writing it, so a crash before the database row is saved leaves it findable.
+    journal[account] = { createdAt: existing?.createdAt ?? this.now(), keychain };
     this.writeJournal(journal);
     const result = this.run(["-i"], line);
     if (result.status !== 0) throw new Error("The password could not be saved in the macOS keychain.");
@@ -191,9 +207,9 @@ export class KeychainVault implements SecretVault {
 
   delete(name: string): void {
     const account = this.account(name);
-    const result = this.run(["delete-generic-password", "-s", SERVICE, "-a", account, this.keychain()]);
-    if (result.status !== 0 && result.status !== 44) throw new Error("The saved password could not be removed from the macOS keychain.");
     const journal = this.readJournal();
+    const result = this.run(["delete-generic-password", "-s", SERVICE, "-a", account, journal?.[account]?.keychain ?? this.defaultKeychain()]);
+    if (result.status !== 0 && result.status !== 44) throw new Error("The saved password could not be removed from the macOS keychain.");
     if (journal !== undefined && account in journal) {
       delete journal[account];
       this.writeJournal(journal);
@@ -202,34 +218,30 @@ export class KeychainVault implements SecretVault {
 
   /**
    * Takes away items this vault wrote that are older than `cutoff` and not used, such as one left by a crash between
-   * the keychain write and the database write. Only names in this workspace/folder's index are tried; no other keychain
-   * item is listed or read. A failed removal stays in the index and is tried again at the next start.
+   * the keychain write and the database write. Only names in this workspace/folder's index are tried, each against the
+   * explicit keychain path it was written to; no other keychain item is listed or read. A failed removal stays in the
+   * index and is tried again at the next start.
    */
   tidy(used: readonly string[], cutoff: Date): void {
-    let journal: Record<string, number> | undefined;
-    try {
-      journal = this.readJournal();
-    } catch {
-      return;
-    }
+    const journal = this.readJournal();
     if (journal === undefined || Object.keys(journal).length === 0) return;
     const wanted = new Set(used.map((name) => {
       try { return this.account(name); } catch { return ""; }
     }));
-    const kept: Record<string, number> = {};
+    const kept: Record<string, JournalItem> = {};
     let removedAny = false;
-    for (const [account, createdAt] of Object.entries(journal)) {
-      if (wanted.has(account) || !account.startsWith(this.scope + "-") || createdAt >= cutoff.getTime()) {
-        kept[account] = createdAt;
+    for (const [account, item] of Object.entries(journal)) {
+      if (wanted.has(account) || !account.startsWith(this.scope + "-") || item.createdAt >= cutoff.getTime()) {
+        kept[account] = item;
         continue;
       }
       try {
-        const removed = this.run(["delete-generic-password", "-s", SERVICE, "-a", account, this.keychain()]);
+        const removed = this.run(["delete-generic-password", "-s", SERVICE, "-a", account, item.keychain]);
         if (removed.status === 0 || removed.status === 44) { removedAny = true; continue; }
       } catch {
         // Keychain locked or unreachable: keep the entry and try again next time.
       }
-      kept[account] = createdAt;
+      kept[account] = item;
     }
     if (removedAny) {
       try { this.writeJournal(kept); } catch { /* The next start repeats the delete; a missing item answers 44. */ }
