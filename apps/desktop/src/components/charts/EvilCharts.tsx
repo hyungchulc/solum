@@ -31,8 +31,8 @@ function ChartFrame({ label, table, children }: { label: string; table?: ReactNo
 
 /** The same numbers the chart draws, as a real table for keyboard and screen-reader users. */
 function ChartTable({ columns, rows }: { columns: string[]; rows: (string | number)[][] }) {
-  const { locale } = useI18n()
-  return <div className="table-wrap"><table>
+  const { locale, t } = useI18n()
+  return <div className="table-wrap" tabIndex={0} role="region" aria-label={t('View as table')}><table>
     <thead><tr>{columns.map(column => <th key={column}>{column}</th>)}</tr></thead>
     <tbody>{rows.map((row, index) => <tr key={index}>{row.map((cell, column) => <td key={column} className={typeof cell === 'number' ? 'tabular-nums' : undefined}>{typeof cell === 'number' ? formatNumber(locale, cell) : cell}</td>)}</tr>)}</tbody>
   </table></div>

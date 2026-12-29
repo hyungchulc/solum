@@ -15,6 +15,8 @@ describe('locked app shell scrolling', () => {
     expect(css).toMatch(/(?:^|\n)\s*body\s*\{[^}]*overscroll-behavior:\s*none/)
     expect(css).toMatch(/#root\s*\{[^}]*height:\s*100%/)
     expect(css).toMatch(/#root\s*\{[^}]*overflow:\s*hidden/)
+    expect(css).toMatch(/#root\s*\{[^}]*position:\s*fixed[^}]*inset:\s*0/)
+    for (const root of ['html','body','#root']) expect(css).toMatch(new RegExp('(?:^|\\n)\\s*'+root+'\\s*\\{[^}]*overflow:\\s*clip'))
   })
 
   it('locks the workspace shell to the viewport so inner panes can shrink', () => {
@@ -26,21 +28,34 @@ describe('locked app shell scrolling', () => {
     expect(css).toMatch(/\.workspace-body\s*\{[^}]*overflow:\s*hidden/)
   })
 
-  it('scrolls the sidebar, content canvas and inspector independently', () => {
+  it('scrolls the sidebar, content canvas and inspector independently without local rubber-band', () => {
     expect(css).toMatch(/\.content-canvas\s*\{[^}]*overflow-y:\s*auto/)
-    expect(css).toMatch(/\.content-canvas\s*\{[^}]*overscroll-behavior:\s*contain/)
+    expect(css).toMatch(/\.content-canvas\s*\{[^}]*overscroll-behavior:\s*none/)
     expect(css).toMatch(/\.sidebar\s*\{[^}]*overflow-y:\s*auto/)
-    expect(css).toMatch(/\.sidebar\s*\{[^}]*overscroll-behavior:\s*contain/)
+    expect(css).toMatch(/\.sidebar\s*\{[^}]*overscroll-behavior:\s*none/)
     expect(css).toMatch(/\.inspector\s*\{[^}]*overflow-y:\s*auto/)
-    expect(css).toMatch(/\.inspector\s*\{[^}]*overscroll-behavior:\s*contain/)
+    expect(css).toMatch(/\.inspector\s*\{[^}]*overscroll-behavior:\s*none/)
     expect(css).toMatch(/\.page\s*\{[^}]*overflow:\s*auto/)
-    expect(css).toMatch(/\.page\s*\{[^}]*overscroll-behavior:\s*contain/)
+    expect(css).toMatch(/\.page\s*\{[^}]*overscroll-behavior:\s*none/)
     expect(css).toMatch(/\.page\s*\{[^}]*contain:\s*paint/)
     expect(css).toMatch(/\.chat-thread\s*\{[^}]*overflow:\s*auto/)
-    expect(css).toMatch(/\.chat-thread\s*\{[^}]*overscroll-behavior:\s*contain/)
+    expect(css).toMatch(/\.chat-thread\s*\{[^}]*overscroll-behavior:\s*none/)
     expect(css).toMatch(/\.home-view\s*\{[^}]*overflow-y:\s*auto/)
-    expect(css).toMatch(/\.home-view\s*\{[^}]*overscroll-behavior:\s*contain/)
+    expect(css).toMatch(/\.home-view\s*\{[^}]*overscroll-behavior:\s*none/)
     expect(css).toMatch(/\.settings-pane\s*\{[^}]*overflow-y:\s*auto/)
-    expect(css).toMatch(/\.settings-pane\s*\{[^}]*overscroll-behavior:\s*contain/)
+    expect(css).toMatch(/\.settings-pane\s*\{[^}]*overscroll-behavior:\s*none/)
+  })
+
+  it('clips structural wrappers without turning them into scroll containers', () => {
+    for(const selector of ['workspace-window','workspace-main','workspace-body']) expect(css).toMatch(new RegExp('\\.'+selector+'\\s*\\{[^}]*overflow:\\s*clip'))
+  })
+
+  it('removes bounce on independent dialog and overlay panes without disabling scrolling', () => {
+    for (const selector of ['notice-panel','chat-list','settings-sidebar','memory-browser','command-palette-list','timeline-said','transcript','captions','captions-answers','native-quick-capture-window']) {
+      const rule = css.match(new RegExp('\\.'+selector+'\\s*\\{([^}]*)\\}'))?.[1]
+      expect(rule,selector).toMatch(/overflow(?:-y)?:\s*auto/)
+      expect(rule,selector).toMatch(/overscroll-behavior:\s*none/)
+    }
+    expect(css).toMatch(/dialog\s*\{[^}]*overflow:\s*auto[^}]*overscroll-behavior:\s*none/)
   })
 })

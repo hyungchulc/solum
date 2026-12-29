@@ -36,7 +36,7 @@ const send = vi.fn(async (url: string, init: RequestInit = {}) => {
 const reports = () => send.mock.calls.filter(([url]) => url === '/api/problem-report').map(([, init]) => ({ headers: init!.headers, ...JSON.parse(init!.body as string) }))
 
 beforeEach(() => {
-  stored = structuredClone(DEFAULT_SOLUM_SETTINGS)
+  stored = structuredClone(DEFAULT_SOLUM_SETTINGS); stored.general.onboardingCompleted = true
   answer = ({ description, parts }) => Response.json({ report: `Report\n\n${description}\n${parts.join()}\n` })
   vi.stubGlobal('fetch', send)
   window.matchMedia = vi.fn(() => Object.assign(new EventTarget(), { matches: false })) as unknown as typeof window.matchMedia
