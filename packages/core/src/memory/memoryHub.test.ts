@@ -1,7 +1,7 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { MemoryAdapter, MemoryLayer, MemorySystemKind, ProvenanceTag } from "../types.js";
 import { LlmWikiAdapter } from "./llmWiki.js";
 import { MemoryForestAdapter } from "./memoryForest.js";
@@ -89,6 +89,19 @@ describe("MemoryForestAdapter", () => {
     // Undo goes by the revisions.
     await forest.rollback((await forest.listProposals())[19]!.revisionId!, "owner", "user_direct");
     expect(readFileSync(file(day), "utf8")).toContain("line 18");
+  });
+
+  it("names the first daily note by the local day", async () => {
+    vi.stubEnv("TZ", "Asia/Seoul");
+    // Half past eight in the morning of the 30th in Seoul.
+    vi.useFakeTimers({ now: Date.UTC(2026, 11, 29, 23, 30), toFake: ["Date"] });
+    try {
+      await new MemoryForestAdapter(join(dir, "seoul")).init();
+    } finally {
+      vi.useRealTimers();
+      vi.unstubAllEnvs();
+    }
+    expect(readdirSync(join(dir, "seoul", "05-daily"))).toEqual(["2026-12-30.md"]);
   });
 
   it("goes on without a page or folder whose name it does not take, such as 10/3 in the Finder", async () => {

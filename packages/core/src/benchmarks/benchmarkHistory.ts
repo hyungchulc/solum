@@ -50,7 +50,7 @@ export function recordBenchmarkRun(workspace: string, output: Output, startedAt:
     if (!lstatSync(file, { throwIfNoEntry: false })?.isFile()) throw new Error("The workspace database is no longer available.");
     const db = new DatabaseSync(file);
     try {
-      db.exec("PRAGMA busy_timeout = 5000");
+      db.exec("PRAGMA busy_timeout = 5000; PRAGMA secure_delete = ON");
       const id = randomUUID();
       db.prepare(`INSERT INTO scheduler_runs (id, job_id, job_name, job_type, owner, started_at, finished_at, status, summary, metrics)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(id, BENCHMARK_JOB_ID, BENCHMARK_JOB_NAME, BENCHMARK_JOB_ID,
