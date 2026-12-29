@@ -181,7 +181,8 @@ it("refuses a plan that it cannot read or that is not in the list, ends after a 
 
 it("in a meeting takes only tools that change nothing, and stops when what was said may not go out any more", async () => {
   let blocked = false;
-  const along: string[] = [], said = (more: readonly string[] = []) => { along.push(...more); if (blocked) throw new Error("Not any more"); return '["When does the heron fly?"]'; };
+  const along: unknown[] = [], check = (more: readonly unknown[] = []) => { along.push(...more); if (blocked) throw new Error("Not any more"); };
+  const said = { lines: '["When does the heron fly?"]', check, excluded: () => false };
   const meeting = () => new ToolRun(db, servers, { modelId: "claude", said }, authorize);
   plans(use("s1.find", { q: "heron" }), done);
   const run = meeting();
@@ -191,8 +192,8 @@ it("in a meeting takes only tools that change nothing, and stops when what was s
   expect(asked()[0]).toContain("anybody in the room can have said it");
   expect(asked().join()).not.toContain("send");
   expect(run.findings()).toContain("find says hello");
-  // Also looked at: what goes into a call, and what came back.
-  expect([along.includes('{"q":"heron"}'), along.some((text) => text.includes("find says hello"))]).toEqual([true, true]);
+  // Also looked at: what went into a call, and what came back.
+  expect(along).toContainEqual([{ q: "heron" }, "find says hello"]);
   blocked = true;
   expect(() => run.findings()).toThrow("Not any more");
 
@@ -215,4 +216,23 @@ it("in a meeting takes only tools that change nothing, and stops when what was s
 
   list = [{ ...list[0]!, tools: [tool("send", "ask", false)] }];
   expect(meeting).toThrow("No tool that changes nothing is switched on.");
+});
+
+it("in a meeting keeps back what a tool said and what a model wants to send when it has excluded words", async () => {
+  const words = ["hello"], said = { lines: '["When does the heron fly?"]', check: vi.fn(), excluded: (value: unknown) => words.some((word) => JSON.stringify(value).includes(word)) };
+  const meeting = () => new ToolRun(db, servers, { modelId: "claude", said }, authorize);
+  plans(use("s1.find", { q: "heron" }), done);
+  const run = meeting(); await run.next();
+  expect([asked()[1]!.includes("keeps back"), asked()[1]!.includes("find says hello"), asked()[1]!.includes('"q"')]).toEqual([true, false, false]);
+  expect(run.findings()).not.toContain("hello");
+  // The user still sees it, and that nobody got it.
+  expect(run.steps).toEqual([{ server: "Mail", tool: "find", input: { q: "heron" }, outcome: "answered", text: "find says hello", withheld: true }]);
+  // What was kept back is nothing that goes along.
+  expect(said.check.mock.calls.flat(2)).toEqual([]);
+
+  words[0] = "secret"; calls.length = 0;
+  plans(use("s1.find", { q: "secret" }), done);
+  const wants = meeting(); await wants.next();
+  expect(calls).toEqual([]); expect(asked().at(-1)).not.toContain("secret");
+  expect(wants.steps).toEqual([{ server: "Mail", tool: "find", input: { q: "secret" }, outcome: "unused", text: expect.stringContaining("has words that you have excluded"), withheld: true }]);
 });

@@ -127,7 +127,7 @@ export function TurnAnswers({ help, models, openRecord }: { help: ReturnType<typ
     <Markdown text={item.answer}/>
     <AnswerSources sources={item.sources} searched={item.searched} openRecord={openRecord}/>
     {!!item.tools.length && <ToolsUsed steps={item.tools}/>}
-    {item.leftOut > 0 && <p className="muted">{t('Records and memories that were not sent because of your excluded words: {count}.', { count: formatNumber(locale, item.leftOut) })}</p>}
+    {item.leftOut > 0 && <p className="muted">{t('Sources that were not sent because of your excluded words: {count}.', { count: formatNumber(locale, item.leftOut) })}</p>}
     {item.withheld > 0 && <p className="muted">{t('Lines that were not sent because of your excluded words: {count}.', { count: formatNumber(locale, item.withheld) })}</p>}
     {!!item.rules.length && <RulesUsed ids={item.rules} models={models}/>}
   </>

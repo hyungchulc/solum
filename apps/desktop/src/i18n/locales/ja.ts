@@ -1577,7 +1577,7 @@ export const ja = {
   "Searched the web for: {words}": "ウェブで検索した言葉: {words}",
   "Nothing was searched for on the web.": "ウェブでは検索しませんでした。",
   "Also given, but not named in the answer: {count}": "回答には出ていないが、一緒に渡されたもの: {count} 件",
-  "Records and memories that were not sent because of your excluded words: {count}.": "除外した言葉のために送らなかった記録とメモリ: {count} 件。",
+  "Sources that were not sent because of your excluded words: {count}.": "除外した言葉のために送らなかった情報源: {count} 件。",
   "The search named no page, so check this answer yourself.": "検索で根拠となるページが示されなかったため、この回答はご自身で確認してください。",
   "{model} searches the web with what you write in this chat. Your notes, files and earlier answers are not part of the search.": "{model} がこのチャットに書いた内容でウェブを検索します。ノート、ファイル、以前の回答は検索には使われません。",
   "Another model would do this now than the one you allowed it for, so nothing was sent. Check the model and try again.": "許可したモデルとは別のモデルが行うことになるため、何も送信しませんでした。モデルを確認してもう一度お試しください。",
@@ -1721,4 +1721,6 @@ export const ja = {
   "This is not the forest any more in which you have set Solum up, or it was set up there in another way. Nothing goes there until you do that again: {folder}": "Solum を設定したフォレストではなくなったか、そこで設定が変わりました。もう一度設定するまで何も送りません: {folder}",
   "This has to be a folder, not a link: {folder}": "リンクではなくフォルダでなければなりません: {folder}",
   "No forest takes chats that you mark.": "印を付けたチャットを受け取るフォレストがありません。",
+  "What the tool {tool} should get has words that you have excluded, so it was not used.": "ツール {tool} に渡す内容に除外した言葉があるため、使いませんでした。",
+  "This has words that you have excluded, so no model got it.": "除外した言葉があるため、この内容はモデルに送っていません。",
 } satisfies Record<MessageKey, string>

@@ -64,13 +64,17 @@ it("answers with what tools of the user found, and says what they did", async ()
 it("gives tools only the lines that may go out, and nothing after other words are excluded", () => {
   updateSettings(db, { privacy: { excludeNotificationKeywords: ["verification code"] } });
   const turn = { lines: ["When does the heron fly?", "The verification code is", "482913"] }, said = saidForTools(db, turn);
-  expect(said()).toBe('["When does the heron fly?"]');
+  expect(said.lines).toBe('["When does the heron fly?"]');
   // Words that change nothing about these lines stop nothing.
   updateSettings(db, { privacy: { excludeNotificationKeywords: ["verification code", "bluebird"] } });
-  expect(said()).toBe('["When does the heron fly?"]');
+  expect(() => said.check()).not.toThrow();
+  // What goes along may not have them either, also when nothing has changed since. The names around it are no words of anybody.
+  const now = saidForTools(db, turn);
+  expect(() => now.check([[{ q: "a bluebird" }, "x"]])).toThrow("nothing was sent"); expect(() => now.check(["Bluebird"])).toThrow("nothing was sent");
+  expect([now.excluded({ to: ["the Bluebird"] }), now.excluded({ to: ["the heron"] })]).toEqual([true, false]);
   for (const words of [["verification code", "heron"], []]) {
     updateSettings(db, { privacy: { excludeNotificationKeywords: words } });
-    expect(said).toThrow("have changed meanwhile");
+    expect(() => said.check()).toThrow("have changed meanwhile");
   }
   expect(() => saidForTools(db, { lines: ["482913"], before: ["The verification", "code is"] })).not.toThrow();
   updateSettings(db, { privacy: { excludeNotificationKeywords: ["heron"] } });
@@ -150,6 +154,22 @@ describe("with sources", () => {
     expect(answer).toMatchObject({ answer: "Friday [1], far [3].", searched: ["heron flight"] });
     expect(answer.sources!.map(({ number, kind, cited }) => [number, kind, cited])).toEqual([[1, "record", true], [2, "memory", false], [3, "page", true]]);
     expect(answer.sources![2]).toMatchObject(page);
+  });
+
+  it("keeps back what the web and tools have answered when it has excluded words, and answers with the rest", async () => {
+    updateSettings(db, { privacy: { excludeNotificationKeywords: ["Bluebird", "text", "verification code"] } });
+    const steps = [
+      { server: "Mail", tool: "find", input: {}, outcome: "answered" as const, text: "a bluebird", withheld: true as const }, { server: "Mail", tool: "list", input: {}, outcome: "answered" as const, text: "a wren" },
+    ];
+    for (const web of [{ answer: "A bluebird flies far.", pages: [page] }, { answer: "It flies far.", pages: [{ ...page, title: "The Bluebird" }] }]) {
+      install("Friday [1], far [3].", web);
+      const answer = await answerTurn(db, { lines: ["How far does the heron fly?"], modelId: "claude", records: true, web: true }, { memory, tools: { steps, findings: () => "TOOLS" } });
+      expect(asked()).not.toMatch(/bluebird|flies far/i); expect(asked()).toContain("flies on Friday");
+      // The web and the note with the code. A number for what was kept back stands for nothing.
+      expect(answer).toMatchObject({ answer: "Friday [1], far [?].", leftOut: 2, sources: [{ kind: "record" }, { kind: "memory" }] });
+      // With nothing else there is no second request, so it goes nowhere and the user simply gets it.
+      rmSync(join(dir, "asked")); expect(await answerTurn(db, { lines: ["How far?"], modelId: "claude", web: true })).toMatchObject({ answer: web.answer }); expect(asked()).toBeUndefined();
+    }
   });
 
   it("takes the answer of the web as it is when there is nothing else, and goes on when there was nothing to look up", async () => {

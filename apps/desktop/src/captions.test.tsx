@@ -161,7 +161,7 @@ it('gives records to a model, and lets it search, only for this session and this
   const answers = within(await screen.findByRole('region', { name: 'Answers' }))
   await answers.findByText('Searched the web for: heron flight · heron speed')
   expect(api.answerTurn.mock.calls[0]![0]).toMatchObject({ records: true, web: true })
-  answers.getByText('Also given, but not named in the answer: 1'); answers.getByText('Records and memories that were not sent because of your excluded words: 2.')
+  answers.getByText('Also given, but not named in the answer: 1'); answers.getByText('Sources that were not sent because of your excluded words: 2.')
   expect([answers.getByRole('link', { name: 'Birds' }).getAttribute('href'), answers.getByRole('link', { name: 'Birds' }).getAttribute('rel')]).toEqual(['https://birds.example/heron', 'noreferrer'])
   fireEvent.click(answers.getByRole('button', { name: 'Heron plan' })); expect(openRecord).toHaveBeenCalledWith('plan')
   // Switching one off lets go of what is on its way with it.
