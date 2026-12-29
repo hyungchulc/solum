@@ -1,6 +1,7 @@
 import { Fragment, lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { Captions as CaptionsIcon, BarChart3, CalendarClock, CircleHelp, Database, History, House, LoaderCircle, PanelLeft, PanelRight, Pin, Plug, RefreshCw, ScrollText, Search, Settings2, ShieldCheck, SquarePen, Trees, Users } from 'lucide-react'
 import { api, apiOf, endpoint, showWorkspace, WorkspaceGone, type Bootstrap, type SolumSettings, type SettingsSection } from './api'
+import { usesManagedDaemon } from './daemonConnection'
 import { WorkspaceApi } from './workspace'
 import { OfflineNotice } from './components/OfflineNotice'
 import { accentColors, useTheme } from './theme'
@@ -355,7 +356,7 @@ export default function App() {
     <Mark width={40}/>
     {error ? <>
       <h1>{t('Couldn’t load your workspace')}</h1>
-      <p className="muted">{t('Check that solumd is running at {endpoint}.',{endpoint})}</p>
+      <p className="muted">{usesManagedDaemon()?t('Solum sends no workspace request until its native connection is verified.'):t('Check that solumd is running at {endpoint}.',{endpoint})}</p>
       <p role="alert">{error}</p>
       <button className="btn primary" onClick={refresh}><RefreshCw/>{t('Retry')}</button>
     </> : <p role="status" className="muted flex items-center gap-2"><LoaderCircle className="animate-spin"/>{t('Loading workspace…')}</p>}
@@ -511,7 +512,7 @@ export default function App() {
             <MetricWidget label={t('Scheduled jobs')} value={data.jobs.filter(job=>job.enabled).length} hint={t('Enabled routines')}/>
             <div className="inspector-property"><span>{t('Memory')}</span><strong>{t(memoryNames[data.activeMemorySystem] as MessageKey)}</strong></div>
             <div className="inspector-property"><span>{t('Model')}</span><strong>{data.models.find(model=>model.id===modelId)?.name??modelId}</strong></div>
-            <Disclosure title={t('Workspace details')}><p className="break-all font-mono">{data.workspaceDir}</p><p className="mt-2 break-all">{endpoint}</p></Disclosure>
+            <Disclosure title={t('Workspace details')}><p className="break-all font-mono">{data.workspaceDir}</p><p className="mt-2 break-all">{usesManagedDaemon()?t('Authenticated native connection'):endpoint}</p></Disclosure>
           </div>}
         </aside>
       </div>

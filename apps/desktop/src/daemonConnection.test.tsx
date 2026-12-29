@@ -1,63 +1,125 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen } from '@testing-library/react'
+import { cleanup, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { api, apiOf, showWorkspace } from './api'
-import { packagedDaemonUnavailable } from './daemonConnection'
+import { api, apiOf, showWorkspace, WorkspaceGone } from './api'
+import { managedRequest, packagedDaemonUnavailable, refreshManagedDaemon, resetManagedDaemon } from './daemonConnection'
 import { DesktopRoot } from './DesktopRoot'
 import { initializeI18n } from './i18n'
 import { DEFAULT_SOLUM_SETTINGS } from '../../../packages/core/src/settings/settings'
 
+const invoke=vi.hoisted(()=>vi.fn())
+vi.mock('@tauri-apps/api/core',()=>({invoke}))
 vi.mock('./App',()=>({default:()=> <h1>Development workspace</h1>}))
 vi.mock('./components/NativeQuickCaptureWindow',()=>({NativeQuickCaptureWindow:()=> <h1>Development capture</h1>}))
 
 beforeEach(()=>{
-  window.history.replaceState({},'','/')
-  localStorage.clear()
+  window.history.replaceState({},'','/');localStorage.clear();invoke.mockReset();resetManagedDaemon()
   initializeI18n().syncFromSettings({...DEFAULT_SOLUM_SETTINGS.general,language:'en'})
 })
-afterEach(()=>{
-  cleanup()
-  showWorkspace(undefined)
-  vi.unstubAllGlobals()
-  vi.unstubAllEnvs()
-})
+afterEach(()=>{cleanup();resetManagedDaemon();showWorkspace(undefined);vi.unstubAllGlobals();vi.unstubAllEnvs()})
+const ready={state:'ready'}, fixture='fixture-workspace'
+const json=(body:unknown,status=200)=>({status,contentType:'application/json',body:JSON.stringify(body)})
+const packaged=()=>{vi.stubEnv('DEV',false);vi.stubGlobal('__TAURI_INTERNALS__',{});const fetch=vi.fn();vi.stubGlobal('fetch',fetch);return fetch}
+async function authorize() {invoke.mockResolvedValueOnce(ready);await refreshManagedDaemon();showWorkspace(fixture)}
+const deferred=()=>{let resolve!:(value:unknown)=>void;const promise=new Promise<unknown>(done=>{resolve=done});return{promise,resolve}}
 
-describe('packaged connection fails closed',()=>{
-  it.each(['/', '/?quickCapture=window'])('does not mount either workspace window in an unbound release (%s)',(url)=>{
-    vi.stubEnv('DEV',false)
-    vi.stubGlobal('__TAURI_INTERNALS__',{})
-    const fetch=vi.fn()
-    vi.stubGlobal('fetch',fetch)
-    window.history.replaceState({},'',url)
+describe('packaged native connection',()=>{
+  it.each(['/', '/?quickCapture=window'])('does not mount either workspace window without verified status (%s)',async(url)=>{
+    const fetch=packaged();invoke.mockResolvedValue({state:'unavailable',reason:'not-bundled'});window.history.replaceState({},'',url)
     expect(packagedDaemonUnavailable()).toBe(true)
     render(<DesktopRoot/>)
-    expect(screen.getByRole('heading',{name:'Packaged workspace connection unavailable'})).toBeTruthy()
-    expect(screen.getByRole('alert').textContent).toContain('did not start it or connect')
-    expect(screen.queryByText('Development workspace')).toBeNull()
-    expect(screen.queryByText('Development capture')).toBeNull()
+    expect(await screen.findByRole('heading',{name:'Packaged workspace connection unavailable'})).toBeTruthy()
+    expect(screen.getByRole('alert').textContent).toContain('native connection is verified')
+    expect(screen.queryByText('Development workspace')).toBeNull();expect(screen.queryByText('Development capture')).toBeNull()
+    await waitFor(()=>expect(invoke).toHaveBeenCalledWith('managed_daemon_status'))
     expect(fetch).not.toHaveBeenCalled()
   })
-  it('refuses bootstrap, mutation and audio before any fetch even if called directly',async()=>{
-    vi.stubEnv('DEV',false)
-    vi.stubGlobal('__TAURI_INTERNALS__',{})
-    const fetch=vi.fn()
-    vi.stubGlobal('fetch',fetch)
-    showWorkspace('fixture-workspace')
-    const bound=apiOf('fixture-workspace')
+  it('waits for ready and closes again when the native child exits',async()=>{
+    const fetch=packaged();let next:unknown={state:'starting'};invoke.mockImplementation(async()=>next)
+    render(<DesktopRoot/>);expect(await screen.findByRole('heading',{name:'Connecting to the packaged daemon…'})).toBeTruthy()
+    next=ready;expect(await screen.findByRole('heading',{name:'Development workspace'},{timeout:3000})).toBeTruthy()
+    next={state:'unavailable',reason:'exited'};expect(await screen.findByRole('heading',{name:'Packaged workspace connection unavailable'},{timeout:3000})).toBeTruthy()
+    expect(screen.queryByText('Development workspace')).toBeNull();expect(fetch).not.toHaveBeenCalled()
+  })
+  it('never trusts malformed/missing status or falls back to fetch',async()=>{
+    const fetch=packaged()
+    for(const invalid of ['ready',{state:'ready',reason:'https://fixture.invalid'},{state:'ready',endpoint:'https://fixture.invalid'},undefined]){invoke.mockResolvedValueOnce(invalid);await refreshManagedDaemon();expect(packagedDaemonUnavailable()).toBe(true)}
+    invoke.mockRejectedValueOnce('synthetic native failure');await refreshManagedDaemon()
+    showWorkspace(fixture);const bound=apiOf(fixture)
     await expect(api.bootstrap()).rejects.toThrow('Packaged workspace connection unavailable')
     await expect(bound.updateSettings({general:{language:'ko'}})).rejects.toThrow('Packaged workspace connection unavailable')
     await expect(bound.audio('inert-attachment')).rejects.toThrow('Packaged workspace connection unavailable')
     expect(fetch).not.toHaveBeenCalled()
   })
-  it.each([true,false])('keeps development/native or explicit browser workflow same-origin (native=%s)',async(native)=>{
-    vi.stubEnv('DEV',native)
-    if(native) vi.stubGlobal('__TAURI_INTERNALS__',{})
-    const fetch=vi.fn().mockResolvedValue(new Response('{}'))
-    vi.stubGlobal('fetch',fetch)
-    expect(packagedDaemonUnavailable()).toBe(false)
-    render(<DesktopRoot/>)
-    expect(screen.getByRole('heading',{name:'Development workspace'})).toBeTruthy()
-    await api.bootstrap()
-    expect(fetch.mock.calls[0]?.[0]).toBe('/api/bootstrap')
+  it('passes only method, relative path, JSON, workspace and confirmation over native IPC',async()=>{
+    const fetch=packaged();await authorize()
+    invoke.mockResolvedValueOnce(json({workspaceKey:fixture}));await api.bootstrap()
+    invoke.mockResolvedValueOnce(json({settings:{}}));await apiOf(fixture).updateSettings({general:{language:'ko'}})
+    invoke.mockResolvedValueOnce(json({report:{}}));await apiOf(fixture).doctor()
+    invoke.mockResolvedValueOnce(json({bytes:4}));await apiOf(fixture).addRecording('fixture-lease',0,'AQIDBA==')
+    const calls=invoke.mock.calls.filter(([command])=>command==='managed_daemon_request').map(([,arg])=>arg.request)
+    expect(calls).toEqual([
+      {requestId:expect.stringMatching(/^[0-9a-f-]{36}$/),method:'GET',path:'/api/bootstrap'},
+      {requestId:expect.stringMatching(/^[0-9a-f-]{36}$/),method:'PATCH',path:'/api/settings',body:JSON.stringify({general:{language:'ko'}}),workspace:fixture},
+      {requestId:expect.stringMatching(/^[0-9a-f-]{36}$/),method:'GET',path:'/api/doctor',workspace:fixture,confirmed:true},
+      {requestId:expect.stringMatching(/^[0-9a-f-]{36}$/),method:'POST',path:'/api/recording/audio',workspace:fixture,body:JSON.stringify({lease:'fixture-lease',offset:0,contentBase64:'AQIDBA=='})},
+    ])
+    expect(new Set(calls.map(c=>c.requestId)).size).toBe(4)
+    expect(fetch).not.toHaveBeenCalled()
+  })
+  it('rejects traversal, absolute URLs and non-API paths without IPC',async()=>{
+    packaged();await authorize();const count=invoke.mock.calls.length
+    for(const path of ['https://fixture.invalid/api/bootstrap','//fixture.invalid/api/bootstrap','/api/a/../b','/api/%2e%2e/b','/api/a%2fb','/health','/api/a#b'])await expect(managedRequest({method:'GET',path})).rejects.toThrow('Packaged workspace connection unavailable')
+    expect(invoke.mock.calls.length).toBe(count)
+  })
+  it('preserves daemon structured errors and rejects answers from the previous workspace',async()=>{
+    packaged();await authorize();invoke.mockResolvedValueOnce(json({error:'Stale record',text:{key:'fixture'},record:{id:'old'}},409))
+    await expect(apiOf(fixture).updateSettings({})).rejects.toMatchObject({status:409,message:'Stale record',text:{key:'fixture'},record:{id:'old'}})
+    const held=deferred(), count=invoke.mock.calls.length;invoke.mockReturnValueOnce(held.promise)
+    const request=apiOf(fixture).updateSettings({});await waitFor(()=>expect(invoke.mock.calls.length).toBe(count+1))
+    showWorkspace('another-workspace');held.resolve(json({settings:{}}))
+    await expect(request).rejects.toMatchObject({status:409,done:true});await expect(apiOf(fixture).updateSettings({})).rejects.toBeInstanceOf(WorkspaceGone)
+  })
+  it('rechecks workspace after asynchronous IPC preparation before sending',async()=>{
+    packaged();await authorize();const count=invoke.mock.calls.length
+    const stale=apiOf(fixture).updateSettings({general:{language:'ko'}});showWorkspace('another-workspace')
+    await expect(stale).rejects.toMatchObject({done:false,status:409});expect(invoke.mock.calls.length).toBe(count)
+  })
+  it('aborts only its request through native cancellation and ignores a late answer',async()=>{
+    const fetch=packaged();await authorize();const pending=deferred(), controller=new AbortController()
+    invoke.mockImplementation((command)=>command==='managed_daemon_request'?pending.promise:Promise.resolve(undefined))
+    const before=invoke.mock.calls.length, request=apiOf(fixture).doctor(controller.signal)
+    await waitFor(()=>expect(invoke.mock.calls.length).toBe(before+1))
+    const id=invoke.mock.calls.at(-1)![1].request.requestId;controller.abort()
+    await expect(request).rejects.toMatchObject({name:'AbortError'})
+    expect(invoke).toHaveBeenLastCalledWith('managed_daemon_cancel',{requestId:id})
+    pending.resolve(json({report:{}}));await Promise.resolve();expect(fetch).not.toHaveBeenCalled()
+    const count=invoke.mock.calls.length;await expect(apiOf(fixture).doctor(controller.signal)).rejects.toMatchObject({name:'AbortError'});expect(invoke.mock.calls.length).toBe(count)
+  })
+  it('invalidates inflight requests when native status becomes unavailable',async()=>{
+    packaged();await authorize();const held=deferred();invoke.mockReturnValueOnce(held.promise)
+    const request=apiOf(fixture).doctor();await waitFor(()=>expect(invoke.mock.calls.at(-1)?.[0]).toBe('managed_daemon_request'))
+    const id=invoke.mock.calls.at(-1)![1].request.requestId;invoke.mockResolvedValueOnce({state:'unavailable',reason:'exited'});invoke.mockResolvedValueOnce(undefined)
+    await refreshManagedDaemon();await expect(request).rejects.toThrow('Packaged workspace connection unavailable')
+    expect(invoke).toHaveBeenLastCalledWith('managed_daemon_cancel',{requestId:id});held.resolve(json({report:{}}))
+  })
+  it('does not revive a bound handler when a new native session shows the same workspace key',async()=>{
+    packaged();await authorize();const old=apiOf(fixture)
+    resetManagedDaemon();showWorkspace(undefined);await authorize();const count=invoke.mock.calls.length
+    await expect(old.updateSettings({})).rejects.toMatchObject({done:false,status:409});expect(invoke.mock.calls.length).toBe(count)
+    invoke.mockResolvedValueOnce(json({settings:{}}));await expect(apiOf(fixture).updateSettings({})).resolves.toEqual({settings:{}})
+  })
+  it('native audio never exposes a direct endpoint or accepts a different URL',async()=>{
+    const fetch=packaged();await authorize();const url=`solum-media://localhost/attachments/inert-attachment/audio?workspace=${fixture}`
+    invoke.mockResolvedValueOnce({url});expect(await apiOf(fixture).audio('inert-attachment')).toBe(url)
+    expect(invoke).toHaveBeenLastCalledWith('managed_daemon_media_ready',{attachment:'inert-attachment',workspace:fixture})
+    invoke.mockResolvedValueOnce({url:'http://127.0.0.1:47821/api/attachments/inert-attachment/audio'});await expect(apiOf(fixture).audio('inert-attachment')).rejects.toThrow('Packaged workspace connection unavailable')
+    expect(fetch).not.toHaveBeenCalled();expect(packagedDaemonUnavailable()).toBe(true)
+  })
+  it.each([true,false])('keeps development/native or browser workflow same-origin (native=%s)',async(native)=>{
+    vi.stubEnv('DEV',native);if(native)vi.stubGlobal('__TAURI_INTERNALS__',{})
+    const fetch=vi.fn().mockResolvedValue(new Response('{}'));vi.stubGlobal('fetch',fetch)
+    expect(packagedDaemonUnavailable()).toBe(false);render(<DesktopRoot/>);expect(screen.getByRole('heading',{name:'Development workspace'})).toBeTruthy()
+    await api.bootstrap();expect(fetch.mock.calls[0]?.[0]).toBe('/api/bootstrap');expect(invoke).not.toHaveBeenCalled()
   })
 })

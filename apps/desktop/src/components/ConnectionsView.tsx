@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react'
 import { Monitor, Plug } from 'lucide-react'
 import { endpoint, type McpServerCheck } from '../api'
+import { usesManagedDaemon } from '../daemonConnection'
 import { useApi } from '../workspace'
 import { useI18n } from '../i18n'
 import { errorText, said } from '../i18n/said'
@@ -104,7 +105,7 @@ export function ConnectionsView({data,refresh}:ViewProps) {
       <McpServersSection key={chat}/>
       <section className="space-y-3">
         <h2>{t('External Agents')}</h2>
-        <div className="grid md:grid-cols-2 gap-4 items-start">
+        {usesManagedDaemon()?<p className="muted">{t('Direct external-agent connections to this packaged daemon are not available yet. The app uses its authenticated native connection.')}</p>:<div className="grid md:grid-cols-2 gap-4 items-start">
           <McpServerCheckCard defaultUrl={endpoint+'/mcp'}/>
           {agentServices.map(service=><article className="card space-y-3" key={service.id}>
             <div className="flex items-center gap-2 flex-wrap">
@@ -114,7 +115,7 @@ export function ConnectionsView({data,refresh}:ViewProps) {
             <p>{said(service.description,NOTE_TEXTS,locale)}</p>
             {service.id==='grok-bot' ? <GrokConfig data={data} refresh={refresh}/> : <p className="muted">{said(service.configHint,NOTE_TEXTS,locale)}</p>}
           </article>)}
-        </div>
+        </div>}
         <AgentInbox flag={data.settings.privacy.flagSuspiciousDirectives}/>
       </section>
       <RepriseImport status={repriseStatus} refresh={refresh}/>
