@@ -17,7 +17,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { afterEach, beforeEach, vi } from 'vitest'
 import {
   accentColors, accentMetadata, appearanceTokens, colorSchemeQuery, createThemeController, highContrastTokens,
-  initializeTheme, isAccentColor, isReducedMotionMode, isThemeMode, resolveTheme, resolveTokens, textScaleFactors, themeModes, themeStorageKeys,
+  initializeTheme, isAccentColor, isReducedMotionMode, isThemeMode, resolveTheme, resolveTokens, textScaleFactors, themeModes, themeStorageKeys, customAccentTone, colorContrast,
 } from './theme'
 import { Disclosure, EmptyState, Mark, MetricWidget, SegmentedControl, StatusDot, StatusPill, colors, dateOf, dayKey, errorMessage, shortDate, statuses } from './components/ui'
 import { api, type Bootstrap, type OneDbRecord } from './api'
@@ -75,6 +75,54 @@ describe('appearance preferences', () => {
     const restored = themeHarness(Object.fromEntries(env.values))
     expect(restored.controller.getSnapshot().accent).toBe(accent)
     env.controller.dispose(); restored.controller.dispose()
+  })
+
+  it('persists canonical custom color, recomputes the accessible tone across themes, and removes it on preset switch',()=>{
+    const env=themeHarness({'solum.accent':'#aa00bb'})
+    expect(env.controller.getSnapshot().accent).toBe('#AA00BB')
+    expect(env.root.dataset.accent).toBe('custom')
+    expect(env.root.style.getPropertyValue('--accent')).toBe(customAccentTone('light','#AA00BB').accent)
+    env.system(true)
+    expect(env.root.style.getPropertyValue('--accent')).toBe(customAccentTone('dark','#AA00BB').accent)
+    env.controller.setHighContrast(true)
+    expect(env.root.style.getPropertyValue('--accent')).toBe(customAccentTone('dark','#AA00BB',true).accent)
+    env.controller.setAccent('#00fF00')
+    expect(env.values.get(themeStorageKeys.accent)).toBe('#00FF00')
+    env.controller.setAccent('#bad;--accent:red' as never)
+    expect(env.controller.getSnapshot().accent).toBe('#00FF00')
+    env.controller.setAccent('green')
+    expect(env.root.dataset.accent).toBe('green')
+    expect(env.root.style.getPropertyValue('--accent')).toBe('')
+    expect(env.root.style.getPropertyValue('--accent-contrast')).toBe('')
+    env.controller.syncFromSettings({...DEFAULT_SOLUM_SETTINGS.appearance,accent:'#garbage' as never})
+    expect(env.controller.getSnapshot().accent).toBe('blue')
+    expect(env.root.style.getPropertyValue('--accent')).toBe('')
+    env.controller.dispose()
+  })
+
+  it('updates custom tones for OS contrast changes and another window without changing the saved hex',()=>{
+    const root=document.createElement('html'), values=new Map([['solum.accent','#B7CA10']])
+    const contrast=Object.assign(new EventTarget(),{matches:false})
+    const media=Object.assign(new EventTarget(),{matches:false})
+    const events=new EventTarget()
+    const controller=createThemeController({root,storage:{getItem:key=>values.get(key)??null,setItem:(key,value)=>{values.set(key,value)}},media:media as unknown as MediaQueryList,contrastMedia:contrast as unknown as MediaQueryList,events:events as unknown as Window})
+    contrast.matches=true;contrast.dispatchEvent(new Event('change'))
+    expect(root.style.getPropertyValue('--accent')).toBe(customAccentTone('light','#B7CA10',true).accent)
+    expect(values.get('solum.accent')).toBe('#B7CA10')
+    values.set('solum.accent','#abc123')
+    events.dispatchEvent(new StorageEvent('storage',{key:'solum.accent'}))
+    expect(controller.getSnapshot().accent).toBe('#ABC123')
+    expect(root.style.getPropertyValue('--accent')).toBe(customAccentTone('light','#ABC123',true).accent)
+    controller.dispose()
+  })
+
+  it('keeps arbitrary custom shades readable for focus, text selection and controls in both themes',()=>{
+    for(const value of ['#000000','#FFFFFF','#FF0000','#00FF00','#0000FF','#AABBCC','#808080','#000001','#FFFFFE']) for(const theme of ['light','dark'] as const) for(const more of [false,true]) {
+      const tone=customAccentTone(theme,value,more), surface=theme==='dark'?'#414144':'#DAD9D7', threshold=more?7:4.5
+      expect(colorContrast(tone.accent,surface),`${value}/${theme}/${more} surface`).toBeGreaterThanOrEqual(threshold)
+      expect(colorContrast(tone.accent,tone.contrast),`${value}/${theme}/${more} text`).toBeGreaterThanOrEqual(threshold)
+      expect(tone.accent).toMatch(/^#[0-9A-F]{6}$/)
+    }
   })
 
   it('tracks OS changes only in system mode and resolves immediately when returning to system', () => {
@@ -205,12 +253,12 @@ describe('HIG design contracts', () => {
     const block = css.match(new RegExp(appearance === 'light' ? '\\[data-contrast="more"\\] \\{([^}]+)\\}' : '\\[data-theme="dark"\\]\\[data-contrast="more"\\] \\{([^}]+)\\}'))![1]
     for (const [key, value] of Object.entries(highContrastTokens[appearance])) expect(block, key).toContain('--' + key + ': ' + value + ';')
     expect(css).toContain('[data-contrast="more"] {\n  --label-secondary')
-    expect(css).toContain('--focus-ring: var(--label-primary); --focus-width: 3px;')
+    expect(css).toContain('--focus-width: 3px;')
     expect(css).toContain('@media (prefers-contrast: more)')
     expect(css).toContain('@media (prefers-reduced-transparency: reduce)')
   })
 
-  it('uses one neutral focus edge, retaining visible keyboard focus for labelled and hidden-file controls', () => {
+  it('uses one selected-accent focus edge, retaining visible keyboard focus for labelled and hidden-file controls', () => {
     expect(css).not.toContain('label:has(input:focus-visible)');
     expect(css).toContain('label:has(input.sr-only[type="file"]:focus-visible)');
     expect(css).toContain('label input.sr-only[type="file"]:focus-visible { outline: none; }');
@@ -221,7 +269,7 @@ describe('HIG design contracts', () => {
       expect(css).toContain(selector + ' {');
     }
     expect(css).toContain('input[type="radio"], input[type="checkbox"] { accent-color: var(--accent); }');
-    expect(css).toContain('::selection { background: var(--accent-soft); }');
+    expect(css).toContain('::selection { background: var(--accent); color: var(--accent-contrast); }');
   });
 
   it('keeps selected navigation neutral across Home, Settings, Help, Memory, Meetings and menus', () => {
@@ -233,7 +281,7 @@ describe('HIG design contracts', () => {
     expect(source('./components/OneDbView.tsx')).not.toContain('hover:ring-1 ring-accent');
     expect(source('./components/RecordForm.tsx')).toContain('className="field" name="tags"');
     expect(css).toContain('.mac-switch[aria-checked="true"] { background: var(--accent); }');
-    expect(css).toContain('.accent-swatch[aria-pressed="true"] { outline: 1px solid var(--label-secondary); outline-offset: 2px; }');
+    expect(css).toContain('.accent-swatch[aria-pressed="true"] { outline: 1px solid var(--focus-ring); outline-offset: 2px; }');
     expect(css).toContain('.accent-swatch:focus-visible { outline: var(--focus-width) solid var(--focus-ring); outline-offset: 2px; }');
     expect(css).toContain('.memory-choice:has(input:checked) { background: var(--fill-active); color: var(--label-primary); }');
     expect(css).toContain('.memory-system-card[data-active-memory] { border-color: var(--label-secondary); }');
@@ -255,11 +303,14 @@ describe('HIG design contracts', () => {
     for (const theme of ['light', 'dark'] as const) {
       const canvas = rgb(appearanceTokens[theme]['bg-canvas'], [0, 0, 0])
       const tokens = appearanceTokens[theme]
-      const focus = theme === 'light' ? '#64615D' : '#A7A7AB'
-      expect(css).toContain('--focus-ring: ' + focus + '; --focus-width: 2px;')
-      expect(contrast(rgb(focus, canvas), canvas)).toBeGreaterThanOrEqual(3)
+      expect(css).toContain('--focus-ring: var(--accent); --focus-width: 2px;')
       const elevated = rgb(tokens['bg-elevated'], canvas)
-      expect(contrast(rgb(focus, elevated), elevated)).toBeGreaterThanOrEqual(3)
+      for (const accent of accentColors) {
+        const focus = resolveTokens(theme,accent).accent
+        expect(contrast(rgb(focus,canvas),canvas)).toBeGreaterThanOrEqual(3)
+        expect(contrast(rgb(focus,elevated),elevated)).toBeGreaterThanOrEqual(3)
+        expect(colorContrast(focus,resolveTokens(theme,accent)['accent-contrast'])).toBeGreaterThanOrEqual(4.5)
+      }
       for (const [key, value] of Object.entries({ 'label-primary': tokens['label-primary'], 'label-secondary': tokens['label-secondary'], destructive: tokens.destructive })) {
         expect(contrast(rgb(value, canvas), canvas), `${theme} ${key}`).toBeGreaterThanOrEqual(4.5)
       }
