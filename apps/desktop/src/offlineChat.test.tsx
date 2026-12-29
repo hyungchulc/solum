@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { api, type Bootstrap, type Conversation } from './api'
 import { HomeView } from './components/HomeView'
 import { SettingsModal } from './components/SettingsModal'
-import { chatNeedsConnection, connectionFailure, localModelFor } from './offline'
+import { chatNeedsConnection, connectionFailure, localModelFor, taskOfMessage } from './offline'
 import { DEFAULT_SOLUM_SETTINGS, mergeSettings, validateSettingsPatch } from '../../../packages/core/src/settings/settings'
 import type { SolumSettings } from '../../../packages/core/src/types'
 import { initializeI18n } from './i18n'
@@ -57,6 +57,13 @@ describe('offline chat helpers', () => {
     expect(chatNeedsConnection(models, { model: 'auto', onDevice: false, priority })).toBe(true)
     expect(chatNeedsConnection(models, { model: 'auto', onDevice: false, priority: ['solum-local', 'ollama/small', 'codex'] })).toBe(false)
     expect(chatNeedsConnection(models, { model: 'no-such-model', onDevice: false, priority })).toBe(true)
+    // Auto follows the task override of the message's task, and a provider name such as "ollama" stands for its local models.
+    expect(chatNeedsConnection(models, { model: 'auto', onDevice: false, priority: ['solum-local', 'ollama/small'], overrides: { coding: 'claude' }, task: 'coding' })).toBe(true)
+    expect(chatNeedsConnection(models, { model: 'auto', onDevice: false, priority: ['solum-local', 'ollama/small'], overrides: { coding: 'claude' }, task: 'chat' })).toBe(false)
+    expect(chatNeedsConnection(models, { model: 'auto', onDevice: false, priority: ['solum-local', 'ollama'], task: 'chat' })).toBe(false)
+    expect(taskOfMessage('Please fix this TypeScript bug')).toBe('coding')
+    expect(taskOfMessage('Compare the pros and cons of these two plans')).toBe('analysis')
+    expect(taskOfMessage('x'.repeat(61))).toBe('chat')
   })
   it('picks the on-device model that answers instead', () => {
     expect(localModelFor(models)).toBe('solum-local')
@@ -154,15 +161,15 @@ describe('a chat message that needs a connection while offline', () => {
     setOnline(true)
     await waitFor(() => expect(send).toHaveBeenCalledTimes(2))
     expect(send.mock.calls.map(call => call[0])).toEqual(['First', 'Second'])
-    // The second goes into the chat that the first answer started.
-    expect(send.mock.calls[0]!.slice(1)).toEqual([undefined, [], false, undefined])
-    expect(send.mock.calls[1]!.slice(1)).toEqual([undefined, [], false, 'c1'])
+    // Both keep the model that was shown when they were written; the second goes into the chat the first started.
+    expect(send.mock.calls[0]!.slice(1)).toEqual(['claude', [], false, undefined])
+    expect(send.mock.calls[1]!.slice(1)).toEqual(['claude', [], false, 'c1'])
     expect(await screen.findAllByText('Delivered')).toHaveLength(2)
     expect(screen.queryByRole('status')).toBeNull()
   })
 
-  it('keeps a queued message when sending it fails, and tries again when the connection comes back', async () => {
-    const send = vi.spyOn(api, 'chat').mockRejectedValueOnce(new Error('claude: fetch failed')).mockResolvedValue({ reply: 'At last', modelUsed: 'claude', contextSnippets: [], conversation: conversation() })
+  it('keeps a queued message when solumd answers with an error, and tries again when the connection comes back', async () => {
+    const send = vi.spyOn(api, 'chat').mockRejectedValueOnce(Object.assign(new Error('claude: fetch failed'), { status: 502 })).mockResolvedValue({ reply: 'At last', modelUsed: 'claude', contextSnippets: [], conversation: conversation() })
     view(dataOf('queue'))
     setOnline(false)
     write('Waiting')
@@ -180,16 +187,123 @@ describe('a chat message that needs a connection while offline', () => {
     expect(screen.queryByRole('status')).toBeNull()
   })
 
-  it('lets the user remove queued messages', async () => {
-    const send = vi.spyOn(api, 'chat')
+  it('lets the user remove queued messages, one at a time or all', async () => {
+    const send = vi.spyOn(api, 'chat').mockResolvedValue({ reply: 'Only this one', modelUsed: 'claude', contextSnippets: [], conversation: conversation() })
     view(dataOf('queue'))
     setOnline(false)
     write('Forget me')
     await click('Send message')
-    expect(screen.getByRole('status').textContent).toContain('1 messages are waiting for a connection')
+    write('Keep me')
+    await click('Send message')
+    expect(screen.getByRole('status').textContent).toContain('2 messages are waiting for a connection')
+    fireEvent.click(within(screen.getByRole('status')).getByRole('button', { name: 'Remove queued message: Forget me' }))
+    expect(within(screen.getByRole('status')).getByText('Keep me')).toBeTruthy()
+    expect(within(screen.getByRole('status')).queryByText('Forget me')).toBeNull()
+    setOnline(true)
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(1))
+    expect(send.mock.calls[0]![0]).toBe('Keep me')
+    expect(screen.queryByRole('status')).toBeNull()
+    // Removing all of them sends nothing.
+    setOnline(false); write('Never mind'); await click('Send message')
     fireEvent.click(within(screen.getByRole('status')).getByRole('button', { name: 'Remove queued messages' }))
     expect(screen.queryByRole('status')).toBeNull()
+    setOnline(true); await act(async () => {})
+    expect(send).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps the chat, model and workspace a queued message was written in, and leaves a newer draft alone', async () => {
+    const send = vi.spyOn(api, 'chat').mockResolvedValue({ reply: 'In the old chat', modelUsed: 'claude', contextSnippets: [], conversation: conversation('c1') })
+    vi.spyOn(api, 'conversation').mockResolvedValue({ conversation: conversation('c1'), turns: [] })
+    const refresh = vi.fn(async () => {})
+    const { rerender } = render(<HomeView data={dataOf('queue')} refresh={refresh} visible picked="" defaultModel="claude" selectModel={vi.fn()} intent={{ id: 'c1' }} onIntentDone={vi.fn()} />)
+    await waitFor(() => expect(api.conversation).toHaveBeenCalledWith('c1'))
+    await act(async () => {})
+    setOnline(false)
+    write('Written in c1')
+    await click('Send message')
+    // The user moves to a new chat and switches the default model to a remote Ollama model, then writes something else.
+    await click('New chat')
+    rerender(<HomeView data={dataOf('queue')} refresh={refresh} visible picked="" defaultModel="ollama/small-remote" selectModel={vi.fn()} />)
+    write('A newer unsent draft')
     setOnline(true)
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(1))
+    expect(send.mock.calls[0]!.slice(0, 5)).toEqual(['Written in c1', 'claude', [], false, 'c1'])
+    // The newer draft is still in the field, and the reply to the old chat is not put into the new one.
+    expect(box().value).toBe('A newer unsent draft')
+    expect(screen.queryByText('Written in c1')).toBeNull()
+    expect(screen.queryByText('In the old chat')).toBeNull()
+  })
+
+  it('drops a web or tools consent that was taken back after the message was queued', async () => {
+    const send = vi.spyOn(api, 'chat').mockResolvedValue({ reply: 'Plain', modelUsed: 'claude', contextSnippets: [], conversation: conversation() })
+    vi.spyOn(api, 'mcpServers').mockResolvedValue({ servers: [{ name: 'Birds', enabled: true, tools: [{ name: 'look', mode: 'ask', readOnly: true }] }], grants: { chat: 'g1', meeting: 'm' } } as never)
+    view(dataOf('queue'))
+    const toolsBox = () => screen.getByRole('checkbox', { name: 'Use my tools' }) as HTMLInputElement
+    await waitFor(() => expect(toolsBox().disabled).toBe(false))
+    setOnline(false)
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Look it up on the web' }))
+    fireEvent.click(toolsBox())
+    expect((screen.getByRole('checkbox', { name: 'Look it up on the web' }) as HTMLInputElement).checked).toBe(true)
+    write('With consent')
+    await click('Send message')
+    // The user takes both back while the message waits.
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Look it up on the web' }))
+    fireEvent.click(toolsBox())
+    setOnline(true)
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(1))
+    // Neither the old web model nor the old tools grant goes along: only the five arguments of a plain chat call.
+    expect(send.mock.calls[0]!.slice(0, 5)).toEqual(['With consent', 'claude', [], false, undefined])
+    expect(send.mock.calls[0]!.length).toBe(5)
+  })
+
+  it('does not send a queued message again when solumd may have accepted it', async () => {
+    const send = vi.spyOn(api, 'chat').mockRejectedValueOnce(new TypeError('Failed to fetch')).mockResolvedValue({ reply: 'Never', modelUsed: 'claude', contextSnippets: [], conversation: conversation() })
+    view(dataOf('queue'))
+    setOnline(false)
+    write('Maybe sent')
+    await click('Send message')
+    setOnline(true)
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(screen.getByRole('alert').textContent).toBe('Solum did not answer whether this queued message was sent. It was not sent again; check the chat.'))
+    // Out of the queue now: no banner, the text is back in the field to send on purpose, and another reconnect sends nothing.
+    expect(screen.queryByRole('status')).toBeNull()
+    expect(box().value).toBe('Maybe sent')
+    setOnline(false); setOnline(true); await act(async () => {})
+    expect(send).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps the queue across a remount and with its own workspace, and shows it only there', async () => {
+    const send = vi.spyOn(api, 'chat').mockResolvedValue({ reply: 'Finally', modelUsed: 'claude', contextSnippets: [], conversation: conversation() })
+    const first = view(dataOf('queue'))
+    setOnline(false)
+    write('For workspace key')
+    await click('Send message')
+    first.unmount()
+    // Opened again (a remount): the queued message is still there, with its remove button.
+    const again = view(dataOf('queue'))
+    expect(screen.getByRole('status').textContent).toContain('For workspace key')
+    again.unmount()
+    // Another workspace does not show or send the queue of the first one.
+    const other = dataOf('queue'); other.workspaceKey = 'key2'
+    const elsewhere = view(other)
+    expect(screen.queryByRole('status')).toBeNull()
+    elsewhere.unmount()
+    // Back in the first workspace: still queued, and sent once when the connection is back.
+    view(dataOf('queue'))
+    expect(screen.getByRole('status').textContent).toContain('For workspace key')
+    setOnline(true)
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(1))
+    expect(send.mock.calls[0]![4]).toBeUndefined()
+  })
+
+  it('sends nothing again for a queued message the app was sending when it stopped', async () => {
+    const send = vi.spyOn(api, 'chat')
+    // The last run left this item marked as sending: the request may have reached solumd.
+    window.localStorage.setItem('solum.chat-queue.key', JSON.stringify([{ key: 1, delivery: { text: 'Left sending', files: [], workspaceKey: 'key', modelId: 'claude', onDevice: false, sending: true } }]))
+    view(dataOf('queue'))
+    await waitFor(() => expect(screen.getByRole('alert').textContent).toBe('A queued message may have been sent before Solum stopped. It was not sent again; check the chat.'))
+    expect(screen.queryByRole('status')).toBeNull()
+    expect(box().value).toBe('Left sending')
     await act(async () => {})
     expect(send).not.toHaveBeenCalled()
   })

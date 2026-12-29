@@ -4,7 +4,7 @@ import { ArrowUp, CalendarDays, File, Folder, History, Image, LoaderCircle, Mess
 import { useI18n, type MessageKey } from '../i18n'
 import { said, saidFirst } from '../i18n/said'
 import { LOCAL_TEXTS, PICK_TEXTS } from '../../../../packages/core/src/texts'
-import { type AttachmentMeta, type Conversation, type ConversationTurn, type EvaluatedDashboard, type ToolCall } from '../api'
+import { WorkspaceGone, type AttachmentMeta, type Conversation, type ConversationTurn, type EvaluatedDashboard, type ToolCall } from '../api'
 import { useApi } from '../workspace'
 import { Disclosure, Mark, errorMessage, type ViewProps } from './ui'
 import { useUploads } from './uploads'
@@ -20,7 +20,7 @@ import { pressed } from '../shortcuts'
 import { WEB_MODELS } from '../../../../packages/core/src/captions/captions'
 import { readChatDraft, writeChatDraft } from '../chatDraft'
 import { useOnline } from './OfflineNotice'
-import { chatNeedsConnection, connectionFailure, localModelFor } from '../offline'
+import { chatNeedsConnection, connectionFailure, localModelFor, readChatQueue, taskOfMessage, writeChatQueue, type QueuedDelivery, type QueuedItem } from '../offline'
 
 const prompts = [
   {icon:Monitor,label:'Build a live dashboard',message:'Build a live dashboard for active projects'},
@@ -30,15 +30,12 @@ const prompts = [
 type Message = {text:string; model?:string; files?:string[]; context?:string[]; rationale?:string; rules?:number[]; web?:ConversationTurn['web']; tools?:ConversationTurn['tools']; onDevice?:boolean; offline?:boolean}
 
 /** One message and the choices that go with it, kept so that a message queued while offline goes out exactly as it was written. */
-type Delivery = {
-  text:string; files:AttachmentMeta[]
-  /** What solumd is asked for. Undefined follows the default of the workspace. */
-  modelId?:string; onDevice:boolean
-  /** The model that may search the web or use the tools of the user, with the grant that was on. */
-  webModel?:string; toolsModel?:string; toolsGrant?:string
-  /** Answered on this computer because the model that was chosen needs a connection. */
-  offline?:boolean
-}
+type Delivery = QueuedDelivery
+
+/** Workspaces whose queue is being sent right now, so a remount or a second view never sends the same message twice. */
+const flushing = new Set<string>()
+let newChatSeq = 0
+const newChatToken = () => `new-chat-${Date.now()}-${++newChatSeq}`
 
 /** What the command palette asked for: the chat with this id, or a new one. */
 export type ChatIntent = {id?:string}
@@ -56,18 +53,19 @@ export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,i
   const showMessages=(next:Message[])=>{ shown.current=next; setMessages(next) }
   const online=useOnline()
   const onlineNow=useRef(online); onlineNow.current=online
-  /** Messages that wait for a connection because the user chose that for offline. */
-  const [queued,setQueued]=useState<{key:number;delivery:Delivery}[]>([])
-  const queueNow=useRef<{key:number;delivery:Delivery}[]>([])
-  const putQueue=(next:{key:number;delivery:Delivery}[])=>{ queueNow.current=next; setQueued(next) }
-  const queueKey=useRef(0), flushing=useRef(false)
   const [conversation,setConversation]=useState<Conversation>()
-  /** The chat as of now, so a second queued message goes into the chat that the first one started. */
+  /** The chat as of now, so a queued message goes into the chat that it was written for. */
   const conversationNow=useRef<Conversation|undefined>(undefined)
-  const showConversation=(next:Conversation|undefined)=>{ conversationNow.current=next; setConversation(next) }
+  /** The new chat being written in; messages queued there share it so they land in one chat. Reset by opening or starting a chat. */
+  const newChat=useRef<string|undefined>(undefined)
+  const showConversation=(next:Conversation|undefined)=>{ conversationNow.current=next; if(next) newChat.current=undefined; setConversation(next) }
   const [listOpen,setListOpen]=useState(false)
   const [busy,setBusy]=useState(false)
   const draftKey=data.workspaceKey??''
+  const workspaceNow=useRef(draftKey); workspaceNow.current=draftKey
+  /** Messages waiting for a connection, of this workspace, kept in local storage so a remount or another workspace does not drop them. */
+  const [queued,setQueued]=useState<QueuedItem[]>(()=>readChatQueue(draftKey))
+  const queueNow=useRef<QueuedItem[]>(queued); queueNow.current=queued
   const [draft,setDraft]=useState(()=>readChatDraft(draftKey))
   const draftKeySeen=useRef(draftKey)
   useEffect(()=>{
@@ -115,84 +113,198 @@ export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,i
   },[messages,asking,visible])
 
   const modelName=(id:string)=>id==='auto'?t('Auto'):data.models.find(o=>o.id===id)?.name??id
+  /** The composer as of now: a queued message never clears or overwrites something written later. */
+  const draftNow=useRef(draft); draftNow.current=draft
+  const filesNow=useRef(files); filesNow.current=files
+  /** The consent of the composer switches as of now, read right before a queued message is sent. */
+  const consent=useRef({web, tools, model, grant:mine.grant, terms:toolTerms})
+  consent.current={web, tools, model, grant:mine.grant, terms:toolTerms}
 
-  /** Sends one message and adds the answer. `restore` puts what was written back into the field when it fails. */
-  async function deliver(delivery:Delivery,{restore=true}:{restore?:boolean}={}) {
-    const {text,files:sent,modelId,onDevice:here,webModel,toolsModel,toolsGrant}=delivery
+  function saveQueue(items:QueuedItem[], forWorkspace=draftKey) {
+    writeChatQueue(forWorkspace, items)
+    if(workspaceNow.current===forWorkspace){ queueNow.current=items; setQueued(items) }
+  }
+  function clearComposer() {
+    setDraft(''); draftNow.current=''
+    setFiles([]); filesNow.current=[]
+    setError('')
+  }
+  /** A message whose request left but whose answer was never seen may already be in the chat: it is never sent again by itself. */
+  function tellUnsure(items:QueuedItem[], message?:string) {
+    setError(message??t('A queued message may have been sent before Solum stopped. It was not sent again; check the chat.'))
+    const text=items.map(item=>item.delivery.text).join('\n')
+    if(text && !draftNow.current && !filesNow.current.length){
+      setDraft(text); draftNow.current=text
+      if(items.length===1){ setFiles(items[0]!.delivery.files); filesNow.current=items[0]!.delivery.files }
+    }
+  }
+  function dropUnsure(workspaceKey:string) {
+    const stored=readChatQueue(workspaceKey)
+    const unsure=stored.filter(item=>item.delivery.sending)
+    if(!unsure.length) return
+    const rest=stored.filter(item=>!item.delivery.sending)
+    writeChatQueue(workspaceKey, rest)
+    if(workspaceNow.current===workspaceKey){ queueNow.current=rest; setQueued(rest); tellUnsure(unsure) }
+  }
+  /** The web or tools consent that was on for this message is still on now; unchecking or a new grant takes it away. */
+  function consented(delivery:Delivery):Delivery {
+    const now=consent.current
+    let {webModel,toolsModel,toolsGrant}=delivery
+    const webOk=!!webModel && !delivery.onDevice && now.web && now.model===webModel && (WEB_MODELS as readonly string[]).includes(webModel)
+    const toolsOk=!!toolsModel && !delivery.onDevice && now.tools && now.model===toolsModel && toolsGrant===now.grant && now.terms===JSON.stringify([toolsModel,now.grant])
+    if(!webOk){ webModel=undefined }
+    if(!toolsOk){ toolsModel=undefined; toolsGrant=undefined }
+    return {...delivery, webModel, toolsModel, toolsGrant}
+  }
+
+  /**
+   * Sends one message and adds the answer to the chat that is open, when it is the one it was written for.
+   * `restore` (a message written just now, not queued) puts the text back into an empty composer when it fails.
+   */
+  async function deliver(delivery:Delivery,{restore=true,conversationId,onScreen=true}:{restore?:boolean;conversationId?:string;onScreen?:boolean}={}):Promise<{outcome:'ok'|'failed'|'uncertain'|'cancelled';conversation?:Conversation}> {
+    const {text,files:sent,modelId,onDevice:here,webModel,toolsModel,toolsGrant,offline}=delivery
     const previous=shown.current
-    showMessages([...previous,{text,files:sent.map(f=>f.name),onDevice:here}])
+    if(onScreen) showMessages([...previous,{text,files:sent.map(f=>f.name),onDevice:here}])
     setBusy(true)
     setError('')
-    setDraft('')
-    setFiles([])
     try {
-      let result=await api.chat(text,modelId,sent.map(f=>f.id),here,conversationNow.current?.id,...(webModel||toolsModel?[webModel,...(toolsModel?[toolsModel,toolsGrant??'']:[])]:[]))
+      let result=await api.chat(text,modelId,sent.map(f=>f.id),here,conversationId,...(webModel||toolsModel?[webModel,...(toolsModel?[toolsModel,toolsGrant??'']:[])]:[]))
       while(result.waiting) {
         const call=result.waiting
         const approved=await new Promise<boolean|undefined>(decide=>setAsking({call,decide}))
         setAsking(undefined)
-        if(approved===undefined) { void api.dropCall(call.id).catch(()=>{}); return false }
+        if(approved===undefined) { void api.dropCall(call.id).catch(()=>{}); return {outcome:'cancelled'} }
         result=await api.decideCall(call.id,approved)
       }
-      showConversation(result.conversation)
-      showMessages([...shown.current,{text:result.reply,model:result.modelUsed,context:result.contextSnippets,rationale:result.routing?.reason,rules:result.rules,web:result.web,tools:result.tools,offline:delivery.offline}])
-      if(result.evaluatedDashboard||result.generatedDashboard){
-        setGenerated(result.evaluatedDashboard??undefined)
-        setDashboardId(result.evaluatedDashboard?.dashboard.id??result.generatedDashboard?.id)
-        openInspector?.()
+      if(onScreen && (conversationNow.current?.id??undefined)===(conversationId??undefined)){
+        showConversation(result.conversation)
+        showMessages([...shown.current,{text:result.reply,model:result.modelUsed,context:result.contextSnippets,rationale:result.routing?.reason,rules:result.rules,web:result.web,tools:result.tools,offline}])
+        if(result.evaluatedDashboard||result.generatedDashboard){
+          setGenerated(result.evaluatedDashboard??undefined)
+          setDashboardId(result.evaluatedDashboard?.dashboard.id??result.generatedDashboard?.id)
+          openInspector?.()
+        }
       }
       await refresh()
-      return true
+      return {outcome:'ok',conversation:result.conversation}
     } catch(e) {
-      showMessages(previous)
-      if(restore){ setDraft(text); setFiles(sent) }
+      if(onScreen && (conversationNow.current?.id??undefined)===(conversationId??undefined)) showMessages(previous)
+      // An HTTP error is an answer from solumd that the message was not kept. No answer at all leaves it unsure.
+      const status=(e as {status?:unknown}).status
+      const outcome:'failed'|'uncertain'=typeof status==='number' && !(e instanceof WorkspaceGone && e.done) ? 'failed' : 'uncertain'
+      if(restore && !draftNow.current && !filesNow.current.length){ setDraft(text); draftNow.current=text; setFiles(sent); filesNow.current=sent }
       const reason=errorMessage(e)
       // A CLI or a service that cannot reach the network says so in words of its own. Say what it means here.
-      setError(!onlineNow.current&&connectionFailure.test(reason) ? t('You’re offline, so {model} could not answer. Wait for the connection or switch to an on-device model.',{model:modelName(modelId??model)}) : reason)
+      setError(outcome==='uncertain' && !restore ? t('Solum did not answer whether this queued message was sent. It was not sent again; check the chat.')
+        : !onlineNow.current&&connectionFailure.test(reason) ? t('You’re offline, so {model} could not answer. Wait for the connection or switch to an on-device model.',{model:modelName(modelId??model)}) : reason)
       if(toolsModel) mine.look()
-      return false
+      return {outcome}
     } finally {setBusy(false)}
   }
 
-  /** Queued messages go one after another as soon as the connection is back. A failed one stays for the next time. */
-  async function flushQueue() {
-    if(flushing.current) return
-    flushing.current=true
+  /**
+   * Queued messages go one after another as soon as the connection is back. Each keeps the chat and model it was
+   * written for, and the current web/tools consent is checked before it leaves. A failed one stays for the next time;
+   * one that may already have been delivered is never sent again by itself.
+   */
+  async function flushQueue(workspaceKey=draftKey) {
+    if(flushing.has(workspaceKey)) return
+    flushing.add(workspaceKey)
     try {
-      while(queueNow.current.length) {
-        const next=queueNow.current[0]
-        if(!await deliver(next.delivery,{restore:false})) break
-        putQueue(queueNow.current.slice(1))
+      for(;;) {
+        if(!onlineNow.current || workspaceNow.current!==workspaceKey) break
+        const stored=readChatQueue(workspaceKey)
+        if(!stored.length) break
+        const item=stored[0]!
+        if(item.delivery.sending) {
+          const rest=stored.slice(1)
+          writeChatQueue(workspaceKey, rest)
+          if(workspaceNow.current===workspaceKey){ queueNow.current=rest; setQueued(rest); tellUnsure([item]) }
+          break
+        }
+        const effective=consented(item.delivery)
+        writeChatQueue(workspaceKey, [{...item,delivery:{...effective,sending:true}},...stored.slice(1)])
+        if(workspaceNow.current===workspaceKey){ queueNow.current=readChatQueue(workspaceKey); setQueued(queueNow.current) }
+        const target=effective.conversationId
+        const onScreen=(conversationNow.current?.id??undefined)===target
+        const {outcome,conversation}=await deliver(effective,{restore:false,conversationId:target,onScreen})
+        const current=readChatQueue(workspaceKey)
+        const after=current.filter(it=>it.key!==item.key)
+        if(outcome==='ok') {
+          // Messages written in the same new chat now go into the chat this one started.
+          const chatId=conversation?.id
+          const next=!item.delivery.conversationId && item.delivery.newChat && chatId
+            ? after.map(it=>it.delivery.newChat===item.delivery.newChat && !it.delivery.conversationId ? {...it,delivery:{...it.delivery,conversationId:chatId,newChat:undefined}} : it)
+            : after
+          writeChatQueue(workspaceKey, next)
+          if(workspaceNow.current===workspaceKey){ queueNow.current=next; setQueued(next) }
+          continue
+        }
+        if(outcome==='failed') {
+          // solumd answered with an error, so the message was not kept: it stays for the next time the connection is back.
+          const kept=current.map(it=>it.key===item.key?{...it,delivery:{...it.delivery,sending:false}}:it)
+          writeChatQueue(workspaceKey, kept)
+          if(workspaceNow.current===workspaceKey){ queueNow.current=kept; setQueued(kept) }
+          break
+        }
+        if(outcome==='uncertain') {
+          // The request may have reached solumd before the answer was lost: take it out of the queue and say so.
+          writeChatQueue(workspaceKey, after)
+          if(workspaceNow.current===workspaceKey){
+            queueNow.current=after; setQueued(after)
+            tellUnsure([{key:item.key,delivery:{...effective,sending:false}}],t('Solum did not answer whether this queued message was sent. It was not sent again; check the chat.'))
+          }
+          break
+        }
+        // The user stopped the tool call, so nothing was kept.
+        writeChatQueue(workspaceKey, after)
+        if(workspaceNow.current===workspaceKey){ queueNow.current=after; setQueued(after) }
+        break
       }
-    } finally {flushing.current=false}
+    } finally { flushing.delete(workspaceKey) }
   }
+  const queueWorkspace=useRef(draftKey)
   useEffect(()=>{
-    if(online) void flushQueue()
-    // Only the connection coming back starts the queue; a failure waits for the next time it comes back.
+    if(queueWorkspace.current===draftKey) return
+    queueWorkspace.current=draftKey
+    queueNow.current=readChatQueue(draftKey); setQueued(queueNow.current)
+  },[draftKey])
+  useEffect(()=>{
+    dropUnsure(draftKey)
+    if(onlineNow.current) void flushQueue(draftKey)
+    // On enter and when the connection or the workspace changes; a failed message waits for the connection to come back.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  },[online])
+  },[online,draftKey])
 
   function send(text:string) {
     const message=text.trim()
     if(!message||locked) return
-    const delivery:Delivery={text:message,files,modelId:picked||undefined,onDevice,...(web&&{webModel:model}),...(tools&&{toolsModel:model,toolsGrant:mine.grant})}
-    if(!online&&chatNeedsConnection(data.models,{model,onDevice,priority:data.settings.models.providerPriority})) {
+    const base:Delivery={text:message,files,workspaceKey:draftKey,modelId:picked||undefined,onDevice,...(web&&{webModel:model}),...(tools&&{toolsModel:model,toolsGrant:mine.grant})}
+    if(!online&&chatNeedsConnection(data.models,{model,onDevice,priority:data.settings.models.providerPriority,overrides:data.settings.models.taskOverrides,task:taskOfMessage(message)})) {
       const behavior=data.settings.models.offlineBehavior
       if(behavior==='local') {
         const local=localModelFor(data.models)
         if(!local) { setError(t('You’re offline, and no on-device model is available to answer instead. Switch to an on-device model, or choose what happens offline in Settings > Models.')); return }
-        void deliver({text:message,files,modelId:local,onDevice:true,offline:true})
+        const conversationId=conversationNow.current?.id
+        clearComposer()
+        void deliver({...base,files,modelId:local,onDevice:true,webModel:undefined,toolsModel:undefined,toolsGrant:undefined,offline:true},{conversationId})
         return
       }
       if(behavior==='queue') {
-        putQueue([...queueNow.current,{key:++queueKey.current,delivery}])
-        setDraft(''); setError(''); setFiles([])
+        // Fix everything now: the model that is shown, the chat that is open (or this new chat), and the consent that is on.
+        const target=conversationNow.current?.id
+        const delivery:Delivery={...base,files,workspaceKey:draftKey,modelId:picked||defaultModel||undefined,...(target?{conversationId:target}:{newChat:newChat.current??(newChat.current=newChatToken())})}
+        const key=Math.max(0,...queueNow.current.map(item=>item.key))+1
+        saveQueue([...queueNow.current,{key,delivery}])
+        clearComposer()
         return
       }
       setError(t('You’re offline, and {model} needs a connection. Switch to an on-device model, or choose what happens offline in Settings > Models.',{model:modelName(model)}))
       return
     }
-    void deliver(delivery)
+    const conversationId=conversationNow.current?.id
+    clearComposer()
+    void deliver(base,{conversationId})
   }
   /** What the user has typed or attached stays, here and in open. */
   function startNew() {
@@ -302,8 +414,17 @@ export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,i
         {web&&<p className="muted text-xs mt-2">{t('{model} searches the web with what you write in this chat. Your notes, files and earlier answers are not part of the search.',{model:data.models.find(o=>o.id===model)?.name??model})}</p>}
         {tools&&<p className="muted text-xs mt-2">{t('{model} chooses tools from what you write in this chat. Your notes, files and earlier answers are not part of it, but what a tool answers is.',{model:data.models.find(o=>o.id===model)?.name??model})} <span className="break-words">{mine.names.join(' · ')}</span></p>}
         {!!queued.length && <div className="refresh-notice offline-queue" role="status">
-          <WifiOff size={16} aria-hidden="true"/><span>{t('{count} messages are waiting for a connection. They will be sent when you are back online.',{count:queued.length})}</span>
-          <button type="button" className="btn" onClick={()=>putQueue([])}>{t('Remove queued messages')}</button></div>}
+          <WifiOff size={16} aria-hidden="true"/>
+          <div className="min-w-0 flex-1">
+            <span>{t('{count} messages are waiting for a connection. They will be sent when you are back online.',{count:queued.length})}</span>
+            <ul>
+              {queued.map(item=><li key={item.key} className="flex items-center gap-2">
+                <span className="truncate">{item.delivery.text}</span>
+                <button type="button" className="btn" aria-label={t('Remove queued message: {text}',{text:item.delivery.text})} onClick={()=>saveQueue(queueNow.current.filter(other=>other.key!==item.key))}>{t('Remove')}</button>
+              </li>)}
+            </ul>
+          </div>
+          <button type="button" className="btn" onClick={()=>saveQueue([])}>{t('Remove queued messages')}</button></div>}
         {(error||uploads.error)&&<p role="alert">{error||uploads.error}</p>}
         {empty&&<div className="prompts">
           {prompts.map(({icon:Icon,label,message})=><button key={label} disabled={locked} title={t(message)} onClick={()=>send(t(message))}><Icon/>{t(label)}</button>)}

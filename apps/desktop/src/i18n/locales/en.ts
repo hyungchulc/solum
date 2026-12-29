@@ -1948,5 +1948,8 @@ export const en = {
   "You were offline, so this answer came from {model} on this computer.": "You were offline, so this answer came from {model} on this computer.",
   "{count} messages are waiting for a connection. They will be sent when you are back online.": "{count} messages are waiting for a connection. They will be sent when you are back online.",
   "Remove queued messages": "Remove queued messages",
+  "Remove queued message: {text}": "Remove queued message: {text}",
+  "Solum did not answer whether this queued message was sent. It was not sent again; check the chat.": "Solum did not answer whether this queued message was sent. It was not sent again; check the chat.",
+  "A queued message may have been sent before Solum stopped. It was not sent again; check the chat.": "A queued message may have been sent before Solum stopped. It was not sent again; check the chat.",
 } as const
 export type MessageKey = keyof typeof en

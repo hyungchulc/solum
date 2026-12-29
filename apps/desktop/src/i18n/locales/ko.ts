@@ -1950,4 +1950,7 @@ export const ko = {
   "You were offline, so this answer came from {model} on this computer.": "오프라인 상태여서 이 답변은 이 컴퓨터의 {model}이(가) 만들었습니다.",
   "{count} messages are waiting for a connection. They will be sent when you are back online.": "메시지 {count}개가 연결을 기다리고 있습니다. 다시 온라인이 되면 전송됩니다.",
   "Remove queued messages": "대기 중인 메시지 지우기",
+  "Remove queued message: {text}": "대기 중인 메시지 삭제: {text}",
+  "Solum did not answer whether this queued message was sent. It was not sent again; check the chat.": "이 대기 메시지가 전송되었는지 Solum이 확인하지 못했습니다. 다시 보내지 않았으니 대화를 확인하세요.",
+  "A queued message may have been sent before Solum stopped. It was not sent again; check the chat.": "Solum이 멈추기 전에 대기 메시지가 전송되었을 수 있습니다. 다시 보내지 않았으니 대화를 확인하세요.",
 } satisfies Record<MessageKey, string>

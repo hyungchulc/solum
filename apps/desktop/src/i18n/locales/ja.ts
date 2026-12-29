@@ -1950,4 +1950,7 @@ export const ja = {
   "You were offline, so this answer came from {model} on this computer.": "オフラインだったため、この回答はこのコンピュータの {model} が作りました。",
   "{count} messages are waiting for a connection. They will be sent when you are back online.": "{count} 件のメッセージが接続を待っています。オンラインに戻ると送信されます。",
   "Remove queued messages": "待機中のメッセージを削除",
+  "Remove queued message: {text}": "待機中のメッセージを削除: {text}",
+  "Solum did not answer whether this queued message was sent. It was not sent again; check the chat.": "この待機中のメッセージが送信されたかどうか Solum から応答がありませんでした。再送していないので、チャットを確認してください。",
+  "A queued message may have been sent before Solum stopped. It was not sent again; check the chat.": "Solum が停止する前に待機中のメッセージが送信された可能性があります。再送していないので、チャットを確認してください。",
 } satisfies Record<MessageKey, string>
