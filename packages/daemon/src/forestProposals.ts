@@ -126,7 +126,7 @@ type ProposeOutcome = ForestOutcome | "stale";
  * made through the generic memory routes is applied first, so the summary never counts a decided proposal as waiting.
  * Never a path, a text or a secret: only counts and a time.
  */
-export async function summaryForestProposals({ ctx }: ProposalCall) {
+export async function summaryForestProposals({ ctx }: Pick<ProposalCall, "ctx">) {
   const store = forestProposalsOf(ctx.db);
   let stale: number | undefined;
   if (!ctx.memoryHub.unavailableDir(FOREST_KIND)) {

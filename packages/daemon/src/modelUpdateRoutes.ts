@@ -122,8 +122,7 @@ export interface ModelSuggestionSummaryAnswer extends ModelUpdateSummary {
  * so a badge that keeps asking cannot swallow a notice: the next `GET /api/models/suggestions` of this workspace
  * still announces what is new. No setting, default, role or Auto route is changed here either.
  */
-export async function modelSuggestionSummary(call: ModelCall): Promise<ModelSuggestionSummaryAnswer> {
-  const { ctx, signal } = call;
+export async function modelSuggestionSummary({ ctx, signal }: Pick<ModelCall, "ctx" | "signal">): Promise<ModelSuggestionSummaryAnswer> {
   return serialized(ctx, async () => {
     const { now, store, diff } = await checkModelUpdates(ctx, signal);
     return {

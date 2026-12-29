@@ -316,3 +316,21 @@ and the wiring into `providers.ts` / `askModel` come in following slices.
   answers `revoked: false`). Every change is a `settings_change` of the user (`provenance: user_direct`, actor
   `desktop_ui`) with fixed words naming the CLI, the preset or the CLI version — never a request body, prompt, token
   or secret — and a refused request writes nothing.
+
+## Landing dashboard summary (#519)
+
+`GET /api/dashboard/summary` (`packages/daemon/src/dashboardSummary.ts`, route in `app.ts`) is the one light read the
+landing dashboard makes to be alive: every section is read now from what owns it, and the answer carries only counts,
+booleans, provider ids, a preset word and UTC times — `generatedAt`; `forestProposals` (`pending`, `approved`,
+`rejected`, `stale?`, `lastDecidedAt?` — the same summary as `/api/forest-proposals/summary`); `modelSuggestions`
+(the same non-recording count as `/api/models/suggestions/summary`: `enabled`, `pending`, `byProvider`,
+`requiresConsent`, `baseline`, `checkedAt`, `mutedProviders` as a count — the check reads free provider metadata only
+and records nothing, so a dashboard that keeps asking cannot swallow a notice); `connections` (`connectedServices`,
+`activeGrants`); `cliPermissions` (`manual`, `auto`, `bypass` counts); `layouts` (`sidebar` and `dashboard`:
+`usedDefault`, `updatedAt`); and `taskRouting` (the routing audit log as `total`, `last24h`, `last7d` and
+`lastDecidedAt`). It never returns a page path, a page or proposal text, a task title or body, a record id, a token,
+a secret, an account address or an agent name. Each section is isolated: a store that cannot be read takes only its
+own section to `{ available: false }` (with no error text) and the rest of the answer is still `200`. A plain `GET`
+behind the same local boundary as every `/api/...` route — own origin, matching `X-Solum-Workspace`, not while the
+workspace waits for a recovery choice — and it needs no `X-Solum-Request` header because it changes nothing, starts
+nothing and is not audited.
