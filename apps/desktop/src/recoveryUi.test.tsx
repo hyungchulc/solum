@@ -41,7 +41,7 @@ for(const locale of ['en','ko'] as const)it('never mounts normal workspace or la
   vi.stubGlobal('fetch',fetch)
   render(<App/>)
   const heading=await screen.findByRole('heading',{name:translate(locale,'Your workspace needs recovery')})
-  expect(document.activeElement).toBe(heading)
+  await waitFor(()=>expect(document.activeElement).toBe(heading))
   expect(screen.getByText(translate(locale,'An encrypted backup requires its passphrase.'))).toBeTruthy()
   expect(await screen.findByText('fixture-encrypted.zip')).toBeTruthy()
   expect(screen.getByText(translate(locale,'Backup ownership is not verified.'))).toBeTruthy()
