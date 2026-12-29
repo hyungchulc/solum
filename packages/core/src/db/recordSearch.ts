@@ -215,6 +215,7 @@ export class RecordSearch {
     const add = sqlite.prepare("INSERT INTO search_index (rowid, title, body) VALUES (?, ?, ?)");
     const done = sqlite.prepare("DELETE FROM search_pending WHERE record_id = ?");
     while (!signal?.aborted && sqlite.prepare("SELECT 1 FROM search_pending LIMIT 1").get()) {
+      await this.db.scrubbing;
       this.db.transaction(() => {
         for (const row of batch.all()) {
           if (row.doc !== null) drop.run(row.doc as number);

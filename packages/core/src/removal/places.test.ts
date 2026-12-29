@@ -422,6 +422,8 @@ describe("what this list goes by", () => {
       "packages/core/src/timeline/pictureStorage.ts",
       "packages/core/src/transfer/exportAll.ts", "packages/core/src/transfer/exportNotes.ts", "packages/core/src/transfer/exportOutput.ts",
       "packages/daemon/src/app.ts", "packages/daemon/src/daemonOwnership.ts",
+      // Opens tiny NVM alias metadata O_RDONLY, no writes to the user\u2019s version manager.
+      "packages/daemon/src/programFolders.ts",
     ]);
     // Every temporary folder has a name that `findPlaces` looks for.
     expect(sources.flatMap((path) => [...read(path).matchAll(/\bmkdtemp(?:Sync)?\((.*)\);/g)].map((found) => found[1]))).toEqual(['join(realpathSync(tmpdir()), "solum-plugin-")', ...["answer-adapter", "retrieval-eval", "memory-check", "model", "quota"].map((name) => `join(tmpdir(), "solum-${name}-")`)]);

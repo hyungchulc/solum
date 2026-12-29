@@ -278,6 +278,8 @@ export const ERROR_TEXTS = [
   "weekly Opus",
   "weekly Sonnet",
   "This message may only go to a model on this computer. Choose one of those.",
+  "Private mode lets only models on this computer answer. Choose one of those, or change it under Privacy & Security in the settings.",
+  "Private mode was switched on or made stricter just now, so nothing was sent. Try it again.",
   "No model in your Auto list could answer. {reasons}",
   "Auto has no models to ask. Add some in Settings.",
   // models/chatQueue.ts, and offline.ts of solumd

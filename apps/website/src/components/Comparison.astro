@@ -1,0 +1,54 @@
+---
+import Base from "../layouts/Base.astro";
+import { dict, type Locale } from "../i18n";
+import { breadcrumb } from "../schema";
+import { COMPARE_CHECKED, COMPARE_SOURCES } from "../compareSources";
+
+interface Props { locale: Locale }
+const { locale } = Astro.props;
+const t = dict(locale);
+const c = t.compare;
+const title = t.meta.compareTitle;
+---
+<Base locale={locale} path="/compare/" title={title} description={t.meta.compareDescription} jsonLd={[breadcrumb(locale, "/compare/", title)]}>
+  <article class="doc wrap">
+    <div class="doc-grid">
+      <p class="label">{c.kicker}</p>
+      <div>
+        <h1>{title}</h1>
+        <p class="lead">{c.lead}</p>
+        <p class="updated"><time datetime={COMPARE_CHECKED}>{c.checked}</time></p>
+      </div>
+    </div>
+    <section class="doc-table" aria-labelledby="side-by-side">
+      <h2 id="side-by-side">{c.tableTitle}</h2>
+      <div class="doc-table-scroll" role="region" aria-labelledby="side-by-side" tabindex="0">
+        <table>
+          <thead>
+            <tr><th scope="col">{c.aspect}</th><th scope="col">Solum</th><th scope="col">Notion</th><th scope="col">Obsidian</th></tr>
+          </thead>
+          <tbody>
+            {c.rows.map(([aspect, ...cells]) => (
+              <tr><th scope="row">{aspect}</th>{cells.map((cell) => <td>{cell}</td>)}</tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </section>
+    {c.choices.map((choice) => (
+      <section class="doc-section">
+        <h2>{choice.h}</h2>
+        <p>{choice.p}</p>
+      </section>
+    ))}
+    <section class="doc-section">
+      <h2>{c.sourcesTitle}</h2>
+      <div>
+        <ul class="doc-sources">
+          {COMPARE_SOURCES.map((s) => <li><a href={s.url} rel="noopener">{s.product}: {s.title}</a></li>)}
+        </ul>
+        <p class="updated">{c.trademark}</p>
+      </div>
+    </section>
+  </article>
+</Base>
