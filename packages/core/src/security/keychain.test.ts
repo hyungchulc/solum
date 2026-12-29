@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync, mkdirSync, existsSync, symlinkSync } from "node:fs";
+import { mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync, mkdirSync, existsSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -91,8 +91,41 @@ describe("macOS keychain vault", () => {
     expect(Object.keys(journal(real))).toEqual([keychainAccount(real, "credentials", "token")]);
 
     const bounded = fakeSecurity(), vault = new KeychainVault(real, "credentials", bounded.run);
-    expect(() => vault.set("big", "x".repeat(3000))).toThrow(/too long/);
+    expect(() => vault.set("big", "x".repeat(256 * 1024 + 1))).toThrow(/too long/);
     expect(bounded.calls).toHaveLength(0);
+  });
+
+  it("keeps a long value, such as the tokens of a sign-in, encrypted in a file that only the keychain opens", () => {
+    dir = mkdtempSync(join(tmpdir(), "solum-keychain-"));
+    const workspace = join(dir, "workspace"), fake = fakeSecurity(), vault = new KeychainVault(workspace, "credentials-mcp", fake.run), folder = entryDir(workspace, "credentials-mcp");
+    const long = JSON.stringify({ access: "synthetic-access-".repeat(900), refresh: "갱신".repeat(400) }), account = (name: string) => keychainAccount(workspace, "credentials-mcp", name);
+    const sealed = (name: string) => join(folder, readdirSync(folder).find((file) => file.startsWith(account(name)) && file.endsWith(".sealed")) ?? "none");
+    // Around the longest that fits into a line of `security -i`, and far beyond it.
+    for (const value of [...Array.from({ length: 200 }, (_, more) => "x".repeat(1800 + more)), long]) {
+      vault.set("tokens", value);
+      expect(vault.get("tokens")).toBe(value);
+    }
+    expect(fake.calls.every(({ input = "" }) => Buffer.byteLength(input) < 4096)).toBe(true);
+    expect(readdirSync(folder).filter((name) => name !== ".lock").sort()).toEqual([expect.stringMatching(new RegExp(`^${account("tokens")}\\.[0-9a-f]{16}\\.sealed$`)), `${account("tokens")}.json`]);
+    expect(statSync(sealed("tokens")).mode & 0o777).toBe(0o600);
+    expect([readFileSync(sealed("tokens")), JSON.stringify([...fake.items])].some((text) => text.includes("synthetic-access"))).toBe(false);
+    // A changed file, and the one of another item, are refused and not taken for something else.
+    vault.set("other", long + " ");
+    const good = readFileSync(sealed("tokens")), bad = Buffer.from(good);
+    bad[bad.length - 1]! ^= 1;
+    for (const file of [bad, good.subarray(0, 20), Buffer.alloc(0), readFileSync(sealed("other"))]) {
+      writeFileSync(sealed("tokens"), file);
+      expect(() => vault.get("tokens")).toThrow("not one that Solum saved");
+    }
+    writeFileSync(sealed("tokens"), good);
+    expect(vault.get("tokens")).toBe(long);
+    // A short one in its place, removing it, and what a crash has left take the file along.
+    vault.set("tokens", "short");
+    expect([vault.get("tokens"), existsSync(sealed("tokens"))]).toEqual(["short", false]);
+    vault.tidy(["tokens"], new Date(Date.now() + 1000));
+    expect([existsSync(sealed("other")), vault.get("other")]).toEqual([false, undefined]);
+    vault.set("tokens", long); vault.delete("tokens");
+    expect([readdirSync(folder), fake.items.size]).toEqual([[".lock"], 0]);
   });
 
   it("fails closed on keychain errors, a foreign or malformed item, a damaged index entry, and a save that does not read back", () => {
@@ -214,30 +247,33 @@ describe("macOS keychain vault", () => {
     const interleaved: SecurityRun = (args, input) => {
       if (args[0] === "default-keychain" && !inDefaultLookup) {
         inDefaultLookup = true;
-        // Another process writes its own item while this one is waiting for the default keychain answer.
-        new KeychainVault(workspace, "credentials", fake.run).set("b", "from B");
+        // Another process cannot write its own item while this one is waiting for the default keychain answer.
+        expect(() => new KeychainVault(workspace, "credentials", fake.run, Date.now, 0).set("b", "from B")).toThrow("being changed by another Solum");
         inDefaultLookup = false;
       }
       return fake.run(args, input);
     };
     new KeychainVault(workspace, "credentials", interleaved).set("a", "from A");
+    new KeychainVault(workspace, "credentials", fake.run).set("b", "from B");
     expect(journal(workspace)[account("a")]).toMatchObject({ keychain: PATH });
     expect(journal(workspace)[account("b")]).toMatchObject({ keychain: PATH });
     expect(fake.items.get(`${PATH}|${account("a")}`)).toBe("v1:from A");
     expect(fake.items.get(`${PATH}|${account("b")}`)).toBe("v1:from B");
     expect(new KeychainVault(workspace, "credentials", fake.run).get("b")).toBe("from B");
 
-    // An old unused item is removed by tidy while another process writes a new one; the new entry stays.
+    // An old unused item is removed by tidy while another process wants to write a new one, which gets its turn after that.
     new KeychainVault(workspace, "credentials", fake.run, () => Date.now() - 2 * 60 * 60 * 1000).set("old-orphan", "old");
     let wroteDuringTidy = false;
     const tidyRun: SecurityRun = (args, input) => {
       if (args[0] === "delete-generic-password" && !wroteDuringTidy) {
         wroteDuringTidy = true;
-        new KeychainVault(workspace, "credentials", fake.run).set("written-during-tidy", "fresh");
+        expect(() => new KeychainVault(workspace, "credentials", fake.run, Date.now, 0).set("written-during-tidy", "fresh")).toThrow("being changed by another Solum");
       }
       return fake.run(args, input);
     };
     new KeychainVault(workspace, "credentials", tidyRun).tidy([], new Date(Date.now() - 60 * 60 * 1000));
+    expect(wroteDuringTidy).toBe(true);
+    new KeychainVault(workspace, "credentials", fake.run).set("written-during-tidy", "fresh");
     expect(fake.items.has(`${PATH}|${account("old-orphan")}`)).toBe(false);
     expect(journal(workspace)[account("old-orphan")]).toBeUndefined();
     expect(journal(workspace)[account("written-during-tidy")]).toMatchObject({ keychain: PATH });
