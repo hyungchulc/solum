@@ -391,6 +391,7 @@ export interface RepriseImportState {
   errorText?: SolumText;
 }
 
+export type AssistantIcon = "solum" | "sparkles" | "orbit" | "leaf" | "star" | "bot" | "moon";
 export type ThemePreference = "light" | "dark" | "system";
 export type AccentPreset = "blue" | "purple" | "pink" | "orange" | "green" | "graphite";
 /** Custom values are canonical #RRGGBB after settings validation. */
@@ -412,6 +413,9 @@ export type SettingsSection = "general" | "appearance" | "models" | "memory" | "
 
 export interface SolumSettings {
   general: {
+    /** Local cosmetic identity only. An empty name uses the localized Home label. */
+    assistantName: string;
+    assistantIcon: AssistantIcon;
     launchAtLogin: boolean;
     defaultLandingView: "Home" | "One DB" | "Memory" | "Scheduler" | "Connections" | "Security";
     globalShortcut: string;

@@ -765,6 +765,50 @@ describe('desktop workflow preservation', () => {
     await waitFor(() => expect(save).toHaveBeenCalledWith(expect.objectContaining({ excludeApps: ['Diary', 'Journal'] })))
   })
 
+  it('saves an edited assistant identity in the single fresh completion patch, not while editing or cancelling',async()=>{
+    const settings=vi.spyOn(api,'updateSettings').mockResolvedValue({settings:fixture().settings})
+    const fresh=fixture();vi.spyOn(api,'bootstrap').mockResolvedValue(fresh)
+    vi.spyOn(api,'onboarding').mockResolvedValue({connections:{clis:[],ollama:{installed:false,running:false,modelCount:0,note:'Command unavailable on PATH.'},agents:[],inboxOpen:false,signInChecked:false}})
+    const close=vi.fn()
+    const open=()=>render(h(OnboardingModal,{data:fixture(),refresh,defaultModel:'solum-local',close}))
+    const step=()=>fireEvent.click(screen.getByRole('button',{name:'Next'}))
+    const edit=()=>{step();step();fireEvent.change(screen.getByRole('textbox',{name:'Assistant name'}),{target:{value:'아리아'}});fireEvent.click(screen.getByRole('button',{name:'Orbit icon'}))}
+    const first=open();step();step()
+    fireEvent.change(screen.getByRole('textbox',{name:'Assistant name'}),{target:{value:'x'.repeat(41)}})
+    expect(screen.getByRole('button',{name:'Next'})).toHaveProperty('disabled',true)
+    fireEvent.change(screen.getByRole('textbox',{name:'Assistant name'}),{target:{value:'Cancelled'}})
+    first.unmount();expect(settings).not.toHaveBeenCalled()
+    const second=open();edit();step();fireEvent.click(screen.getByRole('radio',{name:'Don’t share'}))
+    expect(settings).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button',{name:'Finish setup'}))
+    await waitFor(()=>expect(close).toHaveBeenCalledOnce())
+    expect(settings).toHaveBeenCalledExactlyOnceWith({general:{onboardingCompleted:true,assistantName:'아리아',assistantIcon:'orbit'},privacy:{telemetryAsked:true,telemetryShare:false}})
+    second.unmount()
+    // Another settings window changed identity while setup was open; do not
+    // overwrite it, or write completion / telemetry / any other choice.
+    settings.mockClear();close.mockClear()
+    const third=open();edit();step();fireEvent.click(screen.getByRole('radio',{name:'Don’t share'}))
+    fresh.settings.general.assistantName='Other window'
+    fireEvent.click(screen.getByRole('button',{name:'Finish setup'}))
+    expect(await screen.findByRole('alert')).toHaveProperty('textContent','Assistant identity changed while Setup was open. Setup was not saved.')
+    expect(settings).not.toHaveBeenCalled();expect(close).not.toHaveBeenCalled()
+    third.unmount()
+  })
+
+  it('leaves a newer assistant identity untouched when setup did not edit it',async()=>{
+    const settings=vi.spyOn(api,'updateSettings').mockResolvedValue({settings:fixture().settings})
+    const fresh=fixture();fresh.settings.general.assistantName='Other window';fresh.settings.general.assistantIcon='moon'
+    vi.spyOn(api,'bootstrap').mockResolvedValue(fresh)
+    vi.spyOn(api,'onboarding').mockResolvedValue({connections:{clis:[],ollama:{installed:false,running:false,modelCount:0,note:'Command unavailable on PATH.'},agents:[],inboxOpen:false,signInChecked:false}})
+    const close=vi.fn()
+    render(h(OnboardingModal,{data:fixture(),refresh,defaultModel:'solum-local',close}))
+    for(let i=0;i<3;i++)fireEvent.click(screen.getByRole('button',{name:'Next'}))
+    fireEvent.click(screen.getByRole('radio',{name:'Don’t share'}))
+    fireEvent.click(screen.getByRole('button',{name:'Finish setup'}))
+    await waitFor(()=>expect(close).toHaveBeenCalledOnce())
+    expect(settings).toHaveBeenCalledExactlyOnceWith({general:{onboardingCompleted:true},privacy:{telemetryAsked:true,telemetryShare:false}})
+  })
+
   it('completes all onboarding steps and saves the chosen default model, exclusions and telemetry choice', async () => {
     const save = vi.spyOn(api, 'saveRules').mockResolvedValue({ exclusionRules: fixture().exclusionRules })
     const settings = vi.spyOn(api, 'updateSettings').mockResolvedValue({ settings: fixture().settings })
