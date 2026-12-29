@@ -188,7 +188,8 @@ export async function runRouted(
       const place = localOnly ? { at: "here" as const } : await placeOf(modelId);
       let entry = "";
       // One that may wait is sent again by Solum, so the command does not do that itself.
-      const once = usedFor === "chat" && getSettings(db).models.whenOffline === "wait";
+      const once = usedFor === "agent_task" || (usedFor === "chat" && getSettings(db).models.whenOffline === "wait");
+      // Durable agent tasks use one CLI invocation with retry disabled where the runner supports it.
       const answer = await askModel(modelId, request, { ...options, once, localOnly, check: () => {
         options.check?.({ model: modelId, place });
         const { system, prompt, web } = request;
