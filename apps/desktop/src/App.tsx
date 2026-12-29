@@ -25,6 +25,7 @@ import type { HelpPlace } from './help'
 import { QuickCapture, quickCaptures } from './components/QuickCapture'
 import { isNativeQuickCapture, nativeCapturePreference, nativeQuickCapture, nativeTimelinePreference, nativeTimeline, type NativeCaptureStatus } from './nativeQuickCapture'
 import { Timeline } from './components/Timeline'
+import { nativeTimelineWindow } from './nativeTimelineWindow'
 import { MeetingsView } from './components/MeetingsView'
 import { Captions } from './components/Captions'
 import { HelpWindow } from './components/HelpWindow'
@@ -263,7 +264,12 @@ export default function App() {
     nativeOpening.current=true
     void nativeQuickCapture.open().catch(()=>setCapture(++captureNow.current)).finally(()=>{nativeOpening.current=false})
   }
-  const showTimeline = (open: boolean) => { timelineNow.current = open;setTimeline(open) }
+  const showTimeline = (open: boolean) => {
+    if(open && usesManagedDaemon() && isApplePlatform()){
+      void nativeTimelineWindow.open().catch(failure=>setCommandError(errorMessage(failure)));return
+    }
+    timelineNow.current = open;setTimeline(open)
+  }
   const closeCapture = () => { captureNow.current = 0;setCapture(0) }
   function openPalette(mode: PaletteMode) {
     setCommandError('')

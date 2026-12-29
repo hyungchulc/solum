@@ -307,6 +307,21 @@ describe("records, uploads and dashboards", () => {
     expect([(await fetch(url)).status, (await call("GET", "/api/attachments/none/audio")).status, (await ok("GET", "/api/recording")).recording]).toEqual([404, 404, null]);
   });
 
+  it("limits native timeline context and images to capture-frame history",async()=>{
+    const context=await ok("GET","/api/timeline/context");
+    expect(Object.keys(context).sort()).toEqual(["appearance","language","shortcut","workspaceKey"]);
+    expect(context.workspaceKey).toBe(ctx.workspaceKey);
+    const create=(id:string,type:"capture"|"note",properties:Record<string,string>={})=>ctx.db.createRecord({id,type,title:"Synthetic",body:"Synthetic",provenance:"ocr",properties});
+    create("native-frame","capture");create("native-line","capture",{kind:"transcript"});create("native-note","note");
+    const gif=Buffer.from("GIF89a").toString("base64");
+    const upload=async(recordId:string)=>(await ok("POST","/api/upload",{recordId,name:"fixture.gif",mimeType:"image/gif",kind:"image",contentBase64:gif})).attachment.id as string;
+    const first=await upload("native-frame"),second=await upload("native-frame"),line=await upload("native-line"),note=await upload("native-note");
+    const route=(id:string)=>"/api/timeline/picture/"+id;
+    expect(await ok("GET",route(first))).toEqual({dataUrl:"data:image/gif;base64,"+gif});
+    for(const id of [second,line,note])expect((await call("GET",route(id))).status).toBe(404);
+    expect((await call("GET",route(first),undefined,{"X-Solum-Workspace":"another"})).status).toBe(409);
+  });
+
   it("gives out the timeline in parts", async () => {
     const start = Date.parse("2026-12-01T09:00:00.000Z");
     for (let i = 0; i < 5; i++) {

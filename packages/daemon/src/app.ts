@@ -542,6 +542,10 @@ const MAX_IMAGE_BYTES = 15 * 1024 * 1024;
 /** An attached picture, by what the file is and not by what its name or the upload said. */
 async function attachedImage({ ctx, params }: RouteCall) {
   const file = found(ctx.db.listAttachments().find(({ id }) => id === params[0]), "Attachment");
+  return readAttachedImage(ctx,file);
+}
+
+async function readAttachedImage(ctx: SolumContext, file: AttachmentMeta) {
   // The file can be another one than at the upload, so what is opened now decides. It reads one byte more than allowed at most.
   const handle = await open(path.join(ctx.workspaceDir, file.relativePath)).catch((error: NodeJS.ErrnoException) => {
     if (error.code === "ENOENT") throw refuse(404, "The file of this picture is missing.");
@@ -560,6 +564,23 @@ async function attachedImage({ ctx, params }: RouteCall) {
   const type = mediaType("picture", bytes);
   if (!type) throw refuse(415, "This file is not a picture that Solum can show.");
   return { dataUrl: `data:${type};base64,${bytes.toString("base64")}` };
+}
+
+/** Only a picture shown by the timeline's frame query, never a chat or note attachment. */
+async function timelineImage({ ctx, params }: RouteCall) {
+  const id=params[0]!;
+  const owner=ctx.db.sqlite.prepare(`SELECT r.id FROM records r JOIN attachments a ON a.record_id=r.id
+    WHERE a.id=? AND r.type='capture'
+    AND NOT (COALESCE(json_extract(r.properties,'$.kind')='transcript',0) OR COALESCE(json_extract(r.properties,'$.sourceId') LIKE 'transcripts:%',0))
+    AND a.id=(SELECT candidate.id FROM attachments candidate WHERE candidate.record_id=r.id AND (candidate.kind='image' OR candidate.mime_type LIKE 'image/%') ORDER BY candidate.rowid LIMIT 1)`).get(id);
+  if(!owner) throw refuse(404,"It is no longer in your list.");
+  const file=found(ctx.db.listAttachments(owner.id as string).find(item=>item.id===id),"Attachment");
+  return readAttachedImage(ctx,file);
+}
+
+function timelineContext({ctx}:RouteCall) {
+  const settings=getSettings(ctx.db);
+  return {workspaceKey:ctx.workspaceKey, appearance:settings.appearance, language:settings.general.language, shortcut:settings.general.globalShortcut};
 }
 
 /** An answer that is a file. Its first bytes said that it is safe to give out as this type. */
@@ -1572,6 +1593,8 @@ const ROUTES: Route[] = [
   route("POST", "/api/storage/clean", cleanStorage),
   route("POST", "/api/search", searchRecords),
   route("POST", "/api/search/ask", askRecords),
+  route("GET", "/api/timeline/context", timelineContext),
+  route("GET", "/api/timeline/picture/:id", timelineImage),
   route("GET", "/api/timeline", ({ ctx, query }) => timelineWindow(ctx, query)),
   route("GET", "/api/timeline/lines", ({ ctx, query }) => timelineLines(ctx, query)),
   route("GET", "/api/searches", ({ ctx }) => ({ searches: new RecordSearch(ctx.db).history() })),

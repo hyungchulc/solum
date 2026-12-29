@@ -828,3 +828,8 @@ dialog.timeline { width: 100vw; max-width: none; height: 100dvh; max-height: non
 .pipeline-text { max-height: 320px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; padding: 8px 10px; border-radius: var(--radius-control); background: var(--fill-subtle); font: var(--type-callout); }
 .pipeline-text.line-clamp-3 { padding-block: 0; border-block: 8px solid transparent; background-clip: border-box; }
 .pipeline-list { margin-block-start: 6px; padding-inline-start: 18px; list-style: disc; }
+
+/* Reprise-style native display overlay: keep system menu bar/notch/Dock clearance
+   while the borderless window itself covers the pointer's monitor. */
+.native-timeline-window { height:100%; background:var(--bg-canvas); padding:var(--timeline-top) var(--timeline-right) var(--timeline-bottom) var(--timeline-left); }
+.native-timeline-window dialog.timeline { position:fixed; inset:var(--timeline-top) var(--timeline-right) var(--timeline-bottom) var(--timeline-left); width:auto; height:auto; max-width:none; max-height:none; }

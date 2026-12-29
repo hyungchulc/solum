@@ -1,14 +1,24 @@
-import { useEffect, useSyncExternalStore } from 'react'
+import { useEffect, useRef, useSyncExternalStore } from 'react'
 import App from './App'
 import { NativeQuickCaptureWindow } from './components/NativeQuickCaptureWindow'
 import { PackagedConnectionUnavailable } from './components/PackagedConnectionUnavailable'
 import { managedDaemonSnapshot, refreshManagedDaemon, resetManagedDaemon, usesManagedDaemon, watchManagedDaemon } from './daemonConnection'
 import { showWorkspace } from './api'
 import { isNativeCaptureWindow } from './nativeQuickCapture'
+import { isNativeTimelineWindow,nativeTimelineWindow } from './nativeTimelineWindow'
+import { NativeTimelineWindow } from './components/NativeTimelineWindow'
+import { useI18n } from './i18n'
 
-function WorkspaceRoot() {return isNativeCaptureWindow() ? <NativeQuickCaptureWindow/> : <App/>}
+function WorkspaceRoot() {return isNativeTimelineWindow()?<NativeTimelineWindow/>:isNativeCaptureWindow() ? <NativeQuickCaptureWindow/> : <App/>}
+function TimelinePending({starting}:{starting:boolean}) {
+  const {t}=useI18n()
+  const close=()=>void nativeTimelineWindow.close().catch(()=>{})
+  useEffect(()=>{const key=(event:KeyboardEvent)=>{if(event.key==='Escape'&&!event.isComposing)close()};window.addEventListener('keydown',key);return()=>window.removeEventListener('keydown',key)},[])
+  return <main className="loading-screen"><p role="status">{t(starting?'Loading the timeline…':'Packaged workspace connection unavailable')}</p><button className="btn" onClick={close}>{t('Close')}</button></main>
+}
 function ManagedRoot() {
   const status=useSyncExternalStore(watchManagedDaemon,managedDaemonSnapshot)
+  const wasReady=useRef(false)
   useEffect(()=>{
     let active=true,timer:ReturnType<typeof setTimeout>|undefined
     const poll=async()=>{
@@ -18,8 +28,8 @@ function ManagedRoot() {
     void poll()
     return()=>{active=false;clearTimeout(timer);resetManagedDaemon();showWorkspace(undefined)}
   },[])
-  useEffect(()=>{if(status.state!=='ready')showWorkspace(undefined)},[status.state])
+  useEffect(()=>{if(status.state==='ready')wasReady.current=true;else{showWorkspace(undefined);if(wasReady.current&&isNativeTimelineWindow())void nativeTimelineWindow.close().catch(()=>{})}},[status.state])
   // Only the verified native host's current state can open either window.
-  return status.state==='ready'?<WorkspaceRoot/>:<PackagedConnectionUnavailable starting={status.state==='starting'} retry={()=>void refreshManagedDaemon()}/>
+  return status.state==='ready'?<WorkspaceRoot/>:isNativeTimelineWindow()?<TimelinePending starting={status.state==='starting'}/>:<PackagedConnectionUnavailable starting={status.state==='starting'} retry={()=>void refreshManagedDaemon()}/>
 }
 export function DesktopRoot() {return usesManagedDaemon()?<ManagedRoot/>:<WorkspaceRoot/>}

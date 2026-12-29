@@ -3,7 +3,7 @@ import { Bookmark, ChevronLeft, ChevronRight, X } from 'lucide-react'
 import {
   appLook, frameOfDay, moveStrip, nearestFrame, stripAround, type StripSizes, type TimelineFrame, type TimelineLines, type TimelineWindow,
 } from '../../../../packages/core/src/timeline/timeline'
-import { formatShortcut } from '../../../../packages/core/src/shortcuts/shortcuts'
+import { formatShortcut, matchesShortcut } from '../../../../packages/core/src/shortcuts/shortcuts'
 import { isImeEvent } from '../commandPalette'
 import { isApplePlatform, pressed } from '../shortcuts'
 import { useI18n } from '../i18n'
@@ -95,7 +95,7 @@ function Said({ frame }: { frame: TimelineFrame }) {
 }
 
 /** Everything that was captured, over the whole window. It is loaded in parts, and only while this is open. */
-export function Timeline({ shortcut, close, openRecord }: { shortcut: string; close: () => void; openRecord: (id: string) => void }) {
+export function Timeline({ shortcut, close, openRecord, localShortcut=false }: { shortcut: string; close: () => void; openRecord?: (id: string) => void; localShortcut?: boolean }) {
   const { t, locale } = useI18n()
   const api = useApi()
   const [thumbnail] = useState(() => createThumbnails(api))
@@ -116,7 +116,8 @@ export function Timeline({ shortcut, close, openRecord }: { shortcut: string; cl
     const measure = () => setWidth(strip.current?.clientWidth || 1400)
     open.current = true
     element.showModal()
-    strip.current?.focus()
+    // The empty/loading rail has no value to adjust; return focus to the close control instead.
+    element.querySelector<HTMLButtonElement>('button[data-timeline-close]')?.focus()
     measure()
     window.addEventListener('resize', measure)
     return () => { open.current = false; element.close(); window.removeEventListener('resize', measure) }
@@ -140,6 +141,8 @@ export function Timeline({ shortcut, close, openRecord }: { shortcut: string; cl
   const { frames = [], older = false, newer = false } = place?.history ?? {}
   const index = place?.index ?? 0
   const current: TimelineFrame | undefined = frames[index]
+  useEffect(()=>{if(current && document.activeElement===dialog.current?.querySelector('[data-timeline-close]'))strip.current?.focus()},[!!current])
+
 
   // The next part comes before its end is reached. After one that failed, the next one is only tried when somebody asks for it.
   useEffect(() => {
@@ -231,7 +234,7 @@ export function Timeline({ shortcut, close, openRecord }: { shortcut: string; cl
   const onKeyDown = (event: KeyboardEvent) => {
     if (isImeEvent(event)) return
     // Not for Settings or anything else behind this.
-    if (pressed(event, 'close')) { event.preventDefault(); event.stopPropagation(); close(); return }
+    if (pressed(event, 'close') || (localShortcut && matchesShortcut(event.nativeEvent,shortcut,isApplePlatform()))) { event.preventDefault(); event.stopPropagation(); if(!event.repeat)close(); return }
     if (event.metaKey || event.ctrlKey || event.altKey || (event.target as HTMLElement).closest('input') || !current) return
     const acts = {
       older: () => select(at => at - 1), newer: () => select(at => at + 1), jumpBack: () => jump(-JUMP_MS), jumpOn: () => jump(JUMP_MS),
@@ -258,7 +261,7 @@ export function Timeline({ shortcut, close, openRecord }: { shortcut: string; cl
         <button type="button" className="btn" onClick={() => jump(-JUMP_MS)} aria-disabled={!current} title={t('30 seconds back') + ' (⇧←)'}><ChevronLeft/>{t('30 s')}</button>
         <button type="button" className="btn" onClick={() => jump(JUMP_MS)} aria-disabled={!current} title={t('30 seconds on') + ' (⇧→)'}>{t('30 s')}<ChevronRight/></button>
         <button type="button" className="btn" onClick={goToNewest}>{t('Newest')}</button>
-        <button type="button" className="icon" aria-label={t('Close')} title={t('Close') + ' (Esc)'} onClick={close}><X/></button>
+        <button type="button" className="icon" data-timeline-close aria-label={t('Close')} title={t('Close') + ' (Esc)'} onClick={close}><X/></button>
       </span>
     </div>
     <p className="timeline-note" role="status">{note}</p>
@@ -268,12 +271,12 @@ export function Timeline({ shortcut, close, openRecord }: { shortcut: string; cl
           <div className="timeline-screen"><FramePicture key={current.id} frame={current} thumbnail={thumbnail} large/></div>
           <figcaption><AppMark frame={current}/><strong>{appName(current)}</strong><span className="timeline-title">{current.title}</span>
             {current.bookmarked && <Bookmark role="img" aria-label={t('Bookmarked')}/>}
-            <button type="button" className="btn" onClick={() => openRecord(current.id)}>{t('Open the record')}</button></figcaption>
+            {openRecord&&<button type="button" className="btn" onClick={() => openRecord(current.id)}>{t('Open the record')}</button>}</figcaption>
         </figure>
         : place ? <div className="timeline-empty"><h3>{t('Nothing is captured yet')}</h3><p>{t('What Solum captures from the screen, or takes over from Reprise, appears here in the order of its time.')}</p></div>
         : !problem && <p role="status">{t('Loading the timeline…')}</p>}
     </div>
-    <div ref={strip} className="timeline-strip" data-moving={moving || undefined} role="slider" tabIndex={0} aria-label={t('Captured moments')} aria-valuemin={0} aria-valuemax={Math.max(0, frames.length - 1)} aria-valuenow={index}
+    <div ref={strip} className="timeline-strip" data-moving={moving || undefined} role="slider" tabIndex={frames.length?0:-1} aria-disabled={!frames.length} aria-label={t('Captured moments')} aria-valuemin={0} aria-valuemax={Math.max(0, frames.length - 1)} aria-valuenow={index}
       aria-valuetext={current ? full.format(current.at) + ', ' + appName(current) + ', ' + current.title : ''}
       onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={() => { drag.current = undefined; settle() }}>
       {items.map(item => {
