@@ -23,6 +23,7 @@ import {
 } from "@solum/core";
 import { handleMcpRequest, mcpHttpStatus, mcpParseError } from "./mcp.js";
 import { SCRUB_WAITS, type WorkspaceFilesystem } from "@solum/core";
+import { removeCutOff, unknownUnfinished } from "@solum/core";
 import { diagnose } from "./doctor.js";
 import { forgetSyncDevice, lookAtSync, settleSyncConflict, startSyncing, stopSyncing, syncNow, syncStatus } from "./sync.js";
 import { checkWorkspaceFilesystem, type WorkspaceFilesystemState } from "./workspaceFilesystemStatus.js";
@@ -101,6 +102,8 @@ export interface SolumContext {
   sync: FolderSync;
   port: number;
   mcpEndpointUrl: string;
+  /** Aborted when solumd ends, for what a request has begun and what would hold that up. */
+  closing?: AbortController;
   /** Whether the workspace is on a local, synced or network filesystem, and any warning about it (#242). */
   workspaceFilesystem: WorkspaceFilesystemState;
   /** When an agent last asked through the bridge, since solumd started. */
@@ -247,6 +250,8 @@ export async function createSolumContext(
       await clearSamples(workspaceDir);
       new SentLog(db).tidy();
       await clearBackupLeftovers(workspaceDir).catch((error: Error) => console.error(`What a backup or a restore has left in the workspace could not be removed yet: ${error.message}`));
+      // On a slow or missing disk this can take long, and nothing waits for it.
+      void removeCutOff(db);
     }
     const memoryHub = new MemoryHub(workspaceDir);
     await memoryHub.init();
@@ -281,6 +286,7 @@ export async function createSolumContext(
       workspaceDir, workspaceKey: workspaceKey(db), db, memoryHub, vectors, scheduler, repriseCapture, repriseImport: new RepriseImport(db), dataExport: new DataExport(db), modelDownloads: new ModelDownloads(db), channels, mcpServers: new McpServers(db), calendars: new Calendars(db, () => exclusionRules(db)), sync: new FolderSync(db, { rules: () => exclusionRules(db) }), toolRuns: new Map(), chatQueue: new ChatQueue(db, (queued, options) => sendQueued(chatPartsOf(ctx), queued, options)), live: new LiveBoard(), liveCalls: new Map(), forest, devices, deviceServer: new DeviceServer(devices, () => ctx.port), inbox, inboxServer: new InboxServer(inbox, () => ctx.port, () => getSettings(db).connections.mcpServerEnabled), port, mcpEndpointUrl: endpointUrl(port), workspaceFilesystem, databaseIntegrity: integrity, databaseRecovery: storedRecovery, followSettings,
       places: () => findPlaces(db, thisComputer(process.argv[1] && path.resolve(process.argv[1]))),
     };
+    ctx.closing = new AbortController();
     // What came in last may have been left when solumd stopped.
     if (options.finishRestore) { forest.start(); notePermissions(ctx, "solum"); bringToForest(ctx); ctx.modelDownloads.recall(); }
     return ctx;
@@ -379,7 +385,7 @@ function recoveryOnlyContext(workspaceDir: string, port: number, databaseIntegri
     chatQueue,
     skills: unavailable("skills") as Skills, added: unavailable("added") as AddedEntries,
     workspaceFilesystem: checkWorkspaceFilesystem(workspaceDir),
-    port, mcpEndpointUrl: endpointUrl(port), databaseIntegrity, databaseRecovery, followSettings: async () => {}, recoveryOnly: true,
+    port, mcpEndpointUrl: endpointUrl(port), closing: new AbortController(), databaseIntegrity, databaseRecovery, followSettings: async () => {}, recoveryOnly: true,
   };
 }
 
@@ -615,12 +621,12 @@ async function backups({ ctx }: RouteCall) {
     return { workspace: ctx.workspaceDir, folder: folder ?? null, restore: restoreStatus(ctx.workspaceDir), backups: list, recoveryOnly: true };
   }
   const folder = backupDir(ctx);
-  const backups = folder ? await listBackups(ctx.db, folder) : [], encryption = encryptionId(ctx.db);
-  return { workspace: ctx.workspaceDir, folder, restore: restoreStatus(ctx.workspaceDir), backups, ...(encryption && { encryption }) };
+  const backups = folder ? await listBackups(ctx.db, folder) : [], unfinished = folder ? await unknownUnfinished(ctx.db, folder) : [], encryption = encryptionId(ctx.db);
+  return { workspace: ctx.workspaceDir, folder, restore: restoreStatus(ctx.workspaceDir), backups, ...(unfinished.length && { unfinished }), ...(encryption && { encryption }) };
 }
 
 /** `encryption` is what the user saw, where empty means none. Without it, such as from a script, the setting of now decides. */
-const makeBackup = async ({ ctx, body }: RouteCall) => ({ backup: await createBackup(ctx.db, backupDir(ctx), { seen: "encryption" in body ? optString(body, "encryption") || null : undefined }) });
+const makeBackup = async ({ ctx, body }: RouteCall) => ({ backup: await createBackup(ctx.db, backupDir(ctx), { seen: "encryption" in body ? optString(body, "encryption") || null : undefined, signal: ctx.closing?.signal }) });
 
 /** A new passphrase, also in place of another one. `seen` stands for that one, as it was shown. */
 async function lockBackups({ ctx, body }: RouteCall) {

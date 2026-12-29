@@ -1,6 +1,8 @@
 import type { MessageKey } from './en'
 
 export const ja = {
+  "Unfinished backups that Solum does not know are hidden in this folder: {names}. One without encryption holds everything readable. Delete them yourself when no other computer is making a backup here.": "このフォルダに、Solum が把握していない未完成のバックアップが隠れています: {names}。暗号化されていないものは、すべての内容がそのまま読めます。別のコンピュータがここにバックアップしていないときに、ご自身で削除してください。",
+  "Solum was stopped while this backup was made, so it was thrown away.": "このバックアップの作成中に Solum が終了したため、破棄しました。",
   "You can add supported or custom connections after setup.": "セットアップ後、対応する接続やカスタム接続を追加できます。",
   "Registered memory systems appear here. You can add another system in Settings after setup.": "登録済みのメモリシステムが表示されます。セットアップ後、設定で別のシステムを追加できます。",
   "Ollama models ({count})": "Ollama モデル（{count}件）",

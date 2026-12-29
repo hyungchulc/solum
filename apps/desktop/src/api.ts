@@ -130,6 +130,8 @@ export interface Backups {
   encryption?: string
   /** Newest first. */
   backups: (BackupSummary | {name:string; problem:string; text?:SolumText})[]
+  /** Hidden folders of backups that were cut off, and that this workspace knows nothing about. */
+  unfinished?: string[]
 }
 
 /** Today and the days before it. The budget has a period of its own. */

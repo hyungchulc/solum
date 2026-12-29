@@ -1,4 +1,6 @@
 export const en = {
+  "Unfinished backups that Solum does not know are hidden in this folder: {names}. One without encryption holds everything readable. Delete them yourself when no other computer is making a backup here.": "Unfinished backups that Solum does not know are hidden in this folder: {names}. One without encryption holds everything readable. Delete them yourself when no other computer is making a backup here.",
+  "Solum was stopped while this backup was made, so it was thrown away.": "Solum was stopped while this backup was made, so it was thrown away.",
   "You can add supported or custom connections after setup.": "You can add supported or custom connections after setup.",
   "Registered memory systems appear here. You can add another system in Settings after setup.": "Registered memory systems appear here. You can add another system in Settings after setup.",
   "Ollama models ({count})": "Ollama models ({count})",

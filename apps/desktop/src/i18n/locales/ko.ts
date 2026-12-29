@@ -1,6 +1,8 @@
 import type { MessageKey } from './en'
 
 export const ko = {
+  "Unfinished backups that Solum does not know are hidden in this folder: {names}. One without encryption holds everything readable. Delete them yourself when no other computer is making a backup here.": "이 폴더에 Solum이 모르는 미완성 백업이 숨어 있습니다: {names}. 암호화하지 않은 것은 누구나 모든 내용을 읽을 수 있습니다. 다른 컴퓨터가 여기에 백업하는 중이 아닐 때 직접 삭제하십시오.",
+  "Solum was stopped while this backup was made, so it was thrown away.": "이 백업을 만드는 동안 Solum이 종료되어 백업을 버렸습니다.",
   "You can add supported or custom connections after setup.": "설정을 마친 뒤 지원되는 연결 또는 사용자 지정 연결을 추가할 수 있습니다.",
   "Registered memory systems appear here. You can add another system in Settings after setup.": "등록된 메모리 시스템이 여기에 표시됩니다. 설정을 마친 뒤 설정 화면에서 다른 시스템을 추가할 수 있습니다.",
   "Ollama models ({count})": "Ollama 모델 ({count}개)",

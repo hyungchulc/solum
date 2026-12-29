@@ -338,10 +338,12 @@ function oldTrash(db: OneDb): StepResult | null {
   return { summary: `Removed ${removed} records from the trash.`, metrics: { trashRemoved: removed } };
 }
 
-async function backup({ db, isOn }: StepCall): Promise<StepResult> {
+async function backup({ db, isOn, signal }: StepCall): Promise<StepResult> {
   const { backupDir, backupsKept } = getSettings(db).advanced;
-  const { name, bytes, counts } = await createBackup(db, backupDir, { scheduled: true, wanted: isOn });
-  const { removed, damaged } = await removeOldBackups(db, backupDir, backupsKept);
+  // Switched off while it runs (take back of the permission), the backup is thrown away.
+  const { name, bytes, counts } = await createBackup(db, backupDir, { scheduled: true, wanted: isOn, signal });
+  // It is made. Checking the older ones takes long, and the next one makes room for both.
+  const { removed, damaged } = signal?.aborted ? { removed: 0, damaged: 0 } : await removeOldBackups(db, backupDir, backupsKept);
   return {
     summary: lines(`Saved ${name} with ${counts.records} records and ${counts.memoryFiles} memory files.`, removed && `Removed ${removed} older backups.`,
       damaged && `Damaged and kept: ${damaged} older backups. Check them in Settings.`),
