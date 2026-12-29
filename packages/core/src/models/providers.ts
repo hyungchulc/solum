@@ -3,7 +3,7 @@ import { access, constants, mkdtemp, rm, stat, writeFile } from "node:fs/promise
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import type { Effort, ModelProviderInfo } from "../types.js";
-import { inEnglish, reasonOf, told, withText } from "../texts.js";
+import { inEnglish, reasonOf, told, withText, type SolumText } from "../texts.js";
 import { afterAnswer, claudeLimits, codexLimits, hitLimit, limitText, type LimitReading } from "./limits.js";
 import type { SentPlace } from "./sentLog.js";
 
@@ -31,18 +31,46 @@ export interface ModelAnswer {
 
 /** A model that could not answer. The message is written for the user. */
 export class ModelError extends Error {
-  /** It is certain that nobody got the request: the program never started, or nobody took the connection. */
+  /** It is certain that nobody got the request: it did not go out, the program never started, or nobody took the connection. */
   unsent?: true;
+  /** The service itself said this, so it was reached. */
+  answered?: true;
   /** What the program said about its limits before it gave up. */
   limits?: LimitReading[];
 
-  constructor(message: string, readonly kind: "failed" | "limit" | "timeout" | "stopped" = "failed") {
+  /** "offline" means that the service was not reached. Why, such as whether this computer has a connection at all, is not known. */
+  constructor(message: string, readonly kind: "failed" | "limit" | "timeout" | "stopped" | "offline" = "failed") {
     super(message);
   }
 }
 
 /** Commands report a used-up limit only in words. */
 const LIMIT_REPORT = /\b(rate|usage|session|weekly|daily|monthly|5-hour|spend(ing)?) limit|limit reached|hit your [\w -]*limit|quota|too many requests|\b429\b/i;
+
+/**
+ * What commands write when nobody took their connection. One that broke off later is not among it, because the service may have the
+ * request by then, and neither is a vague "network error".
+ */
+const NOT_REACHED = new RegExp([
+  "\\b(ENOTFOUND|EAI_AGAIN|EAI_NONAME|ECONNREFUSED|ENETUNREACH|ENETDOWN|EHOSTUNREACH|EHOSTDOWN|UND_ERR_CONNECT_TIMEOUT|connect ETIMEDOUT)\\b", "getaddrinfo",
+  "could(n['’]t| not) resolve host", "failed to lookup address", "no such host", "nodename nor servname", "failure in name resolution",
+  "(network is|network) (unreachable|down|unavailable)", "no route to host", "connection refused", "error sending request for url", "unable to connect to API",
+  "(^|API Error:? \\(?)connection error\\b", "\\bno (internet|network) connection\\b", "\\bcheck your (internet|network)\\b", "\\b(you are|you['’]re|you (appear|seem) to be|(computer|device) is) offline\\b",
+].join("|"), "i");
+/** What only the service can have said, what is wrong with the sign-in, or a connection that was there. That is the reason then, whatever stands next to it. */
+const REACHED = /\b(ECONNRESET|EPIPE)\b|socket hang up|\b(status|error|code|HTTP(\/[\d.]+)?)[\s:(]*[45]\d\d\b|\b(log|sign|signed|logged)[ -]?in\b|unauthori[sz]ed|forbidden|authenticat|credential|api key|expired|certificate/i;
+/** Something that should run on this computer does not, such as a proxy. A connection to the world would not help. */
+const HERE_REFUSED = /(127(\.\d+){3}|localhost|\[?::1\]?)[^\n]{0,80}refused|ECONNREFUSED[^\n]{0,20}(127(\.\d+){3}|localhost|::1)/i;
+
+/** By the words of a command, because it gives no other sign. In doubt, it is an ordinary failure. It is no proof that nobody got the request. */
+export function saysNotReached(words: string): boolean {
+  // An address can have any word in it.
+  const said = words.replace(/https?:\/\/(?!127\.|localhost|\[::1\])[^\s"')]+/g, "");
+  return NOT_REACHED.test(said) && !REACHED.test(said) && !LIMIT_REPORT.test(said) && !HERE_REFUSED.test(said);
+}
+
+/** Whether a message may go out again by itself: the service was out of reach, and it is proven that nobody has got it. */
+export const nobodyGot = (error: unknown): error is ModelError => error instanceof ModelError && error.kind === "offline" && error.unsent === true;
 
 interface CliProvider {
   name: string;
@@ -56,9 +84,24 @@ interface CliProvider {
   model?(name: string): string[];
   /** Asks the command itself whether an account is signed in. It exits with 0 when one is. */
   signInStatus: string[];
+  /**
+   * When the command exits 0 both signed in and signed out, this reads only the yes or no.
+   * The rest of the output can name the account, so it is not kept.
+   */
+  signedIn?: (stdout: string) => boolean | null;
+  /** The prompt goes in PROMPT_FILE. The command does not read it from its input or its arguments. */
+  promptFile?: boolean;
   input(request: ModelRequest): string;
   /** Used where the user has not set the variable. */
   env?: Record<string, string>;
+  /** Wins over the environment of this process, for a limit that the user's own setting must not lift. */
+  lockEnv?: Record<string, string>;
+  /**
+   * How to prove that nobody got a request. A command that tries again by itself names only its last failure, and an earlier try may
+   * have arrived. So `env` makes it try once, whatever the user has set, and `refused` knows the output of a try that nobody took.
+   * Missing when the command leaves no such proof.
+   */
+  once?: { env: Record<string, string>; refused(stdout: string): boolean };
   /**
    * What is different for a search of the web. `words` tells what an event of the output searched for, or that
    * it did something that is not known to be harmless. That comes too late to prevent it, which is up to `args`.
@@ -71,7 +114,14 @@ interface CliProvider {
 }
 
 const SYSTEM_FILE = "instructions.txt";
+const PROMPT_FILE = "prompt.txt";
 const OTHER_TOOL = Symbol();
+/** Deny every tool class Antigravity documents. `--settings` lasts for this run only and is not saved. */
+const AGY_NO_TOOLS = JSON.stringify({
+  agentMode: "",
+  toolPermission: "strict",
+  permissions: { deny: ["command(*)", "read_file(*)", "write_file(*)", "mcp(*)", "read_url(*)", "execute_url(*)", "download_url(*)"] },
+});
 
 type Json = Record<string, any>;
 
@@ -87,6 +137,14 @@ function parseJson(text: string): Json | null {
 const eventsOf = (stdout: string) => stdout.split("\n").flatMap((line) => parseJson(line) ?? []);
 
 const count = (value: unknown) => (typeof value === "number" && value > 0 ? value : 0);
+/** Whether anything in it was counted, such as tokens, time or money. */
+const counted = (value: unknown): boolean => typeof value === "object" && value !== null ? Object.values(value).some(counted) : count(value) > 0;
+
+/**
+ * What Claude says when a name was not found or a connection was refused, before anything went over it. Other codes, such as those of
+ * a lost route or a timeout, can also come from a connection that was there.
+ */
+const CLAUDE_REFUSED = /^(API Error: )?(Unable to connect to API|Connection refused — [^()]*|Can['’]t reach the API server — [^()]*) ?\((ECONNREFUSED|ConnectionRefused|ENOTFOUND|EAI_AGAIN|FailedToOpenSocket)\)$/;
 
 // Notes and captures in a prompt can hold text written by others. Each command therefore runs without tools, without
 // the user's own agent setup and in an empty folder, so that text can shape an answer but cannot act.
@@ -116,11 +174,20 @@ const CLI_PROVIDERS: Record<string, CliProvider> = {
     },
     // The default keeps retrying for minutes, also when the sign-in is wrong.
     env: { CLAUDE_CODE_MAX_RETRIES: "2" },
+    once: {
+      env: { CLAUDE_CODE_MAX_RETRIES: "0", CLAUDE_CODE_DISABLE_NONSTREAMING_FALLBACK: "1", CLAUDE_CODE_NONSTREAMING_TIMEOUT_RETRIES: "0", CLAUDE_CODE_RETRY_WATCHDOG: "" },
+      // The result has to be all that it wrote. Events before it, such as those of a search of the web, may belong to an answer.
+      refused(stdout) {
+        const { type, is_error, result, api_error_status, usage, modelUsage, total_cost_usd, duration_api_ms } = parseJson(stdout) ?? {};
+        return type === "result" && is_error === true && typeof result === "string" && CLAUDE_REFUSED.test(result.trim())
+          && !counted([api_error_status, usage, modelUsage, total_cost_usd, duration_api_ms]);
+      },
+    },
     parse(stdout) {
       const result = parseJson(stdout) ?? eventsOf(stdout).findLast(({ type }) => type === "result");
       if (typeof result?.result !== "string") return null;
       // Failures such as a missing sign-in or a rate limit arrive as the result text.
-      if (result.is_error) throw new ModelError(result.result);
+      if (result.is_error) throw Object.assign(new ModelError(result.result), typeof result.api_error_status === "number" && { answered: true });
       const usage = result.usage;
       return {
         text: result.result,
@@ -136,6 +203,7 @@ const CLI_PROVIDERS: Record<string, CliProvider> = {
     },
     limits: (events, _began, now) => claudeLimits(events, now),
   },
+  // It has no `once`: it always tries again by itself, begins its turn before it connects, and says the same of a connection that broke off.
   codex: {
     name: "Codex",
     args: [
@@ -180,10 +248,82 @@ const CLI_PROVIDERS: Record<string, CliProvider> = {
     },
     limits: codexLimits,
   },
+  grok: {
+    name: "Grok",
+    promptFile: true,
+    // An empty --tools list is ignored, so one allowed name is denied again. MCP dispatchers survive an allowlist unless denied.
+    args: [
+      "--no-auto-update", "--prompt-file", PROMPT_FILE, "--output-format", "json", "--verbatim",
+      "--tools", "read_file",
+      "--disallowed-tools", "read_file,grep,list_dir,search_replace,run_terminal_cmd,web_search,web_fetch,todo_write,task,search_tool,use_tool,Agent",
+      "--no-subagents", "--no-plan", "--no-memory", "--disable-web-search", "--max-turns", "1",
+      "--sandbox", "read-only", "--permission-mode", "default",
+    ],
+    effort: (level) => ["--effort", level],
+    // The flag is not enough on every version. The environment variable is the documented force-disable.
+    lockEnv: { GROK_MEMORY: "0" },
+    signInStatus: ["whoami", "--format", "json"],
+    // whoami exits 0 when nobody is signed in. Only the boolean is read.
+    signedIn(stdout) {
+      const value = parseJson(stdout.trim())?.isAuthenticated;
+      return typeof value === "boolean" ? value : null;
+    },
+    input: () => "",
+    web: { args: (args) => args, words: () => [] },
+    parse(stdout) {
+      const result = parseJson(stdout.trim()) ?? eventsOf(stdout).findLast((event) => typeof event.text === "string" || event.type === "error");
+      if (result?.type === "error" && typeof result.message === "string") throw new ModelError(result.message);
+      if (typeof result?.text !== "string") return null;
+      const usage = result.usage;
+      return {
+        text: result.text,
+        ...(usage && {
+          usage: {
+            inputTokens: count(usage.input_tokens) + count(usage.cache_read_input_tokens) + count(usage.cache_creation_input_tokens),
+            cachedInputTokens: count(usage.cache_read_input_tokens),
+            outputTokens: count(usage.output_tokens),
+            ...(typeof result.total_cost_usd === "number" && { costUsd: result.total_cost_usd }),
+          },
+        }),
+      };
+    },
+    limits: () => [],
+  },
+  agy: {
+    name: "Gemini",
+    args: [
+      "--disable-slash-commands", "--no-server", "--sandbox",
+      "--input-format", "stream-json", "--output-format", "stream-json",
+      "--settings", AGY_NO_TOOLS,
+    ],
+    effort: (level) => ["--effort", level],
+    signInStatus: ["login", "--status"],
+    input: ({ system, prompt }) => `${JSON.stringify({ event: "user", message: { content: `${system}\n\n${prompt}` } })}\n`,
+    web: { args: (args) => args, words: () => [] },
+    parse(stdout) {
+      const events = eventsOf(stdout);
+      const result = events.findLast((event) => event.event === "result")?.result ?? parseJson(stdout.trim());
+      if (result?.status && result.status !== "SUCCESS") throw new ModelError(String(result.error || result.status));
+      if (typeof result?.response !== "string") return null;
+      const usage = result.usage;
+      return {
+        text: result.response,
+        ...(usage && {
+          usage: {
+            // Antigravity's total is input plus output. Cached and thinking tokens are already inside those two.
+            inputTokens: count(usage.input_tokens),
+            cachedInputTokens: count(usage.cache_read_tokens),
+            outputTokens: count(usage.output_tokens),
+          },
+        }),
+      };
+    },
+    limits: () => [],
+  },
 };
 
 /** Commands Solum can find but not run yet. */
-const UNSUPPORTED = { grok: "Grok", agy: "Gemini", "cursor-agent": "Cursor" };
+const UNSUPPORTED = { "cursor-agent": "Cursor" };
 
 export async function findExecutable(command: string): Promise<string | undefined> {
   const extensions = process.platform === "win32"
@@ -205,25 +345,38 @@ export async function findExecutable(command: string): Promise<string | undefine
 export interface CallOptions {
   signal?: AbortSignal;
   timeoutMs?: number;
-  /** Throws when the request may not go out any more. Asked right before that, after everything that takes time. */
-  check?: () => void;
+  /** Throws when the request may not go out any more. Asked right before that, after everything that takes time, with who gets it. */
+  check?: (to: Destination) => void;
 }
 
-async function runCli(id: string, provider: CliProvider, request: ModelRequest, signal: AbortSignal, check: () => void): Promise<ModelAnswer> {
+/** A model, and where a request to it goes. */
+export interface Destination {
+  model: string;
+  place: SentPlace;
+}
+
+/** Of one call. `once` is for a request that Solum may send again itself: the command must not, so that a failure can be proof. */
+export interface AskOptions extends Omit<CallOptions, "check"> {
+  check?: () => void;
+  once?: boolean;
+}
+
+async function runCli(id: string, provider: CliProvider, request: ModelRequest, signal: AbortSignal, check: () => void, once: CliProvider["once"]): Promise<ModelAnswer> {
   const path = await findExecutable(id);
   if (!path) throw told(ModelError, "The {command} command was not found on PATH.", { command: id });
   const cwd = await mkdtemp(join(tmpdir(), "solum-model-"));
   let limits: LimitReading[] | undefined, began = new Date(), stdout = "";
   try {
     if (provider.systemFile) await writeFile(join(cwd, SYSTEM_FILE), request.system);
+    if (provider.promptFile) await writeFile(join(cwd, PROMPT_FILE), `${request.system}\n\n${request.prompt}`);
     check();
     began = new Date();
     const { code, stderr } = await new Promise<{ code: number | null; stderr: string }>((resolve, reject) => {
-      // After "exec" or "-p", because the last argument of Codex stands for its input.
+      // After the first argument, because the last argument of Codex stands for its input. Each provider starts with one that takes no value.
       const base = request.web ? provider.web.args(provider.args) : provider.args;
       const args = base.toSpliced(1, 0, ...(request.effort ? provider.effort(request.effort) : []), ...(request.model && provider.model ? provider.model(request.model) : []));
       const child = spawn(path, args, {
-        cwd, signal, stdio: "pipe", windowsHide: true, env: { ...provider.env, ...process.env },
+        cwd, signal, stdio: "pipe", windowsHide: true, env: { ...provider.env, ...process.env, ...once?.env, ...provider.lockEnv },
       });
       let stderr = "";
       child.stdout.setEncoding("utf8").on("data", (chunk: string) => { stdout += chunk; });
@@ -242,7 +395,7 @@ async function runCli(id: string, provider: CliProvider, request: ModelRequest, 
       answer = provider.parse(stdout);
     } catch (error) {
       // What it reported about its limit counts, whatever its error says. Words that are about a limit too can say more, so they stay.
-      if (!hit || LIMIT_REPORT.test((error as Error).message)) throw error;
+      if (!hit || LIMIT_REPORT.test((error as Error).message)) throw once?.refused(stdout) ? Object.assign(error as Error, { unsent: true }) : error;
     }
     if (code === 0 && answer?.text.trim()) {
       const left = afterAnswer(limits, request.model), said = left.length ? { limits: left } : {};
@@ -282,11 +435,14 @@ async function runOllama(model: string, { system, prompt }: ModelRequest, signal
       model, stream: false, messages: [{ role: "system", content: system }, { role: "user", content: prompt }],
     }),
     signal,
+    // Another address would get the text too, and its refusal would say nothing about the first one.
+    redirect: "error",
   });
   const body = parseJson(await response.text());
   const text = body?.message?.content;
   if (!response.ok || typeof text !== "string" || !text.trim()) {
-    throw typeof body?.error === "string" ? new ModelError(body.error)
+    // One on this computer may only pass on that its cloud was not reached.
+    throw typeof body?.error === "string" ? Object.assign(new ModelError(body.error), ollamaElsewhere() && { answered: true })
       : told(ModelError, "It returned no answer ({status}).", { status: response.status });
   }
   return {
@@ -298,7 +454,13 @@ async function runOllama(model: string, { system, prompt }: ModelRequest, signal
 /** Codes of a connection that nobody has taken, so nothing went over it. */
 const NO_CONNECTION = new Set(["ECONNREFUSED", "ENOTFOUND", "EAI_AGAIN", "EHOSTUNREACH", "EHOSTDOWN", "ENETUNREACH", "UND_ERR_CONNECT_TIMEOUT"]);
 
-const wasUnsent = (error: unknown) => (error as { unsent?: true }).unsent === true || NO_CONNECTION.has((error as { cause?: { code?: string } }).cause?.code ?? "");
+const wasUnsent = (error: unknown) => {
+  const { unsent, cause: { code = "", syscall = "connect" } = {} } = error as { unsent?: true; cause?: { code?: string; syscall?: string } };
+  // A connection that was there can lose its route too.
+  return unsent === true || (NO_CONNECTION.has(code) && ["connect", "getaddrinfo"].includes(syscall));
+};
+
+const notReached = (name: string, reason: string | SolumText) => told(ModelError, "Solum could not reach the service of {name}. {reason}", { name, reason }, "offline");
 
 export const cannotSearch = () => told(ModelError, "This model cannot search the web here. Choose Claude or Codex, or switch the search off.");
 
@@ -315,44 +477,50 @@ export const effortsOf = (modelId: string): readonly Effort[] => Object.hasOwn(C
 export const takesModel = (modelId: string) => Object.hasOwn(CLI_PROVIDERS, modelId) && !!CLI_PROVIDERS[modelId]!.model;
 
 /** Whether a model can search the web here. The same list is in the app, where it says who can be chosen. */
-export const canSearchWeb = (modelId: string) => Object.hasOwn(CLI_PROVIDERS, modelId);
+export const canSearchWeb = (modelId: string) => modelId === "claude" || modelId === "codex";
 
 /** Asks one model once. It never falls back to another, because each one sends the user's text somewhere else. */
 export async function askModel(
   modelId: string,
   request: ModelRequest,
-  { signal, timeoutMs = 300_000, check: mayGo }: CallOptions = {},
+  { signal, timeoutMs = 300_000, check: mayGo, once = false }: AskOptions = {},
 ): Promise<ModelAnswer> {
   const cli = Object.hasOwn(CLI_PROVIDERS, modelId) ? CLI_PROVIDERS[modelId]! : undefined;
   if (!cli && !modelId.startsWith(OLLAMA_PREFIX)) throw told(ModelError, "Solum cannot run the model \"{model}\".", { model: modelId });
-  if (request.web && !cli) throw cannotSearch();
+  if (request.web && !canSearchWeb(modelId)) throw cannotSearch();
   const name = cli?.name ?? "Ollama";
   const timeout = AbortSignal.timeout(timeoutMs);
   const combined = signal ? AbortSignal.any([signal, timeout]) : timeout;
-  let refused: { error: unknown } | undefined;
+  let refused: { error: unknown } | undefined, out = false;
   const check = () => {
     try { mayGo?.(); } catch (error) { refused = { error }; throw error; }
+    out = true;
   };
   try {
     return cli
-      ? await runCli(modelId, cli, request, combined, check)
+      ? await runCli(modelId, cli, request, combined, check, once ? cli.once : undefined)
       : await runOllama(modelId.slice(OLLAMA_PREFIX.length), request, combined, check);
   } catch (error) {
     // Not the fault of the model.
     if (refused) throw refused.error;
-    const { limits } = error as ModelError;
-    if (timeout.aborted) throw Object.assign(told(ModelError, "{name} did not answer within {seconds} seconds.", { name, seconds: Math.round(timeoutMs / 1000) }, "timeout"), limits && { limits });
-    if (signal?.aborted) throw Object.assign(told(ModelError, "{name} was stopped.", { name }, "stopped"), limits && { limits });
-    if (error instanceof ModelError) {
-      const isLimit = error.kind === "limit" || LIMIT_REPORT.test(error.message), hit = isLimit ? hitLimit(limits) : undefined;
-      // With a time that is known, in the words of Solum. Those of the program can hold offers to buy more.
-      const failure = told(ModelError, "{name}: {reason}", { name, reason: hit?.resetsAt ? limitText(hit) : reasonOf(error) }, isLimit ? "limit" : "failed");
-      failure.limits = limits;
-      throw failure;
-    }
-    const failure = cli ? told(ModelError, "{name} could not start: {reason}", { name, reason: (error as Error).message }) : told(ModelError, "Ollama is not running. Open it and try again.");
-    if (wasUnsent(error)) failure.unsent = true;
+    const failure = failed(error), { limits } = error as ModelError;
+    if (!out || wasUnsent(error)) failure.unsent = true;
+    if (limits) failure.limits = limits;
     throw failure;
+  }
+
+  function failed(error: unknown): ModelError {
+    if (timeout.aborted) return told(ModelError, "{name} did not answer within {seconds} seconds.", { name, seconds: Math.round(timeoutMs / 1000) }, "timeout");
+    if (signal?.aborted) return told(ModelError, "{name} was stopped.", { name }, "stopped");
+    if (error instanceof ModelError) {
+      const isLimit = error.kind === "limit" || LIMIT_REPORT.test(error.message), hit = isLimit ? hitLimit(error.limits) : undefined;
+      if (!isLimit && !error.answered && saysNotReached(error.message)) return notReached(name, reasonOf(error));
+      // With a time that is known, in the words of Solum. Those of the program can hold offers to buy more.
+      return told(ModelError, "{name}: {reason}", { name, reason: hit?.resetsAt ? limitText(hit) : reasonOf(error) }, isLimit ? "limit" : "failed");
+    }
+    const code = (error as { cause?: { code?: string } }).cause?.code ?? "";
+    if (!cli && NO_CONNECTION.has(code) && ollamaElsewhere()) return notReached(name, `${ollamaUrl("/").hostname}: ${code}`);
+    return cli ? told(ModelError, "{name} could not start: {reason}", { name, reason: (error as Error).message }) : told(ModelError, "Ollama is not running. Open it and try again.");
   }
 }
 
@@ -432,19 +600,23 @@ export interface SignInCheck {
  */
 export async function checkSignIn(modelId: string, { signal, timeoutMs = 15_000 }: CallOptions = {}): Promise<SignInCheck | null> {
   if (!Object.hasOwn(CLI_PROVIDERS, modelId)) return null;
-  const { name, signInStatus, env } = CLI_PROVIDERS[modelId]!;
+  const { name, signInStatus, env, signedIn } = CLI_PROVIDERS[modelId]!;
   const path = await findExecutable(modelId);
   if (!path) return { signedIn: null, note: `The ${modelId} command was not found on PATH.` };
   const timeout = AbortSignal.timeout(timeoutMs);
-  const code = await new Promise<number | null>((resolve) => {
+  const { code, stdout } = await new Promise<{ code: number | null; stdout: string }>((resolve) => {
     const child = spawn(path, signInStatus, {
-      cwd: tmpdir(), signal: signal ? AbortSignal.any([signal, timeout]) : timeout, stdio: "ignore", windowsHide: true, env: { ...env, ...process.env },
+      cwd: tmpdir(), signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+      stdio: signedIn ? ["ignore", "pipe", "ignore"] : "ignore", windowsHide: true, env: { ...env, ...process.env },
     });
-    child.on("error", () => resolve(null));
-    child.on("close", resolve);
+    let stdout = "";
+    child.stdout?.setEncoding("utf8").on("data", (chunk: string) => { stdout = (stdout + chunk).slice(0, 4000); });
+    child.on("error", () => resolve({ code: null, stdout: "" }));
+    child.on("close", (code) => resolve({ code, stdout }));
   });
-  if (code === 0) return { signedIn: true, note: `${name} is signed in.` };
-  if (code === 1) return { signedIn: false, note: `${name} is not signed in. Run "${modelId}" in a terminal and sign in there.` };
+  const known = signedIn ? (code === 0 ? signedIn(stdout) : null) : code === 0 ? true : code === 1 ? false : null;
+  if (known === true) return { signedIn: true, note: `${name} is signed in.` };
+  if (known === false) return { signedIn: false, note: `${name} is not signed in. Run "${modelId}" in a terminal and sign in there.` };
   return { signedIn: null, note: `${name} did not say whether an account is signed in. An older version may not be able to.` };
 }
 

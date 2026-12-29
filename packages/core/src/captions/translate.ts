@@ -53,7 +53,7 @@ export async function translateCaptions(
     modelId, onDevice, task: "quick_lookup", textLength: prompt.length,
     run: async (id, { system = SOLUM_RULES, effort }, send) => {
       if (id === LOCAL_MODEL) throw unable();
-      const { text, usage } = await send({ system, prompt, effort }, { ...options, check });
+      const { text, usage } = await send({ system, prompt, effort }, { ...options, check: () => check() });
       // Checked here, so that it counts as a failure of this model, and Auto can go on to the next.
       translations = readTranslations(text, kept.length);
       if (!translations) throw told(ModelError, "{model} did not answer in a form that Solum can read.", { model: id });

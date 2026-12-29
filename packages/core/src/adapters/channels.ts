@@ -40,6 +40,9 @@ export interface ChannelConnector {
 
 /** Its message is for the user, and never holds a password. */
 export class ChannelError extends Error {
+  /** Nobody took the connection or answered in time. */
+  unreached?: true;
+
   /** `refused` means that the service did nothing. */
   constructor(message: string, readonly refused = false) {
     super(message);

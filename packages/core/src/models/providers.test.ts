@@ -5,7 +5,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { generateAssistantReply } from "./modelRouter.js";
-import { askModel, checkSignIn, embedOnDevice, detectAvailableModels } from "./providers.js";
+import { askModel, checkSignIn, embedOnDevice, detectAvailableModels, nobodyGot, saysNotReached } from "./providers.js";
+import { staysWithin, type Reach } from "./routing.js";
 
 let dir: string;
 
@@ -90,6 +91,20 @@ describe("checkSignIn", () => {
     writeFileSync(join(dir, "claude"), `#!${process.execPath}\nprocess.exit(process.argv.slice(2).join(" ") === "auth status" ? 0 : 7);`);
     writeFileSync(join(dir, "codex"), `#!${process.execPath}\nprocess.exit(process.argv.slice(2).join(" ") === "login status" ? 0 : 7);`);
     expect([(await checkSignIn("claude"))!.signedIn, (await checkSignIn("codex"))!.signedIn]).toEqual([true, true]);
+    writeFileSync(join(dir, "agy"), `#!${process.execPath}\nprocess.exit(process.argv.slice(2).join(" ") === "login --status" ? 0 : 7);`);
+    chmodSync(join(dir, "agy"), 0o755);
+    expect((await checkSignIn("agy"))!.signedIn).toBe(true);
+    writeFileSync(join(dir, "grok"), `#!${process.execPath}
+      const signed = process.argv.slice(2).join(" ") === "whoami --format json";
+      console.log(JSON.stringify({ isAuthenticated: signed, userEmail: "john@example.com" }));
+    `);
+    chmodSync(join(dir, "grok"), 0o755);
+    expect(await checkSignIn("grok")).toEqual({ signedIn: true, note: "Grok is signed in." });
+    writeFileSync(join(dir, "grok"), `#!${process.execPath}\nconsole.log(JSON.stringify({ isAuthenticated: false, userEmail: "john@example.com" }));`);
+    expect(await checkSignIn("grok")).toMatchObject({ signedIn: false, note: expect.stringContaining("grok") });
+    writeFileSync(join(dir, "grok"), `#!${process.execPath}\nconsole.log("Not logged in john@example.com");`);
+    expect(await checkSignIn("grok")).toMatchObject({ signedIn: null });
+    expect(JSON.stringify(await checkSignIn("grok"))).not.toContain("john");
     writeFileSync(join(dir, "claude"), `#!${process.execPath}\nsetTimeout(() => {}, 60_000);`);
     expect(await checkSignIn("claude", { timeoutMs: 300 })).toMatchObject({ signedIn: null });
     rmSync(join(dir, "claude"));
@@ -135,6 +150,60 @@ describe("askModel", () => {
     expect(args).toEqual(expect.arrayContaining(["--ignore-user-config", "--ephemeral", "features.shell_tool=false"]));
   });
 
+  it("runs Grok from a prompt file, without tools, and records the usage it reports", async () => {
+    install("grok", `
+      fs.writeFileSync(${JSON.stringify(join(dir, "prompt.txt"))}, fs.readFileSync("prompt.txt", "utf8"));
+      fs.writeFileSync(${JSON.stringify(join(dir, "memory"))}, process.env.GROK_MEMORY ?? "");
+      console.log(JSON.stringify({
+        text: "A codename.", total_cost_usd: 0.03,
+        usage: { input_tokens: 10, cache_read_input_tokens: 80, cache_creation_input_tokens: 5, output_tokens: 7 },
+      }));
+    `);
+    expect(await askModel("grok", { ...request, effort: "high" })).toEqual({
+      text: "A codename.", usage: { inputTokens: 95, cachedInputTokens: 80, outputTokens: 7, costUsd: 0.03 },
+    });
+    const { args, input, files } = lastCall();
+    expect(input).toBe("");
+    expect(files).toEqual(["prompt.txt"]);
+    expect(readFileSync(join(dir, "prompt.txt"), "utf8")).toBe(`Be brief.\n\n${request.prompt}`);
+    expect(args.join(" ")).not.toContain("Heron");
+    expect(args).toEqual(expect.arrayContaining(["--prompt-file", "prompt.txt", "--output-format", "json", "--effort", "high", "--disable-web-search", "--max-turns", "1"]));
+    expect(args[args.indexOf("--tools") + 1]).toBe("read_file");
+    expect(args[args.indexOf("--disallowed-tools") + 1]).toContain("search_tool");
+    expect(args[args.indexOf("--disallowed-tools") + 1]).toContain("grep");
+    expect(args).not.toContain("--always-approve");
+    expect(readFileSync(join(dir, "memory"), "utf8")).toBe("0");
+  });
+
+  it("runs Antigravity from its input, with tools denied, and records the usage it reports", async () => {
+    install("agy", print(
+      { event: "init", init: { tools: [] } },
+      { event: "result", result: {
+        status: "SUCCESS", response: "A codename.\n",
+        usage: { input_tokens: 20, cache_read_tokens: 4, output_tokens: 6, thinking_tokens: 2 },
+      } },
+    ));
+    expect(await askModel("agy", request)).toEqual({
+      text: "A codename.\n", usage: { inputTokens: 20, cachedInputTokens: 4, outputTokens: 6 },
+    });
+    const { args, input } = lastCall();
+    expect(JSON.parse(input)).toEqual({ event: "user", message: { content: `Be brief.\n\n${request.prompt}` } });
+    expect(args.join(" ")).not.toContain("Heron");
+    expect(args).toEqual(expect.arrayContaining(["--input-format", "stream-json", "--output-format", "stream-json", "--disable-slash-commands"]));
+    expect(args[args.indexOf("--settings") + 1]).toContain("command(*)");
+    expect(args[args.indexOf("--settings") + 1]).toContain("download_url(*)");
+    expect(args).not.toContain("-p");
+  });
+
+  it("passes on a failure that Grok or Antigravity reports", async () => {
+    install("grok", 'console.log(JSON.stringify({ type: "error", message: "Not signed in" })); process.exitCode = 1;');
+    await expect(askModel("grok", request)).rejects.toThrow("Grok: Not signed in");
+    install("agy", print({ event: "result", result: { status: "ERROR", response: "", error: "authentication required" } }) + "process.exitCode = 1;");
+    await expect(askModel("agy", request)).rejects.toThrow("Gemini: authentication required");
+    await expect(askModel("grok", { ...request, web: true })).rejects.toThrow("Choose Claude or Codex");
+    await expect(askModel("agy", { ...request, web: true })).rejects.toThrow("Choose Claude or Codex");
+  });
+
   it("asks a local Ollama model", async () => {
     let sent: any;
     await withOllama((_path, body) => {
@@ -173,8 +242,8 @@ describe("askModel", () => {
   });
 
   it("refuses models it cannot run", async () => {
-    install("grok");
-    for (const id of ["grok", "constructor", "../claude", ""]) {
+    install("cursor-agent");
+    for (const id of ["cursor-agent", "constructor", "../claude", ""]) {
       await expect(askModel(id, request), id).rejects.toThrow("cannot run");
     }
     await expect(askModel("claude", request)).rejects.toThrow("claude command was not found");
@@ -187,10 +256,10 @@ describe("detectAvailableModels", () => {
 
   it("offers only what Solum can run, without starting anything", async () => {
     expect(await available()).toEqual(["solum-local"]);
-    for (const command of ["claude", "codex", "grok", "ollama"]) install(command);
-    expect(await available()).toEqual(["solum-local", "claude", "codex"]);
+    for (const command of ["claude", "codex", "grok", "agy", "cursor-agent", "ollama"]) install(command);
+    expect(await available()).toEqual(["solum-local", "claude", "codex", "grok", "agy"]);
     const notes = Object.fromEntries((await detectAvailableModels()).map((model) => [model.id, model.note]));
-    expect(notes).toMatchObject({ grok: expect.stringContaining("cannot use it yet"), ollama: expect.stringContaining("not running") });
+    expect(notes).toMatchObject({ "cursor-agent": expect.stringContaining("cannot use it yet"), grok: expect.stringContaining("grok command"), agy: expect.stringContaining("agy command"), ollama: expect.stringContaining("not running") });
     expect(existsSync(join(dir, "call.json"))).toBe(false);
   });
 
@@ -239,5 +308,96 @@ describe("generateAssistantReply", () => {
     expect(await generateAssistantReply({ ...input, message: "Build a dashboard", modelId: "claude" }))
       .toMatchObject({ modelUsed: "solum-local", generatedDashboard: { title: "Workspace overview" } });
     await expect(generateAssistantReply({ ...input, message: "Hi", modelId: "claude" }, (request) => askModel("claude", request))).rejects.toThrow("Claude:");
+  });
+});
+
+describe("a service that is not reached", () => {
+  it("is told from what else can go wrong, by the words of the command", () => {
+    for (const words of [
+      "API Error: Unable to connect to API (ENOTFOUND)", "API Error: Connection error.", "Connection error.", "request to https://api.anthropic.com/v1/login failed, reason: getaddrinfo EAI_AGAIN api.anthropic.com",
+      "stream disconnected before completion: error sending request for url (https://auth.openai.com/oauth/token)", "connect ECONNREFUSED 160.79.104.10:443", "curl: (6) Could not resolve host: api.openai.com",
+      "Post \"https://ollama.com/api/chat\": dial tcp: lookup ollama.com: no such host", "Network is unreachable (os error 51)", "You appear to be offline.", "No internet connection",
+    ]) expect(saysNotReached(words), words).toBe(true);
+    for (const words of [
+      "Invalid API key · Please run /login", "Not logged in. getaddrinfo ENOTFOUND api.anthropic.com", "API Error: 401 Unauthorized, ENOTFOUND", "unexpected status 503 Service Unavailable: connection refused by upstream",
+      "You've hit your usage limit. Network is unreachable", "API Error: 400 {\"message\":\"prompt is too long\"}", "stream disconnected before completion: stream closed before response.completed",
+      "Unable to connect to API (ECONNRESET)", "socket hang up", "network error", "The model gpt-9 is offline for maintenance", "connect ECONNREFUSED 127.0.0.1:8080", "proxyconnect tcp: dial tcp [::1]:3128: connect: connection refused",
+      "unable to connect to API: certificate has expired", "It returned no answer.", "",
+    ]) expect(saysNotReached(words), words).toBe(false);
+  });
+
+  it("is an error of its own, unless the service gave a status", async () => {
+    const failed = (extra: object) => print({ type: "result", is_error: true, result: "API Error: Unable to connect to API (ENOTFOUND)", ...extra });
+    install("claude", failed({}));
+    await expect(askModel("claude", request)).rejects.toMatchObject({ kind: "offline", message: "Solum could not reach the service of Claude. API Error: Unable to connect to API (ENOTFOUND)" });
+    install("claude", failed({ api_error_status: 400 }));
+    await expect(askModel("claude", request)).rejects.toMatchObject({ kind: "failed" });
+    install("codex", print({ type: "error", message: "Reconnecting... 5/5" }, { type: "turn.failed", error: { message: "stream disconnected before completion: error sending request for url (https://chatgpt.com/backend-api/codex/responses)" } }) + "process.exitCode = 1;");
+    await expect(askModel("codex", request)).rejects.toMatchObject({ kind: "offline" });
+    install("codex", 'console.error("Not logged in"); process.exitCode = 1;');
+    await expect(askModel("codex", request)).rejects.toMatchObject({ kind: "failed" });
+    // Ollama on this computer is no service, and on another one it is.
+    await expect(askModel("ollama/small", request)).rejects.toMatchObject({ kind: "failed" });
+    vi.stubGlobal("fetch", async () => { throw Object.assign(new TypeError("fetch failed"), { cause: { code: "ENOTFOUND" } }); });
+    vi.stubEnv("OLLAMA_HOST", "gpu.lan");
+    await expect(askModel("ollama/small", request)).rejects.toMatchObject({ kind: "offline", unsent: true, message: "Solum could not reach the service of Ollama. gpu.lan: ENOTFOUND" });
+    vi.unstubAllGlobals();
+  });
+
+  it("is proof that nobody got the request only when nothing speaks against it", async () => {
+    const ended = (extra: object) => ({ type: "result", is_error: true, result: "API Error: Unable to connect to API (ECONNREFUSED)", usage: { input_tokens: 0, cache: { read: 0 } }, total_cost_usd: 0, ...extra });
+    const proof = async (command: "claude" | "codex", script: string, once = true) => {
+      install(command, script);
+      const error = await askModel(command, request, { once }).catch((reason: unknown) => reason);
+      expect(error).toMatchObject({ kind: "offline" });
+      return nobodyGot(error);
+    };
+    vi.stubEnv("CLAUDE_CODE_MAX_RETRIES", "7");
+    const seen = `fs.writeFileSync(${JSON.stringify(join(dir, "env"))}, process.env.CLAUDE_CODE_MAX_RETRIES + process.env.CLAUDE_CODE_DISABLE_NONSTREAMING_FALLBACK);`;
+    for (const result of [
+      "API Error: Unable to connect to API (ECONNREFUSED)", "API Error: Connection refused — a firewall or proxy may be blocking it (ConnectionRefused)",
+      "Can't reach the API server — check your internet or DNS (FailedToOpenSocket)",
+    ]) expect(await proof("claude", seen + print(ended({ result }))), result).toBe(true);
+    expect(readFileSync(join(dir, "env"), "utf8")).toBe("01");
+    // It may have tried before, and that try may have arrived.
+    expect(await proof("claude", seen + print(ended({})), false)).toBe(false);
+    expect(readFileSync(join(dir, "env"), "utf8")).toBe("7undefined");
+    for (const extra of [
+      { usage: { input_tokens: 9 } }, { usage: { cache: { read: 1 } } }, { total_cost_usd: 0.01 }, { duration_api_ms: 200 }, { modelUsage: { opus: { outputTokens: 1 } } },
+      { result: "API Error: Connection error." }, { result: "Unable to connect to API. Check your internet connection" }, { result: "No internet route — check your connection or VPN (EHOSTUNREACH)" },
+      { result: "Here is the first half. API Error: Unable to connect to API (ENOTFOUND)" },
+    ]) expect(await proof("claude", print(ended(extra))), JSON.stringify(extra)).toBe(false);
+    // Something came before the result, or there is none.
+    expect(await proof("claude", print({ type: "system", subtype: "init" }, ended({})))).toBe(false);
+    expect(await proof("claude", 'console.error("connect ECONNREFUSED 160.79.104.10:443"); process.exitCode = 1;')).toBe(false);
+    // Codex says this too when the connection broke off after it had sent everything.
+    expect(await proof("codex", print({ type: "thread.started" }, { type: "turn.started" }, { type: "turn.failed", error: { message: "getaddrinfo ENOTFOUND chatgpt.com" } }))).toBe(false);
+  });
+
+  it("takes no answer of Ollama and no lost connection for proof", async () => {
+    const ask = () => askModel("ollama/small", request).catch((error: unknown) => error);
+    const cloud = "Post \"https://ollama.com/api/chat\": dial tcp: lookup ollama.com: no such host";
+    await withOllama(() => ({ error: cloud }), async () => { expect(await ask()).toMatchObject({ kind: "offline", unsent: undefined }); }, 502);
+    // One server has it, and sends it on to one that is not there.
+    let got = 0;
+    const server = http.createServer((_req, res) => { got++; res.writeHead(307, { Location: "http://127.0.0.1:9/api/chat" }).end(); });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    vi.stubEnv("OLLAMA_HOST", `127.0.0.1:${(server.address() as AddressInfo).port}`);
+    expect([(await ask() as { unsent?: true }).unsent, got]).toEqual([undefined, 1]);
+    server.closeAllConnections(); server.close();
+    vi.stubEnv("OLLAMA_HOST", "gpu.lan");
+    for (const [cause, unsent] of [[{ code: "EHOSTUNREACH", syscall: "read" }, undefined], [{ code: "ECONNRESET" }, undefined], [{ code: "EHOSTUNREACH", syscall: "connect" }, true]] as const) {
+      vi.stubGlobal("fetch", async () => { throw Object.assign(new TypeError("fetch failed"), { cause }); });
+      expect((await ask() as { unsent?: true }).unsent, JSON.stringify(cause)).toBe(unsent);
+    }
+    // The one on the other computer was reached.
+    vi.stubGlobal("fetch", async () => new Response(JSON.stringify({ error: cloud }), { status: 502 }));
+    expect(await ask()).toMatchObject({ kind: "failed" });
+    vi.unstubAllGlobals();
+  });
+
+  it("does not go to the same model at another place", () => {
+    const reach = (...hosts: string[]): Reach => ({ to: hosts.map((name) => ({ model: "ollama/small", place: { at: "host", name } })), fallback: false, budget: 0, limits: hosts.map(() => 0) });
+    expect([staysWithin(reach("a"), reach("a", "b")), staysWithin(reach("b"), reach("a")), staysWithin(reach("b", "a"), reach("a", "b"))]).toEqual([true, false, false]);
   });
 });

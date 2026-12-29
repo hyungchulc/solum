@@ -465,6 +465,8 @@ export interface SolumSettings {
     reasoningEffort: ReasoningEffort; providerPriority: string[];
     /** The model that the user picked for a role. Empty leaves it to Auto or Quota. */
     taskOverrides: Record<ModelRole, string>; monthlyBudgetUsd: number; autoFallbackOnRateLimit: boolean;
+    /** What becomes of a chat message when the service of its model is not reached: say so, send it later, or ask a model on this computer. */
+    whenOffline: "tell" | "wait" | "local";
     roles: Record<ModelRole, RoleSettings>;
     /** Auto picks the strength of the model and how long it thinks by how hard a message is. Off, it goes by the order alone. */
     autoDifficulty: boolean;

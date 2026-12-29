@@ -316,8 +316,14 @@ describe('HIG design contracts', () => {
 
   it('integrates native traffic lights in the Tauri window', () => {
     const config = JSON.parse(source('../src-tauri/tauri.conf.json'))
+    const capability = JSON.parse(source('../src-tauri/capabilities/default.json'))
     expect(config.app.windows[0]).toMatchObject({ label: 'main', titleBarStyle: 'Overlay', hiddenTitle: true })
-    expect(source('./App.tsx')).toContain('data-tauri-drag-region')
+    // core:default does not grant start_dragging; without it Overlay drag regions fail silently.
+    expect(capability.permissions).toContain('core:window:allow-start-dragging')
+    expect(capability.permissions).toContain('core:default')
+    expect(source('./App.tsx')).toContain('className="brand" data-tauri-drag-region="deep"')
+    expect(source('./App.tsx')).toContain('className="unified-toolbar" data-tauri-drag-region="deep"')
+    expect(source('./components/RecordingBar.tsx')).toContain('data-tauri-drag-region="false"')
     expect(source('./App.tsx')).toContain('pt-9')
   })
 })
@@ -403,6 +409,9 @@ describe('desktop workflow preservation', () => {
     vi.spyOn(api, 'bootstrap').mockResolvedValue(fixture())
     render(h(App))
     await screen.findByRole('heading', { name: 'Home' })
+    expect(document.querySelector('.brand')?.getAttribute('data-tauri-drag-region')).toBe('deep')
+    expect(document.querySelector('.unified-toolbar')?.getAttribute('data-tauri-drag-region')).toBe('deep')
+    expect(screen.getByRole('button', { name: 'Toggle sidebar' }).hasAttribute('data-tauri-drag-region')).toBe(false)
     const sidebar = document.getElementById('workspace-sidebar')!
     fireEvent.keyDown(window, { code: 'KeyS', key: 'ß', metaKey: true, altKey: true })
     expect(sidebar.hidden).toBe(true)
@@ -1008,5 +1017,18 @@ describe('runtime localization', () => {
       expect(screen.getByRole('status').textContent).toBe('My English Notes is ready. Switch to it when you want to use it.')
       expect(add).toHaveBeenCalledExactlyOnceWith('/plugins/mail',undefined)
     } finally { act(()=>initializeI18n().setPreference('en')) }
+  })
+
+  it('shows a persistent warning for a synced or unknown workspace filesystem and nothing for a local one', async () => {
+    const data = fixture()
+    vi.spyOn(api, 'bootstrap').mockResolvedValue({ ...data, workspaceFilesystem: { kind: 'synced', reason: 'Dropbox', warning: 'Warning: the workspace is in Dropbox, which a sync service keeps in sync.' } })
+    render(h(App))
+    await screen.findByRole('heading', { name: 'Home' })
+    expect(screen.getByRole('alert').textContent).toContain('Warning: the workspace is in Dropbox')
+    cleanup()
+    vi.spyOn(api, 'bootstrap').mockResolvedValue({ ...data, workspaceFilesystem: { kind: 'local', reason: 'local filesystem' } })
+    render(h(App))
+    await screen.findByRole('heading', { name: 'Home' })
+    expect(screen.queryByRole('alert')).toBeNull()
   })
 })
