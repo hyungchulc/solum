@@ -410,4 +410,8 @@ it('lets a model use tools only while that is on, and shows each call that needs
   await screen.findByText('Your tools have changed'); await waitFor(() => expect(tools().checked).toBe(false))
   fireEvent.click(tools()); hear({ lines: [...state.lines, { id: 1, text: 'And now?', at: 0 }] }); fireEvent.click(button('Answer')); await act(async () => {})
   expect(api.answerTurn.mock.calls.at(-1)![0]).toMatchObject({ toolsGrant: 'm4' })
+  // Allowed for good from the question. The answer comes all the same, and only then the tools count as other ones.
+  api.decideTurnCall.mockClear(); hear({ step: 'listening', session: 9, lines: said('When does the heron fly?') }); fireEvent.click(tools()); waits(); fireEvent.click(button('Answer')); await screen.findByRole('group', { name: 'Allow this call?' })
+  api.mcpServers.mockResolvedValue(look('free', true, 'm5')); fireEvent.click(button('Always allow this tool…')); fireEvent.click(button('Allow it always'))
+  await waitFor(() => expect(tools().checked).toBe(false)); expect(api.decideTurnCall.mock.calls).toEqual([['c1', true, expect.any(AbortSignal), { warned: false }]]); screen.getAllByText('It flies on Friday')
 })

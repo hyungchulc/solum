@@ -4,6 +4,7 @@ import type { OneDb } from "../db/oneDb.js";
 import { SentLog } from "../models/sentLog.js";
 import { lockJob } from "../scheduler/jobLock.js";
 import { assertExecutionAllowed } from "../security/provenanceGate.js";
+import { PermissionStore } from "../security/permissions.js";
 import { Credentials } from "../security/credentials.js";
 import type { ChannelAdapterInfo } from "../types.js";
 import { BlueBubbles } from "./blueBubbles.js";
@@ -72,6 +73,9 @@ export function calledText(text: string, names: string[]): string | undefined {
   const [ending] = /^[아야]?(?=[^\p{L}\p{N}]|$)/u.exec(rest) ?? [];
   return ending === undefined ? undefined : rest.slice(ending.length).replace(/^[\s,.:;!?~-]+/, "");
 }
+
+/** Of one connected chat, for the record of permissions. Another chat needs another yes, so it is another permission. */
+export const channelPermission = (channel: string, connection: string) => `channel:${channel}:${connection}`;
 
 const tooMany = () => told(ChannelError, "Solum has answered {count} messages here within {minutes} minutes, so it has paused, in case it answers itself or another program. Switch the chat off and on to go on.", { count: MOST_ANSWERS, minutes: ANSWERS_MS / 60_000 });
 const digest = ({ id }: Connection, text: string) => createHash("sha256").update(`${id}\n${text.normalize("NFC").replace(/\s+/g, " ").trim()}`).digest("hex");
@@ -418,6 +422,7 @@ export class ChannelRuntime {
       provenance: "approved_plan", approvalId: connection.consent, approvedAction: "send_message", approvedTarget: this.connection(id)!.chat.id,
     }, (decision) => this.db.recordAudit({ ...decision, actor }));
     mark("sending");
+    new PermissionStore(this.db).noteFeature("used", { id: channelPermission(id, connection.id), name: getDefaultChannelAdapters().find((known) => known.id === id)!.name }, "solum");
     const parts = connector.parts?.(reply) ?? [reply];
     const { name } = getDefaultChannelAdapters().find((adapter) => adapter.id === id)!;
     const entry = this.sent.begin({ usedFor: "channel", name, place: { at: "host", name }, parts: [{ kind: "answer", count: parts.length }], text: { answer: reply } });

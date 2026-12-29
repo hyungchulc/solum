@@ -1,7 +1,8 @@
 import { execFileSync } from "node:child_process";
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
-import { chmodSync, closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { basename, dirname, join, resolve } from "node:path";
+import { chmodSync, closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { physicalPath } from "../paths.js";
 import { DatabaseSync } from "node:sqlite";
 
 /** Where one folder of saved passwords keeps them, by name. */
@@ -17,7 +18,10 @@ export interface SecretVault {
 export type SecurityRun = (args: string[], input?: string) => { status: number; stdout: string; stderr: string };
 
 const SECURITY = "/usr/bin/security";
-const SERVICE = "com.solum.credentials";
+/** What the items are called in Keychain Access. */
+export const KEYCHAIN_SERVICE = "com.solum.credentials";
+const SERVICE = KEYCHAIN_SERVICE;
+const INDEX = ".solum-keychain";
 /** `security -i` reads commands from stdin with a fixed 4096-byte line buffer. */
 const MAX_LINE = 4096;
 /** The tokens of a sign-in can take some 16 KB each. Nothing that Solum saves is longer than this. */
@@ -38,26 +42,6 @@ function runSecurity(args: string[], input?: string): { status: number; stdout: 
     const failure = error as { status?: number | null; stdout?: string | Buffer; stderr?: string | Buffer };
     if (typeof failure.status === "number") return { status: failure.status, stdout: String(failure.stdout ?? ""), stderr: String(failure.stderr ?? "") };
     throw new Error("The macOS keychain could not be reached.");
-  }
-}
-
-/**
- * The physical folder of a workspace, so a path through a symbolic link and the real one are the same workspace. When the
- * folder does not exist yet, the nearest existing parent is resolved, so the result is the same once the folder is made.
- */
-function physicalPath(workspaceDir: string): string {
-  const absolute = resolve(workspaceDir);
-  const missing: string[] = [];
-  let current = absolute;
-  for (;;) {
-    try {
-      return join(realpathSync(current), ...missing);
-    } catch {
-      const parent = dirname(current);
-      if (parent === current) return absolute;
-      missing.unshift(basename(current));
-      current = parent;
-    }
   }
 }
 
@@ -155,7 +139,7 @@ export class KeychainVault implements SecretVault {
 
   private indexDir() {
     const safe = this.folder.replace(/[^A-Za-z0-9_.-]/g, "_");
-    return join(this.workspaceDir, ".solum-keychain", safe);
+    return join(this.workspaceDir, INDEX, safe);
   }
 
   private entryFile(account: string) {
@@ -498,4 +482,20 @@ export class KeychainVault implements SecretVault {
       }
     }
   }
+}
+
+/** Every keychain in which this workspace has saved passwords, with how many, by its index and without asking macOS. */
+export function keychainsOf(workspaceDir: string): Map<string, number> {
+  const found = new Map<string, number>(), root = join(workspaceDir, INDEX);
+  const namesIn = (dir: string) => { try { return readdirSync(dir); } catch { return []; } };
+  for (const folder of namesIn(root)) {
+    for (const name of namesIn(join(root, folder))) {
+      if (name.startsWith(".") || !name.endsWith(".json")) continue;
+      try {
+        const { keychain } = JSON.parse(readFileSync(join(root, folder, name), "utf8")) as Partial<JournalItem>;
+        if (typeof keychain === "string" && keychain) found.set(keychain, (found.get(keychain) ?? 0) + 1);
+      } catch { /* A damaged entry does not say where its item is. */ }
+    }
+  }
+  return found;
 }
