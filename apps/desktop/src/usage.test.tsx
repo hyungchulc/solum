@@ -54,6 +54,7 @@ beforeEach(() => {
   mockHome('key')
   vi.spyOn(api,'usage').mockResolvedValue(report())
   vi.spyOn(api,'bootstrap').mockResolvedValue(fixture())
+  vi.spyOn(api,'subscriptionQuotas').mockResolvedValue([])
 })
 afterEach(()=>{cleanup();vi.restoreAllMocks()})
 
@@ -374,7 +375,7 @@ describe('compact usage and chat routing',()=>{
     expect(container.querySelectorAll('progress')).toHaveLength(1);expect(container.textContent).not.toContain('85% left');expect(container.textContent).not.toContain('0% left')
   })
 
-  it('refreshes real-provider quota data only on request and updates the footer without claiming unsupported quota',async()=>{
+  it('refreshes real-provider quota data after startup and explicit refresh in the shared footer without claiming unsupported quota',async()=>{
     const now=new Date().toISOString(), data=fixture()
     data.models.push({id:'agy',name:'Gemini',kind:'cli',available:true,note:''})
     vi.mocked(api.bootstrap).mockResolvedValue(data)
@@ -385,15 +386,18 @@ describe('compact usage and chat routing',()=>{
     ])
     const {container}=render(<App/>)
     await screen.findByRole('heading',{name:'Home'})
-    expect(get).not.toHaveBeenCalled()
+    await waitFor(()=>expect(get).toHaveBeenCalledTimes(1))
+    expect(get.mock.calls[0]?.[1]).toBe(true)
+    await waitFor(()=>expect(container.querySelector('.compact-usage')?.textContent).toContain('74% left'))
     fireEvent.click(screen.getByRole('button',{name:/^Usage.*Open usage dashboard$/}))
     const refresh=await screen.findByRole('button',{name:'Refresh subscription quotas'})
-    expect(get).not.toHaveBeenCalled()
+    expect(get).toHaveBeenCalledTimes(1)
     fireEvent.click(refresh)
     await waitFor(()=>expect(container.querySelector('.compact-usage')?.textContent).toContain('74% left'))
     expect(container.querySelector('.compact-usage')?.textContent).toContain('Gemini Example')
     expect(container.querySelector('.compact-usage')?.textContent).toContain('No quota reported')
-    expect(get).toHaveBeenCalledTimes(1)
+    await waitFor(()=>expect(get).toHaveBeenCalledTimes(2))
+    expect(get.mock.calls[1]?.[1]).toBe(false)
   })
 
   it('keeps grouped footer names once, visually compact but accessible exact percentage',()=>{

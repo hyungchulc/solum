@@ -286,6 +286,13 @@ if(process.argv.slice(2).join(" ")!=="auth status")process.exit(9);`,{mode:0o755
       expect((await call("POST","/api/usage/subscription-quotas",{})).status).toBe(403);
       expect((await call("POST","/api/usage/subscription-quotas",{},{Origin:"https://untrusted.example",...ASKED})).status).toBe(403);
       expect(await readFile(started,"utf8").catch(()=> "")).toBe("");
+      // Automatic startup is still protected, is unavailable before setup, and never invokes Claude.
+      expect((await call("POST","/api/usage/subscription-quotas",{automatic:true})).status).toBe(403);
+      expect((await call("POST","/api/usage/subscription-quotas",{automatic:true},ASKED)).status).toBe(409);
+      expect(await readFile(started,"utf8").catch(()=> "")).toBe("");
+      await ok("PATCH","/api/settings",{general:{onboardingCompleted:true}});
+      expect(await ok("POST","/api/usage/subscription-quotas",{automatic:true},ASKED)).toEqual([]);
+      expect(await readFile(started,"utf8").catch(()=> "")).toBe("");
       const result=await ok("POST","/api/usage/subscription-quotas",{},ASKED);
       expect(result).toMatchObject([{model:"claude",signedIn:true,supported:false,readings:[]}]);
       expect(await readFile(started,"utf8")).toBe("auth status");

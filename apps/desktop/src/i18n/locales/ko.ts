@@ -41,7 +41,7 @@ export const ko = {
   "Open usage dashboard": "사용량 대시보드 열기",
   "Show subscription quotas in sidebar": "사이드바에 구독 한도 표시",
   "Refresh subscription quotas": "구독 한도 새로 고침",
-  "These are reported values from answers or a requested quota check. Solum never buys or turns on paid extra use.": "응답 또는 요청한 한도 확인에서 보고된 값입니다. Solum은 추가 유료 사용을 구매하거나 활성화하지 않습니다.",
+  "These are reported values from answers or an automatic or manual quota check. Solum never buys or turns on paid extra use.": "응답 또는 자동·수동 한도 확인에서 보고된 값입니다. Solum은 추가 유료 사용을 구매하거나 활성화하지 않습니다.",
   "No quota reported": "보고된 구독 한도 없음",
   "Models within this group:": "이 그룹의 모델:",
   "<1% left": "1% 미만 남음",

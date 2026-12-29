@@ -39,7 +39,7 @@ export const en = {
   "Open usage dashboard": "Open usage dashboard",
   "Show subscription quotas in sidebar": "Show subscription quotas in sidebar",
   "Refresh subscription quotas": "Refresh subscription quotas",
-  "These are reported values from answers or a requested quota check. Solum never buys or turns on paid extra use.": "These are reported values from answers or a requested quota check. Solum never buys or turns on paid extra use.",
+  "These are reported values from answers or an automatic or manual quota check. Solum never buys or turns on paid extra use.": "These are reported values from answers or an automatic or manual quota check. Solum never buys or turns on paid extra use.",
   "No quota reported": "No quota reported",
   "Models within this group:": "Models within this group:",
   "<1% left": "<1% left",

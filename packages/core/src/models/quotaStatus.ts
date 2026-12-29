@@ -112,9 +112,9 @@ async function cliQuota(path: string, model: string, signal: AbortSignal): Promi
 }
 
 /** Explicit read only, not a model request. Results stay separate from routing's traffic-derived limit log. */
-export async function refreshQuotaStatus(signal?: AbortSignal): Promise<QuotaStatus[]> {
+export async function refreshQuotaStatus(signal?: AbortSignal, {supportedOnly=false}:{supportedOnly?:boolean}={}): Promise<QuotaStatus[]> {
   const deadline = AbortSignal.timeout(20_000), bounded = signal ? AbortSignal.any([deadline, signal]) : deadline;
-  return (await Promise.all(["codex", "claude", "grok", "agy"].map(async model => {
+  return (await Promise.all((supportedOnly ? ["codex", "agy"] : ["codex", "claude", "grok", "agy"]).map(async model => {
     const path = await findExecutable(model);
     if (!path || bounded.aborted) return undefined;
     const supported = model === "codex" || model === "agy";

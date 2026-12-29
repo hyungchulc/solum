@@ -351,7 +351,7 @@ export const api = {
   notices: () => request<NoticeList>('notices'),
   seeNotices: (ids:string[]) => post<NoticeList>('notices/seen',{ids}),
   usage: (signal?: AbortSignal) => request<UsageReport>('usage', 'GET', undefined, signal),
-  subscriptionQuotas: (signal?:AbortSignal) => request<QuotaStatus[]>('usage/subscription-quotas','POST',{},signal,ASKED),
+  subscriptionQuotas: (signal?:AbortSignal, automatic=false) => request<QuotaStatus[]>('usage/subscription-quotas','POST',automatic?{automatic:true}:{},signal,ASKED),
   sent: (filter:SentFilter,before?:number) => request<{entries:SentEntry[];next?:number;names:string[]}>('sent?'+sentQuery(filter,before!==undefined&&{before:String(before)})),
   sentText: (entry:string) => request<{text:Record<string,unknown>|null}>('sent/'+id(entry)+'/text'),
   exportSent: (format:'json'|'csv',filter:SentFilter) => request<{content:string}>('sent/export?'+sentQuery(filter,{format})),

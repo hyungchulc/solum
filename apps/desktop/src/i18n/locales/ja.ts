@@ -41,7 +41,7 @@ export const ja = {
   "Open usage dashboard": "使用量ダッシュボードを開く",
   "Show subscription quotas in sidebar": "サイドバーにサブスクリプションの利用枠を表示",
   "Refresh subscription quotas": "サブスクリプション上限を更新",
-  "These are reported values from answers or a requested quota check. Solum never buys or turns on paid extra use.": "回答または要求した上限確認で報告された値です。Solumは追加の有料利用を購入・有効化しません。",
+  "These are reported values from answers or an automatic or manual quota check. Solum never buys or turns on paid extra use.": "回答または自動・手動の上限確認で報告された値です。Solumは追加の有料利用を購入・有効化しません。",
   "No quota reported": "利用枠の報告なし",
   "Models within this group:": "このグループのモデル:",
   "<1% left": "残り1%未満",

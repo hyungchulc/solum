@@ -2364,7 +2364,11 @@ const ROUTES: Route[] = [
   route("POST", "/api/scheduler/:id/schedule", scheduleJob),
   route("POST", "/api/scheduler/:id/run", runJob),
   route("GET", "/api/usage", usage),
-  route("POST", "/api/usage/subscription-quotas", startsPrograms(({ signal }) => refreshQuotaStatus(signal))),
+  route("POST", "/api/usage/subscription-quotas", startsPrograms(({ ctx, body, signal }) => {
+    const automatic=optBoolean(body,"automatic")??false;
+    if(automatic&&!getSettings(ctx.db).general.onboardingCompleted)throw new HttpError(409,"Finish setup before checking subscription quotas automatically.");
+    return refreshQuotaStatus(signal,{supportedOnly:automatic});
+  })),
   route("POST", "/api/chats/preview", ({ ctx, body }) => previewChatImport(ctx, body)),
   route("POST", "/api/chats/import", ({ ctx, body }) => bringChats(ctx, body)),
   route("GET", "/api/permissions", ({ ctx }) => listPermissions(ctx)),
