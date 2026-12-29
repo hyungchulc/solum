@@ -100,6 +100,8 @@ const otherHref = localePath(t.otherLang as Locale, path);
         <a class="brand" href={home} data-nf-brand><Logo />Solum</a>
         <span data-nf-foot="tagline">{t.footer.tagline}</span>
         <nav>
+          <a href={localePath(locale, "/faq/")} data-nf-foot="faq">{t.footer.faq}</a>
+          <a href={localePath(locale, "/compare/")} data-nf-foot="compare">{t.footer.compare}</a>
           <a href={localePath(locale, "/privacy/")} data-nf-foot="privacy">{t.footer.privacy}</a>
           <a href={localePath(locale, "/license/")} data-nf-foot="license">{t.footer.license}</a>
           <a href={OWNER_GITHUB} rel="noopener" data-nf-foot="github">{t.footer.github}</a>

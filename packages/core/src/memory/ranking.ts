@@ -1,3 +1,5 @@
+import { setImmediate } from "node:timers/promises";
+
 export interface SearchablePage {
   path: string;
   title: string;
@@ -80,6 +82,47 @@ export function rankPages<P extends SearchablePage>(query: string, pages: readon
   return ranked.slice(0, limit).map((hit) => ({ ...hit, ...cite(hit.page) }));
 }
 
+/** How often a page has each of its words, and how many words it has. Its text never changes, a changed page is another object. */
+interface Counted { words: string[]; times: number[]; length: number }
+// Only as long as somebody keeps the page itself.
+const countedPages = new WeakMap<SearchablePage, Counted>();
+
+/** Each word once for all pages, because the same ones come back on every page, and where the page that is being counted has it. */
+type Shared = Map<string, { word: string; page?: SearchablePage; at: number }>;
+
+function countWords(page: SearchablePage, shared: Shared): Counted {
+  const counted: Counted = { words: [], times: [], length: 0 };
+  const count = (text: string, weight: number) => {
+    for (const { term } of terms(text)) {
+      counted.length += weight;
+      let known = shared.get(term);
+      if (!known) shared.set(term, known = { word: term, at: 0 });
+      if (known.page === page) {
+        counted.times[known.at]! += weight;
+        continue;
+      }
+      known.page = page;
+      known.at = counted.words.push(known.word) - 1;
+      counted.times.push(weight);
+    }
+  };
+  count(page.content, 1);
+  count(page.title, TITLE_WEIGHT);
+  count(page.path, 1);
+  return counted;
+}
+
+/** Counts the words of pages that are new here, and lets everything else go on in between. In a large memory this takes a second. */
+export async function countPages(pages: readonly SearchablePage[]): Promise<void> {
+  const shared: Shared = new Map();
+  let counted = 0;
+  for (const page of pages) {
+    if (countedPages.has(page)) continue;
+    countedPages.set(page, countWords(page, shared));
+    if (++counted % 50 === 0) await setImmediate();
+  }
+}
+
 /** The same ranking for all pages. Finding the line to cite takes a while, so `cite` does it for one page when asked. */
 export function scorePages<P extends SearchablePage>(query: string, pages: readonly P[]) {
   const wanted = queryTerms(query);
@@ -97,18 +140,12 @@ export function scorePages<P extends SearchablePage>(query: string, pages: reado
     return found;
   };
 
+  const shared: Shared = new Map();
   const indexed = pages.map((page) => {
-    const counts = wanted.map(() => 0);
-    let length = 0;
-    const count = (text: string, weight: number) => {
-      for (const { term } of terms(text)) {
-        length += weight;
-        matches(term)?.forEach((value, i) => { counts[i]! += weight * value; });
-      }
-    };
-    count(page.content, 1);
-    count(page.title, TITLE_WEIGHT);
-    count(page.path, 1);
+    let counted = countedPages.get(page);
+    if (!counted) countedPages.set(page, counted = countWords(page, shared));
+    const counts = wanted.map(() => 0), { words, times, length } = counted;
+    for (let at = 0; at < words.length; at++) matches(words[at]!)?.forEach((value, i) => { counts[i]! += times[at]! * value; });
     return { page, counts, length };
   });
 

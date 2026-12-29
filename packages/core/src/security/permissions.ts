@@ -86,7 +86,7 @@ export type PermissionAuditEvent = typeof PERMISSION_AUDIT_EVENTS[number];
 /** Of a feature. `on` is for what has no question of its own. `off` is something that is switched off as a whole, but keeps what it was allowed. */
 export type PermissionLevel = "off" | "ask" | "on" | "free";
 /** `model` is one that uses tools in a chat or a meeting. `solum` stands for what Solum changed by itself, such as after a restore. */
-export type PermissionActor = "user" | "model" | "mcp_http" | "mcp_stdio" | "inbox" | "solum";
+export type PermissionActor = "user" | "model" | "mcp_http" | "mcp_stdio" | "inbox" | "device" | "solum";
 const HEIGHT: Record<PermissionLevel, number> = { off: 0, ask: 1, on: 2, free: 2 };
 
 /** A switch of a feature. What comes before the first colon of `id` is its area, and the rest names it there. */

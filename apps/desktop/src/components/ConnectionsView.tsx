@@ -8,6 +8,7 @@ import { errorText, said } from '../i18n/said'
 import { NOTE_TEXTS } from '../../../../packages/core/src/texts'
 import { AgentAsks } from './AgentAsks'
 import { AgentInbox } from './AgentInbox'
+import { PairedDevices } from './PairedDevices'
 import { AppPluginsSection } from './AppPlugins'
 import { ChannelCard } from './ChannelCard'
 import { ExtensionsSection } from './Extensions'
@@ -125,6 +126,7 @@ export function ConnectionsView({data,refresh}:ViewProps) {
         <p className="muted">{t('Use Connect another agent in the inbox below to register your own HTTPS or MCP agent. Its token gives access only to its own tasks; a token alone does not mean the agent has connected.')}</p>
         <AgentInbox flag={data.settings.privacy.flagSuspiciousDirectives}/>
       </section>
+      <PairedDevices/>
       <AppPluginsSection refresh={refresh}/>
       <RepriseImport status={repriseStatus} refresh={refresh}/>
     </div>
