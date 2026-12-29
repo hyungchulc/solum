@@ -54,27 +54,35 @@ export function isHoldVerdict(body) {
 }
 
 export function standingHold(comments) {
-  let hold = null;
+  // Count open HOLD verdicts. A comment that resolves HOLDs closes one of them,
+  // unless it says all holds are resolved. A later HOLD keeps the PR blocked.
+  let open = 0;
+  let last = null;
   for (const c of comments) {
     const head = (c.body || "").slice(0, 300);
-    const clears = /holds?\b[^.]{0,40}\b(resolved|withdrawn|lifted|cleared)\b|\b(resolved|withdrawn|lifted|cleared)\b[^.]{0,20}\bholds?\b/i.test(head)
-      && !/\bremains\b/i.test(head);
-    if (clears) {
-      hold = null;
+    const mentionsClear = /holds?\b[^.]{0,40}\b(resolved|withdrawn|lifted|cleared)\b|\b(resolved|withdrawn|lifted|cleared)\b[^.]{0,20}\bholds?\b/i.test(head)
+      && !/\bremains\b/i.test(head)
+      && !/\bnot\b[^.]{0,20}\b(resolved|withdrawn|lifted|cleared)\b/i.test(head);
+    if (isHoldVerdict(c.body)) {
+      open++;
+      last = head.replace(/\n/g, " ").slice(0, 140);
       continue;
     }
-    if (isHoldVerdict(c.body)) hold = head.replace(/\n/g, " ").slice(0, 140);
+    if (mentionsClear && open > 0) {
+      open = /\b(all|both|those|every)\b[^.]{0,20}\bholds\b|\bholds\b[^.]{0,20}\b(all|resolved)\b/i.test(head) && /\bholds\b/i.test(head) ? 0 : open - 1;
+    }
   }
-  return hold;
+  return open > 0 ? last : null;
 }
 
 export function independentFinalOnHead(comments, headSha) {
-  const short = headSha.slice(0, 7);
   return comments.some((c) => {
     const body = c.body || "";
-    if (!/independent/i.test(body) || !/\bFINAL\b/.test(body)) return false;
+    if (!/independent/i.test(body)) return false;
+    if (!/\bFINAL\b/.test(body)) return false;
+    if (/\b(not|no|never)\b[^.\n]{0,30}\bFINAL\b/i.test(body)) return false;
     if (/\bHOLD\b/.test(body.slice(0, 300))) return false;
-    return body.includes(headSha) || body.includes(short);
+    return body.includes(headSha);
   });
 }
 
@@ -99,9 +107,23 @@ function labelsOf(pr) {
   return pr.labels.map((l) => l.name.toLowerCase());
 }
 
+const workflowPathCache = new Map();
+function workflowPathOf(run) {
+  const m = /\/actions\/runs\/(\d+)/.exec(run.details_url || run.html_url || "");
+  if (!m) return null;
+  if (!workflowPathCache.has(m[1])) {
+    const res = tryApi(`repos/${REPO}/actions/runs/${m[1]}`);
+    workflowPathCache.set(m[1], res.ok ? res.data.path : null);
+  }
+  return workflowPathCache.get(m[1]);
+}
+
 function requiredCheckState(sha) {
   const runs = api(`repos/${REPO}/commits/${sha}/check-runs?per_page=100`).check_runs || [];
-  const mine = runs.filter((r) => r.name === REQUIRED_CHECK).sort((a, b) => new Date(b.started_at) - new Date(a.started_at));
+  const mine = runs
+    .filter((r) => r.name === REQUIRED_CHECK && r.app?.slug === "github-actions")
+    .filter((r) => workflowPathOf(r) === ".github/workflows/ci.yml")
+    .sort((a, b) => new Date(b.started_at) - new Date(a.started_at));
   if (mine.length === 0) return "missing";
   const r = mine[0];
   if (r.status !== "completed") return "pending";
@@ -110,8 +132,10 @@ function requiredCheckState(sha) {
 
 function approvedReview(number) {
   const reviews = api(`repos/${REPO}/pulls/${number}/reviews?per_page=100`);
+  const head = api(`repos/${REPO}/pulls/${number}`).head.sha;
   const latest = new Map();
   for (const r of reviews) {
+    if (r.commit_id !== head) continue;
     if (r.state === "APPROVED" || r.state === "CHANGES_REQUESTED" || r.state === "DISMISSED") latest.set(r.user.login, r.state);
   }
   const states = [...latest.values()];
