@@ -162,8 +162,8 @@ refused as before, and nobody is asked.
 
 A cloud agent (Pickle, Muse, a named MCP client or a local CLI agent) reads Memory Forest pages only after the user said
 yes to that agent. The store and the enforcement helper are `packages/core/src/memory/forestGrants.ts`
-(`ForestReadGrants`); the daemon serves them at `/api/forest-grants` (below), and the MCP wiring and the screen come
-in following slices.
+(`ForestReadGrants`); the daemon serves them at `/api/forest-grants` (below), and every MCP read path checks them
+(below). The screen comes in a following slice.
 
 - **Default is closed.** A missing, switched-off (`disable`), revoked (`revoke`) or expired (`expiresAt`) grant allows
   nothing. `authorize` reads the database on every call — there is no cache — so a revoke refuses the very next read,
@@ -194,6 +194,33 @@ in following slices.
   so the agent can ask once more). A revoked or expired grant cannot be switched back on (409) and needs a new explicit
   yes. Every change is a `settings_change` of the user in the audit log, naming the agent and scope, never page
   content. The API changes the same rows that `ForestReadGrants` decides on, so a revoke refuses the next read at once.
+- **MCP read path** (`packages/daemon/src/forestAccess.ts`, wired in `mcp.ts` and `mcpListen.ts`). Every request to
+  `memory_read`, `memory_search`, `memory_timeline`, `resources/list`, `resources/read` and `subscriptions/listen`
+  asks `openForestGate` (then `accessState`) for the agent the request names itself as: `clientInfo.name` in `_meta`
+  (2026-07-28, per request), the `clientInfo` of its stdio connection, or — for the three memory tools — the `agent`
+  argument when a legacy HTTP client sends no `clientInfo`. A request with no name is refused (and nobody is asked for
+  "unnamed"). The settings switches for agents (`mcpServerEnabled`, `mcpHttpEnabled`) are checked first as before.
+  - **Closed by default.** With no grant, or after its grant expired, the call is refused with `-32001` and
+    `requestPrompt` asks the user once (the prompt is listed by `GET /api/forest-grants`). A switched-off or revoked
+    grant is refused without asking again. Every decision is read from the database again, and a list, search,
+    timeline or read that was already waiting re-checks the grant afterwards: a revoke, switch-off or expiry during
+    the wait discards the result.
+  - **Scope on each path.** `folders` is decided by path before a page is opened: a page outside the scope is never
+    read, `memory_search` passes an `only` filter for it, `resources/list` paginates over the visible pages only, and
+    `resources/read` / `memory_read` are refused with the store's reason. A `tags` scope reads the page to see its
+    YAML front matter `tags:` (a page without one has no tags) and then decides; hits, timeline entries, resources and
+    list changes are filtered the same way. `subscriptions/listen` requires the same active grant: only subscribed
+    URIs inside the scope are acknowledged, a `folders` scope hears `resources/list_changed` only when a page of its
+    folders changes (a `tags` scope hears no list change, because that would need every page read on each look), and
+    a closed grant or a new or changed grant ends the stream with `notifications/cancelled` ("revoked", "switched off",
+    "expired" or "changed").
+  - **Audit.** Each allowed read and each refusal writes one entry to the permission log (`permission_audit`,
+    capability `read_files`, subject `agent:<name>`, target = the tool, scope = the grant's scope, decision
+    `allow`/`deny`) and one `agent_service_call` entry to the security audit (`provenance: agent_service`, actor
+    `mcp_http`/`mcp_stdio`, reason/summary with the agent, the tool, the decision and the scope only). No page path,
+    no page content and no secret is written, and no rule is made: `list()` and `evaluate()` never read the log.
+    A log that cannot be written is no error for the agent (the same as the feature log). `memory_propose_write` is not
+    part of this read path: a proposal still follows the switch for agents and waits for the user's approval.
 
 ## After a restore
 
@@ -214,6 +241,8 @@ Memory Forest grants and prompts, so the agent asks again. The log is that of th
   tool's digest — under the same user message.** Another input, another recipient, or any other user message (also one that
   says not to send) asks again. The number of exact calls a tool may run is shown as `exact`. The call then goes through
   the execution gate as `approved_plan` bound to that call, never as `user_direct`.
-- Reading asks nothing. An agent over MCP reads as long as the switch for agents is on.
+- Reading asks nothing for what is not Memory Forest: an agent over MCP reads records, the timeline, meetings and
+  settings as long as the switch for agents is on. Memory Forest pages and memory resources need the per-agent grant
+  above (#524).
 - It does not show the permissions a skill or marketplace item asks for before install; that comes with the
   marketplace work.

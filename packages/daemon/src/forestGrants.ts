@@ -53,7 +53,8 @@ function authorize(ctx: SolumContext, target: string) {
 const labelOf = (name: string | undefined, id: string) => (name ?? "").replace(/\p{C}/gu, "").replace(/\s+/g, " ").trim().slice(0, 100) || id;
 
 const SCOPE_WORDS_MAX = 300;
-function scopeWords(scope: ForestGrantScope): string {
+/** The scope in one line for the screen and the log: `all pages`, `folders 02-ltm, 03-mtm`, `tags x`. Never page content. */
+export function scopeWords(scope: ForestGrantScope): string {
   if (scope.kind === "all") return "all pages";
   const values = scope.kind === "folders" ? scope.folders : scope.tags;
   const shown = values.slice(0, 5).join(", ") + (values.length > 5 ? `, and ${values.length - 5} more` : "");

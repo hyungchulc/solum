@@ -1,0 +1,217 @@
+import {
+  cleanForestPagePath, ForestReadDeniedError, PermissionStore,
+  type ForestReadGrant, type ForestReadGrants,
+  type MemoryLayer, type MemorySearchHit, type MemoryTimelineEntry, type PermissionActor,
+} from "@solum/core";
+import type { SolumContext } from "./app.js";
+import { forestGrantsOf, scopeWords } from "./forestGrants.js";
+
+/**
+ * The MCP read path of the per-agent Memory Forest permission (#524). Every read through MCP first asks `openForestGate`
+ * for the agent that the request says it is: the grant is read from the database again for every request, so a revoke,
+ * a switch-off or an expiry stops the very next read. A page is then decided by `ForestReadGrants` (path, and for a
+ * `tags` scope the front matter of the page); a list, a search or a timeline keeps only the pages the grant covers.
+ * A `folders` scope is decided by path before a page is read, so a page outside it is not even opened.
+ *
+ * The grant is the agent's self-declared name (clientInfo.name or the `agent` argument): a name proves nothing by
+ * itself, as everywhere else. Nothing here writes page content or a page path into a log; the audit entry carries the
+ * agent, the tool, the decision and the grant's scope only.
+ */
+
+/** Who an MCP request says it is (#524). */
+export interface ForestAgent { id: string; name: string }
+
+/** NFC, one line, bounded: the same name always gives the same id, and nothing invisible gets into the log. */
+export function forestAgentFrom(name: string | undefined): ForestAgent | undefined {
+  if (typeof name !== "string") return undefined;
+  const clean = name.normalize("NFC").replace(/\p{C}/gu, "").replace(/\s+/g, " ").trim().slice(0, 100);
+  return clean ? { id: clean, name: clean } : undefined;
+}
+
+/** The active grant of one request, together with what the decision functions read from the database. */
+export interface ForestGate {
+  agent: ForestAgent;
+  store: ForestReadGrants;
+  grant: ForestReadGrant;
+  /** The grant's scope in one line, for the audit log. */
+  scope: string;
+}
+
+export type ForestOpenState = "missing" | "revoked" | "disabled" | "expired";
+
+export type ForestOpen =
+  | { ok: true; gate: ForestGate }
+  | { ok: false; state: ForestOpenState; reason: string; scope?: string };
+
+function closedReason(agent: ForestAgent, state: ForestOpenState): string {
+  if (state === "revoked") return `The Memory Forest permission of agent ${agent.name} was revoked.`;
+  if (state === "disabled") return `The Memory Forest permission of agent ${agent.name} is switched off.`;
+  if (state === "expired") return `The Memory Forest permission of agent ${agent.name} has expired.`;
+  return `Agent ${agent.name} has no Memory Forest read permission.`;
+}
+
+/** Why an agent may not read now, without asking the user or writing anything. Undefined while the grant is active. */
+export function forestClosedReason(store: ForestReadGrants, agent: ForestAgent): string | undefined {
+  const state = store.accessState(agent.id);
+  return state.active ? undefined : closedReason(agent, state.state);
+}
+
+/**
+ * Whether the agent may read Memory Forest at all now. With no grant, or after its grant expired, the user is asked
+ * once (`requestPrompt`); memory stays closed. A switched-off or revoked grant is not asked about again.
+ */
+export function openForestGate(ctx: Pick<SolumContext, "db">, agent: ForestAgent): ForestOpen {
+  const store = forestGrantsOf(ctx.db), state = store.accessState(agent.id);
+  if (state.active) return { ok: true, gate: { agent, store, grant: state.grant, scope: scopeWords(state.grant.scope) } };
+  const base = closedReason(agent, state.state), scope = state.grant ? scopeWords(state.grant.scope) : undefined;
+  if (state.state === "revoked" || state.state === "disabled") return { ok: false, state: state.state, reason: base, ...(scope && { scope }) };
+  const decision = store.requestPrompt(agent.id, { agentName: agent.name }), prompt = store.promptOf(agent.id);
+  const next = decision.show ? "The user has been asked in Solum to allow it."
+    : prompt?.state === "declined" ? "The user declined Memory Forest access for this agent."
+    : "Memory Forest access for this agent waits for the user's yes in Solum.";
+  return { ok: false, state: state.state, reason: `${base} ${next}`, ...(scope && { scope }) };
+}
+
+/** How many pages are read at once to see the front matter tags of a `tags` scope. */
+const CONTENT_AT_ONCE = 16;
+
+/** Reads what a `tags` scope needs to decide (the front matter); a page that is gone counts as outside the scope. */
+async function pageContentsOf(ctx: Pick<SolumContext, "memoryHub">, paths: readonly string[]): Promise<Map<string, string | undefined>> {
+  const unique = [...new Set(paths)], found = new Map<string, string | undefined>();
+  for (let i = 0; i < unique.length; i += CONTENT_AT_ONCE) {
+    await Promise.all(unique.slice(i, i + CONTENT_AT_ONCE).map(async (path) => {
+      try { found.set(path, (await ctx.memoryHub.read(path)).content); } catch { found.set(path, undefined); }
+    }));
+  }
+  return found;
+}
+
+/**
+ * Keeps only the pages that the grant allows now (a search's hits, a timeline's entries, the resources of the list).
+ * A `folders`/`all` scope is decided by path alone; a `tags` scope reads the page to see its front matter tags.
+ */
+export async function filterForestPages<T extends { path: string }>(ctx: Pick<SolumContext, "memoryHub">, gate: ForestGate, pages: readonly T[]): Promise<T[]> {
+  const { store, agent, grant } = gate;
+  if (grant.scope.kind !== "tags") return pages.filter((page) => store.authorize(agent.id, { path: page.path }).allowed);
+  const contents = await pageContentsOf(ctx, pages.map((page) => page.path));
+  return pages.filter((page) => {
+    const content = contents.get(page.path);
+    return content !== undefined && store.authorize(agent.id, { path: page.path, content }).allowed;
+  });
+}
+
+export type ForestPageRead =
+  | { ok: true; page: { path: string; content: string; totalLines: number; revision: string } }
+  | { ok: false; reason: string };
+
+function slicePage<T extends { content: string }>(page: T, lineStart?: number, lineEnd?: number): T {
+  if (lineStart === undefined && lineEnd === undefined) return page;
+  const lines = page.content.split(/\r?\n/);
+  if (lines.at(-1) === "") lines.pop();
+  return { ...page, content: lines.slice(Math.max(0, (lineStart ?? 1) - 1), Math.max(0, lineEnd ?? lines.length)).join("\n") };
+}
+
+/**
+ * Reads one page of Memory Forest only while the grant allows it. A `folders`/`all` scope is decided by path before
+ * the page is opened, and checked again after the read (`guardedRead`). A `tags` scope reads the page to see its
+ * front matter and only returns it when the tags are covered; a revoke, switch-off or expiry during the read discards it.
+ */
+export async function readForestPage(
+  ctx: Pick<SolumContext, "memoryHub">,
+  gate: ForestGate,
+  path: string,
+  range: { lineStart?: number; lineEnd?: number } = {},
+): Promise<ForestPageRead> {
+  let clean: string;
+  try { clean = cleanForestPagePath(path); } catch (error) { return { ok: false, reason: `Invalid memory page path: ${(error as Error).message}` }; }
+  const { store, agent } = gate;
+  if (gate.grant.scope.kind !== "tags") {
+    const decision = store.authorize(agent.id, { path: clean });
+    if (!decision.allowed) return { ok: false, reason: decision.reason };
+    try {
+      const page = await store.guardedRead(agent.id, { path: clean }, () => ctx.memoryHub.read(clean, range.lineStart, range.lineEnd));
+      return { ok: true, page };
+    } catch (error) {
+      if (error instanceof ForestReadDeniedError) return { ok: false, reason: error.message };
+      throw error;
+    }
+  }
+  const closed = forestClosedReason(store, agent);
+  if (closed) return { ok: false, reason: closed };
+  const full = await ctx.memoryHub.read(clean);
+  const first = store.authorize(agent.id, { path: clean, content: full.content });
+  if (!first.allowed) return { ok: false, reason: first.reason };
+  // A revoke, switch-off or expiry while the page was being read discards it.
+  const after = store.authorize(agent.id, { path: clean, content: full.content });
+  if (!after.allowed) return { ok: false, reason: after.reason };
+  return { ok: true, page: slicePage(full, range.lineStart, range.lineEnd) };
+}
+
+export type ForestSearchResult = { ok: true; hits: MemorySearchHit[] } | { ok: false; reason: string };
+
+/**
+ * Searches Memory Forest within the grant. A `folders` scope is passed to the memory as `only`, so a page outside it
+ * is not read for the search; a `tags` scope filters the hits by their front matter afterwards. The grant is read
+ * again after the search, so a revoke, switch-off or expiry while it ran returns nothing.
+ */
+export async function searchForest(
+  ctx: Pick<SolumContext, "memoryHub">,
+  gate: ForestGate,
+  query: string,
+  options: { limit?: number; layer?: MemoryLayer } = {},
+): Promise<ForestSearchResult> {
+  const { store, agent, grant } = gate;
+  const only = grant.scope.kind === "folders" ? (path: string) => store.authorize(agent.id, { path }).allowed : undefined;
+  const hits = await ctx.memoryHub.search(query, {
+    ...(options.limit !== undefined && { limit: options.limit }), ...(options.layer !== undefined && { layer: options.layer }),
+    ...(only !== undefined && { only }),
+  });
+  const closed = forestClosedReason(store, agent);
+  if (closed) return { ok: false, reason: closed };
+  return { ok: true, hits: await filterForestPages(ctx, gate, hits) };
+}
+
+export type ForestTimelineResult = { ok: true; entries: MemoryTimelineEntry[] } | { ok: false; reason: string };
+
+/** Lists dated entries within the grant; the grant is read again after the wait. */
+export async function timelineForest(
+  ctx: Pick<SolumContext, "memoryHub">,
+  gate: ForestGate,
+  options: { since?: string; until?: string; subject?: string; limit?: number; signal?: AbortSignal } = {},
+): Promise<ForestTimelineResult> {
+  const entries = await ctx.memoryHub.timeline(options);
+  const closed = forestClosedReason(gate.store, gate.agent);
+  if (closed) return { ok: false, reason: closed };
+  return { ok: true, entries: await filterForestPages(ctx, gate, entries) };
+}
+
+/** What the permission log says of a decision: only these words, never a page path or its content. */
+export type ForestOutcome = "granted" | "no grant" | "revoked" | "disabled" | "expired" | "outside scope" | "invalid path" | "unnamed agent" | "permission changed";
+
+/**
+ * Writes one Memory Forest read decision for an agent to the permission log (`What you have allowed`) and to the
+ * security audit: the agent, the tool, the decision and the grant's scope. Never the page, its path or its content.
+ * A log that cannot be written is no error for the agent, which would only try again (the same as `note`).
+ */
+export function auditForestRead(
+  ctx: Pick<SolumContext, "db">, by: "mcp_http" | "mcp_stdio", agentId: string, tool: string, allowed: boolean, outcome: ForestOutcome, scope?: string,
+): void {
+  const line = (text: string, max: number) => text.replace(/\p{C}/gu, " ").slice(0, max);
+  const id = line(agentId, 100), name = line(tool, 100), words = scope === undefined ? undefined : line(scope, 300);
+  const reason = `Memory Forest ${name} ${allowed ? "allowed" : "refused"} for agent ${id}: ${outcome}${words === undefined ? "" : `, scope ${words}`}.`;
+  try {
+    new PermissionStore(ctx.db).noteForestRead(allowed ? "used" : "denied", id, {
+      tool: name, ...(words !== undefined && { scope: words }), reason, by: by as PermissionActor,
+    });
+  } catch (error) {
+    console.error(`The log of permissions could not be written: ${(error as Error).message}`);
+  }
+  try {
+    ctx.db.recordAudit({
+      allowed, reason: line(reason, 500), provenance: "agent_service", action: "agent_service_call", target: name, actor: by,
+      summary: line(reason, 500), checkedAt: new Date().toISOString(),
+    });
+  } catch (error) {
+    console.error(`The audit log could not be written: ${(error as Error).message}`);
+  }
+}
