@@ -556,7 +556,8 @@ progress::-webkit-progress-value { background: var(--accent); border-radius: 5px
 progress::-moz-progress-bar { background: var(--accent); border-radius: 5px; }
 .usage-cli { display: inline-block; margin-block-start: 8px; color: var(--label-tertiary); font: var(--type-caption); }
 .routing-feed { list-style: none; padding: 0; margin: 12px 0 0; }
-.routing-feed li { padding-block: 16px; border-block-start: 1px solid var(--border-subtle); }
+.routing-feed > li { padding-block: 16px; border-block-start: 1px solid var(--border-subtle); }
+.sent-parts { margin-block-start: 8px; padding-inline-start: 18px; list-style: disc; color: var(--label-secondary); line-height: 1.6; overflow-wrap: anywhere; }
 .routing-feed-header { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .routing-feed time { margin-inline-start: auto; font: var(--type-caption); color: var(--label-tertiary); }
 .routing-feed p { margin-block-start: 8px; color: var(--label-secondary); line-height: 1.6; overflow-wrap: anywhere; }

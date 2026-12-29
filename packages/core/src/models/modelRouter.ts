@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { EarlierMessage } from "../db/conversations.js";
 import type { LiveDashboardSpec } from "../types.js";
 import { SOLUM_RULES } from "./harness.js";
-import { askModel, type CallOptions, type ModelAnswer, type ModelRequest } from "./providers.js";
+import type { ModelAnswer, ModelRequest } from "./providers.js";
 
 export const LOCAL_MODEL = "solum-local";
 /** Lets Solum pick from the models the user allowed. See routing.ts. */
@@ -54,12 +54,14 @@ export interface AssistantReply {
   generatedDashboard?: LiveDashboardSpec;
 }
 
-export async function generateAssistantReply(input: AssistantRequest, options?: CallOptions): Promise<AssistantReply> {
+/** `send` takes it to the model. Solum Local needs none. */
+export async function generateAssistantReply(input: AssistantRequest, send?: (request: ModelRequest) => Promise<ModelAnswer>): Promise<AssistantReply> {
   const { message, contextSnippets, recordStats, history = [] } = input;
   if (input.modelId !== LOCAL_MODEL && !isDashboardRequest(message)) {
     const notes = contextSnippets.length ? "\n\nWorkspace notes, as JSON:\n" + JSON.stringify(contextSnippets) : "";
     const earlier = history.length ? "Earlier messages of this chat, as JSON:\n" + JSON.stringify(history) + "\n\nThe message to answer:\n" : "";
-    const { text, usage } = await askModel(input.modelId, { system: input.system ?? SOLUM_RULES, prompt: earlier + message + notes + (input.findings ? "\n\n" + input.findings : ""), effort: input.effort }, options);
+    if (!send) throw new Error("A model gets a request only through runRouted.");
+    const { text, usage } = await send({ system: input.system ?? SOLUM_RULES, prompt: earlier + message + notes + (input.findings ? "\n\n" + input.findings : ""), effort: input.effort });
     return { reply: text, modelUsed: input.modelId, usage };
   }
   const modelUsed = LOCAL_MODEL;

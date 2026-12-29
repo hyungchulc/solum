@@ -7,7 +7,7 @@ import { RECORD_TYPES } from "./validate.js";
 
 /** Every kind, so that the type checker asks for a new one here. Only these words get into a report, whatever the table holds. */
 const JOB_TYPES = Object.keys({
-  brief: 0, nightly_maintenance: 0, retrieval_eval: 0, answer_eval: 0, backup: 0, reprise_sync: 0, custom: 0,
+  brief: 0, nightly_maintenance: 0, retrieval_eval: 0, answer_eval: 0, benchmark_eval: 0, backup: 0, reprise_sync: 0, custom: 0,
 } satisfies Record<SchedulerJobType, 0>);
 const LAST_RUNS = 30;
 /** Settings that hold a name, with the names that every Solum has. Any other one was given by the user or a plugin. */

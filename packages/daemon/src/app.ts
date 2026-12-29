@@ -12,8 +12,8 @@ import {
   getDefaultChannelAdapters, getSettings, Harness, inEnglish, isDashboardRequest, isDay, isPluginKind, LANGUAGES, LOCAL_MODEL, mediaType, MemoryHub, migrateRepriseExport, MODEL_TASKS,
   ModelError, REPORT_PARTS, moveOldSettings, Notices, OneDb, readManifest, reasonOf, Recordings, RecordSearch, RecordTrash, RepriseCaptureController, resetSettings,
   resolveModels, SavedViews,
-  summarizeMeeting, transcriptOf, SchedulerEngine, setPartOf, SETTINGS_SECTIONS, settingsToExclusionRules, pageHash, StaleBackupError, StaleImportError, StalePageError, StaleRecordError, answerTurn, saidForTools, translateCaptions, TRUSTED_PROVENANCE_TAGS, UNTRUSTED_PROVENANCE_TAGS, workspaceKey,
-  textOf, updateSettings, UsageLog, validateSettingsPatch, VectorIndex, withText, type AnswerMessage, type AttachmentMeta, type ChatRequest, type EarlierMessage, type ExclusionRules, type Language,
+  summarizeMeeting, transcriptOf, SchedulerEngine, setPartOf, SETTINGS_SECTIONS, settingsToExclusionRules, pageHash, StaleBackupError, StaleImportError, StalePageError, StaleRecordError, answerTurn, saidForTools, SENT_USES, SentLog, translateCaptions, TRUSTED_PROVENANCE_TAGS, UNTRUSTED_PROVENANCE_TAGS, workspaceKey,
+  textOf, updateSettings, UsageLog, validateSettingsPatch, VectorIndex, withText, type AnswerMessage, type AttachmentMeta, type ChatRequest, type EarlierMessage, type ExclusionRules, type Language, type SentFilter,
   type ExecutionGateRequest,
   type McpGrants, type MemorySystemKind, type ModelProviderInfo, type ProtectedActionType, type ReportPart, type SettingsPatch, type SolumSettings, type SolumText,
   type UpdateRecordInput,
@@ -113,7 +113,7 @@ export async function createSolumContext(
     // Solum may have stopped after deleting a record and before removing its files.
     db.removeDeletedFiles();
     // The same in the middle of an import. Only solumd knows that nobody is importing.
-    if (options.finishRestore) await clearStaging(db);
+    if (options.finishRestore) { await clearStaging(db); new SentLog(db).tidy(); }
     const memoryHub = new MemoryHub(workspaceDir);
     await memoryHub.init();
     const scheduler = new SchedulerEngine(db);
@@ -638,8 +638,11 @@ interface Question {
   onDevice?: boolean;
   /** The model that may look up on the web what the user wrote. */
   web?: string;
-  /** What tools of the user have answered about it. */
+  /** What tools of the user have answered about it, and which ones. */
   findings?: string;
+  answered?: string[];
+  usedFor?: "chat" | "channel";
+  files?: Pick<AttachmentMeta, "name">[];
 }
 
 /** The default can have changed since the user allowed a model to search or to use tools. */
@@ -651,7 +654,7 @@ function chosenModel(ctx: SolumContext, modelId: string | undefined, ...allowed:
 }
 
 /** Answers with what the workspace knows. Changes nothing in it. */
-async function answerQuestion(ctx: SolumContext, { message, history, attached = [], modelId, onDevice, web, findings }: Question, signal: AbortSignal) {
+async function answerQuestion(ctx: SolumContext, { message, history, attached = [], files = [], modelId, onDevice, web, findings, answered = [], usedFor }: Question, signal: AbortSignal) {
   const chosen = chosenModel(ctx, modelId, web);
   const hits = await ctx.memoryHub.search(message, { limit: 5 });
   const contextSnippets = [...attached, ...hits.map((hit) => hit.excerpt).filter(Boolean)];
@@ -659,7 +662,11 @@ async function answerQuestion(ctx: SolumContext, { message, history, attached = 
     total: ctx.db.countRecords(), tasks: ctx.db.countRecords({ type: "task" }), projects: ctx.db.countRecords({ type: "project" }), events: ctx.db.countRecords({ type: "event" }),
   };
   const answer: Awaited<ReturnType<typeof answerChatFromWeb>> = await (web ? answerChatFromWeb : answerChat)(ctx.db, {
-    onDevice, message, history, contextSnippets, recordStats, findings,
+    onDevice, message, history, contextSnippets, recordStats, findings, usedFor,
+    about: [
+      { kind: "files", names: files.map(({ name }) => name) }, { kind: "memory", names: hits.filter(({ excerpt }) => excerpt).map(({ title }) => title) },
+      ...(findings ? [{ kind: "tool_answers" as const, names: answered }] : []),
+    ],
     modelId: chosen,
   }, { signal });
   return { ...answer, contextSnippets, recordStats };
@@ -700,7 +707,7 @@ async function chat({ ctx, body, signal }: RouteCall) {
   const { message, history } = question, modelId = chosenModel(ctx, question.modelId, tools, question.web);
   const run = new ToolRun(ctx.db, allowedTools(ctx, body, "chat"), { message, history, modelId, onDevice }, (target) => authorizeUserAction(ctx, "agent_service_call", target));
   const finish: WaitingChat["finish"] = async (run, signal) => {
-    const reply = await run.answer((findings) => answerQuestion(ctx, { ...question, findings }, signal), signal);
+    const reply = await run.answer((findings) => answerQuestion(ctx, { ...question, findings, answered: run.answered() }, signal), signal);
     return finishChat(ctx, question, { contextSnippets: [], ...reply }, run.steps);
   };
   return goOn(ctx, { run, finish }, undefined, signal);
@@ -788,7 +795,7 @@ async function answerMessage(ctx: SolumContext, { text }: Parameters<AnswerMessa
   const notices = CHAT_NOTICES[/\p{Script=Hangul}/u.test(text) ? "ko" : /[\p{Script=Hiragana}\p{Script=Katakana}]/u.test(text) ? "ja" : "en"];
   if (isDashboardRequest(text)) return { reply: notices.dashboard };
   try {
-    const { reply, modelUsed, recordStats } = await answerQuestion(ctx, { message: text }, signal);
+    const { reply, modelUsed, recordStats } = await answerQuestion(ctx, { message: text, usedFor: "channel" }, signal);
     if (modelUsed !== LOCAL_MODEL || !("notes" in notices)) return { reply };
     // Solum Local writes one line itself. Under it are the user's notes, if there are any.
     const [, ...notes] = reply.split("\n");
@@ -809,14 +816,21 @@ async function changeSettings({ ctx, body }: RouteCall) {
   if (active) { requireKind(ctx, active); ctx.forest.begin(); }
   const settings = updateSettings(ctx.db, body);
   forgetVectors(ctx, settings);
+  // What it holds and how long is the user's to say, and that counts at once.
+  new SentLog(ctx.db).tidy();
   await ctx.followSettings();
   return { settings };
 }
+
+const sentFilter = (query: Input): SentFilter => ({
+  usedFor: optEnum(query, "usedFor", SENT_USES), name: optString(query, "name"), left: optEnum(query, "left", ["true"]) && true, since: optDate(query, "since"), until: optDate(query, "until"),
+});
 
 async function restoreSettings({ ctx, body }: RouteCall) {
   ctx.forest.begin();
   const settings = resetSettings(ctx.db, optEnum(body, "section", SETTINGS_SECTIONS));
   forgetVectors(ctx, settings);
+  new SentLog(ctx.db).tidy();
   await ctx.followSettings();
   return { settings };
 }
@@ -1392,6 +1406,10 @@ const ROUTES: Route[] = [
   route("POST", "/api/scheduler/:id/schedule", scheduleJob),
   route("POST", "/api/scheduler/:id/run", runJob),
   route("GET", "/api/usage", usage),
+  route("GET", "/api/sent", ({ ctx, query }) => new SentLog(ctx.db).list(sentFilter(query), { before: query.before === undefined ? undefined : rowId(optString(query, "before"), "before"), limit: Math.min(optCount(query, "limit") || 50, 200) })),
+  route("GET", "/api/sent/export", ({ ctx, query }) => ({ content: new SentLog(ctx.db).export(optEnum(query, "format", ["json", "csv"]) ?? "json", sentFilter(query)) })),
+  route("GET", "/api/sent/:id/text", ({ ctx, params }) => ({ text: new SentLog(ctx.db).text(params[0]!) })),
+  route("DELETE", "/api/sent", ({ ctx }) => ({ removed: new SentLog(ctx.db).clear() })),
   route("POST", "/api/notes/preview", ({ ctx, body }) => previewNotes(ctx, body)),
   route("POST", "/api/notes/import", ({ ctx, body }) => bringNotes(ctx, body)),
   route("POST", "/api/notes/export", ({ ctx, body }) => takeNotes(ctx, body)),

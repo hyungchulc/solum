@@ -81,7 +81,7 @@ const ALLOWED = [
   /^(PASS|WARN|FAIL) +(node|workspace|database|port|scheduler|embedding|memory|config|cli)(\.(permissions|runtime|active|memory-forest|llm-wiki|plugin\.\d+|codex|claude|grok|agy|cursor-agent|general\.defaultLandingView))?: [A-Z][\w ,.;'()/-]+$/,
   /^Records, (task|event|note|project|artifact|capture|dashboard): \d+$/, /^[A-Z][A-Za-z ]+: \d+$/, /^Size of the database: \d+ MB$/,
   /^[a-z]+\.[A-Za-z]+: (true|false|\(default\)|\(changed\)|\(not set\)|[A-Za-z][A-Za-z -]*)$/,
-  /^(brief|nightly_maintenance|retrieval_eval|answer_eval|backup|reprise_sync|custom): \d+ of the last \d+ runs failed, and the last one (failed too|worked)$/,
+  /^(brief|nightly_maintenance|retrieval_eval|answer_eval|benchmark_eval|backup|reprise_sync|custom): \d+ of the last \d+ runs failed, and the last one (failed too|worked)$/,
   /^No job failed in its last \d+ runs\.$/,
 ];
 

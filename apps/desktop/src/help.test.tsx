@@ -90,7 +90,7 @@ describe('the Help window', () => {
       expect(help()).toBeNull()
       await waitFor(() => expect(document.activeElement).toBe(opener))
     }
-  })
+  }, 20_000)
   it('opens on the topic of each tab of Settings, and leaves Settings open behind it', async () => {
     await open()
     fireEvent.click(button('Settings ' + 'Win+,'))

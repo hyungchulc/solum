@@ -64,6 +64,16 @@ This is about file modes on macOS and Linux. Access lists are not checked, and W
 - In a meeting, anybody in the room can say something that looks like a wish of the user. There the request gets only the lines that may be sent, and only tools whose server says that they change nothing. It needs a switch that ends with the listening and with the model. What a tool or the web has answered, and what a model wants to give to a tool, goes no further when it has words that the user excludes. The user sees it, and that it was kept back. When the user excludes other words meanwhile, what goes out is looked at again right before each tool and each model, and nothing more is sent when they are in it.
 - The yes to "Use my tools", in the chat and in a meeting, is for the tools that are on at that moment, which the app names. solumd takes a request only with the mark of exactly these, so it ends when one is switched on or off or says something else, also from another window and also when everything looks the same again.
 
+## The list of what was sent
+
+- Every request to a model, and every call of a tool of an MCP server, gets an entry in One DB right before it goes out. When the entry cannot be written, nothing is sent. So one that Solum did not live to see answered is there too, as "running".
+- Only an answer shows that a request got there. After a failure or a stop, the list says that this is not known. When it is certain that nobody got it, because the program did not start or nobody took the connection, the entry stays as "Not sent".
+- An entry has the time, the purpose, the model or tool and why that model was asked, where it went, the kinds of content with counts and names (titles of pages and records, names of files, addresses of web pages), the size, the tokens, the words of web searches where the model reports them, and the versions of the rules.
+- The text itself is kept only while `privacy.keepSentText` is on, for the requests from then on. It is then a second copy, which stays when the original is deleted. Switching it off removes the texts, and changing `privacy.sentRetentionDays` (30, 0 for no limit) removes older entries at once. Backups keep what they had.
+- "Left this computer" is what Solum can know: Claude and Codex send to their providers, an Ollama model can be local, on another computer or on Ollama's servers, and a program on this computer that offers tools can send on what it gets. Solum does not see what such a program adds or does.
+- Not in it: answers that go back through a connected messenger, the texts for the search by meaning, which only go to an Ollama model on this computer, and requests without content of the user, such as asking a server for its tools.
+- Solum sends the list nowhere. Agents that are connected through MCP have no tool for it, but a program that can read the user's files can read it.
+
 ## Agent Memory Forest
 
 - Solum changes a forest only through the `forest` command. Before it is set up there, the user sees what would be written, and only exactly that is written.
