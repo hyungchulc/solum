@@ -34,6 +34,7 @@ The button first only looks (`tailscale status --json`, `tailscale funnel status
 - **It stays** after a restart of Solum or of the computer, until you switch it off in the card or close the inbox. Another port for the inbox takes the address along: for a moment it is off.
 - **Switching it off** runs `tailscale funnel --https=<port> off`, only for what Solum opened and what still leads to the inbox and nothing else. When that does not work, the card says that the address is still there and shows the command. Closing the inbox always closes it on this computer first, whatever Tailscale does.
 - **One that you opened yourself** to the same port is used as it is. Solum does not close it.
+- **It stays open while Solum is closed**, also after a restart of the computer. It leads to a port of this computer where nothing answers then. Another program that takes this port meanwhile could be reached from outside. A second workspace of Solum that opens its inbox on the same port is public at once too. Agents still need their token there. So close the inbox when you no longer use it, and before you remove Solum.
 - **On a Mac** it depends on which Tailscale is installed whether Funnel can lead to a port. By Tailscale's docs the open source one (`brew install tailscale`) can. Their pages do not say the same everywhere about the apps, so Solum promises nothing there. It shows what Tailscale answers.
 - **A restore from a backup** opens nothing. An address that Solum had opened before is still there afterwards, and the card shows it with the button to switch it off.
 

@@ -221,7 +221,7 @@ export const settingPaths = (patch: SettingsPatch) =>
  * Reads the database every time, so a change applies at once, also in other processes on the workspace.
  * Only changed settings are stored, each in a row of its own, so better defaults still reach everyone else.
  */
-export const getSettings = (db: OneDb): SolumSettings => settingsIn(db.sqlite).settings;
+export const getSettings = (db: Pick<OneDb, "sqlite">): SolumSettings => settingsIn(db.sqlite).settings;
 
 /** Also for a database that no engine has open. `unread` names the stored ones that this version cannot read, which are at their defaults. */
 export function settingsIn(sqlite: OneDb["sqlite"]): { settings: SolumSettings; unread: string[] } {
@@ -285,13 +285,26 @@ export function moveOldSettings(db: OneDb): void {
   };
   db.transaction(() => {
     for (const [key, convert] of Object.entries(old)) {
-      const value = db.getSetting(key);
-      if (value === null) continue;
+      // Explicit canonical choices always win, including false and empty arrays. Old aliases fill only absent fields.
+      if (!db.sqlite.prepare("SELECT 1 FROM settings WHERE key = ?").get(key)) continue;
+      let checked: SettingsPatch | undefined;
       try {
-        store(db, convert(value as never));
-      } catch (error) {
-        console.error(`Kept the default, because the old setting ${key} is damaged: ${(error as Error).message}`);
+        const value = db.getSetting(key);
+        if (value !== null) {
+          const patch = convert(value as never);
+          const missing = Object.fromEntries(Object.entries(patch).map(([section, fields]) => [section, Object.fromEntries(
+            Object.entries(fields).filter(([field]) => !db.sqlite.prepare("SELECT 1 FROM settings WHERE key = ?").get(`${section}.${field}`)),
+          )]));
+          // Validate the complete subset before writing any field of one legacy alias.
+          checked = validateSettingsPatch(missing);
+        }
+      } catch {
+        // A malformed alias is not a new choice. Preserve its raw row for diagnosis and leave existing values alone.
+        console.error(`Kept the default or current setting, because the old setting ${key} is damaged.`);
+        continue;
       }
+      // Write outside validation catch: a failed database write rolls back the whole migration transaction.
+      if (checked) store(db, checked);
       db.sqlite.prepare("DELETE FROM settings WHERE key = ?").run(key);
     }
   });

@@ -5,6 +5,7 @@ import { useApi } from '../workspace'
 import { useI18n } from '../i18n'
 import { said } from '../i18n/said'
 import { GATE_TEXTS } from '../../../../packages/core/src/texts'
+import { PermissionCenter } from './PermissionCenter'
 import { Disclosure, MetricWidget, StatusPill, errorMessage, stamp, useAction, type ViewProps } from './ui'
 
 function tags(values:string[],draft:string) {
@@ -167,6 +168,7 @@ export function SecurityView({data,refresh}:ViewProps) {
       </div>
       {data.databaseRights==='shared' && <p role="alert">{t('Other accounts on this computer may be able to read your database, because its drive does not keep file permissions. Move the workspace to another drive to protect it.')}</p>}
       {data.databaseRights==='unknown' && <p role="status">{t('Unverified: Solum could not check whether other accounts on this computer can read your database.')}</p>}
+      <PermissionCenter data={data} refresh={refresh}/>
       <section className="card space-y-4">
         <h2>{t('Privacy exclusions')}</h2>
         <p className="muted">{t('Filter sensitive content before storage. Press Enter to add a tag or paste a comma-separated list.')}</p>

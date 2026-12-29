@@ -97,6 +97,15 @@ describe("a public address with Tailscale Funnel", () => {
     await open(); expect(acts()).toHaveLength(2);
   });
 
+  it("takes the address down too when the inbox is taken back in the list of all permissions", async () => {
+    await open(); await publish();
+    const at = `http://127.0.0.1:${ctx.port}/api/permissions`, { permissions } = await (await fetch(at)).json() as { permissions: { id: string; revision: string }[] };
+    const { id, revision } = permissions.find(({ id }) => id === "inbox")!;
+    const answer = await fetch(`${at}/revoke`, { method: "POST", headers: { "Content-Type": "application/json", "X-Solum-Request": "1" }, body: JSON.stringify({ items: [{ id, revision }] }) });
+    expect(answer.status).toBe(200);
+    expect(ctx.inbox.door()).toMatchObject({ enabled: false, url: "" }); expect(ctx.inbox.door().funnel).toBeUndefined(); expect(config().AllowFunnel).toEqual({});
+  });
+
   it("opens nothing while the inbox does not listen, also when another program has its port", async () => {
     expect((await app("POST", "/funnel", { address: FIRST })).data.text.key).toBe("The inbox is not open, so it gets no public address.");
     const taken = net.createServer().listen(port, "127.0.0.1"); await new Promise((resolve) => taken.on("listening", resolve));

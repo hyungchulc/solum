@@ -157,11 +157,13 @@ export class InboxServer {
    * given stays as it is when its turn comes, so a change of the port never opens what another window has closed meanwhile.
    */
   change(change: Partial<Pick<InboxDoor, "enabled" | "port" | "url">>): Promise<void> {
-    const { port: wanted } = change;
-    if (wanted !== undefined && (!Number.isInteger(wanted) || wanted < 1024 || wanted > 65_535 || wanted === this.taken() || wanted === BRIDGE_PORT)) throw told(TypeError, "Choose a port from 1024 to 65535 that Solum does not use for something else.");
+    const good = (port: number) => Number.isInteger(port) && port >= 1024 && port <= 65_535 && port !== this.taken() && port !== BRIDGE_PORT;
+    const check = (port: number) => { if (!good(port)) throw told(TypeError, "Choose a port from 1024 to 65535 that Solum does not use for something else."); };
+    // The port it has already can always be closed, also when solumd has that one itself by now.
+    if (change.port !== undefined && change.port !== this.inbox.door().port) check(change.port);
     return this.oneByOne(async () => {
       const { enabled, port } = { ...this.inbox.door(), ...change };
-      if (enabled) await this.open(port);
+      if (enabled) { check(port); await this.open(port); }
       else this.shut();
       this.inbox.setDoor(change);
       this.problem = undefined;

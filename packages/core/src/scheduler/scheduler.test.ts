@@ -123,6 +123,18 @@ describe("jobs", () => {
     rmSync(folder, { recursive: true, force: true });
   });
 
+  it("can be switched off while the backup runs, which throws away what was copied", async () => {
+    const folder = mkdtempSync(join(tmpdir(), "solum-backups-"));
+    updateSettings(db, { advanced: { backupDir: folder } });
+    await engine.toggleJob("backup", true);
+    const running = engine.runJobNow("backup", hub);
+    await expect(engine.toggleJob("backup", false)).rejects.toThrow("already running");
+    engine.switchOff("backup");
+    expect(await running).toMatchObject({ status: "error", summary: "The job was switched off while this backup was made, so it was thrown away." });
+    expect([readdirSync(folder), (await engine.getJob("backup"))!.enabled]).toEqual([[], false]);
+    rmSync(folder, { recursive: true, force: true });
+  });
+
   it("detects enabled jobs that share a schedule", async () => {
     expect(await engine.detectOverlaps()).toEqual([]);
     await engine.registerJob(job({ schedule: "0 8 * * *" }));
@@ -133,6 +145,21 @@ describe("jobs", () => {
 });
 
 describe("runJobNow", () => {
+  it("shows a job without steps as running, but does not pretend that it can be stopped", async () => {
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    const status = hub.status.bind(hub);
+    const spy = vi.spyOn(hub, "status").mockImplementation(async () => { await held; return status(); });
+    try {
+      const running = engine.runJobNow("brief", hub);
+      await vi.waitFor(() => expect(engine.runningJobs()).toMatchObject([{ id: "brief" }]));
+      expect(() => engine.stopRun("brief")).toThrow(/^Job is not running/);
+      release();
+      expect((await running).status).toBe("ok");
+      expect(engine.runningJobs()).toEqual([]);
+    } finally { spy.mockRestore(); }
+  });
+
   it("compacts daily notes into one pending proposal", async () => {
     await addPages("daily", {
       "05-daily/2001-01-01.md": "# Monday\n\n- Ship the parser\n- Water the plants\n",
