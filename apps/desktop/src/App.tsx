@@ -84,7 +84,7 @@ export default function App() {
   const heading = useRef<HTMLHeadingElement>(null)
   const [chatIntent,setChatIntent] = useState<ChatIntent>()
   const [oneDbIntent,setOneDbIntent] = useState<OneDbIntent>()
-  const [memoryPage,setMemoryPage] = useState<{path:string}>()
+  const [memoryPage,setMemoryPage] = useState<{path:string;instance?:string}>()
   const paletteReturn = useRef<HTMLElement|null>(null)
   const paletteNow = useRef<PaletteMode>(undefined)
   /** How often quick capture was asked for since it was closed. The keyboard handler reads the ref. */
@@ -404,7 +404,11 @@ export default function App() {
     timeline: () => showTimeline(true),
     meeting: () => toggleMeeting.current(),
     captions: () => setCaptions(open=>!open),
-    openMemoryPage: hit => { showView('Memory', true); setMemoryPage({path:hit.path}) },
+    openMemoryPage: hit => {
+      const memory=data.memoryStatuses.find(status=>status.kind===data.activeMemorySystem)
+      if (!memory?.instance || memory.unavailableDir || memory.problem) return
+      showView('Memory', true); setMemoryPage({path:hit.path,instance:memory.instance})
+    },
     newChat: () => { setChatIntent({}); showView('Home') },
     openChat: id => { setChatIntent({id}); showView('Home') },
     openSearch: () => {
@@ -489,10 +493,14 @@ export default function App() {
           {/* Nothing of one workspace stays on the screen of another, or of the same one after a restore. */}
           <Fragment key={data.workspaceKey}>
           <HomeView {...props} visible={page==='Home'} picked={picked} defaultModel={defaultModel} selectModel={setPicked} intent={chatIntent} onIntentDone={()=>setChatIntent(undefined)}/>
-          <SearchView {...props} visible={page==='Search'} defaultModel={defaultModel}/>
+          <SearchView {...props} visible={page==='Search'} defaultModel={defaultModel} openMemory={(hit,instance)=>{
+            const memory=data.memoryStatuses.find(status=>status.kind===data.activeMemorySystem)
+            if (hit.system!==data.activeMemorySystem || memory?.instance!==instance || memory.unavailableDir || memory.problem) return
+            showView('Memory',true);setMemoryPage({path:hit.path,instance})
+          }}/>
           <RulesView {...props} visible={page==='Rules'}/>
           {page==='One DB' && <OneDbView key={oneDb.start} {...props} savedId={oneDb.view} setSavedId={view=>setOneDb(now=>({...now,view}))} intent={oneDbIntent} onIntentDone={()=>setOneDbIntent(undefined)}/>}
-          {page==='Memory' && <MemoryView {...props} page={memoryPage}/>}
+          {page==='Memory' && <MemoryView {...props} page={memoryPage} openSearch={paletteActions.openSearch}/>}
           <MeetingsView {...props} visible={page==='Meetings'} defaultModel={defaultModel} opened={meeting} open={setMeeting} start={recordMeeting}/>
           {View && <View {...props}/>}
           {page==='Usage' && <><SegmentedControl label={t('Usage')} value={usageTab} onChange={setUsageTab} options={[{value:'usage',label:t('Usage')},{value:'sent',label:t('What leaves your computer')}]}/>

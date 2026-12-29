@@ -2,7 +2,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DEFAULT_SOLUM_SETTINGS } from '../../../packages/core/src/settings/settings'
-import { api, type Bootstrap, type OneDbRecord, type RecordAnswer, type RecordSearchHit } from './api'
+import { api, type Bootstrap, type MemoryAdapterStatus, type MemorySearchHit, type OneDbRecord, type RecordAnswer, type RecordSearchHit } from './api'
 import App from './App'
 import { SchedulerView } from './components/SchedulerView'
 import { SearchView } from './components/SearchView'
@@ -28,6 +28,9 @@ const fixture=():Bootstrap=>({
   grokBotBridge: { command: 'ssh …' }, grokBotMcpConfig:{mcpServers:{solum:{type:'http',url:''}}},exclusionRules:{excludeApps:[],excludeNotifications:{apps:[],keywords:[]}},audit:[],
   repriseStatus:{enabled:false,capturing:false,stage:'staged',platform:'linux',platformSupported:true,nativeBackendAvailable:false,requiredPermissions:[],note:'',config:{enabled:false,captureScreen:true,captureAudio:false,intervalSeconds:10}},
 })
+const activeMemory=(instance='forest-one',kind:Bootstrap['activeMemorySystem']='memory-forest'):MemoryAdapterStatus=>({kind,instance,rootDir:'/fixture/'+instance,fileCount:1,pendingProposals:0,currentRevision:'r1'})
+const memoryHit=(more:Partial<MemorySearchHit>={}):MemorySearchHit=>({path:'02-ltm/a.md',title:'Memory A',layer:'ltm',line:4,excerpt:'About memory A',system:'memory-forest',score:.72,scores:{keyword:1,hierarchy:.25,rerank:.5},...more})
+const withMemory=(memory=activeMemory()):Bootstrap=>({...fixture(),activeMemorySystem:memory.kind,memoryStatuses:[memory]})
 const refresh=vi.fn(async()=>{})
 const saved={id:'s1',query:'old words',filters:{app:'Notes'},searchedAt:'2026-12-22T10:00:00Z',hitCount:1}
 beforeEach(()=>{
@@ -38,6 +41,7 @@ beforeEach(()=>{
   localStorage.clear();act(()=>initializeI18n().setPreference('en'))
   vi.spyOn(api,'searches').mockResolvedValue({searches:[saved]})
   vi.spyOn(api,'searchRecords').mockResolvedValue({hits:[hit('a','Budget')]})
+  vi.spyOn(api,'search').mockResolvedValue([])
 })
 afterEach(()=>{cleanup();vi.restoreAllMocks()})
 
@@ -63,6 +67,82 @@ describe('Search',()=>{
     expect(api.searchRecords).toHaveBeenCalledWith('budget',{type:'note',since:'2026-12-01'},expect.any(AbortSignal))
     expect(ask).not.toHaveBeenCalled()
     fireEvent.click(button('Budget'));expect(screen.getByRole('dialog',{name:'Edit record'})).toBeTruthy()
+  })
+  it('one explicit Search finds records and pinned active memory, keeps the scores and opens the exact source',async()=>{
+    const openMemory=vi.fn(),ask=vi.spyOn(api,'ask')
+    vi.mocked(api.search).mockResolvedValue([memoryHit(),memoryHit({system:'llm-wiki',title:'Wrong memory'})])
+    await open({data:withMemory(),openMemory});type(' budget ')
+    expect(api.search).not.toHaveBeenCalled()
+    fireEvent.click(button('Search'))
+    await screen.findByText('About memory A')
+    expect(api.search).toHaveBeenCalledExactlyOnceWith('budget',expect.any(AbortSignal),'forest-one')
+    expect(api.searchRecords).toHaveBeenCalledExactlyOnceWith('budget',{},expect.any(AbortSignal))
+    expect(ask).not.toHaveBeenCalled()
+    expect(screen.queryByText('Wrong memory')).toBeNull()
+    expect(screen.getByText('…about Budget')).toBeTruthy()
+    const details=screen.getByText('Score details').closest('details')!
+    expect(details.open).toBe(false)
+    expect(within(details).getAllByRole('progressbar',{hidden:true}).map(bar=>[bar.getAttribute('aria-label'),(bar as HTMLProgressElement).value])).toEqual([['Words',1],['Names and links',.25],['Words close together',.5]])
+    expect(details.textContent).toContain('02-ltm/a.md · Line 4')
+    expect(details.textContent).toContain('Total: 72')
+    fireEvent.click(button('Memory A'));expect(openMemory).toHaveBeenCalledWith(memoryHit(),'forest-one')
+  })
+  it('discards stale memory, including a switch away and back, and never searches automatically',async()=>{
+    let finish: (hits:MemorySearchHit[])=>void=()=>{}
+    vi.mocked(api.search).mockImplementationOnce(()=>new Promise(resolve=>{finish=resolve})).mockResolvedValue([memoryHit()])
+    const data=withMemory(),view=await open({data})
+    type('budget');fireEvent.click(button('Search'))
+    const signal=vi.mocked(api.search).mock.lastCall![1]
+    view.rerender(<SearchView data={withMemory(activeMemory('wiki','llm-wiki'))} refresh={refresh} visible defaultModel="solum-local"/>)
+    expect(signal.aborted).toBe(true)
+    await act(async()=>finish([memoryHit()]))
+    expect(screen.queryByText('About memory A')).toBeNull()
+    view.rerender(<SearchView data={data} refresh={refresh} visible defaultModel="solum-local"/>)
+    expect(api.search).toHaveBeenCalledTimes(1)
+    fireEvent.click(button('Search'));await screen.findByText('About memory A')
+    view.rerender(<SearchView data={withMemory(activeMemory('wiki','llm-wiki'))} refresh={refresh} visible defaultModel="solum-local"/>)
+    expect(screen.queryByText('About memory A')).toBeNull()
+    view.rerender(<SearchView data={data} refresh={refresh} visible defaultModel="solum-local"/>)
+    expect(screen.queryByText('About memory A')).toBeNull()
+    expect(screen.getByText('The active memory changed. Search again for current pages.')).toBeTruthy()
+  })
+  it('preserves partial record matches if memory fails, and stops ignored pending results',async()=>{
+    vi.mocked(api.search).mockRejectedValueOnce(Object.assign(new Error('Memory moved'),{status:409}))
+    await open({data:withMemory()});type('budget');fireEvent.click(button('Search'))
+    expect(await screen.findByText('Memory moved')).toBeTruthy()
+    expect(screen.getByText('…about Budget')).toBeTruthy();expect(refresh).toHaveBeenCalled()
+    let finish:(hits:MemorySearchHit[])=>void=()=>{}
+    vi.mocked(api.search).mockImplementationOnce(()=>new Promise(resolve=>{finish=resolve}))
+    type('more');fireEvent.click(button('Search'));fireEvent.click(button('Stop'))
+    expect(vi.mocked(api.search).mock.lastCall![1].aborted).toBe(true)
+    await act(async()=>finish([memoryHit()]))
+    expect(screen.queryByText('About memory A')).toBeNull()
+  })
+  it('does not search unavailable memory or an unapproved plugin; plugin consent is instance-bound',async()=>{
+    const plugin=activeMemory('plugin-one','custom:notes'), view=await open({data:withMemory(plugin)})
+    vi.mocked(api.search).mockResolvedValue([memoryHit({system:'custom:notes',score:12.5,scores:undefined})])
+    type('budget');fireEvent.click(button('Search'));await screen.findByText('Memory was not searched. Check the active memory and search again.')
+    expect(api.search).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('checkbox',{name:/Also search/}));fireEvent.click(button('Search'))
+    await screen.findByText('About memory A')
+    expect(api.search).toHaveBeenCalledExactlyOnceWith('budget',expect.any(AbortSignal),'plugin-one')
+    expect(screen.getByText('Score details').closest('details')!.textContent).toContain('This memory ranks its pages itself.Total: 12.5')
+    view.rerender(<SearchView data={withMemory(activeMemory('plugin-two','custom:notes'))} refresh={refresh} visible defaultModel="solum-local"/>)
+    expect((screen.getByRole('checkbox',{name:/Also search/}) as HTMLInputElement).checked).toBe(false)
+    fireEvent.click(button('Search'));await screen.findByText('Memory was not searched. Check the active memory and search again.')
+    expect(api.search).toHaveBeenCalledTimes(1)
+    view.rerender(<SearchView data={withMemory({...activeMemory(),unavailableDir:'/away'})} refresh={refresh} visible defaultModel="solum-local"/>)
+    fireEvent.click(button('Search'));await screen.findByText('Memory was not searched. Check the active memory and search again.')
+    expect(api.search).toHaveBeenCalledTimes(1)
+  })
+  it('keeps Ask and saved search replay record-only, even with active memory',async()=>{
+    vi.spyOn(api,'ask').mockResolvedValue(answer())
+    vi.spyOn(api,'reopenSearch').mockResolvedValue({search:saved,hits:[hit('a','Budget')]})
+    await open({data:withMemory()});fireEvent.click(button(/^old words/));await screen.findByText(/found on Dec 22/)
+    expect(api.search).not.toHaveBeenCalled()
+    type('How much?');fireEvent.click(button('Ask'));await screen.findByText(/It is 40/)
+    expect(api.search).not.toHaveBeenCalled()
+    expect(api.ask).toHaveBeenCalledExactlyOnceWith('How much?',{announcedDefault:'solum-local',onDevice:true,filters:{app:'Notes'}},expect.any(AbortSignal))
   })
   it('also opens and marks an older capture, which the app does not hold',async()=>{
     const old=(more={})=>record('old','A page',{type:'capture',body:'All of the page',...more})
