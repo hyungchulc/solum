@@ -305,6 +305,8 @@ export const ko = {
   "Restore at the next start": "다음 시작 때 복원",
   "Keep captures for (days)": "캡처 보관 기간 (일)",
   "Older ones are deleted every night, except bookmarked ones and those in use. 0 keeps them all.": "더 오래된 캡처는 매일 밤 삭제합니다. 북마크했거나 사용 중인 캡처는 남깁니다. 0이면 모두 보관합니다.",
+  "Shrink old capture pictures (days)": "오래된 캡처 사진 축소 (일)",
+  "Pictures of captures older than this are made half the size every night with the Mac's own tool. Bookmarked captures keep their full picture. 0 keeps them as they are.": "이 기간보다 오래된 캡처의 사진은 매일 밤 Mac 기본 도구로 가로와 세로를 절반으로 줄입니다. 북마크한 캡처의 사진은 그대로 둡니다. 0이면 사진을 그대로 둡니다.",
   "Find it, or ask about it": "기록을 찾거나 물어보세요",
   "Bookmarks": "북마크",
   "Bookmark {title}": "{title} 북마크",

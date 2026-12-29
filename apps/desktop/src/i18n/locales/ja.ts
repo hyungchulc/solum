@@ -271,6 +271,8 @@ export const ja = {
   "Budget warning at (%)": "予算を警告する割合(%)",
   "Keep captures for (days)": "キャプチャを残す日数",
   "Older ones are deleted every night, except bookmarked ones and those in use. 0 keeps them all.": "古いものは毎晩削除されます。ブックマークしたものと使用中のものは残ります。0 にするとすべて残します。",
+  "Shrink old capture pictures (days)": "古いキャプチャ画像を縮小する日数",
+  "Pictures of captures older than this are made half the size every night with the Mac's own tool. Bookmarked captures keep their full picture. 0 keeps them as they are.": "この日数より古いキャプチャの画像を、毎晩 Mac 標準のツールで縦横半分の大きさにします。ブックマークしたキャプチャの画像はそのままです。0 ならそのままにします。",
   "Find it, or ask about it": "探す、または質問する",
   "Bookmarks": "ブックマーク",
   "Bookmark {title}": "{title} をブックマーク",

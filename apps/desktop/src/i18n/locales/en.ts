@@ -303,6 +303,8 @@ export const en = {
   "Restore at the next start": "Restore at the next start",
   "Keep captures for (days)": "Keep captures for (days)",
   "Older ones are deleted every night, except bookmarked ones and those in use. 0 keeps them all.": "Older ones are deleted every night, except bookmarked ones and those in use. 0 keeps them all.",
+  "Shrink old capture pictures (days)": "Shrink old capture pictures (days)",
+  "Pictures of captures older than this are made half the size every night with the Mac's own tool. Bookmarked captures keep their full picture. 0 keeps them as they are.": "Pictures of captures older than this are made half the size every night with the Mac's own tool. Bookmarked captures keep their full picture. 0 keeps them as they are.",
   "Find it, or ask about it": "Find it, or ask about it",
   "Bookmarks": "Bookmarks",
   "Bookmark {title}": "Bookmark {title}",

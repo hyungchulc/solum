@@ -6,6 +6,7 @@ import { createBackup, removeOldBackups } from "../backup/backup.js";
 import { RecordTrash } from "../db/recordTrash.js";
 import { CaptureStorage } from "../db/storage.js";
 import { removeOldSound } from "../meetings/soundStorage.js";
+import { CapturePictures } from "../timeline/pictureStorage.js";
 import type { MemoryHub } from "../memory/memoryHub.js";
 import { trustedWrite } from "../memory/memoryForest.js";
 import { generateAssistantReply } from "../models/modelRouter.js";
@@ -363,6 +364,31 @@ export class SchedulerEngine {
     };
   }
 
+  /** Only on a Mac, and only when the user has chosen a time for old capture pictures to become smaller. */
+  private async shrinkOldPictures(): Promise<Result | null> {
+    if (process.platform !== "darwin") return null;
+    const days = getSettings(this.db).advanced.shrinkCapturePicturesDays;
+    if (!days) return null;
+    const { compressed, bytesSaved, kept, unchanged, failed, skipped } = await new CapturePictures(this.db).shrink(days);
+    if (skipped) {
+      return {
+        summary: skipped === "recording" ? "Did not make old capture pictures smaller, because a recording is going on."
+          : skipped === "battery" ? "Did not make old capture pictures smaller, because the Mac is on battery power."
+          : "Did not make old capture pictures smaller on this computer.",
+        metrics: { picturesShrunk: 0, pictureBytesSaved: 0 },
+      };
+    }
+    if (!compressed && !unchanged && !failed) return null;
+    return {
+      summary: [
+        compressed && `Made ${compressed} old capture pictures half the size and saved ${bytesSaved} bytes.`,
+        unchanged && `${unchanged} were not made smaller.`,
+        failed && `${failed} pictures could not be changed yet.`,
+      ].filter(Boolean).join("\n"),
+      metrics: { picturesShrunk: compressed, pictureBytesSaved: bytesSaved, ...(failed && { picturesFailed: failed }) },
+    };
+  }
+
   /** Only when the user has set how long the sound of meetings is kept. */
   private removeOldSound(): Result | null {
     const keepDays = () => getSettings(this.db).advanced.soundRetentionDays;
@@ -409,7 +435,7 @@ export class SchedulerEngine {
     let status: SchedulerRunRecord["status"] = "ok";
     try {
       // First, because it does not depend on the memory being within reach.
-      const cleanups = job.type === "nightly_maintenance" ? [await this.removeOldCaptures(), this.removeOldSound(), this.emptyOldTrash()].filter((done) => done !== null) : [];
+      const cleanups = job.type === "nightly_maintenance" ? [await this.removeOldCaptures(), await this.shrinkOldPictures(), this.removeOldSound(), this.emptyOldTrash()].filter((done) => done !== null) : [];
       const removed = cleanups.length
         ? { summary: cleanups.map(({ summary }) => summary).join("\n"), metrics: Object.assign({}, ...cleanups.map(({ metrics }) => metrics)) as Result["metrics"] }
         : null;
