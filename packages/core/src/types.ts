@@ -360,6 +360,8 @@ export interface RepriseMigrationReport {
   filteredByExcludeApps: number;
   /** Older than the user keeps captures. */
   tooOld?: number;
+  /** Keys and passwords that were taken out of the captures that came over. */
+  secretsRemoved?: number;
   indexedInMemory: number;
   /** How many there are to look at, when the file says so. */
   total?: number;
@@ -393,6 +395,8 @@ export interface RepriseImportState {
 export type ThemePreference = "light" | "dark" | "system";
 export type AccentPreference = "blue" | "purple" | "pink" | "orange" | "green" | "graphite";
 export type DensityMode = "compact" | "comfortable" | "spacious";
+/** How large text is drawn in the app. */
+export type TextSize = "default" | "large" | "larger";
 export type LanguagePreference = "system" | Language;
 /** Auto picks by the kind of message and how hard it is. Quota picks by what is left of each subscription. Both can be on. */
 export type ModelRoutingMode = "manual" | "auto" | "quota" | "auto_quota";
@@ -438,6 +442,10 @@ export interface SolumSettings {
   appearance: {
     theme: ThemePreference; accent: AccentPreference; density: DensityMode;
     sidebarDefaultOpen: boolean; inspectorDefaultOpen: boolean; reducedMotion: boolean;
+    /** Stronger secondary and tertiary text, separators and focus ring. */
+    highContrast: boolean;
+    /** Scales all text of the app: Default, Large (115%) or Larger (130%). */
+    textSize: TextSize;
     /** Live captions. The size is in pixels, the backdrop in percent, and the place in percent of the room that is left around them. */
     captionSize: number; captionColor: "white" | "yellow" | "black"; captionBackdrop: number; captionLines: number; captionX: number; captionY: number;
     /** What is spoken. Empty for the language of the app. */
@@ -498,6 +506,10 @@ export interface SolumSettings {
     /** Marks text from elsewhere that reads like orders to a model. It changes nothing about what is allowed. */
     flagSuspiciousDirectives: boolean;
     excludeApps: string[]; excludeNotificationApps: string[]; excludeNotificationKeywords: string[];
+    /** Leaves out a capture that was taken while a password field was active. */
+    skipSecureFields: boolean;
+    /** Takes what looks like a key or a password out of the text of a capture before it is stored. */
+    scrubCaptures: boolean;
     /** Keeps word for word what goes to models and tools, in the log of it. Off forgets what was kept. */
     keepSentText: boolean;
     /** How long that log goes back. 0 keeps it all. */

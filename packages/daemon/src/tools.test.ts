@@ -33,6 +33,7 @@ async function add(readOnly = false) {
     for await (const line of readline.createInterface({ input: process.stdin })) {
       const { id, method, params } = JSON.parse(line), say = (result) => console.log(JSON.stringify({ jsonrpc: "2.0", id, result }));
       if (method === "initialize") say({ protocolVersion: "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "t", version: "1" } });
+      if (method === "server/discover") console.log(JSON.stringify({ jsonrpc: "2.0", id, error: { code: -32601, message: "Method not found" } }));
       if (method === "tools/list") say({ tools: [{ name: "send", inputSchema: { type: "object" }, annotations: { readOnlyHint: ${readOnly} } }] });
       if (method === "tools/call") { fs.appendFileSync(${JSON.stringify(join(dir, "log"))}, JSON.stringify(params) + "\\n"); say({ content: [{ type: "text", text: "Sent." }] }); }
     }`);

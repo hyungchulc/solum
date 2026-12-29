@@ -41,6 +41,7 @@ What was decided while building it: a workspace that had Auto before keeps it as
 - **ADR-002: Dual-mode Tauri v2 + Browser Dev Shell** — `apps/desktop/src-tauri` provides the lightweight native Tauri v2 desktop wrapper, while `pnpm dev` runs the exact same React UI against `solumd` in any browser so contributors without Rust/WebKitGTK can develop and test immediately.
 - **ADR-003: Single-Owner Scheduler Lock** — Every scheduled job declares exactly one `owner` (`solum_daemon`, `external_mcp`, or `disabled`), preventing multi-scheduler overlap.
 - **ADR-004: Server-Enforced Provenance on MCP & Localhost CSRF Protection** — Incorporated from Gemini (`agy`) security critique: `solumd` ignores caller-asserted provenance on `/mcp` (always tagging external MCP calls as `agent_service`) and rejects non-local `Origin`/`Host` headers with HTTP 403.
+- **ADR-005: Encrypted backups are age files, one for each file**: The age v1 format is written with Node's own crypto, so a backup opens with `age` or `rage` and needs no dependency. A key pair locks the files and the passphrase locks the key, so the schedule needs no secret. One file for each file, with numbers for names and an encrypted manifest: a bad spot costs one file and not the rest, checking and removing old ones work without the passphrase, files over 4 GB arise only where the workspace has them, and no archive of somebody else has to be parsed. The price is that the number of files and their sizes can be seen.
 
 ## Multi-Model Build Attribution
 

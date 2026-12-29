@@ -21,12 +21,15 @@ export interface HitLimit {
 export interface LimitReading extends HitLimit {
   /** Of what the subscription includes, whoever used it. */
   usedPct?: number;
-  reached: boolean;
+  reached?: boolean;
   /** Its window has started over before the program was done, so this says nothing about the one that runs now. */
   over?: boolean;
 }
 
 type Json = Record<string, any>;
+
+/** The words that Claude has for the state of a window. Any other word, or none, says nothing about it. */
+const REACHED = new Map<unknown, boolean>([["rejected", true], ["allowed", false], ["allowed_warning", false]]);
 
 const HOUR_MS = 3_600_000;
 /** No window is longer than a month, and one with a name resets within its length. The hour is for a clock that is not exact. */
@@ -34,11 +37,10 @@ const furthest = (window?: LimitWindow) => (window ? WINDOW_MS[window] + HOUR_MS
 /** A time further away, or one that is over, is not a reset that Solum understands. */
 const resetTime = (ms: number, now: Date, window?: LimitWindow) => (ms > now.getTime() && ms < now.getTime() + furthest(window) ? { resetsAt: new Date(ms).toISOString() } : {});
 
-function claudeReading(window: LimitWindow, info: Json, now: Date): Partial<LimitReading> {
+function claudeReading(window: LimitWindow, info: Json, now: Date): LimitReading {
   const { utilization, resetsAt, status } = info, left = resetsAt * 1000 - now.getTime();
   return {
-    // Without a status it does not take back what an event before it said.
-    window, ...(typeof status === "string" && { reached: status === "rejected" }),
+    window, ...(REACHED.has(status) && { reached: REACHED.get(status) }),
     // A part of 1, not of 100.
     ...(typeof utilization === "number" && utilization >= 0 && utilization <= 1 && { usedPct: Math.round(utilization * 100) }),
     ...(Number.isInteger(resetsAt) && { ...resetTime(resetsAt * 1000, now, window), ...(left <= 0 && left > -WINDOW_MS[window] && { over: true }) }),
@@ -47,10 +49,19 @@ function claudeReading(window: LimitWindow, info: Json, now: Date): Partial<Limi
 
 const CLAUDE_NAMES: Record<string, LimitWindow> = { session: "five_hour", weekly: "seven_day", opus: "seven_day_opus", sonnet: "seven_day_sonnet" };
 
-/** Claude reports its windows in events of its own. The words of an error only name the window, for when the event is missing. */
+/**
+ * Claude reports its windows in events of its own. The words of an error only name the window, for when the event is missing.
+ * Only an event that allows the same window takes back that it was reached. Whether there was an answer all the same is for the caller to say.
+ */
 export function claudeLimits(events: Json[], now: Date): LimitReading[] {
   const found = new Map<LimitWindow, LimitReading>();
-  const add = (reading: Partial<LimitReading>) => found.set(reading.window!, { reached: false, ...found.get(reading.window!), ...(reading.resetsAt && { over: undefined }), ...reading });
+  const add = (reading: LimitReading) => {
+    const before = found.get(reading.window!);
+    // One is about the window that runs now and the other about the one before it, so they do not go together.
+    if (before?.over && before.reached && reading.reached === undefined) return;
+    if (before?.resetsAt && reading.over) return;
+    found.set(reading.window!, { ...before, ...(reading.resetsAt && { over: undefined }), ...reading });
+  };
   for (const { type, rate_limit_info: info } of events) {
     if (type !== "rate_limit_event" || !info || typeof info !== "object") continue;
     for (const [window, part] of Object.entries((info as Json).unifiedWindows ?? {})) {
@@ -61,10 +72,12 @@ export function claudeLimits(events: Json[], now: Date): LimitReading[] {
   const failed = events.findLast(({ type }) => type === "result");
   const name = failed?.is_error === true && /\bhit your (session|weekly|opus|sonnet) limit\b/i.exec(String(failed.result))?.[1];
   if (name) add({ window: CLAUDE_NAMES[name.toLowerCase()]!, reached: true });
-  const readings = [...found.values()], last = events.findLast(({ type }) => type === "rate_limit_event")?.rate_limit_info;
-  // A limit that Solum has no name for is one all the same, unless there was an answer after it.
-  const unnamed = last?.status === "rejected" && !isWindow(last.rateLimitType) && (!failed || failed.is_error === true) && !hitLimit(readings);
-  return unnamed ? [...readings, { reached: true }] : readings;
+  const readings = [...found.values()];
+  // A limit that Solum has no name for is one all the same, and no later event is known to be about it.
+  const refused = (window: unknown, part: unknown) => !isWindow(window) && (part as Json | null)?.status === "rejected";
+  const unnamed = events.some(({ type, rate_limit_info: info }) => type === "rate_limit_event" && info && typeof info === "object"
+    && (refused(info.rateLimitType, info) || Object.entries((info as Json).unifiedWindows ?? {}).some(([window, part]) => refused(window, part))));
+  return unnamed && !hitLimit(readings) ? [...readings, { reached: true }] : readings;
 }
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -74,9 +87,10 @@ const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "
  * this computer, and without a date when that is still today.
  */
 export function codexLimits(events: Json[], began: Date, now: Date): LimitReading[] {
-  if (events.some(({ type }) => type === "turn.completed")) return [];
-  const message = String(events.findLast(({ type }) => type === "turn.failed")?.error?.message ?? events.findLast(({ type }) => type === "error")?.message);
-  if (!/\bhit your usage limit\b/i.test(message)) return [];
+  // What fails after it, like a turn that then ends with "Request failed.", takes nothing back. Only an answer does, see `afterAnswer`.
+  const message = events.map(({ type, message, error }) => String(type === "turn.failed" ? error?.message : type === "error" ? message : ""))
+    .findLast((text) => /\bhit your usage limit\b/i.test(text));
+  if (!message) return [];
   const [, month, day, year, hour, minute, half] = /\btry again at (?:([A-Z][a-z]{2}) (\d{1,2})(?:st|nd|rd|th), (\d{4}) )?(\d{1,2}):(\d{2}) (AM|PM)(?:\.|$)/i.exec(message) ?? [];
   const at = { reached: true };
   if (!hour || +hour < 1 || +hour > 12 || +minute! > 59 || (month && !MONTHS.includes(month))) return [at];
@@ -89,6 +103,9 @@ export function codexLimits(events: Json[], began: Date, now: Date): LimitReadin
   if ((month && time.getDate() !== +day!) || time.getHours() !== hours || new Date(time.getTime() + HOUR_MS).getHours() === hours) return [at];
   return [{ ...at, ...resetTime(time.getTime(), now) }];
 }
+
+/** What is left of the readings once there was an answer: no limit stood in its way. */
+export const afterAnswer = (readings: LimitReading[]): LimitReading[] => readings.flatMap((reading) => (reading.window ? { ...reading, reached: false } : []));
 
 /** The limit that stands in the way. Of several, the one that lasts longest, because all of them have to be over. */
 export function hitLimit(readings: LimitReading[] = []): HitLimit | undefined {
@@ -125,6 +142,7 @@ const ROOM_PCT = 25;
 
 export interface ModelLimit extends LimitReading {
   model: string;
+  reached: boolean;
   /** When the program reported it. */
   at: string;
   /** It has started over since, so how much is used now is not known. */
@@ -152,12 +170,14 @@ export class LimitLog {
       }
       for (const { window = "", usedPct, reached, resetsAt, over } of readings) {
         if (over) continue;
-        const row = sqlite.prepare("SELECT resets_at, known_as FROM model_limits WHERE model = ? AND window = ?").get(model, window) as { resets_at: string | null; known_as: string | null } | undefined;
+        const row = sqlite.prepare("SELECT reached, resets_at, known_as, at FROM model_limits WHERE model = ? AND window = ?").get(model, window) as { reached: number; resets_at: string | null; known_as: string | null; at: string } | undefined;
         // A report without a time does not take back the one that it gave before for the same window.
         const reset = resetsAt ?? (row?.resets_at && row.resets_at > now.toISOString() ? row.resets_at : null);
         const same = row?.known_as && reset && Math.abs(Date.parse(row.known_as) - Date.parse(reset)) < SAME_WINDOW_MS;
+        // A report that does not say whether the limit is reached leaves what was known, as long as it is about the same window.
+        const running = row && (row.resets_at ? row.resets_at > now.toISOString() && same : Date.parse(row.at) > Date.parse(reset ?? now.toISOString()) - (window ? WINDOW_MS[window] : 0));
         sqlite.prepare("INSERT OR REPLACE INTO model_limits (model, window, used_pct, reached, resets_at, known_as, at) VALUES (?, ?, ?, ?, ?, ?, ?)")
-          .run(model, window, usedPct ?? null, Number(reached), reset, same ? row.known_as : reset, now.toISOString());
+          .run(model, window, usedPct ?? null, Number(reached ?? Boolean(running && row.reached === 1)), reset, same ? row.known_as : reset, now.toISOString());
       }
     });
   }
