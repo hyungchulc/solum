@@ -4,7 +4,7 @@
  *
  * This file is data and rules only. It says what Solum knows about a connector, which capability of a service this
  * build can use (`read`, `write` or `send`) and what a cloud agent may share. Nothing here reaches a provider; the
- * Google account is in `google.ts` and the Gmail read path in `gmail.ts`.
+ * Google account is in `google.ts`, the Gmail read path in `gmail.ts` and the Contacts read path in `contacts.ts`.
  *
  * Scope strings are the providers' own (Google's authorization scopes, read 2026-12-29/30). A capability that is not
  * in `available` has its scopes listed for the consent text and the catalog, but it is refused: no screen may show a
@@ -95,9 +95,10 @@ const gscope = (name: string, purpose: string, sensitivity: ScopeSensitivity, ad
   ({ scope: google(name), purpose, sensitivity, ...(advanced && { advanced: true }) });
 
 /**
- * One Google account, then a row per service and per capability. Calendar two-way sync stays in #143 and Tasks in
- * #144, using this same Google account. The broad Gmail scope `https://mail.google.com/` (permanent delete) is never
- * listed and never asked for.
+ * One Google account, then a row per service and per capability. Gmail read (`gmail.readonly`) and Contacts read
+ * (`contacts.readonly`) are the built read paths. Calendar two-way sync stays in #143 and Tasks in #144, using this
+ * same Google account. The broad Gmail scope `https://mail.google.com/` (permanent delete) is never listed and never
+ * asked for.
  */
 const GOOGLE_SERVICES: readonly ConnectorService[] = [
   {
@@ -164,16 +165,16 @@ const GOOGLE_SERVICES: readonly ConnectorService[] = [
     note: "Two-way sync lives in #144 and uses this same Google account.",
   },
   {
-    id: "contacts", name: "Google Contacts", available: [],
+    id: "contacts", name: "Google Contacts", available: ["read"],
     scopes: {
       read: [
         gscope("contacts.readonly", "Read the contacts you have saved.", "sensitive"),
-        gscope("contacts.other.readonly", "Read the people you have written to, called \"other contacts\".", "sensitive"),
-        gscope("directory.readonly", "Read the directory of a Workspace organization you belong to.", "sensitive"),
+        gscope("contacts.other.readonly", "Read the people you have written to, called \"other contacts\". Advanced: off unless you turn it on.", "sensitive", true),
+        gscope("directory.readonly", "Read the directory of a Workspace organization you belong to. Advanced: off unless you turn it on.", "sensitive", true),
       ],
       write: [gscope("contacts", "Add and change your contacts.", "sensitive")],
     },
-    note: "For telling people apart when addressing mail, never a bulk export to a model.",
+    note: "Reading your saved contacts with contacts.readonly is built; other contacts, the Workspace directory and every write are not yet. For telling people apart when addressing mail, never a bulk export to a model.",
   },
   {
     id: "chat", name: "Google Chat", available: [],

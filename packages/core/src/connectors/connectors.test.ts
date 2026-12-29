@@ -37,7 +37,10 @@ describe("the connector catalog (#521)", () => {
     expect(isCapabilityAvailable("google", "gmail", "read")).toBe(true);
     expect(isCapabilityAvailable("google", "gmail", "write")).toBe(false);
     expect(isCapabilityAvailable("google", "gmail", "send")).toBe(false);
-    for (const service of connectorDefinition("google")!.services.filter((entry) => entry.id !== "gmail")) {
+    expect(isCapabilityAvailable("google", "contacts", "read")).toBe(true);
+    expect(isCapabilityAvailable("google", "contacts", "write")).toBe(false);
+    expect(isCapabilityAvailable("google", "contacts", "send")).toBe(false);
+    for (const service of connectorDefinition("google")!.services.filter((entry) => !["gmail", "contacts"].includes(entry.id))) {
       expect(isCapabilityAvailable("google", service.id, "read"), service.id).toBe(false);
     }
     expect(isCapabilityAvailable("google", "nope", "read")).toBe(false);
@@ -50,6 +53,12 @@ describe("the connector catalog (#521)", () => {
     expect(scopeStringsFor("google", "gmail", "read")).toEqual(["https://www.googleapis.com/auth/gmail.readonly"]);
     expect(scopeStringsFor("google", "gmail", "write")).toEqual(["https://www.googleapis.com/auth/gmail.compose"]);
     expect(scopeStringsFor("google", "gmail", "send")).toEqual(["https://www.googleapis.com/auth/gmail.send"]);
+    // Contacts asks only for the least-privilege scope by default; other contacts and the Workspace directory are advanced.
+    expect(scopeStringsFor("google", "contacts", "read")).toEqual(["https://www.googleapis.com/auth/contacts.readonly"]);
+    expect(scopeStringsFor("google", "contacts", "read", { advanced: true })).toEqual([
+      "https://www.googleapis.com/auth/contacts.readonly", "https://www.googleapis.com/auth/contacts.other.readonly", "https://www.googleapis.com/auth/directory.readonly",
+    ]);
+    expect(scopeStringsFor("google", "contacts", "write")).toEqual(["https://www.googleapis.com/auth/contacts"]);
     expect(scopeStringsFor("google", "calendar", "read")).toEqual([
       "https://www.googleapis.com/auth/calendar.events.readonly", "https://www.googleapis.com/auth/calendar.calendarlist.readonly",
     ]);

@@ -11,6 +11,7 @@ export type ProvenanceTag =
   | "approved_plan"
   | "web"
   | "mail"
+  | "contacts"
   | "message"
   | "notification"
   | "ocr"

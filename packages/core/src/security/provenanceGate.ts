@@ -5,6 +5,7 @@ export const TRUSTED_PROVENANCE_TAGS: readonly ProvenanceTag[] = ["user_direct",
 export const UNTRUSTED_PROVENANCE_TAGS: readonly ProvenanceTag[] = [
   "web",
   "mail",
+  "contacts",
   "message",
   "notification",
   "ocr",
