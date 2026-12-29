@@ -4,6 +4,7 @@ import { isAbsolute, join } from "node:path";
 import { Conversations, type ChatOrigin } from "../db/conversations.js";
 import type { OneDb } from "../db/oneDb.js";
 import { told } from "../texts.js";
+import { decodeBundleBase64 } from "./base64.js";
 import { StaleImportError } from "./importNotes.js";
 import { sha256, type ImportSource } from "./notes.js";
 import { readZip, tooMuch, TRANSFER_LIMITS, TransferError } from "./zip.js";
@@ -214,7 +215,7 @@ async function chatFiles(source: ImportSource): Promise<Uint8Array[]> {
     }
   } else {
     for (const { path, contentBase64 } of source.files ?? []) {
-      const bytes = Buffer.from(contentBase64, "base64");
+      const bytes = decodeBundleBase64(contentBase64, path);
       if (/\.zip$/i.test(path)) found.push(...unzipped(bytes));
       else if (/\.json$/i.test(path)) found.push({ path, bytes });
     }

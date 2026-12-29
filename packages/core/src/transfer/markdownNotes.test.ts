@@ -303,6 +303,19 @@ describe("importing into One DB", () => {
     await expect(preview(root)).rejects.toThrow("more than Solum takes at once");
   });
 
+  it("refuses a chosen file whose Base64 is malformed, and takes the forms a browser sends", async () => {
+    const hello = Buffer.from("Hello").toString("base64");
+    for (const contentBase64 of [hello, hello.slice(0, -1), `data:text/markdown;base64,${hello}`, ` ${hello.slice(0, 4)}\n${hello.slice(4)} `]) {
+      expect((await preview({ files: [{ path: "note.md", contentBase64 }] })).notes[0], contentBase64).toMatchObject({ title: "note", action: "create" });
+    }
+    // Nonzero trailing bits, a stray character and extra padding would all decode to "Hello" with Buffer.from.
+    for (const contentBase64 of ["SGVsbG9=", "SGVs!bG8=", "SGVsbG8==", "SGVs=bG8=", "A"]) {
+      await expect(preview({ files: [{ path: "note.md", contentBase64 }] }), contentBase64).rejects.toThrow("This file is not valid base64: note.md");
+    }
+    await expect(bring({ files: [{ path: "note.md", contentBase64: "SGVsbG9=" }] })).rejects.toThrow("This file is not valid base64: note.md");
+    expect(db.listRecords()).toEqual([]);
+  });
+
   it("asks for a folder or a zip that is there", async () => {
     await expect(preview("vault")).rejects.toThrow("Give the whole path");
     await expect(preview(path.join(dir, "nothing"))).rejects.toThrow("There is no folder or zip file at");
