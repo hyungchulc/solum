@@ -188,6 +188,15 @@ describe("a backup", () => {
     expect(older.name > "solum-backup-20301027-020000").toBe(true);
   });
 
+  it("lets one that was made while the clock was far ahead push out no new one", async () => {
+    mkdirSync(folder);
+    const day = 86_400_000, at = (days: number) => createBackup(db, folder, { scheduled: true, now: new Date(Date.now() + days * day) });
+    const wrong = await at(365), before = await at(-1), now = await at(0);
+    expect(await removeOldBackups(db, folder, 2)).toEqual({ removed: 1, damaged: 0 });
+    expect(readdirSync(folder).sort()).toEqual([before.name, now.name]);
+    expect(existsSync(join(folder, wrong.name))).toBe(false);
+  });
+
   it("needs a folder outside the workspace", async () => {
     for (const [dir, why] of [["", /Choose a folder/], ["backups", /whole path/], [workspace, /outside the workspace/], [join(workspace, "b"), /outside the workspace/]] as const) {
       await expect(createBackup(db, dir)).rejects.toThrow(why);
