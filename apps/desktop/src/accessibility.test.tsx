@@ -53,6 +53,7 @@ beforeEach(() => {
   vi.spyOn(api, 'rules').mockResolvedValue({ rules: [] })
   vi.spyOn(api, 'ruleVersions').mockResolvedValue({ versions: [] })
   vi.spyOn(api, 'recording').mockResolvedValue({ recording: null })
+  vi.spyOn(api, 'sync').mockResolvedValue({ sync: { on: false, dir: '', name: '', suggestedName: 'laptop', running: false, toSend: 0, waiting: [], excluded: 0, others: 0, devices: [], conflicts: [], conflictCount: 0, filesThere: false } })
   vi.spyOn(api, 'extensions').mockResolvedValue({ state: {
     clis: [{ id: 'codex', name: 'Codex', file: '/home/me/.codex/config.toml', here: true }], choices: { sync: true, out: [] },
     items: [{ id: 'docs', kind: 'mcp', name: 'docs', title: 'Docs', source: { type: 'registry', ref: 'a/docs', version: '1.0.0' }, url: 'https://docs.example/mcp', settings: {}, secrets: [], addedAt: '2026-12-01T00:00:00Z', leaving: false, places: [{ target: 'solum', state: 'absent' }, { target: 'codex', state: 'gone', file: '/home/me/.codex/config.toml' }] }],

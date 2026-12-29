@@ -39,12 +39,23 @@ describe("the places of Solum", () => {
     expect(files(base)).toEqual(before);
   });
 
+  it("say where the files of this device in the sync folder are, and leave those of the others", async () => {
+    const dir = join(base, "cloud"), device = "0b1f1a2a-696c-4230-b113-083ac437031f", mine = join(dir, "solum-sync/devices", device);
+    put(join(mine, "000001.age")); put(join(mine, ".000002.age.icloud")); put(join(dir, "solum-sync/devices/another/000001.age"));
+    db.setSetting("sync.folder", { on: true, dir, device, bytes: 5 });
+    expect(await of("sync")).toMatchObject([{ path: mine, owner: "solum", there: true, items: [{ path: mine, folder: true }] }]);
+    put(join(mine, "letter.txt"));
+    expect(await of("sync")).toMatchObject([{ items: [], stays: ["letter.txt"] }]);
+    rmSync(dir, { recursive: true });
+    expect(await of("sync")).toMatchObject([{ path: mine, items: [], there: false }]);
+  });
+
   it("say what is in the workspace by kind, with passwords and what a restore has set aside", async () => {
-    for (const path of ["uploads/a.png", "recordings/r.wav", "memory-forest/02-ltm/a.md", "llm-wiki/index.md", "memory-plugins/x/data/y", "credentials/a", "credentials-mcp/b", ".solum-keychain/credentials/x.json", "before-restore-20300101-000000_2/solum.db", "restore/state.json",
+    for (const path of ["uploads/a.png", "recordings/r.wav", "memory-forest/02-ltm/a.md", "llm-wiki/index.md", "memory-plugins/x/data/y", "credentials/a", "credentials-mcp/b", "credentials-sync/c", ".solum-keychain/credentials/x.json", "before-restore-20300101-000000_2/solum.db", "restore/state.json",
       "restore.lock", "locks/solum.db-1", "forest/handover-solum.jsonl", ".reprise-import/x.part", "scheduler.json.imported", "daemon-ownership.sqlite", ".backup-folder", ".workspace-identity", ".recovery-journal.json", "damaged-20300101-000000/solum.db", ".DS_Store"]) put(join(workspace, path));
     const [place] = await of("workspace");
     expect(Object.fromEntries(place!.parts!.map(({ kind, names }) => [kind, names]))).toEqual({
-      database: ["solum.db", "solum.db-shm", "solum.db-wal"], files: ["recordings", "uploads"], memory: ["llm-wiki", "memory-forest", "memory-plugins"], passwords: [".solum-keychain", "credentials", "credentials-mcp"],
+      database: ["solum.db", "solum.db-shm", "solum.db-wal"], files: ["recordings", "uploads"], memory: ["llm-wiki", "memory-forest", "memory-plugins"], passwords: [".solum-keychain", "credentials", "credentials-mcp", "credentials-sync"],
       before_restore: ["before-restore-20300101-000000_2", "damaged-20300101-000000", "restore"], upkeep: [".backup-folder", ".recovery-journal.json", ".reprise-import", ".workspace-identity", "daemon-ownership.sqlite", "forest", "locks", "restore.lock", "scheduler.json.imported"],
     });
     expect([place!.items, place!.stays]).toEqual([[{ path: workspace, folder: true }], undefined]);
@@ -403,6 +414,8 @@ describe("what this list goes by", () => {
       "packages/core/src/scheduler/scheduler.ts", "packages/core/src/security/credentials.ts", "packages/core/src/security/keychain.ts",
       // Writes the keyring index in the workspace; the secrets themselves stay in the system keyring.
       "packages/core/src/security/secretService.ts",
+      // Writes into a folder of its own in the sync folder that the user has chosen.
+      "packages/core/src/sync/folder.ts",
       // Writes old capture pictures half the size inside the workspace uploads/ folder, with a private .shrink- temporary folder there (#135).
       "packages/core/src/timeline/pictureStorage.ts",
       "packages/core/src/transfer/exportAll.ts", "packages/core/src/transfer/exportNotes.ts", "packages/core/src/transfer/exportOutput.ts",
