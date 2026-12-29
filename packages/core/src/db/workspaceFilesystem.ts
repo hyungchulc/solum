@@ -194,22 +194,32 @@ export interface MountEntry {
  * Reads the mount table of macOS (`/sbin/mount`): lines of "<source> on <mount-point> (<type>, <options>)" where the first
  * option is the filesystem type and local volumes carry "local". Also accepts the Linux /proc/mounts shape.
  *
- * The mount point is an absolute path. A separator is ` on /`; source names do not contain `/` after " on ", while a
- * mount point can hold a directory whose name ends with "on " followed by another `/sub` (so `/Volumes/Research on /sub`
- * is a whole mount point). Taking the first ` on /` keeps such a path whole; a mount point containing ` on ` without a
- * following `/` (such as `/Volumes/My on Drive`) stays whole too. The options are the final "(...)" with no nested
- * parentheses. Lines that match neither shape are skipped rather than guessed.
+ * A macOS line is `<source> on <mount-point> (<type>, <options>)` where the options are the final "(...)" with no
+ * nested parentheses. Both a source (an NFS export path such as `server:/Research on /sub`) and a mount point (a
+ * directory whose name ends with "on " followed by `/sub`, or a name with a legal trailing space such as
+ * "/Volumes/Research ") can legally contain ` on /`. Every ` on /` in the line is therefore kept as a possible
+ * delimiter (exact mount point, trailing spaces included); a path that matches several candidates is classified with
+ * network winning over local, so an ambiguous reading never turns into a false `local`. Lines that match neither shape
+ * are skipped rather than guessed.
  */
 export function parseMountTable(text: string): MountEntry[] {
   const entries: MountEntry[] = [];
   for (const line of text.split(/\r?\n/)) {
     const trimmed = line.trim();
     if (!trimmed) continue;
-    const mac = /^(.*?) on (\/.*) \(([^()]*)\)$/.exec(trimmed);
+    const mac = /^(.*) \(([^()]*)\)$/.exec(trimmed);
     if (mac) {
-      const options = mac[3]!.split(",").map((option) => option.trim().toLowerCase()).filter(Boolean);
-      entries.push({ mountPoint: mac[2]!.trim(), type: options[0] ?? "", options });
-      continue;
+      const prefix = mac[1]!;
+      const options = mac[2]!.split(",").map((option) => option.trim().toLowerCase()).filter(Boolean);
+      let found = false;
+      for (let at = prefix.indexOf(" on /"); at !== -1; at = prefix.indexOf(" on /", at + 1)) {
+        const source = prefix.slice(0, at);
+        const mountPoint = prefix.slice(at + " on ".length);
+        if (!source || !mountPoint.startsWith("/")) continue;
+        found = true;
+        entries.push({ mountPoint, type: options[0] ?? "", options });
+      }
+      if (found) continue;
     }
     const fields = trimmed.split(/\s+/);
     if (fields.length >= 4 && fields[0]!.startsWith("/") && fields[1]!.startsWith("/")) {

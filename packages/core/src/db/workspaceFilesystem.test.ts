@@ -91,6 +91,10 @@ describe("workspaceFilesystem", () => {
       "/dev/disk6s1 on /Volumes/Notes (work) (apfs, local, nodev)",
       // A legal directory name ending with "on " followed by a subdirectory: the first " on /" is the separator.
       "nas:/share on /Volumes/Research on /sub (nfs, nodev)",
+      // A mount point with a legal trailing space (two spaces before the options) and an NFS export whose source
+      // itself holds " on /": both delimiters are kept as candidates and the exact mount point is preserved.
+      "server:/share on /Volumes/Research  (nfs, nodev)",
+      "server:/Research on /sub on /Volumes/Share (nfs, nodev)",
     ].join("\n");
     expect(filesystemFromMountTable(mounts, "/Volumes/My Disk/solum")).toEqual({ type: "exfat", local: true });
     expect(filesystemFromMountTable(mounts, "/Users/me/Library/CloudStorage/OneDrive/solum")).toEqual({ type: "apfs", local: true });
@@ -100,6 +104,9 @@ describe("workspaceFilesystem", () => {
     expect(filesystemFromMountTable(mounts, "/Volumes/Share on NAS/solum")).toEqual({ type: "smbfs" });
     expect(filesystemFromMountTable(mounts, "/Volumes/Notes (work)/solum")).toEqual({ type: "apfs", local: true });
     expect(filesystemFromMountTable(mounts, "/Volumes/Research on /sub/solum")).toEqual({ type: "nfs" });
+    expect(filesystemFromMountTable(mounts, "/Volumes/Research /solum")).toEqual({ type: "nfs" });
+    expect(filesystemFromMountTable(mounts, "/Volumes/Research/solum")).toEqual({ type: "apfs", local: true });
+    expect(filesystemFromMountTable(mounts, "/Volumes/Share/solum")).toEqual({ type: "nfs" });
 
     const mac = { platform: "darwin" as const, homedir: "/Users/me", realpath: (p: string) => p, mountTable: () => mounts };
     expect(workspaceFilesystem("/Users/me/notes/solum", mac)).toEqual({ kind: "local", reason: "local filesystem (apfs)" });
@@ -111,6 +118,9 @@ describe("workspaceFilesystem", () => {
     expect(workspaceFilesystem("/Volumes/Share on NAS/solum", mac)).toEqual({ kind: "network", reason: "SMBFS mount" });
     expect(workspaceFilesystem("/Volumes/Notes (work)/solum", mac)).toEqual({ kind: "local", reason: "local filesystem (apfs)" });
     expect(workspaceFilesystem("/Volumes/Research on /sub/solum", mac)).toEqual({ kind: "network", reason: "NFS mount" });
+    expect(workspaceFilesystem("/Volumes/Research /solum", mac)).toEqual({ kind: "network", reason: "NFS mount" });
+    // An ambiguous source delimiter (NFS export path holding " on /") is never misread as the parent local volume.
+    expect(workspaceFilesystem("/Volumes/Share/solum", mac)).toEqual({ kind: "network", reason: "NFS mount" });
     // A known network mount wins over a conflicting local structured answer for the same path (and the other way round).
     const conflict = ["/dev/disk3s1s1 on / (apfs, sealed, local, read-only, journaled)", "nas:/export on /Users/me/notes (nfs, nodev)"].join("\n");
     expect(workspaceFilesystem("/Users/me/notes/solum", { ...mac, fsTypeName: () => "apfs", mountTable: () => conflict })).toEqual({ kind: "network", reason: "NFS mount" });
