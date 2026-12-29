@@ -4,6 +4,7 @@ import { CAPTION_LANGUAGES } from '../../../../packages/core/src/captions/captio
 import type { Bootstrap, SolumSettings } from '../api'
 import { createTranslator, nowPlaying, type SaidLine, type Translator } from '../captions'
 import { formatNumber, useI18n, type MessageKey } from '../i18n'
+import { pressed } from '../shortcuts'
 import { speech } from '../speech'
 import { useApi } from '../workspace'
 import { ModelPicker, OnDeviceSwitch } from './ModelPicker'
@@ -96,8 +97,8 @@ export function Captions({ data, defaultModel, asked, save, savePause, close, op
   }
   const drop = () => { if (grabbed.current) { grabbed.current = undefined; change({ captionX: look.captionX, captionY: look.captionY }) } }
   const nudge = (event: KeyboardEvent) => {
-    const [x, y] = ({ ArrowLeft: [-5, 0], ArrowRight: [5, 0], ArrowUp: [0, -5], ArrowDown: [0, 5] } as Record<string, [number, number]>)[event.key] ?? []
-    if (x === undefined || y === undefined) return
+    if (!pressed(event, 'moveCaptions')) return
+    const [x, y] = ({ ArrowLeft: [-5, 0], ArrowRight: [5, 0], ArrowUp: [0, -5], ArrowDown: [0, 5] } as Record<string, [number, number]>)[event.key]!
     event.preventDefault()
     change({ captionX: clamp(look.captionX + x), captionY: clamp(look.captionY + y) })
   }

@@ -2,7 +2,8 @@ import { useEffect, useRef, useSyncExternalStore, type KeyboardEvent } from 'rea
 import { ClipboardPaste, X } from 'lucide-react'
 import { WorkspaceGone, type Api } from '../api'
 import { useApi } from '../workspace'
-import { isApplePlatform, isImeEvent } from '../commandPalette'
+import { isImeEvent } from '../commandPalette'
+import { isApplePlatform, pressed } from '../shortcuts'
 import { useI18n, type MessageKey } from '../i18n'
 import { SegmentedControl, errorMessage } from './ui'
 import { buildQuickCaptureRecord, type QuickCaptureType } from '../../../../packages/core/src/capture/quickCapture'
@@ -122,8 +123,8 @@ export function QuickCapture({ workspace, folder, shortcut, asked, close, onSave
   const onKeyDown = (event: KeyboardEvent) => {
     if (isImeEvent(event)) return
     // Not for Settings or anything else behind this.
-    if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close(); return }
-    if (event.key !== 'Enter' || event.shiftKey || (event.target as HTMLElement).closest('button')) return
+    if (pressed(event, 'close')) { event.preventDefault(); event.stopPropagation(); close(); return }
+    if (!pressed(event, 'save') || (event.target as HTMLElement).closest('button')) return
     event.preventDefault()
     if (!event.repeat) void submit()
   }

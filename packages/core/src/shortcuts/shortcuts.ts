@@ -25,11 +25,11 @@ export interface ParsedShortcut {
   key: string;
 }
 
-/** Reads a shortcut, or returns null when it is not one that a global shortcut can use. */
-export function parseShortcut(shortcut: string): ParsedShortcut | null {
+/** Reads a key with or without others that are held down, such as "Shift+Left" inside a window of the app. */
+function parseKeys(shortcut: string): ParsedShortcut | null {
   if (typeof shortcut !== "string") return null;
   const parts = shortcut.split("+").map((part) => part.trim());
-  if (parts.length < 2 || parts.some((part) => !part)) return null;
+  if (parts.some((part) => !part)) return null;
   const keyText = parts.pop()!.toLowerCase();
   const modifiers = new Set<string>();
   for (const part of parts) {
@@ -42,9 +42,14 @@ export function parseShortcut(shortcut: string): ParsedShortcut | null {
   else if (/^[0-9]$/.test(keyText)) key = keyText;
   else if (/^f([1-9]|1[0-9]|2[0-4])$/.test(keyText)) key = keyText.toUpperCase();
   else key = NAMED_KEYS[keyText];
+  return key ? { modifiers: MODIFIER_ORDER.filter((modifier) => modifiers.has(modifier)), key } : null;
+}
+
+/** Reads a shortcut, or returns null when it is not one that a global shortcut can use. */
+export function parseShortcut(shortcut: string): ParsedShortcut | null {
+  const parsed = parseKeys(shortcut);
   // Shift alone would take over typing capital letters, so one of Command, Control, Alt or Super is needed.
-  if (!key || ![...modifiers].some((modifier) => modifier !== "Shift")) return null;
-  return { modifiers: MODIFIER_ORDER.filter((modifier) => modifiers.has(modifier)), key };
+  return parsed?.modifiers.some((modifier) => modifier !== "Shift") ? parsed : null;
 }
 
 export const isValidShortcut = (shortcut: string) => parseShortcut(shortcut) !== null;
@@ -76,7 +81,7 @@ const TAKEN = [
 ];
 export const isTakenShortcut = (shortcut: string) => TAKEN.some((taken) => shortcutsClash(taken, shortcut));
 
-type ShortcutKeyboardEvent = Pick<KeyboardEvent, "key" | "code" | "metaKey" | "ctrlKey" | "altKey" | "shiftKey" | "repeat" | "isComposing"> & Partial<Pick<KeyboardEvent, "getModifierState">>;
+export type ShortcutKeyboardEvent = Pick<KeyboardEvent, "key" | "metaKey" | "ctrlKey" | "altKey" | "shiftKey"> & Partial<Pick<KeyboardEvent, "code" | "repeat" | "isComposing" | "getModifierState">>;
 
 const CODE_KEYS: Record<string, string> = {
   Space: "Space", Enter: "Enter", Tab: "Tab", Escape: "Escape", Backspace: "Backspace", Delete: "Delete", Insert: "Insert",
@@ -102,23 +107,47 @@ export function shortcutFromEvent(event: ShortcutKeyboardEvent, mac: boolean): s
   return isValidShortcut(shortcut) ? shortcut : null;
 }
 
+/** Whether exactly the modifiers of the shortcut are held. AltGr arrives as Control and Alt, but it writes a letter. */
+const holds = (event: ShortcutKeyboardEvent, parsed: ParsedShortcut, mac: boolean) => !event.getModifierState?.("AltGraph")
+  && [event.altKey && "alt", event.ctrlKey && "ctrl", event.metaKey && "meta", event.shiftKey && "shift"].filter(Boolean).join("+") === heldKeys(parsed, mac);
+
 /** Whether exactly these keys of this computer are pressed. A key that is held down stays the same press, so look at `repeat` too. */
 export function matchesShortcut(event: ShortcutKeyboardEvent, shortcut: string, mac: boolean): boolean {
   const parsed = parseShortcut(shortcut);
-  // AltGr arrives as Control and Alt, but it writes a letter.
-  if (!parsed || event.isComposing || event.getModifierState?.("AltGraph") || keyOf(event.code) !== parsed.key) return false;
-  const held = [event.altKey && "alt", event.ctrlKey && "ctrl", event.metaKey && "meta", event.shiftKey && "shift"].filter(Boolean).join("+");
-  return held === heldKeys(parsed, mac);
+  return !!parsed && !event.isComposing && keyOf(event.code) === parsed.key && holds(event, parsed, mac);
+}
+
+/** The key as it is printed, where that is shorter than its name. */
+const PRINTED: Record<string, string> = {
+  Comma: ",", Period: ".", Slash: "/", Backslash: "\\", Minus: "-", Equal: "=", BracketLeft: "[", BracketRight: "]", Semicolon: ";", Quote: "'", Backquote: "`",
+  Up: "↑", Down: "↓", Left: "←", Right: "→", Escape: "Esc",
+};
+
+/**
+ * Whether a key of the app itself is pressed, such as "CommandOrControl+B" or "Enter". These are named by what is printed on the
+ * key, so they are where people look for them on every layout. When the key writes nothing that is printed there, as with Hangul
+ * or while Option is held, its place counts. Without a modifier in `keys` only Shift makes it another key, so ⌘Enter is an Enter.
+ */
+export function matchesKeys(event: ShortcutKeyboardEvent, keys: string, mac: boolean): boolean {
+  if (event.isComposing) return false;
+  // Written in another way on each layout, so only what it writes counts.
+  if (keys === "?") return event.key === "?" && !event.metaKey && !event.ctrlKey && !event.altKey;
+  const parsed = parseKeys(keys);
+  if (!parsed) return false;
+  const plain = parsed.modifiers.every((modifier) => modifier === "Shift");
+  if (plain ? event.shiftKey !== parsed.modifiers.includes("Shift") : !holds(event, parsed, mac)) return false;
+  const written = !event.altKey && /^[!-~]$/.test(event.key) ? event.key.toUpperCase() : undefined;
+  return (written ? written === (PRINTED[parsed.key] ?? parsed.key) : (CODE_KEYS[event.key] ?? keyOf(event.code)) === parsed.key);
 }
 
 /** How the shortcut is written for people: ⌘⇧C on a Mac, Ctrl+Shift+C elsewhere. */
 export function formatShortcut(shortcut: string, mac: boolean): string {
-  const parsed = parseShortcut(shortcut);
+  const parsed = parseKeys(shortcut);
   if (!parsed) return shortcut;
   const labels: Record<string, [mac: string, other: string]> = {
     CommandOrControl: ["⌘", "Ctrl"], Command: ["⌘", "Win"], Control: ["⌃", "Ctrl"],
     Alt: ["⌥", "Alt"], Shift: ["⇧", "Shift"], Super: ["⌘", "Win"],
   };
   const names = parsed.modifiers.map((modifier) => labels[modifier]![mac ? 0 : 1]);
-  return mac ? [...names, parsed.key].join("") : [...names, parsed.key].join("+");
+  return [...names, PRINTED[parsed.key] ?? parsed.key].join(mac ? "" : "+");
 }
