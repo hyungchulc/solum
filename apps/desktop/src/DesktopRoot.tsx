@@ -2,7 +2,7 @@ import { useEffect, useRef, useSyncExternalStore } from 'react'
 import App from './App'
 import { NativeQuickCaptureWindow } from './components/NativeQuickCaptureWindow'
 import { PackagedConnectionUnavailable } from './components/PackagedConnectionUnavailable'
-import { managedDaemonSnapshot, refreshManagedDaemon, resetManagedDaemon, usesManagedDaemon, watchManagedDaemon } from './daemonConnection'
+import { managedDaemonSnapshot, refreshManagedDaemon, retryManagedDaemon, resetManagedDaemon, usesManagedDaemon, watchManagedDaemon } from './daemonConnection'
 import { showWorkspace } from './api'
 import { isNativeCaptureWindow,isNativeQuickCapture } from './nativeQuickCapture'
 import { isNativeTimelineWindow,nativeTimelineWindow } from './nativeTimelineWindow'
@@ -31,7 +31,7 @@ function ManagedRoot() {
   },[])
   useEffect(()=>{if(status.state==='ready')wasReady.current=true;else{showWorkspace(undefined);if(wasReady.current&&isNativeTimelineWindow())void nativeTimelineWindow.close().catch(()=>{})}},[status.state])
   // Only the verified native host's current state can open either window.
-  return status.state==='ready'?<WorkspaceRoot/>:isNativeTimelineWindow()?<TimelinePending starting={status.state==='starting'}/>:<PackagedConnectionUnavailable starting={status.state==='starting'} retry={()=>void refreshManagedDaemon()}/>
+  return status.state==='ready'?<WorkspaceRoot/>:isNativeTimelineWindow()?<TimelinePending starting={status.state==='starting'}/>:<PackagedConnectionUnavailable starting={status.state==='starting'} reason={status.reason} retry={isNativeCaptureWindow()?undefined:()=>void retryManagedDaemon()}/>
 }
 export function DesktopRoot() {
   const {t,locale}=useI18n()

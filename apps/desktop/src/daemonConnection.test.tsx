@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { api, apiOf, showWorkspace, WorkspaceGone } from './api'
-import { managedRequest, packagedDaemonUnavailable, refreshManagedDaemon, resetManagedDaemon } from './daemonConnection'
+import { managedRequest, packagedDaemonUnavailable, refreshManagedDaemon, retryManagedDaemon, resetManagedDaemon } from './daemonConnection'
 import { DesktopRoot } from './DesktopRoot'
 import { initializeI18n } from './i18n'
 import { DEFAULT_SOLUM_SETTINGS } from '../../../packages/core/src/settings/settings'
@@ -40,6 +40,31 @@ describe('packaged native connection',()=>{
     next=ready;expect(await screen.findByRole('heading',{name:'Development workspace'},{timeout:3000})).toBeTruthy()
     next={state:'unavailable',reason:'exited'};expect(await screen.findByRole('heading',{name:'Packaged workspace connection unavailable'},{timeout:3000})).toBeTruthy()
     expect(screen.queryByText('Development workspace')).toBeNull();expect(fetch).not.toHaveBeenCalled()
+  })
+  it('retries the owned packaged service once, never via fetch or just refreshing status',async()=>{
+    const fetch=packaged(),launch=deferred()
+    let status:unknown={state:'unavailable',reason:'launch-timeout'}
+    invoke.mockImplementation(async(command:string)=>command==='managed_daemon_retry'?launch.promise:status)
+    render(<DesktopRoot/>)
+    await screen.findByText('The local service did not finish starting in time.')
+    fireEvent.click(screen.getByRole('button',{name:'Retry'}))
+    await screen.findByRole('heading',{name:'Connecting to the packaged daemon…'})
+    const same=retryManagedDaemon()
+    await waitFor(()=>expect(invoke.mock.calls.filter(([name])=>name==='managed_daemon_retry')).toHaveLength(1))
+    expect(screen.queryByRole('button',{name:'Retry'})).toBeNull()
+    status=ready;launch.resolve(ready);await same
+    await screen.findByRole('heading',{name:'Development workspace'})
+    await retryManagedDaemon()
+    expect(invoke.mock.calls.filter(([name])=>name==='managed_daemon_retry')).toHaveLength(1)
+    expect(fetch).not.toHaveBeenCalled()
+  })
+  it('does not offer retry from the quick-capture window',async()=>{
+    packaged();window.history.replaceState({},'','/?quickCapture=window')
+    invoke.mockResolvedValue({state:'unavailable',reason:'launch-timeout'})
+    render(<DesktopRoot/>)
+    await screen.findByText('The local service did not finish starting in time.')
+    expect(screen.queryByRole('button',{name:'Retry'})).toBeNull()
+    expect(invoke.mock.calls.some(([name])=>name==='managed_daemon_retry')).toBe(false)
   })
   it('never trusts malformed/missing status or falls back to fetch',async()=>{
     const fetch=packaged()
