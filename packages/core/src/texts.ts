@@ -327,6 +327,11 @@ export const ERROR_TEXTS = [
   // transfer
   "This is more than Solum takes at once: {files} files or {size} MB.",
   "This zip file is damaged.",
+  "There is no folder, zip or JSON file at {path}.",
+  "This zip file is too large to read. Unpack it, and give the path of its folder.",
+  "The file with the chats is damaged. Download the export again.",
+  "There are no chats of ChatGPT or Claude in this that Solum can read. Choose the export as you have downloaded it.",
+  "These chats, or what is here already, have changed since the preview. Nothing was imported. Look at the new preview first.",
   "This zip file uses something that Solum cannot read, such as a password or more than 4 GB.",
   "This path leads out of its folder or cannot be used everywhere: {path}",
   "Give the whole path, from the top of the drive.",

@@ -221,11 +221,11 @@ export class ForestAgent {
     return info;
   }
 
-  /** Turns that the user wants in the forest and that are not there yet. One that is kept to models on this computer is never one. */
+  /** Turns that the user wants in the forest and that are not there yet. One that is kept to models on this computer is never one, and one from another app neither: nobody said it to Solum. */
   private turns(info: ForestAgentInfo, limit: number) {
     if (info.conversations === "none") return [];
     return this.db.sqlite.prepare(`SELECT t.id, t.conversation_id AS chat, t.message, t.reply, t.created_at AS at FROM conversation_turns t JOIN conversations c ON c.id = t.conversation_id
-      WHERE t.on_device = 0 AND c.on_device = 0 AND (t.id > ? OR t.forest = ?) AND t.forest IS NOT ? ${info.conversations === "asked" ? "AND c.forest = 1" : ""} ORDER BY t.id LIMIT ?`)
+      WHERE t.imported = 0 AND t.on_device = 0 AND c.on_device = 0 AND (t.id > ? OR t.forest = ?) AND t.forest IS NOT ? ${info.conversations === "asked" ? "AND c.forest = 1" : ""} ORDER BY t.id LIMIT ?`)
       .all(info.after, due(info.key), info.key, limit) as { id: number; chat: string; message: string; reply: string; at: string }[];
   }
 

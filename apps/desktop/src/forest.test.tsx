@@ -87,7 +87,7 @@ it('lets the user mark chats only for a forest that takes the marked ones, and n
   const chat = (id:string,extra:Partial<Conversation>={}):Conversation => ({id,title:id,pinned:false,onDevice:false,createdAt:'2026-12-01T00:00:00Z',updatedAt:'2026-12-01T00:00:00Z',...extra})
   api.conversations.mockResolvedValue({conversations:[chat('one'),chat('two',{forest:true}),chat('here',{onDevice:true})]})
   api.updateConversation.mockImplementation(async(id:string,patch:object)=>({conversation:chat(id,patch)}))
-  const list = (forest:boolean) => <WorkspaceApi value={api as unknown as Api}><ConversationList forest={forest} disabled={false} open={()=>{}} changed={()=>{}} close={()=>{}}/></WorkspaceApi>
+  const list = (forest:boolean) => <WorkspaceApi value={api as unknown as Api}><ConversationList workspace="/w" forest={forest} disabled={false} open={()=>{}} changed={()=>{}} close={()=>{}}/></WorkspaceApi>
   const page = render(list(false)); await screen.findByText('one')
   expect(screen.queryByRole('button',{name:/into the forest/})).toBeNull()
   page.rerender(list(true))
