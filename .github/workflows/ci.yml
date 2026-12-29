@@ -68,7 +68,7 @@ jobs:
 
   website:
     name: Website build and tests
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, solum-linux]
     timeout-minutes: 20
     defaults:
       run:
