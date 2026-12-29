@@ -70,6 +70,7 @@
   --surface-toolbar: rgba(250, 249, 246, 0.86);
   --surface-inspector: rgba(247, 246, 242, 0.92);
   --label-primary: #1A1918;
+  --focus-ring: #64615D; --focus-width: 2px;
   --label-secondary: rgba(26, 25, 24, 0.62);
   --label-tertiary: rgba(26, 25, 24, 0.42);
   --separator: rgba(26, 25, 24, 0.08);
@@ -94,6 +95,7 @@
   --surface-toolbar: rgba(24, 24, 26, 0.86);
   --surface-inspector: rgba(21, 21, 23, 0.94);
   --label-primary: #EDEDEF;
+  --focus-ring: #A7A7AB; --focus-width: 2px;
   --label-secondary: rgba(237, 237, 239, 0.60);
   --label-tertiary: rgba(237, 237, 239, 0.38);
   --separator: rgba(255, 255, 255, 0.08);
@@ -126,7 +128,6 @@
 :root, [data-accent] {
   --accent-hover: color-mix(in srgb, var(--accent), var(--accent-mix) 12%);
   --accent-soft: color-mix(in srgb, var(--accent) 12%, transparent);
-  --focus-ring: color-mix(in srgb, var(--accent) 42%, transparent);
   --status-inbox: var(--label-tertiary); --status-todo: var(--warning);
   --status-progress: var(--accent); --status-done: var(--success); --status-archived: var(--label-secondary);
 }
@@ -135,22 +136,24 @@
 [data-contrast="more"] {
   --label-secondary: rgba(26, 25, 24, 0.82); --label-tertiary: rgba(26, 25, 24, 0.66);
   --separator: rgba(26, 25, 24, 0.26); --fill-subtle: rgba(26, 25, 24, 0.08); --fill-active: rgba(26, 25, 24, 0.14);
-  --focus-ring: var(--accent);
+  --focus-ring: var(--label-primary); --focus-width: 3px;
 }
 [data-theme="dark"][data-contrast="more"] {
   --label-secondary: rgba(237, 237, 239, 0.82); --label-tertiary: rgba(237, 237, 239, 0.66);
   --separator: rgba(255, 255, 255, 0.26); --fill-subtle: rgba(255, 255, 255, 0.09); --fill-active: rgba(255, 255, 255, 0.15);
+  --focus-ring: var(--label-primary); --focus-width: 3px;
 }
 /* The same when the system already asks for more contrast. */
 @media (prefers-contrast: more) {
   :root, [data-theme="light"] {
     --label-secondary: rgba(26, 25, 24, 0.82); --label-tertiary: rgba(26, 25, 24, 0.66);
     --separator: rgba(26, 25, 24, 0.26); --fill-subtle: rgba(26, 25, 24, 0.08); --fill-active: rgba(26, 25, 24, 0.14);
-    --focus-ring: var(--accent);
+    --focus-ring: var(--label-primary); --focus-width: 3px;
   }
   [data-theme="dark"] {
     --label-secondary: rgba(237, 237, 239, 0.82); --label-tertiary: rgba(237, 237, 239, 0.66);
     --separator: rgba(255, 255, 255, 0.26); --fill-subtle: rgba(255, 255, 255, 0.09); --fill-active: rgba(255, 255, 255, 0.15);
+    --focus-ring: var(--label-primary); --focus-width: 3px;
   }
 }
 /* Reduce transparency: solid panels instead of vibrancy, and a stronger scrim behind dialogs. */
@@ -195,8 +198,15 @@
   button, input, select, textarea, a { transition: background-color var(--motion-duration) var(--motion-ease), color var(--motion-duration) var(--motion-ease), border-color var(--motion-duration) var(--motion-ease), box-shadow var(--motion-duration) var(--motion-ease), opacity var(--motion-duration) var(--motion-ease); }
   button, input, select, textarea { font: inherit; letter-spacing: inherit; }
   :disabled { opacity: 0.42; cursor: not-allowed; }
-  label:has(input:focus-visible) { outline: 2.5px solid var(--focus-ring); outline-offset: 2px; border-radius: var(--radius-control); }
-  :focus-visible { outline: 2.5px solid var(--focus-ring); outline-offset: 2px; }
+  /* Focus belongs to the actual control, not its label. Only visually hidden file inputs need a visible surrogate. */
+  :focus-visible { outline: var(--focus-width) solid var(--focus-ring); outline-offset: 2px; }
+  label:has(input.sr-only[type="file"]:focus-visible) { outline: var(--focus-width) solid var(--focus-ring); outline-offset: 2px; border-radius: var(--radius-control); }
+  label input.sr-only[type="file"]:focus-visible { outline: none; }
+  /* Text entry has one continuous neutral edge for mouse and keyboard focus. The inset outline overlaps the border,
+     so the thickness does not change layout or draw a separate blue halo. Accent choice/checked state stay independent. */
+  :is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="file"], [type="hidden"], [type="button"], [type="submit"], [type="reset"], [type="color"], [type="image"]), select, textarea):focus {
+    border-color: var(--focus-ring); outline: var(--focus-width) solid var(--focus-ring); outline-offset: -1px;
+  }
   ::selection { background: var(--accent-soft); }
   ::-webkit-scrollbar { width: 7px; height: 7px; }
   ::-webkit-scrollbar-thumb { background: var(--label-tertiary); border: 2px solid transparent; border-radius: 8px; background-clip: padding-box; }
@@ -297,7 +307,7 @@
 
   .field { display: block; min-width: 0; width: 100%; padding: 6px 10px; border: 1px solid var(--separator); border-radius: var(--radius-control); background: var(--bg-elevated); color: var(--label-primary); font: var(--type-body); font-weight: 400; }
   label > .field { margin-top: 6px; }
-  .field:focus { outline: 2.5px solid var(--focus-ring); outline-offset: 0; border-color: var(--accent); }
+  .field:focus { border-color: var(--focus-ring); outline: var(--focus-width) solid var(--focus-ring); outline-offset: -1px; }
   .chip { display: inline-flex; align-items: center; gap: 5px; background: var(--fill-subtle); color: var(--label-secondary); padding: 3px 8px; font: 500 calc(11.5px * var(--text-scale))/calc(15px * var(--text-scale)) var(--font-sans); border-radius: 6px; white-space: nowrap; }
   .chip svg { width: 13px; height: 13px; }
   .good { color: var(--success); background: color-mix(in srgb, var(--success) 11%, transparent); }
@@ -361,7 +371,8 @@
   .compose-area.welcome > .composer { width: 100%; }
   .compose-area.welcome > .prompts { margin-top: 14px; }
   .composer { position: relative; background: var(--bg-elevated); border: 1px solid var(--separator); border-radius: 16px; padding: 16px 16px 12px; box-shadow: var(--composer-shadow); }
-  .composer:focus-within { border-color: color-mix(in srgb, var(--label-primary) 26%, var(--separator)); box-shadow: var(--composer-shadow), 0 0 0 3px var(--fill-subtle); }
+  /* The text area is borderless; its composer owns the one focus edge. Other controls keep their own outline. */
+  .composer:has(textarea:focus) { border-color: var(--focus-ring); outline: var(--focus-width) solid var(--focus-ring); outline-offset: -1px; }
   .composer textarea { width: 100%; resize: none; outline: none; font: 400 calc(14px * var(--text-scale))/calc(21px * var(--text-scale)) var(--font-sans); letter-spacing: -0.008em; margin-bottom: 12px; background: transparent; color: var(--label-primary); }
   .composer textarea::placeholder { color: var(--label-tertiary); }
   .composer .model-picker { width: auto; max-width: 60%; background: transparent; border-radius: 8px; border: 1px solid transparent; padding: 4px 8px; font: 500 calc(12px * var(--text-scale))/calc(16px * var(--text-scale)) var(--font-sans); color: var(--label-secondary); }
@@ -693,6 +704,7 @@ dialog.command-palette[open] { animation: command-palette-in var(--motion-durati
 @keyframes command-palette-in { from { opacity: 0; transform: translateY(-6px) scale(0.985); } to { opacity: 1; transform: none; } }
 .command-palette-panel { display: flex; flex-direction: column; max-height: min(560px, 76dvh); }
 .command-palette-input { display: flex; align-items: center; gap: 10px; padding: 0 14px; height: 54px; border-bottom: 1px solid var(--separator); }
+.command-palette-input:has(input:focus) { border-color: var(--focus-ring); outline: var(--focus-width) solid var(--focus-ring); outline-offset: -1px; }
 .command-palette-input .command-palette-glyph { width: 18px; height: 18px; color: var(--label-tertiary); }
 .command-palette-input input { flex: 1; min-width: 0; border: 0; outline: none; background: transparent; color: var(--label-primary); font: 400 calc(16px * var(--text-scale))/calc(22px * var(--text-scale)) var(--font-sans); letter-spacing: -0.01em; padding: 0; }
 .command-palette-input input::placeholder { color: var(--label-tertiary); }
@@ -725,6 +737,7 @@ dialog.quick-capture { width: 560px; margin: 12vh auto auto; padding: 0; }
 .quick-capture-body { display: flex; flex-direction: column; gap: 12px; padding: 16px 18px; }
 .quick-capture-body > .quick-capture-header { display: flex; align-items: center; justify-content: space-between; }
 .quick-capture-text { width: 100%; min-height: 120px; resize: vertical; padding: 8px 0; border: 0; background: transparent; color: var(--label-primary); font: var(--type-body); outline: none; }
+.quick-capture-text:focus { outline: var(--focus-width) solid var(--focus-ring); outline-offset: -1px; border-radius: var(--radius-control); }
 .quick-capture-text::placeholder { color: var(--label-tertiary); }
 .quick-capture-options { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .quick-capture-options .field { width: auto; flex: 1 1 140px; }
@@ -760,7 +773,7 @@ dialog.timeline { width: 100vw; max-width: none; height: 100dvh; max-height: non
 .timeline-empty { max-width: 420px; text-align: center; color: var(--label-secondary); }
 .timeline-app { display: inline-grid; place-items: center; min-width: 20px; height: 20px; padding: 0 3px; border-radius: 5px; background: var(--app); color: #fff; font: 600 calc(10px * var(--text-scale))/1 var(--font-sans); }
 .timeline-strip { grid-row: 5; position: relative; height: 124px; overflow: hidden; border-top: 1px solid var(--separator); cursor: grab; touch-action: none; user-select: none; }
-.timeline-strip:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.timeline-strip:focus-visible { outline: var(--focus-width) solid var(--focus-ring); outline-offset: -2px; }
 .timeline-strip[data-moving] { cursor: grabbing; }
 .timeline-frame, .timeline-gap { position: absolute; left: 50%; transform: translateX(calc(var(--x) - 50%)); transition: transform var(--motion-duration) var(--motion-ease); }
 .timeline-strip[data-moving] > * { transition: none; }

@@ -205,10 +205,24 @@ describe('HIG design contracts', () => {
     const block = css.match(new RegExp(appearance === 'light' ? '\\[data-contrast="more"\\] \\{([^}]+)\\}' : '\\[data-theme="dark"\\]\\[data-contrast="more"\\] \\{([^}]+)\\}'))![1]
     for (const [key, value] of Object.entries(highContrastTokens[appearance])) expect(block, key).toContain('--' + key + ': ' + value + ';')
     expect(css).toContain('[data-contrast="more"] {\n  --label-secondary')
-    expect(css).toContain('--focus-ring: var(--accent);')
+    expect(css).toContain('--focus-ring: var(--label-primary); --focus-width: 3px;')
     expect(css).toContain('@media (prefers-contrast: more)')
     expect(css).toContain('@media (prefers-reduced-transparency: reduce)')
   })
+
+  it('uses one neutral focus edge, retaining visible keyboard focus for labelled and hidden-file controls', () => {
+    expect(css).not.toContain('label:has(input:focus-visible)');
+    expect(css).toContain('label:has(input.sr-only[type="file"]:focus-visible)');
+    expect(css).toContain('label input.sr-only[type="file"]:focus-visible { outline: none; }');
+    expect(css).toContain(':focus-visible { outline: var(--focus-width) solid var(--focus-ring); outline-offset: 2px; }');
+    expect(css).toContain('.field:focus { border-color: var(--focus-ring); outline: var(--focus-width) solid var(--focus-ring); outline-offset: -1px; }');
+    expect(css).not.toContain('.composer:focus-within');
+    for (const selector of ['.composer:has(textarea:focus)', '.command-palette-input:has(input:focus)', '.quick-capture-text:focus']) {
+      expect(css).toContain(selector + ' {');
+    }
+    expect(css).toContain('input[type="radio"], input[type="checkbox"] { accent-color: var(--accent); }');
+    expect(css).toContain('::selection { background: var(--accent-soft); }');
+  });
 
   it('meets WCAG AA for text in both themes, and more contrast makes the muted text readable', () => {
     const rgb = (value: string, base: readonly number[]): number[] => {
@@ -226,6 +240,11 @@ describe('HIG design contracts', () => {
     for (const theme of ['light', 'dark'] as const) {
       const canvas = rgb(appearanceTokens[theme]['bg-canvas'], [0, 0, 0])
       const tokens = appearanceTokens[theme]
+      const focus = theme === 'light' ? '#64615D' : '#A7A7AB'
+      expect(css).toContain('--focus-ring: ' + focus + '; --focus-width: 2px;')
+      expect(contrast(rgb(focus, canvas), canvas)).toBeGreaterThanOrEqual(3)
+      const elevated = rgb(tokens['bg-elevated'], canvas)
+      expect(contrast(rgb(focus, elevated), elevated)).toBeGreaterThanOrEqual(3)
       for (const [key, value] of Object.entries({ 'label-primary': tokens['label-primary'], 'label-secondary': tokens['label-secondary'], destructive: tokens.destructive })) {
         expect(contrast(rgb(value, canvas), canvas), `${theme} ${key}`).toBeGreaterThanOrEqual(4.5)
       }
