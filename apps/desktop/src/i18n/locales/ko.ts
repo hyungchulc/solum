@@ -2191,7 +2191,7 @@ export const ko = {
   "The script does not have the secret yet. Add it in the settings of the script project, under Script properties, as {name}.": "스크립트에 아직 비밀 값이 없습니다. 스크립트 프로젝트 설정의 스크립트 속성에 {name}이라는 이름으로 추가하세요.",
   "The script has another secret. Make a new one here, and put it into the script properties.": "스크립트에 있는 비밀 값이 다릅니다. 여기에서 새로 만들어 스크립트 속성에 넣으세요.",
   "The script is for another sheet. Copy it again, and deploy it as a new version.": "다른 시트용 스크립트입니다. 다시 복사해서 새 버전으로 배포하세요.",
-  "Solum could not take all its texts out of the sheet, so {name} is still here. Delete them in the sheet, and then remove {name} again.": "Solum이 시트에 쓴 글을 모두 지우지 못해서 {name}을(를) 아직 남겨 두었습니다. 시트에서 직접 지운 다음 다시 제거하세요.",
+  "Solum could not take all its texts out of the sheet, so {name} is still here. Delete them in the sheet, and then remove it again.": "Solum이 시트에 쓴 글을 모두 지우지 못해서 {name}을(를) 아직 남겨 두었습니다. 시트에서 직접 지운 다음 다시 제거하세요.",
   "The sheet does not say yet that this task is over. {name} can still take it there or go on with it.": "이 작업이 끝났다는 표시를 아직 시트에 남기지 못했습니다. {name}이(가) 시트에서 이 작업을 가져가거나 계속할 수 있습니다.",
   "In the sheet, its texts stay until you clear them there.": "시트에 있는 글은 따로 지울 때까지 남습니다.",
   "The script is busy with another request.": "스크립트가 다른 요청을 처리하고 있습니다.",

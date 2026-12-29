@@ -2189,7 +2189,7 @@ export const en = {
   "The script does not have the secret yet. Add it in the settings of the script project, under Script properties, as {name}.": "The script does not have the secret yet. Add it in the settings of the script project, under Script properties, as {name}.",
   "The script has another secret. Make a new one here, and put it into the script properties.": "The script has another secret. Make a new one here, and put it into the script properties.",
   "The script is for another sheet. Copy it again, and deploy it as a new version.": "The script is for another sheet. Copy it again, and deploy it as a new version.",
-  "Solum could not take all its texts out of the sheet, so {name} is still here. Delete them in the sheet, and then remove {name} again.": "Solum could not take all its texts out of the sheet, so {name} is still here. Delete them in the sheet, and then remove {name} again.",
+  "Solum could not take all its texts out of the sheet, so {name} is still here. Delete them in the sheet, and then remove it again.": "Solum could not take all its texts out of the sheet, so {name} is still here. Delete them in the sheet, and then remove it again.",
   "The sheet does not say yet that this task is over. {name} can still take it there or go on with it.": "The sheet does not say yet that this task is over. {name} can still take it there or go on with it.",
   "In the sheet, its texts stay until you clear them there.": "In the sheet, its texts stay until you clear them there.",
   "The script is busy with another request.": "The script is busy with another request.",

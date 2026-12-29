@@ -370,7 +370,7 @@ export const ERROR_TEXTS = [
   "The script is from another version of Solum. Copy it again, and deploy it as a new version.",
   "The script does not have the secret yet. Add it in the settings of the script project, under Script properties, as {name}.",
   "The script has another secret. Make a new one here, and put it into the script properties.",
-  "Solum could not take all its texts out of the sheet, so {name} is still here. Delete them in the sheet, and then remove {name} again.",
+  "Solum could not take all its texts out of the sheet, so {name} is still here. Delete them in the sheet, and then remove it again.",
   "The script is for another sheet. Copy it again, and deploy it as a new version.",
   "The script is busy with another request.",
   "The tab “{tab}” is gone from the sheet. Switch the sheet off and on again to make a new one.",

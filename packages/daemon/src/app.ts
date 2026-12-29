@@ -1353,7 +1353,7 @@ const chooseSheet = withInboxAgent("use a Google Sheet for", ({ inbox, sheets },
 async function removeFromInbox({ inbox, sheets }: SolumContext, id: string) {
   const before = sheets.about(id);
   await sheets.leave(id);
-  if (before && sheets.left(id)) throw told(Error, "Solum could not take all its texts out of the sheet, so {name} is still here. Delete them in the sheet, and then remove {name} again.", { name: inbox.agent(id)!.name });
+  if (before && sheets.left(id)) throw told(Error, "Solum could not take all its texts out of the sheet, so {name} is still here. Delete them in the sheet, and then remove it again.", { name: inbox.agent(id)!.name });
   sheets.forget(id);
   inbox.remove(id);
 }

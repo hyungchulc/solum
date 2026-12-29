@@ -2191,7 +2191,7 @@ export const ja = {
   "The script does not have the secret yet. Add it in the settings of the script project, under Script properties, as {name}.": "スクリプトにまだシークレットがありません。スクリプトのプロジェクト設定で、スクリプト プロパティに {name} という名前で追加してください。",
   "The script has another secret. Make a new one here, and put it into the script properties.": "スクリプトのシークレットが違います。ここで新しく作り、スクリプト プロパティに入れてください。",
   "The script is for another sheet. Copy it again, and deploy it as a new version.": "別のシート用のスクリプトです。もう一度コピーして、新しいバージョンとしてデプロイしてください。",
-  "Solum could not take all its texts out of the sheet, so {name} is still here. Delete them in the sheet, and then remove {name} again.": "Solum がシートに書いた文章をすべて消せなかったため、{name} をまだ外していません。シートで文章を直接削除してから、もう一度外してください。",
+  "Solum could not take all its texts out of the sheet, so {name} is still here. Delete them in the sheet, and then remove it again.": "Solum がシートに書いた文章をすべて消せなかったため、{name} をまだ外していません。シートで文章を直接削除してから、もう一度外してください。",
   "The sheet does not say yet that this task is over. {name} can still take it there or go on with it.": "このタスクが終わったことを、まだシートに書けていません。{name} がシートから受け取ったり、作業を続けたりする可能性があります。",
   "In the sheet, its texts stay until you clear them there.": "シートにある文章は、別に消すまで残ります。",
   "The script is busy with another request.": "スクリプトは別のリクエストを処理中です。",
