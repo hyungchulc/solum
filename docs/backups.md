@@ -1,6 +1,6 @@
 # Backup and restore
 
-Settings, Advanced, Backups. Solum does not send a backup anywhere. It is not encrypted, so treat it like the workspace itself.
+Settings, Advanced, Backups. Solum does not send a backup anywhere. Unless you [encrypt your backups](#encrypted-backups), treat them like the workspace itself: anyone who can open the folder can read them.
 
 ## What is in a backup
 
@@ -21,9 +21,56 @@ A file that the database lists and the disk does not have, and a link inside one
 
 When the folder is not there, such as on a disk that is not connected, no backup is made and the job fails. Solum tells you so.
 
+## Encrypted backups
+
+"Encrypt new backups" asks for a passphrase of at least 12 characters, twice. Nobody can recover it, and Solum does not keep it. Without it, the backups that are made with it are lost.
+
+- **Only new backups change.** Backups without encryption stay readable for everyone, also when you turn this on, and stay restorable. Encrypted ones keep the passphrase that they were made with, also when you set another one or turn this off. Delete old ones yourself if they should not be readable.
+- **The schedule asks for nothing.** The passphrase opens a key, and the key opens the backups. The workspace has the public half of the key, which can only lock, and the secret half only in the form that needs the passphrase. That form is in every backup too, so a backup and its passphrase are all that you need.
+- **Restoring asks for the passphrase** before you restart. A wrong one changes nothing. Solum then checks and decrypts everything into the workspace, where nothing is encrypted, so the restart needs no passphrase and none is kept for it. Cancelling the restore removes that copy.
+- **After a restore**, new backups are encrypted as they were in this workspace before, or not. A workspace where you never chose, such as on a new computer, goes on with the passphrase of the encrypted backup that you restored.
+
+### What is in one
+
+| File | What it is |
+| --- | --- |
+| `manifest.json` | Not encrypted: the date, a random id of the workspace, whether the schedule made it, whether it is complete, and the size and SHA-256 of the encrypted files |
+| `key.age` | The key, encrypted with the passphrase |
+| `contents.age` | The manifest of a usual backup, encrypted with the key, and which file has which number |
+| `files/1.age`, `files/2.age`, … | The database, uploads, recordings and memory, each encrypted with the key |
+
+So whoever has the folder sees how many files there are, how big each one is and when the backup was made. They see no names, no text and no counts of records.
+
+While Solum makes one, nothing readable gets into the folder for backups, not even for a moment. SQLite can only copy the database into a file, so that copy is in the workspace (`.backup-copy-…`, mode 600) until it is encrypted. What a crash leaves of it goes at the next start. In the folder for backups a crash can leave a hidden folder that ends in `.partial`. It is no backup, and you can delete it. One from before you turned encryption on is readable. A plain backup that is being made while you turn encryption on is thrown away. The schedule then makes it again with encryption, and the app asks you to try again.
+
+### What can be checked without the passphrase
+
+"Check", and the check before older backups are removed, tell that every encrypted file is there and as it was when it was made. A damaged backup is found this way, never counts as a good one and is never removed. The database was checked right before it was encrypted.
+
+Every encrypted file must also have the form that a passphrase, or that key, can open: the header, its size, and for `key.age` the exact length. A restore reads the key and the list of files through the same check, before it tries the passphrase, so a backup that it would refuse there never counts as a good one either. Before every backup, Solum checks that the key in the workspace is still the one that your passphrase had opened when you set it, and makes no backup otherwise.
+
+Some things show only with the passphrase. What is encrypted in a file proves itself only when it is opened, so without it nobody sees when somebody has changed encrypted bytes and also the sizes and sums in `manifest.json`, which anyone with the folder can write. Such a backup counts as a good one until you restore it, and then it is refused. Damage by a disk or a copy does not look like this, because the sums do not fit then.
+
+The checks also cannot tell whether you still know the passphrase, or whether somebody made the whole backup anew. Only a restore shows that. It compares what anyone can read with what only the key can tell. An old backup whose passphrase you have forgotten counts as a good one, because Solum cannot know.
+
+### Opening one without Solum
+
+The files are in the format of [age](https://age-encryption.org), version 1. With `age` (or `rage`) and `jq`, in the folder of the backup:
+
+```sh
+age -d -o ../key.txt key.age            # asks for the passphrase
+age -d -i ../key.txt contents.age | jq -r '.files[] | [.stored, .path] | @tsv' |
+while IFS="$(printf '\t')" read -r stored path; do
+  mkdir -p "../restored/$(dirname "$path")"
+  age -d -i ../key.txt -o "../restored/$path" "$stored"
+done
+```
+
+Do this only with a backup of your own, because the paths come from it. `key.txt` opens every backup that was made with this passphrase, so delete it afterwards.
+
 ## Restoring
 
-1. Choose a backup and confirm. Solum checks every file and puts a copy into the workspace. A backup that is damaged, was changed, or is from a newer version is refused.
+1. Choose a backup and confirm, with its passphrase if it is encrypted. Solum checks every file and puts a copy into the workspace. A backup that is damaged, was changed, or is from a newer version is refused.
 2. Close agents that use `solum-mcp`, and restart Solum. While another program has the workspace open, nothing is changed, and the next start tries again.
 3. The workspace from before is moved into `before-restore-…` in the workspace. Solum never deletes it. To go back, stop Solum and move its content back.
 
@@ -37,7 +84,7 @@ Some things are changed on purpose:
 - **Memory folders elsewhere** are connected only when this workspace already had the same folder connected.
 - **Chats go to no Memory Forest** until you set that up again under Memory.
 - **Jobs** are on only when they were on in this workspace too.
-- **The folder for backups** stays the one that is set now.
+- **The folder for backups** stays the one that is set now. So does their [encryption](#encrypted-backups).
 
 An app window that was open before the restore gets no answer for what it still shows (409) until it is refreshed.
 
