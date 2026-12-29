@@ -69,3 +69,20 @@ The preflight deliberately rejects missing or ambiguous compile-time signing pin
 The current local build stages runtime, daemon and speech resources but **not** the independently signed capture helper or capture-runtime identity; do not simply copy the Swift helper into an ad-hoc-signed package. The helper's existing flag and inherited pipes alone are not a native-host authority. Before staging, the signing pipeline must arrange the nested code IDs/signatures (including app-owned runtime and sealed JS), and the helper must reject a direct/forged launch before any capture/AX operation by verifying its actual host-bound private grant and parent chain. The existing standalone synthetic target is not that helper and must stay unshipped. Actual signed package/TCC testing remains a prerequisite, not a claimed result.
 
 The local release builder now performs a pure capture profile/staging preflight. It verifies the exact pin shape and plans only the declared Swift product, fixed nested paths/identifiers and signing order: Node at `Contents/Resources/runtime/bin/node` and helper at `Contents/Helpers/solum-native-capture`, followed by the enclosing `dev.solum.app`. A selected capture signing profile currently **stops the builder before any commands or staging**; this intentionally prevents shipping a signed but unauthenticated helper. Ordinary no-capture packages are unchanged. Once helper-side parent/grant authentication is independently accepted, build the dependency-free exact product in owned scratch, verify canonical thin Mach-O architecture/bytes, stage with no symlinks and no test fixture, sign only with explicitly selected local or production identity (not discovery by display-name substring), sign the sealed outer bundle last, and independently verify the exact no-network Security.framework requirements and final staged-copy manifest before packaging. No positive test on a real Apple Development identity, private-key signing, actual helper launch or TCC permission has been performed. A local Apple Development build is not a distribution/notarization replacement; Apple may attribute TCC differently between signing profiles, so actual explicit permission canary remains mandatory.
+
+### Helper-side containment and future v2 transport
+
+The `--owned-capture-v1` production entry has been removed; the separately built
+synthetic fixture retains the v1 codec for existing daemon regression tests.
+`--owned-capture-v2` currently returns even if a pinned, signed direct parent
+is verified. It creates no capture source or permission/metadata request.
+This is intentional: the proposed native Rust host must directly launch and
+retain the exact helper child on an anonymous AF_UNIX stream (fd 3), independently
+verify child identity and issue the explicit, fresh native user grant after
+mutual verification. The generic Node stdio parent cannot satisfy this stronger
+contract. See [the helper contract](../native/macos-capture/README.md#production-helper-containment-and-future-authenticated-session)
+for compile-time Developer ID versus separate Apple Development pins, exact
+kernel peer identity and nonreplay session/acquisition receipts. No production
+transport activation, signing/TCC, screen capture or app permission has been
+proven by these source and synthetic tests. Do not stage/launch it as a product
+capture feature until the host and helper are integrated and qualified.
