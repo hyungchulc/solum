@@ -113,7 +113,9 @@ export class McpServers {
   }
 
   /** Starts or asks it once. When that fails it saves only what it should `keep`. Every tool is off at first. */
-  async add({ name, url: address, command: line, secrets = {}, keep }: NewMcpServer, signal?: AbortSignal): Promise<McpServerInfo> {
+  async add({ name, url: address, command: line, secrets: given = {}, keep }: NewMcpServer, signal?: AbortSignal): Promise<McpServerInfo> {
+    // A header goes without the space around it, so it is kept like that too. A program gets exactly what was written.
+    const secrets = address === undefined ? given : Object.fromEntries(Object.entries(given).map(([key, value]) => [key, value.trim()]));
     const title = cleanName(name);
     if ((address === undefined) === (line === undefined)) throw new TypeError("Give either url or command.");
     const url = address === undefined ? undefined : parseMcpEndpoint(address), command = line === undefined ? undefined : splitCommand(line);

@@ -57,9 +57,9 @@ export interface McpSession {
 /** A shorter one is in many texts by chance, so it could not be taken out of what a server says. */
 export const SHORTEST_SECRET = 6;
 
-/** What a server must not repeat: the whole value, the token after a word like Bearer, and the password in an address. */
+/** What a server must not repeat: the whole value, also without the space around it, the token after a word like Bearer, and the password in an address. */
 export function secretParts(secret: string): string[] {
-  const parts = [secret], token = /^(?:bearer|basic|token|key|api-?key)\s+(\S+)$/i.exec(secret.trim())?.[1];
+  const parts = [secret, secret.trim()], token = /^(?:bearer|basic|token|key|api-?key)\s+(\S+)$/i.exec(secret.trim())?.[1];
   if (token) parts.push(token);
   const password = URL.canParse(secret) ? new URL(secret).password : "";
   if (password) parts.push(password);

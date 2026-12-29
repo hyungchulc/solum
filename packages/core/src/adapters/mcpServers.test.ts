@@ -37,9 +37,11 @@ function program(extra = "") {
 }
 function isRunning() {
   const pid = readFileSync(join(dir, "pid"), "utf8");
-  try { process.kill(Number(pid), 0); } catch { return false; }
-  // Ended, and only kept because nothing in the container asks for its result.
-  return process.platform !== "linux" || !/^State:\s*Z/m.test(readFileSync(`/proc/${pid}/status`, "utf8"));
+  try {
+    process.kill(Number(pid), 0);
+    // Ended, and only kept because nothing in the container asks for its result.
+    return process.platform !== "linux" || !/^State:\s*Z/m.test(readFileSync(`/proc/${pid}/status`, "utf8"));
+  } catch { return false; }
 }
 
 describe("splitCommand", () => {
@@ -170,6 +172,7 @@ describe("programs", () => {
 });
 
 it("sends a token only over https or to this computer, and to no other address", async () => {
+  for (const Authorization of ["  qa42x  ", "\tBearer  qa42x ", "    "]) await expect(servers.add({ name: "a", url: "https://example.test/mcp", secrets: { Authorization } })).rejects.toThrow(/at least 6 characters|NAME=value/);
   await expect(servers.add({ name: "a", url: "http://example.test/mcp", secrets: { Authorization: "Bearer made-up" } })).rejects.toThrow("https");
   const seen: (string | undefined)[] = [];
   const server = http.createServer((req, res) => {
@@ -186,7 +189,8 @@ it("sends a token only over https or to this computer, and to no other address",
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   try {
     const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/mcp`;
-    const { id } = await servers.add({ name: "a", url, secrets: { Authorization: "Bearer made-up" } });
+    const { id } = await servers.add({ name: "a", url, secrets: { Authorization: "  Bearer made-up " } });
+    await expect(servers.add({ name: "a", url, secrets: { Authorization: "Bearer made-up" } })).rejects.toThrow("in the list already");
     const session = await servers.open(id);
     expect(await session.call("look", {})).toEqual({ text: '{"ok":1}', failed: false });
     session.close();
@@ -243,12 +247,14 @@ describe("a secret that the server repeats", () => {
     const { id } = await servers.add({ name: "a", command: program(), secrets: { KEY } }), session = await servers.open(id);
     expect((await session.call("look", { at: `${KEY} pass/word pass%2Fword` })).text).toBe("saw [secret] [secret] [secret]\n[image]");
     session.close();
+    await servers.add({ name: "space", command: program(), secrets: { KEY: "  exactly so " } });
+    expect(JSON.parse(readFileSync(join(dir, "env.json"), "utf8")).KEY).toBe("  exactly so ");
     program(`console.error(process.env.KEY.repeat(40)); process.exit(1);`);
     const { check } = (await servers.refresh(id))!;
     expect(check.error).toMatch(/^\S*(\[secret\])+$/);
     none(everything(check)); expect(check.error).not.toMatch(/pass|word|db\.test/);
     // One that could not be found again is not taken, and neither is a part of one.
-    for (const KEY of ["qa42x", "Bearer qa42x", "postgres://me:pw@db.test/x"]) await expect(servers.add({ name: "b", command: program(), secrets: { KEY } })).rejects.toThrow("at least 6 characters");
+    for (const KEY of ["qa42x", "  qa42x  ", "Bearer qa42x", " Bearer   qa42x ", "postgres://me:pw@db.test/x"]) await expect(servers.add({ name: "b", command: program(), secrets: { KEY } })).rejects.toThrow("at least 6 characters");
     expect((await servers.add({ name: "b", command: program(), secrets: { KEY: "qa42xy" } })).secrets).toEqual(["KEY"]);
   });
 });
