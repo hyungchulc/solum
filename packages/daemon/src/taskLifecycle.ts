@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import {
-  TaskAdmissions, TaskDispatch, taskAdmissionProposal, taskModelAdapter, taskModelPayload, workspaceKey,
+  TaskAdmissions, TaskDispatch, installTaskLifecycleSchema, taskAdmissionProposal, taskModelAdapter, taskModelPayload, workspaceKey,
   budgetStatus, getSettings, isSafeMode,
   type OneDb, type TaskAdmissionAuthority, type TaskPlan, type TaskRecipientGrant, type TaskPayloadIdentity,
   type TaskModelApproval,
@@ -8,18 +8,6 @@ import {
 import { HttpError } from "./refuse.js";
 
 const hash = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
-const SCHEMA = `
-CREATE TABLE IF NOT EXISTS task_api_starts (
-  run_id TEXT PRIMARY KEY, workspace TEXT NOT NULL, state TEXT NOT NULL CHECK (state IN ('running','finished','uncertain')),
-  reserved_cost INTEGER NOT NULL, started_at TEXT NOT NULL
-);
-CREATE TABLE IF NOT EXISTS task_api_tokens (
-  run_id TEXT NOT NULL, model TEXT NOT NULL, reserved_tokens INTEGER NOT NULL, PRIMARY KEY(run_id,model)
-);
-CREATE TABLE IF NOT EXISTS task_api_policy (singleton INTEGER PRIMARY KEY CHECK(singleton=1), revision INTEGER NOT NULL);
-INSERT OR IGNORE INTO task_api_policy VALUES(1,0);
-`;
-const SETTINGS = "(key LIKE 'models.%' OR key LIKE 'privacy.%' OR key LIKE 'usage.%')";
 const MAX_CONCURRENT = 4;
 const MAX_PROVIDER_WORKERS = 2;
 const strings = (raw: unknown): string[] => {
@@ -68,13 +56,7 @@ export class TaskLifecycle {
   constructor(private readonly db:OneDb, private readonly adapter = taskModelAdapter) {
     this.admissions = new TaskAdmissions(db);
     this.dispatch = new TaskDispatch(db);
-    db.sqlite.exec(SCHEMA);
-    for(const action of ["INSERT","UPDATE","DELETE"]) {
-      const condition=action==="INSERT"?SETTINGS.replaceAll("key","NEW.key"):action==="DELETE"?SETTINGS.replaceAll("key","OLD.key"):
-        "OLD.value<>NEW.value AND "+SETTINGS.replaceAll("key","NEW.key");
-      db.sqlite.exec(`CREATE TRIGGER IF NOT EXISTS task_api_policy_${action.toLowerCase()} AFTER ${action} ON settings WHEN ${condition}
-        BEGIN UPDATE task_api_policy SET revision=revision+1 WHERE singleton=1; END;`);
-    }
+    installTaskLifecycleSchema(db);
   }
   private requireOpen() {
     if(this.closing) throw new HttpError(409,"Task execution is closing.");
