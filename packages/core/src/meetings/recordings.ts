@@ -3,6 +3,7 @@ import { closeSync, existsSync, fstatSync, fsyncSync, ftruncateSync, mkdirSync, 
 import { dirname, join } from "node:path";
 import { enrollMeetingCompletion } from "./meetingCompletion.js";
 import type { OneDb } from "../db/oneDb.js";
+import { workspaceKey } from "../db/workspaceKey.js";
 import { told } from "../texts.js";
 import type { OneDbRecord } from "../types.js";
 
@@ -101,6 +102,35 @@ export class Recordings {
   start(title: string, now = new Date(), lease = randomBytes(18).toString("base64url")): { record: OneDbRecord; lease: string } {
     if (!LEASE.test(lease)) throw new TypeError("lease must be 20 to 80 letters and digits.");
     return this.db.transaction(() => this.begin(title, now, lease));
+  }
+
+  /** Trusted native automatic capture never adopts or finalizes an existing (even abandoned) manual recording. */
+  startNative(title: string, expectedWorkspace: string, preflight: () => boolean, now = new Date(), lease = randomBytes(18).toString("base64url")): { record: OneDbRecord; lease: string } {
+    if (!LEASE.test(lease)) throw new TypeError("Invalid native recording lease.");
+    return this.db.transaction(() => {
+      if (workspaceKey(this.db) !== expectedWorkspace || this.row() || !preflight()) throw new Error("Native recording no longer allowed.");
+      return this.begin(title, now, lease);
+    });
+  }
+
+  nativeOwner(lease: string, expectedWorkspace: string): boolean {
+    return workspaceKey(this.db) === expectedWorkspace && this.row()?.lease === lease;
+  }
+
+  /** Recheck the exact workspace, lease and native admission under the write lock. */
+  addNative(lease: string, expectedWorkspace: string, offset: number, audio: Uint8Array, preflight: () => boolean, now = new Date()): { bytes: number } {
+    return this.db.transaction(() => {
+      if (!this.nativeOwner(lease, expectedWorkspace) || !preflight()) throw new Error("Native recording no longer allowed.");
+      return this.put(lease, offset, audio, now);
+    });
+  }
+
+  /** A restored workspace or another owner's recording must not be finished by an old native callback. */
+  finishNative(lease: string, expectedWorkspace: string, now = new Date()): OneDbRecord | null {
+    return this.db.transaction(() => {
+      if (!this.nativeOwner(lease, expectedWorkspace)) throw new Error("Native recording ownership changed.");
+      return this.finish(now);
+    });
   }
 
   private begin(title: string, now: Date, lease: string): { record: OneDbRecord; lease: string } {
