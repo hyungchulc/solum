@@ -6,7 +6,7 @@ import path from "node:path";
 import { pipeline } from "node:stream/promises";
 import {
   applyRestore, assertNoExchange, cancelRestore, CONNECTED_DIRS_KEY, createBackup, listBackups, PLUGIN_DIRS_KEY, clearStaging, prepareRestore, restoreStatus, verifyBackup,
-  answerChat, answerChatFromWeb, answerFromRecords, CAPTION_LIMITS, captureWindow, CONTEXT_LINES, linesAround, assertExecutionAllowed, AUTO_MODEL, budgetStatus, CaptureStorage, ChannelError, ChannelRuntime, checkMcpServer,
+  answerChat, answerChatFromWeb, answerFromRecords, CAPTION_LIMITS, CONTEXT_LINES, assertExecutionAllowed, AUTO_MODEL, budgetStatus, CaptureStorage, ChannelError, ChannelRuntime, checkMcpServer,
   checkSignIn, Conversations,
   detectAvailableModels, embedOnDevice, evaluateExecutionGate, generateGrokBotMcpConfig, getDefaultAgentServices,
   getDefaultChannelAdapters, getSettings, Harness, inEnglish, isDashboardRequest, isDay, isPluginKind, LANGUAGES, LOCAL_MODEL, mediaType, MemoryHub, migrateRepriseExport, MODEL_TASKS,
@@ -16,7 +16,7 @@ import {
   textOf, updateSettings, UsageLog, validateSettingsPatch, VectorIndex, withText, type AnswerMessage, type AttachmentMeta, type ChatRequest, type EarlierMessage, type ExclusionRules, type Language,
   type ExecutionGateRequest,
   type MemorySystemKind, type ModelProviderInfo, type ProtectedActionType, type SettingsPatch, type SolumSettings, type SolumText,
-  type LinesPlace, type UpdateRecordInput,
+  type UpdateRecordInput,
 } from "@solum/core";
 import { handleMcpRequest, mcpParseError } from "./mcp.js";
 import { diagnose } from "./doctor.js";
@@ -24,6 +24,7 @@ import { HttpError, refuse } from "./refuse.js";
 import { RepriseImport, type Migrate } from "./repriseImport.js";
 import { bringNotes, previewNotes, takeNotes } from "./noteTransfer.js";
 import { listPages, readPage, requireInstance, savePage } from "./memoryPages.js";
+import { timelineLines, timelineWindow } from "./timeline.js";
 import {
   asObject, InputError, MEMORY_LAYERS, optBoolean, optCount, optDate, optEnum, optString, optStrings,
   parseWidgets, PRIORITIES, RECORD_STATUSES, RECORD_TYPES, reqEnum, reqString, searchFilters, WRITE_MODES, type Input,
@@ -1121,19 +1122,8 @@ const ROUTES: Route[] = [
   route("POST", "/api/storage/clean", cleanStorage),
   route("POST", "/api/search", searchRecords),
   route("POST", "/api/search/ask", askRecords),
-  route("GET", "/api/timeline", ({ ctx, query }) => {
-    const [around, before, after] = (["around", "before", "after"] as const).map((key) => optDate(query, key)).map((date) => date && Date.parse(date));
-    const id = optString(query, "id") ?? "";
-    return captureWindow(ctx.db, typeof before === "number" ? { before: { at: before, id } } : typeof after === "number" ? { after: { at: after, id } }
-      : typeof around === "number" ? { around } : {});
-  }),
-  route("GET", "/api/timeline/lines", ({ ctx, query }) => {
-    const [at, until, from] = (["at", "until", "from"] as const).map((key) => optDate(query, key)).map((date) => (date === undefined ? undefined : Date.parse(date)));
-    const place = until ?? from;
-    if (place !== undefined) return linesAround(ctx.db, { [until === undefined ? "from" : "until"]: { at: place, id: reqString(query, "id") } } as LinesPlace);
-    if (at === undefined) throw new InputError("at is required.");
-    return linesAround(ctx.db, { at });
-  }),
+  route("GET", "/api/timeline", ({ ctx, query }) => timelineWindow(ctx, query)),
+  route("GET", "/api/timeline/lines", ({ ctx, query }) => timelineLines(ctx, query)),
   route("GET", "/api/searches", ({ ctx }) => ({ searches: new RecordSearch(ctx.db).history() })),
   route("DELETE", "/api/searches", ({ ctx }) => ({ forgotten: new RecordSearch(ctx.db).forget() })),
   route("GET", "/api/searches/:id", ({ ctx, params }) => found(new RecordSearch(ctx.db).reopen(params[0]!), "Search")),
