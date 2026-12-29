@@ -3,13 +3,11 @@ import { getSettings } from "../settings/settings.js";
 import type { ModelProviderInfo, TaskCategory } from "../types.js";
 import { Harness } from "./harness.js";
 import { AUTO_MODEL, generateAssistantReply, isDashboardRequest, LOCAL_MODEL, type AssistantReply, type AssistantRequest } from "./modelRouter.js";
+import { hitLimit, LimitLog, limitText, type HitLimit } from "./limits.js";
 import { askModel, canAsk, detectAvailableModels, ModelError, placeOf, type CallOptions, type ModelAnswer, type ModelRequest } from "./providers.js";
 import { SentLog, type SentPart, type SentUse } from "./sentLog.js";
 import { budgetStatus, UsageLog, type ModelCall } from "./usage.js";
 import { inEnglish, reasonOf, told, type SolumText } from "../texts.js";
-
-/** How long Auto leaves a model alone after it said that its limit is used up. */
-const LIMIT_PAUSE_MS = 15 * 60_000;
 
 export interface ChatRequest extends Omit<AssistantRequest, "system" | "effort"> {
   /** Ask only models that run on this computer. */
@@ -29,7 +27,7 @@ export interface Routing {
   /** Why the model that answered was picked. */
   reason: string;
   /** Models that were passed over or could not answer, in the order considered. */
-  skipped: { model: string; reason: string }[];
+  skipped: { model: string; reason: string; /** When it was at a limit: what its program said about that. */ limit?: HitLimit }[];
 }
 
 /** A guess from the words of the message. It only decides the order of models the user has already allowed. */
@@ -75,20 +73,21 @@ function candidates(db: OneDb, task: ModelTask, onDevice: boolean, models: Model
  * Why Auto must not ask a model now. Checked right before each attempt: while the model before it was at work, another request
  * can have used up the budget, and the user can have changed the settings.
  */
-function refusal(db: OneDb, id: string, task: ModelTask, onDevice: boolean, models: ModelProviderInfo[], now: Date): SolumText | undefined {
+function refusal(db: OneDb, id: string, task: ModelTask, onDevice: boolean, models: ModelProviderInfo[], now: Date): { reason: SolumText; limit?: HitLimit } | undefined {
   const { chosen, order } = listed(db, task, onDevice, models);
-  if (!chosen.includes(id) && !order.includes(id)) return { key: "It is no longer in your list." };
-  if (onDevice && !isOnDevice(id, models)) return { key: "It does not run on this computer." };
-  if (!models.some((model) => model.id === id && model.available)) return { key: "It is not available." };
+  if (!chosen.includes(id) && !order.includes(id)) return { reason: { key: "It is no longer in your list." } };
+  if (onDevice && !isOnDevice(id, models)) return { reason: { key: "It does not run on this computer." } };
+  if (!models.some((model) => model.id === id && model.available)) return { reason: { key: "It is not available." } };
   const budget = budgetStatus(db, now);
-  if (budget.usedUp && !isOnDevice(id, models)) return { key: "This month's budget of ${limit} is used up.", params: { limit: budget.limitUsd } };
+  if (budget.usedUp && !isOnDevice(id, models)) return { reason: { key: "This month's budget of ${limit} is used up.", params: { limit: budget.limitUsd } } };
   const limit = budget.models.find(({ model }) => model === id);
   if (limit?.usedUp) {
-    return { key: "Your limit for Auto of {limit} tokens a month for it is reached.", params: { limit: limit.limitTokens.toLocaleString("en-US") } };
+    return { reason: { key: "Your limit for Auto of {limit} tokens a month for it is reached.", params: { limit: limit.limitTokens.toLocaleString("en-US") } } };
   }
   const last = new UsageLog(db).lastOutcome(id);
-  if (getSettings(db).models.autoFallbackOnRateLimit && last?.status === "limit" && now.getTime() - Date.parse(last.at) < LIMIT_PAUSE_MS) {
-    return { key: "Its limit was used up a moment ago." };
+  // Only as long as the program itself said. Without a time, asking it is the only way to know. An answer in between ends it, too.
+  if (getSettings(db).models.autoFallbackOnRateLimit && last?.status === "limit" && last.limit?.resetsAt && last.limit.resetsAt > now.toISOString()) {
+    return { reason: limitText(last.limit), limit: last.limit };
   }
 }
 
@@ -118,7 +117,7 @@ export async function runRouted(
   { usedFor, about, modelId: wanted, onDevice, task, textLength, bare, run }: RoutedCall,
   { now = () => new Date() }: { now?: () => Date } = {},
 ): Promise<AssistantReply & { routing?: Routing }> {
-  const usage = new UsageLog(db), log = new SentLog(db, now);
+  const usage = new UsageLog(db), log = new SentLog(db, now), limits = new LimitLog(db);
   const harness = new Harness(db);
 
   const ask = async (modelId: string, reason: string) => {
@@ -135,9 +134,11 @@ export async function runRouted(
         sent.set(entry, undefined);
       } }).catch((error: unknown) => {
         if (error instanceof ModelError && error.unsent) unsent.add(entry);
+        if (error instanceof ModelError && error.limits) limits.save(modelId, error.limits, { answered: false, now: now() });
         throw error;
       });
       sent.set(entry, answer.searched);
+      limits.save(modelId, answer.limits ?? [], { answered: true, now: now() });
       return answer;
     };
     const record = (call: Pick<ModelCall, "status"> & Partial<ModelCall>) => {
@@ -162,7 +163,7 @@ export async function runRouted(
       return reply.modelUsed === LOCAL_MODEL ? reply : { ...reply, ...rules };
     } catch (error) {
       if (error instanceof ModelError) {
-        record({ status: error.kind === "limit" || error.kind === "stopped" ? error.kind : "error", error: error.message, ...rules });
+        record({ status: error.kind === "limit" || error.kind === "stopped" ? error.kind : "error", error: error.message, ...(error.kind === "limit" && { limit: hitLimit(error.limits) ?? {} }), ...rules });
       } else for (const entry of sent.keys()) log.end(entry, "error");
       throw error;
     }
@@ -178,14 +179,14 @@ export async function runRouted(
   const models = await detectAvailableModels();
   const skipped: Routing["skipped"] = [];
   const reasons: SolumText[] = [];
-  const skip = (model: string, reason: string | SolumText) => {
-    skipped.push({ model, reason: typeof reason === "string" ? reason : inEnglish(reason) });
+  const skip = (model: string, reason: string | SolumText, limit?: HitLimit) => {
+    skipped.push({ model, reason: typeof reason === "string" ? reason : inEnglish(reason), ...(limit && { limit }) });
     reasons.push({ key: "{name}: {reason}", params: { name: model, reason } });
   };
   for (const { id, reason } of candidates(db, task, onDevice === true, models)) {
     const refused = refusal(db, id, task, onDevice === true, models, now());
     if (refused) {
-      skip(id, refused);
+      skip(id, refused.reason, refused.limit);
       continue;
     }
     try {
@@ -194,7 +195,7 @@ export async function runRouted(
     } catch (error) {
       if (!(error instanceof ModelError) || error.kind === "stopped" || error.kind === "timeout") throw error;
       if (error.kind === "limit" && !getSettings(db).models.autoFallbackOnRateLimit) throw error;
-      skip(id, reasonOf(error));
+      skip(id, reasonOf(error), error.kind === "limit" ? hitLimit(error.limits) ?? {} : undefined);
     }
   }
   throw reasons.length ? told(ModelError, "No model in your Auto list could answer. {reasons}", { reasons })
