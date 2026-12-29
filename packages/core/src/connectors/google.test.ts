@@ -1,0 +1,343 @@
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { OneDb } from "../db/oneDb.js";
+import { Credentials } from "../security/credentials.js";
+import { CONNECTOR_CREDENTIALS_FOLDER, GoogleConnection, GoogleError, GoogleSignInNeeded, scopesToAsk } from "./google.js";
+import { clearRestoredConnectors } from "./connectorStore.js";
+import { CLIENT_ID, CLIENT_SECRET, FakeGoogle, visitCallback } from "./google.testServer.js";
+
+const GMAIL_READ = "https://www.googleapis.com/auth/gmail.readonly";
+
+let dir: string, db: OneDb, fake: FakeGoogle, credentials: Credentials, google: GoogleConnection;
+let clock = 1_780_000_000_000;
+const now = () => clock;
+
+const client = { clientId: CLIENT_ID, clientSecret: CLIENT_SECRET };
+const tokensOf = () => JSON.parse(credentials.get("google-tokens") ?? "null") as { access: string; refresh?: string; scopes: string[]; expiresAt?: number; renewAt?: number } | null;
+
+/** What the browser does: open the consent address, come back with a code for its PKCE challenge. */
+async function browserSignIn(start: { address?: string }, scopes?: string[]): Promise<{ redirect: string; state: string; code: string }> {
+  expect(start.address).toBeDefined();
+  const address = new URL(start.address!);
+  const redirect = address.searchParams.get("redirect_uri")!, state = address.searchParams.get("state")!;
+  const code = fake.grant(address.searchParams, scopes);
+  return { redirect, state, code };
+}
+
+async function signIn(scopes?: string[]): Promise<void> {
+  const start = await google.beginSignIn({ serviceId: "gmail" });
+  const { redirect, state, code } = await browserSignIn(start, scopes);
+  const back = await visitCallback(redirect, { state, code });
+  expect(back.status).toBe(200);
+  expect(back.text).toContain("You are signed in");
+  await google.settled();
+}
+
+beforeEach(async () => {
+  dir = mkdtempSync(join(tmpdir(), "solum-google-"));
+  db = new OneDb({ workspaceDir: dir });
+  fake = new FakeGoogle();
+  await fake.listen();
+  credentials = new Credentials(dir, CONNECTOR_CREDENTIALS_FOLDER);
+  google = new GoogleConnection(db, credentials, { endpoints: fake.endpoints, now });
+});
+
+afterEach(async () => {
+  await google.close();
+  await fake.close();
+  db.close();
+  rmSync(dir, { recursive: true, force: true });
+});
+
+describe("the Google account: the user's own client", () => {
+  it("saves the OAuth client in Credentials and never in the database", async () => {
+    await expect(google.saveClient({ clientId: " has a space " })).rejects.toThrow(/client ID/);
+    await expect(google.saveClient({ clientId: "x".repeat(2001) })).rejects.toThrow(/client ID/);
+    await expect(google.saveClient({ clientId: CLIENT_ID, clientSecret: "has a space" })).rejects.toThrow(/client secret/);
+    expect(google.client()).toBeUndefined();
+    expect(google.store.account("google")).toBeUndefined();
+
+    expect(await google.saveClient(client)).toEqual(client);
+    expect(google.client()).toEqual(client);
+    expect(google.store.account("google")).toMatchObject({ state: "configured" });
+    expect(JSON.parse(credentials.get("google-client")!)).toEqual(client);
+    const files = [db.dbPath, `${db.dbPath}-wal`].filter((path) => existsSync(path)).map((path) => readFileSync(path).toString("latin1")).join("");
+    expect(files.includes(CLIENT_SECRET)).toBe(false);
+    // The same client again changes nothing; a client without a secret is taken too.
+    await google.saveClient(client);
+    expect(google.store.account("google")?.state).toBe("configured");
+    await google.saveClient({ clientId: "123-other.apps.googleusercontent.com" });
+    expect(google.client()).toEqual({ clientId: "123-other.apps.googleusercontent.com" });
+  });
+
+  it("refuses a capability that this build does not build, and a sign-in before a client is saved", async () => {
+    await expect(google.beginSignIn({ serviceId: "gmail" })).rejects.toThrow(/client ID first/);
+    await google.saveClient(client);
+    await expect(google.beginSignIn({ serviceId: "gmail", capabilities: ["send"] })).rejects.toThrow(/Gmail send is not available in this build/);
+    await expect(google.beginSignIn({ serviceId: "gmail", capabilities: ["write"] })).rejects.toThrow(/Gmail write is not available in this build/);
+    await expect(google.beginSignIn({ serviceId: "drive" })).rejects.toThrow(/Google Drive read is not available in this build/);
+    await expect(google.beginSignIn({ serviceId: "keep" })).rejects.toThrow(/no service called keep/);
+    await expect(google.beginSignIn({ serviceId: "gmail", capabilities: [] })).rejects.toThrow(/at least one capability/);
+    expect(google.store.service("google", "gmail")?.state).toBe("discovered");
+  });
+});
+
+describe("the Google account: sign-in", () => {
+  beforeEach(async () => { await google.saveClient(client); });
+
+  it("asks Google with PKCE, a loopback redirect and only the Gmail read scope", async () => {
+    const start = await google.beginSignIn({ serviceId: "gmail" });
+    const address = new URL(start.address!);
+    expect(address.origin + address.pathname).toBe(`${fake.origin}/o/oauth2/v2/auth`);
+    const params = address.searchParams;
+    expect(params.get("client_id")).toBe(CLIENT_ID);
+    expect(params.get("response_type")).toBe("code");
+    expect(params.get("redirect_uri")).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/callback$/);
+    expect(params.get("scope")).toBe(`openid email ${GMAIL_READ}`);
+    expect(params.get("code_challenge_method")).toBe("S256");
+    expect(params.get("code_challenge")).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    expect(params.get("state")).toMatch(/^[A-Za-z0-9_-]{40,}$/);
+    expect(params.get("access_type")).toBe("offline");
+    expect(params.get("include_granted_scopes")).toBe("true");
+    expect(params.get("prompt")).toBe("consent");
+    // Never the broad scope that allows permanent deletion.
+    expect(params.get("scope")).not.toContain("mail.google.com");
+    expect(start.scopes).toEqual(["openid", "email", GMAIL_READ]);
+    expect(start.host).toBe(new URL(fake.origin).host);
+    expect(google.store.service("google", "gmail")?.state).toBe("configured");
+    google.cancel();
+    await google.settled();
+  });
+
+  it("finishes: tokens go to Credentials only, the account is authenticated and the service has the granted scope", async () => {
+    await signIn();
+    expect(google.store.account("google")).toMatchObject({ state: "authenticated", account: "owner@example.com" });
+    expect(google.store.service("google", "gmail")).toMatchObject({ state: "authenticated", scopes: [GMAIL_READ], enabled: { read: true, write: false, send: false } });
+    const tokens = tokensOf()!;
+    expect(tokens.access).toMatch(/^ya29\./);
+    expect(tokens.refresh).toMatch(/^1\/\/fake-refresh-/);
+    expect(tokens.scopes).toEqual(["openid", "email", GMAIL_READ]);
+    expect(tokens.expiresAt).toBe(clock + 3600 * 1000);
+    expect(tokens.renewAt).toBe(clock + 3600 * 1000 - 60_000);
+
+    const exchange = fake.requests.find((request) => request.url.pathname === "/token")!;
+    expect(exchange.form.get("grant_type")).toBe("authorization_code");
+    expect(exchange.form.get("redirect_uri")).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/callback$/);
+    expect(exchange.form.get("client_id")).toBe(CLIENT_ID);
+    expect(exchange.form.get("client_secret")).toBe(CLIENT_SECRET);
+    expect(exchange.form.get("code_verifier")).toMatch(/^[A-Za-z0-9_-]{40,}$/);
+    const userinfo = fake.requests.find((request) => request.url.pathname === "/userinfo")!;
+    expect(userinfo.auth).toBe(`Bearer ${tokens.access}`);
+
+    // Nothing of the tokens is in the database or its write-ahead log.
+    const files = [db.dbPath, `${db.dbPath}-wal`].filter((path) => existsSync(path)).map((path) => readFileSync(path).toString("latin1")).join("");
+    expect(files.includes(tokens.access)).toBe(false);
+    expect(files.includes(tokens.refresh!)).toBe(false);
+    expect(JSON.stringify(db.sqlite.prepare("SELECT * FROM connector_services").all())).not.toContain(tokens.access.slice(0, 20));
+  });
+
+  it("asks nothing at Google again when the scopes are already granted", async () => {
+    await signIn();
+    const before = fake.requests.length;
+    const again = await google.beginSignIn({ serviceId: "gmail" });
+    expect(again).toEqual({ scopes: [] });
+    expect(fake.requests.length).toBe(before);
+    expect(google.store.service("google", "gmail")?.state).toBe("authenticated");
+    expect(google.store.service("google", "gmail")?.enabled.read).toBe(true);
+  });
+
+  it("asks only for scopes that were not granted yet (incremental), keeping what was granted before", async () => {
+    // As if the account had signed in before with the identity scopes only.
+    credentials.add("google-tokens", JSON.stringify({ access: "ya29.earlier-access-token", refresh: "1//earlier-refresh-token", scopes: ["openid", "email"], expiresAt: clock + 3600_000, renewAt: clock + 3540_000 }));
+    expect(scopesToAsk(["openid", "email", GMAIL_READ], ["openid", "email"])).toEqual([GMAIL_READ]);
+    const start = await google.beginSignIn({ serviceId: "gmail" });
+    const address = new URL(start.address!);
+    expect(address.searchParams.get("scope")).toBe(GMAIL_READ);
+    expect(address.searchParams.get("include_granted_scopes")).toBe("true");
+    const { redirect, state, code } = await browserSignIn(start, ["openid", "email", GMAIL_READ]);
+    expect((await visitCallback(redirect, { state, code })).status).toBe(200);
+    await google.settled();
+    expect(google.store.service("google", "gmail")).toMatchObject({ state: "authenticated", scopes: [GMAIL_READ] });
+    expect(tokensOf()?.scopes).toEqual(["openid", "email", GMAIL_READ]);
+  });
+
+  it("ignores a callback with another state, and shows why a declined or broken sign-in did not finish", async () => {
+    const start = await google.beginSignIn({ serviceId: "gmail" });
+    const address = new URL(start.address!);
+    const redirect = address.searchParams.get("redirect_uri")!, state = address.searchParams.get("state")!;
+    const code = fake.grant(address.searchParams);
+
+    const wrong = await visitCallback(redirect, { state: "some-other-state", code });
+    expect(wrong.status).toBe(400);
+    expect(wrong.text).toContain("does not wait for this sign-in");
+    expect(google.store.service("google", "gmail")?.state).toBe("configured");
+
+    const declined = await visitCallback(redirect, { state, error: "access_denied" });
+    expect(declined.status).toBe(200);
+    expect(declined.text).toContain("did not work");
+    await google.settled();
+    expect(google.store.service("google", "gmail")).toMatchObject({ state: "error", lastError: "The sign-in was declined at Google." });
+    expect(google.store.account("google")?.state).toBe("configured");
+    expect(tokensOf()).toBeNull();
+
+    // A code that Google does not know: the exchange fails and the page says so.
+    const second = await google.beginSignIn({ serviceId: "gmail" });
+    const secondAddress = new URL(second.address!);
+    const failed = await visitCallback(secondAddress.searchParams.get("redirect_uri")!, { state: secondAddress.searchParams.get("state")!, code: "unknown-code" });
+    expect(failed.status).toBe(200);
+    expect(failed.text).toContain("did not work");
+    await google.settled();
+    expect(google.store.service("google", "gmail")?.state).toBe("error");
+    expect(google.store.service("google", "gmail")?.lastError).toMatch(/refused the sign-in/);
+    expect(tokensOf()).toBeNull();
+  });
+
+  it("ends a waiting sign-in when cancelled or when another one starts", async () => {
+    const first = new URL((await google.beginSignIn({ serviceId: "gmail" })).address!);
+    expect(google.cancel()).toBe(true);
+    expect(google.cancel()).toBe(false);
+    await google.settled();
+    await expect(visitCallback(first.searchParams.get("redirect_uri")!, { state: first.searchParams.get("state")!, code: "x" })).rejects.toThrow();
+
+    await google.beginSignIn({ serviceId: "gmail" });
+    const third = await google.beginSignIn({ serviceId: "gmail" });
+    expect(third.address).toBeDefined();
+    google.cancel();
+    await google.settled();
+    expect(google.store.service("google", "gmail")?.state).toBe("configured");
+  });
+
+  it("lets only one of two beginnings wait for the browser", async () => {
+    const both = await Promise.allSettled([google.beginSignIn({ serviceId: "gmail" }), google.beginSignIn({ serviceId: "gmail" })]);
+    expect(both.filter((result) => result.status === "fulfilled")).toHaveLength(1);
+    const rejected = both.find((result) => result.status === "rejected") as PromiseRejectedResult;
+    expect(String(rejected.reason)).toMatch(/sign-in was ended/);
+    google.cancel();
+    await google.settled();
+  });
+});
+
+describe("the Google account: tokens, renewal and disconnect", () => {
+  beforeEach(async () => {
+    await google.saveClient(client);
+    await signIn();
+  });
+
+  it("hands out the access token while it is good, and renews it with the refresh token when due", async () => {
+    const first = tokensOf()!;
+    expect(await google.accessToken()).toBe(first.access);
+    expect(fake.requests.filter((request) => request.form.get("grant_type") === "refresh_token")).toHaveLength(0);
+
+    clock += 3600 * 1000 - 30_000;
+    const renewed = await google.accessToken();
+    expect(renewed).not.toBe(first.access);
+    const calls = fake.requests.filter((request) => request.form.get("grant_type") === "refresh_token");
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.form.get("refresh_token")).toBe(first.refresh);
+    expect(calls[0]!.form.get("client_id")).toBe(CLIENT_ID);
+    expect(calls[0]!.form.get("client_secret")).toBe(CLIENT_SECRET);
+    expect(tokensOf()).toMatchObject({ access: renewed, refresh: first.refresh });
+    expect(tokensOf()!.renewAt).toBe(clock + 3600 * 1000 - 60_000);
+  });
+
+  it("keeps the refresh token that Google sends anew, and keeps the old one when Google sends none", async () => {
+    const first = tokensOf()!;
+    fake.rotateRefresh = true;
+    clock += 3600 * 1000;
+    await google.accessToken();
+    const rotated = tokensOf()!;
+    expect(rotated.refresh).not.toBe(first.refresh);
+    expect(rotated.refresh).toMatch(/^1\/\/fake-refresh-/);
+    expect(rotated.access).not.toBe(first.access);
+  });
+
+  it("ends the sign-in when Google refuses the renewal for good", async () => {
+    fake.refreshFailure = "invalid_grant";
+    clock += 3600 * 1000;
+    await expect(google.accessToken()).rejects.toThrow(GoogleSignInNeeded);
+    expect(tokensOf()).toBeNull();
+    expect(google.store.account("google")).toMatchObject({ state: "needs_reauth", lastError: expect.stringMatching(/invalid_grant/) });
+    expect(google.store.service("google", "gmail")).toMatchObject({ state: "needs_reauth" });
+    await expect(google.accessToken()).rejects.toThrow(/not connected/i);
+  });
+
+  it("keeps the tokens and the state when the renewal only could not be reached for now", async () => {
+    fake.refreshFailure = "temporarily_unavailable";
+    fake.refreshStatus = 503;
+    const before = tokensOf()!;
+    clock += 3600 * 1000;
+    await expect(google.accessToken()).rejects.toThrow(/temporarily_unavailable|HTTP 503/);
+    expect(tokensOf()).toEqual(before);
+    expect(google.store.account("google")?.state).toBe("authenticated");
+  });
+
+  it("revokes the tokens at Google on disconnect, deletes them here, and clears the row", async () => {
+    const tokens = tokensOf()!;
+    const result = await google.disconnect();
+    expect(result).toEqual({ revoked: true });
+    expect(fake.revoked.sort()).toEqual([tokens.access, tokens.refresh!].sort());
+    expect(tokensOf()).toBeNull();
+    expect(google.store.account("google")?.state).toBe("revoked");
+    expect(google.store.service("google", "gmail")).toMatchObject({ state: "revoked", scopes: [], enabled: { read: false, write: false, send: false } });
+    expect(await google.disconnect()).toEqual({ revoked: false });
+    await expect(google.accessToken()).rejects.toThrow(/not connected/i);
+  });
+
+  it("still forgets the tokens here when Google does not confirm the revocation", async () => {
+    fake.revokeStatus = 400;
+    const result = await google.disconnect();
+    expect(result).toEqual({ revoked: false });
+    expect(tokensOf()).toBeNull();
+    expect(google.store.account("google")?.state).toBe("revoked");
+  });
+
+  it("ends the connection made with the old client when the user saves another one", async () => {
+    const tokens = tokensOf()!;
+    await google.saveClient({ clientId: "999-other.apps.googleusercontent.com", clientSecret: "GOCSPX-other-secret" });
+    expect(fake.revoked.sort()).toEqual([tokens.access, tokens.refresh!].sort());
+    expect(tokensOf()).toBeNull();
+    expect(google.store.account("google")).toMatchObject({ state: "configured" });
+    expect(google.store.service("google", "gmail")?.state).toBe("revoked");
+  });
+
+  it("drops a renewal that arrives after the user disconnected", async () => {
+    const before = tokensOf()!;
+    clock += 3600 * 1000;
+    const outcome = expect(google.accessToken()).rejects.toThrow(GoogleSignInNeeded);
+    await google.disconnect();
+    await outcome;
+    expect(tokensOf()).toBeNull();
+    expect(google.store.account("google")?.state).toBe("revoked");
+    expect(fake.revoked).toContain(before.refresh!);
+  });
+
+  it("starts over after a restore: with no token on this computer, the connect asks Google again", async () => {
+    clearRestoredConnectors(db.sqlite);
+    credentials.delete("google-tokens");
+    expect(google.store.account("google")).toBeUndefined();
+    expect(google.store.service("google", "gmail")?.state).toBe("discovered");
+    await signIn();
+    expect(google.store.account("google")?.state).toBe("authenticated");
+    expect(google.store.service("google", "gmail")?.state).toBe("authenticated");
+  });
+
+  it("reuses a grant that is still on this computer after a restore", async () => {
+    clearRestoredConnectors(db.sqlite);
+    const before = fake.requests.length;
+    const again = await google.beginSignIn({ serviceId: "gmail" });
+    expect(again).toEqual({ scopes: [] });
+    expect(fake.requests.length).toBe(before);
+    expect(google.store.service("google", "gmail")?.state).toBe("authenticated");
+  });
+
+  it("connects again after a disconnect", async () => {
+    await google.disconnect();
+    await expect(google.accessToken()).rejects.toBeInstanceOf(GoogleSignInNeeded);
+    await signIn();
+    expect(google.store.account("google")?.state).toBe("authenticated");
+    expect(google.store.service("google", "gmail")?.state).toBe("authenticated");
+    expect(tokensOf()?.scopes).toContain(GMAIL_READ);
+  });
+});
