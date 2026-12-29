@@ -200,7 +200,8 @@ it('goes back to the default once the user has seen what goes, and lets a run be
   await waitFor(() => expect(region.getByRole('switch', { name: 'Run Propose highlights' }).getAttribute('aria-checked')).toBe('false'))
   fireEvent.click(region.getByRole('button', { name: 'Stop' }))
   await waitFor(() => expect(within(card('Kind words')).getByText('Stopped')).toBeTruthy(), { timeout: 5000 })
-  expect(data.runs[0]).toMatchObject({ status: 'stopped', steps: 4 })
+  // The list of all runs is read on its own.
+  await waitFor(() => expect(data.runs[0]).toMatchObject({ status: 'stopped', steps: 4 }), { timeout: 5000 })
 
   fireEvent.click(region.getByRole('button', { name: 'Back to the default' }))
   const dialog = within(await screen.findByRole('dialog', { name: 'Back to the default' }))
