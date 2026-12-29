@@ -54,6 +54,7 @@ import { inboxForestToolsOf } from "./forestInbox.js";
 import { connectionGrantsStatus, connectionToolsOf, disableConnectionGrant, enableConnectionGrant, grantConnection, revokeAllConnectionGrants, revokeConnectionGrant, revokeConnectionsOfInboxAgent } from "./connectionGrants.js";
 import { acceptCliBypass, cliBypassAudit, cliPermissionStatus, probeCliPermissions, revokeCliBypass, setCliPreset } from "./cliPermissions.js";
 import { connectGoogleService, disconnectGoogle, listConnectors, saveGoogleClient, setGoogleServiceCapability } from "./connectors.js";
+import { forgetAllPickedDriveFiles, forgetPickedDriveFile, listPickedDriveFiles, pickDriveFile } from "./drivePicker.js";
 import { clearTaskRouting, listTaskRoutingAudit, planTaskRouting, readTaskRouting, setTaskRouting } from "./taskRouting.js";
 import { getDashboardLayout, getSidebarLayout, putDashboardLayout, putSidebarLayout, resetDashboardLayout, resetSidebarLayout } from "./layoutRoutes.js";
 import { timelineLines, timelineWindow } from "./timeline.js";
@@ -2403,6 +2404,11 @@ const ROUTES: Route[] = [
   route("POST", "/api/connectors/google/connect", connectGoogleService),
   route("POST", "/api/connectors/google/disconnect", disconnectGoogle),
   route("POST", "/api/connectors/google/services/:serviceId/capabilities", setGoogleServiceCapability),
+  // Google Drive Picker picked files (#521, slice 3h): the files the user explicitly picked, their record and removal.
+  route("GET", "/api/connectors/google/drive/picked", listPickedDriveFiles),
+  route("POST", "/api/connectors/google/drive/picked", pickDriveFile),
+  route("DELETE", "/api/connectors/google/drive/picked/:fileId", forgetPickedDriveFile),
+  route("DELETE", "/api/connectors/google/drive/picked", forgetAllPickedDriveFiles),
   // Workspace layouts (#518 sidebar, #519 dashboard): the stored layout of this workspace, its save and its reset.
   route("GET", "/api/layouts/sidebar", getSidebarLayout), route("PUT", "/api/layouts/sidebar", putSidebarLayout), route("DELETE", "/api/layouts/sidebar", resetSidebarLayout),
   route("GET", "/api/layouts/dashboard", getDashboardLayout), route("PUT", "/api/layouts/dashboard", putDashboardLayout), route("DELETE", "/api/layouts/dashboard", resetDashboardLayout),

@@ -22,6 +22,7 @@ import { MemoryHub } from "../memory/memoryHub.js";
 import { ForestReadGrants } from "../memory/forestGrants.js";
 import { ForestProposals } from "../memory/forestProposals.js";
 import { ConnectorStore } from "../connectors/connectorStore.js";
+import { PickedDriveFiles } from "../connectors/pickedDriveFiles.js";
 import { ConnectionGrants } from "../connectors/connectionGrants.js";
 import { CliPermissionStore } from "../models/cliPermissionStore.js";
 import { VectorIndex } from "../memory/vectors.js";
@@ -81,6 +82,7 @@ async function everything() {
   void new ForestReadGrants(db);
   void new ForestProposals(db);
   void new ConnectorStore(db);
+  void new PickedDriveFiles(db);
   void new ConnectionGrants(db);
   void new CliPermissionStore(db);
   void new TaskRoutingStore(db);

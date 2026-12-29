@@ -5,6 +5,7 @@ import type { OneDb } from "../db/oneDb.js";
 import { Credentials } from "../security/credentials.js";
 import { getSettings } from "../settings/settings.js";
 import { ConnectorStore } from "./connectorStore.js";
+import { PickedDriveFiles } from "./pickedDriveFiles.js";
 import {
   CONNECTOR_CAPABILITIES, connectorDefinition, connectorService, isCapabilityAvailable, scopeStringsFor, serviceScopeStrings, type ConnectorCapability,
 } from "./registry.js";
@@ -334,13 +335,18 @@ export class GoogleConnection {
     return current.access;
   }
 
-  /** Forgets the sign-in everywhere and tells Google to end the tokens. `revoked` is false when Google did not say that it ended them. */
+  /**
+   * Forgets the sign-in everywhere and tells Google to end the tokens. `revoked` is false when Google did not say
+   * that it ended them. The files picked in the Google Drive Picker go with the connection: Google ends the
+   * `drive.file` grant then anyway, so their ids mean nothing here afterwards.
+   */
   async disconnect(): Promise<{ revoked: boolean }> {
     this.cancel();
     this.epoch++;
     const kept = this.kept(), client = this.client();
     this.credentials.delete(TOKEN_FILE);
     this.store.markRevoked("google");
+    try { new PickedDriveFiles(this.db).clear(); } catch { /* The sign-in still ends when the picked files cannot be cleared here. */ }
     if (!kept || !client) return { revoked: false };
     return { revoked: await this.follow(this.revokeRemote(client, kept), this.revoking) };
   }

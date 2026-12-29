@@ -6,6 +6,7 @@ export * from "./gmail.js";
 export * from "./contacts.js";
 export * from "./calendar.js";
 export * from "./drive.js";
+export * from "./pickedDriveFiles.js";
 export * from "./docs.js";
 export * from "./sheets.js";
 export * from "./slides.js";
