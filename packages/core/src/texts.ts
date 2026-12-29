@@ -638,6 +638,8 @@ export const ERROR_TEXTS = [
   "Tailscale has closed the public address. Solum tries to open it again.",
   "A public address still leads to port {port}, so the inbox keeps this port and refuses everybody there.",
   "Tailscale does not say whether the public address is gone, so the inbox keeps port {port} and refuses everybody there.",
+  "Solum cannot see whether this address still leads to port {port}, so it keeps the port and refuses everybody there until you remove the address.",
+  "Tailscale is not on this computer, so Solum cannot tell whether a public address still leads to port {port}. It keeps the port and refuses everybody there.",
   "The inbox is not open, so nothing can reach it.",
   "First give the inbox a public address.",
   // transfer

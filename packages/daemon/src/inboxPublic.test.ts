@@ -47,6 +47,18 @@ const set = (state: { backend?: string; name?: string; mode?: string; link?: str
 const config = (): Config => JSON.parse(execFileSync(path.join(bin, "tailscale"), ["funnel", "status", "--json"], { encoding: "utf8" })) ?? {};
 /** What programs that still run have opened. */
 const opened = () => Object.values(config().Foreground ?? {});
+/** The local port that Solum's guard listens on for the public address, or undefined when nothing leads there. */
+const target = (): number | undefined => {
+  for (const one of opened()) {
+    const web = one.Web as Record<string, { Handlers?: Record<string, { Proxy?: string }> }> | undefined;
+    for (const key of Object.keys(web ?? {})) {
+      const match = /^http:\/\/127\.0\.0\.1:(\d+)$/.exec(web![key]?.Handlers?.["/"]?.Proxy ?? "");
+      if (match) return Number(match[1]);
+    }
+  }
+  return undefined;
+};
+const live = (https: number): Config => entry(https, `http://127.0.0.1:${target()}`);
 const calls = () => existsSync(path.join(bin, "calls")) ? readFileSync(path.join(bin, "calls"), "utf8").trim().split("\n") : [];
 const acts = () => calls().filter((call) => !call.includes("status"));
 const entry = (https: number, proxy: string, { funnel = true, more = {} } = {}): Config => ({ TCP: { [https]: { HTTPS: true } }, Web: { [`${HOST}:${https}`]: { Handlers: { "/": { Proxy: proxy }, ...more } } }, ...(funnel && { AllowFunnel: { [`${HOST}:${https}`]: true } }) });
@@ -91,9 +103,9 @@ describe("a public address with Tailscale Funnel", () => {
     const { door, tailscale } = await publish();
     expect(tailscale).toMatchObject({ state: "open", address: FIRST }); expect(tailscale.command).toBeUndefined();
     expect(door).toMatchObject({ url: FIRST, funnel: { address: FIRST } });
-    expect(opened()).toEqual([entry(443, `http://127.0.0.1:${port}`)]);
+    expect(opened()).toEqual([live(443)]);
     // Again changes nothing. It is never asked to go on without Solum.
-    await publish(); expect(acts()).toEqual([`funnel --https=443 ${port}`]);
+    await publish(); expect(acts()).toEqual([`funnel --https=443 ${target()}`]);
     const { audit } = await (await fetch(`http://127.0.0.1:${ctx.port}/api/security`)).json() as any;
     expect(audit.map(({ target }: { target: string }) => target)).toContain(`open the public address ${FIRST} to the inbox for agents with Tailscale Funnel`);
     const closed = await ok("PATCH", "", { enabled: false });
@@ -179,21 +191,30 @@ describe("a public address with Tailscale Funnel", () => {
     expect(acts()).toHaveLength(before);
   });
 
-  it("takes over one that the user has opened only when it is the very address of the yes, and never switches it off", async () => {
+  it("never takes over one that the user has opened outside Solum, in a foreground or a persistent session, and never switches it off", async () => {
     await open(); set({ config: entry(8443, `http://127.0.0.1:${port}`) });
     const other = await publish();
     expect(other.tailscale).toMatchObject({ state: "by_hand", address: `${FIRST}:8443`, command: "tailscale funnel --https=8443 off" });
     expect(other.door.url).toBe("");
-    const { door } = await publish(`${FIRST}:8443`);
-    expect(door).toMatchObject({ url: `${FIRST}:8443` }); expect(door.funnel).toBeUndefined();
+    const again = await publish(`${FIRST}:8443`);
+    expect(again.tailscale).toMatchObject({ state: "by_hand", address: `${FIRST}:8443` });
+    expect(again.door).toMatchObject({ url: "" }); expect(again.door.funnel).toBeUndefined();
+    expect(acts()).toEqual([]);
     // The inbox closes for everybody at once, and keeps its port for as long as that address leads there.
     const token = (await ok("POST", "/agents", { kind: "other", name: "Mine" })).token as string; expect(await knock(port, token)).toBe(200);
     const closed = await ok("PATCH", "", { enabled: false });
     expect(closed.door).toMatchObject({ enabled: false, open: false, held: port }); expect(closed.tailscale).toMatchObject({ state: "failed", command: "tailscale funnel --https=8443 off" });
     expect([await knock(port), await knock(port, token)]).toEqual([401, 401]);
-    expect((await ok("GET", "/funnel")).door.held).toBe(port);
+    expect((await ok("GET", "/funnel")).door.held).toBe(port); expect(closed.door.held).toBe(port);
     expect(acts()).toEqual([]); expect(config()).toEqual(entry(8443, `http://127.0.0.1:${port}`));
     set({ config: null }); expect((await ok("GET", "/funnel")).door.held).toBeUndefined(); expect(await knock(port)).toBeUndefined();
+  });
+
+  it("treats a persistent route to the inbox as opened outside Solum, never as its own", async () => {
+    await open(); set({ config: entry(443, `http://127.0.0.1:${port}`) });
+    const { tailscale, door } = await publish();
+    expect(tailscale).toMatchObject({ state: "by_hand", address: FIRST, command: "tailscale funnel --https=443 off" });
+    expect(door.url).toBe(""); expect(acts()).toEqual([]);
   });
 
   it("does not follow this computer to another name without a new yes", async () => {
@@ -233,11 +254,11 @@ describe("a public address with Tailscale Funnel", () => {
   it("goes along with the inbox to another port, and gives the old one back only then", async () => {
     await open(); await publish(); const old = port; port = await freePort();
     expect((await ok("PATCH", "", { port })).door).toMatchObject({ url: FIRST, funnel: { address: FIRST } });
-    expect(opened()).toEqual([entry(443, `http://127.0.0.1:${port}`)]); expect(await knock(old)).toBeUndefined();
+    expect(opened()).toEqual([live(443)]); expect(await knock(old)).toBeUndefined();
     set({ mode: "stuck" }); const before = port; port = await freePort();
     expect((await ok("PATCH", "", { port })).door).toMatchObject({ open: true, held: before }); expect(await knock(before)).toBe(401);
     set({ mode: "ok" }); await ok("GET", "/funnel"); expect(await knock(before)).toBeUndefined();
-    expect((await publish()).door).toMatchObject({ url: FIRST }); expect(opened()).toEqual([entry(443, `http://127.0.0.1:${port}`)]);
+    expect((await publish()).door).toMatchObject({ url: FIRST }); expect(opened()).toEqual([live(443)]);
   });
 
   it("opens the same address again after Tailscale has closed it, or was not ready yet", async () => {
@@ -247,7 +268,8 @@ describe("a public address with Tailscale Funnel", () => {
     await vi.waitFor(async () => expect((await ok("GET", "")).tailscale.state).toBe("stopped"), 20_000);
     set({ backend: "Running" });
     await vi.waitFor(async () => expect((await ok("GET", "")).tailscale.state).toBe("open"), 20_000);
-    expect(opened()).toHaveLength(1); expect(new Set(acts())).toEqual(new Set([`funnel --https=443 ${port}`]));
+    expect(opened()).toEqual([live(443)]); expect(new Set(acts()).size).toBe(2);
+    for (const call of acts()) expect(call).toMatch(/^funnel --https=443 \d+$/);
   });
 
   it("is gone when solumd stops, and the same one comes back when it starts", async () => {
@@ -266,15 +288,54 @@ describe("a public address with Tailscale Funnel", () => {
     } finally { await next.inboxServer.close(); await next.funnel.stop(); next.db.close(); }
   });
 
-  it.skipIf(process.platform === "win32")("is gone when solumd is killed, too", async () => {
+  it.skipIf(process.platform === "win32")("keeps the public target refusing everybody after solumd is killed, until the route is gone", async () => {
     const script = path.join(dir, "daemon.mjs");
     writeFileSync(script, `import { createSolumContext } from ${JSON.stringify(path.join(import.meta.dirname, "../dist/app.js"))};
       const ctx = await createSolumContext({ workspaceDir: ${JSON.stringify(path.join(dir, "other"))}, port: 0 });
       await ctx.inboxServer.change({ enabled: true, port: ${port} }); await ctx.funnel.open(${JSON.stringify(FIRST)}); console.log(ctx.funnel.status().state);`);
     const daemon = spawn(process.execPath, [script], { env: { ...process.env, PATH: bin }, stdio: ["ignore", "pipe", "inherit"] });
     const said = await new Promise<string>((resolve) => daemon.stdout.setEncoding("utf8").once("data", resolve)); expect(said.trim()).toBe("open"); expect(opened()).toHaveLength(1);
+    const guarded = target()!; expect(guarded).not.toBe(port);
+    // Tailscale keeps serving the address although its program is gone. The guard keeps the target and refuses everybody there.
+    set({ mode: "stuck" });
     daemon.kill("SIGKILL");
+    await vi.waitFor(async () => expect(await knock(guarded)).toBe(401), 10_000);
+    expect(opened()).toHaveLength(1);
+    set({ mode: "ok" });
+    await vi.waitFor(async () => expect(await knock(guarded)).toBeUndefined(), 15_000);
     await vi.waitFor(() => expect(opened()).toEqual([]), 10_000);
+  });
+
+  it("keeps the public target refusing everybody when solumd stops while Tailscale still leads there", async () => {
+    await open(); await publish(); const guarded = target()!; set({ mode: "stuck" });
+    await Promise.all([ctx.inboxServer.close(), ctx.funnel.stop()]);
+    expect(opened()).toHaveLength(1);
+    expect(await knock(guarded)).toBe(401);
+    set({ mode: "ok" });
+    await vi.waitFor(async () => expect(await knock(guarded)).toBeUndefined(), 15_000);
+  });
+
+  it("keeps a port refusing everybody after solumd stops while a route opened outside Solum still leads there", async () => {
+    await open(); const token = (await ok("POST", "/agents", { kind: "other", name: "Mine" })).token as string;
+    set({ config: entry(443, `http://127.0.0.1:${port}`) }); await ok("PATCH", "", { enabled: false });
+    expect(await knock(port)).toBe(401);
+    await ctx.inboxServer.close();
+    await vi.waitFor(async () => expect(await knock(port)).toBe(401), 10_000);
+    expect(await knock(port, token)).toBe(401);
+    set({ config: null });
+    await vi.waitFor(async () => expect(await knock(port)).toBeUndefined(), 15_000);
+  });
+
+  it("does not give the port back just because Tailscale is not found while an address is set", async () => {
+    await open(); await ok("PATCH", "", { url: `${FIRST}:8443` });
+    vi.stubEnv("PATH", path.join(dir, "empty")); TAILSCALE_APP.path = path.join(dir, "none");
+    const closed = await ok("PATCH", "", { enabled: false });
+    expect(closed.door).toMatchObject({ enabled: false, open: false, held: port });
+    expect(closed.tailscale.problem.text.key).toBe("Tailscale is not on this computer, so Solum cannot tell whether a public address still leads to port {port}. It keeps the port and refuses everybody there.");
+    expect(await knock(port)).toBe(401);
+    // Removing the address lets the port go.
+    await ok("PATCH", "", { url: "" });
+    expect((await ok("GET", "/funnel")).door.held).toBeUndefined(); expect(await knock(port)).toBeUndefined();
   });
 });
 

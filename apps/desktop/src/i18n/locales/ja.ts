@@ -2476,6 +2476,8 @@ export const ja = {
   "Tailscale has closed the public address. Solum tries to open it again.": "Tailscale が公開アドレスを閉じました。Solum がもう一度開こうとしています。",
   "A public address still leads to port {port}, so the inbox keeps this port and refuses everybody there.": "公開アドレスがまだポート {port} につながっています。そのため、受信箱はこのポートを保持し、だれも受け入れません。",
   "Tailscale does not say whether the public address is gone, so the inbox keeps port {port} and refuses everybody there.": "公開アドレスがなくなったかどうかを Tailscale が知らせません。そのため、受信箱はポート {port} を保持し、だれも受け入れません。",
+  "Solum cannot see whether this address still leads to port {port}, so it keeps the port and refuses everybody there until you remove the address.": "Solum はこのアドレスがまだポート {port} につながっているか見られません。そのため、このアドレスを消すまでポートを保持し、だれも受け入れません。",
+  "Tailscale is not on this computer, so Solum cannot tell whether a public address still leads to port {port}. It keeps the port and refuses everybody there.": "このコンピューターに Tailscale がないため、公開アドレスがまだポート {port} につながっているか Solum には分かりません。そのため、このポートを保持し、だれも受け入れません。",
   "Something public may still lead to port {port}, where the inbox was before. So it keeps this port and lets nobody in there.": "受信箱が使っていたポート {port} に、まだ外部からつながる可能性があります。そのため、このポートを保持し、だれも受け入れません。",
   "It is there only while Solum runs. Solum opens it again each time it starts, until you switch it off here or close the inbox.": "Solum の実行中だけ開いています。ここでオフにするか受信箱を閉じるまで、Solum は起動するたびに開き直します。",
   "Right after that, Solum tries the address once. It asks two public name servers (1.1.1.1 of Cloudflare and 8.8.8.8 of Google) for the name, goes there as an agent would, and sees whether its own request comes in.": "その直後に、Solum がこのアドレスを一度試します。公開ネームサーバー2つ（Cloudflare の 1.1.1.1 と Google の 8.8.8.8）に名前を問い合わせ、エージェントと同じように接続して、自分のリクエストが届くかを確かめます。",

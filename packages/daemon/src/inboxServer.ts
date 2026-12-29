@@ -64,9 +64,6 @@ class Refused extends Error {
 /** The same for no token, a wrong one, one that is revoked, and a path that does not exist, so that a stranger learns nothing from it. */
 const unknown = () => new Refused(401, "This needs a good token.", { "WWW-Authenticate": "Bearer" });
 
-/** One of Tailscale, whoever has opened it. */
-const isTailscale = (url: string) => URL.canParse(url) && new URL(url).hostname.endsWith(".ts.net");
-
 /** Counts in windows of a minute. */
 class Brake {
   private began = 0;
@@ -122,6 +119,7 @@ export class InboxServer {
     /** The port of the app. */ private readonly taken: () => number,
     /** Whether the user lets agents in at all. */ private readonly allowed: () => boolean,
     /** Ends what Solum has opened to a port, and says whether nothing public leads there any more. */ private readonly leave: (port: number, isPublic: boolean) => Promise<boolean> = async () => true,
+    /** A small program that keeps a held port refusing everybody after solumd ends, until nothing public leads there. */ private readonly hold: (port: number, isPublic: boolean) => Promise<(() => void) | undefined> = async () => undefined,
   ) {}
 
   status(): InboxDoorStatus {
@@ -171,7 +169,7 @@ export class InboxServer {
     // The port it has already can always be closed, also when solumd has that one itself by now.
     if (change.port !== undefined && change.port !== this.inbox.door().port) check(change.port);
     return this.oneByOne(async () => {
-      const before = this.inbox.door(), { enabled, port } = { ...before, ...change }, isPublic = !!before.funnel || isTailscale(before.url);
+      const before = this.inbox.door(), { enabled, port } = { ...before, ...change }, isPublic = !!before.funnel || !!before.url;
       if (enabled) { check(port); await this.open(port, isPublic); }
       else this.retire(isPublic);
       // The yes to an address ends with the inbox, and so does the address.
@@ -188,13 +186,17 @@ export class InboxServer {
 
   async close(): Promise<void> {
     this.closed = true;
-    const { funnel, url } = this.inbox.door(), stop = () => this.retire(!!funnel || isTailscale(url));
+    const { funnel, url } = this.inbox.door(), stop = () => this.retire(!!funnel || !!url);
     stop();
     await this.last;
     stop();
     await this.giveBack();
-    // solumd ends now, so nothing can be kept any longer. What Solum itself had opened is gone with its program.
-    for (const { server } of this.old.splice(0)) this.shut(server);
+    // solumd ends now, so a listener of its own cannot be kept. Where a public address may still lead to such a port, a small program
+    // keeps the port refusing everybody until Tailscale no longer says that a public address leads there.
+    const held = this.old.splice(0);
+    const plans = await Promise.all(held.map((one) => this.hold(one.port, one.isPublic).catch(() => undefined)));
+    for (const one of held) this.shut(one.server);
+    for (const plan of plans) plan?.();
   }
 
   private oneByOne<T>(work: () => Promise<T>): Promise<T> {

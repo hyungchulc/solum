@@ -137,6 +137,10 @@ describe("the inbox for agents outside", () => {
     expect((await ok("PATCH", "", { port, url: "https://other.tail1.ts.net" })).door).toMatchObject({ open: true, port, url: "https://other.tail1.ts.net" });
     expect((await outside("GET", "/v1/inbox/count", { token })).status).toBe(200);
     port = old;
+    // An address is set, and Tailscale is not here to say that nothing public leads to the old port: it keeps that port and refuses everybody.
+    expect((await outside("GET", "/v1/inbox/count", { token })).status).toBe(401);
+    expect((await ok("PATCH", "", { url: "" })).door).toMatchObject({ url: "" });
+    await ok("GET", "/funnel");
     await expect(outside("GET", "/v1/inbox/count", { token })).rejects.toThrow(/ECONNREFUSED/);
     await new Promise((resolve) => taken.close(resolve));
   });

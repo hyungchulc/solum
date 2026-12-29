@@ -2476,6 +2476,8 @@ export const ko = {
   "Tailscale has closed the public address. Solum tries to open it again.": "Tailscale이 공개 주소를 닫았습니다. Solum이 다시 여는 중입니다.",
   "A public address still leads to port {port}, so the inbox keeps this port and refuses everybody there.": "공개 주소가 아직 {port} 포트로 이어집니다. 그래서 작업함이 이 포트를 계속 잡고 아무도 들이지 않습니다.",
   "Tailscale does not say whether the public address is gone, so the inbox keeps port {port} and refuses everybody there.": "공개 주소가 사라졌는지 Tailscale이 알려 주지 않습니다. 그래서 작업함이 {port} 포트를 계속 잡고 아무도 들이지 않습니다.",
+  "Solum cannot see whether this address still leads to port {port}, so it keeps the port and refuses everybody there until you remove the address.": "Solum은 이 주소가 아직 {port} 포트로 이어지는지 볼 수 없습니다. 그래서 이 주소를 지울 때까지 이 포트를 계속 잡고 아무도 들이지 않습니다.",
+  "Tailscale is not on this computer, so Solum cannot tell whether a public address still leads to port {port}. It keeps the port and refuses everybody there.": "이 컴퓨터에 Tailscale이 없어서 공개 주소가 아직 {port} 포트로 이어지는지 Solum이 알 수 없습니다. 그래서 이 포트를 계속 잡고 아무도 들이지 않습니다.",
   "Something public may still lead to port {port}, where the inbox was before. So it keeps this port and lets nobody in there.": "작업함이 쓰던 {port} 포트로 아직 외부에서 들어올 수 있습니다. 그래서 작업함이 이 포트를 계속 잡고 아무도 들이지 않습니다.",
   "It is there only while Solum runs. Solum opens it again each time it starts, until you switch it off here or close the inbox.": "Solum이 실행되는 동안에만 열려 있습니다. 여기서 끄거나 작업함을 닫을 때까지 Solum이 시작할 때마다 다시 엽니다.",
   "Right after that, Solum tries the address once. It asks two public name servers (1.1.1.1 of Cloudflare and 8.8.8.8 of Google) for the name, goes there as an agent would, and sees whether its own request comes in.": "그 직후 Solum이 이 주소를 한 번 시험합니다. 공개 네임서버 두 곳(Cloudflare의 1.1.1.1, Google의 8.8.8.8)에 이름을 묻고, 에이전트처럼 접속해서 자기 요청이 들어오는지 확인합니다.",

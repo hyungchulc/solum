@@ -267,7 +267,11 @@ function Address({state,shown}:{state:InboxState;shown:Shown}) {
         <p>{t('Tailscale wants your approval once, on its own page. Allow Funnel there, then come back and go on.')}</p>
         <p><a className="inline-flex items-center gap-1 text-accent hover:underline break-all" href={seen.link} target="_blank" rel="noreferrer">{seen.link}<ExternalLink/></a></p>
         <button className="btn primary" disabled={!!busy} onClick={()=>void publish(wanted)}>{t(busy?'Opening…':'I have allowed it, go on')}</button>
-      </div> : seen?.state==='by_hand'||seen?.state==='open' ? <div className="space-y-2">
+      </div> : seen?.state==='by_hand' ? <div className="space-y-2">
+        <p>{t('{address} leads to the inbox already. Somebody opened it outside Solum, so Solum does not close it.',{address:wanted!})}</p>
+        {byHand}
+        <div className="actions !justify-start"><button className="btn" disabled={!!busy} onClick={()=>void look()}>{t(busy==='look'?'Looking…':'Look again')}</button></div>
+      </div> : seen?.state==='open' ? <div className="space-y-2">
         <p>{t('{address} leads to the inbox already. Somebody opened it outside Solum, so Solum does not close it.',{address:wanted!})}</p>
         <div className="actions !justify-start"><button className="btn primary" disabled={!!busy} onClick={()=>void run('take',async()=>{ shown(await api.changeInbox({url:wanted!}));await test() })}>{t('Use this address')}</button></div>
         <p className="muted">{t(ASKS)}</p>
