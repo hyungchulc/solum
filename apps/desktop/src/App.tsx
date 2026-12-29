@@ -21,7 +21,8 @@ import { CommandPalette, type PaletteActions, type PaletteMode } from './compone
 import { isImeEvent, paletteShortcut } from './commandPalette'
 import { isApplePlatform, pressed, shownKeys, type ShortcutId } from './shortcuts'
 import type { HelpPlace } from './help'
-import { QuickCapture } from './components/QuickCapture'
+import { QuickCapture, quickCaptures } from './components/QuickCapture'
+import { isNativeQuickCapture, nativeCapturePreference, nativeQuickCapture, type NativeCaptureStatus } from './nativeQuickCapture'
 import { Timeline } from './components/Timeline'
 import { MeetingsView } from './components/MeetingsView'
 import { Captions } from './components/Captions'
@@ -86,6 +87,15 @@ export default function App() {
   const paletteNow = useRef<PaletteMode>(undefined)
   /** How often quick capture was asked for since it was closed. The keyboard handler reads the ref. */
   const [capture,setCapture] = useState(0)
+  const [nativeCaptureEnabled,setNativeCaptureEnabled] = useState(()=>nativeCapturePreference.enabled())
+  const [nativeCaptureStatus,setNativeCaptureStatus] = useState<NativeCaptureStatus>('inactive')
+  const [nativeCapturePreferenceFailed,setNativeCapturePreferenceFailed] = useState(false)
+  const toggleNativeCapture = (enabled:boolean) => {
+    const saved=nativeCapturePreference.setEnabled(enabled)
+    setNativeCaptureEnabled(saved&&enabled)
+    setNativeCapturePreferenceFailed(!saved)
+  }
+  const nativeOpening=useRef(false)
   const captureNow = useRef(0)
   const [timeline,setTimeline] = useState(false)
   const [captions,setCaptions] = useState(false)
@@ -102,6 +112,7 @@ export default function App() {
   const appearanceVersion = useRef(0)
   const settingsRef = useRef<SolumSettings | undefined>(undefined)
   const workspace = useRef('')
+  const workspaceFolder = useRef('')
   const macOverlay = /Mac/.test(navigator.platform) && '__TAURI_INTERNALS__' in window
   const openInspector = useCallback(()=>setInspectorOpen(true),[])
 
@@ -116,6 +127,7 @@ export default function App() {
         setData(state)
         if (workspace.current !== state.workspaceKey) { setPicked(''); setMemoryPage(undefined); setMeeting(undefined); setKept(''); setOneDbIntent(undefined); setChatIntent(undefined); setOneDb(({start})=>({start:start+1})) }
         workspace.current = state.workspaceKey
+        workspaceFolder.current = state.workspaceDir
         settingsRef.current = state.settings
         syncSettingsPresentation(state.settings)
         if (!loaded.current) {
@@ -203,12 +215,26 @@ export default function App() {
       if(hit('sidebar')) {event.preventDefault();setSidebarOpen(value=>!value)}
       if(hit('inspector')) {event.preventDefault();setInspectorOpen(value=>!value)}
     }
+    const nativeFallback=()=>setCapture(++captureNow.current)
     window.addEventListener('keydown',onKey)
-    return ()=>window.removeEventListener('keydown',onKey)
+    window.addEventListener('solum:quick-capture-fallback',nativeFallback)
+    return ()=>{window.removeEventListener('keydown',onKey);window.removeEventListener('solum:quick-capture-fallback',nativeFallback)}
   },[])
 
+  const quickCaptureShortcut=data?.settings.general.quickCaptureShortcut
+  useEffect(()=>{
+    if(!isNativeQuickCapture()||!quickCaptureShortcut)return
+    void nativeQuickCapture.register(nativeCaptureEnabled?quickCaptureShortcut:null,setNativeCaptureStatus)
+  },[quickCaptureShortcut,nativeCaptureEnabled])
+  const openCapture = () => {
+    const local=quickCaptures.get(workspace.current)
+    // If a native-open failure left a local draft, finish it here before trying another webview.
+    if(!isNativeQuickCapture()||captureNow.current||local.text||local.tags||local.dueDate||local.saving||quickCaptures.before(workspaceFolder.current,workspace.current)){setCapture(++captureNow.current);return}
+    if(nativeOpening.current)return
+    nativeOpening.current=true
+    void nativeQuickCapture.open().catch(()=>setCapture(++captureNow.current)).finally(()=>{nativeOpening.current=false})
+  }
   const showTimeline = (open: boolean) => { timelineNow.current = open;setTimeline(open) }
-  const openCapture = () => setCapture(++captureNow.current)
   const closeCapture = () => { captureNow.current = 0;setCapture(0) }
   function openPalette(mode: PaletteMode) {
     setCommandError('')
@@ -266,7 +292,7 @@ export default function App() {
     const version=++appearanceVersion.current
     const previous=settingsRef.current ?? data.settings
     const here=apiOf(data.workspaceKey)
-    const optimistic={...previous,appearance:{...previous.appearance,theme:theme.mode,accent:theme.accent,density:theme.density,reducedMotion:theme.reducedMotion,textSize:theme.textSize,...patch}}
+    const optimistic={...previous,appearance:{...previous.appearance,theme:theme.mode,accent:theme.accent,density:theme.density,reducedMotion:theme.reducedMotion,highContrast:theme.highContrast,textSize:theme.textSize,...patch}}
     syncSettingsPresentation(optimistic)
     appearanceSave.current=appearanceSave.current.then(async()=>{
       try {
@@ -448,7 +474,7 @@ export default function App() {
         </aside>
       </div>
     </div>
-    {settingsTab && <SettingsModal key={'settings '+data.workspaceKey} data={data} initialTab={settingsTab} close={()=>setSettingsTab(undefined)} onSettings={applySettings} onData={refresh} openSent={()=>{ setSettingsTab(undefined);setUsageTab('sent');showView('Usage') }} help={openHelp}/>}
+    {settingsTab && <SettingsModal key={'settings '+data.workspaceKey} data={data} nativeCaptureStatus={nativeCaptureStatus} nativeCaptureEnabled={nativeCaptureEnabled} nativeCapturePreferenceFailed={nativeCapturePreferenceFailed} onNativeCaptureEnabled={toggleNativeCapture} initialTab={settingsTab} close={()=>setSettingsTab(undefined)} onSettings={applySettings} onData={refresh} openSent={()=>{ setSettingsTab(undefined);setUsageTab('sent');showView('Usage') }} help={openHelp}/>}
     {palette && <CommandPalette key={'palette '+data.workspaceKey} data={data} running={running} mode={palette} dark={theme.resolved==='dark'} actions={paletteActions} close={closePalette}/>}
     {help && <HelpWindow general={general} workspace={data.workspaceKey} place={help} go={setHelp} close={closeHelp} showTips={general.showTips ? undefined : ()=>void showTips(true)}/>}
     {capture>0 && <QuickCapture key={data.workspaceKey} workspace={data.workspaceKey} folder={data.workspaceDir} shortcut={data.settings.general.quickCaptureShortcut} asked={capture} close={closeCapture} onSaved={()=>void refresh()}
