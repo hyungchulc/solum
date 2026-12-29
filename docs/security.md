@@ -89,6 +89,20 @@ This is about file modes on macOS and Linux. Access lists are not checked, and W
 - Nothing readable is ever written to the folder of an encrypted backup. The database is copied into the workspace first, with mode 600, and a prepared restore waits there without encryption, like the workspace itself. What a crash leaves of either goes at the next start.
 - A restored backup cannot send a message, use an MCP server, let in an agent through the inbox or start a plugin by itself. See [backups](backups.md).
 
+## Export of everything
+
+- It has the text of the whole workspace and is not encrypted, which the app says before it starts. It gets the modes 700 and 600, where the drive has them. The folder is outside the workspace and the connected memories.
+- Only tables, columns and settings on a list go out, so a new one never does by accident. Passwords, tokens and keys that Solum keeps, the lease of a recording, the locked key of backups, and the parts of addresses and commands of tool servers that can hold a key are not on it. In what programs wrote, such as errors of models, what looks like a secret is masked. What the user wrote stays as it is.
+- A file is opened first and then checked: it has to be the one that is in the workspace, or in the folder that the user has chosen, by a way without links. So a folder that becomes a link meanwhile leads nowhere.
+- When it is stopped or fails, the unfinished folder is removed. After a crash or without the disk it can stay, with a name that begins with `.solum-export-`. The next export into the same folder names it.
+- Agents have no tool for it.
+
+## Removing Solum
+
+- The list of places and the plan only read. No route of solumd removes a workspace, a backup or a folder of the app, and the commands in the plan are text. They move to the trash, only for folders of the app and temporary ones, and a path that a shell could read in another way gets none.
+- A plan is for exactly the list that the user has seen. When something is in another place by then, there is none.
+- Until the trash is empty, the passwords and the text are still in it.
+
 ## Models
 
 - Claude, Codex, Grok and Gemini (`agy`) run as commands in an empty folder, with the account that is signed in there. Claude runs without tools. The others have no single switch for that, so every tool that Solum knows of is switched off or denied, and a new one still meets a read-only sandbox or a deny rule. Solum never reads their credentials.
@@ -157,7 +171,7 @@ This is about file modes on macOS and Linux. Access lists are not checked, and W
 - From GitHub, Solum asks `api.github.com` for the commit and the list of files, and `raw.githubusercontent.com` for the files, without a sign-in or a token, only when the user looks for a skill or for an update. Each file has to have the hash that the commit names. No other address is followed.
 - Links, submodules, files in Git LFS, paths out of the folder, names that are not the same on every system (also only in capitals or in the form of a letter), more than 300 files, more than 10 MB and more than 8 folders deep are refused. The top of a `SKILL.md` is read by a small reader that refuses what it does not understand, and what other readers could take for another line. The mark that a file can be started is kept, and shown.
 - Solum writes to `~/.agents/skills` and to the `skills` folder of Claude Code. When `GEMINI_CLI_HOME` sets another home for Gemini CLI, it writes to the `.agents/skills` folder there for Gemini CLI instead. A new folder is made beside its place under a hidden name, read again, and gets its name in one step. After a stop in the middle, the folder from before comes back when Solum starts again. A second Solum with another workspace cannot get half a folder there.
-- Only a folder with exactly the files that Solum has written counts as Solum's (`.DS_Store`, `Thumbs.db` and `__pycache__` do not count). Any other one is replaced or removed only when the user allows it for that folder, after seeing what is different, and a copy of it goes to `skill-copies` in the workspace first (mode 700 and 600, the last ten of each skill, in no Solum backup). A link is left alone.
+- Only a folder with exactly the files that Solum has written, still at the very place where it wrote them (all links followed, and in the same folder around it), counts as Solum's (`.DS_Store`, `Thumbs.db` and `__pycache__` do not count). Any other one is replaced or removed only when the user allows it for that folder, after seeing what is different, and a copy of it goes to `skill-copies` in the workspace first (mode 700 and 600, the last ten of each skill, in no Solum backup). A link is left alone.
 - A skill folder is listed only when its own entries include `SKILL.md` with exactly that name, so a disk that ignores capitals does not offer a lowercase-only `skill.md` that import would refuse. Skills that the CLIs have already are read when the user opens this list, and nothing is taken over without a press. An update is looked for only when the user asks. Neither a restored backup nor a changed choice writes anything, and a list from a backup is checked like a new skill before Solum uses it.
 - Agents over MCP have no tool for any of this, and what is written goes to the audit log. Solum's own models get no skill.
 
