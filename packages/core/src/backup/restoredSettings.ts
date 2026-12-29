@@ -1,0 +1,248 @@
+import { existsSync } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
+import { MCP_TOOL_MODES, type McpToolChoice, type McpToolMode } from "../adapters/mcpServers.js";
+import { DEFAULT_SOLUM_SETTINGS, OLD_SETTINGS, validateSettingsPatch } from "../settings/settings.js";
+import type { SettingsPatch, SettingsSection, SolumSettings } from "../types.js";
+
+/** Of what this workspace has now and what the backup has, the one that allows less. */
+interface Narrower<T> {
+  /** `chosen` says whether the value of now was ever saved here. The value of a workspace where nobody chose is the default. */
+  pick(now: T, backup: T, chosen: boolean): T;
+  /** What one that cannot be read counts as. */
+  narrowest: T;
+}
+/** "back" comes back as it was in the backup, "now" stays as this workspace has it. */
+type Decision<T> = "back" | "now" | Narrower<T>;
+
+const offWins: Narrower<boolean> = { pick: (now, backup) => now && backup, narrowest: false };
+const onWins: Narrower<boolean> = { pick: (now, backup) => now || backup, narrowest: true };
+/** An amount to spend. 0 is no limit. */
+const least = (a: number, b: number) => a && b ? Math.min(a, b) : a || b;
+/** Days until something is deleted. 0 is never. */
+const keepsLonger: Narrower<number> = { pick: (a, b) => a && b && Math.max(a, b), narrowest: 0 };
+/** Nobody can say what was in a list that cannot be read, so at least what Solum starts with is excluded. */
+const both = (start: string[]): Narrower<string[]> => ({ pick: (now, backup) => [...new Set([...backup, ...now])], narrowest: start });
+
+const LOCAL = "solum-local";
+/**
+ * Whom to ask. Only of two names is it sure without asking anyone that nothing leaves this computer. A model of Ollama by its name can
+ * run on its servers. Of two others neither is less, so it stays the one that the user has here.
+ */
+const reach = (model: string) => model === LOCAL ? 0 : model === "ollama" ? 1 : 2;
+const narrowerModel = (now: string, backup: string) => reach(backup) < reach(now) ? backup : now;
+const { privacy, models } = DEFAULT_SOLUM_SETTINGS;
+
+/**
+ * What a restore does with everything that is in the database, in one place. A restore is no new yes: what the user has switched off or
+ * narrowed since the backup stays so. A new setting, key or table needs a line here, or a test fails.
+ */
+export const RESTORED: {
+  settings: { [S in SettingsSection]: { [F in keyof SolumSettings[S]]: Decision<SolumSettings[S][F]> } };
+  keys: Record<string, "back" | "now" | "narrower" | "new">;
+  tables: Record<string, "back" | "narrower">;
+} = {
+  settings: {
+    general: {
+      launchAtLogin: offWins, defaultLandingView: "back", globalShortcut: "back", quickCaptureShortcut: "back", meetingShortcut: "back", captionsShortcut: "back",
+      answerShortcut: "back", answerPauseMs: "back", language: "back", noticePopups: "back", showTips: "back",
+    },
+    appearance: {
+      theme: "back", accent: "back", density: "back", sidebarDefaultOpen: "back", inspectorDefaultOpen: "back", reducedMotion: "back",
+      // The languages of captions send nothing. Each time, the user starts the captions and their translation.
+      captionSize: "back", captionColor: "back", captionBackdrop: "back", captionLines: "back", captionX: "back", captionY: "back", captionSpoken: "back", captionTarget: "back",
+    },
+    models: {
+      routingMode: { pick: (now, backup) => now === "auto" ? backup : now, narrowest: "manual" },
+      defaultProvider: { pick: narrowerModel, narrowest: LOCAL },
+      openaiAuthMode: "now",
+      // How hard a model thinks, not which one. What that costs has its limits below.
+      reasoningEffort: "back",
+      // Only models that are in both. The first one gets most messages, so the order is the user's of now, if they ever chose one.
+      providerPriority: { pick: (now, backup, chosen) => chosen ? now.filter((id) => backup.includes(id)) : backup.filter((id) => now.includes(id)), narrowest: [] },
+      // An empty one follows the list above.
+      taskOverrides: {
+        pick: (now, backup) => Object.fromEntries(Object.entries(now).map(([task, id]) => [task, narrowerModel(id, backup[task as keyof typeof backup])])) as typeof now,
+        narrowest: models.taskOverrides,
+      },
+      monthlyBudgetUsd: { pick: least, narrowest: 0.01 },
+      autoFallbackOnRateLimit: offWins,
+      tokenLimits: {
+        pick: (now, backup) => Object.fromEntries([...new Set([...Object.keys(backup), ...Object.keys(now)])].map((id) => [id, least(now[id] ?? 0, backup[id] ?? 0)])),
+        narrowest: Object.fromEntries(models.providerPriority.map((id) => [id, 1])),
+      },
+    },
+    memory: {
+      // One that this workspace does not have is taken out where the plugins are.
+      activeSystem: "back", autoIndexCaptures: offWins, defaultSearchLimit: "back", timelineWindowDays: "back",
+      // Solum embeds only with a model on this computer, whatever is written here.
+      retrievalMode: "back", keywordWeight: "back", vectorWeight: "back", hierarchyWeight: "back", rerank: "back", embeddingModel: "back",
+    },
+    connections: {
+      mcpServerEnabled: offWins, mcpHttpEnabled: offWins, repriseCaptureEnabled: offWins,
+      captureIntervalSec: { pick: (now, backup) => Math.max(now, backup), narrowest: 86_400 },
+      tailscaleBridgeEnabled: offWins,
+    },
+    scheduler: { enabled: offWins, timeZone: "back", evalAlertPct: "back" },
+    privacy: {
+      gateStrictness: { pick: (now, backup) => now === "strict" ? now : backup, narrowest: "strict" },
+      flagSuspiciousDirectives: onWins,
+      excludeApps: both(privacy.excludeApps), excludeNotificationApps: both(privacy.excludeNotificationApps), excludeNotificationKeywords: both(privacy.excludeNotificationKeywords),
+      keepSentText: offWins, sentRetentionDays: keepsLonger,
+    },
+    usage: { showCompactIndicator: "back", showEstimatedBadges: "back", quotaWarningThresholdPct: "back", resetDayOfMonth: "back" },
+    advanced: {
+      dataRetentionDays: keepsLonger, soundRetentionDays: keepsLonger, trashRetentionDays: keepsLonger,
+      // Older backups in that folder are deleted by the number.
+      backupDir: "now", backupsKept: "now",
+    },
+  },
+  /** Solum's own notes among the settings. One that is not here is of another version. It does nothing in this one, and does not come back to do it later. */
+  keys: {
+    "workspace.id": "back", "workspace.generation": "new", "search.indexVersion": "back", "backup.encryption": "now",
+    // `restore.ts` has the code: only what this workspace had too, and the agent of a forest never.
+    "memory.connectedDirs": "narrower", "memory.plugins": "narrower", "memory.forestAgent": "narrower",
+  },
+  tables: {
+    settings: "narrower",
+    // Off, all of them.
+    channel_connections: "narrower", mcp_servers: "narrower",
+    scheduler_jobs: "narrower",
+    // The model of a chat, and whether it stays on this computer.
+    conversations: "narrower",
+    // The window that recorded has to begin anew.
+    recordings: "narrower",
+    // What the user has, and what was. Nothing in these lets Solum do anything.
+    records: "back", record_changes: "back", record_links: "back", bookmarks: "back", dashboards: "back", attachments: "back", deleted_files: "back", trash: "back", trash_links: "back",
+    saved_views: "back", saved_searches: "back", saved_search_hits: "back", search_docs: "back", search_index: "back", search_pending: "back", imported_notes: "back", conversation_turns: "back", harness_versions: "back",
+    channel_messages: "back", channel_sent: "back", memory_vectors: "back", model_usage: "back", notices_seen: "back", native_capture_policy: "back", security_audit: "back",
+    sent_requests: "back", scheduler_runs: "back", scheduler_cursors: "back", scheduler_seen_memory: "back",
+  },
+};
+
+const RULES = Object.entries(RESTORED.settings).flatMap(([section, fields]) => Object.entries(fields).map(([field, rule]) => [`${section}.${field}`, rule as Decision<unknown>] as const));
+/** The settings of which the narrower one stays, by their names. */
+export const NARROWED_SETTINGS = RULES.filter(([, rule]) => typeof rule === "object").map(([path]) => path);
+
+const at = (settings: object, path: string) => path.split(".").reduce<unknown>((value, key) => (value as Record<string, unknown>)[key], settings);
+const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+const has = (sqlite: DatabaseSync, table: string) => !!sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = ?").get(table);
+
+/** The settings as they count in a database that nobody has open. `values` has only what can be read, `rows` what is stored. */
+function read(sqlite: DatabaseSync) {
+  const rows = new Map((has(sqlite, "settings") ? sqlite.prepare("SELECT key, value FROM settings").all() : []).map(({ key, value }) => [key as string, value as string]));
+  const values = new Map<string, unknown>(RULES.map(([path]) => [path, at(DEFAULT_SOLUM_SETTINGS, path)])), unreadable = new Set<string>(), chosen = new Set<string>(), moved = new Set<string>();
+  const take = (path: string, find: () => unknown) => {
+    chosen.add(path);
+    try {
+      const [section, field] = path.split(".") as [string, string];
+      const value = at(validateSettingsPatch({ [section]: { [field]: find() } }), path);
+      // A task that is not in it has no model of its own.
+      values.set(path, path === "models.taskOverrides" ? { ...models.taskOverrides, ...value as object } : value);
+      unreadable.delete(path);
+    } catch { unreadable.add(path); }
+  };
+  for (const [path] of RULES) if (rows.has(path)) take(path, () => JSON.parse(rows.get(path)!));
+  // The next start turns these into settings, over the ones above.
+  for (const [key, { paths, convert }] of Object.entries(OLD_SETTINGS)) {
+    if (!rows.has(key) || rows.get(key) === "null") continue;
+    for (const path of paths) {
+      moved.add(path);
+      take(path, () => at(convert(JSON.parse(rows.get(key)!) as never) as SettingsPatch, path));
+    }
+  }
+  return { rows, values, unreadable, chosen, moved };
+}
+
+export interface NarrowerThanBackup {
+  /** Settings that allow less than in the backup, by their names such as "connections.mcpServerEnabled". */
+  settings: string[];
+  /** The names of MCP servers that the backup had on, or of which it allowed a tool that this workspace did not. */
+  servers: string[];
+  /** The ids of chats that ask another model than in the backup, or stay on this computer. */
+  chats: string[];
+  /** Belongs into a transaction. */
+  write(): void;
+}
+
+/** For a restored database that no engine has open. `before` is the one that it takes the place of. */
+export function narrower(sqlite: DatabaseSync, before: string): NarrowerThanBackup {
+  const old = new DatabaseSync(existsSync(before) ? before : ":memory:", { readOnly: existsSync(before) });
+  try {
+    const writes: (() => void)[] = [], chats = narrowerChats(sqlite, old, writes), servers = narrowerServers(sqlite, old, writes);
+    return { settings: narrowerSettings(sqlite, old, writes), servers, chats, write: () => { for (const write of writes) write(); } };
+  } finally {
+    old.close();
+  }
+}
+
+function narrowerSettings(sqlite: DatabaseSync, old: DatabaseSync, writes: (() => void)[]): string[] {
+  const now = read(old), backup = read(sqlite), next = new Map<string, unknown>();
+  for (const [path, rule] of RULES) {
+    if (typeof rule !== "object") continue;
+    const of = ({ values, unreadable }: typeof now) => unreadable.has(path) ? rule.narrowest : values.get(path);
+    next.set(path, rule.pick(of(now), of(backup), now.chosen.has(path)));
+  }
+  // Without Auto, everything goes to one model. That can be one that Auto was never to ask here.
+  const readable = (path: string) => now.unreadable.has(path) ? {} : now.values.get(path) as Record<string, string>;
+  const auto = ["models.providerPriority", "models.taskOverrides"].flatMap((path) => Object.values(readable(path)));
+  if (now.values.get("models.routingMode") === "auto" && next.get("models.routingMode") === "manual" && !auto.includes(next.get("models.defaultProvider") as string)) next.set("models.defaultProvider", LOCAL);
+
+  const set = (key: string, text: string) => sqlite.prepare("INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at").run(key, text, new Date().toISOString());
+  const remove = (key: string) => sqlite.prepare("DELETE FROM settings WHERE key = ?").run(key);
+  const kept: string[] = [];
+  for (const [path, rule] of RULES) {
+    if (rule === "now") {
+      const text = now.rows.get(path);
+      writes.push(() => text === undefined ? remove(path) : set(path, text));
+    } else if (rule !== "back") {
+      const changed = backup.unreadable.has(path) || !same(next.get(path), backup.values.get(path));
+      if (changed) kept.push(path);
+      // One under an old name is written too, because that name goes.
+      if (changed || backup.moved.has(path)) writes.push(() => set(path, JSON.stringify(next.get(path))));
+    } else if (backup.moved.has(path) && !backup.unreadable.has(path)) writes.push(() => set(path, JSON.stringify(backup.values.get(path))));
+  }
+  const known = new Set([...RULES.map(([path]) => path), ...Object.keys(RESTORED.keys)]);
+  for (const key of backup.rows.keys()) if (!known.has(key)) writes.push(() => remove(key));
+  return kept;
+}
+
+/** One that nobody knows is off. */
+const rank = (mode?: McpToolMode) => Math.max(0, MCP_TOOL_MODES.indexOf(mode!));
+function toolsOf(text: unknown): McpToolChoice[] {
+  try {
+    const tools = JSON.parse(text as string) as McpToolChoice[];
+    return Array.isArray(tools) ? tools : [];
+  } catch { return []; }
+}
+
+/** Every server is off until the user turns it on. Its tools then allow no more than here: the same tool of the same server, or it is off. */
+function narrowerServers(sqlite: DatabaseSync, old: DatabaseSync, writes: (() => void)[]): string[] {
+  if (!has(sqlite, "mcp_servers")) return [];
+  const find = has(old, "mcp_servers") ? old.prepare("SELECT tools, offs FROM mcp_servers WHERE id = ? AND url IS ? AND command IS ?") : undefined;
+  return sqlite.prepare("SELECT id, name, url, command, enabled, tools, offs FROM mcp_servers ORDER BY name COLLATE NOCASE, id").all().flatMap((row) => {
+    const was = find?.get(row.id!, row.url!, row.command!), allowed = toolsOf(was?.tools), backup = toolsOf(row.tools);
+    const tools = backup.map((tool) => {
+      const here = allowed.find(({ name, digest }) => name === tool.name && digest === tool.digest);
+      return { ...tool, mode: MCP_TOOL_MODES[Math.min(rank(here?.mode), rank(tool.mode))]! };
+    });
+    // Above both, so that no yes from before counts for it.
+    const offs = Math.max(row.offs as number, was?.offs as number ?? 0) + 1;
+    writes.push(() => sqlite.prepare("UPDATE mcp_servers SET enabled = 0, tools = ?, offs = ? WHERE id = ?").run(JSON.stringify(tools), offs, row.id!));
+    return row.enabled || !same(tools, backup) ? [row.name as string] : [];
+  });
+}
+
+/** Of a chat that is here too. One that is not comes back with its own choice, and nothing in it is sent before the user writes there. */
+function narrowerChats(sqlite: DatabaseSync, old: DatabaseSync, writes: (() => void)[]): string[] {
+  if (!has(sqlite, "conversations") || !has(old, "conversations")) return [];
+  const find = old.prepare("SELECT model, on_device FROM conversations WHERE id = ?");
+  return sqlite.prepare("SELECT id, model, on_device FROM conversations").all().flatMap(({ id, model, on_device: onDevice }) => {
+    const here = find.get(id!);
+    if (!here) return [];
+    // Without one, it follows the settings.
+    const next = narrowerModel(here.model as string ?? "", model as string ?? "") || null, stays = Number(here.on_device || onDevice);
+    if (next === model && stays === onDevice) return [];
+    writes.push(() => sqlite.prepare("UPDATE conversations SET model = ?, on_device = ? WHERE id = ?").run(next, stays, id!));
+    return [id as string];
+  });
+}

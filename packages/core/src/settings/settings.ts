@@ -258,19 +258,24 @@ export function resetSettings(db: OneDb, section?: SettingsSection): SolumSettin
   return getSettings(db);
 }
 
-/** Moves the choices that versions before the settings schema stored under names of their own. */
-export function moveOldSettings(db: OneDb): void {
-  const old: Record<string, (value: never) => SettingsPatch> = {
-    "security.exclusionRules": (rules: ExclusionRules) => ({ privacy: {
+/** Names under which versions before the settings schema stored choices, and what each is now. */
+export const OLD_SETTINGS: Record<string, { paths: string[]; convert(value: never): SettingsPatch }> = {
+  "security.exclusionRules": {
+    paths: ["privacy.excludeApps", "privacy.excludeNotificationApps", "privacy.excludeNotificationKeywords"],
+    convert: (rules: ExclusionRules) => ({ privacy: {
       excludeApps: rules.excludeApps,
       excludeNotificationApps: rules.excludeNotifications.apps,
       excludeNotificationKeywords: rules.excludeNotifications.keywords,
     } }),
-    "memory.active": (activeSystem: SolumSettings["memory"]["activeSystem"]) => ({ memory: { activeSystem } }),
-    "reprise.enabled": (repriseCaptureEnabled: boolean) => ({ connections: { repriseCaptureEnabled } }),
-  };
+  },
+  "memory.active": { paths: ["memory.activeSystem"], convert: (activeSystem: SolumSettings["memory"]["activeSystem"]) => ({ memory: { activeSystem } }) },
+  "reprise.enabled": { paths: ["connections.repriseCaptureEnabled"], convert: (repriseCaptureEnabled: boolean) => ({ connections: { repriseCaptureEnabled } }) },
+};
+
+/** Moves those choices to where they are now. */
+export function moveOldSettings(db: OneDb): void {
   db.transaction(() => {
-    for (const [key, convert] of Object.entries(old)) {
+    for (const [key, { convert }] of Object.entries(OLD_SETTINGS)) {
       const value = db.getSetting(key);
       if (value === null) continue;
       try {

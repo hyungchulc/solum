@@ -1976,4 +1976,8 @@ export const ja = {
   "An export has all that these filters find, also what is not shown yet, with the exact words where they are kept.": "書き出しには、このフィルターに合うすべての記録が入ります。まだ表示していないものと、保存している実際の内容も含みます。",
   "This backup cannot be opened: {path} is not a file that Solum has encrypted.": "このバックアップは開けません。{path} は Solum が暗号化したファイルではありません。",
   "View as table": "表で見る",
+  "These settings are not as in the backup, because this workspace allowed less or deleted later. On a new computer that is how Solum starts. Change the ones that you want:": "このワークスペースのほうが許可する範囲が狭いか、削除が遅い設定だったため、次の設定はバックアップと異なります。新しいコンピュータでは Solum の初期設定に従います。必要なものを変更してください:",
+  "These MCP servers are off: {names}. A tool that this workspace did not allow is off too, or asks first. Look at them in Connections before you turn them on.": "次の MCP サーバーはオフになっています: {names}。このワークスペースで許可していなかったツールもオフのままか、先に確認を求めます。オンにする前に「接続」で確認してください。",
+  "Chats that keep the model from before the restore, or stay on this computer as before: {count}": "復元前のモデルをそのまま使うか、以前と同じくこのコンピュータ内だけで答えるチャット: {count}件",
+  "What this workspace does not allow stays off, even if the backup had it on. A new computer allows only what Solum starts with. Afterwards you see here which settings that were.": "このワークスペースで許可していないものは、バックアップでオンだった場合もオフのままです。新しいコンピュータでは、Solum が最初に許可しているものだけが許可されます。該当する設定は、復元後にここに表示されます。",
 } satisfies Record<MessageKey, string>

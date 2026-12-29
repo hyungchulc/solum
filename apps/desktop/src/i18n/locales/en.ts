@@ -1974,5 +1974,9 @@ export const en = {
   "An export has all that these filters find, also what is not shown yet, with the exact words where they are kept.": "An export has all that these filters find, also what is not shown yet, with the exact words where they are kept.",
   "This backup cannot be opened: {path} is not a file that Solum has encrypted.": "This backup cannot be opened: {path} is not a file that Solum has encrypted.",
   "View as table": "View as table",
+  "These settings are not as in the backup, because this workspace allowed less or deleted later. On a new computer that is how Solum starts. Change the ones that you want:": "These settings are not as in the backup, because this workspace allowed less or deleted later. On a new computer that is how Solum starts. Change the ones that you want:",
+  "These MCP servers are off: {names}. A tool that this workspace did not allow is off too, or asks first. Look at them in Connections before you turn them on.": "These MCP servers are off: {names}. A tool that this workspace did not allow is off too, or asks first. Look at them in Connections before you turn them on.",
+  "Chats that keep the model from before the restore, or stay on this computer as before: {count}": "Chats that keep the model from before the restore, or stay on this computer as before: {count}",
+  "What this workspace does not allow stays off, even if the backup had it on. A new computer allows only what Solum starts with. Afterwards you see here which settings that were.": "What this workspace does not allow stays off, even if the backup had it on. A new computer allows only what Solum starts with. Afterwards you see here which settings that were.",
 } as const
 export type MessageKey = keyof typeof en

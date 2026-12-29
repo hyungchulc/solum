@@ -10,6 +10,7 @@ import {
   type BackupSummary, type OpenedBackup,
 } from "./backup.js";
 import { ENCRYPTION_KEY, isKey } from "./encryption.js";
+import { narrower } from "./restoredSettings.js";
 import { RECORDINGS_FOLDER } from "../meetings/recordings.js";
 import { GENERATION_KEY } from "../db/workspaceKey.js";
 import { FOREST_AGENT_KEY } from "../memory/forestAgent.js";
@@ -36,6 +37,12 @@ interface RestoreState {
   problemText?: SolumText;
   /** Plugins that the backup knew and that were not started, because this workspace did not have them. */
   pluginsLeftOut?: string[];
+  /** Settings that allow less than in the backup, because this workspace did, such as "connections.mcpServerEnabled". */
+  settingsKept?: string[];
+  /** The names of MCP servers that are off, or allow less than in the backup. */
+  serversOff?: string[];
+  /** The ids of chats that ask another model than in the backup, or stay on this computer. */
+  chatsKept?: string[];
   /** The same for memory folders outside the workspace. */
   foldersLeftOut?: string[];
   /** The ids of jobs that the backup had on and this workspace had off. They are off. */
@@ -53,7 +60,7 @@ export interface SeenBackup {
   digest: string;
 }
 
-const ACTIVE_MEMORY_KEY = "memory.activeSystem", BACKUP_DIR_KEY = "advanced.backupDir";
+const ACTIVE_MEMORY_KEY = "memory.activeSystem";
 const home = (workspaceDir: string) => join(workspaceDir, "restore");
 const stateFile = (workspaceDir: string) => join(home(workspaceDir), "state.json");
 
@@ -278,17 +285,27 @@ function prepareDatabase(workspaceDir: string, before: string, state: RestoreSta
   };
   const dirs = (sqlite: DatabaseSync, key: string) => (setting(sqlite, key) ?? {}) as Record<string, string>;
   const jobsOn = (sqlite: DatabaseSync) => sqlite.prepare("SELECT id FROM scheduler_jobs WHERE enabled = 1").all().map((row) => row.id as string);
-  const now = { plugins: {} as Record<string, string>, folders: {} as Record<string, string>, jobs: [] as string[], backupDir: undefined as unknown, encryption: undefined as unknown };
+  const now = { plugins: {} as Record<string, string>, folders: {} as Record<string, string>, jobs: [] as string[], encryption: undefined as unknown };
   if (existsSync(before)) {
     const old = new DatabaseSync(before, { readOnly: true });
     try {
-      Object.assign(now, { plugins: dirs(old, PLUGIN_DIRS_KEY), folders: dirs(old, CONNECTED_DIRS_KEY), jobs: jobsOn(old), backupDir: setting(old, BACKUP_DIR_KEY), encryption: setting(old, ENCRYPTION_KEY) });
+      Object.assign(now, { plugins: dirs(old, PLUGIN_DIRS_KEY), folders: dirs(old, CONNECTED_DIRS_KEY), jobs: jobsOn(old), encryption: setting(old, ENCRYPTION_KEY) });
     } finally {
       old.close();
     }
   }
   const sqlite = new DatabaseSync(join(workspaceDir, DATABASE));
   try {
+    // Everything that has no code of its own below, as `RESTORED` says. First and by itself, so that the rest sees the settings as they
+    // will be. The same again after a stop changes nothing.
+    const kept = narrower(sqlite, before);
+    const more = (list: string[] | undefined, names: string[]) => names.length ? [...new Set([...list ?? [], ...names])] : list;
+    Object.assign(state, { settingsKept: more(state.settingsKept, kept.settings), serversOff: more(state.serversOff, kept.servers), chatsKept: more(state.chatsKept, kept.chats) });
+    writeState(workspaceDir, state);
+    sqlite.exec("BEGIN IMMEDIATE");
+    kept.write();
+    sqlite.exec("COMMIT");
+
     const split = (key: string, known: Record<string, string>) => {
       const all = Object.entries(dirs(sqlite, key));
       return { kept: Object.fromEntries(all.filter(([id, dir]) => known[id] === dir)), out: all.filter(([id, dir]) => known[id] !== dir) };
@@ -304,7 +321,6 @@ function prepareDatabase(workspaceDir: string, before: string, state: RestoreSta
 
     sqlite.exec("BEGIN IMMEDIATE");
     if (sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'channel_connections'").get()) sqlite.exec("UPDATE channel_connections SET enabled = 0");
-    if (sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'mcp_servers'").get()) sqlite.exec("UPDATE mcp_servers SET enabled = 0");
     // Chats go to a forest only after a new yes.
     sqlite.prepare("DELETE FROM settings WHERE key = ?").run(FOREST_AGENT_KEY);
     // The window that recorded has to begin anew. What this one has can be finished.
@@ -315,10 +331,8 @@ function prepareDatabase(workspaceDir: string, before: string, state: RestoreSta
     if (plugins.out.length) set(PLUGIN_DIRS_KEY, plugins.kept);
     if (folders.out.length) set(CONNECTED_DIRS_KEY, folders.kept);
     const from = setting(sqlite, ENCRYPTION_KEY), encryption = now.encryption ?? (isKey(from) && from.recipient === state.opened?.recipient ? from : undefined);
-    for (const [key, value] of [[BACKUP_DIR_KEY, now.backupDir], [ENCRYPTION_KEY, encryption]] as const) {
-      if (value === undefined) sqlite.prepare("DELETE FROM settings WHERE key = ?").run(key);
-      else set(key, value);
-    }
+    if (encryption === undefined) sqlite.prepare("DELETE FROM settings WHERE key = ?").run(ENCRYPTION_KEY);
+    else set(ENCRYPTION_KEY, encryption);
     const active = setting(sqlite, ACTIVE_MEMORY_KEY);
     // What an app still shows is of the workspace from before.
     set(GENERATION_KEY, randomUUID());

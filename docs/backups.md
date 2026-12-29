@@ -83,10 +83,33 @@ Some things are changed on purpose:
 - **Memory folders elsewhere** are connected only when this workspace already had the same folder connected.
 - **Chats go to no Memory Forest** until you set that up again under Memory.
 - **Jobs** are on only when they were on in this workspace too.
-- **The folder for backups** stays the one that is set now. So does their [encryption](#encrypted-backups).
+- **MCP servers** are off. When you turn one on, its tools allow no more than they did in this workspace: a tool that was off here stays off, and one that asked first asks. The tools of a server that this workspace did not have are all off.
+- **Settings** never allow more than they did here, see [below](#settings-after-a-restore).
+- **Chats** that are in both keep the model that they have now, or Solum on this computer if the backup had that. One that stays on this computer now goes on doing so.
+- **The folder for backups** and how many stay in it are the ones that are set now. So is their [encryption](#encrypted-backups).
 
 An app window that was open before the restore gets no answer for what it still shows (409) until it is refreshed.
 
 Settings, Advanced, Backups says which of these were left out, so you can turn them on again.
+
+### Settings after a restore
+
+A restore is no new yes. What you have switched off or narrowed since the backup stays so, and the list after the restore names each such setting. Everything else, such as the look, the language, shortcuts and the search, comes back as it was.
+
+| Setting | After a restore |
+| --- | --- |
+| Access for agents (MCP, also over HTTP), the bridge for Tailscale, capture, captures into memory, the exact words of what was sent, the scheduler, going on with the next model after a limit | On only if it is on in both |
+| Execution Gate, flags for suspicious directives | Strict, or on, if it is in one of them |
+| Excluded apps, notification apps and keywords | Those of both |
+| Auto or one model | Auto only if both have it |
+| The default model and the ones for a kind of task | The one of now, unless the backup had one that stays on this computer (Solum Local, or Ollama as a whole) |
+| The list for Auto | Models that are in both, in your order of now |
+| Budget and limits of tokens | The smaller one. 0 is no limit, so the other one counts |
+| Days until captures, sound, the trash and the list of what was sent are deleted | The longer time, and never if one of them says never |
+| Seconds between captures | The longer time |
+
+A value that cannot be read counts as the narrowest one, and a budget that cannot be read as one cent. What a newer or another version of Solum has stored among the settings, and this one does not know, does not come back.
+
+**On a new computer** nobody has chosen anything yet, so what Solum starts with counts as the settings of now, like the jobs, which are on only where Solum starts with them on. Your budget, your limits and your excluded words come back, and access for agents is off again if it was off in the backup. Capture, the Tailscale bridge, Auto, your model and automatic deletion do not turn themselves on. The question before the restore says so, and the list after it names them, so you can set them again. If you choose your model on the new computer before you restore, it stays.
 
 To move to another computer, copy the backup folder there, choose the folder that it is in, and restore.

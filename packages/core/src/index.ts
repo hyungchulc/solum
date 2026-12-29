@@ -11,6 +11,7 @@ export { BackupError, StaleBackupError, CONNECTED_DIRS_KEY, PLUGIN_DIRS_KEY, cre
 export type { BackupManifest, BackupSummary, NewBackup } from "./backup/backup.js";
 export { encryptBackups, encryptionId, stopEncryptingBackups } from "./backup/encryption.js";
 export * from "./backup/restore.js";
+export { NARROWED_SETTINGS, RESTORED } from "./backup/restoredSettings.js";
 export * from "./db/recordLinks.js";
 export * from "./captions/answer.js";
 export * from "./models/sentLog.js";

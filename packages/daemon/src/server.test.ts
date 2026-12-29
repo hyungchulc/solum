@@ -3,7 +3,7 @@ import { chmod, cp, mkdir, mkdtemp, readdir, readFile, rename, rm, stat, truncat
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
-import { checkMcpServer, createBackup, getSettings, prepareRestore, updateSettings, PLUGIN_DIRS_KEY } from "@solum/core";
+import { checkMcpServer, createBackup, getSettings, prepareRestore, RESTORED, updateSettings, PLUGIN_DIRS_KEY } from "@solum/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
 import { handleMcpRequest } from "./mcp.js";
@@ -1466,6 +1466,44 @@ describe("backups", () => {
     third.db.close();
     second.db.close();
     await rm(base, { recursive: true, force: true });
+  });
+
+  it("keep agents out after a restore when the user has shut them out since, though the backup lets them in", async () => {
+    const base = await mkdtemp(path.join(os.tmpdir(), "solum-narrower-")), workspaceDir = path.join(base, "workspace"), folder = path.join(base, "backups");
+    const run = async (work: (on: string, here: Awaited<ReturnType<typeof createSolumContext>>) => Promise<void>) => {
+      const here = await createSolumContext({ workspaceDir, finishRestore: true, port: 0 });
+      const running = createSolumServer(here);
+      await new Promise<void>((resolve) => running.listen(0, "127.0.0.1", resolve));
+      try { await work(`http://127.0.0.1:${here.port}`, here); } finally { running.closeAllConnections(); await new Promise((done) => running.close(done)); here.db.close(); }
+    };
+    const send = async (url: string, method: string, body?: unknown) => {
+      const response = await fetch(url, { method, headers: { "Content-Type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
+      return { status: response.status, data: await response.json() };
+    };
+    const agent = (on: string) => send(`${on}/mcp`, "POST", { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "memory_search", arguments: { query: "x" } } });
+    try {
+      await run(async (on, here) => {
+        await send(`${on}/api/settings`, "PATCH", { advanced: { backupDir: folder }, connections: { repriseCaptureEnabled: true } });
+        expect((await agent(on)).data.result).toBeTruthy();
+        const { backup } = (await send(`${on}/api/backups`, "POST")).data;
+        await send(`${on}/api/settings`, "PATCH", { connections: { mcpServerEnabled: false, repriseCaptureEnabled: false } });
+        expect((await agent(on)).data.error.message).toContain("switched off access for agents");
+        expect((await send(`${on}/api/backups/restore`, "POST", { workspace: here.workspaceDir, folder, name: backup.name, digest: backup.digest, confirm: true })).data.restore).toMatchObject({ done: false });
+      });
+      await run(async (on, here) => {
+        expect((await send(`${on}/api/backups`, "GET")).data.restore).toMatchObject({ done: true, settingsKept: ["connections.mcpServerEnabled", "connections.repriseCaptureEnabled"] });
+        expect((await agent(on)).data.error.message).toContain("switched off access for agents");
+        expect((await send(`${on}/api/bootstrap`, "GET")).data.settings.connections).toMatchObject({ mcpServerEnabled: false, repriseCaptureEnabled: false });
+        // Everything that solumd has made is decided about.
+        // SQLite has some of its own for the search index.
+        const tables = here.db.sqlite.prepare("SELECT name FROM sqlite_schema WHERE type = 'table'").all().map(({ name }) => name as string).filter((name) => !/^(sqlite|search_index)_/.test(name));
+        expect(tables.length).toBeGreaterThan(20);
+        expect(tables.filter((name) => !Object.hasOwn(RESTORED.tables, name)), "Say in RESTORED what a restore does with these").toEqual([]);
+        // The user's yes is one, after the restore too.
+        await send(`${on}/api/settings`, "PATCH", { connections: { mcpServerEnabled: true } });
+        expect((await agent(on)).data.result).toBeTruthy();
+      });
+    } finally { await rm(base, { recursive: true, force: true }); }
   });
 });
 

@@ -56,7 +56,7 @@ This is about file modes on macOS and Linux. Access lists are not checked, and W
 - The passphrase is in the form while it is typed, in the one request that sends it, and in memory while it is used. It is in no database, backup, log, error or answer. The workspace has the public key, and the secret one only encrypted with the passphrase. Whoever has a backup can try passphrases on that, so its strength is all that protects it.
 - Encryption protects against reading. It does not prove who made a backup: whoever has the public key, which is in the workspace, can make one that opens. Somebody who can write to the folder can delete backups or put an older one back.
 - Nothing readable is ever written to the folder of an encrypted backup. The database is copied into the workspace first, with mode 600, and a prepared restore waits there without encryption, like the workspace itself. What a crash leaves of either goes at the next start.
-- A restored backup cannot send a message, use an MCP server or start a plugin by itself. See [backups](backups.md).
+- A restored backup cannot send a message, use an MCP server or start a plugin by itself, and its settings allow no more than those of the workspace that it takes the place of. See [backups](backups.md#settings-after-a-restore). `RESTORED` in `packages/core/src/backup/restoredSettings.ts` has the decision for every setting, key and table.
 
 ## Models
 

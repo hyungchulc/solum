@@ -4,6 +4,7 @@ import { dirname, join } from "node:path";
 import { expect, it, vi } from "vitest";
 import { OneDb } from "../db/oneDb.js";
 import { Recordings } from "../meetings/recordings.js";
+import { getSettings, updateSettings } from "../settings/settings.js";
 import { createBackup, PLUGIN_DIRS_KEY } from "./backup.js";
 import { applyRestore, assertNoExchange, prepareRestore, restoreStatus } from "./restore.js";
 
@@ -38,6 +39,7 @@ it("gets to the same end from a stop before any change on the disk, with the old
       const { name } = await createBackup(db, folder);
       recordings.add(lease, 32_000, new Uint8Array(32_000).fill(2));
       db.setSetting(PLUGIN_DIRS_KEY, {});
+      updateSettings(db, { connections: { mcpServerEnabled: false } });
       const since = add("since");
       page("memory-forest/a.md", "new");
       page("llm-wiki/w.md", "new");
@@ -56,10 +58,11 @@ it("gets to the same end from a stop before any change on the disk, with the old
       } else expect(first).toMatchObject({ done: true });
 
       // What the user has to be told is not lost with the program that found it.
-      expect(restoreStatus(workspace), `stop ${last}`).toMatchObject({ done: true, pluginsLeftOut: ["theirs"] });
+      expect(restoreStatus(workspace), `stop ${last}`).toMatchObject({ done: true, pluginsLeftOut: ["theirs"], settingsKept: ["connections.mcpServerEnabled"] });
       const read = (dir: string, path: string) => (existsSync(join(dir, path)) ? readFileSync(join(dir, path), "utf8") : null);
       const ids = (dir: string) => {
         const opened = new OneDb({ workspaceDir: dir });
+        expect(getSettings(opened).connections.mcpServerEnabled, dir).toBe(false);
         try { return opened.listRecords({ type: "note" }).map(({ id }) => id).sort(); } finally { opened.close(); }
       };
       const asides = readdirSync(workspace).filter((entry) => entry.startsWith("before-restore-"));
