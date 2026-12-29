@@ -7,7 +7,7 @@ import { MemoryHub } from "../memory/memoryHub.js";
 import { Notices } from "../notices.js";
 import { updateSettings } from "../settings/settings.js";
 import { textOf } from "../texts.js";
-import { claudeLimits, codexLimits, hitLimit, LimitLog, limitText, type LimitReading } from "./limits.js";
+import { afterAnswer, claudeLimits, codexLimits, hitLimit, LimitLog, limitText, type LimitReading } from "./limits.js";
 import { askModel } from "./providers.js";
 import { answerChat, type ChatRequest } from "./routing.js";
 import { UsageLog } from "./usage.js";
@@ -51,9 +51,9 @@ describe("what Claude reports", () => {
       { rateLimitType: "constructor", utilization: 0.5 }, { unifiedWindows: 7 }, { unifiedWindows: { five_hour: null, seven_day: "x", other: { utilization: 1 } } }]) {
       expect(claudeLimits([event(info)], noon), JSON.stringify(info)).toEqual([]);
     }
-    for (const value of [52, -0.1, "0.5", null, {}]) expect(claudeLimits([event({ rateLimitType: "five_hour", utilization: value })], noon)).toEqual([{ window: "five_hour", reached: false }]);
+    for (const value of [52, -0.1, "0.5", null, {}]) expect(claudeLimits([event({ rateLimitType: "five_hour", utilization: value })], noon)).toStrictEqual([{ window: "five_hour" }]);
     for (const value of [0, seconds(inHours(-6)), seconds(inHours(7)), seconds(inHours(24 * 365)), inHours(2).getTime(), "soon", 1.5, null]) {
-      expect(claudeLimits([event({ rateLimitType: "five_hour", utilization: 0.5, resetsAt: value })], noon)).toEqual([{ window: "five_hour", usedPct: 50, reached: false }]);
+      expect(claudeLimits([event({ rateLimitType: "five_hour", utilization: 0.5, resetsAt: value })], noon)).toStrictEqual([{ window: "five_hour", usedPct: 50 }]);
     }
   });
 
@@ -61,8 +61,9 @@ describe("what Claude reports", () => {
     const refused = event({ rateLimitType: "seven_day_new", status: "rejected", resetsAt: seconds(inHours(2)) });
     expect(claudeLimits([refused], noon)).toEqual([{ reached: true }]);
     expect(claudeLimits([refused, { type: "result", is_error: true, result: "Request rejected." }], noon)).toEqual([{ reached: true }]);
-    expect(claudeLimits([refused, { type: "result", is_error: false, result: "Hi" }], noon)).toEqual([]);
-    expect(claudeLimits([refused, event({ rateLimitType: "seven_day_new", status: "allowed" })], noon)).toEqual([]);
+    // Solum does not know this window, so it cannot tell what takes the limit back either. Only an answer does.
+    expect(claudeLimits([refused, event({ rateLimitType: "seven_day_new", status: "allowed" })], noon)).toEqual([{ reached: true }]);
+    expect(afterAnswer(claudeLimits([refused, { type: "result", is_error: false, result: "Hi" }], noon))).toEqual([]);
   });
 
   it("goes by the last word on each window, and marks one that has started over meanwhile", () => {
@@ -74,6 +75,40 @@ describe("what Claude reports", () => {
     const past = five({ status: "rejected", utilization: 1, resetsAt: seconds(inHours(-0.1)) });
     expect(claudeLimits([past], noon)).toEqual([{ window: "five_hour", usedPct: 100, reached: true, over: true }]);
     expect(claudeLimits([past, five({ status: "allowed", utilization: 0, resetsAt: seconds(inHours(4.9)) })], noon)).toEqual([{ window: "five_hour", usedPct: 0, reached: false, resetsAt: new Date(seconds(inHours(4.9)) * 1000).toISOString() }]);
+  });
+
+  it("does not mix the window that is over with the one that runs now", () => {
+    const five = (hours: number, info: object = {}) => event({ rateLimitType: "five_hour", resetsAt: seconds(inHours(hours)), ...info }), rejected = { status: "rejected" };
+    // Nobody said that the new window is used up, too.
+    expect(claudeLimits([five(-0.1, rejected), five(4.9, { utilization: 0.01 })], noon)).toEqual([{ window: "five_hour", reached: true, over: true }]);
+    for (const old of [{}, { status: "allowed" }, { status: "new_word" }]) {
+      expect(claudeLimits([five(2, rejected), five(-0.1, old)], noon)).toEqual([{ window: "five_hour", reached: true, resetsAt: inHours(2).toISOString() }]);
+    }
+  });
+
+  it("keeps the state of each window through every order of events and every end", () => {
+    const reset = inHours(2), events = {
+      rejected: event({ rateLimitType: "five_hour", status: "rejected", resetsAt: seconds(reset) }), statusless: event({ rateLimitType: "five_hour", utilization: 1 }),
+      unknown: event({ rateLimitType: "five_hour", status: "throttled" }), week: event({ rateLimitType: "seven_day", status: "allowed" }),
+      allowed: event({ rateLimitType: "five_hour", status: "allowed" }), unnamed: event({ rateLimitType: "one_year", status: "rejected" }),
+    };
+    type Name = keyof typeof events;
+    const orders = (left: Name[]): Name[][] => [[], ...left.flatMap((name) => orders(left.filter((other) => other !== name)).map((rest) => [name, ...rest]))];
+    const ends = { success: [{ type: "result", is_error: false, result: "Hi" }], error: [{ type: "result", is_error: true, result: "Request rejected." }], none: [] };
+    /** What must come out, told without the code: which limit is in the way. */
+    const wanted = (names: Name[], end: string) => {
+      if (end === "success") return undefined;
+      if (names.includes("rejected") && names.lastIndexOf("allowed") < names.indexOf("rejected")) return { window: "five_hour", resetsAt: reset.toISOString() };
+      return names.includes("unnamed") ? {} : undefined;
+    };
+    let checked = 0;
+    for (const names of orders(Object.keys(events) as Name[])) for (const [end, last] of Object.entries(ends)) {
+      const readings = claudeLimits([...names.map((name) => events[name]), ...last], noon), left = end === "success" ? afterAnswer(readings) : readings;
+      expect(hitLimit(left), `${names} ${end}`).toEqual(wanted(names, end));
+      expect(left.find(({ window }) => window === "seven_day")?.reached, `${names} ${end}`).toBe(names.includes("week") ? false : undefined);
+      checked++;
+    }
+    expect(checked).toBe(1957 * 3);
   });
 
   it("takes only the name of the window from the words of an error", () => {
@@ -101,7 +136,7 @@ describe("what Codex reports", () => {
     const before = new Date(2030, 0, 9, 23, 59);
     expect(codexLimits([{ type: "turn.failed", error: { message: "You've hit your usage limit. Try again at 11:59 PM." } }], before, new Date(2030, 0, 10, 0, 0, 5))).toEqual([{ reached: true }]);
     for (const message of [undefined, null, 5, "Quota exceeded. Check your plan and billing details.", "Reconnecting... 1/5"]) expect(failed(message)).toEqual([]);
-    expect(codexLimits([{ type: "error", message: "You've hit your usage limit. Try again at 3:45 PM." }, { type: "turn.completed" }], noon, noon)).toEqual([]);
+    expect(afterAnswer(codexLimits([{ type: "error", message: "You've hit your usage limit. Try again at 3:45 PM." }, { type: "turn.completed" }], noon, noon))).toEqual([]);
     expect(codexLimits([{ type: "turn.failed" }, { type: "error" }], noon, noon)).toEqual([]);
   });
 });
@@ -244,6 +279,47 @@ describe("a limit that only the event tells", () => {
     expect(starts("codex")).toBe(1);
   });
 
+  it("goes by the state of each window, whatever is said after it", async () => {
+    counting("codex", codexOk);
+    const five = (info: object) => event({ rateLimitType: "five_hour", ...info }), week = event({ rateLimitType: "seven_day", status: "allowed", resetsAt: seconds(soon(50)) });
+    const statusless = five({ utilization: 1 }), unknown = five({ status: "throttled" }), unnamed = event({ rateLimitType: "one_year", status: "rejected" }), plain = refused("Request rejected.");
+    let calls = 0;
+    for (const [limit, ...lines] of [[hit, reached, statusless], [hit, reached, unknown], [hit, reached, week], [hit, reached, week, unknown, statusless], [hit, five({ status: "allowed" }), reached, week],
+      [{}, unnamed, week], [{}, unnamed, five({ status: "allowed" }), statusless]] as [object, ...object[]][]) {
+      for (const end of [[plain], [], [ok(" ")]]) for (const exit of [0, 1]) {
+        counting("claude", [...lines, ...end], exit);
+        const name = JSON.stringify([exit, ...lines, ...end]);
+        await expect(chat(), name).rejects.toMatchObject({ kind: "limit" });
+        expect(new UsageLog(db).list(1)[0], name).toMatchObject({ model: "claude", status: "limit" });
+        expect(new UsageLog(db).list(1)[0]!.limit, name).toEqual(limit);
+        expect(starts("claude"), name).toBe(++calls);
+        expect(starts("codex"), name).toBe(0);
+      }
+      counting("claude", [...lines, ok()]);
+      expect(await chat(), JSON.stringify(lines)).toMatchObject({ reply: "From Claude", routing: { skipped: [] } });
+      expect(new LimitLog(db).list().filter((known) => known.reached)).toEqual([]);
+      calls++;
+    }
+    expect(starts("codex")).toBe(0);
+    // The program took it back itself, so this failure is another one.
+    for (const status of ["allowed", "allowed_warning"]) {
+      counting("claude", [reached, five({ status }), plain], 1);
+      expect((await chat()).modelUsed).toBe("codex");
+    }
+    expect(starts("codex")).toBe(2);
+  }, 30_000);
+
+  it("holds for Codex, too: words of an answer that failed do not take the limit back", async () => {
+    updateSettings(db, { models: { providerPriority: ["codex", "claude"] } });
+    counting("claude", [ok()]);
+    counting("codex", [{ type: "error", message: "You've hit your usage limit. Try again later." }, ...codexOk], 1);
+    await expect(chat()).rejects.toMatchObject({ kind: "limit", limits: [{ reached: true }] });
+    expect(starts("claude")).toBe(0);
+    counting("codex", [{ type: "error", message: "You've hit your usage limit. Try again later." }, ...codexOk]);
+    expect((await chat()).modelUsed).toBe("codex");
+    expect(new LimitLog(db).list()).toEqual([]);
+  });
+
   it("keeps an answer that came all the same, and another failure what it is", async () => {
     counting("codex", codexOk);
     for (const lines of [[reached, ok()], [ok(), reached]]) {
@@ -343,6 +419,38 @@ describe("LimitLog", () => {
     new LimitLog(db).save("codex", [], { answered: true, now: inHours(2) });
     expect(list(inHours(2))).toEqual([expect.objectContaining({ model: "claude", reached: false, over: false })]);
     expect(list(inHours(2))[0]).not.toHaveProperty("usedPct");
+  });
+
+  it("lets only a report that allows the window, or an answer, take a limit back", async () => {
+    const hub = new MemoryHub(dir);
+    await hub.init();
+    const read = (info: object, now: Date) => save(claudeLimits([event({ rateLimitType: "five_hour", ...info })], now), now, false);
+    const state = (now: Date) => list(now).map(({ window, reached }) => [window, reached]);
+    const reset = seconds(inHours(3)), rejected = { status: "rejected", resetsAt: reset };
+    read(rejected, noon);
+    for (const info of [{ utilization: 1 }, { utilization: 1, resetsAt: reset }, { status: "throttled" }]) {
+      read(info, inHours(1));
+      expect(state(inHours(1)), JSON.stringify(info)).toEqual([["five_hour", true]]);
+      expect((await new Notices(db, hub).list(inHours(1))).notices).toMatchObject([{ kind: "limit", reached: true, resetsAt: inHours(3).toISOString() }]);
+    }
+    read({ rateLimitType: "seven_day", status: "allowed" }, inHours(1));
+    expect(state(inHours(1))).toEqual([["five_hour", true], ["seven_day", false]]);
+    // The next window is another one, and nobody said anything about that.
+    read({ utilization: 0.1, resetsAt: seconds(inHours(8)) }, inHours(4));
+    expect(state(inHours(4))[0]).toEqual(["five_hour", false]);
+    for (const status of ["allowed", "allowed_warning"]) {
+      read({ status: "rejected", resetsAt: seconds(inHours(8)) }, inHours(4));
+      read({ status }, inHours(4));
+      expect(state(inHours(4))[0], status).toEqual(["five_hour", false]);
+    }
+    // Without a reset it counts for as long as the window can have lasted.
+    read({ status: "rejected" }, inHours(20));
+    read({ utilization: 1 }, inHours(21));
+    expect(state(inHours(21))[0]).toEqual(["five_hour", true]);
+    save([], inHours(21));
+    read({ status: "rejected" }, inHours(21));
+    read({ utilization: 0.1, resetsAt: seconds(inHours(31)) }, inHours(27));
+    expect(state(inHours(27))[0]).toEqual(["five_hour", false]);
   });
 
   it("takes nothing about the window that runs now from a call that began in the one before", async () => {
