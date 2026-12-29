@@ -70,7 +70,7 @@
   --surface-toolbar: rgba(250, 249, 246, 0.86);
   --surface-inspector: rgba(247, 246, 242, 0.92);
   --label-primary: #1A1918;
-  --focus-ring: #64615D; --focus-width: 2px;
+  --focus-ring: var(--accent); --focus-width: 2px;
   --label-secondary: rgba(26, 25, 24, 0.62);
   --label-tertiary: rgba(26, 25, 24, 0.42);
   --separator: rgba(26, 25, 24, 0.08);
@@ -95,7 +95,7 @@
   --surface-toolbar: rgba(24, 24, 26, 0.86);
   --surface-inspector: rgba(21, 21, 23, 0.94);
   --label-primary: #EDEDEF;
-  --focus-ring: #A7A7AB; --focus-width: 2px;
+  --focus-ring: var(--accent); --focus-width: 2px;
   --label-secondary: rgba(237, 237, 239, 0.60);
   --label-tertiary: rgba(237, 237, 239, 0.38);
   --separator: rgba(255, 255, 255, 0.08);
@@ -114,11 +114,11 @@
 
 :root, [data-accent="blue"] { --accent: #2563EB; --accent-contrast: #FFFFFF; }
 [data-accent="purple"] { --accent: #7C3AED; --accent-contrast: #FFFFFF; }
-[data-accent="pink"] { --accent: #D93860; --accent-contrast: #FFFFFF; }
-[data-accent="orange"] { --accent: #C96A2B; --accent-contrast: #FFFFFF; }
-[data-accent="green"] { --accent: #1F8A4C; --accent-contrast: #FFFFFF; }
+[data-accent="pink"] { --accent: #C92E56; --accent-contrast: #FFFFFF; }
+[data-accent="orange"] { --accent: #A95724; --accent-contrast: #FFFFFF; }
+[data-accent="green"] { --accent: #177A42; --accent-contrast: #FFFFFF; }
 [data-accent="graphite"] { --accent: #1A1918; --accent-contrast: #FFFFFF; }
-[data-theme="dark"][data-accent="blue"], [data-theme="dark"] [data-accent="blue"] { --accent: #4D8BFF; --accent-contrast: #FFFFFF; }
+[data-theme="dark"][data-accent="blue"], [data-theme="dark"] [data-accent="blue"] { --accent: #4D8BFF; --accent-contrast: #000000; }
 [data-theme="dark"][data-accent="purple"], [data-theme="dark"] [data-accent="purple"] { --accent: #A78BFA; --accent-contrast: #161124; }
 [data-theme="dark"][data-accent="pink"], [data-theme="dark"] [data-accent="pink"] { --accent: #F47296; --accent-contrast: #240911; }
 [data-theme="dark"][data-accent="orange"], [data-theme="dark"] [data-accent="orange"] { --accent: #E08A4B; --accent-contrast: #1E1107; }
@@ -136,24 +136,24 @@
 [data-contrast="more"] {
   --label-secondary: rgba(26, 25, 24, 0.82); --label-tertiary: rgba(26, 25, 24, 0.66);
   --separator: rgba(26, 25, 24, 0.26); --fill-subtle: rgba(26, 25, 24, 0.08); --fill-active: rgba(26, 25, 24, 0.14);
-  --focus-ring: var(--label-primary); --focus-width: 3px;
+  --focus-width: 3px;
 }
 [data-theme="dark"][data-contrast="more"] {
   --label-secondary: rgba(237, 237, 239, 0.82); --label-tertiary: rgba(237, 237, 239, 0.66);
   --separator: rgba(255, 255, 255, 0.26); --fill-subtle: rgba(255, 255, 255, 0.09); --fill-active: rgba(255, 255, 255, 0.15);
-  --focus-ring: var(--label-primary); --focus-width: 3px;
+  --focus-width: 3px;
 }
 /* The same when the system already asks for more contrast. */
 @media (prefers-contrast: more) {
   :root, [data-theme="light"] {
     --label-secondary: rgba(26, 25, 24, 0.82); --label-tertiary: rgba(26, 25, 24, 0.66);
     --separator: rgba(26, 25, 24, 0.26); --fill-subtle: rgba(26, 25, 24, 0.08); --fill-active: rgba(26, 25, 24, 0.14);
-    --focus-ring: var(--label-primary); --focus-width: 3px;
+    --focus-width: 3px;
   }
   [data-theme="dark"] {
     --label-secondary: rgba(237, 237, 239, 0.82); --label-tertiary: rgba(237, 237, 239, 0.66);
     --separator: rgba(255, 255, 255, 0.26); --fill-subtle: rgba(255, 255, 255, 0.09); --fill-active: rgba(255, 255, 255, 0.15);
-    --focus-ring: var(--label-primary); --focus-width: 3px;
+    --focus-width: 3px;
   }
 }
 /* Reduce transparency: solid panels instead of vibrancy, and a stronger scrim behind dialogs. */
@@ -205,12 +205,12 @@
   :focus-visible { outline: var(--focus-width) solid var(--focus-ring); outline-offset: 2px; }
   label:has(input.sr-only[type="file"]:focus-visible) { outline: var(--focus-width) solid var(--focus-ring); outline-offset: 2px; border-radius: var(--radius-control); }
   label input.sr-only[type="file"]:focus-visible { outline: none; }
-  /* Text entry has one continuous neutral edge for mouse and keyboard focus. The inset outline overlaps the border,
-     so the thickness does not change layout or draw a separate blue halo. Accent choice/checked state stay independent. */
+  /* Text entry has one continuous accent edge for mouse and keyboard focus. The inset outline overlaps the border,
+     so the thickness does not change layout or draw a separate halo. Accent choice/checked state stay independent. */
   :is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="file"], [type="hidden"], [type="button"], [type="submit"], [type="reset"], [type="color"], [type="image"]), select, textarea):focus {
     border-color: var(--focus-ring); outline: var(--focus-width) solid var(--focus-ring); outline-offset: -1px;
   }
-  ::selection { background: var(--accent-soft); }
+  ::selection { background: var(--accent); color: var(--accent-contrast); }
   ::-webkit-scrollbar { width: 7px; height: 7px; }
   ::-webkit-scrollbar-thumb { background: var(--label-tertiary); border: 2px solid transparent; border-radius: 8px; background-clip: padding-box; }
   ::-webkit-scrollbar-track { background: transparent; }
@@ -259,7 +259,7 @@
   .accent-picker { display: flex; justify-content: space-between; align-items: center; padding: 10px 10px; }
   .accent-swatch { width: 11px; height: 11px; border-radius: 50%; background: var(--accent); border: 1px solid rgba(128,128,128,0.22); }
   /* A selected swatch has one quiet ring. Keyboard focus replaces that ring instead of stacking another on it. */
-  .accent-swatch[aria-pressed="true"] { outline: 1px solid var(--label-secondary); outline-offset: 2px; }
+  .accent-swatch[aria-pressed="true"] { outline: 1px solid var(--focus-ring); outline-offset: 2px; }
   .accent-swatch:focus-visible { outline: var(--focus-width) solid var(--focus-ring); outline-offset: 2px; }
   .daemon-row { display: flex; gap: 7px; align-items: center; padding: 0 4px; font: var(--type-caption); color: var(--label-tertiary); }
 
@@ -507,7 +507,7 @@
   font: var(--type-headline); text-decoration: none;
   transform: translateY(calc(-100% - 16px));
 }
-.skip-link:focus, .skip-link:focus-visible { transform: none; outline: 2.5px solid var(--label-primary); outline-offset: 2px; }
+.skip-link:focus, .skip-link:focus-visible { transform: none; outline: var(--focus-width) solid var(--focus-ring); outline-offset: 2px; }
 .content-canvas:focus { outline: none; }
 .settings-entry { inline-size: 100%; margin-block-end: 12px; }
 .settings-entry kbd { margin-inline-start: auto; color: var(--label-tertiary); font: var(--type-caption); }

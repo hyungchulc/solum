@@ -83,7 +83,7 @@ const PARTS: [PartKind, RegExp][] = [
 /** What Finder and Explorer leave in a folder that was opened. */
 const OF_THE_SYSTEM = /^(?:\.DS_Store|desktop\.ini|Thumbs\.db)$/i;
 /** How Solum names its temporary folders. Anybody can name one so, and nothing in them says who made them, so they are only shown. */
-const TEMPORARY = /^solum-(?:model|memory-check|retrieval-eval|answer-adapter|quota)-[A-Za-z0-9]{6}$/;
+const TEMPORARY = /^solum-(?:model|plugin|memory-check|retrieval-eval|answer-adapter|quota)-[A-Za-z0-9]{6}$/;
 const UNFINISHED_BACKUP = /^\.solum-(?:backup|export)-\d{8}-\d{6}(?:-\d{1,3})?-[0-9a-f]{8}\.partial$/;
 /** The files of this device in the sync folder, also half written or only in iCloud. */
 const SYNCED_FILE = /^(?:\d{6,12}\.age|\.\d{6,12}\.age\.icloud|\.solum-[0-9a-f-]{36}\.tmp)$/;

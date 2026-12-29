@@ -136,6 +136,9 @@ export const EXPORTED: Record<string, Kept> = {
     file: "skill-files", plain: "extension_id path", flags: "executable",
     as: { content: ["contentBase64", (value) => Buffer.from(value as Uint8Array).toString("base64")] },
   },
+  // App plugins, and what each has kept for itself. The yes to its files and to what it may do counts only here.
+  app_plugins: { file: "app-plugins", plain: "id dir", json: "manifest", flags: "enabled", not: "digest granted note" },
+  app_plugin_storage: { file: "app-plugin-storage", plain: "plugin_id key", as: { value: ["value", (value) => parsed(scrubSecrets(String(value)))] } },
   // The inbox for agents in the cloud: the agents (never the hash of a token), the tasks the user left and what came back.
   inbox_agents: { file: "inbox-agents", plain: "id kind name created_at token_made_at token_ended last_seen_at last_route", not: "token_hash" },
   inbox_tasks: { file: "inbox-tasks", plain: "number id agent_id text created_at state reason finished_at claims claim_id lease_until", not: "post_key" },
