@@ -4,9 +4,10 @@ import os from "node:os";
 import path from "node:path";
 import {
   addDashboardCard, addSidebarItem, createDashboardPreset, createDefaultDashboardLayout, createDefaultSidebarLayout,
-  createSidebarPreset, DASHBOARD_ANCHOR_KIND, LAYOUT_PRESET_IDS, layoutPresetCatalog, renameSidebarItem,
-  serializeDashboardLayout, serializeSidebarLayout, setChatPanelMode, setChatPanelWidth, setDashboardCardHidden,
-  setSidebarItemHidden, setSidebarSectionCollapsed, SIDEBAR_PROTECTED_PAGES,
+  createSidebarPreset, DASHBOARD_ANCHOR_KIND, exportLayout, LAYOUT_EXPORT_FORMAT, LAYOUT_EXPORT_VERSION,
+  LAYOUT_IMPORT_MAX_BYTES, LAYOUT_PRESET_IDS, layoutPresetCatalog, renameSidebarItem, serializeDashboardLayout,
+  serializeSidebarLayout, setChatPanelMode, setChatPanelWidth, setDashboardCardHidden, setSidebarItemHidden,
+  setSidebarSectionCollapsed, SIDEBAR_PROTECTED_PAGES,
   type DashboardLayout, type SidebarLayout, type SidebarPage,
 } from "@solum/core";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -370,5 +371,206 @@ describe("built-in layout presets and reset API (#518, #519 Slice 3)", () => {
     expect(rowOf("dashboard")).toEqual({ key: "dashboard", layout: serializeDashboardLayout(first.layout), updated_at: second.updatedAt });
     // Resetting a kind to a preset also resets the other stored layout only when that kind is named.
     expect(rowOf("sidebar")).toBeUndefined();
+  });
+});
+
+describe("layout export and import API (#518, #519 Slice 4)", () => {
+  it("exports the default layout of each kind as a versioned document, read-only and without a header", async () => {
+    const sidebar = await ok("GET", "/api/layouts/sidebar/export");
+    expect(sidebar).toEqual(exportLayout("sidebar", createDefaultSidebarLayout()));
+    expect(sidebar).toMatchObject({ format: LAYOUT_EXPORT_FORMAT, formatVersion: LAYOUT_EXPORT_VERSION, kind: "sidebar" });
+    expect(sidebar.format).toBe("solum-layout");
+    expect(sidebar.formatVersion).toBe(1);
+    const dashboard = await ok("GET", "/api/layouts/dashboard/export");
+    expect(dashboard).toEqual(exportLayout("dashboard", createDefaultDashboardLayout()));
+    expect(dashboard).toMatchObject({ format: "solum-layout", formatVersion: 1, kind: "dashboard" });
+    // Nothing was stored and nothing was audited.
+    expect(rows()).toEqual([]);
+    expect(resetAudit()).toEqual([]);
+
+    // Once stored, an export returns what is stored without rewriting the row or auditing.
+    await ok("PUT", "/api/layouts/sidebar", editedSidebar());
+    await ok("PUT", "/api/layouts/dashboard", editedDashboard());
+    const stored = rows();
+    expect(await ok("GET", "/api/layouts/sidebar/export")).toEqual(exportLayout("sidebar", editedSidebar()));
+    expect(await ok("GET", "/api/layouts/dashboard/export")).toEqual(exportLayout("dashboard", editedDashboard()));
+    expect(rows()).toEqual(stored);
+    expect(resetAudit()).toEqual([]);
+  });
+
+  it("round-trips an exported layout through import: the imported layout is stored, readable and leaves the other kind alone", async () => {
+    await ok("PUT", "/api/layouts/sidebar", editedSidebar());
+    await ok("PUT", "/api/layouts/dashboard", editedDashboard());
+    const sidebarDocument = await ok("GET", "/api/layouts/sidebar/export");
+    const dashboardDocument = await ok("GET", "/api/layouts/dashboard/export");
+
+    // Back to the defaults, then import what was exported.
+    await ok("DELETE", "/api/layouts/sidebar");
+    await ok("DELETE", "/api/layouts/dashboard");
+    expect(rows()).toEqual([]);
+
+    const importedSidebar = await ok("POST", "/api/layouts/sidebar/import", sidebarDocument, ASKED);
+    expect(importedSidebar).toMatchObject({ kind: "sidebar", usedDefault: false, repaired: false, ignored: 0 });
+    expect(importedSidebar.layout).toEqual(editedSidebar());
+    expect(typeof importedSidebar.updatedAt).toBe("string");
+    expect(rowOf("sidebar")).toEqual({ key: "sidebar", layout: serializeSidebarLayout(editedSidebar()), updated_at: importedSidebar.updatedAt });
+    expect(rowOf("dashboard")).toBeUndefined();
+    expect(await ok("GET", "/api/layouts/sidebar")).toEqual({
+      layout: editedSidebar(), usedDefault: false, repaired: false, ignored: 0, updatedAt: importedSidebar.updatedAt,
+    });
+    // Exporting the imported layout again yields the same document.
+    expect(await ok("GET", "/api/layouts/sidebar/export")).toEqual(sidebarDocument);
+
+    const importedDashboard = await ok("POST", "/api/layouts/dashboard/import", dashboardDocument, ASKED);
+    expect(importedDashboard).toMatchObject({ kind: "dashboard", usedDefault: false, repaired: false, ignored: 0 });
+    expect(importedDashboard.layout).toEqual(editedDashboard());
+    expect(rowOf("dashboard")).toEqual({ key: "dashboard", layout: serializeDashboardLayout(editedDashboard()), updated_at: importedDashboard.updatedAt });
+    expect(rowOf("sidebar")).toEqual({ key: "sidebar", layout: serializeSidebarLayout(editedSidebar()), updated_at: importedSidebar.updatedAt });
+    expect(await ok("GET", "/api/layouts/dashboard/export")).toEqual(dashboardDocument);
+  });
+
+  it("imports a preset document, stores its canonical layout and audits only the kind and the action", async () => {
+    await ok("PUT", "/api/layouts/dashboard", editedDashboard());
+    const dashboardBefore = rowOf("dashboard");
+    const document = exportLayout("sidebar", createSidebarPreset("focus"));
+    const imported = await ok("POST", "/api/layouts/sidebar/import", document, ASKED);
+    expect(imported.layout).toEqual(createSidebarPreset("focus"));
+    expect(imported).toMatchObject({ kind: "sidebar", usedDefault: false, repaired: false, ignored: 0 });
+    expect(rowOf("sidebar")).toEqual({ key: "sidebar", layout: serializeSidebarLayout(createSidebarPreset("focus")), updated_at: imported.updatedAt });
+    // The other kind is untouched.
+    expect(rowOf("dashboard")).toEqual(dashboardBefore);
+
+    const audit = resetAudit();
+    expect(audit).toHaveLength(1);
+    expect(audit[0]).toMatchObject({
+      allowed: true, action: "settings_change", provenance: "user_direct", actor: "desktop_ui",
+      target: "workspace layout sidebar imported",
+    });
+    // Nothing of the layout itself is written to the audit log.
+    const written = JSON.stringify(audit[0]);
+    for (const fragment of ["page:", "sections", "items", "cards", "https://", "Docs"]) expect(written).not.toContain(fragment);
+  });
+
+  it("refuses an import without X-Solum-Request: 1 with 403 and changes nothing", async () => {
+    await ok("PUT", "/api/layouts/sidebar", editedSidebar());
+    await ok("PUT", "/api/layouts/dashboard", editedDashboard());
+    const stored = rows();
+    const attempts: [string, unknown][] = [
+      ["/api/layouts/sidebar/import", exportLayout("sidebar", createSidebarPreset("minimal"))],
+      ["/api/layouts/dashboard/import", exportLayout("dashboard", createDashboardPreset("minimal"))],
+    ];
+    for (const [route, document] of attempts) {
+      const headerChoices: Record<string, string>[] = [{}, { "X-Solum-Request": "0" }];
+      for (const headers of headerChoices) {
+        const { status, data } = await call("POST", route, document, headers);
+        expect(status, route).toBe(403);
+        expect(data.error, route).toContain("X-Solum-Request: 1");
+      }
+    }
+    expect(rows()).toEqual(stored);
+    expect(resetAudit()).toEqual([]);
+  });
+
+  it("refuses with 400, keeping the stored layout, a bad format, version, kind, unknown key, oversized or invariant-breaking import", async () => {
+    await ok("PUT", "/api/layouts/sidebar", editedSidebar());
+    await ok("PUT", "/api/layouts/dashboard", editedDashboard());
+    const stored = rows();
+    const sidebarDocument = exportLayout("sidebar", editedSidebar());
+    const dashboardDocument = exportLayout("dashboard", editedDashboard());
+    const sidebarLayout = sidebarDocument.layout as SidebarLayout;
+    const dashboardLayout = dashboardDocument.layout as DashboardLayout;
+    const huge = "x".repeat(LAYOUT_IMPORT_MAX_BYTES);
+    const firstSection = sidebarLayout.sections[0]!;
+    const firstItem = firstSection.items[0]!;
+
+    const sidebarBad: [string, unknown, string][] = [
+      ["wrong format", { ...sidebarDocument, format: "other-layout" }, 'format "solum-layout"'],
+      ["wrong formatVersion", { ...sidebarDocument, formatVersion: 2 }, "formatVersion 1"],
+      ["the dashboard document", dashboardDocument, 'kind "sidebar" is needed'],
+      ["unknown document key", { ...sidebarDocument, extra: true }, 'unknown key "extra"'],
+      ["unknown layout key", { ...sidebarDocument, layout: { ...sidebarLayout, extra: true } }, 'unknown key "extra"'],
+      ["unknown section key", { ...sidebarDocument, layout: { ...sidebarLayout, sections: [{ ...firstSection, extra: true }, ...sidebarLayout.sections.slice(1)] } }, 'unknown key "extra"'],
+      ["unknown item key", { ...sidebarDocument, layout: { ...sidebarLayout, sections: [{ ...firstSection, items: [{ ...firstItem, extra: true }, ...firstSection.items.slice(1)] }, ...sidebarLayout.sections.slice(1)] } }, 'unknown key "extra"'],
+      ["unknown target key", { ...sidebarDocument, layout: { ...sidebarLayout, sections: [{ ...firstSection, items: [{ ...firstItem, target: { ...firstItem.target, extra: true } }, ...firstSection.items.slice(1)] }, ...sidebarLayout.sections.slice(1)] } }, 'unknown key "extra"'],
+      ["layout version 2", { ...sidebarDocument, layout: { ...sidebarLayout, version: 2 } }, "must have version 1"],
+      ["a removed protected page", { ...sidebarDocument, layout: sidebarWithout("home") }, "protected pages: home"],
+      ["over 1 MiB", { ...sidebarDocument, padding: huge }, `${LAYOUT_IMPORT_MAX_BYTES} bytes`],
+    ];
+    for (const [label, document, expected] of sidebarBad) {
+      const { status, data } = await call("POST", "/api/layouts/sidebar/import", document, ASKED);
+      expect(status, label).toBe(400);
+      expect(data.error, label).toContain(expected);
+      expect(rows(), label).toEqual(stored);
+      expect(resetAudit(), label).toEqual([]);
+    }
+
+    const dashboardBad: [string, unknown, string][] = [
+      ["the sidebar document", sidebarDocument, 'kind "dashboard" is needed'],
+      ["unknown layout key", { ...dashboardDocument, layout: { ...dashboardLayout, extra: true } }, 'unknown key "extra"'],
+      ["unknown card key", { ...dashboardDocument, layout: { ...dashboardLayout, cards: [{ ...dashboardLayout.cards[0]!, extra: true }, ...dashboardLayout.cards.slice(1)] } }, 'unknown key "extra"'],
+      ["layout version 2", { ...dashboardDocument, layout: { ...dashboardLayout, version: 2 } }, "must have version 1"],
+      ["a removed live-activity card", { ...dashboardDocument, layout: dashboardWithoutAnchor() }, `must keep the ${DASHBOARD_ANCHOR_KIND} card`],
+      ["over 1 MiB", { ...dashboardDocument, padding: huge }, `${LAYOUT_IMPORT_MAX_BYTES} bytes`],
+    ];
+    for (const [label, document, expected] of dashboardBad) {
+      const { status, data } = await call("POST", "/api/layouts/dashboard/import", document, ASKED);
+      expect(status, label).toBe(400);
+      expect(data.error, label).toContain(expected);
+      expect(rows(), label).toEqual(stored);
+      expect(resetAudit(), label).toEqual([]);
+    }
+    // The stored layouts are still what they were before every refused import.
+    expect((await ok("GET", "/api/layouts/sidebar")).layout).toEqual(editedSidebar());
+    expect((await ok("GET", "/api/layouts/dashboard")).layout).toEqual(editedDashboard());
+  });
+
+  it("refuses an unknown kind on export and import with 400 and changes nothing", async () => {
+    await ok("PUT", "/api/layouts/sidebar", editedSidebar());
+    const stored = rows();
+    const exported = await call("GET", "/api/layouts/other/export");
+    expect(exported.status).toBe(400);
+    expect(exported.data.error).toContain("layout kind must be one of");
+    const imported = await call("POST", "/api/layouts/other/import", exportLayout("sidebar", editedSidebar()), ASKED);
+    expect(imported.status).toBe(400);
+    expect(imported.data.error).toContain("layout kind must be one of");
+    expect(rows()).toEqual(stored);
+    expect(resetAudit()).toEqual([]);
+  });
+
+  it("sits behind the same local boundary as every other route and answers only GET for export and POST for import", async () => {
+    await ok("PUT", "/api/layouts/sidebar", editedSidebar());
+    await ok("PUT", "/api/layouts/dashboard", editedDashboard());
+    const stored = rows();
+    const document = exportLayout("sidebar", createSidebarPreset("minimal"));
+    const workspace = { "X-Solum-Workspace": ctx.workspaceKey };
+
+    expect((await call("GET", "/api/layouts/sidebar/export", undefined, { Origin: "https://evil.example" })).status).toBe(403);
+    expect((await call("GET", "/api/layouts/sidebar/export", undefined, { "X-Solum-Workspace": "another-workspace" })).status).toBe(409);
+    expect((await call("POST", "/api/layouts/sidebar/import", document, { ...ASKED, Origin: "https://evil.example" })).status).toBe(403);
+    expect((await call("POST", "/api/layouts/sidebar/import", document, { ...ASKED, "X-Solum-Workspace": "another-workspace" })).status).toBe(409);
+    expect(rows()).toEqual(stored);
+    expect(resetAudit()).toEqual([]);
+
+    expect((await call("POST", "/api/layouts/sidebar/export", document, ASKED)).status).toBe(405);
+    expect((await call("GET", "/api/layouts/sidebar/import")).status).toBe(405);
+    expect((await call("DELETE", "/api/layouts/sidebar/export")).status).toBe(405);
+    expect((await call("PUT", "/api/layouts/sidebar/import", document, ASKED)).status).toBe(405);
+
+    // Own origin and this workspace: the export reads and the import stores.
+    expect((await call("GET", "/api/layouts/sidebar/export", undefined, { Origin: "tauri://localhost", ...workspace })).status).toBe(200);
+    const imported = await call("POST", "/api/layouts/sidebar/import", document, { ...ASKED, Origin: "tauri://localhost", ...workspace });
+    expect(imported.status, JSON.stringify(imported.data)).toBe(200);
+    expect(imported.data.layout).toEqual(createSidebarPreset("minimal"));
+
+    // While the workspace waits for a recovery choice, neither route runs and nothing changes.
+    const afterImport = rows();
+    ctx.recoveryOnly = true;
+    try {
+      expect((await call("GET", "/api/layouts/sidebar/export")).status).toBe(503);
+      expect((await call("POST", "/api/layouts/dashboard/import", exportLayout("dashboard", createDashboardPreset("minimal")), ASKED)).status).toBe(503);
+    } finally {
+      ctx.recoveryOnly = false;
+    }
+    expect(rows()).toEqual(afterImport);
   });
 });

@@ -56,7 +56,7 @@ import { acceptCliBypass, cliBypassAudit, cliPermissionStatus, probeCliPermissio
 import { connectGoogleService, disconnectGoogle, listConnectors, saveGoogleClient, setGoogleServiceCapability } from "./connectors.js";
 import { forgetAllPickedDriveFiles, forgetPickedDriveFile, listPickedDriveFiles, pickDriveFile } from "./drivePicker.js";
 import { clearTaskRouting, listTaskRoutingAudit, planTaskRouting, readTaskRouting, setTaskRouting, summarizeTaskRouting } from "./taskRouting.js";
-import { getDashboardLayout, getSidebarLayout, listLayoutPresets, putDashboardLayout, putSidebarLayout, resetDashboardLayout, resetLayoutPreset, resetSidebarLayout } from "./layoutRoutes.js";
+import { exportWorkspaceLayout, getDashboardLayout, getSidebarLayout, importWorkspaceLayout, listLayoutPresets, putDashboardLayout, putSidebarLayout, resetDashboardLayout, resetLayoutPreset, resetSidebarLayout } from "./layoutRoutes.js";
 import { dashboardSummary } from "./dashboardSummary.js";
 import { timelineLines, timelineWindow } from "./timeline.js";
 import {
@@ -2420,6 +2420,7 @@ const ROUTES: Route[] = [
   route("GET", "/api/layouts/sidebar", getSidebarLayout), route("PUT", "/api/layouts/sidebar", putSidebarLayout), route("DELETE", "/api/layouts/sidebar", resetSidebarLayout),
   route("GET", "/api/layouts/dashboard", getDashboardLayout), route("PUT", "/api/layouts/dashboard", putDashboardLayout), route("DELETE", "/api/layouts/dashboard", resetDashboardLayout),
   route("GET", "/api/layouts/presets", listLayoutPresets), route("POST", "/api/layouts/:kind/reset", resetLayoutPreset),
+  route("GET", "/api/layouts/:kind/export", exportWorkspaceLayout), route("POST", "/api/layouts/:kind/import", importWorkspaceLayout),
   // Landing dashboard summary (#519, Slice 2): one light, read-only answer of what is waiting and set up.
   route("GET", "/api/dashboard/summary", dashboardSummary),
 ];
