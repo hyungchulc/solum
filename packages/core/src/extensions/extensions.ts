@@ -6,7 +6,7 @@ import { scrubSecrets } from "../security/scrubSecrets.js";
 import { inEnglish, textOf, told, type SolumText } from "../texts.js";
 import { secretParts, SHORTEST_SECRET } from "../adapters/mcpSession.js";
 import { CLI_IDS, CLIS, commandLines, commandOf, entryFor, readEntry, programIdentity, runCli, unsure, type Cli, type CliId, type CliPlace } from "./clis.js";
-import { ConfigError, editConfig, entryAt, keepCopy, parseConfig, readConfig, replaceConfig, type ConfigFile } from "./configFile.js";
+import { ConfigError, contentOf, editConfig, entryAt, keepCopy, parseConfig, readConfig, replaceConfig, type ConfigFile } from "./configFile.js";
 import { memberOf } from "./json.js";
 import { assertText, checkedName, checkedSpec, downloadsFrom, joinCommand, samePlace, type ServerSpec } from "./server.js";
 import type { ServerDraft, ServerSource } from "./sources.js";
@@ -147,6 +147,25 @@ export interface ExtensionsState { clis: CliInfo[]; items: Extension[]; found: F
 /** Of the places where something was to happen. */
 export interface ExtensionResult { target: ExtensionTarget; label: string; ok: boolean; problem?: Said; /** Where the file from before is, also when the change has failed. */ copy?: string }
 
+/** One thing that Solum has put into the settings of other programs, as the app shows it when all of them are to go. */
+export interface AddedEntry {
+  kind: "server" | "skill";
+  name: string;
+  /** The programs that have it. For a skill, those on this computer that read its folder. */
+  programs: string[];
+  /** The file that it stands in, or the folder that it is. */
+  file: string;
+  /** False when it stays, and `notes` says why. */
+  goes: boolean;
+  notes: Said[];
+  /** For a program that writes its file itself. */
+  commands?: string[];
+}
+/** `before` stands for how it is there now. It can have words of others in it, so it is not for the app. */
+export interface Added<Request> { entry: AddedEntry; request: Request; before: string }
+export interface TakenEntry extends Pick<AddedEntry, "kind" | "name" | "programs" | "file"> { ok: boolean; problem?: Said; /** Where the file from before is. */ copy?: string }
+type OneCli = { action: "remove"; id: string; targets: [CliId] };
+
 /** The servers of the chat. */
 export interface ChatServers {
   list(): McpServerInfo[];
@@ -161,7 +180,7 @@ interface Row { id: string; name: string; title: string; source: ServerSource; s
 interface PlaceRow { file: string; real: string; written: string; state: "writing" | "written" | "failed" | "removing"; problem?: Said }
 interface Read { file: ConfigFile; root: Table; tables: string[][] }
 /** A planned change with what is needed to carry it out. */
-interface Step extends PlannedChange { before: string; /** Gives the id of what the chat has got. */ run?: () => Promise<string | void>; written?: string; real?: string; copy?: string }
+interface Step extends PlannedChange { before: string; /** What `before` is once this is done, for a file that Solum writes itself. */ after?: string; /** Gives the id of what the chat has got. */ run?: () => Promise<string | void>; written?: string; real?: string; copy?: string }
 
 const sha256 = (value: string | Buffer) => createHash("sha256").update(value).digest("hex");
 const lines = (text: string) => text.replace(/^\r?\n|\r?\n$/g, "").split(/\r?\n/);
@@ -176,6 +195,8 @@ export class Extensions {
   private last: Promise<unknown> = Promise.resolve();
   /** Something is written now, so what is not done yet has not failed. */
   private busy = false;
+  /** The files that have a copy already, while all entries go. Else the copies of the ones in between would push out how a file was at first. */
+  private copied?: Set<string>;
 
   constructor(private readonly db: OneDb, private readonly place: CliPlace, private readonly servers: () => ChatServers, private readonly now: () => Date = () => new Date()) {
     db.sqlite.exec(EXTENSION_TABLES);
@@ -255,6 +276,52 @@ export class Extensions {
     });
   }
 
+  /** Everything of Solum's in the files of the CLIs, each by itself. What the chat has is Solum's own, and not in here. */
+  added(): Promise<Added<OneCli>[]> {
+    return this.next(async () => {
+      this.settle();
+      const all: Added<OneCli>[] = [], rows = this.rows();
+      for (const cli of CLI_IDS) for (const { id, name } of rows) {
+        const known = this.places(id).get(cli);
+        if (!known) continue;
+        const request: OneCli = { action: "remove", id, targets: [cli] }, { change, problem, notes, commands, file = known.file, before } = (await this.plan(request)).steps[0]!;
+        all.push({ request, before, entry: { kind: "server", name, programs: [CLIS[cli].name], file, goes: change === "remove" && !problem, notes: [...(problem ? [problem] : []), ...notes], ...(commands && !problem && { commands }) } });
+      }
+      return all;
+    });
+  }
+
+  /** Takes out what goes in `seen`, one after the other. Each is a try of its own, and one that is not as it was seen stays. */
+  takeOut(seen: Added<OneCli>[]): Promise<TakenEntry[]> {
+    return this.next(async () => {
+      this.busy = true;
+      this.copied = new Set();
+      // Several can stand in one file. From the second one on it is as Solum has left it, or somebody else has changed it.
+      const left = new Map<string, string>(), taken: TakenEntry[] = [];
+      try {
+        for (const { entry: { kind, name, programs, file, goes }, request, before } of seen) if (goes) {
+          let copy: string | undefined, problem: Said | undefined;
+          try {
+            const { digest, steps: [now] } = await this.plan(request);
+            if (now!.change !== "remove" || now!.problem || now!.before !== (left.get(before) ?? before)) problem = now!.problem ?? note("{file} was changed by something else at this moment, so Solum has not touched it. Look at it again.", { file });
+            else {
+              ({ copy, problem } = (await this.carryOut(request, digest, {})).results[0]!);
+              if (!problem && now!.after) left.set(before, now!.after);
+            }
+          } catch (error) {
+            problem = saidOf(error as Error);
+          }
+          taken.push({ kind, name, programs, file, ok: !problem, ...(problem && { problem }), ...(copy && { copy }) });
+        }
+        return taken;
+      } finally {
+        this.busy = false;
+        this.copied = undefined;
+        this.settle();
+      }
+    });
+  }
+
   private async carryOut(request: ExtensionRequest, digest: string, values: Record<string, string>) {
     const plan = await this.plan(request, values), { steps } = plan;
     if (plan.digest !== digest) throw told(Error, STALE);
@@ -320,7 +387,7 @@ export class Extensions {
       steps.push(step);
     }
     const { name, title, source, spec: { url, command, settings, secrets } } = row, hosts = url ? [new URL(url).host] : downloadsFrom(row.spec);
-    const preview = { action: request.action, name, title, source, ...(url && { url }), ...(command && { command: joinCommand(command) }), settings, secrets, hosts, changes: steps.map(({ before, run, written, real, copy, ...change }) => change) };
+    const preview = { action: request.action, name, title, source, ...(url && { url }), ...(command && { command: joinCommand(command) }), settings, secrets, hosts, changes: steps.map(({ before, after, run, written, real, copy, ...change }) => change) };
     // Also whose it is and where it was written, so that a yes for one state of the catalog is none for another.
     const digest = sha256(JSON.stringify([request, row, [...known], preview, steps.map(({ before }) => before)]));
     return { ...preview, digest, steps };
@@ -357,7 +424,11 @@ export class Extensions {
       if (cli.id === "cursor" && spec.secrets.some(({ variable }) => /_(TOKEN|KEY|SECRET)$/i.test(variable))) step.notes.push(note("Cursor before version 3.37 passes on no variable that ends in _TOKEN, _KEY or _SECRET."));
       step.written = canonical(value);
     }
-    const put = value, copy = (now: ConfigFile) => { step.copy = keepCopy(now, this.db.workspaceDir, cli.id, this.now()); };
+    const put = value, copy = (now: ConfigFile) => {
+      if (this.copied?.has(now.real)) return;
+      step.copy = keepCopy(now, this.db.workspaceDir, cli.id, this.now());
+      this.copied?.add(now.real);
+    };
     // What others have put there is shown without the values, because one of them can be a secret.
     if (there !== undefined && !mine) step.removed = lines(pretty(name, hidden(there, new Set(textsIn(value!)))));
     if (cli.byCommand) {
@@ -397,6 +468,7 @@ export class Extensions {
     }
     const { text, edits } = editConfig(file, format, at ?? tables[0]!, name, put);
     step.line = edits[0]!.line;
+    step.after = JSON.stringify([file.real, sha256(contentOf(file, text))]);
     if (mine) step.removed = lines(edits[0]!.piece);
     if (put) step.added = lines(edits.at(-1)!.piece);
     step.run = async () => {

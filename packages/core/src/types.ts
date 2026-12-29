@@ -236,7 +236,7 @@ export interface MemoryAdapterStatus {
   instance?: string;
   /** Set for a memory plugin by solumd: the folder its code is loaded from. */
   pluginDir?: string;
-  /** Why a memory plugin gives no answers at the moment. */
+  /** Why a memory gives no answers at the moment. */
   problem?: string;
 }
 
@@ -245,8 +245,11 @@ export interface MemoryAdapter {
   readonly rootDir: string;
   init(): Promise<void>;
   status(): Promise<MemoryAdapterStatus>;
-  /** An adapter with a search of its own may ignore `retrieval`. */
-  search(query: string, options?: { limit?: number; layer?: MemoryLayer; retrieval?: RetrievalOptions }): Promise<MemorySearchHit[]>;
+  /**
+   * An adapter with a search of its own may ignore `retrieval`, but never `only`: a page that it turns down is not read and changes
+   * nothing about the others. One that cannot do that finds nothing then.
+   */
+  search(query: string, options?: { limit?: number; layer?: MemoryLayer; retrieval?: RetrievalOptions; only?: (path: string) => boolean }): Promise<MemorySearchHit[]>;
   read(relPath: string, lineStart?: number, lineEnd?: number): Promise<{ path: string; content: string; totalLines: number; revision: string }>;
   /** Oldest first, and `limit` keeps the oldest. With `newest` it is the other way round. A call with an aborted `signal` ends early. */
   timeline(options?: { since?: string; until?: string; subject?: string; limit?: number; newest?: boolean; signal?: AbortSignal;
@@ -275,6 +278,8 @@ export interface MemoryAdapter {
   proposeAll(inputs: Parameters<MemoryAdapter["proposeWrite"]>[0][]): Promise<(MemoryProposal | Error)[]>;
   /** All pages without their texts. Missing when the memory does not give out its list. */
   outlines?(): Promise<MemoryPageOutline[]>;
+  /** What the last `outlines` has left out, because it could not be read: paths of pages and folders. */
+  unreadable?(): string[];
   commitWrite(
     proposalId: string,
     actor: string,
@@ -284,6 +289,8 @@ export interface MemoryAdapter {
   rejectWrite(proposalId: string, provenance: ProvenanceTag): Promise<MemoryProposal>;
   rollback(revisionId: string, actor: string, provenance: ProvenanceTag): Promise<{ restoredRevision: string }>;
   listProposals(): Promise<MemoryProposal[]>;
+  /** Lists of proposals that could not be read any more. Each was kept, and a new one was begun. */
+  damagedStates?(): Promise<{ file: string; at: string }[]>;
   exportEntries(): Promise<MemoryExportEntry[]>;
   importEntries(entries: MemoryExportEntry[], actor: string): Promise<{ imported: number }>;
   /** Refresh one importer-owned capture page, never overwriting a locally edited page. */

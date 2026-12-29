@@ -68,6 +68,7 @@ beforeEach(() => {
     agents: [{ id: 'p', kind: 'pickle', name: 'Pickle', createdAt: '2026-12-01T00:00:00Z', token: 'active', tokenMadeAt: '2026-12-01T00:00:00Z', waiting: 1, claimed: 0,
       tasks: [{ number: 1, id: 't1', text: 'Find a florist', createdAt: '2026-12-01T00:00:00Z', state: 'waiting', claims: 0, notes: [], noteCount: 0, late: [] }] }],
   })
+  vi.spyOn(api, 'calendars').mockResolvedValue({ accounts: [] })
   vi.spyOn(api, 'appPlugins').mockResolvedValue({ plugins: [], safeMode: false })
   vi.spyOn(api, 'mcpServers').mockResolvedValue({ servers: [], grants: { chat: 'c', meeting: 'm' } })
   vi.spyOn(api, 'permissions').mockResolvedValue({ recordedSince: '2026-12-01T00:00:00Z', permissions: [

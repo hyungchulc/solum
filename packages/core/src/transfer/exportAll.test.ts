@@ -4,6 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { McpServers } from "../adapters/mcpServers.js";
+import { Calendars } from "../calendar/calendars.js";
+import { DEFAULT_EXCLUSION_RULES } from "../security/ingestFilter.js";
 import { AgentInbox } from "../adapters/agentInbox.js";
 import { Devices } from "../adapters/devices.js";
 import { AppPlugins } from "../appPlugins/appPlugins.js";
@@ -37,6 +39,7 @@ import { createBackup } from "../backup/backup.js";
 import { encryptBackups } from "../backup/encryption.js";
 import { workspaceKey } from "../db/workspaceKey.js";
 import { updateSettings } from "../settings/settings.js";
+import { Team } from "../team/team.js";
 import { exportAll, planExport, type ExportOptions, type ExportSummary } from "./exportAll.js";
 import { decided, EXPORTED, isInternal, LEFT_SETTINGS, LEFT_TABLES, OTHER_SETTINGS, SETTINGS_TABLE } from "./exportTables.js";
 import { previewImport } from "./importNotes.js";
@@ -69,7 +72,7 @@ const put = (path: string, content: string) => { mkdirSync(join(path, ".."), { r
 async function everything() {
   await new SchedulerEngine(db).init();
   new Notices(db, hub); new VectorIndex(db, async () => []); new NativeCaptureWriter(db, () => true); new CapturePictures(db);
-  new AgentInbox(db); new Devices(db); new AppPlugins(db); new AnswerFeedbackStore(db); new LimitLog(db); new FolderSync(db); new TaskAdmissions(db);
+  new AgentInbox(db); new Devices(db); new AppPlugins(db); new AnswerFeedbackStore(db); new LimitLog(db); new FolderSync(db); new TaskAdmissions(db); new Calendars(db, () => DEFAULT_EXCLUSION_RULES); Team.setUp(db, hub);
   const extensions = new Extensions(db, { home: workspace, env: {} }, () => ({ list: () => [], add: async () => { throw new Error("not used"); }, remove: () => false }));
   new Skills(db, { home: workspace, env: {} }, new SkillSources(workspace), () => extensions.choices());
   return {
@@ -250,6 +253,10 @@ describe("an export of everything", () => {
     server.run("1", "Mail", "https://tools.example/s/SECRET-path/mcp?key=SECRET", null, '["Authorization"]', tools, '{"ok":false,"error":"SECRET-error","checkedAt":""}');
     server.run("2", "Files", null, '["npx","server","--token","SECRET-argument"]', '["TOKEN"]', tools, '{"ok":true,"checkedAt":""}');
     expect(servers.list()).toHaveLength(2);
+    put(join(workspace, "credentials-calendar/one"), "SECRET-calendar");
+    db.sqlite.exec(`INSERT INTO calendar_accounts VALUES ('c', 'ics', 'Team', 'calendar.example', NULL, 'SECRET-file', 1, '', NULL, 1, NULL, '{"error":"SECRET-problem"}');
+      INSERT INTO calendars VALUES ('d', 'c', 'https://calendar.example/SECRET-href', 'Team', 1, 'SECRET-token', NULL);
+      INSERT INTO calendar_files VALUES ('d', 'SECRET-href', 'SECRET-etag', NULL, 0, 0); INSERT INTO calendar_events VALUES ('d', 'u', '', 'SECRET-href', 'm', 0, 'SECRET-seen', 0);`);
     for (const target of ["add the MCP server Mail: https://tools.example/s/SECRET-path/mcp", "add the MCP server Files: npx server --token SECRET-argument"]) {
       db.recordAudit({ allowed: true, reason: "", provenance: "user_direct", action: "settings_change", target, checkedAt: "" });
     }
