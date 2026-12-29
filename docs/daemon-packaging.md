@@ -186,3 +186,45 @@ platform/architecture-specific Node distribution and preserve its license,
 manage only its own daemon, fail safely if a port or workspace is occupied,
 and handle graceful shutdown. Issue #20 remains open through native integration,
 actual install, and signed/notarized build verification.
+
+### Local headless macOS bundle/DMG (no Finder automation)
+
+On a macOS release host, install a trusted **exact** Tauri CLI version first
+(local desktop `node_modules/.bin/tauri` or an installed `cargo tauri`). The
+builder does not run `pnpm dlx`, install packages, or download a runtime itself.
+Supply the official pinned Node archive that `stage-node.mjs` verifies; an
+existing pinned-name archive in the system temp `solum-node-cache` is also
+accepted only after that verification. For example, substituting the exact
+version of the trusted CLI you installed:
+
+```sh
+pnpm release:mac:local --tauri-cli-version X.Y.Z \
+  --node-archive /absolute/path/to/official-node-archive.tar.gz \
+  --output /absolute/path/to/new-Solum.dmg
+```
+
+`SOLUM_TAURI_CLI_VERSION` and `SOLUM_NODE_ARCHIVE` are equivalent inputs.
+`--skip-build` skips the initial workspace build; it does not skip Tauri's
+own build. The command stages resources under an invocation-owned directory
+and holds an exclusive build lock in the Tauri checkout. A pre-existing lock
+(including one left by a terminated build) is never removed automatically;
+inspect it and ensure no build is running before manually clearing it.
+A pre-existing staging folder, overlay or destination image is untouched.
+
+The staged runtime and daemon resource trees are compared byte-for-byte with
+the regular canonical files in the resulting `.app` and with those in the
+`ditto` copy. A missing, extra, linked, non-regular, changed, or non-executable
+runtime file fails rather than modifying the built bundle. This is resource
+integrity verification, not signing, notarization or runtime acceptance.
+The build tools and checkout are trusted; this is not a sandbox against a
+same-user process concurrently replacing the checkout or a selected tool.
+
+`hdiutil create` writes a temporary sibling image, with no overwrite flag;
+`hdiutil verify` must succeed before it is hashed and published. An atomic
+same-filesystem hard link creates the requested final name only if it does
+not exist (there is no overwriting rename fallback, so filesystems without
+hard links fail safely). No partial image is published; if a subsequent durability or cleanup check fails, a complete image may already exist and the command reports the error. Cleanup
+removes only the invocation-owned temporary paths. A successful command
+prints a local path, byte count and SHA-256; it never publishes a release,
+installs the app or drives Finder. This script's fake-command regression tests
+are not proof of a usable native installer or packaged daemon lifecycle.
