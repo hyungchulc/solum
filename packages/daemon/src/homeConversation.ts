@@ -87,8 +87,8 @@ export class HomeConversationStore {
   return this.canCommit(id)&&row.conversation_id===conversationId&&row.active_message===message&&
     this.turnCount(conversationId)===Number(row.active_turn_count??0)&&row.active_private!==1;
  }
- canCommit(id:string):boolean{
-  const row=this.row();return row.active_id===id&&row.active_phase==="running"&&row.active_workspace===this.workspaceKey;
+ canCommit(id:string,conversationId?:string):boolean{
+  const row=this.row();return row.active_id===id&&row.active_phase==="running"&&row.active_workspace===this.workspaceKey&&(conversationId===undefined||row.conversation_id===conversationId);
  }
  waiting(id:string,call:string):void {
   if(!this.db.sqlite.prepare("UPDATE home_conversation SET active_phase='waiting',active_call=? WHERE singleton=1 AND active_id=? AND active_phase='running'").run(call,id).changes)throw conflict("The shared turn is no longer active.");
@@ -163,3 +163,10 @@ export function homeConversation(ctx:SolumContext):HomeConversationController{
  let owner=controllers.get(ctx);if(!owner){owner=new HomeConversationController(ctx);controllers.set(ctx,owner);}return owner;
 }
 export function existingHomeConversation(ctx:SolumContext):HomeConversationController|undefined{return controllers.get(ctx);}
+
+/** Check the durable owner without initializing/adopting a conversation. Legacy callers may
+ * still read old chats, but cannot create a second composer or delete the shared session. */
+export function sharedHomeOwns(db:OneDb,id:string|undefined,call=false):boolean {
+ if(!id||!db.sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='home_conversation'").get())return false;
+ return !!db.sqlite.prepare("SELECT 1 FROM home_conversation WHERE singleton=1 AND "+(call?"active_call":"conversation_id")+"=?").get(id);
+}

@@ -50,7 +50,7 @@ import { changeSafeMode, clearRecoveryLog, readRecovery } from "./recoveryRoutes
 import { TaskLifecycle } from "./taskLifecycle.js";
 import { liveActivity } from "./activity.js";
 import { createLocalSearch, getLocalSearch, rememberLocalSearch, requireSearchWorkspace, resolveComposerSearch, type VerifiedComposerSearch } from "./searchSession.js";
-import { homeConversation, existingHomeConversation } from "./homeConversation.js";
+import { homeConversation, existingHomeConversation, sharedHomeOwns } from "./homeConversation.js";
 
 export interface SolumContext {
   workspaceDir: string;
@@ -1134,8 +1134,12 @@ function chatReplyKind(result: unknown): "waiting" | "queued" | "done" {
   return "done";
 }
 
+function refuseLegacyHome(ctx:SolumContext,id:string|undefined,waiting=false):void {
+  if(sharedHomeOwns(ctx.db,id,waiting))throw new HttpError(409,"Use the shared Home conversation to change this chat.");
+}
 async function chat(call: RouteCall) {
   const { ctx, body } = call;
+  if(!call.canonicalToken)refuseLegacyHome(ctx,optString(body,"conversationId"));
   const model = (typeof body.modelId === "string" && body.modelId) || chosenNow(ctx.db, undefined);
   const id = ctx.live.begin({ kind: "chat", agent: model, model, task: typeof body.message === "string" ? body.message : "Chat", status: "running" });
   try {
@@ -1183,6 +1187,8 @@ async function answerChatRequest({ ctx, body, signal, waiting, home, asked, cano
 /** Product Home and native overlay use the same admission and draft; the historical API stays compatible. */
 function canonicalOwner(call:RouteCall) {
   if(call.workspaceSeen!==call.ctx.workspaceKey)throw new HttpError(409,"The shared conversation is for another workspace. Refresh it.");
+  if(!existingHomeConversation(call.ctx)&&call.ctx.live.current().some(item=>item.kind==="chat"))
+    throw new HttpError(409,"Let the previous chat finish before opening the shared conversation.");
   return homeConversation(call.ctx);
 }
 function homeRevision(body:Input):number {
@@ -1229,6 +1235,8 @@ async function homeAsk(call:RouteCall) {
   if(modelId!==undefined&&!(await listModels(ctx)).some(model=>model.id===modelId))throw new InputError("Unknown model for the shared draft.");
   requireHomePolicy(ctx.db,call.home);
   attachmentsOf(ctx,files); // Validate references before claiming a turn.
+  if(!owner.attempt&&ctx.live.current().some(item=>item.kind==="chat"))
+    throw new HttpError(409,"Let the previous chat finish before sending a shared turn.");
   const claimed=owner.store.claim(message,onDevice,files,homeRevision(body),modelId,chosenNow(ctx.db,modelId),effort);
   const controller=new AbortController();
   owner.attempt={id:claimed.id,controller};
@@ -1388,7 +1396,8 @@ function dropCall({ ctx, params }: RouteCall) {
 }
 
 function finishChat(ctx: SolumContext, { message, modelId, onDevice, conversationId, files, canonicalToken }: ChatQuestion, answer: Partial<Awaited<ReturnType<typeof answerQuestion>>> & AssistantReply & { contextSnippets: string[] }, steps: ToolStep[] = [], take?: () => boolean) {
-  if(canonicalToken&&!homeConversation(ctx).store.canCommit(canonicalToken))throw new HttpError(409,"The shared turn was cancelled. No answer was stored.");
+  if(!canonicalToken&&!take)refuseLegacyHome(ctx,conversationId);
+  if(canonicalToken&&!homeConversation(ctx).store.canCommit(canonicalToken,conversationId))throw new HttpError(409,"The shared turn was cancelled. No answer was stored.");
   if(answer.taskProposal){
     if(!ctx.taskLifecycle||!canonicalToken||!conversationId||take||steps.length||onDevice)throw new HttpError(409,"Task proposal is no longer a direct current turn.");
     const {raw,scope,current}=answer.taskProposal,conversations=new Conversations(ctx.db);
@@ -1414,7 +1423,7 @@ function finishChat(ctx: SolumContext, { message, modelId, onDevice, conversatio
   const { reply, modelUsed, usage, routing, rules, web, generatedDashboard, contextSnippets, memoryContext, recordContext, readSteps } = answer, allSteps=[...steps,...(readSteps??[])], tools = allSteps.length ? allSteps : undefined;
   const conversation = new Conversations(ctx.db).add(conversationId, {
     message, reply, modelId, modelUsed, routing, rules, web, tools, onDevice, context: contextSnippets, ...(memoryContext&&{memoryContext}), ...(recordContext&&{recordContext}), files: files.map(({ id, name }) => ({ id, name })),
-  }, take, canonicalToken?()=>homeConversation(ctx).store.canCommit(canonicalToken):undefined);
+  }, take, canonicalToken?()=>homeConversation(ctx).store.canCommit(canonicalToken,conversationId):take?undefined:()=>{refuseLegacyHome(ctx,conversationId);return true;});
   if (conversation && !take && !canonicalToken) ctx.chatQueue.chatChanged(conversation.id, onDevice ? undefined : { modelId });
   // An answer from a service is the best sign of a connection.
   if (!canonicalToken && !onDevice && modelUsed !== LOCAL_MODEL && !modelUsed.startsWith("ollama/")) ctx.chatQueue.hint();
@@ -2215,8 +2224,8 @@ const ROUTES: Route[] = [
   route("POST", "/api/home/cancel", startsPrograms(homeCancel)),
   route("POST", "/api/home/reset", startsPrograms(homeReset)),
   route("POST", "/api/chat", chat),
-  route("POST", "/api/chat/calls/:id", decideCall),
-  route("DELETE", "/api/chat/calls/:id", dropCall),
+  route("POST", "/api/chat/calls/:id", call=>{refuseLegacyHome(call.ctx,call.params[0],true);return decideCall(call);}),
+  route("DELETE", "/api/chat/calls/:id", call=>{refuseLegacyHome(call.ctx,call.params[0],true);return dropCall(call);}),
   route("DELETE", "/api/chat/queue/:id", ({ ctx, params }) => {
     const taken = ctx.chatQueue.take(rowId(params[0], "The id"));
     if (!taken) throw refuse(404, "This message does not wait any more.");
@@ -2239,7 +2248,10 @@ const ROUTES: Route[] = [
     if (conversation.forest) bringToForest(ctx);
     return { conversation };
   }),
-  route("DELETE", "/api/conversations/:id", ({ ctx, params }) => ({ deleted: found(new Conversations(ctx.db).delete(params[0]!) || null, "Chat") })),
+  route("DELETE", "/api/conversations/:id", ({ ctx, params }) => {
+    refuseLegacyHome(ctx,params[0]);
+    return { deleted: found(new Conversations(ctx.db).delete(params[0]!,()=>refuseLegacyHome(ctx,params[0])) || null, "Chat") };
+  }),
   route("GET", "/api/models/:id/sign-in", startsPrograms(modelSignIn)),
   route("GET", "/api/onboarding", onboardingConnections),
   route("GET", "/api/onboarding/sign-in", startsPrograms(onboardingSignIn)),

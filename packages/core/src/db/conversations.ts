@@ -259,8 +259,9 @@ export class Conversations {
   }
 
   /** With the files that were attached in it, unless a record or another conversation has them too. */
-  delete(id: string): boolean {
+  delete(id: string, admit?: () => void): boolean {
     const deleted = this.db.transaction(() => {
+      admit?.();
       const files = [...this.turns(id), ...this.db.sqlite.prepare("SELECT files FROM chat_queue WHERE conversation_id = ?").all(id).map((row) => ({ files: JSON.parse(row.files as string) as ConversationTurn["files"] }))]
         .flatMap((said) => said.files.map((file) => file.id));
       if (!this.db.sqlite.prepare("DELETE FROM conversations WHERE id = ?").run(id).changes) return false;

@@ -111,6 +111,17 @@ describe('protected native timeline window',()=>{
     await screen.findByText('The shared draft changed. Review it before sending.')
     expect(api.askHome).not.toHaveBeenCalled()
   })
+  it('uses the current draft policy after a previous private turn, like Home',async()=>{
+    home={...home,conversation:{id:'canonical',title:'Prior fixture',onDevice:true,pinned:false,createdAt:'2030-01-01',updatedAt:'2030-01-01'},
+      draft:{...home.draft,modelId:'claude'}}
+    render(<NativeTimelineWindow/>)
+    const input=await screen.findByRole('textbox',{name:'Message Solum'})
+    await waitFor(()=>expect((input as HTMLTextAreaElement).disabled).toBe(false))
+    expect(screen.queryByText('Only on this computer')).toBeNull()
+    fireEvent.change(input,{target:{value:'newly shareable fixture'}})
+    fireEvent.click(screen.getByRole('button',{name:'Ask'}))
+    await waitFor(()=>expect(api.askHome).toHaveBeenCalledWith(expect.objectContaining({message:'newly shareable fixture',onDevice:false,modelId:'claude'})))
+  })
   it('inherits local-only workspace policy without a separate privacy switch',async()=>{
     vi.mocked(api.timelineContext).mockResolvedValue({...context('fixture'),homeLocalOnly:true})
     render(<NativeTimelineWindow/>)
