@@ -2,5 +2,6 @@
 export * from "./annotation.js";
 export * from "./annotationCrop.js";
 export * from "./annotationPolicy.js";
+export * from "./annotationSentLog.js";
 export * from "./quickCapture.js";
 
