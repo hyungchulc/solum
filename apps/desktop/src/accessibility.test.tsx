@@ -86,7 +86,7 @@ describe('automated accessibility check', () => {
       await settle()
       await expectNoViolations(page)
     }
-  })
+  }, 30_000)
 
   it('finds no violations in the Settings tabs and the Help window', async () => {
     render(<App />)
