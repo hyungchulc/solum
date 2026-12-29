@@ -140,6 +140,57 @@ describe("SQLite migration", () => {
     expect(onMemoryIndex).toHaveBeenCalledTimes(2);
   });
 
+  it("scrubs credential-shaped strings from captured OCR text and titles before storage and indexing", async () => {
+    const onMemoryIndex = vi.fn(async () => {});
+    const sourcePath = jsonl({
+      id: 1, app_name: "Terminal", window_title: "Deploy Bearer syntheticBearerToken0123456789",
+      ocr_text: "curl -H 'Authorization: Bearer syntheticBearerToken0123456789' https://a.test/?api_key=syntheticKey123", captured_at: "2030-01-02T03:04:05Z",
+    });
+    const report = await migrateRepriseExport({ sourcePath, db, rules, onMemoryIndex });
+    expect(report).toMatchObject({ imported: 1, indexedInMemory: 1, errors: [] });
+    const [record] = db.listRecords();
+    expect(record!.title).toBe("Deploy Bearer [redacted]");
+    expect(record!.body).toBe("curl -H 'Authorization: Bearer [redacted]' https://a.test/?api_key=[redacted]");
+    expect(JSON.stringify([db.listRecords(), onMemoryIndex.mock.calls])).not.toMatch(/syntheticBearerToken|syntheticKey123/);
+  });
+
+  it("drops a capture address that carries a credential, on fresh import and on refresh, and keeps a clean one", async () => {
+    const sourcePath = sqlite(`CREATE TABLE moments (id TEXT PRIMARY KEY, timestamp REAL, app_name TEXT, window_title TEXT, text TEXT, kind TEXT, url TEXT);
+      INSERT INTO moments VALUES ('s1', 1893553445, 'Browser', 'Page', 'screen text', 'screen', 'https://a.test/view?id=1&access_token=syntheticUrlToken123');`);
+    const onMemoryIndex = vi.fn(async () => {});
+    const run = () => migrateRepriseExport({ sourcePath, db, rules, onMemoryIndex });
+    const update = (sql: string) => {
+      const source = new DatabaseSync(sourcePath);
+      try { source.exec(sql); } finally { source.close(); }
+    };
+    expect(await run()).toMatchObject({ imported: 1, indexedInMemory: 1, errors: [] });
+    const record = db.listRecords()[0]!;
+    expect(record.properties.url).toBeUndefined();
+    expect(record.properties.repriseSeen).toEqual({});
+    expect(JSON.stringify([db.listRecords(), onMemoryIndex.mock.calls])).not.toContain("syntheticUrlToken123");
+    // A refresh with another token in the address keeps nothing of it either.
+    update("UPDATE moments SET text='screen text 2', url='https://a.test/view?id=1&api_key=syntheticNewKey456' WHERE id='s1'");
+    expect(await run()).toMatchObject({ updated: 1, errors: [] });
+    expect(JSON.stringify(db.listRecords())).not.toMatch(/syntheticUrlToken123|syntheticNewKey456/);
+    // An address without a credential-shaped part is kept as the link it is.
+    update("UPDATE moments SET text='screen text 3', url='https://a.test/view?id=1' WHERE id='s1'");
+    expect(await run()).toMatchObject({ updated: 1, errors: [] });
+    expect(db.listRecords()[0]!.properties).toMatchObject({ url: "https://a.test/view?id=1", repriseSeen: { url: "https://a.test/view?id=1" } });
+  });
+
+  it("scrubs a request for pending memory indexing of a legacy capture title", async () => {
+    const sourcePath = jsonl({ id: 1, app_name: "Browser", window_title: "Plan", ocr_text: "Ship docs", captured_at: "2030-01-02T03:04:05Z" });
+    const onMemoryIndex = vi.fn(async () => {});
+    expect(await migrateRepriseExport({ sourcePath, db, rules, onMemoryIndex })).toMatchObject({ imported: 1, indexedInMemory: 1, errors: [] });
+    const record = db.listRecords()[0]!;
+    db.updateRecord(record.id, { title: "Display Bearer syntheticLegacy123456789", properties: { ...record.properties, memoryIndexed: false } });
+    const retry = vi.fn(async () => {});
+    expect(await migrateRepriseExport({ sourcePath, db, rules, onMemoryIndex: retry })).toMatchObject({ imported: 0, indexedInMemory: 1, errors: [] });
+    expect(retry.mock.calls[0]).toEqual([expect.objectContaining({ title: "Display Bearer [redacted]", content: "Ship docs" })]);
+    expect(JSON.stringify(retry.mock.calls)).not.toContain("syntheticLegacy123456789");
+    expect(db.getRecord(record.id)!.properties.memoryIndexed).toBe(true);
+  });
+
   it("refreshes native moments in place when their OCR or transcript changes", async () => {
     const sourcePath = sqlite(`CREATE TABLE moments (id TEXT PRIMARY KEY, timestamp REAL, app_name TEXT, window_title TEXT, text TEXT, kind TEXT);
       INSERT INTO moments VALUES ('s1', 1893553445, 'Editor', 'Screen', 'old OCR', 'screen'), ('m1', 1893553446, 'Reprise', 'Meeting', 'old transcript', 'meeting');`);
