@@ -264,7 +264,9 @@ function oldTrash(db: OneDb): StepResult | null {
 
 async function backup(db: OneDb): Promise<StepResult> {
   const { backupDir, backupsKept } = getSettings(db).advanced;
-  const { name, bytes, counts } = await createBackup(db, backupDir, { scheduled: true });
+  // Switched off while it runs (take back of the permission), the backup is thrown away.
+  const wanted = () => Boolean((db.sqlite.prepare("SELECT enabled FROM scheduler_jobs WHERE id = 'backup'").get() as { enabled?: number } | undefined)?.enabled);
+  const { name, bytes, counts } = await createBackup(db, backupDir, { scheduled: true, wanted });
   const { removed, damaged } = await removeOldBackups(db, backupDir, backupsKept);
   return {
     summary: lines(`Saved ${name} with ${counts.records} records and ${counts.memoryFiles} memory files.`, removed && `Removed ${removed} older backups.`,

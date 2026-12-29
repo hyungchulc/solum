@@ -228,6 +228,14 @@ export class MemoryHub {
     return this.switchSystem(kind);
   }
 
+  /** Goes back to the folder in the workspace. Nothing in the connected one is changed. `newest` is as for `useFolder`. */
+  async leaveFolder(kind: MemorySystemKind, newest = () => true) {
+    const adapter = this.builtIn(kind);
+    await adapter.init();
+    if (!newest()) return;
+    this.registerAdapter(adapter);
+  }
+
   private async openExisting(kind: MemorySystemKind, rootDir: string, options: AgentForestOptions) {
     const names = await readdir(rootDir);
     if (await isAgentForest(rootDir)) {

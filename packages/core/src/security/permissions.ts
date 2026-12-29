@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { OneDb } from "../db/oneDb.js";
+import { scrubSecrets } from "./scrubSecrets.js";
 
 // Permissions center — core model (#188). One place that remembers what an MCP server, skill, connector or agent was
 // allowed to do, for how long, and when it last did it. Everything stays in One DB. Nothing here sends anything out.
@@ -7,6 +8,9 @@ import type { OneDb } from "../db/oneDb.js";
 // This file is the storage and the decision rule only. A caller that runs a tool asks `evaluate()` before it acts and
 // records the user's answer with `decide()`. The provenance gate (`provenanceGate.ts`) still runs beside it: content
 // from tools, web pages and messages is data, and a permission never turns untrusted content into an instruction.
+//
+// What a feature has a switch of its own for, such as a tool of an MCP server or a connected chat, stays with that switch.
+// Only its log is here, so that there is one record of everything that was allowed, refused, taken back and used.
 
 const SUBJECT_KINDS = ["mcp_server", "skill", "connector", "agent"] as const;
 export type PermissionSubjectKind = typeof SUBJECT_KINDS[number];
@@ -73,18 +77,49 @@ export interface PermissionEvaluation {
   consumedOnce?: boolean;
 }
 
-export const PERMISSION_AUDIT_EVENTS = ["granted", "denied", "used", "revoked", "reset"] as const;
+/** `began` is when Solum first looked at the switches of the features, and `found` each one that was on then. Nobody knows since when. */
+export const PERMISSION_AUDIT_EVENTS = ["granted", "denied", "used", "revoked", "reset", "began", "found"] as const;
 export type PermissionAuditEvent = typeof PERMISSION_AUDIT_EVENTS[number];
+
+/** Of a feature. `on` is for what has no question of its own. `off` is something that is switched off as a whole, but keeps what it was allowed. */
+export type PermissionLevel = "off" | "ask" | "on" | "free";
+/** `model` is one that uses tools in a chat or a meeting. `solum` stands for what Solum changed by itself, such as after a restore. */
+export type PermissionActor = "user" | "model" | "mcp_http" | "mcp_stdio" | "inbox" | "solum";
+const HEIGHT: Record<PermissionLevel, number> = { off: 0, ask: 1, on: 2, free: 2 };
+
+/** A switch of a feature. What comes before the first colon of `id` is its area, and the rest names it there. */
+export interface FeaturePermission {
+  id: string;
+  /** Of a server, a tool or a messenger. Never what was asked, sent or answered. */
+  name: string;
+  level: PermissionLevel;
+}
+
+/** For the app. `name` is that of the feature, or the id of the subject of a rule in this store. */
+export interface PermissionLogEntry {
+  number: number;
+  at: string;
+  event: PermissionAuditEvent;
+  subject: string;
+  name: string;
+  /** What it was from then on. */
+  level?: PermissionLevel | PermissionMode;
+  /** Of a rule in this store: what it is about. */
+  capability?: PermissionCapability;
+  target?: string;
+  by?: string;
+}
 
 export interface PermissionAuditEntry {
   id: string;
   at: string;
   event: PermissionAuditEvent;
-  subject?: PermissionSubject;
+  /** For a switch of a feature, `kind` is its area and `target` its name, and there is no capability. */
+  subject?: { kind: string; id: string };
   capability?: PermissionCapability;
   target?: string;
   scope?: string;
-  mode?: PermissionMode;
+  mode?: PermissionMode | PermissionLevel;
   grantId?: string;
   decision?: PermissionDecision;
   reason: string;
@@ -125,10 +160,13 @@ CREATE TABLE IF NOT EXISTS permission_audit (
   actor TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_permission_audit_at ON permission_audit(at);
+CREATE INDEX IF NOT EXISTS idx_permission_audit_event ON permission_audit(event, subject_kind, subject_id);
 `;
 
 type Row = Record<string, unknown>;
 const MAX_ID = 200, MAX_TARGET = 1000, MAX_ACTOR = 200, MAX_REASON = 500, MAX_AUDIT_LIMIT = 500;
+/** How many uses, and how many refusals, stay for each kind of subject. So nobody pushes out what others did by doing a lot. */
+export const PERMISSION_LOG_KEPT = 1000;
 const CONTROL_CHARS = /[\x00-\x1f\x7f]/;
 const HOST_LABEL = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 const OUTSIDE_TARGET = /^[a-z][a-z0-9_.-]{0,63}:(.+)$/;
@@ -313,17 +351,62 @@ function auditFromRow(row: Row): PermissionAuditEntry {
     at: row.at as string,
     event: row.event as PermissionAuditEvent,
     ...(row.subject_kind !== null && row.subject_id !== null && {
-      subject: { kind: row.subject_kind as PermissionSubjectKind, id: row.subject_id as string },
+      subject: { kind: row.subject_kind as string, id: row.subject_id as string },
     }),
     ...(row.capability !== null && { capability: row.capability as PermissionCapability }),
     ...(row.target !== null && { target: row.target as string }),
     ...(row.scope !== null && { scope: row.scope as string }),
-    ...(row.mode !== null && { mode: row.mode as PermissionMode }),
+    ...(row.mode !== null && { mode: row.mode as PermissionMode | PermissionLevel }),
     ...(row.grant_id !== null && { grantId: row.grant_id as string }),
     ...(row.decision !== null && { decision: row.decision as PermissionDecision }),
     reason: row.reason as string,
     ...(row.actor !== null && { actor: row.actor as string }),
   };
+}
+
+const partsOf = (id: string) => { const at = id.indexOf(":"); return at < 0 ? { kind: id, id: "" } : { kind: id.slice(0, at), id: id.slice(at + 1) }; };
+const idOf = (kind: unknown, id: unknown) => (id ? `${kind}:${id}` : `${kind ?? ""}`);
+
+/** For showing and for the log: what looks like a key goes, and so does the value of an option or a variable that is called like one. */
+export const withoutSecrets = (text: string): string =>
+  scrubSecrets(text.replace(/(--?[\w-]*(?:key|token|secret|pass|auth|credential)[\w-]*(?:=|\s+)|\b\w*(?:key|token|secret|passw|credential)\w*=)(?:"[^"]*"|'[^']*'|[^\s"']+)/gi, "$1[redacted]"));
+
+/**
+ * What was allowed is written down without what looks like a key, because a command can hold one and nobody decides by the log.
+ * Granted, revoked and found stay for good, because they say since when something is as it is. The last use by each of them stays, too.
+ */
+function writeAudit(sqlite: OneDb["sqlite"], at: string, input: Omit<PermissionAuditEntry, "id" | "at">): void {
+  const { event, subject, capability, mode, grantId, decision, actor } = input, clean = (text: string | undefined) => (text === undefined ? null : withoutSecrets(text));
+  sqlite.prepare(
+    `INSERT INTO permission_audit (id, at, event, subject_kind, subject_id, capability, target, scope, mode, grant_id, decision, reason, actor)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  ).run(
+    randomUUID(), at, event, subject?.kind ?? null, subject?.id ?? null, capability ?? null, clean(input.target), clean(input.scope), mode ?? null,
+    grantId ?? null, decision ?? null, clean(input.reason)!.slice(0, MAX_REASON), actor ?? null,
+  );
+  if (event !== "used" && event !== "denied") return;
+  sqlite.prepare(`DELETE FROM permission_audit AS old WHERE event = ?1 AND subject_kind = ?2
+    AND rowid <= (SELECT rowid FROM permission_audit WHERE event = ?1 AND subject_kind = ?2 ORDER BY rowid DESC LIMIT 1 OFFSET ?3)
+    AND EXISTS (SELECT 1 FROM permission_audit WHERE event = ?1 AND subject_kind = ?2 AND subject_id = old.subject_id AND actor IS old.actor AND rowid > old.rowid)`)
+    .run(event, subject!.kind, PERMISSION_LOG_KEPT);
+}
+
+const hasGrants = (sqlite: OneDb["sqlite"]) => !!sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'permission_grants'").get();
+/** The standing refusals of a workspace that no engine has open. */
+export const refusalsIn = (sqlite: OneDb["sqlite"]): PermissionGrant[] =>
+  hasGrants(sqlite) ? sqlite.prepare("SELECT * FROM permission_grants WHERE mode = 'deny'").all().map(grantFromRow) : [];
+
+/** After a restore: a yes counts only where it was given, so none of a backup does. Its refusals stay, together with those of `now`. */
+export function restorePermissions(sqlite: OneDb["sqlite"], now: PermissionGrant[], at = new Date().toISOString()): void {
+  if (!now.length && !hasGrants(sqlite)) return;
+  sqlite.exec(TABLE);
+  for (const row of sqlite.prepare("DELETE FROM permission_grants WHERE mode <> 'deny' RETURNING *").all()) {
+    const { id: grantId, subject, capability, scope, mode } = grantFromRow(row);
+    writeAudit(sqlite, at, { event: "revoked", subject, capability, scope, mode, grantId, decision: "deny", reason: `Revoked ${subjectLabel(subject)} ${capability} ${scope} after a restore.`, actor: "solum" });
+  }
+  const known = new Set(refusalsIn(sqlite).map(({ subject, capability, scope }) => JSON.stringify([subject, capability, scope])));
+  const add = sqlite.prepare("INSERT INTO permission_grants (id, subject_kind, subject_id, capability, scope, mode, created_at) VALUES (?, ?, ?, ?, ?, 'deny', ?)");
+  for (const { subject, capability, scope, createdAt } of now) if (!known.has(JSON.stringify([subject, capability, scope]))) add.run(randomUUID(), subject.kind, subject.id, capability, scope, createdAt);
 }
 
 /**
@@ -496,17 +579,66 @@ export class PermissionStore {
     ).all(subject.kind, subject.id, capability) as Row[]).map(grantFromRow);
   }
 
-  private recordAudit(input: Omit<PermissionAuditEntry, "id" | "at"> & { at?: string }): void {
-    const id = randomUUID();
-    const at = this.now().toISOString();
-    const reason = input.reason.length > MAX_REASON ? input.reason.slice(0, MAX_REASON) : input.reason;
-    this.db.sqlite.prepare(
-      `INSERT INTO permission_audit (id, at, event, subject_kind, subject_id, capability, target, scope, mode, grant_id, decision, reason, actor)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    ).run(
-      id, at, input.event, input.subject?.kind ?? null, input.subject?.id ?? null, input.capability ?? null,
-      input.target ?? null, input.scope ?? null, input.mode ?? null, input.grantId ?? null, input.decision ?? null,
-      reason, input.actor ?? null,
-    );
+  private recordAudit(input: Omit<PermissionAuditEntry, "id" | "at">): void {
+    writeAudit(this.db.sqlite, this.now().toISOString(), input);
+  }
+
+  /** A feature was used through its own switch, or the user or that switch refused it. */
+  noteFeature(event: "used" | "denied", { id, name }: Pick<FeaturePermission, "id" | "name">, by: PermissionActor): void {
+    this.recordAudit({ event, subject: partsOf(id), target: name.slice(0, 300), decision: event === "used" ? "allow" : "deny", reason: `The switch of the feature ${event === "used" ? "allowed" : "refused"} it.`, actor: by });
+  }
+
+  /** What the log has said last about each switch of a feature, and since when. Nobody asks this what is allowed. */
+  noted(): Map<string, FeaturePermission & { at: string; before: boolean }> {
+    return new Map(this.db.sqlite.prepare(`SELECT * FROM permission_audit WHERE rowid IN
+      (SELECT max(rowid) FROM permission_audit WHERE event IN ('granted', 'revoked', 'found') AND capability IS NULL GROUP BY subject_kind, subject_id)`).all().map((row) => {
+      const id = idOf(row.subject_kind, row.subject_id);
+      return [id, { id, name: row.target as string, level: row.mode as PermissionLevel, at: row.at as string, before: row.event === "found" }];
+    }));
+  }
+
+  /** Writes down which switches of features are another than the last time. The first time there is nothing to hold them against. */
+  follow(current: readonly FeaturePermission[], by: PermissionActor): void {
+    const changes = () => {
+      const noted = this.noted(), now = new Set(current.map(({ id }) => id)), was = (id: string) => noted.get(id)?.level ?? "off";
+      return [
+        ...current.filter(({ id, level }) => level !== was(id)).map((item) => ({ ...item, event: HEIGHT[item.level] > HEIGHT[was(item.id)] ? "granted" as const : "revoked" as const })),
+        ...[...noted.values()].filter(({ id, level }) => level !== "off" && !now.has(id)).map(({ id, name }) => ({ id, name, level: "off" as const, event: "revoked" as const })),
+      ];
+    };
+    // Most of the time nothing is new, and then nobody has to wait for the database.
+    if (this.began() && !changes().length) return;
+    this.db.transaction(() => {
+      const first = !this.began(), at = this.now().toISOString(), add = (input: Parameters<typeof writeAudit>[2]) => writeAudit(this.db.sqlite, at, input);
+      if (first) add({ event: "began", reason: "Solum writes down from now on what is allowed and used.", actor: "solum" });
+      for (const { id, name, level, event } of first ? current.map((item) => ({ ...item, event: "found" as const })) : changes()) {
+        add({ event, subject: partsOf(id), target: name.slice(0, 300), mode: level, reason: `The switch of the feature is ${level}.`, actor: by });
+      }
+    });
+  }
+
+  /** When Solum began to write down what the features allow. */
+  began(): string | undefined {
+    return this.db.sqlite.prepare("SELECT at FROM permission_audit WHERE event = 'began' LIMIT 1").get()?.at as string | undefined;
+  }
+
+  /** The last use through a switch of a feature: of one, of all whose id begins like that, or by one way in. */
+  lastUse(where: { id: string } | { under: string } | { by: PermissionActor }): string | undefined {
+    const { kind, id } = partsOf("id" in where ? where.id : "under" in where ? where.under : "");
+    const [sql, values] = "by" in where ? ["actor = ?", [where.by]] : "id" in where ? ["subject_kind = ? AND subject_id = ?", [kind, id]] : ["subject_kind = ?1 AND substr(subject_id, 1, length(?2)) = ?2", [kind, id]];
+    return this.db.sqlite.prepare(`SELECT at FROM permission_audit WHERE event = 'used' AND capability IS NULL AND ${sql} ORDER BY rowid DESC LIMIT 1`).get(...values)?.at as string | undefined;
+  }
+
+  /** The whole log for the app, newest first. What was there when it began is in the list of what is allowed. */
+  history({ before, limit = 50 }: { before?: number; limit?: number } = {}): { entries: PermissionLogEntry[]; next?: number } {
+    const rows = this.db.sqlite.prepare("SELECT rowid AS number, * FROM permission_audit WHERE event NOT IN ('began', 'found') AND (?1 IS NULL OR rowid < ?1) ORDER BY rowid DESC LIMIT ?2").all(before ?? null, limit + 1);
+    const entries = rows.slice(0, limit).map((row): PermissionLogEntry => {
+      const { at, event, subject, capability, target, scope, mode, actor } = auditFromRow(row);
+      return {
+        number: row.number as number, at, event, subject: subject ? idOf(subject.kind, subject.id) : "", name: (capability ? subject?.id : target) ?? "",
+        ...(mode && { level: mode }), ...(capability && { capability, target: target ?? scope }), ...(actor && { by: actor }),
+      };
+    });
+    return { entries, ...(rows.length > limit && { next: entries.at(-1)!.number }) };
   }
 }
