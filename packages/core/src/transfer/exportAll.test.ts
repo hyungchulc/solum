@@ -5,11 +5,13 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { McpServers } from "../adapters/mcpServers.js";
 import { AgentInbox } from "../adapters/agentInbox.js";
+import { AppPlugins } from "../appPlugins/appPlugins.js";
 import { Conversations } from "../db/conversations.js";
 import { OneDb } from "../db/oneDb.js";
 import { setPartOf } from "../db/recordLinks.js";
 import { RecordSearch } from "../db/recordSearch.js";
 import { RecordTrash } from "../db/recordTrash.js";
+import { FolderSync } from "../sync/folderSync.js";
 import { SavedViews } from "../db/savedViews.js";
 import { AUDIO, Recordings } from "../meetings/recordings.js";
 import { withSummary, withTranscript } from "../meetings/transcript.js";
@@ -68,7 +70,7 @@ async function everything() {
   await new SchedulerEngine(db).init();
   moveOldSettings(db);
   new Notices(db, hub); new VectorIndex(db, async () => []); new NativeCaptureWriter(db, () => true); new CapturePictures(db);
-  new AgentInbox(db); new AnswerFeedbackStore(db); new LimitLog(db); new TaskAdmissions(db);
+  new AgentInbox(db); new AppPlugins(db); new AnswerFeedbackStore(db); new LimitLog(db); new FolderSync(db); new TaskAdmissions(db);
   const extensions = new Extensions(db, { home: workspace, env: {} }, () => ({ list: () => [], add: async () => { throw new Error("not used"); }, remove: () => false }));
   new Skills(db, { home: workspace, env: {} }, new SkillSources(workspace), () => extensions.choices());
   return {
@@ -104,7 +106,7 @@ describe("what somebody has decided about", () => {
     await encryptBackups(db, "correct horse battery staple", null);
     workspaceKey(db);
     db.setSetting("memory.connectedDirs", {}); db.setSetting("memory.plugins", {}); db.setSetting("memory.forestAgent", null); db.setSetting("memory.forestPassSeen", {}); db.setSetting("capture.skippedSecureFields", 2);
-    db.setSetting("extensions.choices", { sync: true, out: [] }); db.setSetting("agentInbox.door", { enabled: false, port: 47823, url: "" });
+    db.setSetting("extensions.choices", { sync: true, out: [] }); db.setSetting("agentInbox.door", { enabled: false, port: 47823, url: "" }); db.setSetting("sync.folder", null);
     db.setSetting("database.recovery", { at: "2030-01-01T00:00:00.000Z", outcome: "empty" });
     updateSettings(db, { appearance: { theme: "dark" } });
     const rows = db.sqlite.prepare("SELECT key FROM settings").all().map(({ key }) => key as string).filter((key) => key !== "appearance.theme");
@@ -112,7 +114,7 @@ describe("what somebody has decided about", () => {
     // Whoever adds another one, in any file, comes by here and decides about it in transfer/exportTables.ts.
     const src = join(import.meta.dirname, "../.."), roots = [join(src, "src"), join(src, "../daemon/src")];
     const stored = roots.flatMap((root) => files(root).filter((path) => path.endsWith(".ts") && !path.endsWith(".test.ts")).flatMap((path) => [...readFileSync(join(root, path), "utf8").matchAll(/\.setSetting\(([^,]+),/g)].map(([, key]) => key!)));
-    expect([...new Set(stored)].sort()).toEqual(['"advanced.backupDir"', '"database.recovery"', '"models.providerPriority"', '"workspace.id"', "CHOICES_KEY", "DOOR_KEY", "ENCRYPTION_KEY", "FOREST_AGENT_KEY", "LIST_CLEARED", "MEMORY_DIRS_KEY", "MEMORY_PLUGINS_KEY", "SECURE_SKIPS_KEY", "SEEN_KEY", "path"]);
+    expect([...new Set(stored)].sort()).toEqual(['"advanced.backupDir"', '"database.recovery"', '"models.providerPriority"', '"workspace.id"', "CHOICES_KEY", "DOOR_KEY", "ENCRYPTION_KEY", "FOREST_AGENT_KEY", "LIST_CLEARED", "MEMORY_DIRS_KEY", "MEMORY_PLUGINS_KEY", "SECURE_SKIPS_KEY", "SEEN_KEY", "SYNC_KEY", "path"]);
   }, 30_000);
 
   // A passphrase takes about a second, as in encryption.test.ts, and more when the computer is busy.

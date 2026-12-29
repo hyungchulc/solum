@@ -38,10 +38,6 @@ export const termDebt: Record<string, ReadonlyArray<readonly [MessageKey, string
       "노트 가져오기와 내보내기"
     ],
     [
-      "Bring in an Obsidian vault, a Markdown export of Notion or a folder with Markdown notes. You see first what would happen. Nothing that is here already is overwritten.",
-      "Obsidian 보관함, Notion의 Markdown 내보내기, Markdown 노트가 든 폴더를 가져옵니다. 어떻게 되는지 먼저 보여 주며, 이미 있는 것은 덮어쓰지 않습니다."
-    ],
-    [
       "Choose a zip or notes…",
       "zip 또는 노트 선택…"
     ],

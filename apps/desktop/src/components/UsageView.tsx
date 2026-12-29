@@ -1,3 +1,4 @@
+import type { QuotaStatus } from '../../../../packages/core/src/models/quotaStatus'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { ArrowRight, RefreshCw } from 'lucide-react'
 import { type Bootstrap, type ModelCall, type ModelLimit, type ModelUsageTotal, type UsageReport } from '../api'
@@ -41,7 +42,7 @@ function SourceBadge({ source, show }: { source: Source; show: boolean }) {
 function LimitWindow({ limit, name }: { limit: ModelLimit; name: string }) {
   const { t, locale } = useI18n()
   const label = limit.window ? windowName(locale, limit.window) : t('Limit')
-  const share = limit.reached ? 100 : limit.usedPct
+  const share = limit.over || limit.reached ? undefined : limit.usedPct
   const state = limit.reached ? t('Limit reached') : limit.over ? t('Started over since') : share === undefined ? t('Not reported') : t('{percent}% used', { percent: formatNumber(locale, share) })
   return <div className="limit-window">
     <div className="usage-panel-heading"><span className="limit-name">{label}</span><strong>{state}</strong></div>
@@ -53,7 +54,7 @@ function LimitWindow({ limit, name }: { limit: ModelLimit; name: string }) {
 }
 
 /** `quota` is the order in which Quota would ask them now. Empty while it does not choose. */
-function ProviderLimits({ limits, models, showBadges, quota }: { limits: ModelLimit[]; models: Bootstrap['models']; showBadges: boolean; quota: NonNullable<UsageReport['quota']> }) {
+function ProviderLimits({ limits, models, showBadges, live, quota }: { limits: ModelLimit[]; models: Bootstrap['models']; showBadges: boolean; live?:QuotaStatus[]; quota: NonNullable<UsageReport['quota']> }) {
   const { t, locale } = useI18n()
   const places = quota.filter(({ model }) => models.some(({ id, available }) => id === model && available))
   // The free models of a program report a limit only once it is reached.
@@ -61,24 +62,33 @@ function ProviderLimits({ limits, models, showBadges, quota }: { limits: ModelLi
   if (!ids.length) return null
   return <section aria-labelledby="provider-limits"><h3 className="usage-section-title" id="provider-limits">{t('Limits of your subscriptions')}</h3>
     <ul className="provider-quota-grid" aria-labelledby="provider-limits">{ids.map(id => {
-      const name = models.find(model => model.id === id)?.name ?? id, own = limits.filter(limit => limit.model === id)
+      const name = models.find(model => model.id === id)?.name ?? id, status=live?.find(x=>x.model===id), own = status?.signedIn===false ? [] : status?.readings.length ? status.readings : limits.filter(limit => limit.model === id)
       return <li className="usage-panel provider-quota-card" key={id}>
         <div className="usage-panel-heading"><strong>{name}</strong><SourceBadge source="Measured" show={showBadges && !!own.length}/></div>
-        {own.map(limit => <LimitWindow key={limit.window ?? ''} limit={limit} name={name}/>)}
-        {id === 'codex' ? <p>{t('Codex does not report how much is used. It says when a limit resets only once that is reached.')}</p>
-          : !own.length && <p>{t('Not reported yet. It comes with an answer.')}</p>}
+        {own.map(limit => <div key={(('group' in limit && limit.group) || '')+':'+(limit.window ?? '')}>{'group' in limit && typeof limit.group==='string' && <strong>{limit.group}</strong>}<LimitWindow limit={limit} name={name}/></div>)}
+        {!own.length && <p>{t('No quota reported')}</p>}
         {places.map(({ model, reserve, why }, place) => model === id && <p key="quota"><strong>{t('Number {place} for Quota now.', { place: place + 1 })}</strong> {inLocale(why, locale)} {t('Reserve: {reserve}%.', { reserve })}</p>)}
       </li>
     })}</ul>
-    <p className="usage-note">{t('These are the last values that each program reported with an answer. Solum asks for nothing just to read them, and it never buys or turns on paid extra use.')}</p>
+    <p className="usage-note">{t('These are reported values from answers or a requested quota check. Solum never buys or turns on paid extra use.')}</p>
   </section>
 }
 
-export function UsageView({ data, refresh, openModelSettings }: ViewProps & { openModelSettings: () => void }) {
+export function UsageView({ data, refresh, openModelSettings, live, onQuotaStatus }: ViewProps & { openModelSettings: () => void; live?:QuotaStatus[]; onQuotaStatus?:(results:QuotaStatus[])=>void }) {
   const api = useApi()
   const { t, locale } = useI18n()
   const [report, setReport] = useState<UsageReport>()
   const [busy, setBusy] = useState(false)
+  const [quotaBusy,setQuotaBusy] = useState(false)
+  const quotaPending=useRef<AbortController|undefined>(undefined)
+  useEffect(()=>()=>quotaPending.current?.abort(),[])
+  async function checkQuotas() {
+    if (quotaPending.current) return
+    const controller=new AbortController(); quotaPending.current=controller; setQuotaBusy(true); setError('')
+    try { const results=await api.subscriptionQuotas(controller.signal); if (!controller.signal.aborted) onQuotaStatus?.(results) }
+    catch (failure) { if (!controller.signal.aborted) setError(errorMessage(failure)) }
+    finally { quotaPending.current=undefined; if (!controller.signal.aborted) setQuotaBusy(false) }
+  }
   const [error, setError] = useState('')
   const [metric, setMetric] = useState<'tokens' | 'requests'>('tokens')
   const pending = useRef<AbortController | undefined>(undefined)
@@ -135,7 +145,8 @@ export function UsageView({ data, refresh, openModelSettings }: ViewProps & { op
         <section className="usage-panel"><div className="usage-panel-heading"><h3>{t('Daily usage over time')}</h3><SegmentedControl label={t('Usage metric')} value={metric} onChange={setMetric} options={[{ value: 'tokens', label: t('Tokens') }, { value: 'requests', label: t('Requests') }]}/></div><UsageTrendAreaChart data={dailyPoints(report)} metric={metric}/></section>
         <section className="usage-panel"><div className="usage-panel-heading"><h3>{t('Usage by model')}</h3><span className="usage-note">{t('Input tokens')} / {t('Output tokens')}</span></div><ModelBreakdownBarChart totals={report.totals.map(total => ({ ...total, name: modelName(total.model) }))}/></section>
       </div>
-      <ProviderLimits limits={report.limits} models={data.models} showBadges={showBadges} quota={data.settings.models.routingMode.includes('quota') && report.quota || []}/>
+      <button type="button" className="btn" disabled={quotaBusy} onClick={()=>void checkQuotas()}><RefreshCw aria-hidden="true" className={quotaBusy?'animate-spin':''}/>{t('Refresh subscription quotas')}</button>
+      <ProviderLimits limits={report.limits} models={data.models} showBadges={showBadges} live={live} quota={data.settings.models.routingMode.includes('quota') && report.quota || []}/>
       <section aria-label={t('Models')}><h3 className="usage-section-title">{t('Models')}</h3>
         {!!report.budget.models.length && <ul className="provider-quota-grid" aria-label={t('Soft limits for Auto')}>{report.budget.models.map(limit => <li className="usage-panel provider-quota-card" key={limit.model}>
           <div className="usage-panel-heading"><strong>{modelName(limit.model)}</strong><SourceBadge source="Estimated" show={showBadges}/></div>

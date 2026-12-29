@@ -996,6 +996,20 @@ async function openCodeModels(): Promise<ModelProviderInfo[]> {
   }));
 }
 
+/**
+ * Where a request to Ollama goes, from what `detectAvailableModels` has found. One model on the servers of Ollama is enough to name them.
+ * An address elsewhere counts even while nothing answers there, because it is what a request would go to.
+ */
+export function ollamaPlace(models: readonly ModelProviderInfo[]): "absent" | "this-computer" | "another-computer" | "ollama-cloud" {
+  const found = models.filter(({ command, available }) => command === "ollama" && available);
+  try {
+    if (ollamaElsewhere()) return "another-computer";
+  } catch {
+    return "absent"; // That is no address, so nothing can be sent there.
+  }
+  return !found.length ? "absent" : found.some(({ kind }) => kind !== "local") ? "ollama-cloud" : "this-computer";
+}
+
 export async function detectAvailableModels({ includeOllama = true }: { includeOllama?: boolean } = {}): Promise<ModelProviderInfo[]> {
   const commands = [
     ...Object.entries(CLI_PROVIDERS).filter(([id]) => id !== OPENCODE).map(([id, { name }]) => ({ id, name, why: undefined as string | undefined })),

@@ -171,6 +171,10 @@ export const GATE_TEXTS = [
   "Denied: approval is bound to a different target.",
   "Approved plan {approval} matches this action and target.",
   "Denied: \"{provenance}\" content is untrusted data and cannot authorize \"{action}\".",
+  // appPlugins
+  "Allowed by the permissions that the user gave this plugin.",
+  "Denied: the user does not let this plugin do that.",
+  "Stopped: the plugin did not work as it should.",
 ] as const;
 
 /** The first line of an answer of Solum Local. The lines after it are the user's notes. */
@@ -281,6 +285,8 @@ export const ERROR_TEXTS = [
   "Auto has no models to ask. Add some in Settings.",
   // models/chatQueue.ts, and offline.ts of solumd
   "The setting for messages without a connection has changed since, or a backup was restored. Solum does not send this by itself.",
+  "Home chat privacy or offline settings changed, or a backup was restored. Solum does not send this by itself.",
+  "Home chat privacy settings changed. Nothing more was sent. Check Settings and try again.",
   "This chat went on with another model or only on this computer, so Solum does not send this by itself.",
   "Another model would get this now than the one that you wrote it for, so Solum does not send it by itself.",
   "This goes out with words that you exclude, so Solum does not send it by itself.",
@@ -651,6 +657,27 @@ export const ERROR_TEXTS = [
   "There is no folder at {path}.",
   "Solum has another workspace open now, so nothing was imported or exported.",
   "This is too much for a zip file here. Give a new folder on this computer instead.",
+  // appPlugins
+  "The plugin folder cannot be read: {reason}",
+  "This is too large for a plugin. It can have {files} files and {size} MB.",
+  "A plugin can have only files and folders, and no links. This is something else: {path}",
+  "Solum cannot use this plugin: {reason}",
+  "This plugin is made for version {version} of the plugin SDK. This Solum knows version {own}.",
+  "There is a plugin with the id {id} from another folder already. Remove that one first.",
+  "The plugin has changed since you looked at it, so nothing was switched on. Look at it again.",
+  "Look at this plugin again before you switch it on.",
+  "The files of this plugin have changed, so it is off. Look at it again before you switch it on.",
+  "The files of this plugin cannot be used any more, so it is off. {reason}",
+  "A backup was restored, so this plugin is off. Look at it again before you switch it on.",
+  "Plugins do not run in safe mode.",
+  "This plugin is off.",
+  "{name} is still busy. Try again when it has answered.",
+  "{name} did not answer within {seconds} seconds, so it was stopped.",
+  "{name} ended by itself ({code}). {reason}",
+  "{name} used more than {size} MB of memory, so it was stopped.",
+  "{name} sent too much at once, so it was stopped.",
+  "{name} said something that the rules for plugins do not have, so it was stopped.",
+  "{name} gave Solum something that it cannot show: {reason}",
   // extensions
   "This is too long.",
   "There are letters in this that cannot be seen. Write it anew.",
@@ -763,6 +790,22 @@ export const ERROR_TEXTS = [
   "Stale request: this export has ended, and another one may be running.",
   "Stale list: something is in another place since you looked. Look at the list again.",
   "This is not Solum's to remove, or nothing is there.",
+  // Sync between the user's own devices. See sync/folderSync.ts.
+  "The sync folder must be a whole path to a folder that is there.",
+  "The sync folder must not be the workspace, in it or around it. A sync service would copy the open database.",
+  "This workspace is itself in a folder that a sync service copies. Move it to a local folder first.",
+  "This passphrase does not open the sync folder, or its key file is not whole yet. Nothing was changed.",
+  "Stale choice: sync is already on.",
+  "Stale choice: the sync folder is not as it was when you looked at it. Look at it again.",
+  "Stale choice: one of the two versions has changed since you looked. Look at them again.",
+  "Settle the open conflicts of the other sync folder first. In this one, they would be lost.",
+  "Sync is off. The sync folder cannot be reached now, so the files of this device are still in it.",
+  "The key of the sync folder is not on this device any more. Turn sync off, and join the folder again.",
+  "The sync folder cannot be reached, or its key file is not there. Solum tries again.",
+  "The sync folder has another key now, such as when two devices have set it up at the same time. Turn sync off, and join the folder again.",
+  "Only one of the two can stay, because the other one is deleted.",
+  "This device is not in the sync folder.",
+  "Not everything of this device was read yet, so its files stay.",
 ] as const;
 
 export const SOLUM_TEXTS = [...PICK_TEXTS, ...RUN_TEXTS, ...STEP_TEXTS, ...GATE_TEXTS, ...LOCAL_TEXTS, ...DASHBOARD_TEXTS, ...NOTE_TEXTS, ...ERROR_TEXTS] as const;
