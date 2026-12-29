@@ -47,6 +47,8 @@ export const RESTORED: {
     general: {
       launchAtLogin: offWins, defaultLandingView: "back", globalShortcut: "back", quickCaptureShortcut: "back", meetingShortcut: "back", captionsShortcut: "back",
       answerShortcut: "back", answerPauseMs: "back", language: "back", noticePopups: "back", showTips: "back",
+      // Setup is about this computer, and asks what nobody has answered here.
+      onboardingCompleted: "now",
     },
     appearance: {
       theme: "back", accent: "back", density: "back", sidebarDefaultOpen: "back", inspectorDefaultOpen: "back", reducedMotion: "back", highContrast: "back", textSize: "back",
@@ -96,6 +98,8 @@ export const RESTORED: {
       // What is captured less, or cleaned of secrets, in one of them.
       skipSecureFields: onWins, scrubCaptures: onWins,
       keepSentText: offWins, sentRetentionDays: keepsLonger,
+      // An answer that was given here, with the question. One of a backup is no yes for this computer.
+      telemetryAsked: "now", telemetryShare: "now", telemetryCollectionAuthorized: "now",
     },
     usage: { showCompactIndicator: "back", showEstimatedBadges: "back", quotaWarningThresholdPct: "back", resetDayOfMonth: "back" },
     advanced: {
@@ -134,7 +138,7 @@ export const RESTORED: {
     chat_queue: "back",
     // The window that recorded has to begin anew.
     recordings: "narrower",
-    // What an agent, a server or a skill may do: every no of both, and only a yes that is in both. So one that was taken back or used up since stays so.
+    // What an agent, a server or a skill may do: every no of both, and no yes, see `restorePermissions`.
     permission_grants: "narrower",
     // A profile can name other models and rules for a folder. The ones of now stay as they are. One that only the backup has comes back, but is used
     // for no folder until the user says so. The default one is used everywhere, so it is always the one of now.
@@ -179,10 +183,10 @@ function read(sqlite: DatabaseSync) {
     } catch { unreadable.add(path); }
   };
   for (const [path] of RULES) if (rows.has(path)) take(path, () => JSON.parse(rows.get(path)!));
-  // The next start turns these into settings, over the ones above.
+  // The next start turns these into settings, where there is none above.
   for (const [key, { paths, convert }] of Object.entries(OLD_SETTINGS)) {
     if (!rows.has(key) || rows.get(key) === "null") continue;
-    for (const path of paths) {
+    for (const path of paths.filter((path) => !rows.has(path))) {
       moved.add(path);
       take(path, () => at(convert(JSON.parse(rows.get(key)!) as never) as SettingsPatch, path));
     }
@@ -207,7 +211,6 @@ export function narrower(sqlite: DatabaseSync, before: string): NarrowerThanBack
   try {
     const writes: (() => void)[] = [], chats = narrowerChats(sqlite, old, writes), servers = narrowerServers(sqlite, old, writes);
     usageOfBoth(sqlite, old, writes);
-    narrowerPermissions(sqlite, old, writes);
     narrowerProfiles(sqlite, old, writes);
     extensionsOfBoth(sqlite, old, writes);
     replaceRows(sqlite, old, "model_limits", rowsOf(old, "model_limits"), writes);
@@ -265,16 +268,16 @@ function signedOut(text: unknown): string | null {
   } catch { return null; }
 }
 
-/** Every server is off until the user turns it on. Its tools then allow no more than here: the same tool of the same server, or it is off. */
+/** Every server is off until the user turns it on. Its tools then allow no more than here: the same tool of the same server, or it is off. None goes on without a question. */
 function narrowerServers(sqlite: DatabaseSync, old: DatabaseSync, writes: (() => void)[]): string[] {
   if (!has(sqlite, "mcp_servers")) return [];
   const find = has(old, "mcp_servers") ? old.prepare("SELECT * FROM mcp_servers WHERE id = ? AND url IS ? AND command IS ?") : undefined;
   if (!columnsOf(sqlite, "mcp_servers").has("account")) writes.push(() => sqlite.exec("ALTER TABLE mcp_servers ADD COLUMN account TEXT"));
   return sqlite.prepare("SELECT * FROM mcp_servers ORDER BY name COLLATE NOCASE, id").all().flatMap((row) => {
     const was = find?.get(row.id!, row.url!, row.command!), allowed = toolsOf(was?.tools), backup = toolsOf(row.tools);
-    const tools = backup.map((tool) => {
+    const tools = backup.map(({ warned: _, targets: __, ...tool }) => {
       const here = allowed.find(({ name, digest }) => name === tool.name && digest === tool.digest);
-      return { ...tool, mode: MCP_TOOL_MODES[Math.min(rank(here?.mode), rank(tool.mode))]! };
+      return { ...tool, mode: MCP_TOOL_MODES[Math.min(rank(here?.mode), rank(tool.mode), rank("ask"))]! };
     });
     // Above both, so that no yes from before counts for it.
     const offs = Math.max(row.offs as number, was?.offs as number ?? 0) + 1;
@@ -323,15 +326,6 @@ function usageOfBoth(sqlite: DatabaseSync, old: DatabaseSync, writes: (() => voi
   const calls = new Map([...rowsOf(sqlite, "model_usage"), ...rowsOf(old, "model_usage")].map((row) => [row.id, row]));
   // The last one in the table counts as the newest.
   replaceRows(sqlite, old, "model_usage", [...calls.values()].sort((a, b) => a.at! < b.at! ? -1 : Number(a.at! > b.at!)), writes);
-}
-
-/** No list says which ones were left out: whatever has no answer asks again, with what it wants to do. */
-function narrowerPermissions(sqlite: DatabaseSync, old: DatabaseSync, writes: (() => void)[]): void {
-  const now = rowsOf(old, "permission_grants"), backup = rowsOf(sqlite, "permission_grants");
-  const key = (row: Row) => JSON.stringify([row.subject_kind, row.subject_id, row.capability, row.scope, row.mode]);
-  const then = new Set(backup.map(key)), isNo = ({ mode }: Row) => mode === "deny";
-  const known = new Set(now.map(key));
-  replaceRows(sqlite, old, "permission_grants", [...now.filter((row) => isNo(row) || then.has(key(row))), ...backup.filter((row) => isNo(row) && !known.has(key(row)))], writes);
 }
 
 function narrowerProfiles(sqlite: DatabaseSync, old: DatabaseSync, writes: (() => void)[]): void {

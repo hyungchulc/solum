@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
@@ -80,6 +80,29 @@ it("installs for Gemini CLI under GEMINI_CLI_HOME instead of the shared home fol
   expect(results).toEqual([{ folder: "gemini", path: join(custom, ".agents", "skills", "notes"), ok: true }]);
   expect(read(join(custom, ".agents", "skills", "notes", "SKILL.md"))).toBe(md("notes"));
   expect(existsSync(join(home, ".agents", "skills", "notes"))).toBe(false);
+});
+
+it("owns only the folder it wrote into, not another one with the same files to which the path leads later", async () => {
+  const [a, b] = ["a", "b"].map((name) => join(root, name)), here = () => [a!, b!].map((folder) => existsSync(join(folder, "notes", "SKILL.md")));
+  mkdirSync(a!); mkdirSync(join(home, ".claude")); symlinkSync(a!, at("claude"));
+  const id = await addTo(["claude"]); expect(states(await skills.state())).toEqual({ agents: "absent", claude: "ok" });
+  const seen = await skills.preview({ action: "remove", id });
+  cpSync(a!, b!, { recursive: true }); rmSync(at("claude")); symlinkSync(b!, at("claude"));
+  await expect(skills.apply({ action: "remove", id }, seen.digest)).rejects.toThrow("Stale preview");
+  expect(states(await skills.state())).toEqual({ agents: "absent", claude: "changed" });
+  // An update does not write over it either, and says why.
+  skill("notes", "Do it better.\n");
+  const update = await skills.preview({ action: "update", id, skill: await look() });
+  expect(update.changes).toMatchObject([{ folder: "claude", change: "none", canAllow: true, problem: { text: { key: "Somebody else has changed it there, so Solum does not write over it." } } }]);
+  // Leading back makes it Solum's again.
+  rmSync(at("claude")); symlinkSync(a!, at("claude")); expect(states(await skills.state()).claude).toBe("ok");
+  // Another folder at the same place is another folder too.
+  renameSync(a!, join(root, "moved")); cpSync(b!, a!, { recursive: true });
+  expect(states(await skills.state()).claude).toBe("changed");
+  const { preview } = await apply({ action: "remove", id });
+  expect(preview.changes).toMatchObject([{ change: "none", notes: [{ text: { key: "The path leads to another folder than the one that Solum wrote into, which stays as it is." } }, {}] }]);
+  expect(here()).toEqual([true, true]); expect(existsSync(join(root, "moved", "notes", "SKILL.md"))).toBe(true);
+  expect((await skills.state()).items).toEqual([]);
 });
 
 it("does not discover a folder whose main file is only lowercase skill.md", async () => {

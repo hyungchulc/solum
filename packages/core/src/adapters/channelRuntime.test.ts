@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { OneDb } from "../db/oneDb.js";
+import { PermissionStore } from "../security/permissions.js";
 import { ChannelRuntime } from "./channelRuntime.js";
 import { ChannelError, type ChannelConnector, type ChannelMessage } from "./channels.js";
 
@@ -83,6 +84,15 @@ it("stays paused for as long as the user leaves it, whatever another chat does, 
   expect(count("channel_sent", "imessage")).toBe(1);
   runtime.disconnect("imessage");
   expect([count("channel_sent", "imessage"), count("channel_messages", "imessage")]).toEqual([0, 0]);
+});
+
+it("writes down each answer as a use of this one connection, without its text", async () => {
+  const mine = service(false), runtime = new ChannelRuntime(db, async () => ({ reply: "A private answer" }), { telegram: () => mine.connector }, () => now);
+  await runtime.connect("telegram", { url: "", password: "x" }, "chat", [PERSON]);
+  mine.ask(); await runtime.run(new AbortController().signal);
+  const { id } = db.sqlite.prepare("SELECT id FROM channel_connections").get()!, { entries } = new PermissionStore(db).history();
+  expect(entries).toMatchObject([{ event: "used", subject: `channel:telegram:${id}`, name: "Telegram", by: "solum" }]);
+  expect(JSON.stringify(entries)).not.toMatch(/private|Question|owner/);
 });
 
 it("lets a messenger that cannot be reached rest, longer each time, until it answers or something says that the connection is back", async () => {

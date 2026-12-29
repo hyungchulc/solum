@@ -90,11 +90,11 @@ Some things are changed on purpose:
 - **Chats go to no Memory Forest** until you set that up again under Memory.
 - **Extensions** of both are in the list. A restore touches no settings file and no skill folder of a CLI, so for those that this workspace has, Solum keeps what it knows it has written there, and a skill has the content of now. One that only the backup has is in the list again, and Solum shows which CLIs do not have it or have it in another way. It writes nothing into a CLI until you ask for it. New servers are meant for a CLI only when they were here and in the backup.
 - **Jobs** are on only when they were on in this workspace too.
-- **MCP servers** are off. When you turn one on, its tools allow no more than they did in this workspace: a tool that was off here stays off, and one that asked first asks. The tools of a server that this workspace did not have are all off. A sign-in stays as it is here: signed in, or signed out. For a server that only the backup has, sign in again.
+- **MCP servers** are off. When you turn one on, its tools allow no more than they did in this workspace: a tool that was off here stays off, and every other one asks first, also one that you had allowed to go without a question. The tools of a server that this workspace did not have are all off. A sign-in stays as it is here: signed in, or signed out. For a server that only the backup has, sign in again.
 - **Settings** never allow more than they did here, see [below](#settings-after-a-restore).
 - **Chats** that are in both keep the model that they have now, or Solum on this computer if the backup had that. One that stays on this computer now goes on doing so.
-- **Permissions** of agents, servers and skills: a refusal from before or after the backup stays, and what was allowed stays allowed only if it is in both. Anything else asks again. No screen shows them yet.
-- **Project profiles** that this workspace has, and the folders that they are for, stay as they are now. One that only the backup has comes back for no folder. The default profile is the one of now. No screen shows them yet either.
+- **Rules about what may be done** that allow something are gone, and Solum asks again. Refusals stay, those of the backup and those of now. See [permissions](permissions.md).
+- **Project profiles** that this workspace has, and the folders that they are for, stay as they are now. One that only the backup has comes back for no folder. The default profile is the one of now. No screen shows them yet.
 - **What models have cost** since the backup still counts for your budget and limits. What their programs have last reported about the limits of your accounts stays as it is known here.
 - **The folder for backups** and how many stay in it are the ones that are set now. So is their [encryption](#encrypted-backups).
 
@@ -104,7 +104,7 @@ Settings, Advanced, Backups says which of these were left out, so you can turn t
 
 ### Settings after a restore
 
-A restore is no new yes. What you have switched off or narrowed since the backup stays so, and the list after the restore names each such setting. Everything else, such as the look, the language, shortcuts and the search, comes back as it was, warnings before a limit too.
+A restore is no new yes. What you have switched off or narrowed since the backup stays so, and the list after the restore names each such setting. Everything else, such as the look, the language, shortcuts and the search, comes back as it was, warnings before a limit too. Setup and the question whether to share anonymous usage are about this computer, so their answers stay as they are here.
 
 | Setting | After a restore |
 | --- | --- |

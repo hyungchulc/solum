@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { OneDb } from "../db/oneDb.js";
+import { refusalsIn, restorePermissions } from "../security/permissions.js";
 import { textOf, told, type SolumText } from "../texts.js";
 import {
   backupFolder, backupPath, BackupError, cannotFlush, clearDatabaseCopy, CONNECTED_DIRS_KEY, copyPrivate, DATABASE, MEMORY_FOLDERS, openBackup, PLUGIN_DIRS_KEY, readManifest, StaleBackupError, summary, verifyFolder,
@@ -286,8 +287,8 @@ const textIn = (sqlite: DatabaseSync, key: string) => sqlite.prepare("SELECT val
 const setting = (sqlite: DatabaseSync, key: string): unknown => { try { return JSON.parse(textIn(sqlite, key) ?? "null"); } catch { return null; } };
 const dirs = (sqlite: DatabaseSync, key: string) => (setting(sqlite, key) ?? {}) as Record<string, string>;
 const jobsOn = (sqlite: DatabaseSync) => sqlite.prepare("SELECT id FROM scheduler_jobs WHERE enabled = 1").all().map((row) => row.id as string);
-/** What reaches beyond a workspace, or decides about its backups. */
-const reaches = (sqlite: DatabaseSync) => ({ plugins: dirs(sqlite, PLUGIN_DIRS_KEY), folders: dirs(sqlite, CONNECTED_DIRS_KEY), jobs: jobsOn(sqlite), pipelines: pipelinesIn(sqlite), encryption: textIn(sqlite, ENCRYPTION_KEY) });
+/** What reaches beyond a workspace, decides about its backups, or was refused in it. */
+const reaches = (sqlite: DatabaseSync) => ({ plugins: dirs(sqlite, PLUGIN_DIRS_KEY), folders: dirs(sqlite, CONNECTED_DIRS_KEY), jobs: jobsOn(sqlite), pipelines: pipelinesIn(sqlite), encryption: textIn(sqlite, ENCRYPTION_KEY), refusals: refusalsIn(sqlite) });
 
 /** Reads all that `prepareDatabase` will read, while everything is as it was. There, a database that it cannot read would leave Solum without a workspace. */
 function requireReadable(ready: string, before: string): void {
@@ -313,14 +314,14 @@ function requireReadable(ready: string, before: string): void {
  * locked with the very key that the user has just opened. Otherwise it would go on without encryption, and nobody would have said so.
  */
 function prepareDatabase(workspaceDir: string, before: string, state: RestoreState): void {
-  const now = existsSync(before) ? withDatabase(before, reaches) : { plugins: {}, folders: {}, jobs: [], pipelines: NO_PIPELINES, encryption: undefined };
+  const now = existsSync(before) ? withDatabase(before, reaches) : { plugins: {}, folders: {}, jobs: [], pipelines: NO_PIPELINES, encryption: undefined, refusals: [] };
   const sqlite = new DatabaseSync(join(workspaceDir, DATABASE));
   try {
     // Everything that has no code of its own below, as `RESTORED` says. First and by itself, so that the rest sees the settings as they
     // will be. The same again after a stop changes nothing.
     const kept = narrower(sqlite, before);
-    const more = (list: string[] | undefined, names: string[]) => names.length ? [...new Set([...list ?? [], ...names])] : list;
-    Object.assign(state, { settingsKept: more(state.settingsKept, kept.settings), serversOff: more(state.serversOff, kept.servers), chatsKept: more(state.chatsKept, kept.chats) });
+    const add = (list: string[] | undefined, more: string[]) => { const both = [...new Set([...list ?? [], ...more])]; return both.length ? both : undefined; };
+    Object.assign(state, { settingsKept: add(state.settingsKept, kept.settings), serversOff: add(state.serversOff, kept.servers), chatsKept: add(state.chatsKept, kept.chats) });
     writeState(workspaceDir, state);
     sqlite.exec("BEGIN IMMEDIATE");
     kept.write();
@@ -333,7 +334,6 @@ function prepareDatabase(workspaceDir: string, before: string, state: RestoreSta
     const plugins = split(PLUGIN_DIRS_KEY, now.plugins), folders = split(CONNECTED_DIRS_KEY, now.folders);
     const jobs = jobsOn(sqlite).filter((id) => !now.jobs.includes(id));
     const pipelines = restoredPipelines(sqlite, now.pipelines);
-    const add = (list: string[] | undefined, more: string[]) => { const both = [...new Set([...list ?? [], ...more])]; return both.length ? both : undefined; };
     state.pluginsLeftOut = add(state.pluginsLeftOut, plugins.out.map(([id]) => id));
     state.foldersLeftOut = add(state.foldersLeftOut, folders.out.map(([, dir]) => dir));
     state.jobsOff = add(state.jobsOff, jobs);
@@ -343,6 +343,7 @@ function prepareDatabase(workspaceDir: string, before: string, state: RestoreSta
 
     sqlite.exec("BEGIN IMMEDIATE");
     if (sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'channel_connections'").get()) sqlite.exec("UPDATE channel_connections SET enabled = 0");
+    restorePermissions(sqlite, now.refusals);
     closeRestoredInbox(sqlite);
     // Chats go to a forest only after a new yes.
     sqlite.prepare("DELETE FROM settings WHERE key = ?").run(FOREST_AGENT_KEY);

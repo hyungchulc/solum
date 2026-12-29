@@ -76,7 +76,7 @@ export function BackupPanel({folder,jobs,changed}:{folder:string;jobs:SchedulerJ
       <p>{t('Messengers are off. Turn them on again in Connections.')}</p>
       {!!restore.settingsKept?.length && <div><p>{t('These settings are not as in the backup, because this workspace allowed less or deleted later. On a new computer that is how Solum starts. Change the ones that you want:')}</p>
         <ul className="muted">{restore.settingsKept.map(path=>{ const known = NARROWED_LABELS[path]; return <li key={path}>{known?`${t(known[0])}: ${t(known[1])}`:path}</li> })}</ul></div>}
-      {!!restore.serversOff?.length && <p>{t('These MCP servers are off: {names}. A tool that this workspace did not allow is off too, or asks first. Look at them in Connections before you turn them on.',{names:restore.serversOff.join(', ')})}</p>}
+      {!!restore.serversOff?.length && <p>{t('These MCP servers are off: {names}. A tool that this workspace did not allow is off too, and every other one asks first. Look at them in Connections before you turn them on.',{names:restore.serversOff.join(', ')})}</p>}
       {!!restore.chatsKept?.length && <p>{t('Chats that keep the model from before the restore, or stay on this computer as before: {count}',{count:count(restore.chatsKept.length)})}</p>}
       {!!restore.pluginsLeftOut?.length && <p>{t('These memory plugins were not started, because this workspace did not have them: {names}. Add them again in Memory if you trust them.',{names:restore.pluginsLeftOut.join(', ')})}</p>}
       {!!restore.foldersLeftOut?.length && <p>{t('These memory folders were not connected, because this workspace did not have them connected: {folders}. Connect them again in Memory if they are yours.',{folders:restore.foldersLeftOut.join(', ')})}</p>}

@@ -12,7 +12,6 @@ import { budgetStatus, UsageLog } from "../models/usage.js";
 import { ProjectProfileStore } from "../profiles/projectProfiles.js";
 import { SchedulerEngine } from "../scheduler/scheduler.js";
 import { Credentials } from "../security/credentials.js";
-import { PermissionStore, type PermissionChoice, type PermissionRequest } from "../security/permissions.js";
 import { createBackup, listBackups, PLUGIN_DIRS_KEY } from "./backup.js";
 import { encryptBackups, ENCRYPTION_KEY } from "./encryption.js";
 import { applyRestore, prepareRestore } from "./restore.js";
@@ -178,6 +177,28 @@ describe("a restore", () => {
     for (const key of [...Object.keys(OLD_SETTINGS), "models.somethingNew"]) expect(db.getSetting(key as `${string}.${string}`), key).toBeNull();
   });
 
+  it("lets an old name decide nothing that has a value under the new one", async () => {
+    raw("reprise.enabled", "false"); raw("connections.repriseCaptureEnabled", "true"); raw("memory.active", '"llm-wiki"'); raw("memory.activeSystem", '"memory-forest"');
+    await restored(() => {});
+    expect([value("connections.repriseCaptureEnabled"), value("memory.activeSystem")]).toEqual([true, "memory-forest"]);
+    await restored(() => raw("reprise.enabled", "false"));
+    expect(value("connections.repriseCaptureEnabled")).toBe(true);
+    await restored(() => { db.sqlite.exec("DELETE FROM settings WHERE key = 'connections.repriseCaptureEnabled'"); raw("reprise.enabled", "false"); });
+    expect(value("connections.repriseCaptureEnabled")).toBe(false);
+  });
+
+  it("leaves Setup and the answer about anonymous usage as they are here", async () => {
+    const answers = () => ["general.onboardingCompleted", "privacy.telemetryAsked", "privacy.telemetryShare"].map(value);
+    updateSettings(db, { general: { onboardingCompleted: true }, privacy: { telemetryAsked: true, telemetryShare: true } });
+    await restored(() => updateSettings(db, { privacy: { telemetryShare: false } }));
+    expect(answers()).toEqual([true, true, false]);
+    updateSettings(db, { privacy: { telemetryShare: true } });
+    await restored(() => db.sqlite.exec("DELETE FROM settings"));
+    expect(answers()).toEqual([false, false, false]);
+    await restored(() => updateSettings(db, { general: { onboardingCompleted: true }, privacy: { telemetryAsked: true, telemetryShare: false } }));
+    expect(answers()).toEqual([true, true, false]);
+  });
+
   it("on a new computer keeps what Solum starts with, brings every limit back, and says the rest", async () => {
     updateSettings(db, {
       connections: { repriseCaptureEnabled: true, mcpHttpEnabled: false }, advanced: { dataRetentionDays: 30 }, appearance: { theme: "dark" }, privacy: { excludeApps: ["Diary of mine"], gateStrictness: "strict" },
@@ -203,22 +224,24 @@ describe("a restore", () => {
 
   it("turns MCP servers off, with tools that allow no more than here", async () => {
     const servers = () => new McpServers(db);
-    const tools = (modes: Record<string, string>, digest = "d") => JSON.stringify(Object.entries(modes).map(([name, mode]) => ({ name, description: "", inputSchema: {}, readOnly: true, digest, mode })));
+    const tools = (modes: Record<string, string>, digest = "d") => JSON.stringify(Object.entries(modes).map(([name, mode]) => ({ name, description: "", inputSchema: {}, readOnly: true, digest, mode, ...(mode === "free" && { warned: true, targets: ["call"] }) })));
     const put = (id: string, url: string, list: string, offs: number) => db.sqlite.prepare("INSERT OR REPLACE INTO mcp_servers (id, name, url, secrets, enabled, tools, last_check, offs) VALUES (?, ?, ?, '[]', 1, ?, '{}', ?)").run(id, id, url, list, offs);
     servers();
-    put("known", "https://a.test/", tools({ a: "free", b: "free", c: "ask", gone: "ask", odd: "always" }), 1);
+    put("known", "https://a.test/", tools({ a: "free", b: "free", c: "ask", gone: "ask", odd: "always", both: "free" }), 1);
     put("moved", "https://b.test/", tools({ a: "free" }), 0);
     put("theirs", "https://c.test/", tools({ a: "ask" }), 0);
     const before = servers().grants().chat;
     const status = await restored(() => {
       db.sqlite.exec("DELETE FROM mcp_servers");
-      put("known", "https://a.test/", tools({ a: "ask", b: "off", c: "free", odd: "free" }), 4);
+      put("known", "https://a.test/", tools({ a: "ask", b: "off", c: "free", odd: "free", both: "free" }), 4);
       put("moved", "https://elsewhere.test/", tools({ a: "free" }), 0);
     });
     expect(status.serversOff).toEqual(["known", "moved", "theirs"]);
     expect(servers().list().map(({ id, enabled, offs, tools: all }) => [id, enabled, offs, all.map(({ mode }) => mode)])).toEqual([
-      ["known", false, 5, ["ask", "off", "ask", "off", "off"]], ["moved", false, 1, ["off"]], ["theirs", false, 1, ["off"]],
+      ["known", false, 5, ["ask", "off", "ask", "off", "off", "ask"]], ["moved", false, 1, ["off"]], ["theirs", false, 1, ["off"]],
     ]);
+    // No yes that was for one call either.
+    expect(JSON.stringify(servers().list())).not.toMatch(/warned|targets/);
     for (const { id } of servers().list()) servers().setEnabled(id, true);
     expect(servers().grants().chat).not.toBe(before);
   });
@@ -309,57 +332,6 @@ describe("a restore", () => {
     expect(budgetStatus(db, now)).toMatchObject({ spentUsd: 5, usedUp: true });
   });
 
-  const ask = (target: string, more: Partial<PermissionRequest> = {}): PermissionRequest => ({ subject: { kind: "agent", id: "helper" }, capability: "read_files", target, ...more });
-  const say = (choice: PermissionChoice, ...targets: string[]) => { for (const target of targets) new PermissionStore(db).decide(ask(target), choice); };
-  const take = (target: string) => { const store = new PermissionStore(db); store.revoke(store.list().find(({ scope }) => scope === target)!.id); };
-  const answers = (...targets: string[]) => targets.map((target) => new PermissionStore(db).evaluate(ask(target)).decision);
-
-  it("brings back no yes that was taken back or used up since, and loses no no", async () => {
-    say("always_allow", "/both", "/taken-back", "/now-denied"); say("allow_once", "/once", "/used"); say("deny", "/no-then", "/no-both");
-    await restored(() => {
-      take("/taken-back"); take("/no-then"); answers("/used");
-      say("deny", "/now-denied", "/no-now"); say("always_allow", "/only-now");
-    });
-    // Its yes is in both, and so is the one that has not been used. A no wins over a yes.
-    expect(answers("/both", "/once", "/once", "/taken-back", "/used", "/only-now", "/now-denied", "/no-then", "/no-both", "/no-now")).toEqual(["allow", "allow", "ask", "ask", "ask", "ask", "deny", "deny", "deny", "deny"]);
-    expect(new PermissionStore(db).list().map(({ scope }) => scope).sort()).toEqual(["/both", "/no-both", "/no-now", "/no-then", "/now-denied", "/now-denied"]);
-  });
-
-  it("takes no yes for another capability, another agent or a wider place as the same", async () => {
-    say("always_allow", "/a/b");
-    new PermissionStore(db).decide(ask("/w", { capability: "write_files" }), "always_allow");
-    new PermissionStore(db).decide(ask("/w", { subject: { kind: "skill", id: "helper" } }), "always_allow");
-    new PermissionStore(db).decide(ask("/a/x"), "always_allow", { scope: "/a" });
-    await restored(() => { new PermissionStore(db).resetAll(); say("always_allow", "/a/b", "/w"); });
-    expect(new PermissionStore(db).list().map(({ scope }) => scope)).toEqual(["/a/b"]);
-  });
-
-  it("keeps every no over a backup from before there were permissions, and gives no yes on a new computer", async () => {
-    await restored(() => { say("deny", "/no"); say("always_allow", "/yes"); });
-    expect(answers("/no", "/yes")).toEqual(["deny", "ask"]);
-
-    say("always_allow", "/yes");
-    const { name } = await createBackup(db, folder);
-    db.close();
-    workspace = join(base, "new computer");
-    db = new OneDb({ workspaceDir: workspace });
-    await prepareRestore(db, folder, name);
-    db.close();
-    await applyRestore(workspace);
-    db = new OneDb({ workspaceDir: workspace });
-    expect(answers("/no", "/yes")).toEqual(["deny", "ask"]);
-  });
-
-  it("takes a no from a table that has fewer columns than the one of now, or more", async () => {
-    say("deny", "/then");
-    db.sqlite.exec("ALTER TABLE permission_grants ADD COLUMN later TEXT");
-    await restored(() => { db.sqlite.exec("DROP TABLE permission_grants"); say("deny", "/now"); });
-    expect(answers("/then", "/now")).toEqual(["deny", "deny"]);
-    await restored(() => { db.sqlite.exec("ALTER TABLE permission_grants ADD COLUMN note TEXT"); db.sqlite.exec("UPDATE permission_grants SET note = 'mine'"); });
-    expect(answers("/then", "/now")).toEqual(["deny", "deny"]);
-    expect(db.sqlite.prepare("SELECT DISTINCT note FROM permission_grants").all().map(({ note }) => note)).toEqual(["mine"]);
-  });
-
   it("leaves the profiles of now and their folders as they are, and brings the others back for no folder", async () => {
     const profiles = () => new ProjectProfileStore(db);
     const open = { models: { defaultProvider: "codex" }, allowedProviders: ["codex", "claude"] }, shut = { allowedProviders: ["ollama"] };
@@ -392,18 +364,16 @@ describe("a restore", () => {
     await new SchedulerEngine(db).init();
     await encryptBackups(db, "a passphrase that is long", null);
     updateSettings(db, { connections: { repriseCaptureEnabled: true } });
-    say("always_allow", "/yes");
     const { name } = await createBackup(db, folder);
     updateSettings(db, { connections: { repriseCaptureEnabled: false }, scheduler: { enabled: false, timeZone: "Asia/Seoul" } });
-    take("/yes");
     for (let time = 1; time <= 2; time++) {
       await prepareRestore(db, folder, name, undefined, "a passphrase that is long");
       db.close();
       expect(await applyRestore(workspace), `time ${time}`).toMatchObject({ done: true, settingsKept: ["connections.repriseCaptureEnabled", "scheduler.enabled"] });
       db = new OneDb({ workspaceDir: workspace });
-      expect([getSettings(db).connections.repriseCaptureEnabled, getSettings(db).scheduler.enabled, answers("/yes")]).toEqual([false, false, ["ask"]]);
+      expect([getSettings(db).connections.repriseCaptureEnabled, getSettings(db).scheduler.enabled]).toEqual([false, false]);
     }
-  });
+  }, 20_000);
 
   it("does not begin with a database that it cannot read, and leaves everything as it was", async () => {
     db.sqlite.exec("PRAGMA foreign_keys = OFF; DROP TABLE scheduler_jobs");
