@@ -118,6 +118,10 @@ export interface UsageReport {
 export interface Bootstrap {
   settings: SolumSettings
   budget: BudgetStatus
+  /** Last provider quota reports, optionally absent on older daemons. No provider is asked for this snapshot. */
+  limits?: ModelLimit[]
+  /** Last locally recorded successful answer or limit response, not a live sign-in status. */
+  providerActivity?: {model: string; at: string}[]
   databaseRights: DatabaseRights
   /** Whether the workspace folder is on a local, synced or network filesystem (#242). Missing from older daemons. */
   workspaceFilesystem?: {kind: 'local' | 'network' | 'synced' | 'unknown'; reason: string; warning?: string; override?: boolean}

@@ -6,6 +6,7 @@ import { limitText } from '../../../packages/core/src/models/limits'
 import { api, type Bootstrap, type BudgetStatus, type ModelCall, type ModelLimit, type ModelUsageTotal, type UsageReport } from './api'
 import App from './App'
 import { dailyPoints, UsageView } from './components/UsageView'
+import { CompactUsage, compactQuotaState } from './components/CompactUsage'
 import { HomeView } from './components/HomeView'
 import { BudgetGauge, ModelBreakdownBarChart, UsageTrendAreaChart } from './components/charts/EvilCharts'
 import { formatMoment, initializeI18n } from './i18n'
@@ -221,10 +222,19 @@ describe('limits that programs report',()=>{
 })
 
 describe('compact usage and chat routing',()=>{
-  it('shows the budget, opens Usage, and from there the model settings',async()=>{
+  it('shows last reported subscription quotas, opens Usage, and from there the model settings',async()=>{
+    const data=fixture(), now=Date.now(), at=new Date(now-60_000).toISOString()
+    data.limits=[{model:'claude',window:'five_hour',at,usedPct:25,reached:false,over:false,room:false},
+      {model:'claude',window:'seven_day',at,usedPct:70,reached:false,over:false,room:false}]
+    data.providerActivity=[{model:'codex',at}]
+    vi.mocked(api.bootstrap).mockResolvedValue(data)
     render(<App/>);await screen.findByRole('heading',{name:'Home'})
     const indicator=screen.getByRole('button',{name:/Open usage dashboard/})
-    expect(indicator.className).toContain('status-warning');expect(indicator.textContent).toContain('80%');expect(indicator.textContent).toContain('Incomplete')
+    expect(within(screen.getByRole('navigation')).queryByRole('button',{name:'Usage'})).toBeNull()
+    expect(within(indicator).getByText('75% left')).toBeTruthy();expect(within(indicator).getByText('30% left')).toBeTruthy()
+    expect(indicator.querySelectorAll('progress')).toHaveLength(2)
+    expect(within(indicator).getByText('Codex')).toBeTruthy();expect(within(indicator).getByText('No quota reported')).toBeTruthy()
+    expect(indicator.textContent).not.toContain('$');expect(indicator.textContent).not.toContain('80%')
     fireEvent.click(indicator);await screen.findByText('Reported spend')
     expect(screen.getByRole('main',{name:'Usage'})).toBeTruthy()
     fireEvent.click(screen.getByRole('button',{name:/Open model routing settings/}))
@@ -250,16 +260,56 @@ describe('compact usage and chat routing',()=>{
     } finally { act(()=>initializeTheme().setTextSize('default')) }
   })
 
-  it('shows the amount without a budget, and nothing when switched off',async()=>{
+  it('does not fabricate quotas for installed programs; hides only details when switched off',async()=>{
     const data=fixture();data.budget={...budget,limitUsd:0,spentUsd:1.5,warning:false}
     vi.mocked(api.bootstrap).mockResolvedValue(data)
     const {unmount}=render(<App/>);await screen.findByRole('heading',{name:'Home'})
     const indicator=screen.getByRole('button',{name:/Open usage dashboard/})
-    expect(indicator.textContent).toContain('$1.50');expect(within(indicator).queryByRole('progressbar')).toBeNull()
+    expect(within(indicator).getByText('No quota reported')).toBeTruthy()
+    expect(indicator.textContent).not.toContain('$1.50');expect(indicator.textContent).not.toContain('Claude');expect(indicator.querySelectorAll('progress')).toHaveLength(0)
     unmount();data.settings.usage.showCompactIndicator=false
     render(<App/>);await screen.findByRole('heading',{name:'Home'})
-    expect(screen.queryByRole('button',{name:/Open usage dashboard/})).toBeNull()
-    expect(within(screen.getByRole('navigation')).getByRole('button',{name:'Usage'})).toBeTruthy()
+    const plain=screen.getByRole('button',{name:'Usage Open usage dashboard'})
+    expect(within(plain).queryByText('No quota reported')).toBeNull()
+    expect(within(screen.getByRole('navigation')).queryByRole('button',{name:'Usage'})).toBeNull()
+    fireEvent.click(plain);expect(await screen.findByRole('heading',{name:'Usage'})).toBeTruthy()
+  })
+
+  it('keeps weekly-only, reset, stale and unreported readings distinct without fabricating a percentage',()=>{
+    const now=Date.now(), at=new Date(now-60_000).toISOString(), old=new Date(now-3_600_000).toISOString()
+    const data=fixture();data.models.push({id:'grok',name:'Grok',kind:'cli',available:true,note:''})
+    data.limits=[{model:'grok',window:'seven_day',at,usedPct:33,reached:false,over:false,room:false},
+      {model:'claude',window:'seven_day',at:old,usedPct:15,reached:false,over:false,room:false},
+      {model:'claude',window:'five_hour',at,usedPct:99,reached:false,over:false,room:false,resetsAt:new Date(now-1000).toISOString()},
+      {model:'codex',at,reached:true,over:false,room:false}]
+    const {container}=render(<CompactUsage data={data} current={false} open={vi.fn()}/>)
+    const rows=[...container.querySelectorAll('.compact-quota-provider')]
+    const grok=rows.find(row=>row.textContent?.startsWith('Grok'))!
+    expect(grok.textContent).toContain('weekly67% left');expect(grok.textContent).not.toContain('5-hour')
+    expect(grok.querySelectorAll('progress')).toHaveLength(1)
+    expect(screen.getByText('Report is stale')).toBeTruthy();expect(screen.getByText('Started over since')).toBeTruthy();expect(screen.getByText('Limit reached')).toBeTruthy()
+    expect(container.querySelectorAll('progress')).toHaveLength(1);expect(container.textContent).not.toContain('85% left');expect(container.textContent).not.toContain('0% left')
+  })
+
+  it('bounds the compact preview by complete provider groups in the configured order',()=>{
+    const data=fixture(), at=new Date().toISOString()
+    data.models.push({id:'grok',name:'Grok',kind:'cli',available:true,note:''})
+    data.settings.models.providerPriority=['grok','claude','codex']
+    data.limits=['grok','claude','codex'].flatMap(model=>(['five_hour','seven_day','seven_day_sonnet'] as const).map(window=>({model,window,at,usedPct:20,reached:false,over:false,room:false})))
+    const {container}=render(<CompactUsage data={data} current={false} open={vi.fn()}/>)
+    expect([...container.querySelectorAll('.compact-quota-name')].map(el=>el.textContent)).toEqual(['Grok','Claude'])
+    expect(container.querySelectorAll('progress')).toHaveLength(6);expect(screen.getByText('1 more services in Usage')).toBeTruthy()
+  })
+
+  it('expires displayed quotas conservatively at reset or local freshness boundary',()=>{
+    const now=Date.now(), base:ModelLimit={model:'claude',window:'five_hour',at:new Date(now-1000).toISOString(),usedPct:40,reached:false,over:false,room:false}
+    expect(compactQuotaState(base,now)).toEqual({kind:'remaining',percent:60})
+    expect(compactQuotaState({...base,resetsAt:new Date(now).toISOString()},now)).toEqual({kind:'reset'})
+    expect(compactQuotaState({...base,at:new Date(now-3600000).toISOString()},now)).toEqual({kind:'stale'})
+    expect(compactQuotaState({...base,usedPct:undefined},now)).toEqual({kind:'unknown'})
+    expect(compactQuotaState({...base,usedPct:NaN},now)).toEqual({kind:'unknown'})
+    expect(compactQuotaState({...base,usedPct:undefined,reached:true},now)).toEqual({kind:'reached'})
+    expect(compactQuotaState({...base,at:new Date(now+1000).toISOString()},now)).toEqual({kind:'stale'})
   })
 
   it('offers Auto once and says why it picked a model',async()=>{

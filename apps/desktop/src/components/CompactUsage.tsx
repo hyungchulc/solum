@@ -1,0 +1,72 @@
+import { BarChart3 } from 'lucide-react'
+import { useEffect, useState } from 'react'
+import { LIMIT_NAMES, LIMIT_READING_FRESH_MS, LIMIT_WINDOW_MS } from '../../../../packages/core/src/models/limits'
+import type { Bootstrap, ModelLimit } from '../api'
+import { formatMoment, formatNumber, useI18n } from '../i18n'
+import { ago } from '../limits'
+
+/** A missing, reset or stale reading is not a current quota. Never infer utilization from a limit error. */
+export function compactQuotaState(limit: ModelLimit, now: number): { kind: 'remaining'; percent: number } | { kind: 'reset' | 'stale' | 'reached' | 'unknown' } {
+  const at = Date.parse(limit.at), age = now - at
+  const reset = limit.resetsAt === undefined ? undefined : Date.parse(limit.resetsAt)
+  const length = limit.window && LIMIT_WINDOW_MS[limit.window]
+  if (limit.over || (reset !== undefined && Number.isFinite(reset) && reset <= now) ||
+    (reset === undefined && length !== undefined && age >= length)) return { kind: 'reset' }
+  if (!Number.isFinite(age) || age < 0 || age >= LIMIT_READING_FRESH_MS || (reset !== undefined && !Number.isFinite(reset))) return { kind: 'stale' }
+  if (limit.reached) return { kind: 'reached' }
+  const used = limit.usedPct
+  if (typeof used !== 'number' || !Number.isFinite(used) || used < 0 || used > 100) return { kind: 'unknown' }
+  return { kind: 'remaining', percent: 100 - used }
+}
+
+/** Show only actual readings for installed providers, in the user's preference order. An installed CLI is not necessarily signed in. */
+const MAX_PREVIEW_LINES = 6;
+
+function quotaProviders(data: Bootstrap) {
+  const priority = data.settings.models.providerPriority
+  const rank = (id: string) => { const i = priority.indexOf(id); return i < 0 ? priority.length : i }
+  const windows = Object.keys(LIMIT_NAMES)
+  return data.models.filter(model => model.kind === 'cli' && model.available)
+    .map(model => ({ model, activity: data.providerActivity?.find(item=>item.model===model.id && Number.isFinite(Date.parse(item.at))), windows: (data.limits ?? []).filter(limit => limit.model === model.id && (!limit.window || Object.hasOwn(LIMIT_NAMES, limit.window)))
+      .sort((a,b) => windows.indexOf(a.window ?? '') - windows.indexOf(b.window ?? '')) }))
+    .filter(({ windows, activity }) => windows.length || activity)
+    .sort((a,b) => rank(a.model.id) - rank(b.model.id))
+}
+
+export function CompactUsage({ data, current, open }: { data: Bootstrap; current: boolean; open: () => void }) {
+  const { t, locale } = useI18n()
+  const show = data.settings.usage.showCompactIndicator
+  const all = show ? quotaProviders(data) : []
+  // Keep full window groups together and the footer small; any remaining services are available in Usage.
+  let lines = 0
+  const providers = all.filter(({windows}) => (lines += Math.max(1, windows.length)) <= MAX_PREVIEW_LINES)
+  const [, tick] = useState(0)
+  // Update local age/reset display even when no new answer has arrived. No polling of a provider or the daemon.
+  useEffect(() => {
+    if (!providers.length) return
+    const timer = setInterval(() => tick(value => value + 1), 30_000)
+    return () => clearInterval(timer)
+  }, [providers.length])
+  const now = Date.now()
+  return <button type="button" className="compact-usage" aria-current={current ? 'page' : undefined} onClick={open}>
+    <span className="compact-usage-heading"><BarChart3 aria-hidden="true"/>{t('Usage')}</span>
+    {show && (providers.length ? <span className="compact-quota-list">{providers.map(({ model, windows, activity }) => <span className="compact-quota-provider" key={model.id}>
+      <span className="compact-quota-name">{model.name}</span>
+      {!windows.length && <span className="compact-quota-line" title={activity ? t('Last activity {ago}.',{ago:ago(locale, activity.at, now)}) : undefined}><span>{t('No quota reported')}</span></span>}
+      {windows.map(limit => {
+        const state = compactQuotaState(limit, now)
+        const name = limit.window ? t(LIMIT_NAMES[limit.window]) : t('Limit')
+        const text = state.kind === 'remaining' ? t('{percent}% left', { percent: formatNumber(locale, state.percent) })
+          : state.kind === 'reset' ? t('Started over since') : state.kind === 'stale' ? t('Report is stale')
+          : state.kind === 'reached' ? t('Limit reached') : t('Not reported')
+        const detail = [Number.isFinite(Date.parse(limit.at)) && t('Reported {ago}.',{ago:ago(locale, limit.at, now)}),
+          limit.resetsAt && Number.isFinite(Date.parse(limit.resetsAt)) && t('Resets {time}.',{time:formatMoment(locale,limit.resetsAt)})].filter(Boolean).join(' ')
+        return <span className="compact-quota-window" key={limit.window ?? ''} title={detail || undefined}>
+          <span className="compact-quota-line"><span>{name}</span><strong>{text}</strong></span>
+          {state.kind === 'remaining' && <progress aria-hidden="true" max={100} value={state.percent}/>}
+        </span>
+      })}
+    </span>)}{all.length > providers.length && <small>{t('{count} more services in Usage',{count:formatNumber(locale,all.length-providers.length)})}</small>}</span> : <small>{t('No quota reported')}</small>)}
+    <span className="sr-only">{t('Open usage dashboard')}</span>
+  </button>
+}

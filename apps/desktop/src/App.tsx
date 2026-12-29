@@ -6,6 +6,7 @@ import { OfflineNotice } from './components/OfflineNotice'
 import { accentColors, useTheme } from './theme'
 import { Disclosure, Mark, MetricWidget, SegmentedControl, StatusDot, errorMessage, memoryNames } from './components/ui'
 import { HomeView, type ChatIntent } from './components/HomeView'
+import { CompactUsage } from './components/CompactUsage'
 import { SearchView } from './components/SearchView'
 import { SentView } from './components/SentView'
 import { OneDbView } from './components/OneDbView'
@@ -32,7 +33,7 @@ import { Tips } from './components/Tips'
 import { RecordingBar, RecordingProblem } from './components/RecordingBar'
 import { recorder } from './recorder'
 import type { OneDbIntent } from './components/OneDbView'
-import { formatCurrency, useI18n, type MessageKey } from './i18n'
+import { useI18n, type MessageKey } from './i18n'
 
 const UsageView = lazy(() => import('./components/UsageView').then(module => ({ default: module.UsageView })))
 
@@ -327,8 +328,8 @@ export default function App() {
     settingsRef.current = settings
     // The limit, the reset day and the warning mark all change what the budget shows.
     if (previousSettings && (previousSettings.models.monthlyBudgetUsd !== settings.models.monthlyBudgetUsd || JSON.stringify(previousSettings.usage) !== JSON.stringify(settings.usage))) {
-      void apiOf(workspace.current).usage().then(({budget}) => {
-        if (settingsRef.current === settings) setData(previous => previous ? {...previous, budget} : previous)
+      void apiOf(workspace.current).usage().then(({budget,limits}) => {
+        if (settingsRef.current === settings) setData(previous => previous ? {...previous, budget, limits} : previous)
       }).catch(failure => { if (settingsRef.current === settings) setError(errorMessage(failure)) })
     }
     ++latest.current // Ignore a bootstrap snapshot that started before this save.
@@ -374,9 +375,6 @@ export default function App() {
   const {routingMode,defaultProvider} = data.settings.models
   const defaultModel = routingMode==='auto' ? 'auto' : defaultProvider
   const modelId = picked || defaultModel
-  const {budget} = data
-  const budgetPct = budget.limitUsd > 0 ? Math.round(budget.spentUsd/budget.limitUsd*100) : undefined
-  const usageTone = budget.usedUp ? 'destructive' : budget.warning ? 'warning' : 'neutral'
   const View = page==='Home' || page==='One DB' || page==='Memory' || page==='Meetings' || page==='Search' || page==='Rules' || page==='Usage' ? null : views[page]
   const openView = (view?:string) => setOneDb(({start})=>({view,start:start+1}))
   const pinnedView = data.savedViews.find(view=>view.pinned&&view.id===oneDb.view)?.id
@@ -441,7 +439,7 @@ export default function App() {
       <nav aria-label={t('Workspace navigation')}>
         {(['Workspace','Automation'] as const).map(group=><div className="nav-group" key={group}>
           <h2>{t(group)}</h2>
-          {navigation.filter(item=>item.group===group).map(({label,icon:Icon})=><Fragment key={label}><button className="source-row" aria-current={page===label&&!(label==='One DB'&&pinnedView)?'page':undefined}
+          {navigation.filter(item=>item.group===group && item.label!=='Usage').map(({label,icon:Icon})=><Fragment key={label}><button className="source-row" aria-current={page===label&&!(label==='One DB'&&pinnedView)?'page':undefined}
             onClick={()=>{showView(label,true);openView();void refresh()}}><Icon/><span>{t(label)}</span></button>
             {label==='One DB' && data.savedViews.filter(view=>view.pinned).map(view=><button className="source-row !pl-7" key={view.id} aria-current={page===label&&pinnedView===view.id?'page':undefined}
               onClick={()=>{showView(label,true);openView(view.id);void refresh()}}><Pin/><span className="truncate">{view.name}</span></button>)}
@@ -449,12 +447,7 @@ export default function App() {
         </div>)}
       </nav>
       <footer className="sidebar-footer">
-        {data.settings.usage.showCompactIndicator && <button className={'compact-usage status-'+usageTone} onClick={()=>showView('Usage',true)}>
-          <span><BarChart3/>{t(routingMode==='auto'?'Auto':'Manual')}<strong>{budgetPct===undefined?formatCurrency(locale,budget.spentUsd):budgetPct+'%'}</strong></span>
-          {budgetPct!==undefined && <progress aria-hidden="true" value={Math.min(100,budgetPct)} max={100}/>}
-          <small>{t(budgetPct===undefined?'Reported spend':'Budget used')}{data.settings.usage.showEstimatedBadges && budget.callsWithoutCost>0 && <> · {t('Incomplete')}</>}</small>
-          <span className="sr-only">{t('Open usage dashboard')}</span>
-        </button>}
+        <CompactUsage data={data} current={page==='Usage'} open={()=>showView('Usage',true)}/>
         <button className="source-row settings-entry" aria-keyshortcuts="Meta+," onClick={()=>setSettingsTab('general')}><Settings2/><span>{t('Settings')}</span><kbd>{shownKeys('settings',general)[0]}</kbd></button>
         <SegmentedControl label={t('Appearance')} value={theme.mode} onChange={value=>void saveAppearance({theme:value})}
           options={[{value:'light',label:t('Light')},{value:'dark',label:t('Dark')},{value:'system',label:t('System')}]}/>

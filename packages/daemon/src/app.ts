@@ -361,6 +361,9 @@ const USAGE_DAYS = 30;
 const MAX_USAGE_DAYS = 3650;
 const MAX_USAGE_CALLS = 500;
 
+/** The last provider readings already captured locally; never asks a provider to report its quota. */
+const providerLimitSnapshot = (db: SolumContext['db']) => new LimitLog(db).list().map(({ knownAs: _, ...limit }) => limit);
+
 function usage({ ctx, query }: RouteCall) {
   const log = new UsageLog(ctx.db);
   const days = optCount(query, "days") || USAGE_DAYS;
@@ -370,7 +373,7 @@ function usage({ ctx, query }: RouteCall) {
   const since = new Date(today.getFullYear(), today.getMonth(), today.getDate() - days + 1);
   return {
     days, totals: log.totals(since, today), daily: log.daily(since, today), budget: budgetStatus(ctx.db, today),
-    calls: log.list(Math.min(optCount(query, "limit") ?? 50, MAX_USAGE_CALLS)), limits: new LimitLog(ctx.db).list().map(({ knownAs: _, ...limit }) => limit),
+    calls: log.list(Math.min(optCount(query, "limit") ?? 50, MAX_USAGE_CALLS)), limits: providerLimitSnapshot(ctx.db),
   };
 }
 
@@ -477,6 +480,8 @@ async function bootstrap({ ctx }: RouteCall) {
     repriseStatus: ctx.repriseCapture.status(),
     settings: getSettings(ctx.db),
     budget: budgetStatus(ctx.db),
+    limits: providerLimitSnapshot(ctx.db),
+    providerActivity: new UsageLog(ctx.db).providerActivity().filter(({ model }) => models.some(item => item.id === model && item.kind === "cli" && item.available)),
     ...securityStatus(ctx),
   };
 }
