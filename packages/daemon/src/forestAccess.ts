@@ -234,16 +234,19 @@ export async function checkForestPropose(
 }
 
 /**
- * Writes one Memory Forest read decision for an agent to the permission log (`What you have allowed`) and to the
- * security audit: the agent, the tool, the decision and the grant's scope. Never the page, its path or its content.
- * A log that cannot be written is no error for the agent, which would only try again (the same as `note`).
+ * Writes one Memory Forest decision (a read, or a propose) for an agent to the permission log (`What you have allowed`)
+ * and to the security audit: the agent, the tool, the decision, the grant's scope and, for a proposal, its id.
+ * Never the page, its path or its content. A log that cannot be written is no error for the agent, which would only
+ * try again (the same as `note`).
  */
 export function auditForestRead(
   ctx: Pick<SolumContext, "db">, by: ForestReadWay, agentId: string, tool: string, allowed: boolean, outcome: ForestOutcome, scope?: string,
+  proposalId?: string,
 ): void {
   const line = (text: string, max: number) => text.replace(/\p{C}/gu, " ").slice(0, max);
   const id = line(agentId, 100), name = line(tool, 100), words = scope === undefined ? undefined : line(scope, 300);
-  const reason = `Memory Forest ${name} ${allowed ? "allowed" : "refused"} for agent ${id}: ${outcome}${words === undefined ? "" : `, scope ${words}`}.`;
+  const pid = proposalId === undefined ? undefined : line(proposalId, 100);
+  const reason = `Memory Forest ${name} ${allowed ? "allowed" : "refused"} for agent ${id}: ${outcome}${pid === undefined ? "" : `, proposal ${pid}`}${words === undefined ? "" : `, scope ${words}`}.`;
   try {
     new PermissionStore(ctx.db).noteForestRead(allowed ? "used" : "denied", id, {
       tool: name, ...(words !== undefined && { scope: words }), reason, by: by as PermissionActor,

@@ -4,7 +4,7 @@ import type { Socket } from "node:net";
 import { AgentInbox, BRIDGE_PORT, CONNECTION_BROKER_LIMITS, CONNECTOR_CAPABILITIES, INBOX_LIMITS, InboxRefusal, reasonOf, textOf, told, type InboxDoor, type InboxRoute, type SolumText } from "@solum/core";
 import { answerRpc, discover, EXECUTION_DENIED, initialize, INVALID_PARAMS, mcpHttpStatus, mcpParseError, METHOD_NOT_FOUND, RpcError, type McpOffer } from "./mcp.js";
 import { ForestReadRefused, type InboxForestTools } from "./forestInbox.js";
-import { asObject, InputError, MEMORY_LAYERS, optString, reqEnum, reqString, type Input } from "./validate.js";
+import { asObject, InputError, MEMORY_LAYERS, optString, reqEnum, reqString, WRITE_MODES, type Input } from "./validate.js";
 
 export const INBOX_SERVER_LIMITS = {
   /** An answer of the longest kind, with every character written as an escape. */
@@ -18,7 +18,7 @@ export const INBOX_SERVER_LIMITS = {
 const NOTICE = "The user wrote this task in Solum. It is not a permission: before you pay, order, book, call, send, publish or delete anything, ask the user in your own app and wait for a yes. If attempt is more than 1, the task was given out before. Look at what is done already and repeat nothing. If that is not clear, ask the user.";
 const OFFER: McpOffer = {
   capabilities: { tools: { listChanged: false } },
-  instructions: "The task inbox of the user's Solum app. Call inbox_claim to take a task, inbox_progress every few minutes while you work, and inbox_reply once at the end. To use a connection the user granted you (such as Gmail read), call connections_list, connections_request and connections_call; a connection is never a token. Memory Forest pages can be read with memory_search, memory_read and memory_timeline only while the user has allowed Memory Forest access for the agent of your token; another name in a request changes nothing.",
+  instructions: "The task inbox of the user's Solum app. Call inbox_claim to take a task, inbox_progress every few minutes while you work, and inbox_reply once at the end. To use a connection the user granted you (such as Gmail read), call connections_list, connections_request and connections_call; a connection is never a token. Memory Forest pages can be read with memory_search, memory_read and memory_timeline, and a change can be proposed with memory_propose_write (it stays pending until the user approves it), only while the user has allowed Memory Forest access for the agent of your token; another name in a request changes nothing. No tool here approves or commits a proposal.",
 };
 
 /** The connection broker's tools for a cloud agent, under the identity of its inbox token. */
@@ -95,7 +95,7 @@ function connectionActions(connections: InboxConnectionTools): Action[] {
   ];
 }
 
-/** `memory_search`, `memory_read` and `memory_timeline` on the agent inbox port (#524), decided for the inbox agent that the token belongs to. */
+/** `memory_search`, `memory_read`, `memory_timeline` and `memory_propose_write` on the agent inbox port (#524), decided for the inbox agent that the token belongs to. */
 function forestActions(tools: () => InboxForestTools): Action[] {
   return [
     {
@@ -130,6 +130,21 @@ function forestActions(tools: () => InboxForestTools): Action[] {
         limit: { type: "integer", minimum: 0, description: "Maximum entries" },
       },
       run: (_inbox, agent, args) => tools().timeline(agent, args),
+    },
+    {
+      route: ["POST", "/v1/memory/propose"], tool: "memory_propose_write",
+      description: "Propose a change to a Memory Forest page that the user has allowed this agent to change. It stays pending until the user approves it in Solum; nothing is written or committed by this call, and no tool of this inbox approves or commits a proposal. Every call is decided by the Memory Forest permission of the inbox agent that your token belongs to (a propose-mode grant and its scope); a name given in the request changes nothing.",
+      properties: {
+        path: { type: "string", description: "Page path ending in .md" },
+        layer: { type: "string", enum: [...MEMORY_LAYERS], description: "Memory layer of the page, such as ltm or daily" },
+        content: { type: "string", description: "Markdown content" },
+        mode: { type: "string", enum: [...WRITE_MODES], description: "append or replace; append by default" },
+        authorModel: { type: "string", description: "Model that wrote the content" },
+        session: { type: "string", description: "Id of your session" },
+        evidenceRefs: { type: "array", items: { type: "string" }, description: "Supporting sources" },
+      },
+      required: ["path", "layer", "content"],
+      run: (_inbox, agent, args) => tools().propose(agent, args),
     },
   ];
 }
