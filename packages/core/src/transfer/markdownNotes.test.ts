@@ -178,7 +178,7 @@ describe("importing into One DB", () => {
     expect(seen.notes.find(({ title }) => title === "Solum plan")).toMatchObject({ source: "Projects/Solum plan.md", tags: ["work", "plan", "urgent"], links: 1, files: 1, missing: [], unclear: [] });
     expect(db.listRecords()).toEqual([]);
 
-    expect(await importNotes(target(), { path: root }, RECORDS, seen.receipt)).toEqual({ created: 2, proposed: 0, failed: [] });
+    expect(await importNotes(target(), { path: root }, RECORDS, seen.receipt)).toEqual({ created: 2, updated: 0, proposed: 0, failed: [] });
     const plan = titled("Solum plan"), meeting = titled("Meeting notes");
     expect(plan).toMatchObject({ type: "note", provenance: "file", status: "in_progress", dueAt: "2026-12-31", properties: { owner: "Kim", stage: 3 }, attachments: [{ name: "diagram.png", kind: "image", mimeType: "image/png" }] });
     expect(plan.body).toBe(`See [the meeting](solum://record/${meeting.id}) and ![[diagram.png]]. #urgent`);
@@ -189,8 +189,8 @@ describe("importing into One DB", () => {
   it("brings a Notion export without its ids, with the rows of its tables", async () => {
     const { seen, created } = await bring(await notion());
     expect(seen.format).toBe("notion");
-    expect(seen.notes.map(({ title }) => title).sort()).toEqual(["Buy milk, today", "Chapter one", "Reading", "Write a letter", "Write report", "Write report"]);
-    expect(created).toBe(6);
+    expect(seen.notes.map(({ title }) => title).sort()).toEqual(["Buy milk, today", "Chapter one", "Reading", "Tasks", "Write a letter", "Write report", "Write report"]);
+    expect(created).toBe(7);
     expect(titled("Reading").body).toBe(`[Chapter one](solum://record/${titled("Chapter one").id})`);
     expect(titled("Buy milk, today")).toMatchObject({ status: "done", dueAt: "2026-12-30", tags: ["home", "errand", "Tasks"], properties: { Owner: "Me" } });
     // What Solum has no field for is still there.
@@ -199,14 +199,14 @@ describe("importing into One DB", () => {
 
   it("gives a page of Notion what its table says about it", async () => {
     const id = "b1b2c3d4e5f60718293a4b5c6d7e8f90";
-    await bring(await put("table", { [`Tasks ${id}.csv`]: "Name,Status,Owner\nLetter,Done,Me\n", [`Tasks ${id}/Letter ${id}.md`]: "# Letter\n\nDear\n" }));
-    expect(db.listRecords()).toMatchObject([{ title: "Letter", body: "Dear", status: "done", properties: { Owner: "Me" } }]);
+    await bring(await put("table", { [`Tasks ${id}.csv`]: "Name,Status,Owner\nLetter,Done,Me\n", [`Tasks ${id}/Letter ${id.replace("b1", "c1")}.md`]: "# Letter\n\nDear\n" }));
+    expect(titled("Letter")).toMatchObject({ body: "Dear", status: "done", properties: { Owner: "Me" }, partOf: [titled("Tasks").id] });
   });
 
   it("knows the same notes again, wherever they are by then, and what changed in them", async () => {
     const root = await vault();
     await bring(root);
-    expect((await bring(root)).seen.counts).toEqual({ create: 0, copy: 0, duplicate: 2, conflict: 0 });
+    expect((await bring(root)).seen.counts).toEqual({ create: 0, copy: 0, update: 0, duplicate: 2, conflict: 0 });
     const files = await Promise.all(["Projects/Solum plan.md", "Meeting notes.md", "Projects/diagram.png"].map(async (name) => ({ path: "vault/" + name, contentBase64: (await readFile(path.join(root, name))).toString("base64") })));
     expect((await preview({ files })).counts.duplicate).toBe(2);
     const zip = writeZip(files.map((file) => ({ path: file.path, bytes: Buffer.from(file.contentBase64, "base64") })));
@@ -215,11 +215,11 @@ describe("importing into One DB", () => {
     // Only one of its fields.
     const note = path.join(root, "Projects/Solum plan.md"), before = await readFile(note, "utf8");
     await writeFile(note, before.replace("In progress", "Done"));
-    expect((await preview(root)).notes.find(({ title }) => title === "Solum plan")).toMatchObject({ action: "conflict", because: "source" });
+    expect((await preview(root)).notes.find(({ title }) => title === "Solum plan")).toMatchObject({ action: "update", fields: ["status"] });
     // Only one of its files.
     await writeFile(note, before);
     await writeFile(path.join(root, "Projects/diagram.png"), "other");
-    expect((await preview(root)).counts).toMatchObject({ duplicate: 1, conflict: 1 });
+    expect((await preview(root)).notes.find(({ title }) => title === "Solum plan")).toMatchObject({ action: "update", fields: ["files"] });
     // A note of the same path in another folder is another note.
     expect((await preview(await put("other", { "Meeting notes.md": "Something else" }))).notes[0]).toMatchObject({ action: "conflict", because: "title" });
   });
@@ -325,14 +325,14 @@ describe("importing into One DB", () => {
 describe("importing into a memory", () => {
   it("proposes pages where there are none, with links that still work", async () => {
     const { seen, proposed, failed } = await bring(await notion(), PAGES);
-    expect([proposed, failed]).toEqual([6, []]);
+    expect([proposed, failed]).toEqual([7, []]);
     expect(seen.notes.map(({ target }) => target)).toContain("04-stm/imported/Reading/Chapter one.md");
-    expect(new Set(seen.notes.map(({ target }) => target)).size).toBe(6);
+    expect(new Set(seen.notes.map(({ target }) => target)).size).toBe(7);
     const reading = (await memory.listProposals()).find(({ path }) => path === "04-stm/imported/Reading.md")!;
     expect(reading).toMatchObject({ provenance: "file", status: "pending" });
     expect(reading.content).toContain("[Chapter one](Reading/Chapter%20one.md)");
     // What waits already is not proposed twice.
-    expect((await bring(await notion(), PAGES)).seen.counts).toMatchObject({ duplicate: 6 });
+    expect((await bring(await notion(), PAGES)).seen.counts).toMatchObject({ duplicate: 7 });
   });
 
   it("keeps every field, and copies beside a page that is something else", async () => {
@@ -360,7 +360,7 @@ describe("importing into a memory", () => {
       return propose(input);
     };
     expect(await importNotes(target(), { path: root }, PAGES, seen.receipt)).toEqual({
-      created: 0, proposed: 1, failed: [{ source: "Meeting notes.md", reason: { key: "There is a page at {path} by now.", params: { path: "04-stm/imported/Meeting notes.md" } } }],
+      created: 0, updated: 0, proposed: 1, failed: [{ source: "Meeting notes.md", reason: { key: "There is a page at {path} by now.", params: { path: "04-stm/imported/Meeting notes.md" } } }],
     });
     expect(await readFile(page, "utf8")).toBe("Theirs");
   });

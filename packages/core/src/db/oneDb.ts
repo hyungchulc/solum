@@ -417,6 +417,9 @@ export class OneDb {
     );
     this.sqlite.exec(SCHEMA + TRASH_SCHEMA + LINKS_SCHEMA + TIMELINE_SCHEMA + RECORDINGS_SCHEMA);
     addColumn(this, "dashboards", "drawn_by_solum", "INTEGER");
+    // What the import wrote, to tell later what the user has changed. And for a deleted record, where it came from.
+    addColumn(this, "imported_notes", "written", "TEXT");
+    addColumn(this, "trash", "imported", "TEXT");
   }
 
   close(): void {
@@ -519,13 +522,15 @@ export class OneDb {
   updateRecord(id: string, patch: UpdateRecordInput, actor?: string): OneDbRecord | null {
     const set = columnsOf(patch);
     if (actor === undefined) this.write(id, set);
-    else {
-      this.transaction(() => {
-        noteEdit(this.sqlite, id, actor, set);
-        this.write(id, set);
-      });
-    }
+    else this.transaction(() => this.editRecord(id, patch, actor));
     return this.getRecord(id);
+  }
+
+  /** The same for a caller that holds the transaction. */
+  editRecord(id: string, patch: UpdateRecordInput, actor: string): void {
+    const set = columnsOf(patch);
+    noteEdit(this.sqlite, id, actor, set);
+    this.write(id, set);
   }
 
   /** A bookmark keeps a capture from being removed when it gets old. Returns null when there is no such record. */
@@ -578,7 +583,7 @@ export class OneDb {
     return meta;
   }
 
-  /** Puts a file into the workspace. Until `listFile`, nothing knows of it. */
+  /** Puts a file into the workspace. `listFile` has to follow before anything else happens, or it is removed with the deleted files. */
   storeFile(input: Omit<AddAttachmentInput, "recordId">): AttachmentMeta {
     const id = randomUUID();
     const name = baseName(input.name) || "file";
@@ -596,6 +601,8 @@ export class OneDb {
 
     const absolutePath = join(this.workspaceDir, meta.relativePath);
     mkdirSync(dirname(absolutePath), { recursive: true });
+    // Until it is listed, it counts as one to be removed. So nothing stays when Solum stops in between.
+    this.sqlite.prepare("INSERT OR IGNORE INTO deleted_files VALUES (?)").run(meta.relativePath);
     try {
       writeFileSync(absolutePath, input.bytes, { flag: "wx", mode: 0o600 });
     } catch (error) {
@@ -608,6 +615,7 @@ export class OneDb {
   /** For a file that did not get listed. */
   dropFile({ relativePath }: AttachmentMeta): void {
     rmSync(join(this.workspaceDir, relativePath), { force: true });
+    this.sqlite.prepare("DELETE FROM deleted_files WHERE relative_path = ?").run(relativePath);
   }
 
   /** Makes a stored file an attachment. The caller holds the transaction. */
@@ -618,6 +626,7 @@ export class OneDb {
          VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(id, recordId ?? null, name, mimeType, sizeBytes, relativePath, kind, uploadedAt);
+    this.sqlite.prepare("DELETE FROM deleted_files WHERE relative_path = ?").run(relativePath);
     if (recordId !== undefined) this.sqlite.prepare("UPDATE records SET updated_at = ? WHERE id = ?").run(uploadedAt, recordId);
   }
 
