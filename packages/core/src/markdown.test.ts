@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { changeProse } from "./markdown.js";
+import { changeProse, parseMarkdown } from "./markdown.js";
 import { cite } from "./models/recordAnswers.js";
 
 const X = (text: string) => changeProse(text, (part) => part.replaceAll("[9]", "[?]"));
@@ -34,4 +34,11 @@ it("counts no source that is named only in code", () => {
     .toEqual({ answer: "So [1], and also [?].\n\n~~~js\nconst a = list[99];\nconst b = list[2];\n~~~", support: "partly" });
   expect(sources.map(({ cited }) => cited)).toEqual([true, false]);
   expect(cite("Only `list[1]`.", [{ number: 1, cited: false }]).support).toBe("none");
+});
+
+it("reads a Korean date at the start of a line as text, and what only holds one as a list", () => {
+  const kinds = (text: string) => parseMarkdown(text).map((block) => block.kind === "list" ? `${block.start}:${block.items.length}` : block.kind);
+  for (const text of ["2026. 12. 29.", "2026. 12. 29. 회의", "2026.12.29. 회의", "12. 29. 3시 회의", "1. 5. 치과\n1. 12. 은행", "  2026. 1. 결산"]) expect(kinds(text), text).toEqual(["text"]);
+  expect(parseMarkdown("오늘\n2026. 12. 29. 회의\n12. 30. 휴가")).toEqual([{ kind: "text", text: "오늘\n2026. 12. 29. 회의\n12. 30. 휴가" }]);
+  expect(["1. 12. 29. 회의\n2. 12. 30. 휴가", "3. 1.5배", "1. 3 GB\n2. 4 GB", "2026. 새해", "1) 2. 3."].map(kinds)).toEqual([["1:2"], ["3:1"], ["1:2"], ["2026:1"], ["1:1"]]);
 });
