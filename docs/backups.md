@@ -47,9 +47,11 @@ While Solum makes one, nothing readable gets into the folder for backups, not ev
 
 "Check", and the check before older backups are removed, tell that every encrypted file is there and as it was when it was made. A damaged backup is found this way, never counts as a good one and is never removed. The database was checked right before it was encrypted.
 
-The key and the list of files must also have the form of an age file that a passphrase, or that key, can open. Before every backup, Solum checks that the key in the workspace is still the one that your passphrase had opened when you set it, and makes no backup otherwise.
+Every encrypted file must also have the form that a passphrase, or that key, can open: the header, its size, and for `key.age` the exact length. A restore reads the key and the list of files through the same check, before it tries the passphrase, so a backup that it would refuse there never counts as a good one either. Before every backup, Solum checks that the key in the workspace is still the one that your passphrase had opened when you set it, and makes no backup otherwise.
 
-They cannot tell whether you still know the passphrase, or whether somebody made the whole backup anew. Only a restore shows that. It compares what anyone can read with what only the key can tell. An old backup whose passphrase you have forgotten counts as a good one, because Solum cannot know.
+Some things show only with the passphrase. What is encrypted in a file proves itself only when it is opened, so without it nobody sees when somebody has changed encrypted bytes and also the sizes and sums in `manifest.json`, which anyone with the folder can write. Such a backup counts as a good one until you restore it, and then it is refused. Damage by a disk or a copy does not look like this, because the sums do not fit then.
+
+The checks also cannot tell whether you still know the passphrase, or whether somebody made the whole backup anew. Only a restore shows that. It compares what anyone can read with what only the key can tell. An old backup whose passphrase you have forgotten counts as a good one, because Solum cannot know.
 
 ### Opening one without Solum
 

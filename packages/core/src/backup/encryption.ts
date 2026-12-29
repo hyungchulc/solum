@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import type { OneDb } from "../db/oneDb.js";
 import { told } from "../texts.js";
-import { AgeError, collect, decrypt, encrypt, locksOf, lockWithPassphrase, newIdentity, recipientOf, unlockWithPassphrase, WrongKeyError } from "./age.js";
+import { AgeError, collect, decrypt, encrypt, lockWithPassphrase, newIdentity, recipientOf, sizeInside, unlockWithPassphrase, WrongKeyError } from "./age.js";
 import { BackupError, StaleBackupError } from "./errors.js";
 import { isLongEnough, normalPassphrase, PASSPHRASE_LEAST } from "./passphrase.js";
 
@@ -24,10 +24,14 @@ export const ENCRYPTION_KEY = "backup.encryption";
 
 const sumOf = (recipient: string, locked: string) => createHash("sha256").update(JSON.stringify([recipient, locked])).digest("hex");
 
-/** Whether it is an age file that only a passphrase opens. */
+/** What the passphrase opens. Always of one length, so a `key.age` that has lost or gained a byte shows that without the passphrase. */
+const keyText = (recipient: string, identity: string) => `# Solum backups\n# public key: ${recipient}\n${identity}\n`;
+const KEY_BYTES = keyText("-".repeat(62), "-".repeat(74)).length;
+
+/** Whether a passphrase could open it. What this refuses, no passphrase opens. */
 export function isLockedKey(file: Buffer): boolean {
   try {
-    return locksOf(file).join() === "scrypt";
+    return sizeInside(file, file.length, "scrypt") === KEY_BYTES;
   } catch {
     return false;
   }
@@ -65,7 +69,7 @@ export async function encryptBackups(db: OneDb, passphrase: string, seen: string
   if (/[\0-\x1f\x7f]/.test(words)) throw told(BackupError, "A passphrase cannot have line breaks or control characters.");
   if (!isLongEnough(words)) throw told(BackupError, "The passphrase needs at least {count} characters. Several words that do not belong together are best.", { count: PASSPHRASE_LEAST });
   const identity = newIdentity(), recipient = recipientOf(identity);
-  const file = await collect(encrypt([Buffer.from(`# Solum backups\n# public key: ${recipient}\n${identity}\n`)], await lockWithPassphrase(words)));
+  const file = await collect(encrypt([Buffer.from(keyText(recipient, identity))], await lockWithPassphrase(words)));
   // Before anything depends on it.
   if (await openKey(file, words) !== identity) throw new Error("The new key does not open.");
   requireSeen(db, seen);

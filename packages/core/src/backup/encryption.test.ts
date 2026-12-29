@@ -1,5 +1,5 @@
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, truncateSync, writeFileSync } from "node:fs";
-import { createHash } from "node:crypto";
+import { createCipheriv, createHash, randomBytes, scryptSync } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -10,8 +10,8 @@ import { MemoryHub } from "../memory/memoryHub.js";
 import { SchedulerEngine } from "../scheduler/scheduler.js";
 import { updateSettings } from "../settings/settings.js";
 import { textOf } from "../texts.js";
-import { collect, decrypt, encrypt, lockTo, newIdentity, recipientOf, unlockWithIdentity } from "./age.js";
-import { BackupError, createBackup, hashFile, listBackups, removeOldBackups, verifyBackup, type BackupManifest } from "./backup.js";
+import { collect, decrypt, encrypt, lockTo, newIdentity, recipientOf, unlockWithIdentity, unlockWithPassphrase } from "./age.js";
+import { BackupError, createBackup, hashFile, listBackups, openBackup, removeOldBackups, verifyBackup, type BackupManifest } from "./backup.js";
 import { encryptBackups, ENCRYPTION_KEY, encryptionId, openKey, stopEncryptingBackups } from "./encryption.js";
 import { applyRestore, cancelRestore, clearBackupLeftovers, prepareRestore, restoreStatus } from "./restore.js";
 
@@ -277,6 +277,131 @@ describe("an encrypted backup", () => {
       // Not read into memory, however large the disk says that it is.
       truncateSync(join(folder, good.name, "manifest.json"), 300 * 1024 * 1024);
       await expect(verifyBackup(db, folder, good.name)).rejects.toThrow(/manifest cannot be read/);
+    });
+
+    /** What somebody, or a bad disk under a tool that makes the sums anew, can do to a small backup. The sums of the manifest always fit. */
+    describe("in one place, with sums that fit", () => {
+      type Change = (file: Buffer) => Buffer;
+      const text = (change: (text: string) => string): Change => (file) => Buffer.from(change(file.toString("latin1")), "latin1");
+      const swap = (from: RegExp | string, to: string | ((...parts: string[]) => string)) => text((all) => {
+        const out = all.replace(from, to as string);
+        if (out === all) throw new Error(`Nothing to change: ${from}`);
+        return out;
+      });
+      const more = (bytes: number): Change => (file) => Buffer.concat([file, Buffer.alloc(bytes, "x")]);
+      const less = (bytes: number): Change => (file) => file.subarray(0, file.length - bytes);
+      const header = (file: Buffer) => file.indexOf("\n", file.indexOf("\n--- ") + 1) + 1;
+      const bodyOf = (bytes: number) => swap(/(-> .*\n)[^\n]*\n/, (_, line) => `${line}${Buffer.alloc(bytes, 7).toString("base64").replace(/=+$/, "")}\n`);
+      const manifest = (change: (value: BackupManifest & Record<string, unknown>) => void): Change => (file) => { const value = JSON.parse(file.toString()) as BackupManifest & Record<string, unknown>; change(value); return Buffer.from(JSON.stringify(value)); };
+      /** The two bits after the last letter of 16 or 32 bytes are zero in the one way to write them. */
+      const otherLetter = (letter: string) => String.fromCharCode(letter.charCodeAt(0) + 1);
+
+      /** For every file of age, whoever it is locked to. */
+      const anywhere: [string, Change][] = [
+        ["empty", () => Buffer.alloc(0)], ["one byte", (file) => file.subarray(0, 1)], ["no payload", (file) => file.subarray(0, header(file))], ["only a nonce", (file) => file.subarray(0, header(file) + 16)],
+        ["half a tag", (file) => file.subarray(0, header(file) + 31)], ["cut in the header", (file) => file.subarray(0, 60)], ["another version", swap("/v1", "/v2")], ["CRLF", (file) => Buffer.concat([swap(/\n/g, "\r\n")(file.subarray(0, header(file))), file.subarray(header(file))])],
+        ["CRLF after the version", swap("\n", "\r\n")], ["CRLF after the MAC", swap(/(\n--- .{43})\n/, "$1\r\n")], ["bytes before it", (file) => Buffer.concat([Buffer.from("\n"), file])], ["armor", (file) => Buffer.from(`-----BEGIN AGE ENCRYPTED FILE-----\n${file.toString("base64")}\n-----END AGE ENCRYPTED FILE-----\n`)],
+        ["no stanza", swap(/-> .*\n.*\n/, "")], ["the stanza twice", swap(/(-> .*\n.*\n)/, "$1$1")], ["a second stanza", swap("\n---", "\n-> other x\n\n---")], ["a stanza before it", swap("\n->", "\n-> other x\n\n->")], ["a header that is too long", swap("\n---", `\n-> other x\n${`${"A".repeat(64)}\n`.repeat(300)}\n---`)],
+        ["an argument more", swap(/(-> .*)\n/, "$1 more\n")], ["an argument less", swap(/(-> .*) \S+\n/, "$1\n")], ["two spaces", swap("-> ", "->  ")], ["a space after it", swap(/(-> .*)\n/, "$1 \n")], ["another type", swap(/-> \S+/, "-> other")], ["a type in other letters", swap(/-> \S+/, (type) => type.toLowerCase() === type ? type.toUpperCase() : type.toLowerCase())],
+        ["a body of 31 bytes", bodyOf(31)], ["a body of 33 bytes", bodyOf(33)], ["no body", swap(/(-> .*\n)[^\n]*\n/, "$1\n")], ["a body in two lines", swap(/(-> .*\n.{20})/, "$1\n")], ["a body with padding", swap(/(-> .*\n.{43})/, "$1=")], ["a body in another way to write it", swap(/(-> .*\n.{42})(.)/, (_, start, last) => start + otherLetter(last!))],
+        ["no MAC", swap(/\n--- .*\n/, "\n---\n")], ["a short MAC", swap(/(\n--- .{42})./, "$1")], ["a long MAC", swap(/(\n--- .{43})/, "$1A")], ["a MAC with padding", swap(/(\n--- .{43})/, "$1=")], ["a MAC in another way to write it", swap(/(\n--- .{42})(.)/, (_, start, last) => start + otherLetter(last!))],
+      ];
+      const work = (value: string) => swap(" 1\n", ` ${value}\n`);
+      const refused: [string, string, Change][] = [
+        ...["key.age", "contents.age", "files/1.age"].flatMap((path) => anywhere.map(([what, change]): [string, string, Change] => [path, what, change])),
+        ...["19", "30", "99", "100", "0", "00", "018", "+18", "-1", "1e1", "18.0", "x", "0x12"].map((value): [string, string, Change] => ["key.age", `work ${value}`, work(value)]),
+        ["key.age", "20 KB more", more(20_000)], ["key.age", "20 KB before it", (file) => Buffer.concat([Buffer.alloc(20_000, "a"), file])], ["key.age", "a byte more", more(1)], ["key.age", "a byte less", less(1)], ["key.age", "a line break more", (file) => Buffer.concat([file, Buffer.from("\n")])],
+        ["key.age", "a salt of 15 bytes", swap(/scrypt \S+/, `scrypt ${"A".repeat(20)}`)], ["key.age", "a salt of 17 bytes", swap(/scrypt \S+/, `scrypt ${"A".repeat(23)}`)], ["key.age", "a salt with padding", swap(/(scrypt \S+)/, "$1==")], ["key.age", "a salt in another way to write it", swap(/(scrypt \S{21})(.)/, (_, start, last) => start + otherLetter(last!))],
+        ...["contents.age", "files/1.age"].flatMap((path): [string, string, Change][] => [
+          [path, "a share of 31 bytes", swap(/X25519 \S+/, `X25519 ${"A".repeat(42)}`)], [path, "a share that fits no key", swap(/X25519 \S+/, `X25519 ${"A".repeat(43)}`)], [path, "a share in another way to write it", swap(/(X25519 \S{42})(.)/, (_, start, last) => start + otherLetter(last!))],
+          [path, "a last piece without content", (file) => Buffer.concat([file.subarray(0, header(file) + 16), Buffer.alloc(65_552 + 16)])], [path, "a last piece that is no whole tag", (file) => Buffer.concat([file.subarray(0, header(file) + 16), Buffer.alloc(65_552 + 15)])],
+        ]),
+        ["contents.age", "without content", (file) => file.subarray(0, header(file) + 32)],
+        ["manifest.json", "empty", () => Buffer.alloc(0)], ["manifest.json", "cut off", less(5)], ["manifest.json", "more after it", more(5)], ["manifest.json", "a file twice", manifest(({ files }) => { files.push(files[2]!); })],
+        ["manifest.json", "only the key and the list", manifest((value) => { value.files = value.files.slice(0, 2); })], ["manifest.json", "a file with another name", manifest(({ files }) => { files.push({ ...files[2]!, path: "files/x.age" }); })],
+        ["manifest.json", "a missing file", manifest(({ files }) => { files.push({ ...files[2]!, path: "files/77.age" }); })], ["manifest.json", "a newer format", manifest((value) => { value.format = 3; })], ["manifest.json", "a format in words", manifest((value) => { value.format = "2" as never; })],
+        ["manifest.json", "another word for scheduled", manifest((value) => { value.scheduled = "yes" as never; })], ["manifest.json", "a moment in another form", manifest((value) => { value.createdAt = "2030-01-02"; })], ["manifest.json", "another word for complete", manifest((value) => { value.complete = 1; })],
+      ];
+      /** Nobody can see these without the passphrase, and docs/backups.md says so. */
+      const hidden: [string, string, Change][] = [
+        ["key.age", "more work", work("2")], ["key.age", "a changed payload", (file) => { const all = Buffer.from(file); all[all.length - 1]! ^= 1; return all; }],
+        ["contents.age", "a byte more", more(1)], ["contents.age", "a byte less", less(1)], ["contents.age", "20 KB more", more(20_000)], ["files/1.age", "a byte more", more(1)],
+        ["manifest.json", "a file that nothing lists", manifest(({ files }) => { files.push({ ...files[2]!, path: "files/9.age" }); })],
+      ];
+
+      let good: string, bad: string, dir: string, whole: Map<string, Buffer>, quick: Record<string, unknown>;
+      /** The same key for the same passphrase, with the least work that the format has, because it is opened so often here. */
+      beforeAll(async () => {
+        const { recipient, locked } = stored as Record<string, string>, unlock = unlockWithPassphrase(WORDS.normalize("NFC")), salt = randomBytes(16), fileKey = randomBytes(16);
+        const cipher = createCipheriv("chacha20-poly1305", scryptSync(WORDS.normalize("NFC"), Buffer.concat([Buffer.from("age-encryption.org/v1/scrypt"), salt]), 32, { N: 2, r: 8, p: 1 }), Buffer.alloc(12), { authTagLength: 16 });
+        const stanza = { args: ["scrypt", salt.toString("base64").replace(/=+$/, ""), "1"], body: Buffer.concat([cipher.update(fileKey), cipher.final(), cipher.getAuthTag()]) };
+        const key = await collect(encrypt(decrypt([Buffer.from(locked!, "base64")], unlock), { fileKey, stanza }));
+        quick = summed({ on: true, recipient, locked: key.toString("base64") });
+      });
+      beforeEach(async () => {
+        db.setSetting(ENCRYPTION_KEY, quick);
+        note("then");
+        const at = (day: number) => createBackup(db, folder, { scheduled: true, now: new Date(2030, 0, day) });
+        good = (await at(1)).name;
+        bad = (await at(2)).name;
+        dir = join(folder, bad);
+        whole = new Map(files(dir).map((path) => [path, readFileSync(path)]));
+      });
+      const put = (path: string, what: string, change: Change) => {
+        for (const [file, bytes] of whole) writeFileSync(file, bytes);
+        const bytes = change(readFileSync(join(dir, path)));
+        writeFileSync(join(dir, path), bytes);
+        if (path !== "manifest.json") edit(dir, ({ files }) => { Object.assign(files.find((file) => file.path === path)!, { bytes: bytes.length, sha256: createHash("sha256").update(bytes).digest("hex") }); });
+        // As if it had always been there.
+        if (what === "a file that nothing lists") writeFileSync(join(dir, "files/9.age"), whole.get(join(dir, "files/1.age"))!);
+      };
+
+      it("is refused by a check and by a restore alike, and never pushes out the older good one", async () => {
+        for (const [path, what, change] of refused) {
+          put(path, what, change);
+          const now = `${path}: ${what}`;
+          expect(await failure(verifyBackup(db, folder, bad)), now).toBeInstanceOf(BackupError);
+          // The key and the list before the passphrase matters, so also with a wrong one. The files come after it.
+          const early = path === "key.age" || path === "contents.age";
+          const error = await failure(prepareRestore(db, folder, bad, undefined, early ? "not this passphrase" : WORDS));
+          expect([error instanceof BackupError, error.message], now).toEqual([true, expect.not.stringContaining("passphrase")]);
+          const { removed, damaged } = await removeOldBackups(db, folder, 1);
+          // One whose manifest makes no sense is not even known to be of this workspace.
+          expect([removed, damaged], now).toEqual([0, path === "manifest.json" && !(await listBackups(db, folder)).some((item) => item.name === bad && !("problem" in item)) ? 0 : 1]);
+          expect(readdirSync(folder).sort(), now).toEqual([good, bad]);
+        }
+        // It is a good one as it was made, or none of this would mean anything.
+        put("key.age", "nothing", (file) => file);
+        expect(await prepareRestore(db, folder, bad, undefined, WORDS)).toMatchObject({ backup: { name: bad } });
+        expect(await removeOldBackups(db, folder, 1)).toEqual({ removed: 1, damaged: 0 });
+      });
+
+      it("opens for a restore only what a check takes, also when nothing else has looked at it", async () => {
+        for (const [path, what, change] of refused.filter(([path]) => path === "key.age" || path === "contents.age")) {
+          put(path, what, change);
+          const error = await failure(openBackup(dir, await hashFile(join(dir, "manifest.json")), "not this passphrase"));
+          expect(textOf(error)?.key, `${path}: ${what}`).toBe("This backup cannot be opened: {path} is not a file that Solum has encrypted.");
+        }
+      });
+
+      it("is no good one with a list that is too large to be opened, although its sums fit", async () => {
+        const path = join(dir, "contents.age");
+        truncateSync(path, 256 * 1024 * 1024 + 1);
+        const sha256 = await hashFile(path);
+        edit(dir, ({ files }) => { Object.assign(files.find((file) => file.path === "contents.age")!, { bytes: statSync(path).size, sha256 }); });
+        for (const look of [() => verifyBackup(db, folder, bad), () => prepareRestore(db, folder, bad, undefined, WORDS)]) await expect(look()).rejects.toThrow("contents.age is not a file that Solum has encrypted");
+        expect(await removeOldBackups(db, folder, 1)).toEqual({ removed: 0, damaged: 1 });
+      });
+
+      it("shows some changes only with the passphrase, and a restore refuses those too", async () => {
+        for (const [path, what, change] of hidden) {
+          put(path, what, change);
+          const now = `${path}: ${what}`;
+          expect(await verifyBackup(db, folder, bad), now).toMatchObject({ name: bad });
+          expect(await failure(prepareRestore(db, folder, bad, undefined, WORDS)), now).toBeInstanceOf(BackupError);
+          expect([restoreStatus(workspace), files(join(workspace, "restore"))], now).toEqual([null, []]);
+        }
+      });
     });
 
     it("is refused when its open part does not fit what only the key can tell", async () => {

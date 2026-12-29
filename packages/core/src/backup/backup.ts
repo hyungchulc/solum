@@ -7,7 +7,7 @@ import type { OneDb } from "../db/oneDb.js";
 import { recordingPaths, RECORDINGS_FOLDER, wavHeader } from "../meetings/recordings.js";
 import { textOf, told, type SolumText } from "../texts.js";
 import type { MemorySystemKind } from "../types.js";
-import { AgeError, collect, decrypt, encrypt, locksOf, lockTo, recipientOf, unlockWithIdentity } from "./age.js";
+import { AgeError, collect, decrypt, encrypt, HEADER_LIMIT, lockTo, recipientOf, sizeInside, unlockWithIdentity, type Unlock } from "./age.js";
 import { backupKey, encryptionId, isLockedKey, openKey, type BackupKey } from "./encryption.js";
 import { BackupError, StaleBackupError } from "./errors.js";
 
@@ -484,7 +484,8 @@ export async function readManifest(dir: string): Promise<StoredManifest> {
   if (manifest.format > (manifest.encrypted ? ENCRYPTED_FORMAT : BACKUP_FORMAT)) throw told(BackupError, "This backup is from a newer version of Solum. Update Solum to use it.");
   if (manifest.encrypted) {
     requireManifest(manifest, (path) => path === LOCKED_KEY || path === CONTENTS || SEALED_FILE.test(path), [LOCKED_KEY, CONTENTS]);
-    if (typeof manifest.complete !== "boolean") throw badManifest();
+    // What the encrypted manifest cannot agree with, whatever is in it. It always has the database, and the moment in this one form.
+    if (typeof manifest.complete !== "boolean" || typeof manifest.scheduled !== "boolean" || manifest.files.length < 3 || new Date(manifest.createdAt).toISOString() !== manifest.createdAt) throw badManifest();
   } else requireContents(manifest);
   return { ...manifest, digest };
 }
@@ -504,23 +505,14 @@ export interface OpenedBackup {
 export async function openBackup(dir: string, digest: string, passphrase: string): Promise<OpenedBackup> {
   const manifest = await readManifest(dir);
   if (!manifest.encrypted || manifest.digest !== digest) throw badManifest();
-  const load = async (path: string) => {
-    const file = manifest.files.find((item) => item.path === path)!;
-    const bytes = await readSmall(join(dir, path), path === LOCKED_KEY ? KEY_LIMIT : MANIFEST_LIMIT).catch((error: NodeJS.ErrnoException) => {
-      if (error.code === "ENOENT") throw told(BackupError, "This backup is damaged: {path} is missing.", { path });
-      throw error.code ? error : notAsItWas(path);
-    });
-    if (digestOf(bytes) !== file.sha256) throw notAsItWas(path);
-    return bytes;
-  };
-  const [key, sealed] = [await load(LOCKED_KEY), await load(CONTENTS)];
-  let identity: string, contents: SealedContents;
+  const { key, sealed } = await readLocks(dir, manifest);
+  let identity: string, unlock: Unlock, contents: SealedContents;
   try {
     identity = await openKey(key, passphrase);
+    unlock = unlockWithIdentity(identity);
   } catch (error) {
     throw error instanceof AgeError ? notAsItWas(LOCKED_KEY) : error;
   }
-  const unlock = unlockWithIdentity(identity);
   try {
     contents = JSON.parse((await collect(decrypt([sealed], unlock))).toString("utf8")) as SealedContents;
   } catch {
@@ -557,16 +549,35 @@ export function backupPath(root: string, name: string): string {
 
 const notAsItWas = (path: string) => told(BackupError, "This backup is damaged: {path} is not what it was.", { path });
 
-/** The two that everything else needs have the form that a passphrase and a key can open. Whether they do shows only with them. */
-async function requireLocks(dir: string): Promise<void> {
-  const start = (path: string) => collect(createReadStream(join(dir, path), { end: 2 * KEY_LIMIT }) as AsyncIterable<Buffer>);
-  if (!isLockedKey(await start(LOCKED_KEY))) throw told(BackupError, "This backup cannot be opened: {path} is not a file that Solum has encrypted.", { path: LOCKED_KEY });
+const notSealed = (path: string) => told(BackupError, "This backup cannot be opened: {path} is not a file that Solum has encrypted.", { path });
+
+/** That the key of a backup could open it, by its start and its size. */
+function requireSealed(path: string, start: Buffer, size: number): number {
   try {
-    if (locksOf(await start(CONTENTS)).join() === "X25519") return;
+    return sizeInside(start, size, "X25519");
   } catch (error) {
-    if (!(error instanceof AgeError)) throw error;
+    throw error instanceof AgeError ? notSealed(path) : error;
   }
-  throw told(BackupError, "This backup cannot be opened: {path} is not a file that Solum has encrypted.", { path: CONTENTS });
+}
+
+/**
+ * The two files that everything else needs, whole, as they were made, and in a form that a passphrase and a key can open. Opening a
+ * backup and checking it both read them only here, so a check, and with it making room, never takes what a restore would refuse.
+ */
+async function readLocks(dir: string, { files }: SealedManifest): Promise<{ key: Buffer; sealed: Buffer }> {
+  const load = async (path: string, limit: number) => {
+    const bytes = await readSmall(join(dir, path), limit).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === "ENOENT") throw told(BackupError, "This backup is damaged: {path} is missing.", { path });
+      throw error.code ? error : notSealed(path);
+    });
+    if (digestOf(bytes) !== files.find((file) => file.path === path)!.sha256) throw notAsItWas(path);
+    return bytes;
+  };
+  const key = await load(LOCKED_KEY, KEY_LIMIT);
+  if (!isLockedKey(key)) throw notSealed(LOCKED_KEY);
+  const sealed = await load(CONTENTS, MANIFEST_LIMIT);
+  if (!requireSealed(CONTENTS, sealed, sealed.length)) throw notSealed(CONTENTS);
+  return { key, sealed };
 }
 
 function requireSound(database: string, key: SolumText["key"]): void {
@@ -580,7 +591,8 @@ function requireSound(database: string, key: SolumText["key"]): void {
 
 /**
  * Checks that every file is there and as it was, that nothing was added, and that the database is sound. Changes nothing. Of an
- * encrypted backup it checks the encrypted files, and needs no passphrase. Only that would show what is in them.
+ * encrypted backup it checks the encrypted files, and needs no passphrase. It refuses all that a restore refuses before the passphrase
+ * matters. Only the passphrase shows whether what is in them is right.
  */
 export async function verifyFolder(dir: string): Promise<StoredManifest> {
   const manifest = await readManifest(dir);
@@ -592,11 +604,12 @@ export async function verifyFolder(dir: string): Promise<StoredManifest> {
     if ((await lstat(join(dir, path))).size !== bytes || await hashFile(join(dir, path)) !== sha256) {
       throw notAsItWas(path);
     }
+    if (manifest.encrypted && SEALED_FILE.test(path)) requireSealed(path, await collect(createReadStream(join(dir, path), { end: HEADER_LIMIT - 1 }) as AsyncIterable<Buffer>), bytes);
   }
   // Finder and Explorer leave files of their own in any folder that is opened.
   const extra = [...found, ...links.map((path) => posix(relative(dir, path)))].filter((path) => !/(^|\/)(\.DS_Store|desktop\.ini|Thumbs\.db)$/i.test(path));
   if (extra.length) throw told(BackupError, "This backup was changed: {path} does not belong to it.", { path: extra[0]! });
-  if (manifest.encrypted) await requireLocks(dir);
+  if (manifest.encrypted) await readLocks(dir, manifest);
   else requireSound(join(dir, DATABASE), "This backup is damaged: its database is not sound.");
   return manifest;
 }
