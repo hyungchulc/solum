@@ -1,4 +1,4 @@
-import { appendFileSync, chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
@@ -240,7 +240,7 @@ it("says after a stop in the middle how far it came, and goes on from there", as
 it("reads what is there without taking or showing what may be a secret", async () => {
   installAll();
   put(path("cursor"), JSON.stringify({ mcpServers: {
-    linear: { url: "https://mcp.linear.example/mcp" }, github: { url: "https://git.example/mcp", headers: { Authorization: "Bearer ghp_abcdefghijklmnopqrstuvwx" } },
+    linear: { url: "https://mcp.linear.example/mcp" }, github: { url: "https://git.example/mcp", headers: { Authorization: "Bearer ghp_abcdefghij0123456789klmn" } },
     env: { command: "npx", args: ["-y", "a@1"], env: { A_TOKEN: "${env:MINE}", LEVEL: "2", ODD: "Zx81kQpLmN0vBt55RrTtYy" } },
     flag: { command: "x", args: ["--api-key", "very-hidden-1"] }, zap: { url: "https://zap.example/s/Zx81kQpLmN0vBt55RrTtYy/mcp" }, old: { type: "sse", url: "https://o.example/sse" }, home: { command: "${userHome}/x" }, constructor: { command: "c" }, junk: 3,
   } }));
@@ -265,6 +265,62 @@ it("reads what is there without taking or showing what may be a secret", async (
   expect(read("cursor")).toBe(before);
   // One that is passed on under another name is nothing for Codex.
   expect(keys((await extensions.preview({ action: "write", id: items[0]!.id, targets: ["codex"] })).changes[0]!.problem)).toContain("only under its own name");
+});
+
+it("knows its entry only in the file where it wrote it, not in another one that a link leads to now", async () => {
+  installAll();
+  const a = join(root, "dotfiles", "a.json"), b = join(root, "dotfiles", "b.json");
+  put(a, '{ "mcpServers": {} }'); rmSync(path("cursor")); symlinkSync(a, path("cursor"));
+  const { id } = await carry(install(docs, ["cursor"])), written = readFileSync(a, "utf8");
+  // The same entry stands in another file, put there by the user, and the link leads to that one now.
+  put(b, written); rmSync(path("cursor")); symlinkSync(b, path("cursor"));
+  const place = async () => (await extensions.state()).items[0]?.places.find(({ target }) => target === "cursor");
+  expect(await place()).toMatchObject({ state: "gone", file: a, problem: { text: { params: { old: a } } } });
+  const again = await extensions.preview({ action: "write", id, targets: ["cursor"] });
+  expect(again.changes[0]).toMatchObject({ change: "none", notes: [{ text: { params: { old: a } } }, { message: "It is there already, and not from Solum." }] });
+  // A yes from before the link was changed is none for the other file.
+  rmSync(path("cursor")); symlinkSync(a, path("cursor"));
+  expect(await place()).toMatchObject({ state: "ok" });
+  const { digest } = await extensions.preview({ action: "remove", id });
+  rmSync(path("cursor")); symlinkSync(b, path("cursor"));
+  await expect(extensions.apply({ action: "remove", id }, digest)).rejects.toThrow(/Stale/);
+  const leave = await extensions.preview({ action: "remove", id });
+  expect(leave.changes).toMatchObject([{ change: "none", notes: [{ text: { params: { old: a } } }] }]);
+  await extensions.apply({ action: "remove", id }, leave.digest);
+  expect([readFileSync(a, "utf8"), readFileSync(b, "utf8"), (await extensions.state()).items]).toEqual([written, written, []]);
+});
+
+it("finds its entry again in a file that it made below a linked folder, and not when that folder is another one", async () => {
+  installClaude();
+  for (const name of ["one", "two"]) mkdirSync(join(root, name));
+  symlinkSync(join(root, "one"), join(home, ".codex"));
+  const { id, results } = await carry(install(docs, ["codex", "claude"]));
+  expect(results.map(({ ok }) => ok)).toEqual([true, true]);
+  const states = async () => Object.fromEntries((await extensions.state()).items[0]!.places.map(({ target, state }) => [target, state]));
+  expect(await states()).toMatchObject({ codex: "ok", claude: "ok" });
+  writeFileSync(join(root, "two", "config.toml"), readFileSync(join(root, "one", "config.toml")));
+  rmSync(join(home, ".codex")); symlinkSync(join(root, "two"), join(home, ".codex"));
+  // The same for the file that Claude Code changes itself.
+  put(join(root, "two", "claude.json"), read("claude")); rmSync(path("claude")); symlinkSync(join(root, "two", "claude.json"), path("claude"));
+  expect(await states()).toMatchObject({ codex: "gone", claude: "gone" });
+  const before = asked().length;
+  await carry({ action: "remove", id });
+  expect([asked().length, "docs" in json("claude").mcpServers, read("codex").includes("docs")]).toEqual([before, true, true]);
+});
+
+it("goes by the file that the command of the CLI has made of a link", async () => {
+  installClaude('if (fs.lstatSync(file).isSymbolicLink()) { const text = fs.readFileSync(file); fs.rmSync(file); fs.writeFileSync(file, text); }');
+  put(join(root, "dotfiles", "claude.json"), "{}"); symlinkSync(join(root, "dotfiles", "claude.json"), path("claude"));
+  await carry(install(docs, ["claude"]));
+  expect((await extensions.state()).items[0]!.places.find(({ target }) => target === "claude")).toMatchObject({ state: "ok" });
+});
+
+it("leaves the unfinished file of another Solum alone, and sweeps an old one", async () => {
+  installAll();
+  const folder = dirname(path("cursor")), fresh = join(folder, ".mcp.json.solum-fresh"), old = join(folder, ".mcp.json.solum-old");
+  put(fresh, "{"); put(old, "{"); utimesSync(old, new Date(0), new Date(0));
+  await carry(install(docs, ["cursor"]));
+  expect([existsSync(fresh), existsSync(old)]).toEqual([true, false]);
 });
 
 it("follows a link to its file, keeps the mode, and leaves alone what is not plain", async () => {
@@ -421,7 +477,7 @@ it("says before anything is written what the chat would refuse", async () => {
 
 it("takes no secret that stands in the wrong place, and repeats none", async () => {
   installAll();
-  const token = "ghp_abcdefghijklmnopqrstuvwx", bad: Partial<NewExtension>[] = [
+  const token = "ghp_abcdefghij0123456789klmn", bad: Partial<NewExtension>[] = [
     { secrets: [{ name: "Authorization", variable: token }] }, { secrets: [{ name: token.replaceAll("_", "-"), variable: "A" }, { name: "X-A", variable: token }] }, { url: "https://zap.example/api/s/Zx81kQpLmN0vBt55RrTtYy/mcp" }, { url: "https://zap.example/mcp?user=Zx81kQpLmN0vBt55RrTtYy" },
     { url: undefined, command: ["npx", "-y", "mcp-remote", "https://zap.example/s/Zx81kQpLmN0vBt55RrTtYy"] }, { url: undefined, command: ["sh", "-c", "x --api-key very-hidden-1"] }, { url: undefined, command: ["x"], settings: { [token]: "1" } },
   ];

@@ -32,6 +32,8 @@ CREATE TABLE IF NOT EXISTS extension_places (
   -- A CLI, or "solum" for the servers of the chat.
   target TEXT NOT NULL,
   file TEXT NOT NULL,
+  -- The file behind "file", which can be a link that leads somewhere else by now. What stands there is not Solum's then.
+  real TEXT NOT NULL,
   -- Exactly what Solum has written there. An entry that says something else is not only Solum's any more.
   written TEXT NOT NULL,
   -- Written down before the file is touched, so that a stop in the middle can be told from a change of somebody else.
@@ -156,10 +158,10 @@ const CHOICES_KEY = "extensions.choices";
 const STALE = "Stale preview: something has changed since you looked at it. Nothing was written. Look at it again.";
 
 interface Row { id: string; name: string; title: string; source: ServerSource; spec: ServerSpec; addedAt: string; leaving: boolean }
-interface PlaceRow { file: string; written: string; state: "writing" | "written" | "failed" | "removing"; problem?: Said }
+interface PlaceRow { file: string; real: string; written: string; state: "writing" | "written" | "failed" | "removing"; problem?: Said }
 interface Read { file: ConfigFile; root: Table; tables: string[][] }
 /** A planned change with what is needed to carry it out. */
-interface Step extends PlannedChange { before: string; /** Gives the id of what the chat has got. */ run?: () => Promise<string | void>; written?: string; copy?: string }
+interface Step extends PlannedChange { before: string; /** Gives the id of what the chat has got. */ run?: () => Promise<string | void>; written?: string; real?: string; copy?: string }
 
 const sha256 = (value: string | Buffer) => createHash("sha256").update(value).digest("hex");
 const lines = (text: string) => text.replace(/^\r?\n|\r?\n$/g, "").split(/\r?\n/);
@@ -268,11 +270,11 @@ export class Extensions {
     const id = this.db.transaction(() => {
       const made = request.action === "install" ? this.insert(this.checked(request.server)) : request.id;
       if (request.action === "remove" && !request.targets) this.db.sqlite.prepare("UPDATE extensions SET leaving = 1 WHERE id = ?").run(made);
-      for (const { target, change, written = "", file = "" } of doing) {
+      for (const { target, change, written = "", file = "", real = "" } of doing) {
         if (change === "remove") this.mark(made, target, "removing");
-        else this.db.sqlite.prepare("INSERT OR REPLACE INTO extension_places (extension_id, target, file, written, state) VALUES (?, ?, ?, ?, ?)")
+        else this.db.sqlite.prepare("INSERT OR REPLACE INTO extension_places (extension_id, target, file, real, written, state) VALUES (?, ?, ?, ?, ?, ?)")
           // When this one is stopped or fails, what somebody else has put there is still only a change of Solum's own entry, and can be replaced again.
-          .run(made, target, file, written, change === "replace" ? "written" : "writing");
+          .run(made, target, file, real, written, change === "replace" ? "written" : "writing");
       }
       return made;
     });
@@ -282,7 +284,11 @@ export class Extensions {
       let problem: Said | undefined;
       try {
         const written = await step.run!();
-        if (change === "remove") this.forget(id, target); else this.mark(id, target, "written", undefined, written ?? undefined);
+        if (change === "remove") this.forget(id, target);
+        else this.db.transaction(() => {
+          this.mark(id, target, "written", undefined, written ?? undefined);
+          this.db.sqlite.prepare("UPDATE extension_places SET real = ? WHERE extension_id = ? AND target = ?").run(step.real ?? "", id, target);
+        });
       } catch (error) {
         problem = saidOf(error as Error);
         this.mark(id, target, change === "remove" ? "removing" : change === "replace" ? "written" : "failed", problem);
@@ -314,7 +320,7 @@ export class Extensions {
       steps.push(step);
     }
     const { name, title, source, spec: { url, command, settings, secrets } } = row, hosts = url ? [new URL(url).host] : downloadsFrom(row.spec);
-    const preview = { action: request.action, name, title, source, ...(url && { url }), ...(command && { command: joinCommand(command) }), settings, secrets, hosts, changes: steps.map(({ before, run, written, copy, ...change }) => change) };
+    const preview = { action: request.action, name, title, source, ...(url && { url }), ...(command && { command: joinCommand(command) }), settings, secrets, hosts, changes: steps.map(({ before, run, written, real, copy, ...change }) => change) };
     // Also whose it is and where it was written, so that a yes for one state of the catalog is none for another.
     const digest = sha256(JSON.stringify([request, row, [...known], preview, steps.map(({ before }) => before)]));
     return { ...preview, digest, steps };
@@ -325,15 +331,16 @@ export class Extensions {
     if (doubt) throw doubt;
     const read = this.read(cli), { file, root, tables } = read, format = cli.format;
     step.file = file.path;
-    const at = tables.find((table) => entryAt(root, table, name) !== undefined), there = at && entryAt(root, at, name), own = known?.file === file.path ? known : undefined;
+    const at = tables.find((table) => entryAt(root, table, name) !== undefined), there = at && entryAt(root, at, name), own = known && isAt(known, file) ? known : undefined;
+    step.real = file.real;
     const mine = own && there !== undefined && canonical(there) === own.written;
     // The other parts of the file of Claude Code change all the time.
     step.before = JSON.stringify([file.real, cli.byCommand ? canonical(there) : file.bytes ? sha256(file.bytes) : null]);
-    if (known && known.file !== file.path) step.notes.push(note("Solum wrote it into {old} before. That file is not the one that {cli} uses now, so it stays as it is.", { old: known.file, cli: cli.name }));
+    if (known && !own) step.notes.push(elsewhere(known, cli));
     let value: Table | undefined;
     if (leaving) {
-      if (there === undefined) step.notes.push(note("It is not there any more."));
-      if (there !== undefined && !mine) step.notes.push(note("Somebody else has changed it there, so it stays."));
+      if (own && there === undefined) step.notes.push(note("It is not there any more."));
+      if (own && there !== undefined && !mine) step.notes.push(note("Somebody else has changed it there, so it stays."));
       if (!mine) return;
       step.change = "remove";
     } else {
@@ -356,6 +363,7 @@ export class Extensions {
     if (cli.byCommand) {
       const program = await commandOf(cli, this.place);
       if (!program) throw told(ConfigError, "Solum does not find the command {command}, which has to make this change.", { command: cli.command });
+      step.before += program;
       const commands = commandLines(name, put, there !== undefined);
       step.commands = commands.map((args) => joinCommand([cli.command, ...args]));
       if (mine) step.removed = lines(pretty(name, there!));
@@ -364,7 +372,7 @@ export class Extensions {
       step.run = async () => {
         // The places before this one can have taken a while.
         const last = entryNow();
-        if (canonical(last.entry) !== canonical(there)) throw told(ConfigError, "{file} was changed by something else at this moment, so Solum has not touched it. Look at it again.", { file: file.path });
+        if (last.file.real !== file.real || canonical(last.entry) !== canonical(there)) throw told(ConfigError, "{file} was changed by something else at this moment, so Solum has not touched it. Look at it again.", { file: file.path });
         copy(last.file);
         try {
           // It refuses a name that is taken by then.
@@ -374,7 +382,10 @@ export class Extensions {
           if (put && isTable(there) && entryNow().entry === undefined && !hasBareSecret(cli, name, there)) await runCli(program, commandLines(name, there, false)[0]!, this.place).catch(() => {});
           throw error;
         }
-        if (canonical(entryNow().entry) !== canonical(put)) throw told(ConfigError, "The command of the CLI has ended, but the entry in {file} is not what it should be.", { file: file.path });
+        const made = entryNow();
+        // Its command can put a file of its own in the place of a link.
+        step.real = made.file.real;
+        if (canonical(made.entry) !== canonical(put)) throw told(ConfigError, "The command of the CLI has ended, but the entry in {file} is not what it should be.", { file: file.path });
       };
       return;
     }
@@ -480,10 +491,11 @@ export class Extensions {
   private inCli(cli: Cli, { name, spec }: Row, known: PlaceRow | undefined, read: Read | Error): ExtensionPlace {
     const target = cli.id;
     if (read instanceof Error) return { target, state: "unknown", file: known?.file, problem: saidOf(read) };
-    const file = read.file.path, there = read.tables.map((table) => entryAt(read.root, table, name)).find((entry) => entry !== undefined), own = known?.file === file ? known : undefined;
+    const file = read.file.path, there = read.tables.map((table) => entryAt(read.root, table, name)).find((entry) => entry !== undefined), own = known && isAt(known, read.file) ? known : undefined;
     if (own && there !== undefined && canonical(there) === own.written)
       return { target, state: "ok", file, ...(own.state === "removing" && { problem: own.problem ?? this.open() }) };
-    if (known?.state === "written") return there === undefined || !own ? { target, state: "gone", file: known.file } : { target, state: "changed", file, now: this.found(cli.id, name, there) };
+    if (known?.state === "written" && !own) return { target, state: "gone", file: known.real, problem: elsewhere(known, cli) };
+    if (known?.state === "written") return there === undefined ? { target, state: "gone", file } : { target, state: "changed", file, now: this.found(cli.id, name, there) };
     if (there !== undefined ? samePlace(spec, readEntry(cli, name, there)) : this.twin(cli, read, spec)) return { target, state: "theirs", file };
     if (known) return { target, state: "failed", file, problem: known.problem ?? this.open() };
     if (there !== undefined) return { target, state: "taken", file };
@@ -523,7 +535,7 @@ export class Extensions {
 
   private places(id: string): Map<ExtensionTarget, PlaceRow> {
     return new Map(this.db.sqlite.prepare("SELECT * FROM extension_places WHERE extension_id = ?").all(id).filter(({ target }) => EXTENSION_TARGETS.includes(target as ExtensionTarget))
-      .map(({ target, file, written, state, problem }) => [target as ExtensionTarget, { file: file as string, written: written as string, state: state as PlaceRow["state"], ...(problem ? { problem: JSON.parse(problem as string) as Said } : {}) }]));
+      .map(({ target, file, real, written, state, problem }) => [target as ExtensionTarget, { file: file as string, real: real as string, written: written as string, state: state as PlaceRow["state"], ...(problem ? { problem: JSON.parse(problem as string) as Said } : {}) }]));
   }
 
   private mark(id: string, target: ExtensionTarget, state: PlaceRow["state"], problem?: Said, written?: string): void {
@@ -556,6 +568,8 @@ export class Extensions {
   }
 }
 
+const elsewhere = (known: PlaceRow, cli: Cli) => note("Solum wrote it into {old} before. That file is not the one that {cli} uses now, so it stays as it is.", { old: known.real, cli: cli.name });
+const isAt = (known: PlaceRow, file: ConfigFile) => known.file === file.path && known.real === file.real;
 const textsIn = (value: Plain): string[] => (typeof value === "string" ? [value] : typeof value === "object" && value !== null ? Object.values(value).flatMap(textsIn) : []);
 
 /** Shorter than what Solum could find again in the words of a server. */

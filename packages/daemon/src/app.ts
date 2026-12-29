@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { chmod, mkdir, open, readFile, rm, stat, writeFile, type FileHandle } from "node:fs/promises";
+import { chmod, mkdir, open, readdir, readFile, rm, stat, writeFile, type FileHandle } from "node:fs/promises";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
@@ -126,6 +126,7 @@ export async function createSolumContext(
     // The same in the middle of an import. Only solumd knows that nobody is importing.
     if (options.finishRestore) {
       await clearStaging(db);
+      await clearSamples(workspaceDir);
       new SentLog(db).tidy();
       await clearBackupLeftovers(workspaceDir).catch((error: Error) => console.error(`What a backup or a restore has left in the workspace could not be removed yet: ${error.message}`));
     }
@@ -133,7 +134,7 @@ export async function createSolumContext(
     await memoryHub.init();
     const scheduler = new SchedulerEngine(db);
     await scheduler.init();
-    const repriseCapture = new RepriseCaptureController({ getRules: () => exclusionRules(db) });
+    const repriseCapture = new RepriseCaptureController({ getRules: () => exclusionRules(db), skipSecureFields: () => getSettings(db).privacy.skipSecureFields });
     const vectors = new VectorIndex(db, embedOnDevice, (model) => getSettings(db).memory.embeddingModel === model);
     memoryHub.retrieval = (kind) => {
       const { memory } = getSettings(db);
@@ -1173,6 +1174,7 @@ function repriseMigration(ctx: SolumContext, language?: Language): Migrate {
       db: ctx.db,
       // The user can change this and the setting below during a large import. Both count from the next capture on.
       get rules() { return exclusionRules(ctx.db); },
+      get scrubCaptures() { return getSettings(ctx.db).privacy.scrubCaptures; },
       notBefore: keepDays ? new Date(Date.now() - keepDays * 86_400_000) : undefined,
       memoryIndexKey: createHash("sha256").update(adapter.kind + "\0" + adapter.rootDir).digest("hex"),
       // Without it, captures are only records. An import after switching it on adds the pages that are missing.
@@ -1203,6 +1205,14 @@ function startRepriseImport({ ctx, body }: RouteCall) {
   if (!path.isAbsolute(sourcePath)) throw new InputError("sourcePath must be an absolute path.");
   const request = { sourcePath, recoveryKey: optString(body, "recoveryKey"), withFiles: optBoolean(body, "withFiles") ?? false };
   return { import: ctx.repriseImport.start(request, repriseMigration(ctx, optEnum(body, "language", LANGUAGES))) };
+}
+
+/** What a sample is in until it is read, as it came. */
+const SAMPLE = /^\.reprise-sample-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\.jsonl$/;
+
+/** solumd may have stopped before it removed one. */
+async function clearSamples(workspaceDir: string): Promise<void> {
+  for (const name of await readdir(workspaceDir)) if (SAMPLE.test(name)) await rm(path.join(workspaceDir, name), { force: true });
 }
 
 /** A few lines to try it with. */

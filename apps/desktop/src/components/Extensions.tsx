@@ -107,7 +107,7 @@ function Installed({item,state,ask,changed}:{item:Item; state:ExtensionsState; a
     {!!item.secrets.length && <p className="muted">{t('Variables with its secrets: {names}',{names:item.secrets.map(({variable})=>variable).join(', ')})}</p>}
     {item.leaving && <p className="warning rounded-lg p-3">{t('You have removed this, but it is still in some places.')}</p>}
     {odd.map(({target,state:now,file,problem,now:there})=><div key={target} className="warning rounded-lg p-3 space-y-2">
-      <p>{now==='gone'?t('{cli}: the entry is not in {file} any more.',{cli:label(target),file:file??t('the chat')}):now==='changed'?t('{cli}: somebody else has changed the entry in {file}.',{cli:label(target),file:file??''}):t('{cli}: {problem}',{cli:label(target),problem:problem?said(problem):t('Failed')})}</p>
+      <p>{now==='gone'&&!(problem&&target!=='solum')?t('{cli}: the entry is not in {file} any more.',{cli:label(target),file:file??t('the chat')}):now==='changed'?t('{cli}: somebody else has changed the entry in {file}.',{cli:label(target),file:file??''}):t('{cli}: {problem}',{cli:label(target),problem:problem?said(problem):t('Failed')})}</p>
       {there && <p className="break-all">{t('Now it says:')} <code>{there.url ?? there.command ?? '?'}</code>{[...Object.entries(there.settings).map(([name,value])=>name+'='+value),...there.secrets,...there.more].map(part=>' · '+part).join('')}</p>}
       <div className="actions">
         <button className="btn" disabled={!!busy} aria-label={nameOf('Leave it as it is',target)} onClick={()=>void release(target)}>{t('Leave it as it is')}</button>

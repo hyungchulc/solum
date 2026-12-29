@@ -51,6 +51,7 @@ export * from "./scheduler/scheduler.js";
 export * from "./notices.js";
 export * from "./scheduler/cron.js";
 export * from "./models/providers.js";
+export * from "./models/ollamaInventory.js";
 export * from "./models/harness.js";
 export * from "./models/chatSources.js";
 export * from "./models/chatTools.js";
