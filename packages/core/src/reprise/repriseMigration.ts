@@ -398,10 +398,12 @@ async function importItem(
   const indexed = priorIndexes[indexKey];
   if (native ? indexed?.sourceHash === incomingHash : record.properties.memoryIndexed === true) return;
   let indexResult: void | false | { pageHash: string };
+  // A title stored before the scrubber (or edited by hand) still goes to a new index callback only scrubbed, for a capture.
+  const indexedTitle = native ? title : meeting ? record.title : scrubSecrets(record.title);
   try {
     indexResult = await onMemoryIndex({
-      title: native ? title : record.title,
-      content: body || title,
+      title: indexedTitle,
+      content: body || indexedTitle,
       ...(item.appName && { appName: item.appName }),
       capturedAt: item.capturedAt ?? record.createdAt,
       ...(native && { nativeMoment: { recordId: id, previousPageHash: indexed?.pageHash,

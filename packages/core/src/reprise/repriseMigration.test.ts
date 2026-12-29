@@ -178,6 +178,19 @@ describe("SQLite migration", () => {
     expect(db.listRecords()[0]!.properties).toMatchObject({ url: "https://a.test/view?id=1", repriseSeen: { url: "https://a.test/view?id=1" } });
   });
 
+  it("scrubs a request for pending memory indexing of a legacy capture title", async () => {
+    const sourcePath = jsonl({ id: 1, app_name: "Browser", window_title: "Plan", ocr_text: "Ship docs", captured_at: "2030-01-02T03:04:05Z" });
+    const onMemoryIndex = vi.fn(async () => {});
+    expect(await migrateRepriseExport({ sourcePath, db, rules, onMemoryIndex })).toMatchObject({ imported: 1, indexedInMemory: 1, errors: [] });
+    const record = db.listRecords()[0]!;
+    db.updateRecord(record.id, { title: "Display Bearer syntheticLegacy123456789", properties: { ...record.properties, memoryIndexed: false } });
+    const retry = vi.fn(async () => {});
+    expect(await migrateRepriseExport({ sourcePath, db, rules, onMemoryIndex: retry })).toMatchObject({ imported: 0, indexedInMemory: 1, errors: [] });
+    expect(retry.mock.calls[0]).toEqual([expect.objectContaining({ title: "Display Bearer [redacted]", content: "Ship docs" })]);
+    expect(JSON.stringify(retry.mock.calls)).not.toContain("syntheticLegacy123456789");
+    expect(db.getRecord(record.id)!.properties.memoryIndexed).toBe(true);
+  });
+
   it("refreshes native moments in place when their OCR or transcript changes", async () => {
     const sourcePath = sqlite(`CREATE TABLE moments (id TEXT PRIMARY KEY, timestamp REAL, app_name TEXT, window_title TEXT, text TEXT, kind TEXT);
       INSERT INTO moments VALUES ('s1', 1893553445, 'Editor', 'Screen', 'old OCR', 'screen'), ('m1', 1893553446, 'Reprise', 'Meeting', 'old transcript', 'meeting');`);
