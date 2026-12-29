@@ -74,6 +74,16 @@ describe("redactOutbound", () => {
     expect(restoreOutbound(result.text, result.replacements)).toBe(text);
   });
 
+  it("redacts a 19-digit card before an expiry without swallowing the expiry", () => {
+    const text = "card 4000 0000 0000 0000 006 12/30";
+    const result = redactOutbound(text);
+    expect(result.text).toBe("card [CARD_1] 12/30");
+    expect(result.replacements).toEqual([
+      { placeholder: "[CARD_1]", kind: "card", value: "4000 0000 0000 0000 006" },
+    ]);
+    expect(restoreOutbound(result.text, result.replacements)).toBe(text);
+  });
+
   it("covers the phone tail when a 19-digit card is followed by a phone by one space", () => {
     const text = "4000 0000 0000 0000 006 010-1234-5678";
     const result = redactOutbound(text);

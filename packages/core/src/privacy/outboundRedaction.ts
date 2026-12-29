@@ -120,9 +120,10 @@ function cardSpans(text: string, blocked: readonly Span[] = []): Span[] {
     }
     for (let k = low - 1; k >= 0 && blockedMaxEnd[k]! > from; k--) {
       const other = sortedBlocked[k]!;
-      // A phone-shaped or resident-number-shaped span wholly inside the card window is part of the card (an internal
-      // zero-leading group); only a span that reaches outside makes the window a neighbour's, not a card.
-      if (other.start < to && other.end > from && !(other.start >= from && other.end <= to)) return true;
+      // A phone-shaped or resident-number-shaped span wholly inside the card window (and starting after its first
+      // digit) is part of the card (an internal zero-leading group); one that starts at or reaches outside the window
+      // makes the window a neighbour's, not a card.
+      if (other.start < to && other.end > from && !(other.start > from && other.end <= to)) return true;
     }
     return false;
   };
@@ -166,10 +167,19 @@ function cardSpans(text: string, blocked: readonly Span[] = []): Span[] {
         windows.push({ start, length, from, to, rank: [crosses, preferred < 0 ? CARD_LENGTHS.length : preferred, -length, start] });
       }
     }
-    windows.sort((a, b) => a.rank[0]! - b.rank[0]! || a.rank[1]! - b.rank[1]! || a.rank[2]! - b.rank[2]! || a.rank[3]! - b.rank[3]!);
+    // A window that is only part of a bigger valid window (a suffix that happens to pass Luhn too, e.g. 15 of a
+    // 19-digit PAN) is not taken while the whole one stands. A window that ends with a two-digit expiry month right
+    // before "/YY" is dropped when a shorter valid window starting at the same digit exists, so the expiry stays.
+    const maximal = windows.filter((window) => {
+      if (text[window.to] === "/" && /^\d{2}/.test(text.slice(window.to + 1, window.to + 3)) && window.length > 13 &&
+          windows.some((other) => other.from === window.from && other.to < window.to)) return false;
+      return !windows.some((other) => other !== window && other.from <= window.from && other.to >= window.to &&
+        (other.from < window.from || other.to > window.to));
+    });
+    maximal.sort((a, b) => a.rank[0]! - b.rank[0]! || a.rank[1]! - b.rank[1]! || a.rank[2]! - b.rank[2]! || a.rank[3]! - b.rank[3]!);
     const used = new Uint8Array(n);
     const accepted: { from: number; to: number }[] = [];
-    for (const window of windows) {
+    for (const window of maximal) {
       let free = true;
       for (let k = window.start; k < window.start + window.length; k++) {
         if (used[k]) {
