@@ -1554,6 +1554,7 @@ export const ja = {
   "The import was stopped. Another one goes on from there.": "取り込みを停止しました。もう一度取り込むと続きから進みます。",
   "The import has ended.": "取り込みが終わりました。",
   "Solum could not remove the copy without encryption that it made in {path} for this import. It tries again when it starts the next time.": "今回の取り込みのために {path} に作った、暗号化されていないコピーを削除できませんでした。Solum が次に起動したときに、もう一度削除します。",
+  "Solum has answered {count} messages here within {minutes} minutes, so it has paused, in case it answers itself or another program. Switch the chat off and on to go on.": "ここで {minutes} 分以内に {count} 件のメッセージに回答したため、自分自身や別のプログラムに回答している可能性を考えて一時停止しました。続けるにはチャットをオフにしてからオンにしてください。",
   "{count} older pictures are in movies that Reprise has made to save room. Solum cannot bring them yet, so only their text came. Keep Reprise’s folder until it can.": "古い画像 {count} 枚は、Reprise が容量を減らすために作った動画に入っています。Solum はまだ取り込めないため、文字だけを取り込みました。取り込めるようになるまで、Reprise のフォルダを残しておいてください。",
   "This is not a picture or a recording that Solum knows.": "Solum が扱える画像や録音ではありません。",
   "Stale request: this import has ended, and another one may be running.": "この取り込みはすでに終わっています。別の取り込みが実行中の可能性があります。",
