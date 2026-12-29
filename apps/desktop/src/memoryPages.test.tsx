@@ -416,14 +416,15 @@ describe('memory pages', () => {
 })
 
 describe('memory navigation', () => {
-  it('uses unified search and opens only a page from the requested memory instance', async () => {
+  it('opens the single assistant composer and only a page from the requested memory instance', async () => {
     const search = vi.spyOn(api, 'search').mockResolvedValue([])
     const openSearch = vi.fn()
     const data = { settings: structuredClone(DEFAULT_SOLUM_SETTINGS), activeMemorySystem: 'memory-forest', memoryProposals: [], memoryStatuses: [memory()] } as unknown as Bootstrap
     const active = memory()
     const {rerender} = render(<MemoryView data={data} refresh={refresh} openSearch={openSearch}/>)
     expect(screen.queryByRole('searchbox', {name:'Search memory'})).toBeNull()
-    fireEvent.click(screen.getByRole('button', {name:'Search records and memory'}))
+    expect(screen.queryByRole('button',{name:'Search records and memory'})).toBeNull()
+    fireEvent.click(screen.getByRole('button', {name:'Ask Solum'}))
     expect(openSearch).toHaveBeenCalledOnce();expect(search).not.toHaveBeenCalled()
     rerender(<MemoryView data={data} refresh={refresh} page={{path:trip,instance:'stale'}}/>)
     expect(screen.queryByRole('heading', {name:'여행 계획',level:3})).toBeNull()

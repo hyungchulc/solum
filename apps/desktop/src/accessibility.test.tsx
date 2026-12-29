@@ -4,6 +4,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 import axe from 'axe-core'
 import { api, type Bootstrap, type OneDbRecord, type SkillPreview, type SkillsState, type UsageReport } from './api'
 import App from './App'
+import { mockHome } from './homeTestFixture'
 import { EmptyState } from './components/ui'
 import { DEFAULT_SOLUM_SETTINGS, mergeSettings } from '../../../packages/core/src/settings/settings'
 import { initializeTheme } from './theme'
@@ -46,6 +47,7 @@ beforeAll(() => {
   HTMLCanvasElement.prototype.getContext = (() => null) as never
 })
 beforeEach(() => {
+  mockHome(fixture().workspaceKey)
   vi.spyOn(api, 'bootstrap').mockResolvedValue(fixture())
   vi.spyOn(api, 'updateSettings').mockImplementation(async patch => ({ settings: mergeSettings(structuredClone(DEFAULT_SOLUM_SETTINGS), patch) }))
   vi.spyOn(api, 'usage').mockResolvedValue(report)

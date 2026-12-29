@@ -5,6 +5,7 @@ import { DEFAULT_SOLUM_SETTINGS } from '../../../packages/core/src/settings/sett
 import { limitText } from '../../../packages/core/src/models/limits'
 import { api, type Bootstrap, type BudgetStatus, type ModelCall, type ModelLimit, type ModelUsageTotal, type UsageReport } from './api'
 import App from './App'
+import { mockHome } from './homeTestFixture'
 import { dailyPoints, UsageView } from './components/UsageView'
 import { CompactUsage, compactQuotaState } from './components/CompactUsage'
 import { HomeView } from './components/HomeView'
@@ -48,6 +49,7 @@ beforeEach(() => {
   HTMLDialogElement.prototype.close=function(){this.open=false}
   localStorage.clear(); window.history.replaceState({},'', '/')
   act(()=>{initializeI18n().setPreference('en');initializeTheme().syncFromSettings(DEFAULT_SOLUM_SETTINGS.appearance)})
+  mockHome('key')
   vi.spyOn(api,'usage').mockResolvedValue(report())
   vi.spyOn(api,'bootstrap').mockResolvedValue(fixture())
 })
@@ -229,13 +231,16 @@ describe('limits that programs report',()=>{
     const resetsAt=at(3*HOUR), line=`Claude: 5-hour limit reached · resets ${formatMoment('en',resetsAt)} · Codex answered instead`
     const routing={task:'chat' as const,reason:'First available in your list for chat.',skipped:[{model:'claude',reason:'…',limit:{window:'five_hour' as const,resetsAt}},{model:'grok',reason:'It is not available.'}]}
     const conversation={id:'c',title:'T',pinned:false,onDevice:false,createdAt:'',updatedAt:''}
-    vi.spyOn(api,'chat').mockResolvedValue({conversation,reply:'Answer',modelUsed:'codex',contextSnippets:[],routing})
-    vi.spyOn(api,'conversation').mockResolvedValue({conversation,turns:[{id:1,message:'Hello',reply:'Answer',modelUsed:'codex',onDevice:false,context:[],files:[],createdAt:'',routing:{...routing,skipped:[{model:'claude',reason:'…',limit:{}}]}}]} as unknown as Awaited<ReturnType<typeof api.conversation>>)
-    const home=(intent?:{id:string})=><HomeView data={fixture()} refresh={vi.fn(async()=>{})} visible picked="" defaultModel="auto" selectModel={vi.fn()} intent={intent}/>
-    const {rerender}=render(home())
+    const daemon=mockHome(fixture().workspaceKey)
+    daemon.ask.mockImplementation(async req=>daemon.accept(req,{conversation,reply:'Answer',modelUsed:'codex',contextSnippets:[],routing}))
+    const home=()=><HomeView data={fixture()} refresh={vi.fn(async()=>{})} visible picked="" defaultModel="auto" selectModel={vi.fn()}/>
+    const view=render(home())
+    await waitFor(()=>expect((screen.getByRole('combobox',{name:'Chat model'}) as HTMLSelectElement).disabled).toBe(false))
     fireEvent.change(screen.getByRole('textbox',{name:'Message Solum'}),{target:{value:'Hello'}});fireEvent.click(screen.getByRole('button',{name:'Send message'}))
     expect(await screen.findByText(line)).toBeTruthy()
-    rerender(home({id:'c'}))
+    view.unmount()
+    daemon.set({conversation,turns:[{message:'Hello',reply:'Answer',modelUsed:'codex',onDevice:false,context:[],files:[],createdAt:'',routing:{...routing,skipped:[{model:'claude',reason:'…',limit:{}}]}}]})
+    render(home())
     expect(await screen.findByText('Claude: Limit reached · reset time not known · Codex answered instead')).toBeTruthy()
     expect(screen.queryByText(line)).toBeNull()
   })
@@ -363,14 +368,16 @@ describe('compact usage and chat routing',()=>{
 
   it('offers Auto once and says why it picked a model',async()=>{
     const select=vi.fn(), refresh=vi.fn(async()=>{})
-    vi.spyOn(api,'chat').mockResolvedValue({conversation:{id:'c',title:'T',pinned:false,onDevice:false,createdAt:'',updatedAt:''},reply:'Answer',modelUsed:'claude',contextSnippets:[],routing:{task:'chat',reason:'First available in your list for chat.',skipped:[]}})
+    const daemon=mockHome(fixture().workspaceKey)
+    daemon.ask.mockImplementation(async req=>daemon.accept(req,{reply:'Answer',modelUsed:'claude',contextSnippets:[],routing:{task:'chat',reason:'First available in your list for chat.',skipped:[]}}))
     render(<HomeView data={fixture()} refresh={refresh} visible picked="" defaultModel="auto" selectModel={select}/>)
+    await waitFor(()=>expect((screen.getByRole('combobox',{name:'Chat model'}) as HTMLSelectElement).disabled).toBe(false))
     const picker=screen.getByRole('combobox',{name:'Chat model'}) as HTMLSelectElement
     expect([...picker.options].filter(option=>option.value==='auto')).toHaveLength(1)
     fireEvent.change(screen.getByRole('textbox',{name:'Message Solum'}),{target:{value:'Hello'}})
     fireEvent.click(screen.getByRole('button',{name:'Send message'}))
     expect(await screen.findByText('First available in your list for chat.')).toBeTruthy()
-    expect(api.chat).toHaveBeenCalledWith('Hello',undefined,[],false,undefined)
+    expect(api.askHome).toHaveBeenCalledWith(expect.objectContaining({message:'Hello',attachmentIds:[],onDevice:false,expectedRevision:expect.any(Number)}))
     fireEvent.change(picker,{target:{value:'claude'}});expect(select).toHaveBeenCalledWith('claude')
   })
 })

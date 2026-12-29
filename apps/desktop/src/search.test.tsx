@@ -6,7 +6,7 @@ import { api, type Bootstrap, type MemoryAdapterStatus, type MemorySearchHit, ty
 import App from './App'
 import { SchedulerView } from './components/SchedulerView'
 import { SearchView } from './components/SearchView'
-import { HomeView } from './components/HomeView'
+import { mockHome,homeConversationFixture,homeTurnFixture } from './homeTestFixture'
 import { initializeI18n } from './i18n'
 import { translate } from './i18n'
 import { describeSchedule, readSchedule, writeSchedule } from './schedule'
@@ -188,33 +188,19 @@ describe('Search',()=>{
     type('budget');fireEvent.click(button('Search'));await screen.findByText('…about Budget')
     await act(async()=>{fireEvent.click(button('Bookmark Budget'))});expect(bookmark).toHaveBeenLastCalledWith('a',true)
   })
-  it('continues a local lookup query in Home without asking a model or losing an existing draft',async()=>{
+  it('has one composer for a lookup question and never opens a separate search panel or sends while typing',async()=>{
     vi.spyOn(api,'bootstrap').mockImplementation(async()=>withMemory())
-    const chat=vi.spyOn(api,'chat')
+    const daemon=mockHome()
     render(<App/>);await screen.findByRole('heading',{name:'Home'})
     const composer=screen.getByRole('textbox',{name:'Message Solum'}) as HTMLTextAreaElement
-    fireEvent.click(button('Find records and memory'));type('quarterly budget');fireEvent.click(within(screen.getByRole('main')).getByRole('button',{name:'Search'}))
-    await screen.findByText('…about Budget')
-    fireEvent.click(button('Continue in Home chat'))
-    await waitFor(()=>expect(composer.value).toBe('quarterly budget'))
-    type('another query');fireEvent.click(within(screen.getByRole('main')).getByRole('button',{name:'Search'}))
-    await screen.findByRole('heading',{name:'another query'})
-    fireEvent.click(button('Continue in Home chat'))
-    expect(composer.value).toBe('quarterly budget')
-    expect(screen.getByText('Keep your draft, or use the lookup query in chat.')).toBeTruthy()
-    fireEvent.click(button('Add lookup query'))
-    expect(composer.value).toBe('quarterly budget\nanother query')
-    expect(chat).not.toHaveBeenCalled()
-  })
-  it('does not insert the query into chat merely by expanding a Timeline lookup',async()=>{
-    const chat=vi.spyOn(api,'chat'),data=withMemory(),base={data,refresh,picked:'',defaultModel:'solum-local',selectModel:vi.fn(),visible:true}
-    const lookup={query:'local lookup fixture',workspaceKey:data.workspaceKey,requestId:1,sessionId:'fixture-session'}
-    const view=render(<HomeView {...base} searchIntent={lookup}/>)
-    const composer=screen.getByRole('textbox',{name:'Message Solum'}) as HTMLTextAreaElement
-    expect(composer.value).toBe('')
-    view.rerender(<HomeView {...base} searchIntent={{...lookup,requestId:2,continueInChat:true}}/>)
-    await waitFor(()=>expect(composer.value).toBe(lookup.query))
-    expect(chat).not.toHaveBeenCalled()
+    await waitFor(()=>expect((screen.getByRole('combobox',{name:'Chat model'}) as HTMLSelectElement).disabled).toBe(false))
+    fireEvent.change(composer,{target:{value:'quarterly budget'}})
+    expect(screen.queryByRole('button',{name:'Find records and memory'})).toBeNull()
+    expect(screen.queryByRole('searchbox',{name:'Search records and memory'})).toBeNull()
+    expect(daemon.ask).not.toHaveBeenCalled();expect(api.createLocalSearch).not.toHaveBeenCalled()
+    fireEvent.click(button('Send message'))
+    await waitFor(()=>expect(daemon.ask).toHaveBeenCalledTimes(1))
+    expect(daemon.ask.mock.lastCall![0]).toMatchObject({message:'quarterly budget'})
   })
   it('restores the exact shared session without another lookup and keeps result selection',async()=>{
     const data=withMemory(),onHandoff=vi.fn()
@@ -235,14 +221,16 @@ describe('Search',()=>{
     expect(api.rememberLocalSearch).toHaveBeenCalledTimes(1)
   })
 
-  it('keeps the results while another view is open, and filters One DB by bookmark',async()=>{
+  it('keeps canonical conversation history across views and filters One DB by bookmark',async()=>{
     vi.spyOn(api,'bootstrap').mockImplementation(async()=>fixture())
+    const daemon=mockHome('key',{conversation:homeConversationFixture(),turns:[homeTurnFixture('Budget lookup',{reply:'Fixture answer'})]})
     render(<App/>);await screen.findByRole('heading',{name:'Home'})
     const go=(name:string)=>fireEvent.click(within(screen.getByRole('navigation')).getByRole('button',{name}))
-    expect(within(screen.getByRole('navigation')).queryByRole('button',{name:'Search'})).toBeNull();fireEvent.click(button('Find records and memory'));type('budget');fireEvent.click(within(screen.getByRole('main')).getByRole('button',{name:'Search'}));await screen.findByText('…about Budget')
+    expect(within(screen.getByRole('navigation')).queryByRole('button',{name:'Search'})).toBeNull()
+    await screen.findByText('Fixture answer')
     go('One DB');expect(screen.getByRole('button',{name:'Budget'})).toBeTruthy()
     fireEvent.click(button('Bookmarks'));expect(screen.queryByRole('button',{name:'Budget'})).toBeNull();expect(screen.getByRole('button',{name:'Trip'})).toBeTruthy()
-    go('Home');expect(screen.getByText('…about Budget').closest('[hidden]')).toBeNull()
+    go('Home');expect((await screen.findByText('Fixture answer')).closest('[hidden]')).toBeNull();expect(daemon.ask).not.toHaveBeenCalled()
   })
 })
 

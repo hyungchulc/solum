@@ -5,6 +5,7 @@ import { DEFAULT_SOLUM_SETTINGS, mergeSettings } from '../../../packages/core/sr
 import type { SettingsPatch, SolumSettings } from '../../../packages/core/src/types'
 import { showWorkspace, type Bootstrap } from './api'
 import App, { navigation } from './App'
+import { homeSnapshot } from './homeTestFixture'
 import { reportDraft } from './components/ReportProblem'
 import { settingsTabs } from './components/SettingsModal'
 import { helpTopics } from './help'
@@ -27,6 +28,7 @@ let answer: (body: { description: string; parts: string[] }) => Response | Promi
 const send = vi.fn(async (url: string, init: RequestInit = {}) => {
   const path = url.replace('/api/', ''), body = init.body ? JSON.parse(init.body as string) : undefined
   if (path === 'bootstrap') return Response.json(bootstrap())
+  if (path === 'home/conversation') return Response.json(homeSnapshot(key))
   if (path === 'problem-report') return answer(body)
   if (path === 'settings') { stored = mergeSettings(stored, body as SettingsPatch); return Response.json({ settings: stored }) }
   if (path === 'notices') return Response.json({ notices: [], unchecked: [] })

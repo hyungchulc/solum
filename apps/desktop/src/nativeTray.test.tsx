@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DEFAULT_SOLUM_SETTINGS } from '../../../packages/core/src/settings/settings'
 import { api } from './api'
 import App from './App'
+import { mockHome } from './homeTestFixture'
 import { initializeI18n, translate } from './i18n'
 import { initializeTheme } from './theme'
 import { publishTrayLabels, trayLabels } from './nativeTray'
@@ -18,6 +19,7 @@ const fixture = () => ({
 }) as unknown as Awaited<ReturnType<typeof api.bootstrap>>
 
 beforeEach(() => {
+  mockHome(fixture().workspaceKey)
   window.matchMedia = vi.fn(() => Object.assign(new EventTarget(), { matches: false })) as unknown as typeof window.matchMedia
   HTMLDialogElement.prototype.showModal = function () { this.open = true }
   HTMLDialogElement.prototype.close = function () { this.open = false }

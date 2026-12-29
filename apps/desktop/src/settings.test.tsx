@@ -5,11 +5,13 @@ import { DEFAULT_SOLUM_SETTINGS, mergeSettings, STAGED_SETTINGS } from '../../..
 import type { SettingsSection, SolumSettings } from '../../../packages/core/src/types'
 import { api, apiOf, showWorkspace, type Bootstrap } from './api'
 import App from './App'
+import { mockHome, homeSnapshot } from './homeTestFixture'
 import { SettingsModal, settingsTabFromUrl, settingsTabs } from './components/SettingsModal'
 import { createThemeController, initializeTheme } from './theme'
 import { initializeI18n } from './i18n'
 
 let stored: SolumSettings
+let home: ReturnType<typeof mockHome>
 function fixture(): Bootstrap {
   return {
     settings: structuredClone(stored), workspaceDir: '/workspace/solum', workspaceKey: 'key', databaseRights: 'private', nextRuns: {}, schedulerTimeZone: 'UTC',
@@ -33,6 +35,7 @@ beforeEach(() => {
   HTMLDialogElement.prototype.close=function(){this.open=false}
   localStorage.clear(); window.history.replaceState({},'', '/')
   act(()=>{ initializeTheme().syncFromSettings(stored.appearance); initializeI18n().syncFromSettings(stored.general) })
+  home=mockHome()
   vi.spyOn(api,'bootstrap').mockImplementation(async()=>fixture())
   vi.spyOn(api,'updateSettings').mockImplementation(async patch=>{stored=mergeSettings(stored,patch);return {settings:structuredClone(stored)}})
   vi.spyOn(api,'resetSettings').mockImplementation(async section=>{
@@ -277,36 +280,36 @@ describe('Settings window integration',()=>{
     const shown=()=>picker().selectedOptions[0].textContent
     const send=async()=>{
       fireEvent.change(screen.getByRole('textbox',{name:'Message Solum'}),{target:{value:'Hello'}})
-      const calls=vi.mocked(api.chat).mock.calls.length
+      const calls=vi.mocked(api.askHome).mock.calls.length
       await act(async()=>{fireEvent.click(screen.getByRole('button',{name:'Send message'}))})
-      expect(vi.mocked(api.chat).mock.calls.length).toBe(calls+1)
-      return vi.mocked(api.chat).mock.lastCall![1]
+      await waitFor(()=>expect(vi.mocked(api.askHome).mock.calls.length).toBe(calls+1))
+      return vi.mocked(api.askHome).mock.lastCall![0].modelId
     }
-    const open=async()=>{render(<App/>);await screen.findByRole('heading',{name:'Home'})}
-    beforeEach(()=>{vi.spyOn(api,'chat').mockResolvedValue({conversation:{id:'c',title:'T',pinned:false,onDevice:false,createdAt:'',updatedAt:''},reply:'Answer',modelUsed:'codex',contextSnippets:[]})})
+    const open=async()=>{render(<App/>);await screen.findByRole('heading',{name:'Home'});await waitFor(()=>expect((screen.getByRole('combobox',{name:'Chat model'}) as HTMLSelectElement).disabled).toBe(false))}
 
-    it('ignores a choice that an earlier version stored, and leaves the default to solumd',async()=>{
+
+    it('ignores stale model storage and binds the visible default for this turn',async()=>{
       localStorage.setItem('solum.model','codex');await open()
-      expect(shown()).toBe('Workspace default: solum-local');expect(await send()).toBeUndefined()
+      expect(shown()).toBe('Workspace default: solum-local');expect(await send()).toBe('solum-local')
     })
-    it('sends a choice for this chat only, and stores it nowhere',async()=>{
+    it('uses an explicit model for this Home session without storing it or creating another chat',async()=>{
       await open();select('Chat model','codex')
       expect(await send()).toBe('codex');expect(await send()).toBe('codex')
       expect(Object.values({...localStorage})).not.toContain('codex')
-      fireEvent.click(screen.getByRole('button',{name:'New chat'}))
-      expect(picker().value).toBe('');expect(await send()).toBeUndefined()
-      select('Chat model','codex');select('Chat model','');expect(await send()).toBeUndefined()
-      select('Chat model','codex');cleanup();await open();expect(await send()).toBeUndefined()
+      expect(screen.queryByRole('button',{name:'New chat'})).toBeNull();expect(picker().value).toBe('codex')
+      select('Chat model','codex');select('Chat model','');expect(await send()).toBe('solum-local')
+      select('Chat model','codex');cleanup();await open();expect(await send()).toBe('solum-local')
     })
     it('drops the choice and the chat when solumd serves another workspace',async()=>{
       await open();select('Chat model','codex');await send()
+      home.replace(homeSnapshot('after a restore'))
       vi.mocked(api.bootstrap).mockImplementation(async()=>({...fixture(),workspaceKey:'after a restore'}))
       await act(async()=>{window.dispatchEvent(new Event('focus'))})
-      expect(picker().value).toBe('');expect(screen.queryByText('Answer')).toBeNull();expect(await send()).toBeUndefined()
+      expect(picker().value).toBe('');expect(screen.queryByText('Answer')).toBeNull();expect(await send()).toBe('solum-local')
     })
     it('shows a default that another window changed, and keeps an explicit choice',async()=>{
       await open();stored.models.defaultProvider='codex'
-      expect(await send()).toBeUndefined()
+      expect(await send()).toBe('solum-local')
       await act(async()=>{window.dispatchEvent(new Event('focus'))})
       expect(shown()).toBe('Workspace default: Codex')
       select('Chat model','ollama/small');stored.models.routingMode='auto'
