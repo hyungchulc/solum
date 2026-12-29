@@ -38,7 +38,11 @@ import type { ImportOptions, ImportPreview, ImportResult } from '../../../packag
 import type { ImportSource } from '../../../packages/core/src/transfer/notes'
 import type { ExportedNotes } from '../../../packages/core/src/transfer/exportNotes'
 import type { ElsewhereMemory, ExportPlan, ExportState, LeftOut } from '../../../packages/core/src/transfer/exportAll'
+import type { Place, PlaceKind, PlaceList, RemovalStep } from '../../../packages/core/src/removal/places'
 import type { ChatPreview, PlannedChat } from '../../../packages/core/src/transfer/chats'
+export type { Place, PlaceKind, RemovalStep }
+/** `mcp` is the address that the user may have given to other programs. */
+export type StoredPlaces = PlaceList & {mcp:string}
 export type { ElsewhereMemory, ExportPlan, ExportState, LeftOut }
 export type { ChatPreview, PlannedChat, ExportedNotes, ImportOptions, ImportPreview, ImportResult, ImportSource }
 import type { BudgetStatus, ModelCall, ModelUsageTotal } from '../../../packages/core/src/models/usage'
@@ -236,6 +240,9 @@ export const api = {
   /** `copy` has the folders elsewhere that the user has ticked, exactly as the plan named them. */
   startExport: async(what:{workspace:string; folder:string; language:Language; copy:ElsewhereMemory[]}) => (await post<{export:ExportState}>('export',what)).export,
   stopExport: async(which:string) => (await request<{export:ExportState|null}>('export/'+id(which),'DELETE')).export,
+  places: () => request<StoredPlaces>('removal'),
+  /** Steps for the user. solumd does none of them, and refuses when something is in another place than the list says. */
+  planRemoval: async(workspace:string,digest:string,ids:string[]) => (await post<{steps:RemovalStep[]}>('removal/plan',{workspace,digest,ids})).steps,
   backups: () => request<Backups>('backups'),
   createBackup: () => post<{backup:BackupSummary}>('backups'),
   verifyBackup: (name:string) => post<{backup:BackupSummary}>('backups/verify',{name}),

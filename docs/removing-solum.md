@@ -1,0 +1,31 @@
+# Removing Solum
+
+Settings, Advanced, Prepare to remove Solum. It shows every place on this computer where this Solum has stored something, and makes a plan for the ones that you choose. **Solum deletes nothing.** solumd runs in the workspace that would go, and a wrong path here would take data that nobody can bring back. So you move things to the trash of the system yourself, after you have quit Solum.
+
+1. Take your data with you: [export everything](notes-import-export.md#everything), or make a [backup](backups.md).
+2. Press "Look for everything". Only what is really there is listed, with its path and size.
+3. Choose, and press "Show the plan". Copy it, because you need it when Solum is closed. When something is in another place by then, there is no plan, and you look again.
+
+## What is listed
+
+| Place | What happens to it |
+| --- | --- |
+| The workspace (`~/.solum`, or the folder that you chose), by what is in it: records and chats, files, memory, passwords, what a restore has set aside, and files for Solum's own work | Yours to choose. The whole folder only when nothing else is in it. Otherwise the plan names what is Solum's one by one, and what stays |
+| Backups of this workspace in the folder that is set now, and ones that were cut off | Yours to choose. Those of other workspaces, and ones that cannot be read, stay |
+| What the system keeps for the app under `dev.solum.app` or `solum-desktop`, such as WebKit, Caches and Preferences in the Library of a Mac, `AppData` on Windows, and `~/.local/share`, `~/.cache` and `~/.config` on Linux | Yours to choose, with a command for the trash |
+| Temporary folders that a crash has left | The same |
+| `.solum-meta` in a memory folder that you connected: proposals, and what pages were before | Yours to choose. The pages stay |
+| Memory folders and plugins that you connected, a Memory Forest in which Solum is an agent, another workspace of Solum in the usual place, and the program itself | They stay, always |
+| The settings that the window or the browser keeps, such as the language | The app says how many there are and where |
+
+The plan has a command only for what holds no work of yours and is Solum's beyond doubt. It moves things to the trash (`mv` on a Mac, `gio trash` on Linux, the recycle bin on Windows), and Solum never runs it.
+
+Solum adds no login item, no shortcut of the system and nothing to the keychain, and it changes no configuration of other programs, so there is none to put back. `packages/core/src/removal/places.test.ts` checks the code for this. Another test lets a real solumd work on a computer of its own and compares every file that it made with the list. A change that writes somewhere else has to add that place.
+
+## What Solum cannot know
+
+- Exports, notes and copies that you saved elsewhere, and backups in a folder that was set before.
+- Other programs in which you entered Solum yourself, such as an agent with `http://127.0.0.1:47821/mcp` or `solum-mcp`. Remove it there.
+- What programs that Solum starts keep for themselves: Claude, Codex, Ollama, the forest command and tool servers.
+- What you allowed Solum in the settings of the system, such as the microphone and notifications.
+- Whether a password or token still works. Change or revoke it at the service.

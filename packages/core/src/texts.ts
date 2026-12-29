@@ -348,6 +348,8 @@ export const ERROR_TEXTS = [
   "There is not enough free space in this folder.",
   "Stale request: an export of everything is running already.",
   "Stale request: this export has ended, and another one may be running.",
+  "Stale list: something is in another place since you looked. Look at the list again.",
+  "This is not Solum's to remove, or nothing is there.",
 ] as const;
 
 export const SOLUM_TEXTS = [...PICK_TEXTS, ...RUN_TEXTS, ...GATE_TEXTS, ...LOCAL_TEXTS, ...DASHBOARD_TEXTS, ...NOTE_TEXTS, ...ERROR_TEXTS] as const;

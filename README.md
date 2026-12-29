@@ -101,6 +101,7 @@ Solum does not record the screen itself yet (see [Status](#status)). The timelin
 - **Command palette** (`Cmd/Ctrl+K`) to go to any view, record or memory page and run commands.
 - **Backups.** Make, check, schedule and restore workspace backups. See [docs/backups.md](docs/backups.md).
 - **Export everything.** Take out all of a workspace in open formats: Markdown for notes, chats, memory pages and meetings, JSON for everything else, and your files as they are, with a list of checksums. See [docs/notes-import-export.md](docs/notes-import-export.md#everything).
+- **Prepare to remove Solum.** See every place where Solum has stored something, and get a plan for moving what you choose to the trash. Solum itself deletes nothing. See [docs/removing-solum.md](docs/removing-solum.md).
 - **Storage.** Storage overview and cleanup of old captures.
 - **Setup health.** `solum doctor` and Settings → Advanced → Setup health check the setup without changing anything.
 
@@ -281,7 +282,8 @@ pnpm test
 - [Memory Plugins](docs/memory-plugins.md)
 - [Messaging Channels](docs/channels.md)
 - [Backup and Restore](docs/backups.md)
-- [Import and Export Notes](docs/notes-import-export.md)
+- [Import and Export](docs/notes-import-export.md)
+- [Removing Solum](docs/removing-solum.md)
 - [Native Packaging](docs/daemon-packaging.md)
 - [Security Boundaries](docs/security.md)
 - [Roadmap](docs/ROADMAP.md)

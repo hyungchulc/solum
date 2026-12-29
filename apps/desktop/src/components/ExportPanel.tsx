@@ -6,6 +6,8 @@ import { errorText } from '../i18n/said'
 import { formatBytes } from './StoragePanel'
 import { errorMessage, memoryNames, useAction } from './ui'
 
+/** Where another panel leads to. */
+export const EXPORT_FIELD = 'export-folder'
 const EVERY = 1000, MOST_SHOWN = 200
 const steps: Record<ExportState['step'],MessageKey> = {files:'Copying your files…',texts:'Writing notes, chats and data…',memory:'Copying memory pages…',finishing:'Finishing the export…'}
 const reasons: Record<LeftOut['reason'],MessageKey> = {
@@ -57,7 +59,7 @@ export function ExportPanel({workspace}:{workspace:string}) {
         onChange={event=>setChosen(event.target.checked?[...chosen,key(item)]:chosen.filter(one=>one!==key(item)))}/>{memoryNames[item.system as keyof typeof memoryNames]}: {item.dir}</label>)}
     </fieldset>}
     <label className="block space-y-1"><span>{t('Folder that gets the export')}</span>
-      <input className="field" value={folder} disabled={running||!!busy} spellCheck={false} placeholder={t('The whole path of a folder that exists')} aria-describedby="export-place" onChange={event=>setFolder(event.target.value)}/></label>
+      <input id={EXPORT_FIELD} className="field" value={folder} disabled={running||!!busy} spellCheck={false} placeholder={t('The whole path of a folder that exists')} aria-describedby="export-place" onChange={event=>setFolder(event.target.value)}/></label>
     <p id="export-place" className="muted">{t('Solum makes a new folder in it and never writes over anything.')}</p>
     <div className="actions"><button className="btn primary" disabled={running||!!busy||!plan||!folder.trim()}>{t(running||busy==='start'?'Exporting…':'Export everything')}</button></div>
     {(error||lost) && <p role="alert">{error||lost}</p>}

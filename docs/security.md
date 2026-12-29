@@ -61,6 +61,12 @@ This is about file modes on macOS and Linux. Access lists are not checked, and W
 - When it is stopped or fails, the unfinished folder is removed. After a crash or without the disk it can stay, with a name that begins with `.solum-export-`. The next export into the same folder names it.
 - Agents have no tool for it.
 
+## Removing Solum
+
+- The list of places and the plan only read. No route of solumd removes a workspace, a backup or a folder of the app, and the commands in the plan are text. They move to the trash, only for folders of the app and temporary ones, and a path that a shell could read in another way gets none.
+- A plan is for exactly the list that the user has seen. When something is in another place by then, there is none.
+- Until the trash is empty, the passwords and the text are still in it.
+
 ## Models
 
 - Claude and Codex run as commands in an empty folder, with the account that is signed in there. Claude runs without tools. Codex has no single switch for that, so every tool that Solum knows of is switched off, and a new one still meets its read-only sandbox. Solum never reads their credentials.
