@@ -138,7 +138,7 @@ describe("privacy at a glance", () => {
     // Captures in the trash have their own retention, counted from when they were captured.
     expect(byId["kept.trash"]).toMatchObject({ key: "kept.trash.days-captures", params: { days: 90, captureDays: 14 } });
     expect(line("kept.trash")).toContain("Captures in the trash are also removed once they are older than 14 days, counted from when they were captured");
-    expect(line("kept.trash")).toContain("bookmarked ones stay until the trash time ends");
+    expect(line("kept.trash")).toContain("bookmarked or in-use ones stay until the trash time ends");
     // The sent list is not on a timer; it is trimmed when it is looked at.
     expect(line("kept.requests")).toContain("when the list is opened");
     expect(line("kept.requests")).toContain("when Solum starts");
@@ -162,9 +162,9 @@ describe("privacy at a glance", () => {
     expect(a["kept.trash"]).toMatchObject({ id: "kept.trash", group: "kept-for", tag: "local", key: "kept.trash.forever-captures", params: { days: 14 }, setting: "advanced.trashRetentionDays" });
     expect(privacySummaryLine(a["kept.trash"]!, "en")).toContain("kept in the trash until you delete them for good, except captures older than 14 days");
     expect(privacySummaryLine(a["kept.trash"]!, "en")).toContain("Nightly Memory Maintenance job removes from the trash when it runs and succeeds");
-    expect(privacySummaryLine(a["kept.trash"]!, "en")).toContain("bookmarked captures stay");
-    expect(privacySummaryLine(a["kept.trash"]!, "ko")).toContain("북마크된 캡처는 남습니다");
-    expect(privacySummaryLine(a["kept.trash"]!, "ja")).toContain("ブックマーク済みのキャプチャは残ります");
+    expect(privacySummaryLine(a["kept.trash"]!, "en")).toContain("bookmarked or in-use captures stay");
+    expect(privacySummaryLine(a["kept.trash"]!, "ko")).toContain("북마크되었거나 사용 중인 캡처는 남습니다");
+    expect(privacySummaryLine(a["kept.trash"]!, "ja")).toContain("ブックマーク済みまたは使用中のキャプチャは残ります");
     expect(privacySummaryLine(a["kept.trash"]!, "ko")).toContain("14일이 지난 캡처");
     expect(privacySummaryLine(a["kept.trash"]!, "ja")).toContain("14 日を過ぎたキャプチャ");
 
@@ -235,12 +235,12 @@ describe("privacy at a glance", () => {
     // damaged, the newest complete and the user's own backups stay, so there can be fewer than the number set.
     expect(plainText).toContain("The setting asks for 5 scheduled backups of this workspace to keep");
     expect(plainText).toContain("older scheduled ones beyond that number are removed only when the scheduled backup job runs and succeeds");
-    expect(plainText).toContain("damaged backups, the newest complete one and ones you make yourself stay, so there may be fewer than 5");
+    expect(plainText).toContain("damaged backups, the newest complete one and ones you make yourself stay, so the number kept can be fewer or more than 5");
     expect(plainText).not.toContain("Up to 5 scheduled backups");
     expect(privacySummaryLine(plain["backups"]!, "ko")).toContain("설정은 이 작업 공간의 예약 백업을 5개 보관하도록 정한 것입니다");
-    expect(privacySummaryLine(plain["backups"]!, "ko")).toContain("실제로는 5개보다 적을 수 있습니다");
+    expect(privacySummaryLine(plain["backups"]!, "ko")).toContain("실제 보관 수는 5개보다 적거나 많을 수 있습니다");
     expect(privacySummaryLine(on["backups"]!, "ja")).toContain("予約バックアップを 5 件保持するための指定です");
-    expect(privacySummaryLine(on["backups"]!, "ja")).toContain("実際には 5 件より少ないことがあります");
+    expect(privacySummaryLine(on["backups"]!, "ja")).toContain("実際に保持される数は 5 件より少なくも多くもなり得ます");
     // What a backup copies, and what it can leave out: missing files, links, memory folders outside the workspace.
     expect(plainText).toContain("files missing on disk or that are links, and memory folders outside the workspace, are left out, and a backup says when it is not complete");
     expect(onText).toContain("files missing on disk or that are links, and memory folders outside the workspace, are left out");
@@ -279,16 +279,28 @@ describe("privacy at a glance", () => {
     expect(privacySummaryLine(local["kept.exact-words"]!, "en")).not.toBe("Exact words of requests: not kept.");
   });
 
-  it("names the optional inbox for cloud agents as a destination only while it is open", () => {
-    // Not reported (or closed): nothing goes out through the inbox.
-    const closed = keyed(buildPrivacySummary(input()));
-    expect(closed["can-leave.inbox"]).toMatchObject({ group: "can-leave", tag: "local", key: "leaves.inbox.closed", screen: "connections" });
-    expect(closed["can-leave.inbox"]!.setting).toBeUndefined();
-    expect(privacySummaryLine(closed["can-leave.inbox"]!, "en")).toBe("The inbox for cloud agents is closed: no task goes out through it.");
-    const closedExplicit = keyed(buildPrivacySummary(input({ inbox: { open: false } })));
-    expect(closedExplicit["can-leave.inbox"]!.key).toBe("leaves.inbox.closed");
+  it("treats the cloud-agent inbox as unknown unless the caller says open or closed, and shows it as Optional when unknown", () => {
+    // Absent or a stray value: the caller has not checked it, so it is not reported as closed.
+    for (const inbox of [undefined, { open: "yes" as unknown as boolean }, { open: 1 as unknown as boolean }]) {
+      const unknown = keyed(buildPrivacySummary(input({ inbox })));
+      expect(unknown["can-leave.inbox"], String(inbox?.open)).toMatchObject({ group: "can-leave", tag: "optional", key: "leaves.inbox.unknown", screen: "connections" });
+      expect(unknown["can-leave.inbox"]!.setting).toBeUndefined();
+      const line = privacySummaryLine(unknown["can-leave.inbox"]!, "en");
+      expect(line).toContain("was not checked here");
+      expect(line).toContain("If it is open, a task you leave there goes through your tunnel to that agent");
+      expect(line).toContain("Check Connections to see whether it is open");
+      expect(line).not.toContain("is closed");
+    }
+    const unknown = keyed(buildPrivacySummary(input()));
+    expect(privacySummaryLine(unknown["can-leave.inbox"]!, "ko")).toContain("여기서 확인하지 않았습니다");
+    expect(privacySummaryLine(unknown["can-leave.inbox"]!, "ja")).toContain("ここでは確認していません");
 
-    // Open: a task left for Pickle or Muse leaves through the tunnel and is recorded in the sent list.
+    // Explicit false: closed, Local.
+    const closed = keyed(buildPrivacySummary(input({ inbox: { open: false } })));
+    expect(closed["can-leave.inbox"]).toMatchObject({ group: "can-leave", tag: "local", key: "leaves.inbox.closed", screen: "connections" });
+    expect(privacySummaryLine(closed["can-leave.inbox"]!, "en")).toBe("The inbox for cloud agents is closed: no task goes out through it.");
+
+    // Explicit true: open, Leaves, a task leaves through the tunnel and is recorded in the sent list.
     const open = keyed(buildPrivacySummary(input({ inbox: { open: true } })));
     expect(open["can-leave.inbox"]).toMatchObject({ group: "can-leave", tag: "leaves", key: "leaves.inbox.open", screen: "connections" });
     expect(open["can-leave.inbox"]!.setting).toBeUndefined();
@@ -300,8 +312,7 @@ describe("privacy at a glance", () => {
     expect(privacySummaryLine(open["can-leave.inbox"]!, "ko")).toContain("클라우드 에이전트 작업함이 열려 있습니다");
     expect(privacySummaryLine(open["can-leave.inbox"]!, "ja")).toContain("クラウドエージェント用の受信箱が開いています");
     expect(privacySummaryMarkdown(buildPrivacySummary(input({ inbox: { open: true } })), "en")).toContain("- **Leaves** — The inbox for cloud agents is open");
-    // A stray value does not open it.
-    expect(keyed(buildPrivacySummary(input({ inbox: { open: "yes" as unknown as boolean } })))["can-leave.inbox"]!.key).toBe("leaves.inbox.closed");
+    expect(privacySummaryMarkdown(buildPrivacySummary(input()), "en")).toContain("- **Optional** — The inbox for cloud agents (such as Pickle or Muse) was not checked here");
   });
 
   it("keeps the inbound MCP server and the outgoing MCP tool servers apart", () => {
