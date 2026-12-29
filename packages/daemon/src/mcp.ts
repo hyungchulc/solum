@@ -316,7 +316,10 @@ async function callTool(params: Input, ctx: SolumContext, transport: McpTranspor
   try {
     const args = asObject(params.arguments ?? {}, "arguments");
     await ctx.followSettings();
+    // The settings pass can wait on connected folders; the user may have switched agents off meanwhile.
+    assertSwitchedOn(ctx, transport);
     const output = await TOOLS[name]!.run(args, ctx, `mcp_${transport}`);
+    assertSwitchedOn(ctx, transport);
     return { content: [{ type: "text", text: JSON.stringify(output, null, 2) }], structuredContent: output, isError: false };
   } catch (error) {
     if (error instanceof RpcError) throw error;
