@@ -349,9 +349,56 @@ export interface AskOptions extends Omit<CallOptions, "check"> {
   once?: boolean;
 }
 
+/** A local CLI's help contract is checked only on an explicit model/sign-in request.
+ * Do not send a prompt, create a prompt file, or relax the safety flags to make an
+ * incompatible Grok build work. Help is compatibility evidence, not a proof of isolation.
+ */
+async function grokHelp(path: string, signal?: AbortSignal): Promise<string | null> {
+  const timeout = AbortSignal.timeout(3_000);
+  const combined = signal ? AbortSignal.any([signal, timeout]) : timeout;
+  if (combined.aborted) return null;
+  return new Promise((resolve) => {
+    const child = spawn(path, ["--help"], {
+      cwd: tmpdir(), signal: combined, killSignal: "SIGKILL", stdio: ["ignore", "pipe", "ignore"], windowsHide: true,
+      env: { ...process.env, GROK_MEMORY: "0" },
+    });
+    let stdout = "", oversized = false;
+    child.stdout.setEncoding("utf8").on("data", (chunk: string) => {
+      if (oversized) return;
+      if (stdout.length + chunk.length > 64 * 1024) { oversized = true; child.kill("SIGKILL"); return; }
+      stdout += chunk;
+    });
+    child.on("error", () => resolve(null));
+    child.on("close", (code) => resolve(code === 0 && !oversized && !combined.aborted ? stdout : null));
+  });
+}
+
+function grokHasOption(help: string, option: string): boolean {
+  // Only an option's own declaration, not an example or prose mention.
+  return help.split(/\r?\n/).some((line) => {
+    const declared = line.trimStart().match(/^(?:-[a-zA-Z],\s+)?(--[a-zA-Z0-9-]+)(?:\s|$)/)?.[1];
+    return declared === option;
+  });
+}
+function grokCanRun(help: string): boolean {
+  return ["--no-auto-update", "--no-memory", "--prompt-file", "--output-format", "--verbatim",
+    "--tools", "--disallowed-tools", "--no-subagents", "--no-plan", "--disable-web-search",
+    "--max-turns", "--sandbox", "--permission-mode"].every((flag) => grokHasOption(help, flag));
+}
+function grokHasWhoami(help: string): boolean {
+  const commands = help.split(/\r?\nCommands:\s*\r?\n/)[1];
+  return !!commands?.split(/\r?\n\s*Options:/)[0]?.split(/\r?\n/).some((line) => /^  whoami(?:\s|$)/.test(line));
+}
+
 async function runCli(id: string, provider: CliProvider, request: ModelRequest, signal: AbortSignal, check: () => void, once: CliProvider["once"]): Promise<ModelAnswer> {
   const path = await findExecutable(id);
   if (!path) throw told(ModelError, "The {command} command was not found on PATH.", { command: id });
+  if (id === "grok") {
+    const help = await grokHelp(path, signal);
+    if (!help || !grokCanRun(help)) {
+      throw new ModelError("This Grok CLI version does not advertise all required no-tools, no-memory and no-update controls. Solum did not send your request.");
+    }
+  }
   const cwd = await mkdtemp(join(tmpdir(), "solum-model-"));
   let limits: LimitReading[] | undefined, began = new Date(), stdout = "";
   try {
@@ -586,10 +633,17 @@ export async function checkSignIn(modelId: string, { signal, timeoutMs = 15_000 
   const path = await findExecutable(modelId);
   if (!path) return { signedIn: null, note: `The ${modelId} command was not found on PATH.` };
   const timeout = AbortSignal.timeout(timeoutMs);
+  const combined = signal ? AbortSignal.any([signal, timeout]) : timeout;
+  if (modelId === "grok") {
+    const help = await grokHelp(path, combined);
+    if (!help || !grokHasWhoami(help)) {
+      return { signedIn: null, note: "This Grok CLI version does not advertise a read-only account status command. Solum did not start sign-in." };
+    }
+  }
   const { code, stdout } = await new Promise<{ code: number | null; stdout: string }>((resolve) => {
     const child = spawn(path, signInStatus, {
-      cwd: tmpdir(), signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
-      stdio: signedIn ? ["ignore", "pipe", "ignore"] : "ignore", windowsHide: true, env: { ...env, ...process.env },
+      cwd: tmpdir(), signal: combined,
+      stdio: signedIn ? ["ignore", "pipe", "ignore"] : "ignore", windowsHide: true, env: { ...env, ...process.env, ...(modelId === "grok" && { GROK_MEMORY: "0" }) },
     });
     let stdout = "";
     child.stdout?.setEncoding("utf8").on("data", (chunk: string) => { stdout = (stdout + chunk).slice(0, 4000); });
