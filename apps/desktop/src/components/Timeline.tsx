@@ -1,5 +1,4 @@
-import {TimelineSearch} from './TimelineSearch'
-import type {HomeSearchInput} from '../homeSearchIntent'
+import {TimelineConversation} from './TimelineConversation'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent } from 'react'
 import { Bookmark, ChevronLeft, ChevronRight, X } from 'lucide-react'
 import {
@@ -129,7 +128,7 @@ function Said({ frame }: { frame: TimelineFrame }) {
 }
 
 /** Everything that was captured, over the whole window. It is loaded in parts, and only while this is open. */
-export function Timeline({ shortcut, close, openRecord, localShortcut=false, nativeOverlay=false, workspaceKey, initialSearch, onSearchHandoff }: { shortcut: string; close: () => void; openRecord?: (id: string) => void; localShortcut?: boolean; nativeOverlay?:boolean; workspaceKey?:string;initialSearch?:HomeSearchInput;onSearchHandoff?:(value:HomeSearchInput)=>void|Promise<void> }) {
+export function Timeline({ shortcut, close, openRecord, localShortcut=false, nativeOverlay=false, workspaceKey, onExpandHome }: { shortcut: string; close: () => void; openRecord?: (id: string) => void; localShortcut?: boolean; nativeOverlay?:boolean; workspaceKey?:string;onExpandHome?:()=>void|Promise<void> }) {
   const { t, locale } = useI18n()
   const api = useApi()
   const [thumbnail] = useState(() => createThumbnails(api))
@@ -144,6 +143,8 @@ export function Timeline({ shortcut, close, openRecord, localShortcut=false, nat
   /** `adding` is the part that is being loaded at an end. Going somewhere else forgets it. */
   const asked = useRef(0), adding = useRef<object>(undefined), open = useRef(true)
   const drag = useRef<{ x: number; far: number } | undefined>(undefined)
+  const beforeClose=useRef<(()=>Promise<boolean>)|undefined>(undefined)
+  const tryClose=()=>{const guard=beforeClose.current;if(!guard)close();else void guard().then(ok=>{if(ok)close()})}
 
   useLayoutEffect(() => {
     const element = dialog.current!
@@ -234,7 +235,7 @@ export function Timeline({ shortcut, close, openRecord, localShortcut=false, nat
       const target=event.target
       if(event.ctrlKey||event.metaKey)return
       if(nativeOverlay && target instanceof Element && !element.contains(target)
-        && target.closest('[data-timeline-search],.timeline-tools,.timeline-said,.timeline-screen .timeline-text,[role="alert"],button,input,textarea,select,[contenteditable]'))return
+        && target.closest('[data-timeline-conversation],.timeline-tools,.timeline-said,.timeline-screen .timeline-text,[role="alert"],button,input,textarea,select,[contenteditable]'))return
       event.preventDefault()
       const delta = Math.abs(event.deltaX) > Math.abs(event.deltaY) ? event.deltaX : event.deltaY
       setMoving(true)
@@ -275,8 +276,8 @@ export function Timeline({ shortcut, close, openRecord, localShortcut=false, nat
   const onKeyDown = (event: KeyboardEvent) => {
     if (isImeEvent(event)) return
     // Not for Settings or anything else behind this.
-    if (pressed(event, 'close') || (localShortcut && matchesShortcut(event.nativeEvent,shortcut,isApplePlatform()))) { event.preventDefault(); event.stopPropagation(); if(!event.repeat)close(); return }
-    if (event.metaKey || event.ctrlKey || event.altKey || (event.target as HTMLElement).closest('input,[data-timeline-search]') || !current) return
+    if (pressed(event, 'close') || (localShortcut && matchesShortcut(event.nativeEvent,shortcut,isApplePlatform()))) { event.preventDefault(); event.stopPropagation(); if(!event.repeat)tryClose(); return }
+    if (event.metaKey || event.ctrlKey || event.altKey || (event.target as HTMLElement).closest('input,[data-timeline-conversation]') || !current) return
     const acts = {
       older: () => select(at => at - 1), newer: () => select(at => at + 1), jumpBack: () => jump(-JUMP_MS), jumpOn: () => jump(JUMP_MS),
       oldest: () => goTo(0, () => ({ index: 0 })), newest: goToNewest,
@@ -293,7 +294,7 @@ export function Timeline({ shortcut, close, openRecord, localShortcut=false, nat
   }
   const appName = (frame: Pick<TimelineFrame, 'app'>) => frame.app || t('Unknown app')
 
-  return <dialog ref={dialog} className="timeline" aria-label={t('Timeline')} onKeyDown={onKeyDown} onCancel={event => { event.preventDefault(); close() }}>
+  return <dialog ref={dialog} className="timeline" aria-label={t('Timeline')} onKeyDown={onKeyDown} onCancel={event => { event.preventDefault(); tryClose() }}>
     <div className="timeline-header">
       <h2>{t('Timeline')}</h2>
       {current && <time dateTime={new Date(current.at).toISOString()}>{full.format(current.at)}</time>}
@@ -302,13 +303,13 @@ export function Timeline({ shortcut, close, openRecord, localShortcut=false, nat
         <button type="button" className="btn" onClick={() => jump(-JUMP_MS)} aria-disabled={!current} title={t('30 seconds back') + ' (⇧←)'}><ChevronLeft/>{t('30 s')}</button>
         <button type="button" className="btn" onClick={() => jump(JUMP_MS)} aria-disabled={!current} title={t('30 seconds on') + ' (⇧→)'}>{t('30 s')}<ChevronRight/></button>
         <button type="button" className="btn" onClick={goToNewest}>{t('Newest')}</button>
-        <button type="button" className="icon" data-timeline-close aria-label={t('Close')} title={t('Close') + ' (Esc)'} onClick={close}><X/></button>
+        <button type="button" className="icon" data-timeline-close aria-label={t('Close')} title={t('Close') + ' (Esc)'} onClick={tryClose}><X/></button>
       </span>
     </div>
     <p className="timeline-note" role="status">{note}</p>
     {!!problem && <div className="refresh-error" role="alert"><span>{t('The timeline could not be loaded.')} {errorMessage(problem.error)}</span><button type="button" className="btn" onClick={problem.again}>{t('Retry')}</button></div>}
     <div className="timeline-stage">
-      {workspaceKey&&onSearchHandoff&&<TimelineSearch workspaceKey={workspaceKey} initial={initialSearch} onHandoff={onSearchHandoff} onCapture={hit=>goTo(Date.parse(hit.at),all=>({index:all.findIndex(frame=>frame.id===hit.recordId)>=0?all.findIndex(frame=>frame.id===hit.recordId):nearestFrame(all,Date.parse(hit.at))}))}/>}
+
       <div className="timeline-image-stage">
       {current ? <figure>
           <div className="timeline-screen"><CurrentFramePicture frame={current}/></div>
@@ -319,6 +320,7 @@ export function Timeline({ shortcut, close, openRecord, localShortcut=false, nat
         : place ? <div className="timeline-empty"><h3>{t('Nothing is captured yet')}</h3><p>{t('What Solum captures from the screen, or takes over from Reprise, appears here in the order of its time.')}</p></div>
         : !problem && <p role="status">{t('Loading the timeline…')}</p>}
       </div>
+      {workspaceKey&&onExpandHome&&<TimelineConversation workspaceKey={workspaceKey} onExpandHome={onExpandHome} nativeOverlay={nativeOverlay} beforeClose={beforeClose}/>}
     </div>
     <div ref={strip} className="timeline-strip" data-moving={moving || undefined} role="slider" tabIndex={frames.length?0:-1} aria-disabled={!frames.length} aria-label={t('Captured moments')} aria-valuemin={0} aria-valuemax={Math.max(0, frames.length - 1)} aria-valuenow={index}
       aria-valuetext={current ? full.format(current.at) + ', ' + appName(current) + ', ' + current.title : ''}

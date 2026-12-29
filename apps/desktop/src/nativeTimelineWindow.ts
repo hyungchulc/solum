@@ -1,14 +1,9 @@
-import type {HomeSearchInput} from './homeSearchIntent'
 import { usesManagedDaemon } from './daemonConnection'
 export const isNativeTimelineWindow=()=>usesManagedDaemon() && new URLSearchParams(location.search).get('timeline')==='window'
-export type TimelineTransfer=Pick<HomeSearchInput,"query"|"filters"|"selected"|"scrollTop"> & {workspaceKey:string;sessionId:string}
-export function timelineTransfer(workspaceKey:string,input?:HomeSearchInput):TimelineTransfer|undefined {
-  return input?.sessionId?{workspaceKey,sessionId:input.sessionId,query:input.query,filters:input.filters,selected:input.selected,scrollTop:input.scrollTop}:undefined
-}
 export const nativeTimelineWindow={
-  open:async(initialSearch?:TimelineTransfer)=>{const {invoke}=await import('@tauri-apps/api/core');await invoke('open_timeline_overlay',{initialSearch})},
-  takeSearch:async()=>{const {invoke}=await import('@tauri-apps/api/core');return invoke<TimelineTransfer|null>('take_timeline_search')},
-  handoff:async(transfer:TimelineTransfer)=>{const {invoke}=await import('@tauri-apps/api/core');await invoke('handoff_timeline_search',{transfer})},
+  open:async()=>{const {invoke}=await import('@tauri-apps/api/core');await invoke('open_timeline_overlay')},
+  expandHome:async(workspaceKey:string)=>{const {invoke}=await import('@tauri-apps/api/core');await invoke('expand_timeline_home',{workspaceKey})},
+  finishClose:async(ticket:number,flushed:boolean)=>{const {invoke}=await import('@tauri-apps/api/core');await invoke('finish_timeline_close',{ticket,flushed})},
   ready:async(theme:'light'|'dark')=>{const {invoke}=await import('@tauri-apps/api/core');await invoke('ready_timeline_overlay',{theme})},
   close:async()=>{const {invoke}=await import('@tauri-apps/api/core');await invoke('close_timeline_overlay')},
 }

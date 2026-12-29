@@ -527,52 +527,98 @@ pub struct NativeRequest {
     confirmed: Option<bool>,
 }
 // A distinct timeline webview receives only minimal context and capture history.
-fn timeline_request(request: &NativeRequest) -> bool {
-    if request.path == "/api/search/session" && request.method == "POST" {
-        let Some(workspace) = request
-            .workspace
-            .as_deref()
-            .filter(|w| transport::valid_workspace(w))
-        else {
-            return false;
-        };
-        let Some(body) = request.body.as_deref().filter(|b| b.len() <= 8192) else {
-            return false;
-        };
-        let Ok(serde_json::Value::Object(fields)) = serde_json::from_str(body) else {
-            return false;
-        };
-        return request.confirmed == Some(true)
-            && fields.get("workspaceKey").and_then(|v| v.as_str()) == Some(workspace)
-            && fields
-                .get("query")
-                .and_then(|v| v.as_str())
-                .is_some_and(|v| !v.trim().is_empty() && v.len() <= 4096)
-            && fields.iter().all(|(k, v)| match k.as_str() {
-                "workspaceKey" | "query" => v.is_string(),
-                "type" | "app" | "since" | "until" | "memoryInstance" => {
-                    v.as_str().is_some_and(|s| s.len() <= 1024)
-                }
-                "includeMemory" => v.is_boolean(),
-                _ => false,
-            });
+fn canonical_timeline_request(request: &NativeRequest) -> bool {
+    let Some(_workspace) = request
+        .workspace
+        .as_deref()
+        .filter(|w| transport::valid_workspace(w))
+    else {
+        return false;
+    };
+    if request.confirmed != Some(true) || !transport::valid_api_path(&request.path) {
+        return false;
     }
-    if let Some(path) = request.path.strip_prefix("/api/search/session/") {
-        let Some(workspace) = request
-            .workspace
-            .as_deref()
-            .filter(|w| transport::valid_workspace(w))
-        else {
-            return false;
-        };
-        let Some((id, query)) = path.split_once('?') else {
-            return false;
-        };
-        return request.method == "GET"
-            && request.body.is_none()
-            && request.confirmed == Some(true)
-            && transport::valid_request_id(id)
-            && query == format!("workspace={workspace}");
+    let call = request
+        .path
+        .strip_prefix("/api/home/calls/")
+        .filter(|id| transport::valid_request_id(id));
+    if request.path == "/api/home/conversation" {
+        return request.method == "GET" && request.body.is_none();
+    }
+    if call.is_some() && request.method == "DELETE" {
+        return request.body.is_none();
+    }
+    let Some(body) = request.body.as_deref().filter(|b| b.len() <= 128 * 1024) else {
+        return false;
+    };
+    let Ok(serde_json::Value::Object(fields)) = serde_json::from_str(body) else {
+        return false;
+    };
+    let revision = || {
+        fields
+            .get("expectedRevision")
+            .and_then(|v| v.as_u64())
+            .is_some_and(|n| n <= 9_007_199_254_740_991)
+    };
+    let text = |key: &str, max: usize| {
+        fields
+            .get(key)
+            .and_then(|v| v.as_str())
+            .is_some_and(|s| s.len() <= max)
+    };
+    let ids = |key: &str| {
+        fields
+            .get(key)
+            .and_then(|v| v.as_array())
+            .is_some_and(|items| {
+                items.len() <= 64
+                    && items
+                        .iter()
+                        .all(|v| v.as_str().is_some_and(transport::valid_request_id))
+            })
+    };
+    let boolean = |key: &str| fields.get(key).is_some_and(|v| v.is_boolean());
+    let optional = |key: &str, checked: bool| !fields.contains_key(key) || checked;
+    match (request.method.as_str(), request.path.as_str()) {
+        ("PATCH", "/api/home/draft") => {
+            revision()
+                && text("value", 64 * 1024)
+                && boolean("onDevice")
+                && optional("attachmentIds", ids("attachmentIds"))
+                && fields.keys().all(|k| {
+                    matches!(
+                        k.as_str(),
+                        "value" | "onDevice" | "attachmentIds" | "expectedRevision"
+                    )
+                })
+        }
+        ("POST", "/api/home/ask") => {
+            revision() && text("message",64*1024) && fields["message"].as_str().is_some_and(|s|!s.trim().is_empty())
+            && ids("attachmentIds") && optional("onDevice",boolean("onDevice")) && optional("modelId",text("modelId",256))
+            // The compact composer offers no extra web/tool grant or arbitrary source ID.
+            && fields.keys().all(|k|matches!(k.as_str(),"message"|"attachmentIds"|"onDevice"|"modelId"|"expectedRevision"))
+        }
+        ("POST", "/api/home/cancel") => {
+            fields.len() == 1
+                && fields
+                    .get("id")
+                    .and_then(|v| v.as_str())
+                    .is_some_and(transport::valid_request_id)
+        }
+        ("POST", _) if call.is_some() => {
+            boolean("approved")
+                && optional("always", boolean("always"))
+                && optional("warned", boolean("warned"))
+                && fields
+                    .keys()
+                    .all(|k| matches!(k.as_str(), "approved" | "always" | "warned"))
+        }
+        _ => false,
+    }
+}
+fn timeline_request(request: &NativeRequest) -> bool {
+    if request.path.starts_with("/api/home/") {
+        return canonical_timeline_request(request);
     }
     if request.method != "GET"
         || request.body.is_some()
@@ -595,6 +641,22 @@ fn timeline_request(request: &NativeRequest) -> bool {
         return request.path == path && transport::valid_request_id(id);
     }
     false
+}
+fn timeline_phase_allows(
+    request: &NativeRequest,
+    visible: bool,
+    preparing: bool,
+    closing: bool,
+) -> bool {
+    if closing {
+        // Only the same protected generation's reads and final revisioned
+        // draft flush. No model submission, approval, cancel or reset.
+        request.method == "GET" || request.method == "PATCH" && request.path == "/api/home/draft"
+    } else if preparing || !visible {
+        preparing && request.method == "GET"
+    } else {
+        true
+    }
 }
 pub fn timeline_ready(app: &tauri::AppHandle) -> bool {
     app.try_state::<ManagedDaemonHost>()
@@ -696,9 +758,12 @@ pub async fn managed_daemon_request(
     if !trusted_window(&window)
         || !transport::valid_request_id(&request.request_id)
         || (window.label() == crate::native_timeline::LABEL
-            && ((!window.is_visible().unwrap_or(false)
-                && !crate::native_timeline::preparing(&window))
-                || !timeline_request(&request)))
+            && (!timeline_phase_allows(
+                &request,
+                window.is_visible().unwrap_or(false),
+                crate::native_timeline::preparing(&window),
+                crate::native_timeline::closing(&window),
+            ) || !timeline_request(&request)))
     {
         return Err("Invalid native caller or request.".into());
     }
@@ -1171,32 +1236,78 @@ mod tests {
 mod timeline_scope_tests {
     use super::*;
     #[test]
-    fn timeline_search_is_exact_workspace_bound_and_ephemeral() {
+    fn timeline_canonical_routes_are_exact_workspace_confirmed_and_bounded() {
         let mut request = NativeRequest {
             request_id: "fixture".into(),
-            method: "POST".into(),
-            path: "/api/search/session".into(),
-            body: Some(r#"{"workspaceKey":"fixture","query":"invented"}"#.into()),
+            method: "GET".into(),
+            path: "/api/home/conversation".into(),
+            body: None,
             workspace: Some("fixture".into()),
             confirmed: Some(true),
         };
         assert!(timeline_request(&request));
-        request.body = Some(r#"{"workspaceKey":"other","query":"invented"}"#.into());
+        request.confirmed = None;
         assert!(!timeline_request(&request));
-        request.body =
-            Some(r#"{"workspaceKey":"fixture","query":"invented","modelId":"dummy"}"#.into());
+        request.confirmed = Some(true);
+        request.workspace = None;
         assert!(!timeline_request(&request));
-        request.method = "GET".into();
-        request.body = None;
-        request.path =
-            "/api/search/session/12345678-1234-4234-8234-123456789abc?workspace=fixture".into();
+        request.workspace = Some("fixture".into());
+        request.path = "/api/home/conversation?other=1".into();
+        assert!(!timeline_request(&request));
+        request.method = "PATCH".into();
+        request.path = "/api/home/draft".into();
+        request.body = Some(
+            r#"{"value":"fixture","onDevice":true,"attachmentIds":[],"expectedRevision":0}"#.into(),
+        );
         assert!(timeline_request(&request));
-        request.path.push_str("&other=ignored");
+        request.body = Some(
+            r#"{"value":"fixture","onDevice":true,"expectedRevision":0,"workspaceKey":"other"}"#
+                .into(),
+        );
         assert!(!timeline_request(&request));
-        request.path =
-            "/api/search/session/12345678-1234-4234-8234-123456789abc/remember?workspace=fixture"
-                .into();
+        request.method = "POST".into();
+        request.path = "/api/home/ask".into();
+        request.body = Some(
+            r#"{"message":"fixture","onDevice":true,"attachmentIds":[],"expectedRevision":1}"#
+                .into(),
+        );
+        assert!(timeline_request(&request));
+        request.body=Some(r#"{"message":"fixture","onDevice":true,"attachmentIds":[],"expectedRevision":1,"conversationId":"wrong"}"#.into());
         assert!(!timeline_request(&request));
+        request.path = "/api/home/reset".into();
+        assert!(!timeline_request(&request));
+        request.path = "/api/chat".into();
+        assert!(!timeline_request(&request));
+        request.path = "/api/search/session".into();
+        assert!(!timeline_request(&request));
+        request.path = "/api/home/calls/12345678-1234-4234-8234-123456789abc".into();
+        request.body = Some(r#"{"approved":true}"#.into());
+        assert!(timeline_request(&request));
+        request.method = "DELETE".into();
+        request.body = None;
+        assert!(timeline_request(&request));
+        request.path.push_str("/other");
+        assert!(!timeline_request(&request));
+    }
+    #[test]
+    fn closing_overlay_cannot_send_or_decide_even_if_hide_is_in_flight() {
+        let mut request = NativeRequest {
+            request_id: "fixture".into(),
+            method: "POST".into(),
+            path: "/api/home/ask".into(),
+            body: None,
+            workspace: Some("fixture".into()),
+            confirmed: Some(true),
+        };
+        assert!(!timeline_phase_allows(&request, true, false, true));
+        assert!(!timeline_phase_allows(&request, false, true, false));
+        assert!(timeline_phase_allows(&request, true, false, false));
+        request.path = "/api/home/calls/12345678-1234-4234-8234-123456789abc".into();
+        assert!(!timeline_phase_allows(&request, false, false, true));
+        request.method = "PATCH".into();
+        request.path = "/api/home/draft".into();
+        assert!(timeline_phase_allows(&request, false, false, true));
+        assert!(!timeline_phase_allows(&request, false, true, false));
     }
     #[test]
     fn timeline_has_only_history_reads() {

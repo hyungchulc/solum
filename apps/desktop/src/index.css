@@ -968,3 +968,16 @@ dialog.setup-dialog .setup-frame { height:100%; width:100%; }
 .timeline-lookup-filters { padding: 0 6px 4px; }
 .timeline-lookup-filters > div { display:flex; flex-wrap:wrap;gap:6px; }
 .timeline-lookup-filters label { display:grid; gap:2px; }
+
+/* The same assistant conversation beside the historical capture, not another chat. */
+.timeline-stage:has(.timeline-conversation) { grid-template-columns:minmax(0,1fr) minmax(270px,min(38vw,480px)); grid-template-rows:minmax(0,1fr); place-items:stretch;gap:12px; }
+.timeline-conversation { display:flex; flex-direction:column; min-height:0; min-width:0; overflow:hidden; border:1px solid var(--separator);border-radius:var(--radius-control);background:var(--surface-toolbar); }
+.timeline-conversation-header { display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px;border-bottom:1px solid var(--separator);flex:none; }
+.timeline-conversation-log { flex:1; min-height:0; overflow:auto;overscroll-behavior:none;display:flex;flex-direction:column;gap:8px;padding:8px;overflow-wrap:anywhere; }
+.timeline-conversation-turn { display:grid;gap:4px;flex:none; }
+.timeline-conversation-compose { display:grid;gap:6px;flex:none; max-height:55%;overflow:auto;overscroll-behavior:none; padding:8px;border-top:1px solid var(--separator); }
+.timeline-conversation-compose textarea { width:100%; resize:vertical; min-height:44px;max-height:120px; }
+.timeline-conversation-compose .actions { display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:6px; }
+@media(max-width:760px) {
+  .timeline-stage:has(.timeline-conversation) { grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr) minmax(0,1fr); }
+}
