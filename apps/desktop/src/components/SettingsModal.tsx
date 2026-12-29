@@ -103,8 +103,8 @@ function NativeNoticeSetting() {
 }
 type Option = { value: string; label: string }
 
-export function SettingsModal({ data, nativeCaptureStatus='inactive', nativeCaptureEnabled=false, nativeCapturePreferenceFailed=false, onNativeCaptureEnabled, initialTab = 'general', close, onSettings, onData = async () => {}, openSent, help = () => {} }: {
-  data: Bootstrap; initialTab?: SettingsSection; nativeCaptureStatus?: NativeCaptureStatus; nativeCaptureEnabled?:boolean; nativeCapturePreferenceFailed?:boolean; onNativeCaptureEnabled?:(value:boolean)=>void; close: () => void; onSettings: (settings: SolumSettings) => void
+export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTimelineEnabled=false, nativeTimelinePreferenceFailed=false, onNativeTimelineEnabled, nativeCaptureStatus='inactive', nativeCaptureEnabled=false, nativeCapturePreferenceFailed=false, onNativeCaptureEnabled, initialTab = 'general', close, onSettings, onData = async () => {}, openSent, help = () => {} }: {
+  data: Bootstrap; nativeTimelineStatus?:NativeCaptureStatus; nativeTimelineEnabled?:boolean; nativeTimelinePreferenceFailed?:boolean; onNativeTimelineEnabled?:(value:boolean)=>void; initialTab?: SettingsSection; nativeCaptureStatus?: NativeCaptureStatus; nativeCaptureEnabled?:boolean; nativeCapturePreferenceFailed?:boolean; onNativeCaptureEnabled?:(value:boolean)=>void; close: () => void; onSettings: (settings: SolumSettings) => void
   /** Shows the log of what was sent. */
   openSent?: () => void
   /** Records were removed. */
@@ -191,10 +191,16 @@ export function SettingsModal({ data, nativeCaptureStatus='inactive', nativeCapt
           {field('general', 'launchAtLogin', 'Launch at login')}
         </Group>
         <Group title={t('Shortcuts')}>
-          <Row label={t('Timeline shortcut')} id="settings-general-globalShortcut" hint={t('Opens and closes the timeline of what was captured, while Solum is in front.')}>
+          <Row label={t('Timeline shortcut')} id="settings-general-globalShortcut" hint={t(nativeTimelineStatus==='active'?'Brings Solum forward and opens or closes its timeline.':nativeTimelineStatus==='checking'?'Checking whether the global shortcut is available…':'Opens and closes the timeline of what was captured, while Solum is in front.')}>
             <ShortcutRecorder id="settings-general-globalShortcut" label={t('Timeline shortcut')} value={settings.general.globalShortcut} disabled={busy}
               onSave={shortcut => change('general', 'globalShortcut', shortcut)}/>
           </Row>
+          {isNativeQuickCapture()&&onNativeTimelineEnabled&&<Row label={t('Global timeline on this device')} id="native-timeline" hint={t('Off by default. This can override shortcuts in other apps and bring the timeline into view.')}>
+            <button id="native-timeline" type="button" role="switch" className="mac-switch" aria-label={t('Global timeline on this device')} aria-checked={nativeTimelineEnabled} disabled={nativeTimelineStatus==='checking'} onClick={()=>onNativeTimelineEnabled(!nativeTimelineEnabled)}><span/></button>
+            {nativeTimelinePreferenceFailed&&<span role="alert" className="muted">{t('The device preference could not be saved. Global timeline is off for this session.')}</span>}
+            {nativeTimelineStatus==='release_failed'&&<span role="alert" className="muted">{t('The previous shortcut could not be released. Quit Solum to release it.')}</span>}
+            {nativeTimelineStatus==='fallback'&&nativeTimelineEnabled&&<span role="status" className="muted">{t('The global shortcut is unavailable. The shortcut still works in Solum.')}</span>}
+          </Row>}
           <Row label={t('Quick capture shortcut')} id="settings-general-quickCaptureShortcut" hint={t(nativeCaptureStatus==='active'?'Opens quick capture from any app.':nativeCaptureStatus==='checking'?'Checking whether the global shortcut is available…':'Opens a small window for a note or a task, while Solum is in front.')}>
             <ShortcutRecorder id="settings-general-quickCaptureShortcut" label={t('Quick capture shortcut')} value={settings.general.quickCaptureShortcut} disabled={busy}
               onSave={shortcut => change('general', 'quickCaptureShortcut', shortcut)}/>
@@ -258,6 +264,9 @@ export function SettingsModal({ data, nativeCaptureStatus='inactive', nativeCapt
             }}>{direction === -1 ? <ArrowUp/> : <ArrowDown/>}</button>)}</li>)}
           </ol></div>
         </Group>
+        <Group title={t('Warnings before a limit')} hint={t('Once for each window, when a program reports with an answer that this much of its limit is used. Codex does not report that.')}>
+          {field('models','limitWarnings','Warn me before a limit')}{field('models','limitWarningPct','Warn at (%)')}
+        </Group>
         <Group title={t('Soft limits for Auto')} hint={t('Tokens in and out in a budget period, as Solum counts them. This is not the quota of the provider and no hard cap: only finished requests count, so a large one or several at once can go past it. Auto then passes over the model until the period starts over. A model that you pick yourself is always asked. 0 means no limit.')}>
           {limited.map(({value:model,label}) => <Row key={model} id={`token-limit-${model}`} label={label}><ValueInput id={`token-limit-${model}`} label={t('Soft limit for {model}, in tokens a month',{model:label})} value={settings.models.tokenLimits[model]??0}
             min={SETTING_RANGES['models.tokenLimits'][0]} max={SETTING_RANGES['models.tokenLimits'][1]} onChange={tokens=>change('models','tokenLimits',{[model]:tokens as number})}/></Row>)}
@@ -307,6 +316,9 @@ export function SettingsModal({ data, nativeCaptureStatus='inactive', nativeCapt
         </Group>
         <Group title={t('Capture exclusions')} hint={t('Exclusions apply before ingestion and take effect immediately.')}>
           {([['excludeApps','Excluded Apps'],['excludeNotificationApps','Excluded Notification Apps'],['excludeNotificationKeywords','Excluded Notification Keywords']] as const).map(([key,label]) => <PillList key={key} label={t(label)} items={settings.privacy[key]} onChange={value => change('privacy',key,value)}/>)}
+        </Group>
+        <Group title={t('Extensions')} hint={t('When you search for a server under Connections, your words go to the MCP Registry, and the name of a package goes to npm. Nothing else is sent there, and nothing at all while you do not search.')}>
+          <Row label={t('MCP Registry and npm')}><StatusPill>{t('Only when you search')}</StatusPill></Row>
         </Group>
         <Group title={t('Problem reports')} hint={t('Solum never sends diagnostics. A report is made only when you ask for it, and you see all of it before you save or copy it.')}>
           <Row label={t('Report a problem')}><button type="button" className="btn" aria-haspopup="dialog" onClick={() => help('report')}>{t('Report a problem')}</button></Row>

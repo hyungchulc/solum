@@ -19,8 +19,9 @@ across a full app quit.
   instruction. A fresh install does not create the native hotkey manager.
 - The native manager and registrations live on the UI thread. A single
   process-wide dispatcher ignores key releases, repeated presses and
-  registrations no longer effective. The timeline adapter can extend that
-  dispatcher with its own action rather than replacing the process handler.
+  registrations no longer effective. Timeline and quick capture have separate
+  opt-ins, reservations and press generations in that same dispatcher. A
+  conflicting registration cannot take over the other action’s key.
 - Changes are serialized. The old binding is deactivated before attempting
   to release and replace it. A refusal is reported as an in-app-only
   fallback, not as an effective new global binding. If the OS refused to
@@ -75,5 +76,19 @@ content, and restore the previous binding afterwards:
 4. Repeat with native window creation/registration denied and on supported
    platform/desktop variants.
 
-Issue #65 remains open through independent native verification and shared
-timeline shortcut integration.
+## Global timeline (partial #12)
+
+The separate, off-by-default device preference in Settings registers the
+configured timeline shortcut through the same native owner. With the binding
+active, Solum brings its main window forward and toggles the existing
+in-app timeline; it does not open a second webview, start recording, or pass
+history through an OS event. The local shortcut continues to work if native
+registration is unavailable; neither action enables the other. An open
+unrelated dialog is not interrupted by the timeline event.
+
+This is not yet a dedicated full-screen window over other apps or Spaces.
+Verify physical cross-app key delivery, hold/release, opt-out/rebind and
+foreground/Space behavior in a disposable workspace before accepting that
+part of #12. Test both bindings together, including conflict and release
+refusal, without reading actual capture history. Issue #65 remains open
+through independent native verification.

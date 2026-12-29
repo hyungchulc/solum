@@ -1,0 +1,139 @@
+import { spawn, type ChildProcess } from "node:child_process";
+import { once } from "node:events";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createServer, type AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+
+let dir: string, bin: string, url: string, port: number, daemon: ChildProcess | undefined, log: string;
+
+/** The real solumd, so that it can be ended in every way. */
+async function start() {
+  log = "";
+  daemon = spawn(process.execPath, ["--no-warnings", "--import", "tsx", "src/server.ts"], {
+    cwd: join(import.meta.dirname, ".."), stdio: ["ignore", "pipe", "pipe"],
+    env: { PATH: bin, HOME: dir, USERPROFILE: dir, TMPDIR: dir, SOLUM_WORKSPACE_DIR: join(dir, "workspace"), SOLUM_PORT: String(port), OLLAMA_HOST: "127.0.0.1:1" },
+  });
+  for (const stream of [daemon.stdout!, daemon.stderr!]) stream.on("data", (part) => { log += part; });
+  await vi.waitFor(() => { if (!log.includes("listening on")) throw new Error(`solumd is not ready: ${log}`); }, { timeout: 15_000, interval: 50 });
+}
+async function end(signal: NodeJS.Signals) {
+  if (!daemon || daemon.exitCode !== null || daemon.signalCode !== null) return;
+  const gone = once(daemon, "exit");
+  daemon.kill(signal);
+  await gone;
+}
+
+beforeEach(async () => {
+  dir = mkdtempSync(join(tmpdir(), "solum-pipeline-routes-"));
+  bin = join(dir, "bin");
+  mkdirSync(bin);
+  // Waits as long as there is the file `hold`.
+  writeFileSync(join(bin, "claude"), `#!${process.execPath}
+    const fs = require("node:fs"), dir = ${JSON.stringify(bin)};
+    fs.appendFileSync(dir + "/asked", fs.readFileSync(0, "utf8") + "\\n");
+    while (fs.existsSync(dir + "/hold")) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
+    console.log(JSON.stringify({ type: "result", is_error: false, result: "PRIVATE ANSWER" }));`);
+  chmodSync(join(bin, "claude"), 0o755);
+  const free = createServer().listen(0, "127.0.0.1");
+  await once(free, "listening");
+  port = (free.address() as AddressInfo).port;
+  await new Promise((done) => free.close(done));
+  url = `http://127.0.0.1:${port}`;
+  await start();
+});
+afterEach(async () => {
+  rmSync(join(bin, "hold"), { force: true });
+  await end("SIGKILL");
+  rmSync(dir, { recursive: true, force: true });
+});
+
+async function call(method: string, route: string, body?: unknown) {
+  const response = await fetch(url + route, { method, headers: { "Content-Type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
+  return { status: response.status, data: await response.json() as any };
+}
+const NIGHTLY = "/api/scheduler/nightly_maintenance";
+const step = (kind: string, more: object = {}) => ({ kind, enabled: true, onFailure: "stop", ...more });
+const prompt = step("prompt", { prompt: { name: "Words", prompt: "One kind sentence.", modelId: "claude" } });
+const save = async (...steps: object[]) => call("PUT", `${NIGHTLY}/pipeline`, { version: (await call("GET", `${NIGHTLY}/pipeline`)).data.pipeline.version, steps });
+const asked = () => (existsSync(join(bin, "asked")) ? readFileSync(join(bin, "asked"), "utf8").trim().split("\n") : []);
+const hold = () => writeFileSync(join(bin, "hold"), "");
+
+it("shows, changes and resets the steps, and refuses what is wrong or from before", async () => {
+  const { data: { pipeline, catalog } } = await call("GET", `${NIGHTLY}/pipeline`);
+  expect(pipeline).toMatchObject({ version: 1, isDefault: true, running: null });
+  expect(catalog.map(({ kind }: { kind: string }) => kind)).toContain("forest_check");
+  expect((await call("GET", "/api/scheduler/brief/pipeline")).status).toBe(404);
+  expect((await call("PUT", "/api/scheduler/missing/pipeline", { version: 1, steps: [] })).status).toBe(404);
+  const moved = [...pipeline.steps.slice(1), pipeline.steps[0]];
+  expect((await call("PUT", `${NIGHTLY}/pipeline`, { version: 1, steps: moved })).data.pipeline).toMatchObject({ version: 2, isDefault: false });
+  expect(await call("PUT", `${NIGHTLY}/pipeline`, { version: 1, steps: [] })).toMatchObject({ status: 409, data: { text: { key: expect.stringMatching(/^Stale steps/) } } });
+  expect(await call("PUT", `${NIGHTLY}/pipeline`, { version: 2, steps: [step("propose_highlights")] })).toMatchObject({ status: 400, data: { text: { params: { step: { key: "Propose highlights" } } } } });
+  for (const body of [{ steps: [] }, { version: 2 }, { version: "x", steps: [] }, { version: 2, steps: [step("shell")] }]) expect((await call("PUT", `${NIGHTLY}/pipeline`, body)).status).toBe(400);
+  expect((await call("POST", `${NIGHTLY}/pipeline/reset`, { version: 1 })).status).toBe(409);
+  expect((await call("POST", `${NIGHTLY}/pipeline/reset`, { version: 2 })).data.pipeline).toMatchObject({ version: 3, isDefault: true });
+  expect((await call("POST", `${NIGHTLY}/stop`)).status).toBe(409);
+  // It lasts.
+  await save(step("old_trash")); await end("SIGTERM"); await start();
+  expect((await call("GET", `${NIGHTLY}/pipeline`)).data.pipeline).toMatchObject({ version: 4, steps: [{ kind: "old_trash" }] });
+}, 40_000);
+
+it("keeps the answer of a prompt with its run, where no list and no agent has it, and stops a run", async () => {
+  expect((await save(prompt, step("old_trash"))).status).toBe(200);
+  const { data: { run } } = await call("POST", `${NIGHTLY}/run`);
+  expect(run).toMatchObject({ status: "ok", steps: 2 });
+  expect((await call("GET", `${NIGHTLY}/runs/${run.id}`)).data.detail.steps[0]).toMatchObject({ log: "PRIVATE ANSWER", state: "ok" });
+  expect((await call("GET", `/api/scheduler/brief/runs/${run.id}`)).status).toBe(404);
+  const agent = await call("POST", "/mcp", { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "scheduler_list", arguments: {} } });
+  expect(agent.data.result.structuredContent.runs).toHaveLength(1);
+  for (const data of [agent.data, (await call("GET", "/api/bootstrap")).data, (await call("GET", `${NIGHTLY}/runs`)).data]) expect(JSON.stringify(data)).not.toMatch(/PRIVATE|kind sentence/);
+  expect((await call("GET", "/api/sent?usedFor=scheduled_prompt")).data.entries).toMatchObject([{ name: "claude", parts: [{ kind: "message" }] }]);
+
+  hold();
+  const running = call("POST", `${NIGHTLY}/run`);
+  await vi.waitFor(() => expect(asked()).toHaveLength(2));
+  expect((await call("GET", `${NIGHTLY}/pipeline`)).data.pipeline.running.steps).toMatchObject([{ state: "running" }, { state: "waiting" }]);
+  expect((await call("POST", `${NIGHTLY}/stop`)).data).toEqual({ stopping: true });
+  expect((await running).data.run).toMatchObject({ status: "stopped" });
+  expect((await call("GET", "/api/notices")).data.notices).toEqual([]);
+}, 40_000);
+
+it.each([["is killed", "SIGKILL", "interrupted"], ["is asked to end", "SIGTERM", "interrupted"]] as const)("says which steps were done when solumd %s in the middle, and repeats nothing", async (_, signal, state) => {
+  await save(step("retrieval_eval"), prompt, step("old_trash"));
+  hold();
+  void call("POST", `${NIGHTLY}/run`).catch(() => {});
+  await vi.waitFor(() => expect(asked()).toHaveLength(1), { timeout: 5000 });
+  await end(signal);
+  rmSync(join(bin, "hold"));
+  await start();
+  const { data: { runs } } = await call("GET", `${NIGHTLY}/runs`);
+  expect(runs).toMatchObject([{ status: "error", steps: 3, summary: expect.stringMatching(/in the middle of this run\.\nFinished steps: 1 of 3\./) }]);
+  expect((await call("GET", `${NIGHTLY}/runs/${runs[0].id}`)).data.detail.steps.map((item: { state: string }) => item.state)).toEqual(["ok", state, "not_run"]);
+  expect((await call("GET", `${NIGHTLY}/pipeline`)).data.pipeline.running).toBeNull();
+  expect((await call("GET", "/api/notices")).data.notices).toMatchObject([{ kind: "job_failed", id: `run:${runs[0].id}` }]);
+  expect(asked()).toHaveLength(1);
+}, 40_000);
+
+it("asks nobody after a restore whom the user had taken off the list by then, and refuses an editor from before it", async () => {
+  const folder = join(dir, "backups"), models = (providerPriority: string[]) => call("PATCH", "/api/settings", { models: { providerPriority } });
+  mkdirSync(folder);
+  await call("PATCH", "/api/settings", { advanced: { backupDir: folder } });
+  await models(["claude", "solum-local"]);
+  const mine = step("prompt", { prompt: { name: "Words", prompt: "One kind sentence.", modelId: "auto" } });
+  await save(mine);
+  expect((await call("POST", "/api/backups", {})).status).toBe(200);
+  await models(["solum-local"]);
+  const { data: { workspaceKey } } = await call("GET", "/api/bootstrap"), { pipeline } = (await call("GET", `${NIGHTLY}/pipeline`)).data;
+  const { data: { workspace, backups: [{ name, digest }] } } = await call("GET", "/api/backups");
+  expect((await call("POST", "/api/backups/restore", { name, digest, workspace, folder, confirm: true })).status).toBe(200);
+  await end("SIGTERM"); await start();
+
+  expect((await call("GET", "/api/backups")).data.restore).toMatchObject({ done: true, stepsOff: ["Words"] });
+  expect((await call("GET", "/api/bootstrap")).data.settings.models.providerPriority).toEqual(["claude", "solum-local"]);
+  const body = JSON.stringify({ version: pipeline.version, steps: pipeline.steps }), put = (headers: Record<string, string>) => fetch(`${url}${NIGHTLY}/pipeline`, { method: "PUT", body, headers: { "Content-Type": "application/json", ...headers } });
+  // The app says which workspace it shows. A script need not, and is stopped by the version.
+  expect([(await put({ "X-Solum-Workspace": workspaceKey })).status, (await put({})).status]).toEqual([409, 409]);
+  expect((await call("POST", `${NIGHTLY}/run`)).data.run).toMatchObject({ status: "ok", steps: 1 });
+  expect(asked()).toEqual([]);
+}, 40_000);
