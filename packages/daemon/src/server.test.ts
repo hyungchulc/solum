@@ -1937,7 +1937,7 @@ describe("MCP", () => {
     };
     const discovered = await modern("server/discover", { _meta: meta });
     expect(discovered.result).toMatchObject({
-      resultType: "complete", supportedVersions: ["2026-07-28", "2025-06-18", "2025-03-26", "2024-11-05"], capabilities,
+      resultType: "complete", supportedVersions: ["2026-07-28", "2025-06-18", "2025-03-26", "2024-11-05"], capabilities: { ...capabilities, resources: { subscribe: true, listChanged: true } },
       _meta: { "io.modelcontextprotocol/serverInfo": serverInfo }, ttlMs: 0, cacheScope: "private",
     });
     // 2026-07-28 works without initialize or a session id, on both transports.
@@ -1995,7 +1995,7 @@ describe("MCP", () => {
     const check = await checkMcpServer(endpoint);
     expect(check).toMatchObject({
       ok: true, protocolVersion: "2026-07-28", server: { name: "solum", version: "0.1.0" },
-      capabilities: { tools: { listChanged: false }, resources: { subscribe: false, listChanged: false }, prompts: { listChanged: false } }, toolsTruncated: false,
+      capabilities: { tools: { listChanged: false }, resources: { subscribe: true, listChanged: true }, prompts: { listChanged: false } }, toolsTruncated: false,
     });
     expect(check.tools?.map(({ name }) => name)).toEqual(expect.arrayContaining(["memory_search", "timeline_window"]));
   });

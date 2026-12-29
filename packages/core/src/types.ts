@@ -240,6 +240,8 @@ export interface MemoryAdapterStatus {
   problem?: string;
 }
 
+export interface PageMark { /** Of the text. */ hash: string; /** What the file had when it was read. */ stamp?: string }
+
 export interface MemoryAdapter {
   readonly kind: MemorySystemKind;
   readonly rootDir: string;
@@ -274,6 +276,11 @@ export interface MemoryAdapter {
      */
     seen?: string;
   }): Promise<MemoryProposal>;
+  /**
+   * Stands for the text of a page now, or null without the page. With the one from `before`, a page that is the same is not read again.
+   * Missing when only another program can tell, because this is asked again and again.
+   */
+  markOf?(path: string, before?: PageMark | null): Promise<PageMark | null>;
   /** Many at once, such as an import, with an error in place of each one that is refused. All of them wait for the user. */
   proposeAll(inputs: Parameters<MemoryAdapter["proposeWrite"]>[0][]): Promise<(MemoryProposal | Error)[]>;
   /** All pages without their texts. Missing when the memory does not give out its list. */
