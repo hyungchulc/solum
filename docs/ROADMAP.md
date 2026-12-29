@@ -165,3 +165,4 @@ Every feature below is tracked as a GitHub Issue grouped by milestone and delive
 1. **One feature per branch, one PR per feature.** Never push directly to `main`.
 2. **Every PR links its GitHub Issue** (`Closes #<n>`), includes verification test output, and attaches before/after screenshots for UI changes.
 3. **Independent review before merge.** A PR is merged once all active independent reviewers and its author give FINAL on the same head, the branch is verified against current `main`, and all required checks pass; a standing HOLD blocks the merge until it is resolved or withdrawn (see [`CONTRIBUTING.md`](../CONTRIBUTING.md)). Releases, tags and making the repository public are the owner's.
+4. **Packaged app gate (#327).** Desktop UI, native shell and real provider changes carry packaged-app evidence, not only green jsdom/`cargo test` CI (see [`docs/packaged-verification.md`](packaged-verification.md)).
