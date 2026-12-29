@@ -1,6 +1,7 @@
 import {
   assertExecutionAllowed, bypassCapabilityFingerprint, cliPermissionMapping, CLI_BYPASS_AUDIT_LIMITS,
-  CLI_BYPASS_TERMS_VERSION, CLI_PERMISSION_CLIS, CliPermissionStore, isCliPermissionCli, probeCliCapabilities,
+  CLI_BYPASS_AUDIT_PRUNE_LIMITS, CLI_BYPASS_TERMS_VERSION, CLI_PERMISSION_CLIS, CliPermissionStore, isCliPermissionCli,
+  probeCliCapabilities,
   type BypassConsentRecord, type BypassInvalidationReason, type CliBypassAuditEntry, type CliPermissionCli,
   type CliPermissionPreset, type CliProbeOutcome, type CliProbeRunner, type CliProbeStatus, type OneDb,
 } from "@solum/core";
@@ -9,10 +10,10 @@ import { HttpError } from "./refuse.js";
 import { InputError, optCount, optString, reqString, type Input } from "./validate.js";
 
 /**
- * The daemon's part of the CLI permission presets (#525, Slice 4): the app lists each CLI's preset, its Bypass consent
+ * The daemon's part of the CLI permission presets (#525, Slice 4–6): the app lists each CLI's preset, its Bypass consent
  * and the recent Bypass audit rows, chooses Manual or Auto, records the warning dialog's explicit Bypass consent,
- * revokes Bypass, and reads the audit log. The store and every rule are `CliPermissionStore` (Slice 3), `resolveCliPermission`
- * (Slice 1) and the capability probe (Slice 2); this module only reads and changes them for the user.
+ * revokes Bypass, and reads and prunes the audit log. The store and every rule are `CliPermissionStore` (Slice 3),
+ * `resolveCliPermission` (Slice 1) and the capability probe (Slice 2); this module only reads and changes them for the user.
  *
  * Nothing here starts a CLI, changes `providers.ts`, the Settings UI or any EN/KO/JA text. Bypass is never chosen
  * through the preset route: it needs the exact CLI version and Bypass-plan fingerprint the warning dialog showed, the
@@ -32,6 +33,8 @@ interface CliCall {
   params: string[];
   query: Input;
   body: Input;
+  /** The request has the `X-Solum-Request: 1` header of `startsPrograms`. */
+  asked: boolean;
   /** Aborts when the client goes away. */
   signal?: AbortSignal;
 }
@@ -74,6 +77,8 @@ export interface CliBypassAuditAnswer {
   entries: CliBypassAuditEntry[];
   /** The limit that was applied after clamping to `CLI_BYPASS_AUDIT_LIMITS`. */
   limit: number;
+  /** The id to pass as `before` for the next, older page. Absent on the last page. */
+  nextBefore?: number;
 }
 
 /** Every change here is the user's own, so it goes into the audit log before it is made. Fixed words only. */
@@ -126,14 +131,61 @@ export function cliPermissionStatus(ctx: SolumContext): CliPermissionStatus {
   return { clis, audit: { total, recent: store.listBypassAudit({ limit: CLI_PERMISSION_AUDIT_SUMMARY }) } };
 }
 
-/** The recent Bypass audit rows, newest first. `limit` is clamped to 1–500 (default 50); `cli` filters to one CLI. */
+/** A page cursor: the row id of the last entry of the page before, as whole digits. */
+function beforeOf(query: Input): number | undefined {
+  const raw = query.before;
+  if (raw === undefined || raw === null) return undefined;
+  if (typeof raw !== "string" || !/^\d{1,15}$/.test(raw)) throw new InputError("before must be a whole number.");
+  const value = Number(raw);
+  if (!Number.isSafeInteger(value)) throw new InputError("before must be a whole number.");
+  return value;
+}
+
+/**
+ * One page of the Bypass audit rows, newest first. `limit` is clamped to 1–500 (default 50); `cli` filters to one CLI;
+ * `before` is the `nextBefore` of the page before and the response carries `nextBefore` only when an older page
+ * exists. A row recorded while paging gets a higher id and never shifts an older page. A bad `limit`, `before` or
+ * `cli` is 400. Each entry is the whitelisted audit record only: no prompt, message, note, token or environment, and
+ * key-shaped text in `cwd` or an argument stays masked.
+ */
 export function cliBypassAudit({ ctx, query }: CliCall): CliBypassAuditAnswer {
   const requested = optCount(query, "limit");
   const limit = Math.min(CLI_BYPASS_AUDIT_LIMITS.max, Math.max(1, requested ?? CLI_BYPASS_AUDIT_LIMITS.default));
   const wanted = optString(query, "cli");
   const cli = wanted === undefined ? undefined : cliOf(wanted.trim());
-  const entries = cliPermissionsOf(ctx.db).listBypassAudit({ limit, ...(cli !== undefined && { cli }) });
-  return { entries, limit };
+  const before = beforeOf(query);
+  const page = cliPermissionsOf(ctx.db).listAudit({
+    limit, ...(cli !== undefined && { cli }), ...(before !== undefined && { before }),
+  });
+  return { entries: page.entries, limit, ...(page.nextBefore !== undefined && { nextBefore: page.nextBefore }) };
+}
+
+const DEFAULT_PRUNE_AGE_DAYS = CLI_BYPASS_AUDIT_PRUNE_LIMITS.maxAgeDays.default;
+
+/**
+ * `POST /api/cli-permissions/audit/prune`: removes Bypass audit rows that are old or beyond the kept history.
+ * `olderThanDays` defaults to 90 (clamped 1..36,500) and `maxRows` to 10,000 rows kept (clamped 100..1,000,000); an
+ * omitted body uses both defaults. Only rows of `cli_bypass_audit` are deleted — presets, Bypass consents and probe
+ * snapshots are never touched. The request must carry the `X-Solum-Request: 1` header of the user's app, and the
+ * removal goes through the `delete_record` gate as the user's own (`user_direct`), audited with the bounds only.
+ * Returns only the count deleted.
+ */
+export function pruneCliPermissionAudit({ ctx, body, asked }: CliCall) {
+  if (!asked) throw new HttpError(403, "Pruning the CLI permission audit log needs the header X-Solum-Request: 1.");
+  const olderThanDays = optCount(body, "olderThanDays");
+  const maxRows = optCount(body, "maxRows");
+  const days = olderThanDays === undefined ? DEFAULT_PRUNE_AGE_DAYS
+    : Math.min(CLI_BYPASS_AUDIT_PRUNE_LIMITS.maxAgeDays.max, Math.max(CLI_BYPASS_AUDIT_PRUNE_LIMITS.maxAgeDays.min, Math.floor(olderThanDays)));
+  const keep = maxRows === undefined ? CLI_BYPASS_AUDIT_PRUNE_LIMITS.maxRows.default
+    : Math.min(CLI_BYPASS_AUDIT_PRUNE_LIMITS.maxRows.max, Math.max(CLI_BYPASS_AUDIT_PRUNE_LIMITS.maxRows.min, Math.floor(maxRows)));
+  assertExecutionAllowed(
+    { action: "delete_record", target: `CLI permission audit rows recorded more than ${days} days ago, or beyond the newest ${keep} rows`, provenance: "user_direct", actor: UI_ACTOR },
+    (decision) => ctx.db.recordAudit({ ...decision, actor: UI_ACTOR }),
+  );
+  return cliPermissionsOf(ctx.db).pruneAudit({
+    ...(olderThanDays !== undefined && { maxAgeDays: olderThanDays }),
+    ...(maxRows !== undefined && { maxRows }),
+  });
 }
 
 /**

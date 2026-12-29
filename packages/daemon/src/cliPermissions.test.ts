@@ -27,21 +27,23 @@ afterEach(async () => {
   await rm(workspaceDir, { recursive: true, force: true });
 });
 
-async function call(method: string, route: string, body?: unknown) {
+async function call(method: string, route: string, body?: unknown, headers: Record<string, string> = {}) {
   const response = await fetch(`http://127.0.0.1:${ctx.port}${route}`, {
     method,
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", ...headers },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   const text = await response.text();
   return { status: response.status, data: text ? JSON.parse(text) : undefined };
 }
 
-async function ok(method: string, route: string, body?: unknown) {
-  const { status, data } = await call(method, route, body);
+async function ok(method: string, route: string, body?: unknown, headers: Record<string, string> = {}) {
+  const { status, data } = await call(method, route, body, headers);
   expect(status, JSON.stringify(data)).toBe(200);
   return data;
 }
+const ASKED = { "X-Solum-Request": "1" };
+const DAY = 86_400_000;
 
 const store = () => new CliPermissionStore(ctx.db);
 const bypassArgs = (cli: CliPermissionCli): readonly string[] => {
@@ -311,5 +313,125 @@ describe("CLI permission presets API (#525, Slice 4)", () => {
     expect(everything).not.toContain("private message");
     expect(everything).not.toContain("private notes");
     expect(everything).toContain("--api-key=[redacted]");
+  });
+});
+
+describe("CLI permission audit pagination, prune and local boundary (#525, Slice 6)", () => {
+  const recordAt = (cli: CliPermissionCli, at: Date) => store().recordBypassAudit({
+    cli, cliVersion: cli === "claude" ? "2.1.197" : "1.0.116", args: bypassArgs(cli), cwd: `/Users/me/project-${cli}`,
+    path: "chat", startedAt: at.toISOString(), endedAt: new Date(at.getTime() + 1000).toISOString(), outcome: "answered", exitCode: 0,
+  }, at);
+
+  it("pages the Bypass audit log by cursor with a cli filter and refuses a bad cursor", async () => {
+    const base = Date.parse("2026-12-30T01:00:00.000Z");
+    for (let index = 0; index < 6; index++) recordAt(index % 2 === 0 ? "claude" : "grok", new Date(base + index * 1000));
+
+    const first = await ok("GET", "/api/cli-permissions/audit?limit=2");
+    expect(first.limit).toBe(2);
+    expect(first.entries.map(({ id }: { id: number }) => id)).toEqual([6, 5]);
+    expect(first.nextBefore).toBe(5);
+    const ids: number[] = first.entries.map(({ id }: { id: number }) => id);
+    let before: number = first.nextBefore;
+    for (;;) {
+      const page = await ok("GET", `/api/cli-permissions/audit?limit=2&before=${before}`);
+      expect(page.limit).toBe(2);
+      ids.push(...page.entries.map(({ id }: { id: number }) => id));
+      if (page.nextBefore === undefined) { expect(page).not.toHaveProperty("nextBefore"); break; }
+      before = page.nextBefore;
+    }
+    expect(ids).toEqual([6, 5, 4, 3, 2, 1]);
+    expect(new Set(ids).size).toBe(6);
+
+    // The cli filter combines with the cursor, and the last page carries no nextBefore.
+    const grokFirst = await ok("GET", "/api/cli-permissions/audit?cli=grok&limit=1");
+    expect(grokFirst.entries.map(({ id }: { id: number }) => id)).toEqual([6]);
+    expect(grokFirst.nextBefore).toBe(6);
+    const grokSecond = await ok("GET", `/api/cli-permissions/audit?cli=grok&limit=1&before=${grokFirst.nextBefore}`);
+    expect(grokSecond.entries.map(({ id }: { id: number }) => id)).toEqual([4]);
+    expect(grokSecond.nextBefore).toBe(4);
+    const grokLast = await ok("GET", `/api/cli-permissions/audit?cli=grok&limit=1&before=${grokSecond.nextBefore}`);
+    expect(grokLast.entries.map(({ id }: { id: number }) => id)).toEqual([2]);
+    expect(grokLast).not.toHaveProperty("nextBefore");
+    expect(grokLast.limit).toBe(1);
+    expect(await ok("GET", "/api/cli-permissions/audit?cli=agy")).toEqual({ entries: [], limit: 50 });
+
+    // A cursor at or below the oldest row is a valid empty page.
+    expect(await ok("GET", "/api/cli-permissions/audit?before=1")).toEqual({ entries: [], limit: 50 });
+    expect(await ok("GET", "/api/cli-permissions/audit?before=0")).toEqual({ entries: [], limit: 50 });
+
+    // A row recorded while paging gets a higher id and never shifts an older page.
+    recordAt("claude", new Date(base + 60_000));
+    const older = await ok("GET", `/api/cli-permissions/audit?limit=2&before=${first.nextBefore}`);
+    expect(older.entries.map(({ id }: { id: number }) => id)).toEqual([4, 3]);
+
+    // Each entry is the whitelisted audit record only: no prompt, message, note, token or environment.
+    expect(Object.keys(first.entries[0]).sort()).toEqual([
+      "args", "cli", "cliVersion", "cwd", "durationMs", "endedAt", "exitCode", "id", "kind", "outcome", "path", "preset", "recordedAt", "startedAt", "termsVersion",
+    ]);
+
+    for (const query of ["before=abc", "before=-1", "before=1.5", "before=1e3", "before=%202", "before=1234567890123456", "cli=nope", "limit=abc"]) {
+      expect((await call("GET", `/api/cli-permissions/audit?${query}`)).status, query).toBe(400);
+    }
+
+    // The audit read sits behind the daemon's local boundary: another website or another workspace is refused.
+    expect((await call("GET", "/api/cli-permissions/audit", undefined, { Origin: "https://untrusted.example" })).status).toBe(403);
+    expect((await call("GET", "/api/cli-permissions/audit", undefined, { "X-Solum-Workspace": "another-workspace" })).status).toBe(409);
+  });
+
+  it("prunes old Bypass audit rows only behind X-Solum-Request and the delete_record gate, with bounds only", async () => {
+    await ok("POST", "/api/cli-permissions/claude/accept-bypass", acceptBody("claude", "2.1.197"));
+    const nowMs = Date.now();
+    const old100 = recordAt("claude", new Date(nowMs - 100 * DAY));
+    const old91 = recordAt("codex", new Date(nowMs - 91 * DAY));
+    const recentTwoHours = recordAt("claude", new Date(nowMs - 7_200_000));
+    const kept = recordAt("claude", new Date(nowMs - 10 * DAY));
+
+    // Without the header of the user's app nothing is removed.
+    const refused = await call("POST", "/api/cli-permissions/audit/prune", {});
+    expect(refused.status).toBe(403);
+    expect(refused.data.error).toContain("X-Solum-Request: 1");
+    expect(auditRows()).toHaveLength(4);
+
+    // Bad bounds are refused with 400 and nothing is removed.
+    for (const bad of [{ olderThanDays: "abc" }, { olderThanDays: -1 }, { olderThanDays: 1.5 }, { maxRows: true }, { maxRows: 2.5 }]) {
+      expect((await call("POST", "/api/cli-permissions/audit/prune", bad, ASKED)).status, JSON.stringify(bad)).toBe(400);
+    }
+    expect(auditRows()).toHaveLength(4);
+
+    // Another website and another workspace are refused even with the header.
+    expect((await call("POST", "/api/cli-permissions/audit/prune", {}, { ...ASKED, Origin: "https://untrusted.example" })).status).toBe(403);
+    expect((await call("POST", "/api/cli-permissions/audit/prune", {}, { ...ASKED, "X-Solum-Workspace": "another-workspace" })).status).toBe(409);
+    expect(auditRows()).toHaveLength(4);
+
+    // An omitted body uses the defaults (90 days, 10,000 rows kept); only the count comes back.
+    const pruned = await ok("POST", "/api/cli-permissions/audit/prune", undefined, ASKED);
+    expect(pruned).toEqual({ deleted: 2 });
+    expect(Object.keys(pruned)).toEqual(["deleted"]);
+    const remaining = auditRows().map(({ id }) => Number(id));
+    expect(remaining).not.toContain(old100.id);
+    expect(remaining).not.toContain(old91.id);
+    expect(remaining).toEqual(expect.arrayContaining([recentTwoHours.id, kept.id]));
+    expect(remaining).toHaveLength(2);
+
+    // The removal went through the user's own delete_record gate, with the bounds only — no row, path or argument.
+    const gate = ctx.db.listAudit({ limit: 200 }).filter(({ action, provenance }) => action === "delete_record" && provenance === "user_direct");
+    expect(gate).toHaveLength(1);
+    expect(gate[0]).toMatchObject({ allowed: true, actor: "desktop_ui" });
+    expect(gate[0]!.target).toContain("90 days");
+    expect(gate[0]!.target).toContain("10000");
+    const gateText = JSON.stringify(gate);
+    expect(gateText).not.toContain("/Users/me/project-");
+    expect(gateText).not.toContain("--permission-mode");
+
+    // Pruning touches only the audit log: the preset and the Bypass consent stay active.
+    expect(store().getPreset("claude")).toBe("bypass");
+    expect(store().getConsent("claude")).toMatchObject({ cliVersion: "2.1.197" });
+    expect(store().getConsent("claude")).not.toHaveProperty("invalidatedAt");
+    expect(store().getConsent("claude")).not.toHaveProperty("revokedAt");
+
+    // olderThanDays 0 clamps up to 1 day: the two-hour-old row stays, the 10-day-old row goes.
+    expect(await ok("POST", "/api/cli-permissions/audit/prune", { olderThanDays: 0, maxRows: 100 }, ASKED)).toEqual({ deleted: 1 });
+    expect(auditRows().map(({ id }) => Number(id))).toEqual([recentTwoHours.id]);
+    expect(await ok("POST", "/api/cli-permissions/audit/prune", { olderThanDays: 1, maxRows: 100 }, ASKED)).toEqual({ deleted: 0 });
   });
 });
