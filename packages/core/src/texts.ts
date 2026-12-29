@@ -11,6 +11,32 @@ export const PICK_TEXTS = [
   "Your choice for {task}.",
   "First available in your list for {task}.",
   "The others in your list come first for this kind of task.",
+  "You asked for a quick answer, so Auto looks for a {tier}.",
+  "You asked for care, so Auto looks for a {tier}.",
+  "It is long or comes with files or findings, so Auto looks for a {tier}.",
+  "It looks like {task}, so Auto looks for a {tier}.",
+  "Your limits for {task} make it a {tier}.",
+  "It has no {tier} here, so it uses its own choice.",
+  "No other could answer as a {wanted}, so this is a {tier}.",
+  "Model: {model}.",
+  "Thinking: {level}.",
+  "Thinking: {level}, because it has no level “{asked}”.",
+  "{left}% of its {window} limit is left by its last report, and that resets on {resetsAt}.",
+  "It has not reported lately how much is left, so it takes its place as if a week's limit were used evenly.",
+  "It is its turn.",
+  "No other can be asked before it, so it uses the {reserve}% that you keep.",
+  "Only the {reserve}% that you keep is left.",
+  "Your subscriptions take turns.",
+  "It says that its limit is used up. Every other one is too, or cannot be asked.",
+  "It runs on this computer and uses up no subscription.",
+  "light model",
+  "standard model",
+  "top model",
+  "Low",
+  "Medium",
+  "High",
+  "Very high",
+  "Maximum",
 ] as const;
 
 /** What a scheduled run did: each line of `summary` when it went well. The later lines of a daily brief are titles of pages. */
@@ -69,6 +95,8 @@ export const DASHBOARD_TEXTS = [
 export const NOTE_TEXTS = [
   "Picks for each message and says why. It may ask {models}.",
   "None of the models Auto may ask is available.",
+  "Picks by what is left of your subscriptions and when that expires, and says why. It may ask {models}.",
+  "Auto picks how strong a model answers, and Quota picks whose. It may ask {models}.",
   "Offline workspace search and live dashboards.",
   "Command unavailable on PATH.",
   "Runs through the {command} command, with the account signed in there. It receives your message and matching notes.",
@@ -101,6 +129,12 @@ export const ERROR_TEXTS = [
   "It is not available.",
   "This month's budget of ${limit} is used up.",
   "Your limit for Auto of {limit} tokens a month for it is reached.",
+  "Your limit for Auto of {limit} tokens a day for it is reached.",
+  "Your limit for Auto of {limit} tokens a day for all models is reached.",
+  "Your limit for Auto of {limit} tokens a month for all models is reached.",
+  "It is not signed in.",
+  "Its models are weaker or stronger than you allow for this kind of message.",
+  "Only the part of its limit that you keep is left, and nothing that runs by itself uses that.",
   "Its {window} limit is used up. It resets on {resetsAt}.",
   "Its {window} limit is used up.",
   "Its limit is used up. It resets on {resetsAt}.",
@@ -127,6 +161,10 @@ export const ERROR_TEXTS = [
   "Ollama did not answer within 60 seconds.",
   "Ollama has no model \"{model}\". Download it with: ollama pull {model}",
   "\"{model}\" runs on Ollama's servers, not on this computer.",
+  // settings
+  "\"{name}\" is not a name of a model that Solum can pass on. Use letters, digits and . _ : / - only.",
+  "Claude can charge for {name} beyond your subscription, so Auto and Quota do not use it.",
+  "The weakest model for a role must not be stronger than the strongest one.",
   // scheduler
   "Job is already running",
   "Assign an owner before enabling the job",
@@ -357,7 +395,7 @@ export const SOLUM_TEXTS = [...PICK_TEXTS, ...RUN_TEXTS, ...GATE_TEXTS, ...LOCAL
 
 /** One of the errors, before it is put into words. What is put in is shown as it is, unless it is such a text itself. */
 export interface SolumText {
-  key: typeof ERROR_TEXTS[number];
+  key: typeof ERROR_TEXTS[number] | typeof PICK_TEXTS[number];
   params?: { [name: string]: string | number | SolumText | SolumText[] };
 }
 

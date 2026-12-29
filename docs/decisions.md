@@ -24,6 +24,17 @@ These authoritative owner decisions supersede Phase 1 design drafts:
 |---|---|
 | **Not open source for now; source stays private** | Supersedes the public open-source and license parts of decision 2; no Mac-only build assumption, no hardcoded personal paths and an English README still hold. Solum is distributed as a closed app under the proprietary license in `LICENSE`: free for individuals for personal, non-commercial use; use by or on behalf of a company or organization needs a separate license from the owner. The GitHub repository stays private. |
 
+## How Models Are Chosen (2026-12-29 10:46 and 11:07 KST, issue 6)
+
+| Decision | Impact on Solum |
+|---|---|
+| **Auto and Quota are two modes** | Auto picks how strong a model answers and how long it thinks, by how hard a message is. Quota picks whose subscription answers, by the room left until its reset, and never a weaker model because a message looks easy. Both can be on. Manual asks what the user has set. |
+| **The level of thinking is apart from the model** | A choice of its own in the chat, for each role and in general, with the levels that a program has. One that lacks a level uses the nearest one and says so. |
+| **One main model, others as subs, and presets** | Roles for the chat, coding, analysis, quick lookup, summarizing, writing and what stays here. A preset only fills in the settings that are shown, after a preview, and any later change makes it "Custom". |
+| **Use up what is included, and no more** | A reserve (10% unless changed) is kept until a day before a reset. A program at its limit is skipped until the reset, and a name that Claude can bill beyond the plan is refused. Whether a program may go on as paid extra use is a setting of that account, which Solum never changes. A share that nobody reported is called unknown and never shown as a number. |
+
+What was decided while building it: a workspace that had Auto before keeps it as it was (`autoDifficulty` is off) until its user chooses Auto or a preset again. "Take turns" is a switch of its own. With "Auto-fallback" off, Quota still begins with who has something left, but never goes on to another program after a limit. Solum has one login for each program, so "which login" means which program.
+
 ## Architecture Decision Records (ADRs)
 
 - **ADR-001: Node 24 `node:sqlite` for local One-DB** — Chosen over `better-sqlite3` to eliminate C++ toolchain / `node-gyp` build failures for strangers cloning the repo on macOS, Linux, or Windows while keeping real SQLite WAL durability.

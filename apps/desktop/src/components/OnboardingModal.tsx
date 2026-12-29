@@ -2,6 +2,8 @@ import { useState } from 'react'
 import { ArrowRight, Check } from 'lucide-react'
 import { useApi } from '../workspace'
 import { useI18n, type MessageKey } from '../i18n'
+import { isChoosing } from '../../../../packages/core/src/settings/settings'
+import { startAuto } from '../../../../packages/core/src/settings/presets'
 import { said } from '../i18n/said'
 import { NOTE_TEXTS } from '../../../../packages/core/src/texts'
 import { ExclusionEditor } from './SecurityView'
@@ -61,7 +63,7 @@ export function OnboardingModal({data,refresh,defaultModel,close}:ViewProps & {
           if (folder.trim()) await api.connect(kind,folder.trim())
           else if (kind!==data.activeMemorySystem) await api.switchMemory(kind)
           await api.saveRules(rules)
-          if (model!==defaultModel) await api.updateSettings({models:model==='auto'?{routingMode:'auto'}:{routingMode:'manual',defaultProvider:model}})
+          if (model!==defaultModel) await api.updateSettings({models:isChoosing(model)?{routingMode:model,...(model!=='quota'&&startAuto(data.settings.models))}:{routingMode:'manual',defaultProvider:model}})
         })
         if (ok) close()
       }}>

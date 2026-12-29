@@ -31,6 +31,8 @@ import { RecordingBar, RecordingProblem } from './components/RecordingBar'
 import { recorder } from './recorder'
 import type { OneDbIntent } from './components/OneDbView'
 import { formatCurrency, useI18n, type MessageKey } from './i18n'
+import { defaultModelOf } from '../../../packages/core/src/settings/settings'
+import { MODE_NAMES } from './modelChoice'
 
 const UsageView = lazy(() => import('./components/UsageView').then(module => ({ default: module.UsageView })))
 
@@ -294,8 +296,7 @@ export default function App() {
   </main>
 
   const here = apiOf(data.workspaceKey)
-  const {routingMode,defaultProvider} = data.settings.models
-  const defaultModel = routingMode==='auto' ? 'auto' : defaultProvider
+  const defaultModel = defaultModelOf(data.settings.models)
   const modelId = picked || defaultModel
   const {budget} = data
   const budgetPct = budget.limitUsd > 0 ? Math.round(budget.spentUsd/budget.limitUsd*100) : undefined
@@ -372,7 +373,7 @@ export default function App() {
       </nav>
       <footer className="sidebar-footer">
         {data.settings.usage.showCompactIndicator && <button className={'compact-usage status-'+usageTone} aria-label={t('Open usage dashboard')} onClick={()=>setPage('Usage')}>
-          <span><BarChart3/>{t(routingMode==='auto'?'Auto':'Manual')}<strong>{budgetPct===undefined?formatCurrency(locale,budget.spentUsd):budgetPct+'%'}</strong></span>
+          <span><BarChart3/>{t(MODE_NAMES[data.settings.models.routingMode])}<strong>{budgetPct===undefined?formatCurrency(locale,budget.spentUsd):budgetPct+'%'}</strong></span>
           {budgetPct!==undefined && <progress aria-label={t('Budget used')} value={Math.min(100,budgetPct)} max={100}/>}
           <small>{t(budgetPct===undefined?'Reported spend':'Budget used')}{data.settings.usage.showEstimatedBadges && budget.callsWithoutCost>0 && <> · {t('Incomplete')}</>}</small>
         </button>}

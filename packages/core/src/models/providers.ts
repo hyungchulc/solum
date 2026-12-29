@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import { access, constants, mkdtemp, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
-import type { ModelProviderInfo } from "../types.js";
+import type { Effort, ModelProviderInfo } from "../types.js";
 import { inEnglish, reasonOf, told, withText } from "../texts.js";
 import { claudeLimits, codexLimits, hitLimit, limitText, type LimitReading } from "./limits.js";
 import type { SentPlace } from "./sentLog.js";
@@ -12,7 +12,9 @@ export interface ModelRequest {
   system: string;
   prompt: string;
   /** How long to think before answering. Models in Ollama have no such choice. Missing leaves it to the provider. */
-  effort?: "low" | "medium" | "high";
+  effort?: Effort;
+  /** The program's own name of the model. Missing leaves it to the program. */
+  model?: string;
   /** Lets the model search the web and use nothing else. What it searches for can hold any part of the request, so nothing private may be in it. */
   web?: boolean;
 }
@@ -48,6 +50,10 @@ interface CliProvider {
   /** Whether the instructions go in SYSTEM_FILE. Arguments are limited in length and visible to other programs. */
   systemFile?: boolean;
   effort(level: string): string[];
+  /** The levels that it has, from the least to the most. Low, medium and high where none are named. */
+  efforts?: readonly Effort[];
+  /** Tells it which of its models to use. Missing where Solum cannot. */
+  model?(name: string): string[];
   /** Asks the command itself whether an account is signed in. It exits with 0 when one is. */
   signInStatus: string[];
   input(request: ModelRequest): string;
@@ -95,6 +101,9 @@ const CLI_PROVIDERS: Record<string, CliProvider> = {
       "--permission-mode", "dontAsk", "--no-session-persistence",
     ],
     effort: (level) => ["--effort", level],
+    // A model that lacks one takes the next lower one by itself.
+    efforts: ["low", "medium", "high", "xhigh", "max"],
+    model: (name) => ["--model", name],
     signInStatus: ["auth", "status"],
     input: ({ prompt }) => prompt,
     web: {
@@ -138,6 +147,9 @@ const CLI_PROVIDERS: Record<string, CliProvider> = {
       "-",
     ],
     effort: (level) => ["-c", `model_reasoning_effort="${level}"`],
+    // Some of its models have more, but it refuses a level that its model does not have.
+    efforts: ["low", "medium", "high", "xhigh"],
+    model: (name) => ["--model", name],
     signInStatus: ["login", "status"],
     input: ({ system, prompt }) => `${system}\n\n${prompt}`,
     web: {
@@ -209,7 +221,7 @@ async function runCli(id: string, provider: CliProvider, request: ModelRequest, 
     const { code, stderr } = await new Promise<{ code: number | null; stderr: string }>((resolve, reject) => {
       // After "exec" or "-p", because the last argument of Codex stands for its input.
       const base = request.web ? provider.web.args(provider.args) : provider.args;
-      const args = request.effort ? base.toSpliced(1, 0, ...provider.effort(request.effort)) : base;
+      const args = base.toSpliced(1, 0, ...(request.effort ? provider.effort(request.effort) : []), ...(request.model && provider.model ? provider.model(request.model) : []));
       const child = spawn(path, args, {
         cwd, signal, stdio: "pipe", windowsHide: true, env: { ...provider.env, ...process.env },
       });
@@ -295,6 +307,9 @@ const OLLAMA_PREFIX = "ollama/";
 /** Whether askModel knows how to run this model. It may still not be installed. "ollama" stands for all of its models. */
 export const canAsk = (modelId: string) =>
   Object.hasOwn(CLI_PROVIDERS, modelId) || modelId === "ollama" || (modelId.startsWith(OLLAMA_PREFIX) && modelId.slice(OLLAMA_PREFIX.length).trim() !== "");
+
+/** How long a model can be told to think. Empty for one that has no such choice. */
+export const effortsOf = (modelId: string): readonly Effort[] => Object.hasOwn(CLI_PROVIDERS, modelId) ? CLI_PROVIDERS[modelId]!.efforts ?? ["low", "medium", "high"] : [];
 
 /** Whether a model can search the web here. The same list is in the app, where it says who can be chosen. */
 export const canSearchWeb = (modelId: string) => Object.hasOwn(CLI_PROVIDERS, modelId);
@@ -463,6 +478,7 @@ export async function detectAvailableModels({ includeOllama = true }: { includeO
       note: !found ? "Command unavailable on PATH."
         : supported ? `Runs through the ${id} command, with the account signed in there. It receives your message and matching notes.`
         : "Installed, but Solum cannot use it yet.",
+      ...(supported && { efforts: effortsOf(id), takesModel: !!CLI_PROVIDERS[id]!.model }),
     };
   });
   return [

@@ -9,7 +9,7 @@ const basics = {
   models: { title: 'Connect a model', text: [
     'Solum Local answers without any setup. It quotes your notes, and nothing leaves this computer.',
     'For Claude or Codex, install its command and sign in to it in a terminal. Then open Settings, Models, and press “Check sign-in”. Solum uses that sign-in and never reads its password or key. Models in Ollama show up by themselves while Ollama runs.',
-    'Pick a model below the message for one chat, or a default provider in Settings, Models.',
+    'Pick a model and how long it thinks below the message for one chat, or what holds for all of them in Settings, Models.',
   ] },
   data: { title: 'What leaves this computer', text: [
     'Solum keeps your records, chats, memory and recordings on this computer. It has no server of its own.',
@@ -29,14 +29,14 @@ const views = {
   Scheduler: 'Jobs run by themselves at their time, while the background program of Solum runs. Switch a job off, change its schedule or run it now, and see how the last runs went. When a job fails, the bell at the top says so.',
   Rules: 'Rules are standing instructions that a model gets with every message. Write them for every model, for one model or for a kind of message. Every save is kept, so you can go back. “What a model gets” shows the exact text.',
   Connections: 'See which models are installed. Let Solum answer in one chat of iMessage or Telegram. Add MCP servers, and switch on the tools that a model may use in the chat. Other agents reach Solum at the MCP address that is shown here. A Reprise library is imported here too.',
-  Usage: 'The requests, the tokens and the cost that providers report, by model and day. Some models report no numbers, so the real spend can be higher. The budget and the limits are in Settings, Models. Claude also reports how much of each limit of your subscription is used, and when it resets. “What leaves your computer” lists each request that went to a model or a tool, and what was in it.',
+  Usage: 'The requests, the tokens and the cost that providers report, by model and day. Some models report no numbers, so the real spend can be higher. The budget and the limits are in Settings, Models. Claude also reports how much of each limit of your subscription is used, and when it resets. With Quota on, it shows whom Quota would ask first now, and why. “What leaves your computer” lists each request that went to a model or a tool, and what was in it.',
   Security: 'Choose apps and notifications that Solum never stores. The audit log shows what the execution gate has allowed and blocked, and why. “Test Gate” checks a request without carrying it out.',
 } as const satisfies Record<Page, MessageKey>
 
 const settings = {
   general: { title: 'General', text: 'Choose the language, the view that opens first and how notices show up. To change a shortcut, click it and press the new keys. Shortcuts work while Solum is in front.' },
   appearance: { title: 'Appearance', text: 'Theme, accent color and density change at once. Whether the sidebar and the inspector are open counts from the next start of Solum. “Reduce motion” leaves animations out.' },
-  models: { title: 'Models', text: '“Manual” always asks the default provider. “Auto” picks a model from your list for each message and says why. “Check sign-in” asks an installed command whether it is signed in. When the monthly budget is used up, Auto asks only models on this computer.' },
+  models: { title: 'Models', text: '“Manual” always asks the default provider. “Auto” picks by the kind of message and how hard it is, and “Quota” by what is left of your subscriptions and when that expires. A preset fills in these settings and shows first what it changes. Under Roles, choose a main model and others for single kinds of work. How long a model thinks is a choice of its own. “Check sign-in” asks an installed command whether it is signed in. When the monthly budget is used up, Auto and Quota ask only models on this computer.' },
   memory: { title: 'Memory', text: 'Choose the memory in use and how its pages are found: by words, by meaning, by layer, or all combined. Finding by meaning needs an embedding model in Ollama on this computer.' },
   connections: { title: 'Connections', text: 'When the MCP server is off, no agent gets anything from Solum from its next request on. When only HTTP is off, agents that start the MCP program of Solum themselves still can. The capture switches record nothing in this version.' },
   scheduler: { title: 'Scheduler', text: 'Off pauses every job, and you can still run one yourself. The time zone decides when jobs run. With a score mark, the bell tells you when an evaluation ends below it.' },
