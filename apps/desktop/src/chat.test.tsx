@@ -264,4 +264,24 @@ describe('Chats',()=>{
     cleanup(); render(<HomeView {...props} data={withKey('ws-a')} selectModel={vi.fn()}/>)
     expect(box().value).toBe('')
   })
+
+  it('keeps the draft saved while a message is on its way, so a stop before delivery does not lose it',async()=>{
+    window.history.replaceState({},'','/')
+    const withKey=(workspaceKey:string)=>({...data,workspaceKey} as unknown as Bootstrap)
+    const box=()=>screen.getByRole('textbox',{name:'Message Solum'}) as HTMLTextAreaElement
+    let finish!: (value: Awaited<ReturnType<typeof api.chat>>) => void
+    vi.spyOn(api,'chat').mockImplementation(()=>new Promise(resolve=>{ finish=resolve }))
+    const view=render(<HomeView {...props} data={withKey('ws-in-flight')} selectModel={vi.fn()}/>)
+    fireEvent.change(box(),{target:{value:'Not delivered yet'}})
+    await click('Send message')
+    // The field is empty and the model is waiting, but the saved draft is still there.
+    expect(box().value).toBe('')
+    expect(window.localStorage.getItem('solum.chat-draft.ws-in-flight')).toBe('Not delivered yet')
+    // A stop here leaves nothing delivered; opening again brings the text back.
+    view.unmount()
+    render(<HomeView {...props} data={withKey('ws-in-flight')} selectModel={vi.fn()}/>)
+    expect(box().value).toBe('Not delivered yet')
+    await act(async()=>finish({reply:'ok',modelUsed:'claude',contextSnippets:[],conversation:chat('c')}))
+    cleanup()
+  })
 })
