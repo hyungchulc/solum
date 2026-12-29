@@ -49,6 +49,26 @@ it('shows what is in a project, and sorts by a property with the empty ones last
   expect(titles()).toHaveLength(4)
 })
 
+it('shows an event on each of its days in the calendar, and one of a single day once',()=>{
+  vi.useFakeTimers({now:new Date(2030,0,10,12),toFake:['Date']})
+  try {
+    const at=(day:number,hour:number,month=0)=>new Date(2030,month,day,hour).toISOString()
+    data={...data,records:[
+      record('trip',{type:'event',startAt:'2030-01-08',endAt:'2030-01-10'}),record('visit',{type:'event',startAt:at(28,15,-1),endAt:at(2,9)}),
+      record('late',{type:'event',startAt:at(15,22),endAt:at(17,0)}),record('call',{type:'event',startAt:at(22,9),endAt:at(22,10)}),
+      record('odd',{type:'event',startAt:at(24,9),endAt:at(23,9)}),record('open',{type:'event',startAt:'2030-01-25'}),record('due',{dueAt:'2030-01-26'}),
+    ]}
+    show(); fireEvent.click(screen.getByRole('radio',{name:'Calendar'}))
+    // Of the days before this month, only New Year's Eve is on the page.
+    const days=(id:string)=>screen.queryAllByRole('button',{name:'Title '+id}).map(item=>item.parentElement!.firstElementChild!.textContent)
+    expect(Object.fromEntries(data.records.map(({id})=>[id,days(id)]))).toEqual({
+      trip:['8','9','10'],visit:['31','1','2'],late:['15','16'],call:['22'],odd:['24'],open:['25'],due:['26'],
+    })
+    pick('Calendar range','Week')
+    expect([days('trip'),days('visit')]).toEqual([['8','9','10'],[]])
+  } finally { vi.useRealTimers() }
+})
+
 it('saves a view, opens it as it was saved, and saves changes to it only when asked',async()=>{
   const create=vi.spyOn(api,'createView').mockImplementation(async(name,view)=>{
     const made={id:'v',name,pinned:false,view}

@@ -262,6 +262,7 @@ function closeDatabase(path: string): void {
   if (!existsSync(path)) return;
   const sqlite = new DatabaseSync(path);
   try {
+    sqlite.exec("PRAGMA secure_delete = ON");
     // Leaving WAL needs the database for itself.
     const mode = Object.values(sqlite.prepare("PRAGMA journal_mode = DELETE").get()!)[0];
     if (mode !== "delete") throw new Error("database is locked");
@@ -362,6 +363,8 @@ function prepareDatabase(workspaceDir: string, before: string, state: RestoreSta
   }
   const sqlite = new DatabaseSync(join(workspaceDir, DATABASE));
   try {
+    // What is taken out below would stay in free space of the file otherwise.
+    sqlite.exec("PRAGMA secure_delete = ON");
     const split = (key: string, known: Record<string, string>) => {
       const all = Object.entries(dirs(sqlite, key));
       return { kept: Object.fromEntries(all.filter(([id, dir]) => known[id] === dir)), out: all.filter(([id, dir]) => known[id] !== dir) };

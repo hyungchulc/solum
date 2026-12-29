@@ -1,8 +1,11 @@
-import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { copyFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createBackup } from "../backup/backup.js";
+import { applyRestore, prepareRestore } from "../backup/restore.js";
+import { FOREST_AGENT_KEY } from "../memory/forestAgent.js";
 import { Conversations } from "./conversations.js";
 import { OneDb } from "./oneDb.js";
 import { RecordSearch } from "./recordSearch.js";
@@ -58,6 +61,42 @@ describe("secure delete and scrub", () => {
     const memory = new OneDb({ workspaceDir: dir, dbPath: ":memory:" });
     expect(pragma(memory)).toEqual({ secure_delete: 1 });
     memory.close();
+  });
+
+  it("is on wherever Solum opens a database to write into it", () => {
+    // Files of their own that are only locks, with no data of the user. Add a file here only when that is true of it.
+    const locks: Record<string, number> = {
+      "core/src/backup/restore.ts": 1, "core/src/benchmarks/benchmarkHistory.ts": 1, "core/src/scheduler/jobLock.ts": 1,
+      "core/src/security/keychain.ts": 1, "core/src/security/secretService.ts": 2, "daemon/src/daemonOwnership.ts": 1,
+    };
+    const packages = join(import.meta.dirname, "../../.."), found: Record<string, number> = {};
+    for (const root of ["core/src", "daemon/src"]) {
+      for (const name of readdirSync(join(packages, root), { recursive: true, encoding: "utf8" })) {
+        if (!name.endsWith(".ts") || /\.test\.ts$|testVault\.ts$/.test(name)) continue;
+        const [, ...openings] = readFileSync(join(packages, root, name), "utf8").split("new DatabaseSync(");
+        // Read only, or turned on within the next lines.
+        const open = openings.filter((after) => !/^[^;]*?readOnly: true/.test(after) && !after.split("\n").slice(0, 8).join("\n").includes("PRAGMA secure_delete = ON"));
+        if (open.length) found[`${root}/${name.replaceAll("\\", "/")}`] = open.length;
+      }
+    }
+    // Another one here opens a database without it. When that is solum.db, turn it on first.
+    expect(found).toEqual(locks);
+  });
+
+  it("leaves nothing in the file of what a restore takes out of the settings", async () => {
+    const marker = "SYNTHETIC_FOREST_MARKER_51be2d", base = mkdtempSync(join(tmpdir(), "solum-scrub-restore-"));
+    try {
+      db.setSetting(FOREST_AGENT_KEY, { root: `/private/${marker}`.repeat(40) });
+      const { name } = await createBackup(db, join(base, "backups"));
+      expect(readFileSync(join(base, "backups", name, "solum.db")).includes(marker)).toBe(true);
+      await prepareRestore(db, join(base, "backups"), name);
+      db.close();
+      expect(await applyRestore(dir)).toMatchObject({ done: true });
+      expect(inRawBytes(marker)).toBe(false);
+    } finally {
+      rmSync(base, { recursive: true, force: true });
+      db = new OneDb({ workspaceDir: dir });
+    }
   });
 
   it("removes the text and attachment path of a record purged from the trash from solum.db and solum.db-wal", () => {
