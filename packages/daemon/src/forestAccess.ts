@@ -1,6 +1,6 @@
 import {
   cleanForestPagePath, ForestReadDeniedError, PermissionStore,
-  type ForestReadGrant, type ForestReadGrants,
+  type ForestPage, type ForestReadGrant, type ForestReadGrants,
   type MemoryLayer, type MemorySearchHit, type MemoryTimelineEntry, type PermissionActor,
 } from "@solum/core";
 import type { SolumContext } from "./app.js";
@@ -186,7 +186,48 @@ export async function timelineForest(
 }
 
 /** What the permission log says of a decision: only these words, never a page path or its content. */
-export type ForestOutcome = "granted" | "no grant" | "revoked" | "disabled" | "expired" | "outside scope" | "invalid path" | "unnamed agent" | "permission changed";
+export type ForestOutcome = "granted" | "no grant" | "revoked" | "disabled" | "expired" | "outside scope" | "invalid path" | "read-only grant" | "unnamed agent" | "permission changed";
+
+export type ForestProposeCheck = { ok: true; path: string } | { ok: false; reason: string; outcome: ForestOutcome };
+
+/**
+ * Whether the grant lets the agent propose a change to this page right now (#524). Fail-closed: the path is cleaned
+ * first (and the cleaned path is the one to write), the grant is read from the database again and must be active and
+ * in `propose` mode, and the page must lie inside its scope. A `folders` or `all` scope is decided by path alone; a
+ * `tags` scope is decided by the front matter tags of the page as it would be after the change (the page now with an
+ * append applied, or the content given for a replace or a new page), so the page is read only for that.
+ */
+export async function checkForestPropose(
+  ctx: Pick<SolumContext, "memoryHub">,
+  gate: ForestGate,
+  path: string,
+  content: string,
+  mode: "append" | "replace",
+): Promise<ForestProposeCheck> {
+  let clean: string;
+  try { clean = cleanForestPagePath(path); } catch (error) { return { ok: false, reason: `Invalid memory page path: ${(error as Error).message}`, outcome: "invalid path" }; }
+  const { store, agent } = gate;
+  const state = store.accessState(agent.id);
+  if (!state.active) return { ok: false, reason: closedReason(agent, state.state), outcome: state.state === "missing" ? "no grant" : state.state };
+  if (state.grant.mode !== "propose") return { ok: false, reason: `Agent ${agent.id} may only read Memory Forest pages, not propose changes.`, outcome: "read-only grant" };
+  let page: ForestPage = { path: clean };
+  if (state.grant.scope.kind === "tags") {
+    let before: string | undefined;
+    if (mode === "append") {
+      try { before = (await ctx.memoryHub.read(clean)).content; }
+      catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
+    }
+    page = { path: clean, content: before === undefined ? content : before + (before.endsWith("\n") ? "" : "\n") + content };
+  }
+  const decision = store.authorize(agent.id, page, "propose");
+  if (!decision.allowed) {
+    // authorize reads the database again: a revoke, switch-off or expiry since the line above is what refused it.
+    const after = store.accessState(agent.id);
+    if (!after.active) return { ok: false, reason: decision.reason, outcome: after.state === "missing" ? "no grant" : after.state };
+    return { ok: false, reason: decision.reason, outcome: after.grant.mode !== "propose" ? "read-only grant" : "outside scope" };
+  }
+  return { ok: true, path: clean };
+}
 
 /**
  * Writes one Memory Forest read decision for an agent to the permission log (`What you have allowed`) and to the

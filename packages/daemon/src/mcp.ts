@@ -5,7 +5,7 @@ import {
 import { AgentAnswer, callerName, changeFor, type AgentCaller } from "./agentChanges.js";
 import type { SolumContext } from "./app.js";
 import {
-  auditForestRead, filterForestPages, forestAgentFrom, forestClosedReason, openForestGate, readForestPage, searchForest, timelineForest,
+  auditForestRead, checkForestPropose, filterForestPages, forestAgentFrom, forestClosedReason, openForestGate, readForestPage, searchForest, timelineForest,
   type ForestGate, type ForestOutcome, type ForestPageRead,
 } from "./forestAccess.js";
 import type { McpOut } from "./mcpListen.js";
@@ -190,24 +190,31 @@ const TOOLS: Record<string, Tool> = {
   },
   memory_propose_write: {
     writes: true,
-    description: "Propose a memory change. It stays pending until the user approves it in Solum.",
+    description: "Propose a memory change. It stays pending until the user approves it in Solum. The agent needs a Memory Forest grant in propose mode that covers the page.",
     properties: {
       path: text("Page path ending in .md"),
       layer: oneOf(MEMORY_LAYERS),
       content: text("Markdown content"),
       mode: oneOf(WRITE_MODES),
-      agent: text("Your name as an agent, always the same, such as codex or claude-code. The user can look at what each agent wrote"),
+      agent: text("Your name as an agent, always the same, such as codex or claude-code, if your program does not tell it when it connects. The Memory Forest grant of that name is checked, and the user can look at what each agent wrote"),
       authorModel: text("Model that wrote the content"),
       session: text("Id of your session"),
       evidenceRefs: strings("Supporting sources"),
     },
     required: ["path", "layer", "content"],
-    run: async (args, ctx) => {
+    run: async (args, ctx, actor, caller) => {
+      const path = reqString(args, "path"), layer = reqEnum(args, "layer", MEMORY_LAYERS), content = reqString(args, "content");
+      const mode = optEnum(args, "mode", WRITE_MODES) ?? "append";
+      // The per-agent Memory Forest grant decides every proposal (#524): an active grant in `propose` mode whose scope
+      // covers the page the change would make. The proposal still waits for the user's approval in Solum.
+      const gate = forestGate(ctx, actor, caller, "memory_propose_write");
+      const decided = await checkForestPropose(ctx, gate, path, content, mode);
+      if (!decided.ok) forestDeny(ctx, actor, gate, "memory_propose_write", decided.reason, decided.outcome);
       const proposal = await ctx.memoryHub.proposeWrite({
-        path: reqString(args, "path"),
-        layer: reqEnum(args, "layer", MEMORY_LAYERS),
-        content: reqString(args, "content"),
-        mode: optEnum(args, "mode", WRITE_MODES),
+        path: decided.path,
+        layer,
+        content,
+        mode,
         baseRevision: (await ctx.memoryHub.status()).currentRevision,
         authorModel: optString(args, "authorModel") || "unknown",
         agent: optLabel(args, "agent"),
@@ -215,6 +222,7 @@ const TOOLS: Record<string, Tool> = {
         provenance: MCP_PROVENANCE,
         evidenceRefs: optStrings(args, "evidenceRefs") ?? [],
       });
+      auditForestRead(ctx, actor, gate.agent.id, "memory_propose_write", true, "granted", gate.scope);
       return { proposal };
     },
   },

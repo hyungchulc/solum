@@ -175,8 +175,8 @@ yes to that agent. The store and the enforcement helper are `packages/core/src/m
   scope. Every path is checked before a grant is considered: no traversal (`.` / `..`, also percent-encoded), no
   absolute path, backslash, wildcard, colon, trailing dot/space or `.solum-meta`, and only `.md` pages. An invalid path
   or an empty/unknown tag list is refused, never widened.
-- **Mode** is `read-only` (default) or `propose`. `propose` also lets the agent propose a page change; it is never a
-  commit, and a read grant never turns into a write one.
+- **Mode** is `read-only` (default) or `propose`. `propose` also lets the agent propose a page change through MCP
+  `memory_propose_write` (below); it is never a commit, and a read grant never turns into a write one.
 - **One-time prompt.** The agent asks first: `requestPrompt` records `asked` for that agent and returns `show: true`
   once; a second call does not prompt again. `declinePrompt` records `declined`, keeps memory closed (revoking a grant
   if one was there) and the agent is not prompted again. `reopenPrompt` lets the user reconsider, and an explicit
@@ -219,8 +219,21 @@ yes to that agent. The store and the enforcement helper are `packages/core/src/m
     `allow`/`deny`) and one `agent_service_call` entry to the security audit (`provenance: agent_service`, actor
     `mcp_http`/`mcp_stdio`, reason/summary with the agent, the tool, the decision and the scope only). No page path,
     no page content and no secret is written, and no rule is made: `list()` and `evaluate()` never read the log.
-    A log that cannot be written is no error for the agent (the same as the feature log). `memory_propose_write` is not
-    part of this read path: a proposal still follows the switch for agents and waits for the user's approval.
+    A log that cannot be written is no error for the agent (the same as the feature log).
+  - **MCP propose path** (`memory_propose_write` in `mcp.ts`, `checkForestPropose` in `forestAccess.ts`). Every
+    proposal goes through the same `forestGate` (agent name from `clientInfo.name`, the stdio connection or the
+    `agent` argument; unnamed refused; one-time prompt; no grant, revoked or switched off refused) and then
+    `checkForestPropose`: the cleaned path must be a `.md` page inside the grant's scope, and the grant must be in
+    `propose` mode — a `read-only` grant is refused with `-32001` (outcome `read-only grant`) while the same agent can
+    still read. A `folders` or `all` scope is decided by path alone. A `tags` scope is decided by the front matter
+    tags of the page as it would be after the change: the existing page with an append applied, or the content given
+    for a replace or a new page (so an append to a page that carries the granted tag stays in scope, and a new page
+    needs the tag in what is proposed). The check reads the database again for every request, so a revoke, switch-off
+    or expiry refuses the very next proposal. The proposal still follows the switch for agents (`mcpServerEnabled`,
+    `mcpHttpEnabled`), is created with `provenance: agent_service` and waits for the user's approval in Solum; an
+    agent's own `memory_commit_write` stays denied. Allowed and refused proposals are written to the permission log
+    and the security audit like reads (capability `read_files`, target `memory_propose_write`, the agent, the
+    decision and the scope only — never the proposed content, the page path or a secret).
 
 ## After a restore
 
@@ -243,6 +256,6 @@ Memory Forest grants and prompts, so the agent asks again. The log is that of th
   the execution gate as `approved_plan` bound to that call, never as `user_direct`.
 - Reading asks nothing for what is not Memory Forest: an agent over MCP reads records, the timeline, meetings and
   settings as long as the switch for agents is on. Memory Forest pages and memory resources need the per-agent grant
-  above (#524).
+  above (#524), and a proposed Memory Forest change needs that grant in `propose` mode.
 - It does not show the permissions a skill or marketplace item asks for before install; that comes with the
   marketplace work.
