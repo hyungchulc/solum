@@ -1,14 +1,17 @@
 import Foundation
 import Darwin
 
-/// Deliberately flat, bounded ASCII JSON. No duplicate keys, escaped strings,
-/// floats, null, nested values, unknown fields, or ambiguous numeric encoding.
-/// This wire cannot carry candidate text, pixels, filesystem paths or secrets.
-internal enum CaptureV2Value:Equatable {
+/// Deliberately flat, bounded ASCII envelope. Payloads are separately bounded,
+/// canonical Base64 UTF-8 JSON typed values. No duplicate keys, escaped envelope
+/// strings, floats, null, nested envelope values or ambiguous numeric encoding.
+private let captureV2WireLimit = 10*1024*1024
+private let captureV2ContextLimit = 64*1024
+private let captureV2SampleLimit = 7*1024*1024
+internal enum CaptureV2Value:Equatable,Sendable {
     case text(String),number(UInt64),flag(Bool)
     var json:Any {switch self{case .text(let value):return value;case .number(let value):return value;case .flag(let value):return value}}
 }
-internal struct CaptureV2Packet:Equatable {
+internal struct CaptureV2Packet:Equatable,Sendable {
     let fields:[String:CaptureV2Value]
     subscript(key:String)->CaptureV2Value?{fields[key]}
     func text(_ key:String)->String?{if case .text(let value)=fields[key]{return value};return nil}
@@ -17,24 +20,29 @@ internal struct CaptureV2Packet:Equatable {
     func exact(_ keys:[String])->Bool{Set(fields.keys)==Set(keys)}
     var type:String?{text("type")}
     var versionOK:Bool{number("version")==2}
-    func encoded()->Data?{try? JSONSerialization.data(withJSONObject:fields.mapValues(\.json),options:[.sortedKeys])}
+    func encoded()->Data?{try? JSONSerialization.data(withJSONObject:fields.mapValues(\.json),options:[.sortedKeys,.withoutEscapingSlashes])}
 
     static func decode(_ data:Data)->Self? {
-        guard !data.isEmpty,data.count<=128*1024 else{return nil}
+        guard !data.isEmpty,data.count<=captureV2WireLimit else{return nil}
         let bytes=Array(data);var i=0,fields:[String:CaptureV2Value]=[:]
         func ws(){while i<bytes.count,[9,13,32].contains(bytes[i]){i+=1}}
         func take(_ c:UInt8)->Bool{ws();guard i<bytes.count,bytes[i]==c else{return false};i+=1;return true}
         func alphaNum(_ c:UInt8)->Bool{(48...57).contains(c)||(65...90).contains(c)||(97...122).contains(c)||c==45||c==95}
-        func string()->String?{
+        func string(payloadLimit:Int?=nil)->String?{
             guard take(34)else{return nil};let start=i
-            while i<bytes.count,alphaNum(bytes[i]),i-start<128{i+=1}
+            let maximum = payloadLimit.map{(($0+2)/3)*4} ?? 128
+            while i<bytes.count,i-start<maximum {
+                let c=bytes[i]
+                guard alphaNum(c) || (payloadLimit != nil && (c==43||c==47||c==61)) else{break}
+                i+=1
+            }
             guard i>start,i<bytes.count,bytes[i]==34 else{return nil}
             let value=String(decoding:bytes[start..<i],as:UTF8.self);i+=1;return value
         }
         func token(_ expected:[UInt8])->Bool{guard i+expected.count<=bytes.count,Array(bytes[i..<i+expected.count])==expected else{return false};i+=expected.count;return true}
-        func value()->CaptureV2Value? {
+        func value(payloadLimit:Int?)->CaptureV2Value? {
             ws();guard i<bytes.count else{return nil}
-            if bytes[i]==34{return string().map(CaptureV2Value.text)}
+            if bytes[i]==34{return string(payloadLimit:payloadLimit).map(CaptureV2Value.text)}
             if token([116,114,117,101]){return .flag(true)} // true
             if token([102,97,108,115,101]){return .flag(false)} // false
             let start=i
@@ -44,7 +52,7 @@ internal struct CaptureV2Packet:Equatable {
         }
         guard take(123)else{return nil}
         while true {
-            guard fields.count<16,let key=string(),fields[key]==nil,take(58),let item=value()else{return nil}
+            guard fields.count<16,let key=string(),fields[key]==nil,take(58),let item=value(payloadLimit:key=="sampleBase64" ? captureV2SampleLimit : ["policyBase64","contextBase64"].contains(key) ? captureV2ContextLimit : nil)else{return nil}
             fields[key]=item
             if take(125){ws();return i==bytes.count ? Self(fields:fields):nil}
             guard take(44)else{return nil}
@@ -55,12 +63,15 @@ internal struct CaptureV2Packet:Equatable {
 /// One inherited anonymous connected stream. Absolute monotonic deadlines cover
 /// the ENTIRE packet, including partial reads/writes, not each individual byte.
 /// EOF/HUP/error/revocation fail closed. SIGPIPE never terminates another process.
-internal final class CaptureV2Channel {
+internal final class CaptureV2Channel: @unchecked Sendable {
+    // Exactly one owner performs operations serially; receiveAsync suspends
+    // that owner while the worker reads. No concurrent read/write/close.
+    private let inputQueue=DispatchQueue(label:"solum.capture-v2.input")
     private let fd:Int32
     private let timeout:TimeInterval
     private var buffer=Data()
     private var closed=false
-    private let limit=128*1024
+    private let limit=captureV2WireLimit
     init?(fd:Int32,timeout:TimeInterval=15) {
         guard timeout.isFinite,timeout>0,timeout<=15 else{return nil}
         var noSignal:Int32=1
@@ -84,6 +95,11 @@ internal final class CaptureV2Channel {
     func connected()->Bool {
         var state=pollfd(fd:fd,events:0,revents:0)
         return !closed&&Darwin.poll(&state,1,0)>=0&&state.revents & Int16(POLLERR|POLLHUP|POLLNVAL)==0
+    }
+    func receiveAsync() async -> CaptureV2Packet? {
+        await withCheckedContinuation { continuation in
+            inputQueue.async { continuation.resume(returning:self.receive()) }
+        }
     }
     func receive()->CaptureV2Packet? {
         let until=ProcessInfo.processInfo.systemUptime+timeout
@@ -127,13 +143,13 @@ internal struct CaptureV2Fixture {
 }
 
 @MainActor
-internal func runCaptureV2Wire(channel:CaptureV2Channel,authority:NativeCaptureSessionAuthority,fixture:CaptureV2Fixture?=nil) {
+internal func runCaptureV2Wire(channel:CaptureV2Channel,authority:NativeCaptureSessionAuthority,fixture:CaptureV2Fixture?=nil,makeOwner:((@escaping @MainActor () -> Bool) -> any NativeCaptureProtocolOwner)?=nil) async {
     defer {authority.revoke();channel.closeOwned()}
     func reply(_ type:String,_ extra:[String:CaptureV2Value]=[:])->Bool{
         channel.send(CaptureV2Packet(fields:["type":.text(type),"version":.number(2)].merging(extra){_,new in new}))
     }
     let common=["type","version","session","workspace","generation","policy","id"]
-    guard let nonce=authority.hello(),reply("hello",["helperNonce":.text(nonce)]),let admit=channel.receive(),
+    guard let nonce=authority.hello(),reply("hello",["helperNonce":.text(nonce)]),let admit=await channel.receiveAsync(),
           admit.versionOK,admit.type=="admit",admit.exact(["type","version","helperNonce","hostNonce","workspace","generation","policy","explicitConsent"]),
           let helperNonce=admit.text("helperNonce"),let hostNonce=admit.text("hostNonce"),let workspace=admit.text("workspace"),let generation=admit.text("generation"),let policy=admit.text("policy"),
           let explicit=admit.flag("explicitConsent"),let receipt=authority.admit(helperNonce:helperNonce,hostNonce:hostNonce,binding:CaptureSessionBinding(workspace:workspace,generation:generation,policy:policy),explicitConsent:explicit),
@@ -142,24 +158,75 @@ internal func runCaptureV2Wire(channel:CaptureV2Channel,authority:NativeCaptureS
         channel.connected()&&packet.versionOK&&packet.text("session")==receipt.session&&packet.text("workspace")==workspace&&packet.text("generation")==generation&&packet.text("policy")==policy&&authority.authorized(receipt)
     }
     var last:UInt64=0
-    while let packet=channel.receive() {
-        guard bound(packet),let id=packet.number("id"),id>last else{return};last=id
+    // Construct a real owner only after an authenticated, explicitly consented
+    // admission. The production launcher currently supplies no factory.
+    var currentAcquisition:CaptureAcquisitionChallenge?
+    let owner=makeOwner?({
+        guard channel.connected(),authority.authorized(receipt) else{return false}
+        return currentAcquisition.map{authority.permitsAcquisition(receipt,challenge:$0)} ?? true
+    })
+    var typedPreparation:(id:UInt64,policy:NativeWirePolicy,context:String)?
+    var typedCompleted=false
+
+    while let packet=await channel.receiveAsync() {
+        guard bound(packet),let id=packet.number("id"),id>last,(!typedCompleted || packet.type=="revoke") else{return};last=id
         switch packet.type {
         case "status":
-            guard packet.exact(common),reply("status",["id":.number(id),"available":.flag(fixture != nil)])else{return}
+            guard packet.exact(common),reply("status",["id":.number(id),"available":.flag(fixture != nil || (owner?.permitted() == true))])else{return}
         case "revoke":
             guard packet.exact(common)else{return};return
         case "prepare":
+            if let owner {
+                guard packet.exact(common+["policyBase64"]),typedPreparation==nil,let encoded=packet.text("policyBase64"),
+                      let p=CaptureV2Payload.policy(encoded,matching:policy),bound(packet),owner.permitted(),
+                      let context=await owner.prepare(policy:p),bound(packet),owner.permitted(),
+                      let digest=CaptureV2Payload.contextDigest(context),let body=CaptureV2Payload.context(context),
+                      authority.prepare(receipt,id:id,context:digest) else{return}
+                typedPreparation=(id,p,digest)
+                guard reply("prepared",["id":.number(id),"context":.text(digest),"contextBase64":.text(body)])else{return}
+                continue
+            }
             guard packet.exact(common)else{return}
-            // Production must stay dormant; there is no native source or
-            // independent writer ticket bridge in this change.
+            // Production must stay dormant until a native owner factory is wired.
             guard let fixture else{_=reply("unavailable",["id":.number(id)]);return}
             guard let context=fixture.prepare(),authority.prepare(receipt,id:id,context:context),reply("prepared",["id":.number(id),"context":.text(context)])else{return}
         case "capture":
+            if let owner {
+                guard packet.exact(common+["preparedID","context"]),let prepared=typedPreparation,
+                      packet.number("preparedID")==prepared.id,packet.text("context")==prepared.context,
+                      bound(packet),owner.permitted() else{return}
+                typedPreparation=nil
+                var acquisition:CaptureAcquisitionChallenge?
+                let sample=await owner.capture(policy:prepared.policy,authorize:{ context in
+                    // This callback runs only inside the pre-pixel check, after
+                    // re-reading the exact source and secure-field state.
+                    guard acquisition==nil,bound(packet),owner.permitted(),
+                          CaptureV2Payload.contextDigest(context)==prepared.context,
+                          let body=CaptureV2Payload.context(context),
+                          let challenge=authority.challenge(receipt,preparedID:prepared.id,id:id,context:prepared.context),
+                          reply("challenge",["id":.number(id),"session":.text(receipt.session),"nonce":.text(challenge.nonce),"context":.text(prepared.context),"contextBase64":.text(body)]),
+                          let grant=await channel.receiveAsync(),grant.type=="grant",grant.exact(common+["nonce","context","allowed"]),bound(grant),grant.number("id")==id,
+                          grant.text("nonce")==challenge.nonce,grant.text("context")==prepared.context,let allowed=grant.flag("allowed"),
+                          authority.grant(receipt,challenge:challenge,allowed:allowed),channel.connected(),
+                          authority.permitsAcquisition(receipt,challenge:challenge),owner.permitted(),channel.connected() else{return false}
+                    acquisition=challenge;currentAcquisition=challenge
+                    return true
+                })
+                guard let challenge=acquisition,let sample,bound(packet),owner.permitted(),
+                      CaptureV2Payload.contextDigest(sample.context)==prepared.context,
+                      let body=CaptureV2Payload.sample(sample),authority.finish(receipt,challenge:challenge),
+                      reply("completed",["id":.number(id),"session":.text(receipt.session),"context":.text(prepared.context),"sampleBase64":.text(body)])else{return}
+                // One acquisition per typed session; retain the stream long
+                // enough for the peer to read the terminal frame. Only revoke
+                // or peer close is accepted after completion.
+                currentAcquisition=nil
+                typedCompleted=true
+                continue
+            }
             guard let fixture,packet.exact(common+["preparedID","context"]),let prepared=packet.number("preparedID"),let context=packet.text("context"),
                   let challenge=authority.challenge(receipt,preparedID:prepared,id:id,context:context),
                   reply("challenge",["id":.number(id),"session":.text(receipt.session),"nonce":.text(challenge.nonce),"context":.text(context)]),
-                  let grant=channel.receive(),grant.type=="grant",grant.exact(common+["nonce","context","allowed"]),bound(grant),grant.number("id")==id,
+                  let grant=await channel.receiveAsync(),grant.type=="grant",grant.exact(common+["nonce","context","allowed"]),bound(grant),grant.number("id")==id,
                   grant.text("nonce")==challenge.nonce,grant.text("context")==context,let allowed=grant.flag("allowed"),
                   authority.grant(receipt,challenge:challenge,allowed:allowed),channel.connected(),authority.permitsAcquisition(receipt,challenge:challenge),
                   channel.connected(),fixture.finish(),channel.connected(),authority.finish(receipt,challenge:challenge),reply("completed",["id":.number(id)])else{return}
@@ -172,7 +239,7 @@ internal func runCaptureV2Wire(channel:CaptureV2Channel,authority:NativeCaptureS
 /// establish an inert session or report unavailable; it cannot construct a
 /// fixture, native source, TCC request, metadata/AX read or capture.
 @MainActor
-public func runOwnedCaptureV2(parent:NativeCaptureParentIdentity) {
+public func runOwnedCaptureV2(parent:NativeCaptureParentIdentity) async {
     guard parent.current(),let channel=CaptureV2Channel(fd:NativeCaptureParentIdentity.inheritedFD)else{return}
-    runCaptureV2Wire(channel:channel,authority:NativeCaptureSessionAuthority(parent:parent,channelCurrent:{channel.connected()}))
+    await runCaptureV2Wire(channel:channel,authority:NativeCaptureSessionAuthority(parent:parent,channelCurrent:{channel.connected()}))
 }

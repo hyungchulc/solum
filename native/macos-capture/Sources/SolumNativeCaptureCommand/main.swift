@@ -9,6 +9,6 @@ import SolumScreenOCR
         // The authenticated v2 stream is diagnostic only: it has no native
         // source or writer bridge, never checks TCC/AX, and reports unavailable.
         // Do not enter the old v1 protocol or instantiate a capture source.
-        runOwnedCaptureV2(parent:parent)
+        await runOwnedCaptureV2(parent:parent)
     }
 }

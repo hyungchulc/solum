@@ -51,12 +51,13 @@ public struct NativeWireSample: Codable, Equatable, Sendable {
 public final class NativeOwnedCapture: NativeCaptureProtocolOwner {
     private let source: OwnedWindowCaptureSource
     private let secureState: @MainActor () -> NativeSecureFieldState
+    private let currentAuthority: @MainActor () -> Bool
     private var prepared: (context:ScreenCaptureContext,secure:Bool)?
     private var reader = ScreenOCRSession()
-    public init(source: OwnedWindowCaptureSource, secureState: @escaping @MainActor () -> NativeSecureFieldState) {
-        self.source=source; self.secureState=secureState
+    public init(source: OwnedWindowCaptureSource, secureState: @escaping @MainActor () -> NativeSecureFieldState,currentAuthority: @escaping @MainActor () -> Bool = {true}) {
+        self.source=source; self.secureState=secureState;self.currentAuthority=currentAuthority
     }
-    public func permitted() -> Bool { source.hasPermission() }
+    public func permitted() -> Bool { currentAuthority() && source.hasPermission() }
     public func prepare(policy: NativeWirePolicy) async -> NativeWireContext? {
         prepared=nil
         guard policy.enabled, permitted(), let context=try? await source.currentContext(), permitted(),
@@ -73,7 +74,7 @@ public final class NativeOwnedCapture: NativeCaptureProtocolOwner {
         var secureEver=before.secure
         func secureAllowed() -> Bool {
             secureEver = secureState().secureOrUnknown || secureEver
-            return !secureEver
+            return !secureEver && self.currentAuthority()
         }
         var accepted=false
         defer { if !accepted { reader=ScreenOCRSession() } }
@@ -81,8 +82,10 @@ public final class NativeOwnedCapture: NativeCaptureProtocolOwner {
               (try? await source.currentContext()) == expected, permitted(), secureAllowed() else{return nil}
         do {
             guard let image=try await source.acquireOwned(expected:expected,privacy:policy.privacy,authorize:{
-                guard self.permitted(), secureAllowed() else{return false}
-                return await authorize(NativeWireContext(expected,secure:secureEver))
+                guard self.permitted(), secureAllowed(),
+                      let fresh=try? await self.source.currentContext(),fresh==expected,
+                      self.permitted(),secureAllowed() else{return false}
+                return await authorize(NativeWireContext(fresh,secure:secureEver))
             },secureAllowed:secureAllowed) else{return nil}
             let captured=Date()
             // Immediate check before any OCR, then again after potentially suspended work.
