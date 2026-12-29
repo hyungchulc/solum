@@ -242,8 +242,6 @@
   .source-row[aria-current] svg { color: var(--label-primary); }
 
   .sidebar-footer { margin-top: auto; padding: 10px 4px 2px; border-top: 1px solid var(--separator); }
-  .sidebar-footer .segments { width: 100%; }
-  .sidebar-footer .segments button { flex: 1; padding: 2px 5px; font-size: calc(11px * var(--text-scale)); font-weight: 500; min-height: 22px; }
   .accent-picker { display: flex; justify-content: space-between; align-items: center; padding: 10px 10px; }
   .accent-swatch { width: 11px; height: 11px; border-radius: 50%; background: var(--accent); border: 1px solid rgba(128,128,128,0.22); }
   .accent-swatch[aria-pressed="true"] { box-shadow: 0 0 0 2px var(--bg-canvas), 0 0 0 3.2px var(--label-secondary); }
