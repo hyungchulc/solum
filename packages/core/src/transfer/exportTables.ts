@@ -87,7 +87,7 @@ export const EXPORTED: Record<string, Kept> = {
   saved_search_hits: { file: "search-results", plain: "search_id position record_id score" },
   conversations: { file: "chats", plain: "id title model created_at updated_at imported_from imported_id", flags: "pinned on_device forest" },
   // `forest` only says which forest has a message already, by a number that means nothing outside.
-  conversation_turns: { file: "chat-messages", plain: "id conversation_id message reply model_used created_at", json: "routing context files rules web tools", flags: "on_device imported", not: "forest" },
+  conversation_turns: { file: "chat-messages", plain: "id conversation_id message reply model_used created_at", json: "routing context files rules web tools memory_context record_context", flags: "on_device imported", not: "forest" },
   // Messages the user sent while the service of a model could not be reached, waiting or held. The consent and the claim stay.
   chat_queue: { file: "chat-queue", plain: "id conversation_id message model chosen state reason created_at", json: "files reach", flags: "web", not: "consent claim" },
   // The other columns are for the window that records, and one of them lets it go on.
@@ -161,6 +161,8 @@ export const LEFT_TABLES: ReadonlySet<string> = new Set([
   "extension_places",
   // What each program last reported about its limits; it comes again with the next answer.
   "model_limits",
+  // Derived LLM context caches are reconstructed from canonical turns, not exported.
+  "home_conversation_summaries",
   // Where the overwrite of deleted rows stands, with the generation of the last mark: bookkeeping of the database itself.
   "scrub_state",
 ]);

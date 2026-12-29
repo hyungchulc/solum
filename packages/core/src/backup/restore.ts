@@ -390,6 +390,8 @@ function prepareDatabase(workspaceDir: string, before: string, state: RestoreSta
     sqlite.prepare("DELETE FROM settings WHERE key = ?").run(FOREST_AGENT_KEY);
     // The window that recorded has to begin anew. What this one has can be finished.
     if (sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'recordings'").get()) sqlite.prepare("UPDATE recordings SET lease = ?").run(randomUUID());
+    // A restored thread keeps its source turns, never a derived summary from a previous generation.
+    if (sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'home_conversation_summaries'").get()) sqlite.exec("DELETE FROM home_conversation_summaries");
     for (const id of jobs) sqlite.prepare("UPDATE scheduler_jobs SET enabled = 0 WHERE id = ?").run(id);
     pipelines.write();
     const set = (key: string, value: string) => sqlite.prepare("INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at")

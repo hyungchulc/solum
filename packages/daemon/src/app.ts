@@ -9,7 +9,7 @@ import {
   GITHUB, SKILL_FOLDERS, Skills, SkillSources,
   applyRestore, assertNoExchange, cancelRestore, clearBackupLeftovers, CONNECTED_DIRS_KEY, createBackup, encryptBackups, encryptionId, listBackups, PLUGIN_DIRS_KEY, clearStaging, prepareRestore, restoreStatus, stopEncryptingBackups, verifyBackup,
   FOREST_CHOICES, superseded, AgentInbox, checkTunnels, INBOX_KINDS, publicAddress, ForestAgent, ForestError, McpError, McpServers, MCP_TOOL_MODES, ToolRun, type AssistantReply, type ToolStep, type ToolCall, answerChat, answerChatFromWeb, answerFromRecords, CAPTION_LIMITS, CONTEXT_LINES, assertExecutionAllowed, AUTO_MODEL, budgetStatus, CaptureStorage, ChannelError, ChannelRuntime, checkMcpServer,
-  ChatQueue, checkSignIn, refreshQuotaStatus, chosenNow, Conversations, detectOnboardingConnections, LiveBoard, homePolicy, requireHomePolicy, checkedChatMemoryContext, checkedChatRecordContext, type ChatRecordContext, type ChatMemoryContext, type HomePolicy, told,
+  ChatQueue, checkSignIn, refreshQuotaStatus, chosenNow, Conversations, detectOnboardingConnections, LiveBoard, homePolicy, requireHomePolicy, checkedChatMemoryContext, checkedChatRecordContext, prepareHomeContinuity, type ChatRecordContext, type ChatMemoryContext, type HomePolicy, told,
   agentEndpoint, BRIDGE_PORT, bridgeCommand, detectAvailableModels, embedOnDevice, evaluateExecutionGate, generateGrokBotMcpConfig, getDefaultAgentServices,
   getDefaultChannelAdapters, getSettings, Harness, inEnglish, isDashboardRequest, LimitLog, isDay, isPluginKind, LANGUAGES, LOCAL_MODEL, mediaType, MemoryHub, migrateRepriseExport, MODEL_TASKS,
   ModelError, REPORT_PARTS, moveOldSettings, findPlaces, planRemoval, thisComputer, Notices, OneDb, readManifest, reasonOf, Recordings, RecordSearch, RecordTrash, RepriseCaptureController, resetSettings,
@@ -970,6 +970,8 @@ export interface Question {
   localSearchSession?: VerifiedComposerSearch;
   /** Only canonical shared assistant turns carry this durable admission claim. */
   canonicalToken?:string;
+  /** Stable app conversation ID, independent of selected provider. */
+  conversationId?:string;
 }
 
 /** The default can have changed since the user allowed a model to search or to use tools. */
@@ -984,7 +986,7 @@ type HomeAnswer=Awaited<ReturnType<typeof answerChatFromWeb>>&{
   recordContext?:ChatRecordContext; memoryContext?:ChatMemoryContext; readSteps?:ToolStep[];
 };
 /** Answers with what the workspace knows. Changes nothing in it. `check` gets every text of the user that goes along, right before that. */
-async function answerQuestion(ctx: SolumContext, { message, history, attached = [], files = [], modelId, onDevice, web, findings, answered = [], usedFor, because, home }: Question, signal: AbortSignal, check?: QueueCheck):Promise<HomeAnswer> {
+async function answerQuestion(ctx: SolumContext, { message, history:priorHistory, conversationId, attached = [], files = [], modelId, onDevice, web, findings, answered = [], usedFor, because, home }: Question, signal: AbortSignal, check?: QueueCheck):Promise<HomeAnswer> {
   if (home) requireHomePolicy(ctx.db, home);
   const chosen = chosenModel(ctx, modelId, web);
   const beforeSettings = getSettings(ctx.db);
@@ -998,7 +1000,9 @@ async function answerQuestion(ctx: SolumContext, { message, history, attached = 
   };
   // Home tools are selected by the actual model, not eagerly by keyword.
   // Non-Home channels retain their separate historical behavior.
-  const run=home&&chosen!==LOCAL_MODEL?await runHomeReadTools(ctx.db,ctx.memoryHub,{message,history,modelId:chosen,onDevice,web:!!web},signal,requireCurrent,check):undefined;
+  const continuity=home&&conversationId?prepareHomeContinuity(ctx.db,conversationId,!!onDevice):undefined;
+  const run=home&&chosen!==LOCAL_MODEL?await runHomeReadTools(ctx.db,ctx.memoryHub,{message,history:priorHistory,modelId:chosen,onDevice,web:!!web,continuity},signal,requireCurrent,check):undefined;
+  const history=run?.history??continuity?.recent??priorHistory;
   requireCurrent();
   const hits=home?[]:await ctx.memoryHub.search(message,{limit:5});
   const contextSnippets=[...attached,...(run?.snippets??hits.map(hit=>hit.excerpt).filter(Boolean))];

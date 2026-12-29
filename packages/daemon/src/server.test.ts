@@ -3,7 +3,7 @@ import { chmod, cp, mkdir, mkdtemp, readdir, readFile, rename, rm, stat, truncat
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
-import { checkMcpServer, createBackup, getSettings, prepareRestore, Recordings, updateSettings, PLUGIN_DIRS_KEY, LimitLog, UsageLog } from "@solum/core";
+import { checkMcpServer, createBackup, getSettings, prepareRestore, Recordings, updateSettings, PLUGIN_DIRS_KEY, LimitLog, UsageLog, Conversations } from "@solum/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
 import { handleMcpRequest } from "./mcp.js";
@@ -710,6 +710,29 @@ const replies=${JSON.stringify(replies)}; console.log(JSON.stringify({type:"resu
       const local=await ok("POST","/api/chat",{message:"daily journal",modelId:"solum-local"});
       expect(local.reply).toContain("No language model");expect(search).not.toHaveBeenCalled();
     } finally {search.mockRestore();vi.unstubAllEnvs();}
+  });
+
+  it("continues the same Home conversation across model switches with a scoped rolling LLM synopsis",async()=>{
+    const conversations=new Conversations(ctx.db);
+    let id:string|undefined;
+    for(let i=0;i<16;i++)id=conversations.add(id,{message:`Old decision ${i} ${"x".repeat(1100)}`,reply:`Prior answer ${i} ${"y".repeat(1100)} tail-${i}`,modelUsed:"claude",onDevice:false,files:[],context:[]})!.id;
+    conversations.add(id,{message:"LOCAL ONLY SECRET FIXTURE",reply:"LOCAL ONLY REPLY",modelUsed:"ollama/local",onDevice:true,files:[],context:[]});
+    const bin=path.join(workspaceDir,"continuity-bin"),called=path.join(workspaceDir,"continuity-prompts");await mkdir(bin);
+    await writeFile(path.join(bin,"codex"),`#!${process.execPath}
+const fs=require("node:fs"),file=${JSON.stringify(called)},old=fs.existsSync(file)?JSON.parse(fs.readFileSync(file,"utf8")):[];
+old.push(fs.readFileSync(0,"utf8"));fs.writeFileSync(file,JSON.stringify(old));
+const text=${JSON.stringify(["Retained early decision",JSON.stringify({done:true}),"Continued on the new model"])}[old.length-1]||"unexpected";
+console.log(JSON.stringify({type:"item.completed",item:{type:"agent_message",text}}));console.log(JSON.stringify({type:"turn.completed"}));`,{mode:0o755});
+    vi.stubEnv("PATH",bin);vi.stubEnv("OLLAMA_HOST","127.0.0.1:1");
+    try{
+      const a=await ok("POST","/api/chat",{conversationId:id,message:"Continue that",modelId:"codex"});
+      expect(a.conversation.id).toBe(id);expect(a.modelUsed).toBe("codex");
+      const prompts=JSON.parse(await readFile(called,"utf8")) as string[];
+      expect(prompts).toHaveLength(3);expect(prompts[0]).toContain("Old decision 0");
+      expect(prompts[1]).toContain("Retained early decision");expect(prompts[2]).toContain("tail-15");
+      expect(prompts.join("")).not.toContain("LOCAL ONLY SECRET FIXTURE");
+      expect((await ok("GET","/api/conversations")).conversations).toHaveLength(1);
+    }finally{vi.unstubAllEnvs();}
   });
 
   it("does not invoke an optional web search before the Home model requests it",async()=>{
