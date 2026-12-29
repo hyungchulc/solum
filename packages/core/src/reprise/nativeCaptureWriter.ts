@@ -169,6 +169,21 @@ export class NativeCaptureWriter {
     return this.pending?.ticket ?? null;
   }
 
+  /** Last local authorization just before the trusted native child asks the OS for pixels. It never issues a new ticket. */
+  revalidate(ticket: string, context: NativeCaptureContext): boolean {
+    const pending = this.pending;
+    if (!pending || pending.ticket !== ticket) return false;
+    const current = this.armed && this.permission() &&
+      performance.now() - pending.startedMonotonic <= TICKET_MS &&
+      pending.fingerprint === fingerprint(context) && this.db.transaction(() => {
+        const settings = getSettings(this.db);
+        return !this.meetsSecureField(context, settings) && this.generation() === pending.generation &&
+          this.permission() && allows(context, settings);
+      });
+    if (!current) this.cancel(ticket);
+    return current;
+  }
+
   /** Consume once, even on rejection. The final policy check and record insert share SQLite's write lock. */
   commit(ticket: string, sample: NativeCaptureSample): OneDbRecord | null {
     const pending = this.pending;
