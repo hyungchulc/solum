@@ -303,11 +303,11 @@ async function listModels({ db }: SolumContext): Promise<ModelProviderInfo[]> {
   const listed = resolveModels([...providerPriority, ...Object.values(taskOverrides).filter(Boolean), ...Object.values(roles).flatMap(({ order }) => order)], models);
   const names = models.filter((model) => model.available && listed.includes(model.id)).map((model) => model.name).join(", ");
   const choosing = (id: string, name: string, note: string): ModelProviderInfo =>
-    ({ id, name, kind: "builtin", available: names !== "", note: names ? `${note} It may ask ${names}.` : "None of the models Auto may ask is available." });
+    ({ id, name, kind: "builtin", available: names !== "", note: names ? note : "None of the models Auto may ask is available." });
   return [...models,
-    choosing(AUTO_MODEL, "Auto", "Picks for each message and says why."),
-    choosing("quota", "Quota", "Picks by what is left of your subscriptions and when that expires, and says why."),
-    choosing("auto_quota", "Auto + Quota", "Auto picks how strong a model answers, and Quota picks whose."),
+    choosing(AUTO_MODEL, "Auto", `Picks for each message and says why. It may ask ${names}.`),
+    choosing("quota", "Quota", `Picks by what is left of your subscriptions and when that expires, and says why. It may ask ${names}.`),
+    choosing("auto_quota", "Auto + Quota", `Auto picks how strong a model answers, and Quota picks whose. It may ask ${names}.`),
   ];
 }
 
