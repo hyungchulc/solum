@@ -134,8 +134,8 @@ function NativeNoticeSetting() {
 }
 type Option = { value: string; label: string }
 
-export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTimelineEnabled=false, nativeTimelinePreferenceFailed=false, onNativeTimelineEnabled, nativeCaptureStatus='inactive', nativeCaptureEnabled=false, nativeCapturePreferenceFailed=false, onNativeCaptureEnabled, initialTab = 'general', close, onSettings, onData = async () => {}, openSent, openPermissions, openSetup, help = () => {} }: {
-  data: Bootstrap; nativeTimelineStatus?:NativeCaptureStatus; nativeTimelineEnabled?:boolean; nativeTimelinePreferenceFailed?:boolean; onNativeTimelineEnabled?:(value:boolean)=>void; initialTab?: SettingsSection; nativeCaptureStatus?: NativeCaptureStatus; nativeCaptureEnabled?:boolean; nativeCapturePreferenceFailed?:boolean; onNativeCaptureEnabled?:(value:boolean)=>void; close: () => void; onSettings: (settings: SolumSettings) => void
+export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTimelineEnabled=false, nativeTimelinePreferenceFailed=false, onNativeTimelineEnabled, nativeCaptureStatus='inactive', nativeCaptureEnabled=false, nativeCapturePreferenceFailed=false, onNativeCaptureEnabled, quickAsk, initialTab = 'general', close, onSettings, onData = async () => {}, openSent, openPermissions, openSetup, help = () => {} }: {
+  data: Bootstrap; nativeTimelineStatus?:NativeCaptureStatus; nativeTimelineEnabled?:boolean; nativeTimelinePreferenceFailed?:boolean; onNativeTimelineEnabled?:(value:boolean)=>void; initialTab?: SettingsSection; nativeCaptureStatus?: NativeCaptureStatus; nativeCaptureEnabled?:boolean; nativeCapturePreferenceFailed?:boolean; onNativeCaptureEnabled?:(value:boolean)=>void; quickAsk?:{shortcut:string;enabled:boolean;status:NativeCaptureStatus;error?:'conflict'|'storage';changeShortcut:(value:string)=>Promise<unknown>;toggle:(value:boolean)=>void;open:()=>void}; close: () => void; onSettings: (settings: SolumSettings) => void
   /** Shows the log of what was sent. */
   openSent?: () => void
   openPermissions?: () => void
@@ -231,6 +231,19 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
           {field('general', 'launchAtLogin', 'Launch at login')}
         </Group>
         <Group title={t('Shortcuts')}>
+          {quickAsk&&<>
+            <Row label={t('Quick Ask shortcut')} id="quick-ask-shortcut" hint={t('A small window to ask your assistant or find a local app. The macOS Spotlight shortcut stays unchanged.')}>
+              <ShortcutRecorder id="quick-ask-shortcut" label={t('Quick Ask shortcut')} value={quickAsk.shortcut} disabled={busy||quickAsk.status==='checking'} onSave={quickAsk.changeShortcut}/>
+              <button type="button" className="btn" onClick={quickAsk.open}>{t('Open Quick Ask')}</button>
+            </Row>
+            <Row label={t('Global Quick Ask on this device')} id="native-quick-ask" hint={t('Off by default. Enabling this shortcut may override shortcuts in other apps.')}>
+              <button id="native-quick-ask" type="button" role="switch" className="mac-switch" aria-label={t('Global Quick Ask on this device')} aria-checked={quickAsk.enabled} disabled={quickAsk.status==='checking'} onClick={()=>quickAsk.toggle(!quickAsk.enabled)}><span/></button>
+              {quickAsk.error==='conflict'&&<span role="alert" className="muted">{t('This shortcut conflicts with another Solum or system shortcut.')}</span>}
+              {quickAsk.error==='storage'&&<span role="alert" className="muted">{t('The device shortcut preference could not be saved.')}</span>}
+              {quickAsk.status==='release_failed'&&<span role="alert" className="muted">{t('The previous shortcut could not be released. Quit Solum to release it.')}</span>}
+              {quickAsk.status==='fallback'&&quickAsk.enabled&&<span role="status" className="muted">{t('The global shortcut is unavailable. You can still open Quick Ask from Settings.')}</span>}
+            </Row>
+          </>}
           <Row label={t('Timeline shortcut')} id="settings-general-globalShortcut" hint={t(nativeTimelineStatus==='active'?'Brings Solum forward and opens or closes its timeline.':nativeTimelineStatus==='checking'?'Checking whether the global shortcut is available…':'Opens and closes the timeline of what was captured, while Solum is in front.')}>
             <ShortcutRecorder id="settings-general-globalShortcut" label={t('Timeline shortcut')} value={settings.general.globalShortcut} disabled={busy}
               onSave={shortcut => change('general', 'globalShortcut', shortcut)}/>

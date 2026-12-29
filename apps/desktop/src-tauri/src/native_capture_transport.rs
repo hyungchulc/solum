@@ -1,9 +1,10 @@
 //! Dormant direct-host private transport for capture v2. The signed helper
-//! still has no production source/writer bridge. No IPC command, TCC, actual
+//! still has no production source/authority. No IPC command, TCC, actual
 //! native helper launch or production consent issuer is wired. Every failure
 //! invalidates the session and drops only its owned child.
 #![allow(dead_code)]
 use super::native_capture_identity::VerifiedCapturePackage;
+use base64::{engine::general_purpose::STANDARD, Engine as _};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
@@ -87,6 +88,172 @@ impl Binding {
             .iter()
             .all(|x| valid_hex(x))
     }
+}
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(super) struct AppSource {
+    pub(super) name: String,
+    pub(super) bundle_id: String,
+}
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(super) struct Context {
+    pub(super) active_app: AppSource,
+    pub(super) window_title: String,
+    pub(super) window_identity: String,
+    pub(super) display_id: u64,
+    pub(super) visible_apps: Vec<AppSource>,
+    pub(super) visible_notification_apps: Vec<AppSource>,
+    pub(super) visible_window_titles: Vec<String>,
+    pub(super) has_complete_source_inventory: bool,
+    pub(super) secure_field_active: bool,
+}
+impl Context {
+    pub(super) fn digest(&self) -> io::Result<String> {
+        if !self.has_complete_source_inventory
+            || self.secure_field_active
+            || self.display_id == 0
+            || self.display_id > 9_007_199_254_740_991
+            || self.window_title.trim().is_empty()
+            || self.window_identity.trim().is_empty()
+            || self
+                .visible_window_titles
+                .iter()
+                .any(|s| s.trim().is_empty())
+            || std::iter::once(&self.active_app)
+                .chain(self.visible_apps.iter())
+                .chain(self.visible_notification_apps.iter())
+                .any(|a| {
+                    a.name.trim().is_empty()
+                        || a.bundle_id.trim().is_empty()
+                        || a.bundle_id.eq_ignore_ascii_case("dev.solum.app")
+                })
+        {
+            return Err(invalid());
+        }
+        let pair = |a: &AppSource| [a.name.clone(), a.bundle_id.clone()];
+        let bytes = serde_json::to_vec(&(
+            pair(&self.active_app),
+            &self.window_title,
+            &self.window_identity,
+            self.display_id,
+            self.visible_apps.iter().map(pair).collect::<Vec<_>>(),
+            self.visible_notification_apps
+                .iter()
+                .map(pair)
+                .collect::<Vec<_>>(),
+            &self.visible_window_titles,
+            self.has_complete_source_inventory,
+            self.secure_field_active,
+        ))
+        .map_err(|_| invalid())?;
+        if bytes.len() > 64 * 1024 {
+            return Err(invalid());
+        }
+        let mut hash = Sha256::new();
+        hash.update(b"solum-capture-writer-context-v1\0");
+        hash.update(&bytes);
+        Ok(hex(&hash.finalize()))
+    }
+}
+
+const MAX_CONTEXT_BYTES: usize = 64 * 1024;
+const MAX_SAMPLE_BYTES: usize = 7 * 1024 * 1024;
+const MAX_TYPED_WIRE: usize = 10 * 1024 * 1024;
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(super) struct ActualSample {
+    pub(super) context: Context,
+    pub(super) text: String,
+    pub(super) captured_at: String,
+}
+fn decode_typed<T: for<'de> Deserialize<'de>>(encoded: &str, limit: usize) -> io::Result<T> {
+    if encoded.len() > limit.div_ceil(3) * 4 {
+        return Err(invalid());
+    }
+    let bytes = STANDARD.decode(encoded).map_err(|_| invalid())?;
+    if bytes.len() > limit || STANDARD.encode(&bytes) != encoded {
+        return Err(invalid());
+    }
+    let value: T = serde_json::from_slice(&bytes).map_err(|_| invalid())?;
+    // Swift emits sorted compact UTF-8 JSON. Reconstruct that exact form
+    // independently; typed decode above rejects duplicate/unknown keys.
+    let parsed: serde_json::Value = serde_json::from_slice(&bytes).map_err(|_| invalid())?;
+    let mut canonical = Vec::new();
+    canonical_json(&parsed, &mut canonical)?;
+    if canonical != bytes {
+        return Err(invalid());
+    }
+    Ok(value)
+}
+fn canonical_json(v: &serde_json::Value, out: &mut Vec<u8>) -> io::Result<()> {
+    match v {
+        serde_json::Value::Object(map) => {
+            out.push(b'{');
+            let mut keys: Vec<_> = map.keys().collect();
+            keys.sort();
+            for (i, k) in keys.iter().enumerate() {
+                if i > 0 {
+                    out.push(b',');
+                }
+                out.extend(serde_json::to_vec(k).map_err(|_| invalid())?);
+                out.push(b':');
+                canonical_json(&map[*k], out)?;
+            }
+            out.push(b'}');
+        }
+        serde_json::Value::Array(values) => {
+            out.push(b'[');
+            for (i, x) in values.iter().enumerate() {
+                if i > 0 {
+                    out.push(b',');
+                }
+                canonical_json(x, out)?;
+            }
+            out.push(b']');
+        }
+        _ => out.extend(serde_json::to_vec(v).map_err(|_| invalid())?),
+    }
+    Ok(())
+}
+fn context_payload(encoded: &str, claimed: &str) -> io::Result<Context> {
+    let value: Context = decode_typed(encoded, MAX_CONTEXT_BYTES)?;
+    if !valid_hex(claimed) || value.digest()? != claimed {
+        return Err(invalid());
+    }
+    Ok(value)
+}
+fn sample_payload(encoded: &str, expected: &Context, claimed: &str) -> io::Result<ActualSample> {
+    let value: ActualSample = decode_typed(encoded, MAX_SAMPLE_BYTES)?;
+    let stamp = value.captured_at.as_bytes();
+    let separators = [
+        (4, b'-'),
+        (7, b'-'),
+        (10, b'T'),
+        (13, b':'),
+        (16, b':'),
+        (19, b'.'),
+        (23, b'Z'),
+    ];
+    if stamp.len() != 24
+        || stamp.iter().enumerate().any(|(i, b)| {
+            separators
+                .iter()
+                .find(|(j, _)| *j == i)
+                .map_or(!b.is_ascii_digit(), |(_, c)| b != c)
+        })
+        || value.context != *expected
+        || value.context.digest()? != claimed
+        || value.text.trim().is_empty()
+        || value
+            .text
+            .len()
+            .saturating_add(value.context.window_title.len())
+            > 1024 * 1024
+    {
+        return Err(invalid());
+    }
+    Ok(value)
 }
 /// One-use direct native user note. Cannot be constructed by renderer or wire,
 /// and intentionally has no production constructor until native consent and
@@ -449,39 +616,29 @@ fn write_frame<T: Serialize>(
     deadline: Instant,
     frame: &T,
 ) -> io::Result<()> {
+    write_frame_guarded(stream, deadline, frame, || true)
+}
+fn write_frame_guarded<T: Serialize>(
+    stream: &mut UnixStream,
+    deadline: Instant,
+    frame: &T,
+    mut current: impl FnMut() -> bool,
+) -> io::Result<()> {
     let mut bytes = serde_json::to_vec(frame).map_err(|_| invalid())?;
     if bytes.len() > MAX_LINE || bytes.iter().any(|b| !(32..=126).contains(b) || *b == b'\\') {
         return Err(invalid());
     }
     bytes.push(b'\n');
+    stream.set_write_timeout(Some(Duration::from_millis(50)))?;
     let mut offset = 0;
     while offset < bytes.len() {
-        stream.set_write_timeout(Some(remaining(deadline)?))?;
-        let n = stream.write(&bytes[offset..])?;
-        if n == 0 {
-            return Err(invalid());
-        }
-        offset += n;
-    }
-    Ok(())
-}
-fn read_frame<T: for<'de> Deserialize<'de>>(
-    stream: &mut UnixStream,
-    deadline: Instant,
-    mut current: impl FnMut() -> bool,
-) -> io::Result<T> {
-    let mut bytes = Vec::new();
-    // A byte at a time cannot read past a frame into another identity phase.
-    // The only current replies are bounded small fingerprint/control frames.
-    loop {
         if !current() {
             return Err(invalid());
         }
-        stream.set_read_timeout(Some(remaining(deadline)?.min(Duration::from_millis(50))))?;
-        let mut b = [0u8; 1];
-        match stream.read(&mut b) {
-            Ok(1) => (),
-            Ok(_) => return Err(invalid()),
+        remaining(deadline)?;
+        match stream.write(&bytes[offset..]) {
+            Ok(0) => return Err(invalid()),
+            Ok(n) => offset += n,
             Err(e)
                 if matches!(
                     e.kind(),
@@ -494,14 +651,71 @@ fn read_frame<T: for<'de> Deserialize<'de>>(
             }
             Err(e) => return Err(e),
         }
-        if b[0] == b'\n' {
-            break;
-        }
-        if !(32..=126).contains(&b[0]) || b[0] == b'\\' || bytes.len() == MAX_LINE {
+    }
+    if !current() {
+        return Err(invalid());
+    }
+    remaining(deadline)?;
+    Ok(())
+}
+fn read_frame<T: for<'de> Deserialize<'de>>(
+    stream: &mut UnixStream,
+    deadline: Instant,
+    current: impl FnMut() -> bool,
+) -> io::Result<T> {
+    read_frame_limited(stream, deadline, MAX_LINE, current)
+}
+fn read_frame_limited<T: for<'de> Deserialize<'de>>(
+    stream: &mut UnixStream,
+    deadline: Instant,
+    limit: usize,
+    mut current: impl FnMut() -> bool,
+) -> io::Result<T> {
+    let mut bytes = Vec::new();
+    stream.set_read_timeout(Some(Duration::from_millis(50)))?;
+    let mut chunk = [0u8; 8192];
+    loop {
+        if !current() {
             return Err(invalid());
         }
-        bytes.push(b[0]);
+        remaining(deadline)?;
+        let size = match stream.read(&mut chunk) {
+            Ok(0) => return Err(invalid()),
+            Ok(n) => n,
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    io::ErrorKind::Interrupted
+                        | io::ErrorKind::WouldBlock
+                        | io::ErrorKind::TimedOut
+                ) =>
+            {
+                continue
+            }
+            Err(e) => return Err(e),
+        };
+        let data = &chunk[..size];
+        let newline = data.iter().position(|b| *b == b'\n');
+        let end = newline.unwrap_or(size);
+        // One exact serial packet, no buffered follow-on request. Ordinary
+        // ASCII envelope only; inner JSON lives in bounded canonical Base64.
+        if newline.is_some() && end + 1 != size
+            || bytes.len().saturating_add(end) > limit
+            || data[..end]
+                .iter()
+                .any(|b| !(32..=126).contains(b) || *b == b'\\')
+        {
+            return Err(invalid());
+        }
+        bytes.extend_from_slice(&data[..end]);
+        if newline.is_some() {
+            break;
+        }
     }
+    if !current() {
+        return Err(invalid());
+    }
+    remaining(deadline)?;
     serde_json::from_slice(&bytes).map_err(|_| invalid())
 }
 #[derive(Deserialize)]
@@ -596,6 +810,92 @@ impl HelperProcessGeneration {
         })
     }
 }
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TypedStage {
+    Dormant,
+    Available,
+    Prepared,
+    Challenged,
+    Finished,
+}
+#[derive(Serialize)]
+struct BoundPacket<'a> {
+    #[serde(rename = "type")]
+    kind: &'static str,
+    version: u8,
+    session: &'a str,
+    workspace: &'a str,
+    generation: &'a str,
+    policy: &'a str,
+    id: u64,
+}
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct TypedPrepareRequest<'a> {
+    #[serde(flatten)]
+    base: BoundPacket<'a>,
+    policy_base64: &'a str,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct TypedPreparedReply {
+    #[serde(rename = "type")]
+    kind: String,
+    version: u8,
+    id: u64,
+    context: String,
+    context_base64: String,
+}
+#[derive(Serialize)]
+struct TypedCaptureRequest<'a> {
+    #[serde(flatten)]
+    base: BoundPacket<'a>,
+    #[serde(rename = "preparedID")]
+    prepared_id: u64,
+    context: &'a str,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct TypedChallengeReply {
+    #[serde(rename = "type")]
+    kind: String,
+    version: u8,
+    id: u64,
+    session: String,
+    nonce: String,
+    context: String,
+    context_base64: String,
+}
+#[derive(Serialize)]
+struct TypedGrantRequest<'a> {
+    #[serde(flatten)]
+    base: BoundPacket<'a>,
+    nonce: &'a str,
+    context: &'a str,
+    allowed: bool,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct TypedCompletedReply {
+    #[serde(rename = "type")]
+    kind: String,
+    version: u8,
+    id: u64,
+    session: String,
+    context: String,
+    sample_base64: String,
+}
+pub(super) struct PreparedHelperContext {
+    pub(super) id: u64,
+    pub(super) digest: String,
+    pub(super) context: Context,
+}
+pub(super) struct FreshHelperChallenge {
+    pub(super) id: u64,
+    pub(super) nonce: String,
+    pub(super) digest: String,
+    pub(super) context: Context,
+}
 /// Opaque native helper admission receipt. Constructed only after exact
 /// same-stream proof and retained child verification; never from a renderer
 /// payload or plain digest. It is not Clone/Serialize and not a capture grant.
@@ -627,6 +927,7 @@ pub(super) struct DormantSession<V> {
     consent: Consent,
     receipt: VerifiedHelperReceipt,
     writer_claimed: bool,
+    typed_stage: TypedStage,
     id: u64,
     verified: V,
 }
@@ -713,6 +1014,7 @@ impl<V: FnMut(u32, &Binding) -> bool> DormantSession<V> {
             consent,
             receipt,
             writer_claimed: false,
+            typed_stage: TypedStage::Dormant,
             id: 0,
             verified,
         })
@@ -757,6 +1059,241 @@ impl<V: FnMut(u32, &Binding) -> bool> DormantSession<V> {
         self.writer_claimed = true;
         self.receipt_if_current()
     }
+    fn next_id(&mut self) -> io::Result<u64> {
+        let id = self
+            .id
+            .checked_add(1)
+            .filter(|n| *n <= REQUEST_ID_LIMIT)
+            .ok_or_else(invalid)?;
+        self.id = id;
+        Ok(id)
+    }
+    fn bound_packet<'a>(
+        kind: &'static str,
+        id: u64,
+        b: &'a Binding,
+        session: &'a str,
+    ) -> BoundPacket<'a> {
+        BoundPacket {
+            kind,
+            version: 2,
+            session,
+            workspace: &b.workspace,
+            generation: &b.generation,
+            policy: &b.policy,
+            id,
+        }
+    }
+    fn typed_roundtrip<Q: Serialize, R: for<'de> Deserialize<'de>>(
+        &mut self,
+        request: &Q,
+        limit: usize,
+        mut writer_live: impl FnMut() -> bool,
+    ) -> io::Result<R> {
+        if self.receipt_if_current().is_err() || !writer_live() {
+            self.invalidate_receipt();
+            return Err(invalid());
+        }
+        let deadline = self.consent.issued + FRESHNESS;
+        let expected = self.receipt.generation;
+        let result = {
+            let consent = &self.consent;
+            let (stream, child) = (&mut self.socket.stream, &mut self.socket.child);
+            let mut current = || {
+                consent.current()
+                    && HelperProcessGeneration::retained(child) == Some(expected)
+                    && writer_live()
+            };
+            write_frame_guarded(stream, deadline, request, &mut current)
+                .and_then(|_| read_frame_limited(stream, deadline, limit, &mut current))
+        };
+        if result.is_err() || !writer_live() || self.receipt_if_current().is_err() {
+            self.invalidate_receipt();
+            return Err(invalid());
+        }
+        result
+    }
+    pub(super) fn status_available(
+        &mut self,
+        writer_live: impl FnMut() -> bool,
+    ) -> io::Result<bool> {
+        if self.typed_stage != TypedStage::Dormant {
+            self.invalidate_receipt();
+            return Err(invalid());
+        }
+        let id = self.next_id()?;
+        let b = self.receipt.binding.clone();
+        let session = self.receipt.session.clone();
+        let response: StatusResponse = self.typed_roundtrip(
+            &Self::bound_packet("status", id, &b, &session),
+            MAX_LINE,
+            writer_live,
+        )?;
+        if response.kind != "status" || response.version != 2 || response.id != id {
+            self.invalidate_receipt();
+            return Err(invalid());
+        }
+        self.typed_stage = if response.available {
+            TypedStage::Available
+        } else {
+            TypedStage::Finished
+        };
+        Ok(response.available)
+    }
+    pub(super) fn prepare_typed(
+        &mut self,
+        canonical_policy: &str,
+        writer_live: impl FnMut() -> bool,
+    ) -> io::Result<PreparedHelperContext> {
+        if self.typed_stage != TypedStage::Available
+            || !self.writer_claimed
+            || review_policy(&self.receipt.binding, canonical_policy).is_none()
+        {
+            self.invalidate_receipt();
+            return Err(invalid());
+        }
+        let id = self.next_id()?;
+        let b = self.receipt.binding.clone();
+        let session = self.receipt.session.clone();
+        let policy_base64 = STANDARD.encode(canonical_policy.as_bytes());
+        let response: TypedPreparedReply = self.typed_roundtrip(
+            &TypedPrepareRequest {
+                base: Self::bound_packet("prepare", id, &b, &session),
+                policy_base64: &policy_base64,
+            },
+            MAX_LINE,
+            writer_live,
+        )?;
+        if response.kind != "prepared" || response.version != 2 || response.id != id {
+            self.invalidate_receipt();
+            return Err(invalid());
+        }
+        let context = match context_payload(&response.context_base64, &response.context) {
+            Ok(v) => v,
+            Err(e) => {
+                self.invalidate_receipt();
+                return Err(e);
+            }
+        };
+        self.typed_stage = TypedStage::Prepared;
+        Ok(PreparedHelperContext {
+            id,
+            digest: response.context,
+            context,
+        })
+    }
+    pub(super) fn capture_challenge(
+        &mut self,
+        prepared: &PreparedHelperContext,
+        writer_live: impl FnMut() -> bool,
+    ) -> io::Result<FreshHelperChallenge> {
+        if self.typed_stage != TypedStage::Prepared
+            || prepared.id != self.id
+            || !prepared
+                .context
+                .digest()
+                .is_ok_and(|v| v == prepared.digest)
+        {
+            self.invalidate_receipt();
+            return Err(invalid());
+        }
+        let id = self.next_id()?;
+        let b = self.receipt.binding.clone();
+        let session = self.receipt.session.clone();
+        let response: TypedChallengeReply = self.typed_roundtrip(
+            &TypedCaptureRequest {
+                base: Self::bound_packet("capture", id, &b, &session),
+                prepared_id: prepared.id,
+                context: &prepared.digest,
+            },
+            MAX_LINE,
+            writer_live,
+        )?;
+        if response.kind != "challenge"
+            || response.version != 2
+            || response.id != id
+            || response.session != session
+            || response.context != prepared.digest
+            || !valid_hex(&response.nonce)
+            || response.nonce == self.receipt.helper_nonce
+            || response.nonce == self.receipt.host_nonce
+            || response.nonce == session
+        {
+            self.invalidate_receipt();
+            return Err(invalid());
+        }
+        let context = match context_payload(&response.context_base64, &response.context) {
+            Ok(v) => v,
+            Err(e) => {
+                self.invalidate_receipt();
+                return Err(e);
+            }
+        };
+        if context != prepared.context {
+            self.invalidate_receipt();
+            return Err(invalid());
+        }
+        self.typed_stage = TypedStage::Challenged;
+        Ok(FreshHelperChallenge {
+            id,
+            nonce: response.nonce,
+            digest: response.context,
+            context,
+        })
+    }
+    /// Only opaque writer revalidation proof authorizes this exact single
+    /// acquisition. State consumed before any bytes; no retry on ambiguity.
+    pub(super) fn grant_sample(
+        &mut self,
+        challenge: &FreshHelperChallenge,
+        proof: &super::native_capture_writer_bridge::WriterPixelGrant,
+        writer_live: impl FnMut() -> bool,
+    ) -> io::Result<ActualSample> {
+        if self.typed_stage != TypedStage::Challenged
+            || challenge.id != self.id
+            || !challenge
+                .context
+                .digest()
+                .is_ok_and(|v| v == challenge.digest)
+            || !proof.matches(&self.receipt.binding, &self.receipt.session, challenge)
+        {
+            self.invalidate_receipt();
+            return Err(invalid());
+        }
+        self.typed_stage = TypedStage::Finished;
+        let b = self.receipt.binding.clone();
+        let session = self.receipt.session.clone();
+        let response: TypedCompletedReply = self.typed_roundtrip(
+            &TypedGrantRequest {
+                base: Self::bound_packet("grant", challenge.id, &b, &session),
+                nonce: &challenge.nonce,
+                context: &challenge.digest,
+                allowed: true,
+            },
+            MAX_TYPED_WIRE,
+            writer_live,
+        )?;
+        if response.kind != "completed"
+            || response.version != 2
+            || response.id != challenge.id
+            || response.session != session
+            || response.context != challenge.digest
+        {
+            self.invalidate_receipt();
+            return Err(invalid());
+        }
+        match sample_payload(
+            &response.sample_base64,
+            &challenge.context,
+            &challenge.digest,
+        ) {
+            Ok(v) => Ok(v),
+            Err(e) => {
+                self.invalidate_receipt();
+                Err(e)
+            }
+        }
+    }
     #[cfg(test)]
     pub(crate) fn synthetic_revocation(&self) -> Arc<AtomicBool> {
         self.consent.revoked.clone()
@@ -764,37 +1301,10 @@ impl<V: FnMut(u32, &Binding) -> bool> DormantSession<V> {
     /// Consumes the dormant session; no retry, no successful availability,
     /// no operation may be sent after an invalid identity or reply.
     pub(super) fn unavailable(mut self) -> io::Result<()> {
-        Self::check(&mut self.socket, &self.consent, &mut self.verified)?;
-        let id = self
-            .id
-            .checked_add(1)
-            .filter(|id| *id <= REQUEST_ID_LIMIT)
-            .ok_or_else(invalid)?;
-        let b = &self.consent.binding;
-        let deadline = self.consent.issued + FRESHNESS;
-        write_frame(
-            &mut self.socket.stream,
-            deadline,
-            &StatusRequest {
-                kind: "status",
-                version: 2,
-                session: self.receipt.session(),
-                workspace: &b.workspace,
-                generation: &b.generation,
-                policy: &b.policy,
-                id,
-            },
-        )?;
-        let response: StatusResponse =
-            read_frame(&mut self.socket.stream, deadline, || self.consent.current())?;
-        if response.kind != "status"
-            || response.version != 2
-            || response.id != id
-            || response.available
-        {
+        if self.status_available(|| true)? {
+            self.invalidate_receipt();
             return Err(invalid());
         }
-        Self::check(&mut self.socket, &self.consent, &mut self.verified)?;
         Ok(())
     }
 }
@@ -885,6 +1395,33 @@ pub(super) mod tests {
         expected: Binding,
     ) -> DormantSession<impl FnMut(u32, &Binding) -> bool> {
         let mut child = fixture_suspended_with_binding("ok", Some(&expected));
+        child.resume().unwrap();
+        let pid = child.child.pid as u32;
+        let c = Consent {
+            binding: expected.clone(),
+            ..consent()
+        };
+        DormantSession::admit(child, c, move |p, b| p == pid && *b == expected).unwrap()
+    }
+    pub(crate) fn swift_typed_fixture(
+        path: &Path,
+        expected: Binding,
+        changed: bool,
+    ) -> DormantSession<impl FnMut(u32, &Binding) -> bool> {
+        let canonical = path.canonicalize().unwrap();
+        assert_eq!(
+            canonical.file_name().and_then(|v| v.to_str()),
+            Some("NativeCaptureFixture")
+        );
+        assert!(canonical
+            .to_string_lossy()
+            .contains("/native/macos-capture/.build/"));
+        let mode = if changed {
+            "--synthetic-owned-capture-v2-changed-test"
+        } else {
+            "--synthetic-owned-capture-v2-test"
+        };
+        let mut child = spawn_owned(&canonical, &[OsStr::new(mode)], &[]).unwrap();
         child.resume().unwrap();
         let pid = child.child.pid as u32;
         let c = Consent {
@@ -1152,6 +1689,62 @@ pub(super) mod tests {
             format!("{{\"type\":\"hello\",\"version\":2,\"helperNonce\":\"{token}\",\"extra\":true}}"),
             format!("{{\"type\":\"hello\",\"type\":\"hello\",\"version\":2,\"helperNonce\":\"{token}\"}}"),
         ] { assert!(serde_json::from_str::<Hello>(&frame).is_err()); }
+    }
+    #[test]
+    fn typed_payload_rejects_malformed_duplicate_context_and_wrong_sample_binding() {
+        let context = serde_json::json!({"activeApp":{"bundleId":"example.fixture","name":"Fixture"},"displayId":1,"hasCompleteSourceInventory":true,
+            "secureFieldActive":false,"visibleApps":[],"visibleNotificationApps":[],"visibleWindowTitles":[],"windowIdentity":"fixture:1","windowTitle":"Invented"});
+        let mut bytes = Vec::new();
+        canonical_json(&context, &mut bytes).unwrap();
+        let typed: Context = serde_json::from_slice(&bytes).unwrap();
+        let digest = typed.digest().unwrap();
+        let encoded = STANDARD.encode(&bytes);
+        assert_eq!(context_payload(&encoded, &digest).unwrap(), typed);
+        assert!(context_payload(&format!("{encoded}="), &digest).is_err());
+        assert!(context_payload(&encoded, &"00".repeat(32)).is_err());
+        let duplicate = String::from_utf8(bytes.clone())
+            .unwrap()
+            .replace("\"displayId\":1", "\"displayId\":1,\"displayId\":1");
+        assert!(context_payload(&STANDARD.encode(duplicate.as_bytes()), &digest).is_err());
+        let mut secure = context.clone();
+        secure["secureFieldActive"] = serde_json::json!(true);
+        let mut b = Vec::new();
+        canonical_json(&secure, &mut b).unwrap();
+        assert!(context_payload(&STANDARD.encode(b), &digest).is_err());
+        let sample = serde_json::json!({"context":context,"text":"invented","capturedAt":"2026-01-01T00:00:00.000Z"});
+        let mut b = Vec::new();
+        canonical_json(&sample, &mut b).unwrap();
+        assert!(sample_payload(&STANDARD.encode(&b), &typed, &digest).is_ok());
+        let mut wrong = sample.clone();
+        wrong["context"]["windowIdentity"] = serde_json::json!("other");
+        let mut b = Vec::new();
+        canonical_json(&wrong, &mut b).unwrap();
+        assert!(sample_payload(&STANDARD.encode(&b), &typed, &digest).is_err());
+        let mut wrong = sample;
+        wrong["capturedAt"] = serde_json::json!("malformed");
+        let mut b = Vec::new();
+        canonical_json(&wrong, &mut b).unwrap();
+        assert!(sample_payload(&STANDARD.encode(&b), &typed, &digest).is_err());
+    }
+    #[test]
+    fn typed_frame_absolute_deadline_and_revocation_reject_late_payload() {
+        let (mut reader, mut writer) = UnixStream::pair().unwrap();
+        let late = Instant::now() - Duration::from_millis(1);
+        writer.write_all(b"{}\n").unwrap();
+        assert!(
+            read_frame_limited::<serde_json::Value>(&mut reader, late, MAX_TYPED_WIRE, || true)
+                .is_err()
+        );
+        let (mut reader, _writer) = UnixStream::pair().unwrap();
+        let started = Instant::now();
+        assert!(read_frame_limited::<serde_json::Value>(
+            &mut reader,
+            started + Duration::from_secs(2),
+            MAX_TYPED_WIRE,
+            || started.elapsed() < Duration::from_millis(60)
+        )
+        .is_err());
+        assert!(started.elapsed() < Duration::from_secs(1));
     }
     #[test]
     fn strict_wire_rejects_escapes_cr_overlong_before_decode() {

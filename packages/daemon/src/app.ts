@@ -2181,6 +2181,7 @@ const ROUTES: Route[] = [
   route("POST", "/api/inbox/agents/:id/token", withInboxAgent("make a new inbox token for", (inbox, id) => ({ id, token: found(inbox.renew(id), "Agent").token }))),
   route("POST", "/api/inbox/agents/:id/revoke", withInboxAgent("revoke the inbox token of", (inbox, id) => { inbox.revoke(id); })),
   route("DELETE", "/api/inbox/agents/:id", withInboxAgent("remove from the inbox the agent", (inbox, id) => { inbox.remove(id); })),
+  route("GET", "/api/inbox/tasks/:id", ({ctx,params}) => ({task:found(ctx.inbox.task(params[0]!), "Task")})),
   route("GET", "/api/inbox/agents/:id/tasks", ({ ctx, params, query }) => ctx.inbox.tasks(found(ctx.inbox.agent(params[0]!), "Agent").id, { before: query.before === undefined ? undefined : rowId(optString(query, "before"), "before") })),
   route("POST", "/api/inbox/agents/:id/tasks", postInboxTask),
   route("POST", "/api/inbox/tasks/:id/cancel", cancelInboxTask),
@@ -2361,6 +2362,12 @@ const ROUTES: Route[] = [
   route("GET", "/api/scheduler/:id/pipeline", ({ ctx, params }) => pipelineOf(ctx, params[0]!)),
   route("PUT", "/api/scheduler/:id/pipeline", changePipeline(({ ctx, body }, id, version) => ctx.scheduler.savePipeline(id, version, body.steps))),
   route("POST", "/api/scheduler/:id/pipeline/reset", changePipeline(({ ctx }, id, version) => ctx.scheduler.resetPipeline(id, version))),
+  route("POST", "/api/scheduler/:id/runs/:run/stop", ({ctx,params})=>{
+    const active=ctx.scheduler.runningJobs().find(job=>job.id===params[0]&&job.runId===params[1]&&job.owned===true&&job.stoppable===true);
+    if(!active)throw new HttpError(409,"The job is not running any more.");
+    ctx.scheduler.stopRun(active.id);
+    return {stopping:true};
+  }),
   route("POST", "/api/scheduler/:id/stop", ({ ctx, params }) => {
     pipelineOf(ctx, params[0]!);
     ctx.scheduler.stopRun(params[0]!);
@@ -2436,7 +2443,12 @@ const ROUTES: Route[] = [
   route("GET", "/api/task-runs/reconciliation", managedTask(task=>task.reconciliationBlockers())),
   route("GET", "/api/task-runs/:id", managedTask((task,{params})=>task.inspect(params[0]!))),
   route("POST", "/api/task-runs/:id/reconcile", managedTask((task,{params,body})=>task.reconcile(params[0]!,body))),
-  route("POST", "/api/task-runs/:id/start", managedTask((task,{params,body,signal})=>task.start(params[0]!,body,signal))),
+  route("POST", "/api/task-runs/:id/start", managedTask((task,{params,body,signal})=>{
+    // The exact approved start is accepted by the daemon, not owned by the requesting view.
+    // Disconnect before admission refuses; after reservation only explicit cancel / daemon close stops workers.
+    if(signal.aborted)throw new HttpError(409,"Task approval was interrupted before start.");
+    return task.start(params[0]!,body,new AbortController().signal);
+  })),
   route("POST", "/api/task-runs/:id/cancel", managedTask((task,{params,body})=>{
     if(Object.keys(body).length)throw new HttpError(400,"Cancel takes no other fields.");
     return task.cancel(params[0]!);

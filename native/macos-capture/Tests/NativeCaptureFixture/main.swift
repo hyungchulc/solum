@@ -1,5 +1,9 @@
 import Foundation
+#if DEBUG
+@_spi(SyntheticCaptureTests) import SolumScreenOCR
+#else
 import SolumScreenOCR
+#endif
 
 /// Test-only deterministic native payload. Exercises the real Swift encoder, pipe reader, grant exchange
 /// and daemon persistence without exercising ScreenCaptureKit or cold Vision/ANE startup in a helper.
@@ -24,6 +28,14 @@ import SolumScreenOCR
 }
 @main struct Fixture {
     @MainActor static func main() async {
+        #if DEBUG
+        if CommandLine.arguments.dropFirst().elementsEqual(["--synthetic-owned-capture-v2-test"]){
+            await runSyntheticCaptureV2();return
+        }
+        if CommandLine.arguments.dropFirst().elementsEqual(["--synthetic-owned-capture-v2-changed-test"]){
+            await runSyntheticCaptureV2(changedBeforeGrant:true);return
+        }
+        #endif
         guard CommandLine.arguments.dropFirst().elementsEqual(["--synthetic-owned-capture-test"]) else{return}
         await runOwnedCaptureProtocol(FixtureOwner())
     }

@@ -108,15 +108,17 @@ describe('protected native timeline window',()=>{
     await waitFor(()=>expect(api.askHome).toHaveBeenCalledExactlyOnceWith({message:'invented question',modelId:'fixture-model',attachmentIds:[],onDevice:false,expectedRevision:1}))
     expect(nativeTimelineWindow.expandHome).not.toHaveBeenCalled()
   })
-  it('names historical models and changes the actual shared model and effort without sending',async()=>{
+  it('hides historical exchanges and changes the actual shared model and effort without sending',async()=>{
     home={...home,turns:[
       {message:'prior one',reply:'reply',modelUsed:'agy',onDevice:false,context:[],files:[],createdAt:'2030-01-01'},
       {message:'prior two',reply:'reply',modelUsed:'codex',onDevice:false,context:[],files:[],createdAt:'2030-01-02'}
     ],draft:{...home.draft,modelId:'claude',effort:'medium',value:'Shared unsent'}}
     render(<NativeTimelineWindow/>)
     const model=await screen.findByRole('combobox',{name:'Chat model'})
-    expect(screen.getByRole('log').textContent).toContain('Gemini')
-    expect(screen.getByRole('log').textContent).toContain('Codex')
+    expect(screen.getByRole('log').textContent).not.toContain('prior one')
+    expect(screen.getByRole('log').textContent).not.toContain('prior two')
+    expect(screen.getByRole('log').textContent).not.toContain('Gemini')
+    expect(home.turns).toHaveLength(2)
     expect((model as HTMLSelectElement).value).toBe('claude')
     expect((screen.getByRole('option',{name:'Grok · Unavailable'}) as HTMLOptionElement).disabled).toBe(true)
     fireEvent.change(model,{target:{value:'codex'}})
