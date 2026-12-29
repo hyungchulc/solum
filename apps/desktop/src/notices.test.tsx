@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { api, type Notice } from './api'
+import { api, type Notice, type NoticeList } from './api'
 import { NoticeCenter } from './components/NoticeCenter'
 import { initializeI18n } from './i18n'
 import { nativeNotices } from './nativeNotices'
@@ -196,4 +196,28 @@ it('waits longer between tries while solumd cannot be reached, and tries at once
   // And the usual minute check runs again.
   await act(async()=>{ await vi.advanceTimersByTimeAsync(60_000) })
   expect(get).toHaveBeenCalledTimes(6)
+})
+
+it('keeps polling when marking a notice seen overlaps a look that was already on its way',async()=>{
+  let release: (value: NoticeList) => void = () => {}
+  const get=vi.spyOn(api,'notices')
+    .mockResolvedValueOnce({notices:[failed('a')],unchecked:[]})
+    .mockImplementationOnce(()=>new Promise(resolve=>{ release=resolve }))
+    .mockRejectedValue(new Error('Away'))
+  const see=vi.spyOn(api,'seeNotices').mockResolvedValue({notices:[failed('a',true)],unchecked:[]})
+  render(<NoticeCenter fresh={1} popups memory="memory-forest" go={go}/>); await settle()
+  expect(get).toHaveBeenCalledTimes(1)
+  // The one-minute look is held in flight while the user marks the notice seen.
+  await act(async()=>{ await vi.advanceTimersByTimeAsync(60_000) })
+  expect(get).toHaveBeenCalledTimes(2)
+  fireEvent.click(button('Notices, 1 new'))
+  await act(async()=>{ fireEvent.click(button('Mark as seen: Nightly failed')); await Promise.resolve() })
+  expect(see).toHaveBeenCalledTimes(1)
+  // The held look returns late with the old list; it must not strand the next look.
+  await act(async()=>{ release({notices:[failed('a')],unchecked:[]}); await Promise.resolve() })
+  await act(async()=>{ await vi.advanceTimersByTimeAsync(60_000) })
+  expect(get).toHaveBeenCalledTimes(3)
+  // The failure that follows still gets its own retry a minute later.
+  await act(async()=>{ await vi.advanceTimersByTimeAsync(60_000) })
+  expect(get).toHaveBeenCalledTimes(4)
 })

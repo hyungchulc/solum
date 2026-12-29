@@ -92,7 +92,18 @@ export function NoticeCenter({fresh,popups,memory,go}:{fresh:unknown; popups:boo
   async function see(ids:string[]) {
     const mine = ++asked.current
     setError('')
-    try { const list = await api.seeNotices(ids); if (asked.current===mine) { take(list); setRead(true) } } catch (e) { setError(errorMessage(e)) }
+    try {
+      const list = await api.seeNotices(ids)
+      if (asked.current!==mine) return
+      take(list); setRead(true); failures.current=0; setWait(EVERY)
+      // A look that was on its way is superseded by this answer and returns without scheduling: this one keeps the polling going.
+      schedule(EVERY)
+    } catch (e) {
+      if (asked.current!==mine) return
+      setError(errorMessage(e))
+      // The look this one superseded will not schedule either, so the next look is still set.
+      schedule(EVERY)
+    }
   }
   useEffect(()=>{ if (!popups) setPopup([]) },[popups])
   useEffect(()=>{ void load() },[fresh])
