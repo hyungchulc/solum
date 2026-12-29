@@ -6,9 +6,9 @@ import { NoteTransfer } from './components/NoteTransfer'
 import { initializeI18n } from './i18n'
 
 const note = (title: string, more: Partial<ImportPreview['notes'][number]> = {}): ImportPreview['notes'][number] =>
-  ({ source: title + '.md', kind: 'note', title, action: 'create', target: title, tags: [], links: 0, files: 0, missing: [], unclear: [], ...more })
+  ({ source: title + '.md', kind: 'note', title, action: 'create', target: title, tags: [], links: 0, files: 0, missing: [], unclear: [], differences: [], within: [], ...more })
 const preview = (more: Partial<ImportPreview> = {}): { preview: ImportPreview } => ({ preview: {
-  destination: 'records', conflicts: 'skip', receipt: 'r1', format: 'obsidian', counts: { create: 1, copy: 0, duplicate: 0, conflict: 1 }, leftOut: [], others: 0, readOnly: false,
+  destination: 'records', conflicts: 'skip', receipt: 'r1', format: 'obsidian', counts: { create: 1, copy: 0, update: 0, duplicate: 0, conflict: 1 }, leftOut: [], others: 0, readOnly: false,
   notes: [note('Plan', { tags: ['work'], links: 2, files: 1, missing: ['gone.png'], unclear: ['same.txt'] }), note('Mine', { action: 'conflict', because: 'title' })], ...more,
 } })
 const record = (id: string) => ({ id, title: 'Record ' + id }) as OneDbRecord
@@ -30,7 +30,7 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.restoreAllMocks() })
 
 it('shows what would happen, then does exactly that', async () => {
-  const look = vi.spyOn(api, 'previewNotes').mockResolvedValue(preview()), bring = vi.spyOn(api, 'importNotes').mockResolvedValue({ result: { created: 1, proposed: 0, failed: [] } })
+  const look = vi.spyOn(api, 'previewNotes').mockResolvedValue(preview()), bring = vi.spyOn(api, 'importNotes').mockResolvedValue({ result: { created: 1, updated: 0, proposed: 0, failed: [] } })
   show()
   expect(button('Show what would happen').disabled).toBe(true)
   await byPath()
@@ -48,8 +48,8 @@ it('shows what would happen, then does exactly that', async () => {
 })
 
 it('asks again when something changed since the preview', async () => {
-  const look = vi.spyOn(api, 'previewNotes').mockResolvedValueOnce(preview()).mockResolvedValueOnce(preview({ receipt: 'r2', notes: [note('New one')], counts: { create: 1, copy: 0, duplicate: 0, conflict: 0 } }))
-  const bring = vi.spyOn(api, 'importNotes').mockRejectedValueOnce(Object.assign(new Error('changed since the preview'), { status: 409 })).mockResolvedValue({ result: { created: 1, proposed: 0, failed: [] } })
+  const look = vi.spyOn(api, 'previewNotes').mockResolvedValueOnce(preview()).mockResolvedValueOnce(preview({ receipt: 'r2', notes: [note('New one')], counts: { create: 1, copy: 0, update: 0, duplicate: 0, conflict: 0 } }))
+  const bring = vi.spyOn(api, 'importNotes').mockRejectedValueOnce(Object.assign(new Error('changed since the preview'), { status: 409 })).mockResolvedValue({ result: { created: 1, updated: 0, proposed: 0, failed: [] } })
   show()
   await byPath()
   await act(async () => fireEvent.click(button('Import 1')))
@@ -59,6 +59,33 @@ it('asks again when something changed since the preview', async () => {
   await act(async () => fireEvent.click(button('Import 1')))
   expect(bring.mock.calls[1]![1]).toBe('r2')
   expect(screen.queryByRole('alert')).toBeNull()
+})
+
+it('says what comes another way, what does not come, and what is brought up to date', async () => {
+  const saved = vi.fn((_: Blob) => 'blob:x')
+  Object.assign(URL, { createObjectURL: saved, revokeObjectURL: vi.fn() }); vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+  vi.spyOn(api, 'previewNotes').mockResolvedValue(preview({ format: 'notion', counts: { create: 0, copy: 0, update: 1, duplicate: 1, conflict: 2 }, leftOut: [{ path: 'x.bin', reason: 'unused' }], notes: [
+    note('Tasks', { kind: 'table', action: 'update', fields: ['title', 'partOf'], within: ['Home'], differences: [{ what: 'view', names: [] }, { what: 'guessed', names: ['Due: date', 'Cost: number'] }], missing: ['gone.pdf'] }),
+    note('Row', { action: 'conflict', because: 'edited', fields: ['body'], differences: [{ what: 'relation', names: ['Old one'] }] }),
+    note('Gone', { action: 'conflict', because: 'trash' }),
+    note('Same', { action: 'duplicate', because: 'source', differences: [{ what: 'view', names: ['never said again'] }] }),
+  ] }))
+  const bring = vi.spyOn(api, 'importNotes').mockResolvedValue({ result: { created: 0, updated: 1, proposed: 0, failed: [] } })
+  show()
+  await byPath()
+  const [tasks, row, gone] = within(screen.getByRole('list', { name: 'What would happen' })).getAllByRole('listitem').map(item => item.textContent)
+  expect(tasks).toMatch(/Tasks.*Brought up to date.*A database · Part of: Home.*Has changed there: Title, Part of/)
+  expect(row).toMatch(/Skipped.*Changed there and in Solum since the last import: Notes\. What is in Solum stays\./)
+  expect(gone).toContain('It is in the trash.')
+  expect(screen.getByText('Comes over in another way: 1').closest('details')!.textContent).toMatch(/An HTML export says it\.Tasks: Due: date, Cost: number$/)
+  expect(screen.getByText('Does not come over: 3').closest('details')!.textContent).toMatch(/not in an export\.Tasks.*only as names\.Row: Old one.*not in the export\.Tasks: gone\.pdf$/)
+  fireEvent.click(button('Save the whole list'))
+  const text = await new Promise<string>(resolve => { const reader = new FileReader(); reader.onload = () => resolve(reader.result as string); reader.readAsText(saved.mock.calls[0]![0]) })
+  expect(text).toMatch(/- Tasks: Due: date, Cost: number\n[^]*- Row: Old one\n[^]*- x\.bin: No page uses it\.\n/)
+  expect(text).not.toContain('never said again')
+  await act(async () => fireEvent.click(button('Import 1')))
+  expect(bring).toHaveBeenCalledOnce()
+  expect(screen.getByRole('status').textContent).toBe('Brought up to date: 1.')
 })
 
 it('looks again with every choice, and never offers an import by an older one', async () => {
@@ -74,9 +101,9 @@ it('looks again with every choice, and never offers an import by an older one', 
   expect(button('Import 1').disabled).toBe(true)
   expect(screen.getByRole('alert').textContent).toBe('This memory is read-only in Solum.')
   look.mockResolvedValueOnce(preview({ destination: 'memory', others: 3 }))
-  await act(async () => { fireEvent.change(screen.getByRole('combobox', { name: 'When something of the same name is here' }), { target: { value: 'copy' } }) })
+  await act(async () => { fireEvent.change(screen.getByRole('combobox', { name: 'When the same name is here, or both sides have changed it' }), { target: { value: 'copy' } }) })
   expect(screen.getByText(/also has records: 3/)).toBeTruthy()
-  vi.spyOn(api, 'importNotes').mockResolvedValue({ result: { created: 0, proposed: 1, failed: [{ source: 'Mine.md', reason: { key: 'There is a page at {path} by now.', params: { path: 'x.md' } } }] } })
+  vi.spyOn(api, 'importNotes').mockResolvedValue({ result: { created: 0, updated: 0, proposed: 1, failed: [{ source: 'Mine.md', reason: { key: 'There is a page at {path} by now.', params: { path: 'x.md' } } }] } })
   await act(async () => fireEvent.click(button('Import 1')))
   expect(screen.getByRole('status').textContent).toBe('Waiting for you in Memory: 1.Not imported: 1Mine.md: There is a page at x.md by now.')
 })

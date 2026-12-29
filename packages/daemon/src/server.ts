@@ -2,7 +2,7 @@
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
-import { startChannels, startChatQueue, startScheduler } from "@solum/core";
+import { startChannels, startChatQueue, startSync, startScheduler } from "@solum/core";
 import { createSolumContext, createSolumServer, isTrustedLocalHttpRequest, type SolumContext } from "./app.js";
 import { acquireDaemonWorkspace } from "./daemonOwnership.js";
 import { allowManagedHttp, announceManagedReady, readManagedLaunch, type ManagedLaunch } from "./managedLaunch.js";
@@ -27,6 +27,7 @@ let release: (() => void) | undefined;
 let stopScheduler = async () => {};
 let stopChannels = async () => {};
 let stopChatQueue = async () => {};
+let stopSync = async () => {};
 let stopping = false;
 let ready = false;
 let shuttingDown = false;
@@ -52,9 +53,10 @@ function shutdown() {
   if (shuttingDown) return;
   clearTimeout(startupDeadline);
   shuttingDown = true;
+  ctx?.appPlugins.close();
   // Stop accepting/writing new work. Keep the lease until existing work is
   // drained and the database is closed; a crash releases it automatically.
-  const stopped = Promise.all([stopScheduler(), stopChannels(), stopChatQueue(), ctx?.repriseImport.close(), ctx?.dataExport.close(), ctx?.mcpServers.close(), ctx?.inboxServer.close()]);
+  const stopped = Promise.all([stopScheduler(), stopChannels(), stopChatQueue(), stopSync(), ctx?.repriseImport.close(), ctx?.dataExport.close(), ctx?.mcpServers.close(), ctx?.inboxServer.close()]);
   const deadline = setTimeout(() => exitDaemon(1), 3000);
   deadline.unref();
   server.close(async () => {
@@ -101,6 +103,7 @@ try {
       });
       stopChannels = startChannels(ctx.channels);
       stopChatQueue = startChatQueue(ctx.chatQueue);
+      stopSync = startSync(ctx.sync);
       // Only when the user has opened it.
       void ctx.inboxServer.start();
     }

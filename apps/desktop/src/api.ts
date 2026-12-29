@@ -1,3 +1,4 @@
+import type { QuotaStatus } from '../../../packages/core/src/models/quotaStatus'
 import { initializeI18n, translate } from './i18n'
 import { packagedDaemonUnavailable, usesManagedDaemon, managedRequest, managedMediaAddress, managedDaemonGeneration, requireManagedGeneration, type ManagedMethod } from './daemonConnection'
 import type {
@@ -18,6 +19,7 @@ import type { LinePlace, TimelineLines, TimelineWindow } from '../../../packages
 import type { RecordAnswer } from '../../../packages/core/src/models/recordAnswers'
 import type { SavedView } from '../../../packages/core/src/db/savedViews'
 import type { DoctorReport } from '../../../packages/core/src/doctorReport'
+import type { PrivacySummary } from '../../../packages/core/src/privacy/privacySummary'
 import type { ReportPart } from '../../../packages/core/src/problemReport'
 import type { CleanupPlan, CleanupResult, StorageAudit } from '../../../packages/core/src/db/storage'
 import type { BackupSummary, NewBackup } from '../../../packages/core/src/backup/backup'
@@ -30,6 +32,8 @@ import type { MemoryPageOutline } from '../../../packages/core/src/memory/links'
 import type { MemoryBacklink, ResolvedMemoryLink } from '../../../packages/core/src/memory/pages'
 import type { McpSignIn } from '../../../packages/core/src/adapters/mcpAccounts'
 import type { McpGrants, McpServerInfo, McpToolMode, NewMcpServer } from '../../../packages/core/src/adapters/mcpServers'
+import type { AppPluginInfo, AppPluginPreview } from '../../../packages/core/src/appPlugins/appPlugins'
+import type { PluginBlock, PluginField, PluginPermission, PluginView } from '../../../packages/core/src/appPlugins/sdk'
 import type { Permission, PermissionList, TakenBack } from '../../../packages/core/src/security/permissionCenter'
 import type { PermissionLogEntry } from '../../../packages/core/src/security/permissions'
 import type { SentEntry, SentFilter } from '../../../packages/core/src/models/sentLog'
@@ -55,6 +59,8 @@ import type { ImportSource } from '../../../packages/core/src/transfer/notes'
 import type { ExportedNotes } from '../../../packages/core/src/transfer/exportNotes'
 import type { ElsewhereMemory, ExportPlan, ExportState, LeftOut } from '../../../packages/core/src/transfer/exportAll'
 import type { Place, PlaceKind, PlaceList, RemovalStep } from '../../../packages/core/src/removal/places'
+import type { SyncChoice, SyncConflict, SyncStart, SyncStatus } from '../../../packages/core/src/sync/folderSync'
+export type { SyncChoice, SyncConflict, SyncStatus }
 import type { ChatPreview, PlannedChat } from '../../../packages/core/src/transfer/chats'
 export type { Place, PlaceKind, RemovalStep }
 /** `mcp` is the address that the user may have given to other programs. */
@@ -73,6 +79,7 @@ export type * from '../../../packages/core/src/types'
 export type { Conversation, ConversationTurn, McpServerInfo, NewMcpServer, QueuedMessage, SentEntry, SentFilter, ToolCall, ToolStep }
 export type { LiveActivity } from '../../../packages/core/src/activity/liveActivity'
 export type { ForestAnswers, ForestPreview, KeeperPreview, PageChange, PassOffer, PassSettings }
+export type { AppPluginInfo, AppPluginPreview, PluginBlock, PluginField, PluginPermission, PluginView }
 export type { Permission, PermissionList, PermissionLogEntry }
 export type { PipelineStep, PromptSettings, RunDetail, StepInfo, StepRun, StepState }
 /** The steps of a job, and what there is to know about each kind. */
@@ -128,6 +135,10 @@ export interface UsageReport {
 export interface Bootstrap {
   settings: SolumSettings
   budget: BudgetStatus
+  /** Last provider quota reports, optionally absent on older daemons. No provider is asked for this snapshot. */
+  limits?: ModelLimit[]
+  /** Last locally recorded successful answer or limit response, not a live sign-in status. */
+  providerActivity?: {model: string; at: string}[]
   databaseRights: DatabaseRights
   /** Whether the workspace folder is on a local, synced or network filesystem (#242). Missing from older daemons. */
   workspaceFilesystem?: {kind: 'local' | 'network' | 'synced' | 'unknown'; reason: string; warning?: string; override?: boolean}
@@ -153,6 +164,8 @@ export interface Bootstrap {
   agentServices: AgentServiceInfo[]
   /** Which chats go to the forest that Solum is an agent of, if there is one. */
   forestTakes?: ForestAgentInfo['conversations']
+  /** Those that are on, with their commands and panels. */
+  appPlugins?: AppPluginInfo[]
   grokBotBridge: { command: string; /** When an agent last asked through it, since solumd started. */ seenAt?: string }
   grokBotMcpConfig: { mcpServers: { solum: { type: string; url: string } } }
   exclusionRules: ExclusionRules
@@ -315,6 +328,14 @@ export const api = {
   backups: () => request<Backups>('backups'),
   /** Only as the user saw it: encrypted with the passphrase that was set then, or without encryption. */
   createBackup: (encryption?:string) => post<{backup:NewBackup}>('backups',{encryption:encryption??''}),
+  sync: () => request<{sync:SyncStatus}>('sync'),
+  lookAtSync: (dir:string) => request<{there:'new'|'join'|'wait'}>('sync/look','POST',{dir},undefined,ASKED),
+  startSync: (wanted:SyncStart) => request<{sync:SyncStatus}>('sync','POST',wanted,undefined,ASKED),
+  syncNow: () => request<{sync:SyncStatus}>('sync/now','POST',{},undefined,ASKED),
+  stopSync: (remove:boolean) => request<{sync:SyncStatus}>('sync','DELETE',{remove},undefined,ASKED),
+  forgetSyncDevice: (device:string) => request<{sync:SyncStatus}>('sync/devices/'+id(device),'DELETE',undefined,undefined,ASKED),
+  /** Only for the two versions that were shown. */
+  settleSync: (conflict:number,keep:SyncChoice,seen:string) => post<{sync:SyncStatus}>('sync/conflicts/'+conflict,{keep,seen}),
   /** From now on, for new backups. `seen` is what `Backups` said before. */
   encryptBackups: (passphrase:string,seen?:string) => request<{encryption:string}>('backups/encryption','PUT',{passphrase,seen}),
   stopEncryptingBackups: (seen:string) => request<{encryption:null}>('backups/encryption/'+id(seen),'DELETE'),
@@ -324,11 +345,14 @@ export const api = {
   /** Also forgets the note about the last one. */
   cancelRestore: (restore:string) => request<{restore:null}>('backups/restore/'+id(restore),'DELETE'),
   doctor: (signal?:AbortSignal) => request<{report:DoctorReport}>('doctor','GET',undefined,signal,ASKED),
+  /** What is on this computer and what can leave it, in counts and switches. It looks for the commands of models. */
+  privacyOverview: (signal?:AbortSignal) => request<{summary:PrivacySummary}>('privacy-overview','GET',undefined,signal,ASKED),
   /** A text with these parts, made for the user to read. Nothing of it is kept or sent. It starts programs, as `doctor` does. */
   problemReport: (description:string,parts:readonly ReportPart[],signal?:AbortSignal) => request<{report:string}>('problem-report','POST',{description,parts},signal,ASKED),
   notices: () => request<NoticeList>('notices'),
   seeNotices: (ids:string[]) => post<NoticeList>('notices/seen',{ids}),
   usage: (signal?: AbortSignal) => request<UsageReport>('usage', 'GET', undefined, signal),
+  subscriptionQuotas: (signal?:AbortSignal) => request<QuotaStatus[]>('usage/subscription-quotas','POST',{},signal,ASKED),
   sent: (filter:SentFilter,before?:number) => request<{entries:SentEntry[];next?:number;names:string[]}>('sent?'+sentQuery(filter,before!==undefined&&{before:String(before)})),
   sentText: (entry:string) => request<{text:Record<string,unknown>|null}>('sent/'+id(entry)+'/text'),
   exportSent: (format:'json'|'csv',filter:SentFilter) => request<{content:string}>('sent/export?'+sentQuery(filter,{format})),
@@ -380,6 +404,18 @@ export const api = {
   renameMcpServer: (key:string,name:string) => request<{server:McpServerInfo}>('mcp/servers/'+id(key),'PATCH',{name}),
   switchMcpServer: (key:string,enabled:boolean) => request<{server:McpServerInfo}>('mcp/servers/'+id(key),'PATCH',{enabled}),
   allowMcpTool: (key:string,{name,digest}:{name:string;digest:string},mode:McpToolMode) => request<{server:McpServerInfo}>('mcp/servers/'+id(key),'PATCH',{tool:name,digest,mode}),
+  appPlugins: () => request<{plugins:AppPluginInfo[]; safeMode:boolean}>('app-plugins'),
+  /** Reads the folder and runs nothing. */
+  previewAppPlugin: (dir:string) => post<{preview:AppPluginPreview}>('app-plugins/preview',{dir}),
+  /** Only as it was shown. solumd refuses when a file is another one by now. */
+  addAppPlugin: ({dir,digest}:AppPluginPreview) => request<{plugin:AppPluginInfo}>('app-plugins','POST',{dir,digest},undefined,ASKED),
+  switchAppPlugin: (key:string,enabled:boolean) => request<{plugin:AppPluginInfo}>('app-plugins/'+id(key),'PATCH',{enabled},undefined,ASKED),
+  allowAppPlugin: (key:string,permission:PluginPermission,allowed:boolean) => request<{plugin:AppPluginInfo}>('app-plugins/'+id(key),'PATCH',{permission,allowed},undefined,ASKED),
+  removeAppPlugin: (key:string) => request<{removed:boolean}>('app-plugins/'+id(key),'DELETE'),
+  runPluginCommand: (key:string,command:string) => request<{outcome:{message:string}|{panel:string}|null}>('app-plugins/'+id(key)+'/commands/'+id(command),'POST',{},undefined,ASKED),
+  /** With an action, what was pressed or sent in it. */
+  openPluginPanel: (key:string,panel:string,action?:{id:string; values:Record<string,string|number|boolean>}) =>
+    request<{view:PluginView}>('app-plugins/'+id(key)+'/panels/'+id(panel),'POST',action?{action:action.id,values:action.values}:{},undefined,ASKED),
   removeMcpServer: (key:string) => request<{removed:boolean}>('mcp/servers/'+id(key),'DELETE',undefined,undefined,ASKED),
   /** Gives the address to open. Whether it worked is in the server, once the browser is back at solumd. */
   signInMcpServer: (key:string,client:{clientId?:string; clientSecret?:string}) => request<{signIn:McpSignIn; server:McpServerInfo}>('mcp/servers/'+id(key)+'/sign-in','POST',client,undefined,ASKED),
