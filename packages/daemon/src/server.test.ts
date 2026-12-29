@@ -171,7 +171,7 @@ describe("server basics", () => {
     const data = await ok("GET", "/api/bootstrap");
     expect(Object.keys(data).sort()).toEqual([
       "activeMemorySystem", "activity", "agentServices", "audit", "budget", "captures", "channels", "dashboards", "databaseIntegrity", "databaseRights", "evaluatedDashboards",
-      "exclusionRules", "grokBotBridge", "grokBotMcpConfig", "jobs", "limits", "memoryProposals", "memoryStatuses", "models", "nextRuns",
+      "exclusionRules", "grokBotBridge", "grokBotMcpConfig", "homeModels", "jobs", "limits", "memoryProposals", "memoryStatuses", "models", "nextRuns",
       "overlaps", "providerActivity", "records", "repriseStatus", "runs", "savedViews", "schedulerTimeZone", "settings", "workspaceDir", "workspaceFilesystem", "workspaceKey",
     ]);
     expect(data.records.length).toBeGreaterThan(0);
