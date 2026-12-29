@@ -117,6 +117,20 @@ describe('automated accessibility check', () => {
   })
 })
 
+describe('visible label in accessible name (WCAG 2.5.3)', () => {
+  it('keeps the visible text in the accessible name of the compact controls', async () => {
+    render(<App />)
+    await screen.findByRole('heading', { name: 'Home' })
+    await settle()
+    expect(screen.getByRole('button', { name: /^Search\s.*Open command palette$/ })).toBeTruthy()
+    expect(screen.getByRole('button', { name: /^(?:Auto|Manual)\s.*Open usage dashboard$/ })).toBeTruthy()
+    fireEvent.click(within(screen.getByRole('navigation')).getByRole('button', { name: 'Usage' }))
+    await screen.findByRole('heading', { name: 'Usage' })
+    await settle()
+    expect(screen.getByRole('button', { name: /^(?:Auto|Manual)\s.*Open model routing settings$/ })).toBeTruthy()
+  })
+})
+
 describe('keyboard and landmarks', () => {
   it('puts a skip link first and moves the focus to the main content', async () => {
     render(<App />)
