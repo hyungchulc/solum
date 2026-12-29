@@ -1,0 +1,241 @@
+import { createHash } from "node:crypto";
+import path from "node:path";
+import {
+  assertExecutionAllowed, channelPermission, CONNECTED_DIRS_KEY, encryptionId, getDefaultChannelAdapters, getSettings, inboxPermission, LOCAL_MODEL, McpServers, PermissionStore, PLUGIN_DIRS_KEY, SentLog, textOf, told, toolPermission, updateSettings, withoutSecrets,
+  type ChannelId, type FeaturePermission, type McpServerInfo, type MemorySystemKind, type Permission, type PermissionActor, type PermissionList, type PermissionLogEntry, type TakenBack,
+} from "@solum/core";
+import type { SolumContext } from "./app.js";
+import { InputError, type Input } from "./validate.js";
+
+const UI_ACTOR = "desktop_ui";
+const MEMORY_NAMES: Record<string, string> = { "memory-forest": "Memory Forest", "llm-wiki": "LLM Wiki" };
+type Found = Omit<Permission, "since" | "before" | "lastUsed" | "revision"> & { /** Known without the record. */ since?: string; lastUsed?: string };
+
+/** Everything that decides what a permission is, without what only says when it was made or used. */
+const REVISION_SKIP = new Set(["revision", "since", "before", "lastUsed", "tracked", "away"]);
+function revisionOf(item: object): string {
+  const stable = (value: unknown): unknown => Array.isArray(value) ? value.map(stable)
+    : value && typeof value === "object" ? Object.fromEntries(Object.keys(value as object).sort().map((key) => [key, stable((value as Record<string, unknown>)[key])]))
+    : value;
+  const record = item as Record<string, unknown>;
+  return createHash("sha256").update(JSON.stringify(Object.fromEntries(Object.keys(record).filter((key) => !REVISION_SKIP.has(key)).sort().map((key) => [key, stable(record[key])])))).digest("hex").slice(0, 32);
+}
+/** What was shown here, and what a take-back sends back so that a permission that has changed since is not taken back. */
+type Shown = { id: string; revision: string };
+
+/** Without what can hold a key: the end of an address, and an option of a program that is called like one. */
+function placeOf({ url, command }: McpServerInfo): string | undefined {
+  if (command) return withoutSecrets(command.join(" "));
+  const { origin, pathname } = new URL(url!);
+  return withoutSecrets(origin + pathname);
+}
+
+function tools({ db }: SolumContext): Found[] {
+  return new McpServers(db).list().flatMap((server): Found[] => {
+    const allowed = server.tools.filter(({ mode }) => mode !== "off");
+    if (!server.enabled && !allowed.length) return [];
+    return [{
+      id: `mcp:${server.id}`, kind: "mcp-server", name: server.name, level: server.enabled ? "on" : "off", server: server.id, place: placeOf(server),
+      toolsOff: server.tools.length - allowed.length, ...(server.secrets.length && { secrets: server.secrets }), ...(!server.check.ok && { away: true }), tracked: true,
+    }, ...allowed.map((tool): Found => ({
+      id: toolPermission(server.id, tool.name), kind: "mcp-tool", name: `${server.name}: ${tool.name}`, level: tool.mode, server: server.id, tool: tool.name, digest: tool.digest,
+      ...(tool.description && { description: tool.description }), readOnly: tool.readOnly, ...(tool.outside && { outside: tool.outside }), ...(tool.targets?.length && { exact: tool.targets.length }), tracked: true,
+    }))];
+  });
+}
+
+function agents({ db, mcpEndpointUrl }: SolumContext): Found[] {
+  const { connections, privacy } = getSettings(db);
+  if (!connections.mcpServerEnabled) return [];
+  return [
+    { id: "agents", kind: "agents", name: "", level: "on", tracked: true },
+    ...(privacy.gateStrictness === "strict" ? [] : [{ id: "agents-write", kind: "agents-write", name: "", level: "on", tracked: true } as const]),
+    ...(connections.mcpHttpEnabled ? [{ id: "agents-http", kind: "agents-http", name: "", level: "on", place: mcpEndpointUrl, tracked: true } as const] : []),
+  ];
+}
+
+/** The token of an agent stays good while the inbox is closed, so it is still on the list then. */
+function inbox({ db, inbox, inboxServer }: SolumContext): Found[] {
+  const { enabled, port, url, problem, agentsOff } = inboxServer.status(), agents = inbox.agents(), level = enabled && !agentsOff ? "on" : "off";
+  const lastUsed = agents.map(({ lastSeenAt }) => lastSeenAt ?? "").sort().at(-1);
+  return [
+    ...(enabled ? [{ id: "inbox", kind: "inbox", name: "", level, place: url || `http://127.0.0.1:${port}`, ...(problem && { away: true as const }), tracked: true, ...(lastUsed && { lastUsed }) } as const] : []),
+    ...agents.filter(({ token }) => token === "active").map(({ id, name, tokenMadeAt, lastSeenAt }): Found => ({ id: inboxPermission(id), kind: "inbox-agent", name, level, since: tokenMadeAt, ...(lastSeenAt && { lastUsed: lastSeenAt }), tracked: true })),
+  ];
+}
+
+function channels({ db, channels }: SolumContext): Found[] {
+  return db.sqlite.prepare("SELECT channel, id, since FROM channel_connections WHERE enabled = 1 ORDER BY channel").all().map((row): Found => {
+    const channel = row.channel as ChannelId, { chat, problem } = channels.status(channel);
+    return {
+      id: channelPermission(channel, row.id as string), kind: "channel", name: getDefaultChannelAdapters().find(({ id }) => id === channel)?.name ?? channel, level: "on",
+      place: chat?.name, people: chat?.people, ...(problem && { away: true }), since: new Date(row.since as number).toISOString(), tracked: true,
+    };
+  });
+}
+
+/** With the folder, because another folder needs another yes. Not in plain, because the id goes into the record. */
+const placeId = (kind: "folder" | "plugin", id: string, dir: string) => `${kind}:${id}:${createHash("sha256").update(dir).digest("hex").slice(0, 16)}`;
+const dirs = ({ db }: SolumContext, key: string) => Object.entries(db.getSetting<Record<string, string>>(key) ?? {});
+
+function memory(ctx: SolumContext): Found[] {
+  const { memoryHub, forest } = ctx, { activeSystem } = getSettings(ctx.db).memory, info = forest.info();
+  const place = (kind: MemorySystemKind, dir: string) => ({ place: dir, inUse: activeSystem === kind, ...(memoryHub.unavailableDir(kind) && { away: true as const }), tracked: false });
+  return [
+    ...dirs(ctx, CONNECTED_DIRS_KEY).map(([kind, dir]): Found => ({ id: placeId("folder", kind, dir), kind: "folder", name: MEMORY_NAMES[kind] ?? kind, level: "on", ...place(kind as MemorySystemKind, dir) })),
+    ...dirs(ctx, PLUGIN_DIRS_KEY).map(([id, dir]): Found => ({ id: placeId("plugin", id, dir), kind: "plugin", name: id, level: "on", ...place(`custom:${id}`, dir) })),
+    ...(info ? [{ id: "forest", kind: "forest", name: info.name, level: "on", place: info.dir, chats: info.conversations, ...(forest.problem && { away: true as const }), tracked: true } as const] : []),
+  ];
+}
+
+function rest({ db }: SolumContext): Found[] {
+  const { models, connections, advanced, scheduler } = getSettings(db), auto = models.routingMode === "auto";
+  const asked = (auto ? [...new Set([...Object.values(models.taskOverrides), ...models.providerPriority])] : [models.defaultProvider]).filter((id) => id && id !== LOCAL_MODEL);
+  // While the scheduler is paused, it does not run by itself. It does again after that.
+  const job = db.sqlite.prepare("SELECT last_run_at FROM scheduler_jobs WHERE id = 'backup' AND enabled = 1").get();
+  return [
+    ...(asked.length ? [{ id: "models", kind: "models", name: "", level: "on", auto, models: asked, tracked: false } as const] : []),
+    ...(connections.repriseCaptureEnabled ? [{ id: "capture", kind: "capture", name: "", level: "on", tracked: false } as const] : []),
+    ...(job ? [{ id: "backup", kind: "backup", name: "", level: scheduler.enabled ? "on" : "off", place: advanced.backupDir, encrypted: !!encryptionId(db), tracked: true, ...(typeof job.last_run_at === "string" && { lastUsed: job.last_run_at }) } as const] : []),
+  ];
+}
+
+/** Rules of the store, for whoever has no switch of a feature. The store knows itself since when, and writes its own log. */
+function rules({ db }: SolumContext): Found[] {
+  const servers = new Map(new McpServers(db).list().map(({ id, name }) => [id, name]));
+  return new PermissionStore(db).list().map(({ id, subject, capability, scope, mode, createdAt, lastUsedAt }): Found => ({
+    id: `rule:${id}`, kind: "rule", name: (subject.kind === "mcp_server" && servers.get(subject.id)) || subject.id, level: mode, subject: subject.kind, capability, place: withoutSecrets(scope), since: createdAt, ...(lastUsedAt && { lastUsed: lastUsedAt }), tracked: mode === "always",
+  }));
+}
+
+const isFeature = (item: Found): item is Found & FeaturePermission => item.kind !== "rule";
+
+/** Read from each feature at this moment. Starts nothing and asks nobody else. */
+function current(ctx: SolumContext): Found[] {
+  const all = [...tools(ctx), ...agents(ctx), ...inbox(ctx), ...channels(ctx), ...memory(ctx), ...rest(ctx), ...rules(ctx)];
+  // A server can list two tools with one name. They are allowed and taken back together.
+  return [...new Map(all.map((item) => [item.id, item])).values()];
+}
+
+/** After something may have changed: what is another than before goes into the log. That failing takes nothing back from what was done. */
+export function notePermissions(ctx: SolumContext, by: PermissionActor): void {
+  try {
+    new PermissionStore(ctx.db).follow(current(ctx).filter(isFeature), by);
+  } catch (error) {
+    console.error(`The log of permissions could not be written: ${(error as Error).message}`);
+  }
+}
+
+export function listPermissions(ctx: SolumContext): PermissionList {
+  const log = new PermissionStore(ctx.db), found = current(ctx);
+  // Such as when another program on the workspace has changed something. This also begins the record.
+  log.follow(found.filter(isFeature), "solum");
+  const known = log.noted();
+  const [searched] = new SentLog(ctx.db).list({ usedFor: "web_search", left: true }, { limit: 1 }).entries;
+  const lastUse = ({ id, kind }: Found) => kind === "mcp-server" ? log.lastUse({ under: `${id}:` }) : kind === "agents-http" ? log.lastUse({ by: "mcp_http" }) : log.lastUse({ id });
+  return {
+    recordedSince: log.began()!, ...(searched && { webSearchedAt: searched.at }),
+    permissions: found.map((item) => {
+      const lastUsed = item.lastUsed ?? (item.tracked && item.kind !== "rule" ? lastUse(item) : undefined), noted = known.get(item.id);
+      // What the feature knows itself goes further back than the log.
+      const since = noted?.level === item.level && !(noted.before && item.since) && { since: noted.at, ...(noted.before && { before: true as const }) };
+      const permission = { ...item, ...since, ...(lastUsed && { lastUsed }) };
+      return { ...permission, revision: revisionOf(permission) };
+    }),
+  };
+}
+
+/** With the name of a server that is still there, because its id says nothing to anybody. */
+export function permissionLog({ db }: SolumContext, page: { before?: number; limit?: number }): { entries: PermissionLogEntry[]; next?: number } {
+  const { entries, ...rest } = new PermissionStore(db).history(page), servers = new Map(new McpServers(db).list().map(({ id, name }) => [`mcp_server:${id}`, name]));
+  return { entries: entries.map((entry) => ({ ...entry, name: servers.get(entry.subject) ?? entry.name })), ...rest };
+}
+
+async function leaveMemory(ctx: SolumContext, item: Found): Promise<void> {
+  const { db, memoryHub, forest } = ctx, [, id] = item.id.split(":") as [string, string], plugin = item.kind === "plugin";
+  const key = plugin ? PLUGIN_DIRS_KEY : CONNECTED_DIRS_KEY;
+  // The same setting names that the rest of solumd writes.
+  const MEMORY_DIRS_KEY = CONNECTED_DIRS_KEY, MEMORY_PLUGINS_KEY = PLUGIN_DIRS_KEY;
+  const gone = db.transaction(() => {
+    const { [id]: dir, ...others } = Object.fromEntries(dirs(ctx, key));
+    if (dir !== item.place) return false;
+    if (plugin) db.setSetting(MEMORY_PLUGINS_KEY, others);
+    else db.setSetting(MEMORY_DIRS_KEY, others);
+    return true;
+  });
+  if (!gone) return;
+  if (!plugin) {
+    // Its chats went to the forest in this folder, as when another folder is connected.
+    const agent = forest.info();
+    if (id === "memory-forest" && agent && path.resolve(agent.dir) === path.resolve(item.place!)) forest.leave();
+    // One that the user connects meanwhile is newer than this.
+    await memoryHub.leaveFolder(id as MemorySystemKind, forest.begin());
+    return;
+  }
+  const kind = `custom:${id}` as const;
+  forest.begin();
+  if (getSettings(db).memory.activeSystem === kind) updateSettings(db, { memory: { activeSystem: "memory-forest" } });
+  if (memoryHub.activeKind === kind) await memoryHub.switchSystem("memory-forest");
+  if (memoryHub.kinds.includes(kind)) memoryHub.removePlugin(kind);
+}
+
+/** The switch of each feature itself. It is off whatever else happens at the same time, and doing it twice is no error. */
+const OFF: Record<Permission["kind"], (ctx: SolumContext, item: Found) => unknown> = {
+  "mcp-server": ({ db }, { server }) => new McpServers(db).takeBack(server!),
+  "mcp-tool": ({ db }, { server, tool }) => new McpServers(db).takeBack(server!, tool!),
+  agents: ({ db }) => updateSettings(db, { connections: { mcpServerEnabled: false } }),
+  "agents-http": ({ db }) => updateSettings(db, { connections: { mcpHttpEnabled: false } }),
+  "agents-write": ({ db }) => updateSettings(db, { privacy: { gateStrictness: "strict" } }),
+  inbox: ({ inbox, inboxServer }) => inboxServer.change({ enabled: false, port: inbox.door().port }),
+  "inbox-agent": ({ inbox }, { id }) => inbox.revoke(id.slice("inbox-agent:".length)),
+  channel: ({ channels }, { id }) => channels.setEnabled(id.split(":")[1] as ChannelId, false),
+  folder: leaveMemory,
+  plugin: leaveMemory,
+  forest: ({ forest, memoryHub }) => {
+    forest.leave();
+    // What the app shows was read as its agent.
+    if (!memoryHub.unavailableDir("memory-forest")) memoryHub.registerAdapter(memoryHub.getAdapter("memory-forest"));
+  },
+  models: ({ db }) => updateSettings(db, { models: { routingMode: "manual", defaultProvider: LOCAL_MODEL } }),
+  capture: async (ctx) => { updateSettings(ctx.db, { connections: { repriseCaptureEnabled: false } }); await ctx.followSettings(); },
+  backup: ({ scheduler }) => scheduler.switchOff("backup"),
+  rule: ({ db }, { id }) => new PermissionStore(db).revoke(id.slice("rule:".length), "user"),
+};
+
+/** Only the ones that the user has seen, with the revision that was shown. One that has changed since is not taken back. */
+export async function takeBack(ctx: SolumContext, body: Input): Promise<TakenBack> {
+  const raw = body.items;
+  if (!Array.isArray(raw) || !raw.length || raw.length > 10_000
+    || !raw.every((item) => !!item && typeof item === "object" && typeof (item as Shown).id === "string" && !!(item as Shown).id && typeof (item as Shown).revision === "string" && !!(item as Shown).revision)) {
+    throw new InputError("items must be a list of the permissions to take back, each with its id and revision.");
+  }
+  const seen = new Set<string>(), shown = (raw as Shown[]).filter(({ id }) => !seen.has(id) && !!seen.add(id));
+  const wanted = new Set(shown.map(({ id }) => id)), failed: TakenBack["failed"] = [];
+  const fail = (id: string, error: unknown) => { const text = textOf(error); failed.push({ id, error: (error as Error).message, ...(text && { text }) }); };
+  const refresh = () => new Map(current(ctx).map((item) => [item.id, item]));
+  let now = refresh();
+  for (const { id, revision } of shown) {
+    const item = now.get(id);
+    if (!item) continue;
+    // What another window changed meanwhile was not part of what the user saw, so it stays and is named.
+    if (revisionOf(item) !== revision) { fail(id, told(Error, "It has changed since you saw it, so it was not taken back. Look at it again.")); continue; }
+    try {
+      assertExecutionAllowed(
+        { action: "settings_change", target: `take back ${item.kind}${item.name && ` ${item.name}`}`, provenance: "user_direct", actor: UI_ACTOR },
+        (decision) => ctx.db.recordAudit({ ...decision, actor: UI_ACTOR }),
+      );
+      const waits = OFF[item.kind](ctx, item);
+      if (!(waits instanceof Promise)) continue;
+      // Another window can have connected another chat or folder in the meantime, which is not the one that was shown.
+      await waits.finally(() => { now = refresh(); });
+    } catch (error) {
+      fail(id, error);
+    }
+  }
+  // Whatever two requests at the same time have left half done follows what is stored now. What was taken back is taken back either way.
+  await ctx.followSettings().catch((error: Error) => console.error(error));
+  notePermissions(ctx, "user");
+  const list = listPermissions(ctx);
+  for (const { id } of list.permissions) if (wanted.has(id) && !failed.some((item) => item.id === id)) fail(id, told(Error, "It is still allowed, or was allowed again at the same moment. Look at it again."));
+  return { failed, ...list };
+}

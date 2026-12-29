@@ -21,7 +21,7 @@ export function RecordingBar() {
   }, [busy])
   if (!busy) return null
   const words = step === 'starting' ? t('Starting the recording…') : step === 'ending' ? t('Keeping the recording…') : step === 'paused' ? t('Paused. The microphone stays open, and nothing is kept.') : t('Recording')
-  return <div className="recording-bar" role="group" aria-label={t('Recording of {title}', { title: record?.title ?? '' })} data-step={step}>
+  return <div className="recording-bar" role="group" aria-label={t('Recording of {title}', { title: record?.title ?? '' })} data-step={step} data-tauri-drag-region="false">
     <span className="recording-dot" aria-hidden="true"/><span role="status">{words}{waiting ? ' · ' + t('waiting for solumd, which does not have the last {time}', { time: clockOf(ms - keptMs) }) : quiet ? ' · ' + t('no sound') : ''}</span>
     {step === 'starting' && <button type="button" className="icon" aria-label={t('Cancel')} title={t('Cancel')} onClick={recorder.stop}><Square/></button>}
     {step === 'ending' && waiting && <button type="button" className="btn" onClick={recorder.leaveRest}>{t('End without the rest')}</button>}

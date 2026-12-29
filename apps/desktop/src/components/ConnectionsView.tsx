@@ -92,7 +92,7 @@ export function ConnectionsView({data,refresh}:ViewProps) {
             <div className="min-w-0 flex-1"><h3>{model.name}</h3><p className="muted mt-1">{said(model.note,NOTE_TEXTS,locale)}</p></div>
             <StatusPill tone={model.available?'success':'neutral'}>{t(model.available?'Available':'Unavailable')}</StatusPill>
           </article>)}
-          {!data.models.length&&<EmptyState icon={<Monitor/>} title={t('No models detected')} description={t('Open Setup to review your model configuration.')}/>}
+          {!data.models.length&&<EmptyState icon={<Monitor/>} title={t('No models detected')} description={t('Open Settings, Models to review your model configuration.')}/>}
         </div>
       </section>
       <section className="space-y-3">
