@@ -222,6 +222,18 @@ describe('Settings window integration',()=>{
     expect(stored.privacy.excludeNotificationKeywords).toContain('private code')
     expect(stored.privacy.excludeNotificationApps).toEqual(DEFAULT_SOLUM_SETTINGS.privacy.excludeNotificationApps)
   })
+  it('has both switches for captured secrets on, says what they cannot do, and saves each alone',async()=>{
+    modal('privacy')
+    const scrub=screen.getByRole('switch',{name:'Remove keys and passwords from captured text'}),skip=screen.getByRole('switch',{name:'Skip capture while a password field is active'})
+    expect([scrub,skip].map(item=>item.getAttribute('aria-checked'))).toEqual(['true','true'])
+    expect(screen.getByText(/a password without a label stays, and so does one in a picture/)).toBeTruthy()
+    expect(screen.getByText(/does not record the screen in this build/)).toBeTruthy()
+    fireEvent.click(scrub);await saved()
+    expect(stored.privacy).toEqual({...DEFAULT_SOLUM_SETTINGS.privacy,scrubCaptures:false})
+    expect(api.updateSettings).toHaveBeenLastCalledWith({privacy:{scrubCaptures:false}})
+    fireEvent.click(skip);await saved()
+    await waitFor(()=>expect(stored.privacy).toEqual({...DEFAULT_SOLUM_SETTINGS.privacy,scrubCaptures:false,skipSecureFields:false}))
+  })
   it('saves memory, connections, scheduler, usage, and advanced controls',async()=>{
     modal('memory');select('Active memory system','custom:notes');await saved();select('Search method','keyword');await saved()
     tab('Connections');fireEvent.click(screen.getByRole('switch',{name:'Reprise capture enabled'}));await saved()
