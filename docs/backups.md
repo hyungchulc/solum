@@ -20,7 +20,7 @@ The database is copied with `VACUUM INTO`, so it is right even while Solum write
 
 A file that the database lists and the disk does not have, and a link inside one of the folders, cannot be copied. (The folders themselves may be links. What they lead to is copied.) Such a backup is still made, and says "Not complete" with the path of each in the list, after a check, and before a restore.
 
-"Back up on a schedule" turns on the job "Workspace Backup". Its time can be changed in the Scheduler. It keeps the number of backups that you set. Before it removes older ones, it checks the newest. When that is damaged or has gaps, it also keeps the newest one that is complete and undamaged, however old it is. It never deletes a damaged one, the ones that you made yourself, those of another workspace, or anything else in the folder.
+"Back up on a schedule" turns on the job "Workspace Backup". Its time can be changed in the Scheduler. A backup can also be a step of the nightly run, with or without that job. Permissions shows both as one, and taking it back there switches both off. It keeps the number of backups that you set. Before it removes older ones, it checks the newest. When that is damaged or has gaps, it also keeps the newest one that is complete and undamaged, however old it is. It never deletes a damaged one, the ones that you made yourself, those of another workspace, or anything else in the folder.
 
 When the folder is not there, such as on a disk that is not connected, no backup is made and the job fails. Solum tells you so.
 

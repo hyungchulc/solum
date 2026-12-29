@@ -88,15 +88,15 @@ function memory(ctx: SolumContext): Found[] {
   ];
 }
 
-function rest({ db }: SolumContext): Found[] {
+function rest({ db, scheduler: jobs }: SolumContext): Found[] {
   const { models, connections, advanced, scheduler } = getSettings(db), auto = models.routingMode === "auto";
   const asked = (auto ? [...new Set([...Object.values(models.taskOverrides), ...models.providerPriority])] : [models.defaultProvider]).filter((id) => id && id !== LOCAL_MODEL);
   // While the scheduler is paused, it does not run by itself. It does again after that.
-  const job = db.sqlite.prepare("SELECT last_run_at FROM scheduler_jobs WHERE id = 'backup' AND enabled = 1").get();
+  const backups = jobs.backupsByThemselves();
   return [
     ...(asked.length ? [{ id: "models", kind: "models", name: "", level: "on", auto, models: asked, tracked: false } as const] : []),
     ...(connections.repriseCaptureEnabled ? [{ id: "capture", kind: "capture", name: "", level: "on", tracked: false } as const] : []),
-    ...(job ? [{ id: "backup", kind: "backup", name: "", level: scheduler.enabled ? "on" : "off", place: advanced.backupDir, encrypted: !!encryptionId(db), tracked: true, ...(typeof job.last_run_at === "string" && { lastUsed: job.last_run_at }) } as const] : []),
+    ...(backups.on ? [{ id: "backup", kind: "backup", name: "", level: scheduler.enabled ? "on" : "off", place: advanced.backupDir, encrypted: !!encryptionId(db), tracked: true, ...(backups.lastRunAt && { lastUsed: backups.lastRunAt }) } as const] : []),
   ];
 }
 
@@ -198,7 +198,7 @@ const OFF: Record<Permission["kind"], (ctx: SolumContext, item: Found) => unknow
   },
   models: ({ db }) => updateSettings(db, { models: { routingMode: "manual", defaultProvider: LOCAL_MODEL } }),
   capture: async (ctx) => { updateSettings(ctx.db, { connections: { repriseCaptureEnabled: false } }); await ctx.followSettings(); },
-  backup: ({ scheduler }) => scheduler.switchOff("backup"),
+  backup: ({ scheduler }) => scheduler.stopBackups(),
   rule: ({ db }, { id }) => new PermissionStore(db).revoke(id.slice("rule:".length), "user"),
 };
 
