@@ -451,6 +451,10 @@ describe("what this list goes by", () => {
       "fs::PermissionsExt", "fs,", "fs::symlink_metadata", "fs::metadata", "fs::symlink_metadata",
       "fs::{symlink, PermissionsExt}", "fs::create_dir", "fs::remove_dir_all", "fs::create_dir_all", "fs::create_dir_all",
       "fs::create_dir", "fs::write", "fs::write", "fs::set_permissions", "fs::Permissions", "fs::remove_file",
+    ]], ["native_capture_identity.rs", [
+      // Production only checks the metadata of canonical packaged code; the remaining writes, symlink and cleanup are isolated test fixtures.
+      "fs,", "fs::{MetadataExt, PermissionsExt}", "fs::symlink_metadata", "fs::symlink_metadata",
+      "fs::create_dir", "fs::remove_dir_all", "fs::create_dir_all", "fs::write", "fs::set_permissions", "fs::Permissions", "fs::remove_file", "fs::symlink",
     ]]]);
     // The native shell plugs in only notifications. It starts the bundled daemon, and no other program (managed_daemon.rs).
     expect([...shell.matchAll(/\.plugin\((\w+)/g)].map((found) => found[1])).toEqual(["tauri_plugin_notification"]);

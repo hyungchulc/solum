@@ -185,6 +185,7 @@ pub(crate) struct ManagedDaemonHost {
     slot: Mutex<Slot>,
     finished: Condvar,
     cancelled: AtomicBool,
+    capture_identity_checking: AtomicBool,
     requests: Arc<Requests>,
 }
 
@@ -793,6 +794,88 @@ pub fn managed_daemon_retry(app: tauri::AppHandle, window: WebviewWindow) -> Sta
     }
     host.status()
 }
+/// Diagnostic only, no capture grant/launch/TCC prompt. The verified receipt's
+/// owned-child generation must still be the same before and after the static
+/// and dynamic code-signing checks. No renderer path, PID, token or team.
+#[tauri::command]
+pub async fn native_capture_host_identity_status(
+    app: tauri::AppHandle,
+    window: WebviewWindow,
+) -> crate::native_capture_identity::CaptureHostIdentity {
+    use crate::native_capture_identity::{self, CaptureHostIdentity as State};
+    if window.label() != "main" || !trusted_window(&window) {
+        return State::UnsupportedCaller;
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        let host = app.state::<ManagedDaemonHost>();
+        let Ok(resources) = app.path().resource_dir() else {
+            return State::PackagePathInvalid;
+        };
+        capture_identity_for_owned_child(&host, |pid| {
+            native_capture_identity::inspect_owned_package(&resources, pid)
+        })
+    })
+    .await
+    .unwrap_or(State::NoManagedChild)
+}
+fn capture_identity_for_owned_child(
+    host: &ManagedDaemonHost,
+    inspect: impl FnOnce(u32) -> crate::native_capture_identity::CaptureHostIdentity,
+) -> crate::native_capture_identity::CaptureHostIdentity {
+    use crate::native_capture_identity::CaptureHostIdentity as State;
+    if host
+        .capture_identity_checking
+        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+        .is_err()
+    {
+        return State::VerificationInProgress;
+    }
+    struct Release<'a>(&'a AtomicBool);
+    impl Drop for Release<'_> {
+        fn drop(&mut self) {
+            self.0.store(false, Ordering::Release)
+        }
+    }
+    let _release = Release(&host.capture_identity_checking);
+    let Ok(before) = host.connection() else {
+        return State::NoManagedChild;
+    };
+    let pid = {
+        let slot = host.slot.lock().unwrap_or_else(|e| e.into_inner());
+        if slot.closed
+            || slot
+                .connection
+                .as_ref()
+                .is_none_or(|current| !Arc::ptr_eq(&before.token, &current.token))
+        {
+            return State::NoManagedChild;
+        }
+        let Some(child) = slot.child.as_ref() else {
+            return State::NoManagedChild;
+        };
+        child.id()
+    };
+    let result = inspect(pid);
+    let Ok(after) = host.connection() else {
+        return State::NoManagedChild;
+    };
+    // A PID alone is not identity; a replacement child's fresh secret is
+    // a different native Arc, even if the OS recycles its numeric PID.
+    if !Arc::ptr_eq(&before.token, &after.token) {
+        return State::NoManagedChild;
+    }
+    let slot = host.slot.lock().unwrap_or_else(|e| e.into_inner());
+    if slot.closed
+        || slot.child.as_ref().is_none_or(|child| child.id() != pid)
+        || slot
+            .connection
+            .as_ref()
+            .is_none_or(|current| !Arc::ptr_eq(&after.token, &current.token))
+    {
+        return State::NoManagedChild;
+    }
+    result
+}
 #[tauri::command]
 pub async fn managed_daemon_request(
     window: WebviewWindow,
@@ -1198,6 +1281,45 @@ mod tests {
         assert!(!host.beginning());
         assert_eq!(host.slot.lock().unwrap().child.as_ref().unwrap().id(), pid);
         assert!(host.close().is_some());
+    }
+    #[test]
+    fn capture_identity_preflight_never_uses_unowned_pid_or_survives_close() {
+        use crate::native_capture_identity::CaptureHostIdentity as State;
+        let host = ManagedDaemonHost::default();
+        assert_eq!(
+            capture_identity_for_owned_child(&host, |_| panic!("no owned process")),
+            State::NoManagedChild
+        );
+        let (owned, token) = child();
+        let pid = owned.id();
+        assert!(host.beginning());
+        assert!(host.admit(
+            owned,
+            Connection {
+                port: 43217,
+                token: Arc::new(token)
+            }
+        ));
+        host.finished(None);
+        assert_eq!(
+            capture_identity_for_owned_child(&host, |seen| {
+                assert_eq!(seen, pid);
+                assert_eq!(
+                    capture_identity_for_owned_child(&host, |_| panic!("overlap")),
+                    State::VerificationInProgress
+                );
+                State::IdentityVerifiedNotArmed
+            }),
+            State::IdentityVerifiedNotArmed
+        );
+        assert_eq!(
+            capture_identity_for_owned_child(&host, |seen| {
+                assert_eq!(seen, pid);
+                assert!(host.close().is_some());
+                State::IdentityVerifiedNotArmed
+            }),
+            State::NoManagedChild
+        );
     }
     #[test]
     fn inert_host_closes_and_rejects_late_own_child() {

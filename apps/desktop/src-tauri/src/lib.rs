@@ -4,6 +4,8 @@ mod apple_connections;
 mod managed_daemon;
 #[cfg(target_os = "macos")]
 mod managed_transport;
+#[cfg(target_os = "macos")]
+mod native_capture_identity;
 #[cfg(desktop)]
 mod native_shortcuts;
 #[cfg(target_os = "macos")]
@@ -136,6 +138,8 @@ pub fn run() {
             managed_daemon::managed_daemon_status,
             #[cfg(target_os = "macos")]
             managed_daemon::managed_daemon_retry,
+            #[cfg(target_os = "macos")]
+            managed_daemon::native_capture_host_identity_status,
             #[cfg(target_os = "macos")]
             managed_daemon::managed_daemon_request,
             #[cfg(target_os = "macos")]
