@@ -34,6 +34,10 @@ tests, not a provider selector.
   its recording and consent state.
 - Cancellation (Swift task cancellation or explicit `cancelActive()`) and the
   positive, at-most-120-second callback timeout cancel the platform task best effort.
+  A thread-safe per-operation state orders the cancellation request against
+  terminal acceptance, even before the main actor can run cancellation cleanup.
+  Cancellation requested first suppresses the final transcript; cancellation
+  after terminal acceptance does not change that outcome.
   Generation/operation identity and clearing the continuation before
   cancellation prevent stale, synchronous, duplicate and late callbacks from
   producing another terminal result. A callback observed after the monotonic

@@ -59,10 +59,39 @@ protocol LocalSpeechBackend: AnyObject {
 /// permits a late callback to produce a second result or complete another task.
 @MainActor
 public final class LocalSpeechSession {
+    // The cancellation handler can execute on any thread. Linearize the
+    // cancellation request and terminal acceptance here, not when a main
+    // actor cleanup task eventually runs. No lock is held across backend calls.
+    private final class CancellationState: @unchecked Sendable {
+        private let lock = NSLock()
+        private var cancelled = false
+        private var completed = false
+
+        func request() {
+            lock.lock()
+            defer { lock.unlock() }
+            if !completed { cancelled = true }
+        }
+
+        var isCancelled: Bool {
+            lock.lock()
+            defer { lock.unlock() }
+            return cancelled
+        }
+
+        func terminal(_ proposed: LocalSpeechOutcome) -> LocalSpeechOutcome {
+            lock.lock()
+            defer { lock.unlock() }
+            completed = true
+            return cancelled ? .cancelled : proposed
+        }
+    }
+
     private struct Pending {
         let id: UUID
         let continuation: CheckedContinuation<LocalSpeechOutcome, Never>
         let deadline: ContinuousClock.Instant
+        let cancellation: CancellationState
         var task: (any LocalSpeechTask)?
         var timer: Task<Void, Never>?
     }
@@ -95,66 +124,67 @@ public final class LocalSpeechSession {
 
     public func transcribe(fileURL: URL, localeIdentifier: String,
                            timeout: Duration = .seconds(60)) async -> LocalSpeechOutcome {
-        if Task.isCancelled { return .cancelled }
-        guard pending == nil else { return .failed(.busy) }
-        guard timeout > .zero, timeout <= .seconds(120) else { return .failed(.invalidTimeout) }
-        let authorization = backend.authorization
-        guard authorization == .authorized else { return .failed(.authorization(authorization)) }
-        guard Self.validLocale(localeIdentifier) else { return .failed(.invalidLocale) }
-        guard let capability = backend.capability(localeIdentifier: localeIdentifier) else { return .failed(.unavailable) }
-        guard capability.supportsOnDevice else { return .failed(.onDeviceUnsupported) }
-        guard capability.available else { return .failed(.unavailable) }
-        guard let file = Self.checkedLocalFile(fileURL) else { return .failed(.invalidFile) }
-
         let id = UUID()
+        let cancellation = CancellationState()
         return await withTaskCancellationHandler {
             await withCheckedContinuation { continuation in
-                guard !Task.isCancelled else { continuation.resume(returning: .cancelled); return }
-                guard pending == nil else { continuation.resume(returning: .failed(.busy)); return }
+                func reject(_ proposed: LocalSpeechOutcome) {
+                    continuation.resume(returning: cancellation.terminal(proposed))
+                }
+                guard !Task.isCancelled, !cancellation.isCancelled else { reject(.cancelled); return }
+                guard pending == nil else { reject(.failed(.busy)); return }
+                guard timeout > .zero, timeout <= .seconds(120) else { reject(.failed(.invalidTimeout)); return }
+                let authorization = backend.authorization
+                guard authorization == .authorized else { reject(.failed(.authorization(authorization))); return }
+                guard Self.validLocale(localeIdentifier) else { reject(.failed(.invalidLocale)); return }
+                guard let capability = backend.capability(localeIdentifier: localeIdentifier) else {
+                    reject(.failed(.unavailable)); return
+                }
+                guard capability.supportsOnDevice else { reject(.failed(.onDeviceUnsupported)); return }
+                guard capability.available else { reject(.failed(.unavailable)); return }
+                guard let file = Self.checkedLocalFile(fileURL) else { reject(.failed(.invalidFile)); return }
+                guard !Task.isCancelled, !cancellation.isCancelled else { reject(.cancelled); return }
                 // Recheck authorization and local capability just before handing the
                 // caller-owned file to the backend. No permission request is made.
                 let liveAuthorization = backend.authorization
-                guard liveAuthorization == .authorized else {
-                    continuation.resume(returning: .failed(.authorization(liveAuthorization))); return
-                }
+                guard liveAuthorization == .authorized else { reject(.failed(.authorization(liveAuthorization))); return }
                 guard let live = backend.capability(localeIdentifier: localeIdentifier) else {
-                    continuation.resume(returning: .failed(.unavailable)); return
+                    reject(.failed(.unavailable)); return
                 }
-                guard live.supportsOnDevice else {
-                    continuation.resume(returning: .failed(.onDeviceUnsupported)); return
-                }
-                guard live.available else {
-                    continuation.resume(returning: .failed(.unavailable)); return
-                }
-                guard Self.checkedLocalFile(file) != nil else {
-                    continuation.resume(returning: .failed(.invalidFile)); return
-                }
-                guard !Task.isCancelled else { continuation.resume(returning: .cancelled); return }
+                guard live.supportsOnDevice else { reject(.failed(.onDeviceUnsupported)); return }
+                guard live.available else { reject(.failed(.unavailable)); return }
+                guard Self.checkedLocalFile(file) != nil else { reject(.failed(.invalidFile)); return }
+                guard !Task.isCancelled, !cancellation.isCancelled else { reject(.cancelled); return }
                 let deadline = ContinuousClock.now + timeout
-                pending = Pending(id: id, continuation: continuation, deadline: deadline)
+                pending = Pending(id: id, continuation: continuation, deadline: deadline, cancellation: cancellation)
                 pending?.timer = Task { @MainActor [weak self] in
                     do { try await ContinuousClock().sleep(until: deadline) } catch { return }
                     self?.finish(id, .timedOut)
                 }
+                guard !cancellation.isCancelled else { finish(id, .cancelled); return }
                 do {
                     let task = try backend.startOnDevice(fileURL: file, localeIdentifier: localeIdentifier) { [weak self] event in
                         self?.receive(id, event)
                     }
                     // A backend may synchronously emit a terminal callback before
                     // returning its handle. Never attach it to a later operation.
-                    if pending?.id == id { pending?.task = task }
-                    else { task.cancel() }
+                    if pending?.id == id {
+                        pending?.task = task
+                        if cancellation.isCancelled { finish(id, .cancelled) }
+                    } else { task.cancel() }
                 } catch {
                     finish(id, .failed(.recognitionFailed))
                 }
             }
         } onCancel: {
+            cancellation.request()
             Task { @MainActor [weak self] in self?.finish(id, .cancelled) }
         }
     }
 
     private func receive(_ id: UUID, _ event: LocalSpeechEvent) {
         guard let current = pending, current.id == id else { return }
+        guard !current.cancellation.isCancelled else { finish(id, .cancelled); return }
         // A delayed timer (e.g. a busy main actor) cannot make a callback
         // observed after the actual deadline win a race with the timeout.
         guard ContinuousClock.now < current.deadline else {
@@ -184,10 +214,11 @@ public final class LocalSpeechSession {
         guard let current = pending, current.id == id else { return }
         // Clear ownership before cancelling: cancel itself can synchronously
         // generate an error callback. The continuation is completed once.
+        let accepted = current.cancellation.terminal(outcome)
         pending = nil
         current.timer?.cancel()
-        if case .transcribed = outcome {} else { current.task?.cancel() }
-        current.continuation.resume(returning: outcome)
+        if case .transcribed = accepted {} else { current.task?.cancel() }
+        current.continuation.resume(returning: accepted)
     }
 
     private static func validLocale(_ identifier: String) -> Bool {
