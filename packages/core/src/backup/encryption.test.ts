@@ -1,0 +1,345 @@
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { OneDb } from "../db/oneDb.js";
+import { AUDIO, Recordings } from "../meetings/recordings.js";
+import { MemoryHub } from "../memory/memoryHub.js";
+import { SchedulerEngine } from "../scheduler/scheduler.js";
+import { updateSettings } from "../settings/settings.js";
+import { textOf } from "../texts.js";
+import { collect, decrypt, unlockWithIdentity } from "./age.js";
+import { createBackup, hashFile, listBackups, removeOldBackups, verifyBackup, type BackupManifest } from "./backup.js";
+import { encryptBackups, ENCRYPTION_KEY, encryptionId, openKey, stopEncryptingBackups } from "./encryption.js";
+import { applyRestore, cancelRestore, clearBackupLeftovers, prepareRestore, restoreStatus } from "./restore.js";
+
+/** With Hangul, which can be typed in two ways, and a mark that is in everything that must not be readable. */
+const WORDS = "정확한 말 battery staple", SECRET = "CANARY-비밀";
+let base: string, workspace: string, folder: string, db: OneDb;
+/** Making one takes a second of work, on purpose. */
+let stored: unknown;
+
+const files = (dir: string): string[] => (existsSync(dir) ? readdirSync(dir, { withFileTypes: true }) : []).flatMap((entry) => (entry.isDirectory() ? files(join(dir, entry.name)) : [join(dir, entry.name)]));
+/** What in a folder, by name or content, tells anything of the workspace. */
+const readable = (dir: string) => files(dir).filter((path) => {
+  let bytes: Buffer;
+  try { bytes = readFileSync(path); } catch { return false; }
+  return [SECRET, "SQLite format 3", "solum.db", "uploads", "recordings", "memory-forest", "RIFF", WORDS].some((mark) => path.slice(dir.length).includes(mark) || bytes.includes(mark));
+});
+/** Of the database, on their way into an encrypted backup. */
+const copies = () => readdirSync(workspace).filter((name) => name.startsWith(".backup-copy"));
+const page = (path: string, text: string) => { mkdirSync(join(workspace, path, ".."), { recursive: true }); writeFileSync(join(workspace, path), text); };
+const note = (id: string) => db.createRecord({ id, type: "note", title: `${id} ${SECRET}`, provenance: "user_direct" });
+const attach = (recordId: string, text: string) => db.addAttachment({ name: `${SECRET}.txt`, bytes: Buffer.from(text), recordId }).relativePath;
+const restart = async () => { db.close(); const result = await applyRestore(workspace); db = new OneDb({ workspaceDir: workspace }); return result; };
+const failure = (work: Promise<unknown>) => work.then(() => { throw new Error("It went well."); }, (error: Error) => error);
+const on = () => db.setSetting(ENCRYPTION_KEY, stored);
+
+beforeAll(async () => {
+  const dir = mkdtempSync(join(tmpdir(), "solum-key-")), temporary = new OneDb({ workspaceDir: dir });
+  await encryptBackups(temporary, WORDS, null);
+  stored = temporary.getSetting(ENCRYPTION_KEY);
+  temporary.close();
+  rmSync(dir, { recursive: true, force: true });
+});
+beforeEach(() => {
+  base = mkdtempSync(join(tmpdir(), "solum-locked-"));
+  workspace = join(base, "workspace");
+  folder = join(base, "backups");
+  mkdirSync(folder);
+  db = new OneDb({ workspaceDir: workspace });
+});
+afterEach(() => {
+  try { db.close(); } catch { /* Closed by the test. */ }
+  rmSync(base, { recursive: true, force: true });
+});
+
+describe("the passphrase", () => {
+  it("is kept nowhere, and only what was seen is changed", async () => {
+    for (const [words, why] of [["too short", /at least 12/], ["eleven byte", /at least 12/], ["two lines\nof words", /line breaks/]] as const) await expect(encryptBackups(db, words, null)).rejects.toThrow(why);
+    expect(encryptionId(db)).toBeNull();
+    const id = await encryptBackups(db, WORDS, null);
+    expect(id).toBe(encryptionId(db));
+    // Another window that still shows that nothing is set, or that was set meanwhile.
+    await expect(encryptBackups(db, "another passphrase", null)).rejects.toThrow(/has changed/);
+    const two = await Promise.allSettled([encryptBackups(db, "the first of two", id), encryptBackups(db, "the second of two", id)]);
+    expect(two.map(({ status }) => status).sort()).toEqual(["fulfilled", "rejected"]);
+    expect(() => stopEncryptingBackups(db, id)).toThrow(/has changed/);
+    stopEncryptingBackups(db, encryptionId(db)!);
+    expect([encryptionId(db), db.getSetting(ENCRYPTION_KEY)]).toEqual([null, { on: false }]);
+    db.close();
+    for (const path of files(workspace)) for (const words of [WORDS, WORDS.normalize("NFD"), "of two", "AGE-SECRET-KEY"]) expect(readFileSync(path).includes(words), path).toBe(false);
+  });
+});
+
+describe("an encrypted backup", () => {
+  /** Everything that a workspace can have. */
+  function fill() {
+    note("then");
+    const path = attach("then", `file ${SECRET}`);
+    page(`memory-forest/${SECRET}.md`, `page ${SECRET}`);
+    const recordings = new Recordings(db), { lease } = recordings.start(SECRET);
+    recordings.add(lease, 0, new Uint8Array(4 * AUDIO.bytesPerSecond).fill(7));
+    updateSettings(db, { appearance: { theme: "dark" } });
+    db.setSetting("memory.connectedDirs", { "llm-wiki": `/elsewhere/${SECRET}` });
+    return path;
+  }
+
+  it("shows nothing of the workspace at any moment, and leaves no copy of the database behind", async () => {
+    on();
+    fill();
+    // A bigger file, so that there is something to see on the way.
+    attach("then", SECRET.repeat(100_000));
+    const seen: string[] = [], staged = new Set<number>();
+    let done = false, looks = 0;
+    const making = createBackup(db, folder).finally(() => { done = true; });
+    for (; !done; looks++) {
+      seen.push(...readable(folder));
+      for (const name of copies()) staged.add(statSync(join(workspace, name), { throwIfNoEntry: false })?.mode ?? 0o600);
+      await new Promise(setImmediate);
+    }
+    const backup = await making;
+    expect([seen, readable(folder)]).toEqual([[], []]);
+    expect(looks).toBeGreaterThan(5);
+    expect(staged.size).toBeGreaterThan(0);
+    if (process.platform !== "win32") expect([...staged].filter((mode) => mode & 0o077)).toEqual([]);
+    expect(copies()).toEqual([]);
+    // Whoever makes it is told what is in it. Whoever finds it is not.
+    expect(backup).toMatchObject({ encrypted: true, complete: true, counts: { records: 2, attachments: 2, memoryFiles: 1 }, leftOut: [] });
+    const { counts, leftOut, outside, ...open } = backup;
+    expect(await listBackups(db, folder)).toEqual([open]);
+    expect(await verifyBackup(db, folder, backup.name)).toEqual(open);
+    expect(readdirSync(join(folder, backup.name)).sort()).toEqual(["contents.age", "files", "key.age", "manifest.json"]);
+    expect(Object.keys(JSON.parse(readFileSync(join(folder, backup.name, "manifest.json"), "utf8")) as object).sort()).toEqual(["complete", "createdAt", "encrypted", "files", "format", "scheduled", "workspaceId"]);
+  });
+
+  it("opens with nothing but its files and the passphrase, as docs/backups.md says", async () => {
+    on();
+    const path = fill(), dir = join(folder, (await createBackup(db, folder)).name);
+    const unlock = unlockWithIdentity(await openKey(readFileSync(join(dir, "key.age")), WORDS));
+    const read = (name: string) => collect(decrypt([readFileSync(join(dir, name))], unlock));
+    const contents = JSON.parse((await read("contents.age")).toString()) as { files: { path: string; stored: string }[] };
+    expect((await read(contents.files.find((file) => file.path === path)!.stored)).toString()).toBe(`file ${SECRET}`);
+  });
+
+  it("brings everything back in a new workspace, and new backups there stay encrypted", async () => {
+    on();
+    const path = fill(), { name, digest } = await createBackup(db, folder);
+    db.close();
+    workspace = join(base, "new computer");
+    db = new OneDb({ workspaceDir: workspace });
+    // Typed on another computer, where the same letters are other bytes.
+    const seen = { workspace, folder, digest };
+    const waits = await prepareRestore(db, folder, name, seen, WORDS.normalize("NFD"));
+    expect(waits).toMatchObject({ done: false, backup: { name, digest, encrypted: true, counts: { records: 2 }, leftOut: [], outside: [{ dir: `/elsewhere/${SECRET}` }] } });
+    expect(waits).not.toHaveProperty("opened");
+    // What the next start needs is there, and it is not the passphrase or the key.
+    for (const file of files(join(workspace, "restore"))) for (const words of [WORDS, WORDS.normalize("NFD"), "AGE-SECRET-KEY"]) expect(readFileSync(file).includes(words), file).toBe(false);
+    if (process.platform !== "win32") expect(files(join(workspace, "restore")).filter((file) => statSync(file).mode & 0o077)).toEqual([]);
+    const result = await restart();
+    expect(result).toMatchObject({ done: true, backup: { digest } });
+    expect(result).not.toHaveProperty("problem");
+    expect(db.getRecord("then")!.title).toBe(`then ${SECRET}`);
+    expect([readFileSync(join(workspace, path), "utf8"), readFileSync(join(workspace, `memory-forest/${SECRET}.md`), "utf8")]).toEqual([`file ${SECRET}`, `page ${SECRET}`]);
+    expect(new Recordings(db).state()!.ms).toBe(4000);
+    expect(db.getSetting("appearance.theme")).toBe("dark");
+    expect(encryptionId(db)).not.toBeNull();
+    expect(await createBackup(db, folder)).toMatchObject({ encrypted: true });
+  });
+
+  it("changes nothing with a wrong passphrase, also not a restore that waits", async () => {
+    on();
+    fill();
+    const { name } = await createBackup(db, folder, { now: new Date(2030, 0, 1) });
+    note("since");
+    const wrong = await failure(prepareRestore(db, folder, name, undefined, "not this passphrase"));
+    expect(textOf(wrong)?.key).toBe("This passphrase does not open this backup. Nothing was changed.");
+    expect(wrong.message + wrong.stack).not.toContain("not this passphrase");
+    await expect(prepareRestore(db, folder, name)).rejects.toThrow(/Enter the passphrase/);
+    expect([restoreStatus(workspace), files(join(workspace, "restore"))]).toEqual([null, []]);
+    expect(await restart()).toBeNull();
+    expect(db.getRecord("since")).not.toBeNull();
+    const { id } = await prepareRestore(db, folder, name, undefined, WORDS);
+    await expect(prepareRestore(db, folder, name, undefined, "not this passphrase")).rejects.toThrow(/does not open/);
+    expect(restoreStatus(workspace)).toMatchObject({ id, done: false });
+    // Taken back, nothing of it stays, and it does not happen.
+    await cancelRestore(workspace, id);
+    expect(existsSync(join(workspace, "restore"))).toBe(false);
+    expect(await restart()).toBeNull();
+    expect(db.getRecord("since")).not.toBeNull();
+  });
+
+  it("keeps the encryption of now, whatever the backup had", async () => {
+    note("then");
+    const plain = await createBackup(db, folder, { now: new Date(2030, 0, 1) });
+    on();
+    const locked = await createBackup(db, folder, { now: new Date(2030, 0, 2) });
+    // An older one without encryption does not turn it off.
+    await prepareRestore(db, folder, plain.name);
+    await restart();
+    expect(db.getSetting(ENCRYPTION_KEY)).toEqual(stored);
+    // Off is an answer too, and an older yes does not come back.
+    stopEncryptingBackups(db, encryptionId(db)!);
+    await prepareRestore(db, folder, locked.name, undefined, WORDS);
+    await restart();
+    expect(db.getSetting(ENCRYPTION_KEY)).toEqual({ on: false });
+  });
+
+  it("takes over no key that the passphrase did not open, such as one that somebody has put into a plain backup", async () => {
+    db.setSetting(ENCRYPTION_KEY, { on: false });
+    const { name } = await createBackup(db, folder), database = join(folder, name, "solum.db"), path = join(folder, name, "manifest.json");
+    const copy = new DatabaseSync(database);
+    expect(copy.prepare("UPDATE settings SET value = ? WHERE key = ?").run(JSON.stringify(stored), ENCRYPTION_KEY).changes).toBe(1);
+    copy.close();
+    const manifest = JSON.parse(readFileSync(path, "utf8")) as BackupManifest;
+    Object.assign(manifest.files.find((file) => file.path === "solum.db")!, { bytes: statSync(database).size, sha256: await hashFile(database) });
+    writeFileSync(path, JSON.stringify(manifest));
+    db.close();
+    workspace = join(base, "fresh");
+    db = new OneDb({ workspaceDir: workspace });
+    await prepareRestore(db, folder, name);
+    expect(await restart()).toMatchObject({ done: true });
+    expect(db.getSetting(ENCRYPTION_KEY)).toBeNull();
+  });
+
+  describe("that is damaged", () => {
+    const damage: [string, (dir: string) => void, RegExp][] = [
+      ["a changed file", (dir) => flip(join(dir, "files/1.age")), /files\/1\.age is not what it was/],
+      // This must not look like a wrong passphrase.
+      ["a changed key", (dir) => flip(join(dir, "key.age")), /key\.age is not what it was/],
+      ["changed contents", (dir) => flip(join(dir, "contents.age")), /contents\.age is not what it was/],
+      ["a missing key", (dir) => rmSync(join(dir, "key.age")), /key\.age is missing/],
+      ["a missing file", (dir) => rmSync(join(dir, "files/1.age")), /files\/1\.age is missing/],
+      ["an added file", (dir) => writeFileSync(join(dir, "files/99.age"), "x"), /files\/99\.age does not belong/],
+      ["a plain file next to it", (dir) => writeFileSync(join(dir, "solum.db"), "x"), /solum\.db does not belong/],
+      ["a way out", (dir) => edit(dir, (manifest) => { manifest.files.push({ path: "files/../../x", bytes: 0, sha256: "0".repeat(64) }); }), /does not make sense/],
+      ["a newer format", (dir) => edit(dir, (manifest) => { manifest.format = 3; }), /newer version of Solum/],
+      ["no key in its list", (dir) => edit(dir, (manifest) => { manifest.files = manifest.files.filter(({ path }) => path !== "key.age"); }), /does not make sense/],
+    ];
+    function flip(path: string) { const bytes = readFileSync(path); bytes[bytes.length - 20]! ^= 1; writeFileSync(path, bytes); }
+    function edit(dir: string, change: (manifest: BackupManifest) => void) {
+      const path = join(dir, "manifest.json"), value = JSON.parse(readFileSync(path, "utf8")) as BackupManifest;
+      change(value);
+      writeFileSync(path, JSON.stringify(value));
+    }
+
+    it.each(damage)("is found without the passphrase, and refused with it: %s", async (_, change, why) => {
+      on();
+      note("then");
+      const { name } = await createBackup(db, folder);
+      change(join(folder, name));
+      await expect(verifyBackup(db, folder, name)).rejects.toThrow(why);
+      await expect(prepareRestore(db, folder, name, undefined, WORDS)).rejects.toThrow(why);
+      expect([restoreStatus(workspace), files(join(workspace, "restore"))]).toEqual([null, []]);
+    });
+
+    it("is refused when its open part does not fit what only the key can tell", async () => {
+      on();
+      const { name } = await createBackup(db, folder), dir = join(folder, name);
+      // Such as an old one that somebody gives a new date. Without the passphrase, nobody can see that.
+      edit(dir, (manifest) => { manifest.createdAt = new Date(2040, 0, 1).toISOString(); });
+      expect((await verifyBackup(db, folder, name)).createdAt).toMatch(/^20(39|40)/);
+      await expect(prepareRestore(db, folder, name, undefined, WORDS)).rejects.toThrow(/does not make sense/);
+      expect(files(join(workspace, "restore"))).toEqual([]);
+    });
+
+    it("pushes out no good one, and is not removed", async () => {
+      const at = (day: number) => createBackup(db, folder, { scheduled: true, now: new Date(2030, 0, day) });
+      const plain = await at(1);
+      on();
+      const names: string[] = [];
+      for (const day of [2, 3, 4]) names.push((await at(day)).name);
+      flip(join(folder, names[2]!, "files/1.age"));
+      flip(join(folder, names[1]!, "key.age"));
+      expect(await removeOldBackups(db, folder, 1)).toEqual({ removed: 1, damaged: 2 });
+      // The plain one was older than the last good one, and they count together.
+      expect(readdirSync(folder).sort()).toEqual(names);
+      expect(existsSync(join(folder, plain.name))).toBe(false);
+      flip(join(folder, names[0]!, "contents.age"));
+      expect(await removeOldBackups(db, folder, 1)).toEqual({ removed: 0, damaged: 3 });
+      expect(readdirSync(folder)).toHaveLength(3);
+    });
+
+    it("has gaps, and does not count as complete when there is a complete one", async () => {
+      const at = (day: number) => createBackup(db, folder, { scheduled: true, now: new Date(2030, 0, day) });
+      on();
+      note("a");
+      const path = attach("a", "x"), complete = await at(1);
+      rmSync(join(workspace, path));
+      expect(await at(2)).toMatchObject({ complete: false, leftOut: [path] });
+      await at(3);
+      expect(await removeOldBackups(db, folder, 1)).toEqual({ removed: 1, damaged: 0 });
+      const left = await listBackups(db, folder);
+      expect(left).toMatchObject([{ complete: false }, { name: complete.name, complete: true }]);
+      expect(readable(folder)).toEqual([]);
+      expect((await prepareRestore(db, folder, left[0]!.name, undefined, WORDS)).backup.leftOut).toEqual([path]);
+    });
+  });
+
+  it("is made by the schedule, which asks for nothing, and plain ones stay readable", async () => {
+    const plain = await createBackup(db, folder, { now: new Date(2020, 0, 1) });
+    on();
+    updateSettings(db, { advanced: { backupDir: folder } });
+    const hub = new MemoryHub(workspace), engine = new SchedulerEngine(db);
+    await hub.init();
+    await engine.init();
+    await engine.toggleJob("backup", true);
+    expect(await engine.runJobNow("backup", hub)).toMatchObject({ status: "ok" });
+    expect(await listBackups(db, folder)).toMatchObject([{ encrypted: true, scheduled: true }, { name: plain.name }]);
+    expect(await verifyBackup(db, folder, plain.name)).toMatchObject({ name: plain.name, leftOut: [] });
+    // One that cannot be read makes no plain backup in its place.
+    db.setSetting(ENCRYPTION_KEY, { on: true });
+    expect(await engine.runJobNow("backup", hub)).toMatchObject({ status: "error", summary: expect.stringContaining("so it makes none") });
+    expect(readdirSync(folder)).toHaveLength(2);
+  });
+
+  it("can be made twice at the same moment, such as by the user and by the schedule", async () => {
+    on();
+    fill();
+    const at = (day: number) => createBackup(db, folder, { now: new Date(2030, 0, day) });
+    const made = await Promise.all([at(1), at(2), at(3)]);
+    for (const { name } of made) expect(await verifyBackup(db, folder, name)).toMatchObject({ complete: true });
+    expect([copies(), readdirSync(folder).length]).toEqual([[], 3]);
+  });
+
+  it("is what comes out when encryption is turned on while a plain one is made, and never what the user did not see", async () => {
+    fill();
+    for (let i = 0; i < 40; i++) attach("then", `${i}`);
+    const making = createBackup(db, folder);
+    while (!files(folder).some((path) => path.includes("uploads"))) await new Promise(setImmediate);
+    on();
+    expect(await making).toMatchObject({ encrypted: true });
+    expect([readdirSync(folder).length, readable(folder)]).toEqual([1, []]);
+    // The app says what it has shown.
+    for (const seen of [null, "0".repeat(32)]) await expect(createBackup(db, folder, { seen })).rejects.toThrow(/has changed/);
+    const wanted = createBackup(db, folder, { seen: encryptionId(db) });
+    while (!files(folder).some((path) => path.includes(".partial"))) await new Promise(setImmediate);
+    stopEncryptingBackups(db, encryptionId(db)!);
+    await expect(wanted).rejects.toThrow(/has changed/);
+    expect(readdirSync(folder)).toHaveLength(1);
+  });
+
+  it("leaves nothing readable in the workspace after a stop in the middle, and a restore that waits stays", async () => {
+    on();
+    note("then");
+    const { name } = await createBackup(db, folder);
+    const { id } = await prepareRestore(db, folder, name, undefined, WORDS);
+    page(".backup-copy-x.db", SECRET);
+    page("restore/ready-stopped/solum.db", SECRET);
+    await clearBackupLeftovers(workspace);
+    expect([copies(), readdirSync(join(workspace, "restore")).sort()]).toEqual([[], [id, "state.json"]]);
+    expect(await restart()).toMatchObject({ done: true });
+  });
+
+  it("is refused at the start when the copy in the workspace is not right any more", async () => {
+    on();
+    note("then");
+    const { name } = await createBackup(db, folder);
+    note("since");
+    const { id } = await prepareRestore(db, folder, name, undefined, WORDS);
+    appendFileSync(join(workspace, "restore", id, "solum.db"), "x");
+    expect(await restart()).toMatchObject({ done: false, problem: expect.stringContaining("damaged") });
+    expect(db.getRecord("since")).not.toBeNull();
+  });
+});

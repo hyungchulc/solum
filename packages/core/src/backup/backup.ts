@@ -1,19 +1,30 @@
 import { createHash, randomUUID } from "node:crypto";
 import { constants, createReadStream } from "node:fs";
-import { chmod, copyFile, lstat, mkdir, open, readdir, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
+import { chmod, copyFile, lstat, mkdir, open, readdir, readFile, realpath, rename, rm, stat, writeFile, type FileHandle } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, sep } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { OneDb } from "../db/oneDb.js";
 import { recordingPaths, RECORDINGS_FOLDER, wavHeader } from "../meetings/recordings.js";
 import { textOf, told, type SolumText } from "../texts.js";
 import type { MemorySystemKind } from "../types.js";
+import { AgeError, collect, decrypt, encrypt, lockTo, recipientOf, unlockWithIdentity } from "./age.js";
+import { backupKey, encryptionId, openKey, type BackupKey } from "./encryption.js";
+import { BackupError, StaleBackupError } from "./errors.js";
+
+export { BackupError, StaleBackupError };
 
 export const BACKUP_FORMAT = 1;
+/** An older Solum says that this is from a newer version, and leaves it alone. */
+const ENCRYPTED_FORMAT = 2;
 export const DATABASE = "solum.db";
 /** The folders of a workspace that go along whole. Uploads go along by what the database lists. */
 export const MEMORY_FOLDERS = ["memory-forest", "llm-wiki", "memory-plugins"];
 const UPLOADS = "uploads";
 const MANIFEST = "manifest.json";
+/** Of an encrypted backup: the key, which the passphrase opens, and the manifest, which the key opens. Its other files have numbers for names. */
+const LOCKED_KEY = "key.age", CONTENTS = "contents.age", SEALED_FILE = /^files\/\d{1,9}\.age$/;
+/** In the workspace: the database for as long as it takes to encrypt it. SQLite can only copy it into a file. */
+const DATABASE_COPY = ".backup-copy-";
 const NAME = /^solum-backup-\d{8}-\d{6}(-\d{1,3})?$/;
 const TRIES = 3;
 
@@ -31,15 +42,33 @@ export interface BackupManifest {
   leftOut: string[];
   files: { path: string; bytes: number; sha256: string }[];
 }
+/**
+ * `manifest.json` of an encrypted backup: what checking it and making room need when nobody is there to type a passphrase, and
+ * nothing of what is in it. The files are the encrypted ones, by their numbers.
+ */
+interface SealedManifest extends Pick<BackupManifest, "format" | "createdAt" | "workspaceId" | "scheduled" | "files"> {
+  encrypted: true;
+  /** Nothing was left out. What it was is in the encrypted manifest. */
+  complete: boolean;
+}
+/** The encrypted manifest: a usual one that also says which file is under which number. */
+interface SealedContents extends BackupManifest {
+  files: (BackupManifest["files"][number] & { stored: string })[];
+}
 /** With the hash of the manifest as it is on the disk. It holds that of every file, so it stands for the whole backup. */
-export type StoredManifest = BackupManifest & { digest: string };
-export type BackupSummary = Omit<StoredManifest, "files"> & { name: string; bytes: number };
+export type StoredManifest = (BackupManifest & { encrypted?: undefined } | SealedManifest) & { digest: string };
+export interface BackupSummary extends Pick<BackupManifest, "format" | "createdAt" | "workspaceId" | "scheduled">, Partial<Pick<BackupManifest, "counts" | "outside" | "leftOut">> {
+  name: string;
+  bytes: number;
+  digest: string;
+  /** Only its passphrase shows `counts`, `outside` and `leftOut`, so they are missing. */
+  encrypted?: true;
+  complete?: boolean;
+}
+/** Whoever makes a backup knows what is in it, also when it is encrypted. */
+export type NewBackup = BackupSummary & Pick<BackupManifest, "counts" | "outside" | "leftOut">;
 
-/** The user can do something about it, so the message goes to them. */
-export class BackupError extends Error {}
-
-/** What the user has decided about is something else by now. They have to look at it again. */
-export class StaleBackupError extends BackupError {}
+const isComplete = ({ complete, leftOut }: BackupSummary) => complete ?? !leftOut!.length;
 
 const posix = (path: string) => path.split(sep).join("/");
 const exists = async (path: string) => (await lstat(path).catch(() => null)) !== null;
@@ -92,11 +121,116 @@ export async function copyPrivate(from: string, to: string): Promise<void> {
   await flush(to);
 }
 
+/** Writes a stream into a new file that only the user can read, and waits until it is on the disk. Tells what it wrote. */
+export async function writePrivate(path: string, source: AsyncIterable<Uint8Array> | Iterable<Uint8Array>): Promise<{ bytes: number; sha256: string }> {
+  await mkdir(dirname(path), { recursive: true, mode: 0o700 });
+  const hash = createHash("sha256"), to = await open(path, "w", 0o600);
+  let bytes = 0;
+  try {
+    for await (const piece of source) {
+      // A write can take less than it was given, and then the rest is still to do.
+      for (let done = 0; done < piece.byteLength;) {
+        const { bytesWritten } = await to.write(piece, done, piece.byteLength - done);
+        if (!bytesWritten) throw told(BackupError, "The disk took nothing more of the backup.");
+        done += bytesWritten;
+      }
+      hash.update(piece);
+      bytes += piece.byteLength;
+    }
+    if ((await to.stat()).size !== bytes) throw told(BackupError, "The disk took nothing more of the backup.");
+    await to.sync().catch((error: unknown) => { if (!cannotFlush(error)) throw error; });
+  } finally {
+    await to.close();
+  }
+  return { bytes, sha256: hash.digest("hex") };
+}
+
+/** Where the files of a backup go while it is made. A path is the one in the workspace. */
+interface Shelf {
+  /** Where the copy of the database is made. */
+  database: string;
+  put(path: string, source: string | AsyncIterable<Uint8Array>): Promise<void>;
+  /** Takes a file or a folder out again. */
+  drop(path: string): Promise<void>;
+  /** Writes the manifest, and with it the digest. */
+  finish(manifest: Omit<BackupManifest, "format" | "files" | "counts"> & { counts: Omit<BackupManifest["counts"], "memoryFiles"> }): Promise<Omit<NewBackup, "name">>;
+}
+
+const isMemory = (path: string) => MEMORY_FOLDERS.some((folder) => path.startsWith(`${folder}/`));
+
+/** Files as they are, under their own names. */
+function plainShelf(target: string): Shelf {
+  return {
+    database: join(target, DATABASE),
+    async put(path, source) {
+      if (typeof source === "string") await copyPrivate(source, join(target, path));
+      else await writePrivate(join(target, path), source);
+    },
+    drop: (path) => rm(join(target, path), { recursive: true, force: true }),
+    async finish({ counts, ...rest }) {
+      const files: BackupManifest["files"] = [];
+      for (const path of (await listFiles(target)).files) files.push({ path: posix(relative(target, path)), bytes: (await lstat(path)).size, sha256: await hashFile(path) });
+      const manifest: BackupManifest = { format: BACKUP_FORMAT, ...rest, counts: { ...counts, memoryFiles: files.filter(({ path }) => isMemory(path)).length }, files };
+      const text = JSON.stringify(manifest, null, 2) + "\n";
+      await writeFile(join(target, MANIFEST), text, { mode: 0o600 });
+      await Promise.all([flush(join(target, DATABASE)), flush(join(target, MANIFEST))]);
+      return { ...summary("", { ...manifest, digest: digestOf(text) }), counts: manifest.counts, leftOut: rest.leftOut, outside: rest.outside };
+    },
+  };
+}
+
+/**
+ * Every file on its own, encrypted on the way. One archive would hide how many there are and how big, but one bad spot in it
+ * would take everything after it, some drives take no file of 4 GB, and it would need a reader for archives of others.
+ */
+function sealedShelf(target: string, database: string, { recipient, locked }: BackupKey): Shelf {
+  const put = new Map<string, { file: SealedContents["files"][number]; sealed: BackupManifest["files"][number] }>();
+  let count = 0;
+  const lock = async (stored: string, source: AsyncIterable<Uint8Array> | Iterable<Uint8Array>) => ({ path: stored, ...await writePrivate(join(target, stored), encrypt(source, lockTo(recipient))) });
+  return {
+    database,
+    async put(path, source) {
+      const hash = createHash("sha256"), stored = `files/${++count}.age`;
+      let bytes = 0;
+      const sealed = await lock(stored, (async function* () {
+        for await (const piece of typeof source === "string" ? createReadStream(source) as AsyncIterable<Buffer> : source) {
+          hash.update(piece);
+          bytes += piece.byteLength;
+          yield piece;
+        }
+      })());
+      put.set(path, { file: { path, bytes, sha256: hash.digest("hex"), stored }, sealed });
+    },
+    async drop(path) {
+      for (const [known, { sealed }] of put) {
+        if (known !== path && !known.startsWith(`${path}/`)) continue;
+        await rm(join(target, sealed.path), { force: true });
+        put.delete(known);
+      }
+    },
+    async finish({ counts, ...rest }) {
+      const all = [...put.values()];
+      const contents: SealedContents = {
+        format: BACKUP_FORMAT, ...rest, counts: { ...counts, memoryFiles: all.filter(({ file }) => isMemory(file.path)).length }, files: all.map(({ file }) => file),
+      };
+      const key = { path: LOCKED_KEY, ...await writePrivate(join(target, LOCKED_KEY), [Buffer.from(locked, "base64")]) };
+      const { createdAt, workspaceId, scheduled, leftOut, outside } = rest;
+      const manifest: SealedManifest = {
+        format: ENCRYPTED_FORMAT, encrypted: true, createdAt, workspaceId, scheduled, complete: !leftOut.length,
+        files: [key, await lock(CONTENTS, [Buffer.from(JSON.stringify(contents, null, 2) + "\n")]), ...all.map(({ sealed }) => sealed)],
+      };
+      const text = Buffer.from(JSON.stringify(manifest, null, 2) + "\n");
+      const { sha256 } = await writePrivate(join(target, MANIFEST), [text]);
+      return { ...summary("", { ...manifest, digest: sha256 }), counts: contents.counts, leftOut, outside };
+    },
+  };
+}
+
 /**
  * The sound of a recording that is being made or was interrupted, as far as this copy of the database knows it. It only grows, so its
  * beginning is the same in the file of now, also when that has become an attachment since. Tells whether all of it was there.
  */
-async function copyRecording(sqlite: DatabaseSync, workspaceDir: string, target: string): Promise<string | undefined> {
+async function copyRecording(sqlite: DatabaseSync, workspaceDir: string, shelf: Shelf): Promise<string | undefined> {
   const row = sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'recordings'").get() && sqlite.prepare("SELECT attachment_id AS id, bytes FROM recordings").get() as { id: string; bytes: number } | undefined;
   if (!row?.bytes) return undefined;
   const { live, kept } = recordingPaths(row.id), empty = wavHeader(0).length;
@@ -106,37 +240,27 @@ async function copyRecording(sqlite: DatabaseSync, workspaceDir: string, target:
     });
     if (!from) continue;
     try {
-      const bytes = Math.max(0, Math.min(row.bytes, (await from.stat()).size - empty));
-      await mkdir(join(target, RECORDINGS_FOLDER), { recursive: true, mode: 0o700 });
-      const to = await open(join(target, live), "w", 0o600);
-      try {
-        // A write can take less than it was given, and then the rest is still to do.
-        const write = async (piece: Uint8Array) => {
-          for (let done = 0; done < piece.byteLength;) {
-            const { bytesWritten } = await to.write(piece, done, piece.byteLength - done);
-            if (!bytesWritten) throw told(BackupError, "The disk took nothing more of the backup.");
-            done += bytesWritten;
-          }
-        };
-        await write(wavHeader(bytes));
-        const piece = Buffer.alloc(1024 * 1024);
-        for (let done = 0; done < bytes;) {
-          const { bytesRead } = await from.read(piece, 0, Math.min(piece.length, bytes - done), empty + done);
-          if (!bytesRead) return live;
-          await write(piece.subarray(0, bytesRead));
-          done += bytesRead;
-        }
-        if ((await to.stat()).size !== empty + bytes) throw told(BackupError, "The disk took nothing more of the backup.");
-        await to.sync();
-      } finally {
-        await to.close();
-      }
-      return bytes < row.bytes ? live : undefined;
+      const bytes = Math.max(0, Math.min(row.bytes, (await from.stat()).size - empty)), read = { bytes: 0 };
+      await shelf.put(live, soundOf(from, bytes, empty, read));
+      return read.bytes < row.bytes ? live : undefined;
     } finally {
       await from.close();
     }
   }
   return live;
+}
+
+/** So many bytes of sound with a header of their own. Counts what was there. */
+async function* soundOf(from: FileHandle, bytes: number, start: number, read: { bytes: number }): AsyncGenerator<Buffer> {
+  yield wavHeader(bytes);
+  while (read.bytes < bytes) {
+    // A new one each time, because who takes it may still hold the one before.
+    const piece = Buffer.alloc(Math.min(1024 * 1024, bytes - read.bytes));
+    const { bytesRead } = await from.read(piece, 0, piece.length, start + read.bytes);
+    if (!bytesRead) return;
+    read.bytes += bytesRead;
+    yield piece.subarray(0, bytesRead);
+  }
 }
 
 /** The files that a database lists for its attachments, also of records in the trash. */
@@ -177,13 +301,15 @@ export async function backupFolder(workspaceDir: string, folder: string, make = 
 }
 
 /** A copy of the database as it is at one moment, and the files that belong to exactly that copy. */
-async function copyDatabase(db: OneDb, target: string): Promise<{ counts: Omit<BackupManifest["counts"], "memoryFiles">; missing: string[] }> {
+async function copyDatabase(db: OneDb, shelf: Shelf, before: () => void): Promise<{ counts: Omit<BackupManifest["counts"], "memoryFiles">; missing: string[] }> {
   for (let attempt = 1; ; attempt++) {
-    await rm(join(target, DATABASE), { force: true });
-    for (const folder of [UPLOADS, RECORDINGS_FOLDER]) await rm(join(target, folder), { recursive: true, force: true });
-    db.sqlite.prepare("VACUUM INTO ?").run(join(target, DATABASE));
-    await chmod(join(target, DATABASE), 0o600).catch(() => {});
-    const copy = new DatabaseSync(join(target, DATABASE), { readOnly: true });
+    await rm(shelf.database, { force: true });
+    for (const folder of [UPLOADS, RECORDINGS_FOLDER]) await shelf.drop(folder);
+    // SQLite writes into an empty file too, and this one has its rights from the first byte on.
+    await writeFile(shelf.database, "", { mode: 0o600, flag: "wx" });
+    before();
+    db.sqlite.prepare("VACUUM INTO ?").run(shelf.database);
+    const copy = new DatabaseSync(shelf.database, { readOnly: true });
     try {
       const paths = attachmentPaths(copy);
       const missing: string[] = [];
@@ -192,13 +318,13 @@ async function copyDatabase(db: OneDb, target: string): Promise<{ counts: Omit<B
         try {
           // A link leads to somewhere else, like the ones in memory folders.
           if (!(await lstat(join(db.workspaceDir, path))).isFile()) { missing.push(path); continue; }
-          await copyPrivate(join(db.workspaceDir, path), join(target, path));
+          await shelf.put(posix(path), join(db.workspaceDir, path));
         } catch (error) {
           if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
           missing.push(path);
         }
       }
-      const cut = await copyRecording(copy, db.workspaceDir, target);
+      const cut = await copyRecording(copy, db.workspaceDir, shelf);
       // It ended while this looked for it, or its sound is not whole.
       if (cut && !db.sqlite.prepare("SELECT 1 FROM recordings").get() && attempt < TRIES) continue;
       // A file that went away since the copy was made belongs to something that the user has deleted for good. Another copy leaves both out.
@@ -220,13 +346,13 @@ async function copyDatabase(db: OneDb, target: string): Promise<{ counts: Omit<B
 }
 
 /** Copies a folder while nothing in it changes, or tries again. */
-async function copySteady(from: string, to: string): Promise<string[]> {
+async function copySteady(from: string, name: string, shelf: Shelf): Promise<string[]> {
   for (let attempt = 1; ; attempt++) {
-    await rm(to, { recursive: true, force: true });
+    await shelf.drop(name);
     const before = await listFiles(from);
     let gone = false;
     for (const file of before.files) {
-      await copyPrivate(file, join(to, relative(from, file))).catch((error: NodeJS.ErrnoException) => {
+      await shelf.put(`${name}/${posix(relative(from, file))}`, file).catch((error: NodeJS.ErrnoException) => {
         if (error.code !== "ENOENT") throw error;
         gone = true;
       });
@@ -241,46 +367,67 @@ const stamp = (now: Date) => {
   return `${now.getFullYear()}${two(now.getMonth() + 1)}${two(now.getDate())}-${two(now.getHours())}${two(now.getMinutes())}${two(now.getSeconds())}`;
 };
 
+/** The user has changed how backups are encrypted while this one was made. */
+class OtherKeyError extends BackupError {}
+
 /**
  * Makes a backup in a folder of the user's. It gets its name only when it is complete, so one that was interrupted is never
- * taken for a backup. Passwords of connected messengers stay out of it.
+ * taken for a backup. Passwords of connected messengers stay out of it. With `seen`, it is encrypted as the user saw it, or not
+ * made: a wish to back up is no yes to a plain backup, or to another passphrase.
  */
-export async function createBackup(db: OneDb, folder: string, { scheduled = false, now = new Date() } = {}): Promise<BackupSummary> {
+export async function createBackup(db: OneDb, folder: string, { scheduled = false, now = new Date(), seen = undefined as string | null | undefined } = {}): Promise<NewBackup> {
+  for (let attempt = 1; ; attempt++) {
+    if (seen !== undefined && encryptionId(db) !== seen) throw told(StaleBackupError, "The encryption of backups has changed since you looked at it. Nothing was done. Look at it again.");
+    try {
+      return await makeBackup(db, folder, scheduled, now);
+    } catch (error) {
+      if (!(error instanceof OtherKeyError) || attempt === TRIES) throw error;
+    }
+  }
+}
+
+async function makeBackup(db: OneDb, folder: string, scheduled: boolean, now: Date): Promise<NewBackup> {
   const root = await backupFolder(db.workspaceDir, folder, !scheduled);
   const base = `solum-backup-${stamp(now)}`;
   let name = base;
   for (let n = 2; await exists(join(root, name)); n++) name = `${base}-${n}`;
-  const target = join(root, `.${name}-${randomUUID().slice(0, 8)}.partial`);
+  const target = join(root, `.${name}-${randomUUID().slice(0, 8)}.partial`), copy = join(db.workspaceDir, `${DATABASE_COPY}${randomUUID()}.db`);
   await mkdir(target, { mode: 0o700 });
   try {
+    const key = backupKey(db), of = encryptionId(db);
+    const to = key ? sealedShelf(target, copy, key) : plainShelf(target);
+    // Right before each file, so that nothing more goes there without encryption once the user has turned it on.
+    const same = () => { if (encryptionId(db) !== of) throw told(OtherKeyError, "The encryption of backups was changed while this one was made, so it was thrown away. Try again."); };
+    const shelf: Shelf = { ...to, put: async (path, source) => { same(); await to.put(path, source); } };
     const id = workspaceId(db);
-    const { counts, missing } = await copyDatabase(db, target);
+    const { counts, missing } = await copyDatabase(db, shelf, same);
+    if (key) {
+      // Nobody can look at it later without the passphrase.
+      requireSound(copy, "The copy of the database is not sound, so no backup was made.");
+      await shelf.put(DATABASE, copy);
+      await rm(copy);
+    }
     const leftOut = [...missing];
     for (const name of MEMORY_FOLDERS) {
-      const links = await copySteady(join(db.workspaceDir, name), join(target, name));
+      const links = await copySteady(join(db.workspaceDir, name), name, shelf);
       leftOut.push(...links.map((path) => posix(relative(db.workspaceDir, path))));
     }
-    const files: BackupManifest["files"] = [];
-    let memoryFiles = 0;
-    for (const path of (await listFiles(target)).files) {
-      const name = posix(relative(target, path));
-      if (MEMORY_FOLDERS.some((folder) => name.startsWith(`${folder}/`))) memoryFiles++;
-      files.push({ path: name, bytes: (await lstat(path)).size, sha256: await hashFile(path) });
-    }
-    const manifest: BackupManifest = {
-      format: BACKUP_FORMAT, createdAt: now.toISOString(), workspaceId: id, scheduled, counts: { ...counts, memoryFiles },
-      outside: outside(db), leftOut, files,
-    };
-    const text = JSON.stringify(manifest, null, 2) + "\n";
-    await writeFile(join(target, MANIFEST), text, { mode: 0o600 });
-    await Promise.all([flush(join(target, DATABASE)), flush(join(target, MANIFEST))]);
+    const made = await shelf.finish({ createdAt: now.toISOString(), workspaceId: id, scheduled, counts, outside: outside(db), leftOut });
+    same();
     await rename(target, join(root, name));
     await flush(root, "r");
-    return summary(name, { ...manifest, digest: digestOf(text) });
+    return { ...made, name };
   } catch (error) {
     await rm(target, { recursive: true, force: true });
     throw error;
+  } finally {
+    await rm(copy, { force: true });
   }
+}
+
+/** What a stop in the middle of an encrypted backup left in the workspace. Nothing may be making one. */
+export async function clearDatabaseCopy(workspaceDir: string): Promise<void> {
+  for (const name of await readdir(workspaceDir)) if (name.startsWith(DATABASE_COPY)) await rm(join(workspaceDir, name), { force: true });
 }
 
 /** The settings that say where memory outside the workspace is. solumd writes them. */
@@ -295,7 +442,7 @@ function outside(db: OneDb): BackupManifest["outside"] {
   ];
 }
 
-const digestOf = (text: string) => createHash("sha256").update(text).digest("hex");
+const digestOf = (text: string | Buffer) => createHash("sha256").update(text).digest("hex");
 
 export function summary(name: string, { files, ...rest }: StoredManifest): BackupSummary {
   return { name, bytes: files.reduce((sum, file) => sum + file.bytes, 0), ...rest };
@@ -303,24 +450,96 @@ export function summary(name: string, { files, ...rest }: StoredManifest): Backu
 
 const isPlain = (path: string) => /^[^\\:\0]+$/.test(path) && path.split("/").every((part) => part && part !== "." && part !== "..");
 
-async function readManifest(dir: string): Promise<StoredManifest> {
-  let manifest: BackupManifest, digest: string;
+const badManifest = () => told(BackupError, "This backup is damaged: its manifest does not make sense.");
+
+function requireManifest(manifest: Omit<BackupManifest, "counts" | "outside" | "leftOut">, known: (path: string) => boolean, needed: string[]): void {
+  const valid = Array.isArray(manifest.files) && manifest.files.every((file) => typeof file?.path === "string" && known(file.path) && Number.isSafeInteger(file.bytes) && /^[0-9a-f]{64}$/.test(file.sha256))
+    && needed.every((path) => manifest.files.some((file) => file.path === path)) && typeof manifest.workspaceId === "string" && !Number.isNaN(Date.parse(manifest.createdAt));
+  if (!valid) throw badManifest();
+}
+
+function requireContents(manifest: BackupManifest): void {
+  requireManifest(manifest, (path) => isPlain(path) && (path === DATABASE || [UPLOADS, RECORDINGS_FOLDER, ...MEMORY_FOLDERS].some((folder) => path.startsWith(`${folder}/`))), [DATABASE]);
+  if (typeof manifest.counts !== "object" || !Array.isArray(manifest.outside) || !Array.isArray(manifest.leftOut)) throw badManifest();
+}
+
+export async function readManifest(dir: string): Promise<StoredManifest> {
+  let manifest: StoredManifest, digest: string;
   try {
     const text = await readFile(join(dir, MANIFEST), "utf8");
     digest = digestOf(text);
-    manifest = JSON.parse(text) as BackupManifest;
+    manifest = JSON.parse(text) as StoredManifest;
   } catch {
     throw told(BackupError, "This backup is damaged: its manifest cannot be read.");
   }
   if (typeof manifest?.format !== "number") throw told(BackupError, "This backup is damaged: its manifest cannot be read.");
-  if (manifest.format > BACKUP_FORMAT) throw told(BackupError, "This backup is from a newer version of Solum. Update Solum to use it.");
-  const known = (path: unknown) => typeof path === "string" && isPlain(path)
-    && (path === DATABASE || [UPLOADS, RECORDINGS_FOLDER, ...MEMORY_FOLDERS].some((folder) => path.startsWith(`${folder}/`)));
-  const valid = Array.isArray(manifest.files) && manifest.files.every((file) => known(file?.path) && Number.isSafeInteger(file.bytes) && /^[0-9a-f]{64}$/.test(file.sha256))
-    && manifest.files.some((file) => file.path === DATABASE) && typeof manifest.workspaceId === "string" && !Number.isNaN(Date.parse(manifest.createdAt))
-    && typeof manifest.counts === "object" && Array.isArray(manifest.outside) && Array.isArray(manifest.leftOut);
-  if (!valid) throw told(BackupError, "This backup is damaged: its manifest does not make sense.");
+  if (manifest.format > (manifest.encrypted ? ENCRYPTED_FORMAT : BACKUP_FORMAT)) throw told(BackupError, "This backup is from a newer version of Solum. Update Solum to use it.");
+  if (manifest.encrypted) {
+    requireManifest(manifest, (path) => path === LOCKED_KEY || path === CONTENTS || SEALED_FILE.test(path), [LOCKED_KEY, CONTENTS]);
+    if (typeof manifest.complete !== "boolean") throw badManifest();
+  } else requireContents(manifest);
   return { ...manifest, digest };
+}
+
+/** An encrypted backup that its passphrase has opened. The key is only in here, and goes with it. */
+export interface OpenedBackup {
+  contents: BackupManifest;
+  recipient: string;
+  /** Decrypts all of it into a folder, as a plain backup, and tells the digest of that. Whatever is not as it was is refused. */
+  unpack(to: string): Promise<string>;
+}
+
+/**
+ * Opens an encrypted backup, or tells that this is another passphrase. For that it reads only the key and the manifest, so a wrong
+ * one is found before gigabytes are read. Both are held against the digest, so that damage is not taken for a wrong passphrase.
+ */
+export async function openBackup(dir: string, digest: string, passphrase: string): Promise<OpenedBackup> {
+  const manifest = await readManifest(dir);
+  if (!manifest.encrypted || manifest.digest !== digest) throw badManifest();
+  const load = async (path: string) => {
+    const file = manifest.files.find((item) => item.path === path)!;
+    const bytes = await readFile(join(dir, path)).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === "ENOENT") throw told(BackupError, "This backup is damaged: {path} is missing.", { path });
+      throw error;
+    });
+    if (digestOf(bytes) !== file.sha256) throw notAsItWas(path);
+    return bytes;
+  };
+  const [key, sealed] = [await load(LOCKED_KEY), await load(CONTENTS)];
+  let identity: string, contents: SealedContents;
+  try {
+    identity = await openKey(key, passphrase);
+  } catch (error) {
+    throw error instanceof AgeError ? notAsItWas(LOCKED_KEY) : error;
+  }
+  const unlock = unlockWithIdentity(identity);
+  try {
+    contents = JSON.parse((await collect(decrypt([sealed], unlock))).toString("utf8")) as SealedContents;
+  } catch {
+    throw notAsItWas(CONTENTS);
+  }
+  if (contents?.format !== BACKUP_FORMAT) throw badManifest();
+  requireContents(contents);
+  // What anyone can read has to be what only the key can tell, or somebody has changed it.
+  const same = (["createdAt", "workspaceId", "scheduled"] as const).every((name) => contents[name] === manifest[name]) && manifest.complete === !contents.leftOut.length;
+  const stored = new Set(contents.files.map((file) => file.stored));
+  if (!same || stored.size !== contents.files.length || manifest.files.length !== stored.size + 2 || !contents.files.every((file) => SEALED_FILE.test(file.stored)) || !manifest.files.every(({ path }) => path === LOCKED_KEY || path === CONTENTS || stored.has(path))) throw badManifest();
+  const plain: BackupManifest = { ...contents, files: contents.files.map(({ path, bytes, sha256 }) => ({ path, bytes, sha256 })) };
+  return {
+    contents: plain,
+    recipient: recipientOf(identity),
+    async unpack(to) {
+      for (const { path, bytes, sha256, stored } of contents.files) {
+        try {
+          const wrote = await writePrivate(join(to, path), decrypt(createReadStream(join(dir, stored)) as AsyncIterable<Buffer>, unlock));
+          if (wrote.bytes !== bytes || wrote.sha256 !== sha256) throw notAsItWas(stored);
+        } catch (error) {
+          throw error instanceof AgeError ? notAsItWas(stored) : error;
+        }
+      }
+      return (await writePrivate(join(to, MANIFEST), [Buffer.from(JSON.stringify(plain, null, 2) + "\n")])).sha256;
+    },
+  };
 }
 
 export function backupPath(root: string, name: string): string {
@@ -328,7 +547,21 @@ export function backupPath(root: string, name: string): string {
   return join(root, name);
 }
 
-/** Checks that every file is there and as it was, that nothing was added, and that the database is sound. Changes nothing. */
+const notAsItWas = (path: string) => told(BackupError, "This backup is damaged: {path} is not what it was.", { path });
+
+function requireSound(database: string, key: SolumText["key"]): void {
+  const copy = new DatabaseSync(database, { readOnly: true });
+  try {
+    if (Object.values(copy.prepare("PRAGMA quick_check").get()!)[0] !== "ok") throw told(BackupError, key);
+  } finally {
+    copy.close();
+  }
+}
+
+/**
+ * Checks that every file is there and as it was, that nothing was added, and that the database is sound. Changes nothing. Of an
+ * encrypted backup it checks the encrypted files, and needs no passphrase. Only that would show what is in them.
+ */
 export async function verifyFolder(dir: string): Promise<StoredManifest> {
   const manifest = await readManifest(dir);
   const { files, links } = await listFiles(dir);
@@ -337,18 +570,13 @@ export async function verifyFolder(dir: string): Promise<StoredManifest> {
   for (const { path, bytes, sha256 } of manifest.files) {
     if (!found.delete(path)) throw told(BackupError, "This backup is damaged: {path} is missing.", { path });
     if ((await lstat(join(dir, path))).size !== bytes || await hashFile(join(dir, path)) !== sha256) {
-      throw told(BackupError, "This backup is damaged: {path} is not what it was.", { path });
+      throw notAsItWas(path);
     }
   }
   // Finder and Explorer leave files of their own in any folder that is opened.
   const extra = [...found, ...links.map((path) => posix(relative(dir, path)))].filter((path) => !/(^|\/)(\.DS_Store|desktop\.ini|Thumbs\.db)$/i.test(path));
   if (extra.length) throw told(BackupError, "This backup was changed: {path} does not belong to it.", { path: extra[0]! });
-  const copy = new DatabaseSync(join(dir, DATABASE), { readOnly: true });
-  try {
-    if (Object.values(copy.prepare("PRAGMA quick_check").get()!)[0] !== "ok") throw told(BackupError, "This backup is damaged: its database is not sound.");
-  } finally {
-    copy.close();
-  }
+  if (!manifest.encrypted) requireSound(join(dir, DATABASE), "This backup is damaged: its database is not sound.");
   return manifest;
 }
 
@@ -373,7 +601,7 @@ export async function listBackups(db: OneDb, folder: string): Promise<(BackupSum
 /**
  * Makes room for newer scheduled backups of this workspace. The newest ones stay, and always one that has just been checked and is
  * complete, however old it is. One that turns out to be damaged does not count, and it stays: a part of it may still be of use.
- * So do the user's own and those of other workspaces.
+ * An encrypted one counts by its encrypted files, because the passphrase is not here. So do the user's own and those of other workspaces.
  */
 export async function removeOldBackups(db: OneDb, folder: string, keep: number): Promise<{ removed: number; damaged: number }> {
   if (!Number.isInteger(keep) || keep < 1) throw new TypeError("At least one backup must be kept.");
@@ -391,7 +619,7 @@ export async function removeOldBackups(db: OneDb, folder: string, keep: number):
     // Checking reads every byte. After the first good one, only those that are about to go are checked.
     const checked = !safe;
     if (checked && !await isGood(item)) { damaged++; continue; }
-    const first = checked && !item.leftOut.length;
+    const first = checked && isComplete(item);
     if (first) safe = true;
     if (kept < keep) kept++;
     else if (!first) old.push({ item, checked });

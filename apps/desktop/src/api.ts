@@ -18,7 +18,7 @@ import type { RecordAnswer } from '../../../packages/core/src/models/recordAnswe
 import type { SavedView } from '../../../packages/core/src/db/savedViews'
 import type { DoctorReport } from '../../../packages/core/src/doctorReport'
 import type { CleanupPlan, CleanupResult, StorageAudit } from '../../../packages/core/src/db/storage'
-import type { BackupSummary } from '../../../packages/core/src/backup/backup'
+import type { BackupSummary, NewBackup } from '../../../packages/core/src/backup/backup'
 import type { RestoreStatus } from '../../../packages/core/src/backup/restore'
 import type { Notice, NoticeList } from '../../../packages/core/src/notices'
 import type { HarnessVersion } from '../../../packages/core/src/models/harness'
@@ -58,6 +58,8 @@ export interface Backups {
   workspace: string
   folder: string
   restore: RestoreStatus | null
+  /** Stands for the passphrase that new backups are encrypted with. Missing when they are not. */
+  encryption?: string
   /** Newest first. */
   backups: (BackupSummary | {name:string; problem:string; text?:SolumText})[]
 }
@@ -221,10 +223,14 @@ export const api = {
   exportNotes: (workspace:string,what:{ids?:string[]; records:boolean; memory:boolean; folder?:string}) =>
     post<Omit<ExportedNotes,'files'>&{folder?:string; zipBase64?:string}>('notes/export',{workspace,...what}),
   backups: () => request<Backups>('backups'),
-  createBackup: () => post<{backup:BackupSummary}>('backups'),
+  /** Only as the user saw it: encrypted with the passphrase that was set then, or without encryption. */
+  createBackup: (encryption?:string) => post<{backup:NewBackup}>('backups',{encryption:encryption??''}),
+  /** From now on, for new backups. `seen` is what `Backups` said before. */
+  encryptBackups: (passphrase:string,seen?:string) => request<{encryption:string}>('backups/encryption','PUT',{passphrase,seen}),
+  stopEncryptingBackups: (seen:string) => request<{encryption:null}>('backups/encryption/'+id(seen),'DELETE'),
   verifyBackup: (name:string) => post<{backup:BackupSummary}>('backups/verify',{name}),
   /** Only the backup that was shown, from the folder and for the workspace that were shown with it. */
-  restoreBackup: ({workspace,folder}:Backups,{name,digest}:BackupSummary) => post<{restore:RestoreStatus}>('backups/restore',{workspace,folder,name,digest,confirm:true}),
+  restoreBackup: ({workspace,folder}:Backups,{name,digest}:BackupSummary,passphrase?:string) => post<{restore:RestoreStatus}>('backups/restore',{workspace,folder,name,digest,passphrase,confirm:true}),
   /** Also forgets the note about the last one. */
   cancelRestore: (restore:string) => request<{restore:null}>('backups/restore/'+id(restore),'DELETE'),
   doctor: (signal?:AbortSignal) => request<{report:DoctorReport}>('doctor','GET',undefined,signal,ASKED),
