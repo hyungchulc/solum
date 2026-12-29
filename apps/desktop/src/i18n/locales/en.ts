@@ -2172,6 +2172,7 @@ export const en = {
   "These steps of jobs are off, because this workspace did not have the same ones on, or they could do more now than its settings allowed: {names}. Look at them in the Scheduler before you turn them on.": "These steps of jobs are off, because this workspace did not have the same ones on, or they could do more now than its settings allowed: {names}. Look at them in the Scheduler before you turn them on.",
   "Your prompt in a scheduled run": "Your prompt in a scheduled run",
   "This backup cannot be opened: {path} is not a file that Solum has encrypted.": "This backup cannot be opened: {path} is not a file that Solum has encrypted.",
+  "Windows cannot hold a file with this name, so this backup can be restored only on a Mac or on Linux: {path}": "Windows cannot hold a file with this name, so this backup can be restored only on a Mac or on Linux: {path}",
   "View as table": "View as table",
   // extensions (#183)
   "Give it a name of letters, digits and hyphens, with 63 at most, that is not one of those that the CLIs keep for themselves.": "Give it a name of letters, digits and hyphens, with 63 at most, that is not one of those that the CLIs keep for themselves.",

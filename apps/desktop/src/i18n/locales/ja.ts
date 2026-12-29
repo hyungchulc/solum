@@ -2174,6 +2174,7 @@ export const ja = {
   "These steps of jobs are off, because this workspace did not have the same ones on, or they could do more now than its settings allowed: {names}. Look at them in the Scheduler before you turn them on.": "このワークスペースで同じものがオンになっていなかったか、このワークスペースの設定が許していた範囲を超えてしまうため、ジョブの次のステップはオフにしました: {names}。オンにする前に「スケジューラ」で確認してください。",
   "Your prompt in a scheduled run": "定期実行のあなたのプロンプト",
   "This backup cannot be opened: {path} is not a file that Solum has encrypted.": "このバックアップは開けません。{path} は Solum が暗号化したファイルではありません。",
+  "Windows cannot hold a file with this name, so this backup can be restored only on a Mac or on Linux: {path}": "この名前のファイルは Windows に置けないため、このバックアップは Mac か Linux でのみ復元できます: {path}",
   "View as table": "表で見る",
   // extensions (#183)
   "Give it a name of letters, digits and hyphens, with 63 at most, that is not one of those that the CLIs keep for themselves.": "名前には英字、数字、ハイフンを63文字まで使えます。CLI が自分で使う名前は付けられません。",

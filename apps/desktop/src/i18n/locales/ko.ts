@@ -2174,6 +2174,7 @@ export const ko = {
   "These steps of jobs are off, because this workspace did not have the same ones on, or they could do more now than its settings allowed: {names}. Look at them in the Scheduler before you turn them on.": "이 작업 공간에서 똑같이 켜져 있지 않았거나, 이제 이 작업 공간의 설정이 허용하던 것보다 많은 일을 할 수 있는 작업 단계는 꺼 두었습니다: {names}. 스케줄러에서 확인한 다음 켜십시오.",
   "Your prompt in a scheduled run": "예약 실행의 내 프롬프트",
   "This backup cannot be opened: {path} is not a file that Solum has encrypted.": "이 백업은 열 수 없습니다. {path}은(는) Solum이 암호화한 파일이 아닙니다.",
+  "Windows cannot hold a file with this name, so this backup can be restored only on a Mac or on Linux: {path}": "이 이름의 파일은 Windows에 둘 수 없습니다. 그래서 이 백업은 Mac이나 Linux에서만 복원할 수 있습니다: {path}",
   "View as table": "표로 보기",
   // extensions (#183)
   "Give it a name of letters, digits and hyphens, with 63 at most, that is not one of those that the CLIs keep for themselves.": "이름은 영문자, 숫자, 하이픈으로 63자까지 쓸 수 있습니다. CLI가 이미 쓰는 이름은 쓸 수 없습니다.",
