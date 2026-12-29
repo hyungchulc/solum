@@ -218,6 +218,8 @@ export const LEFT_TABLES: ReadonlySet<string> = new Set([
   "picture_compaction", "picture_compaction_pending",
   // Per-agent Memory Forest read grants and their one-time prompts. A yes counts only where it was given, so a restore shows none (#524).
   "forest_read_grants", "forest_read_prompts",
+  // Connector states and granted scopes. Tokens are not in a backup either, and a restore starts the connector over (#521).
+  "connector_accounts", "connector_services",
 ]);
 
 /** FTS5 and AUTOINCREMENT have tables of their own. */

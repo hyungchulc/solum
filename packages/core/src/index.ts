@@ -17,6 +17,7 @@ export * from "./backup/index.js";
 export * from "./calendar/index.js";
 export * from "./captions/index.js";
 export * from "./capture/index.js";
+export * from "./connectors/index.js";
 export * from "./db/index.js";
 export * from "./extensions/index.js";
 export * from "./meetings/index.js";
