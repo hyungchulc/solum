@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type DragEvent, type KeyboardEvent, type ReactNode } from 'react'
 import { ArrowDown, ArrowUp, Copy, GripVertical, ListTree, Pencil, Plus, RotateCcw, ScrollText, Square, Trash2 } from 'lucide-react'
+import { isChoosing } from '../../../../packages/core/src/settings/settings'
 import { RUN_TEXTS } from '../../../../packages/core/src/texts'
 import type { Bootstrap, NewStep, PipelineReply, PipelineStep, PromptSettings, RunDetail, SchedulerJob, StepInfo, StepRun, StepState } from '../api'
 import { useApi } from '../workspace'
 import { formatNumber, intlLocale, useI18n, type MessageKey, type SupportedLocale } from '../i18n'
 import { errorText, inLocale, saidLines } from '../i18n/said'
 import { jobName } from '../i18n/jobLabels'
+import { MODE_NAMES } from '../modelChoice'
 import { describeSchedule } from '../schedule'
 import { OnDeviceSwitch } from './ModelPicker'
 import { formatBytes } from './StoragePanel'
@@ -87,7 +89,7 @@ export function RunView({ jobId, runId, catalog, models, close }: { jobId: strin
   </Modal>
 }
 
-const modelName = (id: string, models: Bootstrap['models'], t: (key: MessageKey) => string) => id === 'auto' ? t('Auto') : models.find(model => model.id === id)?.name ?? id
+const modelName = (id: string, models: Bootstrap['models'], t: (key: MessageKey) => string) => isChoosing(id) ? t(MODE_NAMES[id]) : models.find(model => model.id === id)?.name ?? id
 
 /** What the form is about: a new prompt, a copy of one, or one that is there. */
 interface Writing { of?: PipelineStep; first: PromptSettings }
@@ -102,7 +104,7 @@ function PromptForm({ writing: { of, first }, now, models, busy, error, save, cl
   const model = models.find(({ id }) => id === draft.modelId)
   // Whatever is said to stay here is also asked for that way, so solumd refuses if the model has moved elsewhere since.
   const here = draft.onDevice || model?.kind === 'local'
-  const elsewhere = draft.onDevice && !!model && model.kind !== 'local' && model.id !== 'auto'
+  const elsewhere = draft.onDevice && !!model && model.kind !== 'local' && !isChoosing(model.id)
   const gone = !!of && !now
   const theirs = of && now && JSON.stringify(of.prompt) !== JSON.stringify(now.prompt) ? now.prompt : undefined
   const leave = () => { if (JSON.stringify(draft) === JSON.stringify(first) || leaving) close(); else setLeaving(true) }
@@ -117,7 +119,7 @@ function PromptForm({ writing: { of, first }, now, models, busy, error, save, cl
       </select></label>
       <OnDeviceSwitch checked={draft.onDevice} disabled={busy} onChange={onDevice => change({ onDevice })}/>
       {elsewhere ? <p role="alert">{t('This message may only go to a model on this computer. Choose one of those.')}</p> : draft.modelId && <p className="muted">{here ? t('Each time it runs, a model on this computer gets this prompt and nothing else of yours.')
-        : draft.modelId === 'auto' ? t('Each time it runs, Auto gives this prompt to a model of your list. It gets nothing else of yours.')
+        : isChoosing(draft.modelId) ? t('Each time it runs, {mode} gives this prompt to a model of your list. It gets nothing else of yours.', { mode: t(MODE_NAMES[draft.modelId]) })
         : t('Each time it runs, {model} gets this prompt and nothing else of yours.', { model: modelName(draft.modelId, models, t) })}</p>}
       {gone && <p role="alert">{t('This step was removed somewhere else meanwhile. Copy what you want to keep, and add it as a new one.')}</p>}
       {theirs && <div role="alert" className="space-y-2"><p>{t('This step was changed somewhere else meanwhile. When you save, yours takes the place of this:')}</p><pre className="pipeline-text">{theirs.name + '\n\n' + theirs.prompt}</pre></div>}
