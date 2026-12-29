@@ -70,7 +70,7 @@ describe('Markdown',()=>{
 })
 
 const chat=homeConversationFixture,turn=homeTurnFixture
-const data = {settings:{...DEFAULT_SOLUM_SETTINGS,privacy:{...DEFAULT_SOLUM_SETTINGS.privacy,homeWebSearch:false}},workspaceDir:'/w',workspaceKey:'key',models:[{id:'claude',name:'Claude',kind:'cli',available:true,note:''}],evaluatedDashboards:[],savedViews: [], records:[]} as unknown as Bootstrap
+const data = {settings:{...DEFAULT_SOLUM_SETTINGS,privacy:{...DEFAULT_SOLUM_SETTINGS.privacy,homeWebSearch:false}},workspaceDir:'/w',workspaceKey:'key',models:[{id:'claude',name:'Claude',kind:'cli',available:true,note:''},{id:'auto',name:'Auto',kind:'builtin',available:true,note:''}],evaluatedDashboards:[],savedViews: [], records:[]} as unknown as Bootstrap
 const policy=(local=false,web=false)=>({...data,settings:{...data.settings,privacy:{...data.settings.privacy,homeLocalOnly:local,homeWebSearch:web}}})
 const props={data,refresh:vi.fn(async()=>{}),visible:true,picked:'',defaultModel:'claude'}
 const box=()=>screen.getByRole('textbox',{name:'Message Solum'}) as HTMLTextAreaElement
@@ -86,7 +86,7 @@ describe('Canonical Home conversation',()=>{
     mockHome('key',{conversation:chat('a'),turns:[turn('Question',{memoryContext:{revision:'1',sources:[source]}})]})
     const current={...data,memoryStatuses:[{kind:'memory-forest' as const,rootDir:'/synthetic',fileCount:1,pendingProposals:0,currentRevision:'1',instance:source.instance}]}
     const page=render(<HomeView {...props} data={current} selectModel={vi.fn()}/>)
-    expect(await screen.findByText('<Fixture source>')).toBeTruthy()
+    expect(await screen.findByText('[M1] <Fixture source>')).toBeTruthy()
     expect(screen.getByText(/04-stm\/fixture.md · Line 7/)).toBeTruthy()
     expect(screen.getByText(/Memory sources supplied/)).toBeTruthy()
     expect(screen.queryByText('Historical source (live revision not confirmed)')).toBeNull()
@@ -134,7 +134,8 @@ describe('Canonical Home conversation',()=>{
     expect((await screen.findByRole('link',{name:'Birds'})).getAttribute('href')).toBe('https://birds.example/heron')
     page.rerender(<HomeView {...props} data={policy(false,false)} selectModel={vi.fn()}/>)
     await write('No web');expect(daemon.ask.mock.lastCall![0].web).toBeUndefined()
-    page.rerender(<HomeView {...props} data={policy(false,true)} picked="auto" selectModel={vi.fn()}/>)
+    page.rerender(<HomeView {...props} data={policy(false,true)} selectModel={vi.fn()}/>)
+    fireEvent.change(screen.getByRole('combobox',{name:'Chat model'}),{target:{value:'auto'}})
     await write('Auto');expect(daemon.ask.mock.lastCall![0]).toMatchObject({message:'Auto',modelId:'auto'});expect(daemon.ask.mock.lastCall![0].web).toBeUndefined()
     page.rerender(<HomeView {...props} data={policy(true,true)} selectModel={vi.fn()}/>)
     privateNote();await write('Private');expect(daemon.ask.mock.lastCall![0]).toMatchObject({message:'Private',onDevice:true})
@@ -240,6 +241,35 @@ describe('Canonical Home conversation',()=>{
     view.rerender(<HomeView {...props} visible={false} selectModel={vi.fn()}/>)
     view.rerender(<HomeView {...props} visible selectModel={vi.fn()}/>)
     await screen.findByText('Hello',undefined,{timeout:2500});expect(screen.queryByText(/Canonical Home could not load/)).toBeNull()
+  })
+
+  it('migrates an unsent legacy draft once and never resurrects it after the other window submits it',async()=>{
+    const daemon=mockHome()
+    localStorage.setItem('solum.chat-draft.key','Legacy unsent text')
+    const view=render(<HomeView {...props} selectModel={vi.fn()}/>);await ready()
+    await waitFor(()=>expect(daemon.read().draft.value).toBe('Legacy unsent text'))
+    await waitFor(()=>expect(localStorage.getItem('solum.chat-draft.key')).toBeNull())
+    const draft=daemon.read().draft
+    // An overlay sends the exact shared draft while Home is closed.
+    view.unmount()
+    daemon.accept({message:draft.value,onDevice:draft.onDevice,modelId:draft.modelId,attachmentIds:draft.attachmentIds,expectedRevision:draft.revision})
+    render(<HomeView {...props} selectModel={vi.fn()}/>);await screen.findByText('Answer')
+    expect(box().value).toBe('');expect(screen.getAllByText('Legacy unsent text')).toHaveLength(1)
+    expect(daemon.ask).not.toHaveBeenCalled()
+  })
+
+  it('reflects another window model change without replacing the shared draft or starting another conversation',async()=>{
+    const daemon=mockHome('key',{conversation:chat('a'),turns:[turn('Established',{reply:'Earlier answer'})],draft:{value:'Correction draft',onDevice:false,modelId:'claude',attachmentIds:[],attachments:[],revision:2}})
+    const page=render(<HomeView {...props} selectModel={vi.fn()}/>);await screen.findByText('Earlier answer')
+    expect(box().value).toBe('Correction draft')
+    const shared=daemon.read().draft
+    daemon.set({draft:{...shared,modelId:'auto',revision:shared.revision+1}})
+    page.unmount();render(<HomeView {...props} selectModel={vi.fn()}/>);await ready()
+    expect((screen.getByRole('combobox',{name:'Chat model'}) as HTMLSelectElement).value).toBe('auto')
+    expect(box().value).toBe('Correction draft');expect(screen.getByText('Earlier answer')).toBeTruthy()
+    await click('Send message');await screen.findByText('Answer')
+    expect(daemon.ask).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({message:'Correction draft',modelId:'auto'}))
+    expect(daemon.read().conversation?.id).toBe('a')
   })
 
   it('retains a failed offline draft and sends only on explicit retry',async()=>{

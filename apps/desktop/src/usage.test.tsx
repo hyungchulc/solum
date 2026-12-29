@@ -378,7 +378,7 @@ describe('compact usage and chat routing',()=>{
     fireEvent.click(screen.getByRole('button',{name:'Send message'}))
     expect(await screen.findByText('First available in your list for chat.')).toBeTruthy()
     expect(api.askHome).toHaveBeenCalledWith(expect.objectContaining({message:'Hello',attachmentIds:[],onDevice:false,expectedRevision:expect.any(Number)}))
-    fireEvent.change(picker,{target:{value:'claude'}});expect(select).toHaveBeenCalledWith('claude')
+    fireEvent.change(picker,{target:{value:'claude'}});await waitFor(()=>expect(daemon.read().draft.modelId).toBe('claude'));expect(select).toHaveBeenLastCalledWith('claude')
   })
 })
 

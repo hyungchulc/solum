@@ -130,14 +130,14 @@ it('offers a sign-in for more rights, and none while the server is off',async()=
   expect((card.getByRole('button',{name:'Sign out'}) as HTMLButtonElement).disabled).toBe(false)
 })
 
-const data = {settings:{privacy:{homeWebSearch:false,homeLocalOnly:false}},workspaceDir:'/w',workspaceKey:'key',models:[{id:'claude',name:'Claude',kind:'cli',available:true,note:''}],evaluatedDashboards:[],savedViews:[],records:[]} as unknown as Bootstrap
+const data = {settings:{privacy:{homeWebSearch:false,homeLocalOnly:false}},workspaceDir:'/w',workspaceKey:'key',models:[{id:'claude',name:'Claude',kind:'cli',available:true,note:''},{id:'auto',name:'Auto',kind:'builtin',available:true,note:''}],evaluatedDashboards:[],savedViews:[],records:[]} as unknown as Bootstrap
 const home = (extra:object={}) => <WorkspaceApi value={{...api,homeConversation:globalApi.homeConversation,saveHomeDraft:globalApi.saveHomeDraft} as unknown as Api}><HomeView data={data} refresh={async()=>{}} visible picked="" defaultModel="claude" selectModel={()=>{}} {...extra}/></WorkspaceApi>
 const toolNote = () => screen.getByText(/^Claude chooses tools from what you write/)
 const write = async(text:string) => { await waitFor(()=>expect((screen.getByRole('combobox',{name:'Chat model'}) as HTMLSelectElement).disabled).toBe(false));fireEvent.change(screen.getByRole('textbox',{name:'Message Solum'}),{target:{value:text}}); await click('Send message') }
 const conversation = {id:'c',title:'C',pinned:false,onDevice:false,createdAt:'',updatedAt:''} as Conversation
 const call = (id:string,extra:Partial<ToolCall>={}):ToolCall => ({id,server:{id:'mail',name:'Mail'},tool:'send',readOnly:false,input:{to:'Kim'},...extra})
 const waiting=(wait:ToolCall)=>(req:HomeAsk)=>{
-  daemon.set({conversation,draft:{value:'',onDevice:false,attachments:[],attachmentIds:[],revision:daemon.read().draft.revision+1},active:{id:'active',message:req.message,phase:'waiting',waiting:wait,onDevice:!!req.onDevice,startedAt:''}})
+  daemon.set({conversation,draft:{value:'',onDevice:false,modelId:daemon.read().draft.modelId,attachments:[],attachmentIds:[],revision:daemon.read().draft.revision+1},active:{id:'active',message:req.message,phase:'waiting',waiting:wait,onDevice:!!req.onDevice,startedAt:''}})
   return {waiting:wait,tools:[]}
 }
 const settleTool=(result:HomeReply)=>{
@@ -166,8 +166,8 @@ it('shows each call before it is made, and what the tools did',async()=>{
   await screen.findByText('Perhaps sent'); expect(screen.queryByRole('group',{name:'Allow this call?'})).toBeNull()
   screen.getByText('Tools used (1)'); screen.getByText(/It may have changed something all the same/)
   // Another model begins without them, and a call that nobody decides about is let go.
-  page.rerender(home({picked:'auto'})); expect(screen.queryByText(/chooses tools from what you write/)).toBeNull()
-  page.rerender(home()); toolNote();
+  fireEvent.change(screen.getByRole('combobox',{name:'Chat model'}),{target:{value:'auto'}});expect(screen.queryByText(/chooses tools from what you write/)).toBeNull()
+  fireEvent.change(screen.getByRole('combobox',{name:'Chat model'}),{target:{value:''}});toolNote();
   api.askHome.mockImplementationOnce(async req=>waiting(call('3'))(req));await write('Again');await screen.findByRole('group',{name:'Allow this call?'})
   page.unmount();expect(api.dropHomeCall).not.toHaveBeenCalled();expect(api.cancelHome).not.toHaveBeenCalled()
   render(home());await screen.findByRole('group',{name:'Allow this call?'})
