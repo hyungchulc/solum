@@ -1,12 +1,12 @@
 import { randomUUID } from "node:crypto";
 import { constants } from "node:fs";
 import { lstat, mkdir, open, readdir, rename, rm, rmdir, writeFile } from "node:fs/promises";
-import { basename, dirname, extname, isAbsolute, join } from "node:path";
+import { basename, dirname, isAbsolute, join } from "node:path";
 import type { OneDb } from "../db/oneDb.js";
 import { mapLinks } from "../memory/links.js";
 import { told } from "../texts.js";
 import type { MemoryAdapter, OneDbRecord } from "../types.js";
-import { freeName, linkTarget, safeName } from "./names.js";
+import { freeFile, freeName, linkTarget, safeName } from "./names.js";
 import { EXPORT_MARK } from "./notes.js";
 import { frontText } from "./yaml.js";
 import { safeRelativePath, tooMuch, TRANSFER_LIMITS, TransferError, type BundleFile } from "./zip.js";
@@ -36,6 +36,21 @@ function recordText(record: OneDbRecord, body: string, attachments: string[]): s
   return frontText(front) + body;
 }
 
+/** The name of the file of each note, without its ending. */
+export function noteNames(records: readonly Pick<OneDbRecord, "id" | "title">[]): Map<string, string> {
+  const names = new Set<string>();
+  return new Map(records.map(({ id, title }) => [id, freeName(safeName(title), "", names)]));
+}
+
+/** The whole file of a record, with links to the notes that are in `names`. */
+export function noteText(record: OneDbRecord, names: ReadonlyMap<string, string>, attachments: string[]): string {
+  const body = mapLinks(record.body, ({ kind, target, text }) => {
+    const id = kind === "markdown" && /^solum:\/\/record\/(.+)$/.exec(target)?.[1], other = id && names.get(decodeId(id));
+    return other ? `[${text}](${linkTarget(other)}.md)` : undefined;
+  });
+  return recordText(record, body, attachments);
+}
+
 export async function exportNotes(db: OneDb, options: { ids?: string[]; records: boolean; memory?: MemoryAdapter }): Promise<ExportedNotes> {
   const result: ExportedNotes = { files: [], records: 0, pages: 0, captures: 0, leftOut: [] };
   let bytes = 0;
@@ -44,10 +59,10 @@ export async function exportNotes(db: OneDb, options: { ids?: string[]; records:
     result.files.push({ path, bytes: content });
   };
   if (options.records) {
-    const names = new Set<string>(), { ids } = options;
+    const { ids } = options;
     const records = db.listRecords({ captures: false, ...(ids && { ids }) }).sort((a, b) => a.title.localeCompare(b.title) || (a.id < b.id ? -1 : 1));
     result.captures = db.countRecords({ type: "capture", ...(ids && { ids }) });
-    const stems = new Map(records.map(({ id, title }) => [id, freeName(safeName(title), "", names)]));
+    const stems = noteNames(records);
     for (const record of records) {
       const stem = stems.get(record.id)!, attached: string[] = [], taken = new Set<string>();
       for (const { name, kind, relativePath } of record.attachments) {
@@ -56,16 +71,11 @@ export async function exportNotes(db: OneDb, options: { ids?: string[]; records:
           result.leftOut.push({ record: record.title, name, reason: kind === "folder" ? "folder" : "missing" });
           continue;
         }
-        const safe = safeName(name), ending = extname(safe);
-        const path = `attachments/${stem}/${freeName(safe.slice(0, safe.length - ending.length), ending, taken)}`;
+        const path = `attachments/${stem}/${freeFile(name, taken)}`;
         add(path, content);
         attached.push(path);
       }
-      const body = mapLinks(record.body, ({ kind, target, text }) => {
-        const id = kind === "markdown" && /^solum:\/\/record\/(.+)$/.exec(target)?.[1], other = id && stems.get(decodeId(id));
-        return other ? `[${text}](${linkTarget(other)}.md)` : undefined;
-      });
-      add(`records/${stem}.md`, Buffer.from(recordText(record, body, attached)));
+      add(`records/${stem}.md`, Buffer.from(noteText(record, stems, attached)));
       result.records++;
     }
   }

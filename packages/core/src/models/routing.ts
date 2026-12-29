@@ -308,7 +308,7 @@ export async function runRouted(
   };
 
   const skipped: Routing["skipped"] = [];
-  const ask = async (modelId: string, name: string | undefined, because: SolumText[], models: ModelProviderInfo[] = [], refusedNow?: () => Refusal | undefined) => {
+  const ask = async (modelId: string, name: string | undefined, because: SolumText[], models: ModelProviderInfo[] = [], refusedNow?: () => Refusal | undefined, stayHere = false) => {
     // Without a name it is the program's own choice, which can be any of its models.
     const asName = name ?? (Object.values(namesFor(db, modelId)).some(Boolean) ? null : undefined);
     const { effort, why: level } = thinking(modelId, models);
@@ -319,8 +319,9 @@ export async function runRouted(
     const sent = new Map<string, string[] | undefined>(), unsent = new Set<string>();
     const send: Send = async (request, options = {}) => {
       const place = await placeOf(modelId);
-      // The last word on where it runs. A model in Ollama can have been replaced since it was chosen.
-      if (onDevice && (place.at === "provider" || place.at === "host")) throw told(ModelError, "It does not run on this computer.");
+      // The last word on where it runs. A model in Ollama can have been replaced since it was chosen, or its list can fail to answer:
+      // only a place that says now that it is this computer counts, and nothing goes anywhere else.
+      if (stayHere && place.at !== "here") throw told(ModelError, "It does not run on this computer.");
       let entry = "";
       // One that may wait is sent again by Solum, so the command does not do that itself.
       const once = usedFor === "chat" && getSettings(db).models.whenOffline === "wait";
@@ -372,10 +373,13 @@ export async function runRouted(
   };
 
   if (mode === "manual") {
-    if (onDevice && !isOnDevice(wanted, await detectAvailableModels())) {
+    const models = await detectAvailableModels();
+    if (onDevice && !isOnDevice(wanted, models)) {
       throw told(ModelError, "This message may only go to a model on this computer. Choose one of those.");
     }
-    const { routing, ...reply } = await ask(wanted, namesFor(db, wanted).standard, because ? [{ key: because as SolumText["key"] }] : [{ key: "Chosen by you." }]);
+    // A model that runs here stays here. One that the user picks out there is asked there, as they chose.
+    const stayHere = onDevice === true || isOnDevice(wanted, models);
+    const { routing, ...reply } = await ask(wanted, namesFor(db, wanted).standard, because ? [{ key: because as SolumText["key"] }] : [{ key: "Chosen by you." }], models, undefined, stayHere);
     return reply.modelUsed === LOCAL_MODEL ? reply : { ...reply, routing };
   }
 
@@ -409,7 +413,9 @@ export async function runRouted(
     }
     if (refused) { passOver(attempt, refused); continue; }
     try {
-      return await ask(id, model, whyOf(db, attempt, asked, need(), models), models, () => refusal(db, attempt, asked, models, now()));
+      // What was picked as a model of this computer, or a message that may only go to one, is only sent when it still is one now.
+      const stayHere = onDevice === true || isOnDevice(id, models);
+      return await ask(id, model, whyOf(db, attempt, asked, need(), models), models, () => refusal(db, attempt, asked, models, now()), stayHere);
     } catch (error) {
       if (error instanceof PassedOver) { passOver(attempt, error.refused); continue; }
       // Never twice in one request, whatever else it could answer with.

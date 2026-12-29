@@ -106,7 +106,7 @@ export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,i
     setDraft('')
     setFiles([])
     try {
-      let result=await api.chat(message,picked||undefined,files.map(f=>f.id),onDevice,conversation?.id,web?model:undefined,tools?model:undefined,tools?mine.grant:undefined,level||undefined)
+      let result=await api.chat(message,picked||undefined,files.map(f=>f.id),onDevice,conversation?.id,...(web||tools||level?[web?model:undefined,...(tools?[model,mine.grant]:level?[undefined,undefined]:[]),...(level?[level]:[])]as const:[]))
       while(result.waiting) {
         const call=result.waiting
         const approved=await new Promise<boolean|undefined>(decide=>setAsking({call,decide}))

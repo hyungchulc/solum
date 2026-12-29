@@ -3,7 +3,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { OneDb } from "../db/oneDb.js";
-import { updateSettings } from "../settings/settings.js";
+import { presetSettings } from "../settings/presets.js";
+import { getSettings, updateSettings } from "../settings/settings.js";
 import type { SettingsPatch } from "../types.js";
 import { Harness } from "./harness.js";
 import { LimitLog } from "./limits.js";
@@ -289,6 +290,53 @@ describe("a message that stays on this computer", () => {
       await expect(chat({ modelId, onDevice: true })).rejects.toThrow("It does not run on this computer.");
     }
     expect(asked).toEqual([]);
+  });
+
+  it("is not sent when the place of its model cannot be said to be this computer right before the call", async () => {
+    install("ollama", "");
+    // Right after the model was chosen, the list of the models does not say that it runs here: a failure, an empty list, or nothing.
+    for (const final of [() => new Response("down", { status: 503 }), () => { throw new Error("ENOTFOUND localhost"); }, () => new Response(JSON.stringify({ models: [] }))]) {
+      const asked: string[] = [];
+      let looked = 0, redirect: (string | undefined)[] = [];
+      vi.stubGlobal("fetch", async (url: URL, init?: { body?: string; redirect?: string }) => {
+        if (url.pathname === "/api/tags") {
+          if (looked++ === 0) return new Response(JSON.stringify({ models: [{ name: "small" }] }));
+          redirect.push(init?.redirect);
+          return final();
+        }
+        redirect.push(init?.redirect);
+        if (init?.body) asked.push(JSON.parse(init.body).model);
+        return new Response(JSON.stringify({ message: { content: "From Ollama" } }));
+      });
+      for (const modelId of ["ollama/small", "quota"]) {
+        models({ providerPriority: ["ollama"] });
+        looked = 0; redirect = [];
+        await expect(chat({ modelId, onDevice: true }), modelId).rejects.toThrow("It does not run on this computer.");
+        expect(asked, modelId).toEqual([]);
+        // The question about the place right before the call may follow no redirect elsewhere.
+        expect(redirect, modelId).toEqual(["error"]);
+      }
+    }
+  });
+
+  it("holds the preset \"here\" to what its list says right before the call, and still asks what the user picks out there", async () => {
+    install("ollama", "");
+    const asked: string[] = [];
+    let looked = 0;
+    vi.stubGlobal("fetch", async (url: URL, init?: { body?: string }) => {
+      if (url.pathname === "/api/tags") {
+        // First the model is here. Then the list says that it is on another computer.
+        return new Response(JSON.stringify({ models: [{ name: "small", ...(looked++ && { remote_host: "https://fixture.invalid" }) }] }));
+      }
+      if (init?.body) asked.push(JSON.parse(init.body).model);
+      return new Response(JSON.stringify({ message: { content: "From Ollama" } }));
+    });
+    models(presetSettings("here", getSettings(db).models));
+    await expect(chat({ modelId: "auto" })).rejects.toThrow("It does not run on this computer.");
+    expect(asked).toEqual([]);
+    // A model that the user picks by name is still asked there, as they chose, also under the preset.
+    expect(await chat({ modelId: "claude" })).toMatchObject({ modelUsed: "claude", routing: { mode: "manual", reason: "Chosen by you." } });
+    expect(calls("claude")).toEqual([expect.stringMatching(/^-p /)]);
   });
 });
 

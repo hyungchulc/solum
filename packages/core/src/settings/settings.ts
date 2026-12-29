@@ -283,7 +283,7 @@ export const settingPaths = (patch: SettingsPatch) =>
  * Reads the database every time, so a change applies at once, also in other processes on the workspace.
  * Only changed settings are stored, each in a row of its own, so better defaults still reach everyone else.
  */
-export const getSettings = (db: OneDb): SolumSettings => settingsIn(db.sqlite).settings;
+export const getSettings = (db: Pick<OneDb, "sqlite">): SolumSettings => settingsIn(db.sqlite).settings;
 
 /** Also for a database that no engine has open. `unread` names the stored ones that this version cannot read, which are at their defaults. */
 export function settingsIn(sqlite: OneDb["sqlite"]): { settings: SolumSettings; unread: string[] } {

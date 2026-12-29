@@ -1,4 +1,4 @@
-import { posix } from "node:path";
+import { extname, posix } from "node:path";
 
 function cut(text: string, bytes: number): string {
   let out = "", size = 0;
@@ -23,6 +23,12 @@ export function freeName(stem: string, ending: string, taken: Set<string>): stri
   for (let i = 2; taken.has(name.toLowerCase()); i++) name = `${stem} (${i})${ending}`;
   taken.add(name.toLowerCase());
   return name;
+}
+
+/** The same for a file that has its ending in its name. */
+export function freeFile(name: string, taken: Set<string>): string {
+  const safe = safeName(name), ending = extname(safe);
+  return freeName(safe.slice(0, safe.length - ending.length), ending, taken);
 }
 
 const same = (path: string) => path.normalize("NFC").toLowerCase();

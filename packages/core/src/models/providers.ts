@@ -423,6 +423,8 @@ function ollamaUrl(path: string) {
   if (!url.port && !host.includes("://")) url.port = "11434";
   // Ollama uses this address to listen everywhere. It is not one to connect to.
   if (url.hostname === "0.0.0.0") url.hostname = "127.0.0.1";
+  // The name of this computer is the address that only ever means this computer, whatever a resolver says.
+  if (url.hostname === "localhost") url.hostname = "127.0.0.1";
   return new URL(path, url);
 }
 
@@ -529,7 +531,11 @@ export async function placeOf(modelId: string): Promise<SentPlace> {
   if (Object.hasOwn(CLI_PROVIDERS, modelId)) return { at: "provider", name: CLI_PROVIDERS[modelId]!.name };
   if (ollamaElsewhere()) return { at: "host", name: ollamaUrl("/").hostname };
   try {
-    const { models } = await (await fetch(ollamaUrl("/api/tags"), { signal: AbortSignal.timeout(1500) })).json() as { models?: Json[] };
+    const url = ollamaUrl("/api/tags");
+    // Only a plain address of this computer can say that a model runs here. One with a name and password, or another scheme, cannot.
+    if (url.username || url.password || !["http:", "https:"].includes(url.protocol)) return { at: "unknown" };
+    // Another address would get the question too, and could answer as if it were this computer.
+    const { models } = await (await fetch(url, { redirect: "error", signal: AbortSignal.timeout(1500) })).json() as { models?: Json[] };
     const name = modelId.slice(OLLAMA_PREFIX.length), known = models?.find((model) => model.name === name || model.name === `${name}:latest`);
     if (known) return known.remote_host ? { at: "provider", name: "Ollama" } : { at: "here" };
   } catch {
