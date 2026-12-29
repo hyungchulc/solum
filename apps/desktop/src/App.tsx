@@ -1,6 +1,6 @@
 import { Fragment, lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { Captions as CaptionsIcon, BarChart3, CalendarClock, CircleHelp, Database, History, House, LoaderCircle, PanelLeft, PanelRight, Pin, Plug, RefreshCw, ScrollText, Search, Settings2, ShieldCheck, SquarePen, Trees, Users } from 'lucide-react'
-import { api, apiOf, endpoint, showWorkspace, WorkspaceGone, type Bootstrap, type SolumSettings, type SettingsSection } from './api'
+import { api, apiOf, endpoint, showWorkspace, WorkspaceGone, type Bootstrap, type LiveActivity, type SolumSettings, type SettingsSection } from './api'
 import { WorkspaceApi } from './workspace'
 import { OfflineNotice } from './components/OfflineNotice'
 import { accentColors, useTheme } from './theme'
@@ -30,6 +30,7 @@ import { Captions } from './components/Captions'
 import { HelpWindow } from './components/HelpWindow'
 import { Tips } from './components/Tips'
 import { RecordingBar, RecordingProblem } from './components/RecordingBar'
+import { emptyLiveActivity, RunningIndicator } from './components/LiveActivity'
 import { recorder } from './recorder'
 import type { OneDbIntent } from './components/OneDbView'
 import { formatCurrency, useI18n, type MessageKey } from './i18n'
@@ -64,6 +65,7 @@ export default function App() {
   const [oneDb,setOneDb] = useState<{view?:string;start:number}>({start:0})
   const [setup,setSetup] = useState(false)
   const [data,setData] = useState<Bootstrap>()
+  const [activity,setActivity] = useState<LiveActivity>(emptyLiveActivity)
   const [error,setError] = useState('')
   /** What went wrong with a command after the palette was closed. */
   const [commandError,setCommandError] = useState('')
@@ -139,6 +141,7 @@ export default function App() {
       if (request === latest.current) {
         showWorkspace(state.workspaceKey)
         setData(state)
+        setActivity(state.activity ?? emptyLiveActivity())
         if (workspace.current !== state.workspaceKey) { setPicked(''); setMemoryPage(undefined); setMeeting(undefined); setKept(''); setOneDbIntent(undefined); setChatIntent(undefined); setOneDb(({start})=>({start:start+1})) }
         workspace.current = state.workspaceKey
         workspaceFolder.current = state.workspaceDir
@@ -164,6 +167,30 @@ export default function App() {
     window.addEventListener('focus',onFocus)
     return ()=>window.removeEventListener('focus',onFocus)
   },[refresh])
+  useEffect(()=>{
+    if (!data?.workspaceKey) return
+    const here = apiOf(data.workspaceKey)
+    let live = true, seq = 0, current: AbortController | undefined
+    const look = async () => {
+      // One look at a time, and only the newest one counts, so a slow answer never lands over a newer one.
+      if (current) return
+      const controller = current = new AbortController(), mine = ++seq
+      const timeout = setTimeout(() => controller.abort(), 5000)
+      try {
+        const next = await here.activity(controller.signal)
+        if (live && mine === seq) setActivity(next)
+      } catch {
+        // With no answer nothing is known to be running, so counts from before do not stay up.
+        if (live && mine === seq) setActivity(emptyLiveActivity())
+      } finally {
+        clearTimeout(timeout)
+        if (current === controller) current = undefined
+      }
+    }
+    void look()
+    const timer = setInterval(() => { void look() }, 1500)
+    return () => { live = false; current?.abort(); clearInterval(timer) }
+  },[data?.workspaceKey])
   useEffect(()=>{
     // A window that gets narrow would otherwise hide its content behind panels that were beside it.
     const close = ([['sidebar',setSidebarOpen],['inspector',setInspectorOpen]] as const).map(([panel,set])=>{
@@ -471,6 +498,7 @@ export default function App() {
         <button className="icon" title={t('Toggle sidebar')+shown('sidebar')} aria-label={t('Toggle sidebar')} aria-keyshortcuts="Meta+Alt+S" aria-controls="workspace-sidebar" aria-expanded={sidebarOpen} onClick={()=>setSidebarOpen(value=>!value)}><PanelLeft/></button>
         <div className="toolbar-heading"><h1 ref={heading} tabIndex={-1}>{t(page)}</h1><span>{t(current.subtitle)}</span></div>
         <div className="toolbar-actions">
+          <RunningIndicator activity={activity} open={()=>{ showView('Home',true); setInspectorOpen(true) }}/>
           <button className="command-palette-trigger" aria-keyshortcuts={isApplePlatform()?'Meta+K':'Control+K'} aria-haspopup="dialog"
             title={t('Open command palette')} onClick={()=>openPalette('commands')}>
             <Search/><span>{t('Search')}</span><kbd>{shownKeys('palette',general)[0]}</kbd><span className="sr-only">{t('Open command palette')}</span></button>
@@ -497,7 +525,7 @@ export default function App() {
           {error && <div className="refresh-error" role="alert">{t('Couldn’t refresh workspace.')} {error}<button className="btn" onClick={refresh}>{t('Retry')}</button></div>}
           {/* Nothing of one workspace stays on the screen of another, or of the same one after a restore. */}
           <Fragment key={data.workspaceKey}>
-          <HomeView {...props} visible={page==='Home'} picked={picked} defaultModel={defaultModel} selectModel={setPicked} intent={chatIntent} onIntentDone={()=>setChatIntent(undefined)}/>
+          <HomeView {...props} visible={page==='Home'} picked={picked} defaultModel={defaultModel} selectModel={setPicked} intent={chatIntent} onIntentDone={()=>setChatIntent(undefined)} activity={activity}/>
           <SearchView {...props} visible={page==='Search'} defaultModel={defaultModel}/>
           <RulesView {...props} visible={page==='Rules'}/>
           {page==='One DB' && <OneDbView key={oneDb.start} {...props} savedId={oneDb.view} setSavedId={view=>setOneDb(now=>({...now,view}))} intent={oneDbIntent} onIntentDone={()=>setOneDbIntent(undefined)}/>}
@@ -523,7 +551,7 @@ export default function App() {
         </aside>
       </div>
     </div>
-    {settingsTab && <SettingsModal key={'settings '+data.workspaceKey} data={data} nativeTimelineStatus={nativeTimelineStatus} nativeTimelineEnabled={nativeTimelineEnabled} nativeTimelinePreferenceFailed={nativeTimelinePreferenceFailed} onNativeTimelineEnabled={toggleNativeTimeline} nativeCaptureStatus={nativeCaptureStatus} nativeCaptureEnabled={nativeCaptureEnabled} nativeCapturePreferenceFailed={nativeCapturePreferenceFailed} onNativeCaptureEnabled={toggleNativeCapture} initialTab={settingsTab} close={()=>setSettingsTab(undefined)} onSettings={applySettings} onData={refresh} openSent={()=>{ setSettingsTab(undefined);setUsageTab('sent');showView('Usage') }} openSetup={()=>{ setSettingsTab(undefined); setSetup(true) }} help={openHelp}/>}
+    {settingsTab && <SettingsModal key={'settings '+data.workspaceKey} data={data} nativeTimelineStatus={nativeTimelineStatus} nativeTimelineEnabled={nativeTimelineEnabled} nativeTimelinePreferenceFailed={nativeTimelinePreferenceFailed} onNativeTimelineEnabled={toggleNativeTimeline} nativeCaptureStatus={nativeCaptureStatus} nativeCaptureEnabled={nativeCaptureEnabled} nativeCapturePreferenceFailed={nativeCapturePreferenceFailed} onNativeCaptureEnabled={toggleNativeCapture} initialTab={settingsTab} close={()=>setSettingsTab(undefined)} onSettings={applySettings} onData={refresh} openSent={()=>{ setSettingsTab(undefined);setUsageTab('sent');showView('Usage') }} openPermissions={()=>{ setSettingsTab(undefined);showView('Security') }} openSetup={()=>{ setSettingsTab(undefined); setSetup(true) }} help={openHelp}/>}
     {palette && <CommandPalette key={'palette '+data.workspaceKey} data={data} running={running} mode={palette} dark={theme.resolved==='dark'} actions={paletteActions} close={closePalette}/>}
     {help && <HelpWindow general={general} workspace={data.workspaceKey} place={help} go={setHelp} close={closeHelp} showTips={general.showTips ? undefined : ()=>void showTips(true)}/>}
     {capture>0 && <QuickCapture key={data.workspaceKey} workspace={data.workspaceKey} folder={data.workspaceDir} shortcut={data.settings.general.quickCaptureShortcut} asked={capture} close={closeCapture} onSaved={()=>void refresh()}

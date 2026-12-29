@@ -30,6 +30,8 @@ import type { MemoryPageOutline } from '../../../packages/core/src/memory/links'
 import type { MemoryBacklink, ResolvedMemoryLink } from '../../../packages/core/src/memory/pages'
 import type { McpSignIn } from '../../../packages/core/src/adapters/mcpAccounts'
 import type { McpGrants, McpServerInfo, McpToolMode, NewMcpServer } from '../../../packages/core/src/adapters/mcpServers'
+import type { Permission, PermissionList, TakenBack } from '../../../packages/core/src/security/permissionCenter'
+import type { PermissionLogEntry } from '../../../packages/core/src/security/permissions'
 import type { SentEntry, SentFilter } from '../../../packages/core/src/models/sentLog'
 import type { ExtensionChoices, ExtensionPreview, ExtensionRequest as CoreExtensionRequest, ExtensionResult, ExtensionsState, ExtensionTarget, NewExtension, ShownDraft } from '../../../packages/core/src/extensions/extensions'
 import type { SkillPreview, SkillRequest, SkillResult, SkillsState } from '../../../packages/core/src/extensions/skills'
@@ -59,13 +61,16 @@ export type { ChatPreview, PlannedChat, ExportedNotes, ImportOptions, ImportPrev
 import type { ModelLimit } from '../../../packages/core/src/models/limits'
 import type { BudgetStatus, ModelCall, ModelUsageTotal } from '../../../packages/core/src/models/usage'
 import type { Language } from '../../../packages/core/src/languages'
+import type { LiveActivity } from '../../../packages/core/src/activity/liveActivity'
 import type { RepriseCaptureStatus } from '../../../packages/core/src/reprise/repriseCapture'
 import type { McpServerCheck } from '../../../packages/core/src/adapters/mcpClient'
 import type { SolumText } from '../../../packages/core/src/texts'
 
 export type * from '../../../packages/core/src/types'
 export type { Conversation, ConversationTurn, McpServerInfo, NewMcpServer, QueuedMessage, SentEntry, SentFilter, ToolCall, ToolStep }
+export type { LiveActivity } from '../../../packages/core/src/activity/liveActivity'
 export type { ForestAnswers, ForestPreview }
+export type { Permission, PermissionList, PermissionLogEntry }
 export type { PipelineStep, PromptSettings, RunDetail, StepInfo, StepRun, StepState }
 /** The steps of a job, and what there is to know about each kind. */
 export interface PipelineReply {pipeline:PipelineView; catalog:StepInfo[]}
@@ -147,6 +152,8 @@ export interface Bootstrap {
   grokBotMcpConfig: { mcpServers: { solum: { type: string; url: string } } }
   exclusionRules: ExclusionRules
   repriseStatus: RepriseCaptureStatus
+  /** Running chats, jobs and agent tasks. Missing from older daemons. */
+  activity?: LiveActivity
   audit: SecurityAuditEntry[]
 }
 
@@ -315,13 +322,19 @@ export const api = {
   updateSettings: (patch: SettingsPatch) => request<{settings: SolumSettings}>('settings', 'PATCH', patch),
   resetSettings: (section?: SettingsSection) => post<{settings: SolumSettings}>('settings/reset', section ? {section} : {}),
   bootstrap: () => request<Bootstrap>('bootstrap','GET',undefined,AbortSignal.timeout(12000)),
+  activity: (signal?:AbortSignal) => request<LiveActivity>('activity','GET',undefined,signal),
   security: (signal:AbortSignal) => request<Pick<Bootstrap,'audit'|'exclusionRules'>>('security','GET',undefined,signal),
   /** Without a model, solumd uses the default of the workspace as it is at that moment. */
   /** Without a conversation, solumd starts one. Otherwise its earlier messages go along. */
   chat: (message:string,modelId:string|undefined,attachmentIds:string[],onDevice=false,conversationId?:string,/** The models that may search the web for it, and use the tools of the user. */ web?:string,tools?:string,/** The tools that were on when the user said so. */ toolsGrant?:string) =>
     post<Reply|Waiting|Queued>('chat',{message,modelId,attachmentIds,onDevice,conversationId,web,tools,toolsGrant}),
-  decideCall: (call:string,approved:boolean) => post<Reply|Waiting>('chat/calls/'+id(call),{approved}),
-  decideTurnCall: (call:string,approved:boolean,signal?:AbortSignal) => request<TurnReply|Waiting>('chat/calls/'+id(call),'POST',{approved},signal),
+  /** With `always`, the tool of this call needs no question from now on. `warned` says that the user has read what that means for one that acts. */
+  decideCall: (call:string,approved:boolean,always?:{warned:boolean}) => post<Reply|Waiting>('chat/calls/'+id(call),{approved,...(always&&{always:true,...always})}),
+  decideTurnCall: (call:string,approved:boolean,signal?:AbortSignal,always?:{warned:boolean}) => request<TurnReply|Waiting>('chat/calls/'+id(call),'POST',{approved,...(always&&{always:true,...always})},signal),
+  permissions: () => request<PermissionList>('permissions'),
+  permissionLog: (before?:number) => request<{entries:PermissionLogEntry[]; next?:number}>('permissions/log'+(before===undefined?'':'?before='+before)),
+  /** Exactly these, as they were shown with their revision. One that has changed since, or could not be taken back, is in `failed`. */
+  takeBackPermissions: (items:{id:string;revision:string}[]) => request<TakenBack>('permissions/revoke','POST',{items},undefined,ASKED),
   dropCall: (call:string) => request<{dropped:boolean}>('chat/calls/'+id(call),'DELETE'),
   extensions: () => request<{state:ExtensionsState}>('extensions'),
   chooseClis: (change:Partial<ExtensionChoices>) => request<{state:ExtensionsState}>('extensions','PATCH',change),

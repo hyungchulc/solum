@@ -152,10 +152,11 @@ function ServerCard({server,changed,removed}:{server:McpServerInfo; changed:(ser
         <div className="flex items-center gap-2 flex-wrap"><strong className="break-all">{tool.name}</strong>
           <select className="field ml-auto !w-auto" aria-label={t('Use of {tool}',{tool:tool.name})} value={tool.mode} disabled={!!busy} onChange={e=>void allow(tool,e.target.value as Tool['mode'])}>
             <option value="off">{t('Off')}</option><option value="ask">{t('Ask before each call')}</option>
-            {tool.readOnly && <option value="free">{t('Use without asking')}</option>}
+            {(tool.readOnly&&!tool.outside||tool.mode==='free') && <option value="free">{t('Use without asking')}</option>}
           </select></div>
         {tool.description && <p className="muted break-words">{tool.description}</p>}
         {tool.readOnly && <p className="muted text-xs">{t('The server says that it changes nothing. Solum cannot check that.')}</p>}
+        {tool.outside && <p className="muted text-xs">{t('The server says that it reaches outside or can destroy something.')}</p>}
         {tool.changed && <p className="warning rounded-lg p-2">{t('The server says something else about this tool now, so it is off. Read it before you allow it again.')}</p>}
       </li>)}</ul> : <p className="muted">{t(check.ok?'The server lists no tools.':'Solum has not seen its tools yet.')}</p>}
       {check.toolsTruncated && <p className="muted">{t('The server lists more tools than are shown.')}</p>}
