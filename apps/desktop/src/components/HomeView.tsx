@@ -1,3 +1,4 @@
+import type { HomeSearchIntent } from '../homeSearchIntent'
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { ArrowUp, CalendarDays, File, Folder, History, Image, LoaderCircle, MessageSquarePlus, Monitor, Paperclip, Search, X } from 'lucide-react'
@@ -34,8 +35,9 @@ type Message = {text:string; model?:string; files?:string[]; context?:string[]; 
 /** What the command palette asked for: the chat with this id, or a new one. */
 export type ChatIntent = {id?:string}
 
-export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,intent,onIntentDone,inspector,openInspector,activity}:ViewProps & {
+export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,intent,onIntentDone,inspector,openInspector,activity,lookup,lookupOpen,toggleLookup,searchIntent}:ViewProps & {
   intent?:ChatIntent; onIntentDone?:()=>void
+  lookup?:React.ReactNode; lookupOpen?:boolean; toggleLookup?:()=>void; searchIntent?:HomeSearchIntent
   /** The model for this chat only. Empty follows the default of the workspace. */
   picked:string; defaultModel:string; selectModel:(id:string)=>void; visible:boolean
   activity?:LiveActivityData
@@ -50,6 +52,15 @@ export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,i
   const [busy,setBusy]=useState(false)
   const draftKey=data.workspaceKey??''
   const [draft,setDraft]=useState(()=>readChatDraft(draftKey))
+  const [pendingLookup,setPendingLookup]=useState<HomeSearchIntent>()
+  const handledLookup=useRef(0)
+  useEffect(()=>{
+    if (!searchIntent || !searchIntent.query.trim() || searchIntent.workspaceKey!==draftKey || searchIntent.requestId===handledLookup.current) return
+    handledLookup.current=searchIntent.requestId
+    setPendingLookup(undefined)
+    if (!draft.trim()) setDraft(searchIntent.query)
+    else if (draft!==searchIntent.query) setPendingLookup(searchIntent)
+  },[searchIntent,draftKey,draft])
   const draftKeySeen=useRef(draftKey)
   useEffect(()=>{
     // A workspace is another place, even when the view stays open: never carry one's draft into another.
@@ -230,9 +241,11 @@ export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,i
   return <div className="home-view" hidden={!visible}>
       <div className="home-actions">
         {conversation && <h2 className="truncate me-auto">{conversation.title}</h2>}
+        {toggleLookup && <button className="btn" type="button" aria-expanded={!!lookupOpen} aria-controls="home-local-lookup" onClick={toggleLookup}>{t('Find records and memory')}</button>}
         <button className="icon" title={t('Chats')} aria-label={t('Chats')} aria-expanded={listOpen} onClick={()=>setListOpen(!listOpen)}><History/></button>
         <button className="icon" disabled={busy||!!uploads.pending} title={t('New chat')} aria-label={t('New chat')} onClick={startNew}><MessageSquarePlus/></button>
       </div>
+      {lookup && <section id="home-local-lookup" className="home-local-lookup" hidden={!lookupOpen} aria-label={t('Find records and memory')}>{lookup}</section>}
       {listOpen && <ConversationList workspace={data.workspaceDir} forest={data.forestTakes==='asked'} current={conversation} opening={opening} disabled={busy||!!uploads.pending} open={id=>void open(id)} close={()=>setListOpen(false)} changed={(id,next)=>{
         if (id!==conversation?.id) return
         if (next) setConversation(next); else startNew()
@@ -274,6 +287,7 @@ export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,i
       </div>}
       <div className={'compose-area '+(empty?'welcome':'')}>
         {empty&&<><Mark width={40}/><h2>{t('What’s on your mind?')}</h2><p>{t('Make room for your next idea.')}</p></>}
+        {pendingLookup && <div className="refresh-notice"><span>{t('Keep your draft, or use the lookup query in chat.')}</span><button type="button" className="btn" onClick={()=>{setDraft(value=>[value,pendingLookup.query].filter(Boolean).join('\n'));setPendingLookup(undefined);composer.current?.focus()}}>{t('Add lookup query')}</button><button type="button" className="btn" onClick={()=>setPendingLookup(undefined)}>{t('Close')}</button></div>}
         <form className="composer" {...(busy?{}:uploads.dropProps())} onSubmit={e=>{e.preventDefault();void send(draft)}}>
           <div className="drop-overlay" aria-hidden="true"><Paperclip/>{t('Drop files or folders to attach')}</div>
           {(!!files.length||uploads.pending)&&<div className="flex flex-wrap gap-2 mb-3">

@@ -415,14 +415,19 @@ describe('memory pages', () => {
   })
 })
 
-describe('memory search hits', () => {
-  it('open the page they point to', async () => {
-    vi.spyOn(api, 'search').mockResolvedValue([{ path: trip, title: '여행 계획', layer: 'mtm', line: 1, excerpt: '본문', score: 1, system: 'memory-forest' }])
+describe('memory navigation', () => {
+  it('uses unified search and opens only a page from the requested memory instance', async () => {
+    const search = vi.spyOn(api, 'search').mockResolvedValue([])
+    const openSearch = vi.fn()
     const data = { settings: structuredClone(DEFAULT_SOLUM_SETTINGS), activeMemorySystem: 'memory-forest', memoryProposals: [], memoryStatuses: [memory()] } as unknown as Bootstrap
-    render(<MemoryView data={data} refresh={refresh}/>)
-    fireEvent.change(screen.getByRole('searchbox', { name: 'Search memory' }), { target: { value: '여행' } })
-    await screen.findByText('본문')
-    fireEvent.click(screen.getAllByRole('button', { name: '여행 계획' }).at(-1)!)
+    const active = memory()
+    const {rerender} = render(<MemoryView data={data} refresh={refresh} openSearch={openSearch}/>)
+    expect(screen.queryByRole('searchbox', {name:'Search memory'})).toBeNull()
+    fireEvent.click(screen.getByRole('button', {name:'Search records and memory'}))
+    expect(openSearch).toHaveBeenCalledOnce();expect(search).not.toHaveBeenCalled()
+    rerender(<MemoryView data={data} refresh={refresh} page={{path:trip,instance:'stale'}}/>)
+    expect(screen.queryByRole('heading', {name:'여행 계획',level:3})).toBeNull()
+    rerender(<MemoryView data={data} refresh={refresh} page={{path:trip,instance:active.instance}}/>)
     await screen.findByRole('heading', { name: '여행 계획', level: 3 })
   })
 })
