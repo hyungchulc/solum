@@ -55,7 +55,10 @@ beforeEach(() => {
   vi.spyOn(api, 'inbox').mockResolvedValue({
     door: { enabled: true, open: true, agentsOff: false, port: 47823, url: 'https://mac.tail1.ts.net', refused: 1 },
     agents: [{ id: 'p', kind: 'pickle', name: 'Pickle', createdAt: '2026-12-01T00:00:00Z', token: 'active', tokenMadeAt: '2026-12-01T00:00:00Z', waiting: 1, claimed: 0,
-      tasks: [{ number: 1, id: 't1', text: 'Find a florist', createdAt: '2026-12-01T00:00:00Z', state: 'waiting', claims: 0, notes: [], noteCount: 0, late: [] }] }],
+      tasks: [{ number: 1, id: 't1', text: 'Find a florist', createdAt: '2026-12-01T00:00:00Z', state: 'waiting', claims: 0, notes: [], noteCount: 0, late: [] }] },
+      { id: 'm', kind: 'muse', name: 'Muse', createdAt: '2026-12-01T00:00:00Z', token: 'sheet', tokenMadeAt: '2026-12-01T00:00:00Z', waiting: 1, claimed: 0, sheetRowsLeft: 1,
+        sheet: { link: 'https://docs.google.com/spreadsheets/d/made-up/edit', webApp: 'https://script.google.com/macros/s/made-up/exec', secret: true, restored: false, enabled: true, lookedAt: '2026-12-01T00:00:00Z', problem: { error: 'Google did not answer in time.' }, finished: 1, strangers: 1 },
+        tasks: [{ number: 2, id: 't2', text: 'Book a table', createdAt: '2026-12-01T00:00:00Z', state: 'waiting', claims: 0, notes: [], noteCount: 0, late: [], sheetNotes: [{ kind: 'status', status: 'ok', text: 'Booked' }] }] }],
   })
   vi.spyOn(api, 'mcpServers').mockResolvedValue({ servers: [], grants: { chat: 'c', meeting: 'm' } })
   vi.spyOn(api, 'memoryPages').mockImplementation(async instance => ({ instance, readOnly: false, listed: true, pages: [], dailyNotes: [], dailyFolder: '05-daily' }))

@@ -62,6 +62,8 @@ function say(answer) {
 }
 
 function work(ask) {
+  // The script of an earlier sheet, for which somebody has only changed the secret.
+  if (ask.sheet !== SHEET) return { ok: false, error: 'sheet' };
   const book = SpreadsheetApp.openById(SHEET);
   let tab = book.getSheetByName(TAB);
   if (ask.do === 'hello' && (!tab || !tab.getLastRow())) {
@@ -142,10 +144,11 @@ function work(ask) {
     const marked = [];
     for (const one of ask.marks) {
       const found = find(one.id);
-      if (found.length !== 1) continue;
-      if (status(found[0]) !== one.status) {
-        if (!same(found[0], one.was)) continue;
-        write(found[0], 'Status', one.status);
+      if (!found.length || one.was && found.length > 1) continue;
+      if (one.was && status(found[0]) !== one.status && !same(found[0], one.was)) continue;
+      for (const row of found) {
+        // A row that somebody has doubled comes without "was". An answer in one of them stays.
+        if (one.was ? status(row) !== one.status : status(row) === 'waiting' || status(row) === 'working') write(row, 'Status', one.status);
       }
       marked.push(one.id);
     }

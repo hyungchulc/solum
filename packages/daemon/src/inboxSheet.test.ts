@@ -95,6 +95,26 @@ it("says how many rows it could not reach, until the user has removed them", asy
   expect((await ok("POST", `/agents/${id}/sheet/gone`)).agents[0].sheetRowsLeft).toBe(0);
 });
 
+it("removes an agent only when its texts are out of the sheet, or the user has heard of them", async () => {
+  const { id, sheet } = await connect();
+  await ok("POST", `/agents/${id}/tasks`, { text: "Pay the rent", key: "a" }); await until(() => expect(sheet.rows()).toHaveLength(1));
+  google.faults = ["page"];
+  const refused = await app("DELETE", `/agents/${id}`);
+  expect([refused.status, refused.data.text]).toMatchObject([400, { params: { name: "Pickle" } }]);
+  await until((agent) => expect(agent).toMatchObject({ sheetRowsLeft: 1, tasks: [{ state: "cancelled", sheetNotes: [{ kind: "still" }] }] }));
+  expect((await ok("DELETE", `/agents/${id}`)).agents).toEqual([]);
+  expect(ctx.db.sqlite.prepare("SELECT * FROM inbox_sheet_rows").all()).toEqual([]);
+});
+
+it("keeps no words of the agent about a task that the user has deleted", async () => {
+  const { id, sheet } = await connect();
+  const { agents: [{ tasks: [task] }] } = await ok("POST", `/agents/${id}/tasks`, { text: "Pay the rent", key: "a" }); await until(() => expect(sheet.rows()).toHaveLength(1));
+  sheet.write(0, { Status: "paid", Answer: "Diary words" });
+  await until(() => { ctx.sheets.lookSoon(id); expect(ctx.sheets.notes(task.id)).toMatchObject([{ text: "Diary words" }]); });
+  await ok("POST", `/tasks/${task.id}/cancel`); await ok("DELETE", `/tasks/${task.id}`);
+  expect(JSON.stringify(ctx.db.sqlite.prepare("SELECT * FROM inbox_sheet_rows").all())).not.toContain("Diary");
+});
+
 it("shows what is wrong, and lets only the user in the app do any of it", async () => {
   const { id } = await ok("POST", "/agents", { kind: "muse", name: "Muse", way: "sheet" });
   for (const [method, route, body, key] of [

@@ -26,16 +26,17 @@ const NOTES: Record<SheetNote['kind'],MessageKey> = {
   task: 'The task in the sheet is no longer what you wrote. Somebody has changed it there.',
   cut: 'The answer is longer than Solum takes. The rest is only in the sheet.',
   formula: 'The cell of the answer has a formula in it. This is only what it showed.',
+  still: 'The sheet does not say yet that this task is over. {name} can still take it there or go on with it.',
   no_id: 'The answer does not say for which task it is, so check that it fits.',
 }
 /** Nothing goes on with these until the user does something. */
 const STUCK = new Set<SheetNote['kind']>(['gone','twice','status','empty','other_id'])
 
 /** What does not look as agreed in the sheet. `show` is for what somebody has written there. */
-export function SheetNotes({task,show}:{task:InboxTask;show:(text:string)=>ReactNode}) {
+export function SheetNotes({task,name,show}:{task:InboxTask;name:string;show:(text:string)=>ReactNode}) {
   const {t} = useI18n(), open = task.state==='waiting'||task.state==='claimed'
   return <>{task.sheetNotes?.map(({kind,status,text},index)=><div key={kind+index} className="warning rounded-lg p-2 space-y-1">
-    <p>{t(NOTES[kind],{status:status??''})}</p>
+    <p>{t(NOTES[kind],{status:status??'',name})}</p>
     {text && <div className="text-[color:var(--label-primary)]">{show(text)}</div>}
     {open && STUCK.has(kind) && <p>{t('Put it right in the sheet, or cancel the task.')}</p>}
   </div>)}</>

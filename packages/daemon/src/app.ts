@@ -6,7 +6,7 @@ import path from "node:path";
 import { pipeline } from "node:stream/promises";
 import {
   applyRestore, assertNoExchange, cancelRestore, clearBackupLeftovers, CONNECTED_DIRS_KEY, createBackup, encryptBackups, encryptionId, listBackups, PLUGIN_DIRS_KEY, clearStaging, prepareRestore, restoreStatus, stopEncryptingBackups, verifyBackup,
-  FOREST_CHOICES, superseded, AgentInbox, AgentSheets, type SheetHosts, checkTunnels, INBOX_KINDS, publicAddress, ForestAgent, ForestError, McpError, McpServers, MCP_TOOL_MODES, ToolRun, type AssistantReply, type ToolStep, answerChat, answerChatFromWeb, answerFromRecords, CAPTION_LIMITS, CONTEXT_LINES, assertExecutionAllowed, AUTO_MODEL, budgetStatus, CaptureStorage, ChannelError, ChannelRuntime, checkMcpServer,
+  FOREST_CHOICES, superseded, told, AgentInbox, AgentSheets, type SheetHosts, checkTunnels, INBOX_KINDS, publicAddress, ForestAgent, ForestError, McpError, McpServers, MCP_TOOL_MODES, ToolRun, type AssistantReply, type ToolStep, answerChat, answerChatFromWeb, answerFromRecords, CAPTION_LIMITS, CONTEXT_LINES, assertExecutionAllowed, AUTO_MODEL, budgetStatus, CaptureStorage, ChannelError, ChannelRuntime, checkMcpServer,
   checkSignIn, Conversations,
   agentEndpoint, BRIDGE_PORT, bridgeCommand, detectAvailableModels, embedOnDevice, evaluateExecutionGate, generateGrokBotMcpConfig, getDefaultAgentServices,
   getDefaultChannelAdapters, getSettings, Harness, inEnglish, isDashboardRequest, isDay, isPluginKind, LANGUAGES, LOCAL_MODEL, mediaType, MemoryHub, migrateRepriseExport, MODEL_TASKS,
@@ -1339,6 +1339,15 @@ const chooseSheet = withInboxAgent("use a Google Sheet for", ({ inbox, sheets },
   return { id, ...made };
 });
 
+/** When texts stay in the sheet, the user has to hear of it, so the agent is only removed the next time. */
+async function removeFromInbox({ inbox, sheets }: SolumContext, id: string) {
+  const before = sheets.about(id);
+  await sheets.leave(id);
+  if (before && sheets.left(id)) throw told(Error, "Solum could not take all its texts out of the sheet, so {name} is still here. Delete them in the sheet, and then remove {name} again.", { name: inbox.agent(id)!.name });
+  sheets.forget(id);
+  inbox.remove(id);
+}
+
 const switchSheet: Handler = (call) => {
   const enabled = optBoolean(call.body, "enabled"), webApp = optString(call.body, "webApp");
   if (enabled === undefined) throw new InputError("enabled must be true or false.");
@@ -1398,7 +1407,7 @@ const ROUTES: Route[] = [
   route("POST", "/api/inbox/agents", addInboxAgent),
   route("POST", "/api/inbox/agents/:id/token", newInboxToken),
   route("POST", "/api/inbox/agents/:id/revoke", withInboxAgent("revoke the inbox token of", async ({ inbox, sheets }, id) => { await sheets.leave(id); inbox.revoke(id); })),
-  route("DELETE", "/api/inbox/agents/:id", withInboxAgent("remove from the inbox the agent", async ({ inbox, sheets }, id) => { await sheets.leave(id); sheets.forget(id); inbox.remove(id); })),
+  route("DELETE", "/api/inbox/agents/:id", withInboxAgent("remove from the inbox the agent", removeFromInbox)),
   route("POST", "/api/inbox/agents/:id/sheet", chooseSheet),
   route("PATCH", "/api/inbox/agents/:id/sheet", switchSheet),
   route("DELETE", "/api/inbox/agents/:id/sheet", withInboxAgent("give up the Google Sheet of", ({ sheets }, id) => sheets.leave(id))),
@@ -1409,7 +1418,11 @@ const ROUTES: Route[] = [
   route("GET", "/api/inbox/agents/:id/tasks", ({ ctx, params, query }) => inboxTasks(ctx, found(ctx.inbox.agent(params[0]!), "Agent").id, { before: query.before === undefined ? undefined : rowId(optString(query, "before"), "before") })),
   route("POST", "/api/inbox/agents/:id/tasks", postInboxTask),
   route("POST", "/api/inbox/tasks/:id/cancel", cancelInboxTask),
-  route("DELETE", "/api/inbox/tasks/:id", ({ ctx, params }) => ({ removed: ctx.inbox.forget(params[0]!), ...inboxStatus(ctx) })),
+  route("DELETE", "/api/inbox/tasks/:id", ({ ctx, params }) => {
+    const removed = ctx.inbox.forget(params[0]!);
+    if (removed) ctx.sheets.forgetTask(params[0]!);
+    return { removed, ...inboxStatus(ctx) };
+  }),
   route("GET", "/health", ({ ctx }) => ({ ok: true, workspaceDir: ctx.workspaceDir, version: VERSION })),
   route("GET", "/api/bootstrap", bootstrap),
   route("GET", "/api/records", ({ ctx, query }) => ({

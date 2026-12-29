@@ -6,7 +6,10 @@ export interface SeenCells { status: string; progress: string; answer: string }
 export interface SeenRow extends SeenCells { id: string; /** How often the ID is there. The rest is empty unless it is once. */ count: number; task: string; answerId: string; formula: boolean }
 
 export type SheetRequest = { do: "hello" } | { do: "look"; ids: string[] } | { do: "put"; rows: { id: string; task: string; attempt: number }[] }
-  | { do: "mark"; marks: { id: string; status: string; was: SeenCells }[] } | { do: "clear"; rows: { id: string; was?: SeenCells }[] };
+  | { do: "mark"; marks: { id: string; status: string; /** Not for an ID that is there more than once. */ was?: SeenCells }[] } | { do: "clear"; rows: { id: string; was?: SeenCells }[] };
+
+/** What a request needs: where the web app is, what it wants to hear, and the sheet that it has to be for. */
+export interface SheetAccess { sheet: string; deployment: string; secret: string }
 
 export const SHEET_CLIENT_LIMITS = {
   /** A script can take a while to begin, and it waits up to 10 seconds for another run of itself. */
@@ -25,9 +28,9 @@ export function sheetId(link: string): string {
   return id;
 }
 
-/** The ID in the address of the web app. Only this is kept, so that no other address can ever be called. */
+/** The ID in the address of the web app, also in the forms with an organization or the number of an account. Only this is kept, so that no other address can ever be called. */
 export function deploymentId(link: string): string {
-  const id = /^https:\/\/script\.google\.com\/macros\/s\/([\w-]{20,200})\/exec$/.exec(link.trim())?.[1];
+  const id = /^https:\/\/script\.google\.com\/(?:a\/macros\/[\w.-]+|a\/[\w.-]+\/macros|macros(?:\/u\/\d+)?)\/s\/([\w-]{20,200})\/exec$/.exec(link.trim())?.[1];
   if (!id) throw told(TypeError, "Give the address of the web app that Google shows. It starts with https://script.google.com/macros/s/ and ends with /exec.");
   return id;
 }
@@ -36,11 +39,12 @@ export function deploymentId(link: string): string {
 class SheetProblem extends Error {}
 
 const tab = SHEET_TAB;
-const page = () => told(SheetProblem, "Google answered with a page instead of the script. A limit of Google may be reached, or the script may have a problem.");
+const page = () => told(SheetProblem, "Google answered with a page instead of the script. A limit of Google may be reached, the web app may not be open to “Anyone”, or the script may have a problem.");
 const signIn = () => told(SheetProblem, "Google asks for a sign-in at this address. Deploy the web app so that “Anyone” has access.");
 const REFUSALS: Record<string, () => Error> = {
   no_secret: () => told(Error, "The script does not have the secret yet. Add it in the settings of the script project, under Script properties, as {name}.", { name: SHEET_SECRET }),
   secret: () => told(Error, "The script has another secret. Make a new one here, and put it into the script properties."),
+  sheet: () => told(Error, "The script is for another sheet. Copy it again, and deploy it as a new version."),
   busy: () => told(Error, "The script is busy with another request."),
   no_tab: () => told(Error, "The tab “{tab}” is gone from the sheet. Switch the sheet off and on again to make a new one.", { tab }),
   columns: () => told(Error, "The first row of the tab “{tab}” has to have each of these names once: {names}.", { tab, names: SHEET_COLUMNS.join(", ") }),
@@ -54,11 +58,11 @@ const REFUSALS: Record<string, () => Error> = {
 export class SheetClient {
   constructor(private readonly hosts: SheetHosts = GOOGLE) {}
 
-  async ask(deployment: string, secret: string, request: SheetRequest, signal?: AbortSignal): Promise<Record<string, unknown>> {
+  async ask({ sheet, deployment, secret }: SheetAccess, request: SheetRequest, signal?: AbortSignal): Promise<Record<string, unknown>> {
     const timeout = AbortSignal.timeout(SHEET_CLIENT_LIMITS.timeoutMs), either = signal ? AbortSignal.any([timeout, signal]) : timeout;
     let raw: string;
     try {
-      const first = await fetch(`${this.hosts.script}/macros/s/${deployment}/exec`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...request, secret }), redirect: "manual", signal: either });
+      const first = await fetch(`${this.hosts.script}/macros/s/${deployment}/exec`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...request, sheet, secret }), redirect: "manual", signal: either });
       await first.body?.cancel();
       const location = first.headers.get("location");
       if (first.status === 404 || first.status === 410) throw told(SheetProblem, "There is no web app at this address. Copy it again from Google, from Deploy > Manage deployments.");
@@ -86,8 +90,8 @@ export class SheetClient {
     throw known?.() ?? told(Error, "The script could not do it: {reason}", { reason: String(answer.detail ?? answer.error).slice(0, 300) });
   }
 
-  async look(deployment: string, secret: string, ids: string[], signal?: AbortSignal): Promise<{ rows: Map<string, SeenRow>; waiting: string[] }> {
-    const { rows, waiting } = await this.ask(deployment, secret, { do: "look", ids }, signal), seen = new Map<string, SeenRow>(), asked = new Set(ids);
+  async look(access: SheetAccess, ids: string[], signal?: AbortSignal): Promise<{ rows: Map<string, SeenRow>; waiting: string[] }> {
+    const { rows, waiting } = await this.ask(access, { do: "look", ids }, signal), seen = new Map<string, SeenRow>(), asked = new Set(ids);
     const text = (value: unknown) => typeof value === "string" ? value : "";
     for (const row of list(rows) as Record<string, unknown>[]) {
       const id = text(row?.id);
@@ -100,8 +104,8 @@ export class SheetClient {
   }
 
   /** Those of them that the script has dealt with. */
-  async change(deployment: string, secret: string, request: Extract<SheetRequest, { do: "put" | "mark" | "clear" }>, signal?: AbortSignal): Promise<string[]> {
-    const answer = await this.ask(deployment, secret, request, signal), ids = (request.do === "mark" ? request.marks : request.rows).map(({ id }) => id);
+  async change(access: SheetAccess, request: Extract<SheetRequest, { do: "put" | "mark" | "clear" }>, signal?: AbortSignal): Promise<string[]> {
+    const answer = await this.ask(access, request, signal), ids = (request.do === "mark" ? request.marks : request.rows).map(({ id }) => id);
     const done = new Set(list(answer[{ put: "there", mark: "marked", clear: "cleared" }[request.do]]));
     return ids.filter((id) => done.has(id));
   }

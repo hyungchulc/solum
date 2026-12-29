@@ -46,12 +46,13 @@ Contract, limits and setup: [agent-inbox.md](integrations/agent-inbox.md).
 Rows, limits and setup: [agent-inbox.md](integrations/agent-inbox.md#the-way-through-a-google-sheet). It is off until the user connects one for an agent.
 
 - Solum calls only `https://script.google.com/macros/s/<id>/exec` and follows one redirect to `https://script.googleusercontent.com`. Only the ID is kept, so nothing in the database can lead elsewhere, and no setting changes the hosts.
-- The web app is open to everybody and does nothing without a secret of 256 random bits, which goes in the body of the POST and never to the second address. Solum keeps it with its other passwords (`credentials-sheets`), and the script has it in its properties. The script must be a project of its own: who can edit a sheet can read the properties of a script inside it.
-- Google, and everybody with access to the sheet, can read the tasks and answers, also in earlier versions. Everybody who can edit it can change them or leave a task for the agent. Solum notices changed and foreign tasks only when it looks, and cannot stop an agent that takes one.
+- The web app is open to everybody and does nothing without a secret of 256 random bits, which goes in the body of the POST and never to the second address. Whoever knows the address can use up the limits of Google for it, but learns and changes nothing. Solum keeps it with its other passwords (`credentials-sheets`), and the script has it in its properties. The script must be a project of its own: who can edit a sheet can read the properties of a script inside it.
+- Google, and everybody with access to the sheet, can read the tasks and answers. Everybody who can edit it can also see earlier versions, change the texts or leave a task for the agent. Solum notices changed and foreign tasks only when it looks, and cannot stop an agent that takes one.
 - One DB is the truth. A row counts only by an ID that nobody can guess, and only the change that the agent may make then. Everything else is shown and changes nothing. No answer takes the place of another. All of it is untrusted text (`agent_service`).
 - Solum writes no formula into a sheet, and reads only what is shown.
-- Requests run only in solumd, only while the user has the sheet on, one at a time for each sheet, with limits on time and size. They end when solumd stops, and nothing that was on its way counts after the user has switched it off.
-- A restore takes the secret away and leaves the sheet off.
+- Requests run only in solumd, one at a time for each sheet, with limits on time and size: while the user has the sheet on, to check it when they switch it on, and to empty it when they give it up. The script refuses a request for another sheet than its own. Requests end when solumd stops, and nothing that was on its way counts after the user has switched it off.
+- A cancelled task counts as taken back in the sheet only once the script has said so. Until then the task says that the agent can still take it.
+- A restore takes the secret away and leaves the sheet off. A sheet or an address in the backup that is no plain ID is dropped, because it would get into the script that the user copies.
 
 ## Files
 

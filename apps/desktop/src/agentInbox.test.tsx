@@ -189,6 +189,16 @@ it('shows what is odd in the sheet as such, apart from the answer, and only clai
   api.forgetSheetRows.mockResolvedValueOnce(state({},{sheet:undefined})); await click('They are gone'); expect(card().queryByText(/no longer reaches/)).toBeNull()
 })
 
+it('claims neither that a task has ended in the sheet nor that its texts are gone from there before that is known',async()=>{
+  const state = (extra:Partial<InboxTask>) => ({agents:[agent({token:'sheet',tasks:[task(1,extra)],sheet:sheet({webApp:APP})})]})
+  await show(state({state:'cancelled',sheetNotes:[{kind:'still'}]}))
+  card().getByText('The sheet does not say yet that this task is over. Pickle can still take it there or go on with it.')
+  await click('Delete the task: Task 1'); within(screen.getByRole('group',{name:'Delete for good'})).getByText(/In the sheet, its texts stay until you clear them there\.$/)
+  fireEvent.change(card().getByLabelText('Task for Pickle'),{target:{value:'Call Mum'}}); api.postInboxTask.mockReturnValueOnce(new Promise(()=>{}))
+  await click('Leave it for the sheet'); expect(card().queryByText(/in the inbox/)).toBeNull()
+  cleanup(); await show({agents:[agent({tasks:[task(1,{state:'cancelled'})]})]}); await click('Delete the task: Task 1'); expect(card().queryByText(/In the sheet, its texts/)).toBeNull()
+})
+
 it('goes from the inbox to a sheet and back only after saying what ends',async()=>{
   const open = {...door,enabled:true,open:true,url:'https://mac.tail1.ts.net'}
   await show({door:open,agents:[agent()]})

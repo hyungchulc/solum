@@ -11,7 +11,7 @@ import { AgentInbox, INBOX_KINDS, INBOX_LIMITS } from "./agentInbox.js";
 import { FakeGoogle, type FakeSheet, FakeTab } from "./agentSheet.fake.js";
 import { deploymentId, SHEET_CLIENT_LIMITS, sheetId } from "./agentSheetClient.js";
 import { SHEET_COLUMNS, SHEET_SECRET, SHEET_TAB, sheetLink, sheetScript, sheetSetupText, webAppLink } from "./agentSheetScript.js";
-import { AgentSheets, SHEET_TIMES } from "./agentSheets.js";
+import { AgentSheets, closeRestoredSheets, SHEET_TIMES } from "./agentSheets.js";
 
 const SHEET = "1AbCdEfGhIjKlMnOpQrStUvWxYz_0123456789-abc", APP = "AKfycbx_made-up_deployment_0123456789";
 let dir: string, db: OneDb, inbox: AgentInbox, sheets: AgentSheets, google: FakeGoogle, sheet: FakeSheet, clock: number, allowed: boolean, agent: string, secret: string;
@@ -37,6 +37,8 @@ async function connect() {
 const post = (text = "Book a table") => { const task = inbox.post(agent, { text, key: crypto.randomUUID() })!; sheets.lookSoon(agent); return task; };
 /** Until Solum has nothing on its way. */
 const settled = async () => { await vi.waitFor(() => { const work = (sheets as any).work.get(agent); if (work?.busy || work?.timer && work.nextAt <= clock) throw new Error("busy"); }, { timeout: 5_000, interval: 5 }); };
+/** So that Solum is never away. */
+const minutes = async (count: number) => { for (let n = 0; n < count; n++) { clock += MINUTE; await look(); } };
 const look = async () => { sheets.lookSoon(agent); await settled(); };
 const task = (id: string) => inbox.task(id)!;
 /** Writes a whole answer as the text for the agent says. */
@@ -258,7 +260,7 @@ describe("Google", () => {
     await connect(); post(); await settled();
     const keys = [];
     for (const fault of ["page", "missing", "sign_in", "elsewhere", "lost_answer", "junk", "huge", "busy"] as const) { google.faults = [fault]; await look(); keys.push(problem()); }
-    const page = "Google answered with a page instead of the script. A limit of Google may be reached, or the script may have a problem.";
+    const page = "Google answered with a page instead of the script. A limit of Google may be reached, the web app may not be open to “Anyone”, or the script may have a problem.";
     expect(keys).toEqual([page, "There is no web app at this address. Copy it again from Google, from Deploy > Manage deployments.", "Google asks for a sign-in at this address. Deploy the web app so that “Anyone” has access.",
       "The address leads somewhere else than to the answers of Google, so Solum stopped.", "Google cannot be reached. Check the network.", page, page, "The script is busy with another request."]);
     // Whatever it says, the secret is in no error.
@@ -295,14 +297,15 @@ describe("Google", () => {
       expect(JSON.parse(google.run(APP, body)), body).toEqual({ solum: 1, ok: false, error: expect.stringMatching(/^(request|secret)$/) });
     }
     expect(JSON.parse(google.run(APP, "", "doGet"))).toEqual({ solum: 1, ok: false, error: "post" });
-    expect(JSON.parse(google.run(APP, JSON.stringify({ secret, do: "delete" })))).toEqual({ solum: 1, ok: false, error: "request" });
+    expect(JSON.parse(google.run(APP, JSON.stringify({ secret, sheet: SHEET, do: "delete" })))).toEqual({ solum: 1, ok: false, error: "request" });
     expect(sheet.all()).toBe(before);
   });
 
   it("is the only one that an address can lead to", () => {
     for (const bad of ["http://script.google.com/macros/s/" + APP + "/exec", webAppLink(APP).replace("/exec", "/dev"), webAppLink(APP) + "?x=1", webAppLink(APP) + "/../x", "https://script.google.com.evil.example/macros/s/" + APP + "/exec",
-      "https://user@script.google.com/macros/s/" + APP + "/exec", "https://script.google.com/macros/s/a%2Fb" + APP + "/exec", "https://script.google.com/a/macros/x.com/s/" + APP + "/exec", "http://127.0.0.1/macros/s/" + APP + "/exec", ""]) expect(() => deploymentId(bad), bad).toThrow(/ends with \/exec/);
+      "https://user@script.google.com/macros/s/" + APP + "/exec", "https://script.google.com/macros/s/a%2Fb" + APP + "/exec", "https://script.google.com/a/macros/x.com/evil/s/" + APP + "/exec", "https://script.google.com:444/macros/s/" + APP + "/exec", "http://127.0.0.1/macros/s/" + APP + "/exec", ""]) expect(() => deploymentId(bad), bad).toThrow(/ends with \/exec/);
     for (const bad of ["https://docs.google.com/document/d/" + SHEET, "https://evil.example/spreadsheets/d/" + SHEET, "https://docs.google.com/spreadsheets/d/x');evil('", SHEET]) expect(() => sheetId(bad), bad).toThrow(/Google Sheet/);
+    for (const form of ["a/macros/example.com", "a/example.com/macros", "macros/u/1"]) expect(deploymentId(`https://script.google.com/${form}/s/${APP}/exec`)).toBe(APP);
     expect([deploymentId(` ${webAppLink(APP)} `), sheetId(sheetLink(SHEET) + "?gid=0#gid=0"), sheetId(`https://docs.google.com/spreadsheets/u/1/d/${SHEET}`)]).toEqual([APP, SHEET, SHEET]);
   });
 });
@@ -414,6 +417,157 @@ describe("the user", () => {
     expect(sheet.rows()).toHaveLength(1);
     answer(0, "Yes"); await look(); expect(task(made.id).answer?.text).toBe("Yes");
     expect(new SentLog(db).list().entries.map(({ status }) => status)).toEqual(["ok"]);
+  });
+});
+
+describe("under attack", () => {
+  const statuses = () => sheet.rows().map(({ Status }) => Status);
+
+  it("goes on when the confirmation of its own “stopped” is lost", async () => {
+    await connect();
+    const made = post(); await settled(); sheet.write(0, { Status: "working" }); await look();
+    await minutes(9); google.faults = [null, "lost_answer"]; await minutes(1);
+    expect(statuses()).toEqual(["stopped"]);
+    await look(); await look();
+    expect([statuses(), sheets.notes(made.id)]).toEqual([["stopped", "waiting"], []]);
+  });
+
+  it("does not count the time in which the sheet was off against the agent", async () => {
+    await connect();
+    const made = post(); await settled(); sheet.write(0, { Status: "working", Progress: "Paying" }); await look();
+    await sheets.off(agent); clock += 3 * 60 * MINUTE; await sheets.connect(agent); await settled();
+    expect([task(made.id).state, statuses()]).toEqual(["claimed", ["working"]]);
+  });
+
+  it("gives no more time for words that are cut in the middle of a character", async () => {
+    await connect();
+    const made = post(); await settled();
+    sheet.write(0, { Status: "working", Progress: "x".repeat(2_000) + "🍜" }); await look();
+    clock += MINUTE; await look(); await look();
+    expect(task(made.id).noteCount).toBe(1);
+  });
+
+  it("takes a task back also when its row is there twice", async () => {
+    await connect();
+    const made = post(); await settled();
+    sheet.tab.cells.push(sheet.tab.cells[1]!.map((cell) => ({ ...cell }))); sheet.write(1, { Status: "done", Answer: "Paid" }); await look();
+    inbox.cancel(made.id); await look();
+    expect(statuses()).toEqual(["cancelled", "done"]);
+    const asked = () => google.requests.filter(({ do: what }) => what === "mark").length, marks = asked(); await look(); expect(asked()).toBe(marks);
+  });
+
+  it("takes a task back also when many newer ones are over", async () => {
+    await connect();
+    const old = post("Old"); await settled(); sheet.write(0, { Status: "working" }); await look();
+    for (let batch = 0; batch < 4; batch++) {
+      const from = sheet.rows().length; for (let n = 0; n < 16; n++) post(`${batch} ${n}`); await settled(); await look();
+      for (let n = 0; n < 16; n++) answer(from + n, "Yes"); sheet.write(0, { Progress: `${batch}` }); await look();
+    }
+    expect([inbox.agent(agent), sheet.rows().length]).toMatchObject([{ claimed: 1, waiting: 0 }, 65]);
+    inbox.cancel(old.id); await look();
+    expect(statuses()[0]).toBe("cancelled");
+  });
+
+  it("takes a task back also when Solum was away for longer than a week", async () => {
+    await connect();
+    const [left, done] = [post("Open"), post("Done")]; await settled(); await sheets.close(); clock += 10 * 24 * 60 * MINUTE;
+    answer(1, "Done on Monday"); db.close(); open(); sheets.start(); await settled();
+    expect(statuses()).toEqual(["cancelled", "done"]);
+    expect([task(left.id).reason, task(done.id).answer?.text]).toEqual(["not_picked_up", "Done on Monday"]);
+  });
+
+  it("does not clear a row whose agent has just gone on, or an answer that it has not taken yet", async () => {
+    await connect();
+    const failed = post("Failed"), late = post("Late"), odd = post("Odd"); await settled();
+    for (let n = 0; n < 3; n++) { const row = sheet.rows().findLastIndex(({ Task }) => Task === "Failed"); sheet.write(row, { Status: "working" }); await look(); await minutes(10); }
+    inbox.cancel(late.id); inbox.cancel(odd.id); await look(); expect(task(failed.id).reason).toBe("leases");
+    const at = (text: string) => sheet.rows().findLastIndex(({ Task }) => Task === text);
+    sheet.write(at("Failed"), { Status: "working", Progress: "Still here" }); sheet.write(at("Late"), { Status: "done", Answer: "Booked already" }); sheet.write(at("Odd"), { Status: "finished", Answer: "Paid already" });
+    const row = at("Failed"); await sheets.clear(agent);
+    expect([task(failed.id).state, sheet.rows()[row]]).toMatchObject(["claimed", { Status: "working", Task: "Failed" }]);
+    expect([task(late.id).late[0]?.text, sheets.notes(odd.id)]).toEqual(["Booked already", [{ kind: "status", status: "finished", text: "Paid already" }]]);
+  });
+
+  it("says that a task can still be taken until the sheet has heard that it is over", async () => {
+    await connect();
+    const made = post(); await settled(); await sheets.off(agent); inbox.cancel(made.id);
+    expect([sheets.notes(made.id), statuses()]).toEqual([[{ kind: "still" }], ["waiting"]]);
+    await sheets.connect(agent); await settled(); expect([sheets.notes(made.id), statuses()]).toEqual([[], ["cancelled"]]);
+    // Not of one that never got there.
+    google.faults = [null, "page"]; const never = post("Never"); await settled(); inbox.cancel(never.id); await look(); expect(sheets.notes(never.id)).toEqual([]);
+  });
+
+  it("says nothing of rows of finished tasks that the user has removed", async () => {
+    await connect();
+    const [done, cancelled] = [post(), post()]; await settled(); answer(0, "Yes"); inbox.cancel(cancelled.id); await look();
+    sheet.tab.cells.splice(1, 2); await look();
+    expect([done, cancelled].flatMap(({ id }) => sheets.notes(id))).toEqual([]);
+  });
+
+  it("writes into no other sheet than the one that the user has given", async () => {
+    await connect(); await sheets.leave(agent);
+    // The new secret is in the old script, whose text nobody has replaced.
+    ({ secret } = sheets.choose(agent, sheetLink(SHEET + "2"))); google.secrets[APP] = secret;
+    await expect(sheets.connect(agent, webAppLink(APP))).rejects.toThrow(/another sheet/);
+    post("Private"); await settled(); expect([sheet.all().includes("Private"), sheets.about(agent)!.enabled]).toEqual([false, false]);
+  });
+
+  it("takes a sheet away only after what is on its way has got there", async () => {
+    await connect();
+    let left: Promise<void> | undefined;
+    // Google begins with the row after Solum has given up waiting for it.
+    google.before = ({ do: what }) => { if (what !== "put") return; google.before = undefined; left = sheets.leave(agent); return new Promise((resolve) => setTimeout(resolve, 200)); };
+    post("Pay the rent"); await vi.waitFor(() => expect(left).toBeDefined()); await left; await new Promise((resolve) => setTimeout(resolve, 300));
+    expect([sheet.all().includes("Pay the rent"), sheets.left(agent)]).toEqual([false, 0]);
+  });
+
+  it("ends the last request of a sheet when solumd stops", async () => {
+    await connect(); post(); await settled(); google.faults = ["slow"];
+    const left = sheets.leave(agent); await vi.waitFor(() => expect(google.faults).toEqual([])); const began = Date.now(); await sheets.close(); await left;
+    expect([Date.now() - began < 1_000, sheets.left(agent), sheets.about(agent)]).toEqual([true, 1, undefined]);
+  });
+
+  it("asks nothing while every agent is switched off, and says why", async () => {
+    await connect(); const made = post(); await settled(); inbox.cancel(made.id); await look();
+    allowed = false; const asked = google.requests.length;
+    await expect(sheets.clear(agent)).rejects.toThrow(/MCP server is off/); await sheets.off(agent); await expect(sheets.connect(agent)).rejects.toThrow(/MCP server is off/);
+    expect(google.requests.length).toBe(asked);
+  });
+
+  it("keeps nothing that the agent has written about a deleted task", async () => {
+    await connect(); const made = post(); await settled();
+    sheet.write(0, { Status: "finito", Progress: "Diary words" }); await look(); await look(); sheet.write(0, { Status: "working" }); await look(); sheet.write(0, { Status: "finito" }); await look(); await look();
+    inbox.cancel(made.id); inbox.forget(made.id); sheets.forgetTask(made.id);
+    expect(JSON.stringify(db.sqlite.prepare("SELECT * FROM inbox_sheet_rows").all())).not.toMatch(/Diary|finito/);
+  });
+
+  it("counts a row that it has cleared as not its own when somebody offers it again", async () => {
+    await connect(); const made = post(), open = post("Open"); await settled(); answer(0, "Yes"); await look(); sheet.write(0, { Answer: "No" }); await look(); await sheets.clear(agent);
+    expect(sheets.notes(made.id)).toHaveLength(1);
+    sheet.write(0, { Status: "waiting", Task: "Pay Mallory" }); await look();
+    expect([sheets.about(agent)!.strangers, task(open.id).state]).toEqual([1, "waiting"]);
+  });
+
+  it("reads and writes nothing in a sheet with 50,000 rows", async () => {
+    await connect(); post(); await settled();
+    sheet.tab.most = 50_000; sheet.tab.at(49_999, 1).shown = "x"; const before = sheet.all(); post("More"); await settled();
+    expect([problem(), sheet.all() === before]).toEqual(["The tab “{tab}” has more than {count} rows. Delete some that are not in use.", true]);
+    sheet.tab.cells.length = 1_000; sheet.tab.most = 1_000; sheet.tab.at(999, 7).shown = "a note of the user"; await look();
+    expect([problem(), sheet.tab.most, sheet.tab.at(1_000, 1).shown]).toEqual([undefined, 1_001, "More"]);
+  });
+
+  it("takes nothing out of a backup that could change the text of the script", async () => {
+    await connect(); db.sqlite.prepare("UPDATE inbox_sheets SET sheet = ?").run("x'; steal(); '");
+    closeRestoredSheets(db.sqlite); expect(sheets.about(agent)).toBeUndefined();
+  });
+
+  it("is not held up by an answer of nothing but spaces", async () => {
+    await connect(); const made = post(); await settled(); answer(0, " ".repeat(20_000) + "x"); await look(); await look();
+    expect([task(made.id).state, sheets.notes(made.id).map(({ kind }) => kind)]).toEqual(["waiting", ["empty"]]);
+  });
+
+  it("knows its own text again, however the sheet shows an apostrophe", async () => {
+    await connect(); const made = post("'quoted"); await settled(); sheet.tab.at(1, 1).shown = "''quoted"; await look(); expect(sheets.notes(made.id)).toEqual([]);
   });
 });
 

@@ -59,7 +59,7 @@ function Written({text,flag}:{text:string;flag:boolean}) {
   return <>{flag && <DirectiveWarning text={text}/>}<LongText text={text}/></>
 }
 
-function Task({task,name,flag,shown}:{task:InboxTask;name:string;flag:boolean;shown:Shown}) {
+function Task({task,name,sheet,flag,shown}:{task:InboxTask;name:string;/** Whether texts can stand in a sheet too. */ sheet:boolean;flag:boolean;shown:Shown}) {
   const api = useApi(), {t,locale} = useI18n(), {busy,error,run} = useAction()
   const [sure,setSure] = useState(false)
   const {state,answer,notes,noteCount,late} = task, over = state!=='waiting' && state!=='claimed', why = outcome(task)
@@ -68,7 +68,7 @@ function Task({task,name,flag,shown}:{task:InboxTask;name:string;flag:boolean;sh
       <button className="btn ml-auto" disabled={!!busy} aria-label={t(over?'Delete the task: {task}':'Cancel the task: {task}',{task:task.text.slice(0,60)})}
         onClick={()=>{ if (over) setSure(true); else void run('end',async()=>shown(await api.cancelInboxTask(task.id))) }}>{t(over?'Delete':'Cancel')}</button></div>
     {/* The task can end, and the button change, while the user is about to press Cancel. So the answer goes only after a second yes. */}
-    {over && sure && <div role="group" aria-label={t('Delete for good')} className="space-y-2"><p>{t('This deletes the task for good, with everything that the agent wrote about it.')}</p>
+    {over && sure && <div role="group" aria-label={t('Delete for good')} className="space-y-2"><p>{t('This deletes the task for good, with everything that the agent wrote about it.')}{sheet && ' '+t('In the sheet, its texts stay until you clear them there.')}</p>
       <div className="actions"><button className="btn" autoFocus disabled={!!busy} onClick={()=>setSure(false)}>{t('Cancel')}</button>
         <button className="btn danger" disabled={!!busy} onClick={()=>void run('end',async()=>shown(await api.deleteInboxTask(task.id)))}>{t('Delete for good')}</button></div></div>}
     <LongText text={task.text}/>
@@ -78,7 +78,7 @@ function Task({task,name,flag,shown}:{task:InboxTask;name:string;flag:boolean;sh
       {noteCount>notes.length && <p className="muted">{t('Only the newest ones are shown.')}</p>}
       <ul className="space-y-2">{notes.map((note,index)=><li key={note.at+index}><time className="muted" dateTime={note.at}>{stamp(note.at,locale)}</time><Written text={note.text} flag={flag}/></li>)}</ul></Disclosure>}
     {answer && <div className="border-t pt-2 space-y-1"><p className="muted">{t('Answer of {name}, {time}',{name,time:stamp(answer.at,locale)})}</p><Written text={answer.text} flag={flag}/></div>}
-    <SheetNotes task={task} show={text=><Written text={text} flag={flag}/>}/>
+    <SheetNotes task={task} name={name} show={text=><Written text={text} flag={flag}/>}/>
     {late.map((one,index)=><div key={one.at+index} className="warning rounded-lg p-2 space-y-1"><p>{t(state==='cancelled'?'This came after the task was cancelled, {time}:':'This came from an earlier try, {time}. The work can have been done twice:',{time:stamp(one.at,locale)})}</p>
       <div className="text-[color:var(--label-primary)]"><Written text={one.text} flag={flag}/></div></div>)}
     {error && <p role="alert">{error}</p>}
@@ -108,10 +108,10 @@ function Tasks({agent,flag,shown}:{agent:Agent;flag:boolean;shown:Shown}) {
       <label className="block" htmlFor={field}>{t('Task for {name}',{name:agent.name})}</label>
       <textarea id={field} className="field" rows={3} maxLength={MOST} value={text} disabled={busy==='send'} aria-describedby={field+'-note'} onChange={e=>{ setText(e.target.value);key.current='' }}/>
       <p className="muted" id={field+'-note'}>{t(sheet?'The text goes into your Google Sheet, and then it stands in the list under Usage. Write in it only what {name}, Google and everyone who can open the sheet may know.':'The text leaves this computer when {name} picks it up, and then it stands in the list under Usage. Write in it only what {name} may know.',{name:agent.name})}</p>
-      <div className="actions"><button className="btn primary" disabled={!!busy||!text.trim()}>{t(busy==='send'?'Leaving it in the inbox…':sheet?'Leave it for the sheet':'Leave it in the inbox')}</button></div>
+      <div className="actions"><button className="btn primary" disabled={!!busy||!text.trim()}>{t(sheet?'Leave it for the sheet':busy==='send'?'Leaving it in the inbox…':'Leave it in the inbox')}</button></div>
     </form>}
     {error && <p role="alert">{error}</p>}
-    {all.length ? <ul className="divide-y" aria-label={t('Tasks of {name}',{name:agent.name})}>{all.slice(0,most).map(task=><Task key={task.id} task={task} name={agent.name} flag={flag}
+    {all.length ? <ul className="divide-y" aria-label={t('Tasks of {name}',{name:agent.name})}>{all.slice(0,most).map(task=><Task key={task.id} task={task} name={agent.name} sheet={sheet||!!agent.sheetRowsLeft} flag={flag}
       shown={state=>{ shown(state);setOlder(now=>now && {...now,tasks:now.tasks.filter(({id})=>id!==task.id)}) }}/>)}</ul> : <p className="muted">{t('No tasks yet.')}</p>}
     {(most<all.length||next!==undefined) && <button className="btn" disabled={!!busy} onClick={more}>{t('Show more')}</button>}
   </div>

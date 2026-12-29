@@ -5,7 +5,7 @@ import { SentLog } from "../models/sentLog.js";
 import { Credentials } from "../security/credentials.js";
 import { textOf, told, type SolumText } from "../texts.js";
 import { INBOX_LIMITS, InboxRefusal, type AgentInbox } from "./agentInbox.js";
-import { deploymentId, SheetClient, sheetId, type SeenCells, type SeenRow, type SheetHosts } from "./agentSheetClient.js";
+import { deploymentId, SheetClient, sheetId, type SeenCells, type SeenRow, type SheetAccess, type SheetHosts } from "./agentSheetClient.js";
 import { sheetLink, webAppLink } from "./agentSheetScript.js";
 
 /**
@@ -44,8 +44,8 @@ CREATE TABLE IF NOT EXISTS inbox_sheet_rows (
   there INTEGER NOT NULL DEFAULT 0,
   -- "stopped" or "cancelled", once Solum has written that.
   ended TEXT,
+  -- Digests: the last progress, what was taken as the answer, and what did not look finished at the last look.
   progress TEXT NOT NULL DEFAULT '',
-  -- Digests: what was taken as the answer, and what did not look finished at the last look.
   answered TEXT,
   unsure TEXT,
   -- What the user should know of it, and the words that stand there.
@@ -77,8 +77,9 @@ const MOST_ROWS = INBOX_LIMITS.openTasks * INBOX_LIMITS.claims;
 /**
  * `gone`, `twice`: the row. `status`, `empty`, `other_id`: it says that it is finished, but not as agreed, so nothing was taken.
  * `changed`: after the answer. `task`: the task is not what the user wrote. `cut`, `formula`, `no_id`: about the answer that was taken.
+ * `still`: the task is over, but the sheet does not say so yet.
  */
-export type SheetOddity = "gone" | "twice" | "status" | "empty" | "other_id" | "changed" | "task" | "cut" | "formula" | "no_id";
+export type SheetOddity = "gone" | "twice" | "status" | "empty" | "other_id" | "changed" | "task" | "cut" | "formula" | "no_id" | "still";
 export interface SheetNote { kind: SheetOddity; /** What stands in Status. */ status?: string; /** What the agent has written. */ text?: string }
 
 export interface AgentSheet {
@@ -107,7 +108,7 @@ interface Work { abort: AbortController; done: Promise<void>; timer?: ReturnType
 
 const digest = (...parts: string[]) => createHash("sha256").update(JSON.stringify(parts)).digest("hex");
 /** A sheet can drop the apostrophe in front, and has only one kind of line break. */
-const plain = (text: string) => text.replace(/\r\n?/g, "\n").replace(/^\s*'/, "").trim();
+const plain = (text: string) => text.replace(/\r\n?/g, "\n").replace(/^[\s']+/, "").trim();
 const CONNECTED = "s.enabled = 1 AND s.secret IS NOT NULL AND s.deployment IS NOT NULL";
 const isOpen = (task: Row | undefined) => task?.state === "waiting" || task?.state === "claimed";
 
@@ -117,6 +118,7 @@ export class AgentSheets {
   private readonly client: SheetClient;
   private readonly work = new Map<string, Work>();
   private running = false;
+  private readonly closing = new AbortController();
 
   constructor(
     private readonly db: OneDb, private readonly inbox: AgentInbox,
@@ -142,6 +144,7 @@ export class AgentSheets {
 
   async close(): Promise<void> {
     this.running = false;
+    this.closing.abort();
     await Promise.all([...this.work.keys()].map((agent) => this.stop(agent)));
   }
 
@@ -169,10 +172,22 @@ export class AgentSheets {
 
   /** What the user should know about the rows of this task. */
   notes(taskId: string): SheetNote[] {
-    return this.db.sqlite.prepare("SELECT odd, odd_status, odd_text, no_id FROM inbox_sheet_rows WHERE task_id = ? AND (odd IS NOT NULL OR no_id = 1) ORDER BY number").all(taskId).flatMap((row): SheetNote[] => [
-      ...(row.no_id === 1 ? [{ kind: "no_id" as const }] : []),
-      ...(row.odd !== null ? [{ kind: row.odd as SheetOddity, ...(row.odd_status !== null && { status: row.odd_status as string }), ...(row.odd_text !== null && { text: row.odd_text as string }) }] : []),
-    ]);
+    const rows = this.db.sqlite.prepare("SELECT * FROM inbox_sheet_rows WHERE task_id = ? ORDER BY number").all(taskId), open = isOpen(this.task(taskId));
+    // Somebody can tidy up the rows of tasks that are over.
+    const shown = (row: Row) => row.odd !== null && !(row.odd === "gone" && !open) && !(row.odd === "twice" && row.answered !== null);
+    return [
+      ...rows.flatMap((row): SheetNote[] => [
+        ...(row.no_id === 1 ? [{ kind: "no_id" as const }] : []),
+        ...(shown(row) ? [{ kind: row.odd as SheetOddity, ...(row.odd_status !== null && { status: row.odd_status as string }), ...(row.odd_text !== null && { text: row.odd_text as string }) }] : []),
+      ]),
+      ...(!open && rows.some(({ sheet, ended, answered, odd }) => sheet !== "" && ended === null && answered === null && (odd === null || odd === "task" || odd === "twice")) ? [{ kind: "still" as const }] : []),
+    ];
+  }
+
+  /** The user has deleted the task in Solum. Its rows are still to be cleared, but nothing that the agent has written is kept. */
+  forgetTask(taskId: string): void {
+    this.db.sqlite.prepare("UPDATE inbox_sheet_rows SET progress = '', odd = NULL, odd_status = NULL, odd_text = NULL, no_id = 0 WHERE task_id = ?").run(taskId);
+    this.db.sqlite.prepare("DELETE FROM inbox_sheet_rows WHERE task_id = ? AND sheet = ''").run(taskId);
   }
 
   /** The secret is in this one answer and nowhere else. Nothing goes to Google yet. */
@@ -203,12 +218,14 @@ export class AgentSheets {
     if (this.db.sqlite.prepare("SELECT 1 FROM inbox_sheets WHERE deployment = ? AND agent_id <> ?").get(deployment, agentId)) throw told(TypeError, "Another agent uses this web app already. Each sheet needs a script of its own.");
     const secret = before.secret === null ? undefined : this.credentials.get(before.secret as string);
     if (secret === undefined) throw told(TypeError, "Solum has no secret for this sheet. Make a new one, and put it into the script properties.");
+    if (!this.allowed()) throw agentsOff();
     await this.off(agentId);
     // Kept also when the check fails, so that the user need not give it again.
     this.db.sqlite.prepare("UPDATE inbox_sheets SET deployment = ? WHERE agent_id = ?").run(deployment, agentId);
     const work = this.workOf(agentId);
-    await this.client.ask(deployment, secret, { do: "hello" }, work.abort.signal).catch((error: Error) => { throw work.abort.signal.aborted ? told(Error, "This was changed in the meantime. Try again.") : error; });
-    const changed = work.abort.signal.aborted || !this.db.sqlite.prepare("UPDATE inbox_sheets SET enabled = 1, looked_at = ? WHERE agent_id = ? AND secret = ? AND deployment = ?").run(this.now(), agentId, before.secret as string, deployment).changes;
+    await this.client.ask({ sheet: before.sheet as string, deployment, secret }, { do: "hello" }, work.abort.signal).catch((error: Error) => { throw work.abort.signal.aborted ? told(Error, "This was changed in the meantime. Try again.") : error; });
+    // An earlier look stays the last one, so that the time in between does not count against the agent.
+    const changed = work.abort.signal.aborted || !this.db.sqlite.prepare("UPDATE inbox_sheets SET enabled = 1, looked_at = COALESCE(looked_at, ?) WHERE agent_id = ? AND secret = ? AND deployment = ?").run(this.now(), agentId, before.secret as string, deployment).changes;
     if (changed) throw told(Error, "This was changed in the meantime. Try again.");
     this.lookSoon(agentId);
   }
@@ -240,15 +257,18 @@ export class AgentSheets {
   async clear(agentId: string): Promise<number> {
     if (!this.finished(agentId).length) return 0;
     if (!this.connection(agentId)) throw told(TypeError, "The sheet is off. Switch it on first.");
+    if (!this.allowed()) throw agentsOff();
     let cleared = 0;
     await this.alone(agentId, async (signal) => {
+      const access = this.access(agentId);
       for (let left = this.finished(agentId); left.length; left = left.slice(MOST_ROWS)) {
-        const ids = left.slice(0, MOST_ROWS), { deployment, secret } = this.access(agentId), { rows } = await this.client.look(deployment, secret, ids, signal);
+        const { rows } = await this.client.look(access, left.slice(0, MOST_ROWS), signal);
         this.still(agentId, signal);
-        for (const id of ids) this.read(this.row(id)!, rows.get(id)!, false);
-        const there = ids.map((id) => rows.get(id)!).filter(({ count }) => count);
-        const done = await this.client.change(deployment, secret, { do: "clear", rows: there.map((seen) => ({ id: seen.id, ...(seen.count === 1 && { was: cells(seen) }) })) }, signal);
-        this.dropRows([...done, ...ids.filter((id) => !rows.get(id)!.count)]);
+        for (const [id, seen] of rows) this.read(this.row(id)!, seen, false, true);
+        // An agent can have gone on with one meanwhile.
+        const over = new Set(this.finished(agentId)), seen = [...rows.values()].filter(({ id }) => over.has(id)), there = seen.filter(({ count }) => count);
+        const done = await this.client.change(access, { do: "clear", rows: there.map((row) => ({ id: row.id, ...(row.count === 1 && { was: cells(row) }) })) }, signal);
+        this.dropRows([...done, ...seen.filter(({ count }) => !count).map(({ id }) => id)]);
         cleared += done.length;
         this.still(agentId, signal);
       }
@@ -263,12 +283,21 @@ export class AgentSheets {
   async leave(agentId: string): Promise<void> {
     const sheet = this.sheet(agentId);
     if (!sheet) return;
+    const signal = AbortSignal.any([AbortSignal.timeout(SHEET_TIMES.leaveMs), this.closing.signal]);
     this.inbox.useSheet(agentId);
-    await this.off(agentId);
-    const rows = this.db.sqlite.prepare("SELECT id FROM inbox_sheet_rows WHERE agent_id = ? AND sheet = ? ORDER BY number DESC").all(agentId, sheet.sheet as string).map(({ id }) => ({ id: id as string }));
+    this.db.sqlite.prepare("UPDATE inbox_sheets SET enabled = 0 WHERE agent_id = ?").run(agentId);
+    // A row that is on its way would come into the sheet after the others have gone.
+    await Promise.race([this.work.get(agentId)?.done, new Promise((resolve) => { signal.addEventListener("abort", resolve, { once: true }); })]);
+    await this.stop(agentId);
+    const rows = this.db.sqlite.prepare("SELECT id FROM inbox_sheet_rows WHERE agent_id = ? AND sheet = ? ORDER BY number DESC").all(agentId, sheet.sheet as string).map(({ id }) => id as string);
     try {
-      const secret = sheet.secret === null ? undefined : this.credentials.get(sheet.secret as string), signal = AbortSignal.timeout(SHEET_TIMES.leaveMs);
-      if (secret !== undefined && sheet.deployment !== null) for (let from = 0; from < rows.length; from += MOST_ROWS) this.dropRows(await this.client.change(sheet.deployment as string, secret, { do: "clear", rows: rows.slice(from, from + MOST_ROWS) }, signal));
+      const secret = sheet.secret === null ? undefined : this.credentials.get(sheet.secret as string);
+      if (secret !== undefined && sheet.deployment !== null) for (let from = 0; from < rows.length; from += MOST_ROWS) {
+        const access = { sheet: sheet.sheet as string, deployment: sheet.deployment as string, secret }, ids = rows.slice(from, from + MOST_ROWS);
+        // An answer that Solum has not seen yet would go too.
+        for (const [id, seen] of (await this.client.look(access, ids, signal)).rows) this.read(this.row(id)!, seen, false, true);
+        this.dropRows(await this.client.change(access, { do: "clear", rows: ids.map((id) => ({ id })) }, signal));
+      }
     } catch { /* The user sees what is left. */ }
     await this.stop(agentId);
     this.db.sqlite.prepare("DELETE FROM inbox_sheets WHERE agent_id = ?").run(agentId);
@@ -291,7 +320,7 @@ export class AgentSheets {
     return this.db.sqlite.prepare(`SELECT * FROM inbox_sheets s WHERE agent_id = ? AND ${CONNECTED}`).get(agentId);
   }
 
-  private access(agentId: string): { sheet: string; deployment: string; secret: string } {
+  private access(agentId: string): SheetAccess {
     const { sheet, deployment, secret: name } = this.connection(agentId)!, work = this.workOf(agentId);
     const secret = work.secret ??= this.credentials.get(name as string);
     if (secret === undefined) throw told(TypeError, "Solum has no secret for this sheet. Make a new one, and put it into the script properties.");
@@ -388,19 +417,19 @@ export class AgentSheets {
 
   /** Looks first and writes then, so that nothing of the agent is lost. Says when to look again, if at all. */
   private async sync(agentId: string, signal: AbortSignal): Promise<number | undefined> {
-    const { sqlite } = this.db, { sheet, deployment, secret } = this.access(agentId);
+    const { sqlite } = this.db, access = this.access(agentId), { sheet } = access;
     // What has ended by now ends first.
     const waits = this.inbox.count(agentId) > 0, watched = this.watched(agentId, sheet);
     if (!waits && !watched.length) return undefined;
-    const { rows, waiting } = await this.client.look(deployment, secret, watched, signal);
+    const { rows, waiting } = await this.client.look(access, watched, signal);
     this.still(agentId, signal);
     const away = this.now() - (this.sheet(agentId)!.looked_at as number) > SHEET_TIMES.awayMs;
     for (const id of watched) this.read(this.row(id)!, rows.get(id)!, away);
-    sqlite.prepare("UPDATE inbox_sheets SET looked_at = ?, strangers = ? WHERE agent_id = ?").run(this.now(), waiting.filter((id) => !this.row(id)).length, agentId);
+    sqlite.prepare("UPDATE inbox_sheets SET looked_at = ?, strangers = ? WHERE agent_id = ?").run(this.now(), waiting.filter((id) => this.row(id)?.sheet !== sheet).length, agentId);
 
-    const marks = watched.flatMap((id) => { const status = this.ending(id, rows.get(id)!); return status ? [{ id, status, was: cells(rows.get(id)!) }] : []; });
+    const marks = watched.flatMap((id) => { const status = this.ending(id, rows.get(id)!); return status ? [{ id, status, ...(rows.get(id)!.count === 1 && { was: cells(rows.get(id)!) }) }] : []; });
     if (marks.length) {
-      const done = new Set(await this.client.change(deployment, secret, { do: "mark", marks }, signal));
+      const done = new Set(await this.client.change(access, { do: "mark", marks }, signal));
       for (const { id, status } of marks) if (done.has(id)) sqlite.prepare("UPDATE inbox_sheet_rows SET ended = ? WHERE id = ?").run(status, id);
       this.still(agentId, signal);
     }
@@ -410,7 +439,7 @@ export class AgentSheets {
       const sent = puts.map(({ id }) => this.row(id)!.sent_id as string);
       let done: string[];
       try {
-        done = await this.client.change(deployment, secret, { do: "put", rows: puts }, signal);
+        done = await this.client.change(access, { do: "put", rows: puts }, signal);
       } catch (error) {
         // It can have got there all the same. The next look shows that.
         for (const id of sent) this.sent.end(id, signal.aborted ? "stopped" : "error");
@@ -423,11 +452,11 @@ export class AgentSheets {
     return agent && agent.waiting + agent.claimed ? SHEET_TIMES.lookMs : this.watched(agentId, sheet).length ? SHEET_TIMES.restMs : undefined;
   }
 
-  /** The rows of open tasks, those that Solum still has to end, and those of the last day. The oldest first, because an old answer can spare a new try. */
+  /** The rows of open tasks, those that Solum still has to end, and those of tasks that ended in the last day. The oldest first, because an old answer can spare a new try. */
   private watched(agentId: string, sheet: string): string[] {
     return this.db.sqlite.prepare(`SELECT id FROM (SELECT r.id, r.number FROM inbox_sheet_rows r LEFT JOIN inbox_tasks t ON t.id = r.task_id WHERE r.agent_id = ? AND r.sheet = ? AND (t.state IN ('waiting', 'claimed')
-      OR r.made_at > ? AND (r.ended IS NULL AND r.answered IS NULL AND r.odd IS NOT 'gone' OR t.finished_at > ?)) ORDER BY t.state IN ('waiting', 'claimed') DESC, r.number DESC LIMIT ?) ORDER BY number`)
-      .all(agentId, sheet, this.now() - INBOX_LIMITS.waitMs - DAY, this.now() - SHEET_TIMES.watchMs, MOST_ROWS).map(({ id }) => id as string);
+      OR t.finished_at > ? OR r.made_at > ? AND r.ended IS NULL AND r.answered IS NULL AND r.odd IS NOT 'gone') ORDER BY t.state IN ('waiting', 'claimed') DESC, r.ended IS NULL AND r.answered IS NULL DESC, r.number DESC LIMIT ?) ORDER BY number`)
+      .all(agentId, sheet, this.now() - SHEET_TIMES.watchMs, this.now() - INBOX_LIMITS.waitMs - DAY, MOST_ROWS).map(({ id }) => id as string);
   }
 
   /** Whether the task has no newer row. */
@@ -441,11 +470,16 @@ export class AgentSheets {
     this.sent.end(row.sent_id as string, "ok");
   }
 
-  /** Takes what the agent may have written there now. Anything else is only noted. */
-  private read(row: Row, seen: SeenRow, away: boolean): void {
+  /** Takes what the agent may have written there now. Anything else is only noted. `last`: the row is about to be cleared. */
+  private read(row: Row, seen: SeenRow, away: boolean, last = false): void {
     const id = row.id as string, agentId = row.agent_id as string, task = this.task(row.task_id);
     const note = (odd: SheetOddity | null, status?: string, text?: string) => { this.db.sqlite.prepare("UPDATE inbox_sheet_rows SET odd = ?, odd_status = ?, odd_text = ? WHERE id = ?").run(odd, status ?? null, text?.trim() || null, id); };
-    if (!seen.count) { if (row.there === 1) note("gone"); return; }
+    if (!seen.count) {
+      if (row.there === 1) note("gone");
+      // It never got there, and nobody needs it any more.
+      else if (!isOpen(task)) this.dropRows([id]);
+      return;
+    }
     this.isThere(row);
     if (seen.count > 1) { note("twice"); return; }
     if (!task) return;
@@ -459,44 +493,51 @@ export class AgentSheets {
       return;
     }
     // An agent can write one cell after the other. What does not look finished has to be the same twice.
-    const now = digest(status, progress, answer, answerId), twice = row.unsure === now;
+    const now = digest(status, progress, answer, answerId), twice = last || row.unsure === now;
     this.db.sqlite.prepare("UPDATE inbox_sheet_rows SET unsure = ? WHERE id = ?").run(now, id);
 
     if (status === "waiting" || status === "working") {
       note(altered ? "task" : null);
       if (status === "waiting" || !this.isLatest(row) || !isOpen(task) && task.reason !== "leases" && task.reason !== "not_picked_up") return;
-      const began = !this.db.sqlite.prepare("SELECT 1 FROM inbox_claims WHERE id = ?").get(id), says = progress.trim() !== "" && progress !== row.progress;
+      const began = !this.db.sqlite.prepare("SELECT 1 FROM inbox_claims WHERE id = ?").get(id), text = progress.slice(0, INBOX_LIMITS.note), says = text.trim() !== "" && digest(progress) !== row.progress;
       this.inbox.take(agentId, task.id as string, id, row.sent_id as string);
       if (says || away) this.inbox.hold(id);
       if (says) {
-        try { this.inbox.progress(agentId, { claim: id, text: progress.slice(0, INBOX_LIMITS.note) }); } catch (error) { if (!(error instanceof InboxRefusal)) throw error; }
-        this.db.sqlite.prepare("UPDATE inbox_sheet_rows SET progress = ? WHERE id = ?").run(progress, id);
+        try { this.inbox.progress(agentId, { claim: id, text }); } catch (error) { if (!(error instanceof InboxRefusal)) throw error; }
+        this.db.sqlite.prepare("UPDATE inbox_sheet_rows SET progress = ? WHERE id = ?").run(digest(progress), id);
       }
       if (began || says) this.inbox.seen(agentId, "sheet");
     } else if (status === "done" || status === "failed") {
       if (answerId && answerId !== id) { if (twice) note("other_id", seen.status, answer); return; }
-      if (!answer.trim()) { if (twice) note("empty", seen.status, progress); return; }
+      const text = answer.slice(0, INBOX_LIMITS.answer);
+      if (!text.trim()) { if (twice) note("empty", seen.status, progress); return; }
       if (!answerId && !twice) return;
       this.inbox.take(agentId, task.id as string, id, row.sent_id as string);
       // One that comes too late is refused, and kept for the user.
-      try { this.inbox.reply(agentId, { claim: id, text: answer.slice(0, INBOX_LIMITS.answer), status }); } catch (error) { if (!(error instanceof InboxRefusal)) throw error; }
+      try { this.inbox.reply(agentId, { claim: id, text, status }); } catch (error) { if (!(error instanceof InboxRefusal)) throw error; }
       this.db.sqlite.prepare("UPDATE inbox_sheet_rows SET answered = ?, no_id = ? WHERE id = ?").run(digest(status, answer), Number(!answerId), id);
       note(seen.formula ? "formula" : answer.length > INBOX_LIMITS.answer ? "cut" : altered ? "task" : null);
       this.inbox.seen(agentId, "sheet");
-    } else if (!isOpen(task) || !this.isLatest(row)) {
+    } else if (status === "stopped" && this.due(row) || ["cancelled", "cleared"].includes(status) && (!isOpen(task) || !this.isLatest(row))) {
       // Solum's own words, whose confirmation was lost.
-      if (status === "cancelled" || status === "stopped") this.db.sqlite.prepare("UPDATE inbox_sheet_rows SET ended = ? WHERE id = ?").run(status, id);
-      else if (status === "cleared") this.dropRows([id]);
-      else if (twice) note("status", seen.status, answer.trim() || progress);
+      if (status === "cleared") this.dropRows([id]);
+      else this.db.sqlite.prepare("UPDATE inbox_sheet_rows SET ended = ? WHERE id = ?").run(status, id);
     } else if (twice) note("status", seen.status, answer.trim() || progress);
+  }
+
+  /** What a row has to say that no agent may take or go on with any more. */
+  private due(row: Row): "stopped" | "cancelled" | undefined {
+    const task = this.task(row.task_id);
+    if (!isOpen(task)) return "cancelled";
+    return !this.isLatest(row) || task!.state === "waiting" && task!.claim_id === row.id ? "stopped" : undefined;
   }
 
   /** What Solum has to write into Status, so that the agent stops. */
   private ending(id: string, seen: SeenRow): "stopped" | "cancelled" | undefined {
-    const row = this.row(id), task = row && this.task(row.task_id);
-    if (!row || seen.count !== 1 || !["waiting", "working"].includes(seen.status.trim().toLowerCase())) return undefined;
-    if (!isOpen(task)) return "cancelled";
-    return !this.isLatest(row) || task!.state === "waiting" && task!.claim_id === id ? "stopped" : undefined;
+    const row = this.row(id), due = row && this.due(row);
+    // Of one that is there more than once, nobody knows which one the agent has. So it is only taken back as a whole, and once.
+    if (seen.count > 1) return due === "cancelled" && row!.ended === null ? due : undefined;
+    return seen.count && ["waiting", "working"].includes(seen.status.trim().toLowerCase()) ? due : undefined;
   }
 
   /** Tasks that need a row, each written down as sent before it is. One whose row somebody has removed gets no other. */
@@ -514,9 +555,12 @@ export class AgentSheets {
   }
 }
 
+const agentsOff = () => told(TypeError, "The MCP server is off in Settings, under Connections. That shuts out every agent, also here.");
 const cells = ({ status, progress, answer }: SeenCells): SeenCells => ({ status, progress, answer });
 
 /** In a database that a restore has put in place. Solum writes nothing into a sheet until the user has made a new secret for it. */
 export function closeRestoredSheets(sqlite: DatabaseSync): void {
-  if (sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'inbox_sheets'").get()) sqlite.exec("UPDATE inbox_sheets SET enabled = 0, secret = NULL, restored = 1");
+  if (!sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'inbox_sheets'").get()) return;
+  // The IDs go into the script that the user copies, and into an address. A backup can be from somebody else.
+  sqlite.exec("DELETE FROM inbox_sheets WHERE sheet GLOB '*[^A-Za-z0-9_-]*' OR deployment GLOB '*[^A-Za-z0-9_-]*'; UPDATE inbox_sheets SET enabled = 0, secret = NULL, restored = 1");
 }

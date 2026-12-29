@@ -73,13 +73,15 @@ export class FakeSheet {
 export interface FakeRequest { do: string; [name: string]: unknown }
 
 export class FakeGoogle {
-  /** What each web app has got, without the secret. */
+  /** What each web app has got, without the secret and the sheet. */
   requests: FakeRequest[] = [];
   /** Everything that came to the address of the answers. */
   fetched: { method: string; headers: http.IncomingHttpHeaders; url: string }[] = [];
   secrets: Record<string, string> = {};
   /** How the next requests go wrong, one after the other. "lost": the script ran, but nobody hears of it. */
   faults: ("page" | "missing" | "sign_in" | "elsewhere" | "lost" | "lost_answer" | "slow" | "junk" | "huge" | "error" | "busy" | null)[] = [];
+  /** Before the script runs, also when Solum no longer waits for it. */
+  before?: (request: FakeRequest) => unknown;
   /** After the script has run, and before Solum gets the answer. */
   between?: (request: FakeRequest) => unknown;
   private readonly apps = new Map<string, { script: string; sheet: FakeSheet; id: string }>();
@@ -135,8 +137,9 @@ export class FakeGoogle {
     if (fault === "sign_in") return to("https://accounts.google.com/ServiceLogin?continue=x");
     if (fault === "elsewhere") return to("https://evil.example/macros/echo?user_content_key=x");
     if (fault === "slow") return;
-    const { secret: _, ...request } = JSON.parse(body) as FakeRequest;
+    const { secret: _, sheet: __, ...request } = JSON.parse(body) as FakeRequest;
     this.requests.push(request);
+    await this.before?.(request);
     this.busy = fault === "busy";
     let answer: string;
     try { answer = this.run(deployment, body); } finally { this.busy = false; }
