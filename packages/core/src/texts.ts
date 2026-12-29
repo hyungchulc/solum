@@ -495,6 +495,8 @@ export const ERROR_TEXTS = [
   "It used something else than a search of the web, so its answer was thrown away.",
   "This model cannot search the web here. Choose Claude or Codex, or switch the search off.",
   "A search of the web leaves this computer. Switch it off, or allow other models.",
+  "Looking up on the web is blocked in Settings, so nothing was sent.",
+  "Using your tools in chat is blocked in Settings, so nothing was sent.",
   "This is not a picture or a recording that Solum knows.",
   "Solum needs {path} for the import, but something else is there. Move it away and try again.",
   "Solum could not remove the copy without encryption that it made in {path} for this import. It tries again when it starts the next time.",

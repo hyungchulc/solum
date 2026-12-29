@@ -210,7 +210,7 @@ describe('Settings window integration',()=>{
 
     it('ignores a choice that an earlier version stored, and leaves the default to solumd',async()=>{
       localStorage.setItem('solum.model','codex');await open()
-      expect(shown()).toBe('Workspace default: solum-local');expect(await send()).toBeUndefined()
+      expect(shown()).toBe('Workspace default: Local search');expect(await send()).toBeUndefined()
     })
     it('sends a choice for this chat only, and stores it nowhere',async()=>{
       await open();select('Chat model','codex')

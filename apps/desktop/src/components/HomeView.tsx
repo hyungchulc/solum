@@ -9,7 +9,7 @@ import { useApi } from '../workspace'
 import { insteadText } from '../limits'
 import { Disclosure, Mark, errorMessage, type ViewProps } from './ui'
 import { useUploads } from './uploads'
-import { ModelPicker, OnDeviceSwitch } from './ModelPicker'
+import { ModelPicker } from './ModelPicker'
 import { DashboardPicker } from './Dashboard'
 import { chatOrigins } from './ChatImport'
 import { ConversationList } from './ConversationList'
@@ -56,17 +56,14 @@ export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,i
     if(busy) return
     writeChatDraft(draftKey,draft)
   },[draftKey,draft,busy])
-  const [onDevice,setOnDevice]=useState(false)
-  // The model that may search the web in this chat. It ends with the chat, the model and the switch, and coming back is no new yes.
-  const [webFor,setWebFor]=useState<string>()
-  const model=picked||defaultModel, canSearch=!onDevice&&WEB_MODELS.includes(model), web=canSearch&&webFor===model
-  // The same for the tools of the user, which only exist when some are switched on.
-  const mine=useMyTools('chat',visible), hasTools=!!mine.names.length, toolTerms=JSON.stringify([model,mine.grant]), [toolsFor,setToolsFor]=useState<string>()
-  const canUseTools=!onDevice&&hasTools&&model!=='solum-local', tools=canUseTools&&toolsFor===toolTerms
-  // Other tools need another yes, also when these come back.
-  useEffect(()=>setToolsFor(undefined),[mine.grant])
-  const forbid=()=>{ setWebFor(undefined);setToolsFor(undefined) }
-  useEffect(forbid,[api,model,onDevice])
+  const privacy=data.settings?.privacy
+  const [keptHere,setKeptHere]=useState(false)
+  const onDevice=!!privacy?.chatOnDevice||keptHere
+  const model=picked||defaultModel
+  const canSearch=!onDevice&&privacy?.allowWebSearch!==false&&(WEB_MODELS.includes(model)||model==='auto'), web=canSearch
+  // Tools that are switched on are used unless Settings block them. Each call still waits for a yes.
+  const mine=useMyTools('chat',visible), hasTools=!!mine.names.length
+  const canUseTools=!onDevice&&privacy?.allowChatTools!==false&&hasTools&&model!=='solum-local', tools=canUseTools
   /** The call that waits, and what ends the waiting. */
   const [asking,setAsking]=useState<{call:ToolCall; decide:(approved?:boolean)=>void}>()
   const waitingCall=useRef(asking);waitingCall.current=asking
@@ -138,7 +135,7 @@ export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,i
   /** What the user has typed or attached stays, here and in open. */
   function startNew() {
     wish.current++;setOpening(undefined)
-    setMessages([]);setQueue([]);setConversation(undefined);forbid();setError('');selectModel('');composer.current?.focus()
+    setMessages([]);setQueue([]);setConversation(undefined);setKeptHere(false);setError('');selectModel('');composer.current?.focus()
   }
   /** With the model and the switch that were used in it last. */
   async function open(id:string) {
@@ -153,11 +150,10 @@ export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,i
     }
     if(wish.current!==mine) return
     setOpening(undefined)
-    setConversation(result.conversation);forbid()
+    setConversation(result.conversation)
     show(result)
-    // What waits in the field was written for this computer only, so opening a chat never loosens that.
-    const keep=waiting.current
-    setOnDevice(on=>result.conversation.onDevice||(on&&keep));selectModel(result.conversation.modelId??'')
+    // A chat that was kept on this computer stays there. Opening it never sends the next message out.
+    setKeptHere(result.conversation.onDevice);selectModel(result.conversation.modelId==='solum-local'?'':result.conversation.modelId??'')
   }
   function show(result:Awaited<ReturnType<typeof api.conversation>>) {
     setQueue(result.queue??[])
@@ -200,13 +196,12 @@ export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,i
       if(conversation) void look(conversation.id)
     }
   }
-  /** Off wins: what waits in this chat does not leave this computer after that. */
-  function stayHere(on:boolean) {
-    setOnDevice(on)
-    if(!on||!queued) return
+  /** What waits in this chat does not leave this computer once Settings keep chat here. */
+  useEffect(()=>{
+    if(!privacy?.chatOnDevice||!queued) return
     const mine=wish.current
     void api.holdChat(queued).then(result=>{ if(wish.current===mine) setQueue(result.queue) },e=>setError(errorMessage(e)))
-  }
+  },[api,privacy?.chatOnDevice,queued])
   useEffect(()=>{
     if(!intent) return
     // The same as for the buttons: not while an answer or a file is on its way.
@@ -291,14 +286,12 @@ export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,i
             }}/>
             <button type="button" className="btn !px-2" disabled={busy||!!uploads.pending} title={t('Attach files or drop a folder')} aria-label={t('Attach files')} onClick={()=>fileInput.current?.click()}><Paperclip/></button>
             <ModelPicker models={data.models} label={t('Chat model')} picked={picked} defaultModel={defaultModel} disabled={busy||!!opening} onChange={selectModel}/>
-            <OnDeviceSwitch checked={onDevice} disabled={busy||!!opening} onChange={stayHere}/>
-            <label className="flex items-center gap-2 text-xs" title={canSearch?undefined:t('Only Claude and Codex can search the web here.')}><input type="checkbox" checked={web} disabled={busy||!!opening||!canSearch} onChange={e=>setWebFor(e.target.checked?model:undefined)}/>{t('Look it up on the web')}</label>
-            <label className="flex items-center gap-2 text-xs" title={hasTools?undefined:t('Add an MCP server under Connections and switch a tool on first.')}><input type="checkbox" checked={tools} disabled={busy||!!opening||!canUseTools} onChange={e=>setToolsFor(e.target.checked?toolTerms:undefined)}/>{t('Use my tools')}</label>
             <button className="send" disabled={locked||!draft.trim()} aria-label={t('Send message')}><ArrowUp/></button>
           </div>
         </form>
         {!empty&&<p className="muted text-xs mt-2">{t(alone?'Solum Local looks only at your message, not at the chat before it.':withheld?'Earlier messages of this chat go along with yours, except the ones that you kept on this computer.':'Earlier messages of this chat go along with yours.')}</p>}
-        {web&&<p className="muted text-xs mt-2">{t('{model} searches the web with what you write in this chat. Your notes, files and earlier answers are not part of the search.',{model:modelName(model)})}</p>}
+        {onDevice&&<p className="muted text-xs mt-2">{t('This chat stays on this computer.')}</p>}
+        {web&&<p className="muted text-xs mt-2">{t('{model} searches the web with what you write in this chat. Your notes, files and earlier answers are not part of the search.',{model:model==='auto'?t('Auto'):modelName(model)})}</p>}
         {tools&&<p className="muted text-xs mt-2">{t('{model} chooses tools from what you write in this chat. Your notes, files and earlier answers are not part of it, but what a tool answers is.',{model:modelName(model)})} <span className="break-words">{mine.names.join(' · ')}</span></p>}
         {(error||uploads.error)&&<p role="alert">{error||uploads.error}</p>}
         {empty&&<div className="prompts">

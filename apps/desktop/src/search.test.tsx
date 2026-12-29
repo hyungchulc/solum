@@ -78,7 +78,8 @@ describe('Search',()=>{
     fireEvent.click(button('A page'));expect(screen.getByRole('dialog',{name:'Edit record'})).toBeTruthy()
   })
   it('says where the records go before asking',async()=>{
-    await open();expect(screen.getByText(/Solum Local only finds records/)).toBeTruthy()
+    await open();expect(screen.getByText(/Local search only finds records/)).toBeTruthy()
+    expect(screen.queryByRole('option',{name:/Solum Local/})).toBeNull()
     const pick=(value:string)=>fireEvent.change(screen.getByRole('combobox',{name:'Model for answers'}),{target:{value}})
     pick('claude');expect(screen.getByText(/Claude gets your question and the text/)).toBeTruthy()
     pick('auto');expect(screen.getByText(/the model that Auto picks gets/)).toBeTruthy()

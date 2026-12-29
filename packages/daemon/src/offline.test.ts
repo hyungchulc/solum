@@ -40,11 +40,14 @@ beforeEach(async () => {
     const fs = require("node:fs"), input = fs.readFileSync(0, "utf8"), problem = fs.readFileSync(${JSON.stringify(join(dir, "connection"))}, "utf8");
     fs.appendFileSync(${JSON.stringify(join(dir, "tried"))}, "x");
     if (!problem) fs.appendFileSync(${JSON.stringify(join(dir, "got"))}, JSON.stringify(input.split("\\n").findLast((line) => line && !line.startsWith("["))) + "\\n");
+    if (!problem && (process.argv.includes("WebSearch") || process.argv.includes('web_search="live"'))) { console.log(${command === "claude" ? "JSON.stringify({ type: 'result', is_error: false, result: JSON.stringify({ answer: '', pages: [] }) })" : "[{ type: 'item.completed', item: { type: 'agent_message', text: JSON.stringify({ answer: '', pages: [] }) } }, { type: 'turn.completed' }].map((e) => JSON.stringify(e)).join('\\n')"}); return; }
     console.log(${command === "claude" ? "JSON.stringify({ type: 'result', is_error: !!problem, result: problem || 'Answer' })"
       : "problem ? JSON.stringify({ type: 'turn.failed', error: { message: problem } }) : [{ type: 'item.completed', item: { type: 'agent_message', text: 'Answer' } }, { type: 'turn.completed' }].map((e) => JSON.stringify(e)).join('\\n')"});`);
   program("ollama", "");
   connection("off");
   await start();
+  // These tests are about the chat itself. A lookup on the web leaves no proof that nobody got it, so it is switched off here.
+  await call("PATCH", "/api/settings", { privacy: { allowWebSearch: false } });
 });
 afterEach(async () => {
   await stop();
@@ -236,7 +239,9 @@ it("lets a model on this computer answer when the user wants that, and says whic
   expect(data).toMatchObject({ reply: "Here", modelUsed: "ollama/small", routing: { reason: "Solum could not reach the service, so a model on this computer answered, as you chose in Settings.", skipped: [{ model: "claude", reason: REACH }] } });
   // The chat goes on with the model that the user picked.
   expect(await read(data.conversation.id)).toMatchObject({ conversation: { modelId: "claude", onDevice: false }, turns: [{ modelUsed: "ollama/small", onDevice: false }], queue: [] });
+  await call("PATCH", "/api/settings", { privacy: { allowWebSearch: true } });
   expect((await say("Look", { web: "claude" })).data.routing.reason).toContain("without the web and without your tools");
+  await call("PATCH", "/api/settings", { privacy: { allowWebSearch: false } });
   await choose("local", { taskOverrides: { local_private: "ollama/small" } });
   asked = [];
   await say("Hi");
@@ -263,21 +268,34 @@ it("does not let a message with tools wait, because the user has to be there", a
     }`);
   const asks = { "X-Solum-Request": "1" };
   const { data: { server: { id, tools: [find] } } } = await call("POST", "/api/mcp/servers", { name: "Files", command: `"${process.execPath}" "${join(dir, "server.mjs")}"` }, asks);
-  await call("PATCH", `/api/mcp/servers/${id}`, { tool: "find", digest: find.digest, mode: "ask" });
   const extra = async () => ({ tools: "claude", toolsGrant: (await call("GET", "/api/mcp/servers")).data.grants.chat });
+  // Tools that are on are used for the next message, and a message that may use them does not wait.
+  await call("PATCH", `/api/mcp/servers/${id}`, { tool: "find", digest: find.digest, mode: "ask" });
   expect((await say("Find it", await extra())).data.error).toBe(REACH + " It does not wait for a connection, because you decide about the calls of your tools while they are made.");
+  await call("PATCH", `/api/mcp/servers/${id}`, { tool: "find", digest: find.digest, mode: "off" });
   const waits = (await say("First")).data.conversation.id;
+  await call("PATCH", `/api/mcp/servers/${id}`, { tool: "find", digest: find.digest, mode: "ask" });
   expect((await say("Find it", { ...await extra(), conversationId: waits })).status).toBe(409);
   await choose("local");
   local = [{ name: "small", says: "Here" }];
   expect((await say("Find it", await extra())).data).toMatchObject({ reply: "Here", routing: { reason: expect.stringContaining("without your tools") } });
 });
 
+it("does not let a chat wait when looking up on the web left no proof that nobody got it", async () => {
+  await call("PATCH", "/api/settings", { privacy: { allowWebSearch: true } });
+  await choose("wait");
+  expect((await say("Hi")).data.error).toBe(REACH + UNSURE);
+  expect([(await call("GET", "/api/conversations")).data.conversations, ctx.db.sqlite.prepare("SELECT count(*) AS n FROM chat_queue").get()!.n]).toEqual([[], 0]);
+});
+
 it("searches the web once at most for a message that waited", async () => {
+  await call("PATCH", "/api/settings", { privacy: { allowWebSearch: true } });
   await choose("wait");
   // A search leaves no proof that nobody got it, so it does not wait for a connection. It can still go behind a message that does.
   expect((await say("Look it up", { web: "claude" })).data.error).toBe(REACH + UNSURE);
+  await call("PATCH", "/api/settings", { privacy: { allowWebSearch: false } });
   const { conversation: { id }, queued } = (await say("First")).data;
+  await call("PATCH", "/api/settings", { privacy: { allowWebSearch: true } });
   await say("Look it up", { web: "claude", conversationId: id });
   await call("DELETE", `/api/chat/queue/${queued.id}`);
   // The search works, and then the connection is gone.

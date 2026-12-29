@@ -45,6 +45,7 @@ const grants = async () => (await call("GET", "/api/mcp/servers")).data.grants a
 function installClaude() {
   writeFileSync(join(dir, "claude"), `#!${process.execPath}
     const input = require("node:fs").readFileSync(0, "utf8"), plans = input.includes("The tools, as JSON"), used = input.includes("The calls until now");
+    if (process.argv.includes("WebSearch")) { console.log(JSON.stringify({ type: "result", is_error: false, result: JSON.stringify({ answer: "", pages: [] }) })); return; }
     console.log(JSON.stringify({ type: "result", is_error: false, result: plans ? used ? '{"done":true}' : '{"call":{"tool":"s1.send","input":{"to":"Kim"}}}' : "All done: " + input.includes("Sent.") }));`);
   chmodSync(join(dir, "claude"), 0o755);
 }
@@ -157,13 +158,13 @@ it("shows the app what has left, keeps the words only on demand, and lets nobody
   const sent = async (query = "") => (await call("GET", `/api/sent${query}`)).data as { entries: { id: string; usedFor: string; name: string; status: string; parts: object[]; hasText: boolean }[]; names: string[]; next?: number };
   expect((await ask()).data.reply).toBe("All done: true");
   const { entries, names } = await sent();
-  expect(entries.map(({ usedFor, name, status }) => [usedFor, name, status]).reverse()).toEqual([["tool_choice", "claude", "ok"], ["tool", "Mail: send", "ok"], ["tool_choice", "claude", "ok"], ["chat", "claude", "ok"]]);
+  expect(entries.map(({ usedFor, name, status }) => [usedFor, name, status]).reverse()).toEqual([["tool_choice", "claude", "ok"], ["tool", "Mail: send", "ok"], ["tool_choice", "claude", "ok"], ["web_search", "claude", "ok"], ["chat", "claude", "ok"]]);
   expect(entries[0]!.parts).toEqual([{ kind: "message" }, { kind: "tool_answers", names: ["Mail: send"] }]);
   expect([names, entries.some(({ hasText }) => hasText), JSON.stringify(entries)]).toEqual([["Mail: send", "claude"], false, expect.not.stringContaining("Kim")]);
 
   const two = await sent("?limit=2"); expect(two.entries).toHaveLength(2);
-  expect((await sent(`?limit=2&before=${two.next}`)).entries.map(({ id }) => id)).toEqual(entries.slice(2).map(({ id }) => id));
-  expect([(await sent("?usedFor=tool")).entries.length, (await sent("?name=claude&left=true")).entries.length, (await sent("?since=2999-01-01")).entries.length]).toEqual([1, 3, 0]);
+  expect((await sent(`?limit=2&before=${two.next}`)).entries.map(({ id }) => id)).toEqual(entries.slice(2, 4).map(({ id }) => id));
+  expect([(await sent("?usedFor=tool")).entries.length, (await sent("?name=claude&left=true")).entries.length, (await sent("?since=2999-01-01")).entries.length]).toEqual([1, 4, 0]);
   for (const wrong of ["?usedFor=x", "?since=x", "?before=x", "?left=x"]) expect((await call("GET", `/api/sent${wrong}`)).status, wrong).toBe(400);
 
   await call("PATCH", "/api/settings", { privacy: { keepSentText: true } }); await ask();
@@ -178,5 +179,5 @@ it("shows the app what has left, keeps the words only on demand, and lets nobody
 
   const offered = await call("POST", "/mcp", { jsonrpc: "2.0", id: 1, method: "tools/list" });
   expect(offered.data.result.tools.length).toBeGreaterThan(5); expect(JSON.stringify(offered.data)).not.toMatch(/sent_requests|keepSentText/);
-  expect((await call("DELETE", "/api/sent")).data).toEqual({ removed: 8 }); expect((await sent()).entries).toEqual([]);
+  expect((await call("DELETE", "/api/sent")).data).toEqual({ removed: 10 }); expect((await sent()).entries).toEqual([]);
 });

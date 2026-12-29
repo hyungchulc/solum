@@ -6,7 +6,7 @@ import { shownKeys, type ShortcutId } from '../shortcuts'
 const tips = [
   { text: 'Press {keys} to go to any view, chat, record or page, and to run commands.', keys: 'palette' },
   { text: 'Press {keys} from any view to write down a note or a task.', keys: 'quickCapture' },
-  { text: 'Solum Local answers without any setup. How to ask Claude, Codex or a model in Ollama is in Help, under “Connect a model”.' },
+  { text: 'Without a model, Solum looks through your notes on this computer. How to ask Claude, Codex or a model in Ollama is in Help, under “Connect a model”.' },
   { text: 'The question mark at the top explains the view that you are in. Press {keys} for all keyboard shortcuts.', keys: 'help' },
 ] as const satisfies readonly { text: MessageKey; keys?: ShortcutId }[]
 

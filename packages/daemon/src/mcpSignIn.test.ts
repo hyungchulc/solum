@@ -73,6 +73,7 @@ async function signedIn() {
 it("signs in for a tool of the chat, and no token gets to the app, the log, a backup or a model", async () => {
   writeFileSync(join(dir, "claude"), `#!${process.execPath}
     const fs = require("node:fs"), input = fs.readFileSync(0, "utf8"), plans = input.includes("The tools, as JSON"), used = input.includes("The calls until now");
+    if (process.argv.includes("WebSearch")) { console.log(JSON.stringify({ type: "result", is_error: false, result: JSON.stringify({ answer: "", pages: [] }) })); return; }
     fs.appendFileSync(${JSON.stringify(join(dir, "seen"))}, input);
     console.log(JSON.stringify({ type: "result", is_error: false, result: plans ? used ? '{"done":true}' : '{"call":{"tool":"s1.send","input":{"to":"Kim"}}}' : "All done: " + input.includes("Sent.") }));`);
   chmodSync(join(dir, "claude"), 0o755);

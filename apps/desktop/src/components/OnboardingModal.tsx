@@ -44,8 +44,8 @@ export function OnboardingModal({data,refresh,defaultModel,close}:ViewProps & {
       </label>
     </div>}
     {step===1 && <div className="space-y-2">
-      <p className="muted">{t('Choose the default model of this workspace. Solum Local works offline.')}</p>
-      {data.models.map(m=><label key={m.id} className="flex items-center gap-3 py-2 border-b">
+      <p className="muted">{t('Choose the default model of this workspace. Without one, Solum looks through your notes on this computer.')}</p>
+      {data.models.filter(m=>m.id!=='solum-local').map(m=><label key={m.id} className="flex items-center gap-3 py-2 border-b">
         <input type="radio" name="model" className="accent-accent" checked={model===m.id} disabled={!m.available} onChange={()=>setModel(m.id)}/>
         <span>{m.name}<span className="block muted">{said(m.note,NOTE_TEXTS,locale)}</span></span>
         <span className="ml-auto"><StatusPill tone={m.available?'success':'neutral'}>{t(m.available?'Available':'Unavailable')}</StatusPill></span>

@@ -9,7 +9,7 @@ import {
   GITHUB, SKILL_FOLDERS, Skills, SkillSources,
   applyRestore, assertNoExchange, cancelRestore, clearBackupLeftovers, CONNECTED_DIRS_KEY, createBackup, encryptBackups, encryptionId, listBackups, PLUGIN_DIRS_KEY, clearStaging, prepareRestore, restoreStatus, stopEncryptingBackups, verifyBackup,
   FOREST_CHOICES, superseded, AgentInbox, checkTunnels, INBOX_KINDS, publicAddress, ForestAgent, ForestError, McpError, McpServers, MCP_TOOL_MODES, ToolRun, type AssistantReply, type ToolStep, answerChat, answerChatFromWeb, answerFromRecords, CAPTION_LIMITS, CONTEXT_LINES, assertExecutionAllowed, AUTO_MODEL, budgetStatus, CaptureStorage, ChannelError, ChannelRuntime, checkMcpServer,
-  ChatQueue, checkSignIn, chosenNow, Conversations,
+  ChatQueue, checkSignIn, chosenNow, Conversations, WEB_MODELS,
   agentEndpoint, BRIDGE_PORT, bridgeCommand, detectAvailableModels, embedOnDevice, evaluateExecutionGate, generateGrokBotMcpConfig, getDefaultAgentServices,
   getDefaultChannelAdapters, getSettings, Harness, inEnglish, isDashboardRequest, LimitLog, isDay, isPluginKind, LANGUAGES, LOCAL_MODEL, mediaType, MemoryHub, migrateRepriseExport, MODEL_TASKS,
   ModelError, REPORT_PARTS, moveOldSettings, Notices, OneDb, readManifest, reasonOf, Recordings, RecordSearch, RecordTrash, RepriseCaptureController, resetSettings,
@@ -720,10 +720,22 @@ export interface Question {
   because?: string;
 }
 
-/** The default can have changed since the user allowed a model to search or to use tools. */
+/** Who may search the web for this chat, from Settings and from who will answer. */
+async function chatSearchModel(ctx: SolumContext, chosen: string, onDevice: boolean): Promise<string | undefined> {
+  const { privacy } = getSettings(ctx.db);
+  if (onDevice || !privacy.allowWebSearch) return undefined;
+  if (WEB_MODELS.includes(chosen)) return chosen;
+  if (chosen !== AUTO_MODEL) return undefined;
+  const models = await detectAvailableModels();
+  return WEB_MODELS.find((id) => models.some((model) => model.id === id && model.available));
+}
+
+/** The default can have changed since the user allowed a model to search or to use tools. Auto may search with Claude or Codex. */
 function chosenModel(ctx: SolumContext, modelId: string | undefined, ...allowed: (string | undefined)[]): string {
   const chosen = chosenNow(ctx.db, modelId);
-  if (allowed.some((id) => id && id !== chosen)) throw refuse(409, "Another model would do this now than the one you allowed it for, so nothing was sent. Check the model and try again.");
+  if (allowed.some((id) => id && id !== chosen && !(chosen === AUTO_MODEL && WEB_MODELS.includes(id)))) {
+    throw refuse(409, "Another model would do this now than the one you allowed it for, so nothing was sent. Check the model and try again.");
+  }
   return chosen;
 }
 
@@ -741,7 +753,7 @@ async function answerQuestion(ctx: SolumContext, { message, history, attached = 
       { kind: "files", names: files.map(({ name }) => name) }, { kind: "memory", names: hits.filter(({ excerpt }) => excerpt).map(({ title }) => title) },
       ...(findings ? [{ kind: "tool_answers" as const, names: answered }] : []),
     ],
-    modelId: chosen,
+    modelId: chosen, ...(web && { searchModel: web }),
   }, { signal, ...(check && { check: (to) => check([message, ...(history ?? []).map(({ text }) => text), ...contextSnippets], to) }) });
   return { ...answer, contextSnippets, recordStats };
 }
@@ -769,13 +781,24 @@ function allowedTools({ mcpServers: servers }: SolumContext, body: Input, use: k
 }
 
 async function chat({ ctx, body, signal, waiting }: RouteCall) {
-  const conversationId = optString(body, "conversationId"), onDevice = optBoolean(body, "onDevice") ?? false, tools = optString(body, "tools");
+  const conversationId = optString(body, "conversationId");
   const conversations = new Conversations(ctx.db);
-  if (conversationId !== undefined) found(conversations.get(conversationId), "Chat");
+  const conversation = conversationId === undefined ? undefined : found(conversations.get(conversationId), "Chat");
+  const { privacy } = getSettings(ctx.db);
+  // Settings win over a request that would send the message out.
+  const onDevice = (optBoolean(body, "onDevice") ?? false) || privacy.chatOnDevice;
+  const askedWeb = optString(body, "web"), askedTools = optString(body, "tools");
+  if (askedWeb && !privacy.allowWebSearch) throw refuse(409, "Looking up on the web is blocked in Settings, so nothing was sent.");
+  if (askedTools && !privacy.allowChatTools) throw refuse(409, "Using your tools in chat is blocked in Settings, so nothing was sent.");
   const files = attachmentsOf(ctx, optStrings(body, "attachmentIds") ?? []);
   const modelId = optString(body, "modelId") || undefined;
+  const chosen = chosenNow(ctx.db, modelId);
+  // Settings decide whether the web is searched, also when the request leaves the flag out.
+  const web = await chatSearchModel(ctx, chosen, onDevice);
+  const toolsOn = privacy.allowChatTools && !onDevice && chosen !== LOCAL_MODEL && ctx.mcpServers.list().some((server) => server.enabled && server.tools.some((tool) => tool.mode !== "off"));
+  const tools = askedTools ?? (toolsOn ? chosen : undefined);
   const question: ChatQuestion = {
-    message: reqString(body, "message"), modelId, chosen: chosenNow(ctx.db, modelId), onDevice, web: optString(body, "web"), conversationId, files,
+    message: reqString(body, "message"), modelId, chosen, onDevice, web, conversationId, files,
     history: conversationId === undefined ? [] : conversations.history(conversationId, onDevice),
     attached: await attachmentSnippets(ctx, files),
   };

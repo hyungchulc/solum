@@ -28,8 +28,8 @@ These screenshots are from the current build on `main` (7e4890d, 2026-12-29), ta
 
 - **Chat on Home.** Saved chats you can rename, pin, search and continue. Answers are shown as Markdown. Attach files or drop folders into a chat. Unsent text is kept as a plain-text draft in this window's local storage for each workspace, so it survives closing the app, and is cleared when the message is sent. If the app closes while a message is on its way, the text may come back as a draft and is not sent again automatically. Draft text is not part of the workspace database or its backups.
 - **Bring your chats along.** Import chats from the data export of ChatGPT or Claude, with a preview first. They are marked as imported, and nothing comes in twice. See [docs/notes-import-export.md](docs/notes-import-export.md#chats-from-chatgpt-and-claude).
-- **Web lookup.** The chat option **Look it up on the web** lets Claude or Codex search for an answer. The answer cites its sources, and the links stay with the chat.
-- **Models through their CLIs.** Claude (`claude`), Codex (`codex`) and local Ollama models answer chat. **Auto** picks a model per task and records why. Reasoning effort is a setting, and Solum checks a CLI's sign-in before the first message. Grok, Gemini (`agy`) and Cursor CLIs are detected but not run yet.
+- **Web lookup.** Claude or Codex looks up on the web when a chat message needs it, unless you block that in **Settings → Privacy & Security**. The answer cites its sources, and the links stay with the chat. Tools that you switched on are used the same way, and each call still waits for your yes unless you allowed that tool to go ahead. **Keep chat on this computer** stops both.
+- **Models through their CLIs.** Claude (`claude`), Codex (`codex`) and local Ollama models answer chat. **Auto** picks a model per task and records why. Reasoning effort is a setting, and Solum checks a CLI's sign-in before the first message. Grok, Gemini (`agy`) and Cursor CLIs are detected but not run yet. Without a model, Solum looks through your notes on this computer. That search is not listed as a model.
 - **Without a connection.** What is on this computer goes on working: models in Ollama, memory, records, notes and search. When a chat message cannot reach the service of its model, Solum says so. In **Settings → Models → When there is no connection**, you can have a model on this computer answer instead, which the answer then says, or let the message wait. One that waits is shown in its chat with **Cancel** and is sent once, in its order, when the service can be reached. Only a message that certainly did not arrive waits: one to Claude, or to an Ollama on another computer. Codex and web lookups leave no proof of that, so Solum says that such a message may have arrived. It is not sent when you have changed the setting, the models that Auto may ask or the budget by then, have kept the chat on this computer, or have restored a backup. Solum asks no other host whether there is a connection. See [docs/decisions.md](docs/decisions.md#without-a-connection).
 - **Live dashboards.** Ask in chat for a dashboard, and Solum builds widgets from live One DB queries.
 - **Rules.** Standing instructions for every model, for one model, or for a kind of message, with version history and a preview of what a model gets. Each answer can show which rules it used.
@@ -216,7 +216,7 @@ flowchart LR
 
 - **Node.js >= 22.13** (tested on Node 24)
 - **pnpm >= 10**
-- For models: the Claude Code or Codex CLI, signed in, or Ollama. Without them, chat still works with **Solum Local**, the built-in offline search that quotes your notes and builds live dashboards.
+- For models: the Claude Code or Codex CLI, signed in, or Ollama. Without them, chat still looks through your notes on this computer. That search is not listed as a model.
 - *(Optional, for native desktop builds)* **Rust + Tauri v2** system prerequisites
 
 ### Install and run in a browser

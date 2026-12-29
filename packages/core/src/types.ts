@@ -490,6 +490,12 @@ export interface SolumSettings {
     keepSentText: boolean;
     /** How long that log goes back. 0 keeps it all. */
     sentRetentionDays: number;
+    /** Keeps every chat message on this computer. Off is the usual case. */
+    chatOnDevice: boolean;
+    /** Lets Claude and Codex look up on the web what a chat message needs. On unless the user blocks it. */
+    allowWebSearch: boolean;
+    /** Lets a chat use the tools that are switched on. On unless the user blocks it. Each call still waits for a yes, unless that tool may go ahead. */
+    allowChatTools: boolean;
   };
   usage: {
     showCompactIndicator: boolean; showEstimatedBadges: boolean;

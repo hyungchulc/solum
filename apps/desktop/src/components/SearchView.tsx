@@ -88,7 +88,7 @@ export function SearchView({data,refresh,visible,defaultModel}:ViewProps & {visi
   }
   const forget = (key?:string) => run('forget',async()=>{ await api.forgetSearches(key); await loadSearches() })
 
-  const destination = model?.id==='solum-local' ? t('Solum Local only finds records. Choose another model for a written answer.')
+  const destination = model?.id==='solum-local' || !model ? t('Local search only finds records. Choose a model for a written answer.')
     : staysHere ? t('Your question and the text that is found stay on this computer.')
     : t('To answer, {model} gets your question and the text of the records that are found.',{model:model?.id==='auto'?t('the model that Auto picks'):model?.name??(picked||defaultModel)})
   const list = (hits:RecordSearchHit[],answer?:RecordAnswer) => <ol className="search-hits">{hits.map((hit,i)=>{

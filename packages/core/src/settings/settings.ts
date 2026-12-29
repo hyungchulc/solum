@@ -43,6 +43,7 @@ export const DEFAULT_SOLUM_SETTINGS: SolumSettings = {
     excludeNotificationApps: DEFAULT_EXCLUSION_RULES.excludeNotifications.apps,
     excludeNotificationKeywords: DEFAULT_EXCLUSION_RULES.excludeNotifications.keywords,
     skipSecureFields: true, scrubCaptures: true, keepSentText: false, sentRetentionDays: 30,
+    chatOnDevice: false, allowWebSearch: true, allowChatTools: true,
   },
   usage: { showCompactIndicator: true, showEstimatedBadges: true, quotaWarningThresholdPct: 80, resetDayOfMonth: 1 },
   advanced: { dataRetentionDays: 0, soundRetentionDays: 0, trashRetentionDays: 0, backupDir: "", backupsKept: 7 },

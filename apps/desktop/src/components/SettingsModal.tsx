@@ -172,8 +172,8 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
     </Row>
   }
   // What Solum can ask now, and what is already chosen. Auto is the routing mode and not a model of its own.
-  const providerOptions = [...new Set([...data.models.filter(model => model.available && model.id !== 'auto').map(model => model.id), settings.models.defaultProvider, ...Object.values(settings.models.taskOverrides).filter(Boolean)])]
-    .map(id => ({ value: id, label: data.models.find(model => model.id === id)?.name ?? id }))
+  const providerOptions = [...new Set([...data.models.filter(model => model.available && model.id !== 'auto' && model.id !== 'solum-local').map(model => model.id), settings.models.defaultProvider, ...Object.values(settings.models.taskOverrides).filter(Boolean)])]
+    .map(id => ({ value: id, label: id === 'solum-local' ? t('Local search') : data.models.find(model => model.id === id)?.name ?? id }))
   // Models on this computer cost nothing. One that has a limit is shown wherever it is, so that it can be taken away.
   const limited = [...new Set([...data.models.filter(model => model.available && model.kind === 'cli').map(model => model.id), ...Object.keys(settings.models.tokenLimits)])]
     .map(id => ({ value: id, label: data.models.find(model => model.id === id)?.name ?? id }))
@@ -302,6 +302,11 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
         {field('scheduler','evalAlertPct','Tell me when an evaluation scores below (%)',undefined,'By top 1 for retrieval and grounded answers for answers. 0 turns it off.')}
       </Group>
       case 'privacy': return <>
+        <Group title={t('Messages that leave this computer')} hint={t('Web lookup and tools are on unless you block them here. Keeping chat on this computer stops both.')}>
+          {field('privacy','chatOnDevice','Keep chat on this computer',undefined,'No model elsewhere is asked, and nothing is looked up on the web.')}
+          {field('privacy','allowWebSearch','Look up on the web',undefined,'On by default. Claude or Codex searches when a message needs it. Your notes and files stay out of the search.')}
+          {field('privacy','allowChatTools','Use my tools in chat',undefined,'On by default when a tool is switched on under Connections. Each call still waits for your yes, unless you allowed that tool to go ahead.')}
+        </Group>
         <Group title={t('Execution policy')} hint={t('Structural provenance always controls execution. External content and agents cannot gain execution authority by changing these preferences.')}>
           {field('privacy','gateStrictness','Execution Gate strictness',options([['standard','Standard'],['strict','Strict']]),'For agents that are connected through MCP. Standard is how it has worked so far. Strict lets them read, and propose changes to memory. They cannot add records, run jobs or change how Solum looks. It does not hold back other programs on this computer.')}
           {field('privacy','flagSuspiciousDirectives','Flag suspicious directives',undefined,'Marks text from elsewhere that reads like orders to an AI. It is never followed either way.')}

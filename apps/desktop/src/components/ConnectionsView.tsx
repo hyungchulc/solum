@@ -86,7 +86,8 @@ export function ConnectionsView({data,refresh}:ViewProps) {
       <section className="space-y-3">
         <h2>{t('Installed Models')}</h2>
         <div className="card divide-y">
-          {data.models.map(model=><article key={model.id} className="flex items-center gap-4 py-3 first:pt-0 last:pb-0">
+          <p className="muted">{t('Without a model, Solum looks through your notes on this computer. That search is not a model.')}</p>
+          {data.models.filter(model=>model.id!=='solum-local').map(model=><article key={model.id} className="flex items-center gap-4 py-3 first:pt-0 last:pb-0">
             <div className="icon-well !size-8 !mb-0"><Monitor/></div>
             <div className="min-w-0 flex-1"><h3>{model.name}</h3><p className="muted mt-1">{said(model.note,NOTE_TEXTS,locale)}</p></div>
             <StatusPill tone={model.available?'success':'neutral'}>{t(model.available?'Available':'Unavailable')}</StatusPill>

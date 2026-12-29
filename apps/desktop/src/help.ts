@@ -7,21 +7,21 @@ import type { MessageKey } from './i18n'
 
 const basics = {
   models: { title: 'Connect a model', text: [
-    'Solum Local answers without any setup. It quotes your notes, and nothing leaves this computer.',
+    'Without a model, Solum looks through your notes on this computer. That search is not a model, and nothing leaves this computer.',
     'For Claude or Codex, install its command and sign in to it in a terminal. Then open Settings, Models, and press “Check sign-in”. Solum uses that sign-in and never reads its password or key. Models in Ollama show up by themselves while Ollama runs.',
     'Pick a model below the message for one chat, or a default provider in Settings, Models.',
   ] },
   data: { title: 'What leaves this computer', text: [
     'Solum keeps your records, chats, memory and recordings on this computer. It has no server of its own.',
-    'When you ask Claude or Codex, it gets your message, your rules, and the notes and records that fit. With “Only on this computer”, no model elsewhere is asked.',
-    'These send something too, once you use them: looking it up on the web, search for extensions, tools of MCP servers, iMessage and Telegram, agents that read Solum or take tasks, and speech recognition that this computer cannot do itself.',
+    'When you ask Claude or Codex, it gets your message, your rules, and the notes and records that fit. Privacy & Security can keep chat on this computer.',
+    'Web lookup, extensions, tools, iMessage, Telegram, agents and some speech recognition also send something. Chat looks up and uses tools unless Settings block that.',
     '“What leaves your computer” in Usage lists what went to a model or a tool, and each task that an agent took.',
     'Solum sends no reports about problems. You make one yourself, read it, and save or copy it.',
   ] },
 } as const satisfies Record<string, { title: MessageKey; text: readonly MessageKey[] }>
 
 const views = {
-  Home: 'Write a message and press Enter. The model that is picked below it answers, with the notes and records that fit. Chats are saved, and you can rename, pin and search them. Ask for a dashboard, and it appears in the inspector.',
+  Home: 'Write a message and press Enter. The model that is picked below it answers, with the notes and records that fit. Claude and Codex look up on the web when a message needs it, unless Settings block that. Chats are saved, and you can rename, pin and search them. Ask for a dashboard, and it appears in the inspector.',
   Search: 'Search finds records by their words, on this computer. “Ask” lets a model write an answer from the records that are found, and names them as its sources. Mark a record with the star to find it under Bookmarks.',
   'One DB': 'Tasks, events, notes, projects and captures are records in one place. Look at them as a table, a board, a gallery, a calendar or a dashboard, and save a view with its filters. Deleted records go to the trash, and a record can go back to an earlier version.',
   Memory: 'Memory is a set of Markdown pages that models get when they fit a question. Read and edit the pages here, follow their links, and approve or reject the pages that are proposed. Further down, you can connect another folder, add a plugin or change the memory in use.',
@@ -40,7 +40,7 @@ const settings = {
   memory: { title: 'Memory', text: 'Choose the memory in use and how its pages are found: by words, by meaning, by layer, or all combined. Finding by meaning needs an embedding model in Ollama on this computer.' },
   connections: { title: 'Connections', text: 'When the MCP server is off, no agent gets anything from Solum from its next request on. When only HTTP is off, agents that start the MCP program of Solum themselves still can. The capture switches record nothing in this version.' },
   scheduler: { title: 'Scheduler', text: 'Off pauses every job, and you can still run one yourself. The time zone decides when jobs run. With a score mark, the bell tells you when an evaluation ends below it.' },
-  privacy: { title: 'Privacy & Security', text: 'With the strict gate, agents over MCP can only read and propose memory. What comes from an excluded app is not stored from then on, and what is stored already stays. Keys and passwords that Solum recognizes are taken out of captured text, but it cannot recognize all of them. Solum sends no diagnostics.' },
+  privacy: { title: 'Privacy & Security', text: 'Chat can look up on the web and use your tools unless you block that here. Keeping chat on this computer stops both. With the strict gate, agents over MCP can only read and propose memory. What comes from an excluded app is not stored from then on, and what is stored already stays. Keys and passwords that Solum recognizes are taken out of captured text, but it cannot recognize all of them. Solum sends no diagnostics.' },
   usage: { title: 'Usage', text: 'Choose whether the sidebar shows the small indicator, when the budget warns you and on which day of the month it starts over. The budget itself is in Models.' },
   advanced: { title: 'Advanced', text: 'Choose how long captures, the sound of meetings and the trash are kept. Make, check and restore backups, and remove old captures. “Run setup again” opens the Setup Wizard. “Check setup” looks for problems and changes nothing. Backups can be locked with a passphrase, which nobody can recover for you.' },
 } as const satisfies Record<SettingsSection, { title: MessageKey; text: MessageKey }>

@@ -1337,13 +1337,13 @@ describe("settings", () => {
 });
 
 describe("models", () => {
-  it("lets only the model search the web that the user allowed", async () => {
-    // The default is another one by now.
-    const { status, data } = await call("POST", "/api/chat", { message: "Is it open?", web: "claude" });
-    expect([status, data.error]).toEqual([409, expect.stringContaining("nothing was sent")]);
-    expect((await call("POST", "/api/chat", { message: "Is it open?", modelId: "solum-local", web: "solum-local" })).data.error).toContain("Choose Claude or Codex");
+  it("searches the web for a chat unless Settings block it, and still refuses a flag that is not a model", async () => {
     expect((await call("POST", "/api/chat", { message: "Is it open?", web: true })).status).toBe(400);
+    await ok("PATCH", "/api/settings", { privacy: { allowWebSearch: false } });
+    expect((await call("POST", "/api/chat", { message: "Is it open?", web: "claude" })).data.error).toContain("blocked in Settings");
     expect((await ok("GET", "/api/conversations")).conversations).toEqual([]);
+    await ok("PATCH", "/api/settings", { privacy: { allowWebSearch: true, chatOnDevice: true } });
+    expect((await ok("POST", "/api/chat", { message: "Hello", modelId: "solum-local" })).conversation).toMatchObject({ onDevice: true });
   });
 
   it("asks Auto when the user turned it on, and shows what it did", async () => {
@@ -1374,7 +1374,7 @@ describe("limits", () => {
   it("keeps with the answer which limit was hit and who answered, shows and warns of it once, also after a restart", async () => {
     const bin = await mkdtemp(path.join(os.tmpdir(), "solum-bin-"));
     const install = (command: string, lines: object[], exit = 0) => writeFile(path.join(bin, command),
-      `#!${process.execPath}\nrequire("node:fs").readFileSync(0); console.log(${JSON.stringify(lines.map((line) => JSON.stringify(line)).join("\n"))}); process.exitCode = ${exit};`, { mode: 0o755 });
+      `#!${process.execPath}\nrequire("node:fs").readFileSync(0); if (process.argv.includes("WebSearch")) { console.log(JSON.stringify({ type: "result", is_error: false, result: JSON.stringify({ answer: "", pages: [] }) })); process.exit(0); } console.log(${JSON.stringify(lines.map((line) => JSON.stringify(line)).join("\n"))}); process.exitCode = ${exit};`, { mode: 0o755 });
     const reset = Math.floor(Date.now() / 1000) + 7200, resetsAt = new Date(reset * 1000).toISOString(), limit = { window: "five_hour", resetsAt };
     const rejected = { type: "rate_limit_event", rate_limit_info: { status: "rejected", resetsAt: reset, rateLimitType: "five_hour", overageStatus: "rejected", account: "john@example.com" } };
     await install("claude", [rejected, { type: "result", is_error: true, result: "You've hit your session limit · resets 3pm (UTC)" }], 1);
@@ -1403,7 +1403,10 @@ describe("limits", () => {
       expect(await warnings()).toMatchObject([{ id: notice.id, seen: true }]);
       const usage = await ok("GET", "/api/usage");
       expect(usage.limits).toEqual([{ model: "claude", at: expect.any(String), over: false, room: false, reached: true, ...limit }]);
-      expect(usage.calls.map(({ model, status, limit }: Record<string, unknown>) => [model, status, limit])).toEqual([["codex", "ok", undefined], ["claude", "limit", limit]]);
+      expect(usage.calls.map(({ model, status, limit }: Record<string, unknown>) => [model, status, limit])).toEqual([
+        ["codex", "ok", undefined], ["claude", "limit", limit], ["claude", "ok", undefined],
+        ["claude", "limit", limit], ["claude", "ok", undefined],
+      ]);
       // Only the fields that Solum knows are kept.
       expect(JSON.stringify(usage) + JSON.stringify(ctx.db.sqlite.prepare("SELECT * FROM model_limits").all())).not.toMatch(/john@|overage|hit your/);
     } finally {
@@ -1417,7 +1420,7 @@ describe("chats", () => {
   it("keeps a chat, sends its earlier turns along, and keeps those of this computer here", async () => {
     // Both give back everything that they were asked.
     const bin = await mkdtemp(path.join(os.tmpdir(), "solum-bin-"));
-    const script = `#!${process.execPath}\nconsole.log(JSON.stringify({ type: "result", is_error: false, result: require("node:fs").readFileSync(0, "utf8") }));`;
+    const script = `#!${process.execPath}\nconst web = process.argv.includes("WebSearch"); console.log(JSON.stringify({ type: "result", is_error: false, result: web ? JSON.stringify({ answer: "", pages: [] }) : require("node:fs").readFileSync(0, "utf8") }));`;
     for (const command of ["claude", "ollama"]) await writeFile(path.join(bin, command), script, { mode: 0o755 });
     const ollama = http.createServer(async (req, res) => {
       let body = "";

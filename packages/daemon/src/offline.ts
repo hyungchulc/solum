@@ -1,5 +1,5 @@
 import {
-  Conversations, getSettings, hasExcludedWords, isDashboardRequest, LOCAL_MODEL, ModelError, modelsHere, nobodyGot, placeOf, reachOf, reasonOf, told,
+  AUTO_MODEL, Conversations, detectAvailableModels, getSettings, hasExcludedWords, isDashboardRequest, LOCAL_MODEL, ModelError, modelsHere, nobodyGot, placeOf, reachOf, reasonOf, told, WEB_MODELS,
   type AnswerQueued, type Reach, type SolumText,
 } from "@solum/core";
 import type { ChatParts, ChatQuestion, SolumContext } from "./app.js";
@@ -83,9 +83,17 @@ export async function answerHere({ ctx, answer }: ChatParts, question: ChatQuest
 export async function sendQueued({ ctx, answer, finish, files: read }: ChatParts, { conversationId, message, modelId, chosen, web, files }: Parameters<AnswerQueued>[0], { signal, check, take }: Parameters<AnswerQueued>[1]) {
   await ctx.followSettings();
   const attached = await read(files.map(({ id }) => id)).catch(() => { throw told(ModelError, "A file of this message cannot be read any more, so Solum did not send it."); });
+  const { privacy } = getSettings(ctx.db);
+  const onDevice = privacy.chatOnDevice;
+  let search: string | undefined;
+  if (web && !onDevice && privacy.allowWebSearch && WEB_MODELS.includes(chosen)) search = chosen;
+  else if (web && !onDevice && privacy.allowWebSearch && chosen === AUTO_MODEL) {
+    const models = await detectAvailableModels();
+    search = WEB_MODELS.find((id) => models.some((model) => model.id === id && model.available));
+  }
   const question: ChatQuestion = {
-    message, modelId, chosen, onDevice: false, conversationId, ...(web && { web: chosen }), because: WAITED,
-    history: new Conversations(ctx.db).history(conversationId, false), ...attached,
+    message, modelId, chosen, onDevice, conversationId, ...(search && { web: search }), because: WAITED,
+    history: new Conversations(ctx.db).history(conversationId, onDevice), ...attached,
   };
   return finish(question, await answer({ ...question, modelId: chosen }, signal!, check), take);
 }

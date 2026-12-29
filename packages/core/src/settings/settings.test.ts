@@ -31,6 +31,7 @@ describe("settings", () => {
     expect(getSettings(db)).toEqual(defaults);
     expect(settingsToExclusionRules(getSettings(db))).toEqual(DEFAULT_EXCLUSION_RULES);
     expect(defaults.models).toMatchObject({ routingMode: "manual", defaultProvider: "solum-local" });
+    expect(defaults.privacy).toMatchObject({ chatOnDevice: false, allowWebSearch: true, allowChatTools: true });
   });
 
   it("applies changes at once to another process on the workspace, and stores only those", () => {
