@@ -18,7 +18,7 @@ beforeEach(async () => {
 });
 afterEach(async () => {
   server.closeAllConnections();
-  await new Promise<void>((resolve) => server.close(resolve));
+  await new Promise((resolve) => server.close(resolve));
   ctx.db.close();
   await rm(workspaceDir, { recursive: true, force: true });
 });
