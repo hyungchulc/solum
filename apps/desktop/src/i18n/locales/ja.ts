@@ -1977,4 +1977,5 @@ export const ja = {
   "Steps": "ステップ",
   "These steps of jobs are off, because this workspace did not have the same ones on: {names}. Look at them in the Scheduler before you turn them on.": "このワークスペースで同じものがオンになっていなかったため、ジョブの次のステップはオフにしました: {names}。オンにする前に「スケジューラ」で確認してください。",
   "Your prompt in a scheduled run": "定期実行のあなたのプロンプト",
+  "View as table": "表で見る",
 } satisfies Record<MessageKey, string>

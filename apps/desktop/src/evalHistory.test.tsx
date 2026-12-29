@@ -21,6 +21,10 @@ it('shows the scores of the last runs, and leaves runs without one out of the ch
   expect(await screen.findByText('75%',{selector:'strong'})).toBeTruthy()
   expect(get).toHaveBeenCalledExactlyOnceWith('retrieval_eval',20)
   expect(screen.getByRole('group',{name:'Top 1 over the last runs'})).toBeTruthy()
+  // The score trend chart is not hidden from assistive tech: its own All scores table sits beside it as before.
+  const trend=screen.getByRole('group',{name:'Top 1 over the last runs'})
+  expect(trend.querySelector('[aria-hidden="true"]')).toBeNull()
+  expect(trend.querySelector('[role="application"][tabindex="0"]')).toBeTruthy()
   expect(container.querySelectorAll('.recharts-line-dots > *')).toHaveLength(2)
   // The table says all of it, also for those who cannot see the chart.
   const rows=screen.getAllByRole('row').slice(1).map(row=>within(row).getAllByRole('cell').slice(1).map(cell=>cell.textContent))

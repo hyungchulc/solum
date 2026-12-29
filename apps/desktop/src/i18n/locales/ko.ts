@@ -1977,4 +1977,5 @@ export const ko = {
   "Steps": "단계",
   "These steps of jobs are off, because this workspace did not have the same ones on: {names}. Look at them in the Scheduler before you turn them on.": "이 작업 공간에서 똑같이 켜져 있지 않던 작업 단계는 꺼 두었습니다: {names}. 스케줄러에서 확인한 다음 켜십시오.",
   "Your prompt in a scheduled run": "예약 실행의 내 프롬프트",
+  "View as table": "표로 보기",
 } satisfies Record<MessageKey, string>

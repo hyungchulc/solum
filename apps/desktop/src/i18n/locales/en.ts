@@ -1975,5 +1975,6 @@ export const en = {
   "Steps": "Steps",
   "These steps of jobs are off, because this workspace did not have the same ones on: {names}. Look at them in the Scheduler before you turn them on.": "These steps of jobs are off, because this workspace did not have the same ones on: {names}. Look at them in the Scheduler before you turn them on.",
   "Your prompt in a scheduled run": "Your prompt in a scheduled run",
+  "View as table": "View as table",
 } as const
 export type MessageKey = keyof typeof en
