@@ -1,49 +1,143 @@
 # Solum
 
-**Solum** is an open-source, local-first **Agent OS** desktop workspace. It brings multi-model AI chat, a Notion-like One Database (Table, Calendar, Board, and agent-drawn Live Dashboards), pluggable memory (**Memory Forest** + **LLM Wiki**), a unified scheduler with built-in **Nightly Maintenance & Evals**, **Reprise** screen/audio capture absorption, and a structural **Provenance Execution Gate** into one calm desktop app.
+**Solum** is a local-first **Agent OS** desktop workspace. It keeps your notes, tasks, projects, chats, memory, meetings and screen history in one local database, and lets AI models work with them. Models run through their official command-line tools (Claude Code, Codex) or a local Ollama, each with its own existing login. Other agents, such as Claude Code, Codex or Grok Bot, can reach the same workspace over MCP.
 
-Built as a public product from day one with zero hardcoded personal paths.
+Solum is built with Tauri and Node, not as a Mac-only app. Today it is developed and run on macOS, in the native Tauri window or in a browser during development. Windows and Linux builds, a web app, mobile apps and multi-user use are planned (see [Status](#status)).
 
 ---
 
 ## Screenshots
 
-### Home Chat & Agent-Drawn Live Dashboard
-![Home Chat and Live Dashboard](screenshots/01-home-chat.png)
+These screenshots are from the first build. The current app also has Search, Meetings, Rules and Usage in the sidebar, and a Gallery view in One DB.
 
-### One Database (Table, Calendar, Board, Dashboard)
-![One Database](screenshots/02-one-db.png)
+| Home chat and live dashboard | One DB |
+| --- | --- |
+| ![Home chat and live dashboard](screenshots/01-home-chat.png) | ![One DB table view](screenshots/02-one-db.png) |
 
-### Pluggable Memory Hub (Memory Forest & LLM Wiki)
-![Memory Hub](screenshots/03-memory-hub.png)
+| Memory | Scheduler and evals |
+| --- | --- |
+| ![Memory](screenshots/03-memory-hub.png) | ![Scheduler and evals](screenshots/04-scheduler-evals.png) |
 
-### Unified Scheduler, Nightly Maintenance & Evals
-![Unified Scheduler and Evals](screenshots/04-scheduler-evals.png)
+| Connections and Reprise import | Security |
+| --- | --- |
+| ![Connections and Reprise import](screenshots/05-connections-reprise.png) | ![Privacy exclusions and provenance gate](screenshots/06-security-gate.png) |
 
-### Connections, Reprise Absorption & Agent Services
-![Connections and Reprise Absorption](screenshots/05-connections-reprise.png)
+Command palette, in Korean and English:
 
-### Privacy Exclusions & Provenance Execution Gate
-![Security and Provenance Gate](screenshots/06-security-gate.png)
+![Command palette in Korean](screenshots/v9/dark-command-palette-ko.png)
+![Command palette in English](screenshots/v9/light-command-palette-en.png)
 
 ---
 
-## Core Capabilities
+## Features
 
-- **One Database, Four Views**: Tasks, events, notes, projects, captures, and live dashboards live in one local SQLite (WAL) store via Node's built-in `node:sqlite`—no native C++ build friction. Switch between Table, Calendar, Board, and Dashboard views, or drag and drop files, images, and folders onto chat or records.
-- **Agent-Drawn Live Dashboards**: Ask Solum in chat to create a dashboard and it generates a declarative widget spec bound to live One-DB queries.
-- **Pluggable Memory Behind One Contract**:
-  - **Memory Forest** (default): Automatic hierarchical Markdown (`01-xltm` through `05-daily`) hidden behind the UI, with owner approval queues for upper-layer writes.
-  - **LLM Wiki**: Karpathy-style interlinked Markdown wiki (`index.md`, `entities/`, `topics/`, `log.md`) with automatic index & log maintenance.
-  - **Your own**: a [memory plugin](docs/memory-plugins.md) of one short file.
-  - Set Solum up as an agent of an [Agent Memory Forest](https://github.com/hyungchulc/agent-memory-forest) in the app: it asks the questions of `forest setup`, shows what would be written, brings your chats there as you answered, and shows what `forest doctor` finds.
-  - Connect existing directories, start fresh, or migrate cleanly between Memory Forest and LLM Wiki.
-- **Reprise Absorption**: Migrate an existing Reprise library, also an encrypted one with its recovery key, or a JSONL export, and if you want its screen pictures and meeting recordings too, directly into Solum's One-DB and active memory search index (tagged as `ocr` provenance and filtered by `Exclude App` rules). Built-in capture controller interface included.
-- **Unified Scheduler + Nightly & Evals**: Enforces one executor owner per job, detects schedule overlaps, and ships with first-class `nightly_maintenance`, `retrieval_eval` (Top-1 / Top-3 / Hit@5), and `answer_eval` jobs.
-- **MCP Server & Agent Services**: Exposes a JSON-RPC 2.0 MCP endpoint (`POST http://127.0.0.1:47821/mcp` and `solum-mcp` stdio) so **Grok Bot**, Claude Code, Codex, Cursor, or local models can connect out of the box. Includes adapters for **Grok Bot** (+ optional Tailscale SSH VM bridge), **Meta Muse**, **Pickle**, and generic MCP/Webhook agents. In **Connections → External Agents**, the *Check an MCP server* card performs a read-only `initialize` + `tools/list` handshake against any HTTP MCP endpoint and shows its server name, protocol version, latency, capabilities and tools without calling one.
-- **Your Own Tools in the Chat**: Add MCP servers by address or command under **Connections → Tools for the chat**, and choose tool by tool whether a model may use it. Each call is shown with its exact input and waits for your yes, unless you allow a tool that says it changes nothing to go ahead. The model that chooses the calls sees what you wrote and what the tools said, never your notes, files or memory.
-- **Messaging channels**: Solum answers in one chat of yours on **iMessage**, through [BlueBubbles Server](https://bluebubbles.app) on a Mac, or on **Telegram**, through a bot of your own. See [docs/channels.md](docs/channels.md). Slack and WhatsApp are not there yet.
-- **Hard Security Invariant (Provenance Execution Gate)**: Only `user_direct` or target-bound `approved_plan` requests can authorize outbound or mutating actions. Content from `web`, `mail`, `message`, `notification`, `ocr`, `file`, `tool_output`, and external `agent_service` calls is treated as untrusted data and blocked at the execution gate. `Exclude App` and `Exclude Notifications` rules filter sensitive data *before* storage.
+### Chat and models
+
+- **Chat on Home.** Saved chats you can rename, pin, search and continue. Answers are shown as Markdown. Attach files or drop folders into a chat.
+- **Web lookup.** The chat option **Look it up on the web** lets Claude or Codex search for an answer. The answer cites its sources, and the links stay with the chat.
+- **Models through their CLIs.** Claude (`claude`), Codex (`codex`) and local Ollama models answer chat. **Auto** picks a model per task and records why. Reasoning effort is a setting, and Solum checks a CLI's sign-in before the first message. Grok, Gemini (`agy`) and Cursor CLIs are detected but not run yet.
+- **Live dashboards.** Ask in chat for a dashboard, and Solum builds widgets from live One DB queries.
+- **Rules.** Standing instructions for every model, for one model, or for a kind of message, with version history and a preview of what a model gets. Each answer can show which rules it used.
+- **Usage.** Tokens, reported cost and daily totals per model, budget and monthly per-model limits, and the log of routing decisions.
+
+### One DB
+
+- **One local store.** Tasks, events, notes, projects, captures, meetings and dashboards live in one SQLite (WAL) database through Node's built-in `node:sqlite`.
+- **Five views.** Table, Board, Gallery, Calendar and Dashboard. Saved views keep filters, sorting and grouping, and can be pinned to the sidebar. Records can link to each other and carry their own properties.
+- **Notes.** A block menu (type `/`), checklists you can tick, and properties.
+- **Trash and history.** Deleted records go to the trash and can be restored. Earlier versions of a record can be viewed and restored.
+- **Import and export.** Import Markdown notes from an Obsidian vault, a Notion "Markdown & CSV" export, any folder of Markdown notes, or a Solum export, with a preview first. Export records and memory pages as Markdown in a zip file or folder. See [docs/notes-import-export.md](docs/notes-import-export.md).
+- **Quick capture.** Save a note or task from anywhere in the app with a shortcut (default `Cmd/Ctrl+Shift+C`). The shortcut works while Solum is in front.
+
+### Search
+
+- Ranked search over records, with a history of recent searches.
+- Ask a question about your records and get an answer that names its sources.
+- Bookmarks. Bookmarked captures are never removed by cleanup.
+
+### Memory
+
+- **Pluggable memory behind one contract:**
+  - **Memory Forest** (default): hierarchical Markdown (`01-xltm` to `05-daily`), with an approval queue for writes to upper layers.
+  - **LLM Wiki**: an interlinked Markdown wiki (`index.md`, `entities/`, `topics/`, `log.md`).
+  - **A folder of Markdown notes**, or **your own memory** as a [plugin](docs/memory-plugins.md).
+- Connect an existing folder, start fresh, or migrate between Memory Forest and LLM Wiki.
+- **Set Solum up in an Agent Memory Forest.** Solum asks the questions of `forest setup` in the app and shows what would be written before it writes anything. It then brings your chats there as you answered, and shows what `forest doctor` finds. Needs [Agent Memory Forest](https://github.com/hyungchulc/agent-memory-forest) on this computer. Filing chats and daily upkeep are not run by Solum yet ([#136](https://github.com/hyungchulc/solum/issues/136)).
+- **Page reader and editor** with backlinks, links between pages and daily notes. Memory also shows what its pages date over time.
+- **Retrieval** by words, meaning, structure, or a hybrid of them, with adjustable weights.
+
+### Meetings, captions and timeline
+
+- **Meetings.** Record a meeting from the microphone (the sound stays on this computer). A recording becomes a record in One DB with its sound. Add a transcript by pasting it or choosing a file (plain lines, `[00:12] Ana: Hello`, WebVTT or SRT), and rename speakers.
+- **Recording retention.** In **Settings → Advanced**, choose how many days to keep meeting sound. Only the sound is removed; the meeting and its transcript stay. Bookmarked meetings and meetings without a transcript keep their sound.
+- **Summaries.** Summarize a meeting into decisions, to-dos and points, on this computer by default or with a model you pick.
+- **Live captions.** Captions in the app from the microphone, or from a meeting recording that has a transcript, with translation when you ask for it.
+- **Meeting assistant.** In the captions view, ask for an answer to what was said last, or have Solum look for one after every pause. Answers can use your records and memory, and the web through Claude or Codex, and show their sources.
+- **Timeline.** Captured moments in time order, with 30-second steps, a jump to a day, bookmarks and what was said. It opens with a shortcut while Solum is in front (default `Cmd/Ctrl+Shift+Space`).
+- **Reprise import.** Import a Reprise library, including one encrypted by Reprise 0.6 or later with its recovery key, or a JSONL export. Screen pictures and meeting recordings can come along. The import runs in the background with progress and can be stopped.
+
+Solum does not record the screen itself yet (see [Status](#status)). The timeline shows captures imported from Reprise.
+
+### Scheduler and notices
+
+- Scheduled jobs with time zones, a single owner per job, overlap detection, pause and resume, time until the next run, and run history. Jobs can also start when memory changes.
+- Built-in **Nightly Maintenance**, **Retrieval Eval** (Top-1, Top-3, Hit@5) and **Answer Eval** jobs, with a score history.
+- **Notices** in the bell for failed jobs, low eval scores, memory changes waiting for approval, and the budget. The installed desktop app can also show a generic operating-system notification, off by default.
+
+### Connections
+
+- **MCP server.** A JSON-RPC 2.0 endpoint (`POST http://127.0.0.1:47821/mcp`) and `solum-mcp` over stdio, so other agents can search and read memory, records, the timeline, meetings and usage, create records, and list or run jobs. Memory writes and most settings stay with you.
+- **Agent services.** Connections lists Grok Bot (with an optional Tailscale SSH VM bridge), Meta Muse, Pickle and a generic MCP/webhook agent. The *Check an MCP server* card does a read-only `initialize` + `tools/list` handshake with an HTTP MCP endpoint. The Tailscale bridge has one saved switch in **Connections**, which shows the bridge address and when the last request with the port of the bridge came in. That is a hint and no proof of who asked, and the switch neither starts nor stops the tunnel itself.
+- **Your own tools in the chat.** Add MCP servers by address or command under **Connections → Tools for the chat**, and choose tool by tool whether a model may use it. Each call is shown with its exact input and waits for your yes, unless you allow a tool that says it changes nothing to go ahead. The model that chooses the calls sees what you wrote and what the tools said, never your notes, files or memory.
+- **Messaging channels.** Solum answers in one chat of yours on **iMessage**, through [BlueBubbles Server](https://bluebubbles.app) on a Mac, or on **Telegram**, through a bot of your own. Messages are treated as untrusted and can only be answered. See [docs/channels.md](docs/channels.md). Slack and WhatsApp are not there yet.
+
+### Settings, language and data
+
+- **Settings** window with General, Appearance, Models, Memory, Connections, Scheduler, Privacy & Security, Usage and Advanced.
+- **Languages.** English, Korean and Japanese, picked in Settings or from the system language.
+- **Command palette** (`Cmd/Ctrl+K`) to go to any view, record or memory page and run commands.
+- **Backups.** Make, check, schedule and restore workspace backups. See [docs/backups.md](docs/backups.md).
+- **Storage.** Storage overview and cleanup of old captures.
+- **Setup health.** `solum doctor` and Settings → Advanced → Setup health check the setup without changing anything.
+
+### Security
+
+- **Provenance Execution Gate.** Only `user_direct` requests or target-bound `approved_plan` requests can authorize outbound or mutating actions. Content from `web`, `mail`, `message`, `notification`, `ocr`, `file`, `tool_output` and external `agent_service` calls is untrusted data.
+- **Privacy exclusions.** `Exclude App` and `Exclude Notifications` rules filter sensitive content before it is stored.
+- The daemon listens on loopback only, refuses requests from other websites, and keeps the database private to your account. See [docs/security.md](docs/security.md).
+
+---
+
+## Status
+
+**In progress** (open pull requests):
+
+- Optional encrypted local vault for the database and attachments ([#104](https://github.com/hyungchulc/solum/pull/104), [#16](https://github.com/hyungchulc/solum/issues/16))
+- Native global quick capture window ([#121](https://github.com/hyungchulc/solum/pull/121), [#65](https://github.com/hyungchulc/solum/issues/65))
+- Native screen capture on macOS ([#29](https://github.com/hyungchulc/solum/pull/29), [#32](https://github.com/hyungchulc/solum/pull/32), [#11](https://github.com/hyungchulc/solum/issues/11)) and macOS packaging ([#145](https://github.com/hyungchulc/solum/pull/145), [#20](https://github.com/hyungchulc/solum/issues/20))
+
+**Partly done.** These work inside the app, but the parts that live outside it are missing: a window over other apps, a global shortcut that works while another app is in front, system audio, or automatic meeting detection.
+
+- Timeline overlay ([#12](https://github.com/hyungchulc/solum/issues/12))
+- Meeting recording, transcription and summary ([#13](https://github.com/hyungchulc/solum/issues/13))
+- Live translated captions overlay ([#14](https://github.com/hyungchulc/solum/issues/14))
+- Live meeting assistant overlay ([#15](https://github.com/hyungchulc/solum/issues/15))
+- Global quick capture ([#65](https://github.com/hyungchulc/solum/issues/65))
+
+**Planned:**
+
+- Handing work to external agent services over MCP ([#18](https://github.com/hyungchulc/solum/issues/18)). Their tools can already be used in the chat.
+- Update checks and automatic updates ([#134](https://github.com/hyungchulc/solum/issues/134))
+- Calendar sync with Apple, Google, CalDAV and ICS calendars ([#143](https://github.com/hyungchulc/solum/issues/143))
+- Reminders sync with Apple Reminders, Google Tasks and Microsoft To Do ([#144](https://github.com/hyungchulc/solum/issues/144))
+- Windows and Linux desktop builds ([#156](https://github.com/hyungchulc/solum/issues/156))
+- Web app ([#157](https://github.com/hyungchulc/solum/issues/157))
+- iOS and Android apps ([#158](https://github.com/hyungchulc/solum/issues/158))
+- Team and enterprise use, starting with research on a central server versus an install on each person's computer ([#159](https://github.com/hyungchulc/solum/issues/159))
+- More models: OpenCode, Apple's on-device model and your own API keys ([#132](https://github.com/hyungchulc/solum/issues/132))
+- Other memory backends such as Mem0 ([#52](https://github.com/hyungchulc/solum/issues/52)), and more languages ([#31](https://github.com/hyungchulc/solum/issues/31))
+
+The full plan is in [docs/ROADMAP.md](docs/ROADMAP.md).
 
 ---
 
@@ -51,7 +145,7 @@ Built as a public product from day one with zero hardcoded personal paths.
 
 ```mermaid
 flowchart LR
-  UI["apps/desktop<br/>React 19 + Vite + Tauri v2 shell<br/>Home · Search · One DB · Memory · Scheduler · Rules · Connections · Usage · Security"]
+  UI["apps/desktop<br/>React 19 + Vite + Tauri v2 shell<br/>Home · Search · One DB · Memory · Meetings · Scheduler · Rules · Connections · Usage · Security"]
 
   subgraph daemon["packages/daemon — solumd (127.0.0.1:47821)"]
     REST["REST /api/*"]
@@ -63,12 +157,15 @@ flowchart LR
     DB[("One DB — node:sqlite WAL")]
     Mem["MemoryHub<br/>Memory Forest · LLM Wiki · plugins"]
     Sched["Scheduler · nightly maintenance · evals"]
-    Models["Model router + System Harness"]
+    Models["Model router + rules"]
+    Meetings["Meetings · captions · timeline"]
     Capture["Reprise import / capture boundary"]
+    Channels["Channels<br/>iMessage · Telegram"]
   end
 
   CLIs["Installed official CLIs · Ollama"]
   Agents["External agents<br/>Grok Bot · Claude Code · Codex · generic MCP"]
+  Messengers["iMessage (BlueBubbles) · Telegram"]
 
   UI -->|"fetch"| REST
   Agents -->|"MCP"| MCP
@@ -78,24 +175,30 @@ flowchart LR
   REST --> Mem
   REST --> Sched
   REST --> Models
+  REST --> Meetings
   REST --> Capture
+  REST --> Channels
   Mem --> DB
+  Meetings --> DB
   Capture --> DB
   Models --> CLIs
+  Channels --> Messengers
 ```
 
-`apps/desktop` is a thin React client. `solumd` owns all state in the local One DB and exposes it to the app over loopback REST and to agents over MCP. `@solum/core` holds the memory, retrieval, scheduler, harness, model-routing, security and capture logic as plain Node libraries. Everything that comes from outside is tagged with its provenance and must pass the execution gate before it can cause an action. See [Architecture & Owner Decisions](docs/decisions.md) and [Security Boundaries](docs/security.md).
+`apps/desktop` is a thin React client. `solumd` owns all state in the local One DB and exposes it to the app over loopback REST and to agents over MCP. `@solum/core` holds the memory, retrieval, scheduler, rules, model-routing, meetings, security and capture logic as plain Node libraries. Everything that comes from outside is tagged with its provenance and must pass the execution gate before it can cause an action. See [Architecture & Owner Decisions](docs/decisions.md) and [Security Boundaries](docs/security.md).
 
 ---
 
 ## Quick Start
 
 ### Prerequisites
+
 - **Node.js >= 22.13** (tested on Node 24)
 - **pnpm >= 10**
+- For models: the Claude Code or Codex CLI, signed in, or Ollama. Without them, chat still works with **Solum Local**, the built-in offline search that quotes your notes and builds live dashboards.
 - *(Optional, for native desktop builds)* **Rust + Tauri v2** system prerequisites
 
-### Install & Run (Web / Dev Mode — 30 seconds)
+### Install and run in a browser
 
 ```bash
 git clone https://github.com/hyungchulc/solum.git
@@ -105,17 +208,22 @@ pnpm build
 pnpm dev
 ```
 
-Open `http://127.0.0.1:1420` in your browser. The local daemon `solumd` starts automatically on `http://127.0.0.1:47821` and stores workspace data in `~/.solum` (override with `SOLUM_WORKSPACE_DIR`).
+Open `http://127.0.0.1:1420` in your browser. `pnpm dev` starts the local daemon `solumd` on `http://127.0.0.1:47821` and the UI. Workspace data is stored in `~/.solum` (override with `SOLUM_WORKSPACE_DIR`, and the port with `SOLUM_PORT`).
 
-### Run as a Native Desktop App (Tauri v2)
+Run `pnpm build` before `pnpm typecheck`: the daemon's type check reads the built `@solum/core` types.
+
+### Run as a native desktop app (Tauri v2)
+
+The Tauri CLI is not one of the packages that `pnpm install` brings ([#20](https://github.com/hyungchulc/solum/issues/20)), so `pnpm tauri:dev` and `pnpm tauri:build` need a `tauri` command on your PATH. Without one, run a pinned version once from the folder of the app. On a Mac this has built a debug app:
 
 ```bash
-pnpm tauri:dev
-# or build a native installer:
-pnpm tauri:build
+cd apps/desktop
+pnpm dlx @tauri-apps/cli@2.13.1 build --debug --bundles app
 ```
 
-### Connect Grok Bot or Any MCP Client
+The native window uses a separately running `solumd`. A packaged app that starts the daemon itself is still in progress ([#20](https://github.com/hyungchulc/solum/issues/20), [docs/daemon-packaging.md](docs/daemon-packaging.md)).
+
+### Connect an MCP client
 
 Point your MCP client at Solum's local endpoint:
 
@@ -152,8 +260,8 @@ The report omits paths and user/provider output; `--full` adds the workspace pat
 ## Testing & Verification
 
 ```bash
-pnpm typecheck
 pnpm build
+pnpm typecheck
 pnpm test
 ```
 
@@ -167,8 +275,10 @@ pnpm test
 - [Engineering Blueprint](docs/blueprint.md)
 - [Architecture & Owner Decisions](docs/decisions.md)
 - [Memory Plugins](docs/memory-plugins.md)
+- [Messaging Channels](docs/channels.md)
 - [Backup and Restore](docs/backups.md)
 - [Import and Export Notes](docs/notes-import-export.md)
+- [Native Packaging](docs/daemon-packaging.md)
 - [Security Boundaries](docs/security.md)
 - [Roadmap](docs/ROADMAP.md)
 - [Release Checklist](docs/release-checklist.md)
@@ -176,4 +286,4 @@ pnpm test
 
 ## License
 
-MIT
+Solum is proprietary software, not open source. The app is free for individuals for personal, non-commercial use. Use by or on behalf of a company or organization requires a separate license from the owner; companies and organizations should contact the owner on GitHub at [@hyungchulc](https://github.com/hyungchulc). See [LICENSE](LICENSE).
