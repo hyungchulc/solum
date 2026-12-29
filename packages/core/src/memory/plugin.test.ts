@@ -83,6 +83,57 @@ describe("memory plugins", () => {
     delete (globalThis as { __pluginCalls?: number }).__pluginCalls;
   });
 
+  it("gates a plugin adapter that was taken before safe mode was turned on at each call", async () => {
+    const ws = join(dir, "ws"), hub = new MemoryHub(ws);
+    await hub.init();
+    const calls = () => (globalThis as { __pluginCalls?: number }).__pluginCalls ?? 0;
+    const folder = await plugin(`globalThis.__pluginCalls = 0;
+      export default () => ({ list: async () => { globalThis.__pluginCalls++; return ["04 stm/a.md"]; },
+        read: async (p) => { globalThis.__pluginCalls++; return p === "04 stm/a.md" ? "# A" : null; },
+        write: async () => { globalThis.__pluginCalls++; }, remove: async () => { globalThis.__pluginCalls++; } });`);
+    const kind = await hub.usePlugin(folder);
+    // A reference taken while safe mode is off.
+    const held = hub.getAdapter(kind);
+    expect(await held.search("A")).not.toEqual([]);
+    const before = calls();
+    setSafeMode(ws, true, new Date("2026-01-02T00:00:00Z"));
+    expect(await held.status()).toMatchObject({ kind, unavailableDir: folder, fileCount: 0 });
+    expect(await held.search("A")).toEqual([]);
+    expect(calls()).toBe(before);
+    setSafeMode(ws, false);
+    expect(await held.search("A")).not.toEqual([]);
+    expect(calls()).toBeGreaterThan(before);
+    delete (globalThis as { __pluginCalls?: number }).__pluginCalls;
+  });
+
+  it("does not start loading a plugin when safe mode is turned on while its manifest is being read", async () => {
+    const ws = join(dir, "ws"), hub = new MemoryHub(ws);
+    await hub.init();
+    (globalThis as { __pluginCalls?: number }).__pluginCalls = 0;
+    const folder = await plugin(`globalThis.__pluginCalls = (globalThis.__pluginCalls ?? 0) + 1;
+      export default () => { globalThis.__pluginCalls++; return { list: async () => [], read: async () => null, write: async () => {}, remove: async () => {} }; };`);
+    // The manifest read is awaited; safe mode is on before its answer comes back.
+    const loading = hub.usePlugin(folder);
+    setSafeMode(ws, true, new Date("2026-01-02T00:00:00Z"));
+    await expect(loading).rejects.toThrow("Safe mode is on, so memory plugins do not start.");
+    expect((globalThis as { __pluginCalls?: number }).__pluginCalls).toBe(0);
+    expect(hub.kinds).not.toContain("custom:mine");
+    expect(hub.pluginsLoaded()).toEqual([]);
+    setSafeMode(ws, false);
+    delete (globalThis as { __pluginCalls?: number }).__pluginCalls;
+  });
+
+  it("remembers a plugin that ran in this process after it is removed, so a restart is still known to be required", async () => {
+    const ws = join(dir, "ws"), hub = new MemoryHub(ws);
+    await hub.init();
+    const folder = await plugin(memory());
+    const kind = await hub.usePlugin(folder);
+    expect(hub.pluginsLoaded()).toEqual([kind]);
+    hub.removePlugin(kind);
+    expect(hub.kinds).not.toContain(kind);
+    expect(hub.pluginsLoaded()).toEqual([kind]);
+  });
+
   it("runs the example like a built-in memory, with approvals, undo, search and migration", async () => {
     const hub = new MemoryHub(join(dir, "ws"));
     await hub.init();

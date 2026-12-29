@@ -26,9 +26,9 @@ afterEach(async () => {
   await rm(workspaceDir, { recursive: true, force: true });
 });
 
-async function call(method: string, route: string, body?: unknown) {
+async function call(method: string, route: string, body?: unknown, headers: Record<string, string> = { "X-Solum-Request": "1" }) {
   const response = await fetch(`http://127.0.0.1:${ctx.port}${route}`, {
-    method, headers: { "Content-Type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body),
+    method, headers: { "Content-Type": "application/json", ...headers }, body: body === undefined ? undefined : JSON.stringify(body),
   });
   const text = await response.text();
   return { status: response.status, data: text ? JSON.parse(text) : undefined };
@@ -110,5 +110,21 @@ describe("crash recovery endpoints", () => {
     expect(off.data.recovery.restartRequired).toBe(false);
     expect(ctx.memoryHub.kinds).toContain(kind);
     expect((await ctx.memoryHub.status()).unavailableDir).toBeUndefined();
+  });
+
+  it("keeps saying a restart is required after the plugin that ran in this process was removed", async () => {
+    const example = path.resolve(import.meta.dirname, "../../../examples/memory-plugin");
+    const added = await call("POST", "/api/memory/plugins", { dirPath: example });
+    expect(added.status).toBe(200);
+    const kind = added.data.kind as string;
+    // It is loaded (its code ran) but not the active memory, so it can be removed again.
+    await call("PUT", "/api/recovery/safe-mode", { on: true });
+    expect((await call("GET", "/api/recovery")).data.recovery.restartRequired).toBe(true);
+    const removed = await call("DELETE", `/api/memory/plugins/${encodeURIComponent(kind.slice("custom:".length))}`);
+    expect(removed.status).toBe(200);
+    // Its timers may still be running in this process: the history stays until a restart.
+    expect(ctx.memoryHub.kinds).not.toContain(kind);
+    expect((await call("GET", "/api/recovery")).data.recovery.restartRequired).toBe(true);
+    await call("PUT", "/api/recovery/safe-mode", { on: false });
   });
 });

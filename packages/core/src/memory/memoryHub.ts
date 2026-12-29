@@ -54,6 +54,8 @@ export class MemoryHub {
   private readonly instances = new Map<MemorySystemKind, string>();
   /** Stands in for a loaded plugin while safe mode is on, so none of its code runs. The real adapter stays registered. */
   private readonly gated = new Map<MemorySystemKind, MemoryAdapter>();
+  /** Plugins whose code ran in this process, kept for the life of the process: removing one does not stop its timers. */
+  private readonly loaded = new Set<MemorySystemKind>();
   private selected: MemorySystemKind;
   private count = 0;
   /** How to search one system. Asked before each search. Without it, a search goes by words alone. */
@@ -74,11 +76,36 @@ export class MemoryHub {
   }
 
   registerAdapter(adapter: MemoryAdapter) {
-    this.adapters.set(adapter.kind, adapter);
-    this.instances.set(adapter.kind, randomUUID());
-    this.away.delete(adapter.kind);
-    this.gated.delete(adapter.kind);
+    const kind = adapter.kind;
+    // A plugin stays behind a gate that is checked at every call, so an adapter that a caller took before safe mode
+    // was turned on still cannot run the plugin's code.
+    this.adapters.set(kind, isPluginKind(kind) ? this.gatedPlugin(kind, adapter) : adapter);
+    this.instances.set(kind, randomUUID());
+    this.away.delete(kind);
+    this.gated.delete(kind);
     this.count++;
+  }
+
+  /** The stand-in for a plugin while safe mode is on: an empty store that reports the plugin's folder as unavailable. */
+  private safeModeAdapter(kind: MemorySystemKind) {
+    let gated = this.gated.get(kind);
+    if (!gated) {
+      const dir = this.plugins.get(kind) ?? this.away.get(kind) ?? kind;
+      gated = whileAway(this.pluginAdapter(kind, pluginId(kind), nothing), dir);
+      this.gated.set(kind, gated);
+    }
+    return gated;
+  }
+
+  /** A plugin's adapter whose every call goes to the stand-in while safe mode is on, and to the plugin otherwise. */
+  private gatedPlugin(kind: MemorySystemKind, adapter: MemoryAdapter): MemoryAdapter {
+    return new Proxy(adapter, {
+      get: (target, key) => {
+        const live = isSafeMode(this.workspaceDir) ? this.safeModeAdapter(kind) : target;
+        const value: unknown = Reflect.get(live, key);
+        return typeof value === "function" ? value.bind(live) : value;
+      },
+    });
   }
 
   async init() {
@@ -92,17 +119,8 @@ export class MemoryHub {
   getAdapter(kind: MemorySystemKind) {
     const adapter = this.adapters.get(kind);
     if (!adapter) throw new Error("Unknown memory system: " + kind);
-    // Safe mode: a plugin that was loaded before it was turned on stands in as unavailable at once. Its adapter and
-    // the selection stay registered, so leaving safe mode brings the same plugin back without loading it again.
-    if (isPluginKind(kind) && isSafeMode(this.workspaceDir)) {
-      let gated = this.gated.get(kind);
-      if (!gated) {
-        const dir = this.plugins.get(kind) ?? this.away.get(kind) ?? kind;
-        gated = whileAway(this.pluginAdapter(kind, pluginId(kind), nothing), dir);
-        this.gated.set(kind, gated);
-      }
-      return gated;
-    }
+    // A plugin's adapter (see gatedPlugin) checks safe mode at every call; its registration and the selection stay,
+    // so leaving safe mode brings the same plugin back without loading it again.
     return adapter;
   }
 
@@ -148,21 +166,28 @@ export class MemoryHub {
   /** The folder that a plugin was loaded from. */
   pluginDir(kind: MemorySystemKind) { return this.plugins.get(kind); }
 
-  /** Plugins whose code was loaded in this process (it may have timers of its own that gating cannot stop). */
-  pluginsLoaded(): MemorySystemKind[] { return [...this.plugins.keys()]; }
+  /** Plugins whose code ran in this process (they may have timers of their own that gating cannot stop), removed or not. */
+  pluginsLoaded(): MemorySystemKind[] { return [...this.loaded]; }
 
   /** Runs the plugin's code. Loading the same folder again picks up a changed main file. Does not switch to it. */
   async usePlugin(pluginDir: string): Promise<MemorySystemKind> {
     // Safe mode: no plugin's code runs. Its pages and settings stay as they are; leaving safe mode loads it again.
     if (isSafeMode(this.workspaceDir)) throw new Error("Safe mode is on, so memory plugins do not start.");
     const { id, name, mainPath } = await readManifest(pluginDir);
+    // Checked again after the awaited read: safe mode can be turned on while the manifest is being read.
+    if (isSafeMode(this.workspaceDir)) throw new Error("Safe mode is on, so memory plugins do not start.");
     const kind = `custom:${id}` as const;
     const dataDir = join(this.pluginState(kind), "data");
     await mkdir(dataDir, { recursive: true });
-    const adapter = this.pluginAdapter(kind, name, await openStore(mainPath, dataDir));
+    if (isSafeMode(this.workspaceDir)) throw new Error("Safe mode is on, so memory plugins do not start.");
+    const store = await openStore(mainPath, dataDir);
+    // From here the plugin's code has run in this process; its own timers stay until a restart, whatever follows.
+    this.loaded.add(kind);
+    if (isSafeMode(this.workspaceDir)) throw new Error("Safe mode is on, so memory plugins do not start.");
+    const adapter = this.pluginAdapter(kind, name, store);
     await adapter.init();
-    this.registerAdapter(adapter);
     this.plugins.set(kind, pluginDir);
+    this.registerAdapter(adapter);
     return kind;
   }
 
