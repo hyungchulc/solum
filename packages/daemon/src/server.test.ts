@@ -1496,6 +1496,11 @@ describe("MCP", () => {
     expect(unsupported.error).toEqual({ code: -32022, message: "Unsupported protocol version", data: { supported: ["2026-07-28", "2025-06-18", "2025-03-26", "2024-11-05"], requested: "1900-01-01" } });
     expect((await rpc("tools/list", { _meta: { "io.modelcontextprotocol/protocolVersion": 20260728 } })).error.code).toBe(-32602);
     expect((await rpc("tools/list", { _meta: "x" })).error.code).toBe(-32602);
+    // Malformed params are a JSON-RPC error with the request id on both transports, legacy and modern.
+    for (const bad of [[], "x", 1]) {
+      expect(await rpc("tools/list", bad)).toMatchObject({ id: 1, error: { code: -32602 } });
+      expect(await handleMcpRequest({ jsonrpc: "2.0", id: 7, method: "tools/list", params: bad }, ctx, "stdio")).toMatchObject({ id: 7, error: { code: -32602 } });
+    }
     // Removed in 2026-07-28: handshake and ping. Legacy requests keep them.
     expect((await rpc("ping", { _meta: meta })).error.code).toBe(-32601);
     expect((await rpc("initialize", { _meta: meta, protocolVersion: "2026-07-28" })).error.code).toBe(-32601);

@@ -567,13 +567,11 @@ export async function handleMcpRequest(
   }
   if (id === undefined) return undefined;
 
-  const params = request.params ?? {};
-  if (typeof params !== "object" || Array.isArray(params)) {
-    throw new RpcError(INVALID_PARAMS, "params must be an object.");
-  }
   // 2026-07-28: every request declares its protocol version in `_meta`; an unknown one is refused with the supported list.
   let modern = false;
   try {
+    const params = request.params ?? {};
+    if (typeof params !== "object" || Array.isArray(params)) throw new RpcError(INVALID_PARAMS, "params must be an object.");
     const meta = (params as Input)._meta;
     if (meta !== undefined) {
       if (typeof meta !== "object" || meta === null || Array.isArray(meta)) throw new RpcError(INVALID_PARAMS, "_meta must be an object.");
