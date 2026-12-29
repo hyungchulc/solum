@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react'
 import { Monitor, Plug } from 'lucide-react'
 import { endpoint, type McpServerCheck } from '../api'
+import { usesManagedDaemon } from '../daemonConnection'
 import { useApi } from '../workspace'
 import { useI18n } from '../i18n'
 import { errorText, said } from '../i18n/said'
@@ -10,6 +11,7 @@ import { ChannelCard } from './ChannelCard'
 import { ExtensionsSection } from './Extensions'
 import { McpAnswer, McpServersSection } from './McpServers'
 import { RepriseImport } from './RepriseImport'
+import { RegisteredMemoryCatalog } from './RegisteredMemoryCatalog'
 import { CopyText, Disclosure, EmptyState, StatusPill, Toggle, errorMessage, stamp, useAction, type ViewProps } from './ui'
 
 function GrokConfig({data,refresh}:ViewProps) {
@@ -100,11 +102,12 @@ export function ConnectionsView({data,refresh}:ViewProps) {
           {channels.map(channel=><ChannelCard key={channel.id} channel={channel} data={data} refresh={refresh}/>)}
         </div>
       </section>
+      <RegisteredMemoryCatalog memoryStatuses={data.memoryStatuses} activeMemorySystem={data.activeMemorySystem}/>
       <ExtensionsSection chatChanged={()=>setChat(now=>now+1)}/>
       <McpServersSection key={chat}/>
       <section className="space-y-3">
         <h2>{t('External Agents')}</h2>
-        <div className="grid md:grid-cols-2 gap-4 items-start">
+        {usesManagedDaemon()?<p className="muted">{t('Direct external-agent connections to this packaged daemon are not available yet. The app uses its authenticated native connection.')}</p>:<div className="grid md:grid-cols-2 gap-4 items-start">
           <McpServerCheckCard defaultUrl={endpoint+'/mcp'}/>
           {agentServices.map(service=><article className="card space-y-3" key={service.id}>
             <div className="flex items-center gap-2 flex-wrap">
@@ -114,7 +117,8 @@ export function ConnectionsView({data,refresh}:ViewProps) {
             <p>{said(service.description,NOTE_TEXTS,locale)}</p>
             {service.id==='grok-bot' ? <GrokConfig data={data} refresh={refresh}/> : <p className="muted">{said(service.configHint,NOTE_TEXTS,locale)}</p>}
           </article>)}
-        </div>
+        </div>}
+        <p className="muted">{t('Use Connect another agent in the inbox below to register your own HTTPS or MCP agent. Its token gives access only to its own tasks; a token alone does not mean the agent has connected.')}</p>
         <AgentInbox flag={data.settings.privacy.flagSuspiciousDirectives}/>
       </section>
       <RepriseImport status={repriseStatus} refresh={refresh}/>

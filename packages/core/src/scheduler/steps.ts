@@ -4,20 +4,23 @@ import type { OneDb } from "../db/oneDb.js";
 import { RecordTrash } from "../db/recordTrash.js";
 import { CaptureStorage } from "../db/storage.js";
 import { removeOldSound } from "../meetings/soundStorage.js";
+import { CapturePictures } from "../timeline/pictureStorage.js";
 import { ForestAgent } from "../memory/forestAgent.js";
+import { ForestPasses, type PageChange, type PassSettings } from "../memory/forestPasses.js";
+import type { ForestPass } from "../memory/forestTools.js";
 import type { MemoryHub } from "../memory/memoryHub.js";
 import { trustedWrite } from "../memory/memoryForest.js";
 import { AUTO_MODEL, generateAssistantReply, LOCAL_MODEL } from "../models/modelRouter.js";
-import { canAsk, ModelError, placeOf } from "../models/providers.js";
-import { classifyTask, runRouted } from "../models/routing.js";
+import { canAsk, canUseTools, ModelError, placeOf } from "../models/providers.js";
+import { classifyTask, roleOf, runRouted } from "../models/routing.js";
 import { budgetStatus } from "../models/usage.js";
-import { getSettings } from "../settings/settings.js";
+import { getSettings, isChoosing } from "../settings/settings.js";
 import { told, type RUN_TEXTS, type SolumText, type STEP_TEXTS } from "../texts.js";
 import type { MemoryExportEntry, ProvenanceTag, SchedulerJob, SchedulerRunRecord } from "../types.js";
 
 export type StepText = typeof STEP_TEXTS[number];
-export type StepKind = "old_captures" | "old_sound" | "old_trash" | "collect_notes" | "leave_out_repeats" | "propose_highlights"
-  | "retrieval_eval" | "answer_eval" | "backup" | "forest_check" | "prompt";
+export type StepKind = "old_captures" | "old_pictures" | "old_sound" | "old_trash" | "collect_notes" | "leave_out_repeats" | "propose_highlights"
+  | "retrieval_eval" | "answer_eval" | "backup" | "forest_check" | "forest_daily" | "forest_filing" | "forest_upkeep" | "prompt";
 
 /** The user's own step. */
 export interface PromptSettings {
@@ -37,6 +40,8 @@ export interface PipelineStep {
   /** Whether a failure ends the run. */
   onFailure: "stop" | "continue";
   prompt?: PromptSettings;
+  /** Of a pass in the Memory Forest. */
+  pass?: PassSettings;
 }
 
 export interface StepResult {
@@ -45,6 +50,8 @@ export interface StepResult {
   metrics: SchedulerRunRecord["metrics"];
   /** What does not fit in a line, such as the answer of a model. Only the user sees it. */
   log?: string;
+  /** What became of the pages of a forest. Only the user sees it. */
+  pages?: PageChange[];
   /** It did its work, and what it found is a failure. */
   problem?: SolumText;
 }
@@ -56,8 +63,12 @@ export interface StepCall {
   db: OneDb;
   hub: MemoryHub;
   prompt?: PromptSettings;
+  pass?: PassSettings;
   work: StepWork;
   signal?: AbortSignal;
+  /** The step in its run, and what writes its end down before `run` returns. */
+  run?: { runId: string; position: number };
+  done?: (result: StepResult) => void;
 }
 
 /** All that there is to know about a kind of step. The app describes a step by this alone. */
@@ -70,6 +81,8 @@ export interface StepInfo {
   /** "local" is Solum Local, which is no model and sends nothing. */
   model: "none" | "local" | "chosen";
   twice: boolean;
+  /** Which pass of the routine of a forest it is. It needs a yes of its own. */
+  pass?: ForestPass;
   /** It works with the memory in use. So that has to be in reach, and Solum has to be the one who keeps it. */
   memory: boolean;
   /** It works on what this kind has brought earlier in the same run. */
@@ -91,8 +104,15 @@ export interface StepDefinition extends StepInfo {
 }
 
 const NOT_SET = "Skipped. No number of days is set for this in Settings, Advanced, so nothing was removed.";
+const NOT_SET_PICTURES = "Skipped. Old capture pictures are only made smaller on a Mac and only when a number of days is set for them.";
 const DAYS = "The number of days for it in Settings, Advanced";
 const plain = { model: "none", twice: false, memory: false } as const;
+/** `memory` is about the memory in use. These go by the forest that Solum is an agent of, and check for themselves who keeps it. */
+const forestPass = (pass: ForestPass) => ({
+  ...plain, model: "chosen", pass, reads: ["The raw turns of every agent and the pages of the forest. They go to the model."], unset: "Skipped. Solum is not set up in a forest.",
+  counts: { pagesAdded: "Pages added", pagesChanged: "Pages changed", pagesRemoved: "Pages taken out", keptBack: "Kept back from the model" },
+  run: async ({ db, pass: settings, signal, run, done }: StepCall) => new ForestPasses(db).pass({ pass, settings: settings!, signal, run, done }),
+}) satisfies Partial<StepDefinition>;
 
 export const STEPS: Record<StepKind, StepDefinition> = {
   old_captures: {
@@ -100,6 +120,12 @@ export const STEPS: Record<StepKind, StepDefinition> = {
     does: "Deletes captures for good that are older than the number of days you have set. Bookmarked ones and those in use stay.",
     reads: ["Captures in One DB", DAYS], writes: ["Deletes captures and their files"],
     removes: true, unset: NOT_SET, counts: { capturesRemoved: "Captures deleted", capturesKept: "Captures kept", filesLeft: "Files still to delete" }, run: async ({ db }) => oldCaptures(db),
+  },
+  old_pictures: {
+    ...plain, kind: "old_pictures", title: "Shrink old capture pictures",
+    does: "Makes pictures of captures older than the number of days you have set half their width and height, on a Mac with its own tool. Bookmarked captures keep their full picture, and nothing runs on battery power or during a recording.",
+    reads: ["Captures in One DB", DAYS], writes: ["Replaces old capture pictures with smaller ones"],
+    removes: true, unset: NOT_SET_PICTURES, counts: { picturesShrunk: "Pictures made smaller", pictureBytesSaved: "Size saved", picturesFailed: "Pictures not changed yet" }, run: async ({ db }) => oldPictures(db),
   },
   old_sound: {
     ...plain, kind: "old_sound", title: "Remove the sound of old meetings",
@@ -155,6 +181,21 @@ export const STEPS: Record<StepKind, StepDefinition> = {
     reads: ["The forest that you have set Solum up in"], writes: ["Only its report, with the run"], unset: "Skipped. Solum is not set up in a forest.",
     counts: { checksOk: "Checks that are fine", checksToDo: "To do", checksFailed: "Problems" }, run: ({ db }) => checkForest(db),
   },
+  forest_daily: {
+    ...forestPass("daily"), kind: "forest_daily", title: "Write the daily record of the forest", before: "forest_filing",
+    does: "Has the model write what was said and done into the page of its day in your Memory Forest. It works on a copy, which takes the place of the pages only when the forest finds nothing worse than before.",
+    writes: ["Pages of days in the forest"],
+  },
+  forest_filing: {
+    ...forestPass("filing"), kind: "forest_filing", title: "File the daily record of the forest",
+    does: "Has the model put what the pages of the days say into the pages about each subject in your Memory Forest. It works on a copy, which takes the place of the pages only when the forest finds nothing worse than before.",
+    writes: ["Pages about subjects in the forest"],
+  },
+  forest_upkeep: {
+    ...forestPass("upkeep"), kind: "forest_upkeep", title: "Tidy the forest",
+    does: "Has the model work through what the forest lists as due: pages that are too long, twice there or out of date. It works on a copy, which takes the place of the pages only when the forest finds nothing worse than before.",
+    writes: ["Pages about subjects in the forest"],
+  },
   prompt: {
     ...plain, twice: true, model: "chosen", kind: "prompt", title: "Your own prompt",
     does: "Sends your prompt to the model that you picked. It gets nothing else of yours: no files, records, memory, rules or tools. The answer is kept with the run and nowhere else.",
@@ -170,7 +211,7 @@ export const stepCatalog = (): StepInfo[] => Object.values(STEPS).map(({ run: _,
 
 /** What the nightly job did before it had steps, in the same order. A failure has always ended it. */
 export const defaultSteps = (): PipelineStep[] =>
-  (["old_captures", "old_sound", "old_trash", "collect_notes", "leave_out_repeats", "propose_highlights"] as const)
+  (["old_captures", "old_pictures", "old_sound", "old_trash", "collect_notes", "leave_out_repeats", "propose_highlights"] as const)
     .map((kind) => ({ id: kind, kind, enabled: true, onFailure: "stop" }));
 
 export const MAX_PROMPT_LENGTH = 20_000;
@@ -183,20 +224,27 @@ function readPrompt(value: unknown): PromptSettings {
   if (!prompt.trim()) throw told(TypeError, "Write a prompt first.");
   if (prompt.length > MAX_PROMPT_LENGTH) throw told(TypeError, "A prompt can be at most {count} characters long.", { count: MAX_PROMPT_LENGTH });
   if (modelId === LOCAL_MODEL) throw told(TypeError, "Solum Local cannot answer this. Choose another model.");
-  if (modelId !== AUTO_MODEL && !canAsk(modelId)) throw told(TypeError, "Solum cannot run the model \"{model}\".", { model: modelId });
+  if (!isChoosing(modelId) && !canAsk(modelId)) throw told(TypeError, "Solum cannot run the model \"{model}\".", { model: modelId });
   return { name: name.trim(), prompt, modelId, onDevice };
+}
+
+function readPass(value: unknown): PassSettings {
+  const { modelId, yes } = (value ?? {}) as Record<string, unknown>;
+  if (typeof yes !== "string" || !/^[0-9a-f]{64}$/.test(yes)) throw told(TypeError, "Say yes to what a pass does before you add it.");
+  if (typeof modelId !== "string" || !canUseTools(modelId)) throw told(TypeError, "Solum cannot run the model \"{model}\".", { model: String(modelId) });
+  return { modelId, yes };
 }
 
 /** Steps as they came from outside. Only what is known gets in, and an order in which a step could not do its work is refused. */
 export function readSteps(value: unknown, current: readonly PipelineStep[]): PipelineStep[] {
   if (!Array.isArray(value) || value.length > MAX_STEPS) throw new TypeError(`steps must be a list of at most ${MAX_STEPS}.`);
   const steps = value.map((item: unknown): PipelineStep => {
-    const { id, kind, enabled, onFailure, prompt } = (item ?? {}) as Record<string, unknown>;
+    const { id, kind, enabled, onFailure, prompt, pass } = (item ?? {}) as Record<string, unknown>;
     if (!isKind(kind)) throw new TypeError("Unknown kind of step.");
     if (typeof enabled !== "boolean" || (onFailure !== "stop" && onFailure !== "continue")) throw new TypeError("A step needs enabled, and onFailure with stop or continue.");
-    const { twice } = STEPS[kind];
+    const { twice, pass: isPass } = STEPS[kind];
     if (id !== undefined && !(twice ? current.some((step) => step.id === id && step.kind === kind) : id === kind)) throw new TypeError("Unknown step. A new one has no id.");
-    return { id: twice ? (id as string | undefined) ?? randomUUID() : kind, kind, enabled, onFailure, ...(kind === "prompt" && { prompt: readPrompt(prompt) }) };
+    return { id: twice ? (id as string | undefined) ?? randomUUID() : kind, kind, enabled, onFailure, ...(kind === "prompt" && { prompt: readPrompt(prompt) }), ...(isPass && { pass: readPass(pass) }) };
   });
   const problem = orderProblem(steps);
   if (problem) throw told(TypeError, problem.key, problem.params);
@@ -239,6 +287,31 @@ async function oldCaptures(db: OneDb): Promise<StepResult | null> {
     summary: lines(`Removed ${captures} captures older than ${days} days.`, kept && `Kept ${kept} that are bookmarked or in use.`,
       stopped && "Stopped, because you chose to keep them all.", filesLeft && `${filesLeft} of their files could not be removed yet.`),
     metrics: { capturesRemoved: captures, capturesKept: kept, ...(filesLeft && { filesLeft }) },
+  };
+}
+
+/** Only on a Mac, and only when the user has set a number of days for old capture pictures to become smaller. */
+async function oldPictures(db: OneDb): Promise<StepResult | null> {
+  if (process.platform !== "darwin") return null;
+  const currentDays = () => getSettings(db).advanced.shrinkCapturePicturesDays;
+  const days = currentDays();
+  if (!days) return null;
+  // The setting is read again for every picture, so turning it off stops a run that is already going on.
+  const { compressed, bytesSaved, unchanged, failed, skipped } = await new CapturePictures(db).shrink(days, { currentDays });
+  if (!compressed && !unchanged && !failed && !skipped) return null;
+  return {
+    summary: lines(
+      compressed && `Made ${compressed} old capture pictures half the size and saved ${bytesSaved} bytes.`,
+      unchanged && `${unchanged} were not made smaller.`,
+      failed && `${failed} pictures could not be changed yet.`,
+      skipped === "recording" && "Stopped, because a recording is going on.",
+      skipped === "battery" && "Stopped, because the Mac is on battery power.",
+      skipped === "power-unknown" && "Stopped, because it could not confirm that the Mac is on wall power.",
+      skipped === "off" && "Stopped, because old capture pictures are now kept as they are.",
+      skipped === "busy" && "Skipped, because old capture pictures are already being made smaller by another run.",
+      skipped === "unsupported" && "Did not make old capture pictures smaller on this computer.",
+    ),
+    metrics: { picturesShrunk: compressed, pictureBytesSaved: bytesSaved, ...(failed && { picturesFailed: failed }) },
   };
 }
 
@@ -399,7 +472,7 @@ Reply in the language of the prompt. You have no tools and see nothing of the wo
 async function ask({ db, prompt: settings, signal }: StepCall): Promise<StepResult> {
   const { prompt, modelId, onDevice } = settings!;
   const { reply, modelUsed } = await runRouted(db, {
-    usedFor: "scheduled_prompt", about: [{ kind: "message" }], modelId, onDevice, task: classifyTask(prompt), textLength: PROMPT_RULES.length + prompt.length, bare: true,
+    usedFor: "scheduled_prompt", about: [{ kind: "message" }], modelId, onDevice, task: classifyTask(prompt), role: roleOf(prompt, classifyTask(prompt)), paced: true, textLength: PROMPT_RULES.length + prompt.length, bare: true,
     run: async (id, _, send) => {
       // Auto can come to it, and goes on to the next then.
       if (id === LOCAL_MODEL) throw told(ModelError, "Solum Local cannot answer this. Choose another model.");

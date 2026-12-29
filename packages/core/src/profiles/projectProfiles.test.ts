@@ -253,6 +253,7 @@ describe("project profiles", () => {
     expect(() => store.createProfile({ name: "x".repeat(101) })).toThrow(/at most 100/);
     expect(() => store.updateProfile(DEFAULT_PROFILE_ID, { extends: DEFAULT_PROFILE_ID })).toThrow(/default profile cannot inherit/);
     // Valid overrides come back cleaned: duplicates in lists collapse and blank task routes are kept as "".
+    expect(validateProfileOverrides({ models: { routingMode: "auto_quota", reasoningEffort: "max" } })).toEqual({ models: { routingMode: "auto_quota", reasoningEffort: "max" } });
     expect(validateProfileOverrides({ enabledSkills: ["a", "a", " b "], models: { taskOverrides: { chat: "" } } }))
       .toEqual({ enabledSkills: ["a", "b"], models: { taskOverrides: { chat: "" } } });
   });
