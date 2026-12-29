@@ -77,6 +77,8 @@ export * from "./models/providers.js";
 export * from "./models/quotaStatus.js";
 export * from "./onboarding/connections.js";
 export * from "./models/ollamaInventory.js";
+export * from "./models/modelName.js";
+export * from "./models/localModels.js";
 export * from "./models/harness.js";
 export * from "./models/chatSources.js";
 export * from "./models/chatTools.js";

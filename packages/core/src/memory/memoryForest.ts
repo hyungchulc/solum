@@ -1,8 +1,9 @@
+import { isUtf8 } from "node:buffer";
 import { createHash, randomUUID } from "node:crypto";
 import { lstat, mkdir, readFile, readdir, rename, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import { countPages, excerptAround, queryTerms, rankPages, type SearchablePage } from "./ranking.js";
+import { countPages, excerptAround, plain, queryTerms, rankPages, type SearchablePage } from "./ranking.js";
 import { retrieve } from "./retrieval.js";
 import { assertExecutionAllowed } from "../security/provenanceGate.js";
 import type {
@@ -52,6 +53,8 @@ type Snapshot = {
 export const meta = ".solum-meta";
 const stateFile = meta + "/state.json";
 const textFile = (proposalId: string) => `${meta}/texts/${proposalId}.txt`;
+/** A state that could not be read, kept under the time at which Solum found that. */
+const damagedState = /^state-damaged-(\d{4}-\d\d-\d\dT\d\d)-(\d\d)-(\d\d\.\d{3}Z)\.json$/;
 const dayPattern = /\d{4}-\d{2}-\d{2}/;
 const queues = new Map<string, Promise<unknown>>();
 
@@ -70,6 +73,21 @@ export class StalePageError extends Error {
 
 function missing(error: unknown) {
   return (error as NodeJS.ErrnoException).code === "ENOENT";
+}
+
+/** Undefined when it is damaged. After a power cut, a file that was just written can be empty or end in the middle. */
+function parsed<T>(data: string): Partial<T> | undefined {
+  try {
+    const value: unknown = JSON.parse(data);
+    return typeof value === "object" && value !== null ? value : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** The system gives no answer for what is there: no permission, a failing disk, or a file that is only in the cloud at the moment. */
+function unreadable(error: unknown) {
+  return typeof (error as NodeJS.ErrnoException).code === "string" && !missing(error);
 }
 
 export function trustedWrite(tag: ProvenanceTag) {
@@ -179,7 +197,20 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
     }
   }
 
+  /**
+   * Pages are read as UTF-8. One in another encoding, such as an old note from Windows, comes in with other characters in
+   * place of its own, and writing that back would destroy it.
+   */
+  private async requireUtf8(path: string) {
+    const bytes = await readFile(await this.local(path)).catch((error: unknown) => {
+      if (!missing(error)) throw error;
+      return null;
+    });
+    if (bytes && !isUtf8(bytes)) throw told(Error, "This page is not saved as UTF-8 text, and a change by Solum would destroy what is in it. Nothing was changed. Save it as UTF-8 in another editor first: {path}", { path });
+  }
+
   protected async save(path: string, content: string) {
+    if (!path.startsWith(meta + "/")) await this.requireUtf8(path);
     this.kept.delete(path);
     const target = await this.local(path);
     await mkdir(dirname(target), { recursive: true });
@@ -218,11 +249,21 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
     await this.save(stateFile, JSON.stringify({ ...state, proposals: state.proposals.map((item) => (settled.has(item) ? { ...item, content: "" } : item)) }));
   }
 
-  protected async pages(): Promise<string[]> {
+  /** `missed` gets the folders that cannot be read. One of them must not hide all the others. */
+  protected async pages(missed = new Set<string>()): Promise<string[]> {
     const paths: string[] = [];
+    const itemsIn = async (parent: string) => {
+      try {
+        return await readdir(parent ? await this.local(parent) : this.rootDir, { withFileTypes: true });
+      } catch (error) {
+        // Without the top there is nothing to show. A folder can be gone since it was listed.
+        if (!parent || !(missing(error) || unreadable(error))) throw error;
+        if (!missing(error)) missed.add(parent);
+        return [];
+      }
+    };
     const walk = async (parent: string) => {
-      const dir = parent ? await this.local(parent) : this.rootDir;
-      for (const item of await readdir(dir, { withFileTypes: true })) {
+      for (const item of await itemsIn(parent)) {
         // Other programs take more names, such as "10/3" in the Finder, which is "10:3" on the disk. One of them must not hide the rest.
         if (!isName(item.name)) continue;
         const path = parent ? parent + "/" + item.name : item.name;
@@ -237,15 +278,49 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
     return paths.sort();
   }
 
+  /** The text of a page that `pages` has listed. Null when it is gone since, and when it cannot be read, which `missed` gets. */
+  protected async loadListed(path: string, missed: Set<string>, checked?: Set<string>): Promise<string | null> {
+    try {
+      return await this.load(path, checked);
+    } catch (error) {
+      if (!unreadable(error)) throw error;
+      missed.add(path);
+      return null;
+    }
+  }
+
+  private missedLast: string[] = [];
+  /** The pages and folders that the last `outlines` could not read, so that nobody takes a shorter list for all there is. */
+  unreadable(): string[] { return this.missedLast; }
+
   async init(): Promise<void> {
     await this.changing(async () => {
       for (const folder of [...this.directories, meta + "/revisions"]) {
         await mkdir(await this.local(folder), { recursive: true });
       }
-      if (await this.load(stateFile) === null) {
-        await this.save(stateFile, JSON.stringify({ revision: "0", proposals: [], baseHashes: {} }));
+      const data = await this.load(stateFile), state = data === null ? undefined : parsed<State>(data);
+      if (typeof state?.revision !== "string" || !Array.isArray(state.proposals)) {
+        // The pages are files of their own, so they must not wait for it. Another revision than any before, because nobody knows the last one.
+        if (data !== null) await this.setAside();
+        await this.save(stateFile, JSON.stringify({ revision: data === null ? "0" : randomUUID(), proposals: [], baseHashes: {} }));
       }
-      await this.seed(await this.pages());
+      const missed = new Set<string>(), paths = await this.pages(missed);
+      // A memory that cannot be read is not an empty one.
+      await this.seed([...paths, ...missed]);
+    });
+  }
+
+  private async setAside() {
+    const name = `state-damaged-${new Date().toISOString().replaceAll(":", "-")}.json`;
+    await rename(await this.local(stateFile), await this.local(`${meta}/${name}`)).catch((error: unknown) => { if (!missing(error)) throw error; });
+  }
+
+  /** What waited for the user's yes in one of these is in no list any more. */
+  async damagedStates(): Promise<{ file: string; at: string }[]> {
+    const dir = await this.local(meta);
+    return (await readdir(dir)).flatMap((name) => {
+      const at = damagedState.exec(name);
+      return at ? [{ file: join(dir, name), at: `${at[1]}:${at[2]}:${at[3]}` }] : [];
     });
   }
 
@@ -304,9 +379,9 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
       for (const proposal of written) {
         if (proposal.path !== path) continue;
         // What was added is by its author. Of a whole page, only what is new in it.
-        const revision = proposal.mode === "append" ? "{}" : await this.load(`${meta}/revisions/${proposal.revisionId}.json`);
-        if (revision === null) continue;
-        const before = new Set(linesIn((JSON.parse(revision) as Partial<Snapshot>).before ?? ""));
+        const revision = proposal.mode === "append" ? {} : parsed<Snapshot>(await this.load(`${meta}/revisions/${proposal.revisionId}.json`) ?? "");
+        if (!revision) continue;
+        const before = new Set(linesIn(revision.before ?? ""));
         const text = proposal.content || ((await this.load(textFile(proposal.id))) ?? "");
         for (const line of linesIn(text)) if (!before.has(line) && !(proposal.mode === "append" && by.has(line))) by.set(line, authorOf(proposal));
       }
@@ -317,15 +392,14 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
   async timeline(options: Parameters<MemoryAdapter["timeline"]>[0] = {}): Promise<MemoryTimelineEntry[]> {
     const entries: MemoryTimelineEntry[] = [];
     const newest = options.newest ? new Newest(Math.max(0, options.limit ?? Infinity)) : undefined;
-    const authors = await this.authors();
-    for (const { path, title, content: text } of await this.texts(undefined, options.signal)) {
+    const authors = await this.authors(), missed = new Set<string>();
+    for (const { path, title, content: text } of await this.texts(undefined, options.signal, missed)) {
       if (options.signal?.aborted) break;
       const by = await authors(path);
       const add = (date: string, excerpt: string) => {
         if (options.since && date < options.since.slice(0, 10)) return;
         if (options.until && date > options.until.slice(0, 10)) return;
-        if (options.subject && ![title, path, excerpt].join(" ").toLowerCase()
-            .includes(options.subject.toLowerCase())) return;
+        if (options.subject && !plain([title, path, excerpt].join(" ")).includes(plain(options.subject))) return;
         if (!isDay(date)) return;
         const entry = { date, title, path, layer: this.checkPage(path), excerpt: excerpt.slice(0, 280), authors: by(excerpt) };
         options.onAuthors?.(entry.authors);
@@ -340,6 +414,7 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
         if (date && (date !== fileDate || !line.startsWith("# "))) add(date, line.trim());
       }
     }
+    if (missed.size) options.onIncomplete?.();
     if (newest) return newest.list();
     return entries.sort((a, b) => a.date.localeCompare(b.date)).slice(0, Math.max(0, options.limit ?? entries.length));
   }
@@ -380,6 +455,7 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
   private async propose(state: State, input: WriteInput): Promise<MemoryProposal> {
     if (this.checkPage(input.path) !== input.layer) throw new Error("Path and memory layer do not match");
     const { seen, ...rest } = input;
+    await this.requireUtf8(input.path);
     const before = await this.load(input.path);
     if (seen === undefined) {
       if (state.revision !== input.baseRevision) throw told(Error, "Stale baseRevision");
@@ -405,6 +481,7 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
         { ...approval, action: "memory_commit_upper", target: proposalId, provenance, actor, summary },
         decision => this.onAudit?.({ ...decision, actor, summary }),
       );
+      await this.requireUtf8(proposal.path);
       return this.commit(state, proposal, actor, provenance);
     });
   }
@@ -474,9 +551,8 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
     return this.changing(async () => {
       if (provenance !== "user_direct") throw new Error("Rollback requires user_direct provenance");
       if (!/^[\da-f-]{36}$/.test(revisionId)) throw new Error("Invalid revision id");
-      const data = await this.load(meta + "/revisions/" + revisionId + ".json");
-      if (!data) throw new Error("Unknown revision");
-      const snapshot: Snapshot = JSON.parse(data);
+      const snapshot = parsed<Snapshot>(await this.load(meta + "/revisions/" + revisionId + ".json") ?? "") as Snapshot | undefined;
+      if (!snapshot) throw new Error("Unknown revision");
       const state = await this.state();
       this.checkPage(snapshot.path);
       const before = await this.load(snapshot.path);
@@ -493,14 +569,17 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
     });
   }
 
+  /** All of it or nothing: what is made of this would silently lack the rest. */
   async exportEntries(): Promise<MemoryExportEntry[]> {
-    const entries: MemoryExportEntry[] = [];
-    for (const path of await this.pages()) {
-      const content = await this.load(path);
+    const entries: MemoryExportEntry[] = [], missed = new Set<string>();
+    for (const path of await this.pages(missed)) {
+      const content = await this.loadListed(path, missed);
+      if (missed.size) break;
       if (content === null) continue;
       entries.push({ path, content, title: titleOf(path, content), layer: this.checkPage(path),
         updatedAt: (await this.changedAt(path)).toISOString() });
     }
+    for (const path of missed) throw told(Error, "This page or folder of the memory cannot be read: {path}", { path });
     return entries;
   }
 
@@ -520,10 +599,10 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
 
   /**
    * The pages with their texts, by path. Each file is looked at every time, and read when it is not the one from the last time. What
-   * was changed or deleted since then is never used, and leaves here with the next look at the latest.
+   * was changed or deleted since then is never used, and leaves here with the next look at the latest. `missed` gets what cannot be read.
    */
-  private async texts(wanted: (path: string) => boolean = () => true, signal?: AbortSignal): Promise<Page[]> {
-    const listed = await this.pages(), there = new Set(listed), paths = listed.filter(wanted), pages: Page[] = [];
+  private async texts(wanted: (path: string) => boolean = () => true, signal?: AbortSignal, missed = new Set<string>()): Promise<Page[]> {
+    const listed = await this.pages(missed), there = new Set(listed), paths = listed.filter(wanted), pages: Page[] = [];
     let room = KEPT.characters;
     for (const [path, { page }] of this.kept) {
       if (there.has(path)) room -= page.content.length;
@@ -532,7 +611,7 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
     for (let i = 0; i < paths.length && !signal?.aborted; i += LOOK_AT_ONCE) {
       const batch = paths.slice(i, i + LOOK_AT_ONCE), checked = new Set<string>();
       // Before the texts, so that a change in between counts as one the next time.
-      const now = await Promise.all(batch.map((path) => this.stampOf(path, checked).catch((error: unknown) => { if (!missing(error)) throw error; })));
+      const now = await Promise.all(batch.map((path) => this.stampOf(path, checked).catch((error: unknown) => { if (unreadable(error)) missed.add(path); else if (!missing(error)) throw error; })));
       const found = batch.map((path, j) => {
         const old = this.kept.get(path);
         if (old && old.stamp === now[j]?.stamp) return old.page;
@@ -542,7 +621,7 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
       const changed = batch.flatMap((_, j) => (found[j] ? [] : [j]));
       for (let k = 0; k < changed.length; k += READ_AT_ONCE) {
         await Promise.all(changed.slice(k, k + READ_AT_ONCE).map(async (j) => {
-          const path = batch[j]!, content = await this.load(path, checked);
+          const path = batch[j]!, content = await this.loadListed(path, missed, checked);
           if (content === null) return;
           const page = found[j] = { path, layer: this.checkPage(path), content, title: titleOf(path, content) };
           if (!now[j]?.settled || content.length > room) return;
@@ -561,19 +640,20 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
 
   /** Reads only the pages that have changed since the last time, because a memory can be large. */
   async outlines(): Promise<MemoryPageOutline[]> {
-    const paths = await this.pages(), known = this.outlined, next: typeof known = new Map();
+    const missed = new Set<string>(), paths = await this.pages(missed), known = this.outlined, next: typeof known = new Map();
     const outline = async (path: string, checked: Set<string>) => {
       try {
         // Before the text, so that a change in between counts as one the next time.
         const stamp = (await this.stampOf(path, checked))?.stamp, old = known.get(path);
         if (stamp !== undefined && old?.stamp === stamp) return old;
-        const content = await this.load(path);
+        const content = await this.loadListed(path, missed, checked);
         if (content === null) return undefined;
         return { stamp, outline: { path, title: titleOf(path, content), layer: this.checkPage(path),
           updatedAt: (await this.changedAt(path)).toISOString(), links: outlinedLinks(content) } };
       } catch (error) {
-        if (missing(error)) return undefined;
-        throw error;
+        if (unreadable(error)) missed.add(path);
+        else if (!missing(error)) throw error;
+        return undefined;
       }
     };
     for (let i = 0; i < paths.length; i += READ_AT_ONCE) {
@@ -581,6 +661,7 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
       for (const [j, found] of (await Promise.all(batch.map((path) => outline(path, checked)))).entries()) if (found) next.set(batch[j]!, found);
     }
     this.outlined = next;
+    this.missedLast = [...missed].sort();
     return [...next.values()].map((found) => found.outline);
   }
 
