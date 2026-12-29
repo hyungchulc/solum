@@ -9,8 +9,7 @@ There are two kinds of permission, one list and one log:
   like have a switch in their own feature. The feature decides by that switch, and only that switch. See
   [The screen](#the-screen).
 - **Rules** in the store of this page (`packages/core/src/security/permissions.ts`), for whoever has no switch of its
-  own. Nothing in the app asks this store yet, so nothing makes a rule either. The screen, the log, taking back and
-  a restore cover rules already.
+  own. The changes of agents over MCP use it, see [below](#changes-of-agents-over-mcp). Skills and connectors do not yet.
 
 ## The screen
 
@@ -38,7 +37,7 @@ that moment. There is no copy that could say something else, and nothing can be 
 A grant belongs to one **subject** and one **capability**:
 
 - Subject kinds: `mcp_server`, `skill`, `connector`, `agent`, each with its own id (the server id, the skill id, and so on).
-- Capabilities: `read_files`, `write_files`, `network`, `run_commands`, `send_messages`, `outside_action`.
+- Capabilities: `read_files`, `write_files`, `network`, `run_commands`, `send_messages`, `outside_action`, `change_solum`.
 
 A grant has a **scope** and a **mode**:
 
@@ -119,6 +118,42 @@ What looks like a key in a command is not written into the log. The rule itself 
 match exactly. `granted`, `revoked`, `began` and `found` stay for good, because they say since when something is as it is. Of `used`
 and `denied`, the last 1,000 of each subject kind stay, and beyond that the last one of each subject and actor.
 
+## Changes of agents over MCP
+
+`db_create_record`, `scheduler_run` and `settings_update` (only how Solum looks) wait for a yes of the user
+(`packages/daemon/src/agentChanges.ts`, `packages/core/src/security/agentAsks.ts`). Until now they went through without a
+question in the standard setting, so an agent that writes today waits too. Connections says so. A memory proposal has its own
+approval and is not asked about here. What was refused before, such as any other setting, or everything with the strict gate, is
+refused as before, and nobody is asked.
+
+- **The agent** gets `isError: true` with `status: "waiting"`: nothing was changed, the user has been asked, and until when it
+  waits. The same call again asks nothing new and hears what became of it: `waiting`, `doing`, `refused`, `failed` or `done`.
+- **The user** sees it in Connections, in Security and as a notice: the way that the agent came, what it calls itself, and the
+  whole record, the job with its description, or each setting with its old and new value. The answers are Allow once, Always and
+  Do not allow.
+- **Solum makes the change itself at the yes**, instead of letting the agent try again. So there is no yes that lies around and
+  could be used for something else, or twice, and it also works when the agent has gone. The question leaves `waiting` in one
+  statement before anything is done, so of two windows only one counts, and after a crash the change can be missing, but not double.
+  A record and the word that it is done are written together. For a day (a job: an hour), the same call gets the result of
+  then and makes nothing. After that it asks again. Another content is another question at any time.
+- **A yes is bound to what was shown.** It carries a digest of the question with its content and what that is about at that
+  moment, such as the description and the steps of the job, or the setting as it is. When that is another by then, nothing is done and
+  the user looks again. The switches are read once more right before the change.
+- **Always** makes a rule in the store: subject `agent` with `<way>:<name>`, capability `change_solum`, and as target `create_record`,
+  `settings_change` or `run_job:<job>`. It is on the list in Security and can be taken back there. Taking back one of the switches for
+  agents takes these rules along. An agent without a name cannot get one.
+- **A name is only what the agent calls itself**: `clientInfo.name` of its connection (over HTTP, of the request, which only
+  2026-07-28 has), or else the argument `agent`. Any program can say any name, so a rule is good for all that say it.
+- **Limits:** a question runs out after an hour. 5 can wait for one name and 20 in all, 30 can come in an hour, and one has at most
+  20,000 characters. An agent over the limit hears that nothing waits.
+- **What ends all that waits:** moving one of the switches for agents (off, HTTP off, strict gate) in either direction, a start of
+  solumd, which another workspace needs too, and a restore. Without a running solumd, `solum-mcp` says that nobody can be asked, and
+  keeps nothing.
+- **What is kept:** the content only until the answer. After that the id of what was made, or the error. The table `agent_asks` is
+  in no export, and a restore empties it. A backup that is made while something waits has it.
+- **In the log:** the yes or no of the user with the name and the kind of change, and each use. Never the content. A question that
+  waits or runs out is not in it.
+
 ## After a restore
 
 A yes counts only where it was given. `restorePermissions` removes every `once` and `always` rule of the backup and writes that
@@ -130,13 +165,13 @@ down. Refusals of the backup stay, and those of this workspace are added. The lo
 - It does not replace the provenance gate (`packages/core/src/security/provenanceGate.ts`). Content from tools, web
   pages and messages is still untrusted data and cannot authorize an action; both checks apply.
 - The store intercepts nothing by itself: a skill, connector or agent has to call `evaluate()` and then act on the
-  answer. No such call exists yet. Tools of MCP servers in the chat ask with a question of their own, which shows the
+  answer. Only the changes of agents over MCP do so. Tools of MCP servers in the chat ask with a question of their own, which shows the
   exact input and offers Allow once, Always allow this tool and Do not allow. That yes covers the tool, as its server
   describes it now (its digest). For a tool that only reads and says that it does not reach outside, it covers any input.
   **For a tool that changes something or reaches outside, it covers only the exact call that was shown — its input and the
   tool's digest — under the same user message.** Another input, another recipient, or any other user message (also one that
   says not to send) asks again. The number of exact calls a tool may run is shown as `exact`. The call then goes through
   the execution gate as `approved_plan` bound to that call, never as `user_direct`.
-- Agents that connect to Solum over MCP get no question on first use. They have the three switches on the screen.
+- Reading asks nothing. An agent over MCP reads as long as the switch for agents is on.
 - It does not show the permissions a skill or marketplace item asks for before install; that comes with the
   marketplace work.

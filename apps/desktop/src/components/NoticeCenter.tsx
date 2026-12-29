@@ -14,9 +14,9 @@ import { useOnline } from './OfflineNotice'
 const EVERY = 60_000
 /** The longest wait between tries while solumd does not answer. */
 const MOST = 5 * 60_000
-export type NoticePage = 'Scheduler'|'Memory'|'Usage'
-const pages = {job_failed:'Scheduler',eval_low:'Scheduler',proposal:'Memory',budget:'Usage',limit:'Usage'} as const satisfies Record<Notice['kind'],NoticePage>
-const actions = {Scheduler:'Open Scheduler',Memory:'Open Memory',Usage:'Open Usage'} as const satisfies Record<NoticePage,MessageKey>
+export type NoticePage = 'Scheduler'|'Memory'|'Usage'|'Security'
+const pages = {job_failed:'Scheduler',eval_low:'Scheduler',proposal:'Memory',agent_change:'Security',budget:'Usage',limit:'Usage'} as const satisfies Record<Notice['kind'],NoticePage>
+const actions = {Scheduler:'Open Scheduler',Memory:'Open Memory',Usage:'Open Usage',Security:'Open Security'} as const satisfies Record<NoticePage,MessageKey>
 
 function useWords(memory:MemorySystemKind) {
   const {t,locale} = useI18n()
@@ -26,6 +26,7 @@ function useWords(memory:MemorySystemKind) {
       case 'eval_low': return {title:t('{job} scored {score}%',{job:jobName(notice.job.id,notice.job.type,notice.job.name,t),score:formatNumber(locale,notice.score)}),detail:t('That is below your mark of {mark}%.',{mark:formatNumber(locale,notice.mark)})}
       case 'proposal': return {title:t('A memory page waits for your approval'),detail:t('{page} in {memory}, proposed by {author}',{page:notice.title,memory:memoryNames[notice.system],author:notice.author})
         +(notice.system===memory?'':' '+t('Memory shows {current} now. Choose {other} there to decide.',{current:memoryNames[memory],other:memoryNames[notice.system]}))}
+      case 'agent_change': return {title:t('An agent wants to change something'),detail:(notice.agent?t('It calls itself “{name}”.',{name:notice.agent}):t('It has given no name.'))+' '+t('Nothing is changed before your yes.')}
       case 'budget': return {title:t(notice.usedUp?'This month’s budget is used up':'This month’s budget is running low'),
         detail:t('{spent} of {limit} reported so far.',{spent:formatCurrency(locale,notice.spentUsd),limit:formatCurrency(locale,notice.limitUsd)})}
       case 'limit': {

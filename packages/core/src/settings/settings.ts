@@ -80,6 +80,13 @@ export const STAGED_SETTINGS: ReadonlySet<string> = new Set([
   "privacy.telemetryCollectionAuthorized",
 ]);
 
+/** What lets agents in, and lets them ask for changes. */
+const AGENT_SWITCHES: ReadonlySet<string> = new Set(["connections.mcpServerEnabled", "connections.mcpHttpEnabled", "privacy.gateStrictness"]);
+/** When one of them is moved, no change of an agent waits any more, so that a question from before does not count again only because it is on again. */
+function endAgentAsks({ sqlite }: OneDb, paths: readonly string[]) {
+  if (paths.some((path) => AGENT_SWITCHES.has(path)) && sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'agent_asks'").get()) sqlite.exec("DELETE FROM agent_asks WHERE state = 'waiting'");
+}
+
 /** Outside agents may change how Solum looks. Everything else can affect privacy, trust or cost. */
 export const isAgentWritable = (path: string) => path.startsWith("appearance.");
 
@@ -327,7 +334,10 @@ export function updateSettings(db: OneDb, raw: unknown): SolumSettings {
   const patch = validateSettingsPatch(raw);
   const staged = settingPaths(patch).find((path) => STAGED_SETTINGS.has(path));
   if (staged) throw new TypeError(`${staged} cannot be changed yet, because nothing in this version uses it.`);
-  db.transaction(() => store(db, patch));
+  db.transaction(() => {
+    store(db, patch);
+    endAgentAsks(db, settingPaths(patch));
+  });
   return getSettings(db);
 }
 
@@ -336,7 +346,9 @@ export function resetSettings(db: OneDb, section?: SettingsSection): SolumSettin
   const sections = section ? [section] : SETTINGS_SECTIONS;
   const remove = db.sqlite.prepare("DELETE FROM settings WHERE key = ?");
   db.transaction(() => {
-    for (const path of sections.flatMap((name) => settingPaths({ [name]: DEFAULT_SOLUM_SETTINGS[name] }))) remove.run(path);
+    const paths = sections.flatMap((name) => settingPaths({ [name]: DEFAULT_SOLUM_SETTINGS[name] }));
+    for (const path of paths) remove.run(path);
+    endAgentAsks(db, paths);
   });
   return getSettings(db);
 }

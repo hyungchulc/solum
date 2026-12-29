@@ -5,6 +5,7 @@ import { randomUUID } from "node:crypto";
 import { join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { OneDb } from "../db/oneDb.js";
+import { clearRestoredAsks } from "../security/agentAsks.js";
 import { refusalsIn, restorePermissions, type PermissionGrant } from "../security/permissions.js";
 import { textOf, told, type SolumText } from "../texts.js";
 import type { McpToolChoice } from "../adapters/mcpServers.js";
@@ -331,6 +332,7 @@ async function exchange(workspaceDir: string): Promise<RestoreStatus | null> {
 /**
  * Makes an old state safe to go on from. A connected chat would answer everything that came in since the backup, so messengers
  * are off until the user turns them on, which starts at the newest message. The inbox for agents is closed, and no token is good.
+ * No change of an agent waits any more.
  * What reaches beyond the workspace is on only if this workspace already had it on: plugins, which are programs, and memory
  * folders, each from the same place, and jobs with their steps, which may reach no further than before. So a backup from
  * elsewhere starts nothing and opens nothing by itself. The folder for backups stays the one of now, and so do how many stay in
@@ -386,6 +388,7 @@ function prepareDatabase(workspaceDir: string, before: string, state: RestoreSta
     }
     restorePermissions(sqlite, now.refusals);
     closeRestoredInbox(sqlite);
+    clearRestoredAsks(sqlite);
     // Chats go to a forest only after a new yes.
     sqlite.prepare("DELETE FROM settings WHERE key = ?").run(FOREST_AGENT_KEY);
     // The window that recorded has to begin anew. What this one has can be finished.

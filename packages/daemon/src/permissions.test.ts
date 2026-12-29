@@ -75,7 +75,7 @@ function installClaudeOne(input: object) {
 
 it("shows what each feature itself allows, without a switch of its own, and only to the workspace that is shown", async () => {
   const first = await list();
-  expect(kinds(first)).toEqual(["agents on", "agents-write on", "agents-http on"]);
+  expect(kinds(first)).toEqual(["agents on", "agents-write ask", "agents-http on"]);
   // From before the record began, so nobody claims to know since when.
   expect(first.permissions[0]).toMatchObject({ before: true, since: first.recordedSince, tracked: true }); expect(first.permissions[0]).not.toHaveProperty("lastUsed");
   await call("PATCH", "/api/settings", { privacy: { gateStrictness: "strict" }, connections: { repriseCaptureEnabled: true }, models: { routingMode: "auto", providerPriority: ["codex", "claude"], taskOverrides: { coding: "claude" } } });
@@ -162,7 +162,7 @@ it("lets a yes from before count for nothing once the tool is taken back, also o
   const mail = await add(); await allow(mail, "send", "ask");
   const [one, two] = [(await ask()).waiting, (await ask()).waiting];
   const { permissions, failed } = await revoke(`mcp:${mail.id}`);
-  expect([kinds({ permissions } as PermissionList), failed]).toEqual([["agents on", "agents-write on", "agents-http on"], []]);
+  expect([kinds({ permissions } as PermissionList), failed]).toEqual([["agents on", "agents-write ask", "agents-http on"], []]);
   expect(new McpServers(ctx.db).get(mail.id)).toMatchObject({ enabled: false, tools: [{ mode: "off" }, { mode: "off" }] });
   expect((await call("POST", `/api/chat/calls/${one.id}`, { approved: true })).data.tools).toMatchObject([{ outcome: "unused" }]);
   expect((await call("POST", `/api/chat/calls/${two.id}`, { approved: true, always: true, warned: true })).data.tools).toMatchObject([{ outcome: "unused" }]);
@@ -226,11 +226,12 @@ it("takes a folder away from another program on the workspace, too, from its nex
 
 it("writes down what agents use and are refused, by name only, and lets no agent see it", async () => {
   const tool = (name: string, args: object = {}) => call("POST", "/mcp", { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } });
-  await tool("db_query", { search: "heron secret" }); await tool("db_create_record", { type: "note", title: "heron secret" }); await tool("memory_rollback", { revisionId: "heron secret" });
-  expect((await list()).permissions.map(({ kind, lastUsed }) => [kind, !!lastUsed])).toEqual([["agents", true], ["agents-write", true], ["agents-http", true]]);
+  await tool("db_query", { search: "heron secret" }); new PermissionStore(ctx.db).decide({ subject: { kind: "agent", id: "mcp_http:a" }, capability: "change_solum", target: "create_record" }, "always_allow", { actor: "user" });
+  await tool("db_create_record", { type: "note", title: "heron secret", agent: "a" }); await tool("memory_rollback", { revisionId: "heron secret" });
+  expect((await list()).permissions.map(({ kind, lastUsed }) => [kind, !!lastUsed])).toEqual([["agents", true], ["agents-write", true], ["agents-http", true], ["rule", true]]);
   await revoke("agents-write"); await tool("db_create_record", { type: "note", title: "heron secret" });
   await revoke("agents"); await tool("heron secret");
-  expect(await lines()).toEqual(["used · db_query · mcp_http", "used · db_create_record · mcp_http", "denied · memory_rollback · mcp_http", "revoked · off · user", "denied · db_create_record · mcp_http", "revoked · off · user", "revoked · off · user", "denied · tools/call · mcp_http"]);
+  expect(await lines()).toEqual(["used · db_query · mcp_http", "granted · a · always · user", "used · a · always · mcp_http", "used · db_create_record · mcp_http", "denied · memory_rollback · mcp_http", "revoked · a · always · user", "revoked · off · user", "denied · db_create_record · mcp_http", "revoked · off · user", "revoked · off · user", "denied · tools/call · mcp_http"]);
   expect(JSON.stringify(await log())).not.toContain("heron");
   await call("PATCH", "/api/settings", { connections: { mcpServerEnabled: true } });
   const offered = await call("POST", "/mcp", { jsonrpc: "2.0", id: 1, method: "tools/list" });
@@ -373,6 +374,6 @@ it("does not take back a tool that was allowed again under a new description, wh
 it("tells an agent that something was done although the log could not take it", async () => {
   const errors = vi.spyOn(console, "error").mockImplementation(() => {});
   await list(); ctx.db.sqlite.exec("CREATE TRIGGER full BEFORE INSERT ON permission_audit BEGIN SELECT RAISE(ABORT, 'The disk is full'); END");
-  const { data } = await call("POST", "/mcp", { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "db_create_record", arguments: { type: "note", title: "Once" } } });
+  const { data } = await call("POST", "/mcp", { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "memory_propose_write", arguments: { path: "02-ltm/once.md", layer: "ltm", content: "Once" } } });
   expect(data.result.isError).toBe(false); expect(errors).toHaveBeenCalledWith(expect.stringContaining("The disk is full")); errors.mockRestore();
 });

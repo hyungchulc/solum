@@ -27,6 +27,8 @@ export const PERMISSION_CAPABILITIES = [
   "run_commands",
   "send_messages",
   "outside_action",
+  /** Of an agent over MCP: one kind of change in this workspace. Its target is `create_record`, `settings_change` or `run_job:<job>`. */
+  "change_solum",
 ] as const;
 export type PermissionCapability = typeof PERMISSION_CAPABILITIES[number];
 
@@ -48,7 +50,7 @@ export interface PermissionRequest {
   capability: PermissionCapability;
   /**
    * What the subject wants to reach: an absolute folder (read_files, write_files), a host name (network), a
-   * one-line command (run_commands) or `<action>:<target>` for an outside action (for example `email:amy@example.com`).
+   * one-line command (run_commands), `<action>:<target>` for an outside action (for example `email:amy@example.com`), or a kind of change (change_solum).
    */
   target: string;
   /** Who is asking, for the audit entry. */
@@ -586,6 +588,12 @@ export class PermissionStore {
   /** A feature was used through its own switch, or the user or that switch refused it. */
   noteFeature(event: "used" | "denied", { id, name }: Pick<FeaturePermission, "id" | "name">, by: PermissionActor): void {
     this.recordAudit({ event, subject: partsOf(id), target: name.slice(0, 300), decision: event === "used" ? "allow" : "deny", reason: `The switch of the feature ${event === "used" ? "allowed" : "refused"} it.`, actor: by });
+  }
+
+  /** An answer of the user that made no rule: a yes to one thing that is done at once, or a no. */
+  noteAnswer(answer: "once" | "deny", { subject, capability, target }: PermissionRequest): void {
+    const yes = answer === "once";
+    this.recordAudit({ event: yes ? "granted" : "denied", subject, capability, target, ...(yes && { mode: "once" }), decision: yes ? "allow" : "deny", reason: `${yes ? "Allowed" : "Refused"} ${subjectLabel(subject)} ${capability} ${target} once.`, actor: "user" });
   }
 
   /** What the log has said last about each switch of a feature, and since when. Nobody asks this what is allowed. */

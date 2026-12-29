@@ -6,6 +6,7 @@ import { useApi } from '../workspace'
 import { useI18n } from '../i18n'
 import { errorText, said } from '../i18n/said'
 import { NOTE_TEXTS } from '../../../../packages/core/src/texts'
+import { AgentAsks } from './AgentAsks'
 import { AgentInbox } from './AgentInbox'
 import { ChannelCard } from './ChannelCard'
 import { ExtensionsSection } from './Extensions'
@@ -107,6 +108,8 @@ export function ConnectionsView({data,refresh}:ViewProps) {
       <McpServersSection key={chat}/>
       <section className="space-y-3">
         <h2>{t('External Agents')}</h2>
+        {data.settings.connections.mcpServerEnabled && data.settings.privacy.gateStrictness!=='strict' && <p className="muted">{t('An agent over MCP that wants to add a record, run a job or change how Solum looks waits for your yes now, also one that did so without a question before. The question is here, in Security and in the notices, for an hour. With “Always”, that kind of change needs no question any more from this name.')}</p>}
+        <AgentAsks data={data} refresh={refresh}/>
         {usesManagedDaemon()?<p className="muted">{t('Direct external-agent connections to this packaged daemon are not available yet. The app uses its authenticated native connection.')}</p>:<div className="grid md:grid-cols-2 gap-4 items-start">
           <McpServerCheckCard defaultUrl={endpoint+'/mcp'}/>
           {agentServices.map(service=><article className="card space-y-3" key={service.id}>

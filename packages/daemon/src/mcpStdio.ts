@@ -4,7 +4,7 @@ import { createSolumContext } from "./app.js";
 import { handleMcpRequest, mcpParseError } from "./mcp.js";
 
 // stdout carries protocol messages only; diagnostics go to stderr.
-const ctx = await createSolumContext();
+const ctx = await createSolumContext(), caller = {};
 process.stdout.on("error", () => process.exit(0));
 
 for await (const line of createInterface({ input: process.stdin, crlfDelay: Infinity })) {
@@ -12,7 +12,7 @@ for await (const line of createInterface({ input: process.stdin, crlfDelay: Infi
   let response: unknown;
   try {
     const body: unknown = JSON.parse(line);
-    response = await handleMcpRequest(body, ctx, "stdio");
+    response = await handleMcpRequest(body, ctx, "stdio", undefined, caller);
   } catch {
     response = mcpParseError();
   }

@@ -2,6 +2,7 @@ import type { OneDb } from "./db/oneDb.js";
 import type { MemoryHub } from "./memory/memoryHub.js";
 import { LimitLog, type LimitReading } from "./models/limits.js";
 import { budgetStatus } from "./models/usage.js";
+import { AgentAsks } from "./security/agentAsks.js";
 import { getSettings } from "./settings/settings.js";
 import type { MemorySystemKind, SchedulerJob, SchedulerRunRecord } from "./types.js";
 
@@ -17,6 +18,7 @@ export type Notice = {
 } & (
   | { kind: "job_failed"; job: Pick<SchedulerJob, "id" | "type" | "name">; summary: string }
   | { kind: "eval_low"; job: Pick<SchedulerJob, "id" | "type" | "name">; score: number; mark: number }
+  | { kind: "agent_change"; /** What the agent calls itself. */ agent?: string; tool: string }
   | { kind: "proposal"; system: MemorySystemKind; title: string; author: string }
   | { kind: "budget"; usedUp: boolean; spentUsd: number; limitUsd: number }
   | { kind: "limit"; model: string } & LimitReading
@@ -44,7 +46,7 @@ export class Notices {
   async list(now = new Date()): Promise<NoticeList> {
     const { found, unchecked } = await this.proposals();
     const { notices: jobs, held } = this.jobs();
-    const all: Fresh[] = [...jobs, ...found, ...this.budget(now), ...this.limits(now)];
+    const all: Fresh[] = [...jobs, ...found, ...this.agentChanges(now), ...this.budget(now), ...this.limits(now)];
     const unknown = (id: string) => held.has(id) || unchecked.some((kind) => id.startsWith(`proposal:${kind}:`));
     const seen = this.keepSeen(new Set(all.map(({ id }) => id)), unknown, now);
     return { notices: all.map((notice) => ({ ...notice, seen: seen.has(notice.id) }) as Notice).sort((a, b) => b.at.localeCompare(a.at)), unchecked };
@@ -109,6 +111,12 @@ export class Notices {
         ? [{ id: `run:${row.run}`, kind: "eval_low", at, job, score, mark: scheduler.evalAlertPct }] : [];
     });
     return { notices, held };
+  }
+
+  /** What an agent over MCP wants to change. It ends by itself after an hour. */
+  private agentChanges(now: Date): Fresh[] {
+    return new AgentAsks(this.db, () => now.getTime()).waiting().map(({ id, at, agent, tool }) =>
+      ({ id: `agent-ask:${id}`, kind: "agent_change", at: new Date(at).toISOString(), ...(agent && { agent }), tool }));
   }
 
   /** Of every memory, because one that the user has switched away from can still have pages that wait. */
