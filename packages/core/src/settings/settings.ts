@@ -6,6 +6,7 @@ import { DEFAULT_EXCLUSION_RULES } from "../security/ingestFilter.js";
 import type { ExclusionRules, SettingsPatch, SettingsSection, SolumSettings } from "../types.js";
 import { isTakenShortcut, isValidShortcut, normalizeShortcut, shortcutsClash } from "../shortcuts/shortcuts.js";
 import { told } from "../texts.js";
+import { normalizeAccent } from "./accent.js";
 
 // The desktop app imports this file too, so nothing here may need Node at run time.
 
@@ -149,6 +150,11 @@ function parse(path: string, value: unknown, fallback: unknown): unknown {
   }
   if (typeof value !== typeof fallback) throw new TypeError(`${path} must be a ${typeof fallback}.`);
   if (typeof value === "string") {
+    if (path === "appearance.accent") {
+      const accent = normalizeAccent(value);
+      if (!accent) throw new TypeError("appearance.accent must be a preset or #RRGGBB.");
+      return accent;
+    }
     const allowed = CHOICES[path];
     if (allowed && !allowed.includes(value)) throw new TypeError(`${path} must be one of: ${allowed.join(", ")}.`);
     if (path === "memory.activeSystem" && !/^(memory-forest|llm-wiki|custom:[a-z0-9-]+)$/.test(value)) {
