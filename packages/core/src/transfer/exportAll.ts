@@ -344,7 +344,7 @@ class Export {
       notIncluded: [
         "Passwords, tokens and keys of messengers and tool servers.", "How new backups are encrypted, and the locked key for it. Each encrypted backup has its own.",
         "What tools, skills, connectors and agents may do without asking, and the log of that. A yes counts only in this workspace, and a command that was allowed can hold a key.",
-        "CLI permission presets, Bypass consents and the Bypass audit log. A choice and a yes count only in this workspace, and the log names folders of this computer.",
+        "CLI permission presets, Bypass consents, the Bypass audit log and the last verified capability probe of each CLI. A choice and a yes count only in this workspace, and the log names folders of this computer.",
         "The path of the address of a tool server, and what follows the name of its program, because they can hold a key.",
         "Files in the workspace that no record, chat or item in the trash has.", "Workspaces from before a restore, and backups.",
         "What Solum makes again by itself, such as the search index.", "What the tools of models keep, such as Claude, Codex and Ollama. Solum never reads it.",

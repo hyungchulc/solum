@@ -1,8 +1,8 @@
 import {
   assertExecutionAllowed, bypassCapabilityFingerprint, cliPermissionMapping, CLI_BYPASS_AUDIT_LIMITS,
-  CLI_BYPASS_TERMS_VERSION, CLI_PERMISSION_CLIS, CliPermissionStore, isCliPermissionCli,
+  CLI_BYPASS_TERMS_VERSION, CLI_PERMISSION_CLIS, CliPermissionStore, isCliPermissionCli, probeCliCapabilities,
   type BypassConsentRecord, type BypassInvalidationReason, type CliBypassAuditEntry, type CliPermissionCli,
-  type CliPermissionPreset, type OneDb,
+  type CliPermissionPreset, type CliProbeOutcome, type CliProbeRunner, type CliProbeStatus, type OneDb,
 } from "@solum/core";
 import type { SolumContext } from "./app.js";
 import { HttpError } from "./refuse.js";
@@ -32,6 +32,8 @@ interface CliCall {
   params: string[];
   query: Input;
   body: Input;
+  /** Aborts when the client goes away. */
+  signal?: AbortSignal;
 }
 
 /** One store per workspace database. The store keeps no cache: every check reads the row as it is now. */
@@ -198,4 +200,54 @@ export function revokeCliBypass({ ctx, params }: CliCall) {
   if ((!consent || consent.revokedAt) && preset !== "bypass") return { revoked: false, ...cliPermissionStatus(ctx) };
   authorize(ctx, `revoke the Bypass permissions of ${cli}`);
   return { revoked: store.revokeBypass(cli), ...cliPermissionStatus(ctx) };
+}
+
+/** One CLI's re-probe outcome as the API answers it. No stdout, stderr, environment or token is in it. */
+export interface CliProbeAnswerEntry {
+  agentId: CliPermissionCli;
+  status: CliProbeStatus;
+  version: string | null;
+  capabilities: { flags: string[]; accepts: string[] };
+  invalidated: boolean;
+  previousMode: CliPermissionPreset;
+  currentMode: CliPermissionPreset;
+  reason?: string;
+}
+
+export interface CliProbeAnswer {
+  results: CliProbeAnswerEntry[];
+}
+
+/**
+ * Re-probes the installed CLI(s) with their own `--version` / `--help` and compares the fresh capabilities with what
+ * the store last saw. `{ agentId }` measures one CLI; an empty body measures every CLI in `CLI_PERMISSION_CLIS`.
+ * A changed CLI version or capability set invalidates a stored Auto preset or Bypass consent and lowers the CLI to
+ * Manual; a CLI that no longer verifies its preset falls to Manual as well. A missing CLI, a timeout, a non-zero
+ * exit or unreadable output verifies nothing and fails closed to Manual, answered as 200 with a structured
+ * `status` (`missing` / `probe_failed`) instead of 500. The answer carries only the parsed version and
+ * capabilities; the probe's raw output, stderr, environment and any token are never returned or written to a log.
+ */
+export async function probeCliPermissions({ ctx, body, signal }: CliCall): Promise<CliProbeAnswer> {
+  const requested = body.agentId;
+  let clis: CliPermissionCli[];
+  if (requested === undefined || requested === null) clis = [...CLI_PERMISSION_CLIS];
+  else if (typeof requested === "string" && isCliPermissionCli(requested.trim())) clis = [requested.trim() as CliPermissionCli];
+  else throw new InputError(`agentId must be one of: ${CLI_PERMISSION_CLIS.join(", ")}.`);
+
+  const store = cliPermissionsOf(ctx.db);
+  const run: CliProbeRunner = ctx.cliProbe ?? ((cli) => probeCliCapabilities(cli, { place: ctx.cliPlace, ...(signal && { signal }) }));
+  const failed = (cli: CliPermissionCli): CliProbeOutcome => ({ cli, status: "probe_failed", capabilities: { version: null, flags: [], accepts: [] } });
+  const outcomes = await Promise.all(clis.map((cli) => Promise.resolve().then(() => run(cli)).catch(() => failed(cli))));
+  const results = outcomes.map((outcome, index): CliProbeAnswerEntry => {
+    const cli = clis[index]!;
+    // A runner that answers for another CLI is not trusted for this one: fail closed.
+    const measured = outcome && outcome.cli === cli ? outcome : failed(cli);
+    const applied = store.applyProbe({ cli, status: measured.status, capabilities: measured.capabilities });
+    return {
+      agentId: applied.cli, status: applied.status, version: applied.version, capabilities: applied.capabilities,
+      invalidated: applied.invalidated, previousMode: applied.previousMode, currentMode: applied.currentMode,
+      ...(applied.reason && { reason: applied.reason }),
+    };
+  });
+  return { results };
 }

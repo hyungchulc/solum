@@ -8,6 +8,9 @@ import { OneDb } from "../db/oneDb.js";
 import { NOT_SYNCED, SYNCED } from "../sync/contents.js";
 import { EXPORTED, LEFT_TABLES } from "../transfer/exportTables.js";
 import {
+  cliCapabilityFingerprint,
+} from "./cliPermissionProbe.js";
+import {
   CLI_BYPASS_TERMS_VERSION, CLI_PERMISSION_CLIS, CLI_PERMISSION_MAP, bypassCapabilityFingerprint,
   type CliPermissionCapabilities, type CliPermissionCli, type CliPermissionPreset, type CliPresetMapping,
 } from "./cliPermissions.js";
@@ -299,17 +302,20 @@ describe("restore, export and sync", () => {
   it("drops every consent and puts every CLI back to Manual when a backup is restored, and keeps the audit log", () => {
     store.acceptBypass(consentInput("claude", "2.1.300"));
     store.setPreset("codex", "auto");
+    store.applyProbe({ cli: "codex", status: "ok", capabilities: verified("codex", "auto", "0.163.0") });
+    expect(store.getProbeSnapshot("codex")).toBeDefined();
     const audited = store.recordBypassAudit(auditInput());
     clearRestoredCliPermissions(db.sqlite);
     expect(store.getConsent("claude")).toBeUndefined();
     expect(store.listConsents()).toEqual([]);
+    expect(store.getProbeSnapshot("codex")).toBeUndefined();
     expect(store.listPresets()).toEqual(CLI_PERMISSION_CLIS.map((cli) => ({ cli, preset: "manual", updatedAt: null })));
     expect(store.bypassConsentStatus("claude", verified("claude", "bypass", "2.1.300"))).toEqual({ ok: false, status: "missing" });
     expect(store.resolve({ cli: "claude", path: "chat", capabilities: verified("claude", "bypass", "2.1.300") })).toMatchObject({
       ok: true, requested: "manual", effective: "manual", downgraded: false,
     });
     expect(store.listBypassAudit()).toEqual([audited]);
-    db.sqlite.exec("DROP TABLE cli_bypass_consents; DROP TABLE cli_permission_presets");
+    db.sqlite.exec("DROP TABLE cli_bypass_consents; DROP TABLE cli_permission_presets; DROP TABLE cli_permission_probes");
     expect(() => clearRestoredCliPermissions(db.sqlite)).not.toThrow();
   });
 
@@ -332,14 +338,128 @@ describe("restore, export and sync", () => {
     });
   });
 
-  it("stays on this device: never synced, never exported, and all three tables are decided", () => {
-    for (const table of ["cli_permission_presets", "cli_bypass_consents", "cli_bypass_audit"]) {
+  it("stays on this device: never synced, never exported, and all four tables are decided", () => {
+    for (const table of ["cli_permission_presets", "cli_bypass_consents", "cli_bypass_audit", "cli_permission_probes"]) {
       expect(NOT_SYNCED.has(table), table).toBe(true);
       expect(Object.hasOwn(SYNCED, table), table).toBe(false);
       expect(LEFT_TABLES.has(table), table).toBe(true);
       expect(Object.hasOwn(EXPORTED, table), table).toBe(false);
     }
     const tables = db.sqlite.prepare("SELECT name FROM sqlite_schema WHERE type = 'table' AND name LIKE 'cli_%' ORDER BY name").all().map(({ name }) => name as string);
-    expect(tables).toEqual(["cli_bypass_audit", "cli_bypass_consents", "cli_permission_presets"]);
+    expect(tables).toEqual(["cli_bypass_audit", "cli_bypass_consents", "cli_permission_presets", "cli_permission_probes"]);
+  });
+});
+
+describe("re-probing the installed CLI (#525, Slice 5)", () => {
+  it("records the first probe of a Manual CLI as its snapshot and keeps it Manual", () => {
+    now.at = new Date("2026-12-30T03:00:00.000Z");
+    const caps = verified("claude", "bypass", "2.1.197");
+    const applied = store.applyProbe({ cli: "claude", status: "ok", capabilities: caps });
+    expect(applied).toEqual({
+      cli: "claude", status: "ok", version: "2.1.197", capabilities: { flags: ["--permission-mode"], accepts: ["bypassPermissions"] },
+      invalidated: false, previousMode: "manual", currentMode: "manual",
+    });
+    expect(store.getPreset("claude")).toBe("manual");
+    expect(store.getProbeSnapshot("claude")).toEqual({
+      cli: "claude", cliVersion: "2.1.197", capabilityFingerprint: cliCapabilityFingerprint("claude", caps), probedAt: "2026-12-30T03:00:00.000Z",
+    });
+    expect(store.getProbeSnapshot("codex")).toBeUndefined();
+  });
+
+  it("invalidates Auto when the CLI version changes, and never comes back on the old version", () => {
+    store.setPreset("codex", "auto");
+    const v1 = verified("codex", "auto", "0.163.0");
+    expect(store.applyProbe({ cli: "codex", status: "ok", capabilities: v1 })).toMatchObject({ invalidated: false, previousMode: "auto", currentMode: "auto", status: "ok" });
+    expect(store.getPreset("codex")).toBe("auto");
+    // Same version and capabilities again: still Auto.
+    expect(store.applyProbe({ cli: "codex", status: "ok", capabilities: v1 })).toMatchObject({ invalidated: false, currentMode: "auto" });
+    // The installed CLI was updated: Auto falls to Manual.
+    now.at = new Date("2026-12-30T04:00:00.000Z");
+    const changed = store.applyProbe({ cli: "codex", status: "ok", capabilities: verified("codex", "auto", "0.164.0") });
+    expect(changed).toEqual({
+      cli: "codex", status: "ok", version: "0.164.0", capabilities: { flags: ["--approve-for-me"], accepts: [] },
+      invalidated: true, previousMode: "auto", currentMode: "manual", reason: "version_changed",
+    });
+    expect(store.getPreset("codex")).toBe("manual");
+    expect(store.getProbeSnapshot("codex")).toMatchObject({ cliVersion: "0.164.0", probedAt: "2026-12-30T04:00:00.000Z" });
+    // Going back to the old version does not restore Auto: the user chooses again.
+    expect(store.applyProbe({ cli: "codex", status: "ok", capabilities: v1 })).toMatchObject({ invalidated: false, previousMode: "manual", currentMode: "manual" });
+    expect(store.getPreset("codex")).toBe("manual");
+  });
+
+  it("invalidates Auto when the capability set changes at the same version", () => {
+    store.setPreset("claude", "auto");
+    store.applyProbe({ cli: "claude", status: "ok", capabilities: { version: "2.1.197", flags: ["--permission-mode"], accepts: ["auto"] } });
+    const changed = store.applyProbe({ cli: "claude", status: "ok", capabilities: { version: "2.1.197", flags: ["--permission-mode"], accepts: ["auto", "plan"] } });
+    expect(changed).toMatchObject({ invalidated: true, previousMode: "auto", currentMode: "manual", reason: "capability_changed", version: "2.1.197" });
+    expect(store.getPreset("claude")).toBe("manual");
+  });
+
+  it("lowers an Auto choice to Manual when the first probe cannot verify Auto", () => {
+    store.setPreset("claude", "auto");
+    const partial = { version: "2.1.197", flags: [], accepts: [] };
+    expect(store.applyProbe({ cli: "claude", status: "ok", capabilities: partial })).toMatchObject({
+      invalidated: true, previousMode: "auto", currentMode: "manual", reason: "capability_unverified",
+    });
+    expect(store.getPreset("claude")).toBe("manual");
+    expect(store.resolve({ cli: "claude", path: "chat", capabilities: verified("claude", "auto", "2.1.197") })).toMatchObject({ effective: "manual" });
+  });
+
+  it("invalidates a Bypass consent when the CLI version changes, and never counts again", () => {
+    store.acceptBypass(consentInput("claude", "2.1.197"));
+    expect(store.getPreset("claude")).toBe("bypass");
+    // First probe after consenting: same version and plan.
+    expect(store.applyProbe({ cli: "claude", status: "ok", capabilities: verified("claude", "bypass", "2.1.197") }))
+      .toMatchObject({ invalidated: false, previousMode: "bypass", currentMode: "bypass" });
+    expect(store.getPreset("claude")).toBe("bypass");
+    expect(store.bypassConsentStatus("claude", verified("claude", "bypass", "2.1.197"))).toEqual({ ok: true, status: "ok" });
+
+    // The installed CLI is updated: the consent is expired (never usable again) and the preset falls to Manual.
+    expect(store.applyProbe({ cli: "claude", status: "ok", capabilities: verified("claude", "bypass", "2.1.198") }))
+      .toMatchObject({ invalidated: true, previousMode: "bypass", currentMode: "manual", reason: "version_changed" });
+    expect(store.getPreset("claude")).toBe("manual");
+    expect(store.getConsent("claude")).toMatchObject({ invalidatedReason: "version_changed", invalidatedAt: expect.any(String) });
+    expect(store.bypassConsentStatus("claude", verified("claude", "bypass", "2.1.197"))).toEqual({ ok: false, status: "version_changed" });
+    expect(store.resolve({ cli: "claude", path: "chat", capabilities: verified("claude", "bypass", "2.1.198") })).toMatchObject({ effective: "manual" });
+  });
+
+  it("compares a Bypass consent with the probe even before a snapshot exists, and catches a capability change", () => {
+    store.acceptBypass(consentInput("codex", "0.163.0"));
+    expect(store.applyProbe({ cli: "codex", status: "ok", capabilities: verified("codex", "bypass", "0.164.0") }))
+      .toMatchObject({ invalidated: true, previousMode: "bypass", currentMode: "manual", reason: "version_changed" });
+    expect(store.getPreset("codex")).toBe("manual");
+    expect(store.getConsent("codex")).toMatchObject({ invalidatedReason: "version_changed" });
+
+    store.acceptBypass(consentInput("grok", "1.0.116"));
+    store.applyProbe({ cli: "grok", status: "ok", capabilities: verified("grok", "bypass", "1.0.116") });
+    expect(store.applyProbe({ cli: "grok", status: "ok", capabilities: { version: "1.0.116", flags: [], accepts: [] } }))
+      .toMatchObject({ invalidated: true, previousMode: "bypass", currentMode: "manual", reason: "capability_changed" });
+    expect(store.getConsent("grok")).toMatchObject({ invalidatedReason: "capability_changed" });
+  });
+
+  it("fails closed to Manual on a missing CLI or a failed probe, leaving a Manual CLI Manual", () => {
+    store.setPreset("codex", "auto");
+    expect(store.applyProbe({ cli: "codex", status: "missing" })).toEqual({
+      cli: "codex", status: "missing", version: null, capabilities: { flags: [], accepts: [] },
+      invalidated: true, previousMode: "auto", currentMode: "manual", reason: "missing",
+    });
+    expect(store.getPreset("codex")).toBe("manual");
+    expect(store.getProbeSnapshot("codex")).toBeUndefined();
+
+    expect(store.applyProbe({ cli: "codex", status: "probe_failed" })).toEqual({
+      cli: "codex", status: "probe_failed", version: null, capabilities: { flags: [], accepts: [] },
+      invalidated: false, previousMode: "manual", currentMode: "manual",
+    });
+    // An `ok` answer without a readable version verifies nothing either.
+    expect(store.applyProbe({ cli: "codex", status: "ok", capabilities: { version: null, flags: ["--approve-for-me"], accepts: [] } }))
+      .toMatchObject({ status: "probe_failed", invalidated: false, currentMode: "manual" });
+    expect(store.getProbeSnapshot("codex")).toBeUndefined();
+
+    // A Bypass CLI whose binary vanished loses both the preset and its consent, so it must consent again.
+    store.acceptBypass(consentInput("claude", "2.1.197"));
+    expect(store.applyProbe({ cli: "claude", status: "probe_failed" })).toMatchObject({ invalidated: true, previousMode: "bypass", currentMode: "manual", reason: "probe_failed" });
+    expect(store.getConsent("claude")).toMatchObject({ revokedAt: expect.any(String) });
+    expect(store.getPreset("claude")).toBe("manual");
+    expect(() => store.applyProbe({ cli: "mystery", status: "ok" })).toThrow(TypeError);
   });
 });
