@@ -187,7 +187,10 @@ export async function timelineForest(
 }
 
 /** What the permission log says of a decision: only these words, never a page path or its content. */
-export type ForestOutcome = "granted" | "no grant" | "revoked" | "disabled" | "expired" | "outside scope" | "invalid path" | "read-only grant" | "unnamed agent" | "permission changed";
+export type ForestOutcome = "granted" | "no grant" | "revoked" | "disabled" | "expired" | "outside scope" | "invalid path" | "read-only grant" | "unnamed agent" | "no inbox token" | "permission changed";
+
+/** Where the request came in: over MCP, or through the agent inbox (the remote path, under the inbox token). */
+export type ForestReadWay = "mcp_http" | "mcp_stdio" | "inbox";
 
 export type ForestProposeCheck = { ok: true; path: string } | { ok: false; reason: string; outcome: ForestOutcome };
 
@@ -236,7 +239,7 @@ export async function checkForestPropose(
  * A log that cannot be written is no error for the agent, which would only try again (the same as `note`).
  */
 export function auditForestRead(
-  ctx: Pick<SolumContext, "db">, by: "mcp_http" | "mcp_stdio", agentId: string, tool: string, allowed: boolean, outcome: ForestOutcome, scope?: string,
+  ctx: Pick<SolumContext, "db">, by: ForestReadWay, agentId: string, tool: string, allowed: boolean, outcome: ForestOutcome, scope?: string,
 ): void {
   const line = (text: string, max: number) => text.replace(/\p{C}/gu, " ").slice(0, max);
   const id = line(agentId, 100), name = line(tool, 100), words = scope === undefined ? undefined : line(scope, 300);
