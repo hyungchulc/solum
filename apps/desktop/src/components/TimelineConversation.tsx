@@ -9,6 +9,7 @@ import {saidFirst} from '../i18n/said'
 import {LOCAL_TEXTS} from '../../../../packages/core/src/texts'
 import {AssistantAvatar,type Identity} from './AssistantIdentity'
 import {RecordContextSources} from './RecordContextSources'
+import {TaskReceiptList} from './TaskReceipt'
 import {errorMessage} from './ui'
 
 /** Presentation only. Both Home and Timeline edit the same daemon-owned
@@ -89,11 +90,11 @@ export function TimelineConversation({workspaceKey,onExpandHome,nativeOverlay,be
       {!ready&&<p role="status">{t('Loading…')}</p>}
       {snapshot?.turns.map((turn,index)=><div key={turn.createdAt+':'+index} className="timeline-conversation-turn">
         <p className="message-user whitespace-pre-wrap">{turn.message}</p>
-        <article className="message-assistant"><p className="muted">{turn.modelUsed==='solum-local'?'Solum Local':turn.modelUsed}</p><Markdown text={turn.modelUsed==='solum-local'?saidFirst(turn.reply,LOCAL_TEXTS,locale):turn.reply}/>{turn.recordContext&&<RecordContextSources context={turn.recordContext}/>} {!!turn.tools?.length&&<ToolsUsed steps={turn.tools}/>}</article>
+        <article className="message-assistant"><p className="muted">{turn.modelUsed==='solum-local'?'Solum Local':turn.modelUsed}</p><Markdown text={turn.modelUsed==='solum-local'?saidFirst(turn.reply,LOCAL_TEXTS,locale):turn.reply}/>{turn.recordContext&&<RecordContextSources context={turn.recordContext}/>} {!!turn.tools?.length&&<><TaskReceiptList steps={turn.tools} onReviewHome={expand}/><ToolsUsed steps={turn.tools}/></>}</article>
       </div>)}
       {snapshot?.queue.map(item=><p key={item.id} className="muted">{t('Waiting')}: {item.message}</p>)}
       {snapshot?.active&&<div><p className="message-user whitespace-pre-wrap">{snapshot.active.message}</p><p role="status">{t(snapshot.active.phase==='waiting'?'Waiting for your approval':snapshot.active.phase==='interrupted'?'Interrupted':snapshot.active.phase==='cancelling'?'Stopping…':'Running…')}</p>
-        {!!snapshot.active.tools?.length&&<ToolsUsed steps={snapshot.active.tools}/>}
+        {!!snapshot.active.tools?.length&&<><TaskReceiptList steps={snapshot.active.tools.filter(step=>!step.taskProposal||!snapshot.turns.some(turn=>turn.tools?.some(previous=>previous.taskProposal?.runId===step.taskProposal?.runId)))} onReviewHome={expand}/><ToolsUsed steps={snapshot.active.tools}/></>}
         {waiting&&<AllowCall call={waiting} model={snapshot.active.modelId??snapshot.conversation?.modelId??t('Home')} busy={pending} decide={decide}/>}
         {!waiting&&snapshot.active.phase!=='interrupted'&&<button type="button" className="btn" disabled={pending||snapshot.active.phase==='cancelling'} onClick={()=>void action(()=>api.cancelHome(snapshot.active!.id))}>{t('Stop')}</button>}
       </div>}

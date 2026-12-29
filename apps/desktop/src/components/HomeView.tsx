@@ -21,6 +21,7 @@ import { CopyButton, Markdown } from './Markdown'
 import { RulesUsed } from './RulesUsed'
 import { AnswerSources } from './TurnHelp'
 import { RecordContextSources } from './RecordContextSources'
+import { TaskReceiptList } from './TaskReceipt'
 import { AllowCall, alwaysOf, ToolsUsed, useMyTools, type Decision } from './ChatTools'
 import { pressed } from '../shortcuts'
 import { WEB_MODELS } from '../../../../packages/core/src/captions/captions'
@@ -33,10 +34,10 @@ const prompts = [
 ] as const satisfies readonly {icon:unknown;label:MessageKey;message:MessageKey}[]
 type Message = {text:string; model?:string; files?:string[]; context?:string[]; memoryContext?:ConversationTurn['memoryContext']; recordContext?:ConversationTurn['recordContext']; routing?:ConversationTurn['routing']; rules?:number[]; web?:ConversationTurn['web']; tools?:ConversationTurn['tools']; onDevice?:boolean}
 
-export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,inspector,openInspector,activity}:ViewProps & {
+export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,inspector,openInspector,activity,openTaskRecord}:ViewProps & {
   /** The model for this chat only. Empty follows the default of the workspace. */
   picked:string; defaultModel:string; selectModel:(id:string)=>void; visible:boolean
-  activity?:LiveActivityData
+  activity?:LiveActivityData; openTaskRecord?:(id:string)=>Promise<unknown>|void
 }) {
   const api = useApi()
   const { t, locale } = useI18n()
@@ -175,7 +176,7 @@ export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,i
               <span className="ms-auto"><CopyButton text={text} label={t('Copy answer')}/></span></div>
             <Markdown text={text}/>
             {m.web && <AnswerSources sources={m.web.pages.map(page=>({...page,kind:'page'}))} searched={m.web.searched}/>}
-            {!!m.tools?.length && <ToolsUsed steps={m.tools}/>}
+            {!!m.tools?.length && <><TaskReceiptList steps={m.tools} visible={visible} onOpenRecord={openTaskRecord}/><ToolsUsed steps={m.tools}/></>}
             {m.routing && <p className="routing-rationale"><span>{t(m.routing.mode?MODE_NAMES[m.routing.mode]:'Routing rationale')}</span> {whyText(m.routing,locale)}</p>}
             {instead && <p className="routing-rationale">{instead}</p>}
             {!!m.rules?.length&&<RulesUsed ids={m.rules} models={data.models}/>}
@@ -212,7 +213,7 @@ export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,i
               <button type="button" className="btn danger" disabled={resetBusy||canonical.saving||canonical.conflict} onClick={()=>void confirmReset()}>{t('Clear conversation history')}</button></>:<button type="button" className="btn" disabled={resetBusy||canonical.saving||canonical.conflict||!!(active&&active.phase!=='interrupted')} onClick={()=>void previewReset()}>{t('Review old conversation history')}</button>}
           </section>}
           {active&&<div className="message-user">{active.message}</div>}
-          {!!active?.tools?.length&&<ToolsUsed steps={active.tools}/>}
+          {!!active?.tools?.length&&<><TaskReceiptList steps={active.tools.filter(step=>!step.taskProposal||!messages.some(message=>message.tools?.some(previous=>previous.taskProposal?.runId===step.taskProposal?.runId)))} visible={visible} onOpenRecord={openTaskRecord}/><ToolsUsed steps={active.tools}/></>}
           {asking&&<AllowCall call={asking} model={nameOf(active?.modelId??'auto')} busy={busy} decide={decision=>void decide(decision)}/>}
           {asking&&active&&<button type='button' className='btn' onClick={()=>void cancel()}>{t('Cancel')}</button>}
           {active&&!asking&&<div className="muted flex gap-2 items-center">{active.phase==='interrupted'?t('Interrupted'):<><LoaderCircle className="animate-spin"/>{t('Thinking…')}</>}<button type="button" className="btn" onClick={()=>void cancel()}>{t('Cancel')}</button></div>}

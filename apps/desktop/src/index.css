@@ -998,3 +998,9 @@ dialog.setup-dialog .setup-frame { height:100%; width:100%; }
 @media(max-width:760px) {
   .timeline-stage:has(.timeline-conversation) { grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr) minmax(0,1fr); }
 }
+/* Task receipt is a durable card in the same assistant answer, never a new conversation. */
+.task-receipt { border:1px solid var(--separator); border-radius:12px; padding:12px; margin-block:10px; background:var(--bg-canvas); min-width:0; font-size:var(--text-body); }
+.task-receipt-workers { margin-block:8px; }
+.task-receipt-workers li,.task-receipt-payload { border-block-start:1px solid var(--separator); padding-block:8px; min-width:0; }
+.task-receipt-approval { border-inline-start:2px solid var(--accent); padding-inline-start:10px; margin-block:8px; }
+.task-receipt-approval pre { margin-block:4px; }
