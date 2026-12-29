@@ -54,6 +54,13 @@ This is about file modes on macOS and Linux. Access lists are not checked, and W
 - A restore takes only files that its manifest lists, inside the folders of a workspace. Their checksums find damage. They do not prove who made a backup, so restore only your own.
 - A restored backup cannot send a message, use an MCP server or start a plugin by itself. See [backups](backups.md).
 
+## Export of everything
+
+- It has the text of the whole workspace and is not encrypted, which the app says before it starts. It gets the modes 700 and 600, where the drive has them. The folder is outside the workspace and the connected memories.
+- Only tables and columns on a list go out, so a new one never does by accident. Passwords, tokens and keys that Solum keeps, the lease of a recording, and the parts of addresses and commands of tool servers that can hold a key are not on it. In what programs wrote, such as errors of models, what looks like a secret is masked. What the user wrote stays as it is.
+- When it is stopped or fails, the unfinished folder is removed. After a crash or without the disk it can stay, with a name that begins with `.solum-export-`. The next export into the same folder names it.
+- Agents have no tool for it.
+
 ## Models
 
 - Claude and Codex run as commands in an empty folder, with the account that is signed in there. Claude runs without tools. Codex has no single switch for that, so every tool that Solum knows of is switched off, and a new one still meets its read-only sandbox. Solum never reads their credentials.

@@ -58,7 +58,8 @@ export interface CleanupPlan extends CaptureAmount {
 
 const amount = (row: Record<string, unknown>): CaptureAmount => ({ captures: row.captures as number, textBytes: (row.bytes as number | null) ?? 0 });
 
-async function sizeOf(path: string): Promise<number> {
+/** What a file or a folder takes, with everything in it. */
+export async function sizeOf(path: string): Promise<number> {
   // A link counts as itself. What it points to can be outside the workspace, or lead back into it.
   const info = await lstat(path).catch(() => null);
   if (!info?.isDirectory()) return info?.size ?? 0;

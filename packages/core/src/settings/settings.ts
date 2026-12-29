@@ -212,7 +212,7 @@ export const settingPaths = (patch: SettingsPatch) =>
  * Reads the database every time, so a change applies at once, also in other processes on the workspace.
  * Only changed settings are stored, each in a row of its own, so better defaults still reach everyone else.
  */
-export function getSettings(db: OneDb): SolumSettings {
+export function getSettings(db: Pick<OneDb, "sqlite">): SolumSettings {
   const settings = structuredClone(DEFAULT_SOLUM_SETTINGS) as unknown as Record<string, Record<string, unknown>>;
   for (const row of db.sqlite.prepare("SELECT key, value FROM settings").all()) {
     const [section, field] = (row.key as string).split(".") as [string, string];

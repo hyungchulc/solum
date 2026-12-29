@@ -100,6 +100,7 @@ Solum does not record the screen itself yet (see [Status](#status)). The timelin
 - **Languages.** English, Korean and Japanese, picked in Settings or from the system language.
 - **Command palette** (`Cmd/Ctrl+K`) to go to any view, record or memory page and run commands.
 - **Backups.** Make, check, schedule and restore workspace backups. See [docs/backups.md](docs/backups.md).
+- **Export everything.** Take out all of a workspace in open formats: Markdown for notes, chats, memory pages and meetings, JSON for everything else, and your files as they are, with a list of checksums. See [docs/notes-import-export.md](docs/notes-import-export.md#everything).
 - **Storage.** Storage overview and cleanup of old captures.
 - **Setup health.** `solum doctor` and Settings → Advanced → Setup health check the setup without changing anything.
 

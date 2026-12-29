@@ -22,6 +22,7 @@ import { handleMcpRequest, mcpParseError } from "./mcp.js";
 import { diagnose } from "./doctor.js";
 import { HttpError, refuse } from "./refuse.js";
 import { RepriseImport, type Migrate } from "./repriseImport.js";
+import { DataExport, exportPlan, startExport } from "./dataExport.js";
 import { bringChats, bringNotes, previewChatImport, previewNotes, takeNotes } from "./noteTransfer.js";
 import { listPages, readPage, requireInstance, savePage } from "./memoryPages.js";
 import { timelineLines, timelineWindow } from "./timeline.js";
@@ -40,6 +41,7 @@ export interface SolumContext {
   scheduler: SchedulerEngine;
   repriseCapture: RepriseCaptureController;
   repriseImport: RepriseImport;
+  dataExport: DataExport;
   channels: ChannelRuntime;
   /** Questions that wait until the user has decided about a call of a tool, by the id of the call. */
   toolRuns: Map<string, WaitingChat>;
@@ -133,7 +135,7 @@ export async function createSolumContext(
     await followSettings();
     const channels = new ChannelRuntime(db, (message, signal) => answerMessage(ctx, message, signal));
     const ctx: SolumContext = {
-      workspaceDir, workspaceKey: workspaceKey(db), db, memoryHub, vectors, scheduler, repriseCapture, repriseImport: new RepriseImport(db), channels, toolRuns: new Map(), forest, port, mcpEndpointUrl: endpointUrl(port), followSettings,
+      workspaceDir, workspaceKey: workspaceKey(db), db, memoryHub, vectors, scheduler, repriseCapture, repriseImport: new RepriseImport(db), dataExport: new DataExport(db), channels, toolRuns: new Map(), forest, port, mcpEndpointUrl: endpointUrl(port), followSettings,
     };
     // What came in last may have been left when solumd stopped.
     if (options.finishRestore) { forest.start(); bringToForest(ctx); }
@@ -1403,6 +1405,10 @@ const ROUTES: Route[] = [
   route("POST", "/api/notes/preview", ({ ctx, body }) => previewNotes(ctx, body)),
   route("POST", "/api/notes/import", ({ ctx, body }) => bringNotes(ctx, body)),
   route("POST", "/api/notes/export", ({ ctx, body }) => takeNotes(ctx, body)),
+  route("GET", "/api/export/plan", ({ ctx }) => exportPlan(ctx)),
+  route("GET", "/api/export", ({ ctx }) => ({ export: ctx.dataExport.current() })),
+  route("POST", "/api/export", ({ ctx, body }) => startExport(ctx, body)),
+  route("DELETE", "/api/export/:id", async ({ ctx, params }) => ({ export: await ctx.dataExport.stop(params[0]!) })),
   route("GET", "/api/backups", backups),
   route("POST", "/api/backups", async ({ ctx }) => ({ backup: await createBackup(ctx.db, backupDir(ctx)) })),
   route("POST", "/api/backups/verify", async ({ ctx, body }) => ({ backup: await verifyBackup(ctx.db, backupDir(ctx), reqString(body, "name")) })),

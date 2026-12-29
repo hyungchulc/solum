@@ -8,6 +8,7 @@ import { initializeI18n, LOCALES, SUPPORTED_LOCALES, useI18n, type MessageKey } 
 import { said } from '../i18n/said'
 import { NOTE_TEXTS } from '../../../../packages/core/src/texts'
 import { BackupPanel } from './BackupPanel'
+import { ExportPanel } from './ExportPanel'
 import { ShortcutRecorder } from './ShortcutRecorder'
 import { StoragePanel } from './StoragePanel'
 import { DoctorPanel } from './DoctorPanel'
@@ -302,6 +303,7 @@ export function SettingsModal({ data, initialTab = 'general', close, onSettings,
           {field('advanced','backupsKept','Scheduled backups to keep',undefined,'Older scheduled ones of this workspace are deleted. The ones you make yourself stay.')}
           <BackupPanel folder={data.settings.advanced.backupDir} jobs={data.jobs} changed={onData}/>
         </Group>
+        <Group title={t('Export everything')}><ExportPanel workspace={data.workspaceDir}/></Group>
         <Group title={t('Setup health')}><DoctorPanel/></Group>
         <Group title={t('Storage of captures')}><StoragePanel removed={onData}/></Group>
         <Group title={t('Restore defaults')}><Row label={t('Reset all settings')}><button type="button" className="btn danger" onClick={() => setReset('all')}>{t('Reset all settings')}</button></Row></Group>

@@ -395,6 +395,45 @@ function toDashboard(row: Row): LiveDashboardSpec {
   };
 }
 
+/** Rows of `records` with what other tables have about them. Also for a copy or a snapshot of the database. */
+export function recordsOf(sqlite: DatabaseSync, rows: Row[]): OneDbRecord[] {
+  if (rows.length === 0) return [];
+  const ids = JSON.stringify(rows.map((row) => row.id));
+  const bookmarks = new Map(sqlite
+    .prepare("SELECT record_id, created_at FROM bookmarks WHERE record_id IN (SELECT value FROM json_each(?))")
+    .all(ids).map((row) => [row.record_id as string, row.created_at as string]));
+  const partOf = new Map<string, string[]>();
+  const links = sqlite.prepare("SELECT part_id, whole_id FROM record_links WHERE part_id IN (SELECT value FROM json_each(?)) ORDER BY created_at, whole_id");
+  for (const row of links.all(ids)) partOf.set(row.part_id as string, [...(partOf.get(row.part_id as string) ?? []), row.whole_id as string]);
+  const byRecord = new Map<string, AttachmentMeta[]>();
+  const attachmentRows = sqlite
+    .prepare("SELECT * FROM attachments WHERE record_id IN (SELECT value FROM json_each(?)) ORDER BY rowid")
+    .all(ids);
+  for (const row of attachmentRows) {
+    const key = row.record_id as string;
+    byRecord.set(key, [...(byRecord.get(key) ?? []), toAttachment(row)]);
+  }
+  return rows.map((row) => ({
+    id: row.id as string,
+    type: row.type as RecordType,
+    title: row.title as string,
+    body: row.body as string,
+    status: row.status as RecordStatus,
+    priority: row.priority as OneDbRecord["priority"],
+    ...(row.due_at !== null && { dueAt: row.due_at as string }),
+    ...(row.start_at !== null && { startAt: row.start_at as string }),
+    ...(row.end_at !== null && { endAt: row.end_at as string }),
+    ...(bookmarks.has(row.id as string) && { bookmarkedAt: bookmarks.get(row.id as string)! }),
+    ...(partOf.has(row.id as string) && { partOf: partOf.get(row.id as string)! }),
+    tags: JSON.parse(row.tags as string) as string[],
+    properties: JSON.parse(row.properties as string) as Record<string, unknown>,
+    provenance: row.provenance as ProvenanceTag,
+    attachments: byRecord.get(row.id as string) ?? [],
+    createdAt: row.created_at as string,
+    updatedAt: row.updated_at as string,
+  }));
+}
+
 export class OneDb {
   readonly workspaceDir: string;
   readonly dbPath: string;
@@ -887,41 +926,7 @@ export class OneDb {
   }
 
   private hydrate(rows: Row[]): OneDbRecord[] {
-    if (rows.length === 0) return [];
-    const ids = JSON.stringify(rows.map((row) => row.id));
-    const bookmarks = new Map(this.sqlite
-      .prepare("SELECT record_id, created_at FROM bookmarks WHERE record_id IN (SELECT value FROM json_each(?))")
-      .all(ids).map((row) => [row.record_id as string, row.created_at as string]));
-    const partOf = new Map<string, string[]>();
-    const links = this.sqlite.prepare("SELECT part_id, whole_id FROM record_links WHERE part_id IN (SELECT value FROM json_each(?)) ORDER BY created_at, whole_id");
-    for (const row of links.all(ids)) partOf.set(row.part_id as string, [...(partOf.get(row.part_id as string) ?? []), row.whole_id as string]);
-    const byRecord = new Map<string, AttachmentMeta[]>();
-    const attachmentRows = this.sqlite
-      .prepare("SELECT * FROM attachments WHERE record_id IN (SELECT value FROM json_each(?)) ORDER BY rowid")
-      .all(ids);
-    for (const row of attachmentRows) {
-      const key = row.record_id as string;
-      byRecord.set(key, [...(byRecord.get(key) ?? []), toAttachment(row)]);
-    }
-    return rows.map((row) => ({
-      id: row.id as string,
-      type: row.type as RecordType,
-      title: row.title as string,
-      body: row.body as string,
-      status: row.status as RecordStatus,
-      priority: row.priority as OneDbRecord["priority"],
-      ...(row.due_at !== null && { dueAt: row.due_at as string }),
-      ...(row.start_at !== null && { startAt: row.start_at as string }),
-      ...(row.end_at !== null && { endAt: row.end_at as string }),
-      ...(bookmarks.has(row.id as string) && { bookmarkedAt: bookmarks.get(row.id as string)! }),
-      ...(partOf.has(row.id as string) && { partOf: partOf.get(row.id as string)! }),
-      tags: JSON.parse(row.tags as string) as string[],
-      properties: JSON.parse(row.properties as string) as Record<string, unknown>,
-      provenance: row.provenance as ProvenanceTag,
-      attachments: byRecord.get(row.id as string) ?? [],
-      createdAt: row.created_at as string,
-      updatedAt: row.updated_at as string,
-    }));
+    return recordsOf(this.sqlite, rows);
   }
 
   private countByStatus(query: ListRecordsFilter): Map<RecordStatus, number> {
