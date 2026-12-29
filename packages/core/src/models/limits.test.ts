@@ -114,10 +114,11 @@ describe("askModel", () => {
   });
 
   it("says when a limit resets, without the program's offers to buy more", async () => {
-    install("claude", [event({ status: "rejected", resetsAt: seconds(soon(30)), rateLimitType: "seven_day", overageStatus: "rejected" }), REJECTED], 1);
+    const reset = soon(30);
+    install("claude", [event({ status: "rejected", resetsAt: seconds(reset), rateLimitType: "seven_day", overageStatus: "rejected" }), REJECTED], 1);
     const error = await askModel("claude", { system: "", prompt: "Hi" }).catch((failure: unknown) => failure as Error);
     expect(error).toMatchObject({ kind: "limit", message: expect.stringMatching(/^Claude: Its weekly limit is used up\. It resets on \w{3} \d+, \d+:\d\d [AP]M\.$/) });
-    expect(textOf(error)).toEqual({ key: "{name}: {reason}", params: { name: "Claude", reason: limitText({ window: "seven_day", resetsAt: soon(30).toISOString() }) } });
+    expect(textOf(error)).toEqual({ key: "{name}: {reason}", params: { name: "Claude", reason: limitText({ window: "seven_day", resetsAt: reset.toISOString() }) } });
     const year = soon(48), stamp = `${year.toLocaleString("en-US", { month: "short" })} ${year.getDate()}th, ${year.getFullYear()} 9:00 PM`;
     install("codex", [{ type: "turn.failed", error: { message: `You've hit your usage limit. Visit https://chatgpt.com/codex/settings/usage to purchase more credits or try again at ${stamp}.` } }], 1);
     const other = await askModel("codex", { system: "", prompt: "Hi" }).catch((failure: unknown) => failure as Error);
