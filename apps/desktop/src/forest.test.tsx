@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import type { Api, Conversation, ForestStatus } from './api'
+import { apiOf, showWorkspace, type Api, type Conversation, type ForestStatus } from './api'
 import { ConversationList } from './components/ConversationList'
 import { ForestPanel } from './components/ForestPanel'
 import { initializeI18n } from './i18n'
@@ -21,6 +21,16 @@ async function open(status:ForestStatus) {
 
 beforeEach(()=>act(()=>initializeI18n().setPreference('en')))
 afterEach(()=>{ cleanup(); vi.resetAllMocks() })
+
+it('says with every request to solumd that it may start the program',async()=>{
+  const send = vi.fn(async(_:string,__:RequestInit)=>new Response('{}')), answers = {root:'/f',name:'Solum',main:true,conversations:'none',keeper:'nobody'} as const
+  vi.stubGlobal('fetch',send)
+  try {
+    showWorkspace('key'); const api = apiOf('key')
+    for (const ask of [()=>api.forest(),()=>api.previewForest(answers),()=>api.setUpForest(answers,'d'),()=>api.checkForest(true),()=>api.bringToForest(),()=>api.leaveForest()]) await ask()
+  } finally { vi.unstubAllGlobals() }
+  expect(send.mock.calls.map(([path,{method,headers}])=>[method,path,(headers as Record<string,string>)['X-Solum-Request']])).toEqual([['GET',''],['POST','/preview'],['POST','/setup'],['POST','/doctor'],['POST','/bring'],['DELETE','']].map(([method,path])=>[method,'/api/forest'+path,'1']))
+})
 
 it('says how to install the program, and installs nothing',async()=>{
   await open({version:null})

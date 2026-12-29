@@ -8,7 +8,7 @@ import { ForestAgent, type ForestAnswers } from "./forestAgent.js";
 
 let dir: string, root: string, answers: ForestAnswers, db: OneDb, chats: Conversations, agent: ForestAgent, now: Date;
 /** How far it goes on with each message. It can also go back. */
-let clock = 1000;
+let clock = 1000, agentId = "solum";
 /** Everything that was asked of the forest. */
 let asked: string[][], sent: Record<string, string>[][], readToEnd: boolean, changed: string[], questions: { key: string; question: string }[], onIntake: () => unknown, onIndex: () => unknown, answered = 0;
 /** What `forest setup` keeps about the answers, with the time of them. */
@@ -22,7 +22,7 @@ const run = vi.fn(async (args: string[]) => {
   asked.push(args);
   switch (args[0]) {
     case "setup": if (!args.includes("--dry-run")) record(args.find((arg) => arg.startsWith("--root="))!.slice(7)); return questions.length ? { next: "ask_owner", questions, written: false }
-      : { next: "done", agent: { id: "solum", name: "Solum" }, new: true, changed, dry_run: args.includes("--dry-run"), todo: [] };
+      : { next: "done", agent: { id: agentId, name: "Solum" }, new: true, changed, dry_run: args.includes("--dry-run"), todo: [] };
     case "intake": {
       const file = args.find((arg) => arg.startsWith("--transcript="))!.slice(13);
       if (process.platform !== "win32") expect(statSync(file).mode & 0o777).toBe(0o600);
@@ -80,6 +80,12 @@ describe("setup", () => {
     expect(asked.at(-1)).toContain("--as=--root=/etc");
     expect(asked.at(-1)!.some((arg) => arg.startsWith("--earlier"))).toBe(false);
     await expect(agent.doctor()).rejects.toThrow("not an agent");
+  });
+
+  it("takes no agent ID that could lead to another file", async () => {
+    try {
+      for (agentId of ["../solum", "a/b", "", ".", "Solum"]) { await expect(setUp()).rejects.toThrow("does not take"); expect(agent.info()).toBeUndefined(); }
+    } finally { agentId = "solum"; }
   });
 
   it("gives the checks of the forest, and a phrase only when asked", async () => {

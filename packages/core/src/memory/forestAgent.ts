@@ -162,7 +162,10 @@ export class ForestAgent {
     const known = this.info(), before = known && this.isThere(known) ? known : undefined;
     const { last } = this.db.sqlite.prepare("SELECT coalesce(max(id), 0) AS last FROM conversation_turns").get() as { last: number }, answer = (await this.setup(answers)) as SetupAnswer;
     if (answer.next !== "done") throw new ForestError("Memory Forest did not set it up.");
-    const { id, name } = answer.agent, real = realpathSync(answers.root), record = recordOf(real, id);
+    const { id, name } = answer.agent;
+    // It becomes a part of file names. The forest itself makes only such ones.
+    if (!/^[a-z0-9][a-z0-9-]*$/.test(id)) throw new ForestError(`Memory Forest gave an agent ID that Solum does not take: ${JSON.stringify(id).slice(0, 80)}`);
+    const real = realpathSync(answers.root), record = recordOf(real, id);
     // So that it can be searched at once.
     await this.run(["index", "build", "--json", `--root=${real}`]);
     // Leaving, or another folder, is newer than this. What the forest has written cannot be taken back here.
