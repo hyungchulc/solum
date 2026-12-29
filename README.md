@@ -169,7 +169,7 @@ Other open issues have a first slice on `main`:
 - Windows and Linux desktop builds ([#156](https://github.com/hyungchulc/solum/issues/156))
 - Web app ([#157](https://github.com/hyungchulc/solum/issues/157))
 - iOS and Android apps. Solum can already pair devices for them, and the [research](docs/research/mobile.md) recommends one app with React Native and Expo ([#158](https://github.com/hyungchulc/solum/issues/158))
-- Team and enterprise use. The [research](docs/research/multi-user.md) recommends one central server for each company, with an access list on every entry ([#159](https://github.com/hyungchulc/solum/issues/159))
+- Team and enterprise use. The [research](docs/research/multi-user.md) recommends one central server for each company, with an access list on every entry ([#159](https://github.com/hyungchulc/solum/issues/159)). The [access control](docs/team-access.md) for that is in the core with tests, and nothing uses it yet
 - A backend for opt-in usage and crash reports, licenses and company inquiries. The [research](docs/research/backend.md) recommends a small Cloudflare Worker with its own database in the EU ([#172](https://github.com/hyungchulc/solum/issues/172)). Solum sends nothing today
 - More models: OpenCode, Apple's on-device model and your own API keys ([#132](https://github.com/hyungchulc/solum/issues/132))
 - More languages ([#31](https://github.com/hyungchulc/solum/issues/31))

@@ -60,6 +60,8 @@ export const NOT_SYNCED: ReadonlySet<string> = new Set([
   "devices",
   // Calendars read from their servers on this computer, with the sign-in of this device and the marks of what was read.
   "calendar_accounts", "calendars", "calendar_events", "calendar_files",
+  // Of a workspace that a company shares: who is in it, who may read what, and the log. These belong to the one database of the team, not to the devices of one person.
+  "team_people", "team_identities", "team_groups", "team_members", "team_sources", "team_entries", "team_made_from", "team_access", "team_log", "team_log_given", "team_checks",
   // What Solum makes again by itself.
   "search_docs", "search_index", "search_pending", "memory_vectors", "scrub_state",
   // Sync itself.
