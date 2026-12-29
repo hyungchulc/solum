@@ -54,6 +54,7 @@ pub struct Snapshot {
     pub live: LiveState,
     pub capture_enabled: bool,
     pub reachable: bool,
+    workspace: Option<String>,
 }
 
 impl Snapshot {
@@ -62,6 +63,7 @@ impl Snapshot {
             live: LiveState::Idle,
             capture_enabled: false,
             reachable: false,
+            workspace: None,
         }
     }
 }
@@ -281,126 +283,113 @@ fn system_locale() -> String {
     }
 }
 
+fn valid_workspace(key: &str) -> bool {
+    !key.is_empty()
+        && key.len() <= 128
+        && key
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_')
+}
+
 fn daemon_request(
     app: &tauri::AppHandle,
     method: &str,
     path: &str,
     body: Option<&str>,
+    workspace: Option<&str>,
 ) -> Option<String> {
-    #[cfg(target_os = "macos")]
-    if let Some(token) = app
-        .try_state::<crate::managed_daemon::ManagedDaemonHost>()
-        .and_then(|host| host.http_token())
-    {
-        return managed_request(&token, method, path, body);
+    if !tauri::is_dev() {
+        #[cfg(target_os = "macos")]
+        {
+            use crate::managed_transport::TrayRequest;
+            let endpoint = match (method, path, body, workspace) {
+                ("GET", "/api/tray-status", None, None) => TrayRequest::Status,
+                ("POST", "/api/reprise/toggle", Some(payload), Some(key))
+                    if valid_workspace(key) =>
+                {
+                    let enabled = match payload {
+                        r#"{"enabled":true}"# => true,
+                        r#"{"enabled":false}"# => false,
+                        _ => return None,
+                    };
+                    TrayRequest::Capture {
+                        workspace: key.into(),
+                        enabled,
+                    }
+                }
+                _ => return None,
+            };
+            return app
+                .try_state::<crate::managed_daemon::ManagedDaemonHost>()?
+                .tray_request(endpoint);
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            let _ = (app, method, path, body, workspace);
+            return None;
+        }
     }
-    // Packaged release builds must not adopt an unverified loopback service (#20, #330).
-    // Debug/dev builds may use the separately started development daemon.
-    #[cfg(debug_assertions)]
-    {
-        let _ = app;
-        return plain_request(method, path, body);
-    }
-    #[cfg(not(debug_assertions))]
-    {
-        let _ = (app, method, path, body);
-        None
-    }
+    // Only explicit Tauri development uses the manually started dev daemon.
+    plain_request(method, path, body, workspace)
 }
 
-fn plain_request(method: &str, path: &str, body: Option<&str>) -> Option<String> {
-    let mut stream = connect()?;
-    let payload = body.unwrap_or("");
-    let request = format!(
-        "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:47821\r\nConnection: close\r\nX-Solum-Request: 1\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{payload}",
-        payload.len()
-    );
-    stream.write_all(request.as_bytes()).ok()?;
-    let mut response = String::new();
-    stream.read_to_string(&mut response).ok()?;
-    http_body(&response)
-}
-
-fn connect() -> Option<TcpStream> {
-    let addr: SocketAddr = DAEMON.parse().ok()?;
-    let stream = TcpStream::connect_timeout(&addr, HTTP_TIMEOUT).ok()?;
-    let _ = stream.set_read_timeout(Some(HTTP_TIMEOUT));
-    let _ = stream.set_write_timeout(Some(HTTP_TIMEOUT));
-    Some(stream)
-}
-
-#[cfg(target_os = "macos")]
-fn managed_request(
-    token: &[u8; 64],
+fn plain_request(
     method: &str,
     path: &str,
     body: Option<&str>,
+    workspace: Option<&str>,
 ) -> Option<String> {
     let mut stream = connect()?;
-    let nonce = solum_managed_launch::fresh_nonce().ok()?;
-    let proof_request = format!(
-        "GET /api/managed-proof HTTP/1.1\r\nHost: 127.0.0.1:47821\r\nX-Solum-Managed-Nonce: {}\r\n\r\n",
-        std::str::from_utf8(&nonce).ok()?
-    );
-    stream.write_all(proof_request.as_bytes()).ok()?;
-    let proof = read_headers(&mut stream)?;
-    if !proof.starts_with("HTTP/1.1 204") {
-        return None;
-    }
-    let expected = solum_managed_launch::http_proof(token, &nonce);
-    let got = header_value(&proof, "x-solum-managed-proof")?;
-    if got.as_bytes() != expected {
-        return None;
-    }
     let payload = body.unwrap_or("");
+    let scope = match workspace {
+        Some(key) if valid_workspace(key) => format!("X-Solum-Workspace: {key}\r\n"),
+        Some(_) => return None,
+        None => String::new(),
+    };
     let request = format!(
-        "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:47821\r\nConnection: close\r\nX-Solum-Managed-Token: {}\r\nX-Solum-Request: 1\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{payload}",
-        std::str::from_utf8(token).ok()?,
+        "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:47821\r\nConnection: close\r\nX-Solum-Request: 1\r\n{scope}Content-Type: application/json\r\nContent-Length: {}\r\n\r\n{payload}",
         payload.len()
     );
     stream.write_all(request.as_bytes()).ok()?;
     let mut response = String::new();
-    stream.read_to_string(&mut response).ok()?;
+    stream
+        .take(64 * 1024 + 1)
+        .read_to_string(&mut response)
+        .ok()?;
+    if response.len() > 64 * 1024 {
+        return None;
+    }
     http_body(&response)
 }
-
-#[cfg(target_os = "macos")]
-fn read_headers(stream: &mut TcpStream) -> Option<String> {
-    let mut buf = Vec::new();
-    let mut byte = [0u8; 1];
-    while buf.len() < 4096 {
-        stream.read_exact(&mut byte).ok()?;
-        buf.push(byte[0]);
-        if buf.ends_with(b"\r\n\r\n") {
-            return String::from_utf8(buf).ok();
-        }
-    }
-    None
+fn connect() -> Option<TcpStream> {
+    let addr: SocketAddr = DAEMON.parse().ok()?;
+    let stream = TcpStream::connect_timeout(&addr, HTTP_TIMEOUT).ok()?;
+    stream.set_read_timeout(Some(HTTP_TIMEOUT)).ok()?;
+    stream.set_write_timeout(Some(HTTP_TIMEOUT)).ok()?;
+    Some(stream)
 }
 
-#[cfg(target_os = "macos")]
-fn header_value<'a>(headers: &'a str, name: &str) -> Option<&'a str> {
-    headers.lines().find_map(|line| {
-        let (key, value) = line.split_once(':')?;
-        key.eq_ignore_ascii_case(name).then_some(value.trim())
+fn snapshot_from_body(body: &str) -> Option<Snapshot> {
+    let value: Value = serde_json::from_str(body).ok()?;
+    let workspace = value.get("workspace")?.as_str()?;
+    if !valid_workspace(workspace) {
+        return None;
+    }
+    Some(Snapshot {
+        live: live_state(
+            value.get("recording")?.as_bool()?,
+            value.get("agents")?.as_bool()?,
+        ),
+        capture_enabled: value.get("captureEnabled")?.as_bool()?,
+        reachable: true,
+        workspace: Some(workspace.into()),
     })
 }
-
 fn read_snapshot(app: &tauri::AppHandle) -> Snapshot {
-    let recording = daemon_request(app, "GET", "/api/recording", None)
+    daemon_request(app, "GET", "/api/tray-status", None, None)
         .as_deref()
-        .is_some_and(recording_active);
-    let agents = daemon_request(app, "GET", "/api/inbox", None)
-        .as_deref()
-        .is_some_and(agents_running);
-    let capture = daemon_request(app, "GET", "/api/settings", None)
-        .as_deref()
-        .and_then(capture_enabled);
-    Snapshot {
-        live: live_state(recording, agents),
-        capture_enabled: capture.unwrap_or(false),
-        reachable: capture.is_some(),
-    }
+        .and_then(snapshot_from_body)
+        .unwrap_or_else(Snapshot::unknown)
 }
 
 fn icon_bytes(live: LiveState) -> &'static [u8] {
@@ -497,6 +486,9 @@ fn apply_tray(app: &tauri::AppHandle, snapshot: Snapshot) {
     let Some(host) = app.try_state::<TrayHost>() else {
         return;
     };
+    if host.stop.load(Ordering::SeqCst) {
+        return;
+    }
     let labels = host
         .labels
         .lock()
@@ -534,28 +526,38 @@ fn publish_snapshot(app: &tauri::AppHandle) {
     let _ = app.run_on_main_thread(move || apply_tray(&handle, snapshot));
 }
 
-fn toggle_capture(app: &tauri::AppHandle) {
-    let enabled = app
-        .try_state::<TrayHost>()
-        .and_then(|host| {
-            host.snapshot
-                .lock()
-                .ok()
-                .map(|snapshot| snapshot.capture_enabled)
-        })
-        .unwrap_or(false);
-    let body = if enabled {
-        "{\"enabled\":false}"
-    } else {
-        "{\"enabled\":true}"
+fn toggle_capture(app: &tauri::AppHandle, snapshot: Snapshot) {
+    let Some(host) = app.try_state::<TrayHost>() else {
+        return;
     };
-    let _ = daemon_request(app, "POST", "/api/reprise/toggle", Some(body));
-    let refresh = app.clone();
-    let _ = app.run_on_main_thread(move || {
-        if let Some(main) = refresh.get_webview_window("main") {
-            let _ = main.eval("window.dispatchEvent(new Event('solum:tray-refresh'))");
-        }
-    });
+    if host.stop.load(Ordering::SeqCst) {
+        return;
+    }
+    let Some(workspace) = snapshot.workspace.as_deref().filter(|_| snapshot.reachable) else {
+        return;
+    };
+    let body = if snapshot.capture_enabled {
+        r#"{"enabled":false}"#
+    } else {
+        r#"{"enabled":true}"#
+    };
+    let success = daemon_request(
+        app,
+        "POST",
+        "/api/reprise/toggle",
+        Some(body),
+        Some(workspace),
+    )
+    .is_some();
+    if success {
+        let refresh = app.clone();
+        let _ = app.run_on_main_thread(move || {
+            if let Some(main) = refresh.get_webview_window("main") {
+                let _ = main.eval("window.dispatchEvent(new Event('solum:tray-refresh'))");
+            }
+        });
+    }
+    // Refresh only; never retry the mutation or switch workspace silently.
     publish_snapshot(app);
 }
 
@@ -569,8 +571,16 @@ fn handle_menu(app: &tauri::AppHandle, id: &str) {
             }
         }
         CAPTURE => {
+            // Capture the exact workspace and label state at the user click, not later
+            // on the worker after a restore or a poll has changed the displayed workspace.
+            let Some(snapshot) = app
+                .try_state::<TrayHost>()
+                .and_then(|host| host.snapshot.lock().ok().map(|snapshot| snapshot.clone()))
+            else {
+                return;
+            };
             let handle = app.clone();
-            thread::spawn(move || toggle_capture(&handle));
+            thread::spawn(move || toggle_capture(&handle, snapshot));
         }
         QUIT => app.exit(0),
         _ => {}
@@ -650,15 +660,13 @@ pub fn set_tray_labels(
         .labels
         .lock()
         .map_err(|_| "Tray labels are unavailable".to_string())? = next;
+    let snapshot = host
+        .snapshot
+        .lock()
+        .map_err(|_| "Tray state unavailable".to_string())?
+        .clone();
     let handle = app.clone();
-    thread::spawn(move || {
-        let stopped = handle
-            .try_state::<TrayHost>()
-            .is_none_or(|host| host.stop.load(Ordering::SeqCst));
-        if !stopped {
-            publish_snapshot(&handle);
-        }
-    });
+    let _ = app.run_on_main_thread(move || apply_tray(&handle, snapshot));
     Ok(())
 }
 
@@ -700,6 +708,7 @@ mod tests {
             live: LiveState::Idle,
             capture_enabled: false,
             reachable: true,
+            workspace: Some("fixture".into()),
         };
         assert_eq!(labels.status_text(&paused), "Capture paused");
         assert_eq!(labels.capture_text(&paused), "Resume capture");
@@ -707,6 +716,7 @@ mod tests {
             live: LiveState::Recording,
             capture_enabled: true,
             reachable: true,
+            workspace: Some("fixture".into()),
         };
         assert_eq!(labels.status_text(&recording), "Recording");
         assert_eq!(labels.capture_text(&recording), "Pause capture");
@@ -714,6 +724,7 @@ mod tests {
             live: LiveState::Agents,
             capture_enabled: true,
             reachable: true,
+            workspace: Some("fixture".into()),
         };
         assert_eq!(labels.status_text(&agents), "Running agents");
     }
@@ -740,6 +751,22 @@ mod tests {
             quit: "Quit Solum".into(),
         };
         assert!(TrayLabels::from_input(blank).is_none());
+    }
+
+    #[test]
+    fn scoped_snapshot_requires_complete_state() {
+        let snapshot = snapshot_from_body(
+            r#"{"workspace":"key-1","recording":true,"agents":false,"captureEnabled":true}"#,
+        )
+        .unwrap();
+        assert_eq!(snapshot.workspace.as_deref(), Some("key-1"));
+        assert!(snapshot.reachable && snapshot.capture_enabled);
+        assert_eq!(snapshot.live, LiveState::Recording);
+        assert!(snapshot_from_body(
+            r#"{"workspace":"../wrong","recording":false,"agents":false,"captureEnabled":true}"#
+        )
+        .is_none());
+        assert!(snapshot_from_body(r#"{"workspace":"key-1","captureEnabled":true}"#).is_none());
     }
 
     #[test]

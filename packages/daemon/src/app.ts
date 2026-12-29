@@ -1843,6 +1843,13 @@ const ROUTES: Route[] = [
   route("POST", "/api/skills/take", startsPrograms(({ ctx, body }) => takeSkill(ctx, body))),
   route("POST", "/api/skills/:id/check", startsPrograms(async ({ ctx, params, signal }) => ({ skill: await ctx.skills.check(params[0]!, signal) ?? null }))),
   route("DELETE", "/api/skills/:id/places/:folder", releaseSkill),
+  // A native tray poll receives only state indicators, not recordings, tasks or settings.
+  route("GET", "/api/tray-status", ({ ctx }) => ({
+    workspace: ctx.workspaceKey,
+    recording: new Recordings(ctx.db).state()?.alive === true,
+    agents: ctx.inbox.agents().some(agent => ctx.inbox.tasks(agent.id).tasks.some(task => task.state === "claimed")),
+    captureEnabled: getSettings(ctx.db).connections.repriseCaptureEnabled,
+  })),
   route("GET", "/api/inbox", ({ ctx }) => inboxStatus(ctx)),
   route("PATCH", "/api/inbox", changeInboxDoor),
   route("GET", "/api/inbox/tunnels", startsPrograms(async ({ signal }) => ({ tunnels: await checkTunnels({ signal }) }))),
