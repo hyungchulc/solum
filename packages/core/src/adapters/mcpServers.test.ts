@@ -88,6 +88,11 @@ describe("programs", () => {
     expect(() => servers.allow(id, second!, "ask")).toThrow("Stale tool");
     servers.allow(id, servers.get(id)!.tools[1]!, "ask");
     expect(modes()[1]).toEqual(["change", "ask", undefined]);
+    // Only switching off counts, and it cannot be taken back.
+    expect(servers.get(id)!.offs).toBe(0);
+    servers.setEnabled(id, false); servers.setEnabled(id, true);
+    expect(servers.allow(id, first!, "off")!.offs).toBe(2);
+    expect(servers.allow(id, first!, "free")!.offs).toBe(2);
   });
 
   it("keeps the tools and what was allowed when a look fails, and still allows nothing by looking", async () => {

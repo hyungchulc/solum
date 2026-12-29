@@ -11,13 +11,15 @@ let dir: string, db: OneDb, list: McpServerInfo[];
 const calls: string[] = [], closed: string[] = [], authorize = vi.fn();
 /** What the server says about its tools now. */
 let live: (id: string) => McpServerInfo["tools"];
+/** What happens while a server starts. */
+let opening: () => unknown;
 let reply: (tool: string) => Promise<{ text: string; failed: boolean }>;
 const servers = {
   list: () => list, get: (id: string) => list.find((server) => server.id === id) ?? null,
-  open: async (id: string) => ({
+  open: async (id: string) => { await opening(); return {
     tools: live(id), close: () => { closed.push(id); },
     call: async (name: string, input: object) => { calls.push(`${id}.${name} ${JSON.stringify(input)}`); return reply(name); },
-  }),
+  }; },
 } as unknown as McpServers;
 const tool = (name: string, mode: McpToolMode, readOnly = true) => ({ name, mode, readOnly, digest: "d-" + name, inputSchema: { type: "object" }, description: `About ${name}` });
 
@@ -25,12 +27,12 @@ beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "solum-tools-")); db = new OneDb({ workspaceDir: join(dir, "workspace") });
   vi.stubEnv("PATH", dir);
   list = [
-    { id: "mail", name: "Mail", secrets: [], enabled: true, check: { ok: true, latencyMs: 1, checkedAt: "" }, tools: [tool("find", "free"), tool("send", "ask", false), tool("hidden", "off")] },
-    { id: "map", name: "Map", secrets: [], enabled: true, check: { ok: true, latencyMs: 1, checkedAt: "" }, tools: [tool("route", "free")] },
-    { id: "off", name: "Off", secrets: [], enabled: false, check: { ok: true, latencyMs: 1, checkedAt: "" }, tools: [tool("no", "free")] },
+    { id: "mail", name: "Mail", secrets: [], enabled: true, check: { ok: true, latencyMs: 1, checkedAt: "" }, offs: 0, tools: [tool("find", "free"), tool("send", "ask", false), tool("hidden", "off")] },
+    { id: "map", name: "Map", secrets: [], enabled: true, check: { ok: true, latencyMs: 1, checkedAt: "" }, offs: 0, tools: [tool("route", "free")] },
+    { id: "off", name: "Off", secrets: [], enabled: false, check: { ok: true, latencyMs: 1, checkedAt: "" }, offs: 0, tools: [tool("no", "free")] },
   ];
   live = (id) => servers.get(id)!.tools; reply = async (name) => ({ text: `${name} says hello`, failed: false });
-  calls.length = closed.length = 0; authorize.mockReset();
+  opening = () => {}; calls.length = closed.length = 0; authorize.mockReset();
 });
 afterEach(() => { vi.unstubAllEnvs(); db.close(); rmSync(dir, { recursive: true, force: true }); });
 
@@ -92,6 +94,58 @@ it("does not use a tool that was switched off, removed or changed meanwhile, and
     await chat.next({ id: call!.id, approved: true });
     expect([calls, chat.steps.map(({ outcome }) => outcome)]).toEqual([[], ["unused"]]);
   }
+});
+
+it("goes by what the user allows when a call is sent, not when the message was", async () => {
+  const find = (mode: McpToolMode) => { list[0] = { ...list[0]!, tools: [tool("find", mode)] }; };
+  // Free at first, and to be asked about before the model has chosen it.
+  plans(use("s1.find"), done);
+  let chat = run(); find("ask");
+  let call = await chat.next();
+  expect([call?.tool, calls, authorize.mock.calls]).toEqual(["find", [], []]);
+  await chat.next({ id: call!.id, approved: true });
+  expect(calls).toEqual(["mail.find {}"]);
+
+  // The same while the server starts.
+  calls.length = 0; find("free"); opening = () => { find("ask"); };
+  plans(use("s1.find"), done);
+  chat = run(); call = await chat.next();
+  expect([call?.tool, calls, chat.steps]).toEqual(["find", [], []]);
+  await chat.next({ id: call!.id, approved: true });
+  expect(calls).toEqual(["mail.find {}"]);
+
+  calls.length = 0; authorize.mockReset();
+  const off = [() => { list[0]!.enabled = false; }, () => { list.shift(); }, () => find("off"), () => { list[0]!.tools = [{ ...tool("find", "free"), digest: "other" }]; }];
+  // Off and on again is no new yes to a call that was allowed before.
+  const back = () => { list[0]!.offs++; };
+  for (const [mode, changes] of [["free", off], ["ask", [...off, back]]] as const) {
+    for (const change of changes) {
+      const before = structuredClone(list[0]!);
+      find(mode); opening = change; live = () => [tool("find", mode)];
+      plans(use("s1.find"), done);
+      const chat = run(), call = await chat.next();
+      expect(!!call).toBe(mode === "ask");
+      if (call) await chat.next({ id: call.id, approved: true });
+      expect([calls, chat.steps.map(({ outcome }) => outcome), authorize.mock.calls]).toEqual([[], ["unused"], []]);
+      list = [before, ...list.filter(({ id }) => id !== "mail")];
+    }
+  }
+
+  // Called off while the server starts.
+  find("free"); live = (id) => servers.get(id)!.tools;
+  const gone = new AbortController(); opening = () => gone.abort(new Error("Enough"));
+  plans(use("s1.find"), done);
+  await expect(run().next(undefined, { signal: gone.signal })).rejects.toThrow("Enough");
+  expect(calls).toEqual([]);
+});
+
+it("does not offer what was switched off meanwhile", async () => {
+  plans(use("s2.route"), done);
+  reply = async () => { list[1]!.enabled = false; return { text: "x", failed: false }; };
+  await run().next();
+  expect(asked()[0]).toContain("s2.route"); expect(asked()[1]!.split("The calls until now")[0]).not.toContain("s2.route");
+  plans(); const chat = run(); for (const server of list) server.enabled = false;
+  expect(await chat.next()).toBeUndefined(); expect(asked()).toEqual([]);
 });
 
 it("tells what was done when the rest fails, and does not say that a failed call did nothing", async () => {

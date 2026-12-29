@@ -19,7 +19,9 @@ CREATE TABLE IF NOT EXISTS mcp_servers (
   -- What the server said about its tools when the user looked, with what the user allowed.
   tools TEXT NOT NULL,
   -- How the last look went. It says nothing about what is allowed.
-  last_check TEXT NOT NULL
+  last_check TEXT NOT NULL,
+  -- How often the user has switched it or one of its tools off.
+  offs INTEGER NOT NULL DEFAULT 0
 );`;
 
 /** `ask` shows the user each call before it happens. `free` calls without a question, only for tools that say they change nothing. */
@@ -49,6 +51,8 @@ export interface McpServerInfo {
   enabled: boolean;
   tools: McpToolChoice[];
   check: McpLook;
+  /** How often the user has switched it or one of its tools off. A yes to a call from before the last time does not count any more. */
+  offs: number;
 }
 
 export interface NewMcpServer {
@@ -158,8 +162,8 @@ export class McpServers {
       if (mode === "free" && !found.readOnly) throw told(TypeError, "Only a tool that says it changes nothing can be used without a question.");
       found.mode = mode;
       delete found.changed;
-      this.db.sqlite.prepare("UPDATE mcp_servers SET tools = ? WHERE id = ?").run(JSON.stringify(known.tools), id);
-      return known;
+      this.db.sqlite.prepare("UPDATE mcp_servers SET tools = ?, offs = offs + ? WHERE id = ?").run(JSON.stringify(known.tools), Number(mode === "off"), id);
+      return this.get(id);
     });
   }
 
@@ -170,7 +174,7 @@ export class McpServers {
   }
 
   setEnabled(id: string, on: boolean): McpServerInfo | null {
-    this.db.sqlite.prepare("UPDATE mcp_servers SET enabled = ? WHERE id = ?").run(Number(on), id);
+    this.db.sqlite.prepare("UPDATE mcp_servers SET enabled = ?, offs = offs + ? WHERE id = ?").run(Number(on), Number(!on), id);
     return this.get(id);
   }
 
@@ -250,5 +254,5 @@ const toInfo = (row: Record<string, unknown>): McpServerInfo => ({
   id: row.id as string, name: row.name as string,
   ...(row.url !== null && { url: row.url as string }), ...(row.command !== null && { command: JSON.parse(row.command as string) as string[] }),
   secrets: JSON.parse(row.secrets as string) as string[], enabled: row.enabled === 1,
-  tools: JSON.parse(row.tools as string) as McpToolChoice[], check: JSON.parse(row.last_check as string) as McpLook,
+  tools: JSON.parse(row.tools as string) as McpToolChoice[], check: JSON.parse(row.last_check as string) as McpLook, offs: row.offs as number,
 });

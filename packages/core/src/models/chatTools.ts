@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { McpError, type McpServerInfo, type McpServers, type McpToolChoice } from "../adapters/mcpServers.js";
+import { McpError, type McpServerInfo, type McpServers, type McpToolChoice, type McpToolMode } from "../adapters/mcpServers.js";
 import type { McpSession } from "../adapters/mcpSession.js";
 import type { EarlierMessage } from "../db/conversations.js";
 import type { OneDb } from "../db/oneDb.js";
@@ -81,7 +81,7 @@ export class ToolRun {
     if (waiting || answer) {
       if (!waiting || waiting.call.id !== answer?.id) throw told(Error, "Stale question: this call does not wait for an answer any more.");
       this.waiting = undefined;
-      if (answer.approved) await this.call(waiting.offered, waiting.call.input, options.signal);
+      if (answer.approved) await this.call(waiting.offered, waiting.call.input, true, options.signal);
       else this.steps.push({ server: waiting.offered.server.name, tool: waiting.offered.tool.name, input: waiting.call.input, outcome: "declined", text: "" });
     }
     while (this.steps.length < MAX_STEPS) {
@@ -95,10 +95,7 @@ export class ToolRun {
       }
       if (!plan) break;
       const { offered, input } = plan, { server, tool } = offered;
-      if (tool.mode === "free" && tool.readOnly && [...this.heard].every((id) => id === server.id)) {
-        await this.call(offered, input, options.signal);
-        continue;
-      }
+      if (await this.call(offered, input, false, options.signal)) continue;
       const call = { id: randomUUID(), server: { id: server.id, name: server.name }, tool: tool.name, description: tool.description, readOnly: tool.readOnly, input };
       this.waiting = { call, offered };
       return call;
@@ -141,8 +138,10 @@ Say what was done and what was not, only as it stands here. "failed" means that 
   private async plan(options: CallOptions): Promise<{ offered: Offered; input: Record<string, unknown> } | undefined> {
     const { message, history = [], modelId } = this.question;
     const earlier = history.filter(({ from }) => from === "user").slice(-EARLIER).map(({ text }) => text.slice(0, EARLIER_LENGTH));
+    const usable = this.offered.filter((offered) => this.now(offered));
+    if (!usable.length) return undefined;
     const prompt = [
-      `The tools, as JSON:\n${JSON.stringify(this.offered.map(({ name, server, tool }) => ({ tool: name, server: server.name, description: tool.description, changesNothing: tool.readOnly, input: tool.inputSchema })))}`,
+      `The tools, as JSON:\n${JSON.stringify(usable.map(({ name, server, tool }) => ({ tool: name, server: server.name, description: tool.description, changesNothing: tool.readOnly, input: tool.inputSchema })))}`,
       ...(earlier.length ? [`What the user wrote before, as JSON:\n${JSON.stringify(earlier)}`] : []),
       ...(this.steps.length ? [`The calls until now, as JSON:\n${this.told()}`] : []),
       `The message:\n${message}`,
@@ -163,27 +162,41 @@ Say what was done and what was not, only as it stands here. "failed" means that 
       throw unreadable();
     }
     if (answer.done === true && !answer.call) return undefined;
-    const offered = this.offered.find(({ name }) => name === answer.call?.tool), input = answer.call?.input ?? {};
+    const offered = usable.find(({ name }) => name === answer.call?.tool), input = answer.call?.input ?? {};
     if (!offered || typeof input !== "object" || Array.isArray(input)) throw unreadable();
     return { offered, input: input as Record<string, unknown> };
   }
 
-  private async call(offered: Offered, input: Record<string, unknown>, signal?: AbortSignal) {
+  /** False when it needs the yes of the user first. Then nothing was called. */
+  private async call(offered: Offered, input: Record<string, unknown>, approved: boolean, signal?: AbortSignal): Promise<boolean> {
     try {
-      await this.make(offered, input, signal);
+      return await this.make(offered, input, approved, signal);
     } catch (error) {
       if (signal?.aborted || !(error instanceof McpError)) throw error;
       this.steps.push({ server: offered.server.name, tool: offered.tool.name, input, outcome: "unused", text: error.message });
+      return true;
     }
   }
 
-  /** As the user allowed it, which can have changed since this began, and never twice. An McpError means that it was not made. */
-  private async make({ server, tool }: Offered, input: Record<string, unknown>, signal?: AbortSignal) {
+  /** The tool as the user allows it at this moment, when it is still the one that was offered. */
+  private now({ server, tool }: Offered): { mode: McpToolMode; readOnly: boolean; offs: number } | undefined {
     const now = this.servers.get(server.id), choice = now?.tools.find(({ name }) => name === tool.name);
-    if (!now?.enabled || !choice || choice.mode === "off" || choice.digest !== tool.digest) {
-      throw told(McpError, "The tool {tool} was switched off or has changed meanwhile, so it was not used.", { tool: tool.name });
-    }
-    this.authorize(`${server.name}: ${tool.name}`);
+    if (!now?.enabled || !choice || choice.mode === "off" || choice.digest !== tool.digest) return undefined;
+    return { mode: choice.mode, readOnly: choice.readOnly, offs: now.offs };
+  }
+
+  /**
+   * Makes the call when the user allows it: by a yes to exactly this one, or for good. What counts is what the user allows when it is
+   * sent, so it is asked again after everything that takes time. Never twice. An McpError means that it was not made.
+   */
+  private async make(offered: Offered, input: Record<string, unknown>, approved: boolean, signal?: AbortSignal): Promise<boolean> {
+    const { server, tool } = offered, offs = this.now(offered)?.offs;
+    const allowed = () => {
+      const now = this.now(offered);
+      if (!now || (approved && now.offs !== offs)) throw told(McpError, "The tool {tool} was switched off or has changed meanwhile, so it was not used.", { tool: tool.name });
+      return approved || (now.mode === "free" && now.readOnly && [...this.heard].every((id) => id === server.id));
+    };
+    if (!allowed()) return false;
     let session = this.sessions.get(server.id);
     if (!session) {
       session = await this.servers.open(server.id, signal);
@@ -193,6 +206,10 @@ Say what was done and what was not, only as it stands here. "failed" means that 
     if (session.tools.find(({ name }) => name === tool.name)?.digest !== tool.digest) {
       throw told(McpError, "The server says something else about the tool {tool} than when you allowed it, so it was not used. Look at it again under Connections.", { tool: tool.name });
     }
+    signal?.throwIfAborted();
+    if (!allowed()) return false;
+    // Nothing from here to the call may wait.
+    this.authorize(`${server.name}: ${tool.name}`);
     this.heard.add(server.id);
     const late = AbortSignal.timeout(CALL_MS), step = { server: server.name, tool: tool.name, input };
     try {
@@ -202,5 +219,6 @@ Say what was done and what was not, only as it stands here. "failed" means that 
       signal?.throwIfAborted();
       this.steps.push({ ...step, outcome: "failed", text: late.aborted ? "No answer in time." : (error as Error).message });
     }
+    return true;
   }
 }

@@ -8,7 +8,7 @@ import { initializeI18n } from './i18n'
 import { WorkspaceApi } from './workspace'
 
 const tool = (name:string,extra:Partial<McpServerInfo['tools'][number]>={}) => ({name,digest:'d-'+name,mode:'off' as const,readOnly:false,inputSchema:{},...extra})
-const mail:McpServerInfo = {id:'mail',name:'Mail',command:['npx','-y','a b'],secrets:['KEY'],enabled:true,check:{ok:true,latencyMs:12,protocolVersion:'2025-06-18',server:{name:'Mail server',version:'1.2.0'},capabilities:['tools'],toolsTruncated:false,checkedAt:'2026-12-01T00:00:00Z'},tools:[tool('find',{readOnly:true}),tool('send',{changed:true})]}
+const mail:McpServerInfo = {id:'mail',name:'Mail',command:['npx','-y','a b'],secrets:['KEY'],enabled:true,offs:0,check:{ok:true,latencyMs:12,protocolVersion:'2025-06-18',server:{name:'Mail server',version:'1.2.0'},capabilities:['tools'],toolsTruncated:false,checkedAt:'2026-12-01T00:00:00Z'},tools:[tool('find',{readOnly:true}),tool('send',{changed:true})]}
 const api = {mcpServers:vi.fn(),addMcpServer:vi.fn(),refreshMcpServer:vi.fn(),renameMcpServer:vi.fn(),switchMcpServer:vi.fn(),allowMcpTool:vi.fn(),removeMcpServer:vi.fn(),chat:vi.fn(),decideCall:vi.fn(),dropCall:vi.fn()}
 const click = (name:string|RegExp) => act(async()=>{ fireEvent.click(screen.getByRole('button',{name})) })
 
