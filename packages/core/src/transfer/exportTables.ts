@@ -149,6 +149,8 @@ export const LEFT_SETTINGS: ReadonlySet<string> = new Set([
   "extensions.choices", "agentInbox.door",
   // That Solum is incognito now. What it holds is only in memory, so no export has it.
   INCOGNITO_KEY,
+  // What the last startup database recovery did, shown once as a notice: Solum's own work, not a setting of the user.
+  "database.recovery",
 ]);
 
 /**

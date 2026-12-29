@@ -4,7 +4,7 @@ import type http from "node:http";
 import { createServer, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
-import { getSettings, NativeCaptureWriter, updateSettings, type NativeCaptureContext } from "@solum/core";
+import { createBackup, getSettings, NativeCaptureWriter, updateSettings, type NativeCaptureContext } from "@solum/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
 import { handleMcpRequest } from "./mcp.js";
@@ -13,8 +13,8 @@ import { handleMcpRequest } from "./mcp.js";
 const SECRET = "zanzibar-heron-4417";
 let dir: string, workspaceDir: string, ctx: SolumContext, server: http.Server;
 
-async function open() {
-  ctx = await createSolumContext({ workspaceDir, port: 0 });
+async function open(finishRestore = false) {
+  ctx = await createSolumContext({ workspaceDir, port: 0, finishRestore });
   server = createSolumServer(ctx);
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
 }
@@ -217,6 +217,32 @@ describe("an incognito session", () => {
     expect([gone.status, gone.data.text.key]).toEqual([409, "This incognito chat is over, so nothing was sent."]);
     expect((await call("POST", "/api/recording", { title: "x" })).status).toBe(409);
     expect((await leave()).discarded).toEqual({ chats: 0, turns: 0, files: 0, unanswered: 0 });
+  });
+
+  it("is still on when a damaged database was replaced, by a backup from before it or by an empty one", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    for (const backup of [true, false]) {
+      const folder = join(dir, "backups");
+      mkdirSync(folder, { recursive: true });
+      if (backup) { updateSettings(ctx.db, { advanced: { backupDir: folder } }); await createBackup(ctx.db, folder); }
+      await enter({ reads: false });
+      await shut();
+      if (!backup) rmSync(folder, { recursive: true });
+      const file = join(workspaceDir, "solum.db"), bytes = readFileSync(file);
+      bytes.fill(0xff, 4096, 8192);
+      writeFileSync(file, bytes);
+      await open(true);
+      if (!backup) {
+        // Its folder is gone, so the user has to choose. Until then no database is open, and nothing says that Solum is not incognito.
+        expect(await ok("GET", "/api/bootstrap")).toMatchObject({ recoveryOnly: true });
+        expect((await call("GET", "/api/incognito")).status).toBe(503);
+        await ok("POST", "/api/recovery/continue-empty", { confirm: true });
+        await shut(); await open(true);
+      }
+      expect(ctx.databaseRecovery?.outcome).toBe(backup ? "restored" : "empty");
+      expect((await ok("GET", "/api/incognito")).incognito).toMatchObject({ session: { reads: false, restarted: true }, chats: [] });
+      await leave();
+    }
   });
 
   it("does not write an answer that comes when it has ended, and stops the program", async () => {

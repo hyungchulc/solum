@@ -1,4 +1,4 @@
-import { beginIncognito, endIncognito, INCOGNITO_FILE_BYTES, incognitoSession, RecordSearch, Recordings, type AttachmentMeta, type Discarded, type IncognitoEnded, type IncognitoState } from "@solum/core";
+import { beginIncognito, endIncognito, INCOGNITO_FILE_BYTES, INCOGNITO_KEY, incognitoSession, isIncognito, readSettingFromDatabase, RecordSearch, Recordings, type OneDb, type AttachmentMeta, type Discarded, type IncognitoEnded, type IncognitoState } from "@solum/core";
 import { expireCall, type SolumContext } from "./app.js";
 import { refuse } from "./refuse.js";
 import { optBoolean, reqString, type Input } from "./validate.js";
@@ -34,6 +34,11 @@ export async function enterIncognito({ ctx, body }: { ctx: SolumContext; body: I
     else void new RecordSearch(db).catchUp(ctx.incognito.signal).catch((error: Error) => console.error(`The search index: ${error.message}`));
   }
   return { incognito: incognitoState(ctx), ended };
+}
+
+/** A session goes on when its database was damaged and another one has taken its place, as far as the damaged one can still be read. */
+export function carryIncognito(db: OneDb, damaged: string): void {
+  if (!isIncognito(db) && readSettingFromDatabase(damaged, INCOGNITO_KEY)) db.setSetting(INCOGNITO_KEY, readSettingFromDatabase(damaged, INCOGNITO_KEY));
 }
 
 /** `mark` comes with what the user has seen and agreed to discard. */

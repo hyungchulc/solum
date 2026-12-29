@@ -3021,5 +3021,16 @@ export const en = {
   "{model} can keep a history of its own, and Solum cannot switch that off, so it gets nothing in incognito. Choose another model.": "{model} can keep a history of its own, and Solum cannot switch that off, so it gets nothing in incognito. Choose another model.",
   "Grok and Gemini get nothing in incognito, because their programs can keep a history of their own that Solum cannot switch off.": "Grok and Gemini get nothing in incognito, because their programs can keep a history of their own that Solum cannot switch off.",
   "When an agent reads something, the log of permissions still has the time and the name of its tool, never what it asked.": "When an agent reads something, the log of permissions still has the time and the name of its tool, never what it asked.",
+  "Database passed a quick integrity check.": "Database passed a quick integrity check.",
+  "Database integrity check failed. Restore a verified backup or check the disk; the damaged file is kept.": "Database integrity check failed. Restore a verified backup or check the disk; the damaged file is kept.",
+  "Database integrity check was skipped because the database is busy, read-only or unavailable.": "Database integrity check was skipped because the database is busy, read-only or unavailable.",
+  "Database integrity": "Database integrity",
+  "Registered memory systems": "Registered memory systems",
+  "Only memory systems already registered in this workspace are listed.": "Only memory systems already registered in this workspace are listed.",
+  "No registered memory systems were reported.": "No registered memory systems were reported.",
+  "To add your own memory system, open Memory, then Memory folders, plugins and migration, and choose Add another memory. Only run plugins you trust.": "To add your own memory system, open Memory, then Memory folders, plugins and migration, and choose Add another memory. Only run plugins you trust.",
+  "Use Connect another agent in the inbox below to register your own HTTPS or MCP agent. Its token gives access only to its own tasks; a token alone does not mean the agent has connected.": "Use Connect another agent in the inbox below to register your own HTTPS or MCP agent. Its token gives access only to its own tasks; a token alone does not mean the agent has connected.",
+  "For a second Pickle or Muse, or your own agent that can use HTTPS or MCP. Creating a token registers the agent, but does not make a connection or send any task.": "For a second Pickle or Muse, or your own agent that can use HTTPS or MCP. Creating a token registers the agent, but does not make a connection or send any task.",
+  "Create agent token": "Create agent token",
 } as const
 export type MessageKey = keyof typeof en

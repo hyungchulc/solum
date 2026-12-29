@@ -6,7 +6,7 @@ Part of #293. There are two kinds: a **session** for all of Solum, and a **singl
 
 Switch it on in **Settings → Privacy & Security** or with *Go incognito* in the command palette. A bar stands at the top of every page until you leave it. `solumd` owns the session, so every window and every program on the workspace is in it. It is a row in One DB (`incognito.session`), not a setting: a reset of the settings, a change of settings and an agent cannot reach it.
 
-It stays on until you leave it, also after a crash, a restart or a restore of a backup. What it held in memory is gone then, and the bar says so.
+It stays on until you leave it, also after a crash, a restart, a restore of a backup or the recovery of a damaged database. What it held in memory is gone then, and the bar says so. Only when a database is so damaged that this row cannot be read any more does Solum start without the session.
 
 | | While it is on |
 | --- | --- |
