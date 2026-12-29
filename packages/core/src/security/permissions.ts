@@ -161,23 +161,31 @@ function cleanCapability(value: unknown): PermissionCapability {
 }
 
 /**
- * Canonical absolute folder path: forward slashes, no trailing slash, no empty segment, no `.` or `..` segment and no
- * wildcard. A path with a Windows drive letter is compared without case. A relative path or a UNC path is refused as
- * ambiguous.
+ * Canonical absolute folder path: forward slashes, no trailing slash (a drive root keeps `C:/`), no empty segment,
+ * no `.` or `..` segment and no wildcard. Leading/trailing whitespace is refused rather than trimmed, a POSIX path
+ * containing a backslash is refused as ambiguous (a backslash is only a separator in a Windows drive path), and a
+ * path with a Windows drive letter is compared without case. A relative path or a UNC path is refused.
  */
-function normalizePath(value: string, field: string): string {
+function normalizePath(value: unknown, field: string): string {
+  if (typeof value !== "string") throw new TypeError(`${field} must be text.`);
+  if (!value) throw new TypeError(`${field} must not be empty.`);
+  if (value.length > MAX_TARGET) throw new TypeError(`${field} must be at most ${MAX_TARGET} characters.`);
+  if (value !== value.trim()) throw new TypeError(`${field} must not start or end with whitespace.`);
+  if (CONTROL_CHARS.test(value)) throw new TypeError(`${field} must not contain control characters.`);
   if (value.includes("*") || value.includes("?")) throw new TypeError(`${field} must not contain wildcards.`);
-  let path = value.replace(/\\/g, "/");
-  if (path.includes("//")) throw new TypeError(`${field} must not contain an empty path segment.`);
-  const windows = /^[A-Za-z]:/.test(path);
-  if (windows) path = path.toLowerCase();
+  const windows = /^[A-Za-z]:/.test(value);
+  let path: string;
   if (windows) {
-    if (!/^[a-z]:\//.test(path)) throw new TypeError(`${field} must be a drive path such as C:/folder.`);
-  } else if (!path.startsWith("/")) {
-    throw new TypeError(`${field} must be an absolute path.`);
+    if (!/^[A-Za-z]:[\\/]/.test(value)) throw new TypeError(`${field} must be a drive path such as C:/folder.`);
+    path = value.toLowerCase().replace(/\\/g, "/");
+  } else {
+    if (value.includes("\\")) throw new TypeError(`${field} must not contain backslashes; write a POSIX path with /.`);
+    if (!value.startsWith("/")) throw new TypeError(`${field} must be an absolute path.`);
+    path = value;
   }
-  if (path.length > 1 && path.endsWith("/") && !/^[a-z]:\/$/.test(path) && path !== "/") path = path.replace(/\/+$/, "");
-  if (/^[a-z]:\/$/.test(path)) path = path.slice(0, 2);
+  if (path.includes("//")) throw new TypeError(`${field} must not contain an empty path segment.`);
+  // A drive root (`c:/`) and the POSIX root (`/`) keep their trailing slash so normalizing them again is a no-op.
+  if (path.length > 1 && path.endsWith("/") && !/^[a-z]:\/$/.test(path)) path = path.replace(/\/+$/, "");
   if (path.split("/").some((segment) => segment === "." || segment === "..")) {
     throw new TypeError(`${field} must not contain . or .. segments.`);
   }
@@ -211,26 +219,17 @@ function normalizeHost(value: string, field: string): string {
   return host;
 }
 
-function normalizeScope(capability: PermissionCapability, value: string, field: string): string {
-  if (capability === "read_files" || capability === "write_files") return normalizePath(value, field);
-  if (capability === "network") {
-    const trimmed = value.trim().toLowerCase();
-    if (trimmed.startsWith("*.")) return "*." + normalizeHost(trimmed.slice(2), field);
-    return normalizeHost(trimmed, field);
-  }
-  return value.trim();
-}
-
 function normalizeTarget(capability: PermissionCapability, value: unknown): string {
+  if (capability === "read_files" || capability === "write_files") return normalizePath(value, "The target");
   const text = cleanText(value, "The target", MAX_TARGET);
   if (text === "*") throw new TypeError("The target must be an exact folder, host, command or action.");
-  if (capability === "read_files" || capability === "write_files") return normalizePath(text, "The target");
   if (capability === "network") return normalizeHost(text, "The target");
   if (capability === "run_commands") {
     if (/[\r\n]/.test(text)) throw new TypeError("A command target must be one line.");
     return text;
   }
   if (isOutside(capability)) {
+    if (/[*?]/.test(text)) throw new TypeError("An outside action target must be exact, without wildcards.");
     const match = OUTSIDE_TARGET.exec(text);
     if (!match || !match[1] || !match[1].trim()) {
       throw new TypeError("An outside action target must be <action>:<target>, for example email:amy@example.com.");
@@ -241,22 +240,26 @@ function normalizeTarget(capability: PermissionCapability, value: unknown): stri
 }
 
 function cleanScope(capability: PermissionCapability, scope: unknown, target: string, mode: PermissionMode): string {
-  const raw = cleanText(scope, "The scope", MAX_TARGET);
-  if (raw === "*") {
+  if (typeof scope !== "string") throw new TypeError("The scope must be text.");
+  if (scope === "*") {
     if (mode === "always" && isOutside(capability)) {
       throw new TypeError("An outside action can only be allowed for its exact action and target, never with *.");
     }
     return "*";
   }
+  if (capability === "read_files" || capability === "write_files") return normalizePath(scope, "The scope");
+  if (capability === "network") {
+    if (scope !== scope.trim() || !scope) throw new TypeError("The scope must not be empty or start or end with whitespace.");
+    const lowered = scope.toLowerCase();
+    if (lowered.startsWith("*.")) return "*." + normalizeHost(lowered.slice(2), "The scope");
+    return normalizeHost(lowered, "The scope");
+  }
+  const raw = cleanText(scope, "The scope", MAX_TARGET);
   if (capability === "run_commands" && /[\r\n]/.test(raw)) throw new TypeError("A command scope must be one line.");
-  const normalized = normalizeScope(capability, raw, "The scope");
-  if (isOutside(capability) && normalized !== target) {
+  if (isOutside(capability) && (raw !== target || /[*?]/.test(raw))) {
     throw new TypeError("An outside action can only be allowed for its exact action and target.");
   }
-  if (normalized.includes("*") && !(capability === "network" && normalized.startsWith("*."))) {
-    throw new TypeError("Only network host scopes may use a leading *. wildcard.");
-  }
-  return normalized;
+  return raw;
 }
 
 /** Whether a grant scope covers a request target. Every target is already canonical. */
@@ -345,9 +348,10 @@ export class PermissionStore {
         return { decision: "deny", reason, request: clean, grantId: deny.id };
       }
 
-      // A `once` grant is always tried before a standing allow, whichever was created first.
+      // A `once` grant is always tried before a standing allow, whichever was created first. A `once` grant covers
+      // only its exact target (never a child folder or another host); a standing allow covers its scope.
       const matching = grants
-        .filter((grant) => grant.mode !== "deny" && scopeCovers(capability, grant.scope, target))
+        .filter((grant) => grant.mode !== "deny" && (grant.mode === "once" ? grant.scope === target : scopeCovers(capability, grant.scope, target)))
         .sort((a, b) => (a.mode === "once" ? 0 : 1) - (b.mode === "once" ? 0 : 1));
       const allow = matching[0];
       if (allow) {

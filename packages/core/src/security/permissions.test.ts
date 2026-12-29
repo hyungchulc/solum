@@ -92,7 +92,11 @@ describe("permissions center", () => {
     expect(() => store.evaluate(read("/Users/amy/./Documents/a.md"))).toThrow(/\. or \.\. segments/);
     expect(() => store.evaluate(read("/Users/amy//Documents/a.md"))).toThrow(/empty path segment/);
     expect(() => store.evaluate(read("/Users/amy/*"))).toThrow(/wildcards/);
-    expect(() => store.evaluate(read("\\\\server\\share\\file"))).toThrow(/empty path segment/);
+    expect(() => store.evaluate(read("\\\\server\\share\\file"))).toThrow(/backslashes/);
+    expect(() => store.evaluate(read("/Users/amy/Documents "))).toThrow(/whitespace/);
+    expect(() => store.evaluate(read(" /Users/amy/Documents"))).toThrow(/whitespace/);
+    expect(() => store.decide(read("/Users/amy/Documents/a.md"), "always_allow", { scope: "/Users/amy/Documents " })).toThrow(/whitespace/);
+    expect(() => store.evaluate(read("/Users/amy/Documents\\literal"))).toThrow(/backslashes/);
     expect(() => store.decide(read("/Users/amy/Documents/a.md"), "always_allow", { scope: "/Users/amy/Documents/../Documents" }))
       .toThrow(/\. or \.\. segments/);
     expect(() => store.decide(read("/Users/amy/Documents/a.md"), "always_allow", { scope: "Documents" }))
@@ -108,7 +112,32 @@ describe("permissions center", () => {
     expect(() => store.evaluate(outside("just-text"))).toThrow(/<action>:<target>/);
     expect(() => store.evaluate(outside("Email:amy@example.com"))).toThrow(/<action>:<target>/);
     expect(() => store.evaluate(outside("email:amy@example.com\nsecond line"))).toThrow(/control characters/);
-    expect(store.evaluate(outside("email:amy@example.com")).decision).toBe("ask");
+    expect(() => store.evaluate(outside("email:*"))).toThrow(/wildcards/);
+    expect(() => store.evaluate(outside("email:amy@*"))).toThrow(/wildcards/);
+    expect(() => store.decide(outside("email:amy@example.com"), "allow_once")).not.toThrow();
+    expect(store.evaluate(outside("email:amy@example.com")).decision).toBe("allow");
+  });
+
+  it("spends an allow-once grant only on exactly the target it was granted for, never a child folder", () => {
+    store.decide(read("/Users/amy/Documents"), "allow_once");
+    expect(store.evaluate(read("/Users/amy/Documents/a.md")).decision).toBe("ask");
+    expect(store.list().length).toBe(1);
+    expect(store.evaluate(read("/Users/amy/Documents")).decision).toBe("allow");
+    expect(store.list()).toEqual([]);
+    const folder = store.decide(read("/Users/amy/Documents"), "always_allow", { scope: "/Users/amy/Documents" });
+    expect(store.evaluate(read("/Users/amy/Documents/a.md")).decision).toBe("allow");
+    expect(folder.mode).toBe("always");
+  });
+
+  it("keeps a Windows drive root canonical so normalizing it again is a no-op", () => {
+    const root = store.decide(read("C:\\"), "always_allow");
+    expect(root.scope).toBe("c:/");
+    expect(store.evaluate(read("C:/Work/a.md")).decision).toBe("allow");
+    // Re-using the canonical root as a request or a scope works and gives the same grant.
+    expect(store.evaluate(read("c:/")).decision).toBe("allow");
+    const again = store.decide(read("c:/"), "always_allow", { scope: "c:/" });
+    expect(again.id).toBe(root.id);
+    expect(() => store.evaluate(read("C:Work"))).toThrow(/drive path/);
   });
 
   it("tries a once grant before a standing allow, even when the standing allow is newer", () => {
@@ -265,7 +294,7 @@ describe("permissions center", () => {
       .toThrow(/subject id/);
     expect(() => store.evaluate({ subject: server, capability: "delete_all" as never, target: "/a" }))
       .toThrow(/capability must be one of/);
-    expect(() => store.evaluate(read("*"))).toThrow(/exact folder, host, command or action/);
+    expect(() => store.evaluate(read("*"))).toThrow(/wildcards|exact folder/);
     expect(() => store.evaluate(read("x".repeat(1001)))).toThrow(/at most 1000/);
     expect(() => store.decide(read("/Users/amy/Documents"), "sometimes" as never)).toThrow(/allow_once, always_allow or deny/);
     // A standing scope has to cover the request it answers, and an allow scope cannot end in a bare wildcard.

@@ -24,18 +24,20 @@ A grant has a **scope** and a **mode**:
 
 Targets are canonical and ambiguous input is refused, never widened:
 
-- **Folders** (`read_files`, `write_files`): an absolute path only — a POSIX path starting with `/` or a Windows drive path
-  such as `C:/work`. Forward slashes, no trailing slash, no empty segment, no `.` or `..` segment, no wildcard; a path with
-  a Windows drive letter is compared without case. A relative path or a UNC path is rejected. A folder grant covers the
-  folder and everything under it, and never a sibling with the same text prefix (`/Users/amy/Documents` does not cover
-  `/Users/amy/DocumentsBackup`).
+- **Folders** (`read_files`, `write_files`): an absolute path only — a POSIX path starting with `/` or a Windows drive
+  path such as `C:/work`. Forward slashes, no trailing slash (a drive root is kept as `C:/` and normalising it again
+  is a no-op), no empty segment, no `.` or `..` segment, no wildcard. Leading/trailing whitespace is refused rather
+  than trimmed, and a POSIX path containing a backslash is refused as ambiguous (a backslash is only a separator in a
+  Windows drive path). A path with a Windows drive letter is compared without case. A relative path or a UNC path is
+  rejected. A folder grant covers the folder and everything under it, and never a sibling with the same text prefix
+  (`/Users/amy/Documents` does not cover `/Users/amy/DocumentsBackup`).
 - **Hosts** (`network`): a lower-case host name, optionally with a port (`1`–`65535`, checked and dropped), without
   scheme, path, user name or wildcard; bracketed IPv6 literals are accepted. A scope may be a plain host or `*.host`,
   which covers subdomains only, not `host` itself.
 - **Commands** (`run_commands`): one exact line; `*` as a scope covers any command.
 - **Outside actions** (`send_messages`, `outside_action`): `<action>:<target>` with a lower-case action name and a
-  non-empty target (for example `email:amy@example.com`). The action and target must match a standing rule exactly;
-  a wildcard standing allow is rejected for them.
+  non-empty target (for example `email:amy@example.com`). The target must be exact — no `*` or `?`. The action and
+  target must match a standing rule exactly; a wildcard standing allow is rejected for them.
 
 All text refuses control characters and is bounded (subject id 200, target 1000, actor 200 characters).
 
@@ -46,8 +48,10 @@ The caller calls `PermissionStore.evaluate(request)` before it acts:
 1. A matching `deny` grant → **deny**. The reason starts with `Denied:` so the model can be told, and a `denied` entry
    is written to the permission audit log.
 2. A matching allow grant → **allow**, trying `once` before `always` whichever was created first. A `once` grant is
-   spent by a delete that must affect exactly one row; if it cannot be spent the request is `ask`, never an allowance.
-   An `always` grant gets its `lastUsedAt` and `useCount` updated. Either way a `used` entry is written.
+   spent only by a request for exactly the target it was granted for (never a child folder or another host), by a
+   delete that must affect exactly one row; if it cannot be spent the request is `ask`, never an allowance.
+   An `always` grant covers its scope and gets its `lastUsedAt` and `useCount` updated. Either way a `used` entry is
+   written.
 3. Otherwise → **ask**. The caller shows the person the exact capability and target and records the answer with
    `PermissionStore.decide(request, choice, { scope })`:
    - `allow_once` → a `once` grant for the exact target;
