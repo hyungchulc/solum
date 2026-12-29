@@ -7,6 +7,7 @@ export * from "./contacts.js";
 export * from "./calendar.js";
 export * from "./drive.js";
 export * from "./pickedDriveFiles.js";
+export * from "./pickerConfig.js";
 export * from "./docs.js";
 export * from "./sheets.js";
 export * from "./slides.js";
