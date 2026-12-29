@@ -410,8 +410,8 @@ describe("the connection broker on the agent inbox port (#521)", () => {
     const tool = (name: string, args: object = {}) => rpc(agent.token, "tools/call", { name, arguments: args });
 
     const names = (await rpc(agent.token, "tools/list")).data.result.tools.map(({ name }: { name: string }) => name);
-    // The three connection tools, beside the inbox tools and the Memory Forest reads (#524).
-    expect(names).toEqual(["inbox_count", "inbox_claim", "inbox_progress", "inbox_reply", "inbox_result", "connections_list", "connections_request", "connections_call", "memory_search", "memory_read", "memory_timeline"]);
+    // The three connection tools, beside the inbox tools and the Memory Forest reads and proposal (#524).
+    expect(names).toEqual(["inbox_count", "inbox_claim", "inbox_progress", "inbox_reply", "inbox_result", "connections_list", "connections_request", "connections_call", "memory_search", "memory_read", "memory_timeline", "memory_propose_write"]);
     const listed = await tool("connections_list");
     expect(listed.data.result.structuredContent).toMatchObject({ agentId: agent.id, connections: [], available: [{ connectorId: "google", serviceId: "gmail" }] });
     expect(listed.data.result.isError).toBe(false);
