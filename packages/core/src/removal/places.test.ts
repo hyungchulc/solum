@@ -457,7 +457,7 @@ describe("what this list goes by", () => {
       "fs::create_dir", "fs::remove_dir_all", "fs::create_dir_all", "fs::write", "fs::set_permissions", "fs::Permissions", "fs::remove_file", "fs::symlink",
     ]], ["native_capture_writer_bridge.rs", [
       // Isolated synthetic cross-language fixture scratch only.
-      "fs::create_dir", "fs::remove_dir_all",
+      "fs::create_dir", "fs::remove_dir_all", "fs::create_dir", "fs::remove_dir_all", "fs::create_dir",
     ]]]);
     // The native shell only plugs in notifications. The capture v2 code is dormant; its fixed nested helper spawn is audited separately below.
     expect([...shell.matchAll(/\.plugin\((\w+)/g)].map((found) => found[1])).toEqual(["tauri_plugin_notification"]);
@@ -484,7 +484,7 @@ describe("what this list goes by", () => {
     const writerSource=readFileSync(writerFixture,"utf8");
     const [writerProduction,writerTests]=writerSource.split("#[cfg(test)]");
     expect(writerProduction).not.toMatch(/\bprocess::|Command::new/);
-    expect([...writerTests.matchAll(/\bprocess::Command|Command::new/g)].map(([name])=>name)).toEqual(["process::Command","Command::new","Command::new"]);
+    expect([...writerTests.matchAll(/\bprocess::Command|Command::new/g)].map(([name])=>name)).toEqual(["process::Command","Command::new","Command::new","process::Command","Command::new","Command::new"]);
     expect(native.filter((path) => {
       const source = path===writerFixture?writerProduction:readFileSync(path, "utf8");
       return /\bprocess::|Command::new/.test(path === timeline ? source.replace(selfPid, "") : source);

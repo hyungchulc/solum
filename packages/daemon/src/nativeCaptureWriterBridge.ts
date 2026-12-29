@@ -96,6 +96,7 @@ export class NativeCaptureWriterBridge {
   private salt="initial";
   private deadline?:number;
   private timer?:ReturnType<typeof setTimeout>;
+  private policyWatch?:ReturnType<typeof setInterval>;
   private writer?:NativeCaptureWriter;
   private bound?:Binding;
   private session?:string;
@@ -115,20 +116,23 @@ export class NativeCaptureWriterBridge {
     // Admission is independently fail-closed by default.
     stream.on("data",this.consume);stream.once("end",this.close);stream.on("error",this.close);stream.once("close",this.close);
   }
-  private authorized():boolean{
+  private livePolicy():boolean{
     try{return !this.closed&&this.deadline!==undefined&&performance.now()<=this.deadline&&!this.stream.destroyed&&!this.stream.readableEnded&&
-      this.stillOwned()===true&&this.admissionAuthority?.current()===true&&!!this.bound&&!!this.writer&&matches(snapshot(this.db,this.writer,this.launchDigest).binding,this.bound);}
+      this.stillOwned()===true&&!!this.bound&&!!this.writer&&matches(snapshot(this.db,this.writer,this.launchDigest).binding,this.bound);}
     catch{return false;}
   }
+  private authorized():boolean{
+    try{return this.livePolicy()&&this.admissionAuthority?.current()===true;}catch{return false;}
+  }
   close=()=>{
-    if(this.closed)return;this.closed=true;if(this.timer)clearTimeout(this.timer);this.writer?.pause();this.ticket=undefined;this.receipt=undefined;
+    if(this.closed)return;this.closed=true;if(this.timer)clearTimeout(this.timer);if(this.policyWatch)clearInterval(this.policyWatch);this.writer?.pause();this.ticket=undefined;this.receipt=undefined;
     this.input.fill(0);this.input=Buffer.alloc(0);this.key.fill(0);this.stream.off("data",this.consume);this.stream.destroy();
   };
   private send(value:ObjectValue,finish=false){
     const bytes=encodeCaptureWriterFrame(this.key,"daemon",this.salt,value);
     if(finish){
       // Commit already consumed even if this last reply fails; no retry.
-      this.writer?.pause();this.stream.end(bytes,()=>this.close());
+      if(this.policyWatch)clearInterval(this.policyWatch);this.writer?.pause();this.stream.end(bytes,()=>this.close());
     }else if(!this.stream.write(bytes)){this.close();fail();}
   }
   private consume=(chunk:Buffer)=>{
@@ -171,6 +175,11 @@ export class NativeCaptureWriterBridge {
         this.admissionAuthority?.bindHelper({pid:v.helperPid,startSeconds:v.helperStartSeconds,startMicros:v.helperStartMicros})!==true)fail();
       this.bound=this.baseSnapshot.binding;this.session=v.session;
       if(!this.authorized()||!this.writer?.arm())fail();
+      // While helper is preparing/acquiring, revoke on owner or policy drift
+      // even without another request. This cheap watch does not repeatedly
+      // invoke expensive native signature verification; authority is still
+      // independently checked at every transactional boundary.
+      this.policyWatch=setInterval(()=>{if(!this.livePolicy())this.close();},50);this.policyWatch.unref();
       this.phase="prepare";this.send({type:"admitted",version:1,seq:this.seq,session:this.session,binding:this.bound});return;
     }
     if(!this.authorized()||!this.writer||v.session!==this.session||!matches(v.binding,this.bound!))fail();

@@ -132,6 +132,13 @@ it("actual isolated child inherited fd3 stores one synthetic record and no repla
   }finally{if(child.exitCode===null&&child.signalCode===null)child.kill("SIGKILL");await done.catch(()=>{});}
 },10_000);
 
+it("active writer stream proactively closes on policy drift while helper is waiting",async()=>{
+  const {client:c}=fixture();const p=await ready(c);const g=await c.grant(p);expect(g?.type).toBe("grant");
+  const closed=new Promise<void>((resolve,reject)=>{const timer=setTimeout(()=>reject(Error("writer did not revoke")),1000);
+    host!.once("end",()=>{clearTimeout(timer);resolve();});host!.once("close",()=>{clearTimeout(timer);resolve();});});
+  updateSettings(other,{connections:{repriseCaptureEnabled:false}});updateSettings(other,{connections:{repriseCaptureEnabled:true}});
+  await closed;expect(db.listRecords()).toEqual([]);
+});
 it("independent native helper generation binding and revocation gate the writer even on valid consent wire",async()=>{
   let evidence:unknown;
   const first=fixture({bindHelper:e=>{evidence=e;return false;},current:()=>false});

@@ -1,7 +1,7 @@
-//! Private writer-bridge framing. No native renderer command or production
-//! daemon fd injection yet: the signed helper and native issuer remain dormant.
+//! Private writer-bridge framing and typed one-shot native host composition.
+//! No renderer command; production signed helper/issuer remain dormant.
 #![allow(dead_code)]
-use super::native_capture_transport::{Binding, DormantSession};
+use super::native_capture_transport::{Binding, Context, DormantSession, FreshHelperChallenge};
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use hmac::{Hmac, KeyInit, Mac};
 use serde::{Deserialize, Serialize};
@@ -10,7 +10,7 @@ use solum_managed_launch::CaptureWriterKey;
 use std::{
     io::{self, Read, Write},
     net::Shutdown,
-    os::unix::net::UnixStream,
+    os::{fd::AsRawFd, unix::net::UnixStream},
     time::{Duration, Instant},
 };
 const MAX_BODY: usize = 7 * 1024 * 1024;
@@ -163,56 +163,6 @@ struct AdmittedResponse {
     session: String,
     binding: Binding,
 }
-#[derive(Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct AppSource {
-    name: String,
-    bundle_id: String,
-}
-#[derive(Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct Context {
-    active_app: AppSource,
-    window_title: String,
-    window_identity: String,
-    display_id: u64,
-    visible_apps: Vec<AppSource>,
-    visible_notification_apps: Vec<AppSource>,
-    visible_window_titles: Vec<String>,
-    has_complete_source_inventory: bool,
-    secure_field_active: bool,
-}
-impl Context {
-    fn digest(&self) -> io::Result<String> {
-        if !self.has_complete_source_inventory
-            || self.secure_field_active
-            || self.display_id == 0
-            || self.display_id > 9_007_199_254_740_991
-        {
-            return Err(invalid());
-        }
-        let pair = |a: &AppSource| [a.name.clone(), a.bundle_id.clone()];
-        let bytes = serde_json::to_vec(&(
-            pair(&self.active_app),
-            &self.window_title,
-            &self.window_identity,
-            self.display_id,
-            self.visible_apps.iter().map(pair).collect::<Vec<_>>(),
-            self.visible_notification_apps
-                .iter()
-                .map(pair)
-                .collect::<Vec<_>>(),
-            &self.visible_window_titles,
-            self.has_complete_source_inventory,
-            self.secure_field_active,
-        ))
-        .map_err(|_| invalid())?;
-        if bytes.len() > 64 * 1024 {
-            return Err(invalid());
-        }
-        Ok(hash("solum-capture-writer-context-v1", &bytes))
-    }
-}
 #[derive(Serialize)]
 struct PrepareRequest<'a> {
     #[serde(rename = "type")]
@@ -320,6 +270,19 @@ impl<V: FnMut() -> bool> WriterWire<V> {
             .filter(|x| !x.is_zero())
             .map(|x| x.min(Duration::from_millis(50)))
             .ok_or_else(invalid)
+    }
+    /// While awaiting the helper, there must be no unsolicited daemon bytes
+    /// and no socket closure. Exact native generation closure is checked too.
+    fn idle_live(&mut self) -> bool {
+        if self.check().is_err() {
+            return false;
+        }
+        let mut p = libc::pollfd {
+            fd: self.stream.as_raw_fd(),
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        (unsafe { libc::poll(&mut p, 1, 0) }) == 0
     }
     fn exchange<Q: Serialize, R: for<'de> Deserialize<'de> + Serialize>(
         &mut self,
@@ -454,13 +417,71 @@ struct Pending<V> {
     receipt: String,
     context: String,
 }
+/// One opaque writer-issued pixel authorization proof. It is not a
+/// serializer/renderer token and cannot be constructed in the helper module.
+pub(super) struct WriterPixelGrant {
+    binding: Binding,
+    session: String,
+    id: u64,
+    nonce: String,
+    context: String,
+}
+impl WriterPixelGrant {
+    pub(super) fn matches(
+        &self,
+        binding: &Binding,
+        session: &str,
+        challenge: &FreshHelperChallenge,
+    ) -> bool {
+        self.binding == *binding
+            && self.session == session
+            && self.id == challenge.id
+            && self.nonce == challenge.nonce
+            && self.context == challenge.digest
+    }
+}
 struct Granted<V> {
+    pixel: WriterPixelGrant,
     pending: Pending<V>,
     receipt: String,
     id: u64,
     nonce: String,
 }
 impl<V: FnMut() -> bool> Offered<V> {
+    /// One-shot host composition. The production helper remains dormant and
+    /// daemon admission is independently disabled until signed/native proof.
+    /// Only actual typed helper context and sample bytes can reach the writer.
+    fn capture_once<U: FnMut(u32, &Binding) -> bool>(
+        mut self,
+        mut helper: DormantSession<U>,
+    ) -> io::Result<()> {
+        if !helper.status_available(|| self.wire.idle_live())? {
+            return Err(invalid());
+        }
+        let policy = self.canonical_policy.clone();
+        let mut admitted = self.admit(&mut helper)?;
+        let prepared = helper.prepare_typed(&policy, || admitted.wire.idle_live())?;
+        let mut pending = admitted.prepare(&prepared.context, &mut helper)?;
+        let challenge =
+            helper.capture_challenge(&prepared, || pending.admitted.wire.idle_live())?;
+        let mut granted = pending.grant(
+            &challenge.context,
+            challenge.id,
+            &challenge.nonce,
+            &challenge.digest,
+            &mut helper,
+        )?;
+        let sample = {
+            let (proof, wire) = (&granted.pixel, &mut granted.pending.admitted.wire);
+            helper.grant_sample(&challenge, proof, || wire.idle_live())?
+        };
+        granted.commit(
+            &sample.context,
+            &sample.text,
+            &sample.captured_at,
+            &mut helper,
+        )
+    }
     fn native_review(
         &self,
         intent: super::managed_daemon::NativeCaptureGestureIntent,
@@ -545,18 +566,38 @@ impl<V: FnMut() -> bool> Offered<V> {
         })
     }
 }
+fn helper_bound<U: FnMut(u32, &Binding) -> bool>(
+    helper: &mut DormantSession<U>,
+    binding: &Binding,
+    session: &str,
+) -> bool {
+    helper
+        .receipt_if_current()
+        .is_ok_and(|r| r.binding() == binding && r.session() == session)
+}
 impl<V: FnMut() -> bool> Admitted<V> {
-    fn prepare(mut self, context: &Context) -> io::Result<Pending<V>> {
+    fn prepare<U: FnMut(u32, &Binding) -> bool>(
+        mut self,
+        context: &Context,
+        helper: &mut DormantSession<U>,
+    ) -> io::Result<Pending<V>> {
+        if !helper_bound(helper, &self.binding, &self.session) {
+            return Err(invalid());
+        }
         let digest = context.digest()?;
-        let reply: Prepared = self.wire.exchange(&PrepareRequest {
-            kind: "prepare",
-            version: 1,
-            seq: 3,
-            binding: &self.binding,
-            session: &self.session,
-            context,
-        })?;
-        if reply.kind != "prepared"
+        let reply: Prepared = self.wire.exchange_guarded(
+            &PrepareRequest {
+                kind: "prepare",
+                version: 1,
+                seq: 3,
+                binding: &self.binding,
+                session: &self.session,
+                context,
+            },
+            || helper.receipt_liveness(),
+        )?;
+        if !helper_bound(helper, &self.binding, &self.session)
+            || reply.kind != "prepared"
             || reply.version != 1
             || reply.seq != 3
             || reply.binding != self.binding
@@ -574,12 +615,13 @@ impl<V: FnMut() -> bool> Admitted<V> {
     }
 }
 impl<V: FnMut() -> bool> Pending<V> {
-    fn grant(
+    fn grant<U: FnMut(u32, &Binding) -> bool>(
         mut self,
         context: &Context,
         id: u64,
         helper_nonce: &str,
         helper_context_digest: &str,
+        helper: &mut DormantSession<U>,
     ) -> io::Result<Granted<V>> {
         if id == 0
             || id > 9_007_199_254_740_991
@@ -590,19 +632,26 @@ impl<V: FnMut() -> bool> Pending<V> {
             return Err(invalid());
         }
         let a = &mut self.admitted;
-        let reply: Grant = a.wire.exchange(&RevalidateRequest {
-            kind: "revalidate",
-            version: 1,
-            seq: 4,
-            binding: &a.binding,
-            session: &a.session,
-            receipt: &self.receipt,
-            context,
-            acquisition_id: id,
-            acquisition_nonce: helper_nonce,
-            context_digest: &self.context,
-        })?;
-        if reply.kind != "grant"
+        if !helper_bound(helper, &a.binding, &a.session) {
+            return Err(invalid());
+        }
+        let reply: Grant = a.wire.exchange_guarded(
+            &RevalidateRequest {
+                kind: "revalidate",
+                version: 1,
+                seq: 4,
+                binding: &a.binding,
+                session: &a.session,
+                receipt: &self.receipt,
+                context,
+                acquisition_id: id,
+                acquisition_nonce: helper_nonce,
+                context_digest: &self.context,
+            },
+            || helper.receipt_liveness(),
+        )?;
+        if !helper_bound(helper, &a.binding, &a.session)
+            || reply.kind != "grant"
             || reply.version != 1
             || reply.seq != 4
             || reply.binding != a.binding
@@ -615,7 +664,15 @@ impl<V: FnMut() -> bool> Pending<V> {
         {
             return Err(invalid());
         }
+        let pixel = WriterPixelGrant {
+            binding: a.binding.clone(),
+            session: a.session.clone(),
+            id,
+            nonce: helper_nonce.into(),
+            context: self.context.clone(),
+        };
         Ok(Granted {
+            pixel,
             pending: self,
             receipt: reply.receipt,
             id,
@@ -625,27 +682,40 @@ impl<V: FnMut() -> bool> Pending<V> {
 }
 impl<V: FnMut() -> bool> Granted<V> {
     /// Ownership consumed even on timeout; no retry of a potentially committed sample.
-    fn commit(mut self, context: &Context, text: &str, captured_at: &str) -> io::Result<()> {
+    fn commit<U: FnMut(u32, &Binding) -> bool>(
+        mut self,
+        context: &Context,
+        text: &str,
+        captured_at: &str,
+        helper: &mut DormantSession<U>,
+    ) -> io::Result<()> {
         if context.digest()? != self.pending.context || text.len() > 1024 * 1024 {
             return Err(invalid());
         }
         let a = &mut self.pending.admitted;
-        let reply: Committed = a.wire.exchange(&CommitRequest {
-            kind: "commit",
-            version: 1,
-            seq: 5,
-            binding: &a.binding,
-            session: &a.session,
-            receipt: &self.receipt,
-            acquisition_id: self.id,
-            acquisition_nonce: &self.nonce,
-            sample: Sample {
-                context,
-                text,
-                captured_at,
+        if !helper_bound(helper, &a.binding, &a.session) {
+            return Err(invalid());
+        }
+        let reply: Committed = a.wire.exchange_guarded(
+            &CommitRequest {
+                kind: "commit",
+                version: 1,
+                seq: 5,
+                binding: &a.binding,
+                session: &a.session,
+                receipt: &self.receipt,
+                acquisition_id: self.id,
+                acquisition_nonce: &self.nonce,
+                sample: Sample {
+                    context,
+                    text,
+                    captured_at,
+                },
             },
-        })?;
-        if reply.kind != "committed"
+            || helper.receipt_liveness(),
+        )?;
+        if !helper_bound(helper, &a.binding, &a.session)
+            || reply.kind != "committed"
             || reply.version != 1
             || reply.seq != 5
             || reply.binding != a.binding
@@ -660,6 +730,7 @@ impl<V: FnMut() -> bool> Granted<V> {
 
 #[cfg(test)]
 mod tests {
+    use super::super::native_capture_transport::AppSource;
     use super::*;
     #[test]
     fn writer_wire_actual_socketpair_complete_one_use_typed_sequence() {
@@ -821,12 +892,23 @@ mod tests {
         });
         let offered = WriterWire::hello(host, key, &workspace, &launch, || true).unwrap();
         let admitted = offered.admit(&mut helper_session).unwrap();
-        let pending = admitted.prepare(&context).unwrap();
+        let pending = admitted.prepare(&context, &mut helper_session).unwrap();
         let granted = pending
-            .grant(&context, 2, &"99".repeat(32), &context_hash)
+            .grant(
+                &context,
+                2,
+                &"99".repeat(32),
+                &context_hash,
+                &mut helper_session,
+            )
             .unwrap();
         granted
-            .commit(&context, "invented", "2026-01-01T00:00:00.000Z")
+            .commit(
+                &context,
+                "invented",
+                "2026-01-01T00:00:00.000Z",
+                &mut helper_session,
+            )
             .unwrap();
         worker.join().unwrap();
         assert!(helper_session.unavailable().is_ok());
@@ -978,6 +1060,139 @@ mod tests {
         assert!(offered.admit(&mut mismatch).is_err());
         assert!(mismatch.unavailable().is_ok());
         assert_eq!(peer.read(&mut [0u8; 1]).unwrap(), 0);
+    }
+    /// Explicit cross-language product protocol fixture: actual Rust host,
+    /// separate debug-only Swift deterministic source and private Node writer
+    /// with disposable OneDB. No real helper/source/TCC or positive signer.
+    #[test]
+    #[ignore]
+    fn actual_swift_typed_fixture_to_node_writer_one_shot_and_changed_context() {
+        use solum_managed_launch::start_owned_authenticated_with_writer_channel;
+        use std::{path::PathBuf, process::Command, sync::atomic::AtomicBool};
+        let node = PathBuf::from(
+            std::env::var_os("SOLUM_TEST_NODE_BIN").expect("explicit fixture Node path"),
+        );
+        let swift = PathBuf::from(
+            std::env::var_os("SOLUM_TEST_CAPTURE_V2_FIXTURE").expect("explicit debug fixture path"),
+        );
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../packages/daemon")
+            .canonicalize()
+            .unwrap();
+        let scratch = std::env::temp_dir()
+            .canonicalize()
+            .unwrap()
+            .join(format!("solum-typed-capture-fixture-{}", nonce()));
+        std::fs::create_dir(&scratch).unwrap();
+        struct Cleanup(PathBuf);
+        impl Drop for Cleanup {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
+        }
+        let _cleanup = Cleanup(scratch.clone());
+        let generation = "typed-synthetic-generation";
+        let script = r#"
+          import {Socket} from 'node:net';import {createHash} from 'node:crypto';
+          import {OneDb,updateSettings} from '@solum/core';
+          import {NativeCaptureWriterBridge,captureWriterKey} from './src/nativeCaptureWriterBridge.ts';
+          import {announceManagedReady} from './src/managedLaunch.ts';
+          const fd=Number(process.env.SOLUM_MANAGED_WRITER_FD);delete process.env.SOLUM_MANAGED_WRITER_FD;
+          const chunks=[];for await(const c of process.stdin)chunks.push(c);
+          const frame=Buffer.concat(chunks);if(frame.length!==65||frame[64]!==10)process.exit(9);
+          const challenge=frame.subarray(0,64),digest=createHash('sha256').update(challenge).digest('hex');
+          const stream=new Socket({fd,readable:true,writable:true});
+          const db=new OneDb({workspaceDir:process.argv[1]});db.setSetting('workspace.generation',process.argv[2]);
+          updateSettings(db,{connections:{repriseCaptureEnabled:true}});
+          let bound=false;
+          // Test-only authority: the actual product never supplies this.
+          new NativeCaptureWriterBridge(db,stream,captureWriterKey(challenge),digest,()=>!stream.destroyed,
+            {bindHelper:e=>{if(bound||e.pid<=1||e.startSeconds<=0)return false;bound=true;return true;},current:()=>bound&&!stream.destroyed});
+          frame.fill(0);announceManagedReady(digest,47821);
+          stream.once('close',()=>{db.close();process.exit(0);});
+          setTimeout(()=>{stream.destroy()},15000).unref();
+        "#;
+        for (changed, name) in [(false, "success"), (true, "changed")] {
+            let dir = scratch.join(name);
+            std::fs::create_dir(&dir).unwrap();
+            let workspace = hex(&Sha256::digest(
+                serde_json::to_vec(&[dir.to_str().unwrap(), generation]).unwrap(),
+            ))[..32]
+                .to_owned();
+            let mut command = Command::new(&node);
+            command
+                .current_dir(&root)
+                .env_clear()
+                .env("PATH", "/usr/bin:/bin")
+                .args([
+                    "--import",
+                    "tsx",
+                    "--input-type=module",
+                    "-e",
+                    script,
+                    dir.to_str().unwrap(),
+                    generation,
+                ]);
+            let cancel = AtomicBool::new(false);
+            let (mut child, _) = start_owned_authenticated_with_writer_channel(
+                command,
+                47821,
+                Duration::from_secs(4),
+                &cancel,
+            )
+            .unwrap();
+            let (stream, key, launch, live) =
+                child.take_capture_writer_channel().unwrap().into_parts();
+            let check = live.clone();
+            let offered =
+                WriterWire::hello(stream, key, &workspace, &launch, move || check.is_live())
+                    .unwrap();
+            let helper = super::super::native_capture_transport::tests::swift_typed_fixture(
+                &swift,
+                offered.binding.clone(),
+                changed,
+            );
+            let result = offered.capture_once(helper);
+            assert_eq!(
+                result.is_ok(),
+                !changed,
+                "typed capture fixture {name}: {result:?}"
+            );
+            // Stream closes after exactly one commit or failed challenge.
+            let deadline = Instant::now() + Duration::from_secs(2);
+            while child.try_wait().unwrap().is_none() && Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            if child.try_wait().unwrap().is_none() {
+                child.terminate().unwrap();
+            }
+            // Independent disposable DB/FTS/Timeline verification, no user DB.
+            let verify = r#"
+              import {OneDb,RecordSearch,captureWindow} from '@solum/core';
+              const db=new OneDb({workspaceDir:process.argv[1]});const records=db.listRecords();
+              const hit=(await new RecordSearch(db).search('nightjar'))[0]?.recordId;
+              const timeline=captureWindow(db).frames[0]?.id;
+              console.log(JSON.stringify({count:records.length,type:records[0]?.type??null,match:!!records[0]&&records[0].id===hit&&records[0].id===timeline}));
+              db.close();
+            "#;
+            let out = Command::new(&node)
+                .current_dir(&root)
+                .env_clear()
+                .env("PATH", "/usr/bin:/bin")
+                .args(["--input-type=module", "-e", verify, dir.to_str().unwrap()])
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "fixture DB probe failed");
+            let result: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+            if changed {
+                assert_eq!(result["count"], 0);
+                assert_eq!(result["match"], false);
+            } else {
+                assert_eq!(result["count"], 1);
+                assert_eq!(result["type"], "capture");
+                assert_eq!(result["match"], true);
+            }
+        }
     }
     #[test]
     fn writer_admission_aborts_if_exact_helper_revoked_while_waiting() {
