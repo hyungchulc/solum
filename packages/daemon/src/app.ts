@@ -59,6 +59,7 @@ import {
 } from "./validate.js";
 import { changeSafeMode, clearRecoveryLog, readRecovery } from "./recoveryRoutes.js";
 import { liveActivity } from "./activity.js";
+import { annotationContext } from "./annotationRoutes.js";
 
 export interface SolumContext {
   workspaceDir: string;
@@ -2156,6 +2157,8 @@ const ROUTES: Route[] = [
   route("POST", "/api/search/ask", askRecords),
   route("GET", "/api/timeline", ({ ctx, query }) => timelineWindow(ctx, query)),
   route("GET", "/api/timeline/lines", ({ ctx, query }) => timelineLines(ctx, query)),
+  // Screen-region annotation context (#520, Slice 2): reads an annotation strictly and builds the injection-safe prompt.
+  route("POST", "/api/annotations/context", annotationContext),
   route("GET", "/api/searches", ({ ctx }) => ({ searches: new RecordSearch(ctx.db).history() })),
   route("DELETE", "/api/searches", ({ ctx }) => ({ forgotten: new RecordSearch(ctx.db).forget() })),
   route("GET", "/api/searches/:id", ({ ctx, params }) => found(new RecordSearch(ctx.db).reopen(params[0]!), "Search")),
