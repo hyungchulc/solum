@@ -66,6 +66,16 @@ describe("server basics", () => {
     expect(data.grokBotMcpConfig.mcpServers.solum.url).toBe(`http://127.0.0.1:${ctx.port}/mcp`);
   });
 
+  it("limits tray status to booleans and rejects a stale workspace capture toggle", async () => {
+    const before = getSettings(ctx.db).connections.repriseCaptureEnabled;
+    const snapshot = await ok("GET", "/api/tray-status");
+    expect(snapshot).toEqual({workspace: ctx.workspaceKey, recording: false, agents: false, captureEnabled: before});
+    expect((await call("GET", "/api/tray-status", undefined, {Origin:"https://untrusted.example"})).status).toBe(403);
+    expect((await call("POST", "/api/reprise/toggle", {enabled: !before},
+      {...ASKED, "X-Solum-Workspace":"stale-fixture"})).status).toBe(409);
+    expect(getSettings(ctx.db).connections.repriseCaptureEnabled).toBe(before);
+  });
+
   it("returns a redacted manual doctor report about the running daemon, without creating records or exposing paths", async () => {
     const bin = path.join(workspaceDir, "fixture-bin"); await mkdir(bin);
     vi.stubEnv("PATH", bin); vi.stubEnv("OLLAMA_HOST", "127.0.0.1:1");
