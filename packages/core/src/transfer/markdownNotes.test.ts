@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { OneDb } from "../db/oneDb.js";
 import { setPartOf } from "../db/recordLinks.js";
 import { MemoryForestAdapter } from "../memory/memoryForest.js";
+import { pageIndex, resolveLinks } from "../memory/pages.js";
 import type { OneDbRecord } from "../types.js";
 import { exportNotes, writeFolder } from "./exportNotes.js";
 import { importNotes, previewImport, StaleImportError, type ImportOptions } from "./importNotes.js";
@@ -333,6 +334,20 @@ describe("importing into a memory", () => {
     expect(reading.content).toContain("[Chapter one](Reading/Chapter%20one.md)");
     // What waits already is not proposed twice.
     expect((await bring(await notion(), PAGES)).seen.counts).toMatchObject({ duplicate: 6 });
+  });
+
+  it("keeps links that name a folder, and those to one of several notes of a name", async () => {
+    const root = await put("folders", {
+      "Home.md": "[[People/Kim]], [[People/Kim|the lead]], [[Projects/Plan#Goals]] and [[Kim]].\n", "People/Kim.md": "Lead\n",
+      "Archive/Plan.md": "Old\n", "Projects/Plan.md": "New\n", "Projects/Week.md": "See [[Plan]].\n",
+    });
+    await bring(root, PAGES);
+    for (const { id } of await memory.listProposals()) await memory.commitWrite(id, "me", "user_direct");
+    const index = pageIndex(await memory.outlines()), leadsTo = async (path: string) => resolveLinks(path, (await memory.read(path)).content, index, () => "").map((link) => [link.label, link.path]);
+    const at = (path: string) => `04-stm/imported/${path}.md`;
+    expect(await leadsTo(at("Home"))).toEqual([["People/Kim", at("People/Kim")], ["the lead", at("People/Kim")], ["Projects/Plan", at("Projects/Plan")], ["Kim", at("People/Kim")]]);
+    expect(await leadsTo(at("Projects/Week"))).toEqual([["Plan", at("Projects/Plan")]]);
+    expect((await bring(root, PAGES)).seen.counts).toMatchObject({ duplicate: 5 });
   });
 
   it("leaves a table whole when a link in it gets another page", async () => {

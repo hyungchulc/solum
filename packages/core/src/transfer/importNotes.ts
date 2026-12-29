@@ -115,16 +115,17 @@ function pagePath(memory: MemoryAdapter, note: ReadNote): string {
   return posix.join(newPageFolder(memory.kind, memory.kind === "llm-wiki" ? "wiki" : "stm"), "imported", ...parts, ...(row === undefined ? [] : [safeName(row)])) + ".md";
 }
 
-/** The page of a memory for a note. `at` gives the page that a linked note becomes. */
-function pageText(bundle: Bundle, note: ReadNote, target: string, at: (note: ReadNote) => string | undefined): string {
+/** The page of a memory for a note. `at` gives the page that a linked note becomes, and `names` how many pages have a name. */
+function pageText(bundle: Bundle, note: ReadNote, target: string, names: ReadonlyMap<string, number>, at: (note: ReadNote) => string | undefined): string {
   if (note.kind === "page") return note.body;
   const body = mapLinks(note.body, (link) => {
     const other = bundle.linked(note, link), page = other && at(other);
     if (!page) return undefined;
     const heading = link.heading && "#" + link.heading, sign = link.embed ? "!" : "";
     if (link.kind === "markdown") return `${sign}[${link.text}](${linkTarget(posix.relative(posix.dirname(target), page))}${heading && "#" + encodeURIComponent(link.heading)})`;
-    const name = page.slice(0, -3);
-    return lower(posix.basename(name)) === lower(posix.basename(link.target)) ? undefined : `${sign}[[${name}${heading}${link.inTable ? "\\|" : "|"}${link.text || link.target}]]`;
+    const name = page.slice(0, -3), own = lower(posix.basename(name));
+    // The name alone still leads there. The folders of [[a/b]] are others in the memory, and one name of several pages leads to any of them.
+    return own === lower(link.target) && names.get(own) === 1 ? undefined : `${sign}[[${name}${heading}${link.inTable ? "\\|" : "|"}${link.text || link.target}]]`;
   });
   const front: [string, unknown][] = [["title", note.title], ...(note.tags.length ? [["tags", note.tags] as [string, unknown]] : [])];
   for (const key of ["type", "status", "priority"] as const) if (note[key]) front.push([key, note[key]]);
@@ -150,8 +151,13 @@ async function planPages(memory: MemoryAdapter, bundle: Bundle, notes: ReadNote[
     mine.add(lower(own));
     first.set(note, own);
   }
+  const names = new Map<string, number>();
+  for (const path of first.values()) {
+    const name = lower(posix.basename(path, ".md"));
+    names.set(name, (names.get(name) ?? 0) + 1);
+  }
   const plans = notes.map((note): Plan => {
-    const path = first.get(note)!, text = pageText(bundle, note, path, (other) => first.get(other));
+    const path = first.get(note)!, text = pageText(bundle, note, path, names, (other) => first.get(other));
     // An earlier import may have made a copy beside a page that was there.
     for (let i = 1, page = path; taken.has(lower(page)); page = `${path.slice(0, -3)}-${++i}.md`) {
       if ([there, waiting].some((pages) => pages.get(lower(page)) === text)) return { note, action: "duplicate", target: page, because: "page" };
@@ -163,7 +169,7 @@ async function planPages(memory: MemoryAdapter, bundle: Bundle, notes: ReadNote[
     return { note, action: "copy", target: copy, because: "page" };
   });
   const targets = new Map(plans.map(({ note, target }) => [note, target]));
-  return plans.map((plan) => ({ ...plan, text: pageText(bundle, plan.note, plan.target, (other) => targets.get(other)) }));
+  return plans.map((plan) => ({ ...plan, text: pageText(bundle, plan.note, plan.target, names, (other) => targets.get(other)) }));
 }
 
 const isWritten = ({ action }: Plan) => action === "create" || action === "copy";
