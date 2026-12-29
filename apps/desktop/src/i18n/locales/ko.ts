@@ -3382,7 +3382,6 @@ export const ko = {
   "These send something too: looking it up on the web, extensions, tools of MCP servers, a Memory Forest, iMessage and Telegram, agents that read Solum or take tasks, and speech recognition that this computer cannot do itself.": "다음 기능도 사용하면 내용을 밖으로 보냅니다: 웹에서 찾아보기, 확장 기능, MCP 서버의 도구, Memory Forest, iMessage와 Telegram, Solum을 읽거나 작업을 가져가는 에이전트, 이 컴퓨터가 직접 할 수 없는 음성 인식.",
   "Automatically propose Tasks": "자동으로 작업 제안",
   "For explicit work requests in Home. Creates an inert local Task; workers never start without separate exact approval.": "홈에서 명확히 작업을 요청했을 때만 로컬 작업 제안을 만듭니다. 별도의 정확한 승인 없이는 작업자가 시작되지 않습니다.",
-  "Task held": "작업 보류",
   "Outcome uncertain": "결과 불확실",
   "Reserved (not sent)": "예약됨 (아직 전송 안 됨)",
   "Exceeded task budget": "작업 예산 초과",

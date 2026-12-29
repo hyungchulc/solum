@@ -3382,7 +3382,6 @@ export const ja = {
   "These send something too: looking it up on the web, extensions, tools of MCP servers, a Memory Forest, iMessage and Telegram, agents that read Solum or take tasks, and speech recognition that this computer cannot do itself.": "次のものも、使うと内容を外に送ります: ウェブで調べる機能、拡張機能、MCP サーバのツール、Memory Forest、iMessage と Telegram、Solum を読んだりタスクを受け取ったりするエージェント、このコンピュータではできない音声認識。",
   "Automatically propose Tasks": "タスクを自動提案",
   "For explicit work requests in Home. Creates an inert local Task; workers never start without separate exact approval.": "ホームで明示的に作業を依頼した場合にのみローカルタスクの提案を作成します。別途内容を確認して承認しない限りワーカーは開始しません。",
-  "Task held": "タスク保留",
   "Outcome uncertain": "結果不明",
   "Reserved (not sent)": "予約済み（未送信）",
   "Exceeded task budget": "タスク予算超過",
