@@ -29,7 +29,9 @@ const VARIABLE = /^[A-Za-z_][A-Za-z0-9_]{0,99}$/;
 const HEADER = /^[A-Za-z][A-Za-z0-9-]{0,99}$/;
 const PREFIX = /^[A-Za-z][A-Za-z0-9-]{0,19} $/;
 /** Letters that a person cannot see, or that turn the text around them. */
-const HIDDEN = /[\0-\x1f\x7f-\x9f\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]/;
+export const HIDDEN = /[\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Default_Ignorable_Code_Point}\u2028\u2029\u2800]/u;
+/** The name of a package of npm, and its version. With anything else in it, npx takes a program from another place, such as `owner/repository` from GitHub. */
+export const PACKAGE = /^((?:@[a-z0-9~][\w.~-]*\/)?[a-z0-9~][\w.~-]*)(?:@([\w.+-]+))?$/i;
 /** What one of the CLIs would put something else for, such as another secret of the user. */
 const REFERENCE = /\$[A-Za-z_{(]|\{(?:env|file):|\{\{/;
 const WINDOWS_REFERENCE = /%[A-Za-z_]\w*%/;
@@ -44,11 +46,13 @@ export function isSecretName(name: string): boolean {
   return words.some((word) => SECRET_WORDS.has(word)) && !PLAIN_ENDS.has(words.at(-1)!);
 }
 
-/** Long, with digits, and without a longer word in it. */
-const isRandom = (word: string) => /^[\w+=.~-]{20,}$/.test(word) && (word.match(/\d/g)?.length ?? 0) > 2 && !/[a-z]{6}|[A-Z]{6}/.test(word) && new Set(word).size > 9;
+/** Long, with digits, without a longer word in it, and no version. */
+const isRandom = (word: string) => /^(?!v?\d+\.\d)[\w+=.~-]{20,}$/.test(word) && (word.match(/\d/g)?.length ?? 0) > 2 && !/[a-z]{6}|[A-Z]{6}/.test(word) && new Set(word).size > 9;
 
-/** A word of a command that others have written, or a part of an address. */
-export const isSecretWord = (word: string) => scrubSecrets(word) !== word || word.split(/[\s/:@,;]+/).some(isRandom);
+/** What pins an image or a commit is long too, and everybody may know it. */
+const PIN = /sha256:[0-9a-f]{64}\b|(?<=@)[0-9a-f]{40}\b/g;
+/** A word that looks like a secret by itself. */
+export const isSecretWord = (word: string) => scrubSecrets(word) !== word || word.replace(PIN, "").split(/[\s/:@,;]+/).some(isRandom);
 
 /** For a setting that others have written. It is careful, so it can take something for a secret that is none. */
 export function looksSecret(name: string, value: string): boolean {
@@ -58,18 +62,18 @@ export function looksSecret(name: string, value: string): boolean {
 
 /** Whether a command seems to have a secret in it. Solum shows it as it is, and it would stand in the files of all CLIs. */
 export function hasSecret(command: string[]): boolean {
-  return command.some((word, index) => {
-    const [, name, value] = /^-{0,2}([\w.-]+)=(.+)$/s.exec(word) ?? [], flag = command[index - 1];
-    return scrubSecrets(word) !== word || (name !== undefined && value!.length > 5 && isSecretName(name)) || (flag?.startsWith("-") && !flag.includes("=") && !word.startsWith("-") && word.length > 7 && isSecretName(flag));
+  // Some write a whole line as one word.
+  return command.some(isSecretWord) || command.flatMap((word) => word.split(/\s+/)).some((word, index, words) => {
+    const [, name, value] = /^-{0,2}([\w.-]+)=(.+)$/s.exec(word) ?? [], flag = words[index - 1];
+    return (name !== undefined && value!.length > 5 && isSecretName(name)) || (flag?.startsWith("-") && !flag.includes("=") && !word.startsWith("-") && word.length > 7 && isSecretName(flag));
   });
 }
 
+/** Also by a long part of it that nobody has made up as a name. Some services give everybody an address of their own, and who has it is in. */
 export function addressHasSecret(url: string): boolean {
-  const { searchParams, username, password } = new URL(url);
-  return !!username || !!password || scrubSecrets(url) !== url || [...searchParams].some(([name, value]) => value && isSecretName(name));
+  const { searchParams, username, password, pathname, search, hash } = new URL(url);
+  return !!username || !!password || scrubSecrets(url) !== url || [...searchParams].some(([name, value]) => value && isSecretName(name)) || (pathname + search + hash).split(/[/:@,;?&=#]+/).some(isRandom);
 }
-/** Also a long part of the path that nobody has made up as a name. */
-export const addressMayHaveSecret = (url: string) => addressHasSecret(url) || new URL(url).pathname.split("/").some(isRandom);
 
 export const isReference = (text: string) => REFERENCE.test(text) || WINDOWS_REFERENCE.test(text);
 
@@ -81,9 +85,11 @@ export const variableFor = (server: string, header: string) =>
 export const joinCommand = (words: string[]) =>
   words.map((word) => (/^[^\s"']+$/.test(word) ? word : /["$`\\]/.test(word) ? `'${word.replace(/'/g, `'"'"'`)}'` : `"${word}"`)).join(" ");
 
-function assertText(text: string, most: number): void {
+const SECRET_IN_IT = "There seems to be a secret in this. Take it out and add it as a secret, because Solum shows the rest and writes it into the files of the CLIs.";
+
+export function assertText(text: string, most: number): void {
   if (text.length > most) throw told(TypeError, "This is too long.");
-  if (HIDDEN.test(text) || /\p{Surrogate}/u.test(text)) throw told(TypeError, "There are letters in this that cannot be seen. Write it anew.");
+  if (HIDDEN.test(text)) throw told(TypeError, "There are letters in this that cannot be seen. Write it anew.");
 }
 
 export function checkedName(name: string): string {
@@ -100,7 +106,7 @@ export function checkedSpec({ url, command, settings, secrets }: ServerSpec): Se
     // Addresses have "%" in them for other reasons.
     if (REFERENCE.test(url)) throw told(TypeError, "Write it without a variable like $NAME, because every CLI reads that in another way. Add a secret for it instead.");
     const { href, protocol, hostname } = parseMcpEndpoint(url);
-    if (addressHasSecret(href)) throw told(TypeError, "There seems to be a secret in this. Take it out and add it as a secret, because Solum shows the rest and writes it into the files of the CLIs.");
+    if (addressHasSecret(href)) throw told(TypeError, SECRET_IN_IT);
     if (secrets.length && protocol !== "https:" && !/^(localhost|127(\.\d+){3}|\[::1\])$/.test(hostname)) throw told(TypeError, "A secret goes only to an address with https, or to this computer.");
     url = href;
   } else {
@@ -109,10 +115,12 @@ export function checkedSpec({ url, command, settings, secrets }: ServerSpec): Se
     for (const word of command!) assertText(word, 4000);
     if (command!.some((word) => HOLE.test(word))) throw told(TypeError, "Fill in what stands between < > or { } first.");
     if (command!.some(isReference)) throw told(TypeError, "Write it without a variable like $NAME, because every CLI reads that in another way. Add a secret for it instead.");
-    if (hasSecret(command!)) throw told(TypeError, "There seems to be a secret in this. Take it out and add it as a secret, because Solum shows the rest and writes it into the files of the CLIs.");
+    if (hasSecret(command!)) throw told(TypeError, SECRET_IN_IT);
   }
   const names = [...Object.keys(settings), ...secrets.map(({ name }) => name)], known = url === undefined ? VARIABLE : HEADER;
   if (names.length > 50) throw told(TypeError, "This is too long.");
+  // Written into the wrong field. What says so must not repeat it.
+  if ([...names, ...secrets.map(({ variable }) => variable)].some(isSecretWord)) throw told(TypeError, SECRET_IN_IT);
   for (const name of names) if (!known.test(name) || name === "__proto__") throw told(TypeError, "Solum does not take the name \"{name}\" here.", { name: name.slice(0, 100) });
   // The names of headers are the same in capitals.
   if (new Set(names.map((name) => (url === undefined ? name : name.toLowerCase()))).size < names.length) throw told(TypeError, "Two of the settings have the same name.");
@@ -133,6 +141,16 @@ export function checkedSpec({ url, command, settings, secrets }: ServerSpec): Se
 
 function decodeURIComponentSafe(text: string): string {
   try { return decodeURIComponent(text); } catch { return text; }
+}
+
+/**
+ * From where a program comes that is not on this computer yet, if that is certain. Before the package, npx and uvx take words that make
+ * it come from anywhere else, and so do some variables.
+ */
+export function downloadsFrom({ command = [], settings }: ServerSpec): string[] {
+  const [program, ...words] = command, first = words.find((word) => program !== "npx" || !/^(-y|--yes)$/.test(word)) ?? "";
+  if (!PACKAGE.test(first.replace(/^--package=/, "")) || Object.keys(settings).some((name) => /^(npm|uv|pip)_/i.test(name))) return [];
+  return program === "npx" ? ["registry.npmjs.org"] : program === "uvx" ? ["pypi.org", "files.pythonhosted.org"] : [];
 }
 
 export const samePlace = (one: Pick<ServerSpec, "url" | "command">, other: Pick<ServerSpec, "url" | "command">) =>

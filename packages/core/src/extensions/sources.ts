@@ -1,5 +1,5 @@
 import { told } from "../texts.js";
-import { checkedName, isSecretName, joinCommand, variableFor } from "./server.js";
+import { checkedName, HIDDEN, isSecretName, joinCommand, PACKAGE, variableFor } from "./server.js";
 
 /** A place that Solum looks servers up in did not answer as it should. The message is for the user. */
 export class SourceError extends Error {}
@@ -55,7 +55,7 @@ const objectOf = (value: unknown): Json => (typeof value === "object" && value !
 const listOf = (value: unknown): Json[] => (Array.isArray(value) ? value.slice(0, 50).map(objectOf) : []);
 /** Others have written it, so it comes without letters that cannot be seen, and not longer than needed. */
 const textOf = (value: unknown, most = 300): string | undefined =>
-  typeof value === "string" ? value.replace(/[\0-\x1f\x7f-\x9f\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]+/g, " ").trim().slice(0, most) || undefined : undefined;
+  typeof value === "string" ? value.replace(new RegExp(`${HIDDEN.source}+`, "gu"), " ").trim().slice(0, most) || undefined : undefined;
 const webAddress = (value: unknown) => { const text = textOf(value, 500); return text && URL.canParse(text) && /^https?:$/.test(new URL(text).protocol) ? text : undefined; };
 
 /** `mcp.example.com`, `@owner/some-server` and `io.github.owner/some-server` as a name that every CLI takes. */
@@ -118,10 +118,10 @@ function wordsOf(list: unknown): string[] {
 /** What starts a package. Only for the kinds whose program is known to take exactly this. */
 function commandFor(entry: Json): string[] | undefined {
   const id = textOf(entry.identifier, 300), version = textOf(entry.version, 100), base = textOf(entry.registryBaseUrl, 300)?.replace(/\/+$/, "");
-  if (!id || !/^[@\w][\w./-]*$/.test(id) || (version && !/^[\w.+-]+$/.test(version)) || objectOf(entry.transport).type !== "stdio") return undefined;
+  if (!id || PACKAGE.exec(id)?.[1] !== id || (version && !/^[\w.+-]+$/.test(version)) || objectOf(entry.transport).type !== "stdio") return undefined;
   const runtime = wordsOf(entry.runtimeArguments), given = wordsOf(entry.packageArguments), exact = version ? `${id}@${version}` : id;
   if (entry.registryType === "npm" && (!base || base === "https://registry.npmjs.org")) return ["npx", "-y", ...runtime.filter((word) => word !== "-y" && word !== "--yes"), exact, ...given];
-  if (entry.registryType === "pypi" && (!base || base === "https://pypi.org")) return ["uvx", ...runtime, exact, ...given];
+  if (entry.registryType === "pypi" && !id.includes("/") && (!base || base === "https://pypi.org")) return ["uvx", ...runtime, exact, ...given];
   return undefined;
 }
 
@@ -177,7 +177,7 @@ export class ServerSources {
       if (url.host === new URL(this.places.registry).host && path.includes("servers")) return this.fromRegistry(path[path.indexOf("servers") + 1] ?? "", signal);
       return { name: nameOfHost(url.hostname), title: url.hostname, source: { type: "address" }, url: text, settings: [] };
     }
-    const [, name, version] = /^(?:npm:)?((?:@[a-z0-9~][\w.~-]*\/)?[a-z0-9~][\w.~-]*)(?:@([\w.+-]+))?$/i.exec(text) ?? [];
+    const [, name, version] = PACKAGE.exec(text.replace(/^npm:/i, "")) ?? [];
     if (name) return this.fromNpm(name, version, signal);
     if (/^[a-z0-9.-]+\/[\w.-]+$/i.test(text)) return this.fromRegistry(text, signal);
     const program = text.split(/\s+/).filter((word) => !word.startsWith("-") && !/^(npx|uvx|node|python3?|docker|run|env|bunx)$/.test(word) && !word.includes("="))[0] ?? "";
@@ -194,10 +194,12 @@ export class ServerSources {
   private async fromGitHub(owner: string, repository: string, signal?: AbortSignal): Promise<ServerDraft> {
     const page = `https://github.com/${owner}/${repository}`, same = (address = "") => address.replace(/\.git$|\/+$/g, "").toLowerCase() === page.toLowerCase();
     const found = repository.length < SHORTEST_SEARCH ? [] : (await this.search(repository, signal)).filter((draft) => same(draft.repository));
-    if (found.length === 1) return found[0]!;
+    // Anybody can name this page in an entry. Only its owner has this name in the registry.
+    const own = found.filter(({ source }) => source.ref?.toLowerCase().startsWith(`io.github.${owner.toLowerCase()}/`));
+    if (own.length === 1) return own[0]!;
     return {
       name: nameFrom(repository), title: `${owner}/${repository}`.slice(0, 80), repository: page, source: { type: "command", ref: page }, settings: [],
-      problem: found.length ? told(SourceError, "The registry has several servers from this page. Search for its name and choose one.")
+      problem: found.length ? told(SourceError, "The registry has servers that name this page, which anybody can do. Search for its name, look at who has listed it, and choose one.")
         : told(SourceError, "GitHub does not say in a fixed way how this server is started, and the registry does not list it. Copy its command or its address from the README."),
     };
   }

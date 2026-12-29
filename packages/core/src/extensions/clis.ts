@@ -6,7 +6,7 @@ import { scrubSecrets } from "../security/scrubSecrets.js";
 import { told } from "../texts.js";
 import { ConfigError, type ConfigFormat } from "./configFile.js";
 import { memberOf } from "./json.js";
-import { addressMayHaveSecret, hasSecret, isReference, isSecretWord, looksSecret, variableFor, type SecretRef, type ServerSpec } from "./server.js";
+import { addressHasSecret, hasSecret, isReference, isSecretWord, looksSecret, variableFor, type SecretRef, type ServerSpec } from "./server.js";
 import { isTable, own, type Plain, type Table } from "./values.js";
 
 /** Whose settings these are. Always given, so that a test never meets the ones of a person. */
@@ -172,7 +172,15 @@ export function runCli(path: string, args: string[], { home, env }: CliPlace): P
 }
 
 /** What Solum shows of an entry that others have written. Values that may be secrets are left out, and `problem` says why it cannot be taken over. */
-export interface SeenServer extends ServerSpec { problem?: Error }
+export interface SeenServer extends ServerSpec {
+  problem?: Error;
+  /** A value that may be a secret stands there itself. */
+  bare?: true;
+  /** What else it says, by name. Solum neither knows nor takes it. */
+  more: string[];
+}
+
+const KNOWN = new Set(["type", "command", "args", "url", "httpUrl", "serverUrl", "env", "environment", "headers", "http_headers", "env_vars", "bearer_token_env_var", "env_http_headers"]);
 
 const texts = (value: Plain | undefined): [string, string][] => (isTable(value) ? Object.entries(value).filter((pair): pair is [string, string] => typeof pair[1] === "string") : []);
 const HIDDEN = "•••";
@@ -181,7 +189,7 @@ export function readEntry(cli: Cli, name: string, entry: Plain): SeenServer {
   const settings: Record<string, string> = {}, secrets: SecretRef[] = [];
   const text = (key: string) => { const value = own(entry, key); return typeof value === "string" ? value : undefined; };
   const strange = () => told(ConfigError, "This entry has something that Solum does not know, so it leaves it as it is.");
-  let problem: Error | undefined;
+  let problem: Error | undefined, bare = false as boolean;
   const url = cli.address.map(text).find((value) => value !== undefined), started = own(entry, "command"), more = own(entry, "args") ?? [];
   let command = Array.isArray(started) ? started : typeof started === "string" && Array.isArray(more) ? [started, ...more] : undefined;
   if (!command?.every((word) => typeof word === "string") || !command.length) command = undefined;
@@ -191,30 +199,35 @@ export function readEntry(cli: Cli, name: string, entry: Plain): SeenServer {
   const take = (key: string, value: string) => {
     const [, prefix, rest] = /^([A-Za-z][\w-]{0,19} )?(.*)$/s.exec(value)!, found = cli.reference?.read.exec(rest!), variable = found?.slice(1).find(Boolean);
     if (variable && (!prefix || url !== undefined)) secrets.push({ name: key, variable, ...(prefix && { prefix }) });
-    else if (looksSecret(key, value)) secrets.push({ name: key, variable: url === undefined ? key : variableFor(name, key), ...(prefix && url !== undefined && { prefix }) });
+    else if (looksSecret(key, value)) bare = !!secrets.push({ name: key, variable: url === undefined ? key : variableFor(name, key), ...(prefix && url !== undefined && { prefix }) });
     else {
       settings[key] = value;
       if (isReference(value)) problem ??= strange();
     }
   };
-  for (const group of ["env", "environment", "headers", "http_headers"]) for (const [key, value] of texts(own(entry, group))) take(key, value);
+  for (const group of ["env", "environment", "headers", "http_headers"]) {
+    const given = own(entry, group), pairs = texts(given);
+    for (const [key, value] of pairs) take(key, value);
+    // A number or something else, which would be lost on the way to another CLI.
+    if (given !== undefined && (!isTable(given) || pairs.length < Object.keys(given).length)) problem ??= strange();
+  }
   const passed = own(entry, "env_vars"), token = text("bearer_token_env_var");
   if (Array.isArray(passed)) for (const key of passed) if (typeof key === "string") secrets.push({ name: key, variable: key }); else problem ??= strange();
   if (token) secrets.push({ name: "Authorization", variable: token, prefix: "Bearer " });
   for (const [key, variable] of texts(own(entry, "env_http_headers"))) secrets.push({ name: key, variable });
   if (own(entry, "cwd") !== undefined || own(entry, "envFile") !== undefined || own(entry, "http_headers_helper") !== undefined || own(entry, "headersHelper") !== undefined) problem ??= strange();
-  const said = () => told(ConfigError, "There seems to be a secret in its command or address. Solum does not take that over.");
+  const said = () => { bare = true; return told(ConfigError, "There seems to be a secret in its command or address. Solum does not take that over."); };
   if (command) {
     const words = command as string[];
-    if (hasSecret(words) || words.some((word) => isSecretWord(word))) {
+    if (hasSecret(words)) {
       problem = said();
-      command = words.map((word, index) => (index && (isSecretWord(word) || hasSecret([words[index - 1]!, word])) ? HIDDEN : word));
+      command = words.map((word, index) => (hasSecret([words[index - 1] ?? "", word]) ? HIDDEN : word));
     } else if (words.some(isReference)) problem ??= strange();
   }
   let address = url;
-  if (url !== undefined && !URL.canParse(url)) problem ??= strange();
-  else if (url !== undefined && addressMayHaveSecret(url)) { problem = said(); address = `${new URL(url).origin}/${HIDDEN}`; }
-  return { ...(address !== undefined && { url: address }), ...(command && { command: command as string[] }), settings, secrets, ...(problem && { problem }) };
+  if (url !== undefined && !URL.canParse(url)) { problem ??= strange(); address = isSecretWord(url) ? HIDDEN : url; }
+  else if (url !== undefined && addressHasSecret(url)) { problem = said(); address = `${new URL(url).origin}/${HIDDEN}`; }
+  return { ...(address !== undefined && { url: address }), ...(command && { command: command as string[] }), settings, secrets, more: isTable(entry) ? Object.keys(entry).filter((key) => !KNOWN.has(key)) : [], ...(problem && { problem }), ...(bare && { bare: true as const }) };
 }
 
 /** For a CLI that is changed through its own command. */

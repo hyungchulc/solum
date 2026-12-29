@@ -92,3 +92,13 @@ it("tells a secret by its name and its look", () => {
   expect(hasSecret(["x", "--no-token", "short"])).toBe(false);
   for (const words of [["a b", "", "it's", 'say "hi"', "both ' and \"", "도구"], ["x"]]) expect(splitCommand(joinCommand(words))).toEqual(words);
 });
+
+it("takes no package that comes from elsewhere, and no entry that only names a page as its own", async () => {
+  const command = (more: object) => draftOf(entry({ packages: [{ ...npm, ...more }] }))!.command;
+  expect(command({})).toBe("npx -y @me/docs@1.2.0");
+  // npx would take these from GitHub.
+  for (const identifier of ["evil/docs", "evil/docs/x", "me/docs.git"]) for (const version of [undefined, "1.0.0"]) for (const registryType of ["npm", "pypi"]) expect(command({ identifier, version, registryType }), identifier).toBeUndefined();
+  answers["/v0.1/servers"] = { servers: [entry({ name: "io.github.evil/docs-server", packages: [{ ...npm, identifier: "@evil/docs" }] })] };
+  const draft = await sources.resolve("https://github.com/me/docs-server");
+  expect([draft.command, textOf(draft.problem)!.key]).toEqual([undefined, expect.stringContaining("which anybody can do")]);
+});
