@@ -26,13 +26,15 @@ export function ExportPanel({workspace}:{workspace:string}) {
   const [folder,setFolder] = useState('')
   const [chosen,setChosen] = useState<string[]>([])
   const [lost,setLost] = useState('')
+  /** Why there is no plan. Nothing can be exported without one, so it stays while other questions are answered. */
+  const [unplanned,setUnplanned] = useState('')
   const {run,busy,error} = useAction()
   const count = (value:number) => formatNumber(locale,value), size = (value:number) => formatBytes(locale,value)
   const running = !!work?.running, result = work?.result
 
   useEffect(()=>{
     let live = true
-    let wait: ReturnType<typeof setTimeout>|undefined
+    let wait: ReturnType<typeof setTimeout>|undefined, again: typeof wait
     const look = () => void api.exportState().then(next=>{
       if (!live) return
       setLost(''); setWork(next)
@@ -42,9 +44,15 @@ export function ExportPanel({workspace}:{workspace:string}) {
       setLost(errorMessage(problem)); wait = setTimeout(look,EVERY*5)
     })
     look()
+    const measure = () => void api.exportPlan().then(next=>{
+      if (live) { setUnplanned(''); setPlan(next) }
+    },problem=>{
+      if (!live) return
+      setUnplanned(errorMessage(problem)); again = setTimeout(measure,EVERY*5)
+    })
     // After one has ended, too: what is connected can be something else by then.
-    if (!running) void api.exportPlan().then(next=>{ if (live) setPlan(next) },problem=>{ if (live) setLost(errorMessage(problem)) })
-    return ()=>{ live = false; clearTimeout(wait) }
+    if (!running) measure()
+    return ()=>{ live = false; clearTimeout(wait); clearTimeout(again) }
   },[api,running])
 
   const start = () => void run('start',async()=>setWork(await api.startExport({workspace,folder:folder.trim(),language:locale,copy:(plan?.elsewhere??[]).filter(item=>chosen.includes(key(item)))})))
@@ -63,7 +71,7 @@ export function ExportPanel({workspace}:{workspace:string}) {
       <input id={EXPORT_FIELD} className="field" value={folder} disabled={running||!!busy} spellCheck={false} placeholder={t('The whole path of a folder that exists')} aria-describedby="export-place" onChange={event=>setFolder(event.target.value)}/></label>
     <p id="export-place" className="muted">{t('Solum makes a new folder in it and never writes over anything.')}</p>
     <div className="actions"><button className="btn primary" disabled={running||!!busy||!plan||!folder.trim()}>{t(running||busy==='start'?'Exporting…':'Export everything')}</button></div>
-    {(error||lost) && <p role="alert">{error||lost}</p>}
+    {(error||lost||(!running&&unplanned)) && <p role="alert">{error||lost||unplanned}</p>}
     {work && <div className="space-y-2">
       {running && <div className="flex items-center gap-3">
         <progress className="flex-1" aria-label={t('Export everything')} {...(work.step!=='finishing'&&{value:Math.min(work.written.bytes,work.expected),max:Math.max(1,work.expected)})}/>

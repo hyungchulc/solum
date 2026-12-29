@@ -106,3 +106,16 @@ it('says why it failed in the language of the app, and goes on asking while solu
   await later(5000)
   expect(screen.queryByRole('alert')).toBeNull()
 })
+
+it('says why nothing can be exported yet, also when the rest is answered, and asks again', async () => {
+  let answer = () => {}
+  const slow = new Promise<void>(resolve => { answer = resolve }), fetched = fetch
+  vi.stubGlobal('fetch', async (url: string, init: RequestInit) => { if (url === '/api/export') await slow; return fetched(url, init) })
+  answers['GET export/plan'] = () => [500, { error: 'Internal error.' }]
+  await show(); type('/out')
+  await act(async () => { answer() })
+  expect([button('Export everything').disabled, screen.getByRole('alert').textContent]).toEqual([true, 'Internal error.'])
+  answers['GET export/plan'] = () => [200, { plan }]
+  await later(5000)
+  expect([button('Export everything').disabled, screen.queryByRole('alert')]).toEqual([false, null])
+})
