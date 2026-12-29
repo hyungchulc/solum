@@ -306,6 +306,8 @@ export interface MemoryPageList {
   /** False when the memory does not give out its list. */
   listed:boolean
   pages:Pick<MemoryPageOutline,'path'|'title'|'layer'|'updatedAt'>[]
+  /** Pages and folders that are left out, because they cannot be read at the moment. */
+  unreadable?:string[]
   dailyNotes:{date:string;path:string;title:string}[]
   /** Where a new note of a day goes. */
   dailyFolder:string
