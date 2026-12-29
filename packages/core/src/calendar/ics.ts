@@ -33,6 +33,12 @@ export interface IcsEvent {
   recurrenceId?: IcsDateTime;
   /** The RANGE parameter of RECURRENCE-ID (`THISANDFUTURE`) as written. Occurrences are not expanded here, so it is recorded, not applied. */
   recurrenceRange?: string;
+  /** EXDATE: occurrences that are taken out. */
+  exceptDates?: IcsDateTime[];
+  /** RDATE: occurrences that are added. */
+  extraDates?: IcsDateTime[];
+  /** An EXDATE or RDATE that is no list of dates, such as a PERIOD. Which occurrences there are is not known then. */
+  unreadDates?: boolean;
   status?: string;
   sequence?: number;
   organizer?: string;
@@ -83,6 +89,8 @@ export interface IcsCalendar {
   events: IcsEvent[];
   /** VEVENT blocks that could not be used (malformed event fields), counted rather than failing the whole feed. */
   skippedEvents: number;
+  /** The UIDs of those, as written, with an empty one for an event that has none. Missing when nothing was skipped. */
+  skippedUids?: string[];
   /** VTODO blocks (#144 first slice), in feed order. */
   todos: IcsTodo[];
   /** VTODO blocks that could not be used (malformed task fields), counted rather than failing the whole feed. */
@@ -338,6 +346,9 @@ function buildEvent(props: Record<string, Prop[]>): IcsEvent | undefined {
     if (!raw || raw.length > MAX_RRULE || /[\r\n]/.test(raw) || !/^FREQ=[A-Z]+(?:;|$)/.test(raw)) return undefined;
     recurrence = raw;
   }
+  const datesOf = (name: string) => (props[name] ?? []).flatMap((prop) => prop.value.split(",").map((value) => parseDateTime({ ...prop, value })));
+  const except = datesOf("EXDATE"), extra = datesOf("RDATE");
+  const exceptDates = except.filter((date) => date !== undefined), extraDates = extra.filter((date) => date !== undefined);
   const status = textOf("STATUS", LIMITS.text);
   const organizer = textOf("ORGANIZER", LIMITS.text);
   const transparency = textOf("TRANSP", LIMITS.text);
@@ -356,6 +367,9 @@ function buildEvent(props: Record<string, Prop[]>): IcsEvent | undefined {
     ...(recurrence && { recurrence }),
     ...(recurrenceId && { recurrenceId }),
     ...(recurrenceRange && { recurrenceRange }),
+    ...(exceptDates.length > 0 && { exceptDates }),
+    ...(extraDates.length > 0 && { extraDates }),
+    ...(exceptDates.length + extraDates.length < except.length + extra.length && { unreadDates: true }),
     ...(status && { status }),
     ...(sequence !== undefined && { sequence }),
     ...(organizer && { organizer }),
@@ -614,6 +628,7 @@ export function parseIcs(text: string): IcsCalendar {
   let closedCalendar = false;
   const events: IcsEvent[] = [];
   let skippedEvents = 0;
+  const skippedUids: string[] = [];
   const todos: IcsTodo[] = [];
   let skippedTodos = 0;
   const stack: string[] = [];
@@ -662,9 +677,12 @@ export function parseIcs(text: string): IcsCalendar {
       stack.pop();
       if (component === "VEVENT" && current) {
         const event = buildEvent(current);
-        current = undefined;
         if (event) events.push(event);
-        else skippedEvents += 1;
+        else {
+          skippedEvents += 1;
+          skippedUids.push(unescapeText(current.UID?.[0]?.value ?? ""));
+        }
+        current = undefined;
       }
       if (component === "VTODO" && currentTodo) {
         const todo = buildTodo(currentTodo);
@@ -699,5 +717,5 @@ export function parseIcs(text: string): IcsCalendar {
   if (stack.length > 0) throw new IcsParseError(`Missing END:${stack[stack.length - 1]}.`);
   if (!sawCalendar) throw new IcsParseError("The text is not an ICS calendar (no BEGIN:VCALENDAR).");
   if (!closedCalendar) throw new IcsParseError("Missing END:VCALENDAR.");
-  return { ...(calendarName !== undefined && { name: calendarName }), events, skippedEvents, todos, skippedTodos };
+  return { ...(calendarName !== undefined && { name: calendarName }), events, skippedEvents, ...(skippedUids.length > 0 && { skippedUids }), todos, skippedTodos };
 }

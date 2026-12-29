@@ -7,8 +7,8 @@ import { pipeline } from "node:stream/promises";
 import {
   Extensions, EXTENSION_TARGETS, OFFICIAL_PLACES, ServerSources, SourceError, type CliPlace,
   AddedEntries, GITHUB, SKILL_FOLDERS, Skills, SkillSources,
-  applyRestore, assertNoExchange, cancelRestore, clearBackupLeftovers, CONNECTED_DIRS_KEY, createBackup, encryptBackups, encryptionId, listBackups, PLUGIN_DIRS_KEY, clearStaging, prepareRestore, removeCutOff, restoreStatus, stopEncryptingBackups, unknownUnfinished, verifyBackup,
-  FOREST_CHOICES, superseded, AgentInbox, checkTunnels, INBOX_KINDS, publicAddress, deviceAddress, Devices, ForestAgent, ForestError, ForestPasses, McpError, McpServers, MCP_TOOL_MODES, ToolRun, type AssistantReply, type ToolStep, answerChat, answerChatFromWeb, answerFromRecords, CAPTION_LIMITS, CONTEXT_LINES, assertExecutionAllowed, AUTO_MODEL, budgetStatus, defaultModelOf, EFFORTS, quotaOrder, type Effort, CaptureStorage, ChannelError, ChannelRuntime, checkMcpServer,
+  applyRestore, assertNoExchange, cancelRestore, clearBackupLeftovers, CONNECTED_DIRS_KEY, createBackup, encryptBackups, encryptionId, listBackups, PLUGIN_DIRS_KEY, clearStaging, prepareRestore, restoreStatus, stopEncryptingBackups, verifyBackup,
+  FOREST_CHOICES, superseded, AgentInbox, checkTunnels, INBOX_KINDS, publicAddress, deviceAddress, Devices, ForestAgent, ForestError, ForestPasses, calendarHost, Calendars, McpError, McpServers, MCP_TOOL_MODES, ToolRun, type AssistantReply, type ToolStep, answerChat, answerChatFromWeb, answerFromRecords, CAPTION_LIMITS, CONTEXT_LINES, assertExecutionAllowed, AUTO_MODEL, budgetStatus, defaultModelOf, EFFORTS, quotaOrder, type Effort, CaptureStorage, ChannelError, ChannelRuntime, checkMcpServer,
   ChatQueue, checkSignIn, refreshQuotaStatus, chosenNow, Conversations, detectOnboardingConnections, LiveBoard, homePolicy, requireHomePolicy, type HomePolicy,
   agentEndpoint, BRIDGE_PORT, bridgeCommand, detectAvailableModels, embedOnDevice, evaluateExecutionGate, generateGrokBotMcpConfig, getDefaultAgentServices,
   getDefaultChannelAdapters, getSettings, Harness, inEnglish, isDashboardRequest, LimitLog, isDay, isPluginKind, LANGUAGES, LOCAL_MODEL, mediaType, MemoryHub, migrateRepriseExport, MODEL_TASKS,
@@ -23,6 +23,7 @@ import {
 } from "@solum/core";
 import { handleMcpRequest, mcpHttpStatus, mcpParseError } from "./mcp.js";
 import { SCRUB_WAITS, type WorkspaceFilesystem } from "@solum/core";
+import { removeCutOff, unknownUnfinished } from "@solum/core";
 import { diagnose } from "./doctor.js";
 import { forgetSyncDevice, lookAtSync, settleSyncConflict, startSyncing, stopSyncing, syncNow, syncStatus } from "./sync.js";
 import { checkWorkspaceFilesystem, type WorkspaceFilesystemState } from "./workspaceFilesystemStatus.js";
@@ -73,6 +74,8 @@ export interface SolumContext {
   channels: ChannelRuntime;
   /** One for all requests, because it knows which sign-in waits. Close it before the database. */
   mcpServers: McpServers;
+  /** One for all requests, because it knows which calendar is being read. Close it before the database. */
+  calendars: Calendars;
   /** Questions that wait until the user has decided about a call of a tool, by the id of the call. */
   toolRuns: Map<string, WaitingChat>;
   /** Chat messages that wait until the service of their model can be reached. */
@@ -100,7 +103,7 @@ export interface SolumContext {
   port: number;
   mcpEndpointUrl: string;
   /** Aborted when solumd ends, for what a request has begun and what would hold that up. */
-  closing: AbortController;
+  closing?: AbortController;
   /** Whether the workspace is on a local, synced or network filesystem, and any warning about it (#242). */
   workspaceFilesystem: WorkspaceFilesystemState;
   /** When an agent last asked through the bridge, since solumd started. */
@@ -280,9 +283,10 @@ export async function createSolumContext(
       extensions, skills, added: new AddedEntries(extensions, skills),
       serverSources: new ServerSources({ registry: process.env.SOLUM_MCP_REGISTRY || OFFICIAL_PLACES.registry, npm: process.env.SOLUM_NPM_REGISTRY || OFFICIAL_PLACES.npm }),
       appPlugins: new AppPlugins(db),
-      workspaceDir, workspaceKey: workspaceKey(db), db, memoryHub, vectors, scheduler, repriseCapture, repriseImport: new RepriseImport(db), dataExport: new DataExport(db), modelDownloads: new ModelDownloads(db), channels, mcpServers: new McpServers(db), sync: new FolderSync(db, { rules: () => exclusionRules(db) }), toolRuns: new Map(), chatQueue: new ChatQueue(db, (queued, options) => sendQueued(chatPartsOf(ctx), queued, options)), live: new LiveBoard(), liveCalls: new Map(), forest, devices, deviceServer: new DeviceServer(devices, () => ctx.port), inbox, inboxServer: new InboxServer(inbox, () => ctx.port, () => getSettings(db).connections.mcpServerEnabled), port, mcpEndpointUrl: endpointUrl(port), closing: new AbortController(), workspaceFilesystem, databaseIntegrity: integrity, databaseRecovery: storedRecovery, followSettings,
+      workspaceDir, workspaceKey: workspaceKey(db), db, memoryHub, vectors, scheduler, repriseCapture, repriseImport: new RepriseImport(db), dataExport: new DataExport(db), modelDownloads: new ModelDownloads(db), channels, mcpServers: new McpServers(db), calendars: new Calendars(db, () => exclusionRules(db)), sync: new FolderSync(db, { rules: () => exclusionRules(db) }), toolRuns: new Map(), chatQueue: new ChatQueue(db, (queued, options) => sendQueued(chatPartsOf(ctx), queued, options)), live: new LiveBoard(), liveCalls: new Map(), forest, devices, deviceServer: new DeviceServer(devices, () => ctx.port), inbox, inboxServer: new InboxServer(inbox, () => ctx.port, () => getSettings(db).connections.mcpServerEnabled), port, mcpEndpointUrl: endpointUrl(port), workspaceFilesystem, databaseIntegrity: integrity, databaseRecovery: storedRecovery, followSettings,
       places: () => findPlaces(db, thisComputer(process.argv[1] && path.resolve(process.argv[1]))),
     };
+    ctx.closing = new AbortController();
     // What came in last may have been left when solumd stopped.
     if (options.finishRestore) { forest.start(); notePermissions(ctx, "solum"); bringToForest(ctx); ctx.modelDownloads.recall(); }
     return ctx;
@@ -337,6 +341,7 @@ function recoveryOnlyContext(workspaceDir: string, port: number, databaseIntegri
       throw new Error("Solum is waiting for your recovery choice; mcpServers is not available.");
     },
   }) as unknown as McpServers;
+  const calendars = unavailable("calendars") as unknown as Calendars;
   const dataExport = new Proxy({}, {
     get(_target, property) {
       if (property === "close") return () => Promise.resolve();
@@ -371,7 +376,7 @@ function recoveryOnlyContext(workspaceDir: string, port: number, databaseIntegri
     repriseImport, channels: unavailable("channels") as ChannelRuntime, toolRuns: new Map(), forest: unavailable("forest") as ForestAgent,
     inbox: unavailable("inbox") as AgentInbox, inboxServer, devices: unavailable("devices") as Devices, deviceServer,
     extensions: unavailable("extensions") as Extensions, serverSources: unavailable("serverSources") as ServerSources,
-    mcpServers,
+    mcpServers, calendars,
     dataExport,
     modelDownloads,
     appPlugins,
@@ -621,7 +626,7 @@ async function backups({ ctx }: RouteCall) {
 }
 
 /** `encryption` is what the user saw, where empty means none. Without it, such as from a script, the setting of now decides. */
-const makeBackup = async ({ ctx, body }: RouteCall) => ({ backup: await createBackup(ctx.db, backupDir(ctx), { seen: "encryption" in body ? optString(body, "encryption") || null : undefined, signal: ctx.closing.signal }) });
+const makeBackup = async ({ ctx, body }: RouteCall) => ({ backup: await createBackup(ctx.db, backupDir(ctx), { seen: "encryption" in body ? optString(body, "encryption") || null : undefined, signal: ctx.closing?.signal }) });
 
 /** A new passphrase, also in place of another one. `seen` stands for that one, as it was shown. */
 async function lockBackups({ ctx, body }: RouteCall) {
@@ -1817,6 +1822,45 @@ function removeMcpServer({ ctx, params }: RouteCall) {
   return { removed: servers.remove(params[0]!) };
 }
 
+/** The address of a calendar can be its own key, so the log has only its host. The name at the server is none, and says which account it is. */
+function addCalendar({ ctx, body, signal }: RouteCall) {
+  const kind = reqEnum(body, "kind", ["ics", "caldav"] as const), address = reqString(body, "address"), username = optString(body, "username"), host = calendarHost(address);
+  authorizeUserAction(ctx, "settings_change", `read the calendars at ${host}${username ? ` of ${username}` : ""}`);
+  return ctx.calendars.add({ kind, address, username, name: optString(body, "name"), password: optString(body, "password") }, signal);
+}
+
+/** One change at a time, so the log says what it was. */
+async function changeCalendar({ ctx, params, body, signal }: RouteCall) {
+  const id = params[0]!, { name, calendars } = found(ctx.calendars.get(id), "Calendar"), enabled = optBoolean(body, "enabled"), chosen = optBoolean(body, "chosen");
+  if (enabled !== undefined) {
+    authorizeUserAction(ctx, "settings_change", `switch the calendars of ${name} ${enabled ? "on" : "off"}`);
+    return ctx.calendars.setEnabled(id, enabled);
+  }
+  if (chosen !== undefined) {
+    const calendar = found(calendars.find((one) => one.id === reqString(body, "calendar")), "Calendar");
+    authorizeUserAction(ctx, "settings_change", `${chosen ? "read" : "stop reading"} the calendar ${calendar.name} of ${name}`);
+    return ctx.calendars.choose(id, calendar.id, chosen);
+  }
+  const address = optString(body, "address"), password = optString(body, "password");
+  if (address === undefined && password === undefined) throw new InputError("Give enabled, calendar and chosen, address, or password.");
+  authorizeUserAction(ctx, "settings_change", `use another ${address === undefined ? "password" : "address"} for the calendars of ${name}`);
+  return ctx.calendars.renew(id, { address, password }, signal);
+}
+
+/** Whether to keep what came in is a question for the user, so there is no answer that counts without being given. */
+async function removeCalendar({ ctx, params, query }: RouteCall) {
+  const { name } = found(ctx.calendars.get(params[0]!), "Calendar"), keep = reqEnum(query, "records", ["keep", "trash"] as const) === "keep";
+  authorizeUserAction(ctx, "settings_change", `remove the calendars of ${name} and ${keep ? "keep what came from them" : "put what came from them into the trash"}`);
+  return { removed: await ctx.calendars.remove(params[0]!, keep) };
+}
+
+/** Answers at once. How it goes is in the account. */
+function syncCalendar({ ctx, params }: RouteCall) {
+  found(ctx.calendars.get(params[0]!), "Calendar");
+  void ctx.calendars.sync(params[0]!);
+  return found(ctx.calendars.get(params[0]!), "Calendar");
+}
+
 /** Writes into the settings of other programs, so only the user can do it and it is audited. */
 async function carryOutExtension({ ctx, body }: RouteCall) {
   authorizeUserAction(ctx, "settings_change", await wordsFor(ctx, requestOf(body)));
@@ -1967,6 +2011,12 @@ function reportParts(body: Input): ReportPart[] {
 }
 
 const ROUTES: Route[] = [
+  route("GET", "/api/calendars", ({ ctx }) => ({ accounts: ctx.calendars.list() })),
+  route("POST", "/api/calendars", startsPrograms(async (call) => ({ account: await addCalendar(call) }))),
+  route("PATCH", "/api/calendars/:id", startsPrograms(async (call) => ({ account: found(await changeCalendar(call), "Calendar") }))),
+  route("DELETE", "/api/calendars/:id", startsPrograms(removeCalendar)),
+  route("POST", "/api/calendars/:id/look", startsPrograms(async ({ ctx, params, signal }) => ({ account: found(await ctx.calendars.look(params[0]!, signal), "Calendar") }))),
+  route("POST", "/api/calendars/:id/sync", startsPrograms((call) => ({ account: syncCalendar(call) }))),
   route("GET", "/api/mcp/servers", ({ ctx }) => { const servers = ctx.mcpServers; return { servers: servers.list(), grants: servers.grants() }; }),
   route("POST", "/api/mcp/servers", startsPrograms(addMcpServer)),
   route("POST", "/api/mcp/servers/:id/refresh", startsPrograms(async ({ ctx, params, signal }) => ({ server: found(await ctx.mcpServers.refresh(params[0]!, signal), "MCP server") }))),

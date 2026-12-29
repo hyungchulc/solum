@@ -396,6 +396,8 @@ function prepareDatabase(workspaceDir: string, before: string, state: RestoreSta
         save.run(JSON.stringify(all.map(({ warned: _, ...tool }) => ({ ...tool, mode: tool.mode === "free" ? "ask" : tool.mode }))), id!);
       }
     }
+    // Neither are calendars. Their passwords are not in the backup either.
+    if (sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'calendar_accounts'").get()) sqlite.exec("UPDATE calendar_accounts SET enabled = 0");
     restorePermissions(sqlite, now.refusals);
     closeRestoredInbox(sqlite);
     endRestoredDevices(sqlite);
