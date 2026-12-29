@@ -226,6 +226,8 @@ export const LEFT_TABLES: ReadonlySet<string> = new Set([
   "cli_permission_presets", "cli_bypass_consents", "cli_bypass_audit", "cli_permission_probes",
   // Connector states and granted scopes. Tokens are not in a backup either, and a restore starts the connector over (#521).
   "connector_accounts", "connector_services",
+  // Files picked in the Google Drive Picker: the pick belongs to this device's Google connection (whose tokens are not in a backup either) and its drive.file grant (#521).
+  "drive_picked_files",
   // Brokered connection grants. A yes to an agent counts only on the device where it was given (#521).
   "connection_grants",
   // Routing decisions of One DB tasks: a log of this workspace, which names ids and fixed codes only and is kept on this
