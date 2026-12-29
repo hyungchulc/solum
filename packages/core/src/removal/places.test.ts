@@ -200,10 +200,10 @@ describe("the places of Solum", () => {
   it("only show temporary folders with a name of Solum, because nothing says who made them", async () => {
     const tmp = join(base, "tmp"), made = (name: string, ...files: string[]) => { for (const file of files) put(join(tmp, name, file)); chmodSync(join(tmp, name), 0o700); };
     // One of a run that was cut off, and one of the user's that looks just like it.
-    made("solum-answer-adapter-aB3xYz", "adapter"); made("solum-answer-adapter-result", "adapter", "my letters.txt"); made("solum-model-aB3xYz", "instructions.txt"); made("solum-model-catalog-aB3xYz", "metadata"); made("solum-quota-aB3xYz", "status");
+    made("solum-answer-adapter-aB3xYz", "adapter"); made("solum-answer-adapter-result", "adapter", "my letters.txt"); made("solum-model-aB3xYz", "instructions.txt"); made("solum-model-31337-aB3xYz", "instructions.txt"); made("solum-model-catalog-aB3xYz", "metadata"); made("solum-quota-aB3xYz", "status");
     made("solum-model-latest-1", "x"); made("solum-other-aB3xYz", "x"); put(join(tmp, "solum-model-abcdef")); symlinkSync(join(tmp, "solum-other-aB3xYz"), join(tmp, "solum-model-linked"));
     const list = await look(), found = list.places.filter(({ kind }) => kind === "temporary");
-    expect(found).toMatchObject([{ path: tmp, items: [], bytes: 0, unsure: ["solum-answer-adapter-aB3xYz", "solum-answer-adapter-result", "solum-model-aB3xYz", "solum-model-catalog-aB3xYz", "solum-quota-aB3xYz"] }]);
+    expect(found).toMatchObject([{ path: tmp, items: [], bytes: 0, unsure: ["solum-answer-adapter-aB3xYz", "solum-answer-adapter-result", "solum-model-31337-aB3xYz", "solum-model-aB3xYz", "solum-model-catalog-aB3xYz", "solum-quota-aB3xYz"] }]);
     expect(() => planRemoval(list, list.digest, [found[0]!.id])).toThrow("not Solum's to remove");
     expect(list.places.flatMap(({ items }) => items).filter(({ path }) => path.startsWith(tmp))).toEqual([]);
     const uid = process.getuid;
@@ -461,7 +461,14 @@ describe("what this list goes by", () => {
       "packages/daemon/src/programFolders.ts",
     ]);
     // Every temporary folder has a name that `findPlaces` looks for.
-    expect(sources.flatMap((path) => [...read(path).matchAll(/\bmkdtemp(?:Sync)?\((.*)\);/g)].map((found) => found[1]))).toEqual(['join(realpathSync(tmpdir()), "solum-plugin-")', ...["answer-adapter", "retrieval-eval", "memory-check", "model-catalog", "model", "quota"].map((name) => `join(tmpdir(), "solum-${name}-")`), 'join(copyRoot,".solum-speech-")']);
+    expect(sources.flatMap((path) => [...read(path).matchAll(/\bmkdtemp(?:Sync)?\((.*)\);/g)].map((found) => found[1]))).toEqual([
+      'join(realpathSync(tmpdir()), "solum-plugin-")',
+      ...["answer-adapter", "retrieval-eval", "memory-check", "model-catalog"].map((name) => `join(tmpdir(), "solum-${name}-")`),
+      // The folder of a model run carries the id of its Solum, so that what a crash leaves can be found again.
+      "join(tmpdir(), `${RUN_FOLDER}${process.pid}-`)",
+      "join(tmpdir(), \"solum-quota-\")",
+      'join(copyRoot,".solum-speech-")',
+    ]);
     // Nor in a way that the line above does not see.
     expect(sources.filter((path) => /import (?:\* as )?\w+ from "(?:node:)?fs|import\("(?:node:)?fs/.test(read(path)))).toEqual([]);
     expect(sources.filter((path) => /homedir\b/.test(read(path)))).toEqual(["packages/core/src/adapters/mcpSession.ts", "packages/core/src/db/workspaceFilesystem.ts", "packages/core/src/models/localModels.ts", "packages/core/src/models/namedChoices.ts", "packages/core/src/removal/places.ts", "packages/daemon/src/app.ts", "packages/daemon/src/doctor.ts", "packages/daemon/src/server.ts"]);

@@ -183,8 +183,12 @@ export const LEFT_SETTINGS: ReadonlySet<string> = new Set([
   SYNC_KEY,
   // What the last startup database recovery did, shown once as a notice: Solum's own work, not a setting of the user.
   "database.recovery",
+  // That programs that Solum could not run were taken once off the list of Auto: a note of Solum about a list it has cleaned, not a choice of the user.
+  "auto.listCleared",
   // Which pages each pass of a Memory Forest has last seen: a note of Solum about its own work, made again with the next pass.
   "memory.forestPassSeen",
+  // That the one-time cleanup of models whose terms say they may learn has been done: a note of Solum about its own work.
+  "models.learnsCleared",
 ]);
 
 /**

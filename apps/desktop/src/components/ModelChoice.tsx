@@ -15,6 +15,8 @@ interface Props {
   /** Whether it was saved. */
   save: (patch: SettingsPatch['models']) => Promise<boolean>
   busy: boolean
+  /** When given, a change that picks a model whose terms say that what is sent to it may learn asks first. */
+  pick?: (id: string, apply: () => void) => void
 }
 
 /** A preset only fills in the settings below it. What it would change is shown first, and exactly that is saved. */
@@ -54,12 +56,14 @@ function Toggle({ id, label, hint, on, change }: { id: string; label: string; hi
 }
 
 /** By buttons or by dragging. The same model is never in it twice. */
-export function OrderList({ label, order, models, save }: { label: string; order: string[]; models: Bootstrap['models']; save: (order: string[]) => void }) {
+export function OrderList({ label, order, models, save, pick }: { label: string; order: string[]; models: Bootstrap['models']; save: (order: string[]) => void; pick?: Props['pick'] }) {
   const { t } = useI18n()
   const [dragged, setDragged] = useState<string>()
   // By its name, because the order can change in another window meanwhile.
   const move = (id: string, to: number) => { const next = order.filter(other => other !== id); if (order.includes(id)) save([...next.slice(0, to), id, ...next.slice(to)]) }
   const others = models.filter(({ id }) => id!=="solum-local" && !isChoosing(id) && !order.includes(id))
+  // A model whose provider may learn from what is sent to it says so wherever Auto can be set to ask it.
+  const shown = (id: string) => { const model = models.find(other => other.id === id); return (id==="solum-local"?t("No model"):modelName(models, id)) + (model?.learns ? ' · ' + t('May learn from what you send') : '') + (id==="grok"&&!models.some(model=>model.id===id&&model.available) ? ' · '+t("Unavailable") : '') }
   const list = useRef<HTMLOListElement>(null), focusOn = useFocusOn()
   // A button that was pressed can be gone or have nothing left to do. The focus goes to the one next to it then.
   const pressed = (id: string, index: number, button: number) => focusOn(() => {
@@ -70,17 +74,17 @@ export function OrderList({ label, order, models, save }: { label: string; order
   return <><ol ref={list} className="provider-priority" aria-label={label}>
     {order.map((id, index) => <li key={id} data-id={id} draggable data-dragged={dragged === id || undefined} onDragStart={event => { event.dataTransfer?.setData('text/plain', id); setDragged(id) }} onDragEnd={() => setDragged(undefined)}
       onDragOver={event => { if (dragged !== undefined) event.preventDefault() }} onDrop={event => { event.preventDefault(); if (dragged !== undefined && dragged !== id) move(dragged, index); setDragged(undefined) }}>
-      <span>{index + 1}. {id==="solum-local"?t("No model"):modelName(models, id)}{id==="grok"&&!models.some(model=>model.id===id&&model.available)&&" · "+t("Unavailable")}</span>{([-1, 1] as const).map(direction => <button key={direction} type="button" className="icon" disabled={index + direction < 0 || index + direction >= order.length}
+      <span>{index + 1}. {shown(id)}</span>{([-1, 1] as const).map(direction => <button key={direction} type="button" className="icon" disabled={index + direction < 0 || index + direction >= order.length}
         aria-label={t(direction === -1 ? 'Move {item} up' : 'Move {item} down', { item: modelName(models, id) })} onClick={() => { pressed(id, index, direction === -1 ? 0 : 1); move(id, index + direction) }}>{direction === -1 ? <ArrowUp/> : <ArrowDown/>}</button>)}
       <button type="button" className="icon" aria-label={t('Remove {item} from {label}', { item: modelName(models, id), label })} onClick={() => { pressed(id, index, 2); save(order.filter(other => other !== id)) }}><X/></button></li>)}
   </ol>
-  {!!others.length && <select aria-label={t('Add a model to {label}', { label })} value="" onChange={event => save([...order, event.target.value])}>
-    <option value="">{t('Add a model…')}</option>{others.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}</select>}
+  {!!others.length && <select aria-label={t('Add a model to {label}', { label })} value="" onChange={event => { const id = event.target.value, apply = () => save([...order, id]); if (pick) pick(id, apply); else apply() }}>
+    <option value="">{t('Add a model…')}</option>{others.map(({ id }) => <option key={id} value={id}>{shown(id)}</option>)}</select>}
   </>
 }
 
 /** The main model and the others: who answers, how strong and how long it thinks, each by itself. */
-export function Roles({ models, settings, save, options }: Props & { options: { value: string; label: string; disabled?: boolean }[] }) {
+export function Roles({ models, settings, save, options, pick }: Props & { options: { value: string; label: string; disabled?: boolean }[] }) {
   const { t } = useI18n()
   const [open, setOpen] = useState<readonly string[]>([])
   const select = (id: string, label: string, value: string, choices: ReactNode, change: (value: string) => void) =>
@@ -92,7 +96,7 @@ export function Roles({ models, settings, save, options }: Props & { options: { 
       const label = role === 'chat' ? t('Main model') : t(name)
       const summary = [effort && (effort === 'auto' ? t('Automatic') : t(EFFORT_NAMES[effort])), (min !== 'light' || max !== 'top') && (min === max ? t(TIER_NAMES[min]) : t('{from} to {to}', { from: t(TIER_NAMES[min]), to: t(TIER_NAMES[max]) })), order.length > 0 && t('own order')].filter(Boolean).join(', ')
       return <div className="settings-role" key={role}>
-        <Row id={`override-${role}`} label={t(name)} hint={role === 'chat' ? t('The main model, for conversation.') : undefined}><select id={`override-${role}`} value={picked} onChange={event => void save({ taskOverrides: { [role]: event.target.value } })}>
+        <Row id={`override-${role}`} label={t(name)} hint={role === 'chat' ? t('The main model, for conversation.') : undefined}><select id={`override-${role}`} value={picked} onChange={event => { const id = event.target.value, apply = () => void save({ taskOverrides: { [role]: id } }); if (pick) pick(id, apply); else apply() }}>
           <option value="">{t('Use default')}</option>{options.map(option => <option key={option.value} value={option.value} disabled={option.disabled||option.value==="grok"&&!models.some(model=>model.id==="grok"&&model.available)}>{option.label}</option>)}</select></Row>
         <Disclosure title={t('More for {role}', { role: label }) + (summary && `: ${summary}`)} onOpen={shown => setOpen(all => shown ? [...all, role] : all.filter(other => other !== role))}>{open.includes(role) && <>
           {/* Models in Ollama have neither levels nor strengths. */}
@@ -103,7 +107,7 @@ export function Roles({ models, settings, save, options }: Props & { options: { 
             {select(`role-${role}-max`, t('Strongest for {role}', { role: label }), max, TIERS.map(tier => <option key={tier} value={tier} disabled={TIERS.indexOf(tier) < TIERS.indexOf(min)}>{t(TIER_NAMES[tier])}</option>), value => change({ max: value as Tier }))}
           </>}
           <div className="settings-list"><h4>{t('Order for {role}', { role: label })}</h4>
-            {order.length ? <><OrderList label={t('Order for {role}', { role: label })} order={order} models={models} save={order => change({ order })}/><button type="button" className="btn" onClick={() => change({ order: [] })}>{t('Follow the general order')}</button></>
+            {order.length ? <><OrderList label={t('Order for {role}', { role: label })} order={order} models={models} save={order => change({ order })} pick={pick}/><button type="button" className="btn" onClick={() => change({ order: [] })}>{t('Follow the general order')}</button></>
               : <><p className="muted">{t('It follows the general order.')}</p>{!!settings.providerPriority.length && <button type="button" className="btn" onClick={() => change({ order: settings.providerPriority })}>{t('Use an order of its own')}</button>}</>}
           </div></>}
         </Disclosure>

@@ -11,6 +11,7 @@ import { AssistantAvatar } from './AssistantIdentity'
 import { assistantIdentity } from '../../../../packages/core/src/settings/assistantIdentity'
 import { useUploads } from './uploads'
 import { HomeModelControls,availabilityOfChoice,providerOfChoice } from './HomeModelControls'
+import { useLearnChoice } from './LearnConsent'
 import { isChoosing } from '../../../../packages/core/src/settings/settings'
 import { MODE_NAMES } from '../modelChoice'
 import { DashboardPicker } from './Dashboard'
@@ -42,6 +43,8 @@ export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,i
   const { t, locale } = useI18n()
   const identity=assistantIdentity(data.settings.general)
   const models=data.homeModels??data.models
+  // Picking a model whose terms say that what is sent to it may learn asks first.
+  const learn = useLearnChoice(data, refresh)
   const draftKey=data.workspaceKey??''
   const legacyValue=readChatDraft(draftKey),legacyPrivate=readChatDraftPrivate(draftKey)
   const canonical=useCanonicalHome(draftKey,true,{value:legacyValue,onDevice:legacyPrivate,consume:()=>{
@@ -221,7 +224,7 @@ export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,i
               void uploads.add(Array.from(e.target.files??[]));e.target.value=''
             }}/>
             <button type="button" className="btn !px-2" disabled={preparing||!!uploads.pending} title={t('Attach files or drop a folder')} aria-label={t('Attach files')} onClick={()=>fileInput.current?.click()}><Paperclip/></button>
-            <HomeModelControls models={onDevice?models.filter(item=>isLocal(item.id)):models} picked={model!==requestedModel?model:sharedPick} defaultModel={onDevice&&!isLocal(defaultModel)?'auto':defaultModel} effort={model!==requestedModel?undefined:canonical.draft.effort} disabled={!canonical.ready||preparing||canonical.conflict} change={selection=>canonical.editDraft(selection)}/>
+            <HomeModelControls models={onDevice?models.filter(item=>isLocal(item.id)):models} picked={model!==requestedModel?model:sharedPick} defaultModel={onDevice&&!isLocal(defaultModel)?'auto':defaultModel} effort={model!==requestedModel?undefined:canonical.draft.effort} disabled={!canonical.ready||preparing||canonical.conflict} change={selection=>canonical.editDraft(selection)} learn={learn}/>
             <button className="send" disabled={locked||!draft.trim()} aria-label={t('Send message')}><ArrowUp/></button>
           </div>
         </form>

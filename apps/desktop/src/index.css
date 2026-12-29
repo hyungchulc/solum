@@ -603,6 +603,12 @@
 .settings-confirm h3 { font: var(--type-title3); }
 .settings-confirm p { font: var(--type-callout); color: var(--label-secondary); margin-block: 8px 16px; }
 .settings-confirm > div { display: flex; gap: 8px; justify-content: end; }
+/* The question before a model whose terms say that what is sent to it may learn is used. */
+.learn-consent-backdrop { position: fixed; inset: 0; z-index: 100; display: grid; place-items: center; padding: 16px; background: var(--scrim); }
+.learn-consent { max-inline-size: 460px; border: 1px solid var(--separator); border-radius: 12px; background: var(--bg-elevated); padding: 20px; box-shadow: 0 12px 40px rgb(0 0 0 / .28); }
+.learn-consent h3 { font: var(--type-title3); margin-block-end: 8px; }
+.learn-consent p { font: var(--type-callout); color: var(--label-secondary); margin-block: 8px; overflow-wrap: anywhere; }
+.learn-consent .actions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: end; margin-block-start: 16px; }
 @media (max-width: 700px) {
   .settings-window { inline-size: calc(100vw - 16px); block-size: calc(100dvh - 24px); }
   .settings-window[open] { grid-template-columns: 1fr; grid-template-rows: auto minmax(0, 1fr); }

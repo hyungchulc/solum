@@ -10,7 +10,7 @@ import { pipeline } from "node:stream/promises";
 import {
   Extensions, EXTENSION_TARGETS, OFFICIAL_PLACES, ServerSources, SourceError, type CliPlace,
   AddedEntries, GITHUB, SKILL_FOLDERS, Skills, SkillSources,
-  applyRestore, assertNoExchange, cancelRestore, clearBackupLeftovers, CONNECTED_DIRS_KEY, createBackup, encryptBackups, encryptionId, listBackups, PLUGIN_DIRS_KEY, clearStaging, prepareRestore, restoreStatus, stopEncryptingBackups, verifyBackup,
+  applyRestore, assertNoExchange, cancelRestore, clearBackupLeftovers, CONNECTED_DIRS_KEY, createBackup, encryptBackups, encryptionId, listBackups, PLUGIN_DIRS_KEY, clearStaging, prepareRestore, restoreStatus, stopEncryptingBackups, verifyBackup, allowLearnOnce,
   FOREST_CHOICES, superseded, AgentInbox, checkTunnels, INBOX_KINDS, publicAddress, ForestAgent, ForestError, ForestPasses, McpError, McpServers, MCP_TOOL_MODES, ToolRun, type AssistantReply, type ToolStep, type ToolCall, answerChat, answerChatFromWeb, answerFromRecords, CAPTION_LIMITS, CONTEXT_LINES, assertExecutionAllowed, AUTO_MODEL, budgetStatus, defaultModelOf, EFFORTS, quotaOrder, type Effort, CaptureStorage, ChannelError, ChannelRuntime, checkMcpServer, deviceAddress, Devices, calendarHost, Calendars, endOpenAsks,
   ChatQueue, checkSignIn, refreshQuotaStatus, chosenNow, Conversations, detectOnboardingConnections, LiveBoard, homePolicy, requireHomePolicy, checkedChatMemoryContext, checkedChatRecordContext, prepareHomeContinuity, type ChatRecordContext, type ChatMemoryContext, type HomePolicy, told,
   agentEndpoint, BRIDGE_PORT, bridgeCommand, canSearchWeb, cannotSearch, detectAvailableModels, namedModelRows, namedChoice, embedOnDevice, evaluateExecutionGate, generateGrokBotMcpConfig, getDefaultAgentServices,
@@ -2649,6 +2649,13 @@ const ROUTES: Route[] = [
   route("POST", "/api/home/cancel", startsPrograms(homeCancel)),
   route("POST", "/api/home/reset", startsPrograms(homeReset)),
   route("POST", "/api/chat", chat),
+  // A "Use once" for a model whose terms say that what is sent to it may learn from it. Kept in memory only, for the next request.
+  route("POST", "/api/models/learn-once", ({ ctx, body }) => {
+    const modelId = reqString(body, "modelId");
+    if (!modelId.trim() || modelId.length > 200) throw new InputError("modelId must name a model.");
+    allowLearnOnce(ctx.db, modelId);
+    return { allowed: true };
+  }),
   route("POST", "/api/chat/calls/:id", call=>{refuseLegacyHome(call.ctx,call.params[0],true);return decideCall(call);}),
   route("DELETE", "/api/chat/calls/:id", call=>{refuseLegacyHome(call.ctx,call.params[0],true);return dropCall(call);}),
   route("DELETE", "/api/chat/queue/:id", ({ ctx, params }) => {

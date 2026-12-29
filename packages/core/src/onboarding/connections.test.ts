@@ -54,9 +54,10 @@ describe("detectOnboardingConnections", () => {
     expect(found.clis.find((cli) => cli.id === "agy")).toMatchObject({
       installed: true, runnable: true, signedIn: true, note: "Gemini is signed in.",
     });
-    expect(found.clis.find((cli) => cli.id === "opencode")).toMatchObject({
-      installed: true, runnable: false, signedIn: null, note: "Installed, but Solum cannot use it yet.",
-    });
+    const opencode = found.clis.filter((cli) => cli.id.startsWith("opencode/"));
+    expect(opencode).toHaveLength(8);
+    expect(opencode.every((cli) => cli.installed && cli.runnable && cli.signedIn === null && cli.name.endsWith("(OpenCode)") && cli.note.startsWith("Free through OpenCode 2"))).toBe(true);
+    expect(opencode.filter((cli) => cli.note.includes("may be used to improve")).map((cli) => cli.id)).toEqual(["opencode/big-pickle", "opencode/tidepool-alpha-free", "opencode/iceman-free", "opencode/flint-v1.1-free"]);
     expect(JSON.stringify(found)).not.toMatch(/owner@example.com|token|password/i);
     expect(found.ollama).toMatchObject({ installed: false, running: false });
     expect(found.agents.map((agent) => agent.id)).toEqual(["grok-bot", "pickle", "muse", "dots", "other"]);

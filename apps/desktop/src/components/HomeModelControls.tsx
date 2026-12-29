@@ -5,6 +5,9 @@ import {useI18n} from '../i18n'
 import {isChoosing} from '../../../../packages/core/src/settings/settings'
 import {EffortPicker} from './ModelPicker'
 import {EFFORT_NAMES,effortsFor,MODE_NAMES} from '../modelChoice'
+import {OPENCODE_TERMS_VERSION} from '../../../../packages/core/src/models/openCodeTerms'
+import {LearnConsentDialog,needsLearnConsent,type LearnAnswer,type LearnChoice} from './LearnConsent'
+import {errorMessage} from './ui'
 
 // Named variants are explicitly reported by the daemon. A provider ID or an
 // Ollama tag is not itself evidence of other versions or a Fast capability.
@@ -50,11 +53,17 @@ export function availabilityOfChoice(models:readonly Choice[],id:string):boolean
 
 /** Both Home surfaces use the exact same draft selection. Menus only project
  * daemon choices; the selected ID is sent unchanged through existing CAS. */
-export function HomeModelControls({models,picked,defaultModel,effort,disabled,change}:{
+export function HomeModelControls({models,picked,defaultModel,effort,disabled,change,learn}:{
   models:Bootstrap['models'];picked:string;defaultModel:string;effort?:Effort;disabled:boolean;
   change:(selection:{modelId?:string;effort?:Effort})=>void
+  /** When given, picking a model whose terms say that what is sent to it may learn asks first, unless a yes to the current terms is on record. */
+  learn?:LearnChoice
 }) {
   const {t}=useI18n()
+  const [asking,setAsking]=useState<{choice:Choice;next:string}>(), [problem,setProblem]=useState('')
+  // A yes that was just kept here, so this picker asks nothing more before the workspace is read again.
+  const [kept,setKept]=useState<readonly string[]>([])
+  const consent=()=>({...learn?.consent,...Object.fromEntries(kept.map(id=>[id,OPENCODE_TERMS_VERSION]))})
   const choices:Choice[]=models
   const id=picked||defaultModel
   const selected=choices.find(c=>c.id===id)
@@ -74,10 +83,24 @@ export function HomeModelControls({models,picked,defaultModel,effort,disabled,ch
   const fastPeer=fastOn?base:fast
   const [confirmation,setConfirmation]=useState<{from:string;to:string}>()
   useEffect(()=>{if(confirmation&&(confirmation.from!==id||confirmation.to!==fast?.id||disabled))setConfirmation(undefined)},[confirmation,id,fast?.id,disabled])
-  function choose(next:string) {
+  function applyChoice(next:string) {
     setConfirmation(undefined)
     const supported=choices.some(item=>item.id===(next||defaultModel)&&item.provider==='agy'&&variant(item))?[]:effortsFor(models,next||defaultModel)
     change({modelId:next||undefined,effort:effort&&supported.includes(effort)?effort:undefined})
+  }
+  function choose(next:string) {
+    const target=next||defaultModel
+    if(!learn||!needsLearnConsent(models,consent(),target)){applyChoice(next);return}
+    setProblem('');setAsking({choice:models.find(item=>item.id===target)!,next})
+  }
+  const answer=async(how:LearnAnswer)=>{
+    const pending=asking!
+    if(how==='cancel'||!learn){setAsking(undefined);return}
+    try{
+      if(how==='once') await learn.allowOnce(pending.choice.id)
+      else { await learn.remember(pending.choice.id); setKept(list=>list.includes(pending.choice.id)?list:[...list,pending.choice.id]) }
+      setAsking(undefined);applyChoice(pending.next)
+    }catch(failure){setProblem(errorMessage(failure))}
   }
   function chooseVersion(next:string) {
     if(!next){choose(provider);return}
@@ -89,7 +112,8 @@ export function HomeModelControls({models,picked,defaultModel,effort,disabled,ch
   }
   const canVersion=!!selected&&!isChoosing(provider)&&selected.kind==='cli'
   const name=(item:Choice)=>isChoosing(item.id)?t(MODE_NAMES[item.id]):item.name
-  return <div className="home-model-controls" role="group" aria-label={t('Answer model')}>
+  return <>
+  <div className="home-model-controls" role="group" aria-label={t('Answer model')}>
     <select className="field model-picker home-model-provider" aria-label={t('Chat model')} title={t('Provider')} value={provider==='solum-local'?'__no_ai__':provider} disabled={disabled} onChange={e=>{const next=e.target.value;if(next===''||providers.some(item=>item.id===next&&item.available))choose(next)}}>
       {provider==='solum-local'&&<option value="__no_ai__" disabled>{t('No model')}</option>}
       {provider!=='solum-local'&&!providers.some(item=>item.id===provider)&&<option value={provider} disabled>{selected?.name??provider} · {t('Unavailable')}</option>}
@@ -114,4 +138,6 @@ export function HomeModelControls({models,picked,defaultModel,effort,disabled,ch
       <button type="button" className="btn" onClick={()=>choose(confirmation.to)}>{t('Turn on Fast mode')}</button>
     </div>}
   </div>
+  {asking&&<LearnConsentDialog model={asking.choice} error={problem||undefined} onChoose={how=>void answer(how)}/>}
+  </>
 }

@@ -7,13 +7,14 @@ import type { MessageKey } from './i18n'
 
 const basics = {
   models: { title: 'Connect a model', text: [
-    'Solum Local provides offline tools without a language model. Connect an available model for conversation and reasoning.',
+    'Solum Local has offline tools but no language model. Connect a model to chat.',
     'For Claude, Codex, Grok or Gemini, install its command and sign in to it in a terminal. Then open Settings, Models, and press “Check sign-in”. Solum uses that sign-in and never reads its password or key. Models in Ollama show up by themselves while Ollama runs.',
+    'OpenCode has free models that need no account. Settings says whether what you send may be used to improve it; Auto asks it only after you press “Let Auto ask it”. Do not send private things to one that may learn from it.',
     'Pick a model and how long it thinks below the message for one chat, or what holds for all of them in Settings, Models.',
   ] },
   data: { title: 'What leaves this computer', text: [
     'Solum keeps your records, chats, memory and recordings on this computer. It has no server of its own.',
-    'When you ask Claude, Codex, Grok or Gemini, it gets your message, your rules, and the notes and records that fit. With “Only on this computer”, no model elsewhere is asked.',
+    'When you ask Claude, Codex, Grok, Gemini or OpenCode, it gets your message, rules, and matching notes and records. With “Only on this computer”, no model elsewhere is asked.',
     'These send something too: looking it up on the web, extensions, tools of MCP servers, a Memory Forest, iMessage, Telegram and Slack, agents that read Solum or take tasks, and speech recognition that this computer cannot do itself.',
     '“What leaves your computer” in Usage lists what went to a model, a tool, a messenger or an agent.',
     'Solum sends no problem reports. You make one, read it, and save or copy it.',

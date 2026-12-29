@@ -15,7 +15,10 @@ import { PrivacyOverview } from './PrivacyOverview'
 import { RemovalPanel } from './RemovalPanel'
 import { isImeEvent } from '../commandPalette'
 import type { HelpPlace } from '../help'
+import { modelLabel } from './ModelPicker'
 import { PrivateModeTry } from './PrivateModeTry'
+import { LearnConsentDialog, needsLearnConsent, type LearnAnswer } from './LearnConsent'
+import { OPENCODE_TERMS_VERSION } from '../../../../packages/core/src/models/openCodeTerms'
 import { ShortcutRecorder } from './ShortcutRecorder'
 import { AssistantIdentitySettings } from './AssistantIdentity'
 import { assistantIdentity } from '../../../../packages/core/src/settings/assistantIdentity'
@@ -159,6 +162,9 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
   const [error, setError] = useState('')
   const [failedPendingSave,setFailedPendingSave]=useState(false)
   const [reset, setReset] = useState<SettingsSection | 'all'>()
+  /** A pick of a model whose terms say that what is sent to it may learn, waiting for its answer. */
+  const [asking, setAsking] = useState<{ model: Bootstrap['models'][number]; apply: () => void }>()
+  const [askError, setAskError] = useState('')
   const lock = useRef(false),leaving=useRef(false),fields=useRef(new Set<()=>boolean|Promise<boolean>>())
   const mounted=useRef(false),openedWorkspace=useRef(currentDesktopWorkspace()),settingsNow=useRef(settings)
   settingsNow.current=settings
@@ -207,6 +213,20 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
   function change<K extends SettingsSection, F extends keyof SolumSettings[K]>(section: K, key: F, value: SolumSettings[K][F]) {
     return save({ [section]: { [key]: value } } as SettingsPatch)
   }
+  /** Runs a change that picks a model: asks first when its terms say that what is sent to it may learn, and no yes for this model stands. */
+  function pickModel(id: string, apply: () => void) {
+    if (!needsLearnConsent(data.models, settings.models.learnsConsent, id)) { apply(); return }
+    setAskError(''); setAsking({ model: data.models.find(model => model.id === id)!, apply })
+  }
+  async function answerLearn(how: LearnAnswer) {
+    const pending = asking!
+    if (how === 'cancel') { setAsking(undefined); return }
+    try {
+      if (how === 'once') await api.allowLearnOnce(pending.model.id)
+      else if (!(await save({ models: { learnsConsent: { [pending.model.id]: OPENCODE_TERMS_VERSION } } }))) { setAsking(undefined); return }
+      setAsking(undefined); pending.apply()
+    } catch (failure) { setAskError(errorMessage(failure)) }
+  }
   async function confirmReset() {
     if (!reset || lock.current||!currentWorkspace()) return
     lock.current = true; setBusy(true); setError('')
@@ -238,11 +258,14 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
   }
   // What Solum can ask now, and what is already chosen. Auto is the routing mode and not a model of its own.
   const providerOptions = [...new Set([...data.models.filter(model => model.available && model.id!=="solum-local" && !isChoosing(model.id)).map(model => model.id), settings.models.defaultProvider, ...Object.values(settings.models.taskOverrides).filter(Boolean)])]
-    .map(id => ({ value: id, disabled:id==="solum-local", label: (id==="solum-local"?t("No model"):data.models.find(model => model.id === id)?.name ?? id)+(id==="grok"&&!data.models.some(model=>model.id===id&&model.available)?" · "+t("Unavailable"):"") }))
+    .map(id => ({ value: id, disabled:id==="solum-local", label: (id==="solum-local"?t("No model"):modelLabel(id, data.models, t))+(id==="grok"&&!data.models.some(model=>model.id===id&&model.available)?" · "+t("Unavailable"):"") }))
   // Models on this computer cost nothing. One that has a limit is shown wherever it is, so that it can be taken away.
-  const limited = [...new Set([...data.models.filter(model => model.available && model.kind === 'cli').map(model => model.id), ...Object.keys(settings.models.tokenLimits), ...Object.keys(settings.models.dailyTokenLimits)])]
+  const forAuto = [...settings.models.providerPriority, ...Object.values(settings.models.taskOverrides)]
+  const limited = [...new Set([...data.models.filter(model => model.available && model.kind === 'cli' && (!model.id.includes('/') || forAuto.includes(model.id))).map(model => model.id), ...Object.keys(settings.models.tokenLimits), ...Object.keys(settings.models.dailyTokenLimits)])]
     .map(id => ({ value: id, label: data.models.find(model => model.id === id)?.name ?? id }))
-  const choice = { models: data.models, settings: settings.models, save: (patch: SettingsPatch['models']) => save({ models: patch }), busy }
+  // The models whose yes for the terms as they are now stands. Shown to see and take back each one.
+  const consented = Object.entries(settings.models.learnsConsent).filter(([, version]) => version === OPENCODE_TERMS_VERSION).map(([id]) => id)
+  const choice = { models: data.models, settings: settings.models, save: (patch: SettingsPatch['models']) => save({ models: patch }), busy, pick: pickModel }
   const levels: Option[] = [{ value: 'auto', label: t('Automatic') }, ...effortsToSet(data.models, '', settings.models.reasoningEffort).map(level => ({ value: level, label: t(EFFORT_NAMES[level]) }))]
   const pane = () => {
     switch (tab) {
@@ -334,18 +357,28 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
           {field('models','openaiAuthMode','OpenAI / GPT auth mode',options([['codex-cli','Codex CLI (Default)'],['chatgpt-oauth','ChatGPT Login']]))}
         </Group>
         <Group title={t('Detected CLI providers')} hint={t('Installed does not mean signed in. Each CLI manages its own authentication.')}>
-          {data.models.filter(model => model.kind === 'cli').map(model => <Row key={model.id} label={model.name} hint={model.available&&model.id!=="grok" ? undefined : said(model.note, NOTE_TEXTS, locale)}>{model.available||model.id==='grok'&&model.installed ? <SignIn model={model.id} onChecked={onData}/> : <StatusPill>{t('Unavailable')}</StatusPill>}</Row>)}
+          {data.models.filter(model => model.kind === 'cli').map(model => <Row key={model.id} label={model.name} hint={model.available&&model.id!=="grok"&&!model.id.includes('/') ? undefined : said(model.note, NOTE_TEXTS, locale)}>{model.available||model.id==='grok'&&model.installed ? !model.id.includes('/') && <SignIn model={model.id} onChecked={onData}/> : <StatusPill>{t('Unavailable')}</StatusPill>}</Row>)}
         </Group>
         <LocalModels settings={settings} nameOf={id => data.models.find(model => model.id === id)?.name ?? id} save={save} changed={onData}/>
+        {!!consented.length && <Group title={t('Models you let learn from what you send')} hint={t('These models may use what is sent to them to improve themselves, and you have agreed to that for the terms as they are now. Take a yes back to be asked again the next time you pick that model.')}>
+          {consented.map(id => <Row key={id} id={`learn-consent-${id}`} label={data.models.find(model => model.id === id)?.name ?? id}>
+            <StatusPill tone="success">{t('Agreed')}</StatusPill>
+            <button type="button" className="btn" disabled={busy} aria-label={t('Take back the yes for {model}', { model: data.models.find(model => model.id === id)?.name ?? id })} onClick={() => void change('models', 'learnsConsent', { [id]: '' })}>{t('Take back')}</button>
+          </Row>)}
+        </Group>}
         <Group title={t('Models and budget')}>
-          {field('models','defaultProvider','Default provider',providerOptions)}
+          <Row label={t('Default provider')} id="settings-models-defaultProvider">
+            <select id="settings-models-defaultProvider" aria-label={t('Default provider')} value={settings.models.defaultProvider} onChange={event => { const id = event.target.value; pickModel(id, () => void change('models', 'defaultProvider', id)) }}>
+              {providerOptions.map(option => <option key={option.value} value={option.value} disabled={option.disabled}>{option.label}</option>)}
+            </select>
+          </Row>
           {field('models','reasoningEffort','Reasoning effort',levels,'How long a model thinks. It is apart from which model answers. “Automatic” leaves it to Auto where that goes by how hard a message is, and to the program everywhere else. A model that lacks a level uses the next lower one, and says so.')}
           {field('models','monthlyBudgetUsd','Monthly budget (USD)',undefined,'0 means no budget cap. Only the cost that a provider reports counts.')}
           {field('models','autoFallbackOnRateLimit','Auto-fallback on rate limit')}
           {field('models','autoTaskProposals','Automatically propose Tasks',undefined,'For explicit work requests in Home. Creates an inert local Task; workers never start without separate exact approval.')}
           {field('models','whenOffline','When there is no connection',options([['local','Use a model on this computer'],['wait','Wait until there is a connection'],['tell','Only tell me']]),'For a chat message whose model cannot be reached. Another choice here keeps back the messages that still wait.')}
           <div className="settings-list"><h4>{t('Provider priority')}</h4><p className="muted">{t('Highest priority first.')}</p>
-            <OrderList label={t('Provider priority')} order={settings.models.providerPriority} models={data.models} save={order => void change('models','providerPriority',order)}/></div>
+            <OrderList label={t('Provider priority')} order={settings.models.providerPriority} models={data.models} save={order => void change('models','providerPriority',order)} pick={pickModel}/></div>
         </Group>
         <Roles {...choice} options={providerOptions}/>
         <AutoAndQuota {...choice}/>
@@ -496,5 +529,6 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
       </div>
       <footer className="settings-footer"><div role={error?'alert':'status'}>{error ? `${t('Settings could not be saved.')} ${error}` : t(busy?'Saving…':'Saved')}</div><div className="flex flex-wrap justify-end gap-2">{failedPendingSave&&error&&!busy&&<button type="button" className="btn" onPointerDown={event=>event.preventDefault()} onClick={()=>{if(currentWorkspace()&&!lock.current)close()}}>{t('Discard unsaved changes and close')}</button>}<button type="button" className="btn" disabled={busy} onPointerDown={event=>event.preventDefault()} onClick={()=>navigate(()=>setReset(tab))}>{t('Reset current tab')}</button></div></footer>
     </div>
+    {asking && <LearnConsentDialog model={asking.model} error={askError || undefined} onChoose={how => void answerLearn(how)} />}
   </dialog>
 }
