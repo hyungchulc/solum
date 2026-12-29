@@ -725,6 +725,22 @@ describe('desktop workflow preservation', () => {
     expect(connect).toHaveBeenCalledExactlyOnceWith('telegram', login, chat, [])
   })
 
+  it('shows cloud-agent catalog routes without claiming unsupported provider connections',() => {
+    const data=fixture()
+    data.agentServices=[
+      {id:'dots',name:'ChatGPT Dots',kind:'manual',route:'manual-email',status:'unavailable',connected:false,enabled:false,provenanceRequired:true,description:'Dots accepts tasks by owner email. Solum has no verified direct Dots API or automatic email handoff.',configHint:'No sign-in or message is sent by Solum.'},
+      {id:'grok-bot',name:'Grok Bot',kind:'mcp-client',route:'unverified',status:'unavailable',connected:false,enabled:false,provenanceRequired:true,description:'No verified Grok Bot-specific connection. A generic MCP or SSH bridge is not a Grok account connection.',configHint:'No sign-in or message is sent by Solum.'},
+      {id:'pickle',name:'Pickle',kind:'inbox',route:'scoped-inbox',status:'not-seen',connected:false,enabled:true,provenanceRequired:true,description:'Pickle supports scheduling; Solum provides a scoped inbox setup guide, not a verified provider API.',configHint:'Register the agent in the scoped inbox below. An authenticated check-in is not proof of a live session.'}
+    ]
+    render(h(ConnectionsView,{data,refresh}))
+    expect(screen.getByText('ChatGPT Dots')).toBeTruthy()
+    expect(screen.getByText('Grok Bot')).toBeTruthy()
+    expect(screen.getByText('No check-in yet')).toBeTruthy()
+    expect(within(screen.getByText('ChatGPT Dots').closest('article')!).getByText('Not available yet')).toBeTruthy()
+    expect(within(screen.getByText('Grok Bot').closest('article')!).getByText('Not available yet')).toBeTruthy()
+    expect(screen.queryByRole('switch',{name:'Tailscale SSH VM Bridge'})).toBeNull()
+  })
+
   it('saves whether Grok Bot comes over the bridge, and shows what solumd says about it', async () => {
     const data = fixture(); data.agentServices = [{ id: 'grok-bot', name: 'Grok Bot', kind: 'mcp-client', description: '', configHint: '', connected: false, enabled: false, provenanceRequired: true }]
     const page = render(h(ConnectionsView, { data, refresh }))

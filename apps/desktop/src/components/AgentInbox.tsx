@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from 'react'
 import { Cloud, Inbox } from 'lucide-react'
+import { inboxSight } from '../../../../packages/core/src/adapters/agentServices'
 import type { InboxKind, InboxState, InboxTask, TunnelCheck } from '../api'
 import { useApi } from '../workspace'
 import { formatNumber, useI18n, type MessageKey } from '../i18n'
@@ -14,8 +15,6 @@ type Door = InboxState['door']
 type Shown = (state:InboxState) => void
 
 const LOOK_MS = 5_000
-/** An agent comes every 5 minutes, and one of its visits can fail. */
-const LATE_MS = 15 * 60_000
 const SHOWN = 5, LONG = 600, MOST = 8_000
 
 /** The apps whose own ways in Solum knows. `fallback` is the next one when the first does not work. */
@@ -128,9 +127,12 @@ function NewToken({agent,token,forget}:{agent:Agent;token:string;forget:()=>void
 function AgentCard({agent,door,token,flag,shown,made,forget}:{agent:Agent;door:Door;token?:string;flag:boolean;shown:Shown;made:(answer:InboxState&{id:string;token:string})=>void;forget:()=>void}) {
   const api = useApi(), {t,locale} = useI18n(), {busy,error,run} = useAction()
   const [asking,setAsking] = useState<'renew'|'revoke'|'remove'>()
-  const {name,kind,lastSeenAt,lastRoute} = agent, active = agent.token==='active'
-  const late = !!lastSeenAt && Date.now()-Date.parse(lastSeenAt)>LATE_MS
-  const pill:{label:MessageKey;tone:StatusTone} = !active ? {label:'No good token',tone:'warning'} : !door.open||door.agentsOff ? {label:'Cannot come in now',tone:'neutral'} : !lastSeenAt ? {label:'No check-in yet',tone:'neutral'} : late ? {label:'No check-in lately',tone:'warning'} : {label:'Checks in',tone:'success'}
+  const {name,kind} = agent, active = agent.token==='active'
+  const now=Date.now(), observed=Date.parse(agent.lastSeenAt??''), tokenAt=Date.parse(agent.tokenMadeAt)
+  const lastSeenAt=Number.isFinite(observed)&&observed>=tokenAt&&observed<=now?agent.lastSeenAt:undefined
+  const lastRoute=lastSeenAt?agent.lastRoute:undefined
+  const {status}=inboxSight(kind,[agent],door.open&&!door.agentsOff,now)
+  const pill:{label:MessageKey;tone:StatusTone} = !active ? {label:'No good token',tone:'warning'} : status==='inbox-closed' ? {label:'Cannot come in now',tone:'neutral'} : status==='seen-before' ? {label:'No check-in lately',tone:'warning'} : status==='seen-recently' ? {label:'Checks in',tone:'success'} : {label:'No check-in yet',tone:'neutral'}
   const change = {
     renew: { ask:'The token of now stops working at once. {name} gets nothing until you have put the new one there. Open tasks stay.', yes:'Make a new token', go:async()=>made(await api.renewInboxToken(agent.id)) },
     revoke: { ask:'{name} gets nothing more from its next request on. Its open tasks are cancelled. What it has begun already, it can still finish on its own.', yes:'Revoke', go:async()=>{ forget();shown(await api.revokeInboxToken(agent.id)) } },

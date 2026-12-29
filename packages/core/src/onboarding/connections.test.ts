@@ -59,7 +59,7 @@ describe("detectOnboardingConnections", () => {
     });
     expect(JSON.stringify(found)).not.toMatch(/owner@example.com|token|password/i);
     expect(found.ollama).toMatchObject({ installed: false, running: false });
-    expect(found.agents.map((agent) => agent.id)).toEqual(["grok-bot", "pickle", "muse", "dots"]);
+    expect(found.agents.map((agent) => agent.id)).toEqual(["grok-bot", "pickle", "muse", "dots", "other"]);
     expect(found.agents.find((agent) => agent.id === "dots")).toMatchObject({ available: false, connected: false });
     expect(found.agents.find((agent) => agent.id === "grok-bot")).toMatchObject({ connected: false });
     expect(found).not.toHaveProperty("mcpUrl");
@@ -87,7 +87,7 @@ describe("detectOnboardingConnections", () => {
     expect(found.agents.find((agent) => agent.id === "muse")).toMatchObject({ configured: true, connected: false });
     const seen = await detectOnboardingConnections({
       inboxOpen: true,
-      inboxAgents: [{ kind: "pickle", token: "active", lastSeenAt: "2026-12-29T00:00:00.000Z" }],
+      inboxAgents: [{ kind: "pickle", token: "active", lastSeenAt: new Date().toISOString() }],
     });
     expect(seen.agents.find((agent) => agent.id === "pickle")).toMatchObject({ configured: true, connected: true });
     const closed = await detectOnboardingConnections({ inboxOpen: false, inboxAgents: [{ kind: "pickle", token: "active", lastSeenAt: "2026-12-29T00:00:00.000Z" }] });

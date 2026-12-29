@@ -367,9 +367,12 @@ export interface ChannelAdapterInfo {
 }
 
 export interface AgentServiceInfo {
-  id: "grok-bot" | "generic-mcp";
+  id: "grok-bot" | "generic-mcp" | "pickle" | "muse" | "dots";
   name: string;
-  kind: "mcp-client" | "generic";
+  kind: "mcp-client" | "generic" | "inbox" | "manual";
+  /** Setup capability is separate from observations of a particular registered token. */
+  route?: "scoped-inbox" | "manual-email" | "unverified";
+  status?: "not-registered" | "no-token" | "inbox-closed" | "not-seen" | "seen-recently" | "seen-before" | "unavailable";
   connected: boolean;
   enabled: boolean;
   provenanceRequired: boolean;

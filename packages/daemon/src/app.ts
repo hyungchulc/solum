@@ -699,7 +699,7 @@ async function bootstrap({ ctx }: RouteCall) {
     memoryProposals: memory.proposals,
     ...schedule,
     channels: channelStatus(ctx),
-    agentServices: getDefaultAgentServices(agentUrl),
+    agentServices: getDefaultAgentServices(agentUrl,{agents:ctx.inbox.agents(),inboxOpen:ctx.inboxServer.status().open&&!ctx.inboxServer.status().agentsOff}),
     forestTakes: ctx.forest.info()?.conversations,
     grokBotMcpConfig: generateGrokBotMcpConfig(agentUrl),
     grokBotBridge: { command: bridgeCommand(ctx.mcpEndpointUrl), ...(ctx.bridgeSeenAt && { seenAt: ctx.bridgeSeenAt }) },
@@ -1902,8 +1902,8 @@ async function onboardingSignIn({ ctx, signal }: RouteCall) {
 async function onboardingLook(ctx: SolumContext, signal: AbortSignal, checkSignIn: boolean) {
   return {
     connections: await detectOnboardingConnections({
-      inboxOpen: ctx.inboxServer.status().open,
-      inboxAgents: ctx.inbox.agents().map(({ kind, token, lastSeenAt }) => ({ kind, token, lastSeenAt })),
+      inboxOpen: ctx.inboxServer.status().open&&!ctx.inboxServer.status().agentsOff,
+      inboxAgents: ctx.inbox.agents().map(({ kind, token, lastSeenAt, tokenMadeAt }) => ({ kind, token, lastSeenAt, tokenMadeAt })),
       checkSignIn,
       signal,
     }),

@@ -227,6 +227,13 @@ export const NOTE_TEXTS = [
   "Connect to Solum over MCP. An optional Tailscale SSH bridge supports a remote VM.",
   "Connect an external agent through MCP or an HTTP webhook.",
   "Provide the endpoint URL and authentication settings.",
+  "Pickle supports scheduling; Solum provides a scoped inbox setup guide, not a verified provider API.",
+  "Muse supports user-created connectors; Solum provides a scoped inbox setup guide, not a verified provider API.",
+  "Register your own HTTPS or MCP agent. It can access only its assigned inbox tasks.",
+  "Dots accepts tasks by owner email. Solum has no verified direct Dots API or automatic email handoff.",
+  "No verified Grok Bot-specific connection. A generic MCP or SSH bridge is not a Grok account connection.",
+  "No sign-in or message is sent by Solum.",
+  "Register the agent in the scoped inbox below. An authenticated check-in is not proof of a live session.",
   "Native capture is not available in this build. Preferences are kept, but nothing is recorded.",
   "Capture is not planned for platform \"{platform}\".",
 ] as const;

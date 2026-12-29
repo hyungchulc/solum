@@ -192,7 +192,7 @@ export function OnboardingModal({data,refresh,defaultModel,close,firstRun=false,
       </fieldset>
       {found&&<Disclosure title={t('Cloud agents')}><div className="setup-provider-grid" aria-live="polite">
         {found.agents.map(agent=><article key={agent.id} className="setup-provider setup-cloud"><span className="setup-provider-mark" aria-hidden="true"><Cloud/></span>
-          <div className="setup-provider-content"><strong>{agent.name}</strong><StatusPill tone={agent.connected?'success':'neutral'}>{t(agent.connected?'Connected':agent.previouslySeen?'Previously seen (inbox closed)':agent.configured?'Configured, not seen':agent.available?'Not connected':'Not available yet')}</StatusPill>
+          <div className="setup-provider-content"><strong>{agent.name}</strong><StatusPill tone={agent.connected?'success':'neutral'}>{t(agent.connected?'Checks in':agent.status==='seen-before'?'No check-in lately':agent.previouslySeen?'Previously seen (inbox closed)':agent.status==='no-token'?'No good token':agent.configured?'Configured, not seen':agent.available?'Not connected':'Not available yet')}</StatusPill>
           <p className="setup-provider-note muted">{t(agent.id==='grok-bot'?'Setup does not offer a Grok Bot connection, and it does not show the address of this Solum as one to use.':agent.id==='dots'?'Solum has no Dots connection yet, and it does not sign in to ChatGPT.':'An inbox place is not a connection until that agent has an active token and has been seen.')}</p></div></article>)}</div><p className="muted mt-3">{t('You can add supported or custom connections after setup.')}</p></Disclosure>}
     </div>}
 
