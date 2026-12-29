@@ -270,6 +270,7 @@ describe("Linux Secret Service vault", () => {
       { status: 0, stdout: "something unexpected\n", stderr: "" },
       { status: 0, stdout: "/org/foo\nlabel = x\n", stderr: "" },
       { status: 0, stdout: "[no path]\nlabel = Solum\n", stderr: "secret-tool: cannot retrieve the secret\n" },
+      { status: 0, stdout: "", stderr: "secret-tool: diagnostic message\n" },
     ];
     for (const search of odd) {
       const run: SecretToolRun = (args, input) => args[0] === "lookup" ? { status: 1, stdout: "", stderr: "" }
@@ -280,6 +281,45 @@ describe("Linux Secret Service vault", () => {
       expect(() => vault.delete("kept")).toThrow(/could not be removed/);
       expect(fake.items.get(account)).toBe("v1:value");
       expect(journal(workspace)[account]).toBeDefined();
+    }
+  });
+
+  it.skipIf(process.platform === "win32")("default runner keeps stderr on exit 0 from a real fake executable, so a diagnostic is unknown and the journal stays", () => {
+    dir = mkdtempSync(join(tmpdir(), "solum-keyring-"));
+    const workspace = join(dir, "workspace"), bin = join(dir, "bin");
+    mkdirSync(bin);
+    const tool = join(bin, "secret-tool");
+    const account = keychainAccount(workspace, "credentials", "kept");
+    // The index entry says this workspace used the keyring and holds an item, as after an earlier save.
+    mkdirSync(entryDir(workspace), { recursive: true });
+    writeFileSync(entryFile(workspace, account), JSON.stringify({ createdAt: Date.now() }) + "\n", "utf8");
+    const originalPath = process.env.PATH;
+    // The default runner (no injected function) finds secret-tool on process.env.PATH; the temp PATH holds only the
+    // fake executable, so no real keyring or installed secret-tool can be reached.
+    process.env.PATH = bin;
+    try {
+      // Clear reports success quietly and lookup is a quiet exit 1 (missing/locked), while search exits 0 with empty
+      // stdout and a diagnostic on stderr. That answer is unknown: delete must fail and keep the journal, and get must
+      // not report the item as absent.
+      writeFileSync(tool, "#!/bin/sh\ncase \"$1\" in\n  lookup) exit 1;;\n  clear) exit 0;;\n  search) echo 'secret-tool: diagnostic from a fake tool' >&2; exit 0;;\n  *) echo 'unexpected' >&2; exit 1;;\nesac\n");
+      chmodSync(tool, 0o755);
+      const vault = new SecretServiceVault(workspace, "credentials");
+      expect(() => vault.get("kept")).toThrow(/cannot be read from the system keyring/);
+      expect(() => vault.delete("kept")).toThrow(/could not be removed from the system keyring/);
+      expect(journal(workspace)[account]).toBeDefined();
+
+      // A tool that exits 0 with empty stdout and a diagnostic on stderr for every command is never taken as a quiet
+      // empty answer either.
+      writeFileSync(tool, "#!/bin/sh\necho 'secret-tool: diagnostic from a fake tool' >&2\nexit 0\n");
+      chmodSync(tool, 0o755);
+      const noisy = new SecretServiceVault(workspace, "credentials");
+      expect(() => noisy.get("kept")).toThrow(/cannot be read from the system keyring/);
+      expect(() => noisy.delete("kept")).toThrow(/could not be removed from the system keyring/);
+      expect(() => noisy.set("new", "value")).toThrow(/could not be saved in the system keyring/);
+      expect(journal(workspace)[account]).toBeDefined();
+    } finally {
+      if (originalPath === undefined) delete process.env.PATH;
+      else process.env.PATH = originalPath;
     }
   });
 

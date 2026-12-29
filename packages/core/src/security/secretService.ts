@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { accessSync, chmodSync, constants, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { delimiter, join } from "node:path";
@@ -21,14 +21,15 @@ const ACCOUNT = /^[a-z0-9]{24}-[A-Za-z0-9_.-]+$/;
 const PROBE_ACCOUNT = "000000000000000000000000-credentials-probe";
 
 function runSecretTool(tool: string, args: string[], input?: string): { status: number; stdout: string; stderr: string } {
-  try {
-    const stdout = execFileSync(tool, args, { encoding: "utf8", input: input ?? "", stdio: ["pipe", "pipe", "pipe"], timeout: 15_000, maxBuffer: 1024 * 1024 });
-    return { status: 0, stdout, stderr: "" };
-  } catch (error) {
-    const failure = error as { status?: number | null; stdout?: string | Buffer; stderr?: string | Buffer };
-    if (typeof failure.status === "number") return { status: failure.status, stdout: String(failure.stdout ?? ""), stderr: String(failure.stderr ?? "") };
+  // Both streams are read on every exit, including a successful one: a diagnostic printed on stderr beside exit 0
+  // (a fake tool, a warning, a locked keyring) must not be thrown away and read as a quiet, empty answer.
+  const result = spawnSync(tool, args, { encoding: "utf8", input: input ?? "", stdio: ["pipe", "pipe", "pipe"], timeout: 15_000, maxBuffer: 1024 * 1024, shell: false });
+  const failure = result.error as NodeJS.ErrnoException | undefined;
+  if (failure && (typeof result.status !== "number" || failure.code === "ETIMEDOUT" || failure.code === "ENOBUFS")) {
     throw new Error("The system keyring could not be reached.");
   }
+  if (typeof result.status !== "number") throw new Error("The system keyring could not be reached.");
+  return { status: result.status, stdout: String(result.stdout ?? ""), stderr: String(result.stderr ?? "") };
 }
 
 /** The `secret-tool` program on PATH, or undefined when this Linux system has none. */
@@ -68,7 +69,8 @@ export function secretServiceAvailable(env: NodeJS.ProcessEnv = process.env, run
   } catch {
     return false;
   }
-  return result.status === 0 || (result.status === 1 && result.stderr.trim() === "");
+  if (result.stderr.trim() !== "") return false;
+  return result.status === 0 || result.status === 1;
 }
 
 const badItem = () => new Error("The item in the system keyring is not one that Solum saved.");
@@ -269,7 +271,7 @@ export class SecretServiceVault implements SecretVault {
       if (found > 0) throw readError();
       return undefined;
     }
-    if (result.status !== 0) throw readError();
+    if (result.status !== 0 || result.stderr.trim() !== "") throw readError();
     return decodeSecret(result.stdout);
   }
 
@@ -282,7 +284,7 @@ export class SecretServiceVault implements SecretVault {
     // Remember the item's name before saving it, so a crash before the database row is saved leaves it findable.
     this.writeEntry(account, { createdAt: existing?.createdAt ?? this.now() });
     const result = this.run(["store", `--label=Solum ${this.folder}: ${name}`, "service", SERVICE, "account", account], encoded);
-    if (result.status !== 0) throw saveError();
+    if (result.status !== 0 || result.stderr.trim() !== "") throw saveError();
     if (this.get(name) !== value) throw saveError();
   }
 
@@ -292,8 +294,9 @@ export class SecretServiceVault implements SecretVault {
    */
   private clearStored(account: string) {
     const result = this.run(["clear", "service", SERVICE, "account", account]);
-    // `clear` exits 1 with nothing on stderr when nothing matched, which is already the state we want.
-    if (!(result.status === 0 || (result.status === 1 && result.stderr.trim() === ""))) throw removeError();
+    // `clear` exits 1 with nothing on stderr when nothing matched, which is already the state we want. Any message on
+    // stderr makes the outcome unknown, even beside exit 0.
+    if (result.stderr.trim() !== "" || !(result.status === 0 || result.status === 1)) throw removeError();
     // `clear` skips items of a locked keyring and still succeeds, and `lookup` cannot tell a locked item from an
     // absent one. A search lists exact-attribute matches including locked items: only none found proves it is gone.
     let left: number;
