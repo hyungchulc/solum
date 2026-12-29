@@ -8,7 +8,7 @@ What Solum protects, how, and what it does not protect against. Checked against 
 | --- | --- | --- |
 | The user, in the app | REST calls under `/api` | Everything. Deleting, approving memory and adding a plugin are written to the audit log. |
 | An agent | `/mcp` over HTTP, or the stdio program | Read memory and records, add records, propose memory, run a Solum job now, change appearance. Everything else is denied and written to the audit log. With the strict setting of the execution gate, only reading and proposing memory are left. |
-| An agent in the cloud | The inbox for agents, a port of its own with a token for each agent | Take the tasks that the user left for it, say how it goes and answer. Nothing else of Solum is on that port. See [below](#the-inbox-for-agents-in-the-cloud). |
+| An agent in the cloud | The inbox for agents, a port of its own with a token for each agent | Take the tasks that the user left for it, say how it goes and answer. Nothing else of Solum is on that port. With a [Google Sheet](#a-google-sheet-for-agents) instead, it does not reach this computer at all. See [below](#the-inbox-for-agents-in-the-cloud). |
 | A website | The browser sends its `Origin`, or `Sec-Fetch-Site` where it knows it | Nothing, with the limit for old browsers below. |
 | Text in mail, pages, captures and files | Its provenance tag | Nothing. It is data, and the execution gate refuses it whatever it says. |
 
@@ -41,6 +41,18 @@ Contract, limits and setup: [agent-inbox.md](integrations/agent-inbox.md).
 - A restore closes the inbox, takes every token away and cancels the open tasks of the backup.
 - Whoever runs the tunnel may read what goes through: Cloudflare can, Tailscale says that it cannot. The agent and its maker read the tasks in any case.
 
+## A Google Sheet for agents
+
+Rows, limits and setup: [agent-inbox.md](integrations/agent-inbox.md#the-way-through-a-google-sheet). It is off until the user connects one for an agent.
+
+- Solum calls only `https://script.google.com/macros/s/<id>/exec` and follows one redirect to `https://script.googleusercontent.com`. Only the ID is kept, so nothing in the database can lead elsewhere, and no setting changes the hosts.
+- The web app is open to everybody and does nothing without a secret of 256 random bits, which goes in the body of the POST and never to the second address. Solum keeps it with its other passwords (`credentials-sheets`), and the script has it in its properties. The script must be a project of its own: who can edit a sheet can read the properties of a script inside it.
+- Google, and everybody with access to the sheet, can read the tasks and answers, also in earlier versions. Everybody who can edit it can change them or leave a task for the agent. Solum notices changed and foreign tasks only when it looks, and cannot stop an agent that takes one.
+- One DB is the truth. A row counts only by an ID that nobody can guess, and only the change that the agent may make then. Everything else is shown and changes nothing. No answer takes the place of another. All of it is untrusted text (`agent_service`).
+- Solum writes no formula into a sheet, and reads only what is shown.
+- Requests run only in solumd, only while the user has the sheet on, one at a time for each sheet, with limits on time and size. They end when solumd stops, and nothing that was on its way counts after the user has switched it off.
+- A restore takes the secret away and leaves the sheet off.
+
 ## Files
 
 This is about file modes on macOS and Linux. Access lists are not checked, and Windows has no such modes.
@@ -66,7 +78,7 @@ This is about file modes on macOS and Linux. Access lists are not checked, and W
 
 - A backup has the text of the whole workspace and is not encrypted. It gets the modes 700 and 600, where the drive has them. Passwords of messengers and secrets of MCP servers are not in it.
 - A restore takes only files that its manifest lists, inside the folders of a workspace. Their checksums find damage. They do not prove who made a backup, so restore only your own.
-- A restored backup cannot send a message, use an MCP server, let in an agent through the inbox or start a plugin by itself. See [backups](backups.md).
+- A restored backup cannot send a message, use an MCP server, let in an agent through the inbox, write into a Google Sheet or start a plugin by itself. See [backups](backups.md).
 
 ## Models
 
@@ -80,7 +92,7 @@ This is about file modes on macOS and Linux. Access lists are not checked, and W
 
 ## The list of what was sent
 
-- Every request to a model, every call of a tool of an MCP server, and every task that an agent takes from the inbox gets an entry in One DB right before it goes out. When the entry cannot be written, nothing is sent. So one that Solum did not live to see answered is there too, as "running".
+- Every request to a model, every call of a tool of an MCP server, and every task that an agent takes from the inbox or that goes into a sheet gets an entry in One DB right before it goes out. When the entry cannot be written, nothing is sent. So one that Solum did not live to see answered is there too, as "running".
 - Only an answer shows that a request got there. After a failure or a stop, the list says that this is not known. When it is certain that nobody got it, because the program did not start or nobody took the connection, the entry stays as "Not sent".
 - An entry has the time, the purpose, the model or tool and why that model was asked, where it went, the kinds of content with counts and names (titles of pages and records, names of files, addresses of web pages), the size, the tokens, the words of web searches where the model reports them, and the versions of the rules.
 - The text itself is kept only while `privacy.keepSentText` is on, for the requests from then on. It is then a second copy, which stays when the original is deleted. Switching it off removes the texts, and changing `privacy.sentRetentionDays` (30, 0 for no limit) removes older entries at once. Backups keep what they had.

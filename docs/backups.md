@@ -33,6 +33,7 @@ Some things are changed on purpose:
 
 - **Messengers are off.** The backup would otherwise answer everything that arrived since it was made. Turning one on starts at the newest message. On another computer, connect it again, because its password is not in the backup.
 - **The inbox for agents is closed**, no agent has a good token, and tasks that were open in the backup are cancelled, because they can have been done since. Open the inbox again and make new tokens.
+- **Google Sheets for agents are off** and have no secret, so Solum writes nothing there by itself. Make a new secret and switch the sheet on again. Tasks from before can still stand in the sheet.
 - **Memory plugins** start only when this workspace already had the same plugin from the same folder. A plugin is a program, and a backup from someone else must not start one.
 - **Memory folders elsewhere** are connected only when this workspace already had the same folder connected.
 - **Chats go to no Memory Forest** until you set that up again under Memory.

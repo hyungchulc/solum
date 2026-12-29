@@ -40,7 +40,7 @@ Command palette, in Korean and English:
 - **Live dashboards.** Ask in chat for a dashboard, and Solum builds widgets from live One DB queries.
 - **Rules.** Standing instructions for every model, for one model, or for a kind of message, with version history and a preview of what a model gets. Each answer can show which rules it used.
 - **Usage.** Tokens, reported cost and daily totals per model, budget and monthly per-model limits, and the log of routing decisions.
-- **What leaves your computer.** A list, under Usage, of every request to a model, every call of your tools and every task that an agent took: when, where to, what was in it by name, and how much. It can be filtered, exported and deleted. The exact words are kept only if you switch that on.
+- **What leaves your computer.** A list, under Usage, of every request to a model, every call of your tools and every task for an agent: when, where to, what was in it by name, and how much. It can be filtered, exported and deleted. The exact words are kept only if you switch that on.
 
 ### One DB
 
@@ -90,7 +90,7 @@ Solum does not record the screen itself yet (see [Status](#status)). The timelin
 ### Connections
 
 - **MCP server.** A JSON-RPC 2.0 endpoint (`POST http://127.0.0.1:47821/mcp`) and `solum-mcp` over stdio, so other agents can search and read memory, records, the timeline, meetings and usage, create records, and list or run jobs. Memory writes and most settings stay with you. It answers MCP revision 2026-07-28 request bodies (`server/discover` and per-request `_meta` protocol version and client capabilities, with `tools`, `resources` and `prompts`) over both transports, validates the Streamable HTTP headers (`MCP-Protocol-Version`, `Mcp-Method`, `Mcp-Name`) for modern requests, and stays compatible with the older `initialize` handshake revisions 2025-06-18, 2025-03-26 and 2024-11-05. Modern `subscriptions/listen` and client-side 2026-07-28 negotiation are not implemented yet, so this is partial 2026-07-28 support.
-- **Inbox for agents in the cloud.** Leave a task for Pickle, Muse or another agent that cannot reach your computer. The agent looks into the inbox through a tunnel that you open, takes the task, says how it goes and leaves its answer. Each agent has a token of its own that you can revoke. Solum writes the text to paste into Pickle or Muse, in English, Korean and Japanese. The inbox is on a port of its own with nothing else of Solum on it, and off until you open it. Tested with made-up agents, not with a real Pickle or Muse account yet. See [docs/integrations/agent-inbox.md](docs/integrations/agent-inbox.md).
+- **Inbox for agents in the cloud.** Leave a task for Pickle, Muse or another agent that cannot reach your computer. The agent looks into the inbox through a tunnel that you open, takes the task, says how it goes and leaves its answer. Each agent has a token of its own that you can revoke. Solum writes the text to paste into Pickle or Muse, in English, Korean and Japanese. The inbox is on a port of its own with nothing else of Solum on it, and off until you open it. If you want no public address, a Google Sheet of yours can take its place: Solum writes the tasks into it through a small script that you deploy, and the agent answers there. Google and everybody with access to the sheet can read them. Tested with made-up agents and a made-up Google, not with a real Pickle, Muse or Google account yet. See [docs/integrations/agent-inbox.md](docs/integrations/agent-inbox.md).
 - **Agent services.** Connections lists Grok Bot (with an optional Tailscale SSH VM bridge) and a generic MCP/webhook agent. The *Check an MCP server* card does a read-only `initialize` + `tools/list` handshake with an HTTP MCP endpoint. The Tailscale bridge has one saved switch in **Connections**, which shows the bridge address and when the last request with the port of the bridge came in. That is a hint and no proof of who asked, and the switch neither starts nor stops the tunnel itself.
 - **Your own tools in the chat.** Add MCP servers by address or command under **Connections → Tools for the chat**, and choose tool by tool whether a model may use it. Each call is shown with its exact input and waits for your yes, unless you allow a tool that says it changes nothing to go ahead. The model that chooses the calls sees what you wrote and what the tools said, never your notes, files or memory. In a meeting, the assistant can use the tools that change nothing, for what was just said.
 - **Messaging channels.** Solum answers in one chat of yours on **iMessage**, through [BlueBubbles Server](https://bluebubbles.app) on a Mac, or on **Telegram**, through a bot of your own. Messages are treated as untrusted and can only be answered. See [docs/channels.md](docs/channels.md). Slack and WhatsApp are not there yet.
@@ -132,8 +132,7 @@ Solum does not record the screen itself yet (see [Status](#status)). The timelin
 
 **Planned:**
 
-- Handing work to external agent services over MCP ([#18](https://github.com/hyungchulc/solum/issues/18)). Their tools can already be used in the chat, and Pickle and Muse can take tasks from the inbox.
-- A Google Sheet as the inbox for agents, for people who want no public address ([#199](https://github.com/hyungchulc/solum/issues/199))
+- Handing work to external agent services over MCP ([#18](https://github.com/hyungchulc/solum/issues/18)). Their tools can already be used in the chat, and Pickle and Muse can take tasks from the inbox or a Google Sheet.
 - Update checks and automatic updates ([#134](https://github.com/hyungchulc/solum/issues/134))
 - Calendar sync with Apple, Google, CalDAV and ICS calendars ([#143](https://github.com/hyungchulc/solum/issues/143))
 - Reminders sync with Apple Reminders, Google Tasks and Microsoft To Do ([#144](https://github.com/hyungchulc/solum/issues/144))
@@ -179,6 +178,8 @@ flowchart LR
   Agents -->|"MCP"| MCP
   Cloud["Agents in the cloud<br/>Pickle · Muse"] -->|"your tunnel, a token each"| Inbox
   Inbox --> DB
+  daemon -->|"only when you connect one"| Sheet["Your Google Sheet"]
+  Cloud --> Sheet
   REST --> Gate
   MCP --> Gate
   Gate --> DB

@@ -5,6 +5,7 @@ import { useApi } from '../workspace'
 import { formatNumber, useI18n, type MessageKey } from '../i18n'
 import { errorText } from '../i18n/said'
 import { INBOX_SECRET, setupText, tunnelCommands } from '../../../../packages/core/src/adapters/agentInboxSetup'
+import { SheetNotes, SheetPart, sheetPill } from './AgentSheet'
 import { DirectiveWarning } from './DirectiveWarning'
 import { CopyText, Disclosure, StatusPill, Toggle, errorMessage, stamp, useAction, type StatusTone } from './ui'
 
@@ -12,6 +13,8 @@ type Agent = InboxState['agents'][number]
 type Door = InboxState['door']
 /** Shows what solumd has answered. */
 type Shown = (state:InboxState) => void
+/** The same for an answer that may have a new token or secret in it. */
+type Made = (answer:InboxState&{id:string;token?:string;secret?:string}) => void
 
 const LOOK_MS = 5_000
 /** An agent comes every 5 minutes, and one of its visits can fail. */
@@ -24,11 +27,11 @@ const APPS = {
   muse: { name: 'Meta Muse', about: 'Muse, the personal agent of Meta. A custom connector there reaches the inbox.' },
 } as const satisfies Record<Exclude<InboxKind,'other'>,{name:string;about:MessageKey}>
 const ROUTES: Record<InboxKind,{first:MessageKey;next:MessageKey}> = {
-  pickle: { first:'A scheduled task that asks the inbox over HTTPS', next:'A shared Google Sheet as the mailbox. Solum cannot do that yet.' },
-  muse: { first:'A custom connector to the inbox over MCP', next:'A schedule that asks the inbox over HTTPS. After that, a shared Google Sheet, which Solum cannot do yet.' },
-  other: { first:'The inbox over HTTPS or MCP', next:'None. This agent has to reach the inbox.' },
+  pickle: { first:'A scheduled task that asks the inbox over HTTPS', next:'A Google Sheet of yours, without a public address' },
+  muse: { first:'A custom connector to the inbox over MCP', next:'A schedule that asks the inbox over HTTPS. After that, a Google Sheet of yours.' },
+  other: { first:'The inbox over HTTPS or MCP', next:'A Google Sheet of yours, without a public address' },
 }
-const USED = { http:'The inbox over HTTPS', mcp:'The inbox over MCP' } as const satisfies Record<string,MessageKey>
+const USED = { http:'The inbox over HTTPS', mcp:'The inbox over MCP', sheet:'A Google Sheet of yours' } as const satisfies Record<string,MessageKey>
 
 const STATES: Record<InboxTask['state'],{label:MessageKey;tone:StatusTone}> = {
   waiting: { label:'Waits for the agent', tone:'neutral' }, claimed: { label:'Picked up', tone:'info' }, done: { label:'Answered', tone:'success' },
@@ -70,6 +73,7 @@ function Task({task,name,flag,shown}:{task:InboxTask;name:string;flag:boolean;sh
       {noteCount>notes.length && <p className="muted">{t('Only the newest ones are shown.')}</p>}
       <ul className="space-y-2">{notes.map((note,index)=><li key={note.at+index}><time className="muted" dateTime={note.at}>{stamp(note.at,locale)}</time><Written text={note.text} flag={flag}/></li>)}</ul></Disclosure>}
     {answer && <div className="border-t pt-2 space-y-1"><p className="muted">{t('Answer of {name}, {time}',{name,time:stamp(answer.at,locale)})}</p><Written text={answer.text} flag={flag}/></div>}
+    <SheetNotes task={task} show={text=><Written text={text} flag={flag}/>}/>
     {late.map((one,index)=><div key={one.at+index} className="warning rounded-lg p-2 space-y-1"><p>{t(state==='cancelled'?'This came after the task was cancelled, {time}:':'This came from an earlier try, {time}. The work can have been done twice:',{time:stamp(one.at,locale)})}</p>
       <div className="text-[color:var(--label-primary)]"><Written text={one.text} flag={flag}/></div></div>)}
     {error && <p role="alert">{error}</p>}
@@ -81,7 +85,7 @@ function Tasks({agent,flag,shown}:{agent:Agent;flag:boolean;shown:Shown}) {
   const [text,setText] = useState(''), [most,setMost] = useState(SHOWN), [older,setOlder] = useState<{tasks:InboxTask[];next?:number}>()
   // The same for as long as the text is, so that a second try after a lost answer leaves one task.
   const key = useRef('')
-  const field = useId(), active = agent.token==='active'
+  const field = useId(), sheet = agent.token==='sheet', active = sheet || agent.token==='active'
   const last = agent.tasks.at(-1)?.number ?? 0, all = [...agent.tasks,...(older?.tasks.filter(({number})=>number<last)??[])], next = older ? older.next : agent.next
   const send = (event:FormEvent) => {
     event.preventDefault()
@@ -96,8 +100,8 @@ function Tasks({agent,flag,shown}:{agent:Agent;flag:boolean;shown:Shown}) {
     {active && <form className="space-y-2" onSubmit={send}>
       <label className="block" htmlFor={field}>{t('Task for {name}',{name:agent.name})}</label>
       <textarea id={field} className="field" rows={3} maxLength={MOST} value={text} disabled={busy==='send'} aria-describedby={field+'-note'} onChange={e=>{ setText(e.target.value);key.current='' }}/>
-      <p className="muted" id={field+'-note'}>{t('The text leaves this computer when {name} picks it up, and then it stands in the list under Usage. Write in it only what {name} may know.',{name:agent.name})}</p>
-      <div className="actions"><button className="btn primary" disabled={!!busy||!text.trim()}>{t(busy==='send'?'Leaving it in the inbox…':'Leave it in the inbox')}</button></div>
+      <p className="muted" id={field+'-note'}>{t(sheet?'The text goes into your Google Sheet, and then it stands in the list under Usage. Write in it only what {name}, Google and everyone who can open the sheet may know.':'The text leaves this computer when {name} picks it up, and then it stands in the list under Usage. Write in it only what {name} may know.',{name:agent.name})}</p>
+      <div className="actions"><button className="btn primary" disabled={!!busy||!text.trim()}>{t(busy==='send'?'Leaving it in the inbox…':sheet?'Leave it for the sheet':'Leave it in the inbox')}</button></div>
     </form>}
     {error && <p role="alert">{error}</p>}
     {all.length ? <ul className="divide-y" aria-label={t('Tasks of {name}',{name:agent.name})}>{all.slice(0,most).map(task=><Task key={task.id} task={task} name={agent.name} flag={flag}
@@ -118,28 +122,33 @@ function NewToken({agent,token,forget}:{agent:Agent;token:string;forget:()=>void
   </div>
 }
 
-function AgentCard({agent,door,token,flag,shown,made,forget}:{agent:Agent;door:Door;token?:string;flag:boolean;shown:Shown;made:(answer:InboxState&{id:string;token:string})=>void;forget:()=>void}) {
+function AgentCard({agent,door,token,flag,shown,made,forget}:{agent:Agent;door:Door;token?:string;flag:boolean;shown:Shown;made:Made;forget:()=>void}) {
   const api = useApi(), {t,locale} = useI18n(), {busy,error,run} = useAction()
-  const [asking,setAsking] = useState<'renew'|'revoke'|'remove'>()
-  const {name,kind,lastSeenAt,lastRoute} = agent, active = agent.token==='active'
+  const [asking,setAsking] = useState<'renew'|'revoke'|'remove'|'toSheet'|'toInbox'|'leave'|'removeSheet'>()
+  const {name,kind,lastSeenAt,lastRoute} = agent, active = agent.token==='active', viaSheet = agent.token==='sheet'
   const late = !!lastSeenAt && Date.now()-Date.parse(lastSeenAt)>LATE_MS
-  const pill:{label:MessageKey;tone:StatusTone} = !active ? {label:'No good token',tone:'warning'} : !door.open||door.agentsOff ? {label:'Cannot come in now',tone:'neutral'} : !lastSeenAt ? {label:'No check-in yet',tone:'neutral'} : late ? {label:'No check-in lately',tone:'warning'} : {label:'Checks in',tone:'success'}
+  const pill:{label:MessageKey;tone:StatusTone} = viaSheet ? sheetPill(agent.sheet,door.agentsOff) : !active ? {label:'No good token',tone:'warning'} : !door.open||door.agentsOff ? {label:'Cannot come in now',tone:'neutral'} : !lastSeenAt ? {label:'No check-in yet',tone:'neutral'} : late ? {label:'No check-in lately',tone:'warning'} : {label:'Checks in',tone:'success'}
   const change = {
     renew: { ask:'The token of now stops working at once. {name} gets nothing until you have put the new one there. Open tasks stay.', yes:'Make a new token', go:async()=>made(await api.renewInboxToken(agent.id)) },
     revoke: { ask:'{name} gets nothing more from its next request on. Its open tasks are cancelled. What it has begun already, it can still finish on its own.', yes:'Revoke', go:async()=>{ forget();shown(await api.revokeInboxToken(agent.id)) } },
     remove: { ask:'Solum forgets {name}, its tasks and all answers. The token stops working at once. The scheduled task or connector in the other app stays there until you delete it.', yes:'Remove', go:async()=>{ forget();shown(await api.removeInboxAgent(agent.id)) } },
+    toSheet: { ask:'The token of {name} stops working at once, and its open tasks are cancelled. Then you connect a Google Sheet here.', yes:'Use a Google Sheet', go:async()=>made(await api.chooseSheet(agent.id)) },
+    toInbox: { ask:'Solum cancels the open tasks and tries once to take all its texts out of the sheet. Then {name} gets a token for the inbox, which needs a public address.', yes:'Use the inbox', go:async()=>made(await api.renewInboxToken(agent.id)) },
+    leave: { ask:'Solum cancels the open tasks, tries once to take all its texts out of the sheet, and deletes the secret. The sheet, the script and the schedule of {name} stay until you delete them at Google and in the other app.', yes:'Disconnect the sheet', go:async()=>{ forget();shown(await api.leaveSheet(agent.id)) } },
+    removeSheet: { ask:'Solum forgets {name}, its tasks and all answers, and tries once to take its texts out of the sheet. The sheet, the script and the schedule of {name} stay until you delete them at Google and in the other app.', yes:'Remove', go:async()=>{ forget();shown(await api.removeInboxAgent(agent.id)) } },
   } as const
   const wanted = asking && change[asking]
   return <article className="card space-y-3" aria-label={name}>
     <div className="flex items-center gap-2 flex-wrap"><Cloud className="text-accent"/><h3>{name}</h3><span className="ml-auto"><StatusPill tone={pill.tone}>{t(pill.label)}</StatusPill></span></div>
     <dl className="space-y-1">
-      <div><dt className="inline muted">{t('Way in:')} </dt><dd className="inline">{t(lastRoute ? USED[lastRoute] : ROUTES[kind].first)}{!lastRoute && ' '+t('(not used yet)')}</dd></div>
-      <div><dt className="inline muted">{t('If that does not work:')} </dt><dd className="inline">{t(kind==='muse'&&lastRoute==='http' ? ROUTES.pickle.next : ROUTES[kind].next)}</dd></div>
-      <div><dt className="inline muted">{t('Last check-in:')} </dt><dd className="inline">{lastSeenAt ? stamp(lastSeenAt,locale) : t('Never')}</dd></div>
+      <div><dt className="inline muted">{t('Way in:')} </dt><dd className="inline">{t(viaSheet ? USED.sheet : lastRoute && lastRoute!=='sheet' ? USED[lastRoute] : ROUTES[kind].first)}{(viaSheet ? lastRoute!=='sheet' : !lastRoute||lastRoute==='sheet') && ' '+t('(not used yet)')}</dd></div>
+      <div><dt className="inline muted">{t('If that does not work:')} </dt><dd className="inline">{t(viaSheet ? 'The inbox, with a public address' : kind==='muse'&&lastRoute==='http' ? ROUTES.pickle.next : ROUTES[kind].next)}</dd></div>
+      <div><dt className="inline muted">{t(viaSheet?'Last time that it wrote something:':'Last check-in:')} </dt><dd className="inline">{lastSeenAt ? stamp(lastSeenAt,locale) : t('Never')}</dd></div>
     </dl>
     {agent.token==='restored' && <p className="warning rounded-lg p-2">{t('A backup was restored, so the token from before is no longer good. Make a new one.')}</p>}
     {active && !door.open && <p className="warning rounded-lg p-2">{t('The inbox is closed, so {name} cannot come in. Open it above.',{name})}</p>}
-    {token && <NewToken agent={agent} token={token} forget={forget}/>}
+    {(viaSheet||!!agent.sheetRowsLeft) && <SheetPart key={agent.sheet?.link} agent={agent} secret={token} shown={shown} made={made} forget={forget}/>}
+    {token && !viaSheet && <NewToken agent={agent} token={token} forget={forget}/>}
     {active && <Disclosure title={t('Set up {name}',{name})} defaultOpen={!lastSeenAt}>
       {door.url ? <div className="space-y-2">
         <p>{t(kind==='muse'?'Copy this text into the chat with {name}. When it opens its secure prompt, put the token there.':kind==='pickle'?'Copy this text into the chat with {name}. When it shows its secret card, put the token there.':'Copy this text to {name}. Put the token only where it keeps secrets.',{name})}</p>
@@ -151,10 +160,15 @@ function AgentCard({agent,door,token,flag,shown,made,forget}:{agent:Agent;door:D
     <Tasks agent={agent} flag={flag} shown={shown}/>
     {wanted ? <div role="group" aria-label={t(wanted.yes)} className="border-t pt-3 space-y-2"><p>{t(wanted.ask,{name})}</p>
       <div className="actions"><button className="btn" autoFocus disabled={!!busy} onClick={()=>setAsking(undefined)}>{t('Cancel')}</button>
-        <button className={asking==='renew'?'btn':'btn danger'} disabled={!!busy} onClick={()=>void run('change',async()=>{ await wanted.go();setAsking(undefined) })}>{t(wanted.yes)}</button></div></div>
+        <button className={asking==='renew'||asking==='toSheet'||asking==='toInbox'?'btn':'btn danger'} disabled={!!busy} onClick={()=>void run('change',async()=>{ await wanted.go();setAsking(undefined) })}>{t(wanted.yes)}</button></div></div>
+      : viaSheet ? <div className="actions border-t pt-3">
+        <button className="btn" disabled={!!busy} onClick={()=>setAsking('toInbox')}>{t('Use the inbox instead')}</button>
+        {agent.sheet && <button className="btn" disabled={!!busy} onClick={()=>setAsking('leave')}>{t('Disconnect the sheet')}</button>}
+        <button className="btn" disabled={!!busy} aria-label={t('Remove {item}',{item:name})} onClick={()=>setAsking('removeSheet')}>{t('Remove')}</button></div>
       : <div className="actions border-t pt-3">
         <button className="btn" disabled={!!busy} onClick={()=>active?setAsking('renew'):void run('change',change.renew.go)}>{t('New token')}</button>
         {active && <button className="btn" disabled={!!busy} onClick={()=>setAsking('revoke')}>{t('Revoke')}</button>}
+        <button className="btn" disabled={!!busy} onClick={()=>setAsking('toSheet')}>{t('Use a Google Sheet instead')}</button>
         <button className="btn" disabled={!!busy} aria-label={t('Remove {item}',{item:name})} onClick={()=>setAsking('remove')}>{t('Remove')}</button></div>}
     {error && <p role="alert">{error}</p>}
   </article>
@@ -201,6 +215,7 @@ function DoorCard({door,shown}:{door:Door;shown:Shown}) {
       <span className="ml-auto flex items-center gap-2"><StatusPill tone={door.open?'success':door.enabled?'destructive':'neutral'}>{t(door.open?'The inbox is open':door.enabled?'Could not be opened':'The inbox is closed')}</StatusPill>
         <Toggle label={t('Open the inbox for agents')} checked={door.enabled} disabled={!!busy} onChange={on=>{ if (on) setAsking(true); else { setAsking(false);void change({enabled:false}) } }}/></span></div>
     <p>{t('Pickle and Muse run in the cloud and cannot reach this computer. You leave a task for them here. They look into this inbox by themselves, take the task and leave their answer.')}</p>
+    {!door.enabled && <p className="muted">{t('For the inbox, this computer needs a public address. If you want none, connect the agent through a Google Sheet of yours below.')}</p>}
     {door.problem && <p role="alert">{errorText(door.problem.error,door.problem.text,locale)}</p>}
     {door.agentsOff && <p className="warning rounded-lg p-2">{t('The MCP server is off in Settings, under Connections. That shuts out every agent, also here.')}</p>}
     {asking && !door.enabled && <form role="group" aria-label={t('Open the inbox?')} className="warning rounded-lg p-3 space-y-2" onSubmit={e=>{ e.preventDefault();void change({enabled:true,port:portNumber}).then(done=>{ if (done) setAsking(false) }) }}>
@@ -224,26 +239,29 @@ function DoorCard({door,shown}:{door:Door;shown:Shown}) {
   </article>
 }
 
-function Connect({kind,shown}:{kind:'pickle'|'muse';shown:(answer:InboxState&{id:string;token:string})=>void}) {
+function Connect({kind,shown}:{kind:'pickle'|'muse';shown:Made}) {
   const api = useApi(), {t} = useI18n(), {busy,error,run} = useAction(), {name,about} = APPS[kind]
   return <article className="card space-y-3" aria-label={name}>
     <div className="flex items-center gap-2 flex-wrap"><Cloud className="text-accent"/><h3>{name}</h3><span className="ml-auto"><StatusPill>{t('Disconnected')}</StatusPill></span></div>
     <p>{t(about)}</p>
     <p className="muted">{t('Way in:')} {t(ROUTES[kind].first)}</p>
-    <div><button className="btn" disabled={!!busy} aria-label={t('Connect {name}',{name})} onClick={()=>void run('add',async()=>shown(await api.addInboxAgent(kind,name)))}>{t('Connect')}</button></div>
+    <div className="actions"><button className="btn" disabled={!!busy} aria-label={t('Connect {name}',{name})} onClick={()=>void run('add',async()=>shown(await api.addInboxAgent(kind,name)))}>{t('Connect')}</button>
+      <button className="btn" disabled={!!busy} aria-label={t('Connect {name} through a Google Sheet',{name})} onClick={()=>void run('add',async()=>shown(await api.addInboxAgent(kind,name,'sheet')))}>{t('Through a Google Sheet')}</button></div>
     {error && <p role="alert">{error}</p>}
   </article>
 }
 
-function AddAgent({shown}:{shown:(answer:InboxState&{id:string;token:string})=>void}) {
+function AddAgent({shown}:{shown:Made}) {
   const api = useApi(), {t} = useI18n(), {busy,error,run} = useAction()
-  const [open,setOpen] = useState(false), [kind,setKind] = useState<InboxKind>('other'), [name,setName] = useState('')
+  const [open,setOpen] = useState(false), [kind,setKind] = useState<InboxKind>('other'), [name,setName] = useState(''), [way,setWay] = useState<'inbox'|'sheet'>('inbox')
   if (!open) return <div><button className="btn" onClick={()=>setOpen(true)}>{t('Connect another agent')}</button></div>
-  return <form className="card space-y-3" aria-label={t('Connect another agent')} onSubmit={e=>{ e.preventDefault();void run('add',async()=>{ shown(await api.addInboxAgent(kind,name.trim()));setOpen(false);setName('') }) }}>
+  return <form className="card space-y-3" aria-label={t('Connect another agent')} onSubmit={e=>{ e.preventDefault();void run('add',async()=>{ shown(await api.addInboxAgent(kind,name.trim(),way));setOpen(false);setName('') }) }}>
     <h3>{t('Connect another agent')}</h3>
-    <p className="muted">{t('For a second Pickle or Muse, or any agent that can send HTTPS requests by itself.')}</p>
+    <p className="muted">{t('For a second Pickle or Muse, or any agent that can send HTTPS requests or edit a Google Sheet by itself.')}</p>
     <label className="block space-y-1"><span>{t('App')}</span><select className="field" value={kind} disabled={!!busy} onChange={e=>setKind(e.target.value as InboxKind)}>
       <option value="other">{t('Another one')}</option><option value="pickle">{APPS.pickle.name}</option><option value="muse">{APPS.muse.name}</option></select></label>
+    <label className="block space-y-1"><span>{t('Way in')}</span><select className="field" value={way} disabled={!!busy} onChange={e=>setWay(e.target.value as 'inbox'|'sheet')}>
+      <option value="inbox">{t('The inbox, with a public address')}</option><option value="sheet">{t('A Google Sheet of yours')}</option></select></label>
     <label className="block space-y-1"><span>{t('Name')}</span><input className="field" autoFocus required maxLength={60} value={name} disabled={!!busy} onChange={e=>setName(e.target.value)}/></label>
     <div className="actions"><button type="button" className="btn" disabled={!!busy} onClick={()=>setOpen(false)}>{t('Cancel')}</button><button className="btn primary" disabled={!!busy||!name.trim()}>{t('Connect')}</button></div>
     {error && <p role="alert">{error}</p>}
@@ -271,7 +289,7 @@ export function AgentInbox({flag}:{flag:boolean}) {
     document.addEventListener('visibilitychange',look)
     return ()=>{ here = false;clearInterval(timer);document.removeEventListener('visibilitychange',look) }
   },[api])
-  const made = (next:InboxState&{id:string;token:string}) => { setTokens(now=>({...now,[next.id]:next.token}));shown(next) }
+  const made:Made = next => { setTokens(({[next.id]:_,...rest})=>{ const secret = next.token ?? next.secret;return secret ? {...rest,[next.id]:secret} : rest });shown(next) }
   const forget = (agent:string) => setTokens(({[agent]:_,...rest})=>rest)
   if (!state) return error ? <p role="alert">{error}</p> : null
   const {door,agents} = state

@@ -6,7 +6,7 @@ import path from "node:path";
 import { pipeline } from "node:stream/promises";
 import {
   applyRestore, assertNoExchange, cancelRestore, CONNECTED_DIRS_KEY, createBackup, listBackups, PLUGIN_DIRS_KEY, clearStaging, prepareRestore, restoreStatus, verifyBackup,
-  FOREST_CHOICES, superseded, AgentInbox, checkTunnels, INBOX_KINDS, publicAddress, ForestAgent, ForestError, McpError, McpServers, MCP_TOOL_MODES, ToolRun, type AssistantReply, type ToolStep, answerChat, answerChatFromWeb, answerFromRecords, CAPTION_LIMITS, CONTEXT_LINES, assertExecutionAllowed, AUTO_MODEL, budgetStatus, CaptureStorage, ChannelError, ChannelRuntime, checkMcpServer,
+  FOREST_CHOICES, superseded, AgentInbox, AgentSheets, type SheetHosts, checkTunnels, INBOX_KINDS, publicAddress, ForestAgent, ForestError, McpError, McpServers, MCP_TOOL_MODES, ToolRun, type AssistantReply, type ToolStep, answerChat, answerChatFromWeb, answerFromRecords, CAPTION_LIMITS, CONTEXT_LINES, assertExecutionAllowed, AUTO_MODEL, budgetStatus, CaptureStorage, ChannelError, ChannelRuntime, checkMcpServer,
   checkSignIn, Conversations,
   agentEndpoint, BRIDGE_PORT, bridgeCommand, detectAvailableModels, embedOnDevice, evaluateExecutionGate, generateGrokBotMcpConfig, getDefaultAgentServices,
   getDefaultChannelAdapters, getSettings, Harness, inEnglish, isDashboardRequest, isDay, isPluginKind, LANGUAGES, LOCAL_MODEL, mediaType, MemoryHub, migrateRepriseExport, MODEL_TASKS,
@@ -50,6 +50,8 @@ export interface SolumContext {
   /** Tasks for agents in the cloud, and the port on which those can ask for them. */
   inbox: AgentInbox;
   inboxServer: InboxServer;
+  /** The same tasks through a Google Sheet, for agents for which the user wants that. */
+  sheets: AgentSheets;
   port: number;
   mcpEndpointUrl: string;
   /** When an agent last asked through the bridge, since solumd started. */
@@ -86,7 +88,7 @@ const APP_ORIGINS = new Set(["tauri://localhost", "http://tauri.localhost", "htt
 const endpointUrl = (port: number) => `http://127.0.0.1:${port}/mcp`;
 
 export async function createSolumContext(
-  options: { workspaceDir?: string; port?: number; /** Puts a restore in place that waits for a start. Only for solumd. */ finishRestore?: boolean } = {},
+  options: { workspaceDir?: string; port?: number; /** Puts a restore in place that waits for a start. Only for solumd. */ finishRestore?: boolean; /** Stands in for Google in a test. Nothing that a user or an agent can change gets here. */ sheetHosts?: SheetHosts } = {},
 ): Promise<SolumContext> {
   const chosen = options.workspaceDir || process.env.SOLUM_WORKSPACE_DIR;
   const workspaceDir = path.resolve(chosen || path.join(os.homedir(), ".solum"));
@@ -137,9 +139,9 @@ export async function createSolumContext(
     const forest = new ForestAgent(db), followSettings = settingsFollower(db, memoryHub, repriseCapture, forest);
     await followSettings();
     const channels = new ChannelRuntime(db, (message, signal) => answerMessage(ctx, message, signal));
-    const inbox = new AgentInbox(db);
+    const inbox = new AgentInbox(db), agentsAllowed = () => getSettings(db).connections.mcpServerEnabled;
     const ctx: SolumContext = {
-      workspaceDir, workspaceKey: workspaceKey(db), db, memoryHub, vectors, scheduler, repriseCapture, repriseImport: new RepriseImport(db), channels, toolRuns: new Map(), forest, inbox, inboxServer: new InboxServer(inbox, () => ctx.port, () => getSettings(db).connections.mcpServerEnabled), port, mcpEndpointUrl: endpointUrl(port), followSettings,
+      workspaceDir, workspaceKey: workspaceKey(db), db, memoryHub, vectors, scheduler, repriseCapture, repriseImport: new RepriseImport(db), channels, toolRuns: new Map(), forest, inbox, inboxServer: new InboxServer(inbox, () => ctx.port, agentsAllowed), sheets: new AgentSheets(db, inbox, agentsAllowed, { hosts: options.sheetHosts }), port, mcpEndpointUrl: endpointUrl(port), followSettings,
     };
     // What came in last may have been left when solumd stopped.
     if (options.finishRestore) { forest.start(); bringToForest(ctx); }
@@ -1266,35 +1268,62 @@ function removeMcpServer({ ctx, params }: RouteCall) {
   return { removed: servers.remove(params[0]!) };
 }
 
-function inboxStatus({ inbox, inboxServer }: SolumContext) {
-  return { door: inboxServer.status(), agents: inbox.agents().map((agent) => ({ ...agent, ...inbox.tasks(agent.id) })) };
+function inboxTasks({ inbox, sheets }: SolumContext, agent: string, page?: { before?: number }) {
+  const { tasks, ...rest } = inbox.tasks(agent, page);
+  return { tasks: tasks.map((task) => ({ ...task, sheetNotes: sheets.notes(task.id) })), ...rest };
+}
+
+function inboxStatus(ctx: SolumContext) {
+  const { inbox, inboxServer, sheets } = ctx;
+  return { door: inboxServer.status(), agents: inbox.agents().map((agent) => ({ ...agent, ...inboxTasks(ctx, agent.id), sheet: sheets.about(agent.id), sheetRowsLeft: sheets.left(agent.id) })) };
 }
 
 /** Only the user can let an agent in, give it a task or open the inbox. Agents have no tool for any of it. The token is in no log. */
 function addInboxAgent({ ctx, body }: RouteCall) {
-  const kind = reqEnum(body, "kind", INBOX_KINDS), name = reqString(body, "name");
-  authorizeUserAction(ctx, "settings_change", `let the agent ${name} (${kind}) take tasks from the inbox`);
+  const kind = reqEnum(body, "kind", INBOX_KINDS), name = reqString(body, "name"), way = optEnum(body, "way", ["inbox", "sheet"]);
+  authorizeUserAction(ctx, "settings_change", `let the agent ${name} (${kind}) take tasks from ${way === "sheet" ? "a Google Sheet" : "the inbox"}`);
   const { agent, token } = ctx.inbox.add(kind, name);
-  return { id: agent.id, token, ...inboxStatus(ctx) };
+  if (way === "sheet") ctx.inbox.useSheet(agent.id);
+  return { id: agent.id, ...(way !== "sheet" && { token }), ...inboxStatus(ctx) };
 }
 
 /** `what` says for the log what happens to the agent. */
-const withInboxAgent = (what: string, change: (inbox: AgentInbox, id: string) => object | void): Handler => ({ ctx, params }) => {
+const withInboxAgent = (what: string, change: (ctx: SolumContext, id: string, body: Input) => unknown): Handler => async ({ ctx, params, body }) => {
   const { id, name } = found(ctx.inbox.agent(params[0]!), "Agent");
   authorizeUserAction(ctx, "settings_change", `${what} ${name}`);
-  return { ...change(ctx.inbox, id), ...inboxStatus(ctx) };
+  const answer = await change(ctx, id, body);
+  return { ...answer as object | undefined, ...inboxStatus(ctx) };
+};
+
+/** An agent has one way at a time. So the sheet is given up first, which takes the open tasks out of it. */
+const newInboxToken = withInboxAgent("make a new inbox token for", async ({ inbox, sheets }, id) => { await sheets.leave(id); return { id, token: found(inbox.renew(id), "Agent").token }; });
+
+/** Without a link, the agent only stops using the inbox. The secret is in this one answer. */
+const chooseSheet = withInboxAgent("use a Google Sheet for", ({ inbox, sheets }, id, body) => {
+  const link = optString(body, "link"), made = link === undefined ? undefined : sheets.choose(id, link);
+  if (inbox.agent(id)!.token !== "sheet") inbox.useSheet(id);
+  return { id, ...made };
+});
+
+const switchSheet: Handler = (call) => {
+  const enabled = optBoolean(call.body, "enabled"), webApp = optString(call.body, "webApp");
+  if (enabled === undefined) throw new InputError("enabled must be true or false.");
+  return withInboxAgent(`switch the Google Sheet ${enabled ? "on" : "off"} for`, ({ sheets }, id) => enabled ? sheets.connect(id, webApp) : sheets.off(id))(call);
 };
 
 function postInboxTask({ ctx, params, body }: RouteCall) {
   const { id, name } = found(ctx.inbox.agent(params[0]!), "Agent"), text = reqString(body, "text"), key = reqString(body, "key");
   authorizeUserAction(ctx, "agent_service_call", `a task for ${name}`);
   found(ctx.inbox.post(id, { text, key }), "Agent");
+  ctx.sheets.lookSoon(id);
   return inboxStatus(ctx);
 }
 
 function cancelInboxTask({ ctx, params }: RouteCall) {
   found(ctx.inbox.task(params[0]!), "Task");
-  return { cancelled: !!ctx.inbox.cancel(params[0]!), ...inboxStatus(ctx) };
+  const cancelled = !!ctx.inbox.cancel(params[0]!);
+  ctx.sheets.lookSoonFor(params[0]!);
+  return { cancelled, ...inboxStatus(ctx) };
 }
 
 async function changeInboxDoor({ ctx, body }: RouteCall) {
@@ -1333,10 +1362,16 @@ const ROUTES: Route[] = [
   route("PATCH", "/api/inbox", changeInboxDoor),
   route("GET", "/api/inbox/tunnels", startsPrograms(async ({ signal }) => ({ tunnels: await checkTunnels({ signal }) }))),
   route("POST", "/api/inbox/agents", addInboxAgent),
-  route("POST", "/api/inbox/agents/:id/token", withInboxAgent("make a new inbox token for", (inbox, id) => ({ id, token: found(inbox.renew(id), "Agent").token }))),
-  route("POST", "/api/inbox/agents/:id/revoke", withInboxAgent("revoke the inbox token of", (inbox, id) => { inbox.revoke(id); })),
-  route("DELETE", "/api/inbox/agents/:id", withInboxAgent("remove from the inbox the agent", (inbox, id) => { inbox.remove(id); })),
-  route("GET", "/api/inbox/agents/:id/tasks", ({ ctx, params, query }) => ctx.inbox.tasks(found(ctx.inbox.agent(params[0]!), "Agent").id, { before: query.before === undefined ? undefined : rowId(optString(query, "before"), "before") })),
+  route("POST", "/api/inbox/agents/:id/token", newInboxToken),
+  route("POST", "/api/inbox/agents/:id/revoke", withInboxAgent("revoke the inbox token of", async ({ inbox, sheets }, id) => { await sheets.leave(id); inbox.revoke(id); })),
+  route("DELETE", "/api/inbox/agents/:id", withInboxAgent("remove from the inbox the agent", async ({ inbox, sheets }, id) => { await sheets.leave(id); sheets.forget(id); inbox.remove(id); })),
+  route("POST", "/api/inbox/agents/:id/sheet", chooseSheet),
+  route("PATCH", "/api/inbox/agents/:id/sheet", switchSheet),
+  route("DELETE", "/api/inbox/agents/:id/sheet", withInboxAgent("give up the Google Sheet of", ({ sheets }, id) => sheets.leave(id))),
+  route("POST", "/api/inbox/agents/:id/sheet/secret", withInboxAgent("make a new secret for the Google Sheet of", async ({ sheets }, id) => ({ id, ...found(await sheets.renew(id), "Sheet") }))),
+  route("POST", "/api/inbox/agents/:id/sheet/look", ({ ctx, params }) => { ctx.sheets.lookSoon(found(ctx.inbox.agent(params[0]!), "Agent").id); return inboxStatus(ctx); }),
+  route("POST", "/api/inbox/agents/:id/sheet/clear", withInboxAgent("clear finished tasks in the Google Sheet of", async ({ sheets }, id) => ({ cleared: await sheets.clear(id) }))),
+  route("GET", "/api/inbox/agents/:id/tasks", ({ ctx, params, query }) => inboxTasks(ctx, found(ctx.inbox.agent(params[0]!), "Agent").id, { before: query.before === undefined ? undefined : rowId(optString(query, "before"), "before") })),
   route("POST", "/api/inbox/agents/:id/tasks", postInboxTask),
   route("POST", "/api/inbox/tasks/:id/cancel", cancelInboxTask),
   route("DELETE", "/api/inbox/tasks/:id", ({ ctx, params }) => ({ removed: ctx.inbox.forget(params[0]!), ...inboxStatus(ctx) })),

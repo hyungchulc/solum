@@ -46,7 +46,7 @@ function shutdown() {
   shuttingDown = true;
   // Stop accepting/writing new work. Keep the lease until existing work is
   // drained and the database is closed; a crash releases it automatically.
-  const stopped = Promise.all([stopScheduler(), stopChannels(), ctx?.repriseImport.close(), ctx?.inboxServer.close()]);
+  const stopped = Promise.all([stopScheduler(), stopChannels(), ctx?.repriseImport.close(), ctx?.inboxServer.close(), ctx?.sheets.close()]);
   const deadline = setTimeout(() => exitDaemon(1), 3000);
   deadline.unref();
   server.close(async () => {
@@ -90,6 +90,7 @@ try {
     stopChannels = startChannels(ctx.channels);
     // Only when the user has opened it.
     void ctx.inboxServer.start();
+    ctx.sheets.start();
     server.on("error", (error) => {
       console.error(`Solum daemon error: ${error.message}`);
       shutdown();

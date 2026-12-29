@@ -2,9 +2,11 @@
 
 Pickle and Muse are personal agents that run in the cloud. They cannot reach an app on your computer, so Solum offers a place where they look by themselves: you leave a task in **Connections → Inbox for agents in the cloud**, the agent takes it, says how it goes and leaves its answer.
 
-**Not tried with a real account.** The inbox is tested with made-up agents over real HTTP and MCP. The texts for Pickle and Muse follow what their makers and other users have published (sources below). No real Pickle or Muse account and no real tunnel was used.
+There are two ways, and you choose one for each agent: the **inbox**, which needs a public address of this computer, or a [**Google Sheet** of yours](#the-way-through-a-google-sheet), which needs none.
 
-## Setting it up
+**Not tried with a real account.** The inbox is tested with made-up agents over real HTTP and MCP, and the sheet with a made-up Google that runs the real script. The texts for Pickle and Muse follow what their makers and other users have published (sources below). No real Pickle, Muse or Google account and no real tunnel was used.
+
+## Setting up the inbox
 
 1. **Open the inbox.** Solum then listens on a second port of this computer, 47823 unless you choose another one. It is off until you do that, and nobody on the internet gets there yet.
 2. **Open a tunnel** to that port yourself. Solum shows the commands and runs none of them. "Look for Tailscale and cloudflared" only asks the installed programs whether they are signed in (`tailscale status --json`, `cloudflared tunnel list`).
@@ -16,9 +18,9 @@ Pickle and Muse are personal agents that run in the cloud. They cannot reach an 
 
 | Agent | Way in | Next, when that does not work |
 | --- | --- | --- |
-| Pickle | A scheduled task every 5 minutes. Its `check.sh` asks only how many tasks wait, and wakes Pickle when there is one. | A shared Google Sheet. **Not in Solum yet.** |
+| Pickle | A scheduled task every 5 minutes. Its `check.sh` asks only how many tasks wait, and wakes Pickle when there is one. | A Google Sheet |
 | Muse | A custom connector for the MCP address, with a schedule every 5 minutes | A schedule over HTTPS, then the sheet |
-| Another agent | HTTPS or MCP | |
+| Another agent | HTTPS or MCP | A Google Sheet, when it can edit one by itself |
 
 ## What a task goes through
 
@@ -85,11 +87,75 @@ Errors are `{"error": "…", "code": "…"}`. Over MCP a refused call has `isErr
 - **After a restore** the inbox is closed, no token from the backup is good, and tasks that were open in it are cancelled, because they can have been done since.
 - Others have found that calls of a Muse connector show no approval card. So the text tells Muse to ask you in the chat before it pays, sends or deletes anything. Solum cannot make sure that an agent does.
 
-Not there yet: the Google Sheet for people who want no public address ([#199](https://github.com/hyungchulc/solum/issues/199)), files along with a task, and a notice in the bell when an answer comes.
+Not there yet: files along with a task, and a notice in the bell when an answer comes.
+
+## The way through a Google Sheet
+
+For people who want no public address. Solum writes a task into a row, the agent writes its status and its answer into the same row through its own Google connection, and Solum looks from time to time. The states, the limits and the card are the same as for the inbox.
+
+**Who can read it.** Google, and everybody who can open the sheet. Whoever can edit it can also change tasks and answers, or leave a task for the agent. The texts stay there until you clear them, and Google keeps earlier versions of the sheet even then. Only deleting the sheet ends that. So use a new sheet for this alone, and share it with nobody else.
+
+### Setting up the sheet
+
+1. **Connections → Pickle or Muse → Through a Google Sheet**, or "Use a Google Sheet instead" on the card of an agent that is there. The way before ends: its token stops working, and its open tasks are cancelled.
+2. Make a new, empty Google Sheet and give Solum its link. Each agent needs a sheet and a script of its own.
+3. Make a new project at [script.google.com](https://script.google.com) and paste the script that Solum shows. **Not from inside the sheet** (Extensions → Apps Script): everybody who can edit a sheet can open and run the script in it, and so read its secret. The agent can be one of them.
+4. Put the secret into **Project Settings → Script Properties** as `SOLUM_SECRET`. Solum shows it once. It is not in the script, not in the sheet and not in the text for the agent, which does not need it.
+5. **Deploy → New deployment → Web app**, execute as **Me**, access for **Anyone**. Google asks you to let the script edit your spreadsheets. It cannot be limited to one, but the script opens only yours for Solum. "Anyone" is needed because Solum has no Google sign-in. Without the secret, the script does nothing.
+6. Give Solum the address that ends with `/exec` and press **Check and switch on**. Solum makes the tab "Solum tasks". Nothing went to Google before that.
+7. Copy the text into the chat with the agent. It asks for a look every 5 minutes. Pickle may only take a longer time without a script that looks first. The text tells it to say so.
+
+### The rows
+
+| Column | Written by | |
+| --- | --- | --- |
+| `ID` | Solum | A random UUID, new each time that a task is offered. A row is found only by this, wherever it is |
+| `Task`, `Attempt` | Solum | The text, and how often it was offered |
+| `Status` | Both | `waiting` (Solum) → `working` → `done` or `failed` (the agent). Solum writes `stopped` when the time ran out, `cancelled` when you took the task back, and `cleared` |
+| `Progress` | The agent | New words there give 10 more minutes |
+| `Answer`, `Answer ID` | The agent | The answer, and the ID of its row once more, so that an answer in the wrong row shows |
+
+The columns are found by the names in the first row, so you can move them and add others. Solum changes no other cell.
+
+- **When Solum looks.** Every minute while a task is open, every 15 minutes for a day after the last one, for late answers, and otherwise not at all. After a failure it waits 1, 2, 4 and at most 30 minutes. It looks at once when you leave or cancel a task or press "Look now".
+- **Time.** A task that is `working` is offered again after 10 minutes without new words in `Progress`, in a new row, 3 times in all. When Solum has not looked for more than 3 minutes, for instance because the computer slept, that time does not count.
+- **What counts.** `done` or `failed` with an answer and the right `Answer ID` counts at once. Without an `Answer ID` it counts when it is the same at the next look, and the card says that the agent did not say for which task it is.
+- **What does not count** is shown on the task as it is, and changes nothing: another word in `Status`, `done` without an answer, an answer with the ID of another task, a row that is gone or there twice. Such a task is not offered again behind your back. Put the row right or cancel the task.
+- **The first answer stays.** When somebody changes the row later, the card shows the new words next to it. An answer in the row of an earlier try, or after you cancelled, is shown as late, as with the inbox.
+- **Changed tasks.** The card says so when `Task` is not what you wrote, and when tasks wait in the sheet that are not from this Solum.
+- **Clear finished tasks** takes the texts of tasks that are over out of the sheet. It looks for late answers first and leaves a row that has just changed. The rows stay, empty and `cleared`, until none is in use, because a row that goes would move the others under an agent that is writing.
+
+### What Google does, and what Solum does about it
+
+From the documentation and from what others have seen (sources below):
+
+- A web app gets no request headers, so the secret is in the body of the POST.
+- It answers a POST with a redirect to `script.googleusercontent.com`, where a GET gets the answer. Solum sends the POST only to `https://script.google.com/macros/s/…/exec`, follows one redirect only to that host, and sends no secret there.
+- A script cannot choose the status code. A quota, a mistake or a sign-in is a page. Only JSON that the script itself has made counts.
+- An answer can be lost after the script has worked. Each request can be made again: a row is added only when its ID is not there, and a status is changed only while the row still is as Solum saw it.
+- `LockService` keeps two runs of the script apart, but not the agent, which writes directly. So a change by the agent in the same moment can still be overwritten when Solum cancels a task. The time for that is a fraction of a second.
+- Quotas are for each Google account and day. Solum makes one to three runs a minute at most.
+
+| | |
+| --- | --- |
+| One request | 45 seconds, 8 MB of answer |
+| Rows of the tab | 3,000 |
+| Cells | As for the inbox. What is longer is cut, and the card says so |
+
+### Safety of the sheet
+
+- **One DB is the truth.** What stands in the sheet is `agent_service`: text for you. Solum reads only the cells above, as they are shown, and never a formula.
+- **Solum writes no formula.** The cells are plain text, and text that begins with `=`, `+`, `-`, `@` or `'` gets an apostrophe in front, which the sheet may show. The script looks afterwards whether a formula has come out, and removes the row then.
+- **The secret** has 256 random bits. Solum needs it for each request, so it keeps a copy: in the keychain on a Mac, otherwise in a file that only your account can read. It is in no setting, database, backup, log, error or answer of `/api`.
+- **What leaves your computer** has an entry before a task goes into the sheet, and another one when it has to be sent again.
+- **Disconnecting, removing the agent or going back to the inbox** cancels the open tasks, tries once to take all texts out of the sheet, and deletes the secret. The card says how many rows could not be reached. The sheet, the script and the schedule of the agent stay until you delete them.
+- **After a restore** the sheet is off and has no secret, so nothing is written by itself. What stood there can still be taken by the agent. When you connect it again with a new secret, Solum cancels the tasks from the backup there.
+- Switching off the MCP server in the settings stops the sheet too.
 
 ## Sources (read 2026-12-29)
 
 - Pickle: <https://github.com/Just-Simple0/nunchi> (`docs/providers/pickle-inbox.md`: vault, `check.sh`, 5 minutes, a round trip with a real account on 2026-12-21), <https://pickle.com/help/connect/save-secret>, <https://pickle.com/help/tasks/scheduled>
 - Muse: <https://www.meta.com/help/superintelligence/1687253048996149/>, <https://tokenrip.com/blog/meta-muse-custom-connector>, <https://github.com/alan8983/muse-mcp-bridge> (schedule, calls that arrive twice, no approval card)
 - Tunnels: <https://tailscale.com/kb/1223/funnel>, <https://tailscale.com/kb/1311/tailscale-funnel>, <https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/do-more-with-tunnels/local-management/create-local-tunnel/>
+- Sheet: <https://developers.google.com/apps-script/guides/web>, <https://developers.google.com/apps-script/guides/content> (redirect), <https://developers.google.com/apps-script/guides/bound> (who can open a script in a sheet), <https://developers.google.com/apps-script/guides/properties>, <https://developers.google.com/apps-script/guides/services/quotas>, <https://developers.google.com/apps-script/reference/lock/lock-service>, <https://developers.google.com/apps-script/concepts/deployments>, <https://dev.to/googleworkspace/youre-probably-using-curl-wrong-with-your-google-apps-script-web-app-1ed8> (302, then GET), <https://pypi.org/project/pickle-bridge/> (the same idea for Pickle, with a token in the code)
 - The research behind it: [#18](https://github.com/hyungchulc/solum/issues/18), [#157](https://github.com/hyungchulc/solum/issues/157)

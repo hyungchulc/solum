@@ -222,6 +222,12 @@ export class AgentSheets {
     else this.plan(agentId, work, 0);
   }
 
+  /** After a task was cancelled. */
+  lookSoonFor(taskId: string): void {
+    const task = this.task(taskId);
+    if (task) this.lookSoon(task.agent_id as string);
+  }
+
   /**
    * Takes the texts of finished tasks out of the sheet. What was written since is looked at first, and a row that changes in between
    * stays. For rows in a sheet that Solum has given up, it only forgets them, because the user has removed them.

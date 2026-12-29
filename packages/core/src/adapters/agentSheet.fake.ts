@@ -29,7 +29,7 @@ export class FakeTab {
 
   at(row: number, column: number): Cell { return (this.cells[row] ??= [])[column] ??= empty(); }
   getLastRow() { return this.cells.findLastIndex((row) => row?.some((cell) => cell?.shown || cell?.formula)) + 1; }
-  getLastColumn() { return Math.max(0, ...this.cells.map((row) => (row ?? []).findLastIndex((cell) => cell?.shown || cell?.formula) + 1)); }
+  getLastColumn() { return Math.max(0, ...Array.from(this.cells, (row) => (row ?? []).findLastIndex((cell) => cell?.shown || cell?.formula) + 1)); }
   getMaxRows() { return this.most; }
   insertRowsAfter(_after: number, count: number) { this.most += count; }
   setFrozenRows() {}

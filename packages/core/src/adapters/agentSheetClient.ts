@@ -110,12 +110,12 @@ export class SheetClient {
 const list = (value: unknown): unknown[] => Array.isArray(value) ? value : [];
 
 async function read(response: Response): Promise<string> {
-  const chunks: Uint8Array[] = [];
+  const chunks: Uint8Array[] = [], reader = response.body?.getReader();
   let size = 0;
-  for await (const chunk of response.body ?? []) {
-    size += chunk.length;
-    if (size > SHEET_CLIENT_LIMITS.answer) throw page();
-    chunks.push(chunk);
+  for (let part = await reader?.read(); part?.value; part = await reader!.read()) {
+    size += part.value.length;
+    if (size > SHEET_CLIENT_LIMITS.answer) { await reader!.cancel(); throw page(); }
+    chunks.push(part.value);
   }
   return Buffer.concat(chunks).toString("utf8");
 }

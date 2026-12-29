@@ -27,7 +27,8 @@ import type { MemoryPageOutline } from '../../../packages/core/src/memory/links'
 import type { MemoryBacklink, ResolvedMemoryLink } from '../../../packages/core/src/memory/pages'
 import type { McpGrants, McpServerInfo, McpToolMode, NewMcpServer } from '../../../packages/core/src/adapters/mcpServers'
 import type { SentEntry, SentFilter } from '../../../packages/core/src/models/sentLog'
-import type { InboxAgent, InboxDoor, InboxKind, InboxTask } from '../../../packages/core/src/adapters/agentInbox'
+import type { InboxAgent, InboxDoor, InboxKind, InboxTask as TaskOfAgent } from '../../../packages/core/src/adapters/agentInbox'
+import type { AgentSheet, SheetNote } from '../../../packages/core/src/adapters/agentSheets'
 import type { TunnelCheck } from '../../../packages/core/src/adapters/tunnels'
 import type { ForestAgent, ForestAgentInfo, ForestAnswers, ForestPreview } from '../../../packages/core/src/memory/forestAgent'
 import type { ToolCall, ToolStep } from '../../../packages/core/src/models/chatTools'
@@ -51,13 +52,16 @@ import type { SolumText } from '../../../packages/core/src/texts'
 export type * from '../../../packages/core/src/types'
 export type { Conversation, ConversationTurn, McpServerInfo, NewMcpServer, SentEntry, SentFilter, ToolCall, ToolStep }
 export type { ForestAnswers, ForestPreview }
-export type { InboxKind, InboxTask, TunnelCheck }
+export type { AgentSheet, InboxKind, SheetNote, TunnelCheck }
+/** `sheetNotes`: what is odd about its rows in a Google Sheet. */
+export type InboxTask = TaskOfAgent & {sheetNotes?:SheetNote[]}
 /** `next` when there are older ones. */
 export interface InboxTasks { tasks:InboxTask[]; next?:number }
 /** The inbox for agents in the cloud. */
 export interface InboxState {
   door:InboxDoor & {/** Whether it takes requests now. */ open:boolean; /** Every agent is switched off in the settings. */ agentsOff:boolean; problem?:{error:string; text?:SolumText}; refused:number}
-  agents:(InboxAgent & InboxTasks)[]
+  /** `sheetRowsLeft`: in sheets that Solum has given up and could not clear. */
+  agents:(InboxAgent & InboxTasks & {sheet?:AgentSheet; sheetRowsLeft?:number})[]
 }
 export type ForestReport = Awaited<ReturnType<ForestAgent['doctor']>>
 /** `version` is null while the forest program is not installed. */
@@ -280,10 +284,18 @@ export const api = {
   /** Starts the programs that are installed, only to ask whether they are signed in. */
   inboxTunnels: () => request<{tunnels:TunnelCheck[]}>('inbox/tunnels','GET',undefined,undefined,ASKED),
   /** The token is in this answer only. */
-  addInboxAgent: (kind:InboxKind,name:string) => post<InboxState&{id:string;token:string}>('inbox/agents',{kind,name}),
+  addInboxAgent: (kind:InboxKind,name:string,way:'inbox'|'sheet'='inbox') => post<InboxState&{id:string;token?:string}>('inbox/agents',{kind,name,way}),
   renewInboxToken: (agent:string) => post<InboxState&{id:string;token:string}>('inbox/agents/'+id(agent)+'/token'),
   revokeInboxToken: (agent:string) => post<InboxState>('inbox/agents/'+id(agent)+'/revoke'),
   removeInboxAgent: (agent:string) => request<InboxState>('inbox/agents/'+id(agent),'DELETE'),
+  /** The Google Sheet of an agent. Without a link, the agent only stops using the inbox. The secret is in this answer only. */
+  chooseSheet: (agent:string,link?:string) => post<InboxState&{id:string;secret?:string}>('inbox/agents/'+id(agent)+'/sheet',{link}),
+  renewSheetSecret: (agent:string) => post<InboxState&{id:string;secret:string}>('inbox/agents/'+id(agent)+'/sheet/secret'),
+  /** On asks Google first. */
+  switchSheet: (agent:string,change:{enabled:boolean;webApp?:string}) => request<InboxState>('inbox/agents/'+id(agent)+'/sheet','PATCH',change),
+  leaveSheet: (agent:string) => request<InboxState>('inbox/agents/'+id(agent)+'/sheet','DELETE'),
+  lookIntoSheet: (agent:string) => post<InboxState>('inbox/agents/'+id(agent)+'/sheet/look'),
+  clearSheet: (agent:string) => post<InboxState&{cleared:number}>('inbox/agents/'+id(agent)+'/sheet/clear'),
   inboxTasks: (agent:string,before:number) => request<InboxTasks>('inbox/agents/'+id(agent)+'/tasks?before='+before),
   /** The same `key` again leaves one task. */
   postInboxTask: (agent:string,text:string,key:string) => post<InboxState>('inbox/agents/'+id(agent)+'/tasks',{text,key}),

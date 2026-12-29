@@ -81,7 +81,7 @@ export function SentView({ models, privacy, openSettings }: { models: Bootstrap[
 
   return <div className="usage-view">
     <header className="usage-toolbar"><div><h2>{t('What leaves your computer')}</h2>
-      <p>{t('Every request to a model, every call of your tools and every task that an agent picks up, written down right before it goes out. This list itself stays on this computer: Solum sends it nowhere, and agents that are connected through MCP cannot read it.')}</p></div>
+      <p>{t('Every request to a model, every call of your tools and every task for an agent, written down right before it goes out. This list itself stays on this computer: Solum sends it nowhere, and agents that are connected through MCP cannot read it.')}</p></div>
       <div className="usage-actions"><button className="btn" disabled={!!busy || !entries?.length} onClick={() => void save('json')}>{t('Export as JSON')}</button><button className="btn" disabled={!!busy || !entries?.length} onClick={() => void save('csv')}>{t('Export as CSV')}</button>
         <button className="btn danger" disabled={!!busy || !names.length} onClick={() => setAsking(true)}>{t('Delete the list')}</button></div></header>
     {asking && <div role="group" aria-label={t('Delete the list')} className="usage-panel"><p>{t('All of it goes, also what the filters hide. The numbers under Usage stay. What was sent cannot be taken back by this.')}</p>
