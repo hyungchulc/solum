@@ -312,14 +312,9 @@ const jsonLd = [
         </p>
       </div>
       <div class="company-card">
-        <form id="co-form" class="company-form" method="post" action="/api/company" data-endpoint="/api/company" data-turnstile={siteKey} data-msg={JSON.stringify({
-          sending: t.companies.form.sending,
-          sent: t.companies.form.sent,
-          invalid: t.companies.form.invalid,
-          verify: t.companies.form.verify,
-          limited: t.companies.form.limited,
-          error: t.companies.form.error,
-        })} novalidate>
+        <form id="co-form" class="company-form" method="post" action="/api/contact" data-form="contact" data-sitekey={siteKey} novalidate
+          data-msg-sent={t.companies.form.sent} data-msg-invalid={t.companies.form.invalid} data-msg-verify={t.companies.form.verify}
+          data-msg-limited={t.companies.form.limited} data-msg-error={t.companies.form.error} data-msg-sending={t.companies.form.sending}>
           <div class="row2">
             <div class="field">
               <label for="co-company">{t.companies.form.company}</label>
