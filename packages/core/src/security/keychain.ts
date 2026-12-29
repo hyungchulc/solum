@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
-import { chmodSync, closeSync, constants, fstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
@@ -26,6 +26,8 @@ const MAX_VALUE = 256 * 1024;
 const NONCE = 12, TAG = 16;
 const SEALED = /^(.+)\.([0-9a-f]{16})\.sealed$/, SEALED_BY = /^v3:([0-9a-f]{16}):([A-Za-z0-9+/]{43}=)$/;
 const LOCK = ".lock";
+/** An entry of the index has a time and a path. */
+const MAX_ENTRY = 64 * 1024;
 const ACCOUNT = /^[a-z0-9]{24}-[A-Za-z0-9_.-]+$/;
 
 function runSecurity(args: string[], input?: string): { status: number; stdout: string; stderr: string } {
@@ -59,6 +61,22 @@ function physicalPath(workspaceDir: string): string {
   }
 }
 
+const isMine = (uid: bigint) => !process.getuid || uid === BigInt(process.getuid());
+
+/** Whatever lies there now, no more is read than Solum could have written, no link is followed and nothing is waited for. */
+function readOwn(path: string, min: number, max: number): Buffer {
+  const file = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  try {
+    const found = fstatSync(file);
+    if (!found.isFile() || found.size < min || found.size > max) throw badItem();
+    const bytes = Buffer.alloc(found.size);
+    for (let at = 0, read; at < bytes.length; at += read) if (!(read = readSync(file, bytes, at, bytes.length - at, at))) throw badItem();
+    return bytes;
+  } finally {
+    closeSync(file);
+  }
+}
+
 function scopeOf(workspaceDir: string, folder: string): string {
   return createHash("sha256").update(physicalPath(workspaceDir)).digest("hex").slice(0, 24) + "-" + folder;
 }
@@ -78,6 +96,7 @@ interface JournalItem { createdAt: number; keychain: string }
 
 const badItem = () => new Error("The item in the macOS keychain is not one that Solum saved.");
 const indexError = () => new Error("The keychain index cannot be read.");
+const movedError = () => new Error("The folder with the list of saved passwords was replaced in the middle of a change. Try again.");
 
 /**
  * Generic-password items in the user's default keychain, which Solum asks macOS once with `default-keychain -d user`
@@ -105,6 +124,8 @@ const indexError = () => new Error("The keychain index cannot be read.");
 export class KeychainVault implements SecretVault {
   private readonly scope: string;
   private path: string | undefined;
+  /** Which folders and which lock this change has, while it goes on. */
+  private held: string | undefined;
 
   constructor(
     private readonly workspaceDir: string,
@@ -141,6 +162,41 @@ export class KeychainVault implements SecretVault {
     return join(this.indexDir(), `${account}.json`);
   }
 
+  /**
+   * Which folders these are, by what they are and not by name; undefined when there is none yet. The way to the workspace can
+   * go through a link. In it, everything is a folder of its own that belongs to this user, so nobody is led elsewhere.
+   */
+  private folders(): string | undefined {
+    const found = [dirname(this.indexDir()), this.indexDir()].map((path) => {
+      let stat = lstatSync(path, { throwIfNoEntry: false, bigint: true });
+      if (!stat) return undefined;
+      if (!stat.isDirectory() || !isMine(stat.uid)) throw indexError();
+      if (stat.mode & 0o077n) {
+        chmodSync(path, 0o700);
+        stat = lstatSync(path, { bigint: true });
+        if (!stat.isDirectory() || stat.mode & 0o022n) throw indexError();
+      }
+      return `${stat.dev}:${stat.ino}`;
+    });
+    return found.includes(undefined) ? undefined : found.join(" ");
+  }
+
+  /** The same with the lock in there. It is only looked at: closing it here would end a lock that another vault of this process has on it. */
+  private place(): string | undefined {
+    const folders = this.folders(), lock = lstatSync(join(this.indexDir(), LOCK), { throwIfNoEntry: false, bigint: true });
+    if (!folders || !lock) return undefined;
+    if (!lock.isFile() || lock.nlink !== 1n || !isMine(lock.uid)) throw indexError();
+    return `${folders} ${lock.dev}:${lock.ino}`;
+  }
+
+  /**
+   * Before every step of a change. When the folder was moved away and another one is there now, for example by a restore, another
+   * Solum can be working in that one with a lock of its own. What it has is newer, so this change ends and leaves it alone.
+   */
+  private still() {
+    if (this.held === undefined || this.place() !== this.held) throw movedError();
+  }
+
   private parseEntry(text: string): JournalItem | undefined {
     try {
       const value = JSON.parse(text) as unknown;
@@ -155,25 +211,25 @@ export class KeychainVault implements SecretVault {
 
   /** The index entry of one item; undefined when it has none. A damaged entry fails closed instead of guessing where it was. */
   private readEntry(account: string): JournalItem | undefined {
-    let text: string;
+    if (!this.folders()) return undefined;
+    let text: Buffer | undefined;
     try {
-      text = readFileSync(this.entryFile(account), "utf8");
+      text = readOwn(this.entryFile(account), 0, MAX_ENTRY);
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
-      throw indexError();
     }
-    const item = this.parseEntry(text);
+    const item = text && this.parseEntry(text.toString("utf8"));
     if (item === undefined) throw indexError();
     return item;
   }
 
   private writeEntry(account: string, item: JournalItem) {
-    const directory = this.indexDir();
-    mkdirSync(directory, { recursive: true, mode: 0o700 });
-    const temporary = join(directory, `.${account}.${process.pid}.${randomBytes(4).toString("hex")}.new`);
+    this.still();
+    const temporary = join(this.indexDir(), `.${account}.${process.pid}.${randomBytes(4).toString("hex")}.new`);
     try {
       writeFileSync(temporary, JSON.stringify(item) + "\n", { mode: 0o600, flag: "w" });
       try { chmodSync(temporary, 0o600); } catch { /* Checked by the mode above where the drive has modes. */ }
+      this.still();
       renameSync(temporary, this.entryFile(account));
     } finally {
       rmSync(temporary, { force: true });
@@ -196,11 +252,12 @@ export class KeychainVault implements SecretVault {
 
   /** One that cannot be removed now stays for `tidy`, and is of no use without its key. */
   private drop(account: string, version: string) {
-    try { rmSync(this.sealedFile(account, version), { force: true }); } catch { /* See above. */ }
+    try { this.still(); rmSync(this.sealedFile(account, version), { force: true }); } catch { /* See above. */ }
   }
 
   /** Keeps a long value in a new file that only the answer of this opens. No other file is touched. */
   private seal(account: string, version: string, value: string): string {
+    this.still();
     const key = randomBytes(32), nonce = randomBytes(NONCE), cipher = createCipheriv("aes-256-gcm", key, nonce).setAAD(Buffer.from(`${account}.${version}`));
     try {
       // On the disk before the keychain names it.
@@ -215,25 +272,18 @@ export class KeychainVault implements SecretVault {
   private unseal(account: string, stored: string): string {
     const [, version, key] = SEALED_BY.exec(stored) ?? [];
     if (!version) throw badItem();
-    let file: number | undefined;
     try {
-      // Whatever lies there now, no more is read than Solum could have written, and nothing is waited for.
-      file = openSync(this.sealedFile(account, version), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
-      const found = fstatSync(file);
-      if (!found.isFile() || found.size < NONCE + TAG || found.size > NONCE + MAX_VALUE + TAG) throw badItem();
-      const sealed = Buffer.alloc(found.size);
-      for (let at = 0, read; at < sealed.length; at += read) if (!(read = readSync(file, sealed, at, sealed.length - at, at))) throw badItem();
+      const sealed = readOwn(this.sealedFile(account, version), NONCE + TAG, NONCE + MAX_VALUE + TAG);
       const cipher = createDecipheriv("aes-256-gcm", Buffer.from(key!, "base64"), sealed.subarray(0, NONCE), { authTagLength: TAG }).setAAD(Buffer.from(`${account}.${version}`)).setAuthTag(sealed.subarray(-TAG));
       return Buffer.concat([cipher.update(sealed.subarray(NONCE, -TAG)), cipher.final()]).toString("utf8");
     } catch {
       throw badItem();
-    } finally {
-      if (file !== undefined) closeSync(file);
     }
   }
 
   /** The items of this workspace and folder that have an index file. Other files are not looked at. */
   private listAccounts(): string[] {
+    if (!this.folders()) return [];
     return readdirSync(this.indexDir()).filter((name) => !name.startsWith(".") && name.endsWith(".json")).map((name) => name.slice(0, -5))
       .filter((account) => account.startsWith(this.scope + "-") && ACCOUNT.test(account));
   }
@@ -310,7 +360,11 @@ export class KeychainVault implements SecretVault {
     // Remember the item's keychain and name before writing it, so a crash before the database row is saved leaves it findable.
     this.writeEntry(account, { createdAt: this.now(), keychain });
     // When this gives no answer, the key can still have arrived. Then both files stay, and `tidy` sees which one counts.
-    const result = this.run(["-i"], lineOf(version ? this.seal(account, version, value) : encoded));
+    const line = lineOf(version ? this.seal(account, version, value) : encoded);
+    this.still();
+    const result = this.run(["-i"], line);
+    // The folder that is here now may not say that this item exists, so nobody is told that it is saved.
+    this.still();
     if (result.status !== 0 || this.read(account, keychain) !== value) {
       const now = version && this.inUse(account, keychain);
       if (version && now !== undefined && now !== version) this.drop(account, version);
@@ -324,27 +378,33 @@ export class KeychainVault implements SecretVault {
     this.alone(() => {
       const item = this.readEntry(account);
       if (!this.remove(account, item?.keychain ?? this.defaultKeychain())) throw new Error("The saved password could not be removed from the macOS keychain.");
-      if (item) this.forget(account);
+      if (item) this.forget(account, item);
     });
   }
 
   /** The item and the file that it names. */
   private remove(account: string, keychain: string): boolean {
     const version = this.versionsOf(account).length ? this.inUse(account, keychain) : undefined;
+    this.still();
     const { status } = this.run(["delete-generic-password", "-s", SERVICE, "-a", account, keychain]);
     if (status !== 0 && status !== 44) return false;
     if (version) this.drop(account, version);
     return true;
   }
 
-  /** The entry goes last, because it is what tells `tidy` about the other files. */
-  private forget(account: string) {
-    if (!this.versionsOf(account).length) rmSync(this.entryFile(account), { force: true });
+  /** The entry goes last, because it is what tells `tidy` about the other files. Only the one that was read, never a newer one. */
+  private forget(account: string, item: JournalItem) {
+    this.still();
+    if (this.versionsOf(account).length) return;
+    const now = this.readEntry(account);
+    this.still();
+    if (now?.createdAt === item.createdAt && now.keychain === item.keychain) rmSync(this.entryFile(account), { force: true });
   }
 
   /** Entries that a crash has left half written. */
   private dropTemporaries(cutoff: Date) {
     try {
+      if (!this.folders()) return;
       for (const name of readdirSync(this.indexDir())) {
         const path = join(this.indexDir(), name);
         if (name.startsWith(`.${this.scope}-`) && name.endsWith(".new") && this.isOlder(path, cutoff)) rmSync(path, { force: true });
@@ -355,14 +415,22 @@ export class KeychainVault implements SecretVault {
   /**
    * Runs one change alone, also next to another Solum on this workspace: an item, its entry and its file go together, and only
    * the entry says in which keychain the item is. As in `lockJob`, the lock is an open write transaction on a file of its own,
-   * which the system ends with the process, so a crash leaves none behind.
+   * which the system ends with the process, so a crash leaves none behind. It counts for the folder that it is in, see `still`.
    */
   private alone<T>(work: () => T): T {
-    const directory = this.indexDir();
-    mkdirSync(directory, { recursive: true, mode: 0o700 });
-    let lock: DatabaseSync;
+    const path = join(this.indexDir(), LOCK);
+    let place: string | undefined, lock: DatabaseSync;
+    this.folders();
+    mkdirSync(this.indexDir(), { recursive: true, mode: 0o700 });
     try {
-      lock = new DatabaseSync(join(directory, LOCK));
+      // Nothing is opened when something is there, whatever it is.
+      if (this.folders()) writeFileSync(path, "", { mode: 0o600, flag: "wx" });
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+    }
+    if (!(place = this.place())) throw movedError();
+    try {
+      lock = new DatabaseSync(path);
     } catch {
       throw indexError();
     }
@@ -370,10 +438,15 @@ export class KeychainVault implements SecretVault {
       try {
         lock.exec(`PRAGMA busy_timeout = ${this.waitMs}; BEGIN IMMEDIATE`);
       } catch {
+        if (this.place() !== place) throw movedError();
         throw new Error("The saved passwords are being changed by another Solum. Try again.");
       }
+      // It can have been replaced while this waited.
+      this.held = place;
+      this.still();
       return work();
     } finally {
+      this.held = undefined;
       lock.close();
     }
   }
@@ -411,7 +484,7 @@ export class KeychainVault implements SecretVault {
             if (typeof used === "string") for (const version of old) if (version !== used) this.drop(account, version);
           } else if (this.remove(account, item.keychain)) {
             for (const version of old) this.drop(account, version);
-            this.forget(account);
+            this.forget(account, item);
           }
         });
       } catch {

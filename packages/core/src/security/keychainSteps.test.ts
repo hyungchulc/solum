@@ -1,8 +1,9 @@
 import { spawn } from "node:child_process";
-import { mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, truncateSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, truncateSync, utimesSync, writeFileSync } from "node:fs";
 import { createCipheriv, randomBytes } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { KeychainVault, keychainAccount, type SecurityRun } from "./keychain.js";
 
@@ -214,6 +215,85 @@ describe("two at once", () => {
     vault().tidy(["token"], hourAgo);
     spy.mockRestore();
     expect([vault().get("a"), vault().get("b"), files(".json").length]).toEqual([NEW, NEW, 3]);
+  });
+});
+
+describe("the folder with the list", () => {
+  const unreadable = "index cannot be read", moved = "was replaced in the middle";
+  const other = () => new KeychainVault(workspace, FOLDER, run, Date.now, 0);
+
+  it("takes no lock that is a link, has another name too, or is no file, and touches neither the keychain nor what it leads to", () => {
+    vault().set("token", "old");
+    const lock = join(folder(), ".lock"), elsewhere = join(dir, "elsewhere.db");
+    const database = new DatabaseSync(elsewhere);
+    database.exec("CREATE TABLE theirs (a)"); database.close();
+    const had = readFileSync(elsewhere);
+    for (const put of [() => symlinkSync(elsewhere, lock), () => symlinkSync(join(dir, "nowhere"), lock), () => linkSync(elsewhere, lock), () => mkdirSync(lock)]) {
+      rmSync(lock, { recursive: true });
+      put();
+      const seen: string[] = [];
+      hook = (command) => { seen.push(command); };
+      for (const change of [() => vault().set("token", "new"), () => vault().delete("token")]) expect(change).toThrow(unreadable);
+      vault().tidy([], LATER);
+      hook = undefined;
+      expect([seen, vault().get("token"), readFileSync(elsewhere).equals(had), existsSync(join(dir, "nowhere"))]).toEqual([[], "old", true, false]);
+    }
+  });
+
+  it("is a folder of its own, which only its owner opens, though the way to the workspace can be a link", () => {
+    vault().set("token", OLD);
+    for (const path of [folder(), join(workspace, ".solum-keychain")]) {
+      chmodSync(path, 0o755);
+      vault().set("token", OLD);
+      expect(statSync(path).mode & 0o777).toBe(0o700);
+      renameSync(path, join(dir, "real")); symlinkSync(join(dir, "real"), path);
+      const had = files();
+      for (const use of [() => vault().get("token"), () => vault().set("token", "new"), () => vault().delete("token")]) expect(use).toThrow(unreadable);
+      vault().tidy([], LATER);
+      expect([files(), items.size]).toEqual([had, 1]);
+      rmSync(path); renameSync(join(dir, "real"), path);
+    }
+    symlinkSync(workspace, join(dir, "alias"));
+    const alias = new KeychainVault(join(dir, "alias"), FOLDER, run, Date.now, 0);
+    expect(alias.get("token")).toBe(OLD);
+    once("add", false, () => expect(() => other().delete("token")).toThrow("another Solum"));
+    alias.set("token", NEW);
+    expect([vault().get("token"), items.size, sealed().length]).toEqual([NEW, 1, 1]);
+  });
+
+  /** As a restore does: what was there goes aside, and another Solum goes on in the new one. */
+  const replace = (path: string, value: string) => () => { renameSync(path, path + "-before"); mkdirSync(workspace, { recursive: true }); vault().set("token", value); };
+
+  it("keeps what another Solum saved in a new one, when the one of a change was moved away", () => {
+    for (const where of [folder, () => join(workspace, ".solum-keychain"), () => workspace]) for (const value of [NEW, "short"]) {
+      const changes = [["delete", () => other().delete("token")], ["add", () => other().set("token", "mine ".repeat(900))], ["add", () => other().set("token", "mine")]] as const;
+      for (const [command, change] of changes) for (const [at, done] of [["find", true], [command, false], [command, true]] as const) {
+        rmSync(workspace, { recursive: true, force: true }); rmSync(where() + "-before", { recursive: true, force: true }); items.clear();
+        vault().set("token", OLD);
+        once(at, done, replace(where(), value));
+        expect(change).toThrow(moved);
+        // Between the last look and the keychain itself, nobody can look again. Then the item can be gone, but never the entry.
+        expect([files(".json").length, sealed().length]).toEqual([1, Number(value === NEW)]);
+        if (done) expect(vault().get("token")).toBe(value);
+        vault().tidy([], LATER);
+        expect([files(), items.size]).toEqual([[], 0]);
+      }
+    }
+  });
+
+  it("is not used when it was replaced while a change waited for it", async () => {
+    vault().set("token", "old");
+    const holder = spawn(process.execPath, ["--no-warnings", "-e", `
+      const [path, folder] = process.argv.slice(1), fs = require("node:fs"), lock = new (require("node:sqlite").DatabaseSync)(path);
+      lock.exec("BEGIN IMMEDIATE"); console.log("held");
+      setTimeout(() => { fs.renameSync(folder, folder + "-before"); fs.mkdirSync(folder, { mode: 0o700 }); process.exit(); }, 400);`, join(folder(), ".lock"), folder()], { stdio: ["ignore", "pipe", "inherit"] });
+    const ended = new Promise((resolve) => holder.on("close", resolve));
+    await new Promise((resolve) => holder.stdout.once("data", resolve));
+    expect(() => vault().set("token", "new")).toThrow(moved);
+    await ended;
+    expect([files(), [...items.values()]]).toEqual([[], ["v1:old"]]);
+    vault().set("token", "new");
+    expect(vault().get("token")).toBe("new");
   });
 });
 
