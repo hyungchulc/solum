@@ -190,7 +190,7 @@ export function PermissionCenter({ data, refresh }: Pick<ViewProps, 'data' | 're
     setNotices(nativeNotices.enabled()); setFailed(problems)
     if (ids.length) {
       // Without an answer, only a look can say what was taken back.
-      const result = await api.takeBack(ids).catch((failure: unknown) => { void look(); throw failure })
+      const result = await api.takeBackPermissions(ids).catch((failure: unknown) => { void look(); throw failure })
       newest.current++
       setFound(result); setProblem('')
       for (const { id, error, text } of result.failed) problems.push(`${nameOf(wanted.find(item => item.id === id)!)}: ${errorText(error, text, locale)}`)

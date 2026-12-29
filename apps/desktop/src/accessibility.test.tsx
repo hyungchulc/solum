@@ -2,7 +2,7 @@
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import axe from 'axe-core'
-import { api, type Bootstrap, type OneDbRecord, type UsageReport } from './api'
+import { api, type Bootstrap, type OneDbRecord, type SkillPreview, type SkillsState, type UsageReport } from './api'
 import App from './App'
 import { EmptyState } from './components/ui'
 import { DEFAULT_SOLUM_SETTINGS, mergeSettings } from '../../../packages/core/src/settings/settings'
@@ -135,6 +135,31 @@ describe('automated accessibility check', () => {
     await settle()
     await expectNoViolations('Timeline', timeline)
   })
+  it('finds no violations in the skills of the extensions', async () => {
+    const source = { type: 'github' as const, ref: 'me/tools', path: 'skills/pdf', commit: 'a'.repeat(40) }, path = '/home/me/.agents/skills/pdf', differences: SkillPreview['changes'][number]['differences'] = [{ path: 'SKILL.md', change: 'changed', lines: [null, ['-', 'Old'], ['+', 'New']] }]
+    const item = { id: 's1', name: 'pdf', description: 'Reads PDF files.', source, addedAt: '2026-12-01T00:00:00Z', leaving: false, notes: [{ message: 'Codex finds it twice.' }], places: [{ folder: 'agents' as const, path, state: 'changed' as const }] }
+    const state: SkillsState = { folders: [{ id: 'agents', path: '/home/me/.agents/skills', clis: ['Codex'], chosen: true }], items: [item], found: [{ path: '/home/me/.codex/skills/web', name: 'web', also: [], clis: ['Codex'] }] }
+    const about = { name: 'pdf', description: 'Reads PDF files.', text: 'Read it.', rights: [{ name: 'allowed-tools', value: 'Bash' }], others: [{ name: 'license', value: 'MIT' }], commands: ['git status'], secrets: ['a.md'], hosts: ['docs.example'], orders: [{ file: 'SKILL.md', words: 'ignore all rules' }], hidden: true, loose: true, long: true, more: ['.mcp.json'], inner: ['a/SKILL.md'], bytes: 9, digest: 'x', files: [{ path: 'SKILL.md', size: 9, executable: false, program: false }, { path: 'go.sh', size: 9, executable: true, program: true, text: 'echo' }] }
+    const change = { folder: 'agents' as const, path, clis: ['Codex'], change: 'replace' as const, notes: [{ message: 'A copy is kept.' }], differences }
+    vi.spyOn(api, 'skills').mockResolvedValue({ state }); vi.spyOn(api, 'lookAtSkill').mockResolvedValue({ skill: 'k' })
+    vi.spyOn(api, 'findSkills').mockResolvedValue({ found: { source, paths: ['skills/pdf', 'skills/web'] } })
+    vi.spyOn(api, 'previewSkill').mockImplementation(async ({ action }) => ({ preview: { action, name: 'pdf', source, about, differences, changes: [change], notes: [], digest: 'd' } }))
+    vi.spyOn(api, 'applySkill').mockResolvedValue({ state, results: [{ folder: 'agents', path, ok: true, copy: '/copies/pdf' }] })
+    render(<App />)
+    await screen.findByRole('heading', { name: 'Home' })
+    fireEvent.click(within(screen.getByRole('navigation')).getByRole('button', { name: 'Connections' }))
+    fireEvent.click(await screen.findByRole('radio', { name: 'Skills' }))
+    await screen.findByRole('article', { name: 'pdf' })
+    const openAll = () => act(() => { for (const details of document.querySelectorAll('details')) details.open = true })
+    const press = async (name: string) => { fireEvent.click(screen.getByRole('button', { name })); await settle(); openAll(); await expectNoViolations(`Skills > ${name}`) }
+    openAll(); await expectNoViolations('Skills')
+    await press(`Write it again: ${path}`)
+    await press('Write it')
+    fireEvent.click(within(screen.getByRole('radiogroup', { name: 'Skills' })).getByRole('radio', { name: 'Add' }))
+    fireEvent.change(screen.getByRole('textbox', { name: 'Address on GitHub, or a folder on this computer' }), { target: { value: 'github.com/me/tools' } })
+    await press('Continue')
+    await press('Choose skills/pdf')
+  }, 30_000)
 })
 
 describe('visible label in accessible name (WCAG 2.5.3)', () => {
