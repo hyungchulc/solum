@@ -201,24 +201,23 @@ async function runCli(id: string, provider: CliProvider, request: ModelRequest, 
   const path = await findExecutable(id);
   if (!path) throw told(ModelError, "The {command} command was not found on PATH.", { command: id });
   const cwd = await mkdtemp(join(tmpdir(), "solum-model-"));
-  let limits: LimitReading[] | undefined;
+  let limits: LimitReading[] | undefined, began = new Date(), stdout = "";
   try {
     if (provider.systemFile) await writeFile(join(cwd, SYSTEM_FILE), request.system);
     check();
-    const began = new Date();
-    const { code, stdout, stderr } = await new Promise<{ code: number | null; stdout: string; stderr: string }>((resolve, reject) => {
+    began = new Date();
+    const { code, stderr } = await new Promise<{ code: number | null; stderr: string }>((resolve, reject) => {
       // After "exec" or "-p", because the last argument of Codex stands for its input.
       const base = request.web ? provider.web.args(provider.args) : provider.args;
       const args = request.effort ? base.toSpliced(1, 0, ...provider.effort(request.effort)) : base;
       const child = spawn(path, args, {
         cwd, signal, stdio: "pipe", windowsHide: true, env: { ...provider.env, ...process.env },
       });
-      let stdout = "";
       let stderr = "";
       child.stdout.setEncoding("utf8").on("data", (chunk: string) => { stdout += chunk; });
       child.stderr.setEncoding("utf8").on("data", (chunk: string) => { stderr = (stderr + chunk).slice(-2000); });
       child.on("error", (error) => reject(child.pid === undefined ? Object.assign(error, { unsent: true }) : error));
-      child.on("close", (code) => resolve({ code, stdout, stderr }));
+      child.on("close", (code) => resolve({ code, stderr }));
       // A command that exits before reading its input closes the pipe. Its exit code says why.
       child.stdin.on("error", () => {});
       child.stdin.end(provider.input(request));
@@ -226,20 +225,27 @@ async function runCli(id: string, provider: CliProvider, request: ModelRequest, 
     const events = eventsOf(stdout);
     limits = provider.limits(events, began, new Date());
     const said = limits.length ? { limits } : {};
-    const answer = provider.parse(stdout);
+    const hit = hitLimit(limits);
+    let answer: ModelAnswer | null = null;
+    try {
+      answer = provider.parse(stdout);
+    } catch (error) {
+      // What it reported about its limit counts, whatever its error says. Words that are about a limit too can say more, so they stay.
+      if (!hit || LIMIT_REPORT.test((error as Error).message)) throw error;
+    }
     if (code === 0 && answer?.text.trim()) {
       if (!request.web) return { ...answer, ...said };
       const used = events.flatMap(provider.web.words);
       if (used.includes(OTHER_TOOL)) throw told(ModelError, "It used something else than a search of the web, so its answer was thrown away.");
       return { ...answer, ...said, searched: [...new Set(used.filter((words) => typeof words === "string" && words.trim() !== "") as string[])] };
     }
-    // It can also stop at a limit without a word of its own about it.
-    const hit = !answer && hitLimit(limits);
     if (hit) throw withText(new ModelError(inEnglish(limitText(hit)), "limit"), limitText(hit));
     if (stderr.trim()) throw new ModelError(stderr.trim());
     throw code === 0 ? told(ModelError, "It returned no answer.") : told(ModelError, "It stopped with exit code {code}.", { code: String(code) });
   } catch (error) {
-    if (error instanceof ModelError && limits) error.limits = limits;
+    // One that was stopped can have reported a limit before. That it was stopped stays the reason.
+    limits ??= provider.limits(eventsOf(stdout), began, new Date());
+    if (error instanceof Error && limits.length) (error as ModelError).limits = limits;
     throw error;
   } finally {
     await rm(cwd, { recursive: true, force: true });
@@ -316,13 +322,14 @@ export async function askModel(
   } catch (error) {
     // Not the fault of the model.
     if (refused) throw refused.error;
-    if (timeout.aborted) throw told(ModelError, "{name} did not answer within {seconds} seconds.", { name, seconds: Math.round(timeoutMs / 1000) }, "timeout");
-    if (signal?.aborted) throw told(ModelError, "{name} was stopped.", { name }, "stopped");
+    const { limits } = error as ModelError;
+    if (timeout.aborted) throw Object.assign(told(ModelError, "{name} did not answer within {seconds} seconds.", { name, seconds: Math.round(timeoutMs / 1000) }, "timeout"), limits && { limits });
+    if (signal?.aborted) throw Object.assign(told(ModelError, "{name} was stopped.", { name }, "stopped"), limits && { limits });
     if (error instanceof ModelError) {
-      const isLimit = error.kind === "limit" || LIMIT_REPORT.test(error.message), hit = isLimit ? hitLimit(error.limits) : undefined;
+      const isLimit = error.kind === "limit" || LIMIT_REPORT.test(error.message), hit = isLimit ? hitLimit(limits) : undefined;
       // With a time that is known, in the words of Solum. Those of the program can hold offers to buy more.
       const failure = told(ModelError, "{name}: {reason}", { name, reason: hit?.resetsAt ? limitText(hit) : reasonOf(error) }, isLimit ? "limit" : "failed");
-      failure.limits = error.limits;
+      failure.limits = limits;
       throw failure;
     }
     const failure = cli ? told(ModelError, "{name} could not start: {reason}", { name, reason: (error as Error).message }) : told(ModelError, "Ollama is not running. Open it and try again.");

@@ -17,21 +17,26 @@ export interface LimitReading extends HitLimit {
   /** Of what the subscription includes, whoever used it. */
   usedPct?: number;
   reached: boolean;
+  /** Its window has started over before the program was done, so this says nothing about the one that runs now. */
+  over?: boolean;
 }
 
 type Json = Record<string, any>;
 
-/** No window is longer than a month. A time further away, or one that is over, is not a reset that Solum understands. */
-const FURTHEST_MS = 32 * 86_400_000;
-const resetTime = (ms: number, now: Date) => (ms > now.getTime() && ms < now.getTime() + FURTHEST_MS ? { resetsAt: new Date(ms).toISOString() } : {});
+const HOUR_MS = 3_600_000;
+/** No window is longer than a month, and one with a name resets within its length. The hour is for a clock that is not exact. */
+const furthest = (window?: LimitWindow) => (window ? WINDOW_MS[window] + HOUR_MS : 32 * 86_400_000);
+/** A time further away, or one that is over, is not a reset that Solum understands. */
+const resetTime = (ms: number, now: Date, window?: LimitWindow) => (ms > now.getTime() && ms < now.getTime() + furthest(window) ? { resetsAt: new Date(ms).toISOString() } : {});
 
-function claudeReading(window: LimitWindow, info: Json, now: Date): LimitReading {
-  const { utilization, resetsAt, status } = info;
+function claudeReading(window: LimitWindow, info: Json, now: Date): Partial<LimitReading> {
+  const { utilization, resetsAt, status } = info, left = resetsAt * 1000 - now.getTime();
   return {
-    window, reached: status === "rejected",
+    // Without a status it does not take back what an event before it said.
+    window, ...(typeof status === "string" && { reached: status === "rejected" }),
     // A part of 1, not of 100.
     ...(typeof utilization === "number" && utilization >= 0 && utilization <= 1 && { usedPct: Math.round(utilization * 100) }),
-    ...(Number.isInteger(resetsAt) && resetTime(resetsAt * 1000, now)),
+    ...(Number.isInteger(resetsAt) && { ...resetTime(resetsAt * 1000, now, window), ...(left <= 0 && left > -WINDOW_MS[window] && { over: true }) }),
   };
 }
 
@@ -40,7 +45,7 @@ const CLAUDE_NAMES: Record<string, LimitWindow> = { session: "five_hour", weekly
 /** Claude reports its windows in events of its own. The words of an error only name the window, for when the event is missing. */
 export function claudeLimits(events: Json[], now: Date): LimitReading[] {
   const found = new Map<LimitWindow, LimitReading>();
-  const add = (reading: LimitReading) => found.set(reading.window!, { ...found.get(reading.window!), ...reading });
+  const add = (reading: Partial<LimitReading>) => found.set(reading.window!, { reached: false, ...found.get(reading.window!), ...(reading.resetsAt && { over: undefined }), ...reading });
   for (const { type, rate_limit_info: info } of events) {
     if (type !== "rate_limit_event" || !info || typeof info !== "object") continue;
     for (const [window, part] of Object.entries((info as Json).unifiedWindows ?? {})) {
@@ -51,7 +56,10 @@ export function claudeLimits(events: Json[], now: Date): LimitReading[] {
   const failed = events.findLast(({ type }) => type === "result");
   const name = failed?.is_error === true && /\bhit your (session|weekly|opus|sonnet) limit\b/i.exec(String(failed.result))?.[1];
   if (name) add({ window: CLAUDE_NAMES[name.toLowerCase()]!, reached: true });
-  return [...found.values()];
+  const readings = [...found.values()], last = events.findLast(({ type }) => type === "rate_limit_event")?.rate_limit_info;
+  // A limit that Solum has no name for is one all the same, unless there was an answer after it.
+  const unnamed = last?.status === "rejected" && !isWindow(last.rateLimitType) && (!failed || failed.is_error === true) && !hitLimit(readings);
+  return unnamed ? [...readings, { reached: true }] : readings;
 }
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -64,13 +72,16 @@ export function codexLimits(events: Json[], began: Date, now: Date): LimitReadin
   if (events.some(({ type }) => type === "turn.completed")) return [];
   const message = String(events.findLast(({ type }) => type === "turn.failed")?.error?.message ?? events.findLast(({ type }) => type === "error")?.message);
   if (!/\bhit your usage limit\b/i.test(message)) return [];
-  const [, month, day, year, hour, minute, half] = /\btry again at (?:([A-Z][a-z]{2}) (\d{1,2})(?:st|nd|rd|th), (\d{4}) )?(\d{1,2}):(\d{2}) (AM|PM)\b/i.exec(message) ?? [];
+  const [, month, day, year, hour, minute, half] = /\btry again at (?:([A-Z][a-z]{2}) (\d{1,2})(?:st|nd|rd|th), (\d{4}) )?(\d{1,2}):(\d{2}) (AM|PM)(?:\.|$)/i.exec(message) ?? [];
   const at = { reached: true };
   if (!hour || +hour < 1 || +hour > 12 || +minute! > 59 || (month && !MONTHS.includes(month))) return [at];
   // Past midnight nobody can tell which day was meant.
   if (!month && began.toDateString() !== now.toDateString()) return [at];
+  const hours = (+hour % 12) + (half!.toUpperCase() === "PM" ? 12 : 0);
   const time = new Date(month ? +year! : now.getFullYear(), month ? MONTHS.indexOf(month) : now.getMonth(), month ? +day! : now.getDate(),
-    (+hour % 12) + (half!.toUpperCase() === "PM" ? 12 : 0), +minute!);
+    hours, +minute!);
+  // JavaScript turns February 31 into March 3, and an hour that the clocks skip into the next one. One that they repeat can be either.
+  if ((month && time.getDate() !== +day!) || time.getHours() !== hours || new Date(time.getTime() + HOUR_MS).getHours() === hours) return [at];
   return [{ ...at, ...resetTime(time.getTime(), now) }];
 }
 
@@ -128,7 +139,8 @@ export class LimitLog {
     const { sqlite } = this.db;
     this.db.transaction(() => {
       if (answered) sqlite.prepare("UPDATE model_limits SET reached = 0, used_pct = NULL WHERE model = ? AND reached = 1").run(model);
-      for (const { window = "", usedPct, reached, resetsAt } of readings) {
+      for (const { window = "", usedPct, reached, resetsAt, over } of readings) {
+        if (over) continue;
         const row = sqlite.prepare("SELECT resets_at, known_as FROM model_limits WHERE model = ? AND window = ?").get(model, window) as { resets_at: string | null; known_as: string | null } | undefined;
         // A report without a time does not take back the one that it gave before for the same window.
         const reset = resetsAt ?? (row?.resets_at && row.resets_at > now.toISOString() ? row.resets_at : null);

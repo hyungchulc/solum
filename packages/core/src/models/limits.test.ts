@@ -47,14 +47,33 @@ describe("what Claude reports", () => {
   });
 
   it("gives nothing for a form that it does not know", () => {
-    for (const info of [undefined, null, 5, "five_hour", [], {}, { rateLimitType: "overage", status: "rejected", resetsAt: seconds(inHours(2)) }, { rateLimitType: "one_year", utilization: 0.5 },
+    for (const info of [undefined, null, 5, "five_hour", [], {}, { rateLimitType: "overage", status: "allowed", resetsAt: seconds(inHours(2)) }, { rateLimitType: "one_year", utilization: 0.5 },
       { rateLimitType: "constructor", utilization: 0.5 }, { unifiedWindows: 7 }, { unifiedWindows: { five_hour: null, seven_day: "x", other: { utilization: 1 } } }]) {
       expect(claudeLimits([event(info)], noon), JSON.stringify(info)).toEqual([]);
     }
     for (const value of [52, -0.1, "0.5", null, {}]) expect(claudeLimits([event({ rateLimitType: "five_hour", utilization: value })], noon)).toEqual([{ window: "five_hour", reached: false }]);
-    for (const value of [seconds(inHours(-1)), inHours(2).getTime(), "soon", 1.5, null]) {
+    for (const value of [0, seconds(inHours(-6)), seconds(inHours(7)), seconds(inHours(24 * 365)), inHours(2).getTime(), "soon", 1.5, null]) {
       expect(claudeLimits([event({ rateLimitType: "five_hour", utilization: 0.5, resetsAt: value })], noon)).toEqual([{ window: "five_hour", usedPct: 50, reached: false }]);
     }
+  });
+
+  it("knows a limit without a name for it, unless there was an answer", () => {
+    const refused = event({ rateLimitType: "seven_day_new", status: "rejected", resetsAt: seconds(inHours(2)) });
+    expect(claudeLimits([refused], noon)).toEqual([{ reached: true }]);
+    expect(claudeLimits([refused, { type: "result", is_error: true, result: "Request rejected." }], noon)).toEqual([{ reached: true }]);
+    expect(claudeLimits([refused, { type: "result", is_error: false, result: "Hi" }], noon)).toEqual([]);
+    expect(claudeLimits([refused, event({ rateLimitType: "seven_day_new", status: "allowed" })], noon)).toEqual([]);
+  });
+
+  it("goes by the last word on each window, and marks one that has started over meanwhile", () => {
+    const five = (info: object) => event({ rateLimitType: "five_hour", ...info }), reached = five({ status: "rejected", resetsAt: seconds(inHours(2)) });
+    expect(claudeLimits([reached, five({ status: "allowed" })], noon)).toMatchObject([{ reached: false }]);
+    // An event about another window that only says how much of this one is used.
+    expect(claudeLimits([reached, event({ rateLimitType: "seven_day", status: "allowed", unifiedWindows: { five_hour: { utilization: 1 } } })], noon))
+      .toMatchObject([{ window: "five_hour", reached: true, usedPct: 100, resetsAt: inHours(2).toISOString() }, { window: "seven_day", reached: false }]);
+    const past = five({ status: "rejected", utilization: 1, resetsAt: seconds(inHours(-0.1)) });
+    expect(claudeLimits([past], noon)).toEqual([{ window: "five_hour", usedPct: 100, reached: true, over: true }]);
+    expect(claudeLimits([past, five({ status: "allowed", utilization: 0, resetsAt: seconds(inHours(4.9)) })], noon)).toEqual([{ window: "five_hour", usedPct: 0, reached: false, resetsAt: new Date(seconds(inHours(4.9)) * 1000).toISOString() }]);
   });
 
   it("takes only the name of the window from the words of an error", () => {
@@ -84,6 +103,36 @@ describe("what Codex reports", () => {
     for (const message of [undefined, null, 5, "Quota exceeded. Check your plan and billing details.", "Reconnecting... 1/5"]) expect(failed(message)).toEqual([]);
     expect(codexLimits([{ type: "error", message: "You've hit your usage limit. Try again at 3:45 PM." }, { type: "turn.completed" }], noon, noon)).toEqual([]);
     expect(codexLimits([{ type: "turn.failed" }, { type: "error" }], noon, noon)).toEqual([]);
+  });
+});
+
+describe("a time that Codex cannot have meant", () => {
+  const at = (when: string, now: Date) => codexLimits([{ type: "turn.failed", error: { message: `You've hit your usage limit. Try again at ${when}.` } }], now, now);
+  const feb = new Date(2030, 1, 20, 12), leap = new Date(2028, 1, 20, 12);
+
+  it("gives no reset rather than another one", () => {
+    for (const when of ["Feb 31st, 2030 9:00 PM", "Feb 30th, 2030 9:00 PM", "Feb 29th, 2030 9:00 PM", "Feb 0th, 2030 9:00 PM", "Mar 32nd, 2030 9:00 AM", "Mar 99th, 2030 9:00 PM", "13 3rd, 2030 9:00 PM", "Xxx 3rd, 2030 9:00 PM",
+      "Feb 21st, 2030 0:00 PM", "Feb 21st, 2030 0:30 AM", "Feb 21st, 2030 13:00 PM", "Feb 21st, 2030 13:00 AM", "Feb 21st, 2030 24:00 AM", "Feb 21st, 2030 24:00", "Feb 21st, 2030 9:60 PM", "Feb 21st, 2030 9:5 PM", "Feb 21st, 2030 21:00",
+      "Feb 21st, 30 9:00 PM", "Feb 21st, 0030 9:00 PM", "Feb 19th, 2030 9:00 PM", "Apr 19th, 2030 9:00 PM", "Feb 21st, 2030 9:00 PM UTC", "0:00 PM", "13:00 PM", "24:00 AM", "9:60 PM", "9:00 PM (UTC)", "9:00 PM tomorrow"]) {
+      expect(at(when, feb), when).toEqual([{ reached: true }]);
+    }
+    expect(at("Apr 31st, 2030 9:00 PM", new Date(2030, 3, 20))).toEqual([{ reached: true }]);
+    expect(at("Feb 28th, 2030 9:00 PM", feb)).toEqual([{ reached: true, resetsAt: new Date(2030, 1, 28, 21).toISOString() }]);
+    expect(at("Feb 29th, 2028 12:00 AM", leap)).toEqual([{ reached: true, resetsAt: new Date(2028, 1, 29).toISOString() }]);
+    expect(at("12:59 PM", feb)).toEqual([{ reached: true, resetsAt: new Date(2030, 1, 20, 12, 59).toISOString() }]);
+  });
+
+  it("knows the hours that the clocks skip and repeat", () => {
+    vi.stubEnv("TZ", "America/New_York");
+    const spring = new Date("2030-03-10T04:00:00Z"), autumn = new Date("2030-11-03T04:30:00Z");
+    expect(new Date(2030, 2, 10, 2, 30).getHours()).toBe(3);
+    for (const when of ["Mar 10th, 2030 2:30 AM", "Mar 10th, 2030 2:00 AM"]) expect(at(when, spring), when).toEqual([{ reached: true }]);
+    expect(at("2:30 AM", new Date("2030-03-10T06:00:00Z"))).toEqual([{ reached: true }]);
+    expect(at("Mar 10th, 2030 3:00 AM", spring)).toEqual([{ reached: true, resetsAt: "2030-03-10T07:00:00.000Z" }]);
+    expect(at("Mar 10th, 2030 1:59 AM", spring)).toEqual([{ reached: true, resetsAt: "2030-03-10T06:59:00.000Z" }]);
+    for (const when of ["1:00 AM", "1:30 AM"]) expect(at(when, autumn), when).toEqual([{ reached: true }]);
+    expect(at("2:00 AM", autumn)).toEqual([{ reached: true, resetsAt: "2030-11-03T07:00:00.000Z" }]);
+    expect(at("12:45 AM", autumn)).toEqual([{ reached: true, resetsAt: "2030-11-03T04:45:00.000Z" }]);
   });
 });
 
@@ -151,6 +200,74 @@ it("passes nothing to a program that could agree to paid use, and nothing but th
   expect(called("codex")).toEqual({ args: codex("disabled"), input: `Rules.\n\n${request.prompt}` });
   await askModel("codex", { ...request, web: true, effort: "low" });
   expect(called("codex").args).toEqual(codex("live").toSpliced(1, 0, "-c", 'model_reasoning_effort="low"'));
+});
+
+describe("a limit that only the event tells", () => {
+  const reset = soon(2), reached = event({ status: "rejected", resetsAt: seconds(reset), rateLimitType: "five_hour" });
+  const refused = (result: string) => ({ type: "result", is_error: true, result });
+  const hit = { window: "five_hour", resetsAt: reset.toISOString() };
+  /** Notes each start. */
+  const counting = (command: string, lines: object[], exit = 0, then = "") => {
+    install(command, lines, exit);
+    const path = join(dir, command);
+    writeFileSync(path, `${readFileSync(path, "utf8")}\nfs.appendFileSync(${JSON.stringify(join(dir, `${command}.starts`))}, "x");${then}`);
+  };
+  const starts = (command: string) => (existsSync(join(dir, `${command}.starts`)) ? readFileSync(join(dir, `${command}.starts`), "utf8").length : 0);
+  beforeEach(() => updateSettings(db, { models: { providerPriority: ["claude", "codex"], autoFallbackOnRateLimit: false } }));
+
+  it("starts no other provider when the user wants none, whatever the words, the order and the exit code are", async () => {
+    counting("codex", codexOk);
+    let calls = 0;
+    const plain = refused("Request rejected.");
+    for (const [exit, ...lines] of [[0, reached, plain], [1, reached, plain], [0, plain, reached], [1, plain, reached], [1, reached, refused("")], [1, reached, refused("API Error: 500")]] as [number, ...object[]][]) {
+      counting("claude", lines, exit);
+      const name = JSON.stringify([exit, ...lines]);
+      await expect(chat(), name).rejects.toMatchObject({ kind: "limit", message: expect.stringMatching(/^Claude: Its 5-hour limit is used up\. It resets on/), limits: [{ ...hit, reached: true }] });
+      expect(new UsageLog(db).list(1), name).toMatchObject([{ model: "claude", status: "limit", limit: hit }]);
+      expect(new LimitLog(db).list(), name).toMatchObject([{ model: "claude", ...hit, reached: true }]);
+      expect(starts("claude"), name).toBe(++calls);
+    }
+    expect(starts("codex")).toBe(0);
+  });
+
+  it("does the same for one without a name, without a result or with an answer that failed, and goes on only with the user's yes", async () => {
+    counting("codex", codexOk);
+    for (const lines of [[event({ status: "rejected", rateLimitType: "seven_day_new" }), refused("Request rejected.")], [reached], [reached, ok("Half an answer")], [reached, ok(" ")]]) {
+      counting("claude", lines, 1);
+      await expect(chat(), JSON.stringify(lines)).rejects.toMatchObject({ kind: "limit" });
+    }
+    expect(starts("codex")).toBe(0);
+    updateSettings(db, { models: { autoFallbackOnRateLimit: true } });
+    counting("claude", [reached, refused("Request rejected.")], 1);
+    new UsageLog(db).record({ at: new Date().toISOString(), model: "claude", task: "chat", reason: "", status: "ok", inputTokens: 0, cachedInputTokens: 0, outputTokens: 0, usageSource: "unknown", durationMs: 0 });
+    expect((await chat()).routing!.skipped).toMatchObject([{ model: "claude", limit: hit }]);
+    expect(starts("codex")).toBe(1);
+  });
+
+  it("keeps an answer that came all the same, and another failure what it is", async () => {
+    counting("codex", codexOk);
+    for (const lines of [[reached, ok()], [ok(), reached]]) {
+      counting("claude", lines);
+      expect(await chat()).toMatchObject({ reply: "From Claude", modelUsed: "claude", routing: { skipped: [] } });
+      expect(new UsageLog(db).list(1)).toMatchObject([{ status: "ok" }]);
+    }
+    expect(starts("codex")).toBe(0);
+    counting("claude", [event({ status: "allowed_warning", resetsAt: seconds(reset), rateLimitType: "five_hour", utilization: 0.99 }), refused("Request rejected.")], 1);
+    await expect(askModel("claude", { system: "", prompt: "Hi" })).rejects.toMatchObject({ kind: "failed", message: "Claude: Request rejected." });
+  });
+
+  it("keeps what was said about a limit before the program had to be stopped", async () => {
+    counting("codex", codexOk);
+    counting("claude", [reached], 0, "setInterval(() => {}, 1000);");
+    const waiting = (options: object) => answerChat(db, { message: "Hi", modelId: "auto", contextSnippets: [], recordStats: { total: 0, tasks: 0, projects: 0, events: 0 } }, options);
+    // Two at once.
+    await Promise.all([
+      expect(waiting({ timeoutMs: 2000 })).rejects.toMatchObject({ kind: "timeout", limits: [{ ...hit, reached: true }] }),
+      expect(waiting({ signal: AbortSignal.timeout(2000) })).rejects.toMatchObject({ kind: "stopped", limits: [{ ...hit, reached: true }] }),
+    ]);
+    expect(new LimitLog(db).list()).toMatchObject([{ model: "claude", ...hit, reached: true }]);
+    expect(starts("codex")).toBe(0);
+  });
 });
 
 describe("Auto at a limit", () => {
@@ -226,6 +343,22 @@ describe("LimitLog", () => {
     new LimitLog(db).save("codex", [], { answered: true, now: inHours(2) });
     expect(list(inHours(2))).toEqual([expect.objectContaining({ model: "claude", reached: false, over: false })]);
     expect(list(inHours(2))[0]).not.toHaveProperty("usedPct");
+  });
+
+  it("takes nothing about the window that runs now from a call that began in the one before", async () => {
+    const hub = new MemoryHub(dir);
+    await hub.init();
+    const read = (utilization: number, resets: Date, now: Date, status = "allowed") => claudeLimits([event({ rateLimitType: "five_hour", status, utilization, resetsAt: seconds(resets) })], now);
+    const reset = inHours(1), after = inHours(1.01), next = inHours(6);
+    // Alone, it says nothing about how much is used now.
+    save(read(0.95, reset, after), after);
+    expect(list(after)).toEqual([]);
+    // Of two calls at once, the one that began first ends last.
+    save(read(0.02, next, after), after);
+    save(read(0.95, reset, after), after);
+    save(read(1, reset, after, "rejected"), after, false);
+    expect(list(after)).toMatchObject([{ usedPct: 2, reached: false, resetsAt: next.toISOString() }]);
+    expect((await new Notices(db, hub).list(after)).notices).toEqual([]);
   });
 
   it("hints at room only shortly before the reset and by a fresh value", () => {
