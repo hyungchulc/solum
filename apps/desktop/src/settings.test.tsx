@@ -358,7 +358,7 @@ describe('Settings window integration',()=>{
     expect(add).not.toHaveBeenCalled();expect(forest).not.toHaveBeenCalled()
     const folder=within(disclosure).getByRole('textbox',{name:'Plugin folder'})
     fireEvent.change(folder,{target:{value:'/synthetic/plugin'}})
-    fireEvent.click(within(disclosure).getByRole('button',{name:'Add',exact:true}))
+    fireEvent.click(within(disclosure).getByRole('button',{name:/^Add$/}))
     expect(within(disclosure).getByRole('group',{name:'Run this plugin?'})).toBeTruthy();expect(add).not.toHaveBeenCalled()
     fireEvent.click(within(disclosure).getByRole('button',{name:'Cancel'}));expect(add).not.toHaveBeenCalled()
   })
