@@ -46,6 +46,7 @@ import { bringChats, bringNotes, previewChatImport, previewNotes, requireWorkspa
 import { answerAsk, clearAsk, listAsks } from "./agentChanges.js";
 import { listPermissions, notePermissions, permissionLog, takeBack } from "./permissions.js";
 import { listPages, readPage, requireInstance, savePage } from "./memoryPages.js";
+import { declineForestRead, disableForestRead, enableForestRead, forestGrantStatus, grantForestRead, reopenForestRead, revokeAllForestReads, revokeForestRead } from "./forestGrants.js";
 import { timelineLines, timelineWindow } from "./timeline.js";
 import {
   asObject, InputError, MEMORY_LAYERS, optBoolean, optCount, optDate, optEnum, optString, optStrings,
@@ -2324,6 +2325,15 @@ const ROUTES: Route[] = [
   route("GET", "/api/recovery", readRecovery),
   route("PUT", "/api/recovery/safe-mode", changeSafeMode),
   route("DELETE", "/api/recovery/crashes", clearRecoveryLog),
+  // Per-agent Memory Forest read permission (#524): the user's yes, switch, revoke and the answer to a request.
+  route("GET", "/api/forest-grants", ({ ctx }) => forestGrantStatus(ctx)),
+  route("PUT", "/api/forest-grants/:agentId", grantForestRead),
+  route("POST", "/api/forest-grants/revoke-all", revokeAllForestReads),
+  route("POST", "/api/forest-grants/:agentId/disable", disableForestRead),
+  route("POST", "/api/forest-grants/:agentId/enable", enableForestRead),
+  route("POST", "/api/forest-grants/:agentId/revoke", revokeForestRead),
+  route("POST", "/api/forest-grants/:agentId/decline", declineForestRead),
+  route("POST", "/api/forest-grants/:agentId/reopen", reopenForestRead),
 ];
 
 /**

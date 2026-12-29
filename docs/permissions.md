@@ -162,7 +162,8 @@ refused as before, and nobody is asked.
 
 A cloud agent (Pickle, Muse, a named MCP client or a local CLI agent) reads Memory Forest pages only after the user said
 yes to that agent. The store and the enforcement helper are `packages/core/src/memory/forestGrants.ts`
-(`ForestReadGrants`); the MCP wiring and the screen come in following slices.
+(`ForestReadGrants`); the daemon serves them at `/api/forest-grants` (below), and the MCP wiring and the screen come
+in following slices.
 
 - **Default is closed.** A missing, switched-off (`disable`), revoked (`revoke`) or expired (`expiresAt`) grant allows
   nothing. `authorize` reads the database on every call — there is no cache — so a revoke refuses the very next read,
@@ -184,6 +185,15 @@ yes to that agent. The store and the enforcement helper are `packages/core/src/m
 - **Stays on this device.** `forest_read_grants` and `forest_read_prompts` are in neither the export nor sync
   (`LEFT_TABLES`, `NOT_SYNCED`). A restore clears both (`clearRestoredForestGrants`), so the agent asks again. No page
   content is written to these tables or to a refusal reason.
+- **Daemon API** (`packages/daemon/src/forestGrants.ts`, routes in `app.ts`). `GET /api/forest-grants` lists every grant
+  and prompt. `PUT /api/forest-grants/:agentId` is the user's explicit yes for one agent with `{ scope, mode?,
+  expiresAt?, agentName? }` (a new yes replaces the earlier scope and clears the prompt; the name the agent gave when it
+  asked is kept when the yes does not name it). `POST /api/forest-grants/:agentId/disable` and `.../enable` switch a
+  grant off and back on; `.../revoke` revokes it for good; `POST /api/forest-grants/revoke-all` revokes every grant and
+  says how many. `POST /api/forest-grants/:agentId/decline` answers no to a request (`reopen` clears a declined answer
+  so the agent can ask once more). A revoked or expired grant cannot be switched back on (409) and needs a new explicit
+  yes. Every change is a `settings_change` of the user in the audit log, naming the agent and scope, never page
+  content. The API changes the same rows that `ForestReadGrants` decides on, so a revoke refuses the next read at once.
 
 ## After a restore
 
