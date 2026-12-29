@@ -518,6 +518,31 @@ describe("a public address with Tailscale Funnel", () => {
     for (const pid of holders()) process.kill(Number(pid), "SIGKILL");
   });
 
+  it.skipIf(process.platform === "win32").each(["right before", "while"])("takes the port again itself when the only program that has it ends %s solumd closes", async (when) => {
+    await after(async (next) => {
+      await next.inboxServer.start(); const [first] = holders(); let closing!: Promise<void>;
+      if (when === "right before") { process.kill(Number(first), "SIGKILL"); closing = next.inboxServer.close(); }
+      // The one that comes after it gets no answer either, so that there is time in between.
+      else { process.kill(Number(first), "SIGSTOP"); closing = next.inboxServer.close(); await new Promise((resolve) => setTimeout(resolve, 100)); process.kill(Number(first), "SIGKILL"); }
+      // Nobody can have it in the moment of that end. From then on it is solumd, and then the next keeper.
+      await vi.waitFor(async () => expect(await knock(port)).toBe(401), 700);
+      const watched = grab(soon(3_000)); await closing; expect(await watched).toEqual(["EADDRINUSE"]); expect(next.inboxServer.mustStay).toBe(false);
+      expect(await knock(port)).toBe(401); expect(holders()).toHaveLength(1); expect(holders()).not.toEqual([first]); expect(next.inbox.keptPorts()).toHaveLength(1);
+      for (const pid of holders()) process.kill(Number(pid), "SIGKILL");
+    });
+  });
+
+  it.skipIf(process.platform === "win32")("does not say that a port is kept which another program has taken in that moment", async () => {
+    await after(async (next) => {
+      await next.inboxServer.start(); const [first] = holders(), { secret } = next.inbox.keptPorts()[0]!; const other = net.createServer((socket) => socket.destroy());
+      const listen = vi.spyOn(next.inboxServer as unknown as { bind(server: unknown, port: number): Promise<void> }, "bind").mockImplementation(async () => { await vi.waitFor(() => new Promise<void>((resolve, reject) => other.once("error", reject).listen(port, "127.0.0.1", resolve))); throw new Error("EADDRINUSE"); });
+      process.kill(Number(first), "SIGKILL"); await next.inboxServer.close(); listen.mockRestore();
+      // solumd cannot keep what somebody else has. What it knows about it stays, and the next one says so.
+      expect(next.inbox.keptPorts()).toEqual([{ port, secret }]); expect(next.inboxServer.status()).toMatchObject({ open: false, problem: { text: { key: "Another program has port {port} now, and a public address may still lead there. Switch that address off." } } }); expect(holders()).toEqual([]);
+      await new Promise((resolve) => other.close(resolve));
+    });
+  });
+
   it.skipIf(process.platform === "win32")("has the port kept for an address that is saved while the inbox is closed", async () => {
     await ok("PATCH", "", { port }); const { token } = ctx.inbox.add("other", "Mine");
     await withoutKeepers(async () => {

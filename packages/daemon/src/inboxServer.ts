@@ -112,6 +112,8 @@ export class InboxServer {
   private stuck = false;
   private refused = 0;
   private last: Promise<unknown> = Promise.resolve();
+  /** The ports that solumd takes again while it closes, because their keeper has just ended. */
+  private mending: Promise<void> = Promise.resolve();
   private readonly strangers = new Brake(INBOX_SERVER_LIMITS.wrong);
   private readonly agents = new Map<string, Brake>();
   /** The only value that the check of now sends, good once. */
@@ -233,11 +235,13 @@ export class InboxServer {
     await this.last;
     this.stuck = mayLead();
     stop();
+    await this.mending;
     await this.giveBack();
     // solumd ends now. What is still kept is with its keepers from here on, on the same sockets, so nothing is free in between. Without a
     // keeper it goes on refusing everybody there itself, and does not end before there is one or nothing public leads there.
     for (let wait = 200; !await this.keep() || !await this.confirmed(); wait = Math.min(wait * 2, 5_000)) {
       await new Promise((resolve) => setTimeout(resolve, wait));
+      await this.mending;
       await this.giveBack();
     }
     for (const keeper of this.keepers.splice(0)) keeper.leave();
@@ -267,18 +271,19 @@ export class InboxServer {
   /** When a keeper ends although nobody has asked it to, its port gets another one at once. */
   private watched(keeper: PortKeeper) {
     keeper.lost = () => {
-      if (this.closed) return;
+      if (this.closed && !this.stuck) return;
       const server = keeper.attached && [this.server, ...this.old.map((one) => one.server)].find((one) => one && this.ports.get(one) === keeper.port);
       // Nobody listens there now, so this comes before everything that waits.
       const back = server ? this.bind(server, keeper.port).then(() => true, () => false) : Promise.resolve(true);
-      void this.oneByOne(async () => {
-        if (!await back && server) {
-          this.lost.push({ port: keeper.port, secret: keeper.secret });
-          if (this.server === server) this.server = undefined; else this.old.splice(this.old.findIndex((one) => one.server === server) >>> 0, 1);
-          this.shut(server);
-        }
-        await this.keep();
-      });
+      const settle = async () => {
+        if (await back || !server) return;
+        this.lost.push({ port: keeper.port, secret: keeper.secret });
+        if (this.server === server) this.server = undefined; else this.old.splice(this.old.findIndex((one) => one.server === server) >>> 0, 1);
+        this.shut(server);
+      };
+      // While it closes, `close` waits for this and then starts another keeper itself.
+      if (this.closed) this.mending = this.mending.then(settle);
+      else void this.oneByOne(async () => { await settle(); await this.keep(); });
     };
   }
 

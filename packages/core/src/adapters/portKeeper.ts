@@ -241,7 +241,7 @@ export class PortKeeper {
 
   /**
    * Whether it still has the port at this moment. One that somebody has just ended can look alive for a while, because the news of that is
-   * on its way. After a no it counts as gone.
+   * on its way. After a no it counts as gone, and `lost` is called as for any other end.
    */
   async confirm(ms = 2_000): Promise<boolean> {
     if (this.over || !await this.ready) return false;
@@ -253,8 +253,10 @@ export class PortKeeper {
       if (child!.connected) child!.send("still", (error) => { if (error) no(); }); else no();
     });
     if (!owner?.destroyed) owner?.resume();
-    if (said && !this.over) return true;
+    if (this.over) return false;
+    if (said) return true;
     this.over = true; owner?.destroy(); child?.kill("SIGKILL");
+    this.lost?.();
     return false;
   }
 
