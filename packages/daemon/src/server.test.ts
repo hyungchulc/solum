@@ -55,7 +55,7 @@ describe("server basics", () => {
     const data = await ok("GET", "/api/bootstrap");
     expect(Object.keys(data).sort()).toEqual([
       "activeMemorySystem", "agentServices", "audit", "budget", "captures", "channels", "dashboards", "databaseRights", "evaluatedDashboards",
-      "exclusionRules", "grokBotMcpConfig", "jobs", "memoryProposals", "memoryStatuses", "models", "nextRuns",
+      "exclusionRules", "externalAgents", "grokBotMcpConfig", "jobs", "memoryProposals", "memoryStatuses", "models", "nextRuns",
       "overlaps", "records", "repriseStatus", "runs", "savedViews", "schedulerTimeZone", "settings", "workspaceDir", "workspaceKey",
     ]);
     expect(data.records.length).toBeGreaterThan(0);
@@ -1563,5 +1563,38 @@ describe("external agent connections", () => {
     expect(check.ok).toBe(false);
     expect(check.error).toEqual(expect.any(String));
     expect(check.latencyMs).toBeGreaterThanOrEqual(0);
+  });
+
+  it("saves a connected MCP agent service, checks it again on request, and keeps the result in bootstrap", async () => {
+    const endpoint = `http://127.0.0.1:${ctx.port}/mcp`;
+    const { agent } = await ok("POST", "/api/agents/services", { name: " Solum itself ", endpoint });
+    expect(agent).toMatchObject({ name: "Solum itself", endpoint, check: null });
+    expect((await ok("GET", "/api/agents/services")).agents).toEqual([agent]);
+    expect((await ok("GET", "/api/bootstrap")).externalAgents).toEqual([agent]);
+    expect(ctx.db.listAudit()).toHaveLength(0);
+    // No password goes in, and one address is connected once.
+    for (const bad of [{ name: "x", endpoint: "http://user:secret@127.0.0.1/mcp" }, { name: "x", endpoint: "file:///etc/passwd" }, { name: "x" }, { endpoint }]) {
+      expect((await call("POST", "/api/agents/services", bad)).status).toBe(400);
+    }
+    expect((await call("POST", "/api/agents/services", { name: "Again", endpoint })).status).toBe(400);
+    const checked = (await ok("POST", `/api/agents/services/${agent.id}/check`)).agent;
+    expect(checked.check).toMatchObject({ ok: true, endpoint, protocolVersion: "2025-06-18", server: { name: "solum", version: "0.1.0" } });
+    expect(checked.check.checkedAt).toEqual(expect.any(String));
+    expect(checked.check.tools.map((tool: { name: string }) => tool.name)).toContain("memory_search");
+    expect((await ok("GET", "/api/bootstrap")).externalAgents[0].check.ok).toBe(true);
+    expect((await ok("PATCH", `/api/agents/services/${agent.id}`, { name: "My Solum" })).agent.name).toBe("My Solum");
+    expect((await call("PATCH", `/api/agents/services/${agent.id}`, {})).status).toBe(400);
+    expect((await call("POST", "/api/agents/services/missing/check")).status).toBe(404);
+    expect((await ok("DELETE", `/api/agents/services/${agent.id}`)).removed).toBe(true);
+    expect((await ok("GET", "/api/agents/services")).agents).toEqual([]);
+    expect((await call("DELETE", `/api/agents/services/${agent.id}`)).status).toBe(404);
+  });
+
+  it("keeps a failed check as the answer of that server rather than dropping the connection", async () => {
+    const { agent } = await ok("POST", "/api/agents/services", { name: "Away", endpoint: "http://127.0.0.1:1/mcp" });
+    const checked = (await ok("POST", `/api/agents/services/${agent.id}/check`)).agent;
+    expect(checked.check).toMatchObject({ ok: false, endpoint: "http://127.0.0.1:1/mcp" });
+    expect(checked.check.error).toEqual(expect.any(String));
+    expect((await ok("GET", "/api/agents/services")).agents).toHaveLength(1);
   });
 });

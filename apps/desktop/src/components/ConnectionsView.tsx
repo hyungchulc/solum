@@ -1,13 +1,13 @@
 import { useState, type FormEvent } from 'react'
 import { Monitor, Plug } from 'lucide-react'
-import { type Bootstrap, type McpServerCheck } from '../api'
+import { type Bootstrap, type ExternalAgentConnection, type McpServerCheck } from '../api'
 import { useApi } from '../workspace'
 import { useI18n } from '../i18n'
 import { errorText, said } from '../i18n/said'
 import { NOTE_TEXTS } from '../../../../packages/core/src/texts'
 import { ChannelCard } from './ChannelCard'
 import { RepriseImport } from './RepriseImport'
-import { CopyText, Disclosure, EmptyState, StatusPill, Toggle, errorMessage, useAction, type ViewProps } from './ui'
+import { CopyText, Disclosure, EmptyState, StatusPill, Toggle, errorMessage, stamp, useAction, type ViewProps } from './ui'
 
 function GrokConfig({config}:{config:Bootstrap['grokBotMcpConfig']}) {
   const {t} = useI18n()
@@ -64,25 +64,78 @@ function McpServerCheckCard({defaultUrl}:{defaultUrl:string}) {
       <button className="btn" disabled={busy||!url.trim()}>{t(busy?'Checking…':'Check connection')}</button>
     </form>
     {error && <p role="alert">{error}</p>}
-    {check && (check.ok ? <div role="status" className="space-y-2">
-      <p className="muted">
-        {check.server?.name && t('Server: {name}',{name:check.server.name+(check.server.version?' '+check.server.version:'')})}
-        {check.protocolVersion && ((check.server?.name?' · ':'')+t('Protocol: {version}',{version:check.protocolVersion}))}
-        {(check.server?.name||check.protocolVersion?' · ':'')+t('Latency: {ms} ms',{ms:check.latencyMs})}
-      </p>
-      {!!capabilities.length && <p className="muted">{t('Capabilities: {names}',{names:capabilities.join(', ')})}</p>}
-      <Disclosure title={t('Tools: {count}',{count:check.tools?.length??0})}>
-        {check.tools?.length ? <ul className="space-y-1">
-          {check.tools.map(tool=><li key={tool.name}><strong>{tool.name}</strong>{tool.description && <span className="muted"> — {tool.description}</span>}</li>)}
-        </ul> : <p className="muted">{t('The server lists no tools.')}</p>}
-        {check.toolsTruncated && <p className="muted">{t('The server lists more tools than are shown.')}</p>}
-      </Disclosure>
-    </div> : <p role="alert">{check.error ? errorText(check.error,check.errorText,locale) : t('Could not reach the server.')}</p>)}
+    {check && <CheckResult check={check}/>}
+  </article>
+}
+
+/** What the read-only handshake saw of one server: who answered, how fast and what it offers. */
+function CheckResult({check,checkedAt}:{check:McpServerCheck;checkedAt?:string}) {
+  const {t,locale} = useI18n()
+  const capabilities = check.capabilities ? Object.keys(check.capabilities).filter(key=>check.capabilities![key]) : []
+  return check.ok ? <div role="status" className="space-y-2">
+    <p className="muted">
+      {check.server?.name && t('Server: {name}',{name:check.server.name+(check.server.version?' '+check.server.version:'')})}
+      {check.protocolVersion && ((check.server?.name?' · ':'')+t('Protocol: {version}',{version:check.protocolVersion}))}
+      {(check.server?.name||check.protocolVersion?' · ':'')+t('Latency: {ms} ms',{ms:check.latencyMs})}
+      {checkedAt && ((check.server?.name||check.protocolVersion?' · ':'')+t('Checked {when}',{when:stamp(checkedAt,locale)}))}
+    </p>
+    {!!capabilities.length && <p className="muted">{t('Capabilities: {names}',{names:capabilities.join(', ')})}</p>}
+    <Disclosure title={t('Tools: {count}',{count:check.tools?.length??0})}>
+      {check.tools?.length ? <ul className="space-y-1">
+        {check.tools.map(tool=><li key={tool.name}><strong>{tool.name}</strong>{tool.description && <span className="muted"> — {tool.description}</span>}</li>)}
+      </ul> : <p className="muted">{t('The server lists no tools.')}</p>}
+      {check.toolsTruncated && <p className="muted">{t('The server lists more tools than are shown.')}</p>}
+    </Disclosure>
+  </div> : <p role="alert">{check.error ? errorText(check.error,check.errorText,locale) : t('Could not reach the server.')}</p>
+}
+
+/** An example address only: the forwarded port of the Tailscale SSH bridge in `GrokConfig`. */
+const EXAMPLE_AGENT_URL = 'http://127.0.0.1:47822/mcp'
+
+/** External MCP agent services that the user connected. Only the address and the last read-only check are kept. */
+function SavedAgentServices({agents,refresh}:{agents:ExternalAgentConnection[];refresh:ViewProps['refresh']}) {
+  const api = useApi()
+  const {t} = useI18n()
+  const [name,setName] = useState(''), [url,setUrl] = useState('')
+  const {busy,error,run} = useAction(refresh)
+  function add(event:FormEvent) {
+    event.preventDefault()
+    const service = name.trim(), endpoint = url.trim()
+    if (!service || !endpoint) return
+    void run('add',async()=>{
+      const {agent} = await api.addExternalAgent(service,endpoint)
+      setName(''); setUrl('')
+      // Checked at once, so a new service never claims a state it does not have.
+      await api.checkExternalAgent(agent.id).catch(()=>undefined)
+    })
+  }
+  return <article className="card space-y-3">
+    <div className="flex items-center gap-2 flex-wrap"><Plug className="text-accent"/><h3>{t('Connected agent services')}</h3></div>
+    <p className="muted">{t('Add an external agent service by the address of its MCP server. Solum only runs the read-only handshake: no tool is called and nothing of your workspace is sent. The address is kept in One DB without any password.')}</p>
+    <form className="flex gap-2 flex-wrap" onSubmit={add}>
+      <input className="field" required aria-label={t('Agent service name')} placeholder={t('Name')} value={name} disabled={!!busy} onChange={e=>setName(e.target.value)}/>
+      <input className="field" required aria-label={t('Agent service MCP URL')} placeholder={EXAMPLE_AGENT_URL} value={url} disabled={!!busy} onChange={e=>setUrl(e.target.value)}/>
+      <button className="btn" disabled={!!busy||!name.trim()||!url.trim()}>{t(busy==='add'?'Adding…':'Add service')}</button>
+    </form>
+    {error && <p role="alert">{error}</p>}
+    {!agents.length ? <p className="muted">{t('No external agent service is connected yet.')}</p> :
+      <ul className="space-y-2">{agents.map(agent=><li key={agent.id} className="rounded-lg p-3 bg-canvas space-y-2">
+        <div className="flex items-center gap-2 flex-wrap">
+          <strong>{agent.name}</strong>
+          <StatusPill tone={!agent.check?'neutral':agent.check.ok?'success':'destructive'}>{t(!agent.check?'Not checked':agent.check.ok?'Connected':'Unreachable')}</StatusPill>
+          <span className="ml-auto flex gap-2">
+            <button className="btn" disabled={!!busy} onClick={()=>void run('check-'+agent.id,()=>api.checkExternalAgent(agent.id))}>{t(busy==='check-'+agent.id?'Checking…':'Check')}</button>
+            <button className="btn" disabled={!!busy} onClick={()=>void run('remove-'+agent.id,()=>api.removeExternalAgent(agent.id))}>{t('Remove')}</button>
+          </span>
+        </div>
+        <p className="muted break-all">{agent.endpoint}</p>
+        {agent.check && <CheckResult check={agent.check} checkedAt={agent.check.checkedAt}/>}
+      </li>)}</ul>}
   </article>
 }
 
 export function ConnectionsView({data,refresh}:ViewProps) {
-  const {repriseStatus,agentServices,channels,grokBotMcpConfig} = data
+  const {repriseStatus,agentServices,channels,grokBotMcpConfig,externalAgents} = data
   const {t,locale} = useI18n()
   return <>
     <div className="page">
@@ -107,6 +160,7 @@ export function ConnectionsView({data,refresh}:ViewProps) {
         <h2>{t('External Agents')}</h2>
         <div className="grid md:grid-cols-2 gap-4 items-start">
           <McpServerCheckCard defaultUrl={grokBotMcpConfig.mcpServers.solum.url}/>
+          <SavedAgentServices agents={externalAgents} refresh={refresh}/>
           {agentServices.map(service=><article className="card space-y-3" key={service.id}>
             <div className="flex items-center gap-2 flex-wrap">
               <Plug className="text-accent"/><h3>{service.name}</h3>

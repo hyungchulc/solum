@@ -1555,5 +1555,18 @@ export const en = {
   "{count} older pictures are in movies that Reprise has made to save room. Solum cannot bring them yet, so only their text came. Keep Reprise’s folder until it can.": "{count} older pictures are in movies that Reprise has made to save room. Solum cannot bring them yet, so only their text came. Keep Reprise’s folder until it can.",
   "This is not a picture or a recording that Solum knows.": "This is not a picture or a recording that Solum knows.",
   "Stale request: this import has ended, and another one may be running.": "Stale request: this import has ended, and another one may be running.",
+  "Connected agent services": "Connected agent services",
+  "Add an external agent service by the address of its MCP server. Solum only runs the read-only handshake: no tool is called and nothing of your workspace is sent. The address is kept in One DB without any password.": "Add an external agent service by the address of its MCP server. Solum only runs the read-only handshake: no tool is called and nothing of your workspace is sent. The address is kept in One DB without any password.",
+  "Agent service name": "Agent service name",
+  "Name": "Name",
+  "Agent service MCP URL": "Agent service MCP URL",
+  "Adding…": "Adding…",
+  "Add service": "Add service",
+  "No external agent service is connected yet.": "No external agent service is connected yet.",
+  "Not checked": "Not checked",
+  "Checked {when}": "Checked {when}",
+  "An external agent service needs a name of at most {count} characters.": "An external agent service needs a name of at most {count} characters.",
+  "An external agent service at this address is connected already.": "An external agent service at this address is connected already.",
+  "This external agent service is not connected.": "This external agent service is not connected.",
 } as const
 export type MessageKey = keyof typeof en

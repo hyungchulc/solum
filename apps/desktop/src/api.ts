@@ -38,6 +38,7 @@ import type { BudgetStatus, ModelCall, ModelUsageTotal } from '../../../packages
 import type { Language } from '../../../packages/core/src/languages'
 import type { RepriseCaptureStatus } from '../../../packages/core/src/reprise/repriseCapture'
 import type { McpServerCheck } from '../../../packages/core/src/adapters/mcpClient'
+import type { ExternalAgentConnection } from '../../../packages/core/src/adapters/externalAgents'
 import type { SolumText } from '../../../packages/core/src/texts'
 
 export type * from '../../../packages/core/src/types'
@@ -45,7 +46,7 @@ export type { Conversation, ConversationTurn }
 export type { ChannelChat, ChannelLogin, CleanupPlan, CleanupResult, HarnessVersion, StorageAudit }
 export type { BackupSummary, Notice, NoticeList, SavedView, DoctorReport, RestoreStatus }
 export type { RecordAnswer, RecordChange, RecordField, TrashItem, TrashList, RecordSearchFilters, RecordSearchHit, SavedSearch }
-export type { BudgetStatus, EvaluatedDashboard, McpServerCheck, ModelCall, ModelUsageTotal, SignInCheck, UpdateRecordInput }
+export type { BudgetStatus, EvaluatedDashboard, ExternalAgentConnection, McpServerCheck, ModelCall, ModelUsageTotal, SignInCheck, UpdateRecordInput }
 
 export interface Backups {
   workspace: string
@@ -90,6 +91,8 @@ export interface Bootstrap {
   overlaps: {schedule:string; jobIds:string[]}[]
   channels: ChannelAdapterInfo[]
   agentServices: AgentServiceInfo[]
+  /** External MCP agent services the user connected, with the last check of each. */
+  externalAgents: ExternalAgentConnection[]
   grokBotMcpConfig: { mcpServers: { solum: { type: string; url: string } } }
   exclusionRules: ExclusionRules
   repriseStatus: RepriseCaptureStatus
@@ -216,6 +219,11 @@ export const api = {
   usage: (signal?: AbortSignal) => request<UsageReport>('usage', 'GET', undefined, signal),
   signIn: (model: string) => request<SignInCheck>('models/'+id(model)+'/sign-in','GET',undefined,undefined,ASKED),
   checkMcp: (endpoint: string) => post<{check: McpServerCheck}>('agents/check', {endpoint}),
+  addExternalAgent: (name: string, endpoint: string) => post<{agent: ExternalAgentConnection}>('agents/services', {name, endpoint}),
+  renameExternalAgent: (agent: string, name: string) => request<{agent: ExternalAgentConnection}>('agents/services/'+id(agent), 'PATCH', {name}),
+  removeExternalAgent: (agent: string) => request<{removed: boolean}>('agents/services/'+id(agent), 'DELETE'),
+  /** Runs the read-only handshake again and keeps its answer. */
+  checkExternalAgent: (agent: string) => post<{agent: ExternalAgentConnection}>('agents/services/'+id(agent)+'/check'),
   updateSettings: (patch: SettingsPatch) => request<{settings: SolumSettings}>('settings', 'PATCH', patch),
   resetSettings: (section?: SettingsSection) => post<{settings: SolumSettings}>('settings/reset', section ? {section} : {}),
   bootstrap: () => request<Bootstrap>('bootstrap','GET',undefined,AbortSignal.timeout(12000)),

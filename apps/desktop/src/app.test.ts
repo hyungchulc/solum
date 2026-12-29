@@ -213,6 +213,7 @@ const fixture = (): Bootstrap => ({
   ], memoryProposals: [],
   jobs: [{ id: 'brief', name: 'Daily brief', type: 'brief', schedule: '0 9 * * *', owner: 'solum_daemon', enabled: true, description: 'Start the day' }], runs: [], overlaps: [], channels: [],
   agentServices: [{ id: 'grok-bot', name: 'Grok Bot', kind: 'mcp-client', connected: false, enabled: true, provenanceRequired: true, description: 'External assistant', configHint: 'Connect MCP' }],
+  externalAgents: [],
   grokBotMcpConfig: { mcpServers: { solum: { type: 'http', url: 'http://127.0.0.1:47821/mcp' } } },
   exclusionRules: { excludeApps: ['Diary'], excludeNotifications: { apps: [], keywords: [] } },
   repriseStatus: { enabled: false, capturing: false, stage: 'staged', platform: 'linux', platformSupported: false, nativeBackendAvailable: false, requiredPermissions: [], note: 'Capture is staged', config: { enabled: false, captureScreen: true, captureAudio: false, intervalSeconds: 10 } }, audit: [],
@@ -498,6 +499,39 @@ describe('desktop workflow preservation', () => {
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Check connection' })) })
     expect(screen.getByText('Unreachable')).toBeTruthy()
     expect(screen.getByRole('alert').textContent).toBe('Could not reach the server.')
+  })
+
+  it('connects an external agent service, checks it at once, and can check or remove a saved one', async () => {
+    const saved = { id: 'a1', name: 'Grok Bot VM', endpoint: 'http://127.0.0.1:47822/mcp', createdAt: '2026-12-29T00:00:00.000Z' }
+    const add = vi.spyOn(api, 'addExternalAgent').mockResolvedValue({ agent: { ...saved, check: null } })
+    const check = vi.spyOn(api, 'checkExternalAgent').mockResolvedValue({ agent: { ...saved, check: {
+      ok: true, endpoint: saved.endpoint, latencyMs: 12, protocolVersion: '2025-06-18', server: { name: 'Grok Bot VM', version: '1.2.0' },
+      capabilities: { tools: {} }, tools: [{ name: 'vm_health' }], checkedAt: '2026-12-29T01:00:00.000Z' } } })
+    const remove = vi.spyOn(api, 'removeExternalAgent').mockResolvedValue({ removed: true })
+    const data = fixture()
+    render(h(ConnectionsView, { data, refresh }))
+    expect(screen.getByRole('heading', { name: 'Connected agent services' })).toBeTruthy()
+    expect(screen.getByText('No external agent service is connected yet.')).toBeTruthy()
+    fireEvent.change(screen.getByLabelText('Agent service name'), { target: { value: ' Grok Bot VM ' } })
+    fireEvent.change(screen.getByLabelText('Agent service MCP URL'), { target: { value: ' http://127.0.0.1:47822/mcp ' } })
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Add service' })) })
+    expect(add).toHaveBeenCalledWith('Grok Bot VM', 'http://127.0.0.1:47822/mcp')
+    expect(check).toHaveBeenCalledWith('a1')
+    expect((screen.getByLabelText('Agent service name') as HTMLInputElement).value).toBe('')
+    cleanup()
+
+    const withCheck = fixture()
+    withCheck.externalAgents = [{ ...saved, check: { ok: true, endpoint: saved.endpoint, latencyMs: 12, protocolVersion: '2025-06-18', server: { name: 'Grok Bot VM', version: '1.2.0' }, capabilities: { tools: {} }, tools: [{ name: 'vm_health' }], checkedAt: '2026-12-29T01:00:00.000Z' } }]
+    render(h(ConnectionsView, { data: withCheck, refresh }))
+    expect(screen.getByText('Connected')).toBeTruthy()
+    expect(screen.getByText(/Server: Grok Bot VM 1\.2\.0/)).toBeTruthy()
+    expect(screen.getByText(/Latency: 12 ms/)).toBeTruthy()
+    expect(screen.getByText(/Checked /)).toBeTruthy()
+    expect(within(screen.getByText('Tools: 1').closest('details')!).getByText('vm_health')).toBeTruthy()
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Check' })) })
+    expect(check).toHaveBeenLastCalledWith('a1')
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Remove' })) })
+    expect(remove).toHaveBeenCalledWith('a1')
   })
 
   it('keeps the security test and exclusion editor functional with a closed audit log', async () => {

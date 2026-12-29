@@ -8,7 +8,7 @@ import {
   applyRestore, assertNoExchange, cancelRestore, CONNECTED_DIRS_KEY, createBackup, listBackups, PLUGIN_DIRS_KEY, clearStaging, prepareRestore, restoreStatus, verifyBackup,
   answerChat, answerFromRecords, CAPTION_LIMITS, captureWindow, CONTEXT_LINES, linesAround, assertExecutionAllowed, AUTO_MODEL, budgetStatus, CaptureStorage, ChannelError, ChannelRuntime, checkMcpServer,
   checkSignIn, Conversations,
-  detectAvailableModels, embedOnDevice, evaluateExecutionGate, generateGrokBotMcpConfig, getDefaultAgentServices,
+  detectAvailableModels, embedOnDevice, evaluateExecutionGate, ExternalAgentConnections, generateGrokBotMcpConfig, getDefaultAgentServices,
   getDefaultChannelAdapters, getSettings, Harness, inEnglish, isDashboardRequest, isDay, isPluginKind, LANGUAGES, LOCAL_MODEL, mediaType, MemoryHub, migrateRepriseExport, MODEL_TASKS,
   ModelError, moveOldSettings, Notices, OneDb, readManifest, reasonOf, Recordings, RecordSearch, RecordTrash, RepriseCaptureController, resetSettings,
   resolveModels, SavedViews,
@@ -389,6 +389,7 @@ async function bootstrap({ ctx }: RouteCall) {
     ...schedule,
     channels: channelStatus(ctx),
     agentServices: getDefaultAgentServices(ctx.mcpEndpointUrl),
+    externalAgents: new ExternalAgentConnections(ctx.db).list(),
     grokBotMcpConfig: generateGrokBotMcpConfig(ctx.mcpEndpointUrl),
     repriseStatus: ctx.repriseCapture.status(),
     settings: getSettings(ctx.db),
@@ -1057,6 +1058,26 @@ async function checkAgent({ body, signal }: RouteCall) {
   return { check: await checkMcpServer(reqString(body, "endpoint"), { signal }) };
 }
 
+/** External agent services that the user connected over MCP. Only the address, a name and the last check are kept. */
+function addExternalAgent({ ctx, body }: RouteCall) {
+  return { agent: new ExternalAgentConnections(ctx.db).add(reqString(body, "name"), reqString(body, "endpoint")) };
+}
+
+function renameExternalAgent({ ctx, params, body }: RouteCall) {
+  return { agent: new ExternalAgentConnections(ctx.db).rename(params[0]!, reqString(body, "name")) };
+}
+
+function removeExternalAgent({ ctx, params }: RouteCall) {
+  return { removed: found(new ExternalAgentConnections(ctx.db).remove(params[0]!) || null, "External agent service") };
+}
+
+/** Checks the saved address again and keeps what the server answered. */
+async function checkExternalAgent({ ctx, params, signal }: RouteCall) {
+  const connections = new ExternalAgentConnections(ctx.db);
+  const agent = found(connections.get(params[0]!), "External agent service");
+  return { agent: connections.recordCheck(agent.id, await checkMcpServer(agent.endpoint, { signal })) };
+}
+
 const ROUTES: Route[] = [
   route("GET", "/health", ({ ctx }) => ({ ok: true, workspaceDir: ctx.workspaceDir, version: VERSION })),
   route("GET", "/api/bootstrap", bootstrap),
@@ -1148,6 +1169,11 @@ const ROUTES: Route[] = [
   route("DELETE", "/api/conversations/:id", ({ ctx, params }) => ({ deleted: found(new Conversations(ctx.db).delete(params[0]!) || null, "Chat") })),
   route("GET", "/api/models/:id/sign-in", startsPrograms(modelSignIn)),
   route("POST", "/api/agents/check", checkAgent),
+  route("GET", "/api/agents/services", ({ ctx }) => ({ agents: new ExternalAgentConnections(ctx.db).list() })),
+  route("POST", "/api/agents/services", addExternalAgent),
+  route("PATCH", "/api/agents/services/:id", renameExternalAgent),
+  route("DELETE", "/api/agents/services/:id", removeExternalAgent),
+  route("POST", "/api/agents/services/:id/check", checkExternalAgent),
   route("GET", "/api/memory/status", ({ ctx }) => memoryStatus(ctx)),
   // A connected Agent Memory Forest answers these through its own command.
   route("GET", "/api/memory/search", startsPrograms(searchMemory)),

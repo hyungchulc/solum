@@ -295,6 +295,10 @@ export const ERROR_TEXTS = [
   "There is no folder at {path}.",
   "Solum has another workspace open now, so nothing was imported or exported.",
   "This is too much for a zip file here. Give a new folder on this computer instead.",
+  // external agent services
+  "An external agent service needs a name of at most {count} characters.",
+  "An external agent service at this address is connected already.",
+  "This external agent service is not connected.",
 ] as const;
 
 export const SOLUM_TEXTS = [...PICK_TEXTS, ...RUN_TEXTS, ...GATE_TEXTS, ...LOCAL_TEXTS, ...DASHBOARD_TEXTS, ...NOTE_TEXTS, ...ERROR_TEXTS] as const;
