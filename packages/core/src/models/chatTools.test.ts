@@ -96,6 +96,7 @@ it("does not use a tool that was switched off, removed or changed meanwhile, and
   }
 });
 
+// It starts a program for each way in which something can change.
 it("goes by what the user allows when a call is sent, not when the message was", async () => {
   const find = (mode: McpToolMode) => { list[0] = { ...list[0]!, tools: [tool("find", mode)] }; };
   // Free at first, and to be asked about before the model has chosen it.
@@ -158,7 +159,7 @@ it("goes by what the user allows when a call is sent, not when the message was",
   plans(use("s1.find"), done);
   await expect(run().next(undefined, { signal: gone.signal })).rejects.toThrow("Enough");
   expect(calls).toEqual([]);
-});
+}, 30_000);
 
 it("does not offer what was switched off meanwhile", async () => {
   plans(use("s2.route"), done);
