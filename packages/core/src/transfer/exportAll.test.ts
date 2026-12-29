@@ -100,7 +100,7 @@ describe("what somebody has decided about", () => {
     await createBackup(db, join(folder, "backups"));
     await encryptBackups(db, "correct horse battery staple", null);
     workspaceKey(db);
-    db.setSetting("memory.connectedDirs", {}); db.setSetting("memory.plugins", {}); db.setSetting("memory.forestAgent", null); db.setSetting("capture.skippedSecureFields", 2);
+    db.setSetting("memory.connectedDirs", {}); db.setSetting("memory.plugins", {}); db.setSetting("memory.forestAgent", null); db.setSetting("memory.forestPassSeen", {}); db.setSetting("capture.skippedSecureFields", 2);
     db.setSetting("extensions.choices", { sync: true, out: [] }); db.setSetting("agentInbox.door", { enabled: false, port: 47823, url: "" });
     db.setSetting("database.recovery", { at: "2030-01-01T00:00:00.000Z", outcome: "empty" });
     updateSettings(db, { appearance: { theme: "dark" } });
@@ -109,7 +109,7 @@ describe("what somebody has decided about", () => {
     // Whoever adds another one, in any file, comes by here and decides about it in transfer/exportTables.ts.
     const src = join(import.meta.dirname, "../.."), roots = [join(src, "src"), join(src, "../daemon/src")];
     const stored = roots.flatMap((root) => files(root).filter((path) => path.endsWith(".ts") && !path.endsWith(".test.ts")).flatMap((path) => [...readFileSync(join(root, path), "utf8").matchAll(/\.setSetting\(([^,]+),/g)].map(([, key]) => key!)));
-    expect([...new Set(stored)].sort()).toEqual(['"advanced.backupDir"', '"database.recovery"', '"workspace.id"', "CHOICES_KEY", "DOOR_KEY", "ENCRYPTION_KEY", "FOREST_AGENT_KEY", "MEMORY_DIRS_KEY", "MEMORY_PLUGINS_KEY", "SECURE_SKIPS_KEY", "path"]);
+    expect([...new Set(stored)].sort()).toEqual(['"advanced.backupDir"', '"database.recovery"', '"workspace.id"', "CHOICES_KEY", "DOOR_KEY", "ENCRYPTION_KEY", "FOREST_AGENT_KEY", "MEMORY_DIRS_KEY", "MEMORY_PLUGINS_KEY", "SECURE_SKIPS_KEY", "SEEN_KEY", "path"]);
   }, 30_000);
 
   // A passphrase takes about a second, as in encryption.test.ts, and more when the computer is busy.
