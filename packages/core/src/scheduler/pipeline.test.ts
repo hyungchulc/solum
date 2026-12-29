@@ -1,4 +1,5 @@
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -6,7 +7,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createBackup } from "../backup/backup.js";
 import { applyRestore, prepareRestore } from "../backup/restore.js";
 import { OneDb } from "../db/oneDb.js";
-import { FOREST_AGENT_KEY } from "../memory/forestAgent.js";
+import { FOREST_AGENT_KEY, ForestAgent } from "../memory/forestAgent.js";
+import { ForestPasses, yesTo } from "../memory/forestPasses.js";
 import { MemoryHub } from "../memory/memoryHub.js";
 import { EVERY_MODEL, Harness } from "../models/harness.js";
 import { SentLog } from "../models/sentLog.js";
@@ -19,7 +21,7 @@ import { SchedulerEngine } from "./scheduler.js";
 import { defaultSteps, stepCatalog, STEPS, type PipelineStep, type PromptSettings, type StepKind } from "./steps.js";
 
 const NIGHTLY = "nightly_maintenance";
-const DEFAULT: StepKind[] = ["old_captures", "old_sound", "old_trash", "collect_notes", "leave_out_repeats", "propose_highlights"];
+const DEFAULT: StepKind[] = ["old_captures", "old_pictures", "old_sound", "old_trash", "collect_notes", "leave_out_repeats", "propose_highlights"];
 let dir: string, bin: string, workspace: string;
 let db: OneDb;
 let engine: SchedulerEngine;
@@ -91,15 +93,16 @@ describe("the steps of the nightly run", () => {
     db.createRecord({ id: "old", type: "capture", title: "old", provenance: "ocr", startAt: "2001-01-01T00:00:00Z" });
     updateSettings(db, { advanced: { dataRetentionDays: 365 } });
     const ran = await run();
-    expect(ran).toMatchObject({ status: "ok", steps: 6, metrics: { capturesRemoved: 1, trashRemoved: 0, notesRead: 2, linesRead: 4, duplicatesRemoved: 1, facts: 3, proposalsCreated: 1 } });
+    expect(ran).toMatchObject({ status: "ok", steps: 7, metrics: { capturesRemoved: 1, trashRemoved: 0, notesRead: 2, linesRead: 4, duplicatesRemoved: 1, facts: 3, proposalsCreated: 1 } });
     const { steps } = engine.runDetail(NIGHTLY, ran.id)!;
     expect(steps.map(({ kind, state, metrics }) => [kind, state, metrics])).toEqual([
-      ["old_captures", "ok", { capturesRemoved: 1, capturesKept: 0 }], ["old_sound", "skipped", {}], ["old_trash", "ok", { trashRemoved: 0 }],
+      ["old_captures", "ok", { capturesRemoved: 1, capturesKept: 0 }], ["old_pictures", "skipped", {}], ["old_sound", "skipped", {}], ["old_trash", "ok", { trashRemoved: 0 }],
       ["collect_notes", "ok", { notesRead: 2, linesRead: 4 }], ["leave_out_repeats", "ok", { duplicatesRemoved: 1 }],
       ["propose_highlights", "ok", { facts: 3, proposalsCreated: 1, proposalId: expect.any(String) }],
     ]);
     expect(steps.every(({ startedAt, finishedAt }) => startedAt! <= finishedAt!)).toBe(true);
-    expect(steps[1]!.summary).toBe("Skipped. No number of days is set for this in Settings, Advanced, so nothing was removed.");
+    expect(steps[1]!.summary).toBe("Skipped. Old capture pictures are only made smaller on a Mac and only when a number of days is set for them.");
+    expect(steps[2]!.summary).toBe("Skipped. No number of days is set for this in Settings, Advanced, so nothing was removed.");
     expect(ran.summary).not.toContain("Skipped.");
     expect(view().last.propose_highlights).toMatchObject({ runId: ran.id, state: "ok", metrics: { facts: 3 } });
     expect(await engine.listRuns()).toEqual([ran]);
@@ -166,7 +169,8 @@ describe("the steps of the nightly run", () => {
       expect([info.title, info.does, ...info.reads, ...info.writes].every(Boolean) && info.reads.length > 0 && info.writes.length > 0, info.kind).toBe(true);
     }
     expect(catalog.filter(({ twice }) => twice).map(({ kind }) => kind)).toEqual(["prompt"]);
-    expect(catalog.filter(({ model }) => model === "chosen").map(({ kind }) => kind)).toEqual(["prompt"]);
+    expect(catalog.filter(({ model }) => model === "chosen").map(({ kind }) => kind)).toEqual(["forest_daily", "forest_filing", "forest_upkeep", "prompt"]);
+    expect(catalog.filter(({ pass }) => pass).map(({ pass }) => pass)).toEqual(["daily", "filing", "upkeep"]);
     // What a job of its own does is the same code.
     for (const { job } of catalog) if (job) expect(hasSteps({ type: job })).toBe(false);
   });
@@ -248,8 +252,8 @@ describe("a run", () => {
     await engine.init(); await engine.init();
     const [ran, ...more] = await engine.listRuns();
     expect(more).toEqual([]);
-    expect(ran).toMatchObject({ id: runId, status: "error", startedAt: "2030-01-01T02:00:00.000Z", metrics: { capturesRemoved: 2 }, summary: expect.stringMatching(/in the middle of this run\.\nFinished steps: 1 of 6\./) });
-    expect(states(runId).map(([, state]) => state)).toEqual(["ok", "interrupted", "not_run", "not_run", "not_run", "not_run"]);
+    expect(ran).toMatchObject({ id: runId, status: "error", startedAt: "2030-01-01T02:00:00.000Z", metrics: { capturesRemoved: 2 }, summary: expect.stringMatching(/in the middle of this run\.\nFinished steps: 1 of 7\./) });
+    expect(states(runId).map(([, state]) => state)).toEqual(["ok", "interrupted", "not_run", "not_run", "not_run", "not_run", "not_run"]);
     expect(engine.runDetail(NIGHTLY, runId)!.steps[1]).not.toHaveProperty("finishedAt");
     expect((await new Notices(db, hub).list()).notices).toMatchObject([{ kind: "job_failed", id: `run:${runId}` }]);
     expect((await run()).status).toBe("ok");
@@ -351,6 +355,101 @@ describe("the check of the forest", () => {
   });
 });
 
+const python = process.platform === "win32" ? "" : execFileSync("sh", ["-c", "command -v python3 || true"], { encoding: "utf8" }).trim();
+
+describe.skipIf(!python)("a pass in the forest", { timeout: 20_000 }, () => {
+  let root: string;
+  const act = (script: string) => writeFileSync(join(bin, "act"), script);
+  const info = () => new ForestAgent(db).info()!;
+  const filing = (more: Partial<PipelineStep> = {}) => step("forest_filing", { pass: { modelId: "claude", yes: yesTo(info(), "filing", "claude") }, ...more });
+  beforeEach(async () => {
+    root = join(realpathSync(dir), "forest");
+    for (const [name, fixture] of [["forest", "forest.cjs"], ["claude", "model.cjs"], ["codex", "model.cjs"]] as const) {
+      writeFileSync(join(bin, name), `#!${process.execPath}\n` + readFileSync(join(import.meta.dirname, "../../fixtures", fixture), "utf8")); chmodSync(join(bin, name), 0o755);
+    }
+    symlinkSync(python, join(bin, "python3"));
+    for (const folder of [".forest/setup", "03 mtm", "04 stm", "05 daily"]) mkdirSync(join(root, folder), { recursive: true });
+    writeFileSync(join(root, "forest.toml"), ""); writeFileSync(join(root, "04 stm/kiln.md"), "Blue.\n"); writeFileSync(join(root, ".forest/setup/solum.json"), JSON.stringify({ name: "Solum", answers: {} }));
+    const agent = new ForestAgent(db), answers = { root, name: "Solum", main: true, conversations: "none", keeper: "nobody" } as const;
+    await agent.apply(answers, (await agent.preview(answers)).digest); await agent.keep((await agent.previewKeeper()).digest);
+  });
+
+  it("is off until the user has said yes to exactly it, and is refused without that", () => {
+    expect(view().steps.some(({ pass }) => pass)).toBe(false);
+    const { pass } = filing(), other = yesTo(info(), "daily", "claude");
+    for (const wrong of [undefined, { modelId: "claude" }, { modelId: "claude", yes: "yes" }]) expect(() => save([filing({ pass: wrong as never })])).toThrow("Say yes to what a pass does");
+    for (const modelId of ["ollama/llama", "grok", "auto", "solum-local"]) expect(() => save([filing({ pass: { ...pass!, modelId } })])).toThrow("cannot run the model");
+    for (const wrong of [{ ...pass!, yes: other }, { ...pass!, modelId: "codex" }]) expect(() => save([filing({ pass: wrong })])).toThrow("Stale yes");
+    expect(() => save([filing(), step("forest_daily", { pass: { modelId: "claude", yes: other } })])).toThrow("changes nothing after");
+    const { steps } = save([step("forest_daily", { pass: { modelId: "claude", yes: other } }), filing()]);
+    expect(steps.map((item) => [item.id, item.pass])).toEqual([["forest_daily", { modelId: "claude", yes: other }], ["forest_filing", pass]]);
+    // After another setup it can still be moved and switched off. It does nothing until there is a new yes.
+    new ForestAgent(db).leave();
+    expect(save([{ ...steps[1]!, enabled: false }, steps[0]!]).steps.map(({ enabled }) => enabled)).toEqual([false, true]);
+  });
+
+  it("shows with the run what became of each page, and the reason when nothing did", async () => {
+    act('await write("04 stm/kiln.md", "Red.\\n"); end("Filed.");');
+    save([filing()]);
+    const done = await run();
+    expect(done).toMatchObject({ status: "ok", summary: "Added 1 pages, changed 1 and took out 0.", metrics: { pagesAdded: 1, pagesChanged: 1, pagesRemoved: 0 } });
+    expect(engine.runDetail(NIGHTLY, done.id)!.steps[0]).toMatchObject({ state: "ok", modelId: "claude", log: "Filed.", pages: [{ path: "03 mtm/board.md" }, { path: "04 stm/kiln.md", change: "changed", diff: "@ 1\n-Blue.\n+Red." }] });
+    expect(view().last.forest_filing).not.toHaveProperty("pages");
+
+    act('await write("04 stm/kiln.md", "BROKEN"); end("Filed.");'); writeFileSync(join(root, "05 daily/2026-12-29.md"), "x\n");
+    const failed = await run();
+    expect(failed).toMatchObject({ status: "error", summary: expect.stringContaining("made something in the forest worse") });
+    expect(engine.runDetail(NIGHTLY, failed.id)!.steps[0]).toMatchObject({ state: "error", problem: { params: { count: 1 } }, log: expect.stringContaining("wikilink_not_up  04 stm/kiln.md") });
+    expect(readFileSync(join(root, "04 stm/kiln.md"), "utf8")).toBe("Red.\n");
+  });
+
+  it("is told as cut off when Solum ends while the pages are put in place, and stopped by the user as no failure", async () => {
+    act('await write("04 stm/kiln.md", "Red.\\n"); end("Filed.");');
+    save([filing()]);
+    const end = vi.spyOn(Pipelines.prototype, "end").mockImplementationOnce(function (this: Pipelines, ...args) {
+      end.mockRestore();
+      this.end(...args);
+      // As it looks right after a crash at this place: the pages and the step are there, and so is what takes them back.
+      cpSync(join(workspace, "forest/undo"), join(dir, "saved"), { recursive: true });
+    });
+    const done = await run();
+    expect(readFileSync(join(root, "04 stm/kiln.md"), "utf8")).toBe("Red.\n");
+    cpSync(join(dir, "saved"), join(workspace, "forest/undo"), { recursive: true });
+    expect(await new ForestPasses(db).recover()).toMatchObject({ left: [], kept: [] });
+    expect(readFileSync(join(root, "04 stm/kiln.md"), "utf8")).toBe("Blue.\n");
+    expect(engine.runDetail(NIGHTLY, done.id)!.steps[0]).toMatchObject({ state: "interrupted", summary: "Solum was stopped while it put the pages into the forest. All of them are as they were before." });
+    expect(engine.runDetail(NIGHTLY, done.id)!.steps[0]).not.toHaveProperty("pages");
+
+    // The same, and somebody has gone on with one of the pages before Solum was there again.
+    cpSync(join(dir, "saved"), join(workspace, "forest/undo"), { recursive: true }); writeFileSync(join(root, "04 stm/kiln.md"), "Red, and mine.\n");
+    const [aside] = readdirSync(join(root, ".forest")).filter((name) => name.startsWith("solum-aside")), { id } = JSON.parse(readFileSync(join(workspace, "forest/undo/journal.json"), "utf8"));
+    expect(aside).toBeUndefined();
+    mkdirSync(join(root, ".forest", "solum-aside-" + id)); writeFileSync(join(root, ".forest", "solum-aside-" + id, "1"), "Blue.\n");
+    const passes = new ForestPasses(db), { left, kept } = (await passes.recover())!;
+    expect([left, kept.map(({ file }) => readFileSync(file, "utf8")), readFileSync(join(root, "04 stm/kiln.md"), "utf8")]).toEqual([["04 stm/kiln.md"], ["Blue.\n"], "Red, and mine.\n"]);
+    expect(engine.runDetail(NIGHTLY, done.id)!.steps[0]).toMatchObject({ state: "interrupted", summary: expect.stringContaining("Somebody else has changed some of them since: 1. Those stayed"), log: `04 stm/kiln.md\n04 stm/kiln.md: ${kept[0]!.file}` });
+
+    act('fs.writeFileSync(dir + "/began", ""); setInterval(() => {}, 1000);'); writeFileSync(join(root, "05 daily/2026-12-29.md"), "x\n");
+    const running = run();
+    await vi.waitFor(() => expect(existsSync(join(bin, "began"))).toBe(true), { timeout: 10_000 });
+    engine.stopRun(NIGHTLY);
+    expect(await running).toMatchObject({ status: "stopped" });
+  });
+
+  it("is off after a restore, and has nothing of the forest to go to", async () => {
+    const folder = join(dir, "backups");
+    mkdirSync(folder); updateSettings(db, { advanced: { backupDir: folder } }); save([filing(), step("old_trash")]);
+    const { name } = await createBackup(db, folder);
+    await prepareRestore(db, folder, name);
+    db.close();
+    expect(await applyRestore(workspace)).toMatchObject({ done: true, stepsOff: ["File the daily record of the forest"] });
+    await open();
+    expect(view().steps.map(({ enabled }) => enabled)).toEqual([false, true]);
+    save([{ ...view().steps[0]!, enabled: true }]);
+    expect(states((await run()).id)).toEqual([["forest_filing", "skipped"]]);
+  });
+});
+
 describe("a restore", () => {
   it("switches on no step that this workspace did not have on in the same way, and rings no bell for a run in the middle of the backup", async () => {
     const folder = join(dir, "backups");
@@ -404,6 +503,17 @@ describe("a restore", () => {
     ["a budget was set", { change: () => models({ monthlyBudgetUsd: 5 }), stays: false }],
     ["the budget was made bigger", { then: { monthlyBudgetUsd: 5 }, change: () => models({ monthlyBudgetUsd: 20 }), stays: true }],
     ["Claude got a limit", { change: () => models({ tokenLimits: { claude: 1 } }), stays: false }],
+    ["the choice of a role is another one", { then: { roles: { summary: { order: ["codex"] }, quick_lookup: { order: [] } } }, change: () => models({ roles: { quick_lookup: { order: ["codex"] } } }), stays: false }],
+    ["Claude got a limit for a day", { change: () => models({ dailyTokenLimits: { claude: 1 } }), stays: false }],
+    ["all of them got a limit for a day", { change: () => models({ tokenCapDay: 1 }), stays: false }], ["all of them got a limit for a month", { change: () => models({ tokenCapMonth: 1 }), stays: false }],
+    ["the limit of all of them is only there in the backup", { then: { tokenCapDay: 1000 }, change: () => models({ tokenCapDay: 0 }), stays: true }],
+    ["more of Claude is kept", { change: () => models({ reserves: { claude: 50 } }), stays: false }], ["less of Claude is kept", { change: () => models({ reserves: { claude: 0 } }), stays: true }],
+    ["a stronger model has no name any more", { then: { tierModels: { claude: { top: "opus" } } }, change: () => models({ tierModels: { claude: { top: "" } } }), stays: false }],
+    ["nothing strong is allowed any more", { change: () => models({ roles: { writing: { max: "standard" } } }), stays: false }],
+    ["Auto goes by how hard a message is now", { change: () => models({ autoDifficulty: true }), stays: false }],
+    ["Quota takes turns now", { steps: () => [mine({ modelId: "quota" })], change: () => models({ quotaTurns: true }), stays: true }],
+    ["Quota lost Claude", { steps: () => [mine({ modelId: "quota" })], change: () => models({ providerPriority: ["solum-local"] }), stays: false }],
+    ["the roles of now cannot be read", { change: () => raw("models.roles", "7"), stays: false }], ["the reserves of now cannot be read", { change: () => raw("models.reserves", "7"), stays: false }],
     ["another model got a limit", { change: () => models({ tokenLimits: { codex: 1 } }), stays: true }],
     ["going on after a limit was switched off", { change: () => models({ autoFallbackOnRateLimit: false }), stays: false }],
     ["going on after a limit is only on now", { then: { autoFallbackOnRateLimit: false }, change: () => models({ autoFallbackOnRateLimit: true }), stays: true }],
@@ -426,7 +536,7 @@ describe("a restore", () => {
     expect(states(ran.id)).toEqual([["prompt", stays ? "ok" : "off"]]);
     // A new yes is all that it needs.
     if (stays) return;
-    models({ monthlyBudgetUsd: 0, tokenLimits: { claude: 0 }, providerPriority: ["claude"] });
+    models({ monthlyBudgetUsd: 0, tokenLimits: { claude: 0 }, dailyTokenLimits: { claude: 0 }, tokenCapDay: 0, tokenCapMonth: 0, roles: { quick_lookup: { order: [] } }, providerPriority: ["claude"] });
     save(view().steps.map((item) => ({ ...item, enabled: true })));
     await run();
     expect(asked()).toHaveLength(1);

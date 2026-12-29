@@ -307,3 +307,60 @@ describe("usage", () => {
     expect(log.totals(later(1), later(600_000))).toEqual([]);
   });
 });
+
+describe("local-only final dispatch", () => {
+  const local = { models: [{ name: "small" }] };
+  const ask = (modelId: string, onDevice: boolean, check = vi.fn()) => answerChat(db, {
+    modelId, onDevice, message: "Synthetic note", contextSnippets: ["Fixture only"], recordStats: { total: 0, tasks: 0, projects: 0, events: 0 },
+  }, { check });
+  it.each([
+    ["HTTP error", 503, local], ["missing", 200, { models: [] }], ["invalid", 200, { models: [{ name: "small", remote_host: null }] }],
+    ["remote host", 200, { models: [{ name: "small", remote_host: "https://fixture.invalid" }] }],
+    ["remote model only", 200, { models: [{ name: "small", remote_model: "fixture" }] }],
+    ["ambiguous", 200, { models: [{ name: "small" }, { name: "small:latest" }] }],
+    ["redirect", 307, local],
+  ] as const)("refuses %s after discovery, before final check and POST", async (_label, code, response) => {
+    for (const [modelId,onDevice] of [["ollama/small",true],["auto",true],["auto",false]] as const) {
+      allow("ollama");
+      let tags = 0, posts = 0, redirects = 0;
+      ollama.removeAllListeners("request").on("request", (req, res) => {
+        if (req.url === "/api/tags") {
+          if (++tags === 1) res.end(JSON.stringify(local));
+          else if (code === 307) res.writeHead(307,{location:"/redirected"}).end();
+          else res.writeHead(code).end(JSON.stringify(response));
+        } else if (req.url === "/redirected") { redirects++; res.end(JSON.stringify(local)); }
+        else { posts++; res.end(JSON.stringify({message:{content:"Must not arrive"}})); }
+      });
+      const check=vi.fn();
+      await expect(ask(modelId,onDevice,check)).rejects.toThrow("does not run on this computer");
+      expect([tags,posts,redirects]).toEqual([2,0,0]); expect(check).not.toHaveBeenCalled();
+    }
+  });
+  it("passes the proven local destination to the last check, then sends only to the snapshotted origin", async () => {
+    let tags=0, posts=0;
+    ollama.removeAllListeners("request").on("request", (req,res)=>{
+      if(req.url==="/api/tags"){tags++;res.end(JSON.stringify(local));}
+      else {posts++;res.end(JSON.stringify({message:{content:"Fixture answer"}}));}
+    });
+    const original=process.env.OLLAMA_HOST!;
+    const check=vi.fn(()=>vi.stubEnv("OLLAMA_HOST","127.0.0.1:1"));
+    try { expect((await ask("ollama/small",true,check)).reply).toBe("Fixture answer"); }
+    finally {vi.stubEnv("OLLAMA_HOST",original);}
+    expect(check).toHaveBeenCalledExactlyOnceWith({model:"ollama/small",place:{at:"here"}});
+    expect([tags,posts]).toEqual([2,1]);
+    const refused=vi.fn(()=>{throw new Error("Fixture restriction changed")});
+    await expect(ask("ollama/small",true,refused)).rejects.toThrow("Fixture restriction changed");
+    expect(posts).toBe(1);
+  });
+  it("still permits a deliberately selected remote model without the local-only flag", async()=>{
+    let posts=0;
+    ollama.removeAllListeners("request").on("request", (req,res)=>{
+      if(req.url==="/api/tags")res.end(JSON.stringify({models:[{name:"small",remote_host:"https://fixture.invalid"}]}));
+      else {posts++;res.end(JSON.stringify({message:{content:"Fixture remote answer"}}));}
+    });
+    const check=vi.fn();
+    expect((await ask("ollama/small",false,check)).reply).toBe("Fixture remote answer");
+    expect(check).toHaveBeenCalledExactlyOnceWith({model:"ollama/small",place:{at:"provider",name:"Ollama"}});
+    expect(posts).toBe(1);
+  });
+});
