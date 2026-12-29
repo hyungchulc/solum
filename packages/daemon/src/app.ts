@@ -1191,7 +1191,12 @@ async function answerChannel(ctx: SolumContext, text: string, signal: AbortSigna
     const [, ...notes] = reply.split("\n");
     return { reply: notes.length ? [notices.notes, ...notes].join("\n") : notices.none(recordStats) };
   } catch (error) {
-    if (!(error instanceof ModelError) || signal.aborted) throw error;
+    if (signal.aborted) throw error;
+    // Such as a memory that cannot be asked now. Whoever wrote from a phone would only see that nothing comes back.
+    if (!(error instanceof ModelError)) {
+      console.error("A message got no answer:", error);
+      return { reply: notices.failed, problem: { key: "Solum could not make an answer. Its log says more." } };
+    }
     return { reply: notices.failed, problem: { key: "A message got no answer. {reason}", params: { reason: reasonOf(error) } } };
   }
 }
