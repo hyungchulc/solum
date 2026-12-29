@@ -47,7 +47,8 @@ const FIRST_WAIT_MS = 15_000, LONGEST_WAIT_MS = 15 * 60_000;
 const stopped = (key: SolumText["key"], params?: SolumText["params"]) => told(ModelError, key, params, "stopped");
 const OTHERS = "Your models or their limits have changed since you wrote this, and it could go to others or cost more now. Solum does not send it by itself.";
 const HELD = {
-  consent: "Home chat privacy or offline settings changed, or a backup was restored. Solum does not send this by itself.",
+  consent: "The setting for messages without a connection has changed since, or a backup was restored. Solum does not send this by itself.",
+  homeConsent: "Home chat privacy or offline settings changed, or a backup was restored. Solum does not send this by itself.",
   chat: "This chat went on with another model or only on this computer, so Solum does not send this by itself.",
   earlier: "An earlier message of this chat was not sent, so Solum did not send this one either.",
   midway: "This was stopped while it was on its way, so it may have arrived. Solum does not send it again by itself.",
@@ -97,13 +98,21 @@ export class ChatQueue {
   }
 
   /** What the user has said about waiting, as it is now. Empty when messages are not to wait. */
-  consent(): string {
+  consent(): string { return this.consentState().consent; }
+
+  private consentState() {
     // Makes sure that there is one.
     workspaceKey(this.db);
     // One statement, so that all three are of the same moment. Another Solum can take the yes back and give a new one between two.
     const of = (key: string) => `(SELECT value FROM settings WHERE key = '${key}')`;
     const { choice, changes, generation, local, policyChanges } = this.db.sqlite.prepare(`SELECT ${of(CHOICE)} AS choice, ${of(CHOICES)} AS changes, ${of(GENERATION_KEY)} AS generation, ${of(HOME_LOCAL)} AS local, ${of(HOME_CHANGES)} AS policyChanges`).get()!;
-    return choice === JSON.stringify("wait") && (local===null || local==="false") ? `${changes ?? 0} ${keyOf(this.db, JSON.parse(generation as string) as string)}${policyChanges===null?"":` home:${policyChanges}`}` : "";
+    const localOnly = local!==null && local!=="false", policyTag=String(policyChanges??"");
+    const consent=choice===JSON.stringify("wait") && !localOnly ? `${changes??0} ${keyOf(this.db,JSON.parse(generation as string) as string)}${policyTag?` home:${policyTag}`:""}` : "";
+    return {consent, localOnly, policyTag};
+  }
+
+  private consentReason(saved:string, state:ReturnType<ChatQueue["consentState"]>) {
+    return state.localOnly || (saved.split(" home:")[1]??"")!==state.policyTag ? HELD.homeConsent : HELD.consent;
   }
 
   /** In the order in which they were written. */
@@ -157,9 +166,17 @@ export class ChatQueue {
 
   /** Whatever waits on a choice that is not the user's any more is held. Asked again before each one is sent, so this is for the eye. */
   settle(): void {
-    const consent = this.consent();
-    this.db.sqlite.prepare("UPDATE chat_queue SET state = 'held', reason = ? WHERE state = 'waiting' AND consent <> ?").run(JSON.stringify({ key: HELD.consent }), consent);
-    if (this.current && !this.db.sqlite.prepare("SELECT 1 FROM chat_queue WHERE id = ? AND consent = ?").get(this.current.id, consent)) this.current.stop.abort(HELD.consent);
+    const state = this.consentState(), { consent, localOnly, policyTag }=state;
+    // Keep the old, translated reason for an offline/restore-only change, including old stored queues.
+    // A Home privacy generation mismatch gets its distinct reason; it is display metadata, not the authorization check.
+    this.db.sqlite.prepare(`UPDATE chat_queue SET state='held', reason=CASE
+      WHEN ? OR COALESCE(CASE WHEN instr(consent,' home:')>0 THEN substr(consent,instr(consent,' home:')+6) END,'')<>?
+      THEN ? ELSE ? END WHERE state='waiting' AND consent<>?`).run(localOnly?1:0,policyTag,
+        JSON.stringify({key:HELD.homeConsent}),JSON.stringify({key:HELD.consent}),consent);
+    if (this.current) {
+      const row=this.db.sqlite.prepare("SELECT consent FROM chat_queue WHERE id=?").get(this.current.id);
+      if (!row || row.consent!==consent) this.current.stop.abort(this.consentReason(String(row?.consent??""),state));
+    }
   }
 
   /** Something says that the connection may be back, such as the window of the app. It is no more than a hint. */
@@ -209,7 +226,8 @@ export class ChatQueue {
     const current: NonNullable<ChatQueue["current"]> = this.current = { id, conversationId, stop, out: false };
     const mine = "id = ? AND state = 'sending' AND claim = ?";
     const allowed = (texts: readonly string[], to = reach.to[0]) => {
-      if (consent !== this.consent()) throw stopped(HELD.consent);
+      const state=this.consentState();
+      if (consent!==state.consent) throw stopped(this.consentReason(consent,state));
       // No row means that the user took it back, or deleted the chat.
       if (sqlite.prepare(`SELECT c.on_device FROM chat_queue JOIN conversations c ON c.id = conversation_id WHERE chat_queue.id = ? AND state = 'sending' AND claim = ?`).get(id, claim)?.on_device !== 0) throw stopped(HELD.chat);
       if (chosenNow(this.db, queued.modelId) !== queued.chosen) throw stopped("Another model would get this now than the one that you wrote it for, so Solum does not send it by itself.");

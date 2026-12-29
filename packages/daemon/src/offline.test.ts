@@ -222,7 +222,7 @@ it("sends nothing by itself after a backup was restored", async () => {
   await stop(); await start();
   connection("on");
   await run();
-  expect([await queueOf(id), got()]).toEqual([[["Before", "held", "Home chat privacy or offline settings changed, or a backup was restored. Solum does not send this by itself."]], []]);
+  expect([await queueOf(id), got()]).toEqual([[["Before", "held", "The setting for messages without a connection has changed since, or a backup was restored. Solum does not send this by itself."]], []]);
 });
 
 it("lets a model on this computer answer when the user wants that, and says which one and why", async () => {
