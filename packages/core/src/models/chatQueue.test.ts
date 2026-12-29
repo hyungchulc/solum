@@ -35,7 +35,7 @@ const answer: AnswerQueued = async ({ message, conversationId, chosen, modelId }
   if (!new Conversations(db).add(conversationId, { message, reply: "Re: " + message, modelId, modelUsed: chosen, onDevice: false, context: [], files: [] }, take)) throw new ModelError("gone");
 };
 const open = (on = db) => new ChatQueue(on, answer, () => now, () => network);
-const put = (queue: ChatQueue, message: string, extra: Partial<NewQueued> = {}) => queue.add({ message, chosen: "claude", modelId: "claude", web: false, files: [], reach: reach(extra.chosen), ...extra })!;
+const put = (queue: ChatQueue, message: string, extra: Partial<NewQueued> = {}) => queue.add({ message, chosen: "claude", modelId: "claude", web: false, files: [], consent: queue.consent(), reach: reach(extra.chosen), ...extra })!;
 /** Of a message that is written now. */
 const reach = (model = "claude"): Reach => {
   const { monthlyBudgetUsd, tokenLimits } = getSettings(db).models;

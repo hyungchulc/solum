@@ -29,7 +29,8 @@ export interface QueuedMessage {
 }
 export type NewQueued = Pick<QueuedMessage, "message" | "chosen" | "modelId" | "web" | "files"> & {
   conversationId?: string;
-  /** From before it was first tried. */
+  /** Both from before it was first tried: `consent()` as it was then, and who the message was written for. */
+  consent: string;
   reach: Reach;
 };
 
@@ -83,8 +84,8 @@ export class ChatQueue {
     void new Conversations(db);
   }
 
-  /** Empty when messages are not to wait. */
-  private consent(): string {
+  /** What the user has said about waiting, as it is now. Empty when messages are not to wait. */
+  consent(): string {
     const row = this.db.sqlite.prepare("SELECT updated_at FROM settings WHERE key = 'models.whenOffline'").get();
     return getSettings(this.db).models.whenOffline === "wait" && row ? `${row.updated_at} ${workspaceKey(this.db)}` : "";
   }
@@ -101,8 +102,8 @@ export class ChatQueue {
   }
 
   /** `tried` says that the service was just out of reach. Null when the user does not want messages to wait now, or when the chat is gone. */
-  add({ conversationId, message, chosen, modelId, web, files, reach }: NewQueued, { tried = false } = {}): { queued: QueuedMessage; conversation: Conversation } | null {
-    const conversations = new Conversations(this.db), consent = this.consent();
+  add({ conversationId, message, chosen, modelId, web, files, consent, reach }: NewQueued, { tried = false } = {}): { queued: QueuedMessage; conversation: Conversation } | null {
+    const conversations = new Conversations(this.db);
     if (tried) this.notBefore = Math.max(this.notBefore, this.now() + FIRST_WAIT_MS);
     return this.db.transaction(() => {
       if (!consent || consent !== this.consent()) return null;

@@ -722,7 +722,7 @@ function allowedTools({ db }: SolumContext, body: Input, use: keyof McpGrants): 
 
 async function chat({ ctx, body, signal }: RouteCall) {
   const conversationId = optString(body, "conversationId"), onDevice = optBoolean(body, "onDevice") ?? false, tools = optString(body, "tools");
-  const conversations = new Conversations(ctx.db);
+  const conversations = new Conversations(ctx.db), consent = ctx.chatQueue.consent();
   if (conversationId !== undefined) found(conversations.get(conversationId), "Chat");
   const files = attachmentsOf(ctx, optStrings(body, "attachmentIds") ?? []);
   const modelId = optString(body, "modelId") || undefined;
@@ -731,12 +731,12 @@ async function chat({ ctx, body, signal }: RouteCall) {
     history: conversationId === undefined ? [] : conversations.history(conversationId, onDevice),
     attached: await attachmentSnippets(ctx, files),
   };
-  const reach = await writtenFor(ctx, question), behind = await queueBehind(ctx, question, reach, tools);
+  const written = await writtenFor(ctx, question, consent), behind = await queueBehind(ctx, question, written, tools);
   if (behind) return behind;
   try {
     return await answerNow(ctx, question, tools, body, signal);
   } catch (error) {
-    return await unreachedChat(chatPartsOf(ctx), question, reach, tools, error, signal);
+    return await unreachedChat(chatPartsOf(ctx), question, written, tools, error, signal);
   }
 }
 

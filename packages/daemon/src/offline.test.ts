@@ -116,6 +116,23 @@ it("lets messages wait in their order, also over a restart, and sends each once 
   expect(got()).toHaveLength(3);
 });
 
+it("lets nothing wait for a yes that was taken back while the message was first tried, also when it was given again", async () => {
+  const marker = "trying";
+  for (const again of [["tell", "wait"], ["local", "wait"], ["tell"]]) {
+    await choose("wait");
+    // The program takes its time, and says only then that nobody took the connection.
+    program("claude", `const fs = require("node:fs"); fs.readFileSync(0); fs.writeFileSync(${JSON.stringify(join(dir, marker))}, "");
+      const end = setInterval(() => { if (!fs.existsSync(${JSON.stringify(join(dir, marker))})) { clearInterval(end); console.log(JSON.stringify({ type: "result", is_error: true, result: "API Error: Unable to connect to API (ENOTFOUND)" })); } }, 10);`);
+    const answer = say("Mine");
+    await vi.waitFor(() => expect(existsSync(join(dir, marker))).toBe(true), 5_000);
+    for (const choice of again) await choose(choice);
+    rmSync(join(dir, marker));
+    // The app keeps the text in the field, as after any failure.
+    expect(await answer).toMatchObject({ status: 502, data: { error: REACH } });
+  }
+  expect([(await call("GET", "/api/conversations")).data.conversations, ctx.db.sqlite.prepare("SELECT count(*) AS n FROM chat_queue").get()!.n]).toEqual([[], 0]);
+});
+
 it("sends nothing that the user took back, kept here or switched off, and gives back what was written", async () => {
   await choose("wait");
   const { data: { attachment } } = await call("POST", "/api/upload", { name: "a.txt", mimeType: "text/plain", contentBase64: Buffer.from("notes").toString("base64") });

@@ -13,31 +13,34 @@ const unreached = (error: unknown): error is ModelError => error instanceof Mode
 const choice = ({ db }: SolumContext) => getSettings(db).models.whenOffline;
 
 /** Who a message is written for, if it may wait. Asked before it is first tried, because the user can change the settings meanwhile. */
-export const writtenFor = (ctx: SolumContext, { onDevice, chosen, message }: ChatQuestion) =>
-  onDevice || chosen === LOCAL_MODEL || choice(ctx) !== "wait" ? undefined : reachOf(ctx.db, chosen, message);
+export async function writtenFor(ctx: SolumContext, { onDevice, chosen, message }: ChatQuestion, consent: string): Promise<WrittenFor | undefined> {
+  return onDevice || chosen === LOCAL_MODEL || !consent ? undefined : { reach: await reachOf(ctx.db, chosen, message), consent };
+}
+/** `consent` is what the user had said about waiting when the message came in. Switched off and on again since, it is not for this one. */
+export interface WrittenFor { reach: Reach; consent: string }
 
-function queue({ db, chatQueue }: SolumContext, { message, modelId, chosen, web, conversationId, files }: ChatQuestion, reach: Reach, tried: boolean) {
-  const added = chatQueue.add({ reach, message, modelId, chosen, web: !!web, conversationId, files: files.map(({ id, name }) => ({ id, name })) }, { tried });
+function queue({ db, chatQueue }: SolumContext, { message, modelId, chosen, web, conversationId, files }: ChatQuestion, written: WrittenFor, tried: boolean) {
+  const added = chatQueue.add({ ...written, message, modelId, chosen, web: !!web, conversationId, files: files.map(({ id, name }) => ({ id, name })) }, { tried });
   if (!added && conversationId !== undefined && !new Conversations(db).get(conversationId)) throw refuse(409, "This chat was deleted while Solum was answering.");
   return added;
 }
 
 /** Puts a message for a service behind one of its chat that still waits, so that they arrive in their order. */
-export async function queueBehind(ctx: SolumContext, question: ChatQuestion, reach: Reach | undefined, tools: string | undefined) {
+export async function queueBehind(ctx: SolumContext, question: ChatQuestion, written: WrittenFor | undefined, tools: string | undefined) {
   const { conversationId, onDevice, chosen, web, message } = question;
   const waits = () => conversationId !== undefined && ctx.chatQueue.waitsIn(conversationId);
-  if (!reach || !waits() || onDevice || chosen === LOCAL_MODEL || isDashboardRequest(message)) return undefined;
+  if (!written || !waits() || onDevice || chosen === LOCAL_MODEL || isDashboardRequest(message)) return undefined;
   // Neither what nobody has allowed for the web, nor a model on this computer.
   if ((web && web !== chosen) || (await placeOf(chosen)).at === "here" || !waits()) return undefined;
   if (tools || excluded(ctx, question)) throw refuse(409, "An earlier message of this chat still waits for a connection. This one cannot wait behind it, because it may use your tools or has words that you exclude. Take the earlier one back first.");
-  return queue(ctx, question, reach, false) ?? undefined;
+  return queue(ctx, question, written, false) ?? undefined;
 }
 
 /** Asked when it is written, so that the user knows at once. It is asked again when it goes out, about all that goes along. */
 const excluded = ({ db }: SolumContext, { message, attached = [] }: ChatQuestion) => hasExcludedWords(db, [message, attached]);
 
 /** What the user has chosen for a message that did not reach the service. Any other failure stays what it is. */
-export async function unreachedChat(parts: ChatParts, question: ChatQuestion, reach: Reach | undefined, tools: string | undefined, error: unknown, signal: AbortSignal) {
+export async function unreachedChat(parts: ChatParts, question: ChatQuestion, written: WrittenFor | undefined, tools: string | undefined, error: unknown, signal: AbortSignal) {
   const { ctx, finish } = parts;
   if (!unreached(error) || question.onDevice || signal.aborted) throw error;
   switch (choice(ctx)) {
@@ -47,7 +50,7 @@ export async function unreachedChat(parts: ChatParts, question: ChatQuestion, re
       if (excluded(ctx, question)) throw told(ModelError, "{reason} It does not wait for a connection, because it has words that you exclude.", { reason: reasonOf(error) });
       // It would arrive twice.
       if (!nobodyGot(error)) throw told(ModelError, "{reason} It may have arrived, so Solum does not send it again by itself.", { reason: reasonOf(error) });
-      const queued = reach && queue(ctx, question, reach, true);
+      const queued = written && queue(ctx, question, written, true);
       if (queued) return queued;
     }
   }
