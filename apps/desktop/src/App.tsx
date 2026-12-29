@@ -3,7 +3,7 @@ import { Captions as CaptionsIcon, BarChart3, CalendarClock, CircleHelp, Databas
 import { api, apiOf, endpoint, showWorkspace, WorkspaceGone, type Bootstrap, type SolumSettings, type SettingsSection } from './api'
 import { WorkspaceApi } from './workspace'
 import { OfflineNotice } from './components/OfflineNotice'
-import { accentColors, useTheme } from './theme'
+import { useTheme } from './theme'
 import { Disclosure, Mark, MetricWidget, SegmentedControl, StatusDot, errorMessage, memoryNames } from './components/ui'
 import { HomeView, type ChatIntent } from './components/HomeView'
 import { SearchView } from './components/SearchView'
@@ -456,13 +456,6 @@ export default function App() {
           <span className="sr-only">{t('Open usage dashboard')}</span>
         </button>}
         <button className="source-row settings-entry" aria-keyshortcuts="Meta+," onClick={()=>setSettingsTab('general')}><Settings2/><span>{t('Settings')}</span><kbd>{shownKeys('settings',general)[0]}</kbd></button>
-        <SegmentedControl label={t('Appearance')} value={theme.mode} onChange={value=>void saveAppearance({theme:value})}
-          options={[{value:'light',label:t('Light')},{value:'dark',label:t('Dark')},{value:'system',label:t('System')}]}/>
-        <div className="accent-picker" role="group" aria-label={t('Accent color')}>
-          {accentColors.map(accent=><button key={accent} className="accent-swatch" data-accent={accent}
-            aria-label={t('{color} accent',{color:t((accent[0].toUpperCase()+accent.slice(1)) as MessageKey)})} aria-pressed={theme.accent===accent}
-            title={t((accent[0].toUpperCase()+accent.slice(1)) as MessageKey)} onClick={()=>void saveAppearance({accent})}/>) }
-        </div>
         <div className="daemon-row"><StatusDot tone={error?'warning':'success'}/><span>{t(error?'Connection interrupted':'Daemon connected')}</span></div>
       </footer>
     </aside>

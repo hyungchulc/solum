@@ -439,8 +439,10 @@ describe('reusable HIG controls', () => {
 })
 
 describe('desktop workflow preservation', () => {
-  it('navigates the six views, persists appearance, and toggles panes with physical macOS shortcuts', async () => {
-    vi.spyOn(api, 'bootstrap').mockResolvedValue(fixture())
+  it('navigates the six views, persists appearance only in Settings, and toggles panes with physical macOS shortcuts', async () => {
+    let settings = fixture().settings
+    vi.spyOn(api, 'bootstrap').mockImplementation(async () => ({...fixture(), settings: structuredClone(settings)}))
+    vi.spyOn(api, 'updateSettings').mockImplementation(async patch => { settings = mergeSettings(settings, patch); return {settings: structuredClone(settings)} })
     render(h(App))
     await screen.findByRole('heading', { name: 'Home' })
     expect(document.querySelector('.brand')?.getAttribute('data-tauri-drag-region')).toBe('deep')
@@ -455,15 +457,30 @@ describe('desktop workflow preservation', () => {
     const wasHidden = inspector.hidden
     fireEvent.keyDown(window, { code: 'KeyI', key: 'ˆ', metaKey: true, altKey: true })
     expect(inspector.hidden).toBe(!wasHidden)
-    fireEvent.click(screen.getByRole('radio', { name: 'Dark' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Purple accent' }))
+    expect(within(sidebar).queryByRole('radiogroup', { name: 'Appearance' })).toBeNull()
+    expect(within(sidebar).queryByRole('group', { name: 'Accent color' })).toBeNull()
+    expect(sidebar.querySelector('.accent-picker')).toBeNull()
+    fireEvent.keyDown(window, { key: ',', code: 'Comma', metaKey: true })
+    const dialog = screen.getByRole('dialog', { name: 'Settings' })
+    fireEvent.click(within(dialog).getByRole('tab', { name: 'Appearance' }))
+    const themes = within(dialog).getByRole('radiogroup', { name: 'Theme' })
+    const accent = within(dialog).getByRole('group', { name: 'Accent color' })
+    expect(within(themes).getAllByRole('radio')).toHaveLength(3)
+    expect(within(accent).getAllByRole('button')).toHaveLength(accentColors.length)
+    fireEvent.click(within(themes).getByRole('radio', { name: 'Dark' }))
+    await waitFor(() => expect(settings.appearance.theme).toBe('dark'))
+    fireEvent.click(within(accent).getByRole('button', { name: 'Purple' }))
+    await waitFor(() => expect(settings.appearance.accent).toBe('purple'))
     expect(document.documentElement.dataset).toMatchObject({ theme: 'dark', accent: 'purple' })
     expect(localStorage.getItem('solum.theme')).toBe('dark')
     expect(localStorage.getItem('solum.accent')).toBe('purple')
+    fireEvent.keyDown(window, { key: 'Escape' })
+    expect(screen.queryByRole('dialog', { name: 'Settings' })).toBeNull()
     for (const page of ['One DB', 'Memory', 'Scheduler', 'Connections', 'Security', 'Home']) {
       fireEvent.click(within(screen.getByRole('navigation')).getByRole('button', { name: page }))
       expect(await screen.findByRole('heading', { name: page })).toBeTruthy()
     }
+    expect(document.documentElement.dataset).toMatchObject({ theme: 'dark', accent: 'purple' })
   })
 
   it('opens a pinned view from the sidebar, as it was saved, each time', async () => {
