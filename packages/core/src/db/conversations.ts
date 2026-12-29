@@ -270,9 +270,14 @@ export class Conversations {
         SELECT 1 FROM conversation_turns, json_each(files) WHERE json_extract(value, '$.id') = attachments.id) AND NOT EXISTS (
         SELECT 1 FROM chat_queue, json_each(files) WHERE json_extract(value, '$.id') = attachments.id)`);
       for (const file of files) remove.run(file);
+      // The chat's text leaves the database here, so the scrub mark goes in with the same transaction.
+      this.db.markScrubNeeded();
       return true;
     });
-    if (deleted) this.db.removeDeletedFiles();
+    if (deleted) {
+      this.db.removeDeletedFiles({ scrub: false });
+      this.db.flushScrub();
+    }
     return deleted;
   }
 }

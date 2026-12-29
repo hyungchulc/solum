@@ -31,6 +31,8 @@ import type { McpSignIn } from '../../../packages/core/src/adapters/mcpAccounts'
 import type { McpGrants, McpServerInfo, McpToolMode, NewMcpServer } from '../../../packages/core/src/adapters/mcpServers'
 import type { SentEntry, SentFilter } from '../../../packages/core/src/models/sentLog'
 import type { ExtensionChoices, ExtensionPreview, ExtensionRequest as CoreExtensionRequest, ExtensionResult, ExtensionsState, ExtensionTarget, NewExtension, ShownDraft } from '../../../packages/core/src/extensions/extensions'
+import type { SkillPreview, SkillRequest, SkillResult, SkillsState } from '../../../packages/core/src/extensions/skills'
+import type { SkillFinds, SkillSource } from '../../../packages/core/src/extensions/skillSources'
 import type { InboxAgent, InboxDoor, InboxKind, InboxTask } from '../../../packages/core/src/adapters/agentInbox'
 import type { TunnelCheck } from '../../../packages/core/src/adapters/tunnels'
 import type { ForestAgent, ForestAgentInfo, ForestAnswers, ForestPreview } from '../../../packages/core/src/memory/forestAgent'
@@ -74,6 +76,7 @@ export interface InboxState {
 }
 export type ForestReport = Awaited<ReturnType<ForestAgent['doctor']>>
 export type { ExtensionPreview, ExtensionResult, ExtensionsState, ExtensionTarget, ShownDraft }
+export type { SkillFinds, SkillPreview, SkillRequest, SkillResult, SkillSource, SkillsState }
 /** The command goes as one writes it. solumd takes it apart. */
 export type ExtensionRequest = Exclude<CoreExtensionRequest,{action:'install'}> | {action:'install'; server:Omit<NewExtension,'command'>&{command?:string}; targets:ExtensionTarget[]}
 /** `version` is null while the forest program is not installed. */
@@ -111,6 +114,8 @@ export interface Bootstrap {
   settings: SolumSettings
   budget: BudgetStatus
   databaseRights: DatabaseRights
+  /** Whether the workspace folder is on a local, synced or network filesystem (#242). Missing from older daemons. */
+  workspaceFilesystem?: {kind: 'local' | 'network' | 'synced' | 'unknown'; reason: string; warning?: string; override?: boolean}
   workspaceDir: string
   /** Goes back with every request. Another one after a restore, too. */
   workspaceKey: string
@@ -310,6 +315,16 @@ export const api = {
   applyExtension: (wanted:ExtensionRequest,digest:string,values:Record<string,string>) => request<{results:ExtensionResult[]; state:ExtensionsState}>('extensions/apply','POST',{request:wanted,digest,values},undefined,ASKED),
   takeServer: (cli:string,name:string,as:string) => request<{id:string; state:ExtensionsState}>('extensions/take','POST',{cli,name,as},undefined,ASKED),
   releaseExtension: (key:string,target:ExtensionTarget) => request<{state:ExtensionsState}>('extensions/'+id(key)+'/places/'+target,'DELETE'),
+  skills: () => request<{state:SkillsState}>('skills'),
+  findSkills: (text:string,signal?:AbortSignal) => request<{found:SkillFinds}>('skills/find','POST',{text},signal,ASKED),
+  /** Fetches one, for a preview. The answer stands for exactly what was fetched. */
+  lookAtSkill: (source:SkillSource) => request<{skill:string}>('skills/look','POST',{source},undefined,ASKED),
+  previewSkill: (wanted:SkillRequest) => request<{preview:SkillPreview}>('skills/preview','POST',{request:wanted},undefined,ASKED),
+  applySkill: (wanted:SkillRequest,digest:string) => request<{results:SkillResult[]; state:SkillsState}>('skills/apply','POST',{request:wanted,digest},undefined,ASKED),
+  /** `null` when there is nothing newer. */
+  checkSkill: (key:string) => request<{skill:string|null}>('skills/'+id(key)+'/check','POST',{},undefined,ASKED),
+  takeSkill: (path:string) => request<{state:SkillsState}>('skills/take','POST',{path},undefined,ASKED),
+  releaseSkill: (key:string,folder:SkillsState['folders'][number]['id']) => request<{state:SkillsState}>('skills/'+id(key)+'/places/'+folder,'DELETE'),
   /** With a profile, only the tools that its chats may use, and the grant for exactly these. */
   mcpServers: (profile?:string) => request<{servers:McpServerInfo[]; grants:McpGrants}>('mcp/servers'+(profile===undefined?'':'?'+new URLSearchParams({profile}))),
   addMcpServer: (server:NewMcpServer) => request<{server:McpServerInfo}>('mcp/servers','POST',server,undefined,ASKED),
