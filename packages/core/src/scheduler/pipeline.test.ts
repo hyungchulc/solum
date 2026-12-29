@@ -19,7 +19,7 @@ import { SchedulerEngine } from "./scheduler.js";
 import { defaultSteps, stepCatalog, STEPS, type PipelineStep, type PromptSettings, type StepKind } from "./steps.js";
 
 const NIGHTLY = "nightly_maintenance";
-const DEFAULT: StepKind[] = ["old_captures", "old_sound", "old_trash", "collect_notes", "leave_out_repeats", "propose_highlights"];
+const DEFAULT: StepKind[] = ["old_captures", "old_pictures", "old_sound", "old_trash", "collect_notes", "leave_out_repeats", "propose_highlights"];
 let dir: string, bin: string, workspace: string;
 let db: OneDb;
 let engine: SchedulerEngine;
@@ -91,15 +91,16 @@ describe("the steps of the nightly run", () => {
     db.createRecord({ id: "old", type: "capture", title: "old", provenance: "ocr", startAt: "2001-01-01T00:00:00Z" });
     updateSettings(db, { advanced: { dataRetentionDays: 365 } });
     const ran = await run();
-    expect(ran).toMatchObject({ status: "ok", steps: 6, metrics: { capturesRemoved: 1, trashRemoved: 0, notesRead: 2, linesRead: 4, duplicatesRemoved: 1, facts: 3, proposalsCreated: 1 } });
+    expect(ran).toMatchObject({ status: "ok", steps: 7, metrics: { capturesRemoved: 1, trashRemoved: 0, notesRead: 2, linesRead: 4, duplicatesRemoved: 1, facts: 3, proposalsCreated: 1 } });
     const { steps } = engine.runDetail(NIGHTLY, ran.id)!;
     expect(steps.map(({ kind, state, metrics }) => [kind, state, metrics])).toEqual([
-      ["old_captures", "ok", { capturesRemoved: 1, capturesKept: 0 }], ["old_sound", "skipped", {}], ["old_trash", "ok", { trashRemoved: 0 }],
+      ["old_captures", "ok", { capturesRemoved: 1, capturesKept: 0 }], ["old_pictures", "skipped", {}], ["old_sound", "skipped", {}], ["old_trash", "ok", { trashRemoved: 0 }],
       ["collect_notes", "ok", { notesRead: 2, linesRead: 4 }], ["leave_out_repeats", "ok", { duplicatesRemoved: 1 }],
       ["propose_highlights", "ok", { facts: 3, proposalsCreated: 1, proposalId: expect.any(String) }],
     ]);
     expect(steps.every(({ startedAt, finishedAt }) => startedAt! <= finishedAt!)).toBe(true);
-    expect(steps[1]!.summary).toBe("Skipped. No number of days is set for this in Settings, Advanced, so nothing was removed.");
+    expect(steps[1]!.summary).toBe("Skipped. Old capture pictures are only made smaller on a Mac and only when a number of days is set for them.");
+    expect(steps[2]!.summary).toBe("Skipped. No number of days is set for this in Settings, Advanced, so nothing was removed.");
     expect(ran.summary).not.toContain("Skipped.");
     expect(view().last.propose_highlights).toMatchObject({ runId: ran.id, state: "ok", metrics: { facts: 3 } });
     expect(await engine.listRuns()).toEqual([ran]);
@@ -248,8 +249,8 @@ describe("a run", () => {
     await engine.init(); await engine.init();
     const [ran, ...more] = await engine.listRuns();
     expect(more).toEqual([]);
-    expect(ran).toMatchObject({ id: runId, status: "error", startedAt: "2030-01-01T02:00:00.000Z", metrics: { capturesRemoved: 2 }, summary: expect.stringMatching(/in the middle of this run\.\nFinished steps: 1 of 6\./) });
-    expect(states(runId).map(([, state]) => state)).toEqual(["ok", "interrupted", "not_run", "not_run", "not_run", "not_run"]);
+    expect(ran).toMatchObject({ id: runId, status: "error", startedAt: "2030-01-01T02:00:00.000Z", metrics: { capturesRemoved: 2 }, summary: expect.stringMatching(/in the middle of this run\.\nFinished steps: 1 of 7\./) });
+    expect(states(runId).map(([, state]) => state)).toEqual(["ok", "interrupted", "not_run", "not_run", "not_run", "not_run", "not_run"]);
     expect(engine.runDetail(NIGHTLY, runId)!.steps[1]).not.toHaveProperty("finishedAt");
     expect((await new Notices(db, hub).list()).notices).toMatchObject([{ kind: "job_failed", id: `run:${runId}` }]);
     expect((await run()).status).toBe("ok");

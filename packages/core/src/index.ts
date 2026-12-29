@@ -33,6 +33,7 @@ export * from "./meetings/transcript.js";
 export * from "./profiles/projectProfiles.js";
 export * from "./reminders/reminders.js";
 export * from "./timeline/captureWindow.js";
+export * from "./timeline/pictureStorage.js";
 export * from "./updates/updateCheck.js";
 export { workspaceKey } from "./db/workspaceKey.js";
 export * from "./db/recordViews.js";
