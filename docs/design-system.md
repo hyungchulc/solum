@@ -20,8 +20,8 @@ Solum uses the canonical macOS 3-pane workspace geometry on an **8pt spacing gri
 
 ```
 +-------------------+--------------------------------------+----------------------+
-|  Vibrant Sidebar  |  Unified Toolbar (52px, translucent) |  Optional Inspector  |
-|  (232px, toggle)  +--------------------------------------+  (296px, toggle)     |
+|  Vibrant Sidebar  |  Unified Toolbar (48px, translucent) |  Optional Inspector  |
+|  (224px, toggle)  +--------------------------------------+  (292px, toggle)     |
 |                   |                                      |                      |
 |  [Traffic Lights] |  Content Canvas                      |  Contextual details  |
 |  Workspace        |  (8pt grid, max-w-6xl, calm cards)   |  for selected item   |
@@ -32,11 +32,12 @@ Solum uses the canonical macOS 3-pane workspace geometry on an **8pt spacing gri
 ```
 
 - **Tauri macOS Window:** Uses `titleBarStyle: "Overlay"` and `hiddenTitle: true` so macOS traffic lights sit cleanly inside the top of the vibrant sidebar, with `data-tauri-drag-region` on the sidebar header and unified toolbar.
-- **Sidebar (`232px`):** Translucent source-list material (`--surface-sidebar`, `backdrop-filter: blur(24px) saturate(180%)`), collapsible via toolbar button or `⌘⌥S`. Grouped sections with `11px` medium tertiary headers and `32px` source-list rows.
+- **Sidebar (`--sidebar-width: 224px`):** Translucent source-list material (`--surface-sidebar`, `backdrop-filter: blur(24px) saturate(180%)`), collapsible via toolbar button or `⌘⌥S`. Grouped sections with `10.5px` uppercase tertiary headers and `29px` source-list rows.
 - **Keyboard shortcuts** are rows in `apps/desktop/src/shortcuts.ts`. A handler asks `pressed(event, id)`, and tooltips, the command palette and the list in Help show `shownKeys(id)`, so a new shortcut starts with a row there.
 - **Help** says what each view and each tab of Settings does in `apps/desktop/src/help.ts`. A change of what one does changes its topic too.
-- **Unified Toolbar (`52px`):** Translucent header material (`--surface-toolbar`), hairline bottom separator. Leading: sidebar toggle + view title + concise count/subtitle. Trailing: contextual segmented control or search, primary action button, inspector toggle (`⌘⌥I`).
-- **Inspector (`296px`):** Collapsible right-hand inspector pane showing contextual properties, live generated dashboards, or metadata without cluttering the main canvas.
+- **Unified Toolbar (`--toolbar-height: 48px`):** Translucent header material (`--surface-toolbar`), hairline bottom separator. Leading: sidebar toggle + view title + concise count/subtitle. Trailing: contextual segmented control or search, primary action button, inspector toggle (`⌘⌥I`).
+- **Inspector (`--inspector-width: 292px`):** Collapsible right-hand inspector pane showing contextual properties, live generated dashboards, or metadata without cluttering the main canvas.
+- **Layout tokens** live in `apps/desktop/src/index.css`: `--sidebar-width`, `--inspector-width`, `--toolbar-height`, `--radius-control` (`7px`) and `--radius-card` (`11px`).
 
 ---
 
@@ -46,6 +47,7 @@ To guarantee crisp, consistent typography across native macOS Tauri WebKit and h
 
 - **Inter Variable** (`InterVariable.woff2`, `OFL-Inter.txt`): Latin text, UI labels, and optical tabular numerals (`font-feature-settings: "cv02", "cv03", "cv04", "cv11"`, `font-optical-sizing: auto`).
 - **Pretendard Variable** (`PretendardVariable.woff2`, `OFL-Pretendard.txt`): Korean (Hangul) typography with optical weight matching Inter.
+- **Per-language fallbacks:** `:root:lang(ko)`, `:root:lang(ja)`, `:root:lang(zh)`, `:root:lang(zh-Hant)` and the `:root:lang(es)`, `:lang(fr)`, `:lang(de)`, `:lang(sv)` rules in `apps/desktop/src/index.css` switch to regional system fonts when they are installed (see [docs/i18n.md](i18n.md)).
 
 Line breaking follows the root document language: Korean wraps at word boundaries (`keep-all`) with emergency breaks for overlong tokens, Japanese uses strict line-break rules, and other languages retain their defaults.
 
@@ -57,27 +59,16 @@ Line breaking follows the root document language: Korean wraps at word boundarie
 | Token | Size / Line Height | Weight | Tracking | Usage |
 | --- | --- | --- | --- | --- |
 | `largeTitle` | `28px / 34px` | 600 (Semibold) | `-0.032em` | Hero welcome heading, primary display |
-| `title1` | `21px / 27px` | 600 (Semibold) | `-0.024em` | Primary view headings |
-| `title2` | `16px / 22px` | 600 (Semibold) | `-0.018em` | Section & modal titles |
-| `title3` | `14px / 20px` | 600 (Semibold) | `-0.014em` | Toolbar title, card headers |
-| `headline` | `13px / 18px` | 500 (Medium) | `-0.008em` | Row titles, sidebar items, labels |
-| `body` | `13.5px / 20px` | 400 (Regular) | `-0.006em` | Default macOS body copy & controls |
+| `title1` | `21px / 27px` | 600 (Semibold) | `-0.026em` | Primary view headings |
+| `title2` | `16px / 22px` | 600 (Semibold) | `-0.020em` | Section & modal titles |
+| `title3` | `14px / 20px` | 600 (Semibold) | `-0.015em` | Toolbar title, card headers |
+| `headline` | `13px / 18px` | 500 (Medium) | `-0.006em` | Row titles, sidebar items, labels |
+| `body` | `13.5px / 20px` | 400 (Regular) | `-0.008em` | Default macOS body copy & controls |
 | `callout` | `12.5px / 17px` | 400 (Regular) | `-0.004em` | Secondary descriptions, helper text |
 | `subheadline` | `11px / 15px` | 500 (Medium) | `0.02em` | Sidebar section labels, table headers |
 | `caption` | `11.5px / 15px` | 400 (Regular) | `0` | Timestamps, muted metadata |
 
-All numbers, KPIs, scores, and timestamps use `font-variant-numeric: tabular-nums`.
-
---- | --- | --- | --- | --- |
-| `largeTitle` | `26px / 32px` | 700 (Bold) | `-0.022em` | Hero widget numbers, welcome header |
-| `title1` | `22px / 28px` | 600 (Semibold) | `-0.018em` | Primary view headings |
-| `title2` | `17px / 22px` | 600 (Semibold) | `-0.014em` | Section & modal titles |
-| `title3` | `15px / 20px` | 600 (Semibold) | `-0.010em` | Toolbar title, card headers |
-| `headline` | `13px / 18px` | 600 (Semibold) | `-0.005em` | Row titles, emphasized labels |
-| `body` | `13px / 19px` | 400 (Regular) | `0` | Default macOS body copy & controls |
-| `callout` | `12px / 16px` | 400 (Regular) | `0` | Secondary descriptions, helper text |
-| `subheadline` | `11px / 15px` | 500 (Medium) | `0.01em` | Sidebar section labels, table headers |
-| `caption` | `11px / 14px` | 400 (Regular) | `0` | Timestamps, muted metadata |
+These values are the `--type-*` custom properties in `apps/desktop/src/index.css`, and the tracking column is the `letter-spacing` that file applies.
 
 All numbers, KPIs, scores, and timestamps use `font-variant-numeric: tabular-nums`.
 
@@ -85,44 +76,48 @@ All numbers, KPIs, scores, and timestamps use `font-variant-numeric: tabular-num
 
 ## 4. Semantic Color & Vibrancy Tokens
 
+All of these are defined as CSS custom properties in `apps/desktop/src/index.css` (light in `:root, [data-theme="light"]`, dark in `[data-theme="dark"]`).
+
 ### Light Appearance
-- `--bg-canvas`: `#F5F5F7` (`secondarySystemBackground`)
-- `--bg-elevated`: `#FFFFFF` (`systemBackground`)
-- `--surface-sidebar`: `rgba(242, 242, 247, 0.84)`
-- `--surface-toolbar`: `rgba(255, 255, 255, 0.80)`
-- `--surface-inspector`: `rgba(248, 248, 250, 0.86)`
-- `--label-primary`: `#1D1D1F`
-- `--label-secondary`: `rgba(29, 29, 31, 0.66)`
-- `--label-tertiary`: `rgba(29, 29, 31, 0.44)`
-- `--separator`: `rgba(0, 0, 0, 0.08)`
-- `--fill-subtle`: `rgba(0, 0, 0, 0.04)`
+- `--bg-canvas`: `#FAF9F6`
+- `--bg-elevated`: `#FFFFFF`
+- `--surface-sidebar`: `rgba(243, 242, 237, 0.90)`
+- `--surface-toolbar`: `rgba(250, 249, 246, 0.86)`
+- `--surface-inspector`: `rgba(247, 246, 242, 0.92)`
+- `--label-primary`: `#1A1918`
+- `--label-secondary`: `rgba(26, 25, 24, 0.62)`
+- `--label-tertiary`: `rgba(26, 25, 24, 0.42)`
+- `--separator`: `rgba(26, 25, 24, 0.08)`
+- `--fill-subtle`: `rgba(26, 25, 24, 0.045)`
+- `--fill-active`: `rgba(26, 25, 24, 0.075)`
 
 ### Dark Appearance
-- `--bg-canvas`: `#161618`
-- `--bg-elevated`: `#1F1F22`
-- `--surface-sidebar`: `rgba(30, 30, 34, 0.84)`
-- `--surface-toolbar`: `rgba(26, 26, 29, 0.80)`
-- `--surface-inspector`: `rgba(28, 28, 31, 0.88)`
-- `--label-primary`: `#F5F5F7`
-- `--label-secondary`: `rgba(245, 245, 247, 0.68)`
-- `--label-tertiary`: `rgba(245, 245, 247, 0.44)`
-- `--separator`: `rgba(255, 255, 255, 0.10)`
-- `--fill-subtle`: `rgba(255, 255, 255, 0.06)`
+- `--bg-canvas`: `#18181A`
+- `--bg-elevated`: `#202023`
+- `--surface-sidebar`: `rgba(19, 19, 20, 0.92)`
+- `--surface-toolbar`: `rgba(24, 24, 26, 0.86)`
+- `--surface-inspector`: `rgba(21, 21, 23, 0.94)`
+- `--label-primary`: `#EDEDEF`
+- `--label-secondary`: `rgba(237, 237, 239, 0.60)`
+- `--label-tertiary`: `rgba(237, 237, 239, 0.38)`
+- `--separator`: `rgba(255, 255, 255, 0.08)`
+- `--fill-subtle`: `rgba(255, 255, 255, 0.05)`
+- `--fill-active`: `rgba(255, 255, 255, 0.09)`
 
-### Configurable macOS System Accent Colors
-Users can switch between 6 native macOS system accent colors:
-- **Blue** (default): `#007AFF` (Light) / `#0A84FF` (Dark)
-- **Purple**: `#AF52DE` / `#BF5AF2`
-- **Pink**: `#FF2D55` / `#FF375F`
-- **Orange**: `#FF9500` / `#FF9F0A`
-- **Green**: `#34C759` / `#30D158`
-- **Graphite**: `#6E6E73` / `#8E8E93`
+### Configurable Accent Colors
+The `data-accent` attribute on the root selects one of 6 accents. Each has a light value (in `:root` and `[data-accent=…]`) and a dark value (in `[data-theme="dark"][data-accent=…]`), plus an `--accent-contrast` text color:
+- **Blue** (default): `#2563EB` (Light) / `#4D8BFF` (Dark)
+- **Purple**: `#7C3AED` / `#A78BFA`
+- **Pink**: `#D93860` / `#F47296`
+- **Orange**: `#C96A2B` / `#E08A4B`
+- **Green**: `#1F8A4C` / `#4ADE80`
+- **Graphite**: `#1A1918` / `#EDEDEF`
 
 ### Semantic Status Colors
-- **Success / Ready:** System Green (`#28A745` / `#30D158`)
-- **Warning / Pending:** System Orange (`#D97706` / `#FF9F0A`)
-- **Destructive / Blocked:** System Red (`#DC2626` / `#FF453A`)
-- **Info / Active:** Current System Accent
+- **Success / Ready** (`--success`): `#1F8A4C` (Light) / `#34C759` (Dark)
+- **Warning / Pending** (`--warning`): `#C47A12` / `#E5A024`
+- **Destructive / Blocked** (`--destructive`): `#C93B3B` / `#E5534B`
+- **Info / Active:** Current accent color
 
 ---
 
@@ -135,4 +130,4 @@ Users can switch between 6 native macOS system accent colors:
   - **Segmented control:** macOS-style pill track (`--fill-subtle`) with elevated active segment and subtle shadow.
   - **Disclosure:** Collapsible macOS disclosure triangle + label hiding technical details (raw logs, provenance metadata, MCP JSON config).
   - **Empty states:** Centered tinted icon well, calm headline, one-line guidance, single primary CTA.
-  - **Glanceable Metric Widget:** Rounded `12px` elevated card with `caption` label, `largeTitle` tabular figure, and optional status dot.
+  - **Glanceable Metric Widget:** Rounded `11px` (`--radius-card`) elevated card with `caption` label, `largeTitle` tabular figure, and optional status dot.

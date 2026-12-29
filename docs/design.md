@@ -26,7 +26,7 @@ Solum is designed as a **public product from day one**. It ships with zero hardc
 
 ### Core Workspace (Immediate)
 - **Home Chat & Model Picker**: Auto-detects local CLIs (`claude`, `codex`, `grok`, `agy`, `ollama`) and configured endpoints, with offline local mode for instant evaluation. Supports drag-and-drop of files, images, and folders.
-- **One Database**: Table, Calendar, Board (Kanban), and Dashboard views over unified records.
+- **One Database**: Table, Calendar, Board (Kanban), Gallery, and Dashboard views over unified records.
 - **Live Dashboards**: Declarative JSON widget specs (KPI metrics, status breakdowns, timelines, tables) bound to One-DB queries, generated and edited through chat.
 - **Memory Hub**: Memory Forest (default, hidden hierarchical markdown) + LLM Wiki (Karpathy-style interlinked markdown wiki) + custom adapter interface. Connect existing, start new, or migrate. Proposal queue for upper-layer (LTM/XLTM) writes.
 - **Unified Scheduler & Evals**: Briefings, Nightly Maintenance, Retrieval Eval, Answer Eval, and custom jobs with single-owner enforcement and run history.
