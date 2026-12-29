@@ -54,7 +54,7 @@ describe("server basics", () => {
     expect(await ok("GET", "/health")).toEqual({ ok: true, workspaceDir, version: "0.1.0" });
     const data = await ok("GET", "/api/bootstrap");
     expect(Object.keys(data).sort()).toEqual([
-      "activeMemorySystem", "activity", "agentServices", "audit", "budget", "captures", "channels", "dashboards", "databaseRights", "evaluatedDashboards",
+      "activeMemorySystem", "activity", "agentServices", "audit", "budget", "captures", "channels", "dashboards", "databaseIntegrity", "databaseRights", "evaluatedDashboards",
       "exclusionRules", "grokBotBridge", "grokBotMcpConfig", "jobs", "memoryProposals", "memoryStatuses", "models", "nextRuns",
       "overlaps", "records", "repriseStatus", "runs", "savedViews", "schedulerTimeZone", "settings", "workspaceDir", "workspaceFilesystem", "workspaceKey",
     ]);
@@ -127,6 +127,22 @@ describe("server basics", () => {
       ]));
       expect(withRecording.items.some((item: { task: string }) => item.task === "Held message")).toBe(false);
     } finally { recordings.end(record.id); }
+  });
+
+  it("detects CLIs for onboarding without a sign-in check, and asks only when the user asks", async () => {
+    const { connections } = await ok("GET", "/api/onboarding");
+    expect(connections.signInChecked).toBe(false);
+    expect(connections.clis.every((cli: { signedIn: boolean | null }) => cli.signedIn === null)).toBe(true);
+    expect(connections.clis.map((cli: { id: string }) => cli.id)).toEqual(expect.arrayContaining(["claude", "codex", "grok", "agy", "opencode"]));
+    expect(connections.agents.map((agent: { id: string }) => agent.id)).toEqual(["grok-bot", "pickle", "muse", "dots"]);
+    expect(connections.agents.find((agent: { id: string }) => agent.id === "grok-bot")).toMatchObject({ connected: false });
+    expect(connections).not.toHaveProperty("mcpUrl");
+    expect(JSON.stringify(connections)).not.toMatch(/token|password|@/i);
+    expect((await call("GET", "/api/onboarding/sign-in")).status).toBe(403);
+    const signed = await ask("/api/onboarding/sign-in");
+    expect(signed.connections.signInChecked).toBe(true);
+    expect(getSettings(ctx.db).general.onboardingCompleted).toBe(false);
+    expect(getSettings(ctx.db).privacy).toMatchObject({ telemetryAsked: false, telemetryShare: false, telemetryCollectionAuthorized: false });
   });
 
   it("returns a redacted manual doctor report about the running daemon, without creating records or exposing paths", async () => {
