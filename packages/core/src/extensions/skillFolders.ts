@@ -57,6 +57,13 @@ export function realOf(path: string, links = 40): string {
   try { if (links) return realOf(resolve(parent, readlinkSync(path)), links - 1); } catch { /* It is no link. */ }
   return parent === path ? path : join(realOf(parent, links), basename(path));
 }
+/**
+ * Where a skill really is: its path with all links followed, and which folder it is in. Another folder can come to stand there with
+ * the very same skill in it, and that one is not Solum's.
+ */
+export function spotOf(path: string): string | undefined {
+  try { return `${statSync(dirname(path), { bigint: true }).ino} ${realOf(path)}`; } catch { return undefined; }
+}
 /** Whether two of the folders are one, because one is a link to the other. */
 export const isSameFolder = (one: string, other: string) => realOf(one) === realOf(other);
 
@@ -197,14 +204,15 @@ function writeTree(folder: string, files: SkillFile[]): void {
 
 /**
  * Puts a skill in the place of what stands there, or takes it away without `files`. `expected` is the digest of what the user has seen there.
- * The new folder is written beside it and gets its name in one step. Nothing here waits, so nothing else of Solum can come in between.
+ * `ready` is called when the folder around it is there, before anything else changes. The new folder is written beside it and gets its name in one step. Nothing here waits, so nothing else of Solum can come in between.
  */
-export function putSkill(path: string, files: SkillFile[] | undefined, expected: string | undefined, owner: Owner): void {
+export function putSkill(path: string, files: SkillFile[] | undefined, expected: string | undefined, owner: Owner, ready = () => {}): void {
   const fresh = newOf(path), old = oldOf(path);
   const isExpected = (at: string) => { const standing = lookAt(at); return !standing?.problem && standing?.digest === expected; };
   const changed = () => told(TypeError, "{file} was changed by something else at this moment, so Solum has not touched it. Look at it again.", { file: path });
   try {
     if (files) mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+    ready();
     recoverSkill(path, owner);
     if (!isExpected(path)) throw changed();
     if (files) {
