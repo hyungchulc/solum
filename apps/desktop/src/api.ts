@@ -1,5 +1,13 @@
 import type { HomeConversationState, HomeDraft, HomeActive } from '../../../packages/core/src/db/homeConversationState'
 export type { HomeConversationState, HomeDraft, HomeActive } from '../../../packages/core/src/db/homeConversationState'
+/** Managed Task reconciliation wire DTO. Uncertainty remains even after acknowledgement. */
+export interface TaskReconciliationPreview {
+  runId:string;recordId?:string;admissionState?:string;startedAt?:string;finishedAt?:string;
+  eligible:boolean;reason:'ready'|'acknowledged'|'running'|'owner_unverified'|'worker_still_claimed'|'evidence_unavailable';
+  digest?:string;acknowledgedAt?:string;reservedCostMicros?:number;reservedTokens:{model:string;tokens:number}[];
+  workers:{workerId:string;state:string;possiblySent:boolean;uncertain:boolean;sentAt?:number;receiptAt?:number}[];
+}
+export interface TaskReconciliationBlockers {blockers:TaskReconciliationPreview[];otherWorkspace:number;truncated:boolean}
 import type { QuotaStatus } from '../../../packages/core/src/models/quotaStatus'
 import type { LocalSearchSnapshot } from '../../../packages/core/src/db/localSearchSnapshot'
 export type { LocalSearchSnapshot } from '../../../packages/core/src/db/localSearchSnapshot'
@@ -362,7 +370,9 @@ export const api = {
   homeConversation: (signal?:AbortSignal) => request<HomeConversationState>('home/conversation','GET',undefined,signal,ASKED),
   saveHomeDraft: (value:string,onDevice:boolean,attachmentIds:string[],expectedRevision:number,selection?:{modelId?:string;effort?:Effort}) => request<{draft:HomeDraft}>('home/draft','PATCH',{value,onDevice,attachmentIds,expectedRevision,...(selection&&Object.hasOwn(selection,"modelId")&&{modelId:selection.modelId??null}),...(selection&&Object.hasOwn(selection,"effort")&&{effort:selection.effort??null})},undefined,ASKED),
   askHome: (body:{message:string;modelId?:string;effort?:Effort;attachmentIds:string[];onDevice?:boolean;web?:string;tools?:string;toolsGrant?:string;localSearchSessionId?:string;expectedRevision:number}) => request<Reply|Waiting|Queued>('home/ask','POST',body,undefined,ASKED),
-  taskRun: (runId:string) => request<{run:import('../../../packages/core/src/scheduler/taskAdmission').TaskAdmission;dispatch:import('../../../packages/core/src/scheduler/taskDispatch').DispatchSnapshot;start:string;payloads:import('../../../packages/core/src/scheduler/taskModelAdapter').TaskModelPayload[]}>('task-runs/'+id(runId),'GET',undefined,undefined,ASKED),
+  taskRun: (runId:string,signal?:AbortSignal) => request<{run:import('../../../packages/core/src/scheduler/taskAdmission').TaskAdmission;dispatch:import('../../../packages/core/src/scheduler/taskDispatch').DispatchSnapshot;start:string;payloads:import('../../../packages/core/src/scheduler/taskModelAdapter').TaskModelPayload[];reconciliation?:TaskReconciliationPreview}>('task-runs/'+id(runId),'GET',undefined,signal,ASKED),
+  taskReconciliationBlockers: (signal?:AbortSignal) => request<TaskReconciliationBlockers>('task-runs/reconciliation','GET',undefined,signal,ASKED),
+  reconcileTaskRun: (runId:string,receiptDigest:string,acknowledgesPossibleDelivery:true) => request<{reconciliation:TaskReconciliationPreview}>('task-runs/'+id(runId)+'/reconcile','POST',{receiptDigest,acknowledgesPossibleDelivery},undefined,ASKED),
   startTaskRun: (runId:string,payloadDigests:string[],acceptsSoftBudget:boolean) => request<unknown>('task-runs/'+id(runId)+'/start','POST',{payloadDigests,acceptsSoftBudget},undefined,ASKED),
   cancelTaskRun: (runId:string) => request<unknown>('task-runs/'+id(runId)+'/cancel','POST',{},undefined,ASKED),
   decideHomeCall: (call:string,approved:boolean,always?:{warned:boolean}) => request<Reply|Waiting>('home/calls/'+id(call),'POST',{approved,...(always&&{always:true,...always})},undefined,ASKED),

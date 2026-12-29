@@ -3,6 +3,7 @@ import type {Api,ToolStep} from '../api'
 import {useI18n,type MessageKey} from '../i18n'
 import {useApi} from '../workspace'
 import {errorMessage} from './ui'
+import {TaskReconciliation} from './TaskReconciliation'
 
 type Proposal=NonNullable<ToolStep['taskProposal']>
 type Inspection=Awaited<ReturnType<Api['taskRun']>>
@@ -73,6 +74,7 @@ export function TaskReceipt({proposal,visible=true,onOpenRecord,onReviewHome}:{p
     try{await api.cancelTaskRun(proposal.runId)}catch(error){if(alive.current)setFailure(errorMessage(error))}
     finally{cancelLock.current=false;if(alive.current){setCancelling(false);await refresh(true)}}
   }
+  const refreshReconciliation=useCallback(()=>refresh(true),[refresh])
   const openRecord=async()=>{try{await onOpenRecord?.(proposal.recordId)}catch(error){if(alive.current)setFailure(errorMessage(error))}}
   if(onReviewHome)return <section className="task-receipt" aria-label={t('Task proposal')}>
     <strong>{proposal.title}</strong><p className="muted">{t('Task proposed ({count} workers)',{count:proposal.workers})} · {t('Status not checked in Timeline.')}</p>
@@ -93,6 +95,7 @@ export function TaskReceipt({proposal,visible=true,onOpenRecord,onReviewHome}:{p
         {actual?.result&&<pre className="whitespace-pre-wrap break-words max-h-40 overflow-auto">{actual.result}</pre>}
       </li>
     })}</ul>}
+    {state?.start==='uncertain'&&<TaskReconciliation runId={proposal.runId} recordId={proposal.recordId} preview={state.reconciliation} readOk={readOk} visible={visible} refresh={refreshReconciliation}/>}
     {review&&review===key&&state?.run.plan&&<div className="task-receipt-approval" role="group" aria-label={t('Review exact task payloads')}>
       <p>{t('The listed worker destinations receive exactly these system and prompt texts after approval. No worker starts from a proposal alone.')}</p>
       <p>{t('Planned total: {tokens} tokens, {cost}',{tokens:state.run.plan.budget.maxTokens,cost:money(state.run.plan.budget.maxCostMicros)})}</p>

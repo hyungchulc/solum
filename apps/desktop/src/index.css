@@ -1004,6 +1004,20 @@ dialog.setup-dialog .setup-frame { height:100%; width:100%; }
 .task-receipt-workers li,.task-receipt-payload { border-block-start:1px solid var(--separator); padding-block:8px; min-width:0; }
 .task-receipt-approval { border-inline-start:2px solid var(--accent); padding-inline-start:10px; margin-block:8px; }
 .task-receipt-approval pre { margin-block:4px; }
+/* The same receipt review fits the narrow right inspector without hiding an
+   exact digest, labels, or the explicit confirmation action. */
+.task-reconciliation,.task-reconciliation-detail,.task-reconciliation-list { min-inline-size:0;max-inline-size:100%;overflow-wrap:anywhere; margin-block:8px; }
+.task-reconciliation-review,.task-reconciliation-detail { border:1px solid var(--separator);border-radius:8px;padding:10px;background:var(--bg-canvas); }
+.task-reconciliation-review > * + *,.task-reconciliation-detail > * + *,.task-reconciliation-list li+li { margin-block-start:8px; }
+.task-reconciliation-review h4,.task-reconciliation-detail h4 { font-weight:600;color:var(--label-primary);overflow-wrap:anywhere;text-transform:none;letter-spacing:normal; }
+.task-reconciliation-reservations,.task-reconciliation-workers { margin-block:4px;min-inline-size:0; }
+.task-reconciliation-workers li,.task-reconciliation-reservations li { border-block-start:1px solid var(--separator);padding-block:5px;overflow-wrap:anywhere; }
+.task-reconciliation-digest { overflow-wrap:anywhere;word-break:break-all;font:var(--type-caption); }
+.task-reconciliation-check { display:flex;gap:8px;align-items:flex-start;min-inline-size:0; }
+.task-reconciliation-check input { flex:none;margin-block-start:3px; }
+.task-reconciliation-check span { min-inline-size:0;overflow-wrap:anywhere; }
+.task-reconciliation .btn,.task-reconciliation-detail .btn,.task-reconciliation-list .btn,.live-task-review { white-space:normal;overflow-wrap:anywhere;max-inline-size:100%;height:auto;min-height:28px;text-align:start; }
+.live-task-review { margin-block-start:5px; }
 /* Subscription groups have different real window counts; never stretch short
    providers to the tallest card or repeat long group names for each bar. */
 .subscription-quota-grid { align-items:start; grid-template-columns:repeat(auto-fit,minmax(min(232px,100%),1fr)); }

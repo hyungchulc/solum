@@ -4,14 +4,15 @@ import {afterEach,describe,expect,it,vi} from 'vitest'
 import {act,cleanup,fireEvent,render,screen,waitFor} from '@testing-library/react'
 import {TaskReceipt,TaskReceiptList} from './components/TaskReceipt'
 import {WorkspaceApi} from './workspace'
-import type {Api,ToolStep} from './api'
+import type {Api,ToolStep,TaskReconciliationPreview} from './api'
+import {initializeI18n} from './i18n'
 
 type Inspection=Awaited<ReturnType<Api['taskRun']>>
 const proposal={runId:'run-fixture',recordId:'record-fixture',title:'Fixture analysis',workers:1,state:'admitted',start:'not_started'} as const
 const worker={id:'worker-1',role:'Review',instruction:'Synthetic only',dependsOn:[],deadlineMs:10000,destination:{model:'claude',place:{at:'provider',name:'Claude'}},fallback:[],inputs:[],budget:{maxTokens:1000,maxCostMicros:12345}} as const
 const fixture=()=>({run:{id:proposal.runId,recordId:proposal.recordId,state:'admitted',uncertain:false,plan:{workers:[worker],budget:{maxTokens:1000,maxCostMicros:12345}}},dispatch:{workers:[],waiting:[]},start:'not_started',payloads:[{runId:proposal.runId,workerId:worker.id,destination:worker.destination,digest:'a'.repeat(64),system:'Synthetic system text',prompt:'Synthetic request exact text'}]}) as unknown as Inspection
-const apiFixture=()=>({taskRun:vi.fn().mockResolvedValue(fixture()),startTaskRun:vi.fn().mockResolvedValue({}),cancelTaskRun:vi.fn().mockResolvedValue({})})
-afterEach(()=>{cleanup();vi.useRealTimers()})
+const apiFixture=()=>({taskRun:vi.fn().mockResolvedValue(fixture()),startTaskRun:vi.fn().mockResolvedValue({}),cancelTaskRun:vi.fn().mockResolvedValue({}),reconcileTaskRun:vi.fn().mockResolvedValue({})})
+afterEach(()=>{cleanup();vi.useRealTimers();initializeI18n().setPreference('en')})
 const setup=(api=apiFixture(),props:Partial<Parameters<typeof TaskReceipt>[0]>={})=>render(<WorkspaceApi value={api as unknown as Api}><TaskReceipt proposal={proposal} {...props}/></WorkspaceApi>)
 const button=(name:string)=>screen.getByRole('button',{name})
 
@@ -71,5 +72,67 @@ describe('durable Task receipt',()=>{
     render(<WorkspaceApi value={api as unknown as Api}><TaskReceiptList steps={[step,step]}/></WorkspaceApi>)
     expect(screen.getAllByRole('region',{name:'Task proposal'})).toHaveLength(1)
     await screen.findByText('Waiting for your approval');expect(api.taskRun).toHaveBeenCalledOnce()
+  })
+})
+
+
+const uncertain=(digest='b'.repeat(64)):Inspection=>{
+  const state=fixture();state.start='uncertain';state.payloads=[];state.run.state='held';state.run.uncertain=true;
+  state.reconciliation={runId:proposal.runId,recordId:proposal.recordId,admissionState:'held',startedAt:'2026-12-29T12:00:00Z',finishedAt:'2026-12-29T12:01:00Z',eligible:true,reason:'ready',digest,reservedCostMicros:12345,reservedTokens:[{model:'claude',tokens:1000}],workers:[{workerId:worker.id,state:'held',possiblySent:true,uncertain:true,sentAt:1798545600000}]} satisfies TaskReconciliationPreview;
+  return state
+}
+const acknowledged=()=>{const state=uncertain();state.reconciliation={...state.reconciliation!,eligible:false,reason:'acknowledged',acknowledgedAt:'2026-12-29T12:02:00Z'};return state}
+
+describe('uncertain Task acknowledgement',()=>{
+  it('shows exact retained reservations and possible delivery, focuses review and requires explicit acknowledgement without retry',async()=>{
+    const api=apiFixture();api.taskRun.mockResolvedValue(uncertain());setup(api)
+    await screen.findByText('Task outcome uncertain — no retry');const review=button('Review uncertain task');fireEvent.click(review)
+    await waitFor(()=>expect(screen.getByRole('heading',{name:'Review uncertain task'})).toBe(document.activeElement))
+    expect(screen.getByText('Retained cost reservation: USD 0.012345')).toBeTruthy();expect(screen.getByText('claude: 1,000 reserved tokens')).toBeTruthy()
+    expect(screen.getByText(/Possibly sent/)).toBeTruthy();expect(screen.getByText(/SHA-256: b{64}/)).toBeTruthy()
+    expect(screen.getByText(/does not prove delivery, stop external work, retry this Task or release its reservations/)).toBeTruthy()
+    await waitFor(()=>expect((screen.getByRole('checkbox') as HTMLInputElement).disabled).toBe(false))
+    expect((button('Acknowledge uncertainty') as HTMLButtonElement).disabled).toBe(true)
+    fireEvent.click(button('Back'));await waitFor(()=>expect(document.activeElement).toBe(button('Review uncertain task')))
+    fireEvent.click(button('Review uncertain task'));await waitFor(()=>expect((screen.getByRole('checkbox') as HTMLInputElement).disabled).toBe(false))
+    fireEvent.click(screen.getByRole('checkbox'));api.reconcileTaskRun.mockImplementation(async()=>{api.taskRun.mockResolvedValue(acknowledged());return {}})
+    fireEvent.click(button('Acknowledge uncertainty'))
+    await screen.findByText('Uncertainty acknowledged — no retry');expect(api.reconcileTaskRun).toHaveBeenCalledExactlyOnceWith(proposal.runId,'b'.repeat(64),true)
+    expect(screen.getByText('Task outcome uncertain — no retry')).toBeTruthy();expect(screen.getByText('The outcome remains uncertain. The original receipts and reservations are kept.')).toBeTruthy()
+    expect(api.startTaskRun).not.toHaveBeenCalled();expect(api.cancelTaskRun).not.toHaveBeenCalled();expect(screen.queryByRole('button',{name:'Acknowledge uncertainty'})).toBeNull()
+  })
+  it('discards acceptance when a late receipt changes the digest and refreshes after conflict without automatic resubmit',async()=>{
+    vi.useFakeTimers();const api=apiFixture();api.taskRun.mockResolvedValue(uncertain());setup(api);await act(async()=>{await Promise.resolve()})
+    fireEvent.click(button('Review uncertain task'));await act(async()=>{await Promise.resolve()});screen.getByRole('checkbox').focus();fireEvent.click(screen.getByRole('checkbox'))
+    api.taskRun.mockResolvedValue(uncertain('c'.repeat(64)));await act(async()=>{await vi.advanceTimersByTimeAsync(2100)})
+    expect(screen.queryByRole('button',{name:'Acknowledge uncertainty'})).toBeNull();expect(document.activeElement).toBe(button('Review uncertain task'));expect(screen.getByText('Task evidence changed. Review the current receipt before acknowledging.')).toBeTruthy();expect(api.reconcileTaskRun).not.toHaveBeenCalled()
+    fireEvent.click(button('Review uncertain task'));await act(async()=>{await Promise.resolve()});expect((screen.getByRole('checkbox') as HTMLInputElement).checked).toBe(false)
+    fireEvent.click(screen.getByRole('checkbox'));api.reconcileTaskRun.mockImplementation(async()=>{api.taskRun.mockResolvedValue(uncertain('d'.repeat(64)));throw Object.assign(new Error('stale'),{status:409})})
+    fireEvent.click(button('Acknowledge uncertainty'));await act(async()=>{await Promise.resolve()});await act(async()=>{await Promise.resolve()})
+    expect(api.reconcileTaskRun).toHaveBeenCalledExactlyOnceWith(proposal.runId,'c'.repeat(64),true);expect(screen.queryByRole('button',{name:'Acknowledge uncertainty'})).toBeNull()
+    expect(screen.getByText('Task evidence changed. Review the current receipt before acknowledging.')).toBeTruthy();expect(api.startTaskRun).not.toHaveBeenCalled()
+  })
+  it('never shows acknowledgement from POST alone without a fresh matching receipt',async()=>{
+    const api=apiFixture();api.taskRun.mockResolvedValue(uncertain());api.reconcileTaskRun.mockResolvedValue({reconciliation:acknowledged().reconciliation});setup(api)
+    fireEvent.click(await screen.findByRole('button',{name:'Review uncertain task'}));await waitFor(()=>expect((screen.getByRole('checkbox') as HTMLInputElement).disabled).toBe(false))
+    fireEvent.click(screen.getByRole('checkbox'));fireEvent.click(button('Acknowledge uncertainty'))
+    await waitFor(()=>expect(api.reconcileTaskRun).toHaveBeenCalledOnce());await screen.findByRole('button',{name:'Review uncertain task'})
+    expect(screen.queryByText('Uncertainty acknowledged — no retry')).toBeNull();expect(screen.getByText('Task outcome uncertain — no retry')).toBeTruthy();expect(api.startTaskRun).not.toHaveBeenCalled()
+  })
+  it('refuses malformed, missing, mismatched or unverified evidence and never acknowledges a running/claimed worker',async()=>{
+    for(const mutate of [(state:Inspection)=>{state.reconciliation!.runId='another'},(state:Inspection)=>{state.reconciliation!.reservedTokens=[]},(state:Inspection)=>{state.reconciliation!.digest='bad'},(state:Inspection)=>{state.reconciliation!.workers[0]!.state='sending'},(state:Inspection)=>{state.reconciliation!.eligible=false;state.reconciliation!.reason='owner_unverified';state.reconciliation!.digest=undefined},(state:Inspection)=>{state.reconciliation=undefined}]){
+      const api=apiFixture(),state=uncertain();mutate(state);api.taskRun.mockResolvedValue(state);setup(api)
+      await screen.findByText('Task outcome uncertain — no retry');expect(screen.queryByRole('button',{name:'Review uncertain task'})).toBeNull();expect(api.reconcileTaskRun).not.toHaveBeenCalled();cleanup()
+    }
+  })
+  it('discards review on workspace API change even when the next receipt has the same run and digest',async()=>{
+    const api=apiFixture(),other=apiFixture();api.taskRun.mockResolvedValue(uncertain());other.taskRun.mockResolvedValue(uncertain());const {rerender}=setup(api)
+    await screen.findByRole('button',{name:'Review uncertain task'});fireEvent.click(button('Review uncertain task'));await waitFor(()=>expect((screen.getByRole('checkbox') as HTMLInputElement).disabled).toBe(false));fireEvent.click(screen.getByRole('checkbox'))
+    rerender(<WorkspaceApi value={other as unknown as Api}><TaskReceipt proposal={proposal}/></WorkspaceApi>);await waitFor(()=>expect(screen.queryByRole('button',{name:'Acknowledge uncertainty'})).toBeNull())
+    expect(api.reconcileTaskRun).not.toHaveBeenCalled();expect(other.reconcileTaskRun).not.toHaveBeenCalled()
+  })
+  it.each([['ko','불확실한 작업 검토','불확실성 확인'],['ja','結果不明のタスクを確認','不確実性を確認']] as const)('localizes review and explicit action in %s',async(locale,review,confirm)=>{
+    act(()=>initializeI18n().setPreference(locale));const api=apiFixture();api.taskRun.mockResolvedValue(uncertain());setup(api)
+    fireEvent.click(await screen.findByRole('button',{name:review}));expect(screen.getByRole('button',{name:confirm})).toBeTruthy();expect((screen.getByRole('button',{name:confirm}) as HTMLButtonElement).disabled).toBe(true)
   })
 })
