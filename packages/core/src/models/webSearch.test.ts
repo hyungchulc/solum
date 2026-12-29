@@ -58,8 +58,15 @@ it("lets Codex search only when it is asked to", async () => {
   await askModel("codex", { system: "s", prompt: "p" });
   expect(call()!.args).toContain('web_search="disabled"');
   expect(call()!.args).not.toContain('web_search="live"');
-  install("codex", { type: "item.completed", item: { type: "command_execution", command: "ls" } }, answer, { type: "turn.completed" });
-  await expect(searchWeb(db, { about: "Open?", modelId: "codex" })).rejects.toThrow("something else than a search");
+  // What it thinks or plans is fine. Anything else is not, known or not, also when it has only begun.
+  const searches = { type: "item.completed", item: { type: "web_search", query: "is it open" } }, end = { type: "turn.completed" };
+  install("codex", { type: "thread.started" }, { type: "item.started", item: { type: "web_search" } }, ...["reasoning", "todo_list", "error"].map((type) => ({ type: "item.completed", item: { type } })), searches, answer, end);
+  expect(await searchWeb(db, { about: "Open?", modelId: "codex" })).toMatchObject({ answer: "Yes.", searched: ["is it open"] });
+  for (const event of [{ type: "item.completed", item: { type: "command_execution", command: "ls" } }, { type: "item.started", item: { type: "mcp_tool_call" } },
+    { type: "item.completed", item: { type: "future_tool" } }, { type: "item.updated" }]) {
+    install("codex", searches, event, answer, end);
+    await expect(searchWeb(db, { about: "Open?", modelId: "codex" })).rejects.toThrow("something else than a search");
+  }
 });
 
 it("believes no page without a search, and no answer that it cannot read", async () => {
@@ -70,6 +77,12 @@ it("believes no page without a search, and no answer that it cannot read", async
   claude("no JSON", search("a"));
   await expect(searchWeb(db, { about: "Hello", modelId: "claude" })).rejects.toThrow("in a form that Solum can read");
   claude({ answer: "x", pages: [] }, { name: "Bash", input: { command: "ls" } });
+  await expect(searchWeb(db, { about: "Hello", modelId: "claude" })).rejects.toThrow("something else than a search");
+  const said = (type: string, ...content: object[]) => ({ type, message: { content } }), result = { type: "result", is_error: false, result: '{"answer":"Yes.","pages":[]}' };
+  const looked = said("assistant", { type: "thinking" }, { type: "tool_use", name: "WebSearch", input: { query: "a" } }), got = said("user", { type: "tool_result", content: "…" });
+  install("claude", looked, got, { type: "user", message: { content: "…" } }, result);
+  expect(await searchWeb(db, { about: "Hello", modelId: "claude" })).toMatchObject({ answer: "Yes.", searched: ["a"] });
+  install("claude", looked, got, said("assistant", { type: "future_tool_use", name: "WebSearch" }), result);
   await expect(searchWeb(db, { about: "Hello", modelId: "claude" })).rejects.toThrow("something else than a search");
 });
 

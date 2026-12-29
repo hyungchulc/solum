@@ -44,7 +44,10 @@ interface CliProvider {
   input(request: ModelRequest): string;
   /** Used where the user has not set the variable. */
   env?: Record<string, string>;
-  /** What is different for a search of the web. `words` tells what an event of the output searched for, or that it used something else. */
+  /**
+   * What is different for a search of the web. `words` tells what an event of the output searched for, or that
+   * it did something that is not known to be harmless. That comes too late to prevent it, which is up to `args`.
+   */
   web: { args(args: string[]): string[]; words(event: Json): (string | typeof OTHER_TOOL)[] };
   /** Throws a ModelError when the output reports a failure. Returns null when it holds no answer. */
   parse(stdout: string): ModelAnswer | null;
@@ -87,8 +90,9 @@ const CLI_PROVIDERS: Record<string, CliProvider> = {
         ...args.map((arg, index) => (args[index - 1] === "--tools" ? "WebSearch" : args[index - 1] === "--output-format" ? "stream-json" : arg)),
         "--verbose", "--allowedTools", "WebSearch",
       ],
-      words: ({ type, message }) => (type !== "assistant" || !Array.isArray(message?.content) ? [] : message.content.flatMap((part: Json) =>
-        part?.type !== "tool_use" ? [] : part.name === "WebSearch" ? [String(part.input?.query ?? "")] : [OTHER_TOOL])),
+      words: ({ message }) => (!Array.isArray(message?.content) ? [] : message.content.flatMap((part: Json) =>
+        ["text", "thinking", "redacted_thinking", "tool_result"].includes(part?.type) ? []
+          : part?.type === "tool_use" && part.name === "WebSearch" ? [String(part.input?.query ?? "")] : [OTHER_TOOL])),
     },
     // The default keeps retrying for minutes, also when the sign-in is wrong.
     env: { CLAUDE_CODE_MAX_RETRIES: "2" },
@@ -126,8 +130,8 @@ const CLI_PROVIDERS: Record<string, CliProvider> = {
     input: ({ system, prompt }) => `${system}\n\n${prompt}`,
     web: {
       args: (args) => args.map((arg) => (arg === 'web_search="disabled"' ? 'web_search="live"' : arg)),
-      words: ({ type, item }) => (type !== "item.completed" ? [] : item?.type === "web_search" ? [String(item.query ?? "")]
-        : ["command_execution", "file_change", "mcp_tool_call", "function_call", "custom_tool_call"].includes(item?.type) ? [OTHER_TOOL] : []),
+      words: ({ type, item }) => (!String(type).startsWith("item.") || ["agent_message", "reasoning", "todo_list", "error"].includes(item?.type) ? []
+        : item?.type !== "web_search" ? [OTHER_TOOL] : type === "item.completed" ? [String(item.query ?? "")] : []),
     },
     parse(stdout) {
       const events = eventsOf(stdout);
