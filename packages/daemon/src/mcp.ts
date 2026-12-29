@@ -337,50 +337,83 @@ function assertSwitchedOn({ db }: SolumContext, transport: McpTransport) {
   }
 }
 
-/** Memory pages are MCP resources at `solum://memory/<page path>`, read-only. The list is bounded and paginated. */
+/**
+ * Memory pages are MCP resources at `solum://memory/<memory instance>/<page path>`, read-only. The memory instance binds a
+ * URI and a cursor to the connection that issued them, so a page never silently resolves against another memory folder.
+ */
 const MEMORY_RESOURCE = "solum://memory/";
 const RESOURCE_PAGE_SIZE = 50;
 
-const memoryUri = (path: string) => MEMORY_RESOURCE + path.split("/").map(encodeURIComponent).join("/");
+const memoryUri = (instance: string, path: string) => `${MEMORY_RESOURCE}${encodeURIComponent(instance)}/${path.split("/").map(encodeURIComponent).join("/")}`;
 
-/** The page of a resource URI, or undefined when the URI is not one of Solum's memory pages. */
-function memoryPathOf(uri: string): string | undefined {
+/** The instance and page path of a resource URI, or undefined when the URI is not one of Solum's memory page URIs. */
+function memoryResourceOf(uri: string): { instance: string; path: string } | undefined {
   if (!uri.startsWith(MEMORY_RESOURCE)) return undefined;
   try {
-    const path = uri.slice(MEMORY_RESOURCE.length).split("/").map(decodeURIComponent).join("/");
+    const [instance, ...rest] = uri.slice(MEMORY_RESOURCE.length).split("/");
+    if (!instance || !rest.length) return undefined;
+    const path = rest.map(decodeURIComponent).join("/");
     checkReaderPath(path);
-    return path;
+    return { instance: decodeURIComponent(instance), path };
   } catch {
     return undefined;
   }
 }
 
-async function listMemoryResources(ctx: SolumContext, cursor: unknown) {
+const cursorOf = (instance: string, offset: number) => Buffer.from(JSON.stringify([instance, offset])).toString("base64url");
+
+function offsetOfCursor(cursor: string, instance: string): number {
+  try {
+    const value = JSON.parse(Buffer.from(cursor, "base64url").toString("utf8")) as unknown;
+    if (!Array.isArray(value) || value.length !== 2 || typeof value[0] !== "string" || !Number.isSafeInteger(value[1]) || value[1] < 0) throw new Error("bad cursor");
+    if (value[0] !== instance) throw new RpcError(INVALID_PARAMS, "Stale cursor: the memory connection changed. List resources again.");
+    return value[1];
+  } catch (error) {
+    if (error instanceof RpcError) throw error;
+    throw new RpcError(INVALID_PARAMS, "Invalid cursor.");
+  }
+}
+
+/** Read again after a wait: the user can switch HTTP MCP off while a request waits, and the memory can be switched. */
+function assertSameMemory(ctx: SolumContext, transport: McpTransport, instance: string, message: string) {
+  assertSwitchedOn(ctx, transport);
+  if (ctx.memoryHub.instance() !== instance) throw new RpcError(RESOURCE_NOT_FOUND, message);
+}
+
+async function listMemoryResources(ctx: SolumContext, transport: McpTransport, cursor: unknown) {
   if (cursor !== undefined && typeof cursor !== "string") throw new RpcError(INVALID_PARAMS, "cursor must be a string.");
   await ctx.followSettings();
-  const adapter = ctx.memoryHub.active;
+  assertSwitchedOn(ctx, transport);
+  const { memoryHub } = ctx, instance = memoryHub.instance(), adapter = memoryHub.active;
+  const start = cursor === undefined ? 0 : offsetOfCursor(cursor, instance);
   const pages = adapter.outlines?.() ?? (await adapter.exportEntries()).map(({ path, title, layer, updatedAt }) => ({ path, title, layer, updatedAt }));
   const sorted = [...(await pages)].sort((a, b) => a.path.localeCompare(b.path));
-  const start = cursor === undefined ? 0 : /^\d+$/.test(cursor) ? Number(cursor) : NaN;
-  if (!Number.isSafeInteger(start) || start < 0 || start > sorted.length) throw new RpcError(INVALID_PARAMS, "Invalid cursor.");
+  assertSwitchedOn(ctx, transport);
+  if (memoryHub.instance() !== instance) throw new RpcError(INVALID_PARAMS, "Stale list: the memory connection changed. List resources again.");
+  if (start > sorted.length) throw new RpcError(INVALID_PARAMS, "Invalid cursor.");
   const part = sorted.slice(start, start + RESOURCE_PAGE_SIZE), next = start + part.length;
   return {
-    resources: part.map(({ path, title, layer }) => ({ uri: memoryUri(path), name: title || path, ...(title && { title }), description: `Memory page (${layer})`, mimeType: "text/markdown" })),
-    ...(next < sorted.length && { nextCursor: String(next) }),
+    resources: part.map(({ path, title, layer }) => ({ uri: memoryUri(instance, path), name: title || path, ...(title && { title }), description: `Memory page (${layer})`, mimeType: "text/markdown" })),
+    ...(next < sorted.length && { nextCursor: cursorOf(instance, next) }),
   };
 }
 
-async function readMemoryResource(ctx: SolumContext, uri: unknown) {
+async function readMemoryResource(ctx: SolumContext, transport: McpTransport, uri: unknown) {
   if (typeof uri !== "string" || !uri) throw new RpcError(INVALID_PARAMS, "uri must be a string.");
-  const path = memoryPathOf(uri);
-  if (path === undefined) throw new RpcError(INVALID_PARAMS, "Unknown resource URI. Memory pages are solum://memory/<page path>.");
+  const resource = memoryResourceOf(uri);
+  if (resource === undefined) throw new RpcError(INVALID_PARAMS, "Unknown resource URI. Memory pages are solum://memory/<memory instance>/<page path> from resources/list.");
   await ctx.followSettings();
+  assertSwitchedOn(ctx, transport);
+  const { memoryHub } = ctx, instance = memoryHub.instance(), stale = "This memory resource is not from the memory connection in use now. List resources again.";
+  if (resource.instance !== instance) throw new RpcError(RESOURCE_NOT_FOUND, stale);
   try {
-    const page = await ctx.memoryHub.read(path);
-    return { contents: [{ uri: memoryUri(page.path), mimeType: "text/markdown", text: page.content }] };
+    const page = await memoryHub.read(resource.path);
+    assertSameMemory(ctx, transport, instance, stale);
+    return { contents: [{ uri: memoryUri(instance, page.path), mimeType: "text/markdown", text: page.content }] };
   } catch (error) {
+    if (error instanceof RpcError) throw error;
     const missing = (error as NodeJS.ErrnoException).code === "ENOENT" || error instanceof Error && /^Invalid (relative )?memory page path|^Invalid relative memory path/.test(error.message);
-    if (missing) throw new RpcError(RESOURCE_NOT_FOUND, `Memory page not found: ${path}`);
+    if (missing) throw new RpcError(RESOURCE_NOT_FOUND, `Memory page not found: ${resource.path}`);
     throw error;
   }
 }
@@ -401,13 +434,13 @@ async function dispatch(method: string, params: Input, ctx: SolumContext, transp
     case "tools/call":
       return callTool(params, ctx, transport);
     case "resources/list":
-      return listMemoryResources(ctx, params.cursor);
+      return listMemoryResources(ctx, transport, params.cursor);
     case "resources/templates/list":
       return {
-        resourceTemplates: [{ uriTemplate: `${MEMORY_RESOURCE}{+path}`, name: "Memory page", description: "A page of Solum's memory, read-only. The path is relative to the memory folder.", mimeType: "text/markdown" }],
+        resourceTemplates: [{ uriTemplate: `${MEMORY_RESOURCE}{instance}/{+path}`, name: "Memory page", description: "A page of Solum's memory, read-only. `instance` and the path come from resources/list.", mimeType: "text/markdown" }],
       };
     case "resources/read":
-      return readMemoryResource(ctx, params.uri);
+      return readMemoryResource(ctx, transport, params.uri);
     default:
       throw new RpcError(METHOD_NOT_FOUND, `Method not found: ${method}`);
   }
