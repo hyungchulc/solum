@@ -9,12 +9,12 @@ import {
   GITHUB, SKILL_FOLDERS, Skills, SkillSources,
   applyRestore, assertNoExchange, cancelRestore, clearBackupLeftovers, CONNECTED_DIRS_KEY, createBackup, encryptBackups, encryptionId, listBackups, PLUGIN_DIRS_KEY, clearStaging, prepareRestore, restoreStatus, stopEncryptingBackups, verifyBackup,
   FOREST_CHOICES, superseded, AgentInbox, checkTunnels, INBOX_KINDS, publicAddress, ForestAgent, ForestError, ForestPasses, McpError, McpServers, MCP_TOOL_MODES, ToolRun, type AssistantReply, type ToolStep, answerChat, answerChatFromWeb, answerFromRecords, CAPTION_LIMITS, CONTEXT_LINES, assertExecutionAllowed, AUTO_MODEL, budgetStatus, defaultModelOf, EFFORTS, quotaOrder, type Effort, CaptureStorage, ChannelError, ChannelRuntime, checkMcpServer,
-  ChatQueue, checkSignIn, chosenNow, Conversations, detectOnboardingConnections, LiveBoard,
+  ChatQueue, checkSignIn, refreshQuotaStatus, chosenNow, Conversations, detectOnboardingConnections, LiveBoard, homePolicy, requireHomePolicy, type HomePolicy,
   agentEndpoint, BRIDGE_PORT, bridgeCommand, detectAvailableModels, embedOnDevice, evaluateExecutionGate, generateGrokBotMcpConfig, getDefaultAgentServices,
   getDefaultChannelAdapters, getSettings, Harness, inEnglish, isDashboardRequest, LimitLog, isDay, isPluginKind, LANGUAGES, LOCAL_MODEL, mediaType, MemoryHub, migrateRepriseExport, MODEL_TASKS,
   ModelError, REPORT_PARTS, moveOldSettings, findPlaces, planRemoval, thisComputer, Notices, OneDb, readManifest, reasonOf, Recordings, RecordSearch, RecordTrash, RepriseCaptureController, resetSettings,
   resolveModels, SavedViews,
-  summarizeMeeting, transcriptOf, SchedulerEngine, setPartOf, SETTINGS_SECTIONS, settingsToExclusionRules, stepCatalog, pageHash, StaleBackupError, StaleImportError, StalePageError, StaleRecordError, answerTurn, saidForTools, SENT_USES, SentLog, translateCaptions, TRUSTED_PROVENANCE_TAGS, UNTRUSTED_PROVENANCE_TAGS, workspaceKey,
+  FolderSync, summarizeMeeting, transcriptOf, SchedulerEngine, setPartOf, SETTINGS_SECTIONS, settingsToExclusionRules, stepCatalog, pageHash, StaleBackupError, StaleImportError, StalePageError, StaleRecordError, answerTurn, saidForTools, SENT_USES, SentLog, translateCaptions, TRUSTED_PROVENANCE_TAGS, UNTRUSTED_PROVENANCE_TAGS, workspaceKey,
   textOf, updateSettings, UsageLog, validateSettingsPatch, VectorIndex, withText, type AnswerMessage, type AttachmentMeta, type QueueCheck, type ChatRequest, type EarlierMessage, type ExclusionRules, type Language, type SentFilter,
   type ExecutionGateRequest,
   type McpGrants, type MemorySystemKind, type PlaceList, type ModelProviderInfo, type ProtectedActionType, type ReportPart, type SettingsPatch, type SolumSettings, type SolumText,
@@ -23,9 +23,11 @@ import {
 import { handleMcpRequest, mcpHttpStatus, mcpParseError } from "./mcp.js";
 import type { WorkspaceFilesystem } from "@solum/core";
 import { diagnose } from "./doctor.js";
+import { forgetSyncDevice, lookAtSync, settleSyncConflict, startSyncing, stopSyncing, syncNow, syncStatus } from "./sync.js";
 import { checkWorkspaceFilesystem, type WorkspaceFilesystemState } from "./workspaceFilesystemStatus.js";
 import { applyExtension, chooseClis, requestOf, resolveServer, searchServers, takeServer, wordsFor } from "./extensions.js";
 import { applySkill, lookAtSkill, skillRequestOf, takeSkill, wordsForSkill } from "./skills.js";
+import { privacyOverview } from "./privacyOverview.js";
 import { problemReport } from "./problemReport.js";
 import { checkAndRecoverDatabase, readBackupFolder, recoveryJournalFingerprint, resolveRecoveryAfterRestore, resolveRecoveryAsEmpty, waitingRecoveryChoice, type DatabaseIntegrityReport, type DatabaseRecovery } from "@solum/core";
 import { HttpError, refuse } from "./refuse.js";
@@ -78,6 +80,8 @@ export interface SolumContext {
   /** Tasks for agents in the cloud, and the port on which those can ask for them. */
   inbox: AgentInbox;
   inboxServer: InboxServer;
+  /** The user's own devices, over a folder. Off until they turn it on. */
+  sync: FolderSync;
   port: number;
   mcpEndpointUrl: string;
   /** Whether the workspace is on a local, synced or network filesystem, and any warning about it (#242). */
@@ -254,7 +258,7 @@ export async function createSolumContext(
     const ctx: SolumContext = {
       extensions, skills: new Skills(db, cliPlace, skillSources, () => extensions.choices()),
       serverSources: new ServerSources({ registry: process.env.SOLUM_MCP_REGISTRY || OFFICIAL_PLACES.registry, npm: process.env.SOLUM_NPM_REGISTRY || OFFICIAL_PLACES.npm }),
-      workspaceDir, workspaceKey: workspaceKey(db), db, memoryHub, vectors, scheduler, repriseCapture, repriseImport: new RepriseImport(db), dataExport: new DataExport(db), channels, mcpServers: new McpServers(db), toolRuns: new Map(), chatQueue: new ChatQueue(db, (queued, options) => sendQueued(chatPartsOf(ctx), queued, options)), live: new LiveBoard(), liveCalls: new Map(), forest, inbox, inboxServer: new InboxServer(inbox, () => ctx.port, () => getSettings(db).connections.mcpServerEnabled), port, mcpEndpointUrl: endpointUrl(port), workspaceFilesystem, databaseIntegrity: integrity, databaseRecovery: storedRecovery, followSettings,
+      workspaceDir, workspaceKey: workspaceKey(db), db, memoryHub, vectors, scheduler, repriseCapture, repriseImport: new RepriseImport(db), dataExport: new DataExport(db), channels, mcpServers: new McpServers(db), sync: new FolderSync(db, { rules: () => exclusionRules(db) }), toolRuns: new Map(), chatQueue: new ChatQueue(db, (queued, options) => sendQueued(chatPartsOf(ctx), queued, options)), live: new LiveBoard(), liveCalls: new Map(), forest, inbox, inboxServer: new InboxServer(inbox, () => ctx.port, () => getSettings(db).connections.mcpServerEnabled), port, mcpEndpointUrl: endpointUrl(port), workspaceFilesystem, databaseIntegrity: integrity, databaseRecovery: storedRecovery, followSettings,
       places: () => findPlaces(db, thisComputer(process.argv[1] && path.resolve(process.argv[1]))),
     };
     // What came in last may have been left when solumd stopped.
@@ -322,7 +326,7 @@ function recoveryOnlyContext(workspaceDir: string, port: number, databaseIntegri
   const workspaceKey = createHash("sha256").update(JSON.stringify([workspaceDir, "recovery-only"])).digest("hex").slice(0, 32);
   return {
     workspaceDir, workspaceKey, db,
-    memoryHub: unavailable("memoryHub") as MemoryHub, vectors: unavailable("vectors") as VectorIndex,
+    memoryHub: unavailable("memoryHub") as MemoryHub, vectors: unavailable("vectors") as VectorIndex, sync: unavailable("sync") as FolderSync,
     scheduler: unavailable("scheduler") as SchedulerEngine, repriseCapture: unavailable("repriseCapture") as RepriseCaptureController,
     repriseImport, channels: unavailable("channels") as ChannelRuntime, toolRuns: new Map(), forest: unavailable("forest") as ForestAgent,
     inbox: unavailable("inbox") as AgentInbox, inboxServer,
@@ -414,6 +418,8 @@ interface RouteCall {
   asked: boolean;
   /** What the user had said about waiting when the request came in, before anything was waited for. */
   waiting: string;
+  /** The Home chat privacy policy; absent while the workspace waits for a recovery choice and has no database to read it from. */
+  home?: HomePolicy;
 }
 
 type Handler = (call: RouteCall) => unknown;
@@ -522,10 +528,22 @@ async function listModels({ db }: SolumContext): Promise<ModelProviderInfo[]> {
   ];
 }
 
+/** Counts, switches and fixed sentences only, for the panel in the settings and the file that is made of it. */
+async function privacyNow({ ctx }: RouteCall) {
+  // A memory that is not there right now has no number. The rest is still true.
+  const [models, memoryPages] = await Promise.all([
+    detectAvailableModels(), ctx.memoryHub.active.status().then(({ fileCount }) => fileCount, () => undefined),
+  ]);
+  return { summary: privacyOverview(ctx, { version: VERSION, models, ...(memoryPages !== undefined && { memoryPages }) }) };
+}
+
 const USAGE_DAYS = 30;
 /** As long as a memory window can reach back; more is a typo and would make the date invalid. */
 const MAX_USAGE_DAYS = 3650;
 const MAX_USAGE_CALLS = 500;
+
+/** The last provider readings already captured locally; never asks a provider to report its quota. */
+const providerLimitSnapshot = (db: SolumContext['db']) => new LimitLog(db).list().map(({ knownAs: _, ...limit }) => limit);
 
 function usage({ ctx, query }: RouteCall) {
   const log = new UsageLog(ctx.db);
@@ -536,7 +554,7 @@ function usage({ ctx, query }: RouteCall) {
   const since = new Date(today.getFullYear(), today.getMonth(), today.getDate() - days + 1);
   return {
     days, totals: log.totals(since, today), daily: log.daily(since, today), budget: budgetStatus(ctx.db, today),
-    calls: log.list(Math.min(optCount(query, "limit") ?? 50, MAX_USAGE_CALLS)), quota: quotaOrder(ctx.db, today), limits: new LimitLog(ctx.db).list().map(({ knownAs: _, ...limit }) => limit),
+    calls: log.list(Math.min(optCount(query, "limit") ?? 50, MAX_USAGE_CALLS)), quota: quotaOrder(ctx.db, today), limits: providerLimitSnapshot(ctx.db),
   };
 }
 
@@ -684,6 +702,8 @@ async function bootstrap({ ctx }: RouteCall) {
     repriseStatus: ctx.repriseCapture.status(),
     settings: getSettings(ctx.db),
     budget: budgetStatus(ctx.db),
+    limits: providerLimitSnapshot(ctx.db),
+    providerActivity: new UsageLog(ctx.db).providerActivity().filter(({ model }) => models.some(item => item.id === model && item.kind === "cli" && item.available)),
     databaseIntegrity: ctx.databaseIntegrity,
     ...(ctx.databaseRecovery && { databaseRecovery: ctx.databaseRecovery }),
     activity: liveActivity(ctx),
@@ -935,6 +955,8 @@ export interface Question {
   files?: Pick<AttachmentMeta, "name">[];
   /** Why this model is asked, when the user did not pick it for this moment. */
   because?: string;
+  /** Home requests only; channels/meeting answers do not use Home settings. */
+  home?: HomePolicy;
 }
 
 /** The default can have changed since the user allowed a model to search or to use tools. */
@@ -945,9 +967,15 @@ function chosenModel(ctx: SolumContext, modelId: string | undefined, ...allowed:
 }
 
 /** Answers with what the workspace knows. Changes nothing in it. `check` gets every text of the user that goes along, right before that. */
-async function answerQuestion(ctx: SolumContext, { message, history, attached = [], files = [], modelId, effort, onDevice, web, findings, answered = [], usedFor, because }: Question, signal: AbortSignal, check?: QueueCheck) {
+async function answerQuestion(ctx: SolumContext, { message, history, attached = [], files = [], modelId, effort, onDevice, web, findings, answered = [], usedFor, because, home }: Question, signal: AbortSignal, check?: QueueCheck) {
+  if (home) requireHomePolicy(ctx.db, home);
   const chosen = chosenModel(ctx, modelId, web);
-  const hits = await ctx.memoryHub.search(message, { limit: 5 });
+  // A local-only Home chat uses built-in lexical search or no memory. An arbitrary plugin can run code, and a
+  // configured embedding service may have changed address; neither is needed for a local-only search.
+  const hits = home && onDevice
+    ? isPluginKind(ctx.memoryHub.activeKind) ? [] : await ctx.memoryHub.active.search(message, { limit: 5 })
+    : await ctx.memoryHub.search(message, { limit: 5 });
+  if (home) requireHomePolicy(ctx.db, home);
   const contextSnippets = [...attached, ...hits.map((hit) => hit.excerpt).filter(Boolean)];
   const recordStats = {
     total: ctx.db.countRecords(), tasks: ctx.db.countRecords({ type: "task" }), projects: ctx.db.countRecords({ type: "project" }), events: ctx.db.countRecords({ type: "event" }),
@@ -959,7 +987,7 @@ async function answerQuestion(ctx: SolumContext, { message, history, attached = 
       ...(findings ? [{ kind: "tool_answers" as const, names: answered }] : []),
     ],
     modelId: chosen,
-  }, { signal, ...(check && { check: (to) => check([message, ...(history ?? []).map(({ text }) => text), ...contextSnippets], to) }) });
+  }, { signal, ...((check || home) && { check: (to) => { if(home) requireHomePolicy(ctx.db,home); check?.([message, ...(history ?? []).map(({ text }) => text), ...contextSnippets], to); } }) });
   return { ...answer, contextSnippets, recordStats };
 }
 
@@ -1011,17 +1039,21 @@ async function chat(call: RouteCall) {
   }
 }
 
-async function answerChatRequest({ ctx, body, signal, waiting }: RouteCall) {
-  const conversationId = optString(body, "conversationId"), onDevice = optBoolean(body, "onDevice") ?? false, tools = optString(body, "tools");
+async function answerChatRequest({ ctx, body, signal, waiting, home }: RouteCall) {
+  if (!home) throw new HttpError(503, RECOVERY_ONLY_MESSAGE);
+  requireHomePolicy(ctx.db,home);
+  const conversationId = optString(body, "conversationId"), onDevice = home.localOnly || (optBoolean(body, "onDevice") ?? false);
+  const tools = onDevice ? undefined : optString(body, "tools");
   const conversations = new Conversations(ctx.db);
   if (conversationId !== undefined) found(conversations.get(conversationId), "Chat");
   const files = attachmentsOf(ctx, optStrings(body, "attachmentIds") ?? []);
   const modelId = optString(body, "modelId") || undefined;
   const question: ChatQuestion = {
-    message: reqString(body, "message"), modelId, chosen: chosenNow(ctx.db, modelId), effort: optEnum(body, "effort", EFFORTS), onDevice, web: optString(body, "web"), conversationId, files,
+    message: reqString(body, "message"), modelId, chosen: chosenNow(ctx.db, modelId), effort: optEnum(body, "effort", EFFORTS), onDevice, web: onDevice || !home.web ? undefined : optString(body, "web"), conversationId, files, home,
     history: conversationId === undefined ? [] : conversations.history(conversationId, onDevice),
     attached: await attachmentSnippets(ctx, files),
   };
+  requireHomePolicy(ctx.db,home);
   const written = await writtenFor(ctx, question, waiting), behind = await queueBehind(ctx, question, written, tools);
   if (behind) return behind;
   try {
@@ -1040,9 +1072,10 @@ const chatPartsOf = (ctx: SolumContext) => ({
 export type ChatParts = ReturnType<typeof chatPartsOf>;
 
 async function answerNow(ctx: SolumContext, question: ChatQuestion, tools: string | undefined, body: Input, signal: AbortSignal) {
+  if (question.home) requireHomePolicy(ctx.db,question.home);
   if (!tools || isDashboardRequest(question.message)) return finishChat(ctx, question, await answerQuestion(ctx, question, signal));
   const { message, history, onDevice } = question, modelId = chosenModel(ctx, question.modelId, tools, question.web);
-  const run = new ToolRun(ctx.db, allowedTools(ctx, body, "chat"), { message, history, modelId, onDevice }, (target, approvalId) => authorizeUserAction(ctx, "agent_service_call", target, approvalId));
+  const run = new ToolRun(ctx.db, allowedTools(ctx, body, "chat"), { message, history, modelId, onDevice }, (target, approvalId) => authorizeUserAction(ctx, "agent_service_call", target, approvalId), question.home ? () => requireHomePolicy(ctx.db,question.home!) : undefined);
   const finish: WaitingChat["finish"] = async (run, signal) => {
     const reply = await run.answer((findings) => {
       const told = { ...question, findings, answered: run.answered() };
@@ -1191,7 +1224,12 @@ async function answerChannel(ctx: SolumContext, text: string, signal: AbortSigna
     const [, ...notes] = reply.split("\n");
     return { reply: notes.length ? [notices.notes, ...notes].join("\n") : notices.none(recordStats) };
   } catch (error) {
-    if (!(error instanceof ModelError) || signal.aborted) throw error;
+    if (signal.aborted) throw error;
+    // Such as a memory that cannot be asked now. Whoever wrote from a phone would only see that nothing comes back.
+    if (!(error instanceof ModelError)) {
+      console.error("A message got no answer:", error);
+      return { reply: notices.failed, problem: { key: "Solum could not make an answer. Its log says more." } };
+    }
     return { reply: notices.failed, problem: { key: "A message got no answer. {reason}", params: { reason: reasonOf(error) } } };
   }
 }
@@ -1531,6 +1569,13 @@ async function toggleReprise({ ctx, body }: RouteCall) {
   return { status: ctx.repriseCapture.status() };
 }
 
+/** The same moment as the clock here shows it, because a page counts for the day that stands in it. */
+function localTime(at: string): string {
+  const minutes = -new Date(at).getTimezoneOffset(), two = (value: number) => String(Math.floor(value)).padStart(2, "0");
+  if (!minutes) return at;
+  return new Date(Date.parse(at) + minutes * 60_000).toISOString().replace("Z", `${minutes < 0 ? "-" : "+"}${two(Math.abs(minutes) / 60)}:${two(Math.abs(minutes) % 60)}`);
+}
+
 /** `language` is the one of the window, because the setting can leave it to the system. */
 function repriseMigration(ctx: SolumContext, language?: Language): Migrate {
   const { advanced: { dataRetentionDays: keepDays }, memory: { autoIndexCaptures } } = getSettings(ctx.db);
@@ -1551,12 +1596,12 @@ function repriseMigration(ctx: SolumContext, language?: Language): Migrate {
       onMemoryIndex: !autoIndexCaptures ? undefined : async ({ title, content, appName, capturedAt, nativeMoment }) => {
         // Nor after the user has changed to another memory.
         if (!getSettings(ctx.db).memory.autoIndexCaptures || ctx.memoryHub.active !== adapter) return false;
-        const heading = title.replace(/\s+/g, " ");
+        const heading = title.replace(/\s+/g, " "), at = localTime(capturedAt);
         const entry = {
-          path: `05-daily/reprise/${nativeMoment?.recordId ?? capturedAt.replace(/[:.]/g, "-")}.md`,
+          path: `05-daily/reprise/${nativeMoment?.recordId ?? at.replace(/[:.]/g, "-")}.md`,
           layer: "daily" as const,
           title: heading,
-          content: `# ${heading}\n\nReprise capture (ocr)${appName ? ` from ${appName}` : ""}, ${capturedAt}\n\n${content}\n`,
+          content: `# ${heading}\n\nReprise capture (ocr)${appName ? ` from ${appName}` : ""}, ${at}\n\n${content}\n`,
           updatedAt: capturedAt,
         };
         if (nativeMoment) {
@@ -2001,6 +2046,7 @@ const ROUTES: Route[] = [
   route("POST", "/api/scheduler/:id/schedule", scheduleJob),
   route("POST", "/api/scheduler/:id/run", runJob),
   route("GET", "/api/usage", usage),
+  route("POST", "/api/usage/subscription-quotas", startsPrograms(({ signal }) => refreshQuotaStatus(signal))),
   route("POST", "/api/chats/preview", ({ ctx, body }) => previewChatImport(ctx, body)),
   route("POST", "/api/chats/import", ({ ctx, body }) => bringChats(ctx, body)),
   route("GET", "/api/permissions", ({ ctx }) => listPermissions(ctx)),
@@ -2034,6 +2080,13 @@ const ROUTES: Route[] = [
   route("POST", "/api/backups/restore", restoreBackup),
   route("DELETE", "/api/backups/restore/:id", async ({ ctx, params }) => { await cancelRestore(ctx.workspaceDir, params[0]!); return { restore: null }; }),
   route("POST", "/api/recovery/continue-empty", continueEmpty),
+  route("GET", "/api/sync", syncStatus),
+  route("POST", "/api/sync/look", startsPrograms(lookAtSync)),
+  route("POST", "/api/sync", startsPrograms(startSyncing)),
+  route("DELETE", "/api/sync", startsPrograms(stopSyncing)),
+  route("POST", "/api/sync/now", startsPrograms(syncNow)),
+  route("DELETE", "/api/sync/devices/:id", startsPrograms(forgetSyncDevice)),
+  route("POST", "/api/sync/conflicts/:id", settleSyncConflict),
   route("GET", "/api/notices", ({ ctx }) => new Notices(ctx.db, ctx.memoryHub).list()),
   route("POST", "/api/notices/seen", seeNotices),
   route("GET", "/api/harness", harnessState),
@@ -2047,6 +2100,7 @@ const ROUTES: Route[] = [
       db: ctx.db, version: VERSION, description: optString(body, "description") ?? "", parts: reportParts(body), doctor: () => checkSetup(ctx, signal),
     }),
   }))),
+  route("GET", "/api/privacy-overview", startsPrograms(privacyNow)),
   route("GET", "/api/settings", ({ ctx }) => ({ settings: getSettings(ctx.db) })),
   route("PATCH", "/api/settings", changeSettings),
   route("POST", "/api/settings/reset", restoreSettings),
@@ -2080,7 +2134,7 @@ function isLocalHost(host: string | undefined): boolean {
 }
 
 /** Where the user allows something or takes it back. */
-const ALLOWS = /^\/api\/(settings|mcp|inbox|channels|memory|forest|scheduler|reprise)(\/|$)/;
+const ALLOWS = /^\/api\/(settings|mcp|inbox|sync|channels|memory|forest|scheduler|reprise)(\/|$)/;
 
 /** The same local request boundary applies to managed startup and ordinary ready routes. */
 export function isTrustedLocalHttpRequest(req: http.IncomingMessage): boolean {
@@ -2212,7 +2266,8 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, ctx: 
     throw refuse(409, "Solum has another workspace open now, or a backup was restored in this one. Nothing was done. Refresh to see it.");
   }
 
-  const waiting = ctx.chatQueue.consent();
+  // A workspace that waits for a recovery choice has no database open to hold the Home chat policy; its chat route is refused before any use.
+  const waiting = ctx.chatQueue.consent(), home = ctx.recoveryOnly ? undefined : homePolicy(ctx.db);
   let params: string[];
   try {
     params = match.pattern.exec(url.pathname)!.slice(1).map(decodeURIComponent);
@@ -2237,7 +2292,7 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, ctx: 
   if (!ctx.recoveryOnly) await ctx.followSettings();
   let answer: unknown;
   try {
-    answer = await match.handler({ ctx, params, query, body, signal: gone.signal, asked: req.headers["x-solum-request"] === "1", waiting });
+    answer = await match.handler({ ctx, params, query, body, signal: gone.signal, asked: req.headers["x-solum-request"] === "1", waiting, home });
   } finally {
     // A look at a server can end what was allowed before, and that is not the user's doing.
     if (req.method !== "GET" && ALLOWS.test(url.pathname)) notePermissions(ctx, url.pathname.endsWith("/refresh") ? "solum" : "user");

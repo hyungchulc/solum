@@ -151,6 +151,28 @@ it('moves a card by dragging or with the arrows, and leaves types and other drag
   expect(update).toHaveBeenCalledTimes(3)
 })
 
+it('never moves a Board card on pointer cancellation, an outside drop, or a changed grouping',async()=>{
+  const update=vi.spyOn(api,'update').mockResolvedValue({record:data.records[0]})
+  show(); fireEvent.click(screen.getByRole('radio',{name:'Board'}))
+  const card=()=>screen.getByRole('button',{name:'Title b'}).closest('article')!
+  const target=()=>screen.getByRole('region',{name:'Done'})
+  const start=()=>{document.elementFromPoint=target;fireEvent.pointerDown(card(),{button:0,pointerId:1,clientX:10,clientY:10});fireEvent.pointerMove(card(),{pointerId:1,clientX:30,clientY:10});expect(target().dataset.dragging).toBe('true')}
+  start();fireEvent.pointerCancel(card(),{pointerId:1,clientX:30,clientY:10})
+  expect(update).not.toHaveBeenCalled();expect(target().dataset.dragging).toBe('false')
+  start();document.elementFromPoint=()=>null;fireEvent.pointerUp(card(),{pointerId:1,clientX:30,clientY:10})
+  expect(update).not.toHaveBeenCalled()
+  // Native mouse click can arrive after pointerup; do not open the record after a drag.
+  fireEvent.click(screen.getByRole('button',{name:'Title b'}),{detail:1});expect(screen.queryByLabelText('Title')).toBeNull()
+  // A fresh press remains a normal click.
+  fireEvent.pointerDown(card(),{button:0,pointerId:1,clientX:10,clientY:10});fireEvent.pointerUp(card(),{pointerId:1,clientX:10,clientY:10})
+  fireEvent.click(screen.getByRole('button',{name:'Title b'}),{detail:1});expect(screen.getByLabelText('Title')).toBeTruthy();fireEvent.click(button('Close'))
+  start();fireEvent(window,new Event('blur'));fireEvent.pointerUp(card(),{pointerId:1,clientX:30,clientY:10})
+  expect(update).not.toHaveBeenCalled()
+  start();fireEvent.click(button('Filters'));pick('Board columns','priority')
+  document.elementFromPoint=()=>screen.getByRole('region',{name:'High'});fireEvent.pointerUp(card(),{pointerId:1,clientX:30,clientY:10})
+  expect(update).not.toHaveBeenCalled()
+})
+
 it('still attaches a file dropped onto a board card',async()=>{
   const upload=vi.spyOn(api,'upload').mockResolvedValue({attachment:{id:'file-1',name:'notes.txt',kind:'file',mimeType:'text/plain',sizeBytes:5,relativePath:'files/notes.txt',uploadedAt:''}})
   show(); fireEvent.click(screen.getByRole('radio',{name:'Board'}))

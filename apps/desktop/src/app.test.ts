@@ -733,6 +733,8 @@ describe('desktop workflow preservation', () => {
     render(h(OnboardingModal, { data: fixture(), refresh, defaultModel: 'other', close }))
     expect(screen.getByRole('dialog', { name: 'Setup Wizard' })).toBeTruthy()
     expect(await screen.findByText('Claude')).toBeTruthy()
+    expect(screen.getAllByText('Claude')).toHaveLength(1)
+    expect(screen.getByRole('radio',{name:/Claude/}).closest('.setup-provider')).toBeTruthy()
     expect(look).toHaveBeenCalled()
     expect(signIn).not.toHaveBeenCalled()
     expect(screen.queryByText('Not signed in')).toBeNull()
@@ -866,6 +868,35 @@ describe('desktop workflow preservation', () => {
     expect(screen.queryByText('Command unavailable on PATH.')).toBeNull()
   })
 
+  it('keeps first-run Setup isolated until a persisted completion has been verified',async()=>{
+    const fresh=fixture();fresh.settings.general.onboardingCompleted=false
+    vi.spyOn(api,'bootstrap').mockImplementation(async()=>structuredClone(fresh))
+    vi.spyOn(api,'onboarding').mockResolvedValue({connections:{
+      clis:[],ollama:{installed:false,running:false,modelCount:0,note:'Command unavailable on PATH.'},agents:[],inboxOpen:false,signInChecked:false,
+    }})
+    let verifyFails=true
+    const update=vi.spyOn(api,'updateSettings').mockImplementation(async patch=>{
+      if(!verifyFails)fresh.settings=mergeSettings(fresh.settings,patch)
+      return {settings:structuredClone(fresh.settings)}
+    })
+    render(h(App))
+    await screen.findByRole('dialog',{name:'Setup Wizard'})
+    expect(screen.queryByRole('navigation')).toBeNull()
+    fireEvent.keyDown(window,{key:',',code:'Comma',metaKey:true})
+    expect(screen.queryByRole('dialog',{name:'Settings'})).toBeNull()
+    for(let i=0;i<3;i++)fireEvent.click(screen.getByRole('button',{name:'Next'}))
+    fireEvent.click(screen.getByRole('radio',{name:'Don’t share'}))
+    expect(screen.getByRole('button',{name:'Finish setup'}).closest('.setup-footer')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button',{name:'Finish setup'}))
+    expect(await screen.findByRole('alert')).toHaveProperty('textContent','Setup completion could not be verified. Try again.')
+    expect(screen.queryByRole('navigation')).toBeNull()
+    verifyFails=false
+    fireEvent.click(screen.getByRole('button',{name:'Finish setup'}))
+    expect(await screen.findByRole('heading',{name:'Home'})).toBeTruthy()
+    expect(screen.queryByRole('dialog',{name:'Setup Wizard'})).toBeNull()
+    expect(update).toHaveBeenCalledTimes(2)
+  })
+
   it('opens Setup on a first run, and not again after it was finished', async () => {
     const fresh = fixture()
     fresh.settings.general.onboardingCompleted = false
@@ -875,7 +906,13 @@ describe('desktop workflow preservation', () => {
       agents: [], inboxOpen: false, signInChecked: false,
     } })
     const { unmount } = render(h(App))
-    expect(await screen.findByRole('dialog', { name: 'Setup Wizard' })).toBeTruthy()
+    const wizard=await screen.findByRole('dialog', { name: 'Setup Wizard' })
+    expect(wizard.closest('.setup-shell')).toBeTruthy()
+    expect(screen.queryByRole('heading',{name:'Home'})).toBeNull()
+    expect(screen.queryByRole('navigation')).toBeNull()
+    expect(screen.queryByRole('button',{name:'Close'})).toBeNull()
+    expect(screen.getByRole('button',{name:'Back'})).toHaveProperty('disabled',true)
+    expect(screen.getByRole('button',{name:'Next'}).closest('.setup-footer')).toBeTruthy()
     unmount()
     vi.spyOn(api, 'bootstrap').mockResolvedValue(fixture())
     render(h(App))

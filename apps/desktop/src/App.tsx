@@ -1,3 +1,4 @@
+import type { QuotaStatus } from '../../../packages/core/src/models/quotaStatus'
 import { Fragment, lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { Captions as CaptionsIcon, BarChart3, CalendarClock, CircleHelp, Database, History, House, LoaderCircle, PanelLeft, PanelRight, Pin, Plug, RefreshCw, ScrollText, Search, Settings2, ShieldCheck, SquarePen, Trees, Users } from 'lucide-react'
 import { api, apiOf, endpoint, showWorkspace, WorkspaceGone, type Bootstrap, type LiveActivity, type SolumSettings, type SettingsSection } from './api'
@@ -7,6 +8,7 @@ import { OfflineNotice } from './components/OfflineNotice'
 import { useTheme } from './theme'
 import { Disclosure, Mark, MetricWidget, SegmentedControl, StatusDot, errorMessage, memoryNames } from './components/ui'
 import { HomeView, type ChatIntent } from './components/HomeView'
+import { CompactUsage } from './components/CompactUsage'
 import { SearchView } from './components/SearchView'
 import { SentView } from './components/SentView'
 import { OneDbView } from './components/OneDbView'
@@ -17,6 +19,7 @@ import { ConnectionsView } from './components/ConnectionsView'
 import { SecurityView } from './components/SecurityView'
 import { NoticeCenter } from './components/NoticeCenter'
 import { OnboardingModal } from './components/OnboardingModal'
+import { nativeSetupAvailable,setNativeSetupWindow } from './setupWindow'
 import { SettingsModal, settingsTabFromUrl, syncSettingsPresentation } from './components/SettingsModal'
 import { CommandPalette, type PaletteActions, type PaletteMode } from './components/CommandPalette'
 import { isImeEvent, paletteShortcut } from './commandPalette'
@@ -34,9 +37,8 @@ import { RecordingBar, RecordingProblem } from './components/RecordingBar'
 import { emptyLiveActivity, RunningIndicator } from './components/LiveActivity'
 import { recorder } from './recorder'
 import type { OneDbIntent } from './components/OneDbView'
-import { formatCurrency, useI18n, type MessageKey } from './i18n'
+import { useI18n, type MessageKey } from './i18n'
 import { defaultModelOf } from '../../../packages/core/src/settings/settings'
-import { MODE_NAMES } from './modelChoice'
 
 const UsageView = lazy(() => import('./components/UsageView').then(module => ({ default: module.UsageView })))
 
@@ -67,9 +69,14 @@ export default function App() {
   /** The saved view that is open in One DB. A click in the sidebar changes `start`, so that One DB starts again from what is saved. */
   const [oneDb,setOneDb] = useState<{view?:string;start:number}>({start:0})
   const [setup,setSetup] = useState(false)
+  const [firstRun,setFirstRun] = useState(false)
+  const firstRunNow = useRef(true)
+  const setupWindowRequested=useRef(false)
+  const setupWindowQueue=useRef(Promise.resolve())
   /** The workspace whose first-run Setup was already offered in this window. */
   const offeredSetup = useRef('')
   const [data,setData] = useState<Bootstrap>()
+  const [quotaStatus,setQuotaStatus] = useState<{ workspace:string; results:QuotaStatus[] }>()
   const [activity,setActivity] = useState<LiveActivity>(emptyLiveActivity)
   const [error,setError] = useState('')
   /** What went wrong with a command after the palette was closed. */
@@ -147,7 +154,7 @@ export default function App() {
         showWorkspace(state.workspaceKey)
         setData(state)
         setActivity(state.activity ?? emptyLiveActivity())
-        if (workspace.current !== state.workspaceKey) { setPicked(''); setMemoryPage(undefined); setMeeting(undefined); setKept(''); setOneDbIntent(undefined); setChatIntent(undefined); setOneDb(({start})=>({start:start+1})) }
+        if (workspace.current !== state.workspaceKey) { setQuotaStatus(undefined); setPicked(''); setMemoryPage(undefined); setMeeting(undefined); setKept(''); setOneDbIntent(undefined); setChatIntent(undefined); setOneDb(({start})=>({start:start+1})) }
         workspace.current = state.workspaceKey
         workspaceFolder.current = state.workspaceDir
         settingsRef.current = state.settings
@@ -160,7 +167,10 @@ export default function App() {
         }
         if (offeredSetup.current !== state.workspaceKey) {
           offeredSetup.current = state.workspaceKey
-          setSetup(!state.settings.general.onboardingCompleted)
+          firstRunNow.current = !state.settings.general.onboardingCompleted
+          setFirstRun(firstRunNow.current)
+          setSetup(false)
+          if(firstRunNow.current)setSettingsTab(undefined)
         }
       }
     } catch (e) {
@@ -212,6 +222,7 @@ export default function App() {
   },[])
   useEffect(()=>{
     const onKey = (event:KeyboardEvent) => {
+      if(firstRunNow.current)return
       const hit = (id:ShortcutId) => !isImeEvent(event) && pressed(event,id,settingsRef.current?.general)
       if (hit('quickCapture')) {
         // Also over another dialog: it takes nothing away there. A key that is held down opens it once.
@@ -269,9 +280,9 @@ export default function App() {
       if (timelineNow.current || !document.querySelector('dialog[open]')) showTimeline(!timelineNow.current)
     }
     const nativeTimelineToggle=()=>{
-      if(nativeTimelineActive.current) toggleTimelineFromShortcut()
+      if(!firstRunNow.current&&nativeTimelineActive.current) toggleTimelineFromShortcut()
     }
-    const nativeFallback=()=>setCapture(++captureNow.current)
+    const nativeFallback=()=>{if(!firstRunNow.current)setCapture(++captureNow.current)}
     window.addEventListener('keydown',onKey)
     window.addEventListener('solum:quick-capture-fallback',nativeFallback)
     window.addEventListener('solum:native-timeline-toggle',nativeTimelineToggle)
@@ -282,19 +293,25 @@ export default function App() {
     return ()=>{window.removeEventListener('keydown',onKey);window.removeEventListener('solum:quick-capture-fallback',nativeFallback);window.removeEventListener('solum:native-timeline-toggle',nativeTimelineToggle);window.removeEventListener('solum:tray-open-timeline',trayTimeline);window.removeEventListener('solum:tray-refresh',trayRefresh)}
   },[])
 
+  useEffect(()=>{
+    if(!nativeSetupAvailable()||(!firstRun&&!setupWindowRequested.current))return
+    setupWindowRequested.current=firstRun
+    setupWindowQueue.current=setupWindowQueue.current.then(()=>setNativeSetupWindow(firstRun)).catch(()=>{})
+  },[firstRun])
+
   const quickCaptureShortcut=data?.settings.general.quickCaptureShortcut
   useEffect(()=>{
     if(!isNativeQuickCapture()||!quickCaptureShortcut)return
-    void nativeQuickCapture.register(nativeCaptureEnabled?quickCaptureShortcut:null,setNativeCaptureStatus)
-  },[quickCaptureShortcut,nativeCaptureEnabled])
+    void nativeQuickCapture.register(!firstRun&&nativeCaptureEnabled?quickCaptureShortcut:null,setNativeCaptureStatus)
+  },[quickCaptureShortcut,nativeCaptureEnabled,firstRun])
   const timelineShortcut=data?.settings.general.globalShortcut
   useEffect(()=>{
     if(!isNativeQuickCapture()||!timelineShortcut)return
-    void nativeTimeline.register(nativeTimelineEnabled?timelineShortcut:null,status=>{
-      nativeTimelineActive.current=status==='active'
+    void nativeTimeline.register(!firstRun&&nativeTimelineEnabled?timelineShortcut:null,status=>{
+      nativeTimelineActive.current=!firstRunNow.current&&status==='active'
       setNativeTimelineStatus(status)
     })
-  },[timelineShortcut,nativeTimelineEnabled])
+  },[timelineShortcut,nativeTimelineEnabled,firstRun])
   useEffect(()=>{
     if(!isNativeQuickCapture())return
     void publishTrayLabels(trayLabels(key=>t(key))).catch(()=>{})
@@ -363,8 +380,8 @@ export default function App() {
     settingsRef.current = settings
     // The limit, the reset day and the warning mark all change what the budget shows.
     if (previousSettings && (previousSettings.models.monthlyBudgetUsd !== settings.models.monthlyBudgetUsd || JSON.stringify(previousSettings.usage) !== JSON.stringify(settings.usage))) {
-      void apiOf(workspace.current).usage().then(({budget}) => {
-        if (settingsRef.current === settings) setData(previous => previous ? {...previous, budget} : previous)
+      void apiOf(workspace.current).usage().then(({budget,limits}) => {
+        if (settingsRef.current === settings) setData(previous => previous ? {...previous, budget, limits} : previous)
       }).catch(failure => { if (settingsRef.current === settings) setError(errorMessage(failure)) })
     }
     ++latest.current // Ignore a bootstrap snapshot that started before this save.
@@ -408,10 +425,16 @@ export default function App() {
 
   const here = apiOf(data.workspaceKey)
   const defaultModel = defaultModelOf(data.settings.models)
+  // First-run is its own presentation in the trusted main renderer: no workspace
+  // views, notices, history, recording controls or settings are mounted behind it.
+  if(firstRun) return <WorkspaceApi value={here}><OnboardingModal key={'first-run '+data.workspaceKey} data={data} refresh={refresh} defaultModel={defaultModel} firstRun close={()=>{}} complete={verified=>{
+    if(workspace.current!==verified.workspaceKey||!verified.settings.general.onboardingCompleted)return
+    firstRunNow.current=false
+    setFirstRun(false)
+    setData(current=>current?.workspaceKey===verified.workspaceKey&&!current.settings.general.onboardingCompleted?verified:current)
+    setSettingsTab(undefined)
+  }}/></WorkspaceApi>
   const modelId = picked || defaultModel
-  const {budget} = data
-  const budgetPct = budget.limitUsd > 0 ? Math.round(budget.spentUsd/budget.limitUsd*100) : undefined
-  const usageTone = budget.usedUp ? 'destructive' : budget.warning ? 'warning' : 'neutral'
   const View = page==='Home' || page==='One DB' || page==='Memory' || page==='Meetings' || page==='Search' || page==='Rules' || page==='Usage' ? null : views[page]
   const openView = (view?:string) => setOneDb(({start})=>({view,start:start+1}))
   const pinnedView = data.savedViews.find(view=>view.pinned&&view.id===oneDb.view)?.id
@@ -476,7 +499,7 @@ export default function App() {
       <nav aria-label={t('Workspace navigation')}>
         {(['Workspace','Automation'] as const).map(group=><div className="nav-group" key={group}>
           <h2>{t(group)}</h2>
-          {navigation.filter(item=>item.group===group).map(({label,icon:Icon})=><Fragment key={label}><button className="source-row" aria-current={page===label&&!(label==='One DB'&&pinnedView)?'page':undefined}
+          {navigation.filter(item=>item.group===group && item.label!=='Usage').map(({label,icon:Icon})=><Fragment key={label}><button className="source-row" aria-current={page===label&&!(label==='One DB'&&pinnedView)?'page':undefined}
             onClick={()=>{showView(label,true);openView();void refresh()}}><Icon/><span>{t(label)}</span></button>
             {label==='One DB' && data.savedViews.filter(view=>view.pinned).map(view=><button className="source-row !pl-7" key={view.id} aria-current={page===label&&pinnedView===view.id?'page':undefined}
               onClick={()=>{showView(label,true);openView(view.id);void refresh()}}><Pin/><span className="truncate">{view.name}</span></button>)}
@@ -484,12 +507,7 @@ export default function App() {
         </div>)}
       </nav>
       <footer className="sidebar-footer">
-        {data.settings.usage.showCompactIndicator && <button className={'compact-usage status-'+usageTone} onClick={()=>showView('Usage',true)}>
-          <span><BarChart3/>{t(MODE_NAMES[data.settings.models.routingMode])}<strong>{budgetPct===undefined?formatCurrency(locale,budget.spentUsd):budgetPct+'%'}</strong></span>
-          {budgetPct!==undefined && <progress aria-hidden="true" value={Math.min(100,budgetPct)} max={100}/>}
-          <small>{t(budgetPct===undefined?'Reported spend':'Budget used')}{data.settings.usage.showEstimatedBadges && budget.callsWithoutCost>0 && <> · {t('Incomplete')}</>}</small>
-          <span className="sr-only">{t('Open usage dashboard')}</span>
-        </button>}
+        <CompactUsage data={data} live={quotaStatus?.workspace===data.workspaceKey ? quotaStatus.results : undefined} current={page==='Usage'} open={()=>showView('Usage',true)}/>
         <button className="source-row settings-entry" aria-keyshortcuts="Meta+," onClick={()=>setSettingsTab('general')}><Settings2/><span>{t('Settings')}</span><kbd>{shownKeys('settings',general)[0]}</kbd></button>
         <div className="daemon-row"><StatusDot tone={error?'warning':'success'}/><span>{t(error?'Connection interrupted':'Daemon connected')}</span></div>
       </footer>
@@ -536,7 +554,7 @@ export default function App() {
           {page==='Usage' && <><div className="usage-tabs"><SegmentedControl label={t('Usage')} value={usageTab} onChange={setUsageTab} options={[{value:'usage',label:t('Usage')},{value:'sent',label:t('What leaves your computer')}]}/></div>
             <div key={usageTab} className="page usage-page" role="region" aria-label={t(usageTab==='usage'?'Usage overview':'What leaves your computer')} tabIndex={0}>
               {usageTab==='sent' ? <SentView models={data.models} privacy={data.settings.privacy} openSettings={()=>setSettingsTab('privacy')}/>
-                : <Suspense fallback={<p role="status">{t('Loading usage…')}</p>}><UsageView {...props} openModelSettings={()=>setSettingsTab('models')}/></Suspense>}
+                : <Suspense fallback={<p role="status">{t('Loading usage…')}</p>}><UsageView {...props} live={quotaStatus?.workspace===data.workspaceKey ? quotaStatus.results : undefined} onQuotaStatus={results=>{ if (workspace.current===data.workspaceKey) setQuotaStatus({workspace:data.workspaceKey,results}) }} openModelSettings={()=>setSettingsTab('models')}/></Suspense>}
             </div></>}
           </Fragment>
         </main>
