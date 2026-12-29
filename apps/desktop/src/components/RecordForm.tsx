@@ -34,7 +34,7 @@ export function RecordForm(props:Props) {
 
 function Form({record,records,flagDirectives,close,open,refresh,restart}:Props & {restart:(record:OneDbRecord)=>void}) {
   const api=useApi()
-  const {t}=useI18n()
+  const {t,locale}=useI18n()
   const fieldText=useFieldText(true)
   const [type,setType]=useState<RecordType>(record?.type??'task')
   const [deleting,setDeleting]=useState(false)
@@ -120,6 +120,7 @@ function Form({record,records,flagDirectives,close,open,refresh,restart}:Props &
         {writing?<NotesEditor value={body} change={text=>{setBody(text);setChanged(true)}} records={records} own={record?.id}/>
           :<div className="card !p-3 max-h-80 overflow-y-auto"><Markdown text={body} note={{records,open:changed?undefined:open,tick:busy?undefined:(line,done)=>void tick(line,done)}}/></div>}</div>
       {flagDirectives&&record&&record.provenance!=='user_direct'&&<DirectiveWarning text={record.title+'\n'+body}/>}
+      {record?.type==='capture'&&typeof properties.secretsRemoved==='number'&&<p className="muted">{t('Keys and passwords that were taken out before this was stored: {count}. Which ones is written nowhere.',{count:new Intl.NumberFormat(locale).format(properties.secretsRemoved)})}</p>}
       <RecordProperties values={properties} change={values=>{setProperties(values);setChanged(true)}} records={records} fixed={record?.type==='capture'}/>
       {record?.attachments.map(a=><p key={a.id} className="muted break-all">{a.name}</p>)}
       {record&&<RecordLinks record={record} records={records} busy={!!busy} run={run} open={changed?undefined:open}/>}

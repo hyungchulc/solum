@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { api, type Notice } from './api'
+import { api, type Notice, type NoticeList } from './api'
 import { NoticeCenter } from './components/NoticeCenter'
 import { initializeI18n } from './i18n'
 import { nativeNotices } from './nativeNotices'
@@ -142,4 +142,82 @@ it('localizes only verified canonical scheduler notice labels, keeping custom na
   expect(screen.getByText('Synthetic summary stays English')).toBeTruthy()
   act(()=>initializeI18n().setPreference('en'))
   expect(screen.getAllByText('Nightly Memory Maintenance failed')).toHaveLength(2)
+})
+
+it('keeps checking local notices while offline, and shows one that comes up then',async()=>{
+  let online=false
+  Object.defineProperty(window.navigator,'onLine',{configurable:true,get:()=>online})
+  const get=vi.spyOn(api,'notices').mockResolvedValue({notices:[failed('a')],unchecked:[]})
+  render(<NoticeCenter fresh={1} popups memory="memory-forest" go={go}/>); await settle()
+  // solumd works out the notices on this computer, so the first look is made also while offline.
+  expect(get).toHaveBeenCalledTimes(1)
+  fireEvent.click(button('Notices, 1 new'))
+  const panel=within(screen.getByRole('region',{name:'Notices'}))
+  expect(panel.getByText('Nightly failed')).toBeTruthy()
+  expect(panel.queryByText(/back online/)).toBeNull()
+  // A job that fails while the computer is offline is still noticed on the next minute.
+  get.mockResolvedValue({notices:[failed('a'),proposal],unchecked:[]})
+  await act(async()=>{ await vi.advanceTimersByTimeAsync(60_000) })
+  expect(get).toHaveBeenCalledTimes(2)
+  expect(button('Notices, 2 new')).toBeTruthy()
+  // Going offline in the middle does not stop the check either.
+  await act(async()=>{ window.dispatchEvent(new Event('offline')); await vi.advanceTimersByTimeAsync(60_000) })
+  expect(get).toHaveBeenCalledTimes(3)
+})
+
+it('waits longer between tries while solumd cannot be reached, and tries at once when the connection is back',async()=>{
+  let online=true
+  Object.defineProperty(window.navigator,'onLine',{configurable:true,get:()=>online})
+  const get=vi.spyOn(api,'notices').mockResolvedValueOnce({notices:[failed('a')],unchecked:[]}).mockRejectedValue(new Error('Away'))
+  render(<NoticeCenter fresh={1} popups memory="memory-forest" go={go}/>); await settle()
+  expect(get).toHaveBeenCalledTimes(1)
+  // First minute: the look fails, and the last list stays with a stale note.
+  await act(async()=>{ await vi.advanceTimersByTimeAsync(60_000) })
+  expect(get).toHaveBeenCalledTimes(2)
+  fireEvent.click(button('Notices, 1 new'))
+  const panel=()=>within(screen.getByRole('region',{name:'Notices'}))
+  expect(panel().getByText(/could not look again just now/)).toBeTruthy()
+  expect(panel().getByText('Nightly failed')).toBeTruthy()
+  // Next try a minute later, then the wait doubles: 2 minutes, then 4.
+  await act(async()=>{ await vi.advanceTimersByTimeAsync(60_000) })
+  expect(get).toHaveBeenCalledTimes(3)
+  await act(async()=>{ await vi.advanceTimersByTimeAsync(60_000) })
+  expect(get).toHaveBeenCalledTimes(3)
+  await act(async()=>{ await vi.advanceTimersByTimeAsync(60_000) })
+  expect(get).toHaveBeenCalledTimes(4)
+  await act(async()=>{ await vi.advanceTimersByTimeAsync(60_000) })
+  expect(get).toHaveBeenCalledTimes(4)
+  // Back online: try again at once instead of waiting out the four minutes.
+  get.mockResolvedValue({notices:[failed('a'),proposal],unchecked:[]})
+  await act(async()=>{ online=false; window.dispatchEvent(new Event('offline')) })
+  await act(async()=>{ online=true; window.dispatchEvent(new Event('online')); await Promise.resolve() })
+  expect(get).toHaveBeenCalledTimes(5)
+  expect(button('Notices, 2 new')).toBeTruthy()
+  // And the usual minute check runs again.
+  await act(async()=>{ await vi.advanceTimersByTimeAsync(60_000) })
+  expect(get).toHaveBeenCalledTimes(6)
+})
+
+it('keeps polling when marking a notice seen overlaps a look that was already on its way',async()=>{
+  let release: (value: NoticeList) => void = () => {}
+  const get=vi.spyOn(api,'notices')
+    .mockResolvedValueOnce({notices:[failed('a')],unchecked:[]})
+    .mockImplementationOnce(()=>new Promise(resolve=>{ release=resolve }))
+    .mockRejectedValue(new Error('Away'))
+  const see=vi.spyOn(api,'seeNotices').mockResolvedValue({notices:[failed('a',true)],unchecked:[]})
+  render(<NoticeCenter fresh={1} popups memory="memory-forest" go={go}/>); await settle()
+  expect(get).toHaveBeenCalledTimes(1)
+  // The one-minute look is held in flight while the user marks the notice seen.
+  await act(async()=>{ await vi.advanceTimersByTimeAsync(60_000) })
+  expect(get).toHaveBeenCalledTimes(2)
+  fireEvent.click(button('Notices, 1 new'))
+  await act(async()=>{ fireEvent.click(button('Mark as seen: Nightly failed')); await Promise.resolve() })
+  expect(see).toHaveBeenCalledTimes(1)
+  // The held look returns late with the old list; it must not strand the next look.
+  await act(async()=>{ release({notices:[failed('a')],unchecked:[]}); await Promise.resolve() })
+  await act(async()=>{ await vi.advanceTimersByTimeAsync(60_000) })
+  expect(get).toHaveBeenCalledTimes(3)
+  // The failure that follows still gets its own retry a minute later.
+  await act(async()=>{ await vi.advanceTimersByTimeAsync(60_000) })
+  expect(get).toHaveBeenCalledTimes(4)
 })

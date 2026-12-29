@@ -980,6 +980,77 @@ describe("security and Reprise", () => {
     } finally { source.close(); }
   });
 
+  it("lets no key or password of a capture into a file, a search, an answer or a memory, and says how many there were", async () => {
+    const secrets = ["ghp_synthetic0123456789ABCDEFGHIJKLMNOPQR", "syntheticPhrase7", "syntheticTitle8", "syntheticQuery9"];
+    const line = { app_name: "Terminal", window_title: `Deploy password: ${secrets[2]}`, captured_at: "2030-01-02T03:04:05Z",
+      ocr_text: `osprey ${secrets[0]}\n비밀번호: ${secrets[1]}입니다\nhttps://a.test/?token=${secrets[3]}` };
+    const folder = await mkdtemp(path.join(os.tmpdir(), "solum-reprise-"));
+    let spoken: { mock: { calls: unknown[][] }; mockRestore(): void }[] = [];
+    const stored = async () => {
+      const names = await readdir(workspaceDir, { recursive: true, withFileTypes: true });
+      return Promise.all(names.filter((entry) => entry.isFile()).map(async (entry) => [entry.name, await readFile(path.join(entry.parentPath, entry.name), "latin1")] as const));
+    };
+    try {
+      const library = new DatabaseSync(path.join(folder, "library.sqlite"));
+      library.exec("CREATE TABLE moments (id TEXT, timestamp REAL, app_name TEXT, window_title TEXT, text TEXT, kind TEXT, url TEXT)");
+      library.prepare("INSERT INTO moments VALUES ('a', ?, 'Browser', ?, ?, 'screen', ?)").run(Date.now() / 1000, line.window_title, line.ocr_text, `https://a.test/?token=${secrets[3]}`);
+      library.close();
+      spoken = [vi.spyOn(console, "log"), vi.spyOn(console, "error"), vi.spyOn(console, "warn")];
+      expect((await ok("POST", "/api/reprise/migrate", { sampleJsonl: JSON.stringify(line) })).report).toMatchObject({ imported: 1, indexedInMemory: 1, secretsRemoved: 4, errors: [] });
+      expect((await importLibrary({ sourcePath: folder })).report).toMatchObject({ imported: 1, indexedInMemory: 1, secretsRemoved: 5, errors: [] });
+
+      const answers = [await ok("GET", "/api/bootstrap"), await ok("GET", "/api/security"), await ok("POST", "/api/search", { query: "osprey" }), await ask("/api/memory/search?q=osprey"), await tool("db_search", { query: "osprey" })];
+      expect(answers[2].hits).toHaveLength(2);
+      expect(answers[3].hits).toHaveLength(2);
+      for (const secret of secrets) {
+        expect((await ok("POST", "/api/search", { query: secret })).hits.filter(({ excerpt }: { excerpt: string }) => excerpt.includes(secret))).toEqual([]);
+        expect(JSON.stringify([answers, spoken.map((spy) => spy.mock.calls)])).not.toContain(secret);
+        expect((await stored()).filter(([, bytes]) => bytes.toLowerCase().includes(secret.toLowerCase())).map(([name]) => name)).toEqual([]);
+      }
+      expect(ctx.db.listRecords({ type: "capture" }).map(({ properties }) => properties.secretsRemoved).sort()).toEqual([4, 5]);
+      // The words are only looked for in captures. What the user writes stays, in every way in.
+      const { record } = await ok("POST", "/api/records", { type: "note", title: "Mine", body: `password: ${secrets[1]}`, provenance: "user_direct" });
+      expect(ctx.db.getRecord(record.id)!.body).toBe(`password: ${secrets[1]}`);
+
+      await ok("PATCH", "/api/settings", { privacy: { scrubCaptures: false } });
+      expect((await importLibrary({ sourcePath: folder })).report).toMatchObject({ updated: 1, errors: [] });
+      expect(ctx.db.listRecords({ search: secrets[0] })).toHaveLength(1);
+      await ok("PATCH", "/api/settings", { privacy: { scrubCaptures: true } });
+      expect((await importLibrary({ sourcePath: folder })).report).toMatchObject({ updated: 1, secretsRemoved: 5, errors: [] });
+      expect(ctx.db.listRecords({ search: secrets[0] })).toEqual([]);
+      expect((await ask(`/api/memory/search?q=${secrets[1]}`)).hits.filter(({ excerpt = "" }: { excerpt?: string }) => excerpt.includes(secrets[1]!))).toEqual([]);
+    } finally {
+      for (const spy of spoken) spy.mockRestore();
+      await rm(folder, { recursive: true, force: true });
+    }
+  });
+
+  it("removes a sample that solumd left behind when it stopped, and nothing with another name", async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), "solum-sample-"));
+    const names = [".reprise-sample-0b0e6a3c-1111-4222-8333-444455556666.jsonl", ".reprise-sample-mine.jsonl"];
+    try {
+      for (const name of names) await writeFile(path.join(dir, name), "{}");
+      const other = await createSolumContext({ workspaceDir: dir, port: 0, finishRestore: true });
+      other.db.close();
+      expect((await readdir(dir)).filter((name) => name.startsWith(".reprise-sample"))).toEqual([names[1]]);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("asks before a capture whether a password field is active, as the setting says", async () => {
+    const capture = { appName: "Browser", secureFieldActive: true }, silent = { appName: "Browser" } as typeof capture;
+    await ok("PATCH", "/api/settings", { connections: { repriseCaptureEnabled: true } });
+    expect(ctx.repriseCapture.shouldCapture(capture)).toEqual({ allowed: false, matchedRule: "secureField" });
+    expect(ctx.repriseCapture.shouldCapture(silent)).toEqual({ allowed: false, matchedRule: "secureField" });
+    expect(ctx.repriseCapture.shouldCapture({ ...capture, secureFieldActive: false })).toEqual({ allowed: true });
+    await ok("PATCH", "/api/settings", { privacy: { skipSecureFields: false } });
+    for (const candidate of [capture, silent]) expect(ctx.repriseCapture.shouldCapture(candidate)).toEqual({ allowed: true });
+    // An agent cannot switch either of them off.
+    for (const field of ["skipSecureFields", "scrubCaptures"]) expect(JSON.stringify(await tool("settings_update", { patch: { privacy: { [field]: false } } }))).toMatch(/error|not/i);
+    expect(getSettings(ctx.db).privacy.scrubCaptures).toBe(true);
+  });
+
   it("keeps captures out of memory while the user wants that, and adds them later", async () => {
     const sampleJsonl = JSON.stringify({ app_name: "Notes", window_title: "Plan", ocr_text: "quietheron" });
     const pages = async () => (await ask("/api/memory/search?q=quietheron")).hits;
