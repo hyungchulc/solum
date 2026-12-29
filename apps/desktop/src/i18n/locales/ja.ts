@@ -34,6 +34,8 @@ export const ja = {
   "Usage and routing, at a glance": "使用量とモデル選択をひと目で",
   "Open usage dashboard": "使用量ダッシュボードを開く",
   "Show subscription quotas in sidebar": "サイドバーにサブスクリプションの利用枠を表示",
+  "Refresh subscription quotas": "サブスクリプション上限を更新",
+  "These are reported values from answers or a requested quota check. Solum never buys or turns on paid extra use.": "回答または要求した上限確認で報告された値です。Solumは追加の有料利用を購入・有効化しません。",
   "No quota reported": "利用枠の報告なし",
   "{percent}% left": "残り {percent}%",
   "Report is stale": "古い報告",

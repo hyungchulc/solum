@@ -32,6 +32,8 @@ export const en = {
   "Usage and routing, at a glance": "Usage and routing, at a glance",
   "Open usage dashboard": "Open usage dashboard",
   "Show subscription quotas in sidebar": "Show subscription quotas in sidebar",
+  "Refresh subscription quotas": "Refresh subscription quotas",
+  "These are reported values from answers or a requested quota check. Solum never buys or turns on paid extra use.": "These are reported values from answers or a requested quota check. Solum never buys or turns on paid extra use.",
   "No quota reported": "No quota reported",
   "{percent}% left": "{percent}% left",
   "Report is stale": "Report is stale",

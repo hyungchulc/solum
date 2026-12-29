@@ -177,18 +177,18 @@ describe('limits that programs report',()=>{
     expect(five!.closest('.limit-window')!.textContent).toBe(`5-hour limit29% usedResets ${time}. Reported 5 minutes ago.Resets soon with 71% left.`)
     expect(week!.closest('.limit-window')!.textContent).toContain('Reported 1 day ago.')
     expect(list.getAllByText('Measured')).toHaveLength(1);expect(list.getAllByText(/^Resets soon/)).toHaveLength(1)
-    expect(list.getByText(/^Codex does not report how much is used/)).toBeTruthy()
+    expect(list.getByText('No quota reported')).toBeTruthy()
   })
 
   it('shows no bar for what nobody reported or what has started over since',async()=>{
     const list=await show([limit({over:true,resetsAt:at(-HOUR)}),limit({window:'seven_day',resetsAt:at(HOUR)}),limit({model:'codex',window:undefined,reached:true,resetsAt:at(HOUR)})])
     expect(list.getByText('Started over since').closest('.limit-window')!.textContent).toMatch(/How much is used now comes with the next answer\./)
     expect(list.getByText('Not reported')).toBeTruthy()
-    const bars=list.getAllByRole('progressbar');expect(bars).toHaveLength(1);expect(bars[0]!.getAttribute('aria-valuetext')).toBe('Limit reached')
+    const bars=list.queryAllByRole('progressbar');expect(bars).toHaveLength(0);expect(list.getByText('Limit reached')).toBeTruthy()
   })
 
   it('shows none without a program, and says so when nothing has come yet',async()=>{
-    expect((await show([])).getByText('Not reported yet. It comes with an answer.')).toBeTruthy()
+    expect((await show([])).getAllByText('No quota reported')[0]).toBeTruthy()
     cleanup()
     const data=fixture();data.models=data.models.filter(({kind})=>kind!=='cli')
     vi.mocked(api.usage).mockResolvedValue(report())
@@ -289,6 +289,28 @@ describe('compact usage and chat routing',()=>{
     expect(grok.querySelectorAll('progress')).toHaveLength(1)
     expect(screen.getByText('Report is stale')).toBeTruthy();expect(screen.getByText('Started over since')).toBeTruthy();expect(screen.getByText('Limit reached')).toBeTruthy()
     expect(container.querySelectorAll('progress')).toHaveLength(1);expect(container.textContent).not.toContain('85% left');expect(container.textContent).not.toContain('0% left')
+  })
+
+  it('refreshes real-provider quota data only on request and updates the footer without claiming unsupported quota',async()=>{
+    const now=new Date().toISOString(), data=fixture()
+    data.models.push({id:'agy',name:'Gemini',kind:'cli',available:true,note:''})
+    vi.mocked(api.bootstrap).mockResolvedValue(data)
+    const get=vi.spyOn(api,'subscriptionQuotas').mockResolvedValue([
+      {model:'codex',at:now,signedIn:true,supported:true,readings:[{model:'codex',window:'seven_day',at:now,usedPct:26,over:false,reached:false,room:false}]},
+      {model:'claude',at:now,signedIn:true,supported:false,readings:[]},
+      {model:'agy',at:now,signedIn:true,supported:true,readings:[{model:'agy',group:'Gemini Example',window:'five_hour',at:now,usedPct:50,over:false,reached:false,room:false}]},
+    ])
+    const {container}=render(<App/>)
+    await screen.findByRole('heading',{name:'Home'})
+    expect(get).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button',{name:/^Usage.*Open usage dashboard$/}))
+    const refresh=await screen.findByRole('button',{name:'Refresh subscription quotas'})
+    expect(get).not.toHaveBeenCalled()
+    fireEvent.click(refresh)
+    await waitFor(()=>expect(container.querySelector('.compact-usage')?.textContent).toContain('74% left'))
+    expect(container.querySelector('.compact-usage')?.textContent).toContain('Gemini Example')
+    expect(container.querySelector('.compact-usage')?.textContent).toContain('No quota reported')
+    expect(get).toHaveBeenCalledTimes(1)
   })
 
   it('bounds the compact preview by complete provider groups in the configured order',()=>{

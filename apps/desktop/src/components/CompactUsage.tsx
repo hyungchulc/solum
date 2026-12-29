@@ -1,3 +1,4 @@
+import type { QuotaRow, QuotaStatus } from '../../../../packages/core/src/models/quotaStatus'
 import { BarChart3 } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { LIMIT_NAMES, LIMIT_READING_FRESH_MS, LIMIT_WINDOW_MS } from '../../../../packages/core/src/models/limits'
@@ -22,21 +23,22 @@ export function compactQuotaState(limit: ModelLimit, now: number): { kind: 'rema
 /** Show only actual readings for installed providers, in the user's preference order. An installed CLI is not necessarily signed in. */
 const MAX_PREVIEW_LINES = 6;
 
-function quotaProviders(data: Bootstrap) {
+function quotaProviders(data: Bootstrap, live?:QuotaStatus[]) {
   const priority = data.settings.models.providerPriority
   const rank = (id: string) => { const i = priority.indexOf(id); return i < 0 ? priority.length : i }
   const windows = Object.keys(LIMIT_NAMES)
   return data.models.filter(model => model.kind === 'cli' && model.available)
-    .map(model => ({ model, activity: data.providerActivity?.find(item=>item.model===model.id && Number.isFinite(Date.parse(item.at))), windows: (data.limits ?? []).filter(limit => limit.model === model.id && (!limit.window || Object.hasOwn(LIMIT_NAMES, limit.window)))
+    .map(model => ({ model, status:live?.find(x=>x.model===model.id), activity: data.providerActivity?.find(item=>item.model===model.id && Number.isFinite(Date.parse(item.at))), windows: (data.limits ?? []).filter(limit => limit.model === model.id && (!limit.window || Object.hasOwn(LIMIT_NAMES, limit.window)))
       .sort((a,b) => windows.indexOf(a.window ?? '') - windows.indexOf(b.window ?? '')) }))
-    .filter(({ windows, activity }) => windows.length || activity)
+    .map(item => ({ ...item, windows: item.status?.signedIn===false ? [] : item.status?.readings.length ? item.status.readings : item.windows as QuotaRow[] }))
+    .filter(({ windows, activity, status }) => status?.signedIn!==false && (windows.length || activity || status?.signedIn===true))
     .sort((a,b) => rank(a.model.id) - rank(b.model.id))
 }
 
-export function CompactUsage({ data, current, open }: { data: Bootstrap; current: boolean; open: () => void }) {
+export function CompactUsage({ data, live, current, open }: { data: Bootstrap; live?:QuotaStatus[]; current: boolean; open: () => void }) {
   const { t, locale } = useI18n()
   const show = data.settings.usage.showCompactIndicator
-  const all = show ? quotaProviders(data) : []
+  const all = show ? quotaProviders(data,live) : []
   // Keep full window groups together and the footer small; any remaining services are available in Usage.
   let lines = 0
   const providers = all.filter(({windows}) => (lines += Math.max(1, windows.length)) <= MAX_PREVIEW_LINES)
@@ -55,14 +57,14 @@ export function CompactUsage({ data, current, open }: { data: Bootstrap; current
       {!windows.length && <span className="compact-quota-line" title={activity ? t('Last activity {ago}.',{ago:ago(locale, activity.at, now)}) : undefined}><span>{t('No quota reported')}</span></span>}
       {windows.map(limit => {
         const state = compactQuotaState(limit, now)
-        const name = limit.window ? t(LIMIT_NAMES[limit.window]) : t('Limit')
+        const name = (limit.window ? t(LIMIT_NAMES[limit.window]) : t('Limit')) + (limit.group ? " · " + limit.group : "")
         const text = state.kind === 'remaining' ? t('{percent}% left', { percent: formatNumber(locale, state.percent) })
           : state.kind === 'reset' ? t('Started over since') : state.kind === 'stale' ? t('Report is stale')
           : state.kind === 'reached' ? t('Limit reached') : t('Not reported')
-        const detail = [Number.isFinite(Date.parse(limit.at)) && t('Reported {ago}.',{ago:ago(locale, limit.at, now)}),
+        const detail = [limit.group, Number.isFinite(Date.parse(limit.at)) && t('Reported {ago}.',{ago:ago(locale, limit.at, now)}),
           limit.resetsAt && Number.isFinite(Date.parse(limit.resetsAt)) && t('Resets {time}.',{time:formatMoment(locale,limit.resetsAt)})].filter(Boolean).join(' ')
-        return <span className="compact-quota-window" key={limit.window ?? ''} title={detail || undefined}>
-          <span className="compact-quota-line"><span>{name}</span><strong>{text}</strong></span>
+        return <span className="compact-quota-window" key={(limit.group ?? '')+':'+(limit.window ?? '')} title={detail || undefined}>
+          <span className="compact-quota-line"><span className="compact-quota-label">{name}</span><strong>{text}</strong></span>
           {state.kind === 'remaining' && <progress aria-hidden="true" max={100} value={state.percent}/>}
         </span>
       })}

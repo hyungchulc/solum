@@ -86,6 +86,23 @@ describe("server basics", () => {
     } finally { vi.unstubAllEnvs(); }
   });
 
+  it("guards explicit subscription quota checks before launching a CLI", async () => {
+    const bin=path.join(workspaceDir,"quota-status-bin"); await mkdir(bin);
+    const started=path.join(workspaceDir,"quota-status-started");
+    await writeFile(path.join(bin,"claude"), `#!${process.execPath}
+require("node:fs").appendFileSync(${JSON.stringify(started)},process.argv.slice(2).join(" "));
+if(process.argv.slice(2).join(" ")!=="auth status")process.exit(9);`,{mode:0o755});
+    vi.stubEnv("PATH",bin);
+    try {
+      expect((await call("POST","/api/usage/subscription-quotas",{})).status).toBe(403);
+      expect((await call("POST","/api/usage/subscription-quotas",{},{Origin:"https://untrusted.example",...ASKED})).status).toBe(403);
+      expect(await readFile(started,"utf8").catch(()=> "")).toBe("");
+      const result=await ok("POST","/api/usage/subscription-quotas",{},ASKED);
+      expect(result).toMatchObject([{model:"claude",signedIn:true,supported:false,readings:[]}]);
+      expect(await readFile(started,"utf8")).toBe("auth status");
+    } finally { vi.unstubAllEnvs(); }
+  });
+
   it("returns a redacted manual doctor report about the running daemon, without creating records or exposing paths", async () => {
     const bin = path.join(workspaceDir, "fixture-bin"); await mkdir(bin);
     vi.stubEnv("PATH", bin); vi.stubEnv("OLLAMA_HOST", "127.0.0.1:1");
