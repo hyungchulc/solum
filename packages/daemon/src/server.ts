@@ -5,6 +5,7 @@ import path from "node:path";
 import { startChannels, startScheduler } from "@solum/core";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
 import { acquireDaemonWorkspace } from "./daemonOwnership.js";
+import { announceManagedReady, readManagedLaunch } from "./managedLaunch.js";
 
 const port = Number(process.env.SOLUM_PORT) || 47821;
 // Own the port before constructing a database, applying a restore, loading
@@ -65,6 +66,8 @@ process.once("SIGINT", shutdown);
 process.once("SIGTERM", shutdown);
 
 try {
+  const managedDigest = await readManagedLaunch();
+  if (stopping) exitDaemon(1);
   await new Promise<void>((resolve, reject) => {
     server.once("error", reject);
     server.listen(port, "127.0.0.1", () => {
@@ -80,8 +83,6 @@ try {
     createSolumServer(ctx, server);
     // The listener was bound before the context. A production port is fixed;
     // do not announce readiness until the actual context and handler exist.
-    ready = true;
-    console.log(`Solum daemon listening on http://127.0.0.1:${ctx.port}`);
     stopScheduler = startScheduler(ctx.scheduler, async () => {
       await ctx!.followSettings();
       return ctx!.memoryHub.unavailableDir() ? null : ctx!.memoryHub;
@@ -91,6 +92,9 @@ try {
       console.error(`Solum daemon error: ${error.message}`);
       shutdown();
     });
+    ready = true;
+    if (managedDigest !== undefined) announceManagedReady(managedDigest, ctx.port);
+    console.log(`Solum daemon listening on http://127.0.0.1:${ctx.port}`);
   } else {
     ready = true;
     shutdown();
