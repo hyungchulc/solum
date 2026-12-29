@@ -1,22 +1,24 @@
 import { Fragment, useCallback, useEffect, useRef, useState } from 'react'
 import { LoaderCircle, Search, Sparkles, Square, X } from 'lucide-react'
-import { type OneDbRecord, type RecordAnswer, type RecordSearchFilters, type RecordSearchHit, type SavedSearch } from '../api'
+import { type MemorySearchHit, type OneDbRecord, type RecordAnswer, type RecordSearchFilters, type RecordSearchHit, type SavedSearch } from '../api'
 import { useApi } from '../workspace'
 import { formatDate, useI18n } from '../i18n'
 import { said } from '../i18n/said'
 import { PICK_TEXTS } from '../../../../packages/core/src/texts'
 import { BookmarkButton } from './BookmarkButton'
 import { RulesUsed } from './RulesUsed'
+import { MemorySearchHits } from './MemorySearchHits'
 import { ModelPicker, OnDeviceSwitch } from './ModelPicker'
 import { RecordForm, types } from './RecordForm'
-import { dateOf, EmptyState, errorMessage, recordTypes, useAction, type ViewProps } from './ui'
+import { dateOf, EmptyState, errorMessage, memoryNames, recordTypes, useAction, type ViewProps } from './ui'
 
-type Result = {query:string; hits:RecordSearchHit[]; answer?:RecordAnswer; searchedAt?:string}
+type MemoryResult = {scope:string;instance?:string;hits:MemorySearchHit[];problem?:string;skipped?:boolean}
+type Result = {query:string; hits:RecordSearchHit[]; answer?:RecordAnswer; searchedAt?:string; memory?:MemoryResult; recordProblem?:string}
 const none = {type:'',app:'',since:'',until:''}
 const chosen = (filters:typeof none) => Object.fromEntries(Object.entries(filters).flatMap(([key,value])=>value.trim()?[[key,value.trim()]]:[])) as RecordSearchFilters
 
 /** Stays mounted, so an answer is still there after a look at another view. */
-export function SearchView({data,refresh,visible,defaultModel}:ViewProps & {visible:boolean; defaultModel:string}) {
+export function SearchView({data,refresh,visible,defaultModel,openMemory}:ViewProps & {visible:boolean; defaultModel:string; openMemory?:(hit:MemorySearchHit,instance:string)=>void}) {
   const api = useApi()
   const {t,locale} = useI18n()
   const [query,setQuery] = useState('')
@@ -28,7 +30,17 @@ export function SearchView({data,refresh,visible,defaultModel}:ViewProps & {visi
   const [busy,setBusy] = useState<'search'|'ask'|''>('')
   const [failure,setFailure] = useState('')
   const [editing,setEditing] = useState<OneDbRecord>()
+  const memory = data.memoryStatuses.find(status=>status.kind===data.activeMemorySystem)
+  const memoryScope = JSON.stringify([data.workspaceKey,data.activeMemorySystem,memory?.instance,memory?.rootDir,memory?.currentRevision,memory?.unavailableDir,memory?.problem])
+  const liveScope = useRef(memoryScope)
+  liveScope.current = memoryScope
+  const [pluginConsent,setPluginConsent] = useState('')
+  const custom = data.activeMemorySystem.startsWith('custom:')
+  const memoryReady = !!memory?.instance && !memory.unavailableDir && !memory.problem
+  const includeMemory = memoryReady && (!custom || pluginConsent===memoryScope)
+  const memoryName = memory?.name ?? memoryNames[data.activeMemorySystem]
   const request = useRef<AbortController>(undefined)
+  const pendingMemoryScope = useRef<string>(undefined)
   const {run,busy:changing,error} = useAction(refresh)
   const day = (value:string) => formatDate(locale,dateOf(value))
 
@@ -45,9 +57,17 @@ export function SearchView({data,refresh,visible,defaultModel}:ViewProps & {visi
 
   const loadSearches = useCallback(async()=>{
     try { setSearches((await api.searches()).searches) } catch (e) { setFailure(errorMessage(e)) }
-  },[])
+  },[api])
   useEffect(()=>{ if (visible) void loadSearches() },[visible,loadSearches])
   useEffect(()=>()=>request.current?.abort(),[])
+  // No pending or visible memory hit may move to a new connection, revision or workspace.
+  useEffect(()=>{
+    setPluginConsent('')
+    setResult(previous=>previous?.memory && previous.memory.scope!==memoryScope ? {...previous,memory:{scope:'',hits:[]}} : previous)
+    if (pendingMemoryScope.current && pendingMemoryScope.current!==memoryScope) {
+      request.current?.abort(); request.current=undefined; pendingMemoryScope.current=undefined; setBusy('')
+    }
+  },[memoryScope])
 
   const model = data.models.find(item=>item.id===(picked||defaultModel))
   // Whatever is said to stay here is also asked for that way, so solumd refuses if the model has moved elsewhere since.
@@ -60,12 +80,29 @@ export function SearchView({data,refresh,visible,defaultModel}:ViewProps & {visi
     const controller = request.current = new AbortController()
     setBusy(kind); setFailure('')
     try {
-      const answer = kind==='ask' ? await api.ask(text,{...(picked?{modelId:picked}:{announcedDefault:defaultModel}),onDevice:staysHere,filters:chosen(filters)},controller.signal) : undefined
-      const hits = answer?.sources ?? (await api.searchRecords(text,chosen(filters),controller.signal)).hits
-      if (request.current===controller) setResult({query:text,hits,answer})
-      await loadSearches()
-      // Asking is counted as usage.
-      if (answer) await refresh()
+      pendingMemoryScope.current = kind==='search' ? memoryScope : undefined
+      if (kind==='ask') {
+        const answer = await api.ask(text,{...(picked?{modelId:picked}:{announcedDefault:defaultModel}),onDevice:staysHere,filters:chosen(filters)},controller.signal)
+        if (request.current!==controller || controller.signal.aborted) return
+        setResult({query:text,hits:answer.sources,answer})
+        await refresh()
+      } else {
+        // A single explicit Search action; never include the memory excerpt in an Ask/model payload.
+        const [records,pages] = await Promise.allSettled([
+          api.searchRecords(text,chosen(filters),controller.signal),
+          includeMemory ? api.search(text,controller.signal,memory!.instance!) : Promise.resolve([] as MemorySearchHit[]),
+        ])
+        if (request.current!==controller || controller.signal.aborted || liveScope.current!==memoryScope) return
+        const memoryResult:MemoryResult = {
+          scope:memoryScope,instance:memory?.instance,
+          hits:pages.status==='fulfilled' ? pages.value.filter(hit=>hit.system===data.activeMemorySystem) : [],
+          problem:pages.status==='rejected'?errorMessage(pages.reason):undefined,skipped:!includeMemory,
+        }
+        setResult({query:text,hits:records.status==='fulfilled'?records.value.hits:[],memory:memoryResult,
+          recordProblem:records.status==='rejected'?errorMessage(records.reason):undefined})
+        if (pages.status==='rejected' && pages.reason?.status===409) void refresh()
+      }
+      if (request.current===controller && !controller.signal.aborted) await loadSearches()
     } catch (e) {
       if (request.current===controller && !controller.signal.aborted) {
         setFailure(errorMessage(e))
@@ -73,18 +110,18 @@ export function SearchView({data,refresh,visible,defaultModel}:ViewProps & {visi
         if (kind==='ask') void refresh()
       }
     } finally {
-      if (request.current===controller) setBusy('')
+      if (request.current===controller) { setBusy(''); pendingMemoryScope.current=undefined }
     }
   }
-  function stop() { request.current?.abort(); setBusy('') }
+  function stop() { request.current?.abort(); request.current=undefined; pendingMemoryScope.current=undefined; setBusy('') }
   async function reopen(search:SavedSearch) {
     stop(); setFailure('')
     const controller = request.current = new AbortController()
     try {
       const {hits} = await api.reopenSearch(search.id)
-      if (request.current!==controller) return
+      if (request.current!==controller || controller.signal.aborted) return
       setQuery(search.query); setFilters({...none,...search.filters}); setResult({query:search.query,hits,searchedAt:search.searchedAt})
-    } catch (e) { setFailure(errorMessage(e)) }
+    } catch (e) { if(request.current===controller && !controller.signal.aborted) setFailure(errorMessage(e)) }
   }
   const forget = (key?:string) => run('forget',async()=>{ await api.forgetSearches(key); await loadSearches() })
 
@@ -109,11 +146,12 @@ export function SearchView({data,refresh,visible,defaultModel}:ViewProps & {visi
   return <div className="page" hidden={!visible}>
     <form className="card space-y-3" onSubmit={e=>{e.preventDefault();void find('search')}}>
       <div className="flex flex-wrap gap-2">
-        <input data-record-search className="field flex-1 min-w-52" type="search" aria-label={t('Search or ask')} placeholder={t('Words to find, or a question about your records')} value={query} onChange={e=>setQuery(e.target.value)}/>
+        <input data-record-search className="field flex-1 min-w-52" type="search" aria-label={t('Search or ask')} placeholder={t('Search records and memory, or ask about records')} value={query} onChange={e=>setQuery(e.target.value)}/>
         <button className="btn" disabled={!!busy||!query.trim()}><Search/>{t('Search')}</button>
         {busy ? <button key="stop" type="button" className="btn" onClick={stop}><Square/>{t('Stop')}</button>
           : <button key="ask" type="button" className="btn primary" disabled={!query.trim()} onClick={()=>void find('ask')}><Sparkles/>{t('Ask')}</button>}
       </div>
+      <p className="muted">{t('These filters apply to records only.')}</p>
       <fieldset className="search-filters" disabled={!!busy}>
         <label>{t('Type')}<select className="field" value={filters.type} onChange={e=>setFilters({...filters,type:e.target.value})}>
           <option value="">{t('All types')}</option>{types.map(type=><option key={type} value={type}>{t(recordTypes[type])}</option>)}
@@ -126,7 +164,11 @@ export function SearchView({data,refresh,visible,defaultModel}:ViewProps & {visi
         <ModelPicker models={data.models} label={t('Model for answers')} picked={picked} defaultModel={defaultModel} disabled={!!busy} onChange={setPicked}/>
         <OnDeviceSwitch checked={onDevice} disabled={!!busy} onChange={setOnDevice}/>
       </div>
-      <p className="muted">{t('Searching never leaves this computer.')} {destination}</p>
+      {custom && memoryReady && <label className="flex items-start gap-2">
+        <input type="checkbox" checked={pluginConsent===memoryScope} disabled={!!busy} onChange={e=>setPluginConsent(e.target.checked?memoryScope:'')}/>
+        <span>{t('Also search {name} (runs its plugin code; it may use the network).',{name:memoryName})}</span>
+      </label>}
+      <p className="muted">{t('Search finds records and the active built-in memory locally. Ask uses records only.')} {destination}</p>
     </form>
     {(failure||error) && <p role="alert">{failure||error}</p>}
     {busy && <p role="status" className="muted flex items-center gap-2"><LoaderCircle className="animate-spin"/>{t(busy==='ask'?'Finding records and writing an answer…':'Searching…')}</p>}
@@ -148,8 +190,18 @@ export function SearchView({data,refresh,visible,defaultModel}:ViewProps & {visi
       </article>}
       {answer && <p className="muted">{t('Searched for')} {[...answer.plan.queries.map(text=>'“'+text+'”'),answer.plan.filters.type && t(recordTypes[answer.plan.filters.type]),answer.plan.filters.app,
         answer.plan.filters.since && t('from {date}',{date:day(answer.plan.filters.since)}),answer.plan.filters.until && t('until {date}',{date:day(answer.plan.filters.until)})].filter(Boolean).join(' · ')}</p>}
-      {result.hits.length ? <>{answer && !answer.answer && <p>{t('No answer was written. These records fit the question.')}</p>}{list(result.hits,answer)}</>
+      {result.memory && <h3>{t('Records')}</h3>}
+      {result.recordProblem ? <p role="alert">{result.recordProblem}</p> : result.hits.length ? <>{answer && !answer.answer && <p>{t('No answer was written. These records fit the question.')}</p>}{list(result.hits,answer)}</>
         : <EmptyState icon={<Search/>} title={t('No matching records')} description={t('Try other words, or fewer filters.')}/>}
+      {result.memory && <section className="space-y-2" aria-label={t('Memory')}>
+        <h3>{t('Memory')} · {memoryName}</h3>
+        {result.memory.scope!==memoryScope ? <p className="muted">{t('The active memory changed. Search again for current pages.')}</p>
+          : result.memory.problem ? <p role="alert">{result.memory.problem}</p>
+          : result.memory.skipped ? <p className="muted">{t('Memory was not searched. Check the active memory and search again.')}</p>
+          : result.memory.hits.length ? <MemorySearchHits hits={result.memory.hits} open={hit=>{
+            if (liveScope.current===result.memory!.scope && result.memory!.instance) openMemory?.(hit,result.memory!.instance)
+          }}/> : <p className="muted">{t('No matching pages.')}</p>}
+      </section>}
       {!!answer?.suggestions?.length && <><h3>{t('Outside the time, app or type of your question')}</h3><p className="muted">{t('These were not used for an answer.')}</p>{list(answer.suggestions)}</>}
     </section> : <div className="grid gap-4 lg:grid-cols-2">
       <section className="card space-y-3">

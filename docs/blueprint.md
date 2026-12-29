@@ -85,6 +85,7 @@ solum/
 - A full-text index in the same database ranks records by BM25. Korean, Chinese and Japanese are split the same way as in memory search, so 회의 finds 회의는.
 - Triggers note every change, and the next search indexes it. Deleting a record takes it out of the index at once.
 - The search history stores which records were found, not their text. Opening a saved search does not search again.
+- The desktop Search action queries records and the active reachable memory instance together, showing independently ranked groups rather than mixing incompatible scores. Record filters apply to records only. Memory excerpts, path/line and score details are displayed locally and are not added to record answers or stored in saved search results. Memory changes invalidate earlier memory hits; opening the source uses the same instance. A custom memory plugin runs code with the user’s rights and may use a network, so this Search action includes it only after explicit instance-bound opt-in. The Memory view links back to Search instead of running its own live query.
 - `POST /api/search/ask` (`packages/core/src/models/recordAnswers.ts`) answers a question from records: the chosen model plans the search before it sees any record, Solum searches, and the model answers with a number for each source.
 
 ### 3.3.0 Captures and storage (`packages/core/src/db/storage.ts`)
