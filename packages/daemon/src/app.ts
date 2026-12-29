@@ -28,6 +28,7 @@ import { applyExtension, chooseClis, requestOf, resolveServer, searchServers, ta
 import { applySkill, lookAtSkill, skillRequestOf, takeSkill, wordsForSkill } from "./skills.js";
 import { problemReport } from "./problemReport.js";
 import { HttpError, refuse } from "./refuse.js";
+import { allowManagedHttp, type ManagedHttpVerifier } from "./managedLaunch.js";
 import { answerHere, queueBehind, sendQueued, unreachedChat, writtenFor } from "./offline.js";
 import { InboxServer } from "./inboxServer.js";
 import { RepriseImport, type Migrate } from "./repriseImport.js";
@@ -1725,6 +1726,13 @@ function isLocalHost(host: string | undefined): boolean {
   return host !== undefined && URL.canParse(url) && LOCAL_HOSTS.has(new URL(url).hostname);
 }
 
+/** The same local request boundary applies to managed startup and ordinary ready routes. */
+export function isTrustedLocalHttpRequest(req: http.IncomingMessage): boolean {
+  const { origin } = req.headers;
+  const foreign = origin === undefined ? fromOtherSite(req.headers["sec-fetch-site"]) : !isOwnOrigin(origin, req.headers.host!);
+  return isLocalHost(req.headers.host) && !foreign;
+}
+
 async function readBody(req: http.IncomingMessage): Promise<string> {
   const chunks: Buffer[] = [];
   let size = 0;
@@ -1807,8 +1815,7 @@ async function handleMcp(req: http.IncomingMessage, res: http.ServerResponse, ct
 async function handle(req: http.IncomingMessage, res: http.ServerResponse, ctx: SolumContext) {
   // REST calls carry the user's authority, so other websites and rebound DNS names must not reach them.
   const { origin } = req.headers;
-  const foreign = origin === undefined ? fromOtherSite(req.headers["sec-fetch-site"]) : !isOwnOrigin(origin, req.headers.host!);
-  if (!isLocalHost(req.headers.host) || foreign) {
+  if (!isTrustedLocalHttpRequest(req)) {
     throw new HttpError(403, "Only Solum and local programs may use this server.");
   }
   res.setHeader("Vary", "Origin");
@@ -1871,8 +1878,10 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, ctx: 
   await send(res, 200, await match.handler({ ctx, params, query, body, signal: gone.signal, asked: req.headers["x-solum-request"] === "1", waiting }));
 }
 
-export function createSolumServer(ctx: SolumContext, server = http.createServer()): http.Server {
+export function createSolumServer(ctx: SolumContext, server = http.createServer(), managed?: ManagedHttpVerifier): http.Server {
+  if (process.env.SOLUM_MANAGED_LAUNCH !== undefined && !managed) throw new Error("Managed daemon HTTP authentication is not initialized.");
   server.on("request", (req, res) => {
+    if (!allowManagedHttp(req, res, managed)) return;
     handle(req, res, ctx).catch((error: unknown) => {
       if (res.headersSent || req.destroyed && !req.complete) {
         res.destroy();
