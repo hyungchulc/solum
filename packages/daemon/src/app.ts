@@ -412,7 +412,8 @@ interface RouteCall {
   asked: boolean;
   /** What the user had said about waiting when the request came in, before anything was waited for. */
   waiting: string;
-  home: HomePolicy;
+  /** The Home chat privacy policy; absent while the workspace waits for a recovery choice and has no database to read it from. */
+  home?: HomePolicy;
 }
 
 type Handler = (call: RouteCall) => unknown;
@@ -1013,6 +1014,7 @@ async function chat(call: RouteCall) {
 }
 
 async function answerChatRequest({ ctx, body, signal, waiting, home }: RouteCall) {
+  if (!home) throw new HttpError(503, RECOVERY_ONLY_MESSAGE);
   requireHomePolicy(ctx.db,home);
   const conversationId = optString(body, "conversationId"), onDevice = home.localOnly || (optBoolean(body, "onDevice") ?? false);
   const tools = onDevice ? undefined : optString(body, "tools");
@@ -2195,7 +2197,8 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, ctx: 
     throw refuse(409, "Solum has another workspace open now, or a backup was restored in this one. Nothing was done. Refresh to see it.");
   }
 
-  const waiting = ctx.chatQueue.consent(), home = homePolicy(ctx.db);
+  // A workspace that waits for a recovery choice has no database open to hold the Home chat policy; its chat route is refused before any use.
+  const waiting = ctx.chatQueue.consent(), home = ctx.recoveryOnly ? undefined : homePolicy(ctx.db);
   let params: string[];
   try {
     params = match.pattern.exec(url.pathname)!.slice(1).map(decodeURIComponent);
