@@ -189,7 +189,7 @@ This is about file modes on macOS and Linux. Access lists are not checked, and W
 
 ## Reports about a problem
 
-- Solum has no telemetry and sends no report. A report is a text that solumd makes when the user asks for it. The app shows it whole, and saves or copies that same text. solumd keeps neither the report nor what the user wrote for it.
+- Solum sends no telemetry and no report. Setup asks once whether to share anonymous usage. The choice is off unless the user opts in, and it is stored in the workspace as a preference. That preference does not authorize collection, collection stays unauthorized in this version, and this version still sends nothing either way. A later collection policy must ask again. A report is a text that solumd makes when the user asks for it. The app shows it whole, and saves or copies that same text. solumd keeps neither the report nor what the user wrote for it.
 - It is made from fixed lines and values of a known form (`packages/daemon/src/problemReport.ts`), and not by taking things out of a log: versions, the kind of system, the messages of `solum doctor`, numbers, switches, choices from fixed lists, and the kinds of jobs that failed. A setting that holds anything else is only "(default)" or "(changed)", so a new setting with text cannot get in by mistake. When a part cannot be read, the report says so without the error.
 - solumd writes no log file, so none goes along.
 - `POST /api/problem-report` needs the header `X-Solum-Request: 1`, because the setup check asks installed commands whether they are signed in. Agents cannot ask for a report over MCP.
