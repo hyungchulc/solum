@@ -2,6 +2,7 @@ import { Fragment, lazy, Suspense, useCallback, useEffect, useRef, useState } fr
 import { Captions as CaptionsIcon, BarChart3, CalendarClock, Database, History, House, LoaderCircle, PanelLeft, PanelRight, Pin, Plug, RefreshCw, ScrollText, Search, Settings2, ShieldCheck, SquarePen, Trees, Users } from 'lucide-react'
 import { api, apiOf, endpoint, showWorkspace, WorkspaceGone, type Bootstrap, type SolumSettings, type SettingsSection } from './api'
 import { WorkspaceApi } from './workspace'
+import { OfflineNotice } from './components/OfflineNotice'
 import { accentColors, useTheme } from './theme'
 import { Disclosure, Mark, MetricWidget, SegmentedControl, StatusDot, errorMessage, memoryNames } from './components/ui'
 import { HomeView, type ChatIntent } from './components/HomeView'
@@ -385,6 +386,7 @@ export default function App() {
       </header>
       <div className="workspace-body">
         <main className="content-canvas" aria-label={t(page)}>
+          <OfflineNotice/>
           <RecordingProblem/>
           {kept && <div className="refresh-notice" role="status"><span>{t('The recording of “{title}” is kept.',{title:kept})}</span>
             <button className="btn" onClick={()=>{ setKept('');showView('Meetings') }}>{t('Open')}</button><button className="btn" onClick={()=>setKept('')}>{t('Close')}</button></div>}

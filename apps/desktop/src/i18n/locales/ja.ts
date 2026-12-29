@@ -1083,6 +1083,8 @@ export const ja = {
   "Picks for each message and says why. It may ask {models}.": "メッセージごとにモデルを選び、その理由を示します。使う可能性のあるモデル:{models}。",
   "None of the models Auto may ask is available.": "自動選択で使えるモデルがありません。",
   "Offline workspace search and live dashboards.": "オフラインでワークスペースを検索し、ライブダッシュボードを作ります。",
+  "Offline": "オフライン",
+  "Local models, memory, records and notes keep working; network models and web search need a connection.": "ローカルモデル、メモリ、記録、ノートは引き続き使えます。ネットワークモデルとウェブ検索には接続が必要です。",
   "Command unavailable on PATH.": "PATH にコマンドが見つかりません。",
   "Runs through the {command} command, with the account signed in there. It receives your message and matching notes.": "{command} コマンドと、そこでサインインしているアカウントで動きます。メッセージと、それに合うノートが送られます。",
   "Installed, but Solum cannot use it yet.": "インストール済みですが、Solum ではまだ使えません。",
