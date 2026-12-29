@@ -32,7 +32,7 @@ function Differences({title,all}:{title:string; all:Difference[]}) {
   const {t} = useI18n()
   return <div className="space-y-2"><p>{title}</p>{all.map(({path,change,lines,executable})=><div key={path} className="space-y-1">
     <div className="flex items-center gap-2 flex-wrap"><code className="break-all">{path}</code><StatusPill tone={KINDS[change][1]}>{t(KINDS[change][0])}</StatusPill>{executable!==undefined && <span className="muted">{t(executable?'It can be started now.':'It cannot be started any more.')}</span>}</div>
-    {lines ? <pre className="extension-diff" tabIndex={0} aria-label={t('Lines that change in {file}',{file:path})}>{lines.map((line,index)=>line ? <span key={index} className={line[0]==='+'?'put':line[0]==='-'?'taken':undefined}>{line[0]+' '+line[1]+'\n'}</span> : <span key={index} className="muted">{'…\n'}</span>)}</pre>
+    {lines ? <pre className="extension-diff" role="group" tabIndex={0} aria-label={t('Lines that change in {file}',{file:path})}>{lines.map((line,index)=>line ? <span key={index} className={line[0]==='+'?'put':line[0]==='-'?'taken':undefined}>{line[0]+' '+line[1]+'\n'}</span> : <span key={index} className="muted">{'…\n'}</span>)}</pre>
       : executable===undefined && <p className="muted">{t('It is no text, or too long to be compared here.')}</p>}</div>)}</div>
 }
 
@@ -57,11 +57,11 @@ function AboutSkill({about,source}:{about:About; source:SkillSource}) {
     {about.long && <p className="muted">{t('Its description is longer than the 1024 characters that the format allows. Some CLIs may cut it, or leave the skill out.')}</p>}
     {!!about.orders.length && <div className="warning rounded-lg p-3 space-y-1"><p>{t('Look closely at these places. A skill without such places is not safe for that reason.')}</p>
       <ul className="list-disc pl-5 break-words">{about.orders.map(({file,words},index)=><li key={index}>{t('{name}: {reason}',{name:file,reason:words})}</li>)}</ul></div>}
-    <div className="space-y-1"><h4 id="skill-text">SKILL.md</h4><pre className="extension-diff" tabIndex={0} aria-labelledby="skill-text">{about.text}</pre></div>
+    <div className="space-y-1"><h4 id="skill-text">SKILL.md</h4><pre className="extension-diff" role="group" tabIndex={0} aria-labelledby="skill-text">{about.text}</pre></div>
     <div className="space-y-1"><h4>{t('{count} files, {size}',{count:about.files.length,size:formatBytes(locale,about.bytes)})}</h4>
       <ul className="divide-y">{about.files.map(({path,size,executable,program,text})=>{
         const line = <><code className="break-all">{path}</code> <span className="muted">{formatBytes(locale,size)}</span> {program && <span className="chip">{t(executable?'Program, can be started':'Program')}</span>}</>
-        return <li key={path} className="py-1.5">{text!==undefined ? <details><summary>{line}</summary><pre className="extension-diff mt-1" tabIndex={0} aria-label={path}>{text}</pre></details> : <>{line}{path!=='SKILL.md' && <p className="muted">{t('It is no text, or too long to be shown here.')}</p>}</>}</li>
+        return <li key={path} className="py-1.5">{text!==undefined ? <details><summary>{line}</summary><pre className="extension-diff mt-1" role="group" tabIndex={0} aria-label={path}>{text}</pre></details> : <>{line}{path!=='SKILL.md' && <p className="muted">{t('It is no text, or too long to be shown here.')}</p>}</>}</li>
       })}</ul></div>
   </div>
 }
@@ -128,7 +128,7 @@ function Preview({wanted,folders,cancel,done}:{wanted:Wanted; folders:Folder[]; 
 }
 
 function Results({results}:{results:SkillResult[]}) {
-  const {t} = useI18n(), said = useSaid(), fine = results.filter(({ok})=>ok), copies = fine.flatMap(({copy})=>copy??[])
+  const {t} = useI18n(), said = useSaid(), fine = results.filter(({ok})=>ok), copies = results.flatMap(({copy})=>copy??[])
   const box = useRef<HTMLDivElement>(null)
   // The long preview is gone by now, and with it the place on the page.
   useEffect(()=>{ if (results.length) box.current?.focus() },[results])
@@ -188,7 +188,7 @@ function Found({state,changed}:{state:SkillsState; changed:(state:SkillsState)=>
 }
 
 function Add({state,done}:{state:SkillsState; done:(changed:Changed)=>void}) {
-  const api = useApi(), {t} = useI18n(), {busy,error,run} = useAction(), [text,setText] = useState(''), [found,setFound] = useState<SkillFinds>(), [wanted,setWanted] = useState<Wanted>()
+  const api = useApi(), {t} = useI18n(), {busy,error,run} = useAction(), [text,setText] = useState(''), [found,setFound] = useState<SkillFinds>(), [wanted,setWanted] = useState<Wanted>(), [back,setBack] = useState(false)
   const look = async (source:SkillSource) => { const again = async () => (await api.lookAtSkill(source)).skill; setWanted({request:{action:'install',skill:await again(),folders:state.folders.filter(({chosen,same})=>chosen&&!same).map(({id})=>id)},again}) }
   const find = () => run('find',async()=>{
     setFound(undefined)
@@ -196,10 +196,10 @@ function Add({state,done}:{state:SkillsState; done:(changed:Changed)=>void}) {
     // The path from the top of the repository, or from the folder.
     if (found.paths.length===1) await look({...found.source,path:found.paths[0]}); else setFound(found)
   })
-  if (wanted) return <div className="card"><Preview wanted={wanted} folders={state.folders} cancel={()=>setWanted(undefined)} done={done}/></div>
+  if (wanted) return <div className="card"><Preview wanted={wanted} folders={state.folders} cancel={()=>{ setBack(true);setWanted(undefined) }} done={done}/></div>
   return <div className="space-y-3">
     <form className="flex gap-2 flex-wrap" onSubmit={event=>{ event.preventDefault(); void find() }}>
-      <input className="field flex-1 min-w-52" aria-label={t('Address on GitHub, or a folder on this computer')} placeholder="https://github.com/owner/skills" spellCheck={false} value={text} disabled={!!busy} onChange={event=>setText(event.target.value)}/>
+      <input className="field flex-1 min-w-52" autoFocus={back} aria-label={t('Address on GitHub, or a folder on this computer')} placeholder="https://github.com/owner/skills" spellCheck={false} value={text} disabled={!!busy} onChange={event=>setText(event.target.value)}/>
       <button className="btn" disabled={!!busy||!text.trim()}><Search/>{t(busy?'Looking…':'Continue')}</button></form>
     <p className="muted">{t('The address of a repository, of a folder in it or of a SKILL.md, or the whole path of a folder on this computer. Solum asks GitHub without a sign-in, so only for what is public. Nobody has checked what others publish there.')}</p>
     {error && <p role="alert">{error}</p>}
@@ -210,7 +210,7 @@ function Add({state,done}:{state:SkillsState; done:(changed:Changed)=>void}) {
 }
 
 /** One list of skills for every CLI on this computer. */
-export function SkillsPanel() {
+export function SkillsPanel({focus}:{focus:(options?:FocusOptions)=>void}) {
   const api = useApi(), {t} = useI18n()
   const [state,setState] = useState<SkillsState>(), [failed,setFailed] = useState(''), [tab,setTab] = useState<'installed'|'add'>('installed'), [wanted,setWanted] = useState<Wanted>(), [results,setResults] = useState<SkillResult[]>([])
   useEffect(()=>{
@@ -222,16 +222,17 @@ export function SkillsPanel() {
     return ()=>{ here = false;window.removeEventListener('focus',read) }
   },[api])
   const done = ({results,state}:Changed) => { setState(state);setResults(results);setWanted(undefined);setTab('installed') }
-  const changed = (next:SkillsState) => { setState(next);setResults([]) }
+  // What was pressed is gone after it, and a keyboard would start at the top of the window again.
+  const changed = (next:SkillsState) => { setState(next);setResults([]);focus({preventScroll:true}) }
   return <>
     <p className="muted">{t('Install a skill once, for all CLIs on this computer. A skill is a folder with instructions for an AI, and some have programs in it. Solum’s own chat does not use skills yet.')}</p>
     {failed && <p role="alert">{failed}</p>}
     {state && <>
       <SegmentedControl label={t('Skills')} value={tab} options={[{value:'installed',label:t('Installed')},{value:'add',label:t('Add')}] as const} onChange={next=>{ setTab(next);setWanted(undefined);setResults([]) }}/>
       <Results results={results}/>
-      {tab==='add' ? <Add state={state} done={done}/> : wanted ? <div className="card"><Preview key={JSON.stringify(wanted.request)} wanted={wanted} folders={state.folders} cancel={()=>setWanted(undefined)} done={done}/></div> : <>
+      {tab==='add' ? <Add state={state} done={done}/> : wanted ? <div className="card"><Preview key={JSON.stringify(wanted.request)} wanted={wanted} folders={state.folders} cancel={()=>{ setWanted(undefined);focus() }} done={done}/></div> : <>
         {state.items.length ? <div className="grid md:grid-cols-2 gap-4 items-start">{state.items.map(item=><Installed key={item.id} item={item} state={state} ask={next=>{ setResults([]);setWanted(next) }} changed={changed}/>)}</div>
-          : <EmptyState icon={<BookOpen/>} title={t('No skills installed yet')} description={t('Paste the address of a skill on GitHub, or give a folder.')} action={<button className="btn" onClick={()=>setTab('add')}>{t('Add a skill')}</button>}/>}
+          : <EmptyState icon={<BookOpen/>} title={t('No skills installed yet')} description={t('Paste the address of a skill on GitHub, or give a folder.')} action={<button className="btn" onClick={()=>{ setTab('add');focus() }}>{t('Add a skill')}</button>}/>}
         {!!state.found.length && <Found state={state} changed={changed}/>}
       </>}
     </>}

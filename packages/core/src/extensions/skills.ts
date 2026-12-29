@@ -77,7 +77,7 @@ export interface FoundSkill { path: string; name: string; description?: string; 
 
 export interface SkillFolderInfo { id: SkillFolderId; path: string; clis: string[]; /** Whether a new skill is meant for it, by what the user has chosen for the CLIs. */ chosen: boolean; /** It is the same folder as this one. */ same?: SkillFolderId }
 export interface SkillsState { folders: SkillFolderInfo[]; items: InstalledSkill[]; found: FoundSkill[] }
-export interface SkillResult { folder: SkillFolderId; path: string; ok: boolean; problem?: Said; /** Where a copy of what somebody else had made is. */ copy?: string }
+export interface SkillResult { folder: SkillFolderId; path: string; ok: boolean; problem?: Said; /** Where a copy of what somebody else had made is, also when the change has failed. */ copy?: string }
 
 const STALE = "Stale preview: something has changed since you looked at it. Nothing was written. Look at it again.";
 const STOPPED = "Solum was stopped before this was done.";
@@ -183,15 +183,16 @@ export class Skills {
       return made;
     });
     const results = doing.map(({ folder, path, change, files, before, mine }): SkillResult => {
+      let copy: string | undefined;
       try {
-        const copy = before && !mine ? keepSkill(before.files!, basename(path), this.db.workspaceDir, this.now()) : undefined;
+        copy = before && !mine ? keepSkill(before.files!, basename(path), this.db.workspaceDir, this.now()) : undefined;
         putSkill(path, files, before?.digest);
         if (change === "remove") this.release(id, folder); else this.mark(id, folder, "written", undefined, digestOf(files!));
         return { folder, path, ok: true, ...(copy && { copy }) };
       } catch (error) {
         const problem = saidOf(failed(path, error));
         this.mark(id, folder, change === "remove" ? "removing" : "failed", problem);
-        return { folder, path, ok: false, problem };
+        return { folder, path, ok: false, problem, ...(copy && { copy }) };
       }
     });
     if (request.action === "remove") {

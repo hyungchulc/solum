@@ -73,7 +73,7 @@ it('asks before it replaces or removes what somebody else has made',async()=>{
   screen.getByText('Another one.'); screen.getByText('- Mine'); screen.getByText('+ Yours'); screen.getByText('There is nothing to do.'); expect(screen.queryByRole('button',{name:'Write it'})).toBeNull()
   api.previewSkill.mockResolvedValue({preview:preview({action:'write',digest:'d9',changes:[{...theirs,change:'replace',problem:undefined,canAllow:undefined}]})}); await box('Replace what is there, and keep a copy')
   expect(api.previewSkill).toHaveBeenLastCalledWith({action:'write',id:'s1',folders:['claude'],over:['claude']}); screen.getByText('To be replaced')
-  await click('Cancel')
+  await click('Cancel'); expect(document.activeElement).toBe(screen.getByRole('heading',{name:'Extensions'}))
   api.releaseSkill.mockResolvedValue({state:{...empty,items:[item]}}); await click('Leave pdf in /a/pdf as it is'); expect(api.releaseSkill).toHaveBeenCalledWith('s1','agents')
   api.previewSkill.mockResolvedValue({preview:preview({action:'remove',about:undefined,changes:[add('agents',{change:'none',canAllow:true,notes:[{message:'It stays.'}]})]})}); await click('Remove pdf')
   await screen.findByRole('heading',{name:'Remove the skill pdf?'}); screen.getByText('It stays.'); screen.getByText('Only the list in Solum changes, and no folder.')
