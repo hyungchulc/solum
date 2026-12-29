@@ -4,8 +4,9 @@
  *
  * This file is data and rules only. It says what Solum knows about a connector, which capability of a service this
  * build can use (`read`, `write` or `send`) and what a cloud agent may share. Nothing here reaches a provider; the
- * Google account is in `google.ts`, the Gmail read path in `gmail.ts`, the Contacts read path in `contacts.ts` and the
- * Google Calendar read path in `calendar.ts` (separate from the ICS/CalDAV calendar module of #143 in `src/calendar/`).
+ * Google account is in `google.ts`, the Gmail read path in `gmail.ts`, the Contacts read path in `contacts.ts`,
+ * the Google Calendar read path in `calendar.ts` (separate from the ICS/CalDAV calendar module of #143 in `src/calendar/`)
+ * and the Google Drive read path in `drive.ts`.
  *
  * Scope strings are the providers' own (Google's authorization scopes, read 2026-12-29/30). A capability that is not
  * in `available` has its scopes listed for the consent text and the catalog, but it is refused: no screen may show a
@@ -97,7 +98,8 @@ const gscope = (name: string, purpose: string, sensitivity: ScopeSensitivity, ad
 
 /**
  * One Google account, then a row per service and per capability. Gmail read (`gmail.readonly`), Contacts read
- * (`contacts.readonly`) and Google Calendar read (`calendar.events.readonly` + `calendar.calendarlist.readonly`) are
+ * (`contacts.readonly`), Google Calendar read (`calendar.events.readonly` + `calendar.calendarlist.readonly`) and
+ * Google Drive read (`drive.file` only; `drive.readonly` and `drive.metadata.readonly` stay advanced and off) are
  * the built read paths. Calendar two-way sync stays in #143 and Tasks in #144, using this same Google account. The
  * broad Gmail scope `https://mail.google.com/` (permanent delete) is never listed and never asked for.
  */
@@ -123,7 +125,7 @@ const GOOGLE_SERVICES: readonly ConnectorService[] = [
     note: "Reading your calendars and their events with calendar.events.readonly and calendar.calendarlist.readonly is built; adding or changing events is not yet, and two-way sync lives in #143 with the same Google account.",
   },
   {
-    id: "drive", name: "Google Drive", available: [],
+    id: "drive", name: "Google Drive", available: ["read"],
     scopes: {
       read: [
         gscope("drive.file", "Files you open with Solum's picker, or that Solum creates.", "non-sensitive"),
@@ -132,7 +134,7 @@ const GOOGLE_SERVICES: readonly ConnectorService[] = [
       ],
       write: [gscope("drive.file", "Files you open with Solum's picker, or that Solum creates.", "non-sensitive")],
     },
-    note: "Starts with drive.file and the picker; drive.readonly is an explicit advanced choice.",
+    note: "Reading with drive.file only (files you open with Solum's picker, or that Solum creates) is built; drive.readonly and drive.metadata.readonly stay advanced and off, and writing, deleting and sharing are not yet.",
   },
   {
     id: "docs", name: "Google Docs", available: [],

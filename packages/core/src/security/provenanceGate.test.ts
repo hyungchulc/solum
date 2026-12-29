@@ -36,6 +36,7 @@ describe("evaluateExecutionGate", () => {
       mail: true,
       contacts: true,
       calendar: true,
+      drive: true,
       message: true,
       notification: true,
       ocr: true,
