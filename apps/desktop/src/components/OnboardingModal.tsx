@@ -41,23 +41,28 @@ export function OnboardingModal({data,refresh,defaultModel,close}:ViewProps & {
   const [share,setShare] = useState<boolean | undefined>(data.settings.privacy.telemetryAsked ? data.settings.privacy.telemetryShare : undefined)
   const {run,busy,error,clear} = useAction(refresh)
   const back = <button type="button" className="btn mr-auto" onClick={()=>{clear();setStep(step-1)}}>{t('Back')}</button>
-  const opened = useRef({ workspace: data.workspaceKey, model: defaultModel, savedModel: chosenModel(data.settings), rules: data.exclusionRules })
+  const opened = useRef({ workspace: data.workspaceKey, model: defaultModel, savedModel: chosenModel(data.settings), memory: data.activeMemorySystem, rules: data.exclusionRules })
   const alive = useRef(true)
+  const pending = useRef<AbortController | undefined>(undefined)
 
   const look = async (signIn: boolean) => {
+    pending.current?.abort()
+    const abort = new AbortController()
+    pending.current = abort
     setDetecting(true); setDetectError('')
     try {
-      const next = (signIn ? await api.onboardingSignIn() : await api.onboarding()).connections
-      if (alive.current) setFound(next)
-    } catch (failure) { if (alive.current) setDetectError(errorMessage(failure)) }
-    finally { if (alive.current) setDetecting(false) }
+      const next = (signIn ? await api.onboardingSignIn(abort.signal) : await api.onboarding(abort.signal)).connections
+      if (alive.current && !abort.signal.aborted && data.workspaceKey === opened.current.workspace) setFound(next)
+    } catch (failure) {
+      if (alive.current && !abort.signal.aborted) setDetectError(errorMessage(failure))
+    } finally { if (alive.current && pending.current === abort) setDetecting(false) }
   }
 
   useEffect(() => {
     alive.current = true
     void look(false)
     void readDevicePermissions().then(next => { if (alive.current) setPermissions(next) })
-    return () => { alive.current = false }
+    return () => { alive.current = false; pending.current?.abort() }
   }, [])
 
   const finish = async (rules: ExclusionRules) => {
@@ -67,10 +72,12 @@ export function OnboardingModal({data,refresh,defaultModel,close}:ViewProps & {
       if (!alive.current || fresh.workspaceKey !== opened.current.workspace) throw new Error('This workspace changed. Setup was not saved.')
       const rulesEdited = !sameRules(rules, opened.current.rules)
       const modelEdited = model !== opened.current.model
+      const memoryEdited = kind !== opened.current.memory
       if (rulesEdited && !sameRules(fresh.exclusionRules, opened.current.rules)) throw new Error('Exclusions changed while Setup was open. Setup was not saved.')
       if (modelEdited && chosenModel(fresh.settings) !== opened.current.savedModel) throw new Error('The default model changed while Setup was open. Setup was not saved.')
+      if (memoryEdited && fresh.activeMemorySystem !== opened.current.memory) throw new Error('The memory system changed while Setup was open. Setup was not saved.')
       if (folder.trim()) await api.connect(kind, folder.trim())
-      else if (kind !== data.activeMemorySystem) await api.switchMemory(kind)
+      else if (memoryEdited) await api.switchMemory(kind)
       if (rulesEdited) await api.saveRules(rules)
       await api.updateSettings({
         general: { onboardingCompleted: true },

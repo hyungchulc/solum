@@ -708,6 +708,7 @@ describe('desktop workflow preservation', () => {
   it('does not write an unchanged model or exclusions, and does not save after the workspace changed', async () => {
     const save = vi.spyOn(api, 'saveRules').mockResolvedValue({ exclusionRules: fixture().exclusionRules })
     const settings = vi.spyOn(api, 'updateSettings').mockResolvedValue({ settings: fixture().settings })
+    const switched = vi.spyOn(api, 'switchMemory').mockResolvedValue({} as never)
     vi.spyOn(api, 'onboarding').mockResolvedValue({ connections: {
       clis: [], ollama: { installed: false, running: false, modelCount: 0, note: 'Command unavailable on PATH.' },
       agents: [], inboxOpen: false, signInChecked: false,
@@ -723,6 +724,7 @@ describe('desktop workflow preservation', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Finish setup' }))
     await waitFor(() => expect(close).toHaveBeenCalledOnce())
     expect(save).not.toHaveBeenCalled()
+    expect(switched).not.toHaveBeenCalled()
     expect(settings).toHaveBeenCalledExactlyOnceWith({
       general: { onboardingCompleted: true },
       privacy: { telemetryAsked: true, telemetryShare: false },
@@ -741,6 +743,20 @@ describe('desktop workflow preservation', () => {
     expect(await screen.findByRole('alert')).toHaveProperty('textContent', 'This workspace changed. Setup was not saved.')
     expect(settings).not.toHaveBeenCalled()
     expect(close).not.toHaveBeenCalled()
+  })
+
+  it('ignores a detection result that arrives after Setup has closed', async () => {
+    let finishLook: (value: { connections: { clis: never[]; ollama: { installed: false; running: false; modelCount: 0; note: string }; agents: never[]; inboxOpen: false; signInChecked: false } }) => void = () => {}
+    vi.spyOn(api, 'onboarding').mockImplementation(() => new Promise(resolve => { finishLook = resolve }))
+    const view = render(h(OnboardingModal, { data: fixture(), refresh, defaultModel: 'solum-local', close: () => {} }))
+    expect(screen.getByRole('dialog', { name: 'Setup Wizard' })).toBeTruthy()
+    view.unmount()
+    finishLook({ connections: {
+      clis: [], ollama: { installed: false, running: false, modelCount: 0, note: 'Command unavailable on PATH.' },
+      agents: [], inboxOpen: false, signInChecked: false,
+    } })
+    await Promise.resolve()
+    expect(screen.queryByText('Command unavailable on PATH.')).toBeNull()
   })
 
   it('opens Setup on a first run, and not again after it was finished', async () => {
