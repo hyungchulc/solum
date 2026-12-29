@@ -33,6 +33,7 @@ describe("doctor (offline workspace)", () => {
     expect(check(result, "workspace")?.status).toBe("pass");
     expect(check(result, "database")?.status).toBe("pass");
     expect(check(result, "database.integrity")).toEqual({ id: "database.integrity", status: "pass", message: "Database passed a quick integrity check." });
+    expect(check(result, "database.filesystem")).toEqual({ id: "database.filesystem", status: "pass", message: "Workspace is on a local filesystem." });
     expect(check(result, "cli.codex")?.status).toBe("warn");
     expect(doctorExitCode(result)).toBe(0);
     expect(await readFile(dbPath)).toEqual(before);
@@ -55,6 +56,23 @@ describe("doctor (offline workspace)", () => {
     expect(doctorExitCode(result)).toBe(1);
     expect(await readFile(dbPath)).toEqual(bytes);
     expect(JSON.stringify(result)).not.toContain(root);
+  });
+
+  it("reports the kind of filesystem the workspace is on, without writing to the database or exposing its path", async () => {
+    const dbPath = join(workspace, "solum.db");
+    const before = await readFile(dbPath);
+    const withFs = (kind: "local" | "synced" | "network" | "unknown", reason: string) =>
+      diagnose({ workspaceDir: workspace, port: 0, filesystem: () => ({ kind, reason }) });
+    expect(check(await withFs("synced", "Dropbox"), "database.filesystem")).toMatchObject({ status: "warn" });
+    expect(check(await withFs("synced", "Dropbox"), "database.filesystem")?.message).toContain("Move the workspace to a local folder");
+    const network = await withFs("network", "NFS mount");
+    expect(check(network, "database.filesystem")?.status).toBe("fail");
+    expect(check(network, "database.filesystem")?.message).toContain("SOLUM_ALLOW_NETWORK_WORKSPACE=1");
+    expect(doctorExitCode(network)).toBe(1);
+    expect(check(await withFs("unknown", "filesystem type could not be read"), "database.filesystem")?.status).toBe("warn");
+    expect(check(await withFs("local", "local filesystem"), "database.filesystem")?.status).toBe("pass");
+    expect(await readFile(dbPath)).toEqual(before);
+    expect(JSON.stringify(network)).not.toContain(workspace);
   });
 
   it("does not repair shared file modes or create an absent database", async () => {

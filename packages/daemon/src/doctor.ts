@@ -3,7 +3,7 @@ import { createServer } from "node:net";
 import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { probeDatabase, checkSignIn, checkLocalEmbeddingInventory, DEFAULT_SOLUM_SETTINGS, detectAvailableModels, mergeSettings, readManifest, type DatabaseIntegrityResult, type SolumSettings, type MemorySystemKind } from "@solum/core";
+import { probeDatabase, checkSignIn, checkLocalEmbeddingInventory, DEFAULT_SOLUM_SETTINGS, detectAvailableModels, mergeSettings, readManifest, workspaceFilesystem, type DatabaseIntegrityResult, type SolumSettings, type MemorySystemKind, type WorkspaceFilesystem } from "@solum/core";
 
 import type { DoctorCheck, DoctorMessage, DoctorReport } from "@solum/core";
 export type { DoctorCheck, DoctorReport } from "@solum/core";
@@ -11,6 +11,8 @@ export interface DoctorOptions {
   workspaceDir?: string; port?: number; full?: boolean;
   /** Supplied only by the daemon route, never by an HTTP body or CLI flag. */
   running?: { backendReady(kind: MemorySystemKind): boolean; activeKind(): MemorySystemKind };
+  /** Injected by tests and by the running daemon, whose workspace was already classified at start. */
+  filesystem?: (path: string) => WorkspaceFilesystem;
   signal?: AbortSignal;
 }
 const row = (id: string, status: DoctorCheck["status"], message: DoctorMessage): DoctorCheck => ({ id, status, message });
@@ -95,6 +97,19 @@ function integrityCheck(result: DatabaseIntegrityResult): DoctorCheck {
   if (result.status === "pass") return row("database.integrity", "pass", "Database passed a quick integrity check.");
   if (result.status === "fail") return row("database.integrity", "fail", "Database integrity check failed. Restore a verified backup or check the disk; the damaged file is kept.");
   return row("database.integrity", "warn", "Database integrity check was skipped because the database is busy, read-only or unavailable.");
+}
+
+function filesystemCheck(filesystem: WorkspaceFilesystem): DoctorCheck {
+  switch (filesystem.kind) {
+    case "local":
+      return row("database.filesystem", "pass", "Workspace is on a local filesystem.");
+    case "synced":
+      return row("database.filesystem", "warn", "Workspace is in a folder that a sync service keeps in sync; the service can copy the database and its WAL separately. Move the workspace to a local folder; Solum backups already work with an external folder.");
+    case "network":
+      return row("database.filesystem", "fail", "Workspace is on a network filesystem. SQLite's WAL mode can be corrupted there; move the workspace to a local disk, or set SOLUM_ALLOW_NETWORK_WORKSPACE=1 to accept the risk.");
+    case "unknown":
+      return row("database.filesystem", "warn", "Workspace filesystem type could not be determined. If it is on a network or synced drive, move the workspace to a local disk.");
+  }
 }
 
 async function portCheck(port: number): Promise<DoctorCheck> {
@@ -184,6 +199,15 @@ export async function diagnose(options: DoctorOptions = {}): Promise<DoctorRepor
         ? row("workspace.permissions", "warn", "Workspace directory permits access by other accounts. Restrict it to your user.")
         : row("workspace.permissions", "pass", "Workspace directory has private file modes."));
     } catch { checks.push(row("workspace.permissions", "fail", "Workspace permissions could not be verified.")); }
+  }
+  if (workspaceOk) {
+    let filesystem: WorkspaceFilesystem;
+    try {
+      filesystem = (options.filesystem ?? workspaceFilesystem)(workspace);
+    } catch {
+      filesystem = { kind: "unknown", reason: "filesystem type could not be read" };
+    }
+    checks.push(filesystemCheck(filesystem));
   }
   const config = workspaceOk ? await database(workspace, checks) : workspaceMissing ? freshConfig() : null;
   checks.push(options.running ? row("port", "pass", "This Solum daemon is responding on the loopback port.") : await portCheck(port));
