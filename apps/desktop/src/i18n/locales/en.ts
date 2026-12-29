@@ -1339,6 +1339,7 @@ export const en = {
   "It is a folder. Its files are there one by one.": "It is a folder. Its files are there one by one.",
   "This is more than Solum takes at once: {files} files or {size} MB.": "This is more than Solum takes at once: {files} files or {size} MB.",
   "This zip file is damaged.": "This zip file is damaged.",
+  "This file is not valid base64: {path}": "This file is not valid base64: {path}",
   "This zip file uses something that Solum cannot read, such as a password or more than 4 GB.": "This zip file uses something that Solum cannot read, such as a password or more than 4 GB.",
   "This path leads out of its folder or cannot be used everywhere: {path}": "This path leads out of its folder or cannot be used everywhere: {path}",
   "Give the whole path, from the top of the drive.": "Give the whole path, from the top of the drive.",
