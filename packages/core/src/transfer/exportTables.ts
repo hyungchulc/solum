@@ -136,6 +136,17 @@ export const EXPORTED: Record<string, Kept> = {
   inbox_tasks: { file: "inbox-tasks", plain: "number id agent_id text created_at state reason finished_at claims claim_id lease_until", not: "post_key" },
   inbox_claims: { file: "inbox-claims", plain: "id task_id agent_id at given sent_id answer answer_status answered_at late", not: "claim_key" },
   inbox_notes: { file: "inbox-notes", plain: "number task_id claim_id at text", not: "note_key" },
+  // Of a workspace that a company shares: who is in it, who may read what, and the log. An import gives nobody a right.
+  team_people: { file: "team-people", plain: "id name created_at", flags: "active" },
+  team_identities: { file: "team-identities", plain: "channel external_id person_id verified_at" },
+  team_groups: { file: "team-groups", plain: "id name created_at" },
+  team_members: { file: "team-members", plain: "group_id person_id" },
+  team_sources: { file: "team-sources", plain: "id name system place created_at" },
+  team_entries: { file: "team-entries", plain: "id kind ref source_id asker_id agent created_at", flags: "own_list" },
+  team_made_from: { file: "team-made-from", plain: "entry_id from_id" },
+  team_access: { file: "team-access", plain: "object who", flags: "can_write" },
+  team_log: { file: "team-log", plain: "id at person_id channel agent held model", json: "tools" },
+  team_log_given: { file: "team-log-given", plain: "log_id entry_id" },
 };
 
 /** The settings have rows of their own kinds, so `exportAll` goes through them by name. */
@@ -165,6 +176,8 @@ export const LEFT_TABLES: ReadonlySet<string> = new Set([
   "extension_places",
   // What each program last reported about its limits; it comes again with the next answer.
   "model_limits",
+  // What the system of a source said about somebody last. It is asked again with the next question.
+  "team_checks",
   // Where the overwrite of deleted rows stands, with the generation of the last mark: bookkeeping of the database itself.
   "scrub_state",
   // What a Task was admitted with and whether that admission still holds in this workspace generation. The exported Task record

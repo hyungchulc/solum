@@ -169,7 +169,9 @@ export class AgentForestAdapter implements MemoryAdapter {
     };
   }
 
-  async search(query: string, options: { limit?: number; layer?: MemoryLayer } = {}): Promise<MemorySearchHit[]> {
+  async search(query: string, options: { limit?: number; layer?: MemoryLayer; only?: (path: string) => boolean } = {}): Promise<MemorySearchHit[]> {
+    // The program of the forest ranks and cuts over all pages, and what comes back would tell of the others.
+    if (options.only) return [];
     const limit = Math.max(0, options.limit ?? 20);
     const tokens = [...new Set(query.toLowerCase().match(/[\p{L}\p{N}]+/gu))];
     if (!tokens.length || !limit) return [];

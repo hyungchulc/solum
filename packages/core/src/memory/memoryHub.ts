@@ -260,8 +260,10 @@ export class MemoryHub {
 
   status() { return this.active.status(); }
   /** Searches the way the user chose. */
-  search(query: string, options: { limit?: number; layer?: MemoryLayer } = {}) {
+  search(query: string, options: { limit?: number; layer?: MemoryLayer; only?: (path: string) => boolean } = {}) {
     const { limit, ...retrieval } = this.retrieval?.(this.activeKind) ?? {};
+    // The vectors are those of all pages, and a search with some of them would throw the others away.
+    if (options.only && "similar" in retrieval) delete retrieval.similar;
     return this.active.search(query, {
       ...options, limit: options.limit ?? limit, ...("mode" in retrieval && { retrieval: retrieval as RetrievalOptions }),
     });

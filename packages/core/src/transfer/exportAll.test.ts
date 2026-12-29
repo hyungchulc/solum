@@ -34,6 +34,7 @@ import { createBackup } from "../backup/backup.js";
 import { encryptBackups } from "../backup/encryption.js";
 import { workspaceKey } from "../db/workspaceKey.js";
 import { updateSettings } from "../settings/settings.js";
+import { Team } from "../team/team.js";
 import { exportAll, planExport, type ExportOptions, type ExportSummary } from "./exportAll.js";
 import { decided, EXPORTED, isInternal, LEFT_SETTINGS, LEFT_TABLES, OTHER_SETTINGS, SETTINGS_TABLE } from "./exportTables.js";
 import { previewImport } from "./importNotes.js";
@@ -66,7 +67,7 @@ const put = (path: string, content: string) => { mkdirSync(join(path, ".."), { r
 async function everything() {
   await new SchedulerEngine(db).init();
   new Notices(db, hub); new VectorIndex(db, async () => []); new NativeCaptureWriter(db, () => true); new CapturePictures(db);
-  new AgentInbox(db); new AnswerFeedbackStore(db); new LimitLog(db); new TaskAdmissions(db);
+  new AgentInbox(db); new AnswerFeedbackStore(db); new LimitLog(db); new TaskAdmissions(db); Team.setUp(db, hub);
   const extensions = new Extensions(db, { home: workspace, env: {} }, () => ({ list: () => [], add: async () => { throw new Error("not used"); }, remove: () => false }));
   new Skills(db, { home: workspace, env: {} }, new SkillSources(workspace), () => extensions.choices());
   return {

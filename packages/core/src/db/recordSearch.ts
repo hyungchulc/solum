@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { SQLInputValue } from "node:sqlite";
 import { setImmediate } from "node:timers/promises";
-import { excerptAround, matchesPrefix, queryTerms, rankPages } from "../memory/ranking.js";
+import { excerptAround, matchesPrefix, queryTerms, rankPages, scorePages } from "../memory/ranking.js";
 import type { RecordType } from "../types.js";
 import { toMillis, type OneDb } from "./oneDb.js";
 import { indexed, SEARCH_INDEX_SQL as INDEX, searchIndexNeedsBuild, writeSearchIndexVersion } from "./searchIndex.js";
@@ -9,6 +9,8 @@ import { indexed, SEARCH_INDEX_SQL as INDEX, searchIndexNeedsBuild, writeSearchI
 const BATCH = 500;
 const HISTORY_LIMIT = 200;
 const TITLE_WEIGHT = 3;
+/** As many of the newest matches are read and ranked when only some records may count. */
+const CANDIDATES = 1000;
 
 const HISTORY = `
 CREATE TABLE IF NOT EXISTS saved_searches (
@@ -64,7 +66,14 @@ export interface SavedSearch {
   hitCount: number;
 }
 
+/** Which of `records r` somebody may read, as SQL with the values that it names. */
+export interface Readable { clause: string; values: Record<string, SQLInputValue> }
+
 type Row = Record<string, unknown>;
+
+const matching = (wanted: readonly string[]) => wanted.map((term) => `"${term}"${matchesPrefix(term) ? "*" : ""}`).join(" OR ");
+/** What the index has of a record beside its text. */
+const headingOf = (row: Row) => [row.title, row.app ?? "", ...(JSON.parse(row.tags as string) as string[])].join("\n");
 
 const toSaved = (row: Row): SavedSearch => ({
   id: row.id as string,
@@ -110,7 +119,7 @@ export class RecordSearch {
     if (!wanted.length) return [];
     await this.catchUp();
 
-    const match = wanted.map((term) => `"${term}"${matchesPrefix(term) ? "*" : ""}`).join(" OR ");
+    const match = matching(wanted);
     const { clauses, params } = conditions({ type, app, since, until });
 
     const found = this.db.sqlite
@@ -122,6 +131,26 @@ export class RecordSearch {
       .all(match, ...params, Math.max(0, Math.floor(limit)))
       .map((row) => [row.id as string, row.score as number] as const);
     return this.describe(query, found);
+  }
+
+  /**
+   * The same search over some of the records alone. The index weighs a word by all records that it holds, so its scores, and with them
+   * the order, would tell of the others. Here the database leaves those out first, and only what is left is counted and ranked.
+   * `held` are the ids that match and were left out.
+   */
+  async searchAmong(query: string, readable: () => Readable, { limit = 50, ...filters }: RecordSearchFilters & { limit?: number } = {}): Promise<{ hits: RecordSearchHit[]; held: string[] }> {
+    const wanted = queryTerms(query);
+    if (!wanted.length) return { hits: [], held: [] };
+    await this.catchUp();
+    // Asked for only now, so that it is of this moment.
+    const { clause, values } = readable(), { clauses, params } = conditions(filters);
+    const from = `FROM search_index JOIN search_docs d ON d.doc = search_index.rowid JOIN records r ON r.id = d.record_id WHERE ${["search_index MATCH ?", ...clauses].join(" AND ")}`;
+    const held = this.db.sqlite.prepare(`SELECT r.id ${from} AND NOT (${clause})`).all(values, matching(wanted), ...params).map(({ id }) => id as string);
+    const pages = this.db.sqlite.prepare(`SELECT r.id, r.title, r.body, r.tags, json_extract(r.properties, '$.appName') AS app ${from} AND ${clause} ORDER BY ${HAPPENED_MS} DESC, r.id LIMIT ${CANDIDATES}`)
+      .all(values, matching(wanted), ...params).map((row, place) => ({ id: row.id as string, place, path: "", title: headingOf(row), content: row.body as string }));
+    const { ranked } = scorePages(query, pages);
+    ranked.sort((a, b) => b.score - a.score || a.page.place - b.page.place);
+    return { hits: this.describe(query, ranked.slice(0, Math.max(0, Math.floor(limit))).map(({ page, score }) => [page.id, score] as const)), held };
   }
 
   /** Records from a period without any words to look for, spread evenly over it, oldest first. */
@@ -219,8 +248,7 @@ export class RecordSearch {
         for (const row of batch.all()) {
           if (row.doc !== null) drop.run(row.doc as number);
           const doc = row.doc ?? addDoc.run(row.id as string).lastInsertRowid;
-          const heading = [row.title, row.app ?? "", ...(JSON.parse(row.tags as string) as string[])].join("\n");
-          add.run(doc as number, indexed(heading), indexed(row.body as string));
+          add.run(doc as number, indexed(headingOf(row)), indexed(row.body as string));
           done.run(row.id as string);
         }
       });
