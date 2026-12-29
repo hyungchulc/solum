@@ -11,7 +11,7 @@ export type FakeAnswer = { status?: number; headers?: Record<string, string>; bo
 export interface FakeRequest { method: string; url: URL; headers: http.IncomingHttpHeaders; form: URLSearchParams; body: string; auth?: string }
 type Handler = (request: FakeRequest) => FakeAnswer | undefined | Promise<FakeAnswer | undefined>;
 
-/** Answers like Google's OAuth, token, revoke, userinfo, Gmail, People and Calendar endpoints, on 127.0.0.1. */
+/** Answers like Google's OAuth, token, revoke, userinfo, Gmail, People, Calendar and Drive endpoints, on 127.0.0.1. */
 export class FakeGoogle {
   private server?: http.Server;
   origin = "";
@@ -41,6 +41,7 @@ export class FakeGoogle {
       gmail: `${this.origin}/gmail/v1`,
       people: `${this.origin}/people/v1`,
       calendar: `${this.origin}/calendar/v3`,
+      drive: `${this.origin}/drive/v3`,
     };
   }
 
@@ -125,6 +126,8 @@ export class FakeGoogle {
           this.requests.push(request);
           try {
             const answer = await this.handle(request);
+            // A reader that stops at its byte limit closes the connection while the fake is still writing.
+            res.on("error", () => undefined);
             for (const [name, value] of Object.entries(answer.headers ?? {})) res.setHeader(name, value);
             if (answer.status && answer.status !== 200) res.writeHead(answer.status, { "Content-Type": "application/json" });
             else res.writeHead(200, { "Content-Type": answer.text !== undefined ? "text/plain; charset=utf-8" : "application/json" });

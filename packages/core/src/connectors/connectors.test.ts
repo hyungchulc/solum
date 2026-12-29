@@ -43,7 +43,10 @@ describe("the connector catalog (#521)", () => {
     expect(isCapabilityAvailable("google", "calendar", "read")).toBe(true);
     expect(isCapabilityAvailable("google", "calendar", "write")).toBe(false);
     expect(isCapabilityAvailable("google", "calendar", "send")).toBe(false);
-    for (const service of connectorDefinition("google")!.services.filter((entry) => !["gmail", "contacts", "calendar"].includes(entry.id))) {
+    expect(isCapabilityAvailable("google", "drive", "read")).toBe(true);
+    expect(isCapabilityAvailable("google", "drive", "write")).toBe(false);
+    expect(isCapabilityAvailable("google", "drive", "send")).toBe(false);
+    for (const service of connectorDefinition("google")!.services.filter((entry) => !["gmail", "contacts", "calendar", "drive"].includes(entry.id))) {
       expect(isCapabilityAvailable("google", service.id, "read"), service.id).toBe(false);
     }
     expect(isCapabilityAvailable("google", "nope", "read")).toBe(false);
@@ -75,6 +78,7 @@ describe("the connector catalog (#521)", () => {
       "https://www.googleapis.com/auth/drive.file", "https://www.googleapis.com/auth/drive.readonly", "https://www.googleapis.com/auth/drive.metadata.readonly",
     ]);
     expect(scopesFor("google", "drive", "read").every((entry) => !entry.advanced)).toBe(true);
+    expect(scopeStringsFor("google", "drive", "write")).toEqual(["https://www.googleapis.com/auth/drive.file"]);
     expect(connectorDefinition("google")?.identityScopes?.map((entry) => entry.scope)).toEqual(["openid", "email"]);
     expect(serviceScopeStrings("google", "gmail")).toEqual([
       "https://www.googleapis.com/auth/gmail.readonly", "https://www.googleapis.com/auth/gmail.compose", "https://www.googleapis.com/auth/gmail.send",

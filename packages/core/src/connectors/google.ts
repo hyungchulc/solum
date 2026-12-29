@@ -16,8 +16,8 @@ import {
  * incremental scope requests per service, and revoke on disconnect.
  *
  * Only the hidden capabilities of the registry can be asked for: this build has Gmail read (`gmail.ts`), Contacts
- * read (`contacts.ts`) and Google Calendar read (`calendar.ts`). Nothing here sends, drafts or changes anything at
- * Google, and the broad `https://mail.google.com/` scope is never asked.
+ * read (`contacts.ts`), Google Calendar read (`calendar.ts`) and Google Drive read (`drive.ts`). Nothing here sends,
+ * drafts or changes anything at Google, and the broad `https://mail.google.com/` scope is never asked.
  */
 
 export interface GoogleEndpoints {
@@ -31,6 +31,8 @@ export interface GoogleEndpoints {
   people: string;
   /** The root of the Google Calendar API v3, ending before `/users/me` and `/calendars/...`. */
   calendar: string;
+  /** The root of the Google Drive API v3, ending before `/files` and `/files/...`. */
+  drive: string;
 }
 
 export const GOOGLE_ENDPOINTS: GoogleEndpoints = {
@@ -41,6 +43,7 @@ export const GOOGLE_ENDPOINTS: GoogleEndpoints = {
   gmail: "https://gmail.googleapis.com/gmail/v1",
   people: "https://people.googleapis.com/v1",
   calendar: "https://www.googleapis.com/calendar/v3",
+  drive: "https://www.googleapis.com/drive/v3",
 };
 
 export interface GoogleClient {
