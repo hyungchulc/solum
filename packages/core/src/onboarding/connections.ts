@@ -1,8 +1,9 @@
+import { dirname } from "node:path";
 import { type InboxAgent, type InboxKind } from "../adapters/agentInbox.js";
 import { inboxSight } from "../adapters/agentServices.js";
 import { checkSignIn, detectAvailableModels, findExecutable, type SignInCheck } from "../models/providers.js";
 import type { CallOptions } from "../models/providers.js";
-import { canInstall, INSTALLERS, isInstallable, type Installer } from "./install.js";
+import { canInstall, INSTALLERS, isInstallable, programFolder, type Installer } from "./install.js";
 
 export interface OnboardingCli {
   id: string;
@@ -14,8 +15,8 @@ export interface OnboardingCli {
   /** Null when the command was not asked, or gave no clear answer. */
   signedIn: boolean | null;
   note: string;
-  /** Solum can start its sign-in. With `from`, it can also fetch it, from that site. Otherwise `page` says how to get it. */
-  install?: { product: string; maker: string; page: string; from?: string };
+  /** Solum can start its sign-in. With `from`, it can also fetch it, from that site. Otherwise `page` says how to get it. `elsewhere` is one that is here, but not from Solum or the maker's own installer. */
+  install?: { product: string; maker: string; page: string; from?: string; elsewhere?: boolean };
   compatibility?:import("../types.js").GrokCompatibility;
   compatibilityNote?:string;
 }
@@ -50,9 +51,10 @@ export interface OnboardingConnections {
   signInChecked: boolean;
 }
 
-const installFrom = (id: keyof typeof INSTALLERS) => {
+const installFrom = async (id: keyof typeof INSTALLERS, installed: boolean) => {
   const { product, maker, page, release }: Installer = INSTALLERS[id];
-  return { product, maker, page, ...(release && canInstall(id) && { from: new URL(release.url).hostname }) };
+  const found = installed ? await findExecutable(id) : undefined;
+  return { product, maker, page, ...(found && dirname(found) !== programFolder() && { elsewhere: true }), ...(release && canInstall(id) && { from: new URL(release.url).hostname }) };
 };
 
 type InboxSight = Pick<InboxAgent, "kind" | "token" | "lastSeenAt">&Partial<Pick<InboxAgent,"tokenMadeAt">>;
@@ -84,7 +86,7 @@ export async function detectOnboardingConnections({
     }
     return {
       id: model.id, name: model.name, command: model.command ?? model.id,
-      installed, runnable, signedIn, note, ...(isInstallable(model.id) && process.platform !== "win32" && { install: installFrom(model.id) }),...(compatibility&&{compatibility}),...(compatibilityNote&&{compatibilityNote}),
+      installed, runnable, signedIn, note, ...(isInstallable(model.id) && process.platform !== "win32" && { install: await installFrom(model.id, installed) }),...(compatibility&&{compatibility}),...(compatibilityNote&&{compatibilityNote}),
     };
   }));
   const ollamaModels = models.filter((model) => model.command === "ollama");

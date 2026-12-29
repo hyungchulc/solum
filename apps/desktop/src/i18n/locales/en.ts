@@ -3630,5 +3630,7 @@ export const en = {
   "“{title}” is not in Solum any more.": "“{title}” is not in Solum any more.",
   "Installs Claude Code or Codex when it is not here, and goes on to its sign-in.": "Installs Claude Code or Codex when it is not here, and goes on to its sign-in.",
   "{product} is on this computer already. Sign in to it.": "{product} is on this computer already. Sign in to it.",
+  "This installation is over. Press the button to sign in.": "This installation is over. Press the button to sign in.",
+  "It is on this computer from elsewhere, so Solum has not checked who made it.": "It is on this computer from elsewhere, so Solum has not checked who made it.",
 } as const
 export type MessageKey = keyof typeof en

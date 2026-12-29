@@ -449,7 +449,7 @@ export const api = {
   installState: (signal?:AbortSignal) => request<{install:AiInstallState|null}>('onboarding/install','GET',undefined,signal),
   installAi: (ai:string) => request<{install:AiInstallState}>('onboarding/install','POST',{id:ai},undefined,ASKED),
   /** Opens the maker's page in the browser, through the program itself. */
-  signInAi: (ai:string) => request<{install:AiInstallState}>('onboarding/install/sign-in','POST',{id:ai},undefined,ASKED),
+  signInAi: (ai:string,after?:string) => request<{install:AiInstallState}>('onboarding/install/sign-in','POST',{id:ai,...(after&&{after})},undefined,ASKED),
   stopInstall: () => request<{install:AiInstallState|null}>('onboarding/install/stop','POST',{},undefined,ASKED),
   onboardingSignIn: (signal?:AbortSignal) => request<{connections:OnboardingConnections}>('onboarding/sign-in','GET',undefined,signal,ASKED),
   checkMcp: (endpoint: string) => post<{check: McpServerCheck}>('agents/check', {endpoint}),

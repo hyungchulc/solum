@@ -2134,9 +2134,11 @@ const withInstaller = (what: "install" | "signIn"): Handler => ({ ctx, body, tas
   if (!isInstallable(id)) throw new InputError("Solum has no installer for this.");
   if (!taskAuthorized) throw refuse(403, "Solum cannot install this here. Use the page of its maker.");
   if (installer.busy) throw refuse(409, "Another AI is being installed. Wait until that is done, or stop it.");
+  const after = what === "signIn" ? optString(body, "after") : undefined;
+  if (after !== undefined && !installer.awaits(id, after)) throw refuse(409, "This installation is over. Press the button to sign in.");
   const { product }: Installer = INSTALLERS[id];
   authorizeUserAction(ctx, "shell_exec", what === "install" ? `Install ${product}` : `Sign in to ${product}`);
-  return { install: what === "install" ? installer.start(id) : installer.signIn(id) };
+  return { install: what === "install" ? installer.start(id) : installer.signIn(id, after) };
 };
 
 async function onboardingLook(ctx: SolumContext, signal: AbortSignal, checkSignIn: boolean) {

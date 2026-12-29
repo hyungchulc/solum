@@ -3632,4 +3632,6 @@ export const ko = {
   "“{title}” is not in Solum any more.": "‘{title}’ 메모는 이제 Solum에 없어요.",
   "Installs Claude Code or Codex when it is not here, and goes on to its sign-in.": "Claude Code나 Codex가 없으면 설치하고 로그인까지 이어 갑니다.",
   "{product} is on this computer already. Sign in to it.": "{product}이(가) 이 컴퓨터에 이미 있습니다. 로그인하세요.",
+  "This installation is over. Press the button to sign in.": "이 설치는 이미 끝났습니다. 버튼을 눌러 로그인하세요.",
+  "It is on this computer from elsewhere, so Solum has not checked who made it.": "Solum이 설치한 것이 아니라서, 누가 만들었는지 확인하지 않았습니다.",
 } satisfies Record<MessageKey, string>

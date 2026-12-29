@@ -1,10 +1,10 @@
 import { createHash } from "node:crypto";
-import { gzipSync } from "node:zlib";
+import { gunzipSync, gzipSync } from "node:zlib";
 import { chmod, mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { AiInstaller, canInstall, INSTALLERS, lastLine, programFolder, type InstallTools } from "./install.js";
+import { AiInstaller, canInstall, INSTALLERS, failureCode, programFolder, type InstallTools } from "./install.js";
 
 let home: string;
 beforeEach(async () => { home = await mkdtemp(join(tmpdir(), "solum-ai-")); vi.stubEnv("PATH", "/usr/bin:/bin"); vi.stubEnv("HOME", home); });
@@ -40,7 +40,9 @@ const signature = async (yes: string) => {
 };
 const make = async (tools: Partial<InstallTools> = {}, yes = "exit 0") => new AiInstaller({ home, platform: "darwin", release: "24.1.0", arch: "arm64", codesign: await signature(yes), fetch: site(), ...tools });
 const lines = async (name: string) => (await readFile(join(home, name), "utf8").catch(() => "")).trim().split("\n").filter(Boolean);
-async function end(installer: AiInstaller, what: "start" | "signIn" = "start", id: "claude" | "codex" = "claude") { installer[what](id); await installer.settled(); return installer.state(); }
+/** Without the number of the run, which is another one each time. */
+const seen = (installer: AiInstaller) => { const { run, ...state } = installer.state()!; expect(run).toMatch(/^[0-9a-f-]{36}$/); return state; };
+async function end(installer: AiInstaller, what: "start" | "signIn" = "start", id: "claude" | "codex" = "claude") { installer[what](id); await installer.settled(); return seen(installer); }
 const put = async (id: string, body = program()) => { await mkdir(programFolder(home), { recursive: true }); await writeFile(join(programFolder(home), id), body); await chmod(join(programFolder(home), id), 0o755); };
 
 describe("an AI that is not on this computer", () => {
@@ -96,7 +98,7 @@ describe("an AI that is not on this computer", () => {
 
   it.each<[string, Buffer]>([
     ["another name", tar("codex", program())], ["a way out of the folder", tar(`../${NAME}`, program())], ["a link", tar(NAME, program(), { type: "2" })], ["a folder", tar(NAME, program(), { type: "5" })],
-    ["a second file", tar(NAME, program(), { more: "x".repeat(512) })], ["less than it says", tar(NAME, program(), { size: 1e6 })], ["nothing in it", gzipSync(Buffer.alloc(1024))], ["no archive", Buffer.from("<html>")],
+    ["a second file", tar(NAME, program(), { more: "x".repeat(512) })], ["less than it says", tar(NAME, program(), { size: 1e6 })], ["nothing in it", gzipSync(Buffer.alloc(1024))], ["no archive", Buffer.from("<html>")], ["zeros without an end", gzipSync(Buffer.concat([gunzipSync(tar(NAME, program())), Buffer.alloc(200 * 1024)]))],
   ])("refuses an archive with %s", async (_, archive) => {
     expect(await end(await make({ fetch: openai(archive) }), "start", "codex")).toMatchObject({ step: "failed", problem: { params: { maker: "OpenAI", reason: "archive" } } });
     expect([await lines("calls"), await lines("checked"), await readdir(home)]).toEqual([[], [], ["codesign"]]);
@@ -157,8 +159,33 @@ describe("a sign-in", () => {
     expect(await lines("calls")).toEqual(["login status", "login", "login status"]);
     // Only a Mac can say who has signed it. One from Homebrew or npm is what the chat asks as well.
     expect(await lines("checked")).toEqual([]);
-    await rm(programFolder(home), { recursive: true }); vi.stubEnv("PATH", `/usr/bin:/bin:${home}`); await writeFile(join(home, "codex"), program()); await chmod(join(home, "codex"), 0o755);
-    expect(await end(await make({}, "exit 1"), "signIn", "codex")).toMatchObject({ step: "done" });
+  });
+
+  it("keeps one from elsewhere apart from one that it has checked", async () => {
+    const other = async () => { vi.stubEnv("PATH", `/usr/bin:/bin:${home}`); await writeFile(join(home, "codex"), program()); await chmod(join(home, "codex"), 0o755); };
+    await other();
+    // Its button says that nobody has checked it, and so does the answer.
+    expect(await end(await make({}, "exit 1"), "signIn", "codex")).toEqual({ id: "codex", step: "done", installed: true, unchecked: true });
+    expect(await lines("checked")).toEqual([]);
+    // Its own one is never replaced by that one, neither when its signature is wrong nor when it is gone.
+    await rm(join(home, "codex")); await rm(join(home, "calls")); vi.stubEnv("PATH", "/usr/bin:/bin");
+    await put("codex"); const installer = await make();
+    expect(await end(installer, "start", "codex")).toMatchObject({ step: "installed" });
+    const { run } = installer.state()!; await rm(join(programFolder(home), "codex")); await other(); await rm(join(home, "calls"));
+    expect(() => installer.signIn("codex", "another")).toThrow("This installation is over");
+    installer.signIn("codex", run); await installer.settled();
+    expect(seen(installer)).toMatchObject({ step: "failed", problem: { key: "{product} is not on this computer any more." } });
+    expect(await lines("calls")).toEqual([]);
+    // It counts once.
+    expect(() => installer.signIn("codex", run)).toThrow("This installation is over");
+  });
+
+  it("does not go on after a stop that comes when it has just been installed", async () => {
+    const installer = await make(); await end(installer); const { run } = installer.state()!;
+    expect(installer.awaits("claude", run)).toBe(true);
+    expect(installer.stop()).toMatchObject({ step: "stopped", installed: true });
+    expect(() => installer.signIn("claude", run)).toThrow("This installation is over");
+    expect(await lines("calls")).toEqual(["install", "--version"]);
   });
 
   it("is over only when the question whether somebody is signed in is over too", async () => {
@@ -215,7 +242,7 @@ describe("nothing is started", () => {
 
 describe("an installation that goes wrong", () => {
   it.each([
-    ["echo; printf '\\033[31mNot supported here\\033[0m\\n' >&2; exit 3", { key: "The installer of {product} stopped: {reason}", params: { product: "Claude Code", reason: "Not supported here" } }],
+    ["echo; printf '\\033[31mNot supported here\\033[0m\\n' >&2; exit 3", { key: "The installer of {product} stopped: {reason}", params: { product: "Claude Code", reason: "3" } }],
     ["echo 'write error: No space left on device'; exit 1", { key: "There is not enough space on the disk for {product}.", params: { product: "Claude Code" } }],
     ["exit 0", { key: "The installer of {product} ended, but the program is not there. Try again.", params: { product: "Claude Code" } }],
   ])("%s", async (script, problem) => {
@@ -228,7 +255,7 @@ describe("an installation that goes wrong", () => {
     expect(() => installer.signIn("codex")).toThrow("Another AI is being installed");
     await vi.waitFor(async () => expect(await lines("calls")).toEqual(["install"]), { timeout: 5000 });
     installer.stop(); await installer.settled();
-    expect(installer.state()).toEqual({ id: "claude", step: "stopped" });
+    expect(seen(installer)).toEqual({ id: "claude", step: "stopped" });
     await new Promise((resolve) => setTimeout(resolve, 1300));
     await expect(readFile(join(home, "late"))).rejects.toThrow();
   });
@@ -242,9 +269,14 @@ it("is offered only where the system can tell whose program it is", () => {
   for (const id of ["grok", "toString"]) expect(canInstall(id, mac)).toBe(false);
 });
 
-it("says why without an address, an account or what the proxy settings hold", () => {
-  const env = { HTTPS_PROXY: "http://ana:s3cret@proxy.example.com:8080", NO_PROXY: "localhost" };
-  expect(lastLine("x\nCannot connect to proxy.example.com:8080 as ana:s3cret", env)).not.toMatch(/s3cret|example/);
-  expect(lastLine("Not allowed for ana@example.com at https://example.com/a?token=b or socks5://u:p@h", {})).toBe("Not allowed for … at … or …");
-  expect(lastLine("\u001b[31mNo space\u001b[0m\n\n")).toBe("No space");
+it("gives a number or a name as the reason, and nothing that a program or the system has said", async () => {
+  expect([{ code: 3 }, { code: "EACCES" }, { code: null }, { code: "http://ana:s3cret@proxy.example.com" }, new Error("/Users/ana"), undefined].map(failureCode)).toEqual(["3", "EACCES", "?", "?", "?", "?"]);
+  const loud = `echo 'Cannot connect to proxy.example.com as ana:s3cret, /Users/ana' | tee /dev/stderr; exit 7`;
+  const state = await end(await make({ fetch: site(program(loud)) }));
+  expect(state).toMatchObject({ step: "failed", problem: { params: { reason: "7" } } }); expect(JSON.stringify(state)).not.toMatch(/ana|example/);
+});
+
+/** For the workflow that looks at what the makers really send, on a Mac. Nothing of it is started. */
+describe.runIf(process.env.SOLUM_CHECK_AI_DOWNLOADS === "1")("the makers", () => {
+  it.each(["claude", "codex"] as const)("send %s with the list and the signature that Solum expects", async (id) => { await new AiInstaller().inspect(id); }, 15 * 60_000);
 });

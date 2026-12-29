@@ -4,6 +4,7 @@ import { constants, createReadStream } from "node:fs";
 import { access, chmod, copyFile, link, lstat, mkdir, mkdtemp, open, realpath, rm } from "node:fs/promises";
 import { homedir, release, tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
+import { pipeline } from "node:stream/promises";
 import { createGunzip } from "node:zlib";
 import { checkSignIn, findExecutable } from "../models/providers.js";
 import { textOf, told, type SolumText } from "../texts.js";
@@ -60,6 +61,10 @@ export interface AiInstallState {
   problem?: SolumText;
   /** The program is there, so only the sign-in is left to try again. */
   installed?: boolean;
+  /** Of this one installation. Only with it can a window go on to the sign-in by itself. */
+  run: string;
+  /** The program came from elsewhere, so nobody has checked who signed it. */
+  unchecked?: boolean;
 }
 
 const LIST_BYTES = 4 * 1024 * 1024, PROGRAM_BYTES = 600 * 1024 * 1024, DOWNLOAD_MS = 15 * 60_000, INSTALL_MS = 15 * 60_000, SIGN_IN_MS = 10 * 60_000, CHECK_MS = 60_000;
@@ -95,14 +100,11 @@ function run(command: string, args: readonly string[], { env, cwd, signal, keep 
   });
 }
 
-/** The last thing that was said, without colours, and without addresses, accounts and what the proxy settings hold. */
-export function lastLine(output: string, env: NodeJS.ProcessEnv = {}): string | undefined {
-  let line = output.replace(/\u001b\[[0-9;?]*[ -/]*[@-~]/g, "").split(/[\r\n]+/).map((part) => part.trim()).filter(Boolean).at(-1);
-  for (const [name, value] of Object.entries(env)) if (line && value && /proxy$/i.test(name) && !/^no_/i.test(name)) {
-    for (const part of [value, ...value.replace(/^[a-z][a-z0-9+.-]*:\/\//i, "").split(/[@/]/).flatMap((piece) => [piece, ...piece.split(":")])]) if (part.length > 3) line = line.replaceAll(part, "…");
-  }
-  return line?.replace(/[a-z][a-z0-9+.-]*:\/\/\S+/gi, "…").replace(/\S*@\S+/g, "…").slice(0, 200);
-}
+/** Why something failed: a number or a name such as EACCES. What a program or the system says is not passed on, because it can hold an address, an account or a path. */
+export const failureCode = (from: unknown): string => {
+  const { code } = (from ?? {}) as { code?: unknown };
+  return typeof code === "number" || typeof code === "string" && /^E[A-Z0-9_]{1,30}$/.test(code) ? String(code) : "?";
+};
 
 /** A program and what the file was when it was looked at. It is started only as long as it is the same file. */
 interface Program { path: string; key: string }
@@ -111,13 +113,15 @@ const keyOf = async (path: string) => {
   return [dev, ino, size, mtimeNs, ctimeNs, mode].join();
 };
 
-/** The one program in an archive that has nothing else in it. Whatever is not that is refused, before a byte of it is written. */
-async function unpack(archive: string, name: string, to: string, most: number): Promise<void> {
+/** What an archive may have besides its program: the head, and zeros up to the end of a block of tar. */
+const PADDING_BYTES = 64 * 1024;
+/** The one program in an archive that has nothing else in it. Whatever is not that is refused, and it is read no further than that needs. */
+async function unpack(archive: string, name: string, to: string, most: number, signal: AbortSignal): Promise<void> {
   const no = () => new Error("archive");
-  let head = Buffer.alloc(0), left = -1, done = false;
+  let head = Buffer.alloc(0), left = -1, done = false, rest = PADDING_BYTES;
   const file = await open(to, "wx", 0o600);
   try {
-    for await (let part of createReadStream(archive).pipe(createGunzip()) as AsyncIterable<Buffer>) {
+    await pipeline(createReadStream(archive), createGunzip(), async (parts: AsyncIterable<Buffer>) => { for await (let part of parts) {
       if (left < 0) {
         head = Buffer.concat([head, part]);
         if (head.length < 512) continue;
@@ -129,8 +133,8 @@ async function unpack(archive: string, name: string, to: string, most: number): 
       }
       if (left > 0) { const own = part.subarray(0, left); await file.writeFile(own); left -= own.length; part = part.subarray(own.length); }
       // After it only the zeros that fill an archive up.
-      if (left === 0) { done = true; if (part.some((byte) => byte !== 0)) throw no(); }
-    }
+      if (left === 0) { done = true; rest -= part.length; if (rest < 0 || part.some((byte) => byte !== 0)) throw no(); }
+    } }, { signal });
     if (!done) throw no();
   } finally { await file.close(); }
 }
@@ -174,8 +178,8 @@ export class AiInstaller {
 
   state(): AiInstallState | null {
     if (!this.now) return null;
-    const { id, step, problem, installed } = this.now;
-    return { id, step, ...(problem && { problem }), ...(installed && { installed }) };
+    const { id, step, problem, installed, run, unchecked } = this.now;
+    return { id, step, run, ...(unchecked && { unchecked }), ...(problem && { problem }), ...(installed && { installed }) };
   }
 
   start(id: InstallableId): AiInstallState {
@@ -183,25 +187,33 @@ export class AiInstaller {
     return this.begin(id, "check", (now) => this.install(now));
   }
 
-  signIn(id: InstallableId): AiInstallState {
-    return this.begin(id, "check", (now) => this.login(now));
+  /**
+   * With `after`, it goes on from exactly that installation, and only with the program that this has put there and macOS has checked.
+   * Without, somebody has pressed the button of a program that is here, which can be one from elsewhere.
+   */
+  signIn(id: InstallableId, after?: string): AiInstallState {
+    if (after !== undefined && !this.awaits(id, after)) throw told(Error, "This installation is over. Press the button to sign in.");
+    return this.begin(id, "check", (now) => this.login(now, after !== undefined));
   }
 
   private begin(id: InstallableId, step: AiInstallStep, work: (now: NonNullable<AiInstaller["now"]>) => Promise<AiInstallStep>): AiInstallState {
     if (this.busy) throw told(Error, "Another AI is being installed. Wait until that is done, or stop it.");
-    const now = this.now = { id, step, stop: new AbortController() };
+    const now = this.now = { id, step, run: randomUUID(), stop: new AbortController() };
     this.running = work(now).then((end) => this.end(now, end), (error: unknown) => {
       if (now.stop.signal.aborted) this.end(now, "stopped");
-      else this.end(now, "failed", textOf(error) ?? { key: "The installation stopped: {reason}", params: { reason: error instanceof Error ? error.message.slice(0, 200) : "?" } });
+      else this.end(now, "failed", textOf(error) ?? { key: "The installation stopped: {reason}", params: { reason: failureCode(error) } });
     });
     return this.state()!;
   }
 
+  /** Whether this installation has just ended, and nothing has happened since. */
+  awaits(id: InstallableId, run: string): boolean { return this.now?.id === id && this.now.run === run && this.now.step === "installed"; }
   get busy(): boolean { return !!this.now && !ENDS.includes(this.now.step); }
 
-  /** What is there by then stays. */
+  /** What is there by then stays. One that has just been installed is not gone on with either. */
   stop(): AiInstallState | null {
     if (this.busy) this.now!.stop.abort();
+    else if (this.now?.step === "installed") this.now.step = "stopped";
     return this.state();
   }
   /** For the end of solumd, and for tests. */
@@ -223,6 +235,15 @@ export class AiInstaller {
     };
   }
 
+  /** Fetches the newest one for this Mac and looks at its signature, for a check of what the maker sends. It is not started, and nothing of it stays. */
+  async inspect(id: InstallableId): Promise<void> {
+    const installer: Installer = INSTALLERS[id], cwd = await mkdtemp(join(tmpdir(), "solum-install-")), file = join(cwd, id), signal = AbortSignal.timeout(DOWNLOAD_MS);
+    try {
+      await this.download(installer, installer.release!, file, signal);
+      await this.verified(installer, file, environment(this.tools.home), cwd, signal);
+    } finally { await rm(cwd, { recursive: true, force: true }); }
+  }
+
   private async install(now: NonNullable<AiInstaller["now"]>): Promise<AiInstallStep> {
     const installer: Installer = INSTALLERS[now.id], { product } = installer, env = environment(this.tools.home), { within, late } = this.limits(now, product);
     const own = join(programFolder(this.tools.home), now.id), cwd = await mkdtemp(join(tmpdir(), "solum-install-"));
@@ -241,7 +262,7 @@ export class AiInstaller {
           // Its own way to put itself into the user's folder, where it also keeps itself up to date.
           const { code, output } = await this.launch(installer, program, ["install"], { env, cwd, signal: within(INSTALL_MS) }).catch(late);
           if (code !== 0) throw /no space left|ENOSPC|disk full/i.test(output) ? told(Error, "There is not enough space on the disk for {product}.", { product })
-            : told(Error, "The installer of {product} stopped: {reason}", { product, reason: lastLine(output, env) ?? String(code) });
+            : told(Error, "The installer of {product} stopped: {reason}", { product, reason: failureCode({ code }) });
         } else await this.place(program.path, own, product);
         now.step = "check";
         // Exactly there, and not another one that happens to be on the PATH now.
@@ -249,7 +270,7 @@ export class AiInstaller {
       }
       const program = await this.verified(installer, await realpath(own), env, cwd, within(CHECK_MS)).catch(late);
       const { code, output } = await this.launch(installer, program, ["--version"], { env, cwd, signal: within(CHECK_MS) }).catch(late);
-      if (code !== 0) throw told(Error, "{product} is installed, but does not start: {reason}", { product, reason: lastLine(output, env) ?? String(code) });
+      if (code !== 0) throw told(Error, "{product} is installed, but does not start: {reason}", { product, reason: failureCode({ code }) });
       now.installed = true;
       this.reach();
       return "installed";
@@ -258,18 +279,19 @@ export class AiInstaller {
     }
   }
 
-  private async login(now: NonNullable<AiInstaller["now"]>): Promise<AiInstallStep> {
+  private async login(now: NonNullable<AiInstaller["now"]>, onlyOwn: boolean): Promise<AiInstallStep> {
     const installer: Installer = INSTALLERS[now.id], { product } = installer, env = environment(this.tools.home), { within, late } = this.limits(now, product);
     const own = join(programFolder(this.tools.home), now.id), cwd = await mkdtemp(join(tmpdir(), "solum-install-"));
     try {
       let program: Program;
-      if (await runs(own)) program = await this.verified(installer, await realpath(own), env, cwd, within(CHECK_MS)).catch(late);
+      // The one that Solum asks in the chat as well.
+      const there = await runs(own), found = onlyOwn ? undefined : await findExecutable(now.id);
+      if (!there && !found) throw told(Error, "{product} is not on this computer any more.", { product });
+      if (!found || there && await realpath(found) === await realpath(own)) program = await this.verified(installer, await realpath(own), env, cwd, within(CHECK_MS)).catch(late);
       else {
-        // One that the user has from elsewhere, such as from Homebrew or npm. Not every one of those is signed, and it is what Solum asks in the chat as well.
-        const found = await findExecutable(now.id);
-        if (!found) throw told(Error, "{product} is not on this computer any more.", { product });
+        // The user has it from elsewhere, such as from Homebrew or npm, where not every one is signed. The window says so.
         const path = await realpath(found);
-        program = { path, key: await keyOf(path) };
+        program = { path, key: await keyOf(path) }; now.unchecked = true;
       }
       now.installed = true;
       const signedIn = async () => {
@@ -366,7 +388,7 @@ export class AiInstaller {
     const asset = Array.isArray(newest?.assets) ? newest.assets.find((item: { name?: unknown } | null) => item?.name === name) : undefined;
     // The address is put together here. The one in the list is not used.
     await fetched(`releases/${version}/${name}`, String(asset?.digest ?? "").replace(/^sha256:/, ""), archive);
-    try { await unpack(archive, program, to, PROGRAM_BYTES); } catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOSPC") throw error; throw no("archive"); }
+    try { await unpack(archive, program, to, PROGRAM_BYTES, signal); } catch (error) { if (signal.aborted) throw signal.reason; if ((error as NodeJS.ErrnoException).code === "ENOSPC") throw error; throw no("archive"); }
   }
 
   /** Asked of macOS and not of the site: after the download, of what was installed, and before every sign-in. */

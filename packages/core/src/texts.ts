@@ -250,6 +250,7 @@ export const ERROR_TEXTS = [
   "{product} is installed, but does not start: {reason}",
   "{product} is not on this computer any more.",
   "{product} is on this computer already. Sign in to it.",
+  "This installation is over. Press the button to sign in.",
   "The selected model or Fast mode is no longer available. No request was sent.",
   "This model does not support the selected thinking level. No request was sent.",
   "The selected model is no longer in the provider catalog. No request was sent.",

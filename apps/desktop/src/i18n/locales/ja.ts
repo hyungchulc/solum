@@ -3632,4 +3632,6 @@ export const ja = {
   "“{title}” is not in Solum any more.": "「{title}」はもう Solum にありません。",
   "Installs Claude Code or Codex when it is not here, and goes on to its sign-in.": "Claude Code や Codex がなければインストールし、サインインまで進めます。",
   "{product} is on this computer already. Sign in to it.": "{product} はすでにこのコンピューターにあります。サインインしてください。",
+  "This installation is over. Press the button to sign in.": "このインストールは終わっています。ボタンを押してサインインしてください。",
+  "It is on this computer from elsewhere, so Solum has not checked who made it.": "Solum がインストールしたものではないため、作成者は確認していません。",
 } satisfies Record<MessageKey, string>
