@@ -373,7 +373,7 @@ export const api = {
   homeConversation: (signal?:AbortSignal) => request<HomeConversationState>('home/conversation','GET',undefined,signal,ASKED),
   saveHomeDraft: (value:string,onDevice:boolean,attachmentIds:string[],expectedRevision:number,selection?:{modelId?:string;effort?:Effort}) => request<{draft:HomeDraft}>('home/draft','PATCH',{value,onDevice,attachmentIds,expectedRevision,...(selection&&Object.hasOwn(selection,"modelId")&&{modelId:selection.modelId??null}),...(selection&&Object.hasOwn(selection,"effort")&&{effort:selection.effort??null})},undefined,ASKED),
   askHome: (body:{message:string;modelId?:string;effort?:Effort;attachmentIds:string[];onDevice?:boolean;web?:string;tools?:string;toolsGrant?:string;localSearchSessionId?:string;expectedRevision:number}) => request<Reply|Waiting|Queued>('home/ask','POST',body,undefined,ASKED),
-  taskRun: (runId:string,signal?:AbortSignal) => request<{run:import('../../../packages/core/src/scheduler/taskAdmission').TaskAdmission;dispatch:import('../../../packages/core/src/scheduler/taskDispatch').DispatchSnapshot;start:string;payloads:import('../../../packages/core/src/scheduler/taskModelAdapter').TaskModelPayload[];reconciliation?:TaskReconciliationPreview}>('task-runs/'+id(runId),'GET',undefined,signal,ASKED),
+  taskRun: (runId:string,signal?:AbortSignal) => request<{run:import('../../../packages/core/src/scheduler/taskAdmission').TaskAdmission;dispatch:import('../../../packages/core/src/scheduler/taskDispatch').DispatchSnapshot;start:string;payloads:import('../../../packages/core/src/scheduler/taskModelAdapter').TaskModelPayload[];reconciliation?:TaskReconciliationPreview;startBlocker?:'budget_configuration_invalid'|'monthly_budget_insufficient'|'token_budget_insufficient'|'other_running_or_uncertain'|'policy_changed';workerSummary?:{planned:number;notStarted:number;queued:number;claimed:number;sending:number;succeeded:number;failed:number;held:number;cancelled:number;uncertain:number}}>('task-runs/'+id(runId),'GET',undefined,signal,ASKED),
   taskReconciliationBlockers: (signal?:AbortSignal) => request<TaskReconciliationBlockers>('task-runs/reconciliation','GET',undefined,signal,ASKED),
   reconcileTaskRun: (runId:string,receiptDigest:string,acknowledgesPossibleDelivery:true) => request<{reconciliation:TaskReconciliationPreview}>('task-runs/'+id(runId)+'/reconcile','POST',{receiptDigest,acknowledgesPossibleDelivery},undefined,ASKED),
   startTaskRun: (runId:string,payloadDigests:string[],acceptsSoftBudget:boolean) => request<unknown>('task-runs/'+id(runId)+'/start','POST',{payloadDigests,acceptsSoftBudget},undefined,ASKED),
@@ -435,6 +435,7 @@ export const api = {
   renewInboxToken: (agent:string) => post<InboxState&{id:string;token:string}>('inbox/agents/'+id(agent)+'/token'),
   revokeInboxToken: (agent:string) => post<InboxState>('inbox/agents/'+id(agent)+'/revoke'),
   removeInboxAgent: (agent:string) => request<InboxState>('inbox/agents/'+id(agent),'DELETE'),
+  inboxTask: (task:string,signal?:AbortSignal) => request<{task:import('../../../packages/core/src/adapters/agentInbox').InboxTask}>('inbox/tasks/'+id(task),'GET',undefined,signal,ASKED),
   inboxTasks: (agent:string,before:number) => request<InboxTasks>('inbox/agents/'+id(agent)+'/tasks?before='+before),
   /** The same `key` again leaves one task. */
   postInboxTask: (agent:string,text:string,key:string) => post<InboxState>('inbox/agents/'+id(agent)+'/tasks',{text,key}),
@@ -530,7 +531,8 @@ export const api = {
   /** Newest first. */
   jobRuns: (key:string,limit:number) => request<{runs:SchedulerRunRecord[]}>('scheduler/'+id(key)+'/runs?limit='+limit),
   /** With what each step did. `run` is missing while it goes on. */
-  jobRun: (key:string,run:string) => request<{detail:RunDetail}>('scheduler/'+id(key)+'/runs/'+id(run)),
+  jobRun: (key:string,run:string,signal?:AbortSignal) => request<{detail:RunDetail}>('scheduler/'+id(key)+'/runs/'+id(run),'GET',undefined,signal),
+  stopExactRun: (key:string,run:string) => post<{stopping:boolean}>('scheduler/'+id(key)+'/runs/'+id(run)+'/stop'),
   pipeline: (key:string) => request<PipelineReply>('scheduler/'+id(key)+'/pipeline'),
   /** All of the steps, for the version that was on the screen. solumd refuses when they were changed since. */
   savePipeline: (key:string,version:number,steps:NewStep[]) => request<PipelineReply>('scheduler/'+id(key)+'/pipeline','PUT',{version,steps}),

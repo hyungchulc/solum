@@ -136,3 +136,13 @@ describe('uncertain Task acknowledgement',()=>{
     fireEvent.click(await screen.findByRole('button',{name:review}));expect(screen.getByRole('button',{name:confirm})).toBeTruthy();expect((screen.getByRole('button',{name:confirm}) as HTMLButtonElement).disabled).toBe(true)
   })
 })
+
+it('shows a precise blocked budget, allows inert payload inspection and never starts or increases budget',async()=>{
+  const api=apiFixture(),blocked=fixture();blocked.startBlocker='budget_configuration_invalid'
+  api.taskRun.mockResolvedValue(blocked);const open=vi.fn();setup(api,{onOpenModelSettings:open})
+  expect(await screen.findByText('Task budget settings could not be verified.')).toBeTruthy()
+  expect(screen.queryByRole('button',{name:'Approve and start task'})).toBeNull()
+  expect(screen.queryByRole('button',{name:'Review exact task payloads'})).toBeNull()
+  fireEvent.click(screen.getByText('Review exact task payloads'));expect(screen.getByText('Synthetic request exact text')).toBeTruthy()
+  fireEvent.click(button('Open model routing settings'));expect(open).toHaveBeenCalledTimes(1);expect(api.startTaskRun).not.toHaveBeenCalled()
+})

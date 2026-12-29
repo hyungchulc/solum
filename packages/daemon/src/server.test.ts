@@ -181,13 +181,13 @@ describe("server basics", () => {
     expect(ctx.port).toBeGreaterThan(0);
     expect(data.grokBotMcpConfig.mcpServers.solum.url).toBe(`http://127.0.0.1:${ctx.port}/mcp`);
     expect(data.activity).toMatchObject({ running: 0, waiting: 0, items: [] });
-    expect(data.activity.projects.map((project: { title: string }) => project.title)).toContain("Website refresh");
+    expect(data.activity.projects).toEqual([]);
   });
 
   it("shows live activity for waiting agent tasks, grouped with projects in progress", async () => {
     const empty = await ok("GET", "/api/activity");
     expect(empty).toMatchObject({ running: 0, waiting: 0, items: [] });
-    expect(empty.projects.map((project: { title: string }) => project.title)).toContain("Website refresh");
+    expect(empty.projects).toEqual([]);
     const { agent } = ctx.inbox.add("pickle", "Pickle");
     ctx.inbox.post(agent.id, { text: "Find a florist for Website refresh", key: "live-1" });
     const waiting = await ok("GET", "/api/activity");
@@ -196,7 +196,10 @@ describe("server basics", () => {
     expect(waiting.groups[0]).toMatchObject({ title: "Website refresh" });
     await ok("POST", "/api/chat", { message: "Say hello", modelId: "solum-local" });
     const after = await ok("GET", "/api/activity");
-    expect(after.recent.some((item: { kind: string; status: string }) => item.kind === "chat" && item.status === "done")).toBe(true);
+    expect(after.recent.some((item: { kind: string; status: string }) => item.kind === "chat" && item.status === "done")).toBe(false);
+    expect(waiting.projects).toEqual([]);
+    const exact=await ok("GET","/api/inbox/tasks/"+waiting.items[0].inboxTaskId);
+    expect(exact.task.text).toBe("Find a florist for Website refresh");
   });
 
   it("keeps waiting and claimed inbox tasks when newer finished tasks fill the newest page", async () => {
@@ -1139,6 +1142,9 @@ describe("scheduler", () => {
     expect(nightly.job.lastStatus).toBe("ok");
     const evaluation = await ok("POST", "/api/scheduler/retrieval_eval/run");
     expect(evaluation.run).toMatchObject({ status: "ok", metrics: { hit5Pct: 100 } });
+    const activity=await ok("GET","/api/activity");
+    expect(activity.recent).toEqual(expect.arrayContaining([expect.objectContaining({kind:"job",jobRunId:evaluation.run.id,status:"done"})]));
+    expect((await call("POST","/api/scheduler/retrieval_eval/runs/"+evaluation.run.id+"/stop")).status).toBe(409);
 
     expect((await ok("GET", "/api/scheduler/retrieval_eval/runs")).runs).toMatchObject([{ jobId: "retrieval_eval", metrics: { top1Pct: expect.any(Number) } }]);
     expect((await call("GET", "/api/scheduler/missing/runs")).status).toBe(404);

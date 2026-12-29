@@ -17,6 +17,14 @@ export interface LiveWork {
   projectMatch?: "link" | "name";
   /** Durable Task projection identity and actual phase. No worker instructions, inputs or output text. */
   taskRunId?: string;
+  taskRecordId?: string;
+  /** A worker crossed the dispatch boundary, not proof a provider accepted it. */
+  actuallyStarted?: boolean;
+  /** Exact local detail identifiers, not execution authority. */
+  inboxTaskId?: string;
+  jobId?: string;
+  jobRunId?: string;
+  stoppable?: boolean;
   workerId?: string;
   taskPhase?: "awaiting_approval" | "queued" | "reserved" | "sending" | "succeeded" | "failed" | "held" | "cancelled" | "uncertain";
   overBudget?: boolean;
@@ -42,7 +50,7 @@ export interface LiveActivity {
   attention?: number;
   items: LiveWork[];
   groups: LiveGroup[];
-  /** In-progress project records, so parallel projects stay visible even when no agent is on them. */
+  /** Only projects with a positively linked running background worker. */
   projects: LiveProject[];
   recent: LiveWork[];
 }
@@ -85,14 +93,16 @@ export function groupLiveWork(items: readonly LiveWork[], projects: readonly Liv
 
 export function assembleLiveActivity(live: readonly LiveWork[], recent: readonly LiveWork[], projects: readonly LiveProject[]): LiveActivity {
   const items = live.map((item) => withProject(item, projects));
-  const done = recent.map((item) => withProject(item, projects));
+  const background=(item:LiveWork)=>item.kind==="task_worker"||item.kind==="job"||item.kind==="inbox";
+  const done = recent.filter(item=>background(item)&&(item.kind!=="task_worker"||item.actuallyStarted===true)).map((item) => withProject(item, projects)).sort((a,b)=>(b.finishedAt??"").localeCompare(a.finishedAt??"")).slice(0,12);
+  const runningProjects=new Set(items.filter(item=>background(item)&&item.status==="running"&&item.projectMatch==="link").map(item=>item.projectId));
   return {
     running: items.filter((item) => item.status === "running").length,
     waiting: items.filter((item) => item.status === "waiting").length,
     ...(items.some(item=>item.status==="uncertain"||item.status==="held")&&{attention:items.filter(item=>item.status==="uncertain"||item.status==="held").length}),
     items,
     groups: groupLiveWork(items, projects),
-    projects: [...projects],
+    projects: projects.filter(project=>runningProjects.has(project.id)),
     recent: done,
   };
 }

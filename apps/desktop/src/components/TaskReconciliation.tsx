@@ -103,6 +103,14 @@ export function TaskReconciliationDetail({choice,close,onChanged}:{choice:TaskDe
     {!readOk&&<p className="muted">{t('Task status not verified')}</p>}
     {failure&&<p role="alert">{failure}</p>}
     {(!readOk||state?.start!=='uncertain'||state.reconciliation?.reason==='acknowledged')&&<button type="button" className="btn" onClick={()=>void refresh()}>{t('Check task status')}</button>}
+    {readOk&&!!state?.run.plan?.workers.length&&<section className="activity-detail-body"><h3>{t('Instructions')}</h3>{state.run.plan.workers.map(worker=>{
+      const receipt=state.dispatch.workers.find(row=>row.workerId===worker.id)
+      return <details key={worker.id} className="task-worker-detail"><summary>{worker.role} · {'name' in worker.destination.place?worker.destination.place.name:worker.destination.place.at} ({worker.destination.model})</summary>
+        <pre>{worker.instruction}</pre>{receipt?.result&&<><h4>{t('Results')}</h4><pre>{receipt.result}</pre></>}
+        {receipt?.sentAt!==undefined&&<p>{t('Dispatched at')}: {new Date(receipt.sentAt).toLocaleString()}</p>}
+        {receipt?.finishedAt!==undefined&&<p>{t('Finished')}: {new Date(receipt.finishedAt).toLocaleString()}</p>}
+      </details>
+    })}</section>}
     {state?.start==='uncertain'&&<TaskReconciliation runId={choice.runId} recordId={state.run.recordId} preview={state.reconciliation} readOk={readOk} refresh={refresh}/>}
   </section>
 }
