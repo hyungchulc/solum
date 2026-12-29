@@ -1,0 +1,7 @@
+# Independent website workspace. No desktop packages belong to this lock.
+packages: []
+minimumReleaseAge: 1440
+allowBuilds:
+  esbuild: true
+onlyBuiltDependencies:
+  - esbuild
