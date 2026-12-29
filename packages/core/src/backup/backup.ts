@@ -87,11 +87,20 @@ export async function hashFile(path: string, signal?: AbortSignal): Promise<stri
   return hash.digest("hex");
 }
 
-/** Every regular file under a folder, in a fixed order, and the links, which are not followed. */
+/**
+ * What Finder and Explorer leave in a folder that somebody has only looked at, and `._name` beside a file or folder `name`: there
+ * macOS keeps what a drive such as exFAT or a network share has no place for. None of it is the user's, and it changes without
+ * them, so it is no part of a backup, neither when one is made nor when it is checked.
+ */
+const isOfSystem = (name: string, beside: (name: string) => boolean) => /^(\.DS_Store|desktop\.ini|Thumbs\.db)$/i.test(name) || (name.startsWith("._") && beside(name.slice(2)));
+
+/** Every regular file under a folder, in a fixed order, and the links, which are not followed. Not what the system has left there. */
 async function listFiles(root: string): Promise<{ files: string[]; links: string[]; state: string }> {
   const files: string[] = [], links: string[] = [], state: string[] = [];
   const walk = async (dir: string) => {
-    for (const entry of (await readdir(dir, { withFileTypes: true })).sort((a, b) => (a.name < b.name ? -1 : 1))) {
+    const entries = (await readdir(dir, { withFileTypes: true })).sort((a, b) => (a.name < b.name ? -1 : 1)), names = new Set(entries.map(({ name }) => name));
+    for (const entry of entries) {
+      if (!entry.isDirectory() && isOfSystem(entry.name, (name) => names.has(name))) continue;
       const path = join(dir, entry.name);
       if (entry.isDirectory()) await walk(path);
       else if (entry.isFile()) {
@@ -488,6 +497,15 @@ function requireContents(manifest: BackupManifest): void {
   if (typeof manifest.counts !== "object" || !Array.isArray(manifest.outside) || !Array.isArray(manifest.leftOut)) throw badManifest();
 }
 
+/** Backups from before these were left out list them. They can be used without. */
+function withoutSystemFiles(files: BackupManifest["files"]): BackupManifest["files"] {
+  const paths = files.map(({ path }) => path), there = new Set(paths.flatMap((path) => path.split("/").map((_, index, parts) => parts.slice(0, index + 1).join("/"))));
+  return files.filter(({ path }) => {
+    const at = path.lastIndexOf("/") + 1;
+    return !isOfSystem(path.slice(at), (name) => there.has(path.slice(0, at) + name));
+  });
+}
+
 export async function readManifest(dir: string): Promise<StoredManifest> {
   let manifest: StoredManifest, digest: string;
   try {
@@ -503,7 +521,10 @@ export async function readManifest(dir: string): Promise<StoredManifest> {
     requireManifest(manifest, (path) => path === LOCKED_KEY || path === CONTENTS || SEALED_FILE.test(path), [LOCKED_KEY, CONTENTS]);
     // What the encrypted manifest cannot agree with, whatever is in it. It always has the database, and the moment in this one form.
     if (typeof manifest.complete !== "boolean" || typeof manifest.scheduled !== "boolean" || manifest.files.length < 3 || new Date(manifest.createdAt).toISOString() !== manifest.createdAt) throw badManifest();
-  } else requireContents(manifest);
+  } else {
+    if (Array.isArray(manifest.files) && manifest.files.every((file) => typeof file?.path === "string")) manifest.files = withoutSystemFiles(manifest.files);
+    requireContents(manifest);
+  }
   return { ...manifest, digest };
 }
 
@@ -623,8 +644,7 @@ export async function verifyFolder(dir: string): Promise<StoredManifest> {
     }
     if (manifest.encrypted && SEALED_FILE.test(path)) requireSealed(path, await collect(createReadStream(join(dir, path), { end: HEADER_LIMIT - 1 }) as AsyncIterable<Buffer>), bytes);
   }
-  // Finder and Explorer leave files of their own in any folder that is opened.
-  const extra = [...found, ...links.map((path) => posix(relative(dir, path)))].filter((path) => !/(^|\/)(\.DS_Store|desktop\.ini|Thumbs\.db)$/i.test(path));
+  const extra = [...found, ...links.map((path) => posix(relative(dir, path)))];
   if (extra.length) throw told(BackupError, "This backup was changed: {path} does not belong to it.", { path: extra[0]! });
   if (manifest.encrypted) await readLocks(dir, manifest);
   else requireSound(join(dir, DATABASE), "This backup is damaged: its database is not sound.");
@@ -657,11 +677,13 @@ export async function listBackups(db: Pick<OneDb, "workspaceDir">, folder: strin
 export async function removeOldBackups(db: OneDb, folder: string, keep: number): Promise<{ removed: number; damaged: number }> {
   if (!Number.isInteger(keep) || keep < 1) throw new TypeError("At least one backup must be kept.");
   const root = await backupFolder(db.workspaceDir, folder);
-  const id = workspaceId(db);
+  const id = workspaceId(db), tomorrow = Date.now() + 86_400_000;
+  // One from a day that is not here yet was made while the clock was wrong. As the newest, it would push out every new one until then.
+  const isLater = ({ createdAt }: BackupSummary) => Number(Date.parse(createdAt) > tomorrow);
   const mine = (await listBackups(db, folder))
     .filter((item): item is BackupSummary => !("problem" in item) && item.scheduled && item.workspaceId === id)
     // By the moment and not by the name, which has the time of the clock on the wall.
-    .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt) || (a.name < b.name ? 1 : -1));
+    .sort((a, b) => isLater(a) - isLater(b) || Date.parse(b.createdAt) - Date.parse(a.createdAt) || (a.name < b.name ? 1 : -1));
   // Any reason why it cannot be read is one to keep it.
   const isGood = (item: BackupSummary) => verifyFolder(join(root, item.name)).then((found) => found.digest === item.digest, () => false);
   const old: { item: BackupSummary; checked: boolean }[] = [];
