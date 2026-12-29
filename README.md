@@ -1,8 +1,8 @@
 # Solum
 
-**Solum** is an open-source, local-first **Agent OS** desktop workspace. It brings multi-model AI chat, a Notion-like One Database (Table, Calendar, Board, and agent-drawn Live Dashboards), pluggable memory (**Memory Forest** + **LLM Wiki**), a unified scheduler with built-in **Nightly Maintenance & Evals**, **Reprise** screen/audio capture absorption, and a structural **Provenance Execution Gate** into one calm desktop app.
+**Solum** is a local-first **Agent OS** desktop workspace. It brings multi-model AI chat, a Notion-like One Database (Table, Calendar, Board, and agent-drawn Live Dashboards), pluggable memory (**Memory Forest** + **LLM Wiki**), a unified scheduler with built-in **Nightly Maintenance & Evals**, **Reprise** screen/audio capture absorption, and a structural **Provenance Execution Gate** into one calm desktop app.
 
-Built as a public product from day one with zero hardcoded personal paths.
+Built with zero hardcoded personal paths.
 
 ---
 
@@ -175,4 +175,4 @@ pnpm test
 
 ## License
 
-MIT
+Solum is proprietary software, not open source. The app is free for individuals for personal, non-commercial use. Use by or on behalf of a company or organization requires a separate license from the owner; companies and organizations should contact the owner on GitHub at [@hyungchulc](https://github.com/hyungchulc). See [LICENSE](LICENSE).

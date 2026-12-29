@@ -1,21 +1,40 @@
-MIT License
+Solum Proprietary License
 
-Copyright (c) 2026 Hyungchul Choi and Solum Contributors
+Copyright (c) 2026 Hyungchul Choi. All rights reserved.
 
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
+Solum is proprietary software. It is not open source. This license covers the
+Solum application as distributed by the copyright holder (the "App").
 
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
+1. Personal use. Individuals may install and use the App free of charge for
+   their own personal, non-commercial purposes.
 
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
+2. Companies and organizations. Any use by or on behalf of a company or other
+   organization, including use by an employee or contractor for work, requires
+   a separate written license from the copyright holder. To request one,
+   contact the copyright holder on GitHub: @hyungchulc
+   (https://github.com/hyungchulc).
+
+3. Restrictions. Except with the copyright holder's prior written permission,
+   you may not:
+   - copy or redistribute the App, other than installing it for your own
+     permitted use;
+   - modify, adapt, or create derivative works of the App;
+   - reverse engineer, decompile, or disassemble the App, except where the law
+     does not allow this restriction;
+   - sell, rent, lease, sublicense, or otherwise commercially exploit the App;
+   - host the App, or offer it, as a service to others.
+
+4. Ownership. The copyright holder keeps all rights in Solum that this license
+   does not expressly grant. No rights are granted by implication.
+
+5. Third-party components. Solum includes third-party software and fonts that
+   remain under their own licenses. Those licenses are not changed by this one.
+
+6. No warranty. THE APP IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+   EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+   MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE, AND NONINFRINGEMENT.
+
+7. Limitation of liability. TO THE MAXIMUM EXTENT PERMITTED BY LAW, THE
+   COPYRIGHT HOLDER IS NOT LIABLE FOR ANY CLAIM, DAMAGES, OR OTHER LIABILITY,
+   WHETHER IN CONTRACT, TORT, OR OTHERWISE, ARISING FROM, OUT OF, OR IN
+   CONNECTION WITH THE APP OR ITS USE.
