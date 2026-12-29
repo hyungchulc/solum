@@ -3,6 +3,7 @@ export * from "./texts.js";
 export * from "./security/provenanceGate.js";
 export * from "./security/permissionCenter.js";
 export * from "./security/permissions.js";
+export * from "./security/agentAsks.js";
 export * from "./security/ingestFilter.js";
 export * from "./security/scrubSecrets.js";
 export * from "./privacy/outboundRedaction.js";

@@ -8,7 +8,7 @@ import {
   Extensions, EXTENSION_TARGETS, OFFICIAL_PLACES, ServerSources, SourceError, type CliPlace,
   AddedEntries, GITHUB, SKILL_FOLDERS, Skills, SkillSources,
   applyRestore, assertNoExchange, cancelRestore, clearBackupLeftovers, CONNECTED_DIRS_KEY, createBackup, encryptBackups, encryptionId, listBackups, PLUGIN_DIRS_KEY, clearStaging, prepareRestore, restoreStatus, stopEncryptingBackups, verifyBackup,
-  FOREST_CHOICES, superseded, AgentInbox, checkTunnels, INBOX_KINDS, publicAddress, deviceAddress, Devices, ForestAgent, ForestError, ForestPasses, calendarHost, Calendars, McpError, McpServers, MCP_TOOL_MODES, ToolRun, type AssistantReply, type ToolStep, answerChat, answerChatFromWeb, answerFromRecords, CAPTION_LIMITS, CONTEXT_LINES, assertExecutionAllowed, AUTO_MODEL, budgetStatus, defaultModelOf, EFFORTS, quotaOrder, type Effort, CaptureStorage, ChannelError, ChannelRuntime, checkMcpServer,
+  FOREST_CHOICES, superseded, endOpenAsks, AgentInbox, checkTunnels, INBOX_KINDS, publicAddress, deviceAddress, Devices, ForestAgent, ForestError, ForestPasses, calendarHost, Calendars, McpError, McpServers, MCP_TOOL_MODES, ToolRun, type AssistantReply, type ToolStep, answerChat, answerChatFromWeb, answerFromRecords, CAPTION_LIMITS, CONTEXT_LINES, assertExecutionAllowed, AUTO_MODEL, budgetStatus, defaultModelOf, EFFORTS, quotaOrder, type Effort, CaptureStorage, ChannelError, ChannelRuntime, checkMcpServer,
   ChatQueue, checkSignIn, refreshQuotaStatus, chosenNow, Conversations, detectOnboardingConnections, LiveBoard, homePolicy, requireHomePolicy, type HomePolicy,
   agentEndpoint, BRIDGE_PORT, bridgeCommand, detectAvailableModels, embedOnDevice, evaluateExecutionGate, generateGrokBotMcpConfig, getDefaultAgentServices,
   getDefaultChannelAdapters, getSettings, Harness, inEnglish, isDashboardRequest, LimitLog, isDay, isPluginKind, LANGUAGES, LOCAL_MODEL, mediaType, MemoryHub, migrateRepriseExport, MODEL_TASKS,
@@ -43,6 +43,7 @@ import { ModelDownloads } from "./modelDownloads.js";
 import { askForDownload, forgetDownload, goOnWithDownload, localModels, removeModel, stopDownload } from "./modelRoutes.js";
 import { DataExport, exportPlan, startExport } from "./dataExport.js";
 import { bringChats, bringNotes, previewChatImport, previewNotes, requireWorkspace, takeNotes } from "./noteTransfer.js";
+import { answerAsk, clearAsk, listAsks } from "./agentChanges.js";
 import { listPermissions, notePermissions, permissionLog, takeBack } from "./permissions.js";
 import { listPages, readPage, requireInstance, savePage } from "./memoryPages.js";
 import { timelineLines, timelineWindow } from "./timeline.js";
@@ -290,7 +291,7 @@ export async function createSolumContext(
     };
     ctx.closing = new AbortController();
     // What came in last may have been left when solumd stopped.
-    if (options.finishRestore) { forest.start(); notePermissions(ctx, "solum"); bringToForest(ctx); ctx.modelDownloads.recall(); }
+    if (options.finishRestore) { endOpenAsks(db); forest.start(); notePermissions(ctx, "solum"); bringToForest(ctx); ctx.modelDownloads.recall(); }
     return ctx;
   } catch (error) {
     db.close();
@@ -2247,6 +2248,10 @@ const ROUTES: Route[] = [
   route("GET", "/api/permissions/log", ({ ctx, query }) => permissionLog(ctx, { before: query.before === undefined ? undefined : rowId(optString(query, "before"), "before"), limit: Math.min(optCount(query, "limit") || 50, 200) })),
   // It can go back to a memory that is read with a program.
   route("POST", "/api/permissions/revoke", startsPrograms(({ ctx, body }) => takeBack(ctx, body))),
+  route("GET", "/api/agent-asks", ({ ctx }) => listAsks(ctx)),
+  // A job can start the program of a model.
+  route("POST", "/api/agent-asks/:id", startsPrograms(({ ctx, params, body }) => answerAsk(ctx, params[0]!, body))),
+  route("DELETE", "/api/agent-asks/:id", ({ ctx, params }) => clearAsk(ctx, params[0]!)),
   route("GET", "/api/sent", ({ ctx, query }) => new SentLog(ctx.db).list(sentFilter(query), { before: query.before === undefined ? undefined : rowId(optString(query, "before"), "before"), limit: Math.min(optCount(query, "limit") || 50, 200) })),
   // Nothing goes out and nothing is kept.
   route("POST", "/api/private-mode/try", ({ ctx, body }) => tryPrivateMode(ctx.db, reqString(body, "text"))),
