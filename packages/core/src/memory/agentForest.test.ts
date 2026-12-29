@@ -125,6 +125,8 @@ describe("connecting an Agent Memory Forest", () => {
     expect((await hub.search("cone")).map(({ authors }) => authors)).toEqual([["kiln-bot"], ["hub"]]);
     // It is asked once about names that it does not know, and not each time.
     expect(asked() - before).toBe(1);
+    run.mockImplementation(async ([command]) => { if (command === "agents") throw new Error("busy"); return { results: [{ path: "04 stm/kiln.md", sections: [{ lines: [1, 1], text: "The cone; noted by fern" }] }] }; });
+    expect((await hub.search("cone")).map(({ authors }) => authors)).toEqual([[""]]);
   });
 
   it("passes the query as text, never as an option", async () => {

@@ -143,8 +143,10 @@ export class AgentForestAdapter implements MemoryAdapter {
   private async sign(entries: { authors?: string[] }[]) {
     const isNew = (name: string) => !this.agents.has(name) && !this.strangers.has(name);
     if (entries.some(({ authors }) => authors!.some(isNew))) {
-      await this.listAgents();
-      for (const { authors } of entries) for (const name of authors!) if (isNew(name)) this.strangers.add(name);
+      try {
+        await this.listAgents();
+        for (const { authors } of entries) for (const name of authors!) if (isNew(name)) this.strangers.add(name);
+      } catch { /* What was found is shown all the same, by somebody unknown. */ }
     }
     for (const entry of entries) {
       const known = entry.authors!.filter((name) => this.agents.has(name));
