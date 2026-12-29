@@ -97,12 +97,15 @@ export interface NewMcpServer {
 /** Long enough for a program that is downloaded when it starts, like with npx. */
 const START_MS = 90_000;
 
-/** The words of a command. Quotes keep words together, and nothing is expanded. */
+/** The words of a command. Quotes keep words together, as a backslash before a space does, and nothing is expanded. */
 export function splitCommand(text: string): string[] {
   const words: string[] = [];
   let word: string | undefined, quote = "";
-  for (const letter of text.trim()) {
-    if (quote) {
+  // The other backslashes stay, because they are in the paths of Windows.
+  for (const [letter] of text.trim().matchAll(/\\\s|[^]/gu)) {
+    if (letter.length > 1 && letter[0] === "\\") {
+      word = (word ?? "") + (quote ? letter : letter[1]);
+    } else if (quote) {
       if (letter === quote) quote = ""; else word += letter;
     } else if (letter === '"' || letter === "'") {
       quote = letter; word ??= "";
