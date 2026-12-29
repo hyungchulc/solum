@@ -58,6 +58,8 @@ export const NOT_SYNCED: ReadonlySet<string> = new Set([
   "app_plugins", "app_plugin_storage",
   // The phones and other devices paired with this computer: the yes to each one counts only here, and its token never leaves this computer.
   "devices",
+  // Calendars read from their servers on this computer, with the sign-in of this device and the marks of what was read.
+  "calendar_accounts", "calendars", "calendar_events", "calendar_files",
   // What Solum makes again by itself.
   "search_docs", "search_index", "search_pending", "memory_vectors", "scrub_state",
   // Sync itself.
