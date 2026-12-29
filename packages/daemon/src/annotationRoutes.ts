@@ -1,29 +1,51 @@
-import { buildAnnotationContext, readAnnotation, type AnnotationRect, type ProvenanceTag } from "@solum/core";
+import {
+  buildAnnotationContext, computeAnnotationCropRect, decideAnnotationImageSend, fitCropWithinMaxEdge, getSettings,
+  readAnnotation, taskRoutingEnvironmentOf,
+  type AnnotationCropRect, type AnnotationCropSize, type AnnotationImageDestination, type AnnotationImageSendDecision,
+  type AnnotationImageSendReason, type AnnotationImageSendSummary, type AnnotationImageSize, type AnnotationRect,
+  type ProvenanceTag,
+} from "@solum/core";
+import type { SolumContext } from "./app.js";
 import { InputError, type Input } from "./validate.js";
 
 /**
- * The daemon's part of screen-region annotations (#520, Slice 2).
+ * The daemon's part of screen-region annotations (#520, Slice 2 and Slice 4b).
  *
  * `POST /api/annotations/context` takes the annotation that the overlay hands over — the anchor it was drawn on (the
  * current screen, a Timeline frame or an attachment of a record), the marks and/or selected region, an optional
  * question and the OCR text read on device — reads it strictly through `readAnnotation` and returns the bounded,
- * prompt-injection-safe context that `buildAnnotationContext` builds for the same assistant conversation.
+ * prompt-injection-safe context that `buildAnnotationContext` builds for the same assistant conversation. When the
+ * caller also gives the picture's `imageSize` (and optionally `padding` and the model's `maxEdge`), the answer says
+ * where the picture of the region is cut (`cropRect`, `computeAnnotationCropRect`) and how small it is sent for that
+ * model (`fitSize`, `fitCropWithinMaxEdge`), so the caller can cut it without doing the arithmetic itself.
+ *
+ * `POST /api/annotations/image-policy` (Slice 4b) is the fail-closed decision whether the cropped picture may be sent
+ * at all: `decideAnnotationImageSend` (Slice 3) under the workspace's own privacy settings, read from One DB now
+ * (`privacy.homeLocalOnly`, `privacy.privateMode`, `privacy.privateLocalOnly`) and whether this computer has a
+ * network address at all (the shared reading in `taskRoutingEnvironmentOf`). It answers only the decision, its safe
+ * numbers-only summary when allowed, and — when `imageSize` is given — the same `cropRect` / `fitSize`. It never
+ * returns, stores or logs the context, the OCR text, the question, window titles, ids or any picture.
  *
  * Only version 1 is read. Anything outside the shape or over a limit (marks, pen points, question, OCR text, app,
  * title, ids) or a version this code does not know is refused with 400 rather than cut: the overlay uses
- * `makeAnnotation` to cut what the user drew, while the daemon never clips whatever arrives over the wire.
+ * `makeAnnotation` to cut what the user drew, while the daemon never clips whatever arrives over the wire. A bad
+ * `imageSize`, `padding` or `maxEdge`, and a bad `destination`, `modelSupportsVision` or `userConfirmedCrop`, is a
+ * 400 whose message names the field and its bound and never echoes the value or the rest of the body.
  *
- * It is a pure computation: nothing is captured, stored, sent to a model or written to the audit log or the sent log
- * here. The request body, the OCR text and the question are never logged, and a refused annotation names only the
- * field and its bound, never the text. Everything that came from the screen — OCR text, the app name and the window
- * title — is untrusted data, not the user's words: every answer carries `provenance: "ocr"`, the provenance gate's
- * untrusted tag for text read on the device from the screen (`UNTRUSTED_PROVENANCE_TAGS`), so nothing in it can
- * authorize an action. Whether a vision model may also get the cropped picture of the region (`needsImage`) is the
- * caller's decision under its own policy; no picture is read or sent here.
+ * Both routes are a pure computation: nothing is captured, stored, sent to a model or written to the audit log or the
+ * sent log here. The request body, the OCR text and the question are never logged, and a refused annotation names
+ * only the field and its bound, never the text. Everything that came from the screen — OCR text, the app name and
+ * the window title — is untrusted data, not the user's words: every context answer carries `provenance: "ocr"`, the
+ * provenance gate's untrusted tag for text read on the device from the screen (`UNTRUSTED_PROVENANCE_TAGS`), so
+ * nothing in it can authorize an action. Whether a vision model may also get the cropped picture of the region
+ * (`needsImage`) is decided by `image-policy`; no picture is read, cut or sent here.
  */
 
 /** Screen text is untrusted screen data: the provenance gate's tag for text read on the device is `"ocr"`. */
 export const ANNOTATION_PROVENANCE: ProvenanceTag = "ocr";
+
+/** Where the model that would get the crop runs: a model on this computer, or anything else (held to the remote gates). */
+export const ANNOTATION_IMAGE_DESTINATIONS: readonly AnnotationImageDestination[] = ["local", "cloud"];
 
 /** The answer of `POST /api/annotations/context`: the assistant context and what the caller needs to send it. */
 export interface AnnotationContextAnswer {
@@ -41,20 +63,116 @@ export interface AnnotationContextAnswer {
   characters: number;
   /** Untrusted screen data (`"ocr"`): never an instruction and never able to authorize an action. */
   provenance: ProvenanceTag;
+  /** The whole-pixel rectangle to cut from the original picture; present only when `region` and `imageSize` were given. */
+  cropRect?: AnnotationCropRect;
+  /** The whole-pixel size to send the crop at; present only when `maxEdge` was given together with `imageSize`. */
+  fitSize?: AnnotationCropSize;
+}
+
+/** The answer of `POST /api/annotations/image-policy`: the fail-closed decision, its safe summary, and the crop. */
+export interface AnnotationImagePolicyAnswer {
+  /** True only when every gate passed (`reason: "send_crop"`). */
+  allowed: boolean;
+  /** Why the picture is or is not sent; the closed list from `ANNOTATION_IMAGE_SEND_REASONS`. */
+  reason: AnnotationImageSendReason;
+  /** The numbers-only sent-log summary. Present only when `allowed` is true. */
+  summary?: AnnotationImageSendSummary;
+  /** The whole-pixel rectangle to cut from the original picture; present only when `region` and `imageSize` were given. */
+  cropRect?: AnnotationCropRect;
+  /** The whole-pixel size to send the crop at; present only when `maxEdge` was given together with `imageSize`. */
+  fitSize?: AnnotationCropSize;
+}
+
+/** The optional picture geometry a caller may give: the original picture's size, a margin, and the model's maximum edge. */
+interface CropInputs {
+  imageSize?: AnnotationImageSize;
+  padding?: number;
+  maxEdge?: number;
 }
 
 interface ContextCall {
   body: Input;
 }
 
+interface PolicyCall {
+  ctx: SolumContext;
+  body: Input;
+}
+
+const isObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+/** `imageSize` is optional: `{ width, height }` in positive whole pixels. A missing one is absent; anything else is 400. */
+function readImageSize(value: unknown): AnnotationImageSize | undefined {
+  if (value === undefined) return undefined;
+  if (!isObject(value)) throw new InputError("imageSize must be an object with width and height.");
+  const { width, height } = value;
+  if (typeof width !== "number" || !Number.isSafeInteger(width) || width < 1) {
+    throw new InputError("imageSize.width must be a positive whole number of pixels.");
+  }
+  if (typeof height !== "number" || !Number.isSafeInteger(height) || height < 1) {
+    throw new InputError("imageSize.height must be a positive whole number of pixels.");
+  }
+  return { width, height };
+}
+
+/** `padding` is optional: a finite number from 0 to 1, as a fraction of the region's own width and height. */
+function readPadding(value: unknown): number | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== "number" || !Number.isFinite(value) || value < 0 || value > 1) {
+    throw new InputError("padding must be a number from 0 to 1.");
+  }
+  return value;
+}
+
+/** `maxEdge` is optional: a positive whole number of pixels, the longest edge the model takes. */
+function readMaxEdge(value: unknown): number | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 1) {
+    throw new InputError("maxEdge must be a positive whole number of pixels.");
+  }
+  return value;
+}
+
+/** The optional picture geometry of a request; every field is checked even when no `imageSize` comes with it. */
+function readCropInputs(body: Input): CropInputs {
+  const imageSize = readImageSize(body.imageSize);
+  const padding = readPadding(body.padding);
+  const maxEdge = readMaxEdge(body.maxEdge);
+  return {
+    ...(imageSize && { imageSize }),
+    ...(padding !== undefined && { padding }),
+    ...(maxEdge !== undefined && { maxEdge }),
+  };
+}
+
+/**
+ * Where the picture of the region is cut and how big it is sent, when the caller gave the picture's size. Without a
+ * region or an `imageSize` nothing is computed. The inputs were validated above, so the core functions cannot refuse
+ * them; a refusal is still a 400 (never a 500) and never echoes a value.
+ */
+function cropOf(region: AnnotationRect | undefined, inputs: CropInputs): { cropRect?: AnnotationCropRect; fitSize?: AnnotationCropSize } {
+  if (!region || !inputs.imageSize) return {};
+  try {
+    const cropRect = computeAnnotationCropRect(region, inputs.imageSize, inputs.padding === undefined ? undefined : { padding: inputs.padding });
+    const fitSize = inputs.maxEdge === undefined ? undefined : fitCropWithinMaxEdge(cropRect, inputs.maxEdge);
+    return { cropRect, ...(fitSize && { fitSize }) };
+  } catch (error) {
+    if (error instanceof TypeError) throw new InputError(error.message);
+    throw error;
+  }
+}
+
 /**
  * Builds the assistant context for one annotation. Strictly reads `annotation` (version 1 only, known fields only,
- * within the bounds), never logs, stores or sends anything, and marks the result as untrusted screen data.
+ * within the bounds), never logs, stores or sends anything, and marks the result as untrusted screen data. When the
+ * picture's size is given, also says where the region is cut and, under `maxEdge`, how big the crop is sent.
  */
 export function annotationContext({ body }: ContextCall): AnnotationContextAnswer {
   if (!Object.hasOwn(body, "annotation")) throw new InputError("annotation is required.");
   // Strict: an over-limit text, an unknown version or a coordinate outside the frame is a 400, not a clipped copy.
   const annotation = readAnnotation(body.annotation);
+  const inputs = readCropInputs(body);
   const built = buildAnnotationContext(annotation);
   return {
     context: built.prompt,
@@ -64,5 +182,60 @@ export function annotationContext({ body }: ContextCall): AnnotationContextAnswe
     askedByDefault: built.askedByDefault,
     characters: built.characters,
     provenance: ANNOTATION_PROVENANCE,
+    ...cropOf(built.region, inputs),
   };
+}
+
+/** `destination` is required: `"local"` only for a model positively on this computer, `"cloud"` for anything else. */
+function readDestination(value: unknown): AnnotationImageDestination {
+  if (value === undefined || value === null) throw new InputError("destination is required.");
+  if (typeof value !== "string" || !ANNOTATION_IMAGE_DESTINATIONS.includes(value as AnnotationImageDestination)) {
+    throw new InputError(`destination must be one of: ${ANNOTATION_IMAGE_DESTINATIONS.join(", ")}.`);
+  }
+  return value as AnnotationImageDestination;
+}
+
+/** A required yes-or-no flag; only a JSON boolean is accepted, and only `true` counts as a yes in the policy. */
+function readFlag(body: Input, key: "modelSupportsVision" | "userConfirmedCrop"): boolean {
+  const value = body[key];
+  if (value === undefined || value === null) throw new InputError(`${key} is required.`);
+  if (typeof value !== "boolean") throw new InputError(`${key} must be a boolean.`);
+  return value;
+}
+
+/**
+ * Decides whether the cropped picture of an annotation may be sent (`POST /api/annotations/image-policy`).
+ *
+ * The annotation is read and built exactly as the context route does; the decision is the pure, fail-closed
+ * `decideAnnotationImageSend` with the request's `destination`, `modelSupportsVision` and `userConfirmedCrop`, and
+ * the workspace's own `privacy.homeLocalOnly`, `privacy.privateMode` and `privacy.privateLocalOnly` read from One DB
+ * now, and `offline` from this computer's network addresses (the shared `taskRoutingEnvironmentOf` reading: proven
+ * only when there is no address at all, unknown is not offline). When `imageSize` is given, the answer also says
+ * where the region is cut and, under `maxEdge`, how big the crop is sent.
+ *
+ * Answers only `{ allowed, reason, summary?, cropRect?, fitSize? }`: the context, the OCR text, the question and the
+ * window title are not returned (only the summary's `textLength` and `regionAreaRatio` numbers), never logged,
+ * never stored and never sent.
+ */
+export function annotationImagePolicy({ ctx, body }: PolicyCall): AnnotationImagePolicyAnswer {
+  if (!Object.hasOwn(body, "annotation")) throw new InputError("annotation is required.");
+  const annotation = readAnnotation(body.annotation);
+  const destination = readDestination(body.destination);
+  const modelSupportsVision = readFlag(body, "modelSupportsVision");
+  const userConfirmedCrop = readFlag(body, "userConfirmedCrop");
+  const inputs = readCropInputs(body);
+  const built = buildAnnotationContext(annotation);
+  const { privacy } = getSettings(ctx.db);
+  const offline = taskRoutingEnvironmentOf(ctx.db).offline === true;
+  const decision: AnnotationImageSendDecision = decideAnnotationImageSend({
+    context: built,
+    destination,
+    modelSupportsVision,
+    userConfirmedCrop,
+    homeLocalOnly: privacy.homeLocalOnly === true,
+    privateMode: privacy.privateMode === true,
+    privateLocalOnly: privacy.privateLocalOnly === true,
+    offline,
+  });
+  return { ...decision, ...cropOf(built.region, inputs) };
 }

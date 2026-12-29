@@ -60,7 +60,7 @@ import {
 } from "./validate.js";
 import { changeSafeMode, clearRecoveryLog, readRecovery } from "./recoveryRoutes.js";
 import { liveActivity } from "./activity.js";
-import { annotationContext } from "./annotationRoutes.js";
+import { annotationContext, annotationImagePolicy } from "./annotationRoutes.js";
 
 export interface SolumContext {
   workspaceDir: string;
@@ -2160,6 +2160,8 @@ const ROUTES: Route[] = [
   route("GET", "/api/timeline/lines", ({ ctx, query }) => timelineLines(ctx, query)),
   // Screen-region annotation context (#520, Slice 2): reads an annotation strictly and builds the injection-safe prompt.
   route("POST", "/api/annotations/context", annotationContext),
+  // Screen-region annotation picture policy (#520, Slice 4b): the fail-closed decision whether the crop may be sent.
+  route("POST", "/api/annotations/image-policy", annotationImagePolicy),
   route("GET", "/api/searches", ({ ctx }) => ({ searches: new RecordSearch(ctx.db).history() })),
   route("DELETE", "/api/searches", ({ ctx }) => ({ forgotten: new RecordSearch(ctx.db).forget() })),
   route("GET", "/api/searches/:id", ({ ctx, params }) => found(new RecordSearch(ctx.db).reopen(params[0]!), "Search")),
