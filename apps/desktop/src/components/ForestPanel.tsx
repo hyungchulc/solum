@@ -1,5 +1,5 @@
 import { useEffect, useId, useState } from 'react'
-import { type ForestAnswers, type ForestPreview, type ForestReport, type ForestStatus } from '../api'
+import { type ForestAnswers, type ForestPreview, type ForestReport, type ForestStatus, type KeeperPreview } from '../api'
 import { useApi } from '../workspace'
 import { useI18n, type MessageKey } from '../i18n'
 import { errorText } from '../i18n/said'
@@ -34,8 +34,9 @@ function Setup({from,done,cancel}:{from?:ForestStatus['agent']; done:(status:For
     <Question<ForestAnswers['conversations']> question="Which chats of Solum come into the forest?" why="Both what you write and the answers. A chat that is kept to models on this computer never does. What came in stays there, also when you delete the chat." value={conversations} disabled={!!busy}
       options={[['all','All, from now on'],['asked','Only those that I mark in the list of chats'],['none','None']]} change={conversations=>change({conversations,earlier:undefined})}/>
     {conversations && conversations!=='none' && <Question question="Do chats from before now come in, too?" why="You had them without a forest in mind." value={earlier} disabled={!!busy} options={[[true,'Yes'],[false,'No']]} change={earlier=>change({earlier})}/>}
-    <Question<ForestAnswers['keeper']> question="Who keeps the forest growing?" why="The keeper writes the daily record and files it, every day and with your model budget. Solum cannot do that yet." value={keeper} disabled={!!busy}
+    <Question<ForestAnswers['keeper']> question="Who keeps the forest growing?" why="The keeper writes the daily record and files it, every day and with your model budget. You can let Solum do that once it is set up there." value={keeper} disabled={!!busy}
       options={[['other','Another agent'],['nobody','Nobody yet']]} change={keeper=>change({keeper})}/>
+    {from?.keeper==='this' && <p className="muted">{t('Solum keeps it now. With either answer it stops doing that, and after this you can let it begin again.')}</p>}
     <label className="block space-y-1"><span>{t('Time zone of a new forest')}</span><input className="field" value={timezone} disabled={!!busy} spellCheck={false} onChange={e=>change({timezone:e.target.value})}/></label>
     <div className="actions">{cancel && <button type="button" className="btn" disabled={!!busy} onClick={cancel}>{t('Cancel')}</button>}
       <button className="btn" disabled={!!busy||!answers}>{t(busy==='look'?'Looking…':'Show what would be written')}</button></div>
@@ -58,6 +59,30 @@ const STATES:Record<ForestReport['checks'][number]['state'],[MessageKey,'success
 
 const COMING:Record<ForestAnswers['conversations'],MessageKey> = {all:'All chats come in.',asked:'The chats that you mark come in.',none:'No chats come in.'}
 
+/** Solum becomes the one who keeps the forest only by a yes to exactly what is shown, and takes that over from somebody else only by a second one. */
+function Keeper({status,change}:{status:ForestStatus; change:(status:ForestStatus)=>void}) {
+  const api = useApi(), {t} = useI18n(), {keeper} = status
+  const [shown,setShown] = useState<KeeperPreview>(), [taking,setTaking] = useState(false)
+  const {busy,error,run} = useAction()
+  const from = shown?.from
+  return <section className="space-y-2" aria-label={t('Who keeps the forest')}>
+    <p>{keeper?.self ? t('Solum keeps this forest. Which passes run, and with which model, is in the Scheduler, in the steps of the nightly run. None runs before you add it there.')
+      : keeper ? t('{name} keeps this forest: it writes the daily record and files it.',{name:keeper.name}) : t('Nobody keeps this forest: no daily record is written, and nothing is filed.')}</p>
+    {!keeper?.self && !shown && <div className="actions"><button className="btn" disabled={!!busy} onClick={()=>void run('look',async()=>{ setTaking(false); setShown((await api.previewKeeper()).preview) })}>{t(busy==='look'?'Looking…':'Let Solum keep it')}</button></div>}
+    {shown && <div role="group" aria-label={t('Let Solum keep it')} className="card space-y-2">
+      <h3>{t('This is written into the forest:')}</h3>
+      <ul className="list-disc pl-5">{shown.changes.map(line=><li key={line} className="break-words">{line}</li>)}</ul>
+      <p className="muted">{t('No model runs because of this. You choose that for each pass, in the Scheduler.')}</p>
+      {from && <><p className="warning rounded-lg p-3">{t('{name} keeps this forest now, and only one agent may. Solum changes its answer in the forest, but cannot switch off what {name} has scheduled for itself. Do that there, or both will write.',{name:from.name})}
+        {from.when && ' '+t('It said that it runs: {when}',{when:from.when})}</p>
+        <label className="flex items-center gap-2"><input type="checkbox" checked={taking} disabled={!!busy} onChange={e=>setTaking(e.target.checked)}/>{t('Yes, Solum takes this over from {name}.',{name:from.name})}</label></>}
+      <div className="actions"><button className="btn" disabled={!!busy} onClick={()=>setShown(undefined)}>{t('Cancel')}</button>
+        <button className="btn primary" disabled={!!busy||(!!from&&!taking)} onClick={()=>void run('keep',async()=>{ setShown(undefined); change(await api.keepForest(shown.digest,from?.id)) })}>{t('Let Solum keep it')}</button></div>
+    </div>}
+    {error && <p role="alert">{error}</p>}
+  </section>
+}
+
 function Agent({status,change,edit}:{status:ForestStatus; change:(status:ForestStatus)=>void; edit:()=>void}) {
   const api = useApi(), {t,locale} = useI18n(), agent = status.agent!
   const [report,setReport] = useState<ForestReport>(), [leaving,setLeaving] = useState(false)
@@ -73,6 +98,7 @@ function Agent({status,change,edit}:{status:ForestStatus; change:(status:ForestS
       <button className="btn" disabled={!!busy} onClick={edit}>{t('Change my answers')}</button>
       <button className="btn" disabled={!!busy} onClick={()=>setLeaving(true)}>{t('Bring in nothing more')}</button>
     </div>
+    <Keeper status={status} change={change}/>
     {leaving && <div role="group" aria-label={t('Bring in nothing more')} className="space-y-2"><p>{t('Solum is no agent there any more, and reads only what everybody may see. What came in stays in the forest.')}</p>
       <div className="actions"><button className="btn" disabled={!!busy} onClick={()=>setLeaving(false)}>{t('Cancel')}</button>
         <button className="btn danger" disabled={!!busy} onClick={()=>void run('leave',async()=>change(await api.leaveForest()))}>{t('Stop')}</button></div></div>}
@@ -97,7 +123,9 @@ function Forest({refresh}:{refresh:()=>Promise<void>|void}) {
   const change = (status:ForestStatus) => { setStatus(status); setEditing(false); void refresh() }
   if (!status) return error ? <p role="alert">{error}</p> : <p className="muted">{t('Loading…')}</p>
   return <div className="space-y-4">
-    <p className="muted">{t('A Memory Forest is a folder of plain pages that all your agents share. Its own program, forest, decides where each thing belongs, and Solum changes nothing there by itself.')}</p>
+    <p className="muted">{t('A Memory Forest is a folder of plain pages that all your agents share. Its own program, forest, decides where each thing belongs, and Solum changes nothing there that you have not allowed.')}</p>
+    {status.unfinished && <p className="warning rounded-lg p-3">{t('A pass was cut off while its pages were put into the forest, and they could not go back yet: {folder}. Solum tries that again when it starts and before the next pass.',{folder:status.unfinished})}</p>}
+    {status.kept && <p className="warning rounded-lg p-3 break-words">{t('Somebody else has changed pages while Solum put a pass into the forest or took it back. What is in no page of it any more is in this folder: {folder}. Look through it, take what you need, and delete it when you are done.',{folder:status.kept})}</p>}
     {!status.version ? <><p>{t('Solum does not find the forest program. Install it in a terminal, then start Solum again.')}</p><CopyText text={INSTALL}/></>
       : status.agent && !editing ? <Agent key={status.agent.dir} status={status} change={change} edit={()=>setEditing(true)}/>
       : <Setup from={status.agent} done={change} cancel={editing?()=>setEditing(false):undefined}/>}

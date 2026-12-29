@@ -156,6 +156,11 @@ export interface MemorySearchHit {
   /** What each part of the search says, from 0 to 1. Only parts that were used are here. */
   scores?: MemoryHitScores;
   system: MemorySystemKind;
+  /**
+   * Who wrote it: agents by the name that they gave, or `THE_USER`. `NOBODY` stands for lines that nobody is known to have written.
+   * Missing when the memory cannot tell.
+   */
+  authors?: string[];
 }
 
 export interface MemoryHitScores {
@@ -174,6 +179,11 @@ export interface MemoryTimelineEntry {
   title: string;
   layer: MemoryLayer;
   excerpt: string;
+  /**
+   * Who wrote it: agents by the name that they gave, or `THE_USER`. `NOBODY` stands for lines that nobody is known to have written.
+   * Missing when the memory cannot tell.
+   */
+  authors?: string[];
 }
 
 export interface MemoryProposal {
@@ -185,6 +195,9 @@ export interface MemoryProposal {
   mode: "append" | "replace";
   baseRevision: string;
   authorModel: string;
+  /** What the agent calls itself, and its session. */
+  agent?: string;
+  session?: string;
   provenance: ProvenanceTag;
   evidenceRefs: string[];
   status: "pending" | "committed" | "rejected";
@@ -236,6 +249,8 @@ export interface MemoryAdapter {
   read(relPath: string, lineStart?: number, lineEnd?: number): Promise<{ path: string; content: string; totalLines: number; revision: string }>;
   /** Oldest first, and `limit` keeps the oldest. With `newest` it is the other way round. A call with an aborted `signal` ends early. */
   timeline(options?: { since?: string; until?: string; subject?: string; limit?: number; newest?: boolean; signal?: AbortSignal;
+    /** Only entries by this one. The authors in `onAuthors` are those of all entries that were looked at, before this. */
+    author?: string; onAuthors?: (authors: string[]) => void;
     /** Called when entries between the days asked for can be missing for another reason than `limit`. */
     onIncomplete?: () => void }): Promise<MemoryTimelineEntry[]>;
   proposeWrite(input: {
@@ -245,6 +260,8 @@ export interface MemoryAdapter {
     mode?: "append" | "replace";
     baseRevision: string;
     authorModel: string;
+    agent?: string;
+    session?: string;
     provenance: ProvenanceTag;
     evidenceRefs: string[];
     /**
@@ -319,6 +336,10 @@ export interface ModelProviderInfo {
   command?: string;
   model?: string;
   note: string;
+  /** How long it can be told to think. Missing for one that has no such choice. */
+  efforts?: readonly Effort[];
+  /** Whether Solum can tell the program which of its models to use. */
+  takesModel?: boolean;
 }
 
 export interface ChannelAdapterInfo {
@@ -399,11 +420,26 @@ export type TextSize = "default" | "large" | "larger";
 /** "system" follows the computer's Reduce Motion setting, "on" always leaves animations out, "off" keeps them. */
 export type ReducedMotionPreference = "system" | "on" | "off";
 export type LanguagePreference = "system" | Language;
-export type ModelRoutingMode = "auto" | "manual";
+/** Auto picks by the kind of message and how hard it is. Quota picks by what is left of each subscription. Both can be on. */
+export type ModelRoutingMode = "manual" | "auto" | "quota" | "auto_quota";
 export type OpenAiAuthMode = "codex-cli" | "chatgpt-oauth";
-/** "auto" leaves it to the provider. */
-export type ReasoningEffort = "auto" | "low" | "medium" | "high";
+/** How long to think, from the least to the most. Each provider has some of them. */
+export type Effort = "low" | "medium" | "high" | "xhigh" | "max";
+/** "auto" leaves it to the provider, or to Auto when that goes by how hard a message is. */
+export type ReasoningEffort = "auto" | Effort;
 export type TaskCategory = "chat" | "coding" | "analysis" | "quick_lookup" | "local_private";
+/** What a model can be chosen for: the main one for conversation ("chat"), and the others. */
+export type ModelRole = TaskCategory | "summary" | "writing";
+/** How strong a model of one provider is, next to its others. */
+export type Tier = "light" | "standard" | "top";
+export interface RoleSettings {
+  /** Empty follows the general choice. */
+  effort: "" | ReasoningEffort;
+  /** Auto picks nothing weaker and nothing stronger for this role. */
+  min: Tier; max: Tier;
+  /** The models for this role, best first. Empty follows the general order. */
+  order: string[];
+}
 /** With "strict", agents can only read and propose memory. */
 export type GateStrictness = "strict" | "standard";
 export type SettingsSection = "general" | "appearance" | "models" | "memory" | "connections" | "scheduler" | "privacy" | "usage" | "advanced";
@@ -446,14 +482,28 @@ export interface SolumSettings {
   models: {
     routingMode: ModelRoutingMode; defaultProvider: string; openaiAuthMode: OpenAiAuthMode;
     reasoningEffort: ReasoningEffort; providerPriority: string[];
-    taskOverrides: Record<TaskCategory, string>; monthlyBudgetUsd: number; autoFallbackOnRateLimit: boolean;
+    /** The model that the user picked for a role. Empty leaves it to Auto or Quota. */
+    taskOverrides: Record<ModelRole, string>; monthlyBudgetUsd: number; autoFallbackOnRateLimit: boolean;
     /** What becomes of a chat message when the service of its model is not reached: say so, send it later, or ask a model on this computer. */
     whenOffline: "tell" | "wait" | "local";
+    roles: Record<ModelRole, RoleSettings>;
+    /** Auto picks the strength of the model and how long it thinks by how hard a message is. Off, it goes by the order alone. */
+    autoDifficulty: boolean;
+    /** The program's own names of its models, by provider and strength. One without a name is the program's own choice. */
+    tierModels: Record<string, Partial<Record<Tier, string>>>;
+    /** What Quota leaves of each limit until a day before it resets, in percent by provider. DEFAULT_RESERVE where none is given. */
+    reserves: Record<string, number>;
+    /** Quota takes turns, instead of using first what would expire first. */
+    quotaTurns: boolean;
     /**
      * Where Auto stops asking a model in a budget period, in tokens in and out by model id. It is Solum's own count of finished
      * requests and no hard cap. A model without one has no limit.
      */
     tokenLimits: Record<string, number>;
+    /** The same for a day, from midnight to midnight. */
+    dailyTokenLimits: Record<string, number>;
+    /** The same for all models together, except those in Ollama. 0 is no limit. */
+    tokenCapDay: number; tokenCapMonth: number;
     /** A notice when a program reports that this much of one of its limits is used, once for each window. */
     limitWarnings: boolean; limitWarningPct: number;
   };
@@ -506,6 +556,8 @@ export interface SolumSettings {
   advanced: {
     /** Captures older than this are removed every night. 0 keeps them all. */
     dataRetentionDays: number;
+    /** Pictures of captures older than this are made half the size every night. 0 keeps them as they are. */
+    shrinkCapturePicturesDays: number;
     /** The sound of meetings older than this is removed every night, and their text stays. 0 keeps it all. */
     soundRetentionDays: number;
     /** Records that have been in the trash for longer are removed for good every night. 0 keeps them all. */

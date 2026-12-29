@@ -394,13 +394,18 @@ describe("what this list goes by", () => {
       "packages/core/src/extensions/configFile.ts",
       // Writes the skill files into the skill folders of the CLIs, only after a preview the user saw.
       "packages/core/src/extensions/skillFolders.ts", "packages/core/src/meetings/recordings.ts",
-      "packages/core/src/memory/checkPlugin.ts", "packages/core/src/memory/forestAgent.ts", "packages/core/src/memory/memoryForest.ts", "packages/core/src/memory/memoryHub.ts", "packages/core/src/models/providers.ts",
+      "packages/core/src/memory/checkPlugin.ts", "packages/core/src/memory/forestAgent.ts",
+      // A pass of a Memory Forest writes only into the copy in the workspace that it puts into the forest or throws away, and keeps what would have been lost there.
+      "packages/core/src/memory/forestCopy.ts", "packages/core/src/memory/forestLock.ts", "packages/core/src/memory/forestPasses.ts", "packages/core/src/memory/forestTools.ts", "packages/core/src/memory/memoryForest.ts", "packages/core/src/memory/memoryHub.ts", "packages/core/src/models/providers.ts",
       // Writes the recovery log and safe mode file in the workspace.
       "packages/core/src/recovery/recovery.ts",
       "packages/core/src/reprise/repriseFiles.ts", "packages/core/src/reprise/repriseMigration.ts", "packages/core/src/reprise/repriseVault.ts", "packages/core/src/reprise/staging.ts", "packages/core/src/scheduler/jobLock.ts",
       "packages/core/src/scheduler/scheduler.ts", "packages/core/src/security/credentials.ts", "packages/core/src/security/keychain.ts",
       // Writes the keyring index in the workspace; the secrets themselves stay in the system keyring.
-      "packages/core/src/security/secretService.ts", "packages/core/src/transfer/exportAll.ts", "packages/core/src/transfer/exportNotes.ts", "packages/core/src/transfer/exportOutput.ts",
+      "packages/core/src/security/secretService.ts",
+      // Writes old capture pictures half the size inside the workspace uploads/ folder, with a private .shrink- temporary folder there (#135).
+      "packages/core/src/timeline/pictureStorage.ts",
+      "packages/core/src/transfer/exportAll.ts", "packages/core/src/transfer/exportNotes.ts", "packages/core/src/transfer/exportOutput.ts",
       "packages/daemon/src/app.ts", "packages/daemon/src/daemonOwnership.ts",
     ]);
     // Every temporary folder has a name that `findPlaces` looks for.
@@ -409,7 +414,7 @@ describe("what this list goes by", () => {
     expect(sources.filter((path) => /import (?:\* as )?\w+ from "(?:node:)?fs|import\("(?:node:)?fs/.test(read(path)))).toEqual([]);
     expect(sources.filter((path) => /homedir\b/.test(read(path)))).toEqual(["packages/core/src/adapters/mcpSession.ts", "packages/core/src/db/workspaceFilesystem.ts", "packages/core/src/removal/places.ts", "packages/daemon/src/app.ts", "packages/daemon/src/doctor.ts", "packages/daemon/src/server.ts"]);
     expect(sources.filter((path) => /\bspawn\w*\(|\bexec(?:File)?(?:Sync)?\(["'`a-z]/.test(read(path)) && /node:child_process/.test(read(path)))).toEqual([
-      "packages/core/src/adapters/mcpSession.ts", "packages/core/src/adapters/tunnels.ts", "packages/core/src/appPlugins/process.ts", "packages/core/src/benchmarks/answerAdapter.ts", "packages/core/src/db/workspaceFilesystem.ts", "packages/core/src/extensions/clis.ts", "packages/core/src/memory/agentForest.ts", "packages/core/src/memory/forestAgent.ts", "packages/core/src/models/providers.ts", "packages/core/src/security/keychain.ts", "packages/core/src/security/secretService.ts",
+      "packages/core/src/adapters/mcpSession.ts", "packages/core/src/adapters/tunnels.ts", "packages/core/src/appPlugins/process.ts", "packages/core/src/benchmarks/answerAdapter.ts", "packages/core/src/db/workspaceFilesystem.ts", "packages/core/src/extensions/clis.ts", "packages/core/src/memory/agentForest.ts", "packages/core/src/memory/forestAgent.ts", "packages/core/src/memory/forestLock.ts", "packages/core/src/memory/forestPasses.ts", "packages/core/src/memory/forestTools.ts", "packages/core/src/models/providers.ts", "packages/core/src/security/keychain.ts", "packages/core/src/security/secretService.ts", "packages/core/src/timeline/pictureStorage.ts",
     ]);
     // The keychain has its own line in the list.
     // clis.ts names the CLIs' own settings files for extensions; privacySummary.ts only has a text key called provider.codex.
@@ -420,12 +425,33 @@ describe("what this list goes by", () => {
 
   it("holds for the shell of the app", () => {
     const cargo = read("apps/desktop/src-tauri/Cargo.toml"), native = files(join(root, "apps/desktop/src-tauri/src")), shell = native.map((path) => readFileSync(path, "utf8")).join("\n");
-    // sha2 hashes the token that authenticates the packaged daemon connection (managed_daemon.rs); it writes and starts nothing.
-    expect([...cargo.slice(cargo.indexOf("[dependencies]")).matchAll(/^([\w-]+) = /gm)].map((found) => found[1])).toEqual(["tauri", "tauri-plugin-notification", "serde", "serde_json", "global-hotkey", "solum-managed-launch", "sha2"]);
+    expect([...cargo.slice(cargo.indexOf("[dependencies]")).matchAll(/^([\w-]+) = /gm)].map((found) => found[1])).toEqual([
+      "tauri", "tauri-plugin-notification", "serde", "serde_json", "global-hotkey", "solum-managed-launch",
+      // libc reads the effective account name only (getpwuid_r/geteuid); sha2/hmac prove a fresh, in-memory launch secret.
+      "libc", "sha2", "hmac",
+      // The remaining crates buffer/parse messages, drive one direct HTTP/1 loopback stream, bound its lifetime, or parse a URL.
+      // No disk cache, credential store, persistent service, external connection or new removal location is used by these calls.
+      "bytes", "http-body-util", "hyper", "hyper-util", "tokio", "futures-util", "url",
+    ]);
+    // Tray icon/image decoding are in-process UI only. The bundled icon bytes are compile-time assets,
+    // not writable removal locations. Keep the exact added Tauri features visible in this audit.
+    expect(cargo.match(/^tauri = \{ version = "2", features = \[(.*?)\] \}$/m)?.[1])
+      .toBe('"tray-icon", "image-png"');
     // A shortcut for the whole system is registered for as long as the app runs, and only this file does it. No system keeps one after that.
     expect(native.filter((path) => /global_hotkey/.test(readFileSync(path, "utf8"))).map((path) => basename(path))).toEqual(["native_shortcuts.rs"]);
-    // The native shell writes no file, and plugs in only notifications. It starts the bundled daemon, and no other program (managed_daemon.rs).
-    expect([/\bfs::|\bfs,|File::create/.exec(shell), [...shell.matchAll(/\.plugin\((\w+)/g)].map((found) => found[1])]).toEqual([null, ["tauri_plugin_notification"]]);
+    // Audit every filesystem reference, not just which source file contains it. Production checks metadata/mode for the
+    // bundled runtime and existing workspace. The only writes below are to the test-owned scratch fixture and its cleanup.
+    const fsReferences = /\bfs::(?:[A-Za-z_]\w*|\{[^}]+\})|\bfs,|File::create/g;
+    expect(native.flatMap((path) => {
+      const references = [...readFileSync(path, "utf8").matchAll(fsReferences)].map(([name]) => name);
+      return references.length ? [[basename(path), references]] : [];
+    })).toEqual([["managed_daemon.rs", [
+      "fs::PermissionsExt", "fs,", "fs::symlink_metadata", "fs::metadata", "fs::symlink_metadata",
+      "fs::{symlink, PermissionsExt}", "fs::create_dir", "fs::remove_dir_all", "fs::create_dir_all", "fs::create_dir_all",
+      "fs::create_dir", "fs::write", "fs::write", "fs::set_permissions", "fs::Permissions", "fs::remove_file",
+    ]]]);
+    // The native shell plugs in only notifications. It starts the bundled daemon, and no other program (managed_daemon.rs).
+    expect([...shell.matchAll(/\.plugin\((\w+)/g)].map((found) => found[1])).toEqual(["tauri_plugin_notification"]);
     expect(native.filter((path) => /\bprocess::|Command::new/.test(readFileSync(path, "utf8"))).map((path) => basename(path))).toEqual(["managed_daemon.rs"]);
   });
 });
