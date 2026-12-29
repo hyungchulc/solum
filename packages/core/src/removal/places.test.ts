@@ -420,6 +420,10 @@ describe("what this list goes by", () => {
       // No disk cache, credential store, persistent service, external connection or new removal location is used by these calls.
       "bytes", "http-body-util", "hyper", "hyper-util", "tokio", "futures-util", "url",
     ]);
+    // Tray icon/image decoding are in-process UI only. The bundled icon bytes are compile-time assets,
+    // not writable removal locations. Keep the exact added Tauri features visible in this audit.
+    expect(cargo.match(/^tauri = \{ version = "2", features = \[(.*?)\] \}$/m)?.[1])
+      .toBe('"tray-icon", "image-png"');
     // A shortcut for the whole system is registered for as long as the app runs, and only this file does it. No system keeps one after that.
     expect(native.filter((path) => /global_hotkey/.test(readFileSync(path, "utf8"))).map((path) => basename(path))).toEqual(["native_shortcuts.rs"]);
     // Audit every filesystem reference, not just which source file contains it. Production checks metadata/mode for the

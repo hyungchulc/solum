@@ -6,6 +6,8 @@ mod managed_transport;
 mod native_shortcuts;
 #[cfg(target_os = "macos")]
 mod native_timeline;
+#[cfg(desktop)]
+mod tray;
 use serde::Serialize;
 #[cfg(target_os = "macos")]
 use tauri::Manager;
@@ -115,6 +117,9 @@ pub fn run() {
             native_shortcuts::setup(app)?;
             #[cfg(target_os = "macos")]
             managed_daemon::start_for_app(app);
+            if let Err(error) = tray::setup(app) {
+                eprintln!("Tray icon could not start: {error}");
+            }
             Ok(())
         })
         .on_window_event(native_shortcuts::on_window_event);
@@ -145,15 +150,23 @@ pub fn run() {
             #[cfg(target_os = "macos")]
             native_timeline::open_timeline_overlay,
             #[cfg(target_os = "macos")]
-            native_timeline::close_timeline_overlay
+            native_timeline::close_timeline_overlay,
+            #[cfg(desktop)]
+            tray::set_tray_labels
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
-        .run(|_app, _event| {
+        .run(|app, event| {
             #[cfg(target_os = "macos")]
-            if matches!(_event, tauri::RunEvent::Exit) {
+            if matches!(event, tauri::RunEvent::Reopen { .. }) {
+                tray::show_main(app);
+            }
+            if matches!(event, tauri::RunEvent::Exit) {
+                #[cfg(desktop)]
+                tray::shutdown(app);
+                #[cfg(target_os = "macos")]
                 // ExitRequested may be cancelled; close admission only at final exit.
-                if let Some(host) = _app.try_state::<managed_daemon::ManagedDaemonHost>() {
+                if let Some(host) = app.try_state::<managed_daemon::ManagedDaemonHost>() {
                     if let Some(Err(error)) = host.close() {
                         // Sanitized enum; child logs, arguments and paths are never printed.
                         eprintln!("Managed daemon shutdown did not complete: {error:?}");

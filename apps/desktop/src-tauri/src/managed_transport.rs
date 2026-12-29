@@ -297,6 +297,46 @@ pub async fn startup_health(connection: Connection) -> Result<(), TransportError
     Ok(())
 }
 
+pub enum TrayRequest {
+    Status,
+    Capture { workspace: String, enabled: bool },
+}
+/// The native tray needs no arbitrary API authority and never reads full workspace data.
+pub async fn tray_request(
+    connection: Connection,
+    endpoint: TrayRequest,
+) -> Result<Reply, TransportError> {
+    let request = match endpoint {
+        TrayRequest::Status => Request::builder()
+            .method("GET")
+            .uri("/api/tray-status")
+            .body(Full::new(Bytes::new())),
+        TrayRequest::Capture { workspace, enabled } => {
+            if !valid_workspace(&workspace) {
+                return Err(TransportError::InvalidRequest);
+            }
+            Request::builder()
+                .method("POST")
+                .uri("/api/reprise/toggle")
+                .header("X-Solum-Workspace", workspace)
+                .header("X-Solum-Request", "1")
+                .header(CONTENT_TYPE, "application/json")
+                .body(Full::new(Bytes::from(if enabled {
+                    r#"{"enabled":true}"#
+                } else {
+                    r#"{"enabled":false}"#
+                })))
+        }
+    }
+    .map_err(|_| TransportError::InvalidRequest)?;
+    timeout(
+        Duration::from_secs(4),
+        exchange(connection, request, 32 * 1024),
+    )
+    .await
+    .map_err(|_| TransportError::TimedOut)?
+}
+
 pub async fn request(connection: Connection, input: ApiRequest) -> Result<Reply, TransportError> {
     if !valid_api_path(&input.path)
         || !matches!(
@@ -554,6 +594,55 @@ mod tests {
             );
             worker.join().unwrap();
         }
+    }
+    #[test]
+    fn tray_capture_uses_owned_scope_and_explicit_intent_on_proved_stream() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let connection = mock_connection(&listener);
+        let token = connection.token.clone();
+        let worker = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(3)))
+                .unwrap();
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let (first, empty) = read_message(&mut reader);
+            assert!(header(&first, TOKEN).is_none() && empty.is_empty());
+            let mut mac = Hmac::<Sha256>::new_from_slice(token.as_str().as_bytes()).unwrap();
+            mac.update(PROOF_DOMAIN);
+            mac.update(header(&first, NONCE).unwrap().as_bytes());
+            let proof = mac
+                .finalize()
+                .into_bytes()
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect::<String>();
+            write!(
+                stream,
+                "HTTP/1.1 204 No Content\r\nX-Solum-Managed-Proof: {proof}\r\n\r\n"
+            )
+            .unwrap();
+            let (next, body) = read_message(&mut reader);
+            assert!(next.starts_with("POST /api/reprise/toggle HTTP/1.1"));
+            assert_eq!(header(&next, TOKEN), Some(token.as_str()));
+            assert_eq!(header(&next, "x-solum-workspace"), Some("shown-fixture"));
+            assert_eq!(header(&next, "x-solum-request"), Some("1"));
+            assert_eq!(body, br#"{"enabled":false}"#);
+            stream.write_all(b"HTTP/1.1 409 Conflict\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}").unwrap();
+            listener.set_nonblocking(true).unwrap();
+            thread::sleep(Duration::from_millis(100));
+            assert!(listener.accept().is_err(), "stale capture must not retry");
+        });
+        let reply = tauri::async_runtime::block_on(tray_request(
+            connection,
+            TrayRequest::Capture {
+                workspace: "shown-fixture".into(),
+                enabled: false,
+            },
+        ))
+        .unwrap();
+        assert_eq!(reply.status, 409);
+        worker.join().unwrap();
     }
     #[test]
     fn unrelated_listener_never_receives_token_or_body() {

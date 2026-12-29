@@ -366,8 +366,18 @@ pub fn on_window_event(window: &tauri::Window, event: &tauri::WindowEvent) {
             api.prevent_close();
             let _ = hide(window.app_handle());
         }
-    } else if window.label() == "main" && matches!(event, tauri::WindowEvent::Destroyed) {
-        window.app_handle().exit(0);
+    } else if window.label() == "main" {
+        // With a tray icon, closing the window hides it so the icon stays reachable.
+        if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+            if crate::tray::keeps_running(window.app_handle()) {
+                api.prevent_close();
+                let _ = window.hide();
+            }
+        } else if matches!(event, tauri::WindowEvent::Destroyed)
+            && !crate::tray::keeps_running(window.app_handle())
+        {
+            window.app_handle().exit(0);
+        }
     }
 }
 

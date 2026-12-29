@@ -228,6 +228,16 @@ impl ManagedDaemonHost {
             .clone()
             .ok_or("The verified local daemon is unavailable.")
     }
+    /// Fixed native tray routes, using the same verified owned connection as IPC.
+    pub(crate) fn tray_request(&self, endpoint: transport::TrayRequest) -> Option<String> {
+        let connection = self.connection().ok()?;
+        let reply =
+            tauri::async_runtime::block_on(transport::tray_request(connection, endpoint)).ok()?;
+        if reply.status != 200 {
+            return None;
+        }
+        String::from_utf8(reply.body).ok()
+    }
     fn status(&self) -> StatusReply {
         let _ = self.connection();
         let slot = self.slot.lock().unwrap_or_else(|e| e.into_inner());

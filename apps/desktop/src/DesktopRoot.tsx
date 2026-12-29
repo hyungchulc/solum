@@ -4,10 +4,11 @@ import { NativeQuickCaptureWindow } from './components/NativeQuickCaptureWindow'
 import { PackagedConnectionUnavailable } from './components/PackagedConnectionUnavailable'
 import { managedDaemonSnapshot, refreshManagedDaemon, resetManagedDaemon, usesManagedDaemon, watchManagedDaemon } from './daemonConnection'
 import { showWorkspace } from './api'
-import { isNativeCaptureWindow } from './nativeQuickCapture'
+import { isNativeCaptureWindow,isNativeQuickCapture } from './nativeQuickCapture'
 import { isNativeTimelineWindow,nativeTimelineWindow } from './nativeTimelineWindow'
 import { NativeTimelineWindow } from './components/NativeTimelineWindow'
 import { useI18n } from './i18n'
+import { publishTrayLabels,trayLabels } from './nativeTray' 
 
 function WorkspaceRoot() {return isNativeTimelineWindow()?<NativeTimelineWindow/>:isNativeCaptureWindow() ? <NativeQuickCaptureWindow/> : <App/>}
 function TimelinePending({starting}:{starting:boolean}) {
@@ -32,4 +33,11 @@ function ManagedRoot() {
   // Only the verified native host's current state can open either window.
   return status.state==='ready'?<WorkspaceRoot/>:isNativeTimelineWindow()?<TimelinePending starting={status.state==='starting'}/>:<PackagedConnectionUnavailable starting={status.state==='starting'} retry={()=>void refreshManagedDaemon()}/>
 }
-export function DesktopRoot() {return usesManagedDaemon()?<ManagedRoot/>:<WorkspaceRoot/>}
+export function DesktopRoot() {
+  const {t,locale}=useI18n()
+  useEffect(()=>{
+    if (!isNativeQuickCapture() || isNativeCaptureWindow() || isNativeTimelineWindow()) return
+    void publishTrayLabels(trayLabels(key=>t(key))).catch(()=>{})
+  },[locale,t])
+  return usesManagedDaemon()?<ManagedRoot/>:<WorkspaceRoot/>
+}
