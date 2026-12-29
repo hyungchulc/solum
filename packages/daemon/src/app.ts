@@ -8,7 +8,7 @@ import {
   Extensions, EXTENSION_TARGETS, OFFICIAL_PLACES, ServerSources, SourceError, type CliPlace,
   AddedEntries, GITHUB, SKILL_FOLDERS, Skills, SkillSources,
   applyRestore, assertNoExchange, cancelRestore, clearBackupLeftovers, CONNECTED_DIRS_KEY, createBackup, encryptBackups, encryptionId, listBackups, PLUGIN_DIRS_KEY, clearStaging, prepareRestore, restoreStatus, stopEncryptingBackups, verifyBackup,
-  FOREST_CHOICES, superseded, AgentInbox, checkTunnels, INBOX_KINDS, publicAddress, ForestAgent, ForestError, ForestPasses, McpError, McpServers, MCP_TOOL_MODES, ToolRun, type AssistantReply, type ToolStep, answerChat, answerChatFromWeb, answerFromRecords, CAPTION_LIMITS, CONTEXT_LINES, assertExecutionAllowed, AUTO_MODEL, budgetStatus, defaultModelOf, EFFORTS, quotaOrder, type Effort, CaptureStorage, ChannelError, ChannelRuntime, checkMcpServer,
+  FOREST_CHOICES, superseded, AgentInbox, checkTunnels, INBOX_KINDS, publicAddress, deviceAddress, Devices, ForestAgent, ForestError, ForestPasses, McpError, McpServers, MCP_TOOL_MODES, ToolRun, type AssistantReply, type ToolStep, answerChat, answerChatFromWeb, answerFromRecords, CAPTION_LIMITS, CONTEXT_LINES, assertExecutionAllowed, AUTO_MODEL, budgetStatus, defaultModelOf, EFFORTS, quotaOrder, type Effort, CaptureStorage, ChannelError, ChannelRuntime, checkMcpServer,
   ChatQueue, checkSignIn, refreshQuotaStatus, chosenNow, Conversations, detectOnboardingConnections, LiveBoard, homePolicy, requireHomePolicy, type HomePolicy,
   agentEndpoint, BRIDGE_PORT, bridgeCommand, detectAvailableModels, embedOnDevice, evaluateExecutionGate, generateGrokBotMcpConfig, getDefaultAgentServices,
   getDefaultChannelAdapters, getSettings, Harness, inEnglish, isDashboardRequest, LimitLog, isDay, isPluginKind, LANGUAGES, LOCAL_MODEL, mediaType, MemoryHub, migrateRepriseExport, MODEL_TASKS,
@@ -22,7 +22,7 @@ import {
   type UpdateRecordInput,
 } from "@solum/core";
 import { handleMcpRequest, mcpHttpStatus, mcpParseError } from "./mcp.js";
-import type { WorkspaceFilesystem } from "@solum/core";
+import { SCRUB_WAITS, type WorkspaceFilesystem } from "@solum/core";
 import { diagnose } from "./doctor.js";
 import { forgetSyncDevice, lookAtSync, settleSyncConflict, startSyncing, stopSyncing, syncNow, syncStatus } from "./sync.js";
 import { checkWorkspaceFilesystem, type WorkspaceFilesystemState } from "./workspaceFilesystemStatus.js";
@@ -34,6 +34,7 @@ import { checkAndRecoverDatabase, readBackupFolder, recoveryJournalFingerprint, 
 import { HttpError, refuse } from "./refuse.js";
 import { allowManagedHttp, type ManagedHttpVerifier } from "./managedLaunch.js";
 import { answerHere, queueBehind, sendQueued, unreachedChat, writtenFor } from "./offline.js";
+import { DeviceServer } from "./deviceServer.js";
 import { InboxServer } from "./inboxServer.js";
 import { RepriseImport, type Migrate } from "./repriseImport.js";
 import { DataExport, exportPlan, startExport } from "./dataExport.js";
@@ -83,6 +84,9 @@ export interface SolumContext {
   /** Tasks for agents in the cloud, and the port on which those can ask for them. */
   inbox: AgentInbox;
   inboxServer: InboxServer;
+  /** The user's own phones and other devices. */
+  devices: Devices;
+  deviceServer: DeviceServer;
   /** Programs that add commands and panels to the app. Those that keep the memory are in `memoryHub`. */
   appPlugins: AppPlugins;
   /** The user's own devices, over a folder. Off until they turn it on. */
@@ -199,7 +203,9 @@ export async function createSolumContext(
       }
     }
   }
-  const db = new OneDb({ workspaceDir });
+  // solumd knows when the app waits for something, so solum-mcp leaves a scrub to it for longer than solumd puts one off.
+  const patience = 2 * SCRUB_WAITS.mostMs;
+  const db = new OneDb({ workspaceDir, scrubLater: options.finishRestore ? SCRUB_WAITS : { quietMs: patience, mostMs: patience, againMs: patience } });
   try {
     // One that started just now.
     assertNoExchange(workspaceDir);
@@ -259,12 +265,12 @@ export async function createSolumContext(
     const cliPlace = options.cliPlace ?? (process.env.VITEST ? { home: workspaceDir, env: {} } : { home: os.homedir(), env: process.env });
     const extensions = new Extensions(db, cliPlace, () => ctx.mcpServers);
     const skillSources = new SkillSources(cliPlace.home, { api: process.env.SOLUM_GITHUB_API || GITHUB.api, raw: process.env.SOLUM_GITHUB_RAW || GITHUB.raw });
-    const inbox = new AgentInbox(db), skills = new Skills(db, cliPlace, skillSources, () => extensions.choices());
+    const inbox = new AgentInbox(db), skills = new Skills(db, cliPlace, skillSources, () => extensions.choices()), devices = new Devices(db);
     const ctx: SolumContext = {
       extensions, skills, added: new AddedEntries(extensions, skills),
       serverSources: new ServerSources({ registry: process.env.SOLUM_MCP_REGISTRY || OFFICIAL_PLACES.registry, npm: process.env.SOLUM_NPM_REGISTRY || OFFICIAL_PLACES.npm }),
       appPlugins: new AppPlugins(db),
-      workspaceDir, workspaceKey: workspaceKey(db), db, memoryHub, vectors, scheduler, repriseCapture, repriseImport: new RepriseImport(db), dataExport: new DataExport(db), channels, mcpServers: new McpServers(db), sync: new FolderSync(db, { rules: () => exclusionRules(db) }), toolRuns: new Map(), chatQueue: new ChatQueue(db, (queued, options) => sendQueued(chatPartsOf(ctx), queued, options)), live: new LiveBoard(), liveCalls: new Map(), forest, inbox, inboxServer: new InboxServer(inbox, () => ctx.port, () => getSettings(db).connections.mcpServerEnabled), port, mcpEndpointUrl: endpointUrl(port), workspaceFilesystem, databaseIntegrity: integrity, databaseRecovery: storedRecovery, followSettings,
+      workspaceDir, workspaceKey: workspaceKey(db), db, memoryHub, vectors, scheduler, repriseCapture, repriseImport: new RepriseImport(db), dataExport: new DataExport(db), channels, mcpServers: new McpServers(db), sync: new FolderSync(db, { rules: () => exclusionRules(db) }), toolRuns: new Map(), chatQueue: new ChatQueue(db, (queued, options) => sendQueued(chatPartsOf(ctx), queued, options)), live: new LiveBoard(), liveCalls: new Map(), forest, devices, deviceServer: new DeviceServer(devices, () => ctx.port), inbox, inboxServer: new InboxServer(inbox, () => ctx.port, () => getSettings(db).connections.mcpServerEnabled), port, mcpEndpointUrl: endpointUrl(port), workspaceFilesystem, databaseIntegrity: integrity, databaseRecovery: storedRecovery, followSettings,
       places: () => findPlaces(db, thisComputer(process.argv[1] && path.resolve(process.argv[1]))),
     };
     // What came in last may have been left when solumd stopped.
@@ -309,6 +315,12 @@ function recoveryOnlyContext(workspaceDir: string, port: number, databaseIntegri
       throw new Error("Solum is waiting for your recovery choice; inboxServer is not available.");
     },
   }) as unknown as InboxServer;
+  const deviceServer = new Proxy({}, {
+    get(_target, property) {
+      if (property === "close") return () => Promise.resolve();
+      throw new Error("Solum is waiting for your recovery choice; deviceServer is not available.");
+    },
+  }) as unknown as DeviceServer;
   const mcpServers = new Proxy({}, {
     get(_target, property) {
       if (property === "close") return () => Promise.resolve();
@@ -341,7 +353,7 @@ function recoveryOnlyContext(workspaceDir: string, port: number, databaseIntegri
     memoryHub: unavailable("memoryHub") as MemoryHub, vectors: unavailable("vectors") as VectorIndex, sync: unavailable("sync") as FolderSync,
     scheduler: unavailable("scheduler") as SchedulerEngine, repriseCapture: unavailable("repriseCapture") as RepriseCaptureController,
     repriseImport, channels: unavailable("channels") as ChannelRuntime, toolRuns: new Map(), forest: unavailable("forest") as ForestAgent,
-    inbox: unavailable("inbox") as AgentInbox, inboxServer,
+    inbox: unavailable("inbox") as AgentInbox, inboxServer, devices: unavailable("devices") as Devices, deviceServer,
     extensions: unavailable("extensions") as Extensions, serverSources: unavailable("serverSources") as ServerSources,
     mcpServers,
     dataExport,
@@ -1857,6 +1869,42 @@ async function changeInboxDoor({ ctx, body }: RouteCall) {
   return inboxStatus(ctx);
 }
 
+function deviceStatus({ devices, deviceServer }: SolumContext) {
+  const until = devices.codeUntil();
+  return { door: deviceServer.status(), ...(until && { codeUntil: until }), waiting: devices.waiting(), devices: devices.list() };
+}
+
+async function changeDeviceDoor({ ctx, body }: RouteCall) {
+  const enabled = optBoolean(body, "enabled"), port = optCount(body, "port"), given = optString(body, "address");
+  const change = { ...(enabled !== undefined && { enabled }), ...(port !== undefined && { port }), ...(given !== undefined && { address: deviceAddress(given) }) };
+  authorizeUserAction(ctx, "settings_change", `the door for the user's own devices: ${JSON.stringify(change)}`);
+  await ctx.deviceServer.change(change);
+  return deviceStatus(ctx);
+}
+
+/** The code is in this one answer, and in no log. */
+function newDeviceCode({ ctx }: RouteCall) {
+  authorizeUserAction(ctx, "settings_change", "make a code for pairing a device");
+  const { text } = ctx.devices.newCode();
+  return { code: text, ...deviceStatus(ctx) };
+}
+
+/** A yes to the one that was shown, with the name, the number and the rights that it had. None of them can change while it waits. */
+function allowDevice({ ctx, params }: RouteCall) {
+  const waits = ctx.devices.waiting().find(({ id }) => id === params[0]);
+  if (!waits) throw refuse(409, "This device does not wait any more. Make a new code and try again.");
+  authorizeUserAction(ctx, "settings_change", `let the device ${waits.name} in for: ${waits.may.join(", ")}`);
+  ctx.devices.allow(waits.id);
+  return deviceStatus(ctx);
+}
+
+function endDevice({ ctx, params }: RouteCall) {
+  const { id, name } = found(ctx.devices.get(params[0]!), "Device");
+  authorizeUserAction(ctx, "settings_change", `end the device ${name}`);
+  ctx.deviceServer.end(id);
+  return deviceStatus(ctx);
+}
+
 async function listAppPlugins({ ctx }: RouteCall) {
   return { plugins: await ctx.appPlugins.list(), safeMode: isSafeMode(ctx.workspaceDir) };
 }
@@ -1930,6 +1978,12 @@ const ROUTES: Route[] = [
     agents: ctx.inbox.agents().some(agent => ctx.inbox.tasks(agent.id).tasks.some(task => task.state === "claimed")),
     captureEnabled: getSettings(ctx.db).connections.repriseCaptureEnabled,
   })),
+  route("GET", "/api/devices", ({ ctx }) => deviceStatus(ctx)),
+  route("PATCH", "/api/devices", changeDeviceDoor),
+  route("POST", "/api/devices/code", newDeviceCode),
+  route("POST", "/api/devices/waiting/:id", allowDevice),
+  route("DELETE", "/api/devices/waiting/:id", ({ ctx, params }) => { ctx.devices.refuse(params[0]!); return deviceStatus(ctx); }),
+  route("DELETE", "/api/devices/:id", endDevice),
   route("GET", "/api/inbox", ({ ctx }) => inboxStatus(ctx)),
   route("PATCH", "/api/inbox", changeInboxDoor),
   route("GET", "/api/inbox/tunnels", startsPrograms(async ({ signal }) => ({ tunnels: await checkTunnels({ signal }) }))),
@@ -2194,7 +2248,7 @@ function isLocalHost(host: string | undefined): boolean {
 }
 
 /** Where the user allows something or takes it back. */
-const ALLOWS = /^\/api\/(settings|mcp|inbox|sync|channels|memory|forest|scheduler|reprise)(\/|$)/;
+const ALLOWS = /^\/api\/(settings|mcp|inbox|sync|devices|channels|memory|forest|scheduler|reprise)(\/|$)/;
 
 /** The same local request boundary applies to managed startup and ordinary ready routes. */
 export function isTrustedLocalHttpRequest(req: http.IncomingMessage): boolean {
@@ -2263,6 +2317,9 @@ async function send(res: http.ServerResponse, status: number, body?: unknown) {
   res.end(JSON.stringify(body));
 }
 
+/** What the app shows. These only read, so they answer while the database is compacted. SQLite would hold them all up while one that writes waits. */
+const ONLY_READS = /^\/(health|api\/(bootstrap|activity|tray-status|settings|records|attachments|recording|timeline|dashboards|conversations|memory|usage|scheduler))(\/|$)/;
+
 async function handleMcp(req: http.IncomingMessage, res: http.ServerResponse, ctx: SolumContext) {
   if (req.method !== "POST") {
     res.setHeader("Allow", "POST");
@@ -2278,7 +2335,7 @@ async function handleMcp(req: http.IncomingMessage, res: http.ServerResponse, ct
   }
   // Only a tunnel to here has this port, so this shows that it works, also when agents are switched off.
   if (new URL(`http://${req.headers.host}`).port === String(BRIDGE_PORT) && BRIDGE_PORT !== ctx.port) ctx.bridgeSeenAt = new Date().toISOString();
-  const response = await handleMcpRequest(rpcBody, ctx, "http", req.headers);
+  const response = await ctx.db.writing(() => handleMcpRequest(rpcBody, ctx, "http", req.headers));
   send(res, response === undefined ? 202 : mcpHttpStatus(rpcBody, response, req.headers), response);
 }
 
@@ -2349,15 +2406,16 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, ctx: 
   const query = Object.fromEntries([...url.searchParams].filter(([, value]) => value !== ""));
   const gone = new AbortController();
   res.on("close", () => gone.abort());
-  if (!ctx.recoveryOnly) await ctx.followSettings();
-  let answer: unknown;
-  try {
-    answer = await match.handler({ ctx, params, query, body, signal: gone.signal, asked: req.headers["x-solum-request"] === "1", waiting, home });
-  } finally {
-    // A look at a server can end what was allowed before, and that is not the user's doing.
-    if (req.method !== "GET" && ALLOWS.test(url.pathname)) notePermissions(ctx, url.pathname.endsWith("/refresh") ? "solum" : "user");
-  }
-  await send(res, 200, answer);
+  const answer = async () => {
+    if (!ctx.recoveryOnly) await ctx.followSettings();
+    try {
+      return await match.handler({ ctx, params, query, body, signal: gone.signal, asked: req.headers["x-solum-request"] === "1", waiting, home });
+    } finally {
+      // A look at a server can end what was allowed before, and that is not the user's doing.
+      if (req.method !== "GET" && ALLOWS.test(url.pathname)) notePermissions(ctx, url.pathname.endsWith("/refresh") ? "solum" : "user");
+    }
+  };
+  await send(res, 200, await (ctx.recoveryOnly || req.method === "GET" && ONLY_READS.test(url.pathname) ? answer() : ctx.db.writing(answer)));
 }
 
 export function createSolumServer(ctx: SolumContext, server = http.createServer(), managed?: ManagedHttpVerifier): http.Server {

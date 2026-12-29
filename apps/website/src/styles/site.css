@@ -584,6 +584,21 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .license-rows dt { font-weight: 620; font-size: 15.5px; margin-bottom: 4px; }
 .license-rows dd { margin: 0; color: var(--label-secondary); max-width: 44em; }
 
+/* Comparison table and its sources */
+.doc-table { margin-top: 24px; padding-block: 32px 8px; border-top: 1px solid var(--sep); }
+.doc-table h2 { margin: 0 0 16px; font-size: 17px; font-weight: 620; line-height: 1.4; }
+.doc-table-scroll { overflow-x: auto; }
+.doc-table table { width: 100%; min-width: 760px; border-collapse: collapse; font-size: 15px; line-height: 1.5; }
+.doc-table :is(th, td) { padding: 12px 20px 12px 0; text-align: left; vertical-align: top; border-bottom: 1px solid var(--sep); }
+.doc-table th { font-weight: 620; }
+.doc-table td { color: var(--label-secondary); }
+.doc-table tbody th { width: 17%; }
+.doc-sources { margin: 0 0 14px; padding: 0; list-style: none; columns: 2 220px; font-size: 15px; }
+.doc-sources li { padding-block: 3px; }
+.about-facts { max-width: 44em; margin-inline: auto; }
+.about-facts p { margin: 0 0 14px; color: var(--label-secondary); }
+.about-facts .doc-contact-links { justify-content: center; }
+
 /* Footer */
 .site-footer { border-top: 1px solid var(--sep); padding-block: 32px; }
 .site-footer .wrap {

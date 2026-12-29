@@ -56,6 +56,8 @@ export const NOT_SYNCED: ReadonlySet<string> = new Set([
   "extensions", "extension_places", "skill_files", "inbox_agents", "inbox_tasks", "inbox_claims", "inbox_notes", "task_admissions",
   // App plugins run from a folder on this computer, and their yes counts only on this device. What each has kept for itself stays here too.
   "app_plugins", "app_plugin_storage",
+  // The phones and other devices paired with this computer: the yes to each one counts only here, and its token never leaves this computer.
+  "devices",
   // What Solum makes again by itself.
   "search_docs", "search_index", "search_pending", "memory_vectors", "scrub_state",
   // Sync itself.

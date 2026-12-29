@@ -174,12 +174,15 @@ export class ChatQueue {
   /** Whatever waits on a choice that is not the user's any more is held. Asked again before each one is sent, so this is for the eye. */
   settle(): void {
     const state = this.consentState(), { consent, localOnly, policyTag }=state;
-    // Keep the old, translated reason for an offline/restore-only change, including old stored queues.
-    // A Home privacy generation mismatch gets its distinct reason; it is display metadata, not the authorization check.
-    this.db.sqlite.prepare(`UPDATE chat_queue SET state='held', reason=CASE
-      WHEN ? OR COALESCE(CASE WHEN instr(consent,' home:')>0 THEN substr(consent,instr(consent,' home:')+6) END,'')<>?
-      THEN ? ELSE ? END WHERE state='waiting' AND consent<>?`).run(localOnly?1:0,policyTag,
-        JSON.stringify({key:HELD.homeConsent}),JSON.stringify({key:HELD.consent}),consent);
+    // An UPDATE takes the lock for writing even when it finds nothing, and each look at the queue comes by here.
+    if (this.db.sqlite.prepare("SELECT 1 FROM chat_queue WHERE state = 'waiting' AND consent <> ? LIMIT 1").get(consent)) {
+      // Keep the old, translated reason for an offline/restore-only change, including old stored queues.
+      // A Home privacy generation mismatch gets its distinct reason; it is display metadata, not the authorization check.
+      this.db.sqlite.prepare(`UPDATE chat_queue SET state='held', reason=CASE
+        WHEN ? OR COALESCE(CASE WHEN instr(consent,' home:')>0 THEN substr(consent,instr(consent,' home:')+6) END,'')<>?
+        THEN ? ELSE ? END WHERE state='waiting' AND consent<>?`).run(localOnly?1:0,policyTag,
+          JSON.stringify({key:HELD.homeConsent}),JSON.stringify({key:HELD.consent}),consent);
+    }
     if (this.current) {
       const row=this.db.sqlite.prepare("SELECT consent FROM chat_queue WHERE id=?").get(this.current.id);
       if (!row || row.consent!==consent) this.current.stop.abort(this.consentReason(String(row?.consent??""),state));
@@ -193,6 +196,7 @@ export class ChatQueue {
 
   /** Sends what waits, in its order, when it is time for another try. */
   async run(signal: AbortSignal): Promise<void> {
+    await this.db.scrubbing;
     if (!this.db.sqlite.prepare("SELECT 1 FROM chat_queue WHERE state <> 'held' LIMIT 1").get()) return;
     // Another Solum on this workspace may be at it.
     const release = lockJob(this.db, "chat queue");
