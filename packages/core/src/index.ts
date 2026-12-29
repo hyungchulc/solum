@@ -77,6 +77,7 @@ export * from "./models/harness.js";
 export * from "./models/chatSources.js";
 export * from "./models/chatTools.js";
 export * from "./models/chatQueue.js";
+export * from "./models/homePolicy.js";
 export * from "./models/modelRouter.js";
 export * from "./models/usage.js";
 export * from "./models/answerFeedback.js";
