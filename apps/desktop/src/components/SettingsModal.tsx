@@ -13,6 +13,7 @@ import { SyncPanel } from './SyncPanel'
 import { ExportPanel } from './ExportPanel'
 import { PrivacyOverview } from './PrivacyOverview'
 import { RemovalPanel } from './RemovalPanel'
+import { isImeEvent } from '../commandPalette'
 import type { HelpPlace } from '../help'
 import { ShortcutRecorder } from './ShortcutRecorder'
 import { isNativeQuickCapture, type NativeCaptureStatus } from '../nativeQuickCapture'
@@ -70,7 +71,7 @@ function PillList({ id, label, items, onChange }: { id: string; label: string; i
     {items.map(item => <li key={item}><span>{item}</span><button type="button" className="icon" aria-label={t('Remove {item}', { item })} onClick={() => onChange(items.filter(value => value !== item))}><X/></button></li>)}
   </ul>{!items.length && <p className="muted">{t('No entries')}</p>}
     <div className="settings-list-add"><input id={id} aria-label={`${label}: ${t('New entry')}`} maxLength={256} value={entry} onChange={event => setEntry(event.target.value)}
-      onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); add() } }}/><button type="button" className="btn" disabled={!entry.trim()} onClick={add}>{t('Add')}</button></div>
+      onKeyDown={event => { if (event.key === 'Enter' && !isImeEvent(event)) { event.preventDefault(); add() } }}/><button type="button" className="btn" disabled={!entry.trim()} onClick={add}>{t('Add')}</button></div>
   </div>
 }
 
