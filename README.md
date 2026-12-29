@@ -33,7 +33,7 @@ These screenshots are from the current build on `main` (7e4890d, 2026-12-29), ta
 - **Live dashboards.** Ask in chat for a dashboard, and Solum builds widgets from live One DB queries.
 - **Rules.** Standing instructions for every model, for one model, or for a kind of message, with version history and a preview of what a model gets. Each answer can show which rules it used.
 - **Usage.** Tokens, reported cost and daily totals per model, budget and monthly per-model limits, and the log of routing decisions. The usage charts also open as a table.
-- **What leaves your computer.** A list, under Usage, of every request to a model, every call of your tools and every task that an agent took: when, where to, what was in it by name, and how much. It can be filtered, exported and deleted. The exact words are kept only if you switch that on.
+- **What leaves your computer.** A list, under Usage, of every request to a model, every call of your tools, every answer in a messenger and every task that an agent took: when, where to, what was in it by name, and how much. It can be filtered, exported and deleted. The exact words are kept only if you switch that on.
 
 ### One DB
 
@@ -86,7 +86,7 @@ Solum does not record the screen itself yet (see [Status](#status)). The timelin
 - **Inbox for agents in the cloud.** Leave a task for Pickle, Muse or another agent that cannot reach your computer. The agent looks into the inbox through a tunnel that you open, takes the task, says how it goes and leaves its answer. Each agent has a token of its own that you can revoke. Solum writes the text to paste into Pickle or Muse, in English, Korean and Japanese. The inbox is on a port of its own with nothing else of Solum on it, and off until you open it. Tested with made-up agents, not with a real Pickle or Muse account yet. See [docs/integrations/agent-inbox.md](docs/integrations/agent-inbox.md).
 - **Agent services.** Connections lists Grok Bot (with an optional Tailscale SSH VM bridge) and a generic MCP/webhook agent. The *Check an MCP server* card does a read-only `server/discover` or `initialize` handshake plus `tools/list` with an HTTP MCP endpoint. The Tailscale bridge has one saved switch in **Connections**, which shows the bridge address and when the last request with the port of the bridge came in. That is a hint and no proof of who asked, and the switch neither starts nor stops the tunnel itself.
 - **Your own tools in the chat.** Add MCP servers by address or command under **Connections → Tools for the chat**, and choose tool by tool whether a model may use it. Each call is shown with its exact input and waits for your yes, unless you allow a tool that says it changes nothing to go ahead. The model that chooses the calls sees what you wrote and what the tools said, never your notes, files or memory. In a meeting, the assistant can use the tools that change nothing, for what was just said.
-- **Messaging channels.** Solum answers in one chat of yours on **iMessage**, through [BlueBubbles Server](https://bluebubbles.app) on a Mac, or on **Telegram**, through a bot of your own. Messages are treated as untrusted and can only be answered. See [docs/channels.md](docs/channels.md). Slack and WhatsApp are not there yet.
+- **Messaging channels.** Solum answers in one chat of yours on **iMessage**, through [BlueBubbles Server](https://bluebubbles.app) on a Mac, on **Telegram**, through a bot of your own, or on **Slack**, through an app of your own and Socket Mode. Messages are treated as untrusted and can only be answered. See [docs/channels.md](docs/channels.md). The Slack part was tested only against a made-up Slack so far. WhatsApp is not there yet.
 
 ### Settings, language and data
 
@@ -174,12 +174,12 @@ flowchart LR
     Models["Model router + rules"]
     Meetings["Meetings · captions · timeline"]
     Capture["Reprise import / capture boundary"]
-    Channels["Channels<br/>iMessage · Telegram"]
+    Channels["Channels<br/>iMessage · Telegram · Slack"]
   end
 
   CLIs["Installed official CLIs · Ollama"]
   Agents["External agents<br/>Grok Bot · Claude Code · Codex · generic MCP"]
-  Messengers["iMessage (BlueBubbles) · Telegram"]
+  Messengers["iMessage (BlueBubbles) · Telegram · Slack"]
 
   UI -->|"fetch"| REST
   Agents -->|"MCP"| MCP
