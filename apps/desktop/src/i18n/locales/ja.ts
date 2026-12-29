@@ -1,6 +1,7 @@
 import type { MessageKey } from './en'
 
 export const ja = {
+  "Previous capture at {time}; loading selected capture.": "{time} の前のキャプチャです。選択したキャプチャを読み込み中です。",
   "Offline retrieval benchmark": "オフライン検索ベンチマーク",
   "Manual public-dataset retrieval runs. They do not test your memory, use embeddings, or score answers. Run the offline benchmark command to add a report here.": "公開データセットの手動検索評価です。個人のメモリ、埋め込み、回答の採点は対象外です。オフラインベンチマークコマンドでレポートを追加できます。",
   "No benchmark reports yet.": "ベンチマークレポートはまだありません。",

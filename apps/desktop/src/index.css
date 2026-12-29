@@ -833,3 +833,6 @@ dialog.timeline { width: 100vw; max-width: none; height: 100dvh; max-height: non
    while the borderless window itself covers the pointer's monitor. */
 .native-timeline-window { height:100%; background:var(--bg-canvas); padding:var(--timeline-top) var(--timeline-right) var(--timeline-bottom) var(--timeline-left); }
 .native-timeline-window dialog.timeline { position:fixed; inset:var(--timeline-top) var(--timeline-right) var(--timeline-bottom) var(--timeline-left); width:auto; height:auto; max-width:none; max-height:none; }
+.timeline-preview { display:flex; flex-direction:column; align-items:center; gap:4px; width:100%; height:100%; min-height:0; }
+.timeline-preview-label { flex-shrink:0; padding:4px 8px; color:var(--label-primary); background:var(--surface-toolbar); border:1px solid var(--separator); border-radius:var(--radius-control); font:var(--type-caption); text-align:center; }
+.timeline-screen .timeline-preview img { flex:1; min-height:0; height:0; }

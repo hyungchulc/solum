@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { TimelineFrame, TimelineLines, TimelineWindow } from '../../../packages/core/src/timeline/timeline'
 import type { Api } from './api'
-import { joinHistory, Timeline } from './components/Timeline'
+import { CurrentFramePicture, joinHistory, Timeline } from './components/Timeline'
 import { WorkspaceApi } from './workspace'
 
 const start = new Date(2026, 11, 1, 9).getTime()
@@ -118,10 +118,28 @@ describe('Timeline', () => {
     fireEvent.wheel(strip(), { deltaY: -272 }); expect(title()).toBe('Window 497')
   })
 
+  it('keeps the preview available during a continuous seek, without waiting for a pause', async () => {
+    vi.useFakeTimers()
+    try {
+      all=all.slice(0,30).map(frame=>({...frame,picture:'p-'+frame.id}))
+      render(<WorkspaceApi value={{timeline,timelineLines,picture} as unknown as Api}><Timeline shortcut="CommandOrControl+Shift+Space" close={close}/></WorkspaceApi>)
+      await act(async()=>{})
+      for(let i=0;i<8;i++){
+        await act(async()=>vi.advanceTimersByTimeAsync(40))
+        key('ArrowLeft')
+      }
+      await act(async()=>vi.advanceTimersByTimeAsync(40))
+      expect(title()).toContain('Window 21')
+      expect(screen.getByRole('figure').querySelector('img')).not.toBeNull()
+    }finally{vi.useRealTimers()}
+  })
   it('shows the kept picture', async () => {
     all = all.slice(0, 2).map(frame => ({ ...frame, picture: 'p-' + frame.id }))
+    let finish!:(value:{dataUrl:string})=>void
+    picture.mockImplementationOnce(()=>new Promise(resolve=>{finish=resolve}))
     await show()
     expect(screen.getByRole('figure').textContent).toContain('Screen 1')
+    await act(async()=>finish({dataUrl:'data:image/png;base64,eA=='}))
     await waitFor(() => expect(screen.getByRole('figure').querySelector('img')?.src).toContain('data:image/png'))
     expect(screen.getByRole('img', { name: 'Bookmarked' }).tagName).toBe('svg')
   })
@@ -204,5 +222,70 @@ describe('Timeline', () => {
     expect([older.history.frames.length, older.history.frames[older.index]!.id, older.history.older, older.history.newer, older.shift]).toEqual([400, 'c220', false, true, 7])
     const newer = joinHistory({ history: part(200, 500), index: 280, shift: 0 }, part(500, 700), 'newer', 400)
     expect([newer.history.frames.length, newer.history.frames[newer.index]!.id, newer.history.older, newer.history.newer]).toEqual([400, 'c480', true, true])
+  })
+})
+
+describe('latest pending large timeline picture',()=>{
+  const captures=history(3).map((frame,i)=>({...frame,picture:['A','B','C'][i]}))
+  const url=(id:string)=>'data:image/png;base64,'+btoa(id)
+  function pendingReader(){
+    const requests:{id:string;signal?:AbortSignal;resolve:(value:{dataUrl:string})=>void;reject:(error:Error)=>void}[]=[]
+    const read=vi.fn((id:string,signal?:AbortSignal)=>new Promise<{dataUrl:string}>((resolve,reject)=>requests.push({id,signal,resolve,reject})))
+    return {requests,api:{picture:read} as unknown as Api}
+  }
+  const preview=(api:Api,frame:TimelineFrame)=><WorkspaceApi value={api}><CurrentFramePicture frame={frame}/></WorkspaceApi>
+  it('finishes A, skips pending B, labels the previous timestamp and clears it if C fails',async()=>{
+    const reader=pendingReader()
+    const {container,rerender}=render(preview(reader.api,captures[0]!))
+    await waitFor(()=>expect(reader.requests.map(r=>r.id)).toEqual(['A']))
+    rerender(preview(reader.api,captures[1]!));rerender(preview(reader.api,captures[2]!))
+    expect(reader.requests.map(r=>r.id)).toEqual(['A']);expect(reader.requests[0]?.signal?.aborted).toBe(false)
+    await act(async()=>reader.requests[0]!.resolve({dataUrl:url('A')}))
+    expect(reader.requests.map(r=>r.id)).toEqual(['A','C'])
+    expect(container.querySelector('img')?.getAttribute('src')).toBe(url('A'))
+    expect(screen.getByRole('status').textContent).toContain(new Intl.DateTimeFormat('en',{dateStyle:'medium',timeStyle:'medium'}).format(captures[0]!.at))
+    await act(async()=>reader.requests[1]!.reject(new Error('Synthetic decode failure')))
+    expect(container.querySelector('img')).toBeNull();expect(screen.queryByRole('status')).toBeNull()
+    expect(screen.getByText('Screen 2')).toBeTruthy()
+  })
+  it('clears prior picture after a selected decoder/browser failure',async()=>{
+    const reader=pendingReader();const {container,rerender}=render(preview(reader.api,captures[0]!))
+    await act(async()=>reader.requests[0]!.resolve({dataUrl:url('A')}))
+    rerender(preview(reader.api,captures[2]!))
+    expect(screen.getByRole('status')).toBeTruthy()
+    await act(async()=>reader.requests[1]!.resolve({dataUrl:url('C')}))
+    expect(container.querySelector('img')?.getAttribute('src')).toBe(url('C'))
+    expect(screen.queryByRole('status')).toBeNull()
+    fireEvent.error(container.querySelector('img')!)
+    expect(container.querySelector('img')).toBeNull();expect(screen.getByText('Screen 2')).toBeTruthy()
+  })
+  it('does not attempt a URL load on a malformed image reply',async()=>{
+    const reader=pendingReader();const {container}=render(preview(reader.api,captures[0]!))
+    await act(async()=>reader.requests[0]!.resolve({dataUrl:'https://example.invalid/fixture'}))
+    expect(container.querySelector('img')).toBeNull();expect(screen.getByText('Screen 0')).toBeTruthy()
+  })
+  it('aborts on close and ignores late A after reopen, even with a matching frame id',async()=>{
+    const reader=pendingReader();const first=render(preview(reader.api,captures[0]!))
+    expect(reader.requests).toHaveLength(1)
+    first.unmount();expect(reader.requests[0]?.signal?.aborted).toBe(true)
+    const again=render(preview(reader.api,captures[0]!))
+    expect(reader.requests).toHaveLength(2)
+    await act(async()=>reader.requests[0]!.resolve({dataUrl:url('old')}))
+    expect(again.container.querySelector('img')).toBeNull()
+    await act(async()=>reader.requests[1]!.resolve({dataUrl:url('new')}))
+    expect(again.container.querySelector('img')?.getAttribute('src')).toBe(url('new'))
+  })
+  it('never carries a visible or unfinished image into another workspace reader',async()=>{
+    const old=pendingReader(),next=pendingReader()
+    const {container,rerender}=render(preview(old.api,captures[0]!))
+    await act(async()=>old.requests[0]!.resolve({dataUrl:url('old A')}))
+    rerender(preview(old.api,captures[2]!));expect(screen.getByRole('status')).toBeTruthy()
+    rerender(preview(next.api,captures[2]!))
+    expect(old.requests[1]?.signal?.aborted).toBe(true)
+    expect(container.querySelector('img')).toBeNull();expect(screen.queryByRole('status')).toBeNull()
+    await act(async()=>old.requests[1]!.resolve({dataUrl:url('old C')}))
+    expect(container.querySelector('img')).toBeNull()
+    await act(async()=>next.requests[0]!.resolve({dataUrl:url('new C')}))
+    expect(container.querySelector('img')?.getAttribute('src')).toBe(url('new C'))
   })
 })

@@ -1,6 +1,7 @@
 import type { MessageKey } from './en'
 
 export const ko = {
+  "Previous capture at {time}; loading selected capture.": "{time}에 기록된 이전 화면입니다. 선택한 화면을 불러오는 중입니다.",
   "Offline retrieval benchmark": "오프라인 검색 벤치마크",
   "Manual public-dataset retrieval runs. They do not test your memory, use embeddings, or score answers. Run the offline benchmark command to add a report here.": "공개 데이터셋을 수동으로 평가한 검색 결과입니다. 내 메모리를 테스트하거나 임베딩을 사용하거나 답변을 채점하지 않습니다. 오프라인 벤치마크 명령으로 보고서를 추가할 수 있습니다.",
   "No benchmark reports yet.": "아직 벤치마크 보고서가 없습니다.",

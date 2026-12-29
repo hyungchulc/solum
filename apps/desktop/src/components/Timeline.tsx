@@ -8,6 +8,8 @@ import { isImeEvent } from '../commandPalette'
 import { isApplePlatform, pressed } from '../shortcuts'
 import { useI18n } from '../i18n'
 import { createThumbnails } from '../thumbnails'
+import { createTimelinePictureLoader, type PictureSnapshot } from '../timelinePicture'
+import type { Api } from '../api'
 import { useApi } from '../workspace'
 import { errorMessage } from './ui'
 
@@ -44,24 +46,54 @@ function AppMark({ frame }: { frame: Pick<TimelineFrame, 'app' | 'bundleId'> }) 
 
 type Thumbnail = ReturnType<typeof createThumbnails>
 /** The kept picture of a frame, or what was read on the screen. A small copy comes first. */
-function FramePicture({ frame, thumbnail, large }: { frame: TimelineFrame; thumbnail: Thumbnail; large?: boolean }) {
-  const api = useApi()
+function FramePicture({ frame, thumbnail }: { frame: TimelineFrame; thumbnail: Thumbnail }) {
   const [url, setUrl] = useState('')
   const { picture } = frame
   useEffect(() => {
     if (!picture) return
     const stop = new AbortController()
-    let sharp = false
-    const show = (next: string, full: boolean) => { if (!stop.signal.aborted && (full || !sharp)) { sharp ||= full; setUrl(next) } }
     // One that is only passed by is not loaded. Without a picture the text stays.
     const wait = setTimeout(() => {
-      thumbnail(picture, stop.signal).then(next => show(next, false)).catch(() => undefined)
-      if (large) api.picture(picture, stop.signal).then(({ dataUrl }) => show(dataUrl, true)).catch(() => undefined)
+      thumbnail(picture, stop.signal).then(next => {if(!stop.signal.aborted)setUrl(next)}).catch(() => undefined)
     }, 120)
     return () => { clearTimeout(wait); stop.abort() }
-  }, [api, large, picture, thumbnail])
+  }, [picture, thumbnail])
   if (url) return <img src={url} alt="" draggable={false} onError={() => setUrl('')}/>
-  return <span className="timeline-text">{large ? frame.text : frame.text.slice(0, 160)}</span>
+  return <span className="timeline-text">{frame.text.slice(0, 160)}</span>
+}
+
+/** Persistent large preview: unlike rail thumbnails, seeks queue immediately.
+ * Completed older pictures can remain only with their real capture time clearly shown. */
+export function CurrentFramePicture({frame}:{frame:TimelineFrame}){
+  const api=useApi(),{t,locale}=useI18n()
+  const [state,setState]=useState<{owner:Api;snapshot:PictureSnapshot}>()
+  const reader=useRef<ReturnType<typeof createTimelinePictureLoader>|undefined>(undefined)
+  const selection=useMemo(()=>frame.picture?{key:JSON.stringify([frame.id,frame.at,frame.picture]),picture:frame.picture,at:frame.at}:undefined,[frame.id,frame.at,frame.picture])
+  useEffect(()=>{
+    const loader=createTimelinePictureLoader(async(picture,signal)=>{
+      const {dataUrl}=await api.picture(picture,signal)
+      signal.throwIfAborted()
+      // The daemon returns only recognized picture data URLs; do not let a malformed reply initiate a URL load.
+      if(typeof dataUrl!=='string'||!/^data:image\/(?:png|jpeg|gif|webp|heic);base64,/i.test(dataUrl))throw new Error('Invalid picture')
+      // Resolve a decode before moving to the newest pending seek when WebKit supports it.
+      const image=new Image()
+      if(typeof image.decode==='function'){image.src=dataUrl;await image.decode()}
+      signal.throwIfAborted()
+      return dataUrl
+    },snapshot=>setState({owner:api,snapshot}))
+    reader.current=loader
+    return()=>{loader.dispose();if(reader.current===loader)reader.current=undefined}
+  },[api])
+  useEffect(()=>{reader.current?.request(selection)},[api,selection])
+  const snapshot=state?.owner===api?state.snapshot:undefined
+  const loaded=selection?snapshot?.loaded:undefined
+  if(!loaded)return <span className="timeline-text">{frame.text}</span>
+  const previous=loaded.selection.key!==selection?.key
+  const time=new Intl.DateTimeFormat(locale,{dateStyle:'medium',timeStyle:'medium'}).format(loaded.selection.at)
+  return <div className="timeline-preview">
+    {previous&&<p role="status" className="timeline-preview-label">{t('Previous capture at {time}; loading selected capture.',{time})}</p>}
+    <img src={loaded.url} alt="" draggable={false} onError={()=>reader.current?.invalid(loaded)}/>
+  </div>
 }
 
 /** What was said around the frame in the middle. From there one can go on to what was said before and after, also where nothing was captured. */
@@ -275,7 +307,7 @@ export function Timeline({ shortcut, close, openRecord, localShortcut=false, nat
     {!!problem && <div className="refresh-error" role="alert"><span>{t('The timeline could not be loaded.')} {errorMessage(problem.error)}</span><button type="button" className="btn" onClick={problem.again}>{t('Retry')}</button></div>}
     <div className="timeline-stage">
       {current ? <figure>
-          <div className="timeline-screen"><FramePicture key={current.id} frame={current} thumbnail={thumbnail} large/></div>
+          <div className="timeline-screen"><CurrentFramePicture frame={current}/></div>
           <figcaption><AppMark frame={current}/><strong>{appName(current)}</strong><span className="timeline-title">{current.title}</span>
             {current.bookmarked && <Bookmark role="img" aria-label={t('Bookmarked')}/>}
             {openRecord&&<button type="button" className="btn" onClick={() => openRecord(current.id)}>{t('Open the record')}</button>}</figcaption>

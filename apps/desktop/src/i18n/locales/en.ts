@@ -1,4 +1,5 @@
 export const en = {
+  "Previous capture at {time}; loading selected capture.": "Previous capture at {time}; loading selected capture.",
   "Offline retrieval benchmark": "Offline retrieval benchmark",
   "Manual public-dataset retrieval runs. They do not test your memory, use embeddings, or score answers. Run the offline benchmark command to add a report here.": "Manual public-dataset retrieval runs. They do not test your memory, use embeddings, or score answers. Run the offline benchmark command to add a report here.",
   "No benchmark reports yet.": "No benchmark reports yet.",
