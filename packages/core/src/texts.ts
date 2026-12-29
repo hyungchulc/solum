@@ -188,7 +188,15 @@ export const ERROR_TEXTS = [
   "It is not available.",
   "This month's budget of ${limit} is used up.",
   "Your limit for Auto of {limit} tokens a month for it is reached.",
-  "Its limit was used up a moment ago.",
+  "Its {window} limit is used up. It resets on {resetsAt}.",
+  "Its {window} limit is used up.",
+  "Its limit is used up. It resets on {resetsAt}.",
+  "Its limit is used up.",
+  // the windows of a limit, as models/limits.ts puts them in
+  "5-hour",
+  "weekly",
+  "weekly Opus",
+  "weekly Sonnet",
   "This message may only go to a model on this computer. Choose one of those.",
   "No model in your Auto list could answer. {reasons}",
   "Auto has no models to ask. Add some in Settings.",
@@ -550,10 +558,14 @@ export interface SolumText {
   params?: { [name: string]: string | number | SolumText | SolumText[] };
 }
 
+/** A param with this name is a moment, as ISO. Whoever shows it says it in the time of this computer. */
+export const MOMENT = "resetsAt";
+const moment = (iso: string) => Number.isNaN(Date.parse(iso)) ? iso : new Date(iso).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+
 export function inEnglish({ key, params = {} }: SolumText): string {
   const put = (value: string | number | SolumText | SolumText[]): string =>
     Array.isArray(value) ? value.map(inEnglish).join("\n") : typeof value === "object" ? inEnglish(value) : String(value);
-  return key.replace(/\{(\w+)\}/g, (hole, name: string) => Object.hasOwn(params, name) ? put(params[name]!) : hole);
+  return key.replace(/\{(\w+)\}/g, (hole, name: string) => !Object.hasOwn(params, name) ? hole : name === MOMENT ? moment(String(params[name])) : put(params[name]!));
 }
 
 const texts = new WeakMap<Error, SolumText>();
