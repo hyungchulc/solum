@@ -107,9 +107,13 @@ export const RESTORED: {
     "backup.encryption": "now",
     // Only what this workspace had too, and the agent of a forest never.
     "memory.connectedDirs": "narrower", "memory.plugins": "narrower", "memory.forestAgent": "narrower",
+    // Closed, see `closeRestoredInbox`.
+    "agentInbox.door": "narrower",
   },
   tables: {
     settings: "narrower",
+    // No token is good, and no task is open. What agents have answered comes back.
+    inbox_agents: "narrower", inbox_tasks: "narrower", inbox_claims: "back", inbox_notes: "back",
     // Off, all of them.
     channel_connections: "narrower", mcp_servers: "narrower",
     scheduler_jobs: "narrower",

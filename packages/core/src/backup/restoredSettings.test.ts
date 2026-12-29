@@ -78,7 +78,8 @@ describe("the decisions of a restore", () => {
 
   it("are there for every table", () => {
     const tables = [...files.join("\n").matchAll(/CREATE (?:VIRTUAL )?TABLE (?:IF NOT EXISTS )?([a-z_]+)/g)].map(([, name]) => name!);
-    decided("tables", [...new Set(tables)], Object.keys(RESTORED.tables));
+    // The lock of the Linux keyring is in a file of its own.
+    decided("tables", [...new Set(tables)].filter((name) => name !== "solum_keyring_lock"), Object.keys(RESTORED.tables));
   });
 });
 
