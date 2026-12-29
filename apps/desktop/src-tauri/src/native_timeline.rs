@@ -3,11 +3,8 @@
 use std::{
     cell::Cell,
     ffi::{c_char, c_void},
-    sync::{
-        atomic::{AtomicU64, Ordering},
-        Mutex,
-    },
-    time::{Duration, Instant},
+    sync::atomic::{AtomicU64, Ordering},
+    time::Duration,
 };
 use tauri::{
     Emitter, Manager, PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindow,
@@ -19,6 +16,8 @@ struct Presentation {
     next: AtomicU64,
     current: AtomicU64,
     pending: AtomicU64,
+    closing: AtomicU64,
+    notified: AtomicU64,
 }
 impl Presentation {
     const fn new() -> Self {
@@ -26,12 +25,16 @@ impl Presentation {
             next: AtomicU64::new(0),
             current: AtomicU64::new(0),
             pending: AtomicU64::new(0),
+            closing: AtomicU64::new(0),
+            notified: AtomicU64::new(0),
         }
     }
     fn begin(&self) -> u64 {
         let generation = self.next.fetch_add(1, Ordering::AcqRel) + 1;
         self.current.store(generation, Ordering::Release);
         self.pending.store(generation, Ordering::Release);
+        self.closing.store(0, Ordering::Release);
+        self.notified.store(0, Ordering::Release);
         generation
     }
     fn owns(&self, g: u64) -> bool {
@@ -47,9 +50,39 @@ impl Presentation {
                 .compare_exchange(g, 0, Ordering::AcqRel, Ordering::Acquire)
                 .is_ok()
     }
+    fn start_close(&self, g: u64) -> Option<u64> {
+        if !self.owns(g) || self.preparing(g) {
+            return None;
+        }
+        let ticket = self.next.fetch_add(1, Ordering::AcqRel) + 1;
+        self.closing
+            .compare_exchange(0, ticket, Ordering::AcqRel, Ordering::Acquire)
+            .ok()
+            .map(|_| ticket)
+    }
+    fn closing(&self, g: u64, ticket: u64) -> bool {
+        self.owns(g) && ticket != 0 && self.closing.load(Ordering::Acquire) == ticket
+    }
+    fn close_ticket(&self, g: u64) -> Option<u64> {
+        let ticket = self.closing.load(Ordering::Acquire);
+        self.closing(g, ticket).then_some(ticket)
+    }
+    fn resume(&self, g: u64) -> bool {
+        let Some(ticket) = self.close_ticket(g) else {
+            return false;
+        };
+        self.closing
+            .compare_exchange(ticket, 0, Ordering::AcqRel, Ordering::Acquire)
+            .is_ok()
+    }
+    fn notify_once(&self, g: u64, ticket: u64) -> bool {
+        self.closing(g, ticket) && self.notified.swap(ticket, Ordering::AcqRel) != ticket
+    }
     fn invalidate(&self) {
         self.current.store(0, Ordering::Release);
         self.pending.store(0, Ordering::Release);
+        self.closing.store(0, Ordering::Release);
+        self.notified.store(0, Ordering::Release);
     }
 }
 static PRESENTATION: Presentation = Presentation::new();
@@ -68,6 +101,12 @@ pub fn owns(window: &WebviewWindow) -> bool {
 }
 pub fn preparing(window: &WebviewWindow) -> bool {
     window.label() == LABEL && generation(window).is_some_and(|g| PRESENTATION.preparing(g))
+}
+pub fn closing(window: &WebviewWindow) -> bool {
+    window.label() == LABEL
+        && generation(window)
+            .and_then(|g| PRESENTATION.close_ticket(g))
+            .is_some()
 }
 #[derive(serde::Deserialize, Clone, Copy)]
 #[serde(rename_all = "lowercase")]
@@ -190,118 +229,19 @@ fn safe_insets(
         px(wx - x),
     ]
 }
-// One short-lived handoff per target. Native IPC carries references and the
-// person's search text only, never excerpts; the authenticated recipient GETs
-// the same daemon snapshot and refuses expired or changed sources.
-#[derive(Clone, serde::Deserialize, serde::Serialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct SearchTransfer {
+/// The canonical conversation lives in the daemon, not in a window mailbox.
+/// Expanding only changes presentation/focus; it carries no prompt, session,
+/// excerpts or submission request. The main webview reads its own current state.
+#[tauri::command]
+pub async fn expand_timeline_home(
+    app: tauri::AppHandle,
+    window: WebviewWindow,
     workspace_key: String,
-    session_id: String,
-    query: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    filters: Option<SearchFilters>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    selected: Option<SearchSelection>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    scroll_top: Option<f64>,
-}
-#[derive(Clone, serde::Deserialize, serde::Serialize)]
-#[serde(deny_unknown_fields)]
-struct SearchFilters {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    r#type: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    app: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    since: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    until: Option<String>,
-}
-#[derive(Clone, serde::Deserialize, serde::Serialize)]
-#[serde(tag = "kind", rename_all = "lowercase", deny_unknown_fields)]
-enum SearchSelection {
-    Record {
-        id: String,
-    },
-    Memory {
-        instance: String,
-        path: String,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        line: Option<u32>,
-    },
-}
-impl SearchTransfer {
-    fn valid(&self) -> bool {
-        crate::managed_transport::valid_request_id(&self.session_id)
-            && crate::managed_transport::valid_workspace(&self.workspace_key)
-            && self.query.len() <= 4096
-            && self.filters.as_ref().is_none_or(|f| {
-                [&f.r#type, &f.app, &f.since, &f.until]
-                    .into_iter()
-                    .all(|v| v.as_ref().is_none_or(|s| s.len() <= 1024))
-            })
-            && self
-                .scroll_top
-                .is_none_or(|n| n.is_finite() && (0.0..=1_000_000.0).contains(&n))
-            && self.selected.as_ref().is_none_or(|s| match s {
-                SearchSelection::Record { id } => crate::managed_transport::valid_request_id(id),
-                SearchSelection::Memory { instance, path, .. } => {
-                    !instance.is_empty()
-                        && instance.len() <= 1024
-                        && !path.is_empty()
-                        && path.len() <= 4096
-                }
-            })
-    }
-}
-type Mail = Option<(Instant, SearchTransfer)>;
-static TO_HOME: Mutex<Mail> = Mutex::new(None);
-static TO_TIMELINE: Mutex<Mail> = Mutex::new(None);
-fn store(mail: &Mutex<Mail>, value: Option<SearchTransfer>) {
-    *mail.lock().unwrap_or_else(|e| e.into_inner()) = value.map(|v| (Instant::now(), v));
-}
-fn take(mail: &Mutex<Mail>) -> Option<SearchTransfer> {
-    mail.lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .take()
-        .filter(|(at, _)| at.elapsed() < Duration::from_secs(30))
-        .map(|(_, v)| v)
-}
-#[tauri::command]
-pub async fn take_timeline_search(
-    app: tauri::AppHandle,
-    window: WebviewWindow,
-) -> Result<Option<SearchTransfer>, String> {
-    if !crate::managed_daemon::trusted_window(&window) {
-        return Err("Timeline unavailable".into());
-    }
-    let mail = match window.label() {
-        "main" => &TO_HOME,
-        LABEL => &TO_TIMELINE,
-        _ => return Err("Timeline unavailable".into()),
-    };
-    let Some(value) = take(mail) else {
-        return Ok(None);
-    };
-    if !crate::managed_daemon::verify_timeline_workspace(&app, &value.workspace_key).await
-        || !crate::managed_daemon::trusted_window(&window)
-    {
-        return Err("Timeline unavailable".into());
-    }
-    Ok(Some(value))
-}
-#[tauri::command]
-pub async fn handoff_timeline_search(
-    app: tauri::AppHandle,
-    window: WebviewWindow,
-    transfer: SearchTransfer,
 ) -> Result<(), String> {
     if !owns(&window)
         || !window.is_visible().unwrap_or(false)
         || !crate::managed_daemon::trusted_window(&window)
-        || !transfer.valid()
-        || !crate::managed_daemon::verify_timeline_workspace(&app, &transfer.workspace_key).await
+        || !crate::managed_daemon::verify_timeline_workspace(&app, &workspace_key).await
     {
         return Err("Timeline unavailable".into());
     }
@@ -310,7 +250,7 @@ pub async fn handoff_timeline_search(
     let handle = app.clone();
     app.run_on_main_thread(move || {
         let result = (|| {
-            if !PRESENTATION.owns(opening) {
+            if !PRESENTATION.owns(opening) || !crate::managed_daemon::timeline_ready(&handle) {
                 return Err("Timeline unavailable".into());
             }
             let main = handle
@@ -319,15 +259,14 @@ pub async fn handoff_timeline_search(
             if !crate::managed_daemon::trusted_window(&main) {
                 return Err("Timeline unavailable".into());
             }
-            store(&TO_HOME, Some(transfer));
+            let _ = main.emit_to("main", "solum:timeline-draft-synced", ());
             hide(&handle, false)?;
-            crate::tray::show_main(&handle);
-            main.emit("solum:timeline-search-handoff", ())
+            main.unminimize().map_err(|_| "Timeline unavailable")?;
+            main.show().map_err(|_| "Timeline unavailable")?;
+            main.set_focus().map_err(|_| "Timeline unavailable")?;
+            main.emit_to("main", "solum:timeline-home", ())
                 .map_err(|_| "Timeline unavailable".into())
         })();
-        if result.is_err() {
-            store(&TO_HOME, None)
-        }
         let _ = tx.send(result);
     })
     .map_err(|_| "Timeline unavailable")?;
@@ -340,6 +279,10 @@ pub fn show(app: &tauri::AppHandle) -> Result<(), String> {
     if let Some(existing) = app.get_webview_window(LABEL) {
         if preparing(&existing) {
             return Ok(());
+        }
+        if generation(&existing).is_some_and(|g| PRESENTATION.resume(g)) {
+            remember_previous();
+            existing.show().map_err(|_| "Timeline unavailable")?;
         }
         return existing
             .set_focus()
@@ -426,7 +369,6 @@ pub fn show(app: &tauri::AppHandle) -> Result<(), String> {
 }
 pub fn hide(app: &tauri::AppHandle, restore: bool) -> Result<(), String> {
     PRESENTATION.invalidate();
-    store(&TO_TIMELINE, None);
     FOCUSED.with(|v| v.set(false));
     crate::managed_daemon::cancel_timeline(app);
     if let Some(window) = app.get_webview_window(LABEL) {
@@ -440,9 +382,92 @@ pub fn hide(app: &tauri::AppHandle, restore: bool) -> Result<(), String> {
     forget_previous(restore);
     Ok(())
 }
+fn notify_unsynced(app: &tauri::AppHandle, g: u64, ticket: u64) {
+    if PRESENTATION.notify_once(g, ticket) {
+        if let Some(main) = app
+            .get_webview_window("main")
+            .filter(crate::managed_daemon::trusted_window)
+        {
+            let _ = main.emit_to("main", "solum:timeline-draft-unsynced", ());
+        }
+    }
+}
+/// Hide at once on focus loss or shortcut. The still-protected, owned
+/// webview has one bounded opportunity to flush only its canonical draft.
+fn request_close(app: &tauri::AppHandle, restore: bool) -> Result<(), String> {
+    let Some(window) = app.get_webview_window(LABEL) else {
+        return Ok(());
+    };
+    if preparing(&window) {
+        return hide(app, restore);
+    }
+    let g = generation(&window).ok_or("Timeline unavailable")?;
+    if closing(&window) {
+        return Ok(());
+    }
+    let ticket = PRESENTATION.start_close(g).ok_or("Timeline unavailable")?;
+    FOCUSED.with(|v| v.set(false));
+    if window.hide().is_err() {
+        let _ = hide(app, restore);
+        return Err("Timeline unavailable".into());
+    }
+    forget_previous(restore);
+    let _ = window.emit_to(LABEL, "solum:timeline-before-close", ticket);
+    let handle = app.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        let target = handle.clone();
+        let _ = handle.run_on_main_thread(move || notify_unsynced(&target, g, ticket));
+        tokio::time::sleep(Duration::from_secs(28)).await;
+        let target = handle.clone();
+        let _ = handle.run_on_main_thread(move || {
+            if PRESENTATION.closing(g, ticket) {
+                let _ = target.emit_to("main", "solum:timeline-draft-expired", ());
+                let _ = hide(&target, false);
+            }
+        });
+    });
+    Ok(())
+}
+#[tauri::command]
+pub async fn finish_timeline_close(
+    app: tauri::AppHandle,
+    window: WebviewWindow,
+    ticket: u64,
+    flushed: bool,
+) -> Result<(), String> {
+    if !closing(&window) || !crate::managed_daemon::trusted_window(&window) {
+        return Err("Timeline unavailable".into());
+    }
+    let g = generation(&window).ok_or("Timeline unavailable")?;
+    let (tx, rx) = std::sync::mpsc::channel();
+    let handle = app.clone();
+    app.run_on_main_thread(move || {
+        // Reopening and closing again creates a different ticket. No old
+        // flush acknowledgment or timeout may destroy the new presentation.
+        if !PRESENTATION.closing(g, ticket) {
+            let _ = tx.send(Ok(()));
+            return;
+        }
+        let result = if flushed {
+            let _ = handle.emit_to("main", "solum:timeline-draft-synced", ());
+            hide(&handle, false)
+        } else {
+            notify_unsynced(&handle, g, ticket);
+            Ok(())
+        };
+        let _ = tx.send(result);
+    })
+    .map_err(|_| "Timeline unavailable")?;
+    rx.recv().map_err(|_| "Timeline unavailable")?
+}
 pub fn toggle(app: &tauri::AppHandle) -> Result<(), String> {
-    if app.get_webview_window(LABEL).is_some() {
-        hide(app, true)
+    if let Some(window) = app.get_webview_window(LABEL) {
+        if closing(&window) {
+            show(app)
+        } else {
+            request_close(app, true)
+        }
     } else {
         show(app)
     }
@@ -451,30 +476,14 @@ pub fn toggle(app: &tauri::AppHandle) -> Result<(), String> {
 pub async fn open_timeline_overlay(
     app: tauri::AppHandle,
     window: WebviewWindow,
-    initial_search: Option<SearchTransfer>,
 ) -> Result<(), String> {
     if window.label() != "main" || !crate::managed_daemon::trusted_window(&window) {
         return Err("Timeline unavailable".into());
     }
-    if let Some(value) = initial_search.as_ref() {
-        if !value.valid()
-            || !crate::managed_daemon::verify_timeline_workspace(&app, &value.workspace_key).await
-        {
-            return Err("Timeline unavailable".into());
-        }
-    }
     let (tx, rx) = std::sync::mpsc::channel();
     let handle = app.clone();
     app.run_on_main_thread(move || {
-        if initial_search.is_some() && handle.get_webview_window(LABEL).is_some() {
-            let _ = hide(&handle, false);
-        }
-        store(&TO_TIMELINE, initial_search);
-        let result = show(&handle);
-        if result.is_err() {
-            store(&TO_TIMELINE, None);
-        }
-        let _ = tx.send(result);
+        let _ = tx.send(show(&handle));
     })
     .map_err(|_| "Timeline unavailable")?;
     rx.recv().map_err(|_| "Timeline unavailable")?
@@ -543,11 +552,11 @@ pub fn on_event(window: &tauri::Window, event: &tauri::WindowEvent) {
     match event {
         tauri::WindowEvent::Focused(true) => FOCUSED.with(|v| v.set(true)),
         tauri::WindowEvent::Focused(false) if FOCUSED.with(|v| v.replace(false)) => {
-            let _ = hide(window.app_handle(), false);
+            let _ = request_close(window.app_handle(), false);
         }
         tauri::WindowEvent::CloseRequested { api, .. } => {
             api.prevent_close();
-            let _ = hide(window.app_handle(), true);
+            let _ = request_close(window.app_handle(), true);
         }
         tauri::WindowEvent::Destroyed => {
             // A late destruction event from an old generation must not cancel a replacement.
@@ -584,6 +593,26 @@ mod tests {
         assert!(!state.show(b));
         state.invalidate();
         assert!(!state.owns(b));
+    }
+    #[test]
+    fn old_close_ticket_cannot_destroy_resumed_or_reclosed_overlay() {
+        let state = Presentation::new();
+        let g = state.begin();
+        assert!(state.start_close(g).is_none());
+        assert!(state.show(g));
+        let first = state.start_close(g).unwrap();
+        assert!(state.closing(g, first));
+        assert!(state.notify_once(g, first));
+        assert!(!state.notify_once(g, first));
+        assert!(state.resume(g));
+        assert!(!state.closing(g, first));
+        let second = state.start_close(g).unwrap();
+        assert_ne!(first, second);
+        assert!(!state.closing(g, first));
+        assert!(state.closing(g, second));
+        assert!(state.notify_once(g, second));
+        state.invalidate();
+        assert!(!state.closing(g, second));
     }
     #[test]
     fn insets_have_display_local_scaled_coordinates() {

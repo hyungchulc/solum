@@ -1,11 +1,15 @@
 // @vitest-environment jsdom
-import {cleanup,render,screen,waitFor} from '@testing-library/react'
+import {act,cleanup,fireEvent,render,screen,waitFor} from '@testing-library/react'
 import {afterEach,beforeEach,describe,expect,it,vi} from 'vitest'
 import {api} from './api'
 import {DEFAULT_SOLUM_SETTINGS} from '../../../packages/core/src/settings/settings'
 import {NativeTimelineWindow} from './components/NativeTimelineWindow'
 import {nativeTimelineWindow,timelineInsets} from './nativeTimelineWindow'
 
+const callbacks=vi.hoisted(()=>new Map<string,(event:{payload:number})=>void>())
+vi.mock('@tauri-apps/api/event',()=>({listen:vi.fn(async(name:string,handler:(event:{payload:number})=>void)=>{callbacks.set(name,handler);return()=>callbacks.delete(name)})}))
+type HomeSnapshot=Awaited<ReturnType<typeof api.homeConversation>>
+let home:HomeSnapshot
 const context=(workspaceKey:string)=>({workspaceKey,shortcut:'CommandOrControl+Shift+Space',language:'en' as const,appearance:DEFAULT_SOLUM_SETTINGS.appearance})
 beforeEach(()=>{
   HTMLDialogElement.prototype.showModal=function(){this.open=true}
@@ -14,12 +18,22 @@ beforeEach(()=>{
   vi.spyOn(api,'timelineContext').mockResolvedValue(context('fixture'))
   vi.spyOn(api,'timeline').mockResolvedValue({frames:[],older:false,newer:false})
   vi.spyOn(nativeTimelineWindow,'close').mockResolvedValue()
-  vi.spyOn(nativeTimelineWindow,'takeSearch').mockResolvedValue(null)
+  callbacks.clear()
+  home={workspaceKey:'fixture',conversation:null,turns:[],queue:[],draft:{value:'',onDevice:false,attachmentIds:[],attachments:[],revision:0}}
+  vi.spyOn(api,'homeConversation').mockImplementation(async()=>home)
+  vi.spyOn(api,'saveHomeDraft').mockImplementation(async(value,onDevice,attachmentIds,expectedRevision)=>{
+    if(expectedRevision!==home.draft.revision)throw new Error('stale')
+    home={...home,draft:{...home.draft,value,onDevice,attachmentIds,revision:expectedRevision+1}}
+    return {draft:home.draft}
+  })
+  vi.spyOn(api,'askHome').mockResolvedValue({} as Awaited<ReturnType<typeof api.askHome>>)
+  vi.spyOn(nativeTimelineWindow,'expandHome').mockResolvedValue()
+  vi.spyOn(nativeTimelineWindow,'finishClose').mockResolvedValue()
   vi.spyOn(nativeTimelineWindow,'ready').mockResolvedValue()
 })
 afterEach(()=>{cleanup();vi.restoreAllMocks();vi.useRealTimers()})
 
-describe('read-only native timeline window',()=>{
+describe('protected native timeline window',()=>{
   it('reads minimal context, not full bootstrap or record writes, and focuses a real control when empty',async()=>{
     const full=vi.spyOn(api,'bootstrap').mockRejectedValue(new Error('must not run'))
     const record=vi.spyOn(api,'create').mockRejectedValue(new Error('must not run'))
@@ -45,6 +59,36 @@ describe('read-only native timeline window',()=>{
     await screen.findByRole('heading',{name:'Nothing is captured yet'})
     await waitFor(()=>expect(nativeTimelineWindow.close).toHaveBeenCalledOnce(),{timeout:2500})
     expect(screen.queryByRole('heading',{name:'Nothing is captured yet'})).toBeNull()
+  })
+  it('edits the shared draft and Cmd+Enter expands Home without submitting',async()=>{
+    render(<NativeTimelineWindow/>)
+    const input=await screen.findByRole('textbox',{name:'Message Solum'})
+    await waitFor(()=>expect((input as HTMLTextAreaElement).disabled).toBe(false))
+    fireEvent.change(input,{target:{value:'invented shared draft'}})
+    fireEvent.keyDown(input,{key:'Enter',metaKey:true})
+    await waitFor(()=>expect(nativeTimelineWindow.expandHome).toHaveBeenCalledExactlyOnceWith('fixture'))
+    expect(home.draft.value).toBe('invented shared draft')
+    expect(api.askHome).not.toHaveBeenCalled()
+  })
+  it('flushes the accepted draft on bounded native close ticket without submitting',async()=>{
+    render(<NativeTimelineWindow/>)
+    const input=await screen.findByRole('textbox',{name:'Message Solum'})
+    await waitFor(()=>expect((input as HTMLTextAreaElement).disabled).toBe(false))
+    await waitFor(()=>expect(callbacks.has('solum:timeline-before-close')).toBe(true))
+    fireEvent.change(input,{target:{value:'invented unflushed draft'}})
+    await act(async()=>{callbacks.get('solum:timeline-before-close')!({payload:5})})
+    await waitFor(()=>expect(nativeTimelineWindow.finishClose).toHaveBeenCalledExactlyOnceWith(5,true))
+    expect(home.draft.value).toBe('invented unflushed draft')
+    expect(api.askHome).not.toHaveBeenCalled()
+  })
+  it('only sends a canonical turn on explicit Ask with the accepted draft revision',async()=>{
+    render(<NativeTimelineWindow/>)
+    const input=await screen.findByRole('textbox',{name:'Message Solum'})
+    await waitFor(()=>expect((input as HTMLTextAreaElement).disabled).toBe(false))
+    fireEvent.change(input,{target:{value:'invented question'}})
+    fireEvent.click(screen.getByRole('button',{name:'Ask'}))
+    await waitFor(()=>expect(api.askHome).toHaveBeenCalledExactlyOnceWith({message:'invented question',attachmentIds:[],onDevice:false,expectedRevision:1}))
+    expect(nativeTimelineWindow.expandHome).not.toHaveBeenCalled()
   })
   it('restricts monitor inset values to finite nonnegative display padding',()=>{
     expect(timelineInsets('?top=24&right=-5&bottom=99999&left=NaN')).toEqual({top:24,right:0,bottom:300,left:0})

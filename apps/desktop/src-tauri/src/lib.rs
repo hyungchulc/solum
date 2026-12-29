@@ -8,10 +8,10 @@ mod managed_transport;
 mod native_shortcuts;
 #[cfg(target_os = "macos")]
 mod native_timeline;
-#[cfg(desktop)]
-mod tray;
 #[cfg(target_os = "macos")]
 mod onboarding_window;
+#[cfg(desktop)]
+mod tray;
 use serde::Serialize;
 #[cfg(target_os = "macos")]
 use tauri::Manager;
@@ -143,11 +143,11 @@ pub fn run() {
             #[cfg(target_os = "macos")]
             managed_daemon::managed_daemon_media_ready,
             #[cfg(target_os = "macos")]
-             apple_connections::apple_connection_permissions,
-             #[cfg(target_os = "macos")]
-             apple_connections::request_apple_connection_permission,
-             #[cfg(target_os = "macos")]
-             apple_connections::verify_apple_connection_access,
+            apple_connections::apple_connection_permissions,
+            #[cfg(target_os = "macos")]
+            apple_connections::request_apple_connection_permission,
+            #[cfg(target_os = "macos")]
+            apple_connections::verify_apple_connection_access,
             get_runtime_info,
             default_workspace_dir,
             show_generic_notice,
@@ -166,9 +166,9 @@ pub fn run() {
             #[cfg(target_os = "macos")]
             native_timeline::ready_timeline_overlay,
             #[cfg(target_os = "macos")]
-            native_timeline::take_timeline_search,
+            native_timeline::expand_timeline_home,
             #[cfg(target_os = "macos")]
-            native_timeline::handoff_timeline_search,
+            native_timeline::finish_timeline_close,
             #[cfg(desktop)]
             tray::set_tray_labels,
             #[cfg(target_os = "macos")]
