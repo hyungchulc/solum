@@ -13,6 +13,7 @@ export * from "./backup/restore.js";
 export { AgeError, ageEncrypt, ageDecrypt, AGE_WORK_FACTOR_DEFAULT, AGE_WORK_FACTOR_MAX } from "./backup/age.js";
 export * from "./db/recordLinks.js";
 export * from "./captions/answer.js";
+export * from "./models/sentLog.js";
 export * from "./captions/captions.js";
 export * from "./captions/translate.js";
 export * from "./captions/withheld.js";

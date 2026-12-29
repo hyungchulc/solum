@@ -3,7 +3,7 @@ import { RecordSearch } from "../db/recordSearch.js";
 import { SOLUM_RULES } from "../models/harness.js";
 import { LOCAL_MODEL } from "../models/modelRouter.js";
 import type { SaidForTools, ToolRun, ToolStep } from "../models/chatTools.js";
-import { askModel, ModelError, type CallOptions } from "../models/providers.js";
+import { ModelError, type CallOptions } from "../models/providers.js";
 import { cite, passage } from "../models/recordAnswers.js";
 import { runRouted } from "../models/routing.js";
 import { searchWeb, type WebFindings } from "../models/webSearch.js";
@@ -79,7 +79,7 @@ export async function answerTurn(
   // The web first says what it needs from this computer: only what was said.
   const [known, findings] = await Promise.all([
     records ? fromWorkspace(db, kept.join(" "), memory) : { sources: [], texts: [], leftOut: 0 },
-    web ? searchWeb(db, { about: `${LOOK_UP}\n\n${said}`, modelId, onDevice }, { ...options, check }) : undefined,
+    web ? searchWeb(db, { text: `${LOOK_UP}\n\n${said}`, about: [{ kind: "said", count: kept.length }], modelId, onDevice }, { ...options, check }) : undefined,
   ]);
   // Nothing else to weigh it against, so a second request would only take time.
   const alone = !!findings?.answer && !known.sources.length && !answered;
@@ -96,10 +96,15 @@ export async function answerTurn(
   }
   const prompt = [REQUEST, ...(sources.length || given?.answer ? [WITH_SOURCES, sourceList(known.texts, given, pages)] : records || web ? [NO_SOURCES] : []), ...(answered ? [answered, "What was said:"] : []), said].join("\n\n");
   const { reply, modelUsed, rules } = await runRouted(db, {
+    usedFor: "meeting_answer", about: [
+      { kind: "said", count: kept.length }, ...(["record", "memory"] as const).map((kind) => ({ kind: kind === "record" ? "records" as const : kind, names: known.sources.filter((source) => source.kind === kind).map(({ title }) => title) })),
+      ...(given?.answer ? [{ kind: "web" as const, ...(pages.length && { names: pages.flatMap((page) => (page.kind === "page" ? [page.url] : [])) }) }] : []),
+      ...(answered ? [{ kind: "tool_answers" as const, names: [...new Set(tools!.steps.filter(({ withheld }) => !withheld).map(({ server, tool }) => `${server}: ${tool}`))] }] : []),
+    ],
     modelId, onDevice, task: "quick_lookup", textLength: prompt.length,
-    run: async (id, { system = SOLUM_RULES, effort }) => {
+    run: async (id, { system = SOLUM_RULES, effort }, send) => {
       if (id === LOCAL_MODEL) throw unable();
-      const { text, usage } = await askModel(id, { system, prompt, effort }, { ...options, check: () => check(along) });
+      const { text, usage } = await send({ system, prompt, effort }, { ...options, check: () => check(along) });
       if (!text.trim()) throw told(ModelError, "{model} did not answer in a form that Solum can read.", { model: id });
       return { reply: text.trim(), modelUsed: id, ...(usage && { usage }) };
     },
