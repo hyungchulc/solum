@@ -10,6 +10,7 @@ export * from "./db/storage.js";
 export { BackupError, StaleBackupError, CONNECTED_DIRS_KEY, PLUGIN_DIRS_KEY, createBackup, listBackups, removeOldBackups, verifyBackup } from "./backup/backup.js";
 export type { BackupManifest, BackupSummary } from "./backup/backup.js";
 export * from "./backup/restore.js";
+export { AgeError, ageEncrypt, ageDecrypt, AGE_WORK_FACTOR_DEFAULT, AGE_WORK_FACTOR_MAX } from "./backup/age.js";
 export * from "./db/recordLinks.js";
 export * from "./captions/answer.js";
 export * from "./captions/captions.js";

@@ -43,3 +43,7 @@ An app window that was open before the restore gets no answer for what it still 
 Settings, Advanced, Backups says which of these were left out, so you can turn them on again.
 
 To move to another computer, copy the backup folder there, choose the folder that it is in, and restore.
+
+## Encrypted backups (in progress, #166)
+
+A passphrase-encrypted backup option is not wired into the app yet. The age v1 passphrase (scrypt) helper that it will use is in `packages/core/src/backup/age.ts` (`ageEncrypt`, `ageDecrypt`); files it writes open with standard `age` or `rage` tools and the other way round. Until the setting, backup and restore flow land, backups stay unencrypted as described above.
