@@ -25,8 +25,8 @@ jobs:
     name: Merge queue
     runs-on: [self-hosted, solum-linux]
     timeout-minutes: 15
-    # Observe only the trusted main copy; never run pull request code.
-    if: github.event_name != 'workflow_run' || github.event.workflow_run.event != 'pull_request' || github.event.workflow_run.conclusion == 'success'
+    # Observe only the trusted main copy; ignore other-repository workflow_run events and never run pull request code.
+    if: github.event_name != 'workflow_run' || (github.event.workflow_run.head_repository.full_name == github.repository && (github.event.workflow_run.event != 'pull_request' || github.event.workflow_run.conclusion == 'success'))
     steps:
       - uses: actions/checkout@v4
         with:
