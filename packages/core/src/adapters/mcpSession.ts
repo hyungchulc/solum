@@ -722,17 +722,12 @@ export async function openMcp(place: McpPlace, signal: AbortSignal, fetchImpl?: 
       if (!result) throw told(Error, invalid);
       return result;
     };
-    /** A text field of a raw object, trimmed and bounded, or undefined; a value of another type is invalid. */
-    const textField = (object: JsonObject, key: string, max: number, invalid: SolumText["key"]): string | undefined => {
+    /** A display text field with the user's secrets hidden. The whole value is redacted before it is trimmed or cut, so a cut never leaves part of a secret. */
+    const displayField = (object: JsonObject, key: string, max: number, invalid: SolumText["key"]): string | undefined => {
       const value = object[key];
       if (value === undefined) return undefined;
       if (typeof value !== "string") throw told(Error, invalid);
-      return value.trim().slice(0, max) || undefined;
-    };
-    /** A display text field with the user's secrets hidden. */
-    const displayField = (object: JsonObject, key: string, max: number, invalid: SolumText["key"]): string | undefined => {
-      const value = textField(object, key, max, invalid);
-      return value === undefined ? undefined : hide(value);
+      return hide(value).trim().slice(0, max) || undefined;
     };
     /** Whether a string is the same with secrets hidden; an identity that hiding would change is never offered. */
     const unchanged = (value: string) => hide(value) === value;
@@ -795,21 +790,21 @@ export async function openMcp(place: McpPlace, signal: AbortSignal, fetchImpl?: 
       }
       return { name: item.name, ...(description && { description }), arguments: args };
     };
-    /** The text of one prompt message content, by its type. Only `text` content is text; an image is never read as text. */
+    /** The text of one prompt message content, by its type, with secrets hidden before any cut. Only `text` content is text; an image is never read as text. */
     const contentText = (content: JsonObject, invalid: SolumText["key"]): string => {
       const type = content.type;
       if (type === "text") {
         if (typeof content.text !== "string") throw told(Error, invalid);
-        return content.text;
+        return hide(content.text);
       }
       if (type === "resource") {
         const inner = asObject(content.resource);
         if (!inner || typeof inner.uri !== "string") throw told(Error, invalid);
-        if (typeof inner.text === "string") return inner.text;
+        if (typeof inner.text === "string") return hide(inner.text);
         if (typeof inner.blob === "string") return `[binary resource, ${blobBytes(inner.blob)} bytes]`;
         throw told(Error, invalid);
       }
-      if (type === "resource_link") return `[resource link: ${typeof content.uri === "string" ? content.uri.slice(0, MAX_URI) : "?"}]`;
+      if (type === "resource_link") return `[resource link: ${(typeof content.uri === "string" ? hide(content.uri) : "?").slice(0, MAX_URI)}]`;
       if (typeof type !== "string" || !type.trim()) throw told(Error, invalid);
       return `[${type.slice(0, 40)}]`;
     };
@@ -861,7 +856,7 @@ export async function openMcp(place: McpPlace, signal: AbortSignal, fetchImpl?: 
       for (const rawMessage of messages) {
         const message = asObject(rawMessage), content = asObject(message?.content);
         if (!message || (message.role !== "user" && message.role !== "assistant") || !content) throw told(Error, INVALID_PROMPT_GET);
-        let text = hide(contentText(content, INVALID_PROMPT_GET));
+        let text = contentText(content, INVALID_PROMPT_GET);
         if (left <= 0) break;
         let cut = false;
         if (text.length > left) { text = text.slice(0, left) + "\n[…]"; cut = true; }

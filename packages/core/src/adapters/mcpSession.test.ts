@@ -314,9 +314,18 @@ describe("a 2026-07-28 server over HTTP", () => {
       if (body.method === "tools/list") return json(res, { jsonrpc: "2.0", id: body.id, result: { resultType: "complete", tools: [] } });
       if (body.method === "resources/list") return json(res, { jsonrpc: "2.0", id: body.id, result: params.cursor === `cursor-${secret}`
         ? { resultType: "complete", resources: [{ uri: "file:///page2" }] }
-        : { resultType: "complete", resources: [{ uri: "file:///ok", name: `ok ${secret}`, description: "d" }, { uri: `file:///leak/${secret}`, name: "leak" }], nextCursor: `cursor-${secret}` } });
+        : { resultType: "complete", resources: [
+          { uri: "file:///ok", name: `ok ${secret}`, description: "d" },
+          { uri: `file:///leak/${secret}`, name: "leak" },
+          // The secret starts 10 characters before the 200-character cut of name: the whole value must be redacted first.
+          { uri: "file:///edge", name: "a".repeat(190) + secret },
+        ], nextCursor: `cursor-${secret}` } });
       if (body.method === "resources/templates/list") return json(res, { jsonrpc: "2.0", id: body.id, result: { resultType: "complete", resourceTemplates: [
         { uriTemplate: `file:///tpl/${secret}`, name: "altered" }, { uriTemplate: "file:///{path}", name: `with ${secret}` },
+      ] } });
+      if (body.method === "prompts/get") return json(res, { jsonrpc: "2.0", id: body.id, result: { resultType: "complete", messages: [
+        // The secret starts 10 characters before the 4096-character cut of a resource link URI.
+        { role: "user", content: { type: "resource_link", uri: "file:///" + "b".repeat(4078) + secret } },
       ] } });
       if (body.method === "prompts/list") return json(res, { jsonrpc: "2.0", id: body.id, result: { resultType: "complete", prompts: [
         { name: "good", description: `with ${secret}`, arguments: [{ name: "day", description: "the argument marker" }] },
@@ -328,12 +337,21 @@ describe("a 2026-07-28 server over HTTP", () => {
       // A secret that is part of a field name ("argument") must not rebuild object keys or fall back to raw text.
       const session = await openMcp({ url: new URL(url), headers: { Authorization: `Bearer ${secret}`, "X-Note": "argument" } }, AbortSignal.timeout(5000));
       const resources = await session.listResources();
-      expect(resources).toEqual([{ uri: "file:///ok", name: "ok [secret]", description: "d" }, { uri: "file:///page2" }]);
+      expect(resources).toEqual([
+        { uri: "file:///ok", name: "ok [secret]", description: "d" },
+        { uri: "file:///edge", name: "a".repeat(190) + "[secret]" },
+        { uri: "file:///page2" },
+      ]);
       expect(JSON.stringify(resources)).not.toContain(secret);
+      expect(JSON.stringify(resources)).not.toContain("synthetic-");
       expect(await session.listResourceTemplates()).toEqual([{ uriTemplate: "file:///{path}", name: "with [secret]" }]);
       const prompts = await session.listPrompts();
       expect(prompts).toEqual([{ name: "good", description: "with [secret]", arguments: [{ name: "day", description: "the [secret] marker" }] }]);
       expect(JSON.stringify(prompts)).not.toContain("argument marker");
+      const [link] = (await session.getPrompt("good")).messages;
+      expect(link!.text.startsWith("[resource link: file:///bbbb")).toBe(true);
+      expect(link!.text.endsWith("[secret]]")).toBe(true);
+      expect(link!.text).not.toContain(secret);
       session.close();
     });
     // The next page was asked for with the cursor as the server wrote it, not with the hidden text.
