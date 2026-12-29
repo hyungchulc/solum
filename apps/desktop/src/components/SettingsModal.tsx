@@ -13,6 +13,8 @@ import { ExportPanel } from './ExportPanel'
 import { RemovalPanel } from './RemovalPanel'
 import type { HelpPlace } from '../help'
 import { ShortcutRecorder } from './ShortcutRecorder'
+import { AssistantIdentitySettings } from './AssistantIdentity'
+import { assistantIdentity } from '../../../../packages/core/src/settings/assistantIdentity'
 import { isNativeQuickCapture, type NativeCaptureStatus } from '../nativeQuickCapture'
 import { StoragePanel } from './StoragePanel'
 import { DoctorPanel } from './DoctorPanel'
@@ -201,6 +203,9 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
   const pane = () => {
     switch (tab) {
       case 'general': return <>
+        <Group title={t('Personal assistant')}>
+          <div className="p-3"><AssistantIdentitySettings value={assistantIdentity(settings.general)} disabled={busy} onSave={identity=>save({general:identity})}/></div>
+        </Group>
         <Group title={t('Preferences')}>
           {field('general', 'language', 'Language', [{ value: 'system', label: t('System language') }, ...SUPPORTED_LOCALES.map(code => ({ value: code, label: LOCALES[code].name }))], 'Uses the first supported system language; otherwise English.')}
           {field('general', 'defaultLandingView', 'Default landing view', options(['Home', 'One DB', 'Memory', 'Scheduler', 'Connections', 'Security'].map(value => [value, value as MessageKey])), 'Saved for the next workspace launch.')}
@@ -397,7 +402,7 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
         event.preventDefault(); setTab(settingsTabs[next].id); setReset(undefined)
         document.getElementById(`settings-tab-${settingsTabs[next].id}`)?.focus()
       }}><Icon/><span>{t(title)}</span></button>)}
-    </div><p>{t('Changes save automatically.')}</p></aside>
+    </div><p>{t('Most changes save automatically.')}</p></aside>
     <div className="settings-content"><div className="settings-header"><div><h2>{t(current.title)}</h2><p>{t(current.description)}</p></div><div className="flex gap-2">
       <button type="button" className="icon" aria-label={t('Help: {topic}', { topic: t(current.title) })} title={t('Help: {topic}', { topic: t(current.title) })} aria-haspopup="dialog" onClick={() => help(`settings:${tab}`)}><CircleHelp/></button>
       <button type="button" className="icon" aria-label={t('Close')} disabled={busy} onClick={close}><X/></button></div></div>

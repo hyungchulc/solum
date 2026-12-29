@@ -9,6 +9,8 @@ import type { OnboardingConnections } from '../api'
 import { readDevicePermissions, type DevicePermission } from '../devicePermissions'
 import { ExclusionEditor } from './SecurityView'
 import { Disclosure, Mark, memoryNames, StatusPill, errorMessage, useAction, type ViewProps } from './ui'
+import { AssistantIdentityFields, AssistantAvatar } from './AssistantIdentity'
+import { assistantIdentity, normalizeAssistantName } from '../../../../packages/core/src/settings/assistantIdentity'
 
 const steps = ['Models and agents','Permissions','Workspace & Memory','Privacy'] as const satisfies readonly MessageKey[]
 
@@ -75,6 +77,9 @@ export function OnboardingModal({data,refresh,defaultModel,close,firstRun=false,
   const api = useApi()
   const {t,locale} = useI18n()
   const [step,setStep] = useState(0)
+  const [initialIdentity] = useState(()=>assistantIdentity(data.settings.general))
+  const [identity,setIdentity] = useState(initialIdentity)
+  const identityName = normalizeAssistantName(identity.assistantName)
   const [kind,setKind] = useState(data.activeMemorySystem)
   const [model,setModel] = useState(defaultModel)
   const [folder,setFolder] = useState('')
@@ -112,7 +117,7 @@ export function OnboardingModal({data,refresh,defaultModel,close,firstRun=false,
   }, [])
 
   const finish = async (rules: ExclusionRules) => {
-    if (share === undefined) return false
+    if (share === undefined || identityName===undefined) return false
     let verified:ViewProps['data']|undefined
     const verify=async()=>{
       verified=await api.bootstrap()
@@ -122,6 +127,8 @@ export function OnboardingModal({data,refresh,defaultModel,close,firstRun=false,
       if(firstRun&&completionSaved.current){await verify();return}
       const fresh = await api.bootstrap()
       if (!alive.current || fresh.workspaceKey !== opened.current.workspace) throw new Error('This workspace changed. Setup was not saved.')
+      const identityEdited = identityName!==initialIdentity.assistantName || identity.assistantIcon!==initialIdentity.assistantIcon
+      if (identityEdited && JSON.stringify(assistantIdentity(fresh.settings.general))!==JSON.stringify(initialIdentity)) throw new Error(t('Assistant identity changed while Setup was open. Setup was not saved.'))
       const rulesEdited = !sameRules(rules, opened.current.rules)
       const modelEdited = model !== opened.current.model
       const memoryEdited = kind !== opened.current.memory
@@ -139,7 +146,7 @@ export function OnboardingModal({data,refresh,defaultModel,close,firstRun=false,
       else if (memoryEdited) await api.switchMemory(kind)
       if (rulesEdited) await api.saveRules(rules)
       const saved=await api.updateSettings({
-        general: { onboardingCompleted: true },
+        general: { onboardingCompleted: true, ...(identityEdited ? {assistantName:identityName,assistantIcon:identity.assistantIcon} : {}) },
         ...(privacyEdited ? { privacy: { telemetryAsked: true, telemetryShare: share } } : {}),
         ...(modelEdited ? { models: model === 'auto' ? { routingMode: 'auto' as const } : { routingMode: 'manual' as const, defaultProvider: model } } : {}),
       })
@@ -165,7 +172,7 @@ export function OnboardingModal({data,refresh,defaultModel,close,firstRun=false,
   </label>
   return <SetupFrame firstRun={firstRun} close={close} busy={!!busy}>
     <header className="setup-header">
-      <div className="setup-brand"><Mark width={30}/><div><h1>{t('Setup Wizard')}</h1><p className="muted">{t('A workspace that feels like yours.')}</p></div></div>
+      <div className="setup-brand"><AssistantAvatar icon={identity.assistantIcon} size={30}/><div><h1>{t('Setup Wizard')}</h1><p className="muted">{t('A workspace that feels like yours.')}</p></div></div>
       {!firstRun&&<button className="icon" disabled={!!busy} aria-label={t('Close')} onClick={close}><X/></button>}
       <div className="setup-progress" aria-hidden="true">{steps.map((name,i)=><span key={name} data-done={i<=step}/>)}</div>
       <div className="setup-step-heading"><span className="muted">{t('{step} of {steps}',{step:step+1,steps:steps.length})}</span><h2 ref={heading} tabIndex={-1} aria-live="polite">{t(steps[step])}</h2></div>
@@ -199,6 +206,7 @@ export function OnboardingModal({data,refresh,defaultModel,close,firstRun=false,
     </div>}
 
     {step===2 && <div className="space-y-4">
+      <fieldset className="setup-identity"><legend>{t('Personal assistant')}</legend><AssistantIdentityFields value={identity} onChange={setIdentity} disabled={!!busy}/></fieldset>
       <div>
         <label>{t('Workspace directory')}<input className="field" value={data.workspaceDir} readOnly/></label>
         <Disclosure title={t('Workspace configuration')}><p className="muted">{t('To change it, restart solumd with SOLUM_WORKSPACE_DIR set to your folder.')}</p></Disclosure>
@@ -239,8 +247,8 @@ export function OnboardingModal({data,refresh,defaultModel,close,firstRun=false,
       {error&&<p role="alert" className="setup-save-error">{error}</p>}
       <div className="setup-footer-actions">
         <button type="button" className="btn" disabled={step===0||!!busy} onClick={()=>{clear();setStep(step-1)}}><ArrowLeft/>{t('Back')}</button>
-        {step<3?<button type="button" className="btn primary" disabled={!!busy} onClick={()=>setStep(step+1)}>{t('Next')}<ArrowRight/></button>
-          :<button type="submit" form={formId} className="btn primary" disabled={share===undefined||!!busy}><Check/>{t(busy?'Saving…':'Finish setup')}</button>}
+        {step<3?<button type="button" className="btn primary" disabled={!!busy||step===2&&identityName===undefined} onClick={()=>setStep(step+1)}>{t('Next')}<ArrowRight/></button>
+          :<button type="submit" form={formId} className="btn primary" disabled={share===undefined||identityName===undefined||!!busy}><Check/>{t(busy?'Saving…':'Finish setup')}</button>}
       </div>
     </footer>
   </SetupFrame>

@@ -8,6 +8,8 @@ import { type AttachmentMeta, type Conversation, type ConversationTurn, type Eva
 import { useApi } from '../workspace'
 import { insteadText } from '../limits'
 import { Disclosure, Mark, errorMessage, type ViewProps } from './ui'
+import { AssistantAvatar } from './AssistantIdentity'
+import { assistantIdentity } from '../../../../packages/core/src/settings/assistantIdentity'
 import { useUploads } from './uploads'
 import { ModelPicker } from './ModelPicker'
 import { DashboardPicker } from './Dashboard'
@@ -42,6 +44,7 @@ export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,i
 }) {
   const api = useApi()
   const { t, locale } = useI18n()
+  const identity=assistantIdentity(data.settings.general)
   const [messages,setMessages]=useState<Message[]>([])
   const [conversation,setConversation]=useState<Conversation>()
   /** What was written in this chat and is not sent yet. */
@@ -287,7 +290,7 @@ export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,i
         </div>
       </div>}
       <div className={'compose-area '+(empty?'welcome':'')}>
-        {empty&&<><Mark width={40}/><h2>{t('What’s on your mind?')}</h2><p>{t('Make room for your next idea.')}</p></>}
+        {empty&&<><AssistantAvatar icon={identity.assistantIcon} size={40}/><h2>{t('What’s on your mind?')}</h2><p>{t('Make room for your next idea.')}</p></>}
         <form className="composer" {...(busy?{}:uploads.dropProps())} onSubmit={e=>{e.preventDefault();void send(draft)}}>
           <div className="drop-overlay" aria-hidden="true"><Paperclip/>{t('Drop files or folders to attach')}</div>
           {(!!files.length||uploads.pending)&&<div className="flex flex-wrap gap-2 mb-3">
@@ -299,7 +302,7 @@ export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,i
             })}
             {uploads.pending&&<span className="muted">{t('Uploading…')}</span>}
           </div>}
-          <textarea ref={composer} rows={3} disabled={busy} placeholder={t('Ask Solum anything…')} aria-label={t('Message Solum')} value={draft}
+          <textarea ref={composer} rows={3} disabled={busy} placeholder={identity.assistantName?t('Ask {assistant} anything…',{assistant:identity.assistantName}):t('Ask Solum anything…')} aria-label={identity.assistantName?t('Message {assistant}',{assistant:identity.assistantName}):t('Message Solum')} value={draft}
             onChange={e=>setDraft(e.target.value)} onKeyDown={e=>{
               if(pressed(e,'send')&&!e.nativeEvent.isComposing) {e.preventDefault();void send(draft)}
             }}/>
