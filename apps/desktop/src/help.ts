@@ -17,7 +17,7 @@ const basics = {
     'When you ask Claude, Codex or OpenCode, it gets your message, your rules, and the notes and records that fit. With “Only on this computer”, no model elsewhere is asked.',
     'These send something too, once you use them: looking it up on the web, search for extensions, tools of MCP servers, iMessage and Telegram, agents that read Solum or take tasks, and speech recognition that this computer cannot do itself.',
     '“What leaves your computer” in Usage lists what went to a model or a tool, and each task that an agent took.',
-    'Solum sends no reports about problems. You make one yourself, read it, and save or copy it.',
+    'Solum sends no problem reports. You save or copy one yourself.',
   ] },
 } as const satisfies Record<string, { title: MessageKey; text: readonly MessageKey[] }>
 
