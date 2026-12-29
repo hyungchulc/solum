@@ -31,6 +31,17 @@ const inRawBytes = (marker: string, folder = dir) => {
 const pendingRow = () => db.sqlite.prepare("SELECT generation FROM scrub_state WHERE id = 1 AND pending = 1").get() as { generation: number } | undefined;
 /** The one scrub_state row, kept after a scrub with `pending = 0` so its generation is never reused. */
 const scrubRow = () => db.sqlite.prepare("SELECT generation, pending FROM scrub_state WHERE id = 1").get() as { generation: number; pending: number } | undefined;
+/** Damages the index the way a broken file on disk looks. Node 24's sqlite keeps defensive mode on, which refuses any write into a virtual table's shadow tables, so it is off for this one statement. */
+const damageSearchIndex = () => {
+  const sqlite = db.sqlite as unknown as { enableDefensive?: (on: boolean) => void };
+  sqlite.enableDefensive?.(false);
+  try {
+    damageSearchIndex();
+  } finally {
+    sqlite.enableDefensive?.(true);
+  }
+};
+
 const add = (id: string, marker: string, more: Partial<Parameters<OneDb["createRecord"]>[0]> = {}) =>
   db.createRecord({ id, type: "note", title: `Title ${id}`, body: `a private note ${marker}`, provenance: "user_direct", ...more });
 
