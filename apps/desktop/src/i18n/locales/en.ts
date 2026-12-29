@@ -139,6 +139,7 @@ export const en = {
   "Open sidebar by default": "Open sidebar by default",
   "Open inspector by default": "Open inspector by default",
   "Reduce motion": "Reduce motion",
+  "Increase contrast": "Increase contrast",
   "Routing mode": "Routing mode",
   "Manual": "Manual",
   "CLI-First Execution Policy": "CLI-First Execution Policy",

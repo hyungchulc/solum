@@ -419,6 +419,8 @@ export interface SolumSettings {
   appearance: {
     theme: ThemePreference; accent: AccentPreference; density: DensityMode;
     sidebarDefaultOpen: boolean; inspectorDefaultOpen: boolean; reducedMotion: boolean;
+    /** Stronger secondary and tertiary text, separators and focus ring. */
+    highContrast: boolean;
     /** Live captions. The size is in pixels, the backdrop in percent, and the place in percent of the room that is left around them. */
     captionSize: number; captionColor: "white" | "yellow" | "black"; captionBackdrop: number; captionLines: number; captionX: number; captionY: number;
     /** What is spoken. Empty for the language of the app. */

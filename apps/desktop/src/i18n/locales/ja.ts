@@ -141,6 +141,7 @@ export const ja = {
   "Open sidebar by default": "サイドバーを開いた状態で始める",
   "Open inspector by default": "インスペクタを開いた状態で始める",
   "Reduce motion": "動きを減らす",
+  "Increase contrast": "コントラストを上げる",
   "Routing mode": "選択モード",
   "Manual": "手動",
   "CLI-First Execution Policy": "CLI 優先の実行ポリシー",
