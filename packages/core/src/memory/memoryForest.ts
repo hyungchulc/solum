@@ -580,7 +580,8 @@ export class MemoryForestAdapter extends MarkdownAdapter implements MemoryAdapte
   protected async seed(paths: string[]) {
     if (paths.length) return;
     await this.save("01-xltm/index.md", "# Memory Forest\n\nKeep enduring workspace principles here.\n");
-    const day = new Date().toISOString().slice(0, 10);
+    // The local day. Before nine in the morning in Seoul, it is still yesterday in UTC.
+    const now = new Date(), day = new Date(now.getTime() - now.getTimezoneOffset() * 60_000).toISOString().slice(0, 10);
     await this.save("05-daily/" + day + ".md", "# Welcome to Solum\n\nCapture today's notes in your daily journal.\n");
   }
 
