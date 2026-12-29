@@ -41,6 +41,8 @@ CREATE TABLE IF NOT EXISTS chat_queue (
   files TEXT NOT NULL,
   -- Stands for the user's choice to wait, as it was made for this workspace.
   consent TEXT NOT NULL,
+  -- Who would have got it when it was written, and within which limits. See Reach.
+  reach TEXT NOT NULL,
   -- "waiting", "sending" or "held". Nothing takes a held one up again but the user.
   state TEXT NOT NULL,
   -- Of the one attempt that is under way.

@@ -1966,5 +1966,7 @@ export const en = {
   "Take back": "Take back",
   "This message may have arrived already. If you send it again, it can get there twice.": "This message may have arrived already. If you send it again, it can get there twice.",
   "Has a message that was not sent": "Has a message that was not sent",
+  "Your models or their limits have changed since you wrote this, and it could go to others or cost more now. Solum does not send it by itself.": "Your models or their limits have changed since you wrote this, and it could go to others or cost more now. Solum does not send it by itself.",
+  "{reason} It may have arrived, so Solum does not send it again by itself.": "{reason} It may have arrived, so Solum does not send it again by itself.",
 } as const
 export type MessageKey = keyof typeof en

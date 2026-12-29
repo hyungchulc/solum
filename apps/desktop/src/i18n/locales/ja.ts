@@ -1968,4 +1968,6 @@ export const ja = {
   "Take back": "戻す",
   "This message may have arrived already. If you send it again, it can get there twice.": "このメッセージはすでに届いている可能性があります。もう一度送ると、二重に届くことがあります。",
   "Has a message that was not sent": "未送信のメッセージあり",
+  "Your models or their limits have changed since you wrote this, and it could go to others or cost more now. Solum does not send it by itself.": "このメッセージを書いた後にモデルや上限の設定が変わったため、今送ると別のモデルに届いたり、費用が増えたりする可能性があります。Solumが自動で送ることはありません。",
+  "{reason} It may have arrived, so Solum does not send it again by itself.": "{reason} すでに届いている可能性があるため、Solumが自動で送り直すことはありません。",
 } satisfies Record<MessageKey, string>

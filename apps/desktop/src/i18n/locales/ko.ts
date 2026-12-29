@@ -1968,4 +1968,6 @@ export const ko = {
   "Take back": "되돌리기",
   "This message may have arrived already. If you send it again, it can get there twice.": "이 메시지는 이미 도착했을 수 있습니다. 다시 보내면 두 번 도착할 수 있습니다.",
   "Has a message that was not sent": "보내지 않은 메시지가 있음",
+  "Your models or their limits have changed since you wrote this, and it could go to others or cost more now. Solum does not send it by itself.": "이 메시지를 쓴 뒤에 모델이나 한도 설정이 바뀌어, 지금 보내면 다른 모델로 가거나 비용이 더 들 수 있습니다. Solum이 스스로 보내지 않습니다.",
+  "{reason} It may have arrived, so Solum does not send it again by itself.": "{reason} 이미 도착했을 수 있어 Solum이 스스로 다시 보내지 않습니다.",
 } satisfies Record<MessageKey, string>

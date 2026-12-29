@@ -3,7 +3,7 @@ import { getSettings } from "../settings/settings.js";
 import type { ModelProviderInfo, TaskCategory } from "../types.js";
 import { Harness } from "./harness.js";
 import { AUTO_MODEL, generateAssistantReply, isDashboardRequest, LOCAL_MODEL, type AssistantReply, type AssistantRequest } from "./modelRouter.js";
-import { askModel, canAsk, detectAvailableModels, ModelError, placeOf, type CallOptions, type ModelAnswer, type ModelRequest } from "./providers.js";
+import { askModel, canAsk, detectAvailableModels, ModelError, placeOf, type CallOptions, type Destination, type ModelAnswer, type ModelRequest } from "./providers.js";
 import { SentLog, type SentPart, type SentUse } from "./sentLog.js";
 import { budgetStatus, UsageLog, type ModelCall } from "./usage.js";
 import { inEnglish, reasonOf, told, type SolumText } from "../texts.js";
@@ -107,6 +107,48 @@ function refusal(db: OneDb, id: string, task: ModelTask, onDevice: boolean, mode
   }
 }
 
+/** Who gets a message, and how far it may go. Kept with one that waits, since it is written for exactly these. */
+export interface Reach {
+  /** In the order in which they are asked. */
+  to: Destination[];
+  /** Whether Auto goes on to the next one after a used-up limit. */
+  fallback: boolean;
+  /** In dollars, and for each model in tokens. 0 is no limit. */
+  budget: number;
+  limits: number[];
+}
+
+/** As far as it depends on settings alone. */
+export function bounds(db: OneDb, to: Destination[], modelId: string): Omit<Reach, "to"> {
+  const { autoFallbackOnRateLimit, monthlyBudgetUsd, tokenLimits } = getSettings(db).models;
+  return { fallback: modelId === AUTO_MODEL && autoFallbackOnRateLimit, budget: monthlyBudgetUsd, limits: to.map(({ model }) => tokenLimits[model] ?? 0) };
+}
+
+/** Who would get this message for a service now. */
+export async function reachOf(db: OneDb, modelId: string, message: string, now = new Date()): Promise<Reach> {
+  let ids = [modelId];
+  if (modelId === AUTO_MODEL) {
+    const models = await detectAvailableModels(), task = classifyTask(message);
+    ids = candidates(db, task, false, models).map(({ id }) => id).filter((id) => !refusal(db, id, task, false, models, now));
+  }
+  const to = await Promise.all(ids.map(async (model) => ({ model, place: await placeOf(model) })));
+  return { to, ...bounds(db, to, modelId) };
+}
+
+export const sameDestination = (one: Destination, other: Destination) => one.model === other.model && JSON.stringify(one.place) === JSON.stringify(other.place);
+
+/** Whether it goes no further than it was written for: to some of the same, in the same order, and with no more to spend. */
+export function staysWithin(now: Reach, written: Reach): boolean {
+  let from = 0;
+  const at = now.to.map((to) => {
+    const found = written.to.findIndex((other, index) => index >= from && sameDestination(to, other));
+    from = found < 0 ? Infinity : found + 1;
+    return found;
+  });
+  const more = (one: number, other: number) => other > 0 && (one === 0 || one > other);
+  return !at.includes(-1) && (written.fallback || !now.fallback) && !more(now.budget, written.budget) && !at.some((found, index) => more(now.limits[index]!, written.limits[found]!));
+}
+
 /** Sends the request to the model of this attempt. It is written down right before that, and nothing goes to a model in another way. */
 export type Send = (request: ModelRequest, options?: CallOptions) => Promise<ModelAnswer>;
 
@@ -145,8 +187,10 @@ export async function runRouted(
     const send: Send = async (request, options = {}) => {
       const place = await placeOf(modelId);
       let entry = "";
-      const answer = await askModel(modelId, request, { ...options, check: () => {
-        options.check?.();
+      // One that may wait is sent again by Solum, so the command does not do that itself.
+      const once = usedFor === "chat" && getSettings(db).models.whenOffline === "wait";
+      const answer = await askModel(modelId, request, { ...options, once, check: () => {
+        options.check?.({ model: modelId, place });
         const { system, prompt, web } = request;
         entry = log.begin({ usedFor, name: modelId, place, task, reason, parts: about, web, text: { system, prompt } });
         sent.set(entry, undefined);
@@ -179,6 +223,8 @@ export async function runRouted(
       return reply.modelUsed === LOCAL_MODEL ? reply : { ...reply, ...rules };
     } catch (error) {
       if (error instanceof ModelError) {
+        // This is about the whole attempt, and an earlier request of it may have arrived.
+        if ([...sent.keys()].some((entry) => !unsent.has(entry))) delete error.unsent;
         record({ status: error.kind === "limit" || error.kind === "stopped" ? error.kind : "error", error: error.message, ...rules });
       } else for (const entry of sent.keys()) log.end(entry, "error");
       throw error;
@@ -196,7 +242,8 @@ export async function runRouted(
   const models = await detectAvailableModels();
   const skipped: Routing["skipped"] = [];
   const reasons: SolumText[] = [];
-  let offline = false;
+  // The message may go out again only when none of those that were asked can have it.
+  let offline = false, unsent = true;
   const skip = (model: string, reason: string | SolumText) => {
     skipped.push({ model, reason: typeof reason === "string" ? reason : inEnglish(reason) });
     reasons.push({ key: "{name}: {reason}", params: { name: model, reason } });
@@ -214,10 +261,11 @@ export async function runRouted(
       if (!(error instanceof ModelError) || error.kind === "stopped" || error.kind === "timeout") throw error;
       if (error.kind === "limit" && !getSettings(db).models.autoFallbackOnRateLimit) throw error;
       offline ||= error.kind === "offline";
+      unsent &&= error.unsent === true;
       skip(id, reasonOf(error));
     }
   }
-  throw reasons.length ? told(ModelError, "No model in your Auto list could answer. {reasons}", { reasons }, offline ? "offline" : "failed")
+  throw reasons.length ? Object.assign(told(ModelError, "No model in your Auto list could answer. {reasons}", { reasons }, offline ? "offline" : "failed"), unsent && { unsent })
     : told(ModelError, "Auto has no models to ask. Add some in Settings.");
 }
 

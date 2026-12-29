@@ -5,9 +5,10 @@ import { afterEach, beforeEach, expect, it } from "vitest";
 import { Conversations } from "../db/conversations.js";
 import { OneDb } from "../db/oneDb.js";
 import { GENERATION_KEY } from "../db/workspaceKey.js";
-import { resetSettings, updateSettings } from "../settings/settings.js";
+import { getSettings, resetSettings, updateSettings } from "../settings/settings.js";
 import { ChatQueue, type AnswerQueued, type NewQueued } from "./chatQueue.js";
 import { ModelError } from "./providers.js";
+import type { Reach } from "./routing.js";
 import { UsageLog } from "./usage.js";
 
 let workspaceDir: string, db: OneDb, now: number, network: string, online: boolean, sent: string[];
@@ -23,16 +24,23 @@ beforeEach(() => {
 });
 afterEach(() => { db.close(); rmSync(workspaceDir, { recursive: true, force: true }); });
 
+const place = { at: "provider" as const };
+const to = (model: string) => ({ model, place: { ...place, name: model === "codex" ? "Codex" : "Claude" } });
 const answer: AnswerQueued = async ({ message, conversationId, chosen, modelId }, { signal, check, take }) => {
-  check([message]);
+  check([message], to(chosen));
   sent.push(message);
   await during?.(signal!);
   signal!.throwIfAborted();
-  if (!online) throw new ModelError("no way", "offline");
+  if (!online) throw Object.assign(new ModelError("no way", "offline"), { unsent: true });
   if (!new Conversations(db).add(conversationId, { message, reply: "Re: " + message, modelId, modelUsed: chosen, onDevice: false, context: [], files: [] }, take)) throw new ModelError("gone");
 };
 const open = (on = db) => new ChatQueue(on, answer, () => now, () => network);
-const put = (queue: ChatQueue, message: string, extra: Partial<NewQueued> = {}) => queue.add({ message, chosen: "claude", modelId: "claude", web: false, files: [], ...extra })!;
+const put = (queue: ChatQueue, message: string, extra: Partial<NewQueued> = {}) => queue.add({ message, chosen: "claude", modelId: "claude", web: false, files: [], reach: reach(extra.chosen), ...extra })!;
+/** Of a message that is written now. */
+const reach = (model = "claude"): Reach => {
+  const { monthlyBudgetUsd, tokenLimits } = getSettings(db).models;
+  return { to: [to(model)], fallback: false, budget: monthlyBudgetUsd, limits: [tokenLimits[model] ?? 0] };
+};
 const reasons = (queue: ChatQueue, id: string) => queue.of(id).map(({ message, state, reason }) => [message, state, ...(reason ? [typeof reason === "string" ? reason : reason.key] : [])]);
 const CHANGED = "The setting for messages without a connection has changed since, or a backup was restored. Solum does not send this by itself.";
 const MIDWAY = "This was stopped while it was on its way, so it may have arrived. Solum does not send it again by itself.";

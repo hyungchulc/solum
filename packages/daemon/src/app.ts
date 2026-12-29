@@ -22,7 +22,7 @@ import { handleMcpRequest, mcpHttpStatus, mcpParseError } from "./mcp.js";
 import { diagnose } from "./doctor.js";
 import { problemReport } from "./problemReport.js";
 import { HttpError, refuse } from "./refuse.js";
-import { answerHere, queueBehind, sendQueued, unreachedChat } from "./offline.js";
+import { answerHere, queueBehind, sendQueued, unreachedChat, writtenFor } from "./offline.js";
 import { RepriseImport, type Migrate } from "./repriseImport.js";
 import { bringChats, bringNotes, previewChatImport, previewNotes, takeNotes } from "./noteTransfer.js";
 import { listPages, readPage, requireInstance, savePage } from "./memoryPages.js";
@@ -672,7 +672,7 @@ async function answerQuestion(ctx: SolumContext, { message, history, attached = 
       ...(findings ? [{ kind: "tool_answers" as const, names: answered }] : []),
     ],
     modelId: chosen,
-  }, { signal, ...(check && { check: () => check([message, ...(history ?? []).map(({ text }) => text), ...contextSnippets]) }) });
+  }, { signal, ...(check && { check: (to) => check([message, ...(history ?? []).map(({ text }) => text), ...contextSnippets], to) }) });
   return { ...answer, contextSnippets, recordStats };
 }
 
@@ -710,12 +710,12 @@ async function chat({ ctx, body, signal }: RouteCall) {
     history: conversationId === undefined ? [] : conversations.history(conversationId, onDevice),
     attached: await attachmentSnippets(ctx, files),
   };
-  const behind = await queueBehind(ctx, question, tools);
+  const reach = await writtenFor(ctx, question), behind = await queueBehind(ctx, question, reach, tools);
   if (behind) return behind;
   try {
     return await answerNow(ctx, question, tools, body, signal);
   } catch (error) {
-    return await unreachedChat(chatPartsOf(ctx), question, tools, error, signal);
+    return await unreachedChat(chatPartsOf(ctx), question, reach, tools, error, signal);
   }
 }
 

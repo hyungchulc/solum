@@ -1,3 +1,4 @@
+import { spawn } from "node:child_process";
 import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import { tmpdir } from "node:os";
@@ -6,7 +7,7 @@ import { createBackup, prepareRestore, startChatQueue } from "@solum/core";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
 
-let dir: string, ctx: SolumContext, server: http.Server, ollama: http.Server, local: { name: string; remote_host?: string; says?: string }[], asked: string[];
+let dir: string, ctx: SolumContext, server: http.Server, ollama: http.Server, local: { name: string; remote_host?: string; says?: string; fails?: string }[], asked: string[];
 
 async function start() {
   ctx = await createSolumContext({ workspaceDir: join(dir, "workspace"), port: 0, finishRestore: true });
@@ -27,9 +28,9 @@ beforeEach(async () => {
     let body = "";
     for await (const chunk of req) body += chunk;
     if (req.url === "/api/tags") { res.end(JSON.stringify({ models: local })); return; }
-    const { model } = JSON.parse(body), { says } = local.find(({ name }) => name === model)!;
+    const { model } = JSON.parse(body), { says, fails = "does not support chat" } = local.find(({ name }) => name === model)!;
     asked.push(model);
-    if (says) res.end(JSON.stringify({ message: { content: says } })); else res.writeHead(400).end(JSON.stringify({ error: "does not support chat" }));
+    if (says) res.end(JSON.stringify({ message: { content: says } })); else res.writeHead(400).end(JSON.stringify({ error: fails }));
   });
   await new Promise<void>((resolve) => ollama.listen(0, "127.0.0.1", resolve));
   vi.stubEnv("PATH", dir);
@@ -68,6 +69,7 @@ const choose = (whenOffline: string, more: object = {}) => call("PATCH", "/api/s
 const read = async (id: string) => (await call("GET", `/api/conversations/${id}`)).data;
 const queueOf = async (id: string) => (await read(id)).queue.map(({ message, state, reason }: Record<string, any>) => [message, state, ...(reason ? [reason.key ?? reason] : [])]);
 const run = () => { ctx.chatQueue.hint(); return ctx.chatQueue.run(new AbortController().signal); };
+const UNSURE = " It may have arrived, so Solum does not send it again by itself.";
 const REACH = "Solum could not reach the service of Claude. API Error: Unable to connect to API (ENOTFOUND)";
 
 it("only says so at first, and never takes another failure for a missing connection", async () => {
@@ -204,7 +206,10 @@ it("lets a model on this computer answer when the user wants that, and says whic
   // Auto has its own list. All that it may ask is out of reach.
   await choose("local", { providerPriority: ["codex", "claude"] });
   expect((await say("Hi", { modelId: "auto" })).data).toMatchObject({ modelUsed: "ollama/small", routing: { skipped: [{ model: "auto" }] } });
+  // Codex gives no proof that nobody got it.
   await choose("wait");
+  expect((await say("Hi", { modelId: "auto" })).data.error).toMatch(/It may have arrived, so Solum does not send it again by itself\.$/);
+  await call("PATCH", "/api/settings", { models: { providerPriority: ["claude"] } });
   expect((await say("Hi", { modelId: "auto" })).data.queued).toMatchObject({ chosen: "auto", state: "waiting" });
   expect(asked).not.toContain("far");
 });
@@ -232,7 +237,11 @@ it("does not let a message with tools wait, because the user has to be there", a
 
 it("searches the web once at most for a message that waited", async () => {
   await choose("wait");
-  const id = (await say("Look it up", { web: "claude" })).data.conversation.id;
+  // A search leaves no proof that nobody got it, so it does not wait for a connection. It can still go behind a message that does.
+  expect((await say("Look it up", { web: "claude" })).data.error).toBe(REACH + UNSURE);
+  const { conversation: { id }, queued } = (await say("First")).data;
+  await say("Look it up", { web: "claude", conversationId: id });
+  await call("DELETE", `/api/chat/queue/${queued.id}`);
   // The search works, and then the connection is gone.
   program("claude", `
     const fs = require("node:fs"), input = fs.readFileSync(0, "utf8"), search = input.startsWith("Look up"), log = ${JSON.stringify(join(dir, "got"))};
@@ -241,4 +250,129 @@ it("searches the web once at most for a message that waited", async () => {
   await run(); await run();
   expect(got()).toEqual(["search", "answer"]);
   expect((await queueOf(id))[0].slice(0, 2)).toEqual(["Look it up", "held"]);
+});
+
+/** Models whose service is a server of this test, which counts what arrives there. */
+type Way = "refused" | "broken" | "answered";
+async function withServices(work: (services: { set(ways: Partial<Record<"claude" | "codex", Way>>): void; arrived: string[] }) => Promise<void>) {
+  const arrived: string[] = [];
+  const service = http.createServer(async (req, res) => {
+    let body = "";
+    for await (const chunk of req) body += chunk;
+    arrived.push(req.url!.slice(1));
+    res.end("ok");
+  });
+  await new Promise<void>((resolve) => service.listen(0, "127.0.0.1", resolve));
+  const deliver = (name: string, lines: object[]) => program(name, `
+    const input = require("node:fs").readFileSync(0, "utf8");
+    fetch("http://127.0.0.1:${(service.address() as { port: number }).port}/${name}", { method: "POST", body: input }).then((r) => r.text()).then(() => console.log(${JSON.stringify(lines.map((line) => JSON.stringify(line)).join("\n"))}));`);
+  const set = ({ claude, codex }: Partial<Record<"claude" | "codex", Way>>) => {
+    if (claude === "refused") program("claude", `console.log(${JSON.stringify(JSON.stringify({ type: "result", is_error: true, result: "API Error: Can't reach the API server — check your internet or DNS (ENOTFOUND)", usage: { input_tokens: 0 }, total_cost_usd: 0 }))}); process.exitCode = 1;`);
+    // The words sound like no connection at all, but the service has it.
+    else if (claude) deliver("claude", [{ type: "result", is_error: claude === "broken", result: claude === "broken" ? "API Error: Connection error." : "Answer" }]);
+    // Codex proves it only by not starting.
+    if (codex === "refused") writeFileSync(join(dir, "codex"), "#!/nowhere/node\n");
+    else if (codex) {
+      deliver("codex", [{ type: "thread.started" }, { type: "turn.started" }, ...(codex === "broken" ? [{ type: "turn.failed", error: { message: "error sending request for url (https://chatgpt.com/x)" } }]
+        : [{ type: "item.completed", item: { type: "agent_message", text: "Answer" } }, { type: "turn.completed" }])]);
+    }
+  };
+  try { await work({ set, arrived }); } finally { service.closeAllConnections(); service.close(); }
+}
+const models = (patch: object) => call("PATCH", "/api/settings", { models: patch });
+
+it("sends nothing twice, whatever two models of Auto do", async () => {
+  await choose("wait");
+  await withServices(async ({ set, arrived }) => {
+    const ways: Way[] = ["refused", "broken", "answered"];
+    for (const order of [["claude", "codex"], ["codex", "claude"]] as const) for (const first of ways) for (const second of ways) {
+      const label = `${order[0]} ${first}, ${order[1]} ${second}`;
+      await models({ providerPriority: order });
+      set({ [order[0]]: first, [order[1]]: second });
+      arrived.length = 0;
+      const { data } = await say("Hi", { modelId: "auto" }), got = [first, second].findIndex((way) => way === "answered");
+      const expected = order.filter((_, index) => (got < 0 || index <= got) && [first, second][index] !== "refused");
+      expect(arrived, label).toEqual(expected);
+      expect([!!data.reply, !!data.queued], label).toEqual([got >= 0, first === "refused" && second === "refused"]);
+      if (!data.reply && !data.queued) expect(data.error, label).toMatch(/may have arrived|No model in your Auto list could answer/);
+      // The connection is back. Only what nobody got goes out, once.
+      set({ claude: "answered", codex: "answered" });
+      await run(); await run();
+      expect(arrived, label).toEqual(data.queued ? [order[0]] : expected);
+    }
+  });
+}, 60_000);
+
+it("does not send again by itself what one has got while it waited, or what somebody has answered with words of a missing connection", async () => {
+  await choose("wait");
+  await withServices(async ({ set, arrived }) => {
+    set({ claude: "refused" });
+    const { conversation: { id }, queued } = (await say("Mine")).data;
+    set({ claude: "broken" });
+    await run(); await run();
+    expect([arrived, await queueOf(id)]).toEqual([["claude"], [["Mine", "held", "{reason}" + UNSURE]]]);
+    expect((await call("DELETE", `/api/chat/queue/${queued.id}`)).data).toMatchObject({ message: "Mine", late: true });
+  });
+  // Ollama on this computer has it, and nobody knows from here how far it came.
+  local = [{ name: "far", remote_host: "https://ollama.com", fails: "Post \"https://ollama.com/api/chat\": dial tcp: lookup ollama.com: no such host" }];
+  expect((await say("Hi", { modelId: "ollama/far" })).data.error).toContain("no such host" + UNSURE);
+  await run();
+  expect([asked, (await call("GET", "/api/conversations")).data.conversations]).toEqual([["far"], []]);
+});
+
+it("sends a message only to those that it was written for, and no further", async () => {
+  await choose("wait");
+  const both = { providerPriority: ["claude", "codex"], monthlyBudgetUsd: 0, tokenLimits: { claude: 0, codex: 0 }, autoFallbackOnRateLimit: true, taskOverrides: { quick_lookup: "" } };
+  const OTHERS = "Your models or their limits have changed since you wrote this, and it could go to others or cost more now. Solum does not send it by itself.";
+  const cases: [string, object, object, string[]][] = [
+    ["nothing changed", {}, {}, ["claude"]],
+    ["another one alone", { providerPriority: ["claude"] }, { providerPriority: ["codex"] }, []],
+    ["one more", { providerPriority: ["claude"] }, { providerPriority: ["claude", "codex"] }, []],
+    ["another one first", {}, { providerPriority: ["codex", "claude"] }, []],
+    ["another one for the task", {}, { taskOverrides: { quick_lookup: "codex" } }, []],
+    ["one less", {}, { providerPriority: ["codex"] }, ["codex"]],
+    ["on after a limit", { autoFallbackOnRateLimit: false }, { autoFallbackOnRateLimit: true }, []],
+    ["not on after a limit", {}, { autoFallbackOnRateLimit: false }, ["claude"]],
+    ["a larger budget", { monthlyBudgetUsd: 5 }, { monthlyBudgetUsd: 6 }, []],
+    ["no budget", { monthlyBudgetUsd: 5 }, { monthlyBudgetUsd: 0 }, []],
+    ["a smaller budget", {}, { monthlyBudgetUsd: 5 }, ["claude"]],
+    ["a larger limit", { tokenLimits: { claude: 0, codex: 9000 } }, { tokenLimits: { claude: 0, codex: 0 } }, []],
+    ["a smaller limit", {}, { tokenLimits: { claude: 9000, codex: 9000 } }, ["claude"]],
+  ];
+  await withServices(async ({ set, arrived }) => {
+    for (const [label, before, after, expected] of cases) {
+      await models({ ...both, ...before });
+      set({ claude: "refused", codex: "refused" });
+      arrived.length = 0;
+      const id = (await say("Hi", { modelId: "auto" })).data.conversation.id;
+      await models(after);
+      set({ claude: "answered", codex: "answered" });
+      await run();
+      expect([arrived, await queueOf(id)], label).toEqual([expected, expected.length ? [] : [["Hi", "held", OTHERS]]]);
+    }
+  });
+}, 60_000);
+
+it("does not send again what was answered when Solum was killed before it kept the answer", async () => {
+  await choose("wait");
+  await withServices(async ({ set, arrived }) => {
+    set({ claude: "refused" });
+    const id = (await say("Once")).data.conversation.id;
+    await stop();
+    set({ claude: "answered" });
+    const script = join(dir, "killed.mjs");
+    writeFileSync(script, `
+      import { answerChat, ChatQueue, OneDb } from ${JSON.stringify(new URL("../../core/dist/index.js", import.meta.url).href)};
+      const db = new OneDb({ workspaceDir: ${JSON.stringify(join(dir, "workspace"))} });
+      await new ChatQueue(db, async ({ message, chosen }, { signal, check }) => {
+        const { reply } = await answerChat(db, { message, modelId: chosen, contextSnippets: [], recordStats: { total: 0, tasks: 0, projects: 0, events: 0 } }, { signal, check: (to) => check([message], to) });
+        if (reply === "Answer") process.kill(process.pid, "SIGKILL");
+      }, Date.now, () => "10.0.0.2").run(new AbortController().signal);`);
+    // Not in this process, whose server has to answer.
+    const signal = await new Promise((resolve) => spawn(process.execPath, ["--no-warnings", script], { stdio: "inherit" }).on("close", (_, by) => resolve(by)));
+    expect([signal, arrived]).toEqual(["SIGKILL", ["claude"]]);
+    await start();
+    await run(); await run();
+    expect([arrived, await queueOf(id)]).toEqual([["claude"], [["Once", "held", "This was stopped while it was on its way, so it may have arrived. Solum does not send it again by itself."]]]);
+  });
 });

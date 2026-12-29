@@ -113,6 +113,8 @@ export const ERROR_TEXTS = [
   "This chat went on with another model or only on this computer, so Solum does not send this by itself.",
   "Another model would get this now than the one that you wrote it for, so Solum does not send it by itself.",
   "This goes out with words that you exclude, so Solum does not send it by itself.",
+  "Your models or their limits have changed since you wrote this, and it could go to others or cost more now. Solum does not send it by itself.",
+  "{reason} It may have arrived, so Solum does not send it again by itself.",
   "An earlier message of this chat was not sent, so Solum did not send this one either.",
   "This was stopped while it was on its way, so it may have arrived. Solum does not send it again by itself.",
   "A file of this message cannot be read any more, so Solum did not send it.",

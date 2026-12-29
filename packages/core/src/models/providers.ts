@@ -26,7 +26,7 @@ export interface ModelAnswer {
 
 /** A model that could not answer. The message is written for the user. */
 export class ModelError extends Error {
-  /** It is certain that nobody got the request: the program never started, or nobody took the connection. */
+  /** It is certain that nobody got the request: it did not go out, the program never started, or nobody took the connection. */
   unsent?: true;
   /** The service itself said this, so it was reached. */
   answered?: true;
@@ -55,12 +55,15 @@ const REACHED = /\b(ECONNRESET|EPIPE)\b|socket hang up|\b(status|error|code|HTTP
 /** Something that should run on this computer does not, such as a proxy. A connection to the world would not help. */
 const HERE_REFUSED = /(127(\.\d+){3}|localhost|\[?::1\]?)[^\n]{0,80}refused|ECONNREFUSED[^\n]{0,20}(127(\.\d+){3}|localhost|::1)/i;
 
-/** By the words of a command, because it gives no other sign. In doubt, it is an ordinary failure. */
+/** By the words of a command, because it gives no other sign. In doubt, it is an ordinary failure. It is no proof that nobody got the request. */
 export function saysNotReached(words: string): boolean {
   // An address can have any word in it.
   const said = words.replace(/https?:\/\/(?!127\.|localhost|\[::1\])[^\s"')]+/g, "");
   return NOT_REACHED.test(said) && !REACHED.test(said) && !LIMIT_REPORT.test(said) && !HERE_REFUSED.test(said);
 }
+
+/** Whether a message may go out again by itself: the service was out of reach, and it is proven that nobody has got it. */
+export const nobodyGot = (error: unknown): error is ModelError => error instanceof ModelError && error.kind === "offline" && error.unsent === true;
 
 interface CliProvider {
   name: string;
@@ -73,6 +76,12 @@ interface CliProvider {
   input(request: ModelRequest): string;
   /** Used where the user has not set the variable. */
   env?: Record<string, string>;
+  /**
+   * How to prove that nobody got a request. A command that tries again by itself names only its last failure, and an earlier try may
+   * have arrived. So `env` makes it try once, whatever the user has set, and `refused` knows the output of a try that nobody took.
+   * Missing when the command leaves no such proof.
+   */
+  once?: { env: Record<string, string>; refused(stdout: string): boolean };
   /**
    * What is different for a search of the web. `words` tells what an event of the output searched for, or that
    * it did something that is not known to be harmless. That comes too late to prevent it, which is up to `args`.
@@ -99,6 +108,14 @@ function parseJson(text: string): Json | null {
 const eventsOf = (stdout: string) => stdout.split("\n").flatMap((line) => parseJson(line) ?? []);
 
 const count = (value: unknown) => (typeof value === "number" && value > 0 ? value : 0);
+/** Whether anything in it was counted, such as tokens, time or money. */
+const counted = (value: unknown): boolean => typeof value === "object" && value !== null ? Object.values(value).some(counted) : count(value) > 0;
+
+/**
+ * What Claude says when a name was not found or a connection was refused, before anything went over it. Other codes, such as those of
+ * a lost route or a timeout, can also come from a connection that was there.
+ */
+const CLAUDE_REFUSED = /^(API Error: )?(Unable to connect to API|Connection refused — [^()]*|Can['’]t reach the API server — [^()]*) ?\((ECONNREFUSED|ConnectionRefused|ENOTFOUND|EAI_AGAIN|FailedToOpenSocket)\)$/;
 
 // Notes and captures in a prompt can hold text written by others. Each command therefore runs without tools, without
 // the user's own agent setup and in an empty folder, so that text can shape an answer but cannot act.
@@ -125,6 +142,15 @@ const CLI_PROVIDERS: Record<string, CliProvider> = {
     },
     // The default keeps retrying for minutes, also when the sign-in is wrong.
     env: { CLAUDE_CODE_MAX_RETRIES: "2" },
+    once: {
+      env: { CLAUDE_CODE_MAX_RETRIES: "0", CLAUDE_CODE_DISABLE_NONSTREAMING_FALLBACK: "1", CLAUDE_CODE_NONSTREAMING_TIMEOUT_RETRIES: "0", CLAUDE_CODE_RETRY_WATCHDOG: "" },
+      // The result has to be all that it wrote. Events before it, such as those of a search of the web, may belong to an answer.
+      refused(stdout) {
+        const { type, is_error, result, api_error_status, usage, modelUsage, total_cost_usd, duration_api_ms } = parseJson(stdout) ?? {};
+        return type === "result" && is_error === true && typeof result === "string" && CLAUDE_REFUSED.test(result.trim())
+          && !counted([api_error_status, usage, modelUsage, total_cost_usd, duration_api_ms]);
+      },
+    },
     parse(stdout) {
       const result = parseJson(stdout) ?? eventsOf(stdout).findLast(({ type }) => type === "result");
       if (typeof result?.result !== "string") return null;
@@ -144,6 +170,7 @@ const CLI_PROVIDERS: Record<string, CliProvider> = {
       };
     },
   },
+  // It has no `once`: it always tries again by itself, begins its turn before it connects, and says the same of a connection that broke off.
   codex: {
     name: "Codex",
     args: [
@@ -209,11 +236,23 @@ async function findExecutable(command: string): Promise<string | undefined> {
 export interface CallOptions {
   signal?: AbortSignal;
   timeoutMs?: number;
-  /** Throws when the request may not go out any more. Asked right before that, after everything that takes time. */
-  check?: () => void;
+  /** Throws when the request may not go out any more. Asked right before that, after everything that takes time, with who gets it. */
+  check?: (to: Destination) => void;
 }
 
-async function runCli(id: string, provider: CliProvider, request: ModelRequest, signal: AbortSignal, check: () => void): Promise<ModelAnswer> {
+/** A model, and where a request to it goes. */
+export interface Destination {
+  model: string;
+  place: SentPlace;
+}
+
+/** Of one call. `once` is for a request that Solum may send again itself: the command must not, so that a failure can be proof. */
+export interface AskOptions extends Omit<CallOptions, "check"> {
+  check?: () => void;
+  once?: boolean;
+}
+
+async function runCli(id: string, provider: CliProvider, request: ModelRequest, signal: AbortSignal, check: () => void, once: CliProvider["once"]): Promise<ModelAnswer> {
   const path = await findExecutable(id);
   if (!path) throw told(ModelError, "The {command} command was not found on PATH.", { command: id });
   const cwd = await mkdtemp(join(tmpdir(), "solum-model-"));
@@ -225,7 +264,7 @@ async function runCli(id: string, provider: CliProvider, request: ModelRequest, 
       const base = request.web ? provider.web.args(provider.args) : provider.args;
       const args = request.effort ? base.toSpliced(1, 0, ...provider.effort(request.effort)) : base;
       const child = spawn(path, args, {
-        cwd, signal, stdio: "pipe", windowsHide: true, env: { ...provider.env, ...process.env },
+        cwd, signal, stdio: "pipe", windowsHide: true, env: { ...provider.env, ...process.env, ...once?.env },
       });
       let stdout = "";
       let stderr = "";
@@ -237,7 +276,8 @@ async function runCli(id: string, provider: CliProvider, request: ModelRequest, 
       child.stdin.on("error", () => {});
       child.stdin.end(provider.input(request));
     });
-    const answer = provider.parse(stdout);
+    let answer: ModelAnswer | null;
+    try { answer = provider.parse(stdout); } catch (error) { throw once?.refused(stdout) ? Object.assign(error as Error, { unsent: true }) : error; }
     if (code === 0 && answer?.text.trim()) {
       if (!request.web) return answer;
       const used = eventsOf(stdout).flatMap(provider.web.words);
@@ -269,11 +309,14 @@ async function runOllama(model: string, { system, prompt }: ModelRequest, signal
       model, stream: false, messages: [{ role: "system", content: system }, { role: "user", content: prompt }],
     }),
     signal,
+    // Another address would get the text too, and its refusal would say nothing about the first one.
+    redirect: "error",
   });
   const body = parseJson(await response.text());
   const text = body?.message?.content;
   if (!response.ok || typeof text !== "string" || !text.trim()) {
-    throw typeof body?.error === "string" ? new ModelError(body.error)
+    // One on this computer may only pass on that its cloud was not reached.
+    throw typeof body?.error === "string" ? Object.assign(new ModelError(body.error), ollamaElsewhere() && { answered: true })
       : told(ModelError, "It returned no answer ({status}).", { status: response.status });
   }
   return {
@@ -285,7 +328,11 @@ async function runOllama(model: string, { system, prompt }: ModelRequest, signal
 /** Codes of a connection that nobody has taken, so nothing went over it. */
 const NO_CONNECTION = new Set(["ECONNREFUSED", "ENOTFOUND", "EAI_AGAIN", "EHOSTUNREACH", "EHOSTDOWN", "ENETUNREACH", "UND_ERR_CONNECT_TIMEOUT"]);
 
-const wasUnsent = (error: unknown) => (error as { unsent?: true }).unsent === true || NO_CONNECTION.has((error as { cause?: { code?: string } }).cause?.code ?? "");
+const wasUnsent = (error: unknown) => {
+  const { unsent, cause: { code = "", syscall = "connect" } = {} } = error as { unsent?: true; cause?: { code?: string; syscall?: string } };
+  // A connection that was there can lose its route too.
+  return unsent === true || (NO_CONNECTION.has(code) && ["connect", "getaddrinfo"].includes(syscall));
+};
 
 const notReached = (name: string, reason: string | SolumText) => told(ModelError, "Solum could not reach the service of {name}. {reason}", { name, reason }, "offline");
 
@@ -304,7 +351,7 @@ export const canSearchWeb = (modelId: string) => Object.hasOwn(CLI_PROVIDERS, mo
 export async function askModel(
   modelId: string,
   request: ModelRequest,
-  { signal, timeoutMs = 300_000, check: mayGo }: CallOptions = {},
+  { signal, timeoutMs = 300_000, check: mayGo, once = false }: AskOptions = {},
 ): Promise<ModelAnswer> {
   const cli = Object.hasOwn(CLI_PROVIDERS, modelId) ? CLI_PROVIDERS[modelId]! : undefined;
   if (!cli && !modelId.startsWith(OLLAMA_PREFIX)) throw told(ModelError, "Solum cannot run the model \"{model}\".", { model: modelId });
@@ -312,28 +359,33 @@ export async function askModel(
   const name = cli?.name ?? "Ollama";
   const timeout = AbortSignal.timeout(timeoutMs);
   const combined = signal ? AbortSignal.any([signal, timeout]) : timeout;
-  let refused: { error: unknown } | undefined;
+  let refused: { error: unknown } | undefined, out = false;
   const check = () => {
     try { mayGo?.(); } catch (error) { refused = { error }; throw error; }
+    out = true;
   };
   try {
     return cli
-      ? await runCli(modelId, cli, request, combined, check)
+      ? await runCli(modelId, cli, request, combined, check, once ? cli.once : undefined)
       : await runOllama(modelId.slice(OLLAMA_PREFIX.length), request, combined, check);
   } catch (error) {
     // Not the fault of the model.
     if (refused) throw refused.error;
-    if (timeout.aborted) throw told(ModelError, "{name} did not answer within {seconds} seconds.", { name, seconds: Math.round(timeoutMs / 1000) }, "timeout");
-    if (signal?.aborted) throw told(ModelError, "{name} was stopped.", { name }, "stopped");
+    const failure = failed(error);
+    if (!out || wasUnsent(error)) failure.unsent = true;
+    throw failure;
+  }
+
+  function failed(error: unknown): ModelError {
+    if (timeout.aborted) return told(ModelError, "{name} did not answer within {seconds} seconds.", { name, seconds: Math.round(timeoutMs / 1000) }, "timeout");
+    if (signal?.aborted) return told(ModelError, "{name} was stopped.", { name }, "stopped");
     if (error instanceof ModelError) {
-      if (!error.answered && saysNotReached(error.message)) throw notReached(name, reasonOf(error));
-      throw told(ModelError, "{name}: {reason}", { name, reason: reasonOf(error) }, LIMIT_REPORT.test(error.message) ? "limit" : "failed");
+      if (!error.answered && saysNotReached(error.message)) return notReached(name, reasonOf(error));
+      return told(ModelError, "{name}: {reason}", { name, reason: reasonOf(error) }, LIMIT_REPORT.test(error.message) ? "limit" : "failed");
     }
     const code = (error as { cause?: { code?: string } }).cause?.code ?? "";
-    if (!cli && NO_CONNECTION.has(code) && ollamaElsewhere()) throw Object.assign(notReached(name, `${ollamaUrl("/").hostname}: ${code}`), { unsent: true });
-    const failure = cli ? told(ModelError, "{name} could not start: {reason}", { name, reason: (error as Error).message }) : told(ModelError, "Ollama is not running. Open it and try again.");
-    if (wasUnsent(error)) failure.unsent = true;
-    throw failure;
+    if (!cli && NO_CONNECTION.has(code) && ollamaElsewhere()) return notReached(name, `${ollamaUrl("/").hostname}: ${code}`);
+    return cli ? told(ModelError, "{name} could not start: {reason}", { name, reason: (error as Error).message }) : told(ModelError, "Ollama is not running. Open it and try again.");
   }
 }
 
