@@ -263,6 +263,9 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
             }}>{direction === -1 ? <ArrowUp/> : <ArrowDown/>}</button>)}</li>)}
           </ol></div>
         </Group>
+        <Group title={t('Warnings before a limit')} hint={t('Once for each window, when a program reports with an answer that this much of its limit is used. Codex does not report that.')}>
+          {field('models','limitWarnings','Warn me before a limit')}{field('models','limitWarningPct','Warn at (%)')}
+        </Group>
         <Group title={t('Soft limits for Auto')} hint={t('Tokens in and out in a budget period, as Solum counts them. This is not the quota of the provider and no hard cap: only finished requests count, so a large one or several at once can go past it. Auto then passes over the model until the period starts over. A model that you pick yourself is always asked. 0 means no limit.')}>
           {limited.map(({value:model,label}) => <Row key={model} id={`token-limit-${model}`} label={label}><ValueInput id={`token-limit-${model}`} label={t('Soft limit for {model}, in tokens a month',{model:label})} value={settings.models.tokenLimits[model]??0}
             min={SETTING_RANGES['models.tokenLimits'][0]} max={SETTING_RANGES['models.tokenLimits'][1]} onChange={tokens=>change('models','tokenLimits',{[model]:tokens as number})}/></Row>)}
