@@ -3,7 +3,7 @@ import { chmod, cp, mkdir, mkdtemp, readdir, readFile, rename, rm, stat, truncat
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
-import { checkMcpServer, createBackup, getSettings, prepareRestore, updateSettings, PLUGIN_DIRS_KEY } from "@solum/core";
+import { checkMcpServer, createBackup, getSettings, prepareRestore, Recordings, updateSettings, PLUGIN_DIRS_KEY } from "@solum/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
 import { handleMcpRequest } from "./mcp.js";
@@ -99,6 +99,34 @@ describe("server basics", () => {
       expect.objectContaining({ kind: "inbox", agent: "Pickle", task: "Hold the booking", status: "waiting" }),
     ]));
     expect(activity).toMatchObject({ running: 1, waiting: 1 });
+  });
+
+  it("keeps held messages, an abandoned recording and long-finished work out of live activity", async () => {
+    const chat = await ok("POST", "/api/chat", { message: "Say hello", modelId: "solum-local" });
+    const queued = (message: string, state: string) => ctx.db.sqlite.prepare("INSERT INTO chat_queue (conversation_id, message, chosen, web, files, consent, reach, state, reason, created_at) VALUES (?, ?, 'solum-local', 0, '[]', '', '{}', ?, ?, ?)")
+      .run(chat.conversation.id, message, state, state === "held" ? JSON.stringify({ key: "held" }) : null, new Date().toISOString());
+    queued("Held message", "held");
+    queued("Waiting message", "waiting");
+    const recordings = new Recordings(ctx.db);
+    const { record } = recordings.start("Client call");
+    ctx.db.sqlite.prepare("UPDATE recordings SET heard_at = ?").run(new Date(Date.now() - 5 * 60_000).toISOString());
+    const old = ctx.live.begin({ kind: "chat", agent: "solum-local", task: "Finished long ago", status: "running" });
+    ctx.live.end(old, "done", new Date(Date.now() - 11 * 60_000));
+    try {
+      const live = await ok("GET", "/api/activity");
+      expect(live.items).toEqual([expect.objectContaining({ kind: "queue", task: "Waiting message", status: "waiting" })]);
+      expect(live).toMatchObject({ running: 0, waiting: 1 });
+      expect(live.recent.some((item: { task: string }) => item.task === "Finished long ago")).toBe(false);
+      // A recording that still delivers is live work.
+      ctx.db.sqlite.prepare("UPDATE recordings SET heard_at = ?").run(new Date().toISOString());
+      const withRecording = await ok("GET", "/api/activity");
+      expect(withRecording).toMatchObject({ running: 1, waiting: 1 });
+      expect(withRecording.items).toEqual(expect.arrayContaining([
+        expect.objectContaining({ kind: "recording", task: "Client call", status: "running" }),
+        expect.objectContaining({ kind: "queue", task: "Waiting message", status: "waiting" }),
+      ]));
+      expect(withRecording.items.some((item: { task: string }) => item.task === "Held message")).toBe(false);
+    } finally { recordings.end(record.id); }
   });
 
   it("returns a redacted manual doctor report about the running daemon, without creating records or exposing paths", async () => {

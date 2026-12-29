@@ -47,4 +47,14 @@ describe("live activity", () => {
     expect(board.current()).toEqual([]);
     expect(board.recent()).toMatchObject([{ id: chat, status: "done" }]);
   });
+
+  it("keeps a finish only for a few minutes", () => {
+    const board = new LiveBoard();
+    const chat = board.begin({ kind: "chat", agent: "claude", task: "Plan the week", status: "running" });
+    const at = Date.parse("2026-12-29T00:00:00Z");
+    board.end(chat, "done", new Date(at));
+    expect(board.recent(at + 60_000)).toMatchObject([{ id: chat, status: "done" }]);
+    expect(board.recent(at + 10 * 60_000)).toMatchObject([{ id: chat, status: "done" }]);
+    expect(board.recent(at + 10 * 60_000 + 1)).toEqual([]);
+  });
 });

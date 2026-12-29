@@ -170,11 +170,26 @@ export default function App() {
   useEffect(()=>{
     if (!data?.workspaceKey) return
     const here = apiOf(data.workspaceKey)
-    let live = true
-    const look = () => { void here.activity().then(next => { if (live) setActivity(next) }).catch(() => {}) }
-    look()
-    const timer = setInterval(look, 1500)
-    return () => { live = false; clearInterval(timer) }
+    let live = true, seq = 0, current: AbortController | undefined
+    const look = async () => {
+      // One look at a time, and only the newest one counts, so a slow answer never lands over a newer one.
+      if (current) return
+      const controller = current = new AbortController(), mine = ++seq
+      const timeout = setTimeout(() => controller.abort(), 5000)
+      try {
+        const next = await here.activity(controller.signal)
+        if (live && mine === seq) setActivity(next)
+      } catch {
+        // With no answer nothing is known to be running, so counts from before do not stay up.
+        if (live && mine === seq) setActivity(emptyLiveActivity())
+      } finally {
+        clearTimeout(timeout)
+        if (current === controller) current = undefined
+      }
+    }
+    void look()
+    const timer = setInterval(() => { void look() }, 1500)
+    return () => { live = false; current?.abort(); clearInterval(timer) }
   },[data?.workspaceKey])
   useEffect(()=>{
     // A window that gets narrow would otherwise hide its content behind panels that were beside it.

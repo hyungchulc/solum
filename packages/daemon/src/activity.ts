@@ -38,7 +38,8 @@ function inboxWork(ctx: SolumContext): { live: LiveWork[]; recent: LiveWork[] } 
 }
 
 function queueWork(ctx: SolumContext): LiveWork[] {
-  return ctx.chatQueue.open().map((item) => ({
+  // A held message waits for the user, not for a model, so it is not work that is under way.
+  return ctx.chatQueue.open().filter((item) => item.state !== "held").map((item) => ({
     id: "queue-" + item.id, kind: "queue" as const, agent: modelName(item.modelId ?? item.chosen), model: item.modelId ?? item.chosen,
     task: item.message, status: item.state === "sending" ? "running" as const : "waiting" as const, startedAt: item.createdAt,
   }));
@@ -63,7 +64,8 @@ export function liveActivity(ctx: SolumContext): LiveActivity {
     ...queueWork(ctx),
     ...jobWork(ctx),
     ...inbox.live,
-    ...(recording ? [{ id: "recording-" + recording.recordId, kind: "recording" as const, agent: "Solum", task: recording.title, status: "running" as const, startedAt: recording.startedAt }] : []),
+    // A recording whose lease stopped delivering is left behind, not active work.
+    ...(recording?.alive ? [{ id: "recording-" + recording.recordId, kind: "recording" as const, agent: "Solum", task: recording.title, status: "running" as const, startedAt: recording.startedAt }] : []),
     ...(importing?.running ? [{ id: "import-" + importing.id, kind: "import" as const, agent: "Solum", task: "Import from Reprise", status: "running" as const, startedAt: new Date().toISOString() }] : []),
   ];
   return assembleLiveActivity(live, [...ctx.live.recent(), ...inbox.recent], projects);

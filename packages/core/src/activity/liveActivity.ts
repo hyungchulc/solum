@@ -88,7 +88,7 @@ export function assembleLiveActivity(live: readonly LiveWork[], recent: readonly
   };
 }
 
-const RECENT = 12;
+const RECENT = 12, RECENT_MS = 10 * 60_000;
 
 /** Work that is under way in this process, plus the last finishes so done and failed stay visible for a moment. */
 export class LiveBoard {
@@ -114,12 +114,12 @@ export class LiveBoard {
     this.live.set(id, { ...item, ...patch, ...(patch.task !== undefined && { task: clipTask(patch.task) }) });
   }
 
-  end(id: string, status: Extract<LiveStatus, "done" | "failed" | "waiting">): void {
+  end(id: string, status: Extract<LiveStatus, "done" | "failed" | "waiting">, now = new Date()): void {
     const item = this.live.get(id);
     if (!item) return;
     this.live.delete(id);
     if (status === "waiting") return;
-    this.finished.unshift({ ...item, status, finishedAt: new Date().toISOString() });
+    this.finished.unshift({ ...item, status, finishedAt: now.toISOString() });
     if (this.finished.length > RECENT) this.finished.length = RECENT;
   }
 
@@ -127,7 +127,8 @@ export class LiveBoard {
     return [...this.live.values()];
   }
 
-  recent(): LiveWork[] {
-    return [...this.finished];
+  /** Only the last few minutes stay, so work that finished long ago does not read as just finished. */
+  recent(now = Date.now()): LiveWork[] {
+    return this.finished.filter(({ finishedAt }) => finishedAt !== undefined && now - Date.parse(finishedAt) <= RECENT_MS);
   }
 }

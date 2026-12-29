@@ -30,12 +30,12 @@ export function LiveActivity({ activity, models }: { activity: LiveActivityData;
     {idle ? <EmptyState icon={<Activity/>} title={t('No agents are currently running.')} description={t('Start a chat, a job or a task for an agent, and it shows up here with the model, the task and the status.')}/>
       : <>
         {activity.groups.map(group => <div key={group.projectId ?? 'workspace'} className="live-group">
-          <h4>{group.title || t('Not in a project')}</h4>
+          <h4>{group.title || t('Not in a project')}{group.projectId && <span className="muted"> · {t('Matched by name in the task')}</span>}</h4>
           <ul>{group.items.map(item => <Row key={item.id} item={item} modelName={modelName}/>)}</ul>
         </div>)}
       </>}
     {!!activity.projects.length && <div className="live-projects">
-      <h4>{t(activity.projects.length > 1 ? 'Projects in parallel' : 'Project in progress')}</h4>
+      <h4>{t(activity.projects.length > 1 ? 'Projects in progress' : 'Project in progress')}</h4>
       <ul>{activity.projects.map(project => <li key={project.id}>{project.title}</li>)}</ul>
     </div>}
     {!!activity.recent.length && <div className="live-group">

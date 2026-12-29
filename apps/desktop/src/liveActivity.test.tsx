@@ -13,7 +13,7 @@ describe('Live activity', () => {
   it('says that no agents are running, and still lists projects in progress', () => {
     render(<LiveActivity models={models} activity={{ ...emptyLiveActivity(), projects: [{ id: 'p1', title: 'Website refresh' }, { id: 'p2', title: 'Quarterly planning' }] }}/>)
     expect(screen.getByRole('heading', { name: 'No agents are currently running.' })).toBeTruthy()
-    expect(screen.getByText('Projects in parallel')).toBeTruthy()
+    expect(screen.getByText('Projects in progress')).toBeTruthy()
     expect(screen.getByText('Website refresh')).toBeTruthy()
     expect(screen.getByText('Quarterly planning')).toBeTruthy()
     expect(screen.queryByText('Website refresh copy')).toBeNull()
@@ -28,7 +28,7 @@ describe('Live activity', () => {
     expect(screen.getByText('Draft copy for Website refresh')).toBeTruthy()
     expect(screen.getByText('Claude · Running')).toBeTruthy()
     expect(screen.getByText('Pickle · Waiting')).toBeTruthy()
-    expect(screen.getByRole('heading', { name: 'Website refresh' })).toBeTruthy()
+    expect(screen.getByRole('heading', { name: 'Website refresh · Matched by name in the task' })).toBeTruthy()
     expect(screen.getByRole('heading', { name: 'Not in a project' })).toBeTruthy()
   })
 

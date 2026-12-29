@@ -380,8 +380,8 @@ export class SchedulerEngine {
     if (!isScheduled(job)) throw told(Error, "Job is disabled or has an external owner");
     if (hasSteps(job)) return this.runSteps(job, hub);
     const startedAt = new Date().toISOString();
+    // Shown as running for as long as it is, but these jobs take no stop signal, so they are not put in `running`.
     this.startedAt.set(job.id, startedAt);
-    this.running.set(job.id, new AbortController());
     let result: Result;
     let status: SchedulerRunRecord["status"] = "ok";
     try {

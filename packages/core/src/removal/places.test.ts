@@ -412,7 +412,9 @@ describe("what this list goes by", () => {
 
   it("holds for the shell of the app", () => {
     const cargo = read("apps/desktop/src-tauri/Cargo.toml"), native = files(join(root, "apps/desktop/src-tauri/src")), shell = native.map((path) => readFileSync(path, "utf8")).join("\n");
-    expect([...cargo.slice(cargo.indexOf("[dependencies]")).matchAll(/^([\w-]+) = /gm)].map((found) => found[1])).toEqual(["tauri", "tauri-plugin-notification", "serde", "serde_json", "global-hotkey", "solum-managed-launch"]);
+    // The dependencies of the app itself, without the macOS dev-dependencies that only its tests use.
+    const deps = cargo.slice(cargo.indexOf("[dependencies]")).split(/\n\[[^\]]*dev-dependencies\]/)[0];
+    expect([...deps.matchAll(/^([\w-]+) = /gm)].map((found) => found[1])).toEqual(["tauri", "tauri-plugin-notification", "serde", "serde_json", "global-hotkey", "solum-managed-launch"]);
     // A shortcut for the whole system is registered for as long as the app runs, and only this file does it. No system keeps one after that.
     expect(native.filter((path) => /global_hotkey/.test(readFileSync(path, "utf8"))).map((path) => basename(path))).toEqual(["native_shortcuts.rs"]);
     // The native shell writes no file, and plugs in only notifications. It starts the bundled daemon, and no other program (managed_daemon.rs).
