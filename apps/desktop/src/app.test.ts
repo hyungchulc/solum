@@ -52,8 +52,8 @@ function themeHarness(saved: Record<string, string> = {}, dark = false) {
 describe('appearance preferences', () => {
   it('defaults to the system appearance and blue without writing a preference', () => {
     const env = themeHarness({}, true)
-    expect(env.controller.getSnapshot()).toEqual({ mode: 'system', resolved: 'dark', accent: 'blue', density: 'comfortable', reducedMotion: false })
-    expect(env.root.dataset).toMatchObject({ theme: 'dark', accent: 'blue', density: 'comfortable', reducedMotion: 'false' })
+    expect(env.controller.getSnapshot()).toEqual({ mode: 'system', resolved: 'dark', accent: 'blue', density: 'comfortable', reducedMotion: false, textSize: 'default' })
+    expect(env.root.dataset).toMatchObject({ theme: 'dark', accent: 'blue', density: 'comfortable', reducedMotion: 'false', textSize: 'default' })
     expect(env.values.size).toBe(0)
     env.controller.dispose()
   })
@@ -90,7 +90,7 @@ describe('appearance preferences', () => {
 
   it('falls back on corrupt saved values and rejects invalid setters', () => {
     const env = themeHarness({ 'solum.theme': 'sepia', 'solum.accent': 'red' })
-    expect(env.controller.getSnapshot()).toEqual({ mode: 'system', resolved: 'light', accent: 'blue', density: 'comfortable', reducedMotion: false })
+    expect(env.controller.getSnapshot()).toEqual({ mode: 'system', resolved: 'light', accent: 'blue', density: 'comfortable', reducedMotion: false, textSize: 'default' })
     env.controller.setMode('invalid' as never); env.controller.setAccent('invalid' as never)
     expect(env.root.dataset).toMatchObject({ theme: 'light', accent: 'blue' })
     expect(isThemeMode(null)).toBe(false); expect(isAccentColor('constructor')).toBe(false)
@@ -110,12 +110,28 @@ describe('appearance preferences', () => {
 
   it('syncs storage changes and clears from another window', () => {
     const env = themeHarness()
-    env.values.set('solum.theme', 'dark'); env.values.set('solum.accent', 'pink')
+    env.values.set('solum.theme', 'dark'); env.values.set('solum.accent', 'pink'); env.values.set('solum.textSize', 'larger')
     env.events.dispatchEvent(new StorageEvent('storage', { key: 'solum.accent' }))
-    expect(env.root.dataset).toMatchObject({ theme: 'dark', accent: 'pink' })
+    expect(env.root.dataset).toMatchObject({ theme: 'dark', accent: 'pink', textSize: 'larger' })
     env.values.clear(); env.events.dispatchEvent(new StorageEvent('storage', { key: null }))
-    expect(env.root.dataset).toMatchObject({ theme: 'light', accent: 'blue' })
+    expect(env.root.dataset).toMatchObject({ theme: 'light', accent: 'blue', textSize: 'default' })
     env.controller.dispose()
+  })
+
+  it('changes the text size on request, persists it, and follows the appearance settings', () => {
+    const env = themeHarness({ 'solum.textSize': 'giant' })
+    expect(env.controller.getSnapshot().textSize).toBe('default')
+    env.controller.setTextSize('large')
+    expect(env.root.dataset.textSize).toBe('large')
+    expect(env.values.get(themeStorageKeys.textSize)).toBe('large')
+    env.controller.setTextSize('invalid' as never)
+    expect(env.root.dataset.textSize).toBe('large')
+    const restored = themeHarness(Object.fromEntries(env.values))
+    expect(restored.controller.getSnapshot().textSize).toBe('large')
+    restored.controller.syncFromSettings({ ...DEFAULT_SOLUM_SETTINGS.appearance, textSize: 'larger' })
+    expect(restored.root.dataset.textSize).toBe('larger')
+    expect(restored.values.get(themeStorageKeys.textSize)).toBe('larger')
+    env.controller.dispose(); restored.controller.dispose()
   })
 
   it('notifies subscribers and releases OS and storage listeners on disposal', () => {
@@ -156,7 +172,7 @@ describe('HIG design contracts', () => {
     expect(css).toContain('font-family: "Inter Variable"')
     expect(css).toContain('font-family: "Pretendard Variable"')
     expect(css).toContain('"SF Pro Text"')
-    expect(css).toContain('--type-largeTitle: 600 28px/34px')
+    expect(css).toContain('--type-largeTitle: 600 calc(28px * var(--text-scale))/calc(34px * var(--text-scale))')
     expect(css).toContain('font-variant-numeric: tabular-nums')
     expect(css).toContain('--sidebar-width: 224px')
     expect(css).toContain('--inspector-width: 292px')
@@ -167,6 +183,19 @@ describe('HIG design contracts', () => {
     expect(css).toContain('@media (prefers-reduced-motion: reduce)')
     expect(css).toContain('transition: none !important; animation: none !important')
     expect(css).toContain('[hidden] { display: none !important; }')
+  })
+
+  it('scales every text size with the text size setting', () => {
+    expect(css).toContain('--text-scale: 1;')
+    expect(css).toContain(':root[data-text-size="large"] { --text-scale: 1.15; }')
+    expect(css).toContain(':root[data-text-size="larger"] { --text-scale: 1.3; }')
+    for (const token of ['xs', 'sm', 'base', 'lg', 'xl', '2xl', '3xl']) {
+      expect(css).toContain(`--text-${token}: calc(`)
+      expect(css).toContain(`--text-${token}--line-height: calc(`)
+    }
+    // No font declaration keeps a fixed pixel size that the setting would not reach.
+    const fixed = [...css.matchAll(/font(?:-size)?:\s*[^;]+;/g)].map(match => match[0]).filter(value => /\d+(?:\.\d+)?px/.test(value) && !value.includes('var(--text-scale)'))
+    expect(fixed).toEqual([])
   })
 
   it('keeps all component colors semantic and removes light-only document styling', () => {
