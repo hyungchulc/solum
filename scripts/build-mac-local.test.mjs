@@ -116,6 +116,7 @@ test('capture signing plan is exact, local/production mutually exclusive and req
   assert.deepEqual(captureSigningPlan(local).code, [
     { path: 'Contents/Resources/runtime/bin/node', identifier: 'dev.solum.app.capture-runtime' },
     { path: 'Contents/Helpers/solum-native-capture', identifier: 'dev.solum.app.capture-helper' },
+    { path: 'Contents/Frameworks/solum-capture-attestation.node', identifier: 'dev.solum.app.capture-attestation' },
     { path: '.', identifier: 'dev.solum.app' },
   ]);
   assert.equal(captureSigningPlan(local).helperProduct, 'solum-native-capture');

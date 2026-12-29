@@ -80,6 +80,15 @@ function matches(a:unknown,b:Binding):boolean{return exact(a,["workspace","gener
  * writer and closes the same private stream. A successful commit isn't
  * replayed on a lost response. Future persistent scheduler needs separately
  * reviewed heartbeat/renewal; no automatic re-arm here. */
+/** Actual native attestation owns the peer/helper kernel identity.
+ * No wire boolean or renderer claim creates this authority. Synthetic
+ * tests supply a fixture; production supplies none until signed addon load
+ * and verified native confirmation composition. */
+export interface NativeCaptureAuthorityEvidence {pid:number;startSeconds:number;startMicros:number}
+export interface NativeCaptureAdmissionAuthority {
+  bindHelper(evidence:NativeCaptureAuthorityEvidence):boolean;
+  current():boolean;
+}
 export class NativeCaptureWriterBridge {
   private closed=false;
   private phase:"hello"|"admit"|"prepare"|"revalidate"|"commit"="hello";
@@ -98,7 +107,7 @@ export class NativeCaptureWriterBridge {
   private key:Buffer;
   private baseSnapshot?:ReturnType<typeof snapshot>;
   constructor(private readonly db:OneDb,private readonly stream:Duplex,key:Buffer,private readonly launchDigest:string,
-      private readonly stillOwned:()=>boolean,private readonly admissionAllowed:()=>boolean=()=>false){
+      private readonly stillOwned:()=>boolean,private readonly admissionAuthority?:NativeCaptureAdmissionAuthority){
     if(key.length!==32||!hex(launchDigest)){key.fill(0);fail();}
     this.key=key;
     // No write/schema work, timeout or admission before the first frame.
@@ -108,7 +117,7 @@ export class NativeCaptureWriterBridge {
   }
   private authorized():boolean{
     try{return !this.closed&&this.deadline!==undefined&&performance.now()<=this.deadline&&!this.stream.destroyed&&!this.stream.readableEnded&&
-      this.stillOwned()===true&&this.admissionAllowed()===true&&!!this.bound&&!!this.writer&&matches(snapshot(this.db,this.writer,this.launchDigest).binding,this.bound);}
+      this.stillOwned()===true&&this.admissionAuthority?.current()===true&&!!this.bound&&!!this.writer&&matches(snapshot(this.db,this.writer,this.launchDigest).binding,this.bound);}
     catch{return false;}
   }
   close=()=>{
@@ -150,12 +159,16 @@ export class NativeCaptureWriterBridge {
     }
     const common=["type","version","seq","binding","session"];
     if(this.phase==="admit"){
-      if(!exact(v,[...common,"explicitConsent","helperNonce","helperHostNonce"])||v.type!=="admit"||v.explicitConsent!==true||!hex(v.session)||
+      if(!exact(v,[...common,"explicitConsent","helperNonce","helperHostNonce","helperPid","helperStartSeconds","helperStartMicros"])||v.type!=="admit"||v.explicitConsent!==true||!hex(v.session)||
         !hex(v.helperNonce)||!hex(v.helperHostNonce)||v.helperNonce===v.helperHostNonce||
         !this.baseSnapshot||!matches(v.binding,this.baseSnapshot.binding))fail();
       const b=this.baseSnapshot.binding;
       const helperSession=createHash("sha256").update(["solum-capture-session-v2",v.helperNonce,v.helperHostNonce,b.workspace,b.generation,b.policy].join("\0")).digest("hex");
-      if(v.session!==helperSession)fail();
+      if(v.session!==helperSession||
+        typeof v.helperPid!=="number"||!Number.isSafeInteger(v.helperPid)||v.helperPid<=1||v.helperPid>2147483647||
+        typeof v.helperStartSeconds!=="number"||!Number.isSafeInteger(v.helperStartSeconds)||v.helperStartSeconds<=0||
+        typeof v.helperStartMicros!=="number"||!Number.isSafeInteger(v.helperStartMicros)||v.helperStartMicros<0||v.helperStartMicros>999999||
+        this.admissionAuthority?.bindHelper({pid:v.helperPid,startSeconds:v.helperStartSeconds,startMicros:v.helperStartMicros})!==true)fail();
       this.bound=this.baseSnapshot.binding;this.session=v.session;
       if(!this.authorized()||!this.writer?.arm())fail();
       this.phase="prepare";this.send({type:"admitted",version:1,seq:this.seq,session:this.session,binding:this.bound});return;

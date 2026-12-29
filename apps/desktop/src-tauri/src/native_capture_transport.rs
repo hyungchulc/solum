@@ -7,7 +7,7 @@ use super::native_capture_identity::VerifiedCapturePackage;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
-    ffi::{CString, OsStr},
+    ffi::{c_char, CString, OsStr},
     io::{self, Read, Write},
     net::Shutdown,
     os::{
@@ -91,7 +91,7 @@ impl Binding {
 /// One-use direct native user note. Cannot be constructed by renderer or wire,
 /// and intentionally has no production constructor until native consent and
 /// current private writer bridge are connected. No saved preference restores it.
-struct Consent {
+pub(super) struct Consent {
     binding: Binding,
     issued: Instant,
     revoked: Arc<AtomicBool>,
@@ -102,6 +102,151 @@ impl Consent {
             && self.issued.elapsed() <= FRESHNESS
             && !self.revoked.load(Ordering::Acquire)
     }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct ReviewPolicy {
+    interval: u64,
+    excluded_apps: usize,
+    excluded_notifications: usize,
+    excluded_keywords: usize,
+    scrub: bool,
+}
+fn review_policy(binding: &Binding, canonical: &str) -> Option<ReviewPolicy> {
+    if !binding.valid() || canonical.len() > 64 * 1024 {
+        return None;
+    }
+    let mut h = Sha256::new();
+    h.update(b"solum-capture-policy-v2\0");
+    h.update(canonical.as_bytes());
+    if hex(&h.finalize()) != binding.policy {
+        return None;
+    }
+    let value: serde_json::Value = serde_json::from_str(canonical).ok()?;
+    let a = value.as_array()?;
+    if a.len() != 8
+        || a[0].as_u64()? > 9_007_199_254_740_991
+        || a[1].as_bool() != Some(true)
+        || a[6].as_bool() != Some(true)
+    {
+        return None;
+    }
+    let interval = a[2].as_u64()?;
+    if !(1..=86400).contains(&interval) {
+        return None;
+    }
+    let count = |v: &serde_json::Value| -> Option<usize> {
+        let list = v.as_array()?;
+        if list.len() > 4096
+            || list
+                .iter()
+                .any(|s| s.as_str().is_none_or(|v| v.len() > 4096))
+        {
+            None
+        } else {
+            Some(list.len())
+        }
+    };
+    Some(ReviewPolicy {
+        interval,
+        excluded_apps: count(&a[3])?,
+        excluded_notifications: count(&a[4])?,
+        excluded_keywords: count(&a[5])?,
+        scrub: a[7].as_bool()?,
+    })
+}
+struct NativeReviewCopy {
+    title: String,
+    message: String,
+    cancel: &'static str,
+    confirm: &'static str,
+}
+fn review_copy(policy: &ReviewPolicy, language: &str) -> NativeReviewCopy {
+    let (i, a, n, k) = (
+        policy.interval,
+        policy.excluded_apps,
+        policy.excluded_notifications,
+        policy.excluded_keywords,
+    );
+    match language{
+        "ko"=>NativeReviewCopy{title:"이 Mac에서 화면 텍스트 캡처를 시작할까요?".into(),message:format!("화면 픽셀은 이 Mac의 메모리에서 OCR로 분석되고 텍스트만 저장됩니다. 이미지, 동영상, 오디오를 저장하거나 전송하지 않습니다. macOS 화면 기록 및 손쉬운 사용 권한이 별도로 필요할 수 있습니다.\n\n간격: {i}초. 제외 앱 {a}개, 알림 앱 {n}개, 제외 알림 키워드 {k}개. 보안 입력은 캡처하지 않습니다. 비밀정보 제거: {}.\n\n시작 후 언제든 중단할 수 있습니다.",if policy.scrub{"켜짐"}else{"꺼짐"}),cancel:"취소",confirm:"시작에 동의"},
+        "ja"=>NativeReviewCopy{title:"この Mac で画面テキストの収集を開始しますか？".into(),message:format!("画面ピクセルをこの Mac のメモリで OCR 分析し、テキストのみを保存します。画像・動画・音声は保存または送信しません。macOS の画面収録・アクセシビリティ許可が別途必要な場合があります。\n\n間隔: {i} 秒。除外アプリ {a}、通知アプリ {n}、除外通知キーワード {k}。セキュア入力は収集しません。機密情報の除去: {}。\n\nいつでも停止できます。",if policy.scrub{"オン"}else{"オフ"}),cancel:"キャンセル",confirm:"開始に同意"},
+        _=>NativeReviewCopy{title:"Start screen-text capture on this Mac?".into(),message:format!("Screen pixels are analysed locally in memory for OCR; only text is stored on this Mac. No images, video or audio are stored or sent. macOS Screen Recording and Accessibility permissions may be required separately.\n\nInterval: {i} seconds. Excluded apps: {a}; notification apps: {n}; notification keywords: {k}. Secure input is never captured. Secret scrubbing: {}.\n\nYou can stop at any time.",if policy.scrub{"on"}else{"off"}),cancel:"Cancel",confirm:"Agree to start"},
+    }
+}
+extern "C" {
+    fn solum_capture_confirm_text_only(
+        title: *const c_char,
+        message: *const c_char,
+        cancel: *const c_char,
+        confirm: *const c_char,
+    ) -> bool;
+}
+fn native_review(copy: &NativeReviewCopy) -> bool {
+    let Ok(title) = CString::new(copy.title.as_str()) else {
+        return false;
+    };
+    let Ok(message) = CString::new(copy.message.as_str()) else {
+        return false;
+    };
+    let Ok(cancel) = CString::new(copy.cancel) else {
+        return false;
+    };
+    let Ok(confirm) = CString::new(copy.confirm) else {
+        return false;
+    };
+    unsafe {
+        solum_capture_confirm_text_only(
+            title.as_ptr(),
+            message.as_ptr(),
+            cancel.as_ptr(),
+            confirm.as_ptr(),
+        )
+    }
+}
+fn confirm_review(
+    binding: &Binding,
+    canonical: &str,
+    language: &str,
+    mut current: impl FnMut() -> bool,
+    prompt: impl FnOnce(&NativeReviewCopy) -> bool,
+) -> bool {
+    if !current() {
+        return false;
+    }
+    let Some(policy) = review_policy(binding, canonical) else {
+        return false;
+    };
+    if !prompt(&review_copy(&policy, language)) {
+        return false;
+    }
+    current()
+}
+/// Real native AppKit confirmation over an authenticated exact policy offer.
+/// The opaque review intent is retained from the successful native extraction;
+/// no production issuer or caller exists until signed/source/authority verified.
+/// Must run from native main event, never renderer, no TCC request here.
+pub(super) fn review_native_consent(
+    intent: super::managed_daemon::NativeCaptureGestureIntent,
+    host: &super::managed_daemon::ManagedDaemonHost,
+    binding: &Binding,
+    canonical: &str,
+    language: &str,
+) -> Option<Consent> {
+    if !confirm_review(
+        binding,
+        canonical,
+        language,
+        || intent.review_current(host, &binding.generation),
+        native_review,
+    ) {
+        return None;
+    }
+    Some(Consent {
+        binding: binding.clone(),
+        issued: Instant::now(),
+        revoked: intent.into_revocation(),
+    })
 }
 
 struct SpawnActions(libc::posix_spawn_file_actions_t);
@@ -409,6 +554,48 @@ struct StatusResponse {
     id: u64,
     available: bool,
 }
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+pub(super) struct HelperProcessGeneration {
+    pub(super) pid: u32,
+    pub(super) start_seconds: u64,
+    pub(super) start_micros: u64,
+}
+impl HelperProcessGeneration {
+    fn retained(child: &mut OwnedChild) -> Option<Self> {
+        if !child.live() {
+            return None;
+        }
+        let mut info = std::mem::MaybeUninit::<libc::proc_bsdinfo>::zeroed();
+        let size = std::mem::size_of::<libc::proc_bsdinfo>() as libc::c_int;
+        let received = unsafe {
+            libc::proc_pidinfo(
+                child.pid,
+                libc::PROC_PIDTBSDINFO,
+                0,
+                info.as_mut_ptr().cast(),
+                size,
+            )
+        };
+        if received != size {
+            return None;
+        }
+        let info = unsafe { info.assume_init() };
+        if info.pbi_pid != child.pid as u32
+            || info.pbi_ppid != unsafe { libc::getpid() } as u32
+            || info.pbi_start_tvsec == 0
+            || info.pbi_start_tvsec > 9_007_199_254_740_991
+            || info.pbi_start_tvusec > 999999
+            || !child.live()
+        {
+            return None;
+        }
+        Some(Self {
+            pid: info.pbi_pid,
+            start_seconds: info.pbi_start_tvsec,
+            start_micros: info.pbi_start_tvusec,
+        })
+    }
+}
 /// Opaque native helper admission receipt. Constructed only after exact
 /// same-stream proof and retained child verification; never from a renderer
 /// payload or plain digest. It is not Clone/Serialize and not a capture grant.
@@ -417,6 +604,7 @@ pub(super) struct VerifiedHelperReceipt {
     session: String,
     helper_nonce: String,
     host_nonce: String,
+    generation: HelperProcessGeneration,
 }
 impl VerifiedHelperReceipt {
     pub(super) fn binding(&self) -> &Binding {
@@ -424,6 +612,9 @@ impl VerifiedHelperReceipt {
     }
     pub(super) fn session(&self) -> &str {
         &self.session
+    }
+    pub(super) fn generation(&self) -> HelperProcessGeneration {
+        self.generation
     }
     pub(super) fn nonces(&self) -> (&str, &str) {
         (&self.helper_nonce, &self.host_nonce)
@@ -458,6 +649,8 @@ impl<V: FnMut(u32, &Binding) -> bool> DormantSession<V> {
     fn admit(mut socket: OwnedSocket, consent: Consent, mut verified: V) -> io::Result<Self> {
         let deadline = consent.issued + FRESHNESS;
         Self::check(&mut socket, &consent, &mut verified)?;
+        let generation =
+            HelperProcessGeneration::retained(&mut socket.child).ok_or_else(invalid)?;
         let Hello::Hello {
             version,
             helper_nonce,
@@ -505,11 +698,15 @@ impl<V: FnMut(u32, &Binding) -> bool> DormantSession<V> {
             return Err(invalid());
         }
         Self::check(&mut socket, &consent, &mut verified)?;
+        if HelperProcessGeneration::retained(&mut socket.child) != Some(generation) {
+            return Err(invalid());
+        }
         let receipt = VerifiedHelperReceipt {
             binding: consent.binding.clone(),
             session,
             helper_nonce,
             host_nonce,
+            generation,
         };
         Ok(Self {
             socket,
@@ -530,7 +727,10 @@ impl<V: FnMut(u32, &Binding) -> bool> DormantSession<V> {
         let _ = self.socket.stream.shutdown(Shutdown::Both);
     }
     pub(super) fn receipt_liveness(&mut self) -> bool {
-        if self.consent.current() && self.socket.child.live() {
+        if self.consent.current()
+            && HelperProcessGeneration::retained(&mut self.socket.child)
+                == Some(self.receipt.generation)
+        {
             true
         } else {
             self.invalidate_receipt();
@@ -541,6 +741,9 @@ impl<V: FnMut(u32, &Binding) -> bool> DormantSession<V> {
         if let Err(e) = Self::check(&mut self.socket, &self.consent, &mut self.verified) {
             self.invalidate_receipt();
             return Err(e);
+        }
+        if !self.receipt_liveness() {
+            return Err(invalid());
         }
         Ok(&self.receipt)
     }
@@ -800,6 +1003,54 @@ pub(super) mod tests {
         assert!(child.resume().is_err());
         let session = DormantSession::admit(child, consent(), |_, _| true).unwrap();
         assert!(session.unavailable().is_ok());
+    }
+    #[test]
+    fn native_review_policy_uses_exact_offer_and_explicit_confirmation_only() {
+        let canonical = "[7,true,5,[\"app\"],[\"notice\"],[\"keyword\"],true,true]";
+        let bound = Binding::from_canonical(b"workspace", b"generation", canonical.as_bytes());
+        let mut checked = 0;
+        assert!(confirm_review(
+            &bound,
+            canonical,
+            "ko",
+            || {
+                checked += 1;
+                true
+            },
+            |copy| {
+                assert!(copy.message.contains("5초") && copy.message.contains("1개"));
+                assert_eq!(copy.cancel, "취소");
+                true
+            }
+        ));
+        assert_eq!(checked, 2);
+        assert!(!confirm_review(&bound, canonical, "en", || true, |_| false));
+        let mut checks = 0;
+        assert!(!confirm_review(
+            &bound,
+            canonical,
+            "en",
+            || {
+                checks += 1;
+                checks == 1
+            },
+            |_| true
+        ));
+        assert!(!confirm_review(
+            &bound,
+            "[7,true,6,[],[],[],true,true]",
+            "en",
+            || true,
+            |_| panic!("different policy must not prompt")
+        ));
+        let insecure = "[7,true,5,[],[],[],false,true]";
+        assert!(!confirm_review(
+            &Binding::from_canonical(b"w", b"g", insecure.as_bytes()),
+            insecure,
+            "en",
+            || true,
+            |_| panic!("secure clear must be mandatory")
+        ));
     }
     #[test]
     fn verified_helper_receipt_is_exact_and_only_borrowed_while_current() {

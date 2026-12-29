@@ -1,0 +1,17 @@
+# macOS capture writer native attestation
+
+This N-API verifier is the independent daemon-side trust boundary for a future native capture writer. It does not ask permission, capture, inspect screen content, read Keychain, sign, contact a server, or grant consent. Current product loading is deliberately disabled.
+
+The verifier shares the existing `CaptureBuildPin` C source and accepts only one validated compile-time Team pin and certificate profile. It does not take an identity, path, certificate or Team ID from JavaScript. `createAuthority(fd)` checks the actual anonymous AF_UNIX stream, same effective UID/GID and `LOCAL_PEERTOKEN` audit token including PID generation, requires the actual direct parent, verifies that exact signed native host and current signed Node runtime with Security.framework (no networking), requires the canonical app and exact nested signed addon, verifies the sealed app, rejects debugged code and requires explicit hardened runtime/library validation with no debug, dyld or unsigned-code exceptions. The opaque N-API object is type-tagged; a plain JS value cannot forge it. Every `current` revalidates the live peer, canonical signed package and code identity, and failure is sticky.
+
+`bindHelper(handle,pid,startSeconds,startMicros)` is called only after actual signed parent attestation. It independently verifies that the claimed helper is that same native host's direct live child, with exact kernel start time before/after, exact helper signature and canonical nested location. One helper only; no rebinding. Once bound, `current` includes that same helper. The native Rust receipt derives those fields from its retained child, never a renderer value. The daemon bridge independently binds the evidence and rechecks authority before final SQLite transaction. A valid HMAC, user setting or claimed `explicitConsent` cannot substitute for native identity.
+
+Required final bundle order (still blocked): exact pinned Node/runtime and Swift helper, addon at `Contents/Frameworks/solum-capture-attestation.node` with identifier `dev.solum.app.capture-attestation`, signed outer `dev.solum.app` last. Build the module from the exact validated Node archive's N-API headers, for the selected architecture; N-API version 8 is stable but local headers are only a synthetic test. Native code must independently establish the hardened, same-Team library-validation requirement *before* loading the nested addon, not execute an arbitrary binary and ask it to attest itself. Actual signed package, Node V8/entitlements compatibility, load integrity and positive Security.framework chain remain unverified. No production path loads this module or grants capture.
+
+Synthetic compile/negative test (uses installed local headers, no signing or downloads):
+
+```sh
+sh native/macos-capture-attestation/test-fixture.sh /canonical/local/node/include
+```
+
+It compiles unpinned, fictitious Apple Development, fictitious Developer ID and conflicting pins, and proves rejection of invalid descriptor/forged handle/helper claim. The native ignored Rust→Node fixture also accepts an **explicit synthetic addon** path in `SOLUM_TEST_CAPTURE_ATTESTATION` (test only); it exercises the actual inherited descriptor and rejects the unsigned/fictitious signer on the same peer while verifying normal startup and default-denied writer admission. This is negative native authority evidence, not a positive actual signed app canary.

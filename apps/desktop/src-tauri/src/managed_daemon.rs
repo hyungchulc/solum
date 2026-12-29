@@ -212,16 +212,25 @@ impl CaptureGeneration {
 /// issue it; tray preference toggle, settings, Tauri/renderer and wire values
 /// cannot construct it. Consumed on the first extraction attempt, even denied.
 #[allow(dead_code)]
-struct NativeCaptureGestureIntent {
+pub(super) struct NativeCaptureGestureIntent {
     generation: CaptureGeneration,
     issued: Instant,
     revoked: Arc<AtomicBool>,
+    launch_binding: Option<String>,
 }
 impl NativeCaptureGestureIntent {
     fn current_for(&self, generation: &CaptureGeneration) -> bool {
         self.generation.same(generation)
             && self.issued.elapsed() <= Duration::from_secs(15)
             && !self.revoked.load(Ordering::Acquire)
+    }
+    pub(super) fn review_current(&self, host: &ManagedDaemonHost, offer_generation: &str) -> bool {
+        self.launch_binding.as_deref() == Some(offer_generation)
+            && self.current_for(&self.generation)
+            && host.capture_generation_current(&self.generation)
+    }
+    pub(super) fn into_revocation(self) -> Arc<AtomicBool> {
+        self.revoked
     }
 }
 
@@ -325,7 +334,7 @@ impl ManagedDaemonHost {
         generation: &CaptureGeneration,
         intent: NativeCaptureGestureIntent,
         package: &crate::native_capture_identity::VerifiedCapturePackage,
-    ) -> Option<OwnedCaptureWriterChannel> {
+    ) -> Option<(OwnedCaptureWriterChannel, NativeCaptureGestureIntent)> {
         self.take_capture_channel_after_verification(generation, intent, |pid| {
             package.daemon_verified(pid)
         })
@@ -333,9 +342,9 @@ impl ManagedDaemonHost {
     fn take_capture_channel_after_verification(
         &self,
         generation: &CaptureGeneration,
-        intent: NativeCaptureGestureIntent,
+        mut intent: NativeCaptureGestureIntent,
         verify: impl FnOnce(u32) -> bool,
-    ) -> Option<OwnedCaptureWriterChannel> {
+    ) -> Option<(OwnedCaptureWriterChannel, NativeCaptureGestureIntent)> {
         if !intent.current_for(generation)
             || !self.capture_generation_current(generation)
             || !verify(generation.pid)
@@ -352,7 +361,18 @@ impl ManagedDaemonHost {
         }
         // OwnedChild itself rechecks live process and allows one extraction;
         // its independent revocation handle is retained through close/reap.
-        slot.child.as_mut()?.take_capture_writer_channel()
+        let channel = slot.child.as_mut()?.take_capture_writer_channel()?;
+        // The accepted native offer must be from this extracted launch,
+        // not merely another stream with a same-looking policy.
+        intent.launch_binding = Some(
+            crate::native_capture_transport::Binding::from_canonical(
+                b"",
+                channel.launch_digest().as_bytes(),
+                b"",
+            )
+            .generation,
+        );
+        Some((channel, intent))
     }
     /// Fixed native tray routes, using the same verified owned connection as IPC.
     pub(crate) fn tray_request(&self, endpoint: transport::TrayRequest) -> Option<String> {
@@ -1415,6 +1435,7 @@ mod tests {
                 },
                 issued: Instant::now(),
                 revoked: Arc::new(AtomicBool::new(false)),
+                launch_binding: None,
             }
         }
         let host = ready_writer();
@@ -1463,7 +1484,7 @@ mod tests {
             .is_none());
         // All rejected intents leave the exact channel untouched; an explicit
         // new synthetic intent + successful proof may extract once only.
-        let channel = host
+        let (channel, review_intent) = host
             .take_capture_channel_after_verification(&generation, gesture(&generation), |pid| {
                 pid == generation.pid
             })
@@ -1471,6 +1492,14 @@ mod tests {
         assert!(host
             .take_capture_channel_after_verification(&generation, gesture(&generation), |_| true)
             .is_none());
+        let expected = crate::native_capture_transport::Binding::from_canonical(
+            b"",
+            channel.launch_digest().as_bytes(),
+            b"",
+        )
+        .generation;
+        assert!(review_intent.review_current(&host, &expected));
+        assert!(!review_intent.review_current(&host, &"00".repeat(32)));
         let (_stream, _key, _digest, live) = channel.into_parts();
         assert!(live.is_live());
         assert!(host.close().is_some());

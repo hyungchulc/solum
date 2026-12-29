@@ -20,6 +20,8 @@ const HOST_ID: &str = "dev.solum.app";
 const RUNTIME_ID: &str = "dev.solum.app.capture-runtime";
 const HELPER_ID: &str = "dev.solum.app.capture-helper";
 const HELPER_NAME: &str = "solum-native-capture";
+const ATTESTATION_ID: &str = "dev.solum.app.capture-attestation";
+const ATTESTATION_NAME: &str = "solum-capture-attestation.node";
 
 #[derive(Debug, Copy, Clone, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
@@ -31,6 +33,7 @@ pub enum CaptureHostIdentity {
     SigningProfileInvalid,
     PackagePathInvalid,
     HelperNotStaged,
+    AttestationNotStaged,
     SignatureRejected,
     ChildIdentityRejected,
     IdentityVerifiedNotArmed,
@@ -67,7 +70,7 @@ pub(super) fn capture_profile_configured() -> bool {
 }
 
 fn requirement(id: &str, team: &str, profile: Profile) -> Option<String> {
-    if !valid_team(team) || !matches!(id, HOST_ID | RUNTIME_ID | HELPER_ID) {
+    if !valid_team(team) || !matches!(id, HOST_ID | RUNTIME_ID | HELPER_ID | ATTESTATION_ID) {
         return None;
     }
     // Apple TN3127 and WWDR CPS §4.11.23. Require the actual issuer
@@ -121,15 +124,18 @@ struct Candidate {
     executable: PathBuf,
     node: PathBuf,
     helper: PathBuf,
+    attestation: PathBuf,
     executable_id: FileIdentity,
     node_id: FileIdentity,
     helper_id: FileIdentity,
+    attestation_id: FileIdentity,
 }
 impl Candidate {
     fn unchanged(&self) -> bool {
         file_identity(&self.executable).as_ref() == Some(&self.executable_id)
             && file_identity(&self.node).as_ref() == Some(&self.node_id)
             && file_identity(&self.helper).as_ref() == Some(&self.helper_id)
+            && file_identity(&self.attestation).as_ref() == Some(&self.attestation_id)
     }
 }
 fn candidate(resources: &Path, executable: &Path) -> Result<Candidate, CaptureHostIdentity> {
@@ -160,14 +166,22 @@ fn candidate(resources: &Path, executable: &Path) -> Result<Candidate, CaptureHo
     }
     let helper = helpers.join(HELPER_NAME);
     let helper_id = file_identity(&helper).ok_or(State::HelperNotStaged)?;
+    let frameworks = contents.join("Frameworks");
+    if !canonical_dir(&frameworks) {
+        return Err(State::AttestationNotStaged);
+    }
+    let attestation = frameworks.join(ATTESTATION_NAME);
+    let attestation_id = file_identity(&attestation).ok_or(State::AttestationNotStaged)?;
     Ok(Candidate {
         app: app.to_owned(),
         executable: executable.to_owned(),
         node,
         helper,
+        attestation,
         executable_id,
         node_id,
         helper_id,
+        attestation_id,
     })
 }
 
@@ -353,6 +367,13 @@ impl VerifiedCapturePackage {
                 self.team,
                 self.profile,
             )
+            && static_verify(
+                &self.package.attestation,
+                false,
+                ATTESTATION_ID,
+                self.team,
+                self.profile,
+            )
             && self.package.unchanged()
     }
     /// A proof for one daemon PID is not portable to another. Host additionally
@@ -418,6 +439,7 @@ pub fn inspect_owned_package(resources: &Path, pid: u32) -> CaptureHostIdentity 
         || !static_verify(&package.app, true, HOST_ID, team, profile)
         || !static_verify(&package.node, false, RUNTIME_ID, team, profile)
         || !static_verify(&package.helper, false, HELPER_ID, team, profile)
+        || !static_verify(&package.attestation, false, ATTESTATION_ID, team, profile)
         || !package.unchanged()
     {
         return State::SignatureRejected;
@@ -488,7 +510,7 @@ mod tests {
             profile(None, Some(team)),
             Ok((Profile::LocalDevelopment, team))
         );
-        for id in [HOST_ID, RUNTIME_ID, HELPER_ID] {
+        for id in [HOST_ID, RUNTIME_ID, HELPER_ID, ATTESTATION_ID] {
             let local = requirement(id, team, Profile::LocalDevelopment).unwrap();
             let release = requirement(id, team, Profile::DeveloperId).unwrap();
             assert!(local.contains("1.2.840.113635.100.6.1.12"));
@@ -530,7 +552,8 @@ mod tests {
         let node = resources.join("runtime/bin/node");
         let helper = contents.join("Helpers").join(HELPER_NAME);
         let executable = contents.join("MacOS/fixture");
-        for path in [&node, &helper, &executable] {
+        let attestation = contents.join("Frameworks").join(ATTESTATION_NAME);
+        for path in [&node, &helper, &executable, &attestation] {
             fs::create_dir_all(path.parent().unwrap()).unwrap();
             fs::write(path, b"synthetic only").unwrap();
             fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();

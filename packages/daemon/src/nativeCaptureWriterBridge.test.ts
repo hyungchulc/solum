@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { Duplex,PassThrough } from "node:stream";
 import { afterEach,beforeEach,expect,it } from "vitest";
 import { OneDb,RecordSearch,captureWindow,updateSettings,type NativeCaptureContext } from "@solum/core";
-import { NativeCaptureWriterBridge,captureWriterKey,encodeCaptureWriterFrame,decodeCaptureWriterFrame } from "./nativeCaptureWriterBridge.js";
+import { NativeCaptureWriterBridge,type NativeCaptureAdmissionAuthority,captureWriterKey,encodeCaptureWriterFrame,decodeCaptureWriterFrame } from "./nativeCaptureWriterBridge.js";
 
 const challenge=Buffer.from("00".repeat(32),"ascii"),launchDigest=createHash("sha256").update(challenge).digest("hex");
 const key=captureWriterKey(challenge);
@@ -17,11 +17,11 @@ type P=Record<string,unknown>;
 let dir:string,db:OneDb,other:OneDb,bridge:NativeCaptureWriterBridge|undefined,host:Duplex|undefined;
 beforeEach(()=>{dir=mkdtempSync(join(tmpdir(),"solum-writer-bridge-fixture-"));db=new OneDb({workspaceDir:dir});other=new OneDb({workspaceDir:dir});updateSettings(db,{connections:{repriseCaptureEnabled:true}});});
 afterEach(()=>{bridge?.close();host?.destroy();bridge=undefined;host=undefined;other.close();db.close();rmSync(dir,{recursive:true,force:true});});
-function fixture(){
+function fixture(authority?:NativeCaptureAdmissionAuthority){
   const input=new PassThrough(),output=new PassThrough();
   host=Duplex.from({readable:output,writable:input});host.on("error",()=>{});
   let owned=true;
-  bridge=new NativeCaptureWriterBridge(db,Duplex.from({readable:input,writable:output}),Buffer.from(key),launchDigest,()=>owned,()=>true);
+  bridge=new NativeCaptureWriterBridge(db,Duplex.from({readable:input,writable:output}),Buffer.from(key),launchDigest,()=>owned,authority??{bindHelper:()=>true,current:()=>owned});
   return {client:client(host),revoke:()=>{owned=false;}};
 }
 function client(stream:Duplex,token=key){
@@ -46,7 +46,7 @@ function client(stream:Duplex,token=key){
     if(response){expect(response.hostNonce).toBe(hostNonce);salt=hostNonce+response.daemonNonce;binding=response.binding;const b=binding as Record<string,string>;session=createHash("sha256").update(["solum-capture-session-v2",helperNonce,helperHostNonce,b.workspace,b.generation,b.policy].join("\0")).digest("hex");}
     return response;
   };
-  const admitted=async(overrides:P={})=>exchange("admit",{binding,session,explicitConsent:true,helperNonce,helperHostNonce,...overrides});
+  const admitted=async(overrides:P={})=>exchange("admit",{binding,session,explicitConsent:true,helperNonce,helperHostNonce,helperPid:123,helperStartSeconds:1234567,helperStartMicros:42,...overrides});
   const prepare=async(c:NativeCaptureContext=context)=>exchange("prepare",{binding,session,context:c});
   const grant=async(prepared:P,overrides:P={})=>exchange("revalidate",{binding,session,context,receipt:prepared.receipt,contextDigest:prepared.context,acquisitionId:2,acquisitionNonce,...overrides});
   const commit=async(grant:P,overrides:P={})=>exchange("commit",{binding,session,receipt:grant.receipt,acquisitionId:2,acquisitionNonce,
@@ -75,7 +75,7 @@ it("independent cross-language HMAC vector and wrong helper session rejected",as
 });
 it("wrong HMAC/public HTTP credential cannot establish writer session",async()=>{
   const input=new PassThrough(),output=new PassThrough();host=Duplex.from({readable:output,writable:input});host.on("error",()=>{});
-  bridge=new NativeCaptureWriterBridge(db,Duplex.from({readable:input,writable:output}),Buffer.from(key),launchDigest,()=>true,()=>true);
+  bridge=new NativeCaptureWriterBridge(db,Duplex.from({readable:input,writable:output}),Buffer.from(key),launchDigest,()=>true,{bindHelper:()=>true,current:()=>true});
   const wrong=createHash("sha256").update("solum-managed-http-v1\0").update(challenge).digest();
   expect(await client(host,wrong).hello()).toBeUndefined();expect(db.listRecords()).toEqual([]);
 });
@@ -121,7 +121,7 @@ it("actual isolated child inherited fd3 stores one synthetic record and no repla
     const chunks=[]; for await(const c of process.stdin) chunks.push(c);
     const challenge=Buffer.concat(chunks); const digest=createHash('sha256').update(challenge).digest('hex');
     const db=new OneDb({workspaceDir:process.argv[1]}); const stream=new Socket({fd:3,readable:true,writable:true});
-    new NativeCaptureWriterBridge(db,stream,captureWriterKey(challenge),digest,()=>!stream.destroyed,()=>true);
+    new NativeCaptureWriterBridge(db,stream,captureWriterKey(challenge),digest,()=>!stream.destroyed,{bindHelper:()=>true,current:()=>!stream.destroyed});
     challenge.fill(0); stream.once('close',()=>db.close());`;
   const child=spawn(process.execPath,["--import","tsx","--input-type=module","-e",script,dir],{stdio:["pipe","ignore","ignore","pipe"],env:{PATH:"/usr/bin:/bin"}});
   const done=new Promise<number|null>((resolve,reject)=>{child.once("exit",resolve);child.once("error",reject);});
@@ -132,6 +132,17 @@ it("actual isolated child inherited fd3 stores one synthetic record and no repla
   }finally{if(child.exitCode===null&&child.signalCode===null)child.kill("SIGKILL");await done.catch(()=>{});}
 },10_000);
 
+it("independent native helper generation binding and revocation gate the writer even on valid consent wire",async()=>{
+  let evidence:unknown;
+  const first=fixture({bindHelper:e=>{evidence=e;return false;},current:()=>false});
+  await first.client.hello();expect(await first.client.admitted()).toBeUndefined();
+  expect(evidence).toEqual({pid:123,startSeconds:1234567,startMicros:42});expect(db.listRecords()).toEqual([]);
+  let nativeLive=true;
+  const second=fixture({bindHelper:()=>true,current:()=>nativeLive});
+  const p=await ready(second.client),g=await second.client.grant(p);expect(g?.type).toBe("grant");
+  nativeLive=false; // owned transport remains live, independent native proof revoked
+  expect(await second.client.commit(g!)).toBeUndefined();expect(db.listRecords()).toEqual([]);
+});
 it("production-like default bridge gives only proof/offer and denies admission",async()=>{
   const input=new PassThrough(),output=new PassThrough();
   host=Duplex.from({readable:output,writable:input});host.on("error",()=>{});

@@ -149,6 +149,9 @@ struct AdmitRequest {
     explicit_consent: bool,
     helper_nonce: String,
     helper_host_nonce: String,
+    helper_pid: u32,
+    helper_start_seconds: u64,
+    helper_start_micros: u64,
 }
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -458,6 +461,20 @@ struct Granted<V> {
     nonce: String,
 }
 impl<V: FnMut() -> bool> Offered<V> {
+    fn native_review(
+        &self,
+        intent: super::managed_daemon::NativeCaptureGestureIntent,
+        host: &super::managed_daemon::ManagedDaemonHost,
+        language: &str,
+    ) -> Option<super::native_capture_transport::Consent> {
+        super::native_capture_transport::review_native_consent(
+            intent,
+            host,
+            &self.binding,
+            &self.canonical_policy,
+            language,
+        )
+    }
     /// Caller must bind this exact offer to a fresh direct native consent and
     /// verified helper receipt; no production caller exists.
     fn admit<U: FnMut(u32, &Binding) -> bool>(
@@ -468,6 +485,7 @@ impl<V: FnMut() -> bool> Offered<V> {
         let session = receipt.session();
         let confirmed_binding = receipt.binding();
         let (helper_nonce, helper_host_nonce) = receipt.nonces();
+        let generation = receipt.generation();
         let expected = hex(&Sha256::digest(
             [
                 "solum-capture-session-v2",
@@ -498,6 +516,9 @@ impl<V: FnMut() -> bool> Offered<V> {
             explicit_consent: true,
             helper_nonce: helper_nonce.into(),
             helper_host_nonce: helper_host_nonce.into(),
+            helper_pid: generation.pid,
+            helper_start_seconds: generation.start_seconds,
+            helper_start_micros: generation.start_micros,
         };
         // Request owns all fields. While waiting on the writer, the exact
         // helper must remain live; recheck full signed identity/consent again
@@ -728,6 +749,8 @@ mod tests {
             let admit = receive(&mut peer, &peer_key, &salt);
             assert_eq!(admit["session"], peer_session);
             assert_eq!(admit["explicitConsent"], true);
+            assert!(admit["helperPid"].as_u64().unwrap() > 1);
+            assert!(admit["helperStartSeconds"].as_u64().unwrap() > 0);
             send(
                 &mut peer,
                 &peer_key,
@@ -870,12 +893,17 @@ mod tests {
         ))[..32]
             .to_owned();
         let script = r#"
-          import {spawnSync} from 'node:child_process'; import {fstatSync} from 'node:fs';
+          import {spawnSync} from 'node:child_process'; import {fstatSync} from 'node:fs'; import {createRequire} from 'node:module';
           import {OneDb} from '@solum/core'; import {readManagedLaunch,announceManagedReady} from './src/managedLaunch.ts';
           const fd=Number(process.env.SOLUM_MANAGED_WRITER_FD);
           const managed=await readManagedLaunch();
           if(!managed?.captureWriter||process.env.SOLUM_MANAGED_WRITER_FD!==undefined)process.exit(9);
           const own=fstatSync(fd,{bigint:true});
+          // Optional test-only unsigned/fake-pin module, never product loading.
+          const testAddon=process.env.SOLUM_TEST_CAPTURE_ATTESTATION;
+          if(testAddon){const a=createRequire(import.meta.url)(testAddon);
+            if(a.createAuthority(fd)!==null||a.current({})!==false||a.bindHelper({},123,456,0)!==false)process.exit(11);
+          }
           const probe=spawnSync(process.execPath,['-e','try {const s=require("fs").fstatSync(Number(process.argv[1]),{bigint:true});process.exit(s.isSocket()&&s.dev.toString()===process.argv[2]&&s.ino.toString()===process.argv[3]?5:0)}catch{process.exit(0)}',String(fd),own.dev.toString(),own.ino.toString()],{stdio:'ignore',env:{PATH:'/usr/bin:/bin'}});
           if(probe.status!==0)process.exit(10);
           const db=new OneDb({workspaceDir:process.argv[1]});
@@ -898,6 +926,11 @@ mod tests {
                 dir.to_str().unwrap(),
                 generation,
             ]);
+        if let Some(test_addon) = std::env::var_os("SOLUM_TEST_CAPTURE_ATTESTATION") {
+            let test_addon = PathBuf::from(test_addon);
+            assert!(test_addon.is_absolute());
+            command.env("SOLUM_TEST_CAPTURE_ATTESTATION", test_addon);
+        }
         let cancel = AtomicBool::new(false);
         let (mut child, _) = start_owned_authenticated_with_writer_channel(
             command,

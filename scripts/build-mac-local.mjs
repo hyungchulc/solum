@@ -51,6 +51,7 @@ export function captureSigningPlan(env = process.env) {
     code: [
       { path: 'Contents/Resources/runtime/bin/node', identifier: 'dev.solum.app.capture-runtime' },
       { path: 'Contents/Helpers/solum-native-capture', identifier: 'dev.solum.app.capture-helper' },
+      { path: 'Contents/Frameworks/solum-capture-attestation.node', identifier: 'dev.solum.app.capture-attestation' },
       { path: '.', identifier: 'dev.solum.app' },
     ],
     state: 'blocked-until-helper-parent-grant',
