@@ -79,6 +79,18 @@ describe("a task", () => {
     expect(code(() => inbox.claim(id, { key: " " }))).toBe("invalid");
   });
 
+  it("leaves the key of a claim free while nothing waits, so that a repeated question is no lost task", () => {
+    const { id } = add();
+    expect([inbox.claim(id, { key: "poll" }), inbox.claim(id, { key: "poll" })]).toEqual([null, null]);
+    expect(new SentLog(db).list({}).entries).toEqual([]);
+    const first = post(id, "First"), given = inbox.claim(id, { key: "poll" })!;
+    post(id, "Second");
+    expect([given.id, inbox.claim(id, { key: "poll" })]).toEqual([first.id, given]);
+    inbox.reply(id, { claim: given.claim, text: "Done", status: "done" });
+    expect(code(() => inbox.claim(id, { key: "poll" }))).toBe("claim_over");
+    expect(inbox.claim(id, { key: "next" })).toMatchObject({ text: "Second", attempt: 1 });
+  });
+
   it("is offered again when a lease runs out, three times at most", () => {
     const { id } = add(), task = post(id);
     for (let attempt = 1; attempt <= INBOX_LIMITS.claims; attempt++) {

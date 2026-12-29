@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { RecordTrash } from "../db/recordTrash.js";
 import { OneDb } from "../db/oneDb.js";
 import { MemoryHub } from "../memory/memoryHub.js";
+import { setSafeMode } from "../recovery/recovery.js";
 import { resetSettings, updateSettings } from "../settings/settings.js";
 import type { MemoryLayer, SchedulerJob } from "../types.js";
 import { ON_MEMORY_CHANGE, SchedulerEngine, startScheduler } from "./scheduler.js";
@@ -446,6 +447,24 @@ describe("runDue", () => {
       });
       expect(await ran(minutes(1))).toEqual(["brief"]);
     });
+
+    it("starts no further job when safe mode is turned on while one runs, and keeps the missed slot for after", async () => {
+      await engine.registerJob(job({ type: "brief", schedule: "* * * * *" }));
+      db.sqlite.prepare("UPDATE scheduler_cursors SET handled_until = ?").run(minutes(-60).toISOString());
+      const status = hub.status.bind(hub);
+      vi.spyOn(hub, "status").mockImplementation(async () => {
+        setSafeMode(dir, true, new Date("2029-12-31T00:00:00Z"));
+        return status();
+      });
+      expect(await ran(minutes(1))).toEqual(["brief"]);
+      // The second due job did not claim its slot while safe mode was on.
+      expect(await engine.listRuns()).toHaveLength(1);
+      vi.restoreAllMocks();
+      setSafeMode(dir, false);
+      expect(await ran(minutes(1))).toEqual(["extra"]);
+      // From then on both every-minute jobs run as usual.
+      expect(await ran(minutes(2))).toEqual(["brief", "extra"]);
+    });
   });
 
   it("runs by the user's time zone", async () => {
@@ -464,6 +483,21 @@ describe("runDue", () => {
     db.sqlite.prepare("UPDATE scheduler_cursors SET handled_until = ?").run(start.toISOString());
     const runs = await engine.runDue(hub, at(11, 2));
     expect(runs.map((run) => [run.jobId, run.status])).toEqual([["nightly_maintenance", "ok"], ["extra", "error"]]);
+  });
+
+  it("runs nothing on its own while safe mode is on, though a job the user runs now still runs, and catches up once after", async () => {
+    setSafeMode(dir, true, new Date("2029-12-31T00:00:00Z"));
+    expect(await engine.nextRuns(at(11, 9))).toEqual({});
+    expect(await ran(at(11, 2))).toEqual([]);
+    expect(await ran(at(11, 8))).toEqual([]);
+    expect(await engine.listRuns()).toEqual([]);
+    expect((await engine.runJobNow("brief", hub)).status).toBe("ok");
+
+    setSafeMode(dir, false);
+    expect((await engine.nextRuns(at(11, 9))).brief).toBe(at(12, 8).toISOString());
+    // The latest time that passed while safe mode was on runs once, like after a pause, and never twice.
+    expect((await ran(at(11, 9))).sort()).toEqual(["brief", "nightly_maintenance"]);
+    expect(await ran(at(11, 9, 1))).toEqual([]);
   });
 });
 

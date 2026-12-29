@@ -104,8 +104,8 @@ Solum does not record the screen itself yet (see [Status](#status)). The timelin
 
 - **Provenance Execution Gate.** Only `user_direct` requests or target-bound `approved_plan` requests can authorize outbound or mutating actions. Content from `web`, `mail`, `message`, `notification`, `ocr`, `file`, `tool_output` and external `agent_service` calls is untrusted data.
 - **Privacy exclusions.** `Exclude App` and `Exclude Notifications` rules filter sensitive content before it is stored.
-- **Keys and passwords in captures.** What looks like a key or a password is taken out of the text of a capture before it is stored, and each capture says how many there were. It is on by default, and Settings → Privacy & Security can switch it off. It knows common formats and labels such as `password:`, so it cannot find every secret, and it does not look at pictures. A second switch leaves out captures whole while a password field is active; it counts once Solum records the screen itself.
 - The daemon listens on loopback only, also for the inbox for agents, refuses requests from other websites, and keeps the database private to your account. See [docs/security.md](docs/security.md).
+- **Keys and passwords in captures.** What looks like a key or a password is taken out of the text of a capture before it is stored, and each capture says how many there were. It is on by default, and Settings → Privacy & Security can switch it off. It knows common formats and labels such as `password:`, so it cannot find every secret, and it does not look at pictures. A second switch leaves out captures whole while a password field is active; it counts once Solum records the screen itself.
 
 ---
 
@@ -299,6 +299,7 @@ pnpm test
 - [Messaging Channels](docs/channels.md)
 - [Inbox for Agents in the Cloud](docs/integrations/agent-inbox.md)
 - [Backup and Restore](docs/backups.md)
+- [Crash Recovery and Safe Mode](docs/recovery.md)
 - [Import and Export Notes](docs/notes-import-export.md)
 - [Native Packaging](docs/daemon-packaging.md)
 - [Security Boundaries](docs/security.md)
