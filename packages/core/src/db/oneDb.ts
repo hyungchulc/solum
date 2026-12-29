@@ -17,6 +17,7 @@ import { LINKS_SCHEMA } from "./recordLinks.js";
 import { RECORDINGS_SCHEMA } from "../meetings/recordings.js";
 import { NEWEST_CAPTURES, TIMELINE_SCHEMA } from "../timeline/captureWindow.js";
 import { noteBookmark, noteEdit, TRASH_SCHEMA } from "./recordTrash.js";
+import { SCRUB_PENDING_FILE, scrubDatabase, type ScrubResult } from "./scrub.js";
 
 export interface OneDbOptions {
   /** Holds the database and the uploads directory. Created when missing. */
@@ -401,6 +402,9 @@ export class OneDb {
   /** Raw handle for modules that own their tables, such as the scheduler. */
   readonly sqlite: DatabaseSync;
   readonly rights: DatabaseRights = "private";
+  private readonly pendingScrubPath: string | null;
+  private scrubNeeded = false;
+  private transactionDepth = 0;
 
   constructor(options: OneDbOptions) {
     this.workspaceDir = resolve(options.workspaceDir);
@@ -410,17 +414,76 @@ export class OneDb {
       mkdirSync(dirname(this.dbPath), { recursive: true, mode: 0o700 });
       this.rights = restrict(this.dbPath);
     }
+    this.pendingScrubPath = this.dbPath === ":memory:" ? null : join(dirname(this.dbPath), SCRUB_PENDING_FILE);
     this.sqlite = new DatabaseSync(this.dbPath);
     this.sqlite.exec(
       // The timeout comes first: switching to WAL needs a lock that another starting process may hold.
-      "PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON;",
+      // secure_delete overwrites the cells of deleted rows, so their text does not wait in free pages for reuse.
+      "PRAGMA busy_timeout = 5000; PRAGMA secure_delete = ON; PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON;",
     );
     this.sqlite.exec(SCHEMA + TRASH_SCHEMA + LINKS_SCHEMA + TIMELINE_SCHEMA + RECORDINGS_SCHEMA);
     addColumn(this, "dashboards", "drawn_by_solum", "INTEGER");
+    // A scrub that could not finish last time (the database was busy, or the process stopped) is tried again now.
+    if (this.pendingScrubPath && existsSync(this.pendingScrubPath)) {
+      this.scrubNeeded = true;
+      try {
+        this.flushScrub();
+      } catch (error) {
+        console.error(`Deleted data could not be scrubbed from the database yet: ${(error as Error).message}`);
+      }
+    }
   }
 
   close(): void {
     this.sqlite.close();
+  }
+
+  /** Whether deleted rows may still be in the database file or its WAL. */
+  get hasPendingScrub(): boolean {
+    return this.scrubNeeded;
+  }
+
+  /** Marks the workspace for a scrub: the next flush overwrites and compacts what was deleted. */
+  markScrubNeeded(): void {
+    this.scrubNeeded = true;
+    if (!this.pendingScrubPath) return;
+    try {
+      writeFileSync(this.pendingScrubPath, "pending\n", { mode: 0o600 });
+    } catch {
+      // The scrub still runs in this process. A later deletion or start tries again.
+    }
+  }
+
+  /** Runs the scrub if one is needed. Returns at once when nothing was deleted for good. */
+  flushScrub(): ScrubResult {
+    return this.scrubNeeded ? this.scrubDeletedData() : { scrubbed: true };
+  }
+
+  /**
+   * Overwrites deleted content in the database and its WAL. Never runs inside a transaction: it stays pending and the next
+   * flush (or the next start) does it then. A busy database also stays pending; it is not an error.
+   */
+  scrubDeletedData(): ScrubResult {
+    if (!this.pendingScrubPath) {
+      // In-memory databases have no file to scrub.
+      this.scrubNeeded = false;
+      return { scrubbed: true };
+    }
+    const inTransaction = this.transactionDepth > 0 || (this.sqlite as { isTransaction?: boolean }).isTransaction === true;
+    if (inTransaction) {
+      this.scrubNeeded = true;
+      this.markScrubNeeded();
+      return { scrubbed: false, deferred: "transaction" };
+    }
+    const result = scrubDatabase(this.sqlite);
+    if (!result.scrubbed) {
+      this.scrubNeeded = true;
+      this.markScrubNeeded();
+      return result;
+    }
+    this.scrubNeeded = false;
+    rmSync(this.pendingScrubPath, { force: true });
+    return result;
   }
 
   // Records
@@ -540,17 +603,22 @@ export class OneDb {
   }
 
   /** Removes the files of deleted attachments, also those that an earlier try could not remove. Returns how many are left. */
-  removeDeletedFiles(): number {
+  removeDeletedFiles(options: { scrub?: boolean } = {}): number {
     const done = this.sqlite.prepare("DELETE FROM deleted_files WHERE relative_path = ?");
-    let left = 0;
+    let left = 0, removed = 0;
     for (const { relative_path: path } of this.sqlite.prepare("SELECT relative_path FROM deleted_files").all() as { relative_path: string }[]) {
       try {
         rmSync(join(this.workspaceDir, path), { force: true });
         done.run(path);
+        removed++;
       } catch (error) {
         left++;
         console.error(`The file ${path} of a deleted record could not be removed yet: ${(error as Error).message}`);
       }
+    }
+    if (removed > 0) {
+      this.markScrubNeeded();
+      if (options.scrub !== false) this.flushScrub();
     }
     return left;
   }
@@ -558,7 +626,11 @@ export class OneDb {
   /** For good, with its attachments and their files. `RecordTrash.put` is what a user's delete does. */
   deleteRecord(id: string): boolean {
     const deleted = this.sqlite.prepare("DELETE FROM records WHERE id = ?").run(id).changes > 0;
-    if (deleted) this.removeDeletedFiles();
+    if (deleted) {
+      this.markScrubNeeded();
+      this.removeDeletedFiles({ scrub: false });
+      this.flushScrub();
+    }
     return deleted;
   }
 
@@ -876,6 +948,7 @@ export class OneDb {
   /** Takes the write lock first, so what `work` reads cannot change under it in another process. */
   transaction<T>(work: () => T): T {
     this.sqlite.exec("BEGIN IMMEDIATE");
+    this.transactionDepth++;
     try {
       const result = work();
       this.sqlite.exec("COMMIT");
@@ -883,6 +956,8 @@ export class OneDb {
     } catch (error) {
       this.sqlite.exec("ROLLBACK");
       throw error;
+    } finally {
+      this.transactionDepth--;
     }
   }
 

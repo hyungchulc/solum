@@ -228,7 +228,12 @@ export class RecordTrash {
       ).run(value);
       return Number(sqlite.prepare(`DELETE FROM trash WHERE ${where}`).run(value).changes);
     });
-    return { removed, filesLeft: this.db.removeDeletedFiles() };
+    // The text of a purged record was in the trash row and its history. secure_delete overwrites the changed pages; the scrub
+    // also clears the old WAL frames and compacts the file. If the database is busy it stays marked and is tried again later.
+    if (removed > 0) this.db.markScrubNeeded();
+    const filesLeft = this.db.removeDeletedFiles({ scrub: false });
+    this.db.flushScrub();
+    return { removed, filesLeft };
   }
 
   /** Newest first. */
