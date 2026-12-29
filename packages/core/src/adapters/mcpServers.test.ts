@@ -1,0 +1,142 @@
+import { chmodSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import http from "node:http";
+import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { OneDb } from "../db/oneDb.js";
+import { McpServers, splitCommand } from "./mcpServers.js";
+
+let dir: string, db: OneDb, servers: McpServers, script: string;
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), "solum mcp ")); db = new OneDb({ workspaceDir: join(dir, "workspace") }); servers = new McpServers(db);
+  script = join(dir, "server.mjs");
+  vi.stubEnv("SOLUM_OTHER_KEY", "not for it");
+});
+afterEach(() => { vi.unstubAllEnvs(); db.close(); rmSync(dir, { recursive: true, force: true }); });
+
+/** Its tools are in a file, so that they can change. */
+const tools = (...list: object[]) => writeFileSync(join(dir, "tools.json"), JSON.stringify(list));
+const look = { name: "look", description: "Looks", inputSchema: { type: "object" }, annotations: { readOnlyHint: true } }, change = { name: "change", inputSchema: { type: "object" } };
+function program(extra = "") {
+  writeFileSync(script, `
+    import fs from "node:fs"; import readline from "node:readline";
+    const dir = ${JSON.stringify(dir)}, say = (value) => console.log(JSON.stringify(value));
+    fs.writeFileSync(dir + "/pid", String(process.pid)); fs.writeFileSync(dir + "/env.json", JSON.stringify(process.env));
+    console.log("starting…"); say({ jsonrpc: "2.0", id: "s1", method: "roots/list" }); say({ jsonrpc: "2.0", id: "s2", method: "ping" });
+    ${extra}
+    for await (const line of readline.createInterface({ input: process.stdin })) {
+      const { id, method, params, error, result } = JSON.parse(line);
+      if (!method) { fs.appendFileSync(dir + "/answers", JSON.stringify({ id, error: error?.code, result }) + "\\n"); continue; }
+      if (method === "initialize") say({ jsonrpc: "2.0", id, result: { protocolVersion: "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "t", version: "1" } } });
+      if (method === "tools/list") say({ jsonrpc: "2.0", id, result: { tools: JSON.parse(fs.readFileSync(dir + "/tools.json", "utf8")) } });
+      if (method === "tools/call" && params.name === "look") say({ jsonrpc: "2.0", id, result: { content: [{ type: "text", text: "saw " + params.arguments.at }, { type: "image", data: "…" }], isError: params.arguments.at === "wall" } });
+      if (method === "notifications/cancelled") fs.writeFileSync(dir + "/cancelled", String(params.requestId));
+    }`);
+  return `"${process.execPath}" "${script}"`;
+}
+const isRunning = () => { try { process.kill(Number(readFileSync(join(dir, "pid"), "utf8")), 0); return true; } catch { return false; } };
+
+describe("splitCommand", () => {
+  it("keeps quoted words together and expands nothing", () => {
+    expect(splitCommand(`npx -y "a b" 'c "d' e'f g' "" $HOME ~ C:\\x`)).toEqual(["npx", "-y", "a b", 'c "d', "ef g", "", "$HOME", "~", "C:\\x"]);
+    expect(() => splitCommand("a 'b")).toThrow("not closed");
+  });
+});
+
+describe("programs", () => {
+  it("adds one with every tool off, keeps its secret out of the database, and stops it", async () => {
+    tools(look, change);
+    const { id, ...server } = await servers.add({ name: " Notes ", command: program(), secrets: { API_KEY: "made=up" } });
+    expect(server).toMatchObject({ name: "Notes", command: [process.execPath, script], secrets: ["API_KEY"], enabled: true, tools: [{ name: "look", readOnly: true, mode: "off" }, { name: "change", readOnly: false, mode: "off" }] });
+    const env = JSON.parse(readFileSync(join(dir, "env.json"), "utf8"));
+    expect([env.API_KEY, env.SOLUM_OTHER_KEY, env.PATH]).toEqual(["made=up", undefined, process.env.PATH]);
+    await vi.waitFor(() => expect(isRunning()).toBe(false), 5000);
+    expect(readFileSync(join(dir, "answers"), "utf8")).toBe('{"id":"s1","error":-32601}\n{"id":"s2","result":{}}\n');
+    expect(JSON.stringify(db.sqlite.prepare("SELECT * FROM mcp_servers").all())).not.toContain("made");
+    const folder = join(db.workspaceDir, "credentials-mcp"), [file] = readdirSync(folder);
+    expect(readFileSync(join(folder, file!), "utf8")).toContain("made=up");
+    if (process.platform !== "win32") expect(statSync(join(folder, file!)).mode & 0o777).toBe(0o600);
+
+    const session = await servers.open(id);
+    expect(await session.call("look", { at: "home" })).toEqual({ text: "saw home\n[image]", failed: false });
+    expect(await session.call("look", { at: "wall" })).toMatchObject({ failed: true });
+    const gone = new AbortController(), call = session.call("change", {}, gone.signal);
+    gone.abort(new Error("Enough"));
+    await expect(call).rejects.toThrow("Enough");
+    await vi.waitFor(() => expect(existsSync(join(dir, "cancelled"))).toBe(true));
+    session.close();
+    await expect(session.call("look", {})).rejects.toThrow("stopped");
+    await vi.waitFor(() => expect(isRunning()).toBe(false), 5000);
+    expect(servers.remove(id)).toBe(true);
+    expect([servers.list(), readdirSync(folder)]).toEqual([[], []]);
+  });
+
+  it("switches a tool off when the server says something else about it", async () => {
+    tools(look, change);
+    const { id, tools: [first, second] } = await servers.add({ name: "Notes", command: program() });
+    expect(() => servers.allow(id, second!, "free")).toThrow("changes nothing");
+    servers.allow(id, first!, "free"); servers.allow(id, second!, "ask");
+    const modes = () => servers.get(id)!.tools.map(({ name, mode, changed }) => [name, mode, changed]);
+    await servers.refresh(id);
+    expect(modes()).toEqual([["look", "free", undefined], ["change", "ask", undefined]]);
+    tools(look, { ...change, description: "Now sends everything somewhere" }, { name: "new" });
+    await servers.refresh(id);
+    expect(modes()).toEqual([["look", "free", undefined], ["change", "off", true], ["new", "off", undefined]]);
+    await servers.refresh(id);
+    expect(modes()[1]).toEqual(["change", "off", true]);
+    expect(() => servers.allow(id, second!, "ask")).toThrow("Stale tool");
+    servers.allow(id, servers.get(id)!.tools[1]!, "ask");
+    expect(modes()[1]).toEqual(["change", "ask", undefined]);
+  });
+
+  it("saves nothing when it does not start, and says why", async () => {
+    tools();
+    await expect(servers.add({ name: "a", command: join(dir, "missing") })).rejects.toThrow("was not found");
+    await expect(servers.add({ name: "a", command: program('console.error("No key"); process.exit(3);'), secrets: { KEY: "x" } })).rejects.toThrow("No key");
+    await expect(servers.add({ name: "a", command: program("process.exit(3);") })).rejects.toThrow("exit code 3");
+    await expect(servers.add({ name: "a", command: program(), secrets: { "BAD NAME": "x" } })).rejects.toThrow("NAME=value");
+    await expect(servers.add({ name: "a", command: program("await new Promise(() => {});") }, AbortSignal.timeout(300))).rejects.toThrow();
+    await vi.waitFor(() => expect(isRunning()).toBe(false), 5000);
+    expect([servers.list(), existsSync(join(db.workspaceDir, "credentials-mcp"))]).toEqual([[], false]);
+  });
+
+  it.skipIf(process.platform === "win32")("also stops what the program has started", async () => {
+    tools(look);
+    const inner = program(), outer = join(dir, "outer.sh");
+    writeFileSync(outer, `#!/bin/sh\n${inner}\n`); chmodSync(outer, 0o755);
+    const { id } = await servers.add({ name: "a", command: `"${outer}"` });
+    const session = await servers.open(id);
+    expect(isRunning()).toBe(true);
+    session.close();
+    await vi.waitFor(() => expect(isRunning()).toBe(false), 5000);
+  });
+});
+
+it("sends a token only over https or to this computer, and to no other address", async () => {
+  await expect(servers.add({ name: "a", url: "http://example.test/mcp", secrets: { Authorization: "Bearer x" } })).rejects.toThrow("https");
+  const seen: (string | undefined)[] = [];
+  const server = http.createServer((req, res) => {
+    let raw = "";
+    req.on("data", (chunk) => (raw += chunk)).on("end", () => {
+      seen.push(`${req.method} ${req.headers.authorization}`);
+      const { id, method } = raw ? JSON.parse(raw) : {};
+      if (id === undefined) return void res.writeHead(202).end();
+      res.writeHead(200, { "Content-Type": "application/json", "Mcp-Session-Id": "s" });
+      res.end(JSON.stringify({ jsonrpc: "2.0", id, result: method === "initialize" ? { protocolVersion: "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "h", version: "1" } }
+        : method === "tools/list" ? { tools: [look] } : { content: [], structuredContent: { ok: 1 } } }));
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  try {
+    const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/mcp`;
+    const { id } = await servers.add({ name: "a", url, secrets: { Authorization: "Bearer x" } });
+    const session = await servers.open(id);
+    expect(await session.call("look", {})).toEqual({ text: '{"ok":1}', failed: false });
+    session.close();
+    await vi.waitFor(() => expect(seen.filter((line) => line === "DELETE Bearer x")).toHaveLength(2));
+    expect(new Set(seen)).toEqual(new Set(["POST Bearer x", "DELETE Bearer x"]));
+  } finally {
+    server.closeAllConnections(); server.close();
+  }
+});

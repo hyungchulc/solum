@@ -1,0 +1,88 @@
+// @vitest-environment jsdom
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import type { Api, Bootstrap, Conversation, McpServerInfo, ToolCall, ToolStep } from './api'
+import { HomeView } from './components/HomeView'
+import { McpServersSection } from './components/McpServers'
+import { initializeI18n } from './i18n'
+import { WorkspaceApi } from './workspace'
+
+const tool = (name:string,extra:Partial<McpServerInfo['tools'][number]>={}) => ({name,digest:'d-'+name,mode:'off' as const,readOnly:false,inputSchema:{},...extra})
+const mail:McpServerInfo = {id:'mail',name:'Mail',command:['npx','-y','a b'],secrets:['KEY'],enabled:true,checkedAt:'2026-12-01T00:00:00Z',tools:[tool('find',{readOnly:true}),tool('send',{changed:true})]}
+const api = {mcpServers:vi.fn(),addMcpServer:vi.fn(),refreshMcpServer:vi.fn(),switchMcpServer:vi.fn(),allowMcpTool:vi.fn(),removeMcpServer:vi.fn(),chat:vi.fn(),decideCall:vi.fn(),dropCall:vi.fn()}
+const click = (name:string|RegExp) => act(async()=>{ fireEvent.click(screen.getByRole('button',{name})) })
+
+beforeEach(()=>{ act(()=>initializeI18n().setPreference('en')); api.mcpServers.mockResolvedValue({servers:[mail]}); api.dropCall.mockResolvedValue({dropped:true}) })
+afterEach(()=>{ cleanup(); vi.clearAllMocks() })
+
+it('adds a server, says what that means, and forgets the secret',async()=>{
+  api.mcpServers.mockResolvedValue({servers:[]})
+  render(<WorkspaceApi value={api as unknown as Api}><McpServersSection/></WorkspaceApi>)
+  await waitFor(()=>expect(api.mcpServers).toHaveBeenCalled())
+  await click('Add an MCP server')
+  const write = (label:string|RegExp,value:string) => fireEvent.change(screen.getByLabelText(label),{target:{value}})
+  screen.getByText(/Nothing about your workspace is sent/)
+  write('Name','Notes'); write('Address of the server','https://a.example/mcp'); write('Access token (optional)','t0')
+  api.addMcpServer.mockRejectedValueOnce(new Error('Could not reach the server.'))
+  await click('Look at its tools')
+  expect(api.addMcpServer).toHaveBeenLastCalledWith({name:'Notes',url:'https://a.example/mcp',secrets:{Authorization:'Bearer t0'}})
+  expect(screen.getByRole('alert').textContent).toBe('Could not reach the server.')
+  fireEvent.click(screen.getByRole('radio',{name:'A program on this computer'}))
+  screen.getByText(/starts this program with all your rights/)
+  write('Command that starts it','npx x'); write(/^Secrets for it/,'KEY = a=b\n\nWRONG')
+  api.addMcpServer.mockResolvedValueOnce({server:mail})
+  await click('Start it and look')
+  expect(api.addMcpServer).toHaveBeenLastCalledWith({name:'Notes',command:'npx x',secrets:{KEY:'a=b',WRONG:''}})
+  expect(screen.queryByLabelText('Name')).toBeNull(); await click('Add an MCP server')
+  expect([(screen.getByLabelText('Name') as HTMLInputElement).value,(screen.getByLabelText(/^Secrets for it/) as HTMLTextAreaElement).value]).toEqual(['',''])
+  screen.getByRole('article',{name:'Mail'}); screen.getByText('npx -y "a b"')
+})
+
+it('allows a tool as it was shown, and offers no use without a question for one that may change something',async()=>{
+  render(<WorkspaceApi value={api as unknown as Api}><McpServersSection/></WorkspaceApi>)
+  const card = within(await screen.findByRole('article',{name:'Mail'}))
+  const choices = (name:string) => [...(card.getByRole('combobox',{name}) as HTMLSelectElement).options].map(({value})=>value)
+  expect([choices('Use of find'),choices('Use of send')]).toEqual([['off','ask','free'],['off','ask']])
+  card.getByText(/says something else about this tool now/)
+  api.allowMcpTool.mockResolvedValueOnce({server:{...mail,tools:[mail.tools[0]!,tool('send',{mode:'ask' as never})]}})
+  await act(async()=>{ fireEvent.change(card.getByRole('combobox',{name:'Use of send'}),{target:{value:'ask'}}) })
+  expect(api.allowMcpTool.mock.calls[0]).toEqual(['mail',mail.tools[1],'ask'])
+  expect(card.queryByText(/says something else/)).toBeNull()
+  api.removeMcpServer.mockResolvedValueOnce({removed:true})
+  await click('Remove Mail'); expect(api.removeMcpServer).not.toHaveBeenCalled(); await click('Remove')
+  expect(screen.queryByRole('article',{name:'Mail'})).toBeNull()
+})
+
+const data = {workspaceDir:'/w',models:[{id:'claude',name:'Claude',kind:'cli',available:true,note:''}],evaluatedDashboards:[],savedViews:[],records:[]} as unknown as Bootstrap
+const home = (extra:object={}) => <WorkspaceApi value={api as unknown as Api}><HomeView data={data} refresh={async()=>{}} visible picked="" defaultModel="claude" selectModel={()=>{}} {...extra}/></WorkspaceApi>
+const box = () => screen.getByRole('checkbox',{name:'Use my tools'}) as HTMLInputElement
+const write = async(text:string) => { fireEvent.change(screen.getByRole('textbox',{name:'Message Solum'}),{target:{value:text}}); await click('Send message') }
+const conversation = {id:'c',title:'C',pinned:false,onDevice:false,createdAt:'',updatedAt:''} as Conversation
+const call = (id:string,extra:Partial<ToolCall>={}):ToolCall => ({id,server:{id:'mail',name:'Mail'},tool:'send',readOnly:false,input:{to:'Kim'},...extra})
+
+it('shows each call before it is made, and what the tools did',async()=>{
+  api.mcpServers.mockResolvedValue({servers:[{...mail,tools:[tool('send',{mode:'ask' as never})]}]})
+  const page = render(home())
+  await waitFor(()=>expect(box().disabled).toBe(false))
+  await write('Hello'); expect(api.chat).toHaveBeenLastCalledWith('Hello',undefined,[],false,undefined)
+  fireEvent.click(box()); screen.getByText(/^Claude chooses tools from what you write/)
+  const step:ToolStep = {server:'Mail',tool:'send',input:{to:'Kim'},outcome:'failed',text:'Lost'}
+  api.chat.mockResolvedValueOnce({waiting:call('1'),tools:[]}); api.decideCall.mockResolvedValueOnce({waiting:call('2',{readOnly:true,input:{q:1}}),tools:[]})
+    .mockResolvedValueOnce({reply:'Perhaps sent',modelUsed:'claude',contextSnippets:[],conversation,tools:[step]})
+  await write('Tell Kim')
+  expect(api.chat).toHaveBeenLastCalledWith('Tell Kim',undefined,[],false,undefined,undefined,'claude')
+  const question = () => screen.getByRole('group',{name:'Allow this call?'})
+  expect([question().querySelector('pre')!.textContent,question().textContent!.includes('It may change something.')]).toEqual(['{\n  "to": "Kim"\n}',true])
+  expect(api.decideCall).not.toHaveBeenCalled()
+  await click('Allow once'); expect(api.decideCall).toHaveBeenLastCalledWith('1',true)
+  expect(question().querySelector('pre')!.textContent).toBe('{\n  "q": 1\n}')
+  await click('Do not allow'); expect(api.decideCall).toHaveBeenLastCalledWith('2',false)
+  await screen.findByText('Perhaps sent'); expect(screen.queryByRole('group',{name:'Allow this call?'})).toBeNull()
+  screen.getByText('Tools used (1)'); screen.getByText(/It may have changed something all the same/)
+  // Another model begins without them, and a call that nobody decides about is let go.
+  page.rerender(home({picked:'codex'})); expect(box().checked).toBe(false)
+  page.rerender(home()); expect(box().checked).toBe(false)
+  fireEvent.click(box()); api.chat.mockResolvedValueOnce({waiting:call('3'),tools:[]}); await write('Again'); question()
+  page.unmount(); await waitFor(()=>expect(api.dropCall).toHaveBeenCalledExactlyOnceWith('3'))
+  expect(api.decideCall).toHaveBeenCalledTimes(2)
+})

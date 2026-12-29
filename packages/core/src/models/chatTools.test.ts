@@ -1,0 +1,126 @@
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import type { McpServerInfo, McpServers, McpToolMode } from "../adapters/mcpServers.js";
+import { OneDb } from "../db/oneDb.js";
+import { ToolRun } from "./chatTools.js";
+import { Harness } from "./harness.js";
+
+let dir: string, db: OneDb, list: McpServerInfo[];
+const calls: string[] = [], closed: string[] = [], authorize = vi.fn();
+/** What the server says about its tools now. */
+let live: (id: string) => McpServerInfo["tools"];
+let reply: (tool: string) => Promise<{ text: string; failed: boolean }>;
+const servers = {
+  list: () => list, get: (id: string) => list.find((server) => server.id === id) ?? null,
+  open: async (id: string) => ({
+    tools: live(id), close: () => { closed.push(id); },
+    call: async (name: string, input: object) => { calls.push(`${id}.${name} ${JSON.stringify(input)}`); return reply(name); },
+  }),
+} as unknown as McpServers;
+const tool = (name: string, mode: McpToolMode, readOnly = true) => ({ name, mode, readOnly, digest: "d-" + name, inputSchema: { type: "object" }, description: `About ${name}` });
+
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), "solum-tools-")); db = new OneDb({ workspaceDir: join(dir, "workspace") });
+  vi.stubEnv("PATH", dir);
+  list = [
+    { id: "mail", name: "Mail", secrets: [], enabled: true, checkedAt: "", tools: [tool("find", "free"), tool("send", "ask", false), tool("hidden", "off")] },
+    { id: "map", name: "Map", secrets: [], enabled: true, checkedAt: "", tools: [tool("route", "free")] },
+    { id: "off", name: "Off", secrets: [], enabled: false, checkedAt: "", tools: [tool("no", "free")] },
+  ];
+  live = (id) => servers.get(id)!.tools; reply = async (name) => ({ text: `${name} says hello`, failed: false });
+  calls.length = closed.length = 0; authorize.mockReset();
+});
+afterEach(() => { vi.unstubAllEnvs(); db.close(); rmSync(dir, { recursive: true, force: true }); });
+
+/** Claude gives one of these after the other, and keeps what it was asked. */
+function plans(...replies: unknown[]) {
+  writeFileSync(join(dir, "asked.json"), "[]"); writeFileSync(join(dir, "plans.json"), JSON.stringify(replies.map((value) => typeof value === "string" ? value : JSON.stringify(value))));
+  writeFileSync(join(dir, "claude"), `#!${process.execPath}
+    const fs = require("node:fs"), at = (name) => ${JSON.stringify(dir)} + "/" + name, read = (name) => JSON.parse(fs.readFileSync(at(name), "utf8"));
+    const asked = read("asked.json"), plan = read("plans.json")[asked.length];
+    fs.writeFileSync(at("asked.json"), JSON.stringify([...asked, fs.readFileSync(0, "utf8") + JSON.stringify(process.argv) + (fs.existsSync("instructions.txt") ? fs.readFileSync("instructions.txt", "utf8") : "")]));
+    if (plan === undefined) { console.error("Nothing planned"); process.exit(1); }
+    console.log(JSON.stringify({ type: "result", is_error: false, result: plan }));`);
+  chmodSync(join(dir, "claude"), 0o755);
+}
+const asked = () => JSON.parse(readFileSync(join(dir, "asked.json"), "utf8")) as string[];
+const use = (name: string, input: object = {}) => ({ call: { tool: name, input } }), done = { done: true };
+const run = (extra: object = {}) => new ToolRun(db, servers, { message: "Tell Kim when I arrive", modelId: "claude", history: [{ from: "user", text: "I fly on Friday" }, { from: "assistant", text: "PRIVATE ANSWER" }], ...extra }, authorize);
+
+it("reads without a question, asks before a change, and makes exactly the call that was shown", async () => {
+  new Harness(db).save("global", "PRIVATE RULE");
+  plans(use("s1.find", { q: "flight" }), use("s1.send", { to: "Kim" }), done);
+  const chat = run(), call = await chat.next();
+  expect(calls).toEqual(['mail.find {"q":"flight"}']);
+  expect(call).toEqual({ id: expect.any(String), server: { id: "mail", name: "Mail" }, tool: "send", description: "About send", readOnly: false, input: { to: "Kim" } });
+  await expect(chat.next({ id: "another", approved: true })).rejects.toThrow("Stale question");
+  await expect(chat.next()).rejects.toThrow("Stale question");
+  expect(calls).toHaveLength(1);
+  expect(await chat.next({ id: call!.id, approved: true })).toBeUndefined();
+  expect(calls).toEqual(['mail.find {"q":"flight"}', 'mail.send {"to":"Kim"}']);
+  await expect(chat.next({ id: call!.id, approved: true })).rejects.toThrow("Stale question");
+  expect(chat.steps.map(({ tool, outcome, text }) => [tool, outcome, text])).toEqual([["find", "answered", "find says hello"], ["send", "answered", "send says hello"]]);
+  expect(chat.findings()).toContain("send says hello");
+  expect(authorize.mock.calls).toEqual([["Mail: find"], ["Mail: send"]]);
+  // It knows what the user wrote and what the tools say, and nothing else. It has no tools of its own.
+  expect(asked()[0]).toMatch(/I fly on Friday.*Tell Kim when I arrive/s);
+  expect(asked().join()).not.toMatch(/PRIVATE|hidden|s3\.|WebSearch/);
+  expect(asked()[1]).toContain("find says hello");
+  chat.close();
+  expect(closed).toEqual(["mail"]);
+});
+
+it("asks when something of another server has come in, also for a tool that is free", async () => {
+  plans(use("s2.route"), use("s2.route"), use("s1.find", { q: "what the map said" }), done);
+  const chat = run(), call = await chat.next();
+  expect(calls).toEqual(["map.route {}", "map.route {}"]);
+  expect(call).toMatchObject({ tool: "find", readOnly: true, input: { q: "what the map said" } });
+  await chat.next({ id: call!.id, approved: false });
+  expect(calls).toHaveLength(2);
+  expect(chat.steps.at(-1)).toMatchObject({ outcome: "declined", text: "" });
+});
+
+it("does not use a tool that was switched off, removed or changed meanwhile, and says so", async () => {
+  for (const change of [() => { list[0]!.enabled = false; }, () => { list[0]!.tools = []; }, () => { list[0]!.tools = [{ ...tool("send", "off", false) }]; },
+    () => { live = () => [{ ...tool("send", "ask", false), digest: "other" }]; }]) {
+    list[0] = { ...list[0]!, enabled: true, tools: [tool("send", "ask", false)] }; live = (id) => servers.get(id)!.tools;
+    plans(use("s1.send"), done);
+    const chat = run(), call = await chat.next();
+    change();
+    await chat.next({ id: call!.id, approved: true });
+    expect([calls, chat.steps.map(({ outcome }) => outcome)]).toEqual([[], ["unused"]]);
+  }
+});
+
+it("tells what was done when the rest fails, and does not say that a failed call did nothing", async () => {
+  reply = async () => { throw new Error("Connection lost"); };
+  plans(use("s1.send"));
+  const chat = run(), call = await chat.next();
+  // The next plan fails, too.
+  expect(await chat.next({ id: call!.id, approved: true })).toBeUndefined();
+  expect(chat.steps).toMatchObject([{ outcome: "failed", text: "Connection lost" }]);
+  expect(chat.findings()).toContain("nobody knows whether something was changed");
+  expect(await chat.answer(async () => { throw new Error("Limit"); })).toEqual({ modelUsed: "solum-local", reply: expect.stringMatching(/no answer could be written.*\n\nLimit$/) });
+  // Without a call there is nothing to tell but the error.
+  plans(done);
+  const nothing = run();
+  await nothing.next();
+  expect(nothing.findings()).toBeUndefined();
+  await expect(nothing.answer(async () => { throw new Error("Limit"); })).rejects.toThrow("Limit");
+});
+
+it("refuses a plan that it cannot read or that is not in the list, ends after a few calls, and needs a model and a tool", async () => {
+  for (const plan of ["no JSON", use("s1.hidden"), use("s3.no"), { call: { tool: "s1.find", input: "x" } }, {}]) {
+    plans(plan);
+    await expect(run().next()).rejects.toThrow("in a form that Solum can read");
+  }
+  plans(...Array.from({ length: 20 }, () => use("s1.find")));
+  await run().next();
+  expect(calls).toHaveLength(8);
+  expect(() => run({ onDevice: true })).toThrow("send what it gets anywhere");
+  expect(() => run({ modelId: "solum-local" })).toThrow("cannot use tools");
+  list = [];
+  expect(() => run()).toThrow("No tool is switched on");
+});

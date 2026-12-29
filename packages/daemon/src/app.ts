@@ -6,7 +6,7 @@ import path from "node:path";
 import { pipeline } from "node:stream/promises";
 import {
   applyRestore, assertNoExchange, cancelRestore, CONNECTED_DIRS_KEY, createBackup, listBackups, PLUGIN_DIRS_KEY, clearStaging, prepareRestore, restoreStatus, verifyBackup,
-  answerChat, answerChatFromWeb, answerFromRecords, CAPTION_LIMITS, captureWindow, CONTEXT_LINES, linesAround, assertExecutionAllowed, AUTO_MODEL, budgetStatus, CaptureStorage, ChannelError, ChannelRuntime, checkMcpServer,
+  McpError, McpServers, MCP_TOOL_MODES, ToolRun, type AssistantReply, type ToolStep, answerChat, answerChatFromWeb, answerFromRecords, CAPTION_LIMITS, captureWindow, CONTEXT_LINES, linesAround, assertExecutionAllowed, AUTO_MODEL, budgetStatus, CaptureStorage, ChannelError, ChannelRuntime, checkMcpServer,
   checkSignIn, Conversations,
   detectAvailableModels, embedOnDevice, evaluateExecutionGate, generateGrokBotMcpConfig, getDefaultAgentServices,
   getDefaultChannelAdapters, getSettings, Harness, inEnglish, isDashboardRequest, isDay, isPluginKind, LANGUAGES, LOCAL_MODEL, mediaType, MemoryHub, migrateRepriseExport, MODEL_TASKS,
@@ -40,6 +40,8 @@ export interface SolumContext {
   repriseCapture: RepriseCaptureController;
   repriseImport: RepriseImport;
   channels: ChannelRuntime;
+  /** Questions that wait until the user has decided about a call of a tool, by the id of the call. */
+  toolRuns: Map<string, WaitingChat>;
   port: number;
   mcpEndpointUrl: string;
   /**
@@ -126,7 +128,7 @@ export async function createSolumContext(
     await followSettings();
     const channels = new ChannelRuntime(db, (message, signal) => answerMessage(ctx, message, signal));
     const ctx: SolumContext = {
-      workspaceDir, workspaceKey: workspaceKey(db), db, memoryHub, vectors, scheduler, repriseCapture, repriseImport: new RepriseImport(db), channels, port, mcpEndpointUrl: endpointUrl(port), followSettings,
+      workspaceDir, workspaceKey: workspaceKey(db), db, memoryHub, vectors, scheduler, repriseCapture, repriseImport: new RepriseImport(db), channels, toolRuns: new Map(), port, mcpEndpointUrl: endpointUrl(port), followSettings,
     };
     return ctx;
   } catch (error) {
@@ -625,44 +627,107 @@ interface Question {
   onDevice?: boolean;
   /** The model that may look up on the web what the user wrote. */
   web?: string;
+  /** What tools of the user have answered about it. */
+  findings?: string;
+}
+
+/** The default can have changed since the user allowed a model to search or to use tools. */
+function chosenModel(ctx: SolumContext, modelId: string | undefined, ...allowed: (string | undefined)[]): string {
+  const { routingMode, defaultProvider } = getSettings(ctx.db).models;
+  const chosen = modelId || (routingMode === "auto" ? AUTO_MODEL : defaultProvider);
+  if (allowed.some((id) => id && id !== chosen)) throw refuse(409, "Another model would do this now than the one you allowed it for, so nothing was sent. Check the model and try again.");
+  return chosen;
 }
 
 /** Answers with what the workspace knows. Changes nothing in it. */
-async function answerQuestion(ctx: SolumContext, { message, history, attached = [], modelId, onDevice, web }: Question, signal: AbortSignal) {
-  const { routingMode, defaultProvider } = getSettings(ctx.db).models;
-  const chosen = modelId || (routingMode === "auto" ? AUTO_MODEL : defaultProvider);
-  // The default can have changed since the user allowed it.
-  if (web && web !== chosen) throw refuse(409, "Another model would search the web now than the one you allowed it for, so nothing was sent. Check the model and try again.");
+async function answerQuestion(ctx: SolumContext, { message, history, attached = [], modelId, onDevice, web, findings }: Question, signal: AbortSignal) {
+  const chosen = chosenModel(ctx, modelId, web);
   const hits = await ctx.memoryHub.search(message, { limit: 5 });
   const contextSnippets = [...attached, ...hits.map((hit) => hit.excerpt).filter(Boolean)];
   const recordStats = {
     total: ctx.db.countRecords(), tasks: ctx.db.countRecords({ type: "task" }), projects: ctx.db.countRecords({ type: "project" }), events: ctx.db.countRecords({ type: "event" }),
   };
   const answer: Awaited<ReturnType<typeof answerChatFromWeb>> = await (web ? answerChatFromWeb : answerChat)(ctx.db, {
-    onDevice, message, history, contextSnippets, recordStats,
+    onDevice, message, history, contextSnippets, recordStats, findings,
     modelId: chosen,
   }, { signal });
   return { ...answer, contextSnippets, recordStats };
 }
 
+interface ChatQuestion extends Question {
+  conversationId?: string;
+  files: AttachmentMeta[];
+  onDevice: boolean;
+}
+/** The programs of the tools go on while the user decides, so not for ever. */
+const DECIDE_MS = 15 * 60_000;
+interface WaitingChat { run: ToolRun; question: ChatQuestion; timer: NodeJS.Timeout }
+
 async function chat({ ctx, body, signal }: RouteCall) {
-  const message = reqString(body, "message");
-  const conversationId = optString(body, "conversationId");
-  const modelId = optString(body, "modelId") || undefined;
-  const onDevice = optBoolean(body, "onDevice") ?? false;
+  const conversationId = optString(body, "conversationId"), onDevice = optBoolean(body, "onDevice") ?? false, tools = optString(body, "tools");
   const conversations = new Conversations(ctx.db);
   if (conversationId !== undefined) found(conversations.get(conversationId), "Chat");
   const files = attachmentsOf(ctx, optStrings(body, "attachmentIds") ?? []);
-  const { reply, modelUsed, usage, routing, rules, web, generatedDashboard, contextSnippets } = await answerQuestion(ctx, {
-    message, modelId, onDevice, web: optString(body, "web"),
+  const question: ChatQuestion = {
+    message: reqString(body, "message"), modelId: optString(body, "modelId") || undefined, onDevice, web: optString(body, "web"), conversationId, files,
     history: conversationId === undefined ? [] : conversations.history(conversationId, onDevice),
     attached: await attachmentSnippets(ctx, files),
-  }, signal);
-  const conversation = conversations.add(conversationId, {
-    message, reply, modelId, modelUsed, routing, rules, web, onDevice, context: contextSnippets, files: files.map(({ id, name }) => ({ id, name })),
+  };
+  if (!tools || isDashboardRequest(question.message)) return finishChat(ctx, question, await answerQuestion(ctx, question, signal));
+  const { message, history } = question, modelId = chosenModel(ctx, question.modelId, tools, question.web);
+  const run = new ToolRun(ctx.db, new McpServers(ctx.db), { message, history, modelId, onDevice }, (target) => authorizeUserAction(ctx, "agent_service_call", target));
+  return goOn(ctx, { run, question }, undefined, signal);
+}
+
+/** Until the answer is there, or until the user has to decide about a call. */
+async function goOn(ctx: SolumContext, { run, question }: Pick<WaitingChat, "run" | "question">, answer: { id: string; approved: boolean } | undefined, signal: AbortSignal) {
+  let waiting = false;
+  try {
+    const call = await run.next(answer, { signal });
+    if (call) {
+      signal.throwIfAborted();
+      waiting = true;
+      const timer = setTimeout(() => letGo(ctx, call.id)?.run.close(), DECIDE_MS);
+      timer.unref();
+      ctx.toolRuns.set(call.id, { run, question, timer });
+      return { waiting: call, tools: run.steps };
+    }
+    const reply = await run.answer((findings) => answerQuestion(ctx, { ...question, findings }, signal), signal);
+    return finishChat(ctx, question, { contextSnippets: [], ...reply }, run.steps);
+  } finally {
+    if (!waiting) run.close();
+  }
+}
+
+function letGo({ toolRuns }: SolumContext, id: string): WaitingChat | undefined {
+  const chat = toolRuns.get(id);
+  clearTimeout(chat?.timer);
+  toolRuns.delete(id);
+  return chat;
+}
+
+/** Taken away first, so that no call is made twice. */
+async function decideCall({ ctx, params, body, signal }: RouteCall) {
+  const approved = optBoolean(body, "approved");
+  if (approved === undefined) throw new InputError("approved must be true or false.");
+  const id = params[0]!, chat = letGo(ctx, id);
+  if (!chat) throw refuse(409, "This question is no longer open, so nothing was done. Ask again.");
+  return goOn(ctx, chat, { id, approved }, signal);
+}
+
+function dropCall({ ctx, params }: RouteCall) {
+  const chat = letGo(ctx, params[0]!);
+  chat?.run.close();
+  return { dropped: !!chat };
+}
+
+function finishChat(ctx: SolumContext, { message, modelId, onDevice, conversationId, files }: ChatQuestion, answer: Partial<Awaited<ReturnType<typeof answerQuestion>>> & AssistantReply & { contextSnippets: string[] }, steps: ToolStep[] = []) {
+  const { reply, modelUsed, usage, routing, rules, web, generatedDashboard, contextSnippets } = answer, tools = steps.length ? steps : undefined;
+  const conversation = new Conversations(ctx.db).add(conversationId, {
+    message, reply, modelId, modelUsed, routing, rules, web, tools, onDevice, context: contextSnippets, files: files.map(({ id, name }) => ({ id, name })),
   });
   if (!conversation) throw refuse(409, "This chat was deleted while Solum was answering.");
-  if (!generatedDashboard) return { reply, modelUsed, usage, routing, rules, web, contextSnippets, conversation };
+  if (!generatedDashboard) return { reply, modelUsed, usage, routing, rules, web, tools, contextSnippets, conversation };
   const saved = ctx.db.createDashboard(generatedDashboard);
   return {
     reply, modelUsed, contextSnippets, conversation,
@@ -1062,7 +1127,43 @@ async function checkAgent({ body, signal }: RouteCall) {
   return { check: await checkMcpServer(reqString(body, "endpoint"), { signal }) };
 }
 
+/** Adding a program runs it with the user's own rights, so only the user can do it and it is audited. Secrets stay out of the log. */
+async function addMcpServer({ ctx, body, signal }: RouteCall) {
+  const name = reqString(body, "name"), url = optString(body, "url"), command = optString(body, "command");
+  const given = asObject(body.secrets ?? {}, "secrets"), secrets: Record<string, string> = {};
+  for (const [key, value] of Object.entries(given)) {
+    if (typeof value !== "string") throw new InputError("secrets must be texts.");
+    secrets[key] = value;
+  }
+  authorizeUserAction(ctx, "settings_change", `add the MCP server ${name}: ${url ?? command}`);
+  return { server: await new McpServers(ctx.db).add({ name, url, command, secrets }, signal) };
+}
+
+function changeMcpServer({ ctx, params, body }: RouteCall) {
+  const servers = new McpServers(ctx.db), id = params[0]!, enabled = optBoolean(body, "enabled"), mode = optEnum(body, "mode", MCP_TOOL_MODES);
+  const { name } = found(servers.get(id), "MCP server");
+  if (enabled !== undefined) {
+    authorizeUserAction(ctx, "settings_change", `switch the MCP server ${name} ${enabled ? "on" : "off"}`);
+    return { server: found(servers.setEnabled(id, enabled), "MCP server") };
+  }
+  if (!mode) throw new InputError("Give enabled, or tool, digest and mode.");
+  const tool = { name: reqString(body, "tool"), digest: reqString(body, "digest") };
+  authorizeUserAction(ctx, "settings_change", `use ${tool.name} of the MCP server ${name}: ${mode}`);
+  return { server: found(servers.allow(id, tool, mode), "MCP server") };
+}
+
+function removeMcpServer({ ctx, params }: RouteCall) {
+  const servers = new McpServers(ctx.db), { name } = found(servers.get(params[0]!), "MCP server");
+  authorizeUserAction(ctx, "settings_change", `remove the MCP server ${name}`);
+  return { removed: servers.remove(params[0]!) };
+}
+
 const ROUTES: Route[] = [
+  route("GET", "/api/mcp/servers", ({ ctx }) => ({ servers: new McpServers(ctx.db).list() })),
+  route("POST", "/api/mcp/servers", startsPrograms(addMcpServer)),
+  route("POST", "/api/mcp/servers/:id/refresh", startsPrograms(async ({ ctx, params, signal }) => ({ server: found(await new McpServers(ctx.db).refresh(params[0]!, signal), "MCP server") }))),
+  route("PATCH", "/api/mcp/servers/:id", changeMcpServer),
+  route("DELETE", "/api/mcp/servers/:id", removeMcpServer),
   route("GET", "/health", ({ ctx }) => ({ ok: true, workspaceDir: ctx.workspaceDir, version: VERSION })),
   route("GET", "/api/bootstrap", bootstrap),
   route("GET", "/api/records", ({ ctx, query }) => ({
@@ -1144,6 +1245,8 @@ const ROUTES: Route[] = [
   route("GET", "/api/dashboards", ({ ctx }) => listDashboards(ctx)),
   route("POST", "/api/dashboards", createDashboard),
   route("POST", "/api/chat", chat),
+  route("POST", "/api/chat/calls/:id", decideCall),
+  route("DELETE", "/api/chat/calls/:id", dropCall),
   route("GET", "/api/conversations", ({ ctx, query }) => ({ conversations: new Conversations(ctx.db).list(optString(query, "q")) })),
   route("GET", "/api/conversations/:id", ({ ctx, params }) => {
     const conversations = new Conversations(ctx.db);
@@ -1261,6 +1364,7 @@ function errorStatus(error: unknown): number {
   if (error instanceof ModelError) return 502;
   if (error instanceof ChannelError) return error.refused ? 400 : 502;
   if (error instanceof InputError || error instanceof TypeError || error instanceof RangeError) return 400;
+  if (error instanceof McpError) return 502;
   if (!(error instanceof Error)) return 500;
   if ((error as NodeJS.ErrnoException).code === "ENOENT") return 404;
   if ("code" in error || error instanceof SyntaxError) return 500;

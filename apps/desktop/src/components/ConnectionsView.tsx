@@ -6,6 +6,7 @@ import { useI18n } from '../i18n'
 import { errorText, said } from '../i18n/said'
 import { NOTE_TEXTS } from '../../../../packages/core/src/texts'
 import { ChannelCard } from './ChannelCard'
+import { McpServersSection } from './McpServers'
 import { RepriseImport } from './RepriseImport'
 import { CopyText, Disclosure, EmptyState, StatusPill, Toggle, errorMessage, useAction, type ViewProps } from './ui'
 
@@ -103,6 +104,7 @@ export function ConnectionsView({data,refresh}:ViewProps) {
           {channels.map(channel=><ChannelCard key={channel.id} channel={channel} data={data} refresh={refresh}/>)}
         </div>
       </section>
+      <McpServersSection/>
       <section className="space-y-3">
         <h2>{t('External Agents')}</h2>
         <div className="grid md:grid-cols-2 gap-4 items-start">

@@ -244,6 +244,9 @@ function overHttp(url: URL, headers: Record<string, string> = {}, fetchImpl: typ
 const PASSED_ON = ["HOME", "LOGNAME", "PATH", "SHELL", "TERM", "USER", "LANG", "TMPDIR",
   "APPDATA", "HOMEDRIVE", "HOMEPATH", "LOCALAPPDATA", "PATHEXT", "PROCESSOR_ARCHITECTURE", "SYSTEMDRIVE", "SYSTEMROOT", "TEMP", "USERNAME", "USERPROFILE", "PROGRAMFILES"];
 const STOP_MS = 2000;
+/** What still runs. It has a group of its own, so it would outlive Solum. */
+const running = new Set<() => void>();
+process.on("exit", () => { for (const kill of running) kill(); });
 
 /** A program that reads and writes one message on each line. It runs with the rights of the user until it is closed. */
 function overStdio([command = "", ...args]: string[], env: Record<string, string> = {}): Transport {
@@ -260,6 +263,8 @@ function overStdio([command = "", ...args]: string[], env: Record<string, string
       if (group && child.pid) process.kill(-child.pid, signal); else child.kill(signal);
     } catch { /* It has ended. */ }
   };
+  const killNow = () => kill("SIGKILL");
+  running.add(killNow);
   const end = (error: Error) => {
     ended ??= error;
     for (const { reject } of waiting.values()) reject(ended);
@@ -295,12 +300,16 @@ function overStdio([command = "", ...args]: string[], env: Record<string, string
     lines.forEach(read);
     if (buffer.length > MAX_RESPONSE_BYTES) { end(told(Error, "The server's answer is too large.")); close(); }
   });
-  child.on("error", (error: NodeJS.ErrnoException) => end(error.code === "ENOENT" ? told(Error, "The program {command} was not found.", { command }) : error));
+  child.on("error", (error: NodeJS.ErrnoException) => {
+    if (!child.pid) running.delete(killNow);
+    end(error.code === "ENOENT" ? told(Error, "The program {command} was not found.", { command }) : error);
+  });
   // Its helpers may still run.
   child.on("close", (code) => {
     end(complaint.trim() ? new Error(complaint.trim()) : told(Error, "The program has ended with exit code {code}.", { code: String(code) }));
     kill("SIGKILL");
     gone = true;
+    running.delete(killNow);
   });
   return {
     agreed: () => {}, close,
