@@ -806,7 +806,10 @@ export async function openMcp(place: McpPlace, signal: AbortSignal, fetchImpl?: 
       }
       if (type === "resource_link") return `[resource link: ${(typeof content.uri === "string" ? hide(content.uri) : "?").slice(0, MAX_URI)}]`;
       if (typeof type !== "string" || !type.trim()) throw told(Error, invalid);
-      return `[${type.slice(0, 40)}]`;
+      // Only fixed placeholders: the server's own type name is never written into text.
+      if (type === "image") return "[image]";
+      if (type === "audio") return "[audio]";
+      return "[content]";
     };
     const readResource = async (uri: string, during = signal): Promise<McpResourceContent[]> => {
       if (!capabilities.resources) throw told(Error, "The server does not offer resources.");

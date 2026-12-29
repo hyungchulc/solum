@@ -377,6 +377,7 @@ describe("a 2026-07-28 server over HTTP", () => {
           { role: "user", content: { type: "audio", data: "AAAA" } },
           { role: "user", content: { type: "resource", resource: { uri: "file:///a", text: "embedded" } } },
           { role: "user", content: { type: "resource_link", uri: "file:///link" } },
+          { role: "user", content: { type: "synthetic-unknown-type", text: "never shown", marker: "never shown" } },
         ] } });
       json(res, { jsonrpc: "2.0", id: body.id, error: { code: -32601, message: "Method not found" } });
     }, async (url) => {
@@ -387,6 +388,7 @@ describe("a 2026-07-28 server over HTTP", () => {
         { role: "user", text: "[audio]" },
         { role: "user", text: "embedded" },
         { role: "user", text: "[resource link: file:///link]" },
+        { role: "user", text: "[content]" },
       ] });
       badText = true;
       await expect(session.getPrompt("p")).rejects.toThrow("The server sent an invalid prompts/get result.");
