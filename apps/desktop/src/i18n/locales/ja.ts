@@ -142,6 +142,7 @@ export const ja = {
   "Open inspector by default": "インスペクタを開いた状態で始める",
   "Reduce motion": "動きを減らす",
   "Increase contrast": "コントラストを上げる",
+  "System follows the Reduce Motion setting of this computer. On always leaves animations out, and Off keeps them.": "システムはこのコンピュータの「動きを減らす」設定に従います。オンは常にアニメーションを省き、オフはそのままにします。",
   "Routing mode": "選択モード",
   "Manual": "手動",
   "CLI-First Execution Policy": "CLI 優先の実行ポリシー",
