@@ -60,7 +60,7 @@ export function ChatAnswer({answer,modelName,models=[],records,memoryStatuses,vi
               </li>
             })}</ul>
           </section>}
-          {!!answer.tools?.length&&<ToolsUsed steps={answer.tools}/>}
+          {!!answer.tools?.length&&<ToolsUsed steps={answer.tools} prominentWarnings/>}
           {!!answer.rules?.length&&<RulesUsed ids={answer.rules} models={models}/>}
           {!!answer.context.length&&<Disclosure title={t('Context ({count})',{count:answer.context.length})}>{answer.context.map((c,index)=><p key={index} className="mt-2 break-words">{c}</p>)}</Disclosure>}
         </div>

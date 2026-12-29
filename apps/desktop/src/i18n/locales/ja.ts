@@ -3499,4 +3499,5 @@ export const ja = {
   "The Grok executable changed after compatibility was checked. Solum did not send your request.": "互換性の確認後に Grok の実行ファイルが変更されました。Solum はリクエストを送信しませんでした。",
   "Check compatibility and sign-in": "互換性とサインインを確認",
   "{model} may search the web when the selected model decides it is needed. Your notes, files and earlier answers are not part of the search.": "選択したモデルが必要と判断した場合、{model} はウェブを検索できます。ノート、ファイル、以前の回答は検索に含まれません。",
+  "Use settings default": "設定の既定モデルを使う",
 } satisfies Record<MessageKey, string>

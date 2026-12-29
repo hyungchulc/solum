@@ -17,6 +17,7 @@ function fixture(): Bootstrap {
     settings: structuredClone(stored), workspaceDir: '/workspace/solum', workspaceKey: 'key', databaseRights: 'private', nextRuns: {}, schedulerTimeZone: 'UTC',
     budget: {limitUsd:0,spentUsd:0,callsWithoutCost:0,since:'2026-12-01T00:00:00Z',resetsAt:'2027-01-01T00:00:00Z',warning:false,usedUp:false,models:[]},
     models: [
+      {id:'solum-local',name:'Solum Local',kind:'builtin',available:true,note:'Local workspace'},
       {id:'codex',name:'Codex',kind:'cli',command:'codex',available:true,note:'Detected'},
       {id:'claude',name:'Claude',kind:'cli',command:'claude',available:false,note:'Command unavailable on PATH.'},
       {id:'ollama/small',name:'Small',kind:'local',command:'ollama',available:true,note:'On this computer'},
@@ -290,7 +291,7 @@ describe('Settings window integration',()=>{
 
     it('ignores stale model storage and lets Settings choose the default when no explicit shared model was selected',async()=>{
       localStorage.setItem('solum.model','codex');await open()
-      expect(shown()).toBe('Workspace default: solum-local');expect(await send()).toBeUndefined()
+      expect(shown()).toBe('Solum Local');expect(await send()).toBeUndefined()
     })
     it('shares the explicit next model in the canonical draft, not local storage or a new chat',async()=>{
       await open();select('Chat model','codex')
@@ -305,22 +306,22 @@ describe('Settings window integration',()=>{
       home.replace(homeSnapshot('after a restore'))
       vi.mocked(api.bootstrap).mockImplementation(async()=>({...fixture(),workspaceKey:'after a restore'}))
       await act(async()=>{window.dispatchEvent(new Event('focus'))})
-      expect(picker().value).toBe('');expect(screen.queryByText('Answer')).toBeNull();expect(await send()).toBeUndefined()
+      expect(picker().value).toBe('solum-local');expect(screen.queryByText('Answer')).toBeNull();expect(await send()).toBeUndefined()
     })
     it('shows a default that another window changed, and keeps an explicit choice',async()=>{
       await open();stored.models.defaultProvider='codex'
       expect(await send()).toBeUndefined()
       await act(async()=>{window.dispatchEvent(new Event('focus'))})
-      expect(shown()).toBe('Workspace default: Codex')
+      expect(shown()).toBe('Codex')
       select('Chat model','ollama/small');stored.models.routingMode='auto'
       await act(async()=>{window.dispatchEvent(new Event('focus'))})
-      expect(picker().options[0].textContent).toBe('Workspace default: Auto');expect(await send()).toBe('ollama/small')
+      expect(shown()).toBe('Small');expect(await send()).toBe('ollama/small');select('Chat model','');expect(shown()).toBe('Auto');expect(await send()).toBeUndefined()
     })
     it('never swaps a chosen model that is gone for another one',async()=>{
       await open();select('Chat model','ollama/small')
       vi.mocked(api.bootstrap).mockImplementation(async()=>({...fixture(),models:fixture().models.filter(model=>model.id!=='ollama/small')}))
       await act(async()=>{window.dispatchEvent(new Event('focus'))})
-      expect(shown()).toBe('ollama/small · Unavailable');expect(await send()).toBe('ollama/small')
+      expect(shown()).toBe('ollama/small · Unavailable');fireEvent.change(screen.getByRole('textbox',{name:'Message Solum'}),{target:{value:'Hello'}});expect((screen.getByRole('button',{name:'Send message'}) as HTMLButtonElement).disabled).toBe(true);expect(api.askHome).not.toHaveBeenCalled();select('Chat model','codex');expect(await send()).toBe('codex')
     })
   })
   it('adds and removes privacy exclusions without overwriting the other lists',async()=>{

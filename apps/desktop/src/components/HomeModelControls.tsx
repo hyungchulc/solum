@@ -50,6 +50,7 @@ export function HomeModelControls({models,picked,defaultModel,effort,disabled,ch
     <select className="field model-picker home-model-provider" aria-label={t('Chat model')} title={t('Provider')} value={provider} disabled={disabled} onChange={e=>choose(e.target.value)}>
       {!providers.some(item=>item.id===provider)&&<option value={provider} disabled>{selected?.name??provider} · {t('Unavailable')}</option>}
       {providers.map(item=><option key={item.id} value={item.id} disabled={!item.available}>{name(item)}{!item.available?' · '+t('Unavailable'):''}</option>)}
+      {picked&&<option value="">{t('Use settings default')}</option>}
     </select>
     {canVersion&&<select className="field model-picker home-model-version" aria-label={t('Model version')} title={base?.name??selected?.name} value={base?.id??(selected&&variant(selected)?selected.id:'')} disabled={disabled||(!standard.length&&!base)}
       onChange={event=>choose(event.target.value||provider)}>

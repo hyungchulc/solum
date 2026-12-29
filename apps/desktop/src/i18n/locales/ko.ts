@@ -3499,4 +3499,5 @@ export const ko = {
   "The Grok executable changed after compatibility was checked. Solum did not send your request.": "호환성을 확인한 뒤 Grok 실행 파일이 변경되었습니다. Solum은 요청을 보내지 않았습니다.",
   "Check compatibility and sign-in": "호환성 및 로그인 확인",
   "{model} may search the web when the selected model decides it is needed. Your notes, files and earlier answers are not part of the search.": "선택한 모델이 필요하다고 판단하면 {model}이 웹을 검색할 수 있습니다. 메모, 파일 및 이전 답변은 검색에 포함되지 않습니다.",
+  "Use settings default": "설정의 기본 모델 사용",
 } satisfies Record<MessageKey, string>

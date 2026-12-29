@@ -3497,5 +3497,6 @@ export const en = {
   "The Grok executable changed after compatibility was checked. Solum did not send your request.": "The Grok executable changed after compatibility was checked. Solum did not send your request.",
   "Check compatibility and sign-in": "Check compatibility and sign-in",
   "{model} may search the web when the selected model decides it is needed. Your notes, files and earlier answers are not part of the search.": "{model} may search the web when the selected model decides it is needed. Your notes, files and earlier answers are not part of the search.",
+  "Use settings default": "Use settings default",
 } as const
 export type MessageKey = keyof typeof en
