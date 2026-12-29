@@ -572,6 +572,7 @@
 .extension-diff .taken { color: var(--destructive); }
 .extension-facts { display: grid; grid-template-columns: minmax(90px, max-content) minmax(0, 1fr); gap: 6px 16px; }
 .extension-facts dt { color: var(--label-secondary); }
+@media (max-width: 700px) { .skill-facts { grid-template-columns: minmax(0, 1fr); } .skill-facts dd { margin-block-end: 6px; } }
 .report-text { max-block-size: 320px; overflow: auto; padding: 12px; border: 1px solid var(--separator); border-radius: 8px; background: var(--fill-subtle); font-family: ui-monospace, monospace; font-size: calc(12px * var(--text-scale)); white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
 @media (max-width: 700px) { .help-window .settings-sidebar { max-block-size: 30dvh; } }
 .settings-control .accent-picker { gap: 10px; padding: 4px; }
