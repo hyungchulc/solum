@@ -4,6 +4,7 @@ export * from "./security/provenanceGate.js";
 export * from "./security/ingestFilter.js";
 export * from "./security/scrubSecrets.js";
 export * from "./security/permissions.js";
+export * from "./privacy/outboundRedaction.js";
 export * from "./db/oneDb.js";
 export * from "./db/recordSearch.js";
 export * from "./db/recordTrash.js";
