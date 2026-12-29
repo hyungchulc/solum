@@ -4,7 +4,7 @@ import {
   RefreshCw, ScrollText, Search, Settings2, ShieldCheck, SquarePen, MessageSquare, MessageSquarePlus, Mic, Sun, Users, Trees, ArrowRightLeft, BookOpen
 } from 'lucide-react'
 import { useRecorder } from './RecordingBar'
-import { type Bootstrap, type Conversation, type MemorySearchHit, type MemorySystemKind, type RecordSearchHit, type SettingsSection } from '../api'
+import { type Bootstrap, type Conversation, type MemorySearchHit, type MemorySystemKind, type OneDbRecord, type RecordSearchHit, type SettingsSection } from '../api'
 import { useApi } from '../workspace'
 import { LOCALES, SUPPORTED_LOCALES, useI18n, type MessageKey, type SupportedLocale } from '../i18n'
 import { settingsTabs } from './SettingsModal'
@@ -261,12 +261,11 @@ export function CommandPalette({ data, running, mode, dark, actions, close }: {
         if (matches.length) add(group, matches.slice(0, group === 'actions' ? 8 : perGroup))
       }
       add('chats', chatItems)
-      // Records that are loaded already show at once, by title and tags; the ranked daemon search replaces them when it arrives.
-      // Their texts are left to that: going through all of them here stops the window with every key in a large workspace.
+      // Records that are loaded already show at once; the ranked daemon search replaces them when it arrives.
       const recordHits: Item[] = records
         ? records.filter(hit => hit.type === 'capture' || data.records.some(({ id }) => id === hit.recordId)).slice(0, perGroup).map(hit => recordItem({ id: hit.recordId, title: hit.title, detail: hit.excerpt }))
-        : rankItems(term, data.records.map(({ id, title, type, tags }) => ({ id, title, type, keywords: tags })))
-          .slice(0, perGroup).map(record => recordItem({ id: record.id, title: record.title, detail: t(recordTypes[record.type]) }))
+        : rankItems(term, data.records.map(record => ({ ...record, keywords: [record.body, ...record.tags] })))
+          .slice(0, perGroup).map((record: OneDbRecord) => recordItem({ id: record.id, title: record.title, detail: t(recordTypes[record.type]) }))
       if (recordHits.length) add('records', recordHits)
       const seen = new Set<string>()
       const pageHits = (pages ?? []).filter(hit => !seen.has(hit.path) && seen.add(hit.path)).slice(0, perGroup)

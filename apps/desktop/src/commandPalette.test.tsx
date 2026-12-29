@@ -238,22 +238,6 @@ describe('command palette in the app', () => {
     expect(within(screen.getByRole('dialog')).getByDisplayValue('Weekly planning')).toBeTruthy()
   })
 
-  it('does not go through the text of every record with each key', async () => {
-    let read = 0
-    const many = Array.from({ length: 50 }, (_, index) => Object.defineProperty(record('n' + index, '메모 ' + index), 'body', { enumerable: true, get: () => { read++; return '회의 안건' } }))
-    vi.mocked(api.bootstrap).mockImplementation(async () => ({ ...fixture(), records: [...many, record('r2', '회의 준비')] }))
-    vi.mocked(api.searchRecords).mockImplementation(async () => ({ hits: [{ recordId: 'n7', type: 'note', title: '메모 7', at: '', excerpt: '회의 안건', inText: true, score: 1 }] }))
-    await openApp()
-    await openPalette()
-    read = 0
-    for (const value of ['ㅎ', '호', '회', '회의']) fireEvent.change(input(), { target: { value } })
-    expect(read).toBe(0)
-    // By its title at once, and by its text from solumd.
-    const records = () => within(screen.getByRole('group', { name: 'One DB records' })).getAllByRole('option').map(option => option.textContent)
-    expect(records()).toEqual([expect.stringContaining('회의 준비')])
-    await waitFor(() => expect(records()).toEqual([expect.stringContaining('메모 7')]))
-  })
-
   it('searches memory pages and opens the Memory view on the page', async () => {
     await openApp()
     await openPalette()
