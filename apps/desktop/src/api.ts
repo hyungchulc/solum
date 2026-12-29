@@ -24,7 +24,7 @@ import type { Notice, NoticeList } from '../../../packages/core/src/notices'
 import type { HarnessVersion } from '../../../packages/core/src/models/harness'
 import type { MemoryPageOutline } from '../../../packages/core/src/memory/links'
 import type { MemoryBacklink, ResolvedMemoryLink } from '../../../packages/core/src/memory/pages'
-import type { McpServerInfo, McpToolMode, NewMcpServer } from '../../../packages/core/src/adapters/mcpServers'
+import type { McpGrants, McpServerInfo, McpToolMode, NewMcpServer } from '../../../packages/core/src/adapters/mcpServers'
 import type { ForestAgent, ForestAgentInfo, ForestAnswers, ForestPreview } from '../../../packages/core/src/memory/forestAgent'
 import type { ToolCall, ToolStep } from '../../../packages/core/src/models/chatTools'
 import type { Conversation, ConversationTurn } from '../../../packages/core/src/db/conversations'
@@ -123,6 +123,7 @@ interface Reply {
 
 /** Nothing is answered yet, because the user has to decide about a call of a tool. */
 interface Waiting { waiting:ToolCall; tools:ToolStep[] }
+interface TurnReply { help:TurnAnswer; waiting?:undefined }
 
 /** Newest first. `truncated` when there are more than were asked for. */
 export interface RecentMemory {
@@ -238,11 +239,12 @@ export const api = {
   security: (signal:AbortSignal) => request<Pick<Bootstrap,'audit'|'exclusionRules'>>('security','GET',undefined,signal),
   /** Without a model, solumd uses the default of the workspace as it is at that moment. */
   /** Without a conversation, solumd starts one. Otherwise its earlier messages go along. */
-  chat: (message:string,modelId:string|undefined,attachmentIds:string[],onDevice=false,conversationId?:string,/** The models that may search the web for it, and use the tools of the user. */ web?:string,tools?:string) =>
-    post<Reply|Waiting>('chat',{message,modelId,attachmentIds,onDevice,conversationId,web,tools}),
+  chat: (message:string,modelId:string|undefined,attachmentIds:string[],onDevice=false,conversationId?:string,/** The models that may search the web for it, and use the tools of the user. */ web?:string,tools?:string,/** The tools that were on when the user said so. */ toolsGrant?:string) =>
+    post<Reply|Waiting>('chat',{message,modelId,attachmentIds,onDevice,conversationId,web,tools,toolsGrant}),
   decideCall: (call:string,approved:boolean) => post<Reply|Waiting>('chat/calls/'+id(call),{approved}),
+  decideTurnCall: (call:string,approved:boolean,signal?:AbortSignal) => request<TurnReply|Waiting>('chat/calls/'+id(call),'POST',{approved},signal),
   dropCall: (call:string) => request<{dropped:boolean}>('chat/calls/'+id(call),'DELETE'),
-  mcpServers: () => request<{servers:McpServerInfo[]}>('mcp/servers'),
+  mcpServers: () => request<{servers:McpServerInfo[]; grants:McpGrants}>('mcp/servers'),
   addMcpServer: (server:NewMcpServer) => request<{server:McpServerInfo}>('mcp/servers','POST',server,undefined,ASKED),
   refreshMcpServer: (key:string) => request<{server:McpServerInfo}>('mcp/servers/'+id(key)+'/refresh','POST',{},undefined,ASKED),
   renameMcpServer: (key:string,name:string) => request<{server:McpServerInfo}>('mcp/servers/'+id(key),'PATCH',{name}),
@@ -271,7 +273,7 @@ export const api = {
   /** Of the transcript in exactly this text. The model has to be named, so nobody else gets it. */
   /** Nothing of it is kept. The model has to be named, so nobody else gets it. */
   translateCaptions: (ask:CaptionContext&{lines:string[];to:string;modelId:string;onDevice:boolean},signal?:AbortSignal) => request<TranslatedCaptions>('captions/translate','POST',ask,signal),
-  answerTurn: (ask:CaptionContext&{lines:string[];modelId:string;onDevice:boolean;records?:boolean;web?:boolean},signal?:AbortSignal) => request<{help:TurnAnswer}>('captions/answer','POST',ask,signal),
+  answerTurn: (ask:CaptionContext&{lines:string[];modelId:string;onDevice:boolean;records?:boolean;web?:boolean;tools?:boolean;toolsGrant?:string},signal?:AbortSignal) => request<TurnReply|Waiting>('captions/answer','POST',ask,signal),
   summarize: (key:string,ask:{seen:{title:string;body:string};modelId:string;onDevice:boolean},signal?:AbortSignal) => request<{summary:MeetingSummary}>('records/'+id(key)+'/summary','POST',ask,signal),
   audio: (attachment:string,signal?:AbortSignal) => fileAddress('attachments/'+id(attachment)+'/audio',signal),
   /** The recording that is being made, here or in another window. */

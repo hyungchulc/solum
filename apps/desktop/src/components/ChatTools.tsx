@@ -1,8 +1,28 @@
+import { useCallback, useEffect, useRef, useState } from 'react'
 import type { ToolCall, ToolStep } from '../api'
 import { useI18n } from '../i18n'
+import { useApi } from '../workspace'
 import { Disclosure } from './ui'
 
 const shown = (input:Record<string,unknown>) => JSON.stringify(input,null,2)
+
+/**
+ * The tools that a model could use here. `grant` stands for exactly these: solumd takes no other one, so what the user allows holds
+ * only until they are changed, here or in another window. They are looked up when `shown` becomes true, and with `look`.
+ */
+export function useMyTools(use:'chat'|'meeting',shown:boolean) {
+  const api = useApi(), [mine,setMine] = useState<{grant:string; names:string[]}>(), newest = useRef(0)
+  const look = useCallback(() => {
+    const now = ++newest.current, set = (value:typeof mine) => { if (now===newest.current) setMine(value) }
+    api.mcpServers().then(({servers,grants})=>{
+      const names = servers.flatMap(({name,enabled,tools})=>enabled?tools.filter(({mode,readOnly})=>mode!=='off'&&(readOnly||use==='chat')).map(tool=>`${name}: ${tool.name}`):[])
+      set(names.length?{grant:grants[use],names}:undefined)
+    },()=>set(undefined))
+  },[api,use])
+  useEffect(()=>{ if (shown) look() },[look,shown])
+  useEffect(()=>()=>{ newest.current++ },[api])
+  return {grant:mine?.grant,names:mine?.names??[],look}
+}
 
 /** The user decides about exactly what is here. */
 export function AllowCall({call,model,busy,decide}:{call:ToolCall; model:string; busy:boolean; decide:(approved:boolean)=>void}) {
@@ -24,6 +44,7 @@ export function ToolsUsed({steps}:{steps:ToolStep[]}) {
   return <Disclosure title={t('Tools used ({count})',{count:steps.length})}>
     {steps.map((step,index)=><div key={index} className="mt-2 space-y-1"><p><strong>{step.server}: {step.tool}</strong> · {t(OUTCOMES[step.outcome])}</p>
       <pre className="whitespace-pre-wrap break-all max-h-40 overflow-auto">{shown(step.input)}</pre>
-      {step.text && <pre className="muted whitespace-pre-wrap break-words max-h-40 overflow-auto">{step.text}</pre>}</div>)}
+      {step.text && <pre className="muted whitespace-pre-wrap break-words max-h-40 overflow-auto">{step.text}</pre>}
+      {step.withheld && <p className="muted">{t('This has words that you have excluded, so no model got it.')}</p>}</div>)}
   </Disclosure>
 }
