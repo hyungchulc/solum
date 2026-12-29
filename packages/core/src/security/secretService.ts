@@ -164,9 +164,22 @@ const indexDirOf = (workspaceDir: string, folder: string) => join(workspaceDir, 
  * must not quietly fall back to files because the keyring could not be reached at one start.
  */
 export function hasKeyringIndex(workspaceDir: string, folder: string): boolean {
+  // The base folder is checked on its own first: if `.solum-keyring` is gone from its name (a dangling link, a broken
+  // mount, an entry that is not our private folder) the child lookup would say ENOENT and pretending "never used"
+  // would fall back to plaintext files next to items that are still in the keyring.
+  const base = join(workspaceDir, ".solum-keyring");
+  let baseInfo: Stats;
   try {
-    // Anything at that path (a directory, or a marker file or link someone left) says this workspace used the keyring:
-    // only when nothing is there at all may it start on plain files.
+    baseInfo = lstatSync(base);
+  } catch (error) {
+    // Truly nothing there: this workspace never used the keyring. Any other error is uncertain, so fail closed.
+    return (error as NodeJS.ErrnoException).code !== "ENOENT";
+  }
+  const uid = uidNow();
+  if (!baseInfo.isDirectory() || baseInfo.isSymbolicLink() || (baseInfo.mode & 0o022) !== 0 || (uid !== undefined && baseInfo.uid !== uid)) return true;
+  try {
+    // Anything at the folder path (a directory, or a marker file or link someone left) says this workspace used the
+    // keyring; only a valid private base with a genuinely absent folder (a new folder) may start on plain files.
     lstatSync(indexDirOf(workspaceDir, folder));
     return true;
   } catch (error) {

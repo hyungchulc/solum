@@ -713,6 +713,36 @@ describe("Credentials with the Secret Service", () => {
   });
 });
 
+it("fails closed when the keyring base was moved aside and its name is now a dangling link or invalid entry", () => {
+  dir = mkdtempSync(join(tmpdir(), "solum-keyring-"));
+  const workspace = join(dir, "workspace");
+  mkdirSync(join(workspace, ".solum-keyring", "credentials"), { recursive: true, mode: 0o700 });
+  // The previously used base is moved aside; its name becomes a dangling symlink (or a broken mount placeholder).
+  renameSync(join(workspace, ".solum-keyring"), join(dir, "moved-base"));
+  symlinkSync(join(dir, "nowhere"), join(workspace, ".solum-keyring"));
+  // The base is checked first, so the missing child beneath it cannot read as "never used the keyring".
+  expect(hasKeyringIndex(workspace, "credentials")).toBe(true);
+  const env = { PATH: join(dir, "empty-bin") };
+  const vault = systemVault(workspace, "credentials", "linux", env);
+  expect(vault).toBeInstanceOf(SecretServiceVault);
+  const credentials = new Credentials(workspace, "credentials", vault);
+  expect(() => credentials.add("token", "new-plaintext")).toThrow(/index cannot be read/);
+  expect(() => credentials.get("token")).toThrow(/index cannot be read/);
+  expect(existsSync(join(workspace, "credentials", "token"))).toBe(false);
+
+  // A regular file (or any non-directory) at the base name is uncertain too, while a created symlink is never followed.
+  rmSync(join(workspace, ".solum-keyring"), { force: true });
+  writeFileSync(join(workspace, ".solum-keyring"), "not a directory", "utf8");
+  expect(hasKeyringIndex(workspace, "credentials")).toBe(true);
+  expect(systemVault(workspace, "credentials", "linux", env)).toBeInstanceOf(SecretServiceVault);
+
+  // A valid private base with a genuinely new folder still reads as never used, so that folder may keep plain files.
+  const fresh = join(dir, "fresh");
+  mkdirSync(join(fresh, ".solum-keyring"), { recursive: true, mode: 0o700 });
+  expect(hasKeyringIndex(fresh, "credentials")).toBe(false);
+  expect(systemVault(fresh, "credentials", "linux", env)).toBeUndefined();
+});
+
 it("treats any file at the keyring index path as a used index, so a non-directory marker still prevents fallback", () => {
   dir = mkdtempSync(join(tmpdir(), "solum-keyring-"));
   const workspace = join(dir, "workspace");
