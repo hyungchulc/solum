@@ -110,7 +110,7 @@ describe('Chats',()=>{
     page.rerender(<HomeView {...props} picked="auto" selectModel={vi.fn()}/>); expect([box().checked,box().disabled]).toEqual([false,true])
     page.rerender(<HomeView {...props} selectModel={vi.fn()}/>); expect(box().checked).toBe(false)
     fireEvent.click(box()); await click('New chat'); expect(box().checked).toBe(false)
-    fireEvent.click(box()); await click('Chats'); await act(async()=>{ fireEvent.click(await screen.findByRole('button',{name:/^Chat a/})) })
+    fireEvent.click(box()); await click('Chats'); fireEvent.click(await screen.findByRole('button',{name:/^Chat a/}))
     await screen.findByText('Searched the web for: heron flight'); expect(box().checked).toBe(false)
     await write('More'); expect(send).toHaveBeenLastCalledWith('More',undefined,[],false,'a')
   })
