@@ -712,6 +712,14 @@ const replies=${JSON.stringify(replies)}; console.log(JSON.stringify({type:"resu
     } finally {search.mockRestore();vi.unstubAllEnvs();}
   });
 
+  it("does not invoke an optional web search before the Home model requests it",async()=>{
+    const prompts=await fakeHomeModel([JSON.stringify({done:true}),"No lookup needed."]);
+    try {
+      const a=await ok("POST","/api/chat",{message:"Say hello",modelId:"claude",web:"claude"});
+      expect(a.reply).toBe("No lookup needed.");expect(a.web).toBeUndefined();expect(await prompts()).toHaveLength(2);
+    } finally {vi.unstubAllEnvs();}
+  });
+
   it("stops before another model dispatch after memory changes during LLM-requested retrieval",async()=>{
     const prompts=await fakeHomeModel([JSON.stringify({tool:"search_memory",query:"daily journal"})]);
     const adapter=ctx.memoryHub.active,original=adapter.search.bind(adapter);
