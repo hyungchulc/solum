@@ -66,6 +66,8 @@ export interface StepCall {
   pass?: PassSettings;
   work: StepWork;
   signal?: AbortSignal;
+  /** Whether the job, or the step of a job, is still switched on. For work that is thrown away when it is not. */
+  isOn(): boolean;
   /** The step in its run, and what writes its end down before `run` returns. */
   run?: { runId: string; position: number };
   done?: (result: StepResult) => void;
@@ -173,7 +175,7 @@ export const STEPS: Record<StepKind, StepDefinition> = {
     ...plain, kind: "backup", title: "Workspace Backup",
     does: "Copies the workspace to the folder that you chose for backups, and removes the oldest scheduled ones beyond the number that you keep.",
     reads: ["The whole workspace"], writes: ["A backup in the folder that you chose"], job: "backup",
-    counts: { bytes: "Size of the backup", records: "Records", memoryFiles: "Files of memory", removed: "Older backups removed", damaged: "Damaged backups" }, run: ({ db, signal }) => backup(db, signal),
+    counts: { bytes: "Size of the backup", records: "Records", memoryFiles: "Files of memory", removed: "Older backups removed", damaged: "Damaged backups" }, run: backup,
   },
   forest_check: {
     ...plain, kind: "forest_check", title: "Check the Memory Forest",
@@ -335,11 +337,10 @@ function oldTrash(db: OneDb): StepResult | null {
   return { summary: `Removed ${removed} records from the trash.`, metrics: { trashRemoved: removed } };
 }
 
-async function backup(db: OneDb, signal?: AbortSignal): Promise<StepResult> {
+async function backup({ db, isOn, signal }: StepCall): Promise<StepResult> {
   const { backupDir, backupsKept } = getSettings(db).advanced;
   // Switched off while it runs (take back of the permission), the backup is thrown away.
-  const wanted = () => Boolean((db.sqlite.prepare("SELECT enabled FROM scheduler_jobs WHERE id = 'backup'").get() as { enabled?: number } | undefined)?.enabled);
-  const { name, bytes, counts } = await createBackup(db, backupDir, { scheduled: true, wanted, signal });
+  const { name, bytes, counts } = await createBackup(db, backupDir, { scheduled: true, wanted: isOn, signal });
   // It is made. Checking the older ones takes long, and the next one makes room for both.
   const { removed, damaged } = signal?.aborted ? { removed: 0, damaged: 0 } : await removeOldBackups(db, backupDir, backupsKept);
   return {

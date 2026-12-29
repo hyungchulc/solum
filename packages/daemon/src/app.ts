@@ -492,7 +492,7 @@ async function readMemories({ db, memoryHub, vectors }: SolumContext) {
     return isPluginKind(kind) ? { ...status, pluginDir: storedPlugins(db)[kind.slice("custom:".length)] } : status;
   }));
   // A failing plugin says so in its status. The user still needs the rest of the app to switch away from it.
-  const proposals = await memoryHub.listProposals().catch((error) => {
+  const proposals = await memoryHub.listProposals().then((all) => all.filter(({ status }) => status === "pending")).catch((error) => {
     if (isPluginKind(memoryHub.activeKind)) return [];
     throw error;
   });
