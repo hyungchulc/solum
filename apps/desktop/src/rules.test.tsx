@@ -102,7 +102,7 @@ describe('Rules',()=>{
 })
 
 describe('Storage of captures',()=>{
-  const audit:StorageAudit={captures:1200,textBytes:3_400_000,bookmarked:3,oldest:'2025-01-02T10:00:00Z',newest:'2026-12-02T10:00:00Z',apps:[{app:'Safari',captures:1000,textBytes:3_000_000},{app:'',captures:200,textBytes:400_000}],months:[],disk:[{name:'solum.db',bytes:9_000_000}],trash:{records:2,bytes:5000},historyBytes:300}
+  const audit:StorageAudit={captures:1200,textBytes:3_400_000,bookmarked:3,oldest:'2025-01-02T10:00:00Z',newest:'2026-12-02T10:00:00Z',apps:[{app:'Safari',captures:1000,textBytes:3_000_000},{app:'',captures:200,textBytes:400_000}],months:[],disk:[{name:'solum.db',bytes:9_000_000}],sound:{meetings:3,bytes:345_000_000,oldest:'2025-02-03T10:00:00Z'},trash:{records:2,bytes:5000},historyBytes:300}
   const plan={captures:40,textBytes:5000,before:'2026-09-29T10:00:00Z',kept:2,memoryPages:7,receipt:'r1'}
   it('removes nothing before the user has seen what goes and confirmed that same number of days',async()=>{
     vi.spyOn(api,'storage').mockResolvedValue(audit)
@@ -110,6 +110,7 @@ describe('Storage of captures',()=>{
     const clean=vi.spyOn(api,'cleanStorage').mockResolvedValue({...plan,freedBytes:2_000_000,filesLeft:1,stopped:false}), removed=vi.fn(async()=>{})
     render(<StoragePanel removed={removed}/>)
     expect(await screen.findByText(/Captures: 1,200, with 3.4 MB of text. Bookmarked: 3/)).toBeTruthy()
+    screen.getByText(/Meetings with sound: 3, 345 MB. The oldest is from/)
     expect(within(screen.getByRole('list')).getByText('Unknown app')).toBeTruthy()
     await click('Check');expect(screen.getByText(/This removes 40 captures from before Sep 29, 2026 for good/)).toBeTruthy();expect(clean).not.toHaveBeenCalled()
     const days=screen.getByRole('spinbutton');fireEvent.change(days,{target:{value:'30'}});expect(screen.queryByRole('button',{name:'Remove for good'})).toBeNull()
