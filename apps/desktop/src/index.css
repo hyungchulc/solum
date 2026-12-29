@@ -267,7 +267,7 @@
   .unified-toolbar { display: flex; align-items: center; gap: 12px; flex-shrink: 0; height: var(--toolbar-height); padding: 0 16px; border-bottom: 1px solid var(--separator); background: var(--surface-toolbar); user-select: none; }
   /* macOS window controls stay at the physical left edge regardless of text direction. */
   [data-macos-overlay="true"] .unified-toolbar[data-sidebar-hidden="true"] { padding-left: 88px; }
-  .toolbar-heading { min-width: 0; flex: 1; display: flex; align-items: baseline; gap: 10px; }
+  .toolbar-heading { min-width: 0; flex: 1; display: flex; align-items: center; gap: 10px; }
   .toolbar-heading h1 { font: 600 calc(13.5px * var(--text-scale))/calc(18px * var(--text-scale)) var(--font-sans); letter-spacing: -0.016em; }
   .toolbar-heading > span { font: var(--type-caption); color: var(--label-tertiary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .toolbar-actions { display: flex; align-items: center; gap: 6px; }
@@ -929,7 +929,9 @@ dialog.setup-dialog .setup-frame { height:100%; width:100%; }
 /* Cosmetic assistant identity uses only app-owned icons and the current accent. */
 .assistant-avatar { display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; color: var(--accent); vertical-align: middle; }
 .assistant-avatar svg, .source-row .assistant-avatar svg { color: var(--accent); flex-shrink: 0; }
-.toolbar-heading h1 { display: flex; gap: 8px; align-items: center; min-width: 0; }
+.toolbar-heading h1 { display: flex; gap: 7px; align-items: center; min-width: 0; line-height: 1.35; }
+.source-row .assistant-avatar, .toolbar-heading .assistant-avatar { align-self: center; line-height: 0; }
+.source-row .assistant-avatar { margin-inline-end: 0; }
 .toolbar-heading h1 > span:last-child { min-width: 0; }
 .assistant-icon-choice[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft); }
 .assistant-icon-choice:focus-visible { outline: var(--focus-width) solid var(--focus-ring); }

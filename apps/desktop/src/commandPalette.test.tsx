@@ -136,6 +136,7 @@ beforeEach(() => {
   vi.spyOn(api, 'bootstrap').mockImplementation(async () => fixture())
   vi.spyOn(api, 'searchRecords').mockImplementation(async query => ({ hits: query.includes('plan') ? [{ recordId: 'r1', type: 'note', title: 'Weekly planning', at: '', excerpt: 'Plan the week', inText: true, score: 1 }] : [] }))
   vi.spyOn(api, 'conversations').mockResolvedValue({ conversations: [] })
+  vi.spyOn(api,'homeConversation').mockImplementation(async()=>({workspaceKey:fixture().workspaceKey,conversation:null,turns:[],queue:[],draft:{value:'',onDevice:false,attachmentIds:[],attachments:[],revision:0}}))
   vi.spyOn(api, 'memoryPages').mockImplementation(async (instance) => ({ instance, readOnly: false, listed: true, pages: [], dailyNotes: [], dailyFolder: '05-daily' }))
   vi.spyOn(api, 'memoryPage').mockImplementation(async (instance, path) => ({ instance, path, title: 'Memory notes', layer: 'wiki', content: '# About memory', seen: '', readOnly: false, listed: true, links: [], backlinks: [], backlinkCount: 0 }))
   vi.spyOn(api, 'search').mockImplementation(async query => query.includes('memo') ? [{ path: 'wiki/memory.md', title: 'Memory notes', layer: 'wiki', line: 3, excerpt: 'About memory', score: 1, system: 'memory-forest' }] : [])
@@ -157,22 +158,22 @@ describe('command palette in the app', () => {
     await waitFor(() => expect(document.activeElement).toBe(composer))
   })
 
-  it('moves focus to the heading of a view chosen in the palette, and keeps the search field focused for the search command', async () => {
+  it('moves focus to the heading of a view chosen in the palette, and focuses the same composer for Ask Solum', async () => {
     await openApp()
     await openPalette()
     fireEvent.click(await within(await screen.findByRole('group', { name: 'Views' })).findByRole('option', { name: /^Security/ }))
     await waitFor(() => expect(palette()).toBeNull())
     await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'Security', level: 1 })))
     await openPalette()
-    fireEvent.change(input(), { target: { value: 'Find records' } })
-    fireEvent.click(await within(await screen.findByRole('group', { name: 'Commands' })).findByRole('option', { name: /^Find records/ }))
+    fireEvent.change(input(), { target: { value: 'Ask Solum' } })
+    fireEvent.click(await within(await screen.findByRole('group', { name: 'Commands' })).findByRole('option', { name: /^Ask Solum/ }))
     await waitFor(() => expect(palette()).toBeNull())
     expect(await screen.findByRole('heading', { name: 'Home', level: 1 })).toBeTruthy()
-    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('searchbox', { name: 'Search records and memory' })))
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('textbox', { name: 'Message Solum' })))
   })
 
   it('does not treat an app command palette query as a Home chat message',async()=>{
-    const chat=vi.spyOn(api,'chat')
+    const chat=vi.spyOn(api,'askHome')
     await openApp()
     await openPalette()
     fireEvent.change(input(),{target:{value:'quarterly budget'}})
@@ -260,23 +261,31 @@ describe('command palette in the app', () => {
     expect(api.memoryPage).toHaveBeenCalledExactlyOnceWith('f', 'wiki/memory.md')
   })
 
-  it('lists the newest chats, finds others, and opens one in Home', async () => {
-    const chat = (id: string, title: string) => ({ id, title, pinned: false, onDevice: false, createdAt: '', updatedAt: '' })
-    vi.mocked(api.conversations).mockImplementation(async query => ({ conversations: [query ? chat('c2', 'Trip to Oslo') : chat('c1', 'Budget')] as never }))
-    const read = vi.spyOn(api, 'conversation').mockResolvedValue({ conversation: chat('c2', 'Trip to Oslo'), turns: [] } as never)
-    await openApp()
-    press({ key: 'p' })
-    expect(await screen.findByRole('option', { name: 'Budget' })).toBeTruthy()
-    fireEvent.change(input(), { target: { value: 'oslo' } })
-    fireEvent.click(await screen.findByRole('option', { name: 'Trip to Oslo' }))
-    await waitFor(() => expect(palette()).toBeNull())
-    expect(await screen.findByRole('heading', { name: 'Trip to Oslo' })).toBeTruthy()
-    expect(read).toHaveBeenCalledWith('c2')
-    expect(localStorage.getItem(recentStorageKey)).toBeNull()
+  it('does not offer chat histories or New chat in the continuous workspace conversation',async()=>{
+    const chat=vi.spyOn(api,'conversations')
+    await openApp();await openPalette({key:'p'})
+    expect(screen.queryByRole('group',{name:'Chats'})).toBeNull()
+    fireEvent.change(input(),{target:{value:'Trip to Oslo'}})
+    expect(screen.queryByRole('group',{name:'Chats'})).toBeNull()
+    press({key:'p'});await openPalette()
+    fireEvent.change(input(),{target:{value:'new chat'}})
+    expect(screen.queryByRole('option',{name:/^New chat/})).toBeNull()
+    expect(chat).not.toHaveBeenCalled()
+  })
+
+  it('uses configured name and icon for the canonical Home route, while Home remains a search alias',async()=>{
+    const data=fixture();data.settings.general.assistantName='Aria QA';data.settings.general.assistantIcon='orbit'
+    vi.spyOn(api,'bootstrap').mockResolvedValue(data)
+    render(<App/>);await screen.findByRole('heading',{name:'Aria QA'})
     await openPalette()
-    fireEvent.change(input(), { target: { value: 'new chat' } })
-    fireEvent.keyDown(input(), { key: 'Enter' })
-    await waitFor(() => expect(screen.queryByRole('heading', { name: 'Trip to Oslo' })).toBeNull())
+    const home=within(screen.getByRole('group',{name:'Views'})).getByRole('option',{name:'Aria QA'})
+    expect(home.querySelector('[data-assistant-icon="orbit"]')).toBeTruthy()
+    fireEvent.change(input(),{target:{value:'Home'}})
+    expect(within(screen.getByRole('group',{name:'Views'})).getByRole('option',{name:'Aria QA'})).toBeTruthy()
+    fireEvent.change(input(),{target:{value:'Aria QA'}})
+    fireEvent.click(within(screen.getByRole('group',{name:'Views'})).getByRole('option',{name:'Aria QA'}))
+    await waitFor(()=>expect(palette()).toBeNull())
+    expect(screen.getByRole('heading',{name:'Aria QA'})).toBeTruthy()
   })
 
   it('finds Korean views by choseong', async () => {

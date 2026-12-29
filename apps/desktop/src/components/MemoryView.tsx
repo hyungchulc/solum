@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { ArrowRightLeft, BookOpen, Check, FolderOpen, Plug, RefreshCw, Search, Trash2, Trees, X } from 'lucide-react'
 import { type MemorySystemKind } from '../api'
 import { useApi } from '../workspace'
+import { assistantIdentity } from '../../../../packages/core/src/settings/assistantIdentity'
 import { useI18n, type MessageKey } from '../i18n'
 import { DirectiveWarning } from './DirectiveWarning'
 import { ForestPanel } from './ForestPanel'
@@ -81,7 +82,7 @@ export function MemoryView({data,refresh,page,openSearch}:ViewProps & {page?:{pa
         onChange={kind=>{void act(kind,async()=>{await api.switchMemory(kind)})}}/>
       {memoryStatuses.filter(status=>status.unavailableDir||status.problem).map(({kind,unavailableDir,problem})=><p role="alert" key={kind}>
         {t('{name} is out of reach.',{name:nameOf(kind)})} {problem??t('Its folder {folder} cannot be opened.',{folder:unavailableDir!})}</p>)}
-      {openSearch && <button type="button" className="btn" onClick={openSearch}><Search/>{t('Search records and memory')}</button>}
+      {openSearch && <button type="button" className="btn" onClick={openSearch}><Search/>{t('Ask {assistant}',{assistant:assistantIdentity(data.settings.general).assistantName||'Solum'})}</button>}
       <Disclosure title={t('Memory folders, plugins and migration')}>
         <div className="grid md:grid-cols-2 gap-4">
           {memoryStatuses.map(({kind,rootDir,fileCount,pendingProposals,readOnly,unavailableDir,pluginDir})=>{
