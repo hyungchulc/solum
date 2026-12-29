@@ -155,3 +155,32 @@ digests and explicit soft-budget acceptance, checked again by the dispatcher.
 A subsequent separate explicit start may use those approved workers. No
 worker invocation, automatic fallback, model-supplied approval, or result
 aggregation is made by this Home tool.
+
+### Live activity and native tray
+
+The existing live board combines its in-process chat/job/inbox entries with a
+read-only projection of durable managed Task admissions and worker receipts.
+An inert admission is one local waiting-for-approval row, never a running
+agent. After an exact start, queued or claimed-before-send workers wait;
+only an owned, nonexpired `sending` worker is shown as running, with the
+canonical approved provider identity. This marker is the last pre-send
+transition, not proof of provider delivery. The actual terminal receipt
+determines done, failed, cancelled, held or uncertain. Unowned starts after
+restart and expired/uncertain attempts require review and never replay; the
+inspection endpoint also presents unowned claims as held/uncertain rather
+than stale running rows. A finished run cannot still have a live queued
+worker. Known terminal finishes remain briefly, then disappear from recent
+activity; deleted Task projections never reappear. Waiting/uncertain counts
+are distinct from actual running workers.
+
+When the Task is linked to an in-progress One DB project, that explicit
+relation takes precedence. Otherwise the existing longest matching project
+title heuristic applies to the Task title only; worker role words do not
+invent a project relationship. Multiple waiting projects can be shown even
+while only one Task run is approved at a time. The activity view is bounded
+to 128 current/proposal candidates and a separate recent lane; it never
+returns raw worker prompts, outputs, credentials or the original user
+request. The fixed native tray status route adds only the boolean for a
+real currently owned sending worker to its existing agents indicator; it
+does not change native Timeline authority, reveal Task content, or call a
+waiting/uncertain task a running agent. No new native tray control is added.

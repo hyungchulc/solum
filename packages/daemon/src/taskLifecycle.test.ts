@@ -4,8 +4,9 @@ import { chmodSync, existsSync,mkdirSync,mkdtempSync,rmSync,writeFileSync } from
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach,beforeEach,expect,it,vi } from "vitest";
-import { OneDb,updateSettings,workspaceKey,Conversations,type TaskPlannerScope,type Destination,type TaskAdmissionRequest } from "@solum/core";
+import { OneDb,updateSettings,workspaceKey,Conversations,LiveBoard,setPartOf,assembleLiveActivity,type TaskPlannerScope,type Destination,type TaskAdmissionRequest } from "@solum/core";
 import { TaskLifecycle } from "./taskLifecycle.js";
+import { liveActivity } from "./activity.js";
 import { createSolumServer,type SolumContext } from "./app.js";
 import { managedHttpVerifier,MANAGED_NONCE_HEADER,MANAGED_HTTP_HEADER } from "./managedLaunch.js";
 
@@ -18,10 +19,10 @@ const fixture=(submissionId:string):TaskAdmissionRequest=>{
   return {submissionId,title:"Synthetic task",request,plan:{main:route(claude),workers:[claude,codex].map((destination,i)=>({id:String(i),role:"fixture",instruction:"Synthetic instruction",dependsOn:[],deadlineMs:15_000,...route(destination)})),maxConcurrent:2,budget:{maxTokens:300,maxCostMicros:3000},localOnly:false}};
 };
 const approve=(api:TaskLifecycle,id:string)=>({payloadDigests:api.inspect(id).payloads.map(item=>item.digest),acceptsSoftBudget:true});
-const install=(name:string,output:string)=>{
+const install=(name:string,output:string,hold=false)=>{
   const other=name==="claude"?"codex":"claude";
   const file=join(bin,name);
-  writeFileSync(file,`#!${process.execPath}\nconst fs=require('node:fs');fs.readFileSync(0);fs.writeFileSync(${JSON.stringify(join(dir,name+".started"))},'started');const until=Date.now()+10000;const t=setInterval(()=>{if(fs.existsSync(${JSON.stringify(join(dir,other+".started"))})){clearInterval(t);${output}}else if(Date.now()>until){clearInterval(t);process.exitCode=9}},20)`);
+  writeFileSync(file,`#!${process.execPath}\nconst fs=require('node:fs');fs.readFileSync(0);fs.writeFileSync(${JSON.stringify(join(dir,name+".started"))},'started');const until=Date.now()+10000;const t=setInterval(()=>{if(fs.existsSync(${JSON.stringify(join(dir,other+".started"))})&&(!${hold}||fs.existsSync(${JSON.stringify(join(dir,"release"))}))){clearInterval(t);${output}}else if(Date.now()>until){clearInterval(t);process.exitCode=9}},20)`);
   chmodSync(file,0o755);
 };
 beforeEach(()=>{
@@ -50,7 +51,7 @@ it("same-tick privacy reversal invalidates an admitted payload, and a copied pri
   await expect(api.start(run.id,exact,signal())).rejects.toThrow("changed");
   expect(existsSync(join(dir,"claude.started"))).toBe(false);
   const other=api.admit(fixture("other"));
-  db.sqlite.prepare("INSERT INTO task_api_starts VALUES(?,?,'running',?,?)").run(run.id,run.workspace,3000,new Date().toISOString());
+  db.sqlite.prepare("INSERT INTO task_api_starts(run_id,workspace,state,reserved_cost,started_at) VALUES(?,?,'running',?,?)").run(run.id,run.workspace,3000,new Date().toISOString());
   const reopened=new TaskLifecycle(db);
   await expect(reopened.start(other.id,approve(reopened,other.id),signal())).rejects.toThrow("running");
   await reopened.close();
@@ -98,7 +99,7 @@ it("requires actual managed proof, exact current workspace and explicit direct r
 it("reserves configured provider tokens and monthly cost across independent completed Task starts",async()=>{
   updateSettings(db,{models:{tokenLimits:{claude:150,codex:150},monthlyBudgetUsd:0.01}});
   const old=api.admit(fixture("old"));
-  db.sqlite.prepare("INSERT INTO task_api_starts VALUES(?,?,'finished',?,?)").run(old.id,old.workspace,3000,new Date().toISOString());
+  db.sqlite.prepare("INSERT INTO task_api_starts(run_id,workspace,state,reserved_cost,started_at) VALUES(?,?,'finished',?,?)").run(old.id,old.workspace,3000,new Date().toISOString());
   db.sqlite.prepare("INSERT INTO task_api_tokens VALUES(?,?,?)").run(old.id,"claude",100);
   const run=api.admit(fixture("one"));
   await expect(api.start(run.id,approve(api,run.id),signal())).rejects.toThrow("provider token budget");
@@ -130,4 +131,76 @@ it("selected LLM tool creates only one inert Task in its direct conversation; tr
   install("codex",'console.log(JSON.stringify({type:"item.completed",item:{type:"agent_message",text:"B"}}));console.log(JSON.stringify({type:"turn.completed",usage:{input_tokens:3,output_tokens:1}}))');
   const done=await api.startPlanned(run.id,scope,current,{acceptsSoftBudget:true,permits:p=>allowed.has(p.digest)},signal());
   expect(done.dispatch.workers.map(w=>w.state)).toEqual(["succeeded","succeeded"]);
+});
+
+it("projects actual heterogeneous workers and linked parallel projects; tray is active only during owned sends, terminal receipts expire",async()=>{
+  const p1=db.createRecord({type:"project",title:"Project A",status:"in_progress",provenance:"user_direct"}),p2=db.createRecord({type:"project",title:"Project B",status:"in_progress",provenance:"user_direct"});
+  const projects=[p1,p2].map(({id,title})=>({id,title}));
+  const one=api.admit({...fixture("live-one"),title:"Project A work"}),two=api.admit({...fixture("live-two"),title:"Another task"});
+  setPartOf(db,one.recordId,p2.id,true);setPartOf(db,two.recordId,p1.id,true);
+  const context={db,workspaceKey:workspaceKey(db),taskLifecycle:api,live:new LiveBoard(),followSettings:async()=>{},
+    chatQueue:{consent:()=>"",open:()=>[]},inbox:{agents:()=>[]},scheduler:{runningJobs:()=>[]},repriseImport:{current:()=>undefined}} as unknown as SolumContext;
+  const tray=createSolumServer(context);await new Promise<void>(resolve=>tray.listen(0,"127.0.0.1",resolve));
+  const port=(tray.address() as import("node:net").AddressInfo).port;
+  const readTray=async()=>await (await fetch(`http://127.0.0.1:${port}/api/tray-status`)).json() as {agents:boolean};
+  try{
+    const before=liveActivity(context);expect(before.running).toBe(0);expect(before.waiting).toBe(2);
+    expect(before.groups.map(group=>[group.projectId,group.items.map(item=>[item.taskRunId,item.taskPhase])])).toEqual(expect.arrayContaining([
+      [p1.id,[[two.id,"awaiting_approval"]]],[p2.id,[[one.id,"awaiting_approval"]]]
+    ]));
+    expect((await readTray()).agents).toBe(false);
+    install("claude",'console.log(JSON.stringify({type:"result",is_error:false,result:"PRIVATE RESULT A",usage:{input_tokens:2,output_tokens:1},total_cost_usd:0.000002}))',true);
+    install("codex",'console.log(JSON.stringify({type:"item.completed",item:{type:"agent_message",text:"PRIVATE RESULT B"}}));console.log(JSON.stringify({type:"turn.completed",usage:{input_tokens:3,output_tokens:1}}))',true);
+    const pending=api.start(one.id,approve(api,one.id),signal());
+    await vi.waitFor(()=>expect(existsSync(join(dir,"claude.started"))&&existsSync(join(dir,"codex.started"))).toBe(true),{timeout:5000});
+    const active=liveActivity(context);
+    expect(active.running).toBe(2);expect(active.waiting).toBe(1);
+    expect(active.items.filter(item=>item.status==="running").map(item=>[item.kind,item.model,item.projectId,item.taskPhase])).toEqual([
+      ["task_worker","claude",p2.id,"sending"],["task_worker","codex",p2.id,"sending"]
+    ]);
+    expect(JSON.stringify(active)).not.toContain("Synthetic direct task");expect(JSON.stringify(active)).not.toContain("Synthetic instruction");
+    expect((await readTray()).agents).toBe(true);
+    writeFileSync(join(dir,"release"),"release");await pending;
+    expect((await readTray()).agents).toBe(false);
+    const done=liveActivity(context);expect(done.running).toBe(0);expect(done.waiting).toBe(1);
+    expect(done.recent.map(item=>[item.model,item.status,item.taskPhase])).toEqual(expect.arrayContaining([["claude","done","succeeded"],["codex","done","succeeded"]]));
+    expect(JSON.stringify(done)).not.toContain("PRIVATE RESULT");
+    expect(api.activity(projects,Date.now()+660000).recent).toEqual([]);
+    api.cancel(two.id);expect(api.activity(projects).recent.some(item=>item.taskRunId===two.id&&item.status==="cancelled")).toBe(true);
+    db.deleteRecord(two.recordId);expect(api.activity(projects).recent.some(item=>item.taskRunId===two.id)).toBe(false);
+  }finally{tray.closeAllConnections();await new Promise<void>(resolve=>tray.close(()=>resolve()));}
+});
+it("unowned restarted or expired durable dispatch is uncertain, never a phantom agent or retry",async()=>{
+  const run=api.admit(fixture("orphan")),other=api.admit(fixture("new"));
+  const now=Date.now();
+  db.sqlite.prepare("INSERT INTO task_api_starts(run_id,workspace,state,reserved_cost,started_at) VALUES(?,?,'running',?,?)").run(run.id,run.workspace,3000,new Date(now).toISOString());
+  db.sqlite.prepare("INSERT INTO task_dispatch_workers(run_id,worker_id,ordinal,state,claim_id,owner_id,lease_until,sent_at) VALUES(?,? ,0,'sending','claim','prior-owner',?,?)").run(run.id,"0",now+60000,now);
+  db.sqlite.prepare("INSERT INTO task_dispatch_workers(run_id,worker_id,ordinal,state) VALUES(?,?,1,'queued')").run(run.id,"1");
+  const reopened=new TaskLifecycle(db);
+  const before=reopened.activity([],now),shown=assembleLiveActivity(before.live,before.recent,[]);
+  expect(shown.running).toBe(0);expect(shown.attention).toBe(1);expect(reopened.hasRunningWorkers()).toBe(false);
+  expect(shown.items.find(item=>item.taskRunId===run.id)).toMatchObject({status:"uncertain",taskPhase:"uncertain",model:"claude"});
+  expect(reopened.inspect(run.id)).toMatchObject({start:"uncertain",dispatch:{workers:[{workerId:"0",state:"held",uncertain:true},{workerId:"1",state:"held",reason:"not_started"}]}});
+  // Activity polling is read-only and never claims or rewrites even an expired prior owner.
+  expect(reopened.activity([],now+70000).live.some(item=>item.status==="uncertain")).toBe(true);
+  expect(db.sqlite.prepare("SELECT state FROM task_dispatch_workers WHERE run_id=? AND worker_id='0'").get(run.id)?.state).toBe("sending");
+  await expect(reopened.start(other.id,approve(reopened,other.id),signal())).rejects.toThrow("running");
+  reopened.cancel(run.id);expect(reopened.activity([]).live.some(item=>item.taskRunId===run.id&&item.status==="uncertain")).toBe(true);
+  expect(reopened.hasRunningWorkers()).toBe(false);expect(existsSync(join(dir,"claude.started"))).toBe(false);
+  await reopened.close();
+});
+it("reserved but unsent is waiting, not running; cancelled in-flight model retains uncertain receipt",async()=>{
+  const run=api.admit(fixture("cancel-live"));
+  install("claude",'console.log(JSON.stringify({type:"result",is_error:false,result:"A"}))',true);
+  install("codex",'console.log(JSON.stringify({type:"item.completed",item:{type:"agent_message",text:"B"}}))',true);
+  const pending=api.start(run.id,approve(api,run.id),signal());
+  // Claims are committed before process execution; inspect synchronously before the fake adapter's first final check.
+  expect(api.activity([]).live.filter(item=>item.taskRunId===run.id).every(item=>item.status==="waiting")).toBe(true);
+  await vi.waitFor(()=>expect(existsSync(join(dir,"claude.started"))&&existsSync(join(dir,"codex.started"))).toBe(true),{timeout:5000});
+  expect(api.hasRunningWorkers()).toBe(true);
+  api.cancel(run.id);await pending;
+  expect(api.hasRunningWorkers()).toBe(false);
+  const activity=api.activity([]);expect(activity.live.some(item=>item.taskRunId===run.id&&item.status==="uncertain")).toBe(true);
+  expect(activity.live.some(item=>item.status==="running")).toBe(false);
+  expect(activity.recent.some(item=>item.taskRunId===run.id&&item.status==="done")).toBe(false);
 });

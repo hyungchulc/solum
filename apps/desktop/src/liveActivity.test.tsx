@@ -55,3 +55,18 @@ describe('Live activity', () => {
     expect(screen.queryByText('2 running')).toBeNull()
   })
 })
+
+it("shows Task approval, reserved dispatch and uncertain outcome without calling them running agents",()=>{
+  const time="2026-12-29T00:00:00Z";
+  const activity=assembleLiveActivity([
+    {id:"proposal",kind:"task",agent:"Solum",task:"Inert task",status:"waiting",taskRunId:"r",taskPhase:"awaiting_approval",startedAt:time},
+    {id:"worker",kind:"task_worker",agent:"claude",model:"claude",task:"Reserved task",taskRunId:"r2",taskPhase:"reserved",status:"waiting",startedAt:time},
+    {id:"orphan",kind:"task_worker",agent:"codex",model:"codex",task:"Unknown task",taskRunId:"r3",taskPhase:"uncertain",status:"uncertain",startedAt:time}
+  ],[],[]);
+  render(<><LiveActivity models={models} activity={activity}/><RunningIndicator activity={activity} open={vi.fn()}/></>);
+  expect(activity.running).toBe(0);expect(activity.waiting).toBe(2);expect(activity.attention).toBe(1);
+  expect(screen.getAllByText(/Waiting for your approval/).length).toBeGreaterThan(0);
+  expect(screen.getAllByText(/Reserved \(not sent\)/).length).toBeGreaterThan(0);
+  expect(screen.getAllByText(/Outcome uncertain/).length).toBeGreaterThan(0);
+  expect(screen.getByText("2 waiting · 1 need review")).toBeTruthy();
+});

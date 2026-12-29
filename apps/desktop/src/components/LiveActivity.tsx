@@ -6,17 +6,18 @@ import { EmptyState, StatusDot, type StatusTone } from './ui'
 export { emptyLiveActivity }
 export type { LiveActivityData }
 
-const tones = { running: 'info', waiting: 'warning', done: 'success', failed: 'destructive' } as const satisfies Record<LiveStatus, StatusTone>
-const labels = { running: 'Running', waiting: 'Waiting', done: 'Done', failed: 'Failed' } as const satisfies Record<LiveStatus, MessageKey>
+const tones = { running: 'info', waiting: 'warning', done: 'success', failed: 'destructive', held:'warning',cancelled:'neutral',uncertain:'warning' } as const satisfies Record<LiveStatus, StatusTone>
+const labels = { running: 'Running', waiting: 'Waiting', done: 'Done', failed: 'Failed',held:'Task held',cancelled:'Cancelled',uncertain:'Outcome uncertain' } as const satisfies Record<LiveStatus, MessageKey>
 
 function Row({ item, modelName }: { item: LiveWork; modelName: (id: string) => string }) {
   const { t } = useI18n()
   const who = item.model ? modelName(item.model) : item.agent
+  const state:MessageKey=item.taskPhase==="awaiting_approval"?'Waiting for your approval':item.taskPhase==="reserved"?'Reserved (not sent)':item.taskPhase==="queued"?'Queued':labels[item.status]
   return <li className="live-row">
-    <StatusDot tone={tones[item.status]} label={t(labels[item.status])}/>
+    <StatusDot tone={tones[item.status]} label={t(state)}/>
     <div className="min-w-0">
       <div className="live-row-title">{item.task}</div>
-      <div className="muted">{who} · {t(labels[item.status])}</div>
+      <div className="muted">{who} · {t(state)}{item.overBudget&&<> · {t("Exceeded task budget")}</>}</div>
     </div>
   </li>
 }
@@ -30,7 +31,7 @@ export function LiveActivity({ activity, models }: { activity: LiveActivityData;
     {idle ? <EmptyState icon={<Activity/>} title={t('No agents are currently running.')} description={t('Start a chat, a job or a task for an agent, and it shows up here with the model, the task and the status.')}/>
       : <>
         {activity.groups.map(group => <div key={group.projectId ?? 'workspace'} className="live-group">
-          <h4>{group.title || t('Not in a project')}{group.projectId && <span className="muted"> · {t('Matched by name in the task')}</span>}</h4>
+          <h4>{group.title || t('Not in a project')}{group.projectId && group.items.every(item=>item.projectMatch!=="link") && <span className="muted"> · {t('Matched by name in the task')}</span>}</h4>
           <ul>{group.items.map(item => <Row key={item.id} item={item} modelName={modelName}/>)}</ul>
         </div>)}
       </>}
@@ -47,13 +48,13 @@ export function LiveActivity({ activity, models }: { activity: LiveActivityData;
 
 export function RunningIndicator({ activity, open }: { activity: LiveActivityData; open: () => void }) {
   const { t } = useI18n()
-  const count = activity.running + activity.waiting
-  if (!count) return null
-  const label = activity.running && activity.waiting
+  const count = activity.running + activity.waiting,attention=activity.attention??0
+  if (!count&&!attention) return null
+  const label = !count?"":activity.running && activity.waiting
     ? t('{running} running, {waiting} waiting', { running: activity.running, waiting: activity.waiting })
     : activity.waiting ? t('{count} waiting', { count: activity.waiting }) : t('{count} running', { count: activity.running })
   return <button type="button" className="running-indicator" onClick={open} aria-label={t('Open live activity')}>
     <StatusDot tone={activity.running ? 'info' : 'warning'}/>
-    <span>{label}</span>
+    <span>{[label,attention?t("{count} need review",{count:attention}):""].filter(Boolean).join(" · ")}</span>
   </button>
 }

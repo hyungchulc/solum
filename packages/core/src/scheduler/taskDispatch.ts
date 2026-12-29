@@ -57,6 +57,10 @@ export interface WorkerAdapter {
   run(worker: TaskWorkerPlan, options: { signal: AbortSignal; check: (actual: Destination) => void }): Promise<WorkerResult>;
 }
 export type CurrentTaskAuthority = () => TaskAdmissionAuthority;
+/** Minimal durable status projection; never expose worker result payloads to a live dashboard. */
+export interface TaskWorkerActivity {
+  workerId:string;state:WorkerState;leaseUntil?:number;sentAt?:number;finishedAt?:number;uncertain:boolean;overBudget:boolean;
+}
 export interface DispatchSnapshot { workers: WorkerReceipt[]; waiting: readonly QueueWait[] }
 const queueState = (state: WorkerState): QueueTaskState => state === "claimed" || state === "sending" ? "running" : state === "held" ? "awaiting_approval" : state;
 const lane = (worker: TaskWorkerPlan) => createHash("sha256").update(JSON.stringify(worker.destination)).digest("hex");
@@ -217,6 +221,15 @@ export class TaskDispatch {
     this.admissions.cancel(runId);this.db.transaction(()=>this.settle(runId));
     for(const active of this.active.values())if(active.runId===runId)active.controller.abort();
     return this.snapshot(runId);
+  }
+  /** Read-only activity observation; expiry and owner identity are interpreted by the lifecycle owner.
+   * This does not settle or reserve a row or read the worker result. */
+  activity(runId:string):TaskWorkerActivity[]{
+    return this.db.sqlite.prepare("SELECT worker_id,state,lease_until,sent_at,finished_at,uncertain,over_budget FROM task_dispatch_workers WHERE run_id=? ORDER BY ordinal").all(runId).map(row=>({
+      workerId:row.worker_id as string,state:row.state as WorkerState,
+      ...(typeof row.lease_until==="number"&&{leaseUntil:row.lease_until}),...(typeof row.sent_at==="number"&&{sentAt:row.sent_at}),
+      ...(typeof row.finished_at==="number"&&{finishedAt:row.finished_at}),uncertain:row.uncertain===1,overBudget:row.over_budget===1,
+    }));
   }
   snapshot(runId:string):DispatchSnapshot {
     return this.db.transaction(()=>{

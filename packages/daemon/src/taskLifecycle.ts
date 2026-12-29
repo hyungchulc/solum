@@ -3,7 +3,7 @@ import {
   TaskAdmissions, TaskDispatch, installTaskLifecycleSchema, taskAdmissionProposal, taskModelAdapter, taskModelPayload, workspaceKey,
   budgetStatus, getSettings, isSafeMode, taskPlannerProposal,
   type OneDb,type TaskAdmission, type TaskAdmissionAuthority, type TaskPlan, type TaskRecipientGrant, type TaskPayloadIdentity,
-  type TaskModelApproval, type TaskPlannerScope, type CurrentPlannerScope,
+  type TaskModelApproval, type TaskPlannerScope, type CurrentPlannerScope,clipTask,projectOf,type LiveWork,type LiveProject,
 } from "@solum/core";
 import { HttpError } from "./refuse.js";
 
@@ -61,15 +61,17 @@ export class TaskLifecycle {
   private requireOpen() {
     if(this.closing) throw new HttpError(409,"Task execution is closing.");
   }
-  private authority(plan:TaskPlan):TaskAdmissionAuthority {
+  private policy() {
     // Respect the Home local-only setting even before #351 is integrated. Missing means current default false;
     // a malformed restriction fails closed. Monotonic triggers invalidate even off/on/off within one clock tick.
     const local=this.db.sqlite.prepare("SELECT value FROM settings WHERE key='privacy.homeLocalOnly'").get()?.value;
     const safe=isSafeMode(this.db.workspaceDir);
     const revision=this.db.sqlite.prepare("SELECT revision FROM task_api_policy WHERE singleton=1").get()!.revision;
     return { provenance:"user_direct",workspace:workspaceKey(this.db),
-      policyRevision:hash([revision,safe]),localOnly:safe||(local!==undefined&&local!=="false"),
-      recipients:grants(plan),maxWorkers:4,maxConcurrent:MAX_CONCURRENT,budget:plan.budget };
+      policyRevision:hash([revision,safe]),localOnly:safe||(local!==undefined&&local!=="false") } as const;
+  }
+  private authority(plan:TaskPlan):TaskAdmissionAuthority {
+    return {...this.policy(),recipients:grants(plan),maxWorkers:4,maxConcurrent:MAX_CONCURRENT,budget:plan.budget};
   }
   admit(raw:unknown) {
     this.requireOpen();
@@ -118,7 +120,13 @@ export class TaskLifecycle {
     const state=this.db.sqlite.prepare("SELECT state FROM task_api_starts WHERE run_id=?").get(runId)?.state;
     const current=run.plan&&run.state==="admitted"&&run.policyRevision===this.authority(run.plan).policyRevision&&!this.authority(run.plan).localOnly;
     const payloads=current&&!state?run.plan!.workers.map(worker=>taskModelPayload(this.db,runId,worker.id)):[];
-    return {run,dispatch:this.dispatch.snapshot(runId),start:state??"not_started",payloads};
+    const snapshot=this.dispatch.snapshot(runId),start=state==="running"&&!this.active.has(runId)?"uncertain":state??"not_started";
+    // An unowned start or a terminal run cannot have a currently running/queued worker. Preserve the durable receipt,
+    // but expose a conservative terminal/unknown view instead of stale live state from a prior process.
+    const dispatch=start==="uncertain"||start==="finished"?{workers:snapshot.workers.map(worker=>
+      worker.state==="claimed"||worker.state==="sending"?{...worker,state:"held" as const,reason:"owner_unverified",uncertain:true,leaseUntil:undefined}:
+      worker.state==="queued"?{...worker,state:"held" as const,reason:"not_started"}:worker),waiting:[]}:snapshot;
+    return {run,dispatch,start,payloads};
   }
   async start(runId:string,raw:unknown,signal:AbortSignal,currentGrant?:(payload:TaskPayloadIdentity)=>boolean) {
     this.requireOpen();
@@ -161,7 +169,7 @@ export class TaskLifecycle {
         const amount=cap.model?tokens.get(cap.model)??0:[...tokens.values()].reduce((sum,n)=>sum+n,0);
         if(amount&&(!Number.isSafeInteger(old)||old+cap.usedTokens+amount>cap.limitTokens))throw new HttpError(409,"Task requires sufficient configured daily or aggregate token budget.");
       }
-      this.db.sqlite.prepare("INSERT INTO task_api_starts VALUES(?,?,'running',?,?)").run(runId,current.workspace,reserved,now.toISOString());
+      this.db.sqlite.prepare("INSERT INTO task_api_starts(run_id,workspace,state,reserved_cost,started_at) VALUES(?,?,'running',?,?)").run(runId,current.workspace,reserved,now.toISOString());
       for(const [model,amount] of tokens)this.db.sqlite.prepare("INSERT INTO task_api_tokens VALUES(?,?,?)").run(runId,model,amount);
     });
     const exact=new Map(inspected.payloads.map(({runId,workerId,destination,digest})=>[workerId,hash({runId,workerId,destination,digest})]));
@@ -177,15 +185,95 @@ export class TaskLifecycle {
         if(signal.aborted||this.closing)cancel();
         const snapshot=await this.dispatch.drive(runId,authority,this.adapter(this.db,runId,approval));
         const uncertain=snapshot.workers.some(row=>row.uncertain||row.state==="claimed"||row.state==="sending");
-        this.db.sqlite.prepare("UPDATE task_api_starts SET state=? WHERE run_id=? AND state='running'").run(uncertain?"uncertain":"finished",runId);
+        this.db.sqlite.prepare("UPDATE task_api_starts SET state=?,finished_at=? WHERE run_id=? AND state='running'").run(uncertain?"uncertain":"finished",new Date().toISOString(),runId);
         return this.inspect(runId);
       }catch{
-        this.db.sqlite.prepare("UPDATE task_api_starts SET state='uncertain' WHERE run_id=?").run(runId);
+        this.db.sqlite.prepare("UPDATE task_api_starts SET state='uncertain',finished_at=? WHERE run_id=?").run(new Date().toISOString(),runId);
         throw new HttpError(409,"Task execution outcome is uncertain. It will not retry.");
       }finally{signal.removeEventListener("abort",onAbort);}
     })();
     this.active.set(runId,work);
     try{return await work;}finally{this.active.delete(runId);}
+  }
+  /** Native tray only needs a boolean for truly owned, nonexpired dispatch attempts. No title, model, input or output. */
+  hasRunningWorkers(now=Date.now()):boolean {
+    return [...this.active.keys()].some(id=>{
+      try{const run=this.admissions.peek(id);return run?.state==="admitted"&&run.workspace===workspaceKey(this.db)&&this.dispatch.activity(id).some(worker=>worker.state==="sending"&&
+        worker.uncertain===false&&typeof worker.leaseUntil==="number"&&Number.isFinite(worker.leaseUntil)&&worker.leaseUntil>now);}
+      catch{return false;}
+    });
+  }
+  /** Bounded read-only durable projection. LiveBoard's ephemeral chat entries and these stable Task ids are disjoint.
+   * An unowned persisted running start (restart/crash) is uncertain, never a phantom live worker. */
+  activity(projects:readonly LiveProject[],now=Date.now()):{live:LiveWork[];recent:LiveWork[]} {
+    const live:LiveWork[]=[],recent:LiveWork[]=[],policy=this.policy(),since=now-10*60_000,cutoff=new Date(since).toISOString();
+    const select=`SELECT a.id,r.title,r.id AS record_id,s.state AS start_state,s.started_at,s.finished_at
+      FROM task_admissions a JOIN records r ON r.id=a.record_id AND r.type='task'
+      LEFT JOIN task_api_starts s ON s.run_id=a.id
+      WHERE a.workspace_key=? AND a.plan IS NOT NULL`;
+    // Keep current/uncertain starts ahead of proposal history. Recent terminals get a separate bounded lane,
+    // so a large pending queue cannot hide the most recent actual completions.
+    const open=this.db.sqlite.prepare(select+` AND (s.state IN ('running','uncertain') OR (s.state IS NULL AND a.state='admitted'))
+      ORDER BY CASE WHEN s.state IN ('running','uncertain') THEN 0 ELSE 1 END,a.updated_at DESC,a.id LIMIT 128`).all(policy.workspace);
+    const ended=this.db.sqlite.prepare(select+` AND (a.updated_at>=? OR s.finished_at>=? OR EXISTS(SELECT 1 FROM task_dispatch_workers w WHERE w.run_id=a.id AND w.finished_at>=?))
+      ORDER BY COALESCE(s.finished_at,a.updated_at) DESC,a.id LIMIT 32`).all(policy.workspace,cutoff,cutoff,since);
+    const rows=[...new Map([...ended,...open].map(row=>[row.id,row])).values()];
+    const date=(ms:unknown)=>typeof ms==="number"&&ms>=0&&Number.isFinite(new Date(ms).getTime())?new Date(ms).toISOString():undefined;
+    const recentAt=(at:string|undefined)=>!!at&&Date.parse(at)>=since&&Date.parse(at)<=now;
+    for(const row of rows){
+      const id=String(row.id),title=clipTask(String(row.title??"Task")),start=row.start_state as string|null;
+      let run:TaskAdmission|null;
+      try{run=this.admissions.peek(id);}catch{continue;} // malformed plan is not an authority or a live claim
+      if(!run||!run.plan||run.workspace!==policy.workspace)continue;
+      const owned=start==="running"&&this.active.has(id);
+      const unresolved=start==="uncertain"||start==="running"&&!owned;
+      const current=run.state==="admitted"&&run.policyRevision===policy.policyRevision&&!policy.localOnly;
+      const born=typeof row.started_at==="string"?row.started_at:run.createdAt;
+      const finished=typeof row.finished_at==="string"?row.finished_at:undefined;
+      const links=this.db.sqlite.prepare("SELECT whole_id FROM record_links WHERE part_id=? ORDER BY created_at,whole_id").all(run.recordId);
+      const linked=links.map(link=>projects.find(item=>item.id===link.whole_id)).find(Boolean),project=linked??projectOf(title,projects);
+      const base={taskRunId:id,agent:"Solum",task:title,startedAt:born,...(project&&{projectId:project.id,projectTitle:project.title,projectMatch:linked?"link" as const:"name" as const})};
+      const summary=(status:LiveWork["status"],taskPhase:LiveWork["taskPhase"],at?:string):LiveWork=>({id:"task-"+id,kind:"task",...base,status,taskPhase,...(at&&{finishedAt:at})});
+      if(!start){
+        if(current)live.push(summary("waiting","awaiting_approval"));
+        else if(run.state==="cancelled"&&recentAt(run.updatedAt))recent.push(summary("cancelled","cancelled",run.updatedAt));
+        else if(run.state==="held"&&recentAt(run.updatedAt))recent.push(summary("held","held",run.updatedAt));
+        // Stale policy has no safe payload preview. Keep a single held indication, not an approval-wait or a phantom running worker.
+        else if(run.state==="admitted")live.push(summary("held","held"));
+        continue;
+      }
+      const workers=this.dispatch.activity(id),planWorkers=new Map(run.plan.workers.map(worker=>[worker.id,worker]));
+      let doubts=0,represented=0;
+      for(const worker of workers){
+        const planned=planWorkers.get(worker.workerId);if(!planned)continue;
+        const expired=(worker.state==="sending"||worker.state==="claimed")&&(!worker.leaseUntil||worker.leaseUntil<=now);
+        const uncertain=worker.uncertain||expired||!owned&&(worker.state==="sending"||worker.state==="claimed");
+        const finishedAt=date(worker.finishedAt)??finished;
+        const item=(status:LiveWork["status"],taskPhase:LiveWork["taskPhase"],at?:string):LiveWork=>({
+          ...base,id:"task-worker-"+id+":"+worker.workerId,kind:"task_worker",workerId:worker.workerId,
+          model:planned.destination.model,agent:planned.destination.model,
+          task:clipTask(title+" · "+planned.role),startedAt:date(worker.sentAt)??born,status,taskPhase,
+          ...(at&&{finishedAt:at}),...(worker.overBudget&&{overBudget:true}),
+        });
+        if(uncertain){
+          doubts++;live.push(item("uncertain","uncertain",finishedAt));represented++;continue;
+        }
+        if(owned&&run.state==="admitted"&&worker.state==="sending"){live.push(item("running","sending"));represented++;continue;}
+        if(owned&&run.state==="admitted"&&worker.state==="claimed"){live.push(item("waiting","reserved"));represented++;continue;}
+        if(owned&&run.state==="admitted"&&worker.state==="queued"){live.push(item("waiting","queued"));represented++;continue;}
+        if(worker.state==="succeeded"&&recentAt(finishedAt))recent.push(item("done","succeeded",finishedAt));
+        else if(worker.state==="failed"&&recentAt(finishedAt))recent.push(item("failed","failed",finishedAt));
+        else if(worker.state==="cancelled"&&recentAt(finishedAt))recent.push(item("cancelled","cancelled",finishedAt));
+        else if((worker.state==="held"||worker.state==="queued"&&!owned)&&recentAt(finishedAt))recent.push(item("held","held",finishedAt));
+        else if((worker.state==="sending"||worker.state==="claimed")&&run.state!=="admitted"){
+          doubts++;live.push(item("uncertain","uncertain",finishedAt));represented++;
+        }
+      }
+      if(unresolved&&!doubts)live.push(summary("uncertain","uncertain",finished));
+      else if(owned&&!represented&&!workers.length)live.push(summary("waiting","queued"));
+      else if(!owned&&!workers.length&&recentAt(finished))recent.push(summary(run.state==="cancelled"?"cancelled":"held",run.state==="cancelled"?"cancelled":"held",finished));
+    }
+    return {live,recent:recent.sort((a,b)=>(b.finishedAt??"").localeCompare(a.finishedAt??"")).slice(0,12)};
   }
   cancel(runId:string) {
     this.requireOpen();

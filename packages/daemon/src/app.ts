@@ -2071,7 +2071,7 @@ const ROUTES: Route[] = [
   route("GET", "/api/tray-status", ({ ctx }) => ({
     workspace: ctx.workspaceKey,
     recording: new Recordings(ctx.db).state()?.alive === true,
-    agents: ctx.inbox.agents().some(agent => ctx.inbox.tasks(agent.id).tasks.some(task => task.state === "claimed")),
+    agents: ctx.taskLifecycle?.hasRunningWorkers()===true||ctx.inbox.agents().some(agent => ctx.inbox.tasks(agent.id).tasks.some(task => task.state === "claimed")),
     captureEnabled: getSettings(ctx.db).connections.repriseCaptureEnabled,
   })),
   route("GET", "/api/inbox", ({ ctx }) => inboxStatus(ctx)),

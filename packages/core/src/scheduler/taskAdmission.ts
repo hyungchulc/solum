@@ -256,6 +256,11 @@ export class TaskAdmissions {
     });
   }
 
+  /** Read-only observation for live activity. Never settles, claims or grants a copied/stale admission. */
+  peek(id:string):TaskAdmission|null {
+    const row=this.row(id);
+    return row?fromRow(row):null;
+  }
   read(id: string): TaskAdmission | null {
     return this.db.transaction(() => { this.settle(workspaceKey(this.db)); const row = this.row(id); return row ? fromRow(row) : null; });
   }

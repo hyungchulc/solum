@@ -57,6 +57,7 @@ function jobWork(ctx: SolumContext): LiveWork[] {
 export function liveActivity(ctx: SolumContext): LiveActivity {
   const projects = projectsOf(ctx.db);
   const inbox = inboxWork(ctx);
+  const tasks=ctx.taskLifecycle?.activity(projects)??{live:[],recent:[]};
   const recording = new Recordings(ctx.db).state();
   const importing = ctx.repriseImport.current();
   const live: LiveWork[] = [
@@ -64,9 +65,10 @@ export function liveActivity(ctx: SolumContext): LiveActivity {
     ...queueWork(ctx),
     ...jobWork(ctx),
     ...inbox.live,
+    ...tasks.live,
     // A recording whose lease stopped delivering is left behind, not active work.
     ...(recording?.alive ? [{ id: "recording-" + recording.recordId, kind: "recording" as const, agent: "Solum", task: recording.title, status: "running" as const, startedAt: recording.startedAt }] : []),
     ...(importing?.running ? [{ id: "import-" + importing.id, kind: "import" as const, agent: "Solum", task: "Import from Reprise", status: "running" as const, startedAt: new Date().toISOString() }] : []),
   ];
-  return assembleLiveActivity(live, [...ctx.live.recent(), ...inbox.recent], projects);
+  return assembleLiveActivity(live, [...ctx.live.recent(), ...inbox.recent,...tasks.recent], projects);
 }

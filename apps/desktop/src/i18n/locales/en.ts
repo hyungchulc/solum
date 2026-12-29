@@ -3380,5 +3380,11 @@ export const en = {
   "These send something too: looking it up on the web, extensions, tools of MCP servers, a Memory Forest, iMessage and Telegram, agents that read Solum or take tasks, and speech recognition that this computer cannot do itself.": "These send something too: looking it up on the web, extensions, tools of MCP servers, a Memory Forest, iMessage and Telegram, agents that read Solum or take tasks, and speech recognition that this computer cannot do itself.",
   "Automatically propose Tasks": "Automatically propose Tasks",
   "For explicit work requests in Home. Creates an inert local Task; workers never start without separate exact approval.": "For explicit work requests in Home. Creates an inert local Task; workers never start without separate exact approval.",
+  "Task held": "Task held",
+  "Outcome uncertain": "Outcome uncertain",
+  "Reserved (not sent)": "Reserved (not sent)",
+  "Exceeded task budget": "Exceeded task budget",
+  "{count} need review": "{count} need review",
+  "Queued": "Queued",
 } as const
 export type MessageKey = keyof typeof en
