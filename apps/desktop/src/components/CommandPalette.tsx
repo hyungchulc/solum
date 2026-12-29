@@ -84,7 +84,7 @@ const groupOrder: Record<PaletteMode, PaletteGroup[]> = {
 const perGroup = 6
 
 /** What solumd found, and for what it was asked. */
-interface Answer { scope: string; records?: RecordSearchHit[]; pages?: MemorySearchHit[]; chats: Conversation[]; problem?: string; /** Everything that was asked has answered. */ over?: boolean }
+interface Answer { scope: string; records?: RecordSearchHit[]; pages?: MemorySearchHit[]; chats: Conversation[]; problem?: string }
 const none: Conversation[] = []
 
 /** A command together with what it would act on. */
@@ -125,7 +125,7 @@ export function CommandPalette({ data, running, mode, dark, actions, close }: {
   // the screen, not even until the next search.
   const scope = JSON.stringify([term, data.workspaceDir, data.activeMemorySystem, memory?.instance, memory?.rootDir, memory?.currentRevision, data.records.length, newest])
   const { records, pages, chats = none, problem: failure } = answer?.scope === scope ? answer : {} as Partial<Answer>
-  const searching = !!term && !(answer?.scope === scope && answer.over)
+  const searching = !!term && answer?.scope !== scope
   const problem = refusal || failure
 
   // Live search of chats, One DB records and memory pages, debounced, and never kept in the search history.
@@ -137,24 +137,23 @@ export function CommandPalette({ data, running, mode, dark, actions, close }: {
       api.conversations('', controller.signal).then(({ conversations }) => { if (!controller.signal.aborted) setAnswer({ scope, chats: conversations }) }, () => {})
       return () => controller.abort()
     }
-    const timer = setTimeout(() => {
-      // Each is shown as it comes in. A memory can take seconds, and must not hold back what the others found.
-      let left = 3
-      let problem: string | undefined
-      const take = <T,>(search: Promise<T>, read: (value?: T) => Partial<Answer>) => {
-        const put = (value?: T) => {
-          if (controller.signal.aborted) return
-          const part = { ...read(value), problem, over: !--left }
-          setAnswer(now => ({ ...(now?.scope === scope ? now : { scope, chats: none }), ...part }))
-        }
-        search.then(put, error => { problem ??= errorMessage(error); put() })
-      }
-      take(api.searchRecords(term, {}, controller.signal, false), value => ({ records: value?.hits ?? [] }))
-      // While its folder is away, no page of it can be opened.
-      const memories = memory?.unavailableDir ? Promise.resolve([]) : api.search(term, controller.signal, memory?.instance)
-      take(memories, value => ({ pages: value ?? [] }))
-      memories.catch(error => { if (!controller.signal.aborted && error?.status === 409) void actions.stale() })
-      take(api.conversations(term, controller.signal), value => ({ chats: value?.conversations ?? [] }))
+    const timer = setTimeout(async () => {
+      const [found, memories, talks] = await Promise.allSettled([
+        api.searchRecords(term, {}, controller.signal, false),
+        // While its folder is away, no page of it can be opened.
+        memory?.unavailableDir ? [] : api.search(term, controller.signal, memory?.instance),
+        api.conversations(term, controller.signal),
+      ])
+      if (controller.signal.aborted) return
+      const failed = [found, memories, talks].find(result => result.status === 'rejected')?.reason
+      setAnswer({
+        scope,
+        records: found.status === 'fulfilled' ? found.value.hits : [],
+        pages: memories.status === 'fulfilled' ? memories.value : [],
+        chats: talks.status === 'fulfilled' ? talks.value.conversations : [],
+        problem: failed && errorMessage(failed),
+      })
+      if (memories.status === 'rejected' && memories.reason?.status === 409) void actions.stale()
     }, 180)
     return () => { clearTimeout(timer); controller.abort() }
     // eslint-disable-next-line react-hooks/exhaustive-deps

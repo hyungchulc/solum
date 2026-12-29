@@ -254,23 +254,6 @@ describe('command palette in the app', () => {
     await waitFor(() => expect(records()).toEqual([expect.stringContaining('메모 7')]))
   })
 
-  it('shows records and chats while the memory still looks, and what it finds after that', async () => {
-    const chat = { id: 'c2', title: 'Trip to Oslo', pinned: false, onDevice: false, createdAt: '', updatedAt: '' }
-    vi.mocked(api.conversations).mockImplementation(async query => ({ conversations: query ? [chat] : [] }) as never)
-    let found = (_: never) => {}
-    vi.mocked(api.search).mockImplementation(() => new Promise(done => { found = done }))
-    await openApp()
-    await openPalette()
-    fireEvent.change(input(), { target: { value: 'oslo plan' } })
-    expect(await screen.findByRole('option', { name: /Trip to Oslo/ })).toBeTruthy()
-    expect(await screen.findByRole('option', { name: /Plan the week/ })).toBeTruthy()
-    // It is not over yet.
-    expect(screen.getByText('Searching…')).toBeTruthy()
-    act(() => found([{ path: 'wiki/oslo.md', title: 'Oslo', layer: 'wiki', line: 1, excerpt: '', score: 1, system: 'memory-forest' }] as never))
-    expect(await screen.findByRole('option', { name: /wiki\/oslo.md/ })).toBeTruthy()
-    expect(screen.queryByText('Searching…')).toBeNull()
-  })
-
   it('searches memory pages and opens the Memory view on the page', async () => {
     await openApp()
     await openPalette()
