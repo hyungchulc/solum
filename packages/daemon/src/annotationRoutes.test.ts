@@ -10,7 +10,7 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
 import {
-  ANNOTATION_PROVENANCE, annotationContext, annotationImagePolicy,
+  ANNOTATION_PROVENANCE, annotationContext, annotationImagePolicy, annotationPrepare,
   type AnnotationContextAnswer, type AnnotationImagePolicyAnswer,
 } from "./annotationRoutes.js";
 
@@ -867,6 +867,356 @@ describe("POST /api/annotations/sent (#520, Slice 4c)", () => {
       expect((await postSent({ ...good, textLength: -1 })).status).toBe(400);
       expect(said).toEqual([]);
       for (const spy of spies) expect(spy).not.toHaveBeenCalled();
+    } finally {
+      for (const spy of spies) spy.mockRestore();
+    }
+  });
+});
+
+describe("annotationPrepare (#520, Slice 5b)", () => {
+  const prepareBody = (over: Record<string, unknown> = {}) => ({
+    annotation: textless(), destination: "cloud", modelSupportsVision: true, userConfirmedCrop: true, ...over,
+  });
+  const summaryOf = (annotation = textless()) => ({
+    textLength: buildAnnotationContext(annotation).characters, includesImage: true, regionAreaRatio: 0.0156,
+  });
+
+  it("prepares a cloud turn with the context, provenance, image decision, crop and numbers-only summary", () => {
+    const annotation = textless({ question: "What does this error mean?" });
+    const expected = buildAnnotationContext(annotation);
+    const answer = annotationPrepare({
+      ctx, asked: true,
+      body: prepareBody({ annotation, imageSize: { width: 1920, height: 1080 }, padding: 0.1, maxEdge: 100, modelId: "claude-sonnet-4.5", providerId: "Anthropic" }),
+    });
+    expect(answer).toEqual({
+      context: expected,
+      provenance: "ocr",
+      imageSend: { allowed: true, reason: "send_crop", summary: summaryOf(annotation) },
+      crop: { cropRect: { x: 216, y: 256, width: 288, height: 163 }, fitSize: { width: 100, height: 57 } },
+      sent: {
+        textLength: expected.characters, includesImage: true, regionAreaRatio: 0.0156, destination: "cloud",
+        modelId: "claude-sonnet-4.5", providerId: "Anthropic",
+      },
+    });
+    expect(Object.keys(answer).sort()).toEqual(["context", "crop", "imageSend", "provenance", "sent"]);
+    expect(answer.context.prompt).toBe(expected.prompt);
+    expect(answer.provenance).toBe(ANNOTATION_PROVENANCE);
+    expect(UNTRUSTED_PROVENANCE_TAGS).toContain(answer.provenance);
+    expect(answer).not.toHaveProperty("annotation");
+  });
+
+  it("leaves crop out without imageSize and whenever the picture is refused, keeping the text-only turn", () => {
+    const noSize = annotationPrepare({ ctx, asked: true, body: prepareBody() });
+    expect(noSize).not.toHaveProperty("crop");
+    expect(noSize.imageSend).toMatchObject({ allowed: true, reason: "send_crop" });
+    expect(noSize.sent).toMatchObject({ includesImage: true, destination: "cloud" });
+
+    const ocr = textless({ text: "Total 42" });
+    const expected = buildAnnotationContext(ocr);
+    const refused = annotationPrepare({ ctx, asked: true, body: prepareBody({ annotation: ocr, imageSize: { width: 1920, height: 1080 }, maxEdge: 100 }) });
+    expect(refused).toEqual({
+      context: expected, provenance: "ocr", imageSend: { allowed: false, reason: "ocr_sufficient" },
+      sent: { textLength: expected.characters, includesImage: false, regionAreaRatio: 0.0156, destination: "cloud" },
+    });
+    expect(refused).not.toHaveProperty("crop");
+    expect(JSON.stringify(refused)).not.toContain("cropRect");
+
+    const blind = annotationPrepare({ ctx, asked: true, body: prepareBody({ modelSupportsVision: false, imageSize: { width: 1920, height: 1080 } }) });
+    expect(blind.imageSend).toEqual({ allowed: false, reason: "vision_unsupported" });
+    expect(blind).not.toHaveProperty("crop");
+    const unconfirmed = annotationPrepare({ ctx, asked: true, body: prepareBody({ destination: "local", userConfirmedCrop: false }) });
+    expect(unconfirmed.imageSend).toEqual({ allowed: false, reason: "confirmation_required" });
+    expect(unconfirmed).not.toHaveProperty("crop");
+  });
+
+  it("reads the privacy flags from the workspace settings and never from the body", () => {
+    // The body says every gate is off; the workspace says homeLocalOnly is on, so the cloud picture is held back.
+    updateSettings(ctx.db, { privacy: { homeLocalOnly: true } });
+    const lying = annotationPrepare({
+      ctx, asked: true,
+      body: prepareBody({
+        homeLocalOnly: false, privateMode: false, privateLocalOnly: false, offline: false,
+        imageSize: { width: 1920, height: 1080 }, maxEdge: 100,
+      }),
+    });
+    expect(lying.imageSend).toEqual({ allowed: false, reason: "local_only_policy" });
+    expect(lying).not.toHaveProperty("crop");
+    expect(lying.sent).toMatchObject({ includesImage: false, destination: "cloud" });
+    // On this computer the same turn is allowed.
+    expect(annotationPrepare({ ctx, asked: true, body: prepareBody({ destination: "local" }) }).imageSend)
+      .toMatchObject({ allowed: true, reason: "send_crop" });
+
+    // private mode with privateLocalOnly from the workspace blocks the cloud too, whatever the body says.
+    updateSettings(ctx.db, { privacy: { homeLocalOnly: false, privateMode: true, privateLocalOnly: true } });
+    const privateCloud = annotationPrepare({
+      ctx, asked: true, body: prepareBody({ privateMode: false, privateLocalOnly: false, imageSize: { width: 1920, height: 1080 } }),
+    });
+    expect(privateCloud.imageSend).toEqual({ allowed: false, reason: "local_only_policy" });
+    expect(privateCloud).not.toHaveProperty("crop");
+    expect(annotationPrepare({ ctx, asked: true, body: prepareBody({ destination: "local" }) }).imageSend)
+      .toMatchObject({ allowed: true, reason: "send_crop" });
+
+    // With the workspace flags off, the same flags sent as true in the body do not block anything.
+    updateSettings(ctx.db, { privacy: { privateMode: false, privateLocalOnly: false } });
+    const honest = annotationPrepare({ ctx, asked: true, body: prepareBody({ homeLocalOnly: true, privateMode: true, privateLocalOnly: true }) });
+    expect(honest.imageSend).toMatchObject({ allowed: true, reason: "send_crop" });
+  });
+
+  it("reads offline from this computer's network state and not from the body", () => {
+    noNetwork = true;
+    try {
+      const refused = annotationPrepare({
+        ctx, asked: true,
+        body: prepareBody({ offline: false, imageSize: { width: 1920, height: 1080 }, maxEdge: 100 }),
+      });
+      expect(refused.imageSend).toEqual({ allowed: false, reason: "offline" });
+      expect(refused).not.toHaveProperty("crop");
+      expect(refused.sent).toMatchObject({ includesImage: false, destination: "cloud" });
+      expect(annotationPrepare({ ctx, asked: true, body: prepareBody({ destination: "local", offline: false }) }).imageSend)
+        .toMatchObject({ allowed: true, reason: "send_crop" });
+      // The local-only policy is reported before offline.
+      updateSettings(ctx.db, { privacy: { homeLocalOnly: true } });
+      expect(annotationPrepare({ ctx, asked: true, body: prepareBody({ offline: false }) }).imageSend)
+        .toEqual({ allowed: false, reason: "local_only_policy" });
+    } finally {
+      noNetwork = false;
+    }
+  });
+
+  it("needs the header X-Solum-Request: 1 before anything is read", () => {
+    expect(() => annotationPrepare({ ctx, asked: false, body: prepareBody() })).toThrow(/X-Solum-Request: 1/);
+    for (const body of [prepareBody(), {}, { annotation: textless(), destination: "SECRET-DEST" }]) {
+      let thrown: unknown;
+      try { annotationPrepare({ ctx, asked: false, body }); } catch (error) { thrown = error; }
+      expect((thrown as { status?: number }).status).toBe(403);
+      expect((thrown as Error).message).not.toContain("SECRET");
+    }
+  });
+
+  it("refuses a bad annotation, destination, flag, crop input or ID naming only the field and bound", () => {
+    const cases: [string, Record<string, unknown>, RegExp][] = [
+      ["annotation not an object", prepareBody({ annotation: "SECRET-ANN" }), /must be an object/],
+      ["version 2", prepareBody({ annotation: { ...textless(), version: 2 } }), /version 1/],
+      ["region past the frame", prepareBody({ annotation: { ...textless(), region: { x: 1.5, y: 0, width: 0.1, height: 0.1 } } }), /region\.x/],
+      ["too much OCR text", prepareBody({ annotation: { ...textless(), text: `SECRET-T ${"t".repeat(ANNOTATION_LIMITS.text + 1)}` } }), /text must be at most 6000 characters/],
+      ["missing destination", prepareBody({ destination: undefined }), /destination is required/],
+      ["unknown destination", prepareBody({ destination: "SECRET-DEST" }), /destination must be one of: local, cloud/],
+      ["missing modelSupportsVision", prepareBody({ modelSupportsVision: undefined }), /modelSupportsVision is required/],
+      ["non-boolean modelSupportsVision", prepareBody({ modelSupportsVision: "SECRET-VISION" }), /modelSupportsVision must be a boolean/],
+      ["missing userConfirmedCrop", prepareBody({ userConfirmedCrop: undefined }), /userConfirmedCrop is required/],
+      ["non-boolean userConfirmedCrop", prepareBody({ userConfirmedCrop: 1 }), /userConfirmedCrop must be a boolean/],
+      ["imageSize string", prepareBody({ imageSize: "SECRET-IMAGE" }), /imageSize must be an object/],
+      ["imageSize width 0", prepareBody({ imageSize: { width: 0, height: 10 } }), /imageSize\.width/],
+      ["imageSize height string", prepareBody({ imageSize: { width: 10, height: "SECRET-H" } }), /imageSize\.height/],
+      ["padding over 1", prepareBody({ padding: 1.5 }), /padding must be a number from 0 to 1/],
+      ["maxEdge 0", prepareBody({ maxEdge: 0 }), /maxEdge must be a positive whole number/],
+      ["empty modelId", prepareBody({ modelId: "  " }), /modelId must be a non-empty text/],
+      ["long providerId", prepareBody({ providerId: "SECRET" + "p".repeat(200) }), /providerId must be at most 200 characters/],
+      ["modelId with a newline", prepareBody({ modelId: "SECRET\nID" }), /modelId must not have control characters/],
+    ];
+    for (const [name, body, expected] of cases) {
+      let thrown: unknown;
+      try { annotationPrepare({ ctx, asked: true, body }); } catch (error) { thrown = error; }
+      expect(thrown, name).toBeInstanceOf(Error);
+      const message = (thrown as Error).message;
+      expect(message, name).toMatch(expected);
+      expect(message, name).not.toContain("SECRET");
+    }
+    expect(() => annotationPrepare({ ctx, asked: true, body: {} })).toThrow(/annotation is required/);
+    expect(() => annotationPrepare({ ctx, asked: true, body: { annotation: null } })).toThrow(/must be an object/);
+    // The crop inputs, destination and flags are checked even when no imageSize comes along.
+    expect(() => annotationPrepare({ ctx, asked: true, body: prepareBody({ padding: 2 }) })).toThrow(/padding/);
+    expect(() => annotationPrepare({ ctx, asked: true, body: prepareBody({ maxEdge: 0 }) })).toThrow(/maxEdge/);
+  });
+});
+
+describe("POST /api/annotations/prepare (#520, Slice 5b)", () => {
+  /** Sends a body as it is, with or without the header that a crossing-site page cannot add. */
+  const postPrepare = async (body: unknown, { asked = true, header = "1" }: { asked?: boolean; header?: string } = {}): Promise<Http> => {
+    const response = await fetch(`http://127.0.0.1:${ctx.port}/api/annotations/prepare`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Solum-Workspace": ctx.workspaceKey, ...(asked && { "X-Solum-Request": header }) },
+      body: typeof body === "string" ? body : JSON.stringify(body),
+    });
+    const text = await response.text();
+    return { status: response.status, data: text ? JSON.parse(text) : undefined, allow: response.headers.get("allow") };
+  };
+  const good = (over: Record<string, unknown> = {}) => ({
+    annotation: textless(), destination: "cloud", modelSupportsVision: true, userConfirmedCrop: true, ...over,
+  });
+
+  it("serves the prepared turn: context, provenance, imageSend, crop and sent, and nothing else", async () => {
+    const annotation = textless({ question: "What is this?" });
+    const expected = buildAnnotationContext(annotation);
+    const { status, data } = await postPrepare(good({
+      annotation, imageSize: { width: 1920, height: 1080 }, padding: 0.1, maxEdge: 100,
+      modelId: "claude-sonnet-4.5", providerId: "Anthropic",
+    }));
+    expect(status, JSON.stringify(data)).toBe(200);
+    expect(data).toEqual({
+      context: expected,
+      provenance: "ocr",
+      imageSend: { allowed: true, reason: "send_crop", summary: { textLength: expected.characters, includesImage: true, regionAreaRatio: 0.0156 } },
+      crop: { cropRect: { x: 216, y: 256, width: 288, height: 163 }, fitSize: { width: 100, height: 57 } },
+      sent: {
+        textLength: expected.characters, includesImage: true, regionAreaRatio: 0.0156, destination: "cloud",
+        modelId: "claude-sonnet-4.5", providerId: "Anthropic",
+      },
+    });
+    expect(Object.keys(data).sort()).toEqual(["context", "crop", "imageSend", "provenance", "sent"]);
+    expect(data.context.prompt).toBe(expected.prompt);
+    expect(data.context.question).toBe("What is this?");
+    expect(data.crop.cropRect).toEqual({ x: 216, y: 256, width: 288, height: 163 });
+  });
+
+  it("leaves crop out when no imageSize is given or the picture is refused, and applies the vision and confirmation gates", async () => {
+    const plain = await postPrepare(good());
+    expect(plain.status).toBe(200);
+    expect(plain.data).not.toHaveProperty("crop");
+    expect(plain.data.imageSend).toMatchObject({ allowed: true, reason: "send_crop" });
+
+    const ocr = await postPrepare(good({ annotation: textless({ text: "Total 42" }), imageSize: { width: 1920, height: 1080 }, maxEdge: 100 }));
+    expect(ocr.status).toBe(200);
+    expect(ocr.data.imageSend).toEqual({ allowed: false, reason: "ocr_sufficient" });
+    expect(ocr.data).not.toHaveProperty("crop");
+    expect(ocr.data.sent).toMatchObject({ includesImage: false });
+
+    expect((await postPrepare(good({ modelSupportsVision: false }))).data.imageSend).toEqual({ allowed: false, reason: "vision_unsupported" });
+    expect((await postPrepare(good({ userConfirmedCrop: false }))).data.imageSend).toEqual({ allowed: false, reason: "confirmation_required" });
+  });
+
+  it("enforces the workspace privacy settings even when the body says they are off, and the body cannot block a turn either", async () => {
+    updateSettings(ctx.db, { privacy: { homeLocalOnly: true } });
+    const lying = await postPrepare(good({
+      homeLocalOnly: false, privateMode: false, privateLocalOnly: false, offline: false,
+      imageSize: { width: 1920, height: 1080 }, maxEdge: 100,
+    }));
+    expect(lying.status).toBe(200);
+    expect(lying.data.imageSend).toEqual({ allowed: false, reason: "local_only_policy" });
+    expect(lying.data).not.toHaveProperty("crop");
+    expect(lying.data.sent).toMatchObject({ includesImage: false, destination: "cloud" });
+    const local = await postPrepare(good({ destination: "local", imageSize: { width: 1920, height: 1080 }, maxEdge: 100 }));
+    expect(local.data.imageSend).toMatchObject({ allowed: true, reason: "send_crop" });
+    expect(local.data.crop?.cropRect).toEqual({ x: 240, y: 270, width: 240, height: 135 });
+
+    updateSettings(ctx.db, { privacy: { homeLocalOnly: false, privateMode: true, privateLocalOnly: true } });
+    const privateCloud = await postPrepare(good({ privateMode: false, privateLocalOnly: false, imageSize: { width: 1920, height: 1080 } }));
+    expect(privateCloud.data.imageSend).toEqual({ allowed: false, reason: "local_only_policy" });
+    expect(privateCloud.data).not.toHaveProperty("crop");
+    expect((await postPrepare(good({ destination: "local" }))).data.imageSend).toMatchObject({ allowed: true, reason: "send_crop" });
+
+    updateSettings(ctx.db, { privacy: { privateMode: false, privateLocalOnly: false } });
+    const honest = await postPrepare(good({ homeLocalOnly: true, privateMode: true, privateLocalOnly: true }));
+    expect(honest.data.imageSend).toMatchObject({ allowed: true, reason: "send_crop" });
+  });
+
+  it("refuses a cloud turn while this computer has no network address, whatever the body says", async () => {
+    noNetwork = true;
+    try {
+      const refused = await postPrepare(good({ offline: false, imageSize: { width: 1920, height: 1080 }, maxEdge: 100 }));
+      expect(refused.status).toBe(200);
+      expect(refused.data.imageSend).toEqual({ allowed: false, reason: "offline" });
+      expect(refused.data).not.toHaveProperty("crop");
+      const local = await postPrepare(good({ destination: "local", offline: true }));
+      expect(local.data.imageSend).toMatchObject({ allowed: true, reason: "send_crop" });
+      updateSettings(ctx.db, { privacy: { homeLocalOnly: true } });
+      expect((await postPrepare(good({ offline: false }))).data.imageSend).toEqual({ allowed: false, reason: "local_only_policy" });
+    } finally {
+      noNetwork = false;
+    }
+  });
+
+  it("needs the header X-Solum-Request: 1 and answers 403 without it", async () => {
+    const body = good({ imageSize: { width: 1920, height: 1080 } });
+    const { status, data } = await postPrepare(body, { asked: false });
+    expect(status).toBe(403);
+    expect(data.error).toMatch(/X-Solum-Request: 1/);
+    for (const header of ["0", "true", "yes", ""]) {
+      expect((await postPrepare(body, { header })).status, `header ${JSON.stringify(header)}`).toBe(403);
+    }
+    // The header is checked before the body: a body that would be a 400 is still a 403 without it.
+    const refusedBeforeRead = await postPrepare(good({ destination: "SECRET-DEST" }), { asked: false });
+    expect(refusedBeforeRead.status).toBe(403);
+    expect(JSON.stringify(refusedBeforeRead.data)).not.toContain("SECRET");
+  });
+
+  it("refuses a bad body with 400, names only the field and its bound, echoes no value, and writes nothing", async () => {
+    const cases: [string, Record<string, unknown>, RegExp][] = [
+      ["annotation not an object", good({ annotation: "SECRET-ANN" }), /must be an object/],
+      ["annotation version 2", good({ annotation: { ...textless(), version: 2 } }), /version 1/],
+      ["missing destination", good({ destination: undefined }), /destination is required/],
+      ["unknown destination", good({ destination: "SECRET-DEST" }), /destination must be one of: local, cloud/],
+      ["missing modelSupportsVision", good({ modelSupportsVision: undefined }), /modelSupportsVision is required/],
+      ["non-boolean modelSupportsVision", good({ modelSupportsVision: "SECRET-VISION" }), /modelSupportsVision must be a boolean/],
+      ["missing userConfirmedCrop", good({ userConfirmedCrop: undefined }), /userConfirmedCrop is required/],
+      ["non-boolean userConfirmedCrop", good({ userConfirmedCrop: 1 }), /userConfirmedCrop must be a boolean/],
+      ["imageSize string", good({ imageSize: "SECRET-IMAGE" }), /imageSize must be an object/],
+      ["imageSize width 0", good({ imageSize: { width: 0, height: 10 } }), /imageSize\.width/],
+      ["padding over 1", good({ padding: 1.5 }), /padding must be a number from 0 to 1/],
+      ["maxEdge 0", good({ maxEdge: 0 }), /maxEdge must be a positive whole number/],
+      ["empty modelId", good({ modelId: "  " }), /modelId must be a non-empty text/],
+      ["long providerId", good({ providerId: "SECRET" + "p".repeat(200) }), /providerId must be at most 200 characters/],
+    ];
+    for (const [name, body, expected] of cases) {
+      const { status, data } = await postPrepare(body);
+      expect(status, name).toBe(400);
+      expect(data.error, name).toMatch(expected);
+      expect(data.error, name).not.toContain("SECRET");
+      expect(JSON.stringify(data), name).not.toContain("SECRET");
+    }
+    expect(await postPrepare({})).toMatchObject({ status: 400, data: { error: "annotation is required." } });
+    expect(await postPrepare("{}")).toMatchObject({ status: 400, data: { error: "annotation is required." } });
+    expect(await postPrepare("[]")).toMatchObject({ status: 400, data: { error: "Request body must be a JSON object." } });
+    expect(await postPrepare("{")).toMatchObject({ status: 400, data: { error: "Request body is not valid JSON." } });
+    expect(await sendTo("/api/annotations/prepare", "GET")).toMatchObject({ status: 405, allow: "POST" });
+    expect(ctx.db.sqlite.prepare("SELECT * FROM sent_requests").all()).toEqual([]);
+  });
+
+  it("ignores extra fields and prototype keys, logs nothing, and stores nothing in the database", async () => {
+    const said: string[] = [];
+    const spies = (["log", "error", "warn", "info", "debug"] as const).map((name) => vi.spyOn(console, name).mockImplementation((...all: unknown[]) => { said.push(all.join(" ")); }));
+    try {
+      const files = await readdir(workspaceDir, { recursive: true });
+      const before = {
+        audit: ctx.db.listAudit({ limit: 100 }), records: ctx.db.listRecords(), attachments: ctx.db.listAttachments(),
+        tables: ctx.db.sqlite.prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name").all(),
+        sent: ctx.db.sqlite.prepare("SELECT * FROM sent_requests").all(),
+      };
+      const secret = "SECRET-OCR-7f3a9c", ask = "SECRET-QUESTION-91b2e4";
+      const annotation = textless({ text: secret, question: ask });
+      const raw = `{"annotation":${JSON.stringify({ ...annotation, extra: 1, answer: "SECRET-ANSWER" }).replace(/^\{/, '{"__proto__":{"polluted":true},')},`
+        + `"destination":"cloud","modelSupportsVision":true,"userConfirmedCrop":true,"imageSize":{"width":1920,"height":1080},`
+        + `"privateMode":false,"homeLocalOnly":false,"privateLocalOnly":false,"offline":false,`
+        + `"question":"SECRET-TOP-QUESTION","ocrText":"SECRET-OCR-2","title":"SECRET-TITLE",`
+        + `"imageBase64":"SECRET-IMAGE-BYTES","bytes":[137,80,78,71],"coordinates":[12,34],"__proto__":{"polluted":true}}`;
+      const { status, data } = await postPrepare(raw);
+      expect(status, JSON.stringify(data)).toBe(200);
+      // OCR text was read on device, so the picture is refused: text context back, numbers only otherwise, no crop.
+      expect(data.imageSend).toEqual({ allowed: false, reason: "ocr_sufficient" });
+      expect(Object.keys(data).sort()).toEqual(["context", "imageSend", "provenance", "sent"]);
+      expect(data).not.toHaveProperty("crop");
+      // The words go back to the caller inside the context only, and nowhere in the decision, summary or extras.
+      expect(data.context.prompt).toContain(secret);
+      expect(data.context.prompt).toContain(ask);
+      for (const unknown of ["SECRET-OCR-2", "SECRET-TITLE", "SECRET-TOP-QUESTION", "SECRET-IMAGE-BYTES", "SECRET-ANSWER", "polluted"]) {
+        expect(JSON.stringify(data), unknown).not.toContain(unknown);
+      }
+      expect(({} as Record<string, unknown>).polluted).toBeUndefined();
+
+      // The allowed turn returns the context to the caller, and a refused one is no louder.
+      const allowed = await postPrepare(good({ imageSize: { width: 1920, height: 1080 }, maxEdge: 100 }));
+      expect(allowed.status, JSON.stringify(allowed.data)).toBe(200);
+      expect(allowed.data.crop.cropRect).toEqual({ x: 240, y: 270, width: 240, height: 135 });
+      expect((await postPrepare(good({ annotation: { ...textless(), version: 2 } }))).status).toBe(400);
+
+      expect(said).toEqual([]);
+      for (const spy of spies) expect(spy).not.toHaveBeenCalled();
+      expect(ctx.db.listAudit({ limit: 100 })).toEqual(before.audit);
+      expect(ctx.db.listRecords()).toEqual(before.records);
+      expect(ctx.db.listAttachments()).toEqual(before.attachments);
+      expect(ctx.db.sqlite.prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name").all()).toEqual(before.tables);
+      expect(ctx.db.sqlite.prepare("SELECT * FROM sent_requests").all()).toEqual(before.sent);
+      expect(await readdir(workspaceDir, { recursive: true })).toEqual(files);
     } finally {
       for (const spy of spies) spy.mockRestore();
     }
