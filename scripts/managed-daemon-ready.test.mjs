@@ -4,6 +4,7 @@ import { randomBytes, createHash } from 'node:crypto';
 import { once } from 'node:events';
 import { mkdir, mkdtemp, lstat, rm } from 'node:fs/promises';
 import { createServer } from 'node:net';
+import { request } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -13,6 +14,12 @@ import { setTimeout as sleep } from 'node:timers/promises';
 const entry = fileURLToPath(new URL('../packages/daemon/dist/server.js', import.meta.url));
 const marker = 'SOLUM_MANAGED_READY ';
 const nonce = () => randomBytes(32).toString('hex');
+const httpToken = challenge => createHash('sha256').update('solum-managed-http-v1\0').update(challenge, 'ascii').digest('hex');
+const tokenHeader = 'X-Solum-Managed-Token';
+const rawStatus = (port, headers) => new Promise((resolve, reject) => {
+  const req = request({ host: '127.0.0.1', port, path: '/health', headers: ['Host', '127.0.0.1:' + port, ...headers], agent: false }, res => { res.resume(); res.on('end', () => resolve(res.statusCode)); });
+  req.on('error', reject); req.end();
+});
 
 async function reserve() {
   const listener = createServer();
@@ -83,12 +90,40 @@ test('managed launch emits one challenge-bound receipt only after its workspace 
     const expected = createHash('sha256').update(value).digest('hex');
     assert.deepEqual(daemon.receipts(), [{ version: 1, digest: expected, pid: daemon.child.pid, port }]);
     assert.ok(!daemon.logs().includes(value), 'raw challenge must not appear in logs');
-    const res = await fetch('http://127.0.0.1:' + port + '/health', { signal: AbortSignal.timeout(2_000) });
+    const base = 'http://127.0.0.1:' + port, token = httpToken(value);
+    const call = (path, options = {}) => fetch(base + path, { signal: AbortSignal.timeout(2_000), ...options, headers: { Connection: 'close', ...options.headers } });
+    // Public readiness digest and private raw challenge are different from the scoped HTTP credential.
+    for (const wrong of [undefined, expected, value, nonce(), token.toUpperCase()]) {
+      const response = await call('/health', { headers: wrong === undefined ? {} : { [tokenHeader]: wrong } });
+      assert.equal(response.status, 401);
+      assert.deepEqual(await response.json(), { error: 'Managed daemon authentication required.' });
+    }
+    assert.equal(await rawStatus(port, [tokenHeader, token, tokenHeader, token]), 401, 'duplicate credentials refused');
+    // Every route, method and media path is gated before parsing a body or dispatching to a handler.
+    for (const [path, method] of [['/api/bootstrap','GET'], ['/mcp','POST'], ['/api/records','POST'], ['/api/attachments/fixture/audio','GET'], ['/api/attachments/fixture/image','GET'], ['/health','OPTIONS'], ['/never-exists','GET']]) {
+      const response = await call(path, { method, ...(method === 'POST' && { body: 'not JSON' }) });
+      assert.equal(response.status, 401, path);
+    }
+    assert.equal((await call('/health', { headers: { [tokenHeader]: token, Origin: 'https://fixture.invalid' } })).status, 403);
+    assert.equal((await call('/health', { headers: { [tokenHeader]: token, 'Sec-Fetch-Site': 'cross-site' } })).status, 403);
+    assert.equal((await call('/health?token=' + token)).status, 401, 'URL cannot be used as credential');
+    const res = await call('/health', { headers: { [tokenHeader]: token } });
     assert.equal(res.status, 200);
     assert.equal((await res.json()).ok, true);
+    assert.equal((await call('/api/bootstrap', { headers: { [tokenHeader]: token } })).status, 200);
+    // Real local synthetic WAV attachment; both regular and failed/range-bearing media requests require the header.
+    const wav = Buffer.alloc(44); wav.write('RIFF', 0); wav.writeUInt32LE(36, 4); wav.write('WAVEfmt ', 8); wav.writeUInt32LE(16, 16);
+    wav.writeUInt16LE(1, 20); wav.writeUInt16LE(1, 22); wav.writeUInt32LE(8000, 24); wav.writeUInt32LE(16000, 28); wav.writeUInt16LE(2, 32); wav.writeUInt16LE(16, 34); wav.write('data', 36);
+    const upload = await call('/api/upload', { method: 'POST', headers: { [tokenHeader]: token, 'Content-Type': 'application/json' }, body: JSON.stringify({ name: 'fixture.wav', mimeType: 'audio/wav', contentBase64: wav.toString('base64') }) });
+    assert.equal(upload.status, 200); const { attachment } = await upload.json();
+    const mediaPath = '/api/attachments/' + attachment.id + '/audio';
+    assert.equal((await call(mediaPath, { headers: { Range: 'bytes=0-7' } })).status, 401);
+    const media = await call(mediaPath, { headers: { [tokenHeader]: token } });
+    assert.equal(media.status, 200); assert.deepEqual(Buffer.from(await media.arrayBuffer()), wav);
+    assert.ok(!daemon.logs().includes(value) && !daemon.logs().includes(token), 'raw and derived credentials must not appear in logs');
     assert.deepEqual(await daemon.stop(), [0, null]);
     assert.equal(daemon.receipts().length, 1);
-  } finally { await daemon.stop(); }
+  } catch (error) { console.error(daemon.logs().split(value).join('[challenge]').split(httpToken(value)).join('[token]')); throw error; } finally { await daemon.stop(); }
 }));
 
 test('malformed, non-ASCII and oversized challenge frames fail before touching the workspace', { timeout: 20_000 }, async () => withRoot(async (workspace, home) => {
@@ -145,11 +180,28 @@ test('valid managed challenge does not adopt an occupied port or create a worksp
 }));
 
 test('ordinary CLI startup does not wait for or echo stdin', { timeout: 20_000 }, async () => withRoot(async (workspace, home) => {
-  const daemon = launch(workspace, home, await freePort(), false);
+  const port = await freePort(), daemon = launch(workspace, home, port, false);
   try {
     // Leave stdin open throughout startup; managed mode was not enabled.
     await daemon.ready();
     assert.equal(daemon.receipts().length, 0);
+    const manual = await fetch('http://127.0.0.1:' + port + '/health', { signal: AbortSignal.timeout(2_000) });
+    assert.equal(manual.status, 200, 'manual mode retains existing local HTTP workflow');
     assert.deepEqual(await daemon.stop(), [0, null]);
   } finally { await daemon.stop(); }
+}));
+
+
+test('a previous managed capability is not accepted by a later launch on the same port', { timeout: 25_000 }, async () => withRoot(async (workspace, home) => {
+  const port = await freePort(), oldChallenge = nonce(), nextChallenge = nonce(), first = launch(workspace, home, port);
+  try { first.child.stdin.end(oldChallenge + '\n'); await first.ready(); assert.deepEqual(await first.stop(), [0, null]); }
+  finally { await first.stop(); }
+  const second = launch(workspace, home, port);
+  try {
+    second.child.stdin.end(nextChallenge + '\n'); await second.ready();
+    const get = token => fetch('http://127.0.0.1:' + port + '/health', { headers: { Connection: 'close', [tokenHeader]: token }, signal: AbortSignal.timeout(2_000) });
+    assert.equal((await get(httpToken(oldChallenge))).status, 401);
+    assert.equal((await get(httpToken(nextChallenge))).status, 200);
+    assert.deepEqual(await second.stop(), [0, null]);
+  } finally { await second.stop(); }
 }));

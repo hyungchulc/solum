@@ -1,10 +1,49 @@
-import { createHash } from "node:crypto";
+import { createHash, timingSafeEqual } from "node:crypto";
 import { fstatSync, writeSync } from "node:fs";
 import { addAbortSignal } from "node:stream";
+import type { IncomingMessage, ServerResponse } from "node:http";
 
 const challengeLength = 65; // 32 random bytes, encoded as lowercase hex + LF.
 const timeoutMs = 5_000;
 const marker = "SOLUM_MANAGED_READY ";
+export const MANAGED_HTTP_HEADER = "x-solum-managed-token";
+// The readiness receipt is public; this separate domain derives an HTTP capability only from the private frame.
+const httpDomain = "solum-managed-http-v1\0";
+const tokenPattern = /^[0-9a-f]{64}$/;
+export type ManagedHttpVerifier = (token: string) => boolean;
+export interface ManagedLaunch { digest: string; verifyHttpToken: ManagedHttpVerifier }
+
+/** The token is never persisted, logged, returned from an endpoint or put in a URL. Keep only its verifier in memory. */
+function managedHttpVerifier(challenge: Buffer): ManagedHttpVerifier {
+  const derived = createHash("sha256").update(httpDomain).update(challenge).digest("hex");
+  const expected = createHash("sha256").update(derived, "ascii").digest();
+  return (token) => tokenPattern.test(token) && timingSafeEqual(expected, createHash("sha256").update(token, "ascii").digest());
+}
+
+/** A managed request must carry exactly one header. Do not pass the capability to any route, MCP handler or error. */
+export function allowManagedHttp(req: IncomingMessage, res: ServerResponse, verify?: ManagedHttpVerifier): boolean {
+  if (!verify) return true;
+  const values: string[] = [];
+  for (let i = 0; i < req.rawHeaders.length; i += 2) {
+    if (req.rawHeaders[i]?.toLowerCase() === MANAGED_HTTP_HEADER) values.push(req.rawHeaders[i + 1] ?? "");
+  }
+  if (values.length !== 1 || !verify(values[0]!)) {
+    // Refuse without reading the body or revealing any route or workspace detail.
+    res.writeHead(401, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", "Connection": "close" });
+    res.end('{"error":"Managed daemon authentication required."}');
+    return false;
+  }
+  // Materialize both lazily parsed views before touching rawHeaders: Node uses the original header count to build them.
+  const headers = req.headers, distinct = req.headersDistinct;
+  delete headers[MANAGED_HTTP_HEADER];
+  delete distinct[MANAGED_HTTP_HEADER];
+  // Keep the original array length for Node's parser bookkeeping while removing the capability and its name.
+  for (let i = 0; i < req.rawHeaders.length; i += 2) if (req.rawHeaders[i]?.toLowerCase() === MANAGED_HTTP_HEADER) {
+    req.rawHeaders[i] = "X-Solum-Managed-Redacted";
+    req.rawHeaders[i + 1] = "";
+  }
+  return true;
+}
 
 function isPipe(fd: number): boolean {
   try {
@@ -22,7 +61,7 @@ function isPipe(fd: number): boolean {
  * and closes the write end. Complete the bounded handshake before opening a
  * listener or touching the workspace. Ordinary CLI starts ignore stdin.
  */
-export async function readManagedLaunch(): Promise<string | undefined> {
+export async function readManagedLaunch(): Promise<ManagedLaunch | undefined> {
   const managed = process.env.SOLUM_MANAGED_LAUNCH;
   if (managed === undefined) return undefined;
   if (managed !== "1" || !isPipe(0) || !isPipe(1)) {
@@ -47,7 +86,8 @@ export async function readManagedLaunch(): Promise<string | undefined> {
     if (used !== frame.length || !/^[0-9a-f]{64}\n$/.test(text)) {
       throw new Error("Invalid launch frame.");
     }
-    return createHash("sha256").update(frame.subarray(0, 64)).digest("hex");
+    const challenge = frame.subarray(0, 64);
+    return { digest: createHash("sha256").update(challenge).digest("hex"), verifyHttpToken: managedHttpVerifier(challenge) };
   } catch {
     throw new Error("Managed daemon launch challenge is missing, invalid, or timed out.");
   } finally {

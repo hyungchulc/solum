@@ -145,10 +145,24 @@ startup wait. It must not claim a daemon based on a log message or a
 successful `/health` response alone. Failed launch, missing receipt, exited
 child or inconsistent metadata is not readiness; terminate only the child
 the launcher owns. This receipt attributes startup to that process, not
-to another listener. It is not a credential for HTTP/MCP requests, does
-not authenticate those requests, and does not supervise the child if the
-launcher later exits. The native lifecycle and authentication decisions
-remain separate work.
+to another listener. The receipt digest is public and is **not** an HTTP
+credential. Managed HTTP instead requires exactly one `X-Solum-Managed-Token`
+header on every main daemon request (including health, bootstrap, MCP and
+media). Its lowercase hex value is SHA-256 of the ASCII bytes
+`solum-managed-http-v1` followed by one NUL byte and the exact 64 ASCII hex
+challenge characters (no LF). The daemon keeps only a verifier in memory;
+launchers must keep the derived credential in trusted native memory and use
+it only on requests to the verified owned endpoint. Never put it in a URL,
+webview JavaScript, local storage, logs or the receipt. An authenticated
+request still passes the existing Host/Origin checks and route-specific
+workspace and user-action guards. No anonymous media or preflight exception
+is provided: a future trusted native IPC/proxy must authenticate media too.
+Manual daemon and browser development launches retain their existing local
+HTTP workflow. The separate opt-in inbox listener retains its own scoped
+agent token protocol, not this app capability.
+
+The receipt does not supervise the child if the launcher later exits. Native
+lifecycle and authenticated IPC/proxy integration remain separate work.
 
 This is **not** a self-contained macOS app or distribution build. It does not
 bundle Node itself, add a Tauri resource mapping, start/stop a sidecar in the
