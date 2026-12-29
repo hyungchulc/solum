@@ -4,6 +4,7 @@ import { basename, join, resolve } from "node:path";
 import type {
   MemoryAdapter, MemoryAdapterStatus, MemoryLayer, MemorySearchHit, MemoryTimelineEntry,
 } from "../types.js";
+import { validatePath } from "./memoryForest.js";
 import { isDay, Newest } from "./newest.js";
 import { told } from "../texts.js";
 
@@ -180,6 +181,8 @@ export class AgentForestAdapter implements MemoryAdapter {
   }
 
   async read(path: string, lineStart?: number, lineEnd?: number) {
+    // A layer at the start is not enough: "04 stm/../../x.md" would leave the forest.
+    validatePath(path);
     if (!layerOf(path)) throw new Error("Invalid memory page path");
     const { results } = await this.ask(["read"], path);
     // Other results are rules the forest attaches to the page.

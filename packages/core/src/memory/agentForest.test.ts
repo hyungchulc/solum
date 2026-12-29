@@ -167,6 +167,17 @@ describe("connecting an Agent Memory Forest", () => {
     await expect(hub.read("06 istm/kiln-bot/2042-05-14.jsonl")).rejects.toThrow(/Invalid memory page/);
   });
 
+  it("refuses to read a path that could leave the forest, even when a layer names its first folder", async () => {
+    await connect();
+    const before = run.mock.calls.length;
+    for (const path of ["04 stm/../../outside.md", "04 stm/./page.md", "04 stm/page.md/..", "04 stm\\..\\page.md", "04 stm/page.md "]) {
+      await expect(hub.read(path), path).rejects.toThrow(/Invalid relative memory path/);
+    }
+    expect(run.mock.calls).toHaveLength(before);
+    // A section marker on a page inside the forest still reads.
+    expect((await hub.read("04 stm/studio/kiln/settings.md#Limits")).content).toContain("Glaze loads");
+  });
+
   it("dates each timeline line by itself, not by when it was superseded", async () => {
     await connect();
     expect((await hub.timeline()).map(({ date, layer }) => [date, layer])).toEqual([
