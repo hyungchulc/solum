@@ -31,6 +31,7 @@ let stopScheduler = async () => {};
 let stopChannels = async () => {};
 let stopChatQueue = async () => {};
 let stopSetupWatch = async () => {};
+let stopSync = async () => {};
 let stopping = false;
 let ready = false;
 let shuttingDown = false;
@@ -59,7 +60,7 @@ function shutdown() {
   managed?.captureWriter?.close(); // revoke before any database shutdown
   // Stop accepting/writing new work. Keep the lease until existing work is
   // drained and the database is closed; a crash releases it automatically.
-  const stopped = Promise.all([stopScheduler(), stopChannels(), stopChatQueue(), ctx?.repriseImport.close(), ctx?.dataExport.close(), ctx?.mcpServers.close(), ctx?.inboxServer.close(), ctx?.nativeCaptureRuntime?.close(),ctx?.nativeSpeech?.close(), ctx?.taskLifecycle?.close()]);
+  const stopped = Promise.all([stopSetupWatch(), stopScheduler(), stopChannels(), stopChatQueue(), stopSync(), ctx?.repriseImport.close(), ctx?.dataExport.close(), ctx?.mcpServers.close(), ctx?.inboxServer.close(), ctx?.nativeCaptureRuntime?.close(),ctx?.nativeSpeech?.close(), ctx?.taskLifecycle?.close()]);
   const deadline = setTimeout(() => exitDaemon(1), 3000);
   deadline.unref();
   server.close(async () => {
@@ -131,6 +132,7 @@ try {
         });
         stopChannels=startChannels(live.channels,{mayRun:()=>!managed||managedSetupReady(live.db)});
         if(!managed)stopChatQueue=startChatQueue(live.chatQueue);
+        // Device sync remains disabled in the grouped product; no background timer is installed.
         void live.inboxServer.start();
       };
       if(managed)stopSetupWatch=afterManagedSetup(()=>managedSetupReady(live.db),start);

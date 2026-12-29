@@ -9,7 +9,7 @@ import type { SentPlace } from "./sentLog.js";
 import { namedChoice, providerOfChoice, providerCatalog, verifyMetadataChoice } from "./namedChoices.js";
 import { parseOllamaTags } from "./ollamaInventory.js";
 import {findExecutable,catalogIdentity,type CatalogIdentity} from "./catalogProcess.js";
-import {cachedGrok,grokIdentity,probeGrok,listedGrokModels,type GrokIdentity,type GrokEvidence} from "./grokCompatibility.js";
+import {cachedGrok,grokIdentity,probeGrok,type GrokIdentity} from "./grokCompatibility.js";
 export {GROK_COMPATIBILITY_TTL_MS} from "./grokCompatibility.js";
 export {findExecutable};
 
@@ -416,11 +416,12 @@ export interface AskOptions extends Omit<CallOptions, "check"> {
 const LOOPBACK = "127.0.0.1";
 const direct = (env: NodeJS.ProcessEnv) => Object.fromEntries(["NO_PROXY", "no_proxy"].map((name) => [name, [env[name] ?? env.NO_PROXY ?? env.no_proxy, LOOPBACK].filter(Boolean).join(",")]));
 
-async function runCli(id: string, provider: CliProvider, request: ModelRequest, signal: AbortSignal, check: () => void, once: CliProvider["once"],namedMetadataProvider?:"claude"|"agy"|"grok"): Promise<ModelAnswer> {
+async function runCli(id: string, provider: CliProvider, request: ModelRequest, signal: AbortSignal, check: () => void, once: CliProvider["once"],namedMetadataProvider?:"claude"|"agy"): Promise<ModelAnswer> {
   const { tools } = request;
   const path = await findExecutable(id);
   if (!path) throw told(ModelError, "The {command} command was not found on PATH.", { command: id });
-  let executable=path,grok:GrokEvidence|undefined,metadata:CatalogIdentity|undefined;
+  let executable=path,metadata:CatalogIdentity|undefined;
+  if(id==="grok")throw Object.assign(told(ModelError,GROK_COMPATIBILITY_NOTES[(await cachedGrok(path))?.status??"unchecked"]),{unsent:true as const});
   if((namedMetadataProvider==="claude"||namedMetadataProvider==="agy"||id==="agy")&&request.model){
     metadata=await verifyMetadataChoice(namedMetadataProvider==="claude"?"claude":"agy",path,request.model);
     if(!metadata)throw Object.assign(told(ModelError,"The selected model is no longer in the provider catalog. No request was sent."),{unsent:true as const});
@@ -429,18 +430,6 @@ async function runCli(id: string, provider: CliProvider, request: ModelRequest, 
     // add an independent flag that could silently select another variant.
     if(id==="agy"&&request.effort)throw Object.assign(told(ModelError,"The selected Antigravity model already specifies its listed mode. No request was sent."),{unsent:true as const});
   }
-  if (id === "grok") {
-    grok=await probeGrok(path,signal);
-    if(!grok||grok.status==="unknown")throw told(ModelError,"Grok compatibility could not be verified. Solum did not send your request.");
-    if(grok.status!=="compatible")throw told(ModelError,"This Grok CLI version does not advertise all required no-tools, no-memory and no-update controls. Solum did not send your request.");
-    if(request.effort&&!grok.effort)throw told(ModelError,"This Grok CLI version does not advertise a thinking-level option. Solum did not send your request.");
-    if(namedMetadataProvider==="grok"){
-      const listed=await listedGrokModels(path,true);
-      if(!request.model||!listed?.models.includes(request.model)||listed.key!==grok.identity.key||request.effort&&!listed.efforts.includes(request.effort))
-        throw Object.assign(told(ModelError,"The selected model or Fast mode is no longer available. No request was sent."),{unsent:true as const});
-    }else if(request.model)throw Object.assign(told(ModelError,"The selected model is no longer in the provider catalog. No request was sent."),{unsent:true as const});
-    executable=grok.identity.executable;
-  }
   const cwd = await mkdtemp(join(tmpdir(), "solum-model-"));
   let limits: LimitReading[] | undefined, began = new Date(), stdout = "";
   try {
@@ -448,7 +437,6 @@ async function runCli(id: string, provider: CliProvider, request: ModelRequest, 
     if (provider.promptFile) await writeFile(join(cwd, PROMPT_FILE), `${request.system}\n\n${request.prompt}`);
     for (const [name, text] of Object.entries(tools ? provider.tools?.files?.(tools) ?? {} : {})) await writeFile(join(cwd, name), text, { mode: 0o600 });
     if(metadata&&(await catalogIdentity(path))?.key!==metadata.key)throw Object.assign(told(ModelError,"The model executable changed after catalog verification. No request was sent."),{unsent:true as const});
-    if(grok&&(await grokIdentity(path))?.key!==grok.identity.key)throw told(ModelError,"The Grok executable changed after compatibility was checked. Solum did not send your request.");
     check();
     began = new Date();
     const { code, stderr } = await new Promise<{ code: number | null; stderr: string }>((resolve, reject) => {
@@ -619,6 +607,14 @@ export async function askModel(
   { signal, timeoutMs = 300_000, check: mayGo, once = false, localOnly = false }: AskOptions = {},
 ): Promise<ModelAnswer> {
   const exact=namedChoice(modelId);
+  // Command help/metadata and ordinary account status are not isolation proof.
+  // Until a managed isolated profile and native canary exist, refuse before any
+  // catalog probe, prompt file creation, or model process. No fallback here.
+  if(modelId==="grok"||exact?.provider==="grok"){
+    const path=await findExecutable("grok");
+    const compatibility=(path?await cachedGrok(path):undefined)?.status??"unchecked";
+    throw Object.assign(told(ModelError,GROK_COMPATIBILITY_NOTES[compatibility]),{unsent:true as const});
+  }
   if(exact&&localOnly)throw Object.assign(told(ModelError,"It does not run on this computer."),{unsent:true as const});
   if(exact){
     const row=(await providerCatalog(exact.provider,true)).find(row=>row.model===exact.model&&row.serviceTier===exact.serviceTier);
@@ -644,7 +640,7 @@ export async function askModel(
   try {
     if (localOnly && cli) throw told(ModelError, "It does not run on this computer.");
     return cli
-      ? await runCli(modelId, cli, request, combined, check, once ? cli.once : undefined, exact?.provider==="claude"||exact?.provider==="agy"||exact?.provider==="grok"?exact.provider:undefined)
+      ? await runCli(modelId, cli, request, combined, check, once ? cli.once : undefined, exact?.provider==="claude"||exact?.provider==="agy"?exact.provider:undefined)
       : await runOllama(modelId.slice(OLLAMA_PREFIX.length), request, combined, check, localOnly);
   } catch (error) {
     // Not the fault of the model.
@@ -810,6 +806,20 @@ async function ollamaModels(): Promise<ModelProviderInfo[]> {
   });
 }
 
+/**
+ * Where a request to Ollama goes, from what `detectAvailableModels` has found. One model on the servers of Ollama is enough to name them.
+ * An address elsewhere counts even while nothing answers there, because it is what a request would go to.
+ */
+export function ollamaPlace(models: readonly ModelProviderInfo[]): "absent" | "this-computer" | "another-computer" | "ollama-cloud" {
+  const found = models.filter(({ command, available }) => command === "ollama" && available);
+  try {
+    if (ollamaElsewhere()) return "another-computer";
+  } catch {
+    return "absent"; // That is no address, so nothing can be sent there.
+  }
+  return !found.length ? "absent" : found.some(({ kind }) => kind !== "local") ? "ollama-cloud" : "this-computer";
+}
+
 export async function detectAvailableModels({ includeOllama = true }: { includeOllama?: boolean } = {}): Promise<ModelProviderInfo[]> {
   const commands = [
     ...Object.entries(CLI_PROVIDERS).map(([id, { name }]) => ({ id, name, supported: true })),
@@ -820,7 +830,7 @@ export async function detectAvailableModels({ includeOllama = true }: { includeO
     if(id==="grok"){
       const evidence=executable?await cachedGrok(executable):undefined;
       const compatibility=found?evidence?.status??"unchecked":undefined;
-      return {id,name,kind:"cli",command:id,installed:found,available:compatibility==="compatible",
+      return {id,name,kind:"cli",command:id,installed:found,available:false,
         ...(compatibility&&{compatibility}),note:compatibility?GROK_COMPATIBILITY_NOTES[compatibility]:"Command unavailable on PATH.",
         ...(evidence?.status==="compatible"&&{efforts:evidence.effort?effortsOf(id):[],takesModel:false})};
     }

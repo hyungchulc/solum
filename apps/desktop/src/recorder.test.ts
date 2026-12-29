@@ -19,7 +19,7 @@ const api = {
     bytes.forEach((byte, i) => { kept[offset + i] = byte })
     return { bytes: kept.length }
   }),
-  endRecording: vi.fn(async (_which: { lease: string;completed?:boolean }) => ({ record: kept.length ? record : null })),
+  endRecording: vi.fn(async (_which: { lease: string;completed?:boolean;language?:string }) => ({ record: kept.length ? record : null })),
 }
 const seconds = (count: number, value = 0.5) => { for (let i = 0; i < count; i++) speak(new Float32Array(RATE).fill(value)) }
 const pass = (ms: number) => vi.advanceTimersByTimeAsync(ms)
@@ -220,4 +220,12 @@ describe('the recorder', () => {
       }
     })
   })
+})
+
+it('pins the spoken locale of the owning recording and sends it only with that lease on normal Stop',async()=>{
+  const recorder=createRecorder(open)
+  await recorder.start(api as unknown as Api,'key','Locale fixture',undefined,'ja-JP')
+  seconds(1);recorder.stop();await pass(1)
+  expect(api.endRecording.mock.lastCall?.[0]).toMatchObject({completed:true,language:'ja-JP',lease:expect.any(String)})
+  expect(api.endRecording.mock.lastCall?.[0].lease).toBe(api.startRecording.mock.lastCall?.[1])
 })

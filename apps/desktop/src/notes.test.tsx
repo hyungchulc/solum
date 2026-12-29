@@ -116,6 +116,13 @@ describe('the field',()=>{
     expect([linkedRecord('solum://record/a%2Fb'),linkedRecord('solum://record/%'),linkedRecord('https://a')]).toEqual(['a/b',undefined,undefined])
     expect(insertRecordLink(0,0,{id:'a b',title:'x\ny'}).text).toBe('[x y](solum://record/a%20b)')
   })
+  it('changes what is marked in a note with the line ends of Windows, and not the text beside it',()=>{
+    render(<Field start={'- one\r\n- two\r\n- three'}/>)
+    const from=field().value.indexOf('two'); field().setSelectionRange(from,from+3)
+    fireEvent.keyDown(field(),{key:'b',metaKey:true}); expect(field().value).toBe('- one\n- **two**\n- three')
+    cleanup(); render(<Field start={'- one\r\n- two\r\n- three'}/>); field().setSelectionRange(field().value.length,field().value.length)
+    fireEvent.keyDown(field(),{key:'Enter'}); expect(field().value).toBe('- one\n- two\n- three\n- ')
+  })
   it('knows the shortcuts',()=>{
     render(<Field start="word"/>); field().setSelectionRange(0,4)
     fireEvent.keyDown(field(),{key:'b',metaKey:true}); expect(field().value).toBe('**word**')
@@ -207,6 +214,24 @@ describe('the record form',()=>{
     fireEvent.keyDown(box.getByLabelText('Name of a new property'),{key:'Enter',keyCode:229}); expect(box.queryByLabelText('when')).toBeNull()
     fireEvent.keyDown(box.getByLabelText('Name of a new property'),{key:'Enter'}); fireEvent.change(box.getByLabelText('when'),{target:{value:'2026-05-06'}})
     save(); await waitFor(()=>expect(update).toHaveBeenCalledWith('b',{properties:{cost:-2.5,by:'2026-01-02',done:false,deep:{a:1},when:'2026-05-06'}},{properties:other.properties}))
+  })
+  it('keeps the time and the length of what is moved to another day',async()=>{
+    const update=vi.spyOn(api,'update').mockResolvedValue({record:other}), at=(day:number,hour:number)=>new Date(2026,11,day,hour,30).toISOString()
+    const move=async(item:Partial<OneDbRecord>,label:string,to:string,type?:string)=>{
+      cleanup();update.mockClear();close.mockClear();form(record('a',item))
+      if(type) fireEvent.change(screen.getByLabelText('Type'),{target:{value:type}})
+      fireEvent.change(screen.getByLabelText(label),{target:{value:to}});save()
+      await waitFor(()=>expect(close).toHaveBeenCalledOnce())
+      return update.mock.lastCall![1]
+    }
+    // Just after midnight in Seoul is still the day before in UTC.
+    const meeting={type:'event' as const,startAt:at(29,0),endAt:at(29,2)}
+    expect(await move(meeting,'Event date','2026-12-31')).toEqual({startAt:at(31,0),endAt:at(31,2)})
+    expect(await move({dueAt:at(29,17)},'Due date','2027-01-02')).toEqual({dueAt:new Date(2027,0,2,17,30).toISOString()})
+    expect(await move({type:'event',startAt:'2026-12-29',endAt:'2026-12-30'},'Event date','2027-01-01')).toEqual({startAt:'2027-01-01',endAt:'2027-01-02'})
+    expect(await move(meeting,'Due date','2026-12-31','task')).toEqual({type:'task',dueAt:at(31,0),startAt:null,endAt:null})
+    expect(await move(meeting,'Event date','')).toEqual({startAt:null,endAt:null})
+    expect(await move({},'Due date','2026-12-31')).toEqual({dueAt:'2026-12-31'})
   })
   it('does not let the details of a capture be changed, and makes a new record with notes and properties',async()=>{
     form(record('c',{type:'capture',properties:{appName:'Safari'}})); expect(screen.getByText('Safari')).toBeTruthy()

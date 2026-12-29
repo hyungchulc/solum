@@ -10,7 +10,7 @@ A backup is a folder named `solum-backup-` and its date, in the folder that you 
 
 | In it | Not in it |
 | --- | --- |
-| `solum.db`: records, trash, history, chats, rules, settings, job runs, usage, audit log | Passwords of connected messengers and secrets of MCP servers (`credentials*` files and the OS keychain / Secret Service items), secrets and sign-ins of MCP servers (`credentials-mcp/`) |
+| `solum.db`: records, trash, history, chats, rules, settings, job runs, usage, audit log | Passwords of connected messengers and secrets of MCP servers (`credentials*` files and the OS keychain / Secret Service items), secrets and sign-ins of MCP servers (`credentials-mcp/`), the key of a [sync folder](sync.md) (`credentials-sync/`) |
 | `uploads/`: the files that the database lists | Files in `uploads/` that nothing lists |
 | `memory-forest/`, `llm-wiki/`, `memory-plugins/`: memory in the workspace | Memory folders elsewhere and the code of plugins. `manifest.json` says where they are. Back them up on their own |
 | The list of extensions with the files of the skills, in `solum.db` | Copies of the settings files of CLIs (`config-copies/`) and of skills that others had made (`skill-copies/`) |
@@ -19,6 +19,8 @@ A backup is a folder named `solum-backup-` and its date, in the folder that you 
 The database is copied with `VACUUM INTO`, so it is right even while Solum writes. The files are the ones that this copy lists. Memory folders are copied again when something changes in them meanwhile. A backup gets its name only when everything is in it. Solum asks the system to write it to the disk before that. Some network and removable drives do not support this or answer too early, so check a backup there before you rely on it.
 
 A file that the database lists and the disk does not have, and a link inside one of the folders, cannot be copied. (The folders themselves may be links. What they lead to is copied.) Such a backup is still made, and says "Not complete" with the path of each in the list, after a check, and before a restore.
+
+What Finder and Explorer leave in a folder that you look at (`.DS_Store`, `desktop.ini`, `Thumbs.db`), and the `._name` that macOS puts beside a file `name` on a drive such as exFAT or a network share, is no part of a backup. It is not copied, and it does not make a backup count as damaged or changed.
 
 "Back up on a schedule" turns on the job "Workspace Backup". Its time can be changed in the Scheduler. It keeps the number of backups that you set. Before it removes older ones, it checks the newest. When that is damaged or has gaps, it also keeps the newest one that is complete and undamaged, however old it is. It never deletes a damaged one, the ones that you made yourself, those of another workspace, or anything else in the folder.
 
@@ -95,6 +97,8 @@ Some things are changed on purpose:
 - **Extensions** are in the list again, and Solum shows which ones the CLIs do not have or have in another way. It writes nothing into a CLI until you ask for it.
 - **Jobs** are on only when they were on in this workspace too.
 - **The folder for backups**, how many scheduled ones stay in it, and their [encryption](#encrypted-backups) are what is set now.
+
+[Device sync](sync.md) is unavailable in this build. A restore never activates it or removes files from a previously used shared folder.
 
 An app window that was open before the restore gets no answer for what it still shows (409) until it is refreshed.
 

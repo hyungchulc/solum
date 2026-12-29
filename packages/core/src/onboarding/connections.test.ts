@@ -71,7 +71,7 @@ describe("detectOnboardingConnections", () => {
     const passive=await detectOnboardingConnections({inboxOpen:false});
     expect(passive.clis.find(cli=>cli.id==="grok")).toMatchObject({installed:true,runnable:false,compatibility:"unchecked",signedIn:null});
     const checked=await detectOnboardingConnections({inboxOpen:false,checkSignIn:true});
-    expect(checked.clis.find(cli=>cli.id==="grok")).toMatchObject({installed:true,runnable:true,compatibility:"compatible",signedIn:null});
+    expect(checked.clis.find(cli=>cli.id==="grok")).toMatchObject({installed:true,runnable:false,compatibility:"compatible",signedIn:null});
   });
   it("treats an inbox place as configured until the agent has an active token and has been seen", async () => {
     const found = await detectOnboardingConnections({

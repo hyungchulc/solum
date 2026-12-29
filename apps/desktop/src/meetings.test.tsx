@@ -21,6 +21,7 @@ const body = 'My notes\n\n## Transcript\n\n- [00:01] A: Hello\n- [00:10] B: Hi\n
 const api = {
   recording: vi.fn(async (): Promise<{ recording: RecordingState | null }> => ({ recording: null })), endRecording: vi.fn(async () => ({ record: meeting('1') })),
   audio: vi.fn(async (_id: string, _signal?: AbortSignal) => '/api/attachments/wav/audio?workspace=key'), update: vi.fn(async (..._: unknown[]) => ({ record: meeting('1') })), summarize: vi.fn(),
+  autoSummary: vi.fn(async () => ({ completion: null, speech: { here: false, canAsk: false } })),
 }
 const models = [{ id: 'auto', name: 'Auto', kind: 'builtin', provider: '' }, { id: 'solum-local', name: 'Solum Local', kind: 'local', provider: 'local' }, { id: 'claude', name: 'Claude', kind: 'cloud', provider: 'anthropic' }]
 const refresh = vi.fn(async () => {}), open = vi.fn(), start = vi.fn()
@@ -237,4 +238,12 @@ it('does not claim automatic recording or offer a switch without verified provid
   expect(screen.queryByRole('switch')).toBeNull()
   expect(start).not.toHaveBeenCalled()
   fireEvent.click(button('Record a meeting'));expect(start).toHaveBeenCalledOnce()
+})
+
+it('discloses default local completion and clearly marks a missed speech segment while retaining playback',async()=>{
+  await show([meeting('1',{body:'## Transcript\n\n- [01:00] Speech: (This part could not be transcribed.)\n',attachments:[sound],endAt:'2026-12-01T10:00:00Z'})])
+  expect(screen.getByText(/After a normal Stop/)).toBeTruthy()
+  expect(screen.getByRole('note').textContent).toBe('Some parts could not be transcribed. The recording is kept.')
+  expect(screen.getByText('(This part could not be transcribed.)')).toBeTruthy()
+  expect(button('Play from 01:00').disabled).toBe(false)
 })

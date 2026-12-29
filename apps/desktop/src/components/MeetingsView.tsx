@@ -8,12 +8,15 @@ import { nowPlaying } from '../captions'
 import { isImeEvent } from '../commandPalette'
 import { recorder } from '../recorder'
 import { useApi } from '../workspace'
+import { SPOKEN } from '../../../../packages/core/src/captions/captions'
+import { MeetingSpeech } from './MeetingSpeech'
 import { MeetingSummary, useSummaries } from './MeetingSummary'
 import { RecordForm } from './RecordForm'
 import { useRecorder } from './RecordingBar'
 import { dateOf, EmptyState, errorMessage, useAction, type ViewProps } from './ui'
 
 const isMeeting = (record: OneDbRecord) => record.type === 'event' && record.properties.kind === 'meeting'
+const speechGaps=new Set(['(This part could not be transcribed.)','(이 부분은 받아쓰지 못했습니다.)','（この部分は文字に起こせませんでした。）'])
 const megabytes = (bytes: number) => Math.max(1, Math.round(bytes / 1024 / 1024))
 
 /** Meetings are records in One DB. This page plays their recording beside their transcript. It stays mounted, so a summary is still there after a look at another page. */
@@ -44,6 +47,7 @@ export function MeetingsView({ data, refresh, visible, defaultModel, opened, ope
         <button className="btn primary" disabled={step !== 'off' || !!elsewhere?.alive}><Mic/>{t('Record a meeting')}</button>
       </div>
       <p className="muted">{t('Only the microphone is recorded, and it stays on this computer. Tell the others that you are recording them.')}</p>
+      {data.settings.privacy.meetingAutoSummary==='solum-local'&&<p className="muted">{t('After a normal Stop, Solum tries to transcribe and summarize on this computer only, if local speech recognition is allowed. You can turn this off in Settings.')}</p>}
       <p className="muted"><strong>{t('Automatic meeting recording')}: {t('Unavailable in this build')}</strong><br/>{t('Solum does not yet have a verified meeting join/end source. No meeting starts recording automatically. Use Record a meeting for a call you have permission to record.')}</p>
       {elsewhere && <div className="flex flex-wrap items-center gap-2" role="status">
         <span>{t(elsewhere.alive ? 'Another window is recording “{title}”.' : 'The recording of “{title}” was interrupted. What was recorded until then is kept.', { title: elsewhere.title })} {clockOf(elsewhere.ms)}</span>
@@ -125,7 +129,9 @@ function Meeting({ meeting, visible, data, defaultModel, summaries, busy, run, r
             onKeyDown={event => { if(event.key==='Enter'&&isImeEvent(event))event.preventDefault();if (event.key === 'Escape' && !isImeEvent(event)) setRenaming(undefined) }}/>
           <button className="btn" disabled={busy || !renaming.to.trim()}>{t('Save')}</button></form>
       : <button key={name} className="chip" aria-label={t('Rename {name}', { name })} onClick={() => setRenaming({ from: name, to: name })}>{name}<Pencil/></button>)}</div>}
-    <MeetingSummary meeting={meeting} lines={lines} data={data} defaultModel={defaultModel} summaries={summaries} busy={busy} run={run} visible={visible} refresh={refresh}/>
+    <MeetingSummary meeting={meeting} lines={lines} data={data} defaultModel={defaultModel} summaries={summaries} busy={busy} run={run}/>
+    <MeetingSpeech meeting={meeting} hasTranscript={!!lines.length} spoken={data.settings.appearance.captionSpoken || SPOKEN[locale]} visible={visible} refresh={refresh}/>
+    {lines.some(line=>speechGaps.has(line.text))&&<p role="note">{t('Some parts could not be transcribed. The recording is kept.')}</p>}
     {lines.length ? <ol className="transcript" aria-label={t('Transcript')}>{lines.map((line, index) => <li key={index} aria-current={index === at || undefined}>
         {line.ms === undefined ? <span/> : <button className="transcript-time" disabled={!sound} aria-label={t('Play from {time}', { time: clockOf(line.ms) })} onClick={() => void play(line.ms!)}>{clockOf(line.ms)}</button>}
         <p>{line.speaker && <strong>{line.speaker} </strong>}{line.text}</p></li>)}</ol>

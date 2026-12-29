@@ -33,6 +33,7 @@ import type { LinePlace, TimelineLines, TimelineWindow } from '../../../packages
 import type { RecordAnswer } from '../../../packages/core/src/models/recordAnswers'
 import type { SavedView } from '../../../packages/core/src/db/savedViews'
 import type { DoctorReport } from '../../../packages/core/src/doctorReport'
+import type { PrivacySummary } from '../../../packages/core/src/privacy/privacySummary'
 import type { ReportPart } from '../../../packages/core/src/problemReport'
 import type { CleanupPlan, CleanupResult, StorageAudit } from '../../../packages/core/src/db/storage'
 import type { BackupSummary, NewBackup } from '../../../packages/core/src/backup/backup'
@@ -65,12 +66,16 @@ import type { DatabaseRights } from '../../../packages/core/src/db/oneDb'
 import type { Routing } from '../../../packages/core/src/models/routing'
 import type { SignInCheck } from '../../../packages/core/src/models/providers'
 import type { OnboardingConnections } from '../../../packages/core/src/onboarding/connections'
+/** What becomes of a recording by itself. `canAsk` is for one that Solum may still transcribe, while nothing else is transcribed. */
+export interface MeetingSpeechState { completion:MeetingCompletionStatus|null; speech:{here:boolean;canAsk:boolean;progress?:{doneMs:number;totalMs:number}} }
 export type { OnboardingConnections }
 import type { ImportOptions, ImportPreview, ImportResult } from '../../../packages/core/src/transfer/importNotes'
 import type { ImportSource } from '../../../packages/core/src/transfer/notes'
 import type { ExportedNotes } from '../../../packages/core/src/transfer/exportNotes'
 import type { ElsewhereMemory, ExportPlan, ExportState, LeftOut } from '../../../packages/core/src/transfer/exportAll'
 import type { Place, PlaceKind, PlaceList, RemovalStep } from '../../../packages/core/src/removal/places'
+import type { SyncChoice, SyncConflict, SyncStart, SyncStatus } from '../../../packages/core/src/sync/folderSync'
+export type { SyncChoice, SyncConflict, SyncStatus }
 import type { ChatPreview, PlannedChat } from '../../../packages/core/src/transfer/chats'
 export type { Place, PlaceKind, RemovalStep }
 /** `mcp` is the address that the user may have given to other programs. */
@@ -422,6 +427,14 @@ export const api = {
   },
   /** Only as the user saw it: encrypted with the passphrase that was set then, or without encryption. */
   createBackup: (encryption?:string) => post<{backup:NewBackup}>('backups',{encryption:encryption??''}),
+  sync: () => request<{sync:SyncStatus}>('sync'),
+  lookAtSync: (dir:string) => request<{there:'new'|'join'|'wait'}>('sync/look','POST',{dir},undefined,ASKED),
+  startSync: (wanted:SyncStart) => request<{sync:SyncStatus}>('sync','POST',wanted,undefined,ASKED),
+  syncNow: () => request<{sync:SyncStatus}>('sync/now','POST',{},undefined,ASKED),
+  stopSync: (remove:boolean) => request<{sync:SyncStatus}>('sync','DELETE',{remove},undefined,ASKED),
+  forgetSyncDevice: (device:string) => request<{sync:SyncStatus}>('sync/devices/'+id(device),'DELETE',undefined,undefined,ASKED),
+  /** Only for the two versions that were shown. */
+  settleSync: (conflict:number,keep:SyncChoice,seen:string) => post<{sync:SyncStatus}>('sync/conflicts/'+conflict,{keep,seen}),
   /** From now on, for new backups. `seen` is what `Backups` said before. */
   encryptBackups: (passphrase:string,seen?:string) => request<{encryption:string}>('backups/encryption','PUT',{passphrase,seen}),
   stopEncryptingBackups: (seen:string) => request<{encryption:null}>('backups/encryption/'+id(seen),'DELETE'),
@@ -431,6 +444,8 @@ export const api = {
   /** Also forgets the note about the last one. */
   cancelRestore: (restore:string) => request<{restore:null}>('backups/restore/'+id(restore),'DELETE'),
   doctor: (signal?:AbortSignal) => request<{report:DoctorReport}>('doctor','GET',undefined,signal,ASKED),
+  /** What is on this computer and what can leave it, in counts and switches. It looks for the commands of models. */
+  privacyOverview: (signal?:AbortSignal) => request<{summary:PrivacySummary}>('privacy-overview','GET',undefined,signal,ASKED),
   /** A text with these parts, made for the user to read. Nothing of it is kept or sent. It starts programs, as `doctor` does. */
   problemReport: (description:string,parts:readonly ReportPart[],signal?:AbortSignal) => request<{report:string}>('problem-report','POST',{description,parts},signal,ASKED),
   openDesktopLink:(address:string,language:string)=>desktopAction<boolean>('desktop_open_link',{address,language}),
@@ -452,17 +467,24 @@ export const api = {
   resetSettings: (section?: SettingsSection) => post<{settings: SolumSettings}>('settings/reset', section ? {section} : {}),
   bootstrap: async(previous?:Pick<Bootstrap,'workspaceKey'|'records'|'captures'|'recordsRevision'>)=>{
     type PartialRecords=Omit<Bootstrap,'records'|'captures'>&{recordsUnchanged:true}
+    const validSlice=(value:unknown):value is Pick<Bootstrap,'workspaceKey'|'records'|'captures'>=>{
+      if(!value||typeof value!=='object')return false
+      const {workspaceKey,records,captures}=value as Partial<Bootstrap>
+      return typeof workspaceKey==='string'&&workspaceKey.length>0&&Array.isArray(records)&&!!captures
+        &&Number.isSafeInteger(captures.total)&&Number.isSafeInteger(captures.listed)&&captures.total>=0&&captures.listed>=0&&captures.listed<=captures.total
+    }
     const revision=previous?.recordsRevision
-    const offered=revision&&/^[0-9a-f-]{36}$/.test(revision)&&Array.isArray(previous.records)&&previous.captures?revision:undefined
+    const offered=validSlice(previous)&&typeof revision==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(revision)?revision:undefined
     const generation=usesManagedDaemon()?managedDaemonGeneration():undefined
     const load=async(path:string)=>{
       const found=await request<Bootstrap|WaitingRecovery|PartialRecords>(path,'GET',undefined,AbortSignal.timeout(12000))
-      if(found&&'recoveryOnly' in found&&found.recoveryOnly===true)throw new RecoveryNeeded(waitingRecovery(found))
+      if(found&&typeof found==='object'&&'recoveryOnly' in found&&found.recoveryOnly===true)throw new RecoveryNeeded(waitingRecovery(found))
+      if(!found||typeof found!=='object'||Array.isArray(found))throw new Error('Unexpected workspace response')
       return found as Bootstrap|PartialRecords
     }
     let found=await load(offered?'bootstrap?'+new URLSearchParams({recordsRevision:offered}):'bootstrap')
     if('recordsUnchanged' in found){
-      if(offered&&previous&&found.workspaceKey===previous.workspaceKey&&found.recordsRevision===offered&&found.recordsUnchanged===true){
+      if(offered&&previous&&found.workspaceKey===previous.workspaceKey&&found.recordsRevision===offered&&found.recordsUnchanged===true&&!Object.hasOwn(found,'records')&&!Object.hasOwn(found,'captures')){
         const {recordsUnchanged:_,...fresh}=found
         return {...fresh,records:previous.records,captures:previous.captures}
       }
@@ -471,6 +493,7 @@ export const api = {
       found=await load('bootstrap')
       if('recordsUnchanged' in found)throw new Error('Unexpected conditional workspace response')
     }
+    if(!validSlice(found))throw new Error('Unexpected workspace record response')
     return found
   },
   timelineContext:(signal?:AbortSignal)=>request<{workspaceKey:string;appearance:SolumSettings['appearance'];language:SolumSettings['general']['language'];shortcut:string;identity:Pick<SolumSettings['general'],'assistantName'|'assistantIcon'>;homeLocalOnly:boolean;defaultModel:string}>('timeline/context','GET',undefined,signal),
@@ -577,8 +600,10 @@ export const api = {
   /** Nothing of it is kept. The model has to be named, so nobody else gets it. */
   translateCaptions: (ask:CaptionContext&{lines:string[];to:string;modelId:string;onDevice:boolean},signal?:AbortSignal) => request<TranslatedCaptions>('captions/translate','POST',ask,signal),
   answerTurn: (ask:CaptionContext&{lines:string[];modelId:string;onDevice:boolean;records?:boolean;web?:boolean;tools?:boolean;toolsGrant?:string},signal?:AbortSignal) => request<TurnReply|Waiting>('captions/answer','POST',ask,signal),
-  autoSummary: (record:string,signal?:AbortSignal)=>request<{completion:MeetingCompletionStatus|null}>('records/'+id(record)+'/auto-summary','GET',undefined,signal),
-  cancelAutoSummary: (record:string)=>post<{completion:MeetingCompletionStatus|null}>('records/'+id(record)+'/auto-summary/cancel'),
+  autoSummary: (record:string,signal?:AbortSignal)=>request<MeetingSpeechState>('records/'+id(record)+'/auto-summary','GET',undefined,signal),
+  /** Of this one recording, after a press. */
+  retryAutoSummary: (record:string,language:string)=>request<MeetingSpeechState>('records/'+id(record)+'/auto-summary/retry','POST',{language},undefined,ASKED),
+  cancelAutoSummary: (record:string)=>post<MeetingSpeechState>('records/'+id(record)+'/auto-summary/cancel'),
   claimMeetingNotice: (record:string)=>post<{claimed:boolean}>('records/'+id(record)+'/auto-summary/notice'),
   summarize: (key:string,ask:{seen:{title:string;body:string};modelId:string;onDevice:boolean},signal?:AbortSignal) => request<{summary:MeetingSummary}>('records/'+id(key)+'/summary','POST',ask,signal),
   audio: (attachment:string,signal?:AbortSignal) => fileAddress(attachment,signal),
@@ -588,7 +613,7 @@ export const api = {
   startRecording: (title:string,lease:string,signal?:AbortSignal) => request<{record:OneDbRecord;lease:string}>('recording','POST',{title,lease},signal),
   addRecording: (lease:string,offset:number,contentBase64:string,signal?:AbortSignal) => request<{bytes:number}>('recording/audio','POST',{lease,offset,contentBase64},signal),
   /** Of this window by its lease, or that of another one by its record. */
-  endRecording: (which:{lease:string;completed?:boolean}|{recordId:string},signal?:AbortSignal) => request<{record:OneDbRecord|null}>('recording/end','POST',which,signal,'completed' in which && which.completed===true?ASKED:undefined),
+  endRecording: (which:{lease:string;completed?:boolean;language?:string}|{recordId:string},signal?:AbortSignal) => request<{record:OneDbRecord|null}>('recording/end','POST',which,signal,'completed' in which && which.completed===true?ASKED:undefined),
   /** What was said around a moment, or on one side of a line. */
   timelineLines: (place:{at:number}|{until:LinePlace}|{from:LinePlace}) => {
     const line = 'until' in place ? place.until : 'from' in place ? place.from : undefined

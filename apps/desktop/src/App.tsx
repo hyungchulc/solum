@@ -34,6 +34,7 @@ import { Timeline } from './components/Timeline'
 import { nativeTimelineWindow } from './nativeTimelineWindow'
 import {isNativeQuickAsk,nativeQuickAsk,quickAskPreference,quickAskShortcutPreference,validQuickAskShortcut} from './nativeQuickAsk'
 import { MeetingsView } from './components/MeetingsView'
+import { SPOKEN } from '../../../packages/core/src/captions/captions'
 import { Captions } from './components/Captions'
 import { HelpWindow } from './components/HelpWindow'
 import { RecordingBar, RecordingProblem } from './components/RecordingBar'
@@ -163,7 +164,7 @@ export default function App() {
   const timelineNow = useRef(false)
   const theme = useTheme()
   const latest = useRef(0)
-  const recordsSnapshot = useRef<Bootstrap|undefined>(undefined)
+  const recordsSnapshot = useRef<Pick<Bootstrap,'workspaceKey'|'records'|'captures'|'recordsRevision'>|undefined>(undefined)
   const appearanceSave = useRef(Promise.resolve())
   const appearanceVersion = useRef(0)
   const settingsRef = useRef<SolumSettings | undefined>(undefined)
@@ -179,7 +180,7 @@ export default function App() {
     try {
       const state = await api.bootstrap(recordsSnapshot.current)
       if (request === latest.current) {
-        recordsSnapshot.current=state
+        recordsSnapshot.current=state.recordsRevision?{workspaceKey:state.workspaceKey,records:state.records,captures:state.captures,recordsRevision:state.recordsRevision}:undefined
         showWorkspace(state.workspaceKey)
         setData(state)
         setWaiting(undefined)
@@ -511,7 +512,8 @@ export default function App() {
     if(workspace.current!==verified.workspaceKey||!verified.settings.general.onboardingCompleted)return
     firstRunNow.current=false
     setFirstRun(false)
-    recordsSnapshot.current=verified
+    // Onboarding is a distinct accepted load; do not reuse a separately returned snapshot across it.
+    recordsSnapshot.current=undefined
     setData(current=>current?.workspaceKey===verified.workspaceKey&&!current.settings.general.onboardingCompleted?verified:current)
     setSettingsTab(undefined)
   }}/></WorkspaceApi>
@@ -528,7 +530,7 @@ export default function App() {
       setMeeting(record.id)
       await refresh()
       if (workspace.current===workspaceKey) setKept(record.title)
-    })
+    },data.settings.appearance.captionSpoken||SPOKEN[locale])
   }
   toggleMeeting.current = () => {
     const {step} = recorder.get()

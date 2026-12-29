@@ -14,7 +14,7 @@ const sends = (answer: (url: string) => Response | Promise<Response> = () => new
 }
 
 it('sends the workspace of the caller with every request, and only asks which one is open without it', async () => {
-  const send = sends(), headers = () => send.mock.lastCall![1].headers
+  const send = sends(url=>new Response(url==='/api/bootstrap'?JSON.stringify({workspaceKey:'one',records:[],captures:{total:0,listed:0}}):'{}')), headers = () => send.mock.lastCall![1].headers
   await expect(api.usage()).rejects.toThrow('This request is for no workspace.')
   showWorkspace('one')
   await expect(api.usage()).rejects.toThrow('This request is for no workspace.')
@@ -88,4 +88,25 @@ it('never puts files into the workspace that is shown when they have been read',
   fireEvent.click(screen.getByRole('button'))
   await act(async () => reads[2]())
   expect(send.mock.lastCall![1].headers).toMatchObject({ 'X-Solum-Workspace': 'two' })
+})
+
+it('uploads what is dropped while other files are on their way, after them', async () => {
+  const answers: (() => void)[] = []
+  const send = sends(() => new Promise<Response>(resolve => { answers.push(() => resolve(new Response('{"attachment":{"id":"x"}}'))) }))
+  function Drop() {
+    const { dropProps, pending } = useUploads()
+    return <>{['a', 'b'].map(id => <div key={id} {...dropProps(id)}>{id}</div>)}<output>{pending}</output></>
+  }
+  showWorkspace('one')
+  render(<WorkspaceApi value={apiOf('one')}><Drop/></WorkspaceApi>)
+  const drop = (id: string) => fireEvent.drop(screen.getByText(id, { selector: 'div' }), { dataTransfer: { items: [], files: [new File(['x'], id + '.txt')] } })
+  const sent = () => send.mock.calls.map(([, init]) => { const { name, recordId } = JSON.parse(init.body as string); return [name, recordId] })
+  drop('a')
+  await waitFor(() => expect(sent()).toEqual([['a.txt', 'a']]))
+  drop('b')
+  await act(async () => answers[0]())
+  await waitFor(() => expect(sent()).toEqual([['a.txt', 'a'], ['b.txt', 'b']]))
+  expect(screen.getByRole('status').textContent).toBe('b')
+  await act(async () => answers[1]())
+  await waitFor(() => expect(screen.getByRole('status').textContent).toBe(''))
 })

@@ -75,3 +75,17 @@ it("large disposable records: no repeated hydration or serialization on unchange
   expect(read).not.toHaveBeenCalled();
   console.log("bootstrap synthetic records bytes/full ms/unchanged bytes/ms",Buffer.byteLength(encoded),initialMs.toFixed(2),Buffer.byteLength(tiny),conditionalMs.toFixed(2));
 },30000);
+
+it("capture and bookmark changes invalidate both hydrated record data and capture counts",()=>{
+  const note=create("note"), first=full();
+  const capture=db.createRecord({type:"capture",title:"synthetic capture",body:"fixture",provenance:"user_direct"});
+  const changed=bootstrapRecords(db,"workspace",first.recordsRevision);
+  expect(changed).toMatchObject({captures:{total:1,listed:1}});
+  expect(changed.recordsRevision).not.toBe(first.recordsRevision);
+  db.sqlite.prepare("INSERT INTO bookmarks(record_id,created_at) VALUES (?,?)").run(note.id,"2030-01-01T00:00:00.000Z");
+  const bookmarked=bootstrapRecords(db,"workspace",changed.recordsRevision);
+  expect(bookmarked).toMatchObject({records:expect.arrayContaining([expect.objectContaining({id:note.id,bookmarkedAt:"2030-01-01T00:00:00.000Z"})])});
+  expect(bookmarked.recordsRevision).not.toBe(changed.recordsRevision);
+  db.sqlite.prepare("DELETE FROM records WHERE id=?").run(capture.id);
+  expect(bootstrapRecords(db,"workspace",bookmarked.recordsRevision)).toMatchObject({captures:{total:0,listed:0}});
+});

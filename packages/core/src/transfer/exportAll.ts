@@ -347,6 +347,7 @@ class Export {
         "The path of the address of a tool server, and what follows the name of its program, because they can hold a key.",
         "Files in the workspace that no record, chat or item in the trash has.", "Workspaces from before a restore, and backups.",
         "The unsent assistant draft and active admission state; completed chat turns are included.",
+        "Local saved-note origin receipts and meeting retry diagnostics; the records and recordings themselves are included.",
         "Task execution ledgers and their worker receipts; Task records are included, but an export never authorizes a new execution.",
         "What Solum makes again by itself, such as the search index.", "What the tools of models keep, such as Claude, Codex and Ollama. Solum never reads it.",
       ],

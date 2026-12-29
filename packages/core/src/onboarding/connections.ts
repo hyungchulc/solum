@@ -71,7 +71,7 @@ export async function detectOnboardingConnections({
       if (auth) {
         signedIn = auth.signedIn;
         note = auth.note;
-        if(model.id==="grok"){compatibility=auth.compatibility??"unknown";compatibilityNote=auth.compatibilityNote??model.note;runnable=compatibility==="compatible";}
+        if(model.id==="grok"){compatibility=auth.compatibility??"unknown";compatibilityNote=auth.compatibilityNote??model.note;runnable=false;}
       }
     }
     return {

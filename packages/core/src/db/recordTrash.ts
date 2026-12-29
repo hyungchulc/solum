@@ -156,9 +156,10 @@ export class RecordTrash {
     const attachments = sqlite.prepare("SELECT * FROM attachments WHERE record_id = ? ORDER BY rowid").all(recordId);
     const changes = sqlite.prepare("SELECT * FROM record_changes WHERE record_id = ? ORDER BY id").all(recordId);
     const bookmark = sqlite.prepare("SELECT created_at FROM bookmarks WHERE record_id = ?").get(recordId);
-    const { lastInsertRowid } = sqlite.prepare("INSERT INTO trash (record, attachments, changes, bookmarked_at, deleted_at, deleted_by) VALUES (?, ?, ?, ?, ?, ?)").run(
+    const imported = sqlite.prepare("SELECT * FROM imported_notes WHERE record_id = ?").get(recordId);
+    const { lastInsertRowid } = sqlite.prepare("INSERT INTO trash (record, attachments, changes, bookmarked_at, deleted_at, deleted_by, imported) VALUES (?, ?, ?, ?, ?, ?, ?)").run(
       JSON.stringify(record), JSON.stringify(attachments), JSON.stringify(changes),
-      (bookmark?.created_at as string | undefined) ?? null, new Date().toISOString(), actor,
+      (bookmark?.created_at as string | undefined) ?? null, new Date().toISOString(), actor, imported ? JSON.stringify(imported) : null,
     );
     keepLinks(sqlite, lastInsertRowid, recordId);
     sqlite.prepare("UPDATE chat_note_origins SET trash_id=? WHERE record_id=?").run(lastInsertRowid,recordId);
@@ -195,7 +196,7 @@ export class RecordTrash {
       const record=this.db.getRecord(recordId),row=sqlite.prepare("SELECT * FROM records WHERE id=?").get(recordId);
       if(!record||!row)return {state:"missing"};
       const more=["SELECT 1 FROM record_changes WHERE record_id=?1","SELECT 1 FROM attachments WHERE record_id=?1","SELECT 1 FROM bookmarks WHERE record_id=?1",
-        "SELECT 1 FROM record_links WHERE part_id=?1 OR whole_id=?1"].some(sql=>sqlite.prepare(`${sql} LIMIT 1`).get(recordId));
+        "SELECT 1 FROM record_links WHERE part_id=?1 OR whole_id=?1","SELECT 1 FROM imported_notes WHERE record_id=?1"].some(sql=>sqlite.prepare(`${sql} LIMIT 1`).get(recordId));
       const same=createHash("sha256").update(JSON.stringify(row)).digest("hex")===origin.digest;
       return {state:more||!same?"changed":"new",title:record.title};
     }
@@ -253,6 +254,7 @@ export class RecordTrash {
         for (const item of JSON.parse(row[table] as string) as Row[]) insert(sqlite, table === "changes" ? "record_changes" : table, item);
       }
       if (row.bookmarked_at !== null) insert(sqlite, "bookmarks", { record_id: recordId, created_at: row.bookmarked_at! });
+      if (row.imported !== null) insert(sqlite, "imported_notes", JSON.parse(row.imported as string) as Row);
       bringLinksBack(sqlite, id, recordId);
       note(sqlite, recordId, actor, "restore");
       sqlite.prepare("UPDATE chat_note_origins SET record_id=?,trash_id=NULL WHERE trash_id=?").run(recordId,id);
@@ -300,17 +302,7 @@ export class RecordTrash {
   }
 
   private remove(where: string, value: SQLInputValue, scrub = true): PurgeResult {
-    const { sqlite } = this.db;
-    const removed = this.db.transaction(() => {
-      sqlite.prepare(
-        `INSERT OR IGNORE INTO deleted_files SELECT json_extract(a.value, '$.relative_path')
-         FROM (SELECT attachments FROM trash WHERE ${where}) t, json_each(t.attachments) a`,
-      ).run(value);
-      const count = Number(sqlite.prepare(`DELETE FROM trash WHERE ${where}`).run(value).changes);
-      // The mark commits with the delete: a crash after this point still finds it and scrubs at the next start.
-      if (count > 0) this.db.markScrubNeeded();
-      return count;
-    });
+    const removed = this.db.transaction(() => this.drop(where, value));
     // The text of a purged record was in the trash row and its history. secure_delete overwrites the changed pages; the scrub
     // also clears the old WAL frames, rebuilds the search index and compacts the file. If the database is busy it stays
     // marked and is tried again later.
@@ -318,6 +310,23 @@ export class RecordTrash {
     // A busy database or a scrub mark left pending earlier is tried again here, also when this call removed nothing.
     if (scrub) this.db.flushScrub();
     return { removed, filesLeft };
+  }
+
+  private drop(where: string, value: SQLInputValue): number {
+    const { sqlite } = this.db;
+    sqlite.prepare(
+      `INSERT OR IGNORE INTO deleted_files SELECT json_extract(a.value, '$.relative_path')
+       FROM (SELECT attachments FROM trash WHERE ${where}) t, json_each(t.attachments) a`,
+    ).run(value);
+    const count = Number(sqlite.prepare(`DELETE FROM trash WHERE ${where}`).run(value).changes);
+    // The mark commits with the delete: a crash after this point still finds it and scrubs at the next start.
+    if (count > 0) this.db.markScrubNeeded();
+    return count;
+  }
+
+  /** A record that is gone for good on another device. The caller holds the transaction, and removes the files and scrubs after it. */
+  forget(recordId: string): void {
+    this.drop("json_extract(record, '$.id') = ?", recordId);
   }
 
   /** Newest first. */

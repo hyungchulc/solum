@@ -2,7 +2,7 @@ import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import type { McpServerInfo, McpServers, McpToolMode } from "../adapters/mcpServers.js";
+import { McpServers as RealServers, type McpServerInfo, type McpServers, type McpToolMode } from "../adapters/mcpServers.js";
 import { OneDb } from "../db/oneDb.js";
 import { exactCallTarget, ToolRun } from "./chatTools.js";
 import { installHomePolicy, homePolicy, requireHomePolicy } from "./homePolicy.js";
@@ -308,4 +308,35 @@ it("lets a tool that acts go by itself only for the exact call the user allowed 
   plans(use("s1.web"));
   const said = { lines: "[]", check: () => {}, excluded: () => false }, meeting = new ToolRun(db, servers, { said, modelId: "claude" }, authorize);
   expect([await meeting.next(), calls]).toMatchObject([{ tool: "web", outside: true }, []]);
+});
+
+it("starts a program again for the next call when it ended during one, and goes on with one that only refused", async () => {
+  const script = join(dir, "server.mjs"), one = (name: string) => ({ name, inputSchema: { type: "object" }, annotations: { readOnlyHint: true } });
+  writeFileSync(script, `
+    import fs from "node:fs"; import readline from "node:readline";
+    fs.appendFileSync(${JSON.stringify(join(dir, "starts"))}, "x");
+    const say = (id, value) => console.log(JSON.stringify({ jsonrpc: "2.0", id, ...value })), text = (text) => ({ result: { content: [{ type: "text", text }] } });
+    for await (const line of readline.createInterface({ input: process.stdin })) {
+      const { id, method, params } = JSON.parse(line);
+      if (method === "initialize") say(id, { result: { protocolVersion: "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "t", version: "1" } } });
+      if (method === "server/discover") say(id, { error: { code: -32601, message: "Method not found" } });
+      if (method === "tools/list") say(id, { result: { tools: ${JSON.stringify([one("picture"), one("crash"), one("refuse"), one("look")])} } });
+      if (method !== "tools/call") continue;
+      if (params.name === "picture") say(id, { result: { content: [{ type: "image", data: "A".repeat(1_500_000) }] } });
+      if (params.name === "crash") process.exit(1);
+      if (params.name === "refuse") say(id, { error: { code: -32602, message: "No such place" } });
+      if (params.name === "look") say(id, text("A heron"));
+    }`);
+  const real = new RealServers(db), { id, tools } = await real.add({ name: "Browser", command: `"${process.execPath}" "${script}"` }), starts = () => readFileSync(join(dir, "starts"), "utf8").length;
+  for (const tool of tools) real.allow(id, tool, "free");
+  const before = starts();
+  plans(use("s1.picture"), use("s1.look"), use("s1.crash"), use("s1.look"), use("s1.refuse"), use("s1.look"), done);
+  const chat = new ToolRun(db, real, { message: "What is on the page?", modelId: "claude" }, authorize);
+  await chat.next();
+  chat.close();
+  expect(chat.steps.map(({ tool, outcome, text }) => [tool, outcome, text])).toEqual([
+    ["picture", "failed", "The server's answer is too large."], ["look", "answered", "A heron"], ["crash", "failed", "The program has ended with exit code 1."], ["look", "answered", "A heron"],
+    ["refuse", "failed", "No such place"], ["look", "answered", "A heron"],
+  ]);
+  expect(starts() - before).toBe(3);
 });

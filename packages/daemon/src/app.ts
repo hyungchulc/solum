@@ -18,7 +18,7 @@ import {
   getDefaultChannelAdapters, getSettings, GROK_COMPATIBILITY_NOTES,Harness, inEnglish, isChoosing, isDashboardRequest, buildQuickCaptureRecord, NO_AI_TEXTS, LimitLog, isDay, isPluginKind, LANGUAGES, LOCAL_MODEL, mediaType, MemoryHub, migrateRepriseExport, MODEL_TASKS,
   ModelError, MeetingCompletion, REPORT_PARTS, moveOldSettings, findPlaces, planRemoval, thisComputer, Notices, OneDb, readManifest, reasonOf, Recordings, RecordSearch, RecordTrash, RepriseCaptureController, resetSettings,
   resolveModels, SavedViews,
-  summarizeMeeting, transcriptOf, SchedulerEngine, setPartOf, SETTINGS_SECTIONS, settingsToExclusionRules, stepCatalog, pageHash, StaleBackupError, StaleImportError, StalePageError, StaleRecordError, answerTurn, saidForTools, SENT_USES, SentLog, translateCaptions, TRUSTED_PROVENANCE_TAGS, UNTRUSTED_PROVENANCE_TAGS, workspaceKey,
+  FolderSync, summarizeMeeting, transcriptOf, SchedulerEngine, setPartOf, SETTINGS_SECTIONS, settingsToExclusionRules, stepCatalog, pageHash, StaleBackupError, StaleImportError, StalePageError, StaleRecordError, answerTurn, saidForTools, SENT_USES, SentLog, translateCaptions, TRUSTED_PROVENANCE_TAGS, UNTRUSTED_PROVENANCE_TAGS, workspaceKey,
   textOf, updateSettings, UsageLog, validateSettingsPatch, VectorIndex, withText, type AnswerMessage, type AttachmentMeta, type QueueCheck, type ChatRequest, type EarlierMessage, type ExclusionRules, type Language, type SentFilter,
   type ExecutionGateRequest,
   type McpGrants, type MemorySystemKind, type PlaceList, type ModelProviderInfo, type ProtectedActionType, type ReportPart, type SettingsPatch, type SolumSettings, type SolumText,
@@ -30,9 +30,11 @@ import { homeTaskOffer,type HomeTaskProposal } from "./homeTaskPlanner.js";
 import { handleMcpRequest, mcpHttpStatus, mcpParseError } from "./mcp.js";
 import type { WorkspaceFilesystem } from "@solum/core";
 import { diagnose } from "./doctor.js";
+import { forgetSyncDevice, lookAtSync, settleSyncConflict, startSyncing, stopSyncing, syncNow, syncStatus } from "./sync.js";
 import { checkWorkspaceFilesystem, type WorkspaceFilesystemState } from "./workspaceFilesystemStatus.js";
 import { applyExtension, chooseClis, requestOf, resolveServer, searchServers, takeServer, wordsFor } from "./extensions.js";
 import { applySkill, lookAtSkill, skillRequestOf, takeSkill, wordsForSkill } from "./skills.js";
+import { privacyOverview } from "./privacyOverview.js";
 import { problemReport } from "./problemReport.js";
 import { canonicalWorkspaceFolder, checkAndRecoverDatabase, pinnedWorkspaceId, readBackupFolder, recoveryJournalFingerprint, resolveRecoveryAfterRestore, resolveRecoveryAsEmpty, waitingRecoveryChoice, withRestoreLease, type DatabaseIntegrityReport, type DatabaseRecovery } from "@solum/core";
 import { HttpError, refuse } from "./refuse.js";
@@ -94,6 +96,8 @@ export interface SolumContext {
   /** Tasks for agents in the cloud, and the port on which those can ask for them. */
   inbox: AgentInbox;
   inboxServer: InboxServer;
+  /** The user's own devices, over a folder. Off until they turn it on. */
+  sync: FolderSync;
   port: number;
   mcpEndpointUrl: string;
   /** Whether the workspace is on a local, synced or network filesystem, and any warning about it (#242). */
@@ -307,7 +311,7 @@ export async function createSolumContext(
     const ctx: SolumContext = {
       extensions, skills: new Skills(db, cliPlace, skillSources, () => extensions.choices()),
       serverSources: new ServerSources({ registry: process.env.SOLUM_MCP_REGISTRY || OFFICIAL_PLACES.registry, npm: process.env.SOLUM_NPM_REGISTRY || OFFICIAL_PLACES.npm }),
-      workspaceDir, workspaceKey: workspaceKey(db), db, memoryHub, vectors, scheduler, repriseCapture, nativeCaptureRuntime, repriseImport: new RepriseImport(db), dataExport: new DataExport(db), channels, mcpServers: new McpServers(db), toolRuns: new Map(), chatQueue: new ChatQueue(db, (queued, options) => sendQueued(chatPartsOf(ctx), queued, options)), live: new LiveBoard(), liveCalls: new Map(), forest, inbox, inboxServer: new InboxServer(inbox, () => ctx.port, () => setupReady()&&getSettings(db).connections.mcpServerEnabled), port, mcpEndpointUrl: endpointUrl(port), workspaceFilesystem, databaseIntegrity: integrity, databaseRecovery: storedRecovery, followSettings,
+      workspaceDir, workspaceKey: workspaceKey(db), db, memoryHub, vectors, scheduler, repriseCapture, nativeCaptureRuntime, repriseImport: new RepriseImport(db), dataExport: new DataExport(db), channels, mcpServers: new McpServers(db), sync: new FolderSync(db, { rules: () => exclusionRules(db), disabled:true }), toolRuns: new Map(), chatQueue: new ChatQueue(db, (queued, options) => sendQueued(chatPartsOf(ctx), queued, options)), live: new LiveBoard(), liveCalls: new Map(), forest, inbox, inboxServer: new InboxServer(inbox, () => ctx.port, () => setupReady()&&getSettings(db).connections.mcpServerEnabled), port, mcpEndpointUrl: endpointUrl(port), workspaceFilesystem, databaseIntegrity: integrity, databaseRecovery: storedRecovery, followSettings,
       places: () => findPlaces(db, thisComputer(process.argv[1] && path.resolve(process.argv[1]))),
     };
     // What came in last may have been left when solumd stopped.
@@ -395,7 +399,7 @@ function recoveryOnlyContext(workspaceDir: string, port: number, databaseIntegri
   const recoveryJournal = /^sha256:[0-9a-f]{64}$/.test(fingerprint) ? fingerprint : undefined;
   return {
     workspaceDir, workspaceKey, db,
-    memoryHub: unavailable("memoryHub") as MemoryHub, vectors: unavailable("vectors") as VectorIndex,
+    memoryHub: unavailable("memoryHub") as MemoryHub, vectors: unavailable("vectors") as VectorIndex, sync: unavailable("sync") as FolderSync,
     scheduler: unavailable("scheduler") as SchedulerEngine, repriseCapture: unavailable("repriseCapture") as RepriseCaptureController,
     repriseImport, channels: unavailable("channels") as ChannelRuntime, toolRuns: new Map(), forest: unavailable("forest") as ForestAgent,
     inbox: unavailable("inbox") as AgentInbox, inboxServer,
@@ -635,6 +639,15 @@ async function homeModelChoices(call:RouteCall){
   // No paths, command, login/credential metadata, routing rules or account details.
   return {workspaceKey:ctx.workspaceKey,defaultModel:defaultModelOf(getSettings(ctx.db).models),
     models:modelChoices(ctx.db,models).map(({id,name,kind,available,efforts,provider,model,serviceTier})=>({id,name,kind,available,note:"",...(efforts&&{efforts}),...(provider&&{provider,model,serviceTier})}))};
+}
+
+/** Counts, switches and fixed sentences only, for the panel in the settings and the file that is made of it. */
+async function privacyNow({ ctx }: RouteCall) {
+  // A memory that is not there right now has no number. The rest is still true.
+  const [models, memoryPages] = await Promise.all([
+    observeModels(ctx), ctx.memoryHub.active.status().then(({ fileCount }) => fileCount, () => undefined),
+  ]);
+  return { summary: privacyOverview(ctx, { version: VERSION, models, ...(memoryPages !== undefined && { memoryPages }) }) };
 }
 
 const USAGE_DAYS = 30;
@@ -1659,7 +1672,12 @@ async function answerChannel(ctx: SolumContext, text: string, signal: AbortSigna
     const [, ...notes] = reply.split("\n");
     return { reply: notes.length ? [notices.notes, ...notes].join("\n") : notices.none(recordStats) };
   } catch (error) {
-    if (!(error instanceof ModelError) || signal.aborted) throw error;
+    if (signal.aborted) throw error;
+    // Such as a memory that cannot be asked now. Whoever wrote from a phone would only see that nothing comes back.
+    if (!(error instanceof ModelError)) {
+      console.error("A message got no answer:", error);
+      return { reply: notices.failed, problem: { key: "Solum could not make an answer. Its log says more." } };
+    }
     return { reply: notices.failed, problem: { key: "A message got no answer. {reason}", params: { reason: reasonOf(error) } } };
   }
 }
@@ -1999,6 +2017,13 @@ async function toggleReprise({ ctx, body }: RouteCall) {
   return { status: ctx.repriseCapture.status() };
 }
 
+/** The same moment as the clock here shows it, because a page counts for the day that stands in it. */
+function localTime(at: string): string {
+  const minutes = -new Date(at).getTimezoneOffset(), two = (value: number) => String(Math.floor(value)).padStart(2, "0");
+  if (!minutes) return at;
+  return new Date(Date.parse(at) + minutes * 60_000).toISOString().replace("Z", `${minutes < 0 ? "-" : "+"}${two(Math.abs(minutes) / 60)}:${two(Math.abs(minutes) % 60)}`);
+}
+
 /** `language` is the one of the window, because the setting can leave it to the system. */
 function repriseMigration(ctx: SolumContext, language?: Language): Migrate {
   const { advanced: { dataRetentionDays: keepDays }, memory: { autoIndexCaptures } } = getSettings(ctx.db);
@@ -2019,12 +2044,12 @@ function repriseMigration(ctx: SolumContext, language?: Language): Migrate {
       onMemoryIndex: !autoIndexCaptures ? undefined : async ({ title, content, appName, capturedAt, nativeMoment }) => {
         // Nor after the user has changed to another memory.
         if (!getSettings(ctx.db).memory.autoIndexCaptures || ctx.memoryHub.active !== adapter) return false;
-        const heading = title.replace(/\s+/g, " ");
+        const heading = title.replace(/\s+/g, " "), at = localTime(capturedAt);
         const entry = {
-          path: `05-daily/reprise/${nativeMoment?.recordId ?? capturedAt.replace(/[:.]/g, "-")}.md`,
+          path: `05-daily/reprise/${nativeMoment?.recordId ?? at.replace(/[:.]/g, "-")}.md`,
           layer: "daily" as const,
           title: heading,
-          content: `# ${heading}\n\nReprise capture (ocr)${appName ? ` from ${appName}` : ""}, ${capturedAt}\n\n${content}\n`,
+          content: `# ${heading}\n\nReprise capture (ocr)${appName ? ` from ${appName}` : ""}, ${at}\n\n${content}\n`,
           updatedAt: capturedAt,
         };
         if (nativeMoment) {
@@ -2570,6 +2595,13 @@ const ROUTES: Route[] = [
   route("POST", "/api/backups/restore", restoreBackup),
   route("DELETE", "/api/backups/restore/:id", cancelWaitingRestore),
   route("POST", "/api/recovery/continue-empty", continueEmpty),
+  route("GET", "/api/sync", syncStatus),
+  route("POST", "/api/sync/look", startsPrograms(lookAtSync)),
+  route("POST", "/api/sync", startsPrograms(startSyncing)),
+  route("DELETE", "/api/sync", startsPrograms(stopSyncing)),
+  route("POST", "/api/sync/now", startsPrograms(syncNow)),
+  route("DELETE", "/api/sync/devices/:id", startsPrograms(forgetSyncDevice)),
+  route("POST", "/api/sync/conflicts/:id", settleSyncConflict),
   route("GET", "/api/notices", ({ ctx }) => new Notices(ctx.db, ctx.memoryHub).list()),
   route("POST", "/api/notices/seen", seeNotices),
   route("GET", "/api/harness", harnessState),
@@ -2583,6 +2615,7 @@ const ROUTES: Route[] = [
       db: ctx.db, version: VERSION, description: optString(body, "description") ?? "", parts: reportParts(body), doctor: () => checkSetup(ctx, signal),
     }),
   }))),
+  route("GET", "/api/privacy-overview", startsPrograms(privacyNow)),
   route("GET", "/api/settings", ({ ctx }) => ({ settings: getSettings(ctx.db) })),
   route("PATCH", "/api/settings", changeSettings),
   route("POST", "/api/settings/reset", restoreSettings),
@@ -2630,7 +2663,7 @@ function isLocalHost(host: string | undefined): boolean {
 }
 
 /** Where the user allows something or takes it back. */
-const ALLOWS = /^\/api\/(settings|mcp|inbox|channels|memory|forest|scheduler|reprise)(\/|$)/;
+const ALLOWS = /^\/api\/(settings|mcp|inbox|sync|channels|memory|forest|scheduler|reprise)(\/|$)/;
 
 /** The same local request boundary applies to managed startup and ordinary ready routes. */
 export function isTrustedLocalHttpRequest(req: http.IncomingMessage): boolean {
@@ -2769,6 +2802,7 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, ctx: 
     throw new HttpError(403, "Authenticated workspace recovery request required.");
   }
 
+  if (req.method !== "GET" && /^\/api\/sync(?:\/|$)/.test(url.pathname)) throw new HttpError(403, "Device sync is not available in this build.");
   const taskRoute = url.pathname.startsWith("/api/task-runs");
   const taskAuthorized=!ctx.recoveryOnly&&managedAuthenticated&&req.headers["x-solum-request"]==="1"&&
     req.headers["x-solum-workspace"]===ctx.workspaceKey&&ctx.workspaceKey===workspaceKey(ctx.db);

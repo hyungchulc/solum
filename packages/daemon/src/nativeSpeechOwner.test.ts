@@ -1,9 +1,9 @@
-import {chmodSync,mkdtempSync,mkdirSync,readFileSync,readdirSync,rmSync,writeFileSync,existsSync} from "node:fs";
+import {chmodSync,mkdtempSync,mkdirSync,readFileSync,readdirSync,rmSync,writeFileSync,existsSync,realpathSync} from "node:fs";
 import {tmpdir} from "node:os";
-import {join} from "node:path";
+import {basename,dirname,join} from "node:path";
 import {createHash} from "node:crypto";
 import {afterEach,beforeEach,expect,it,vi} from "vitest";
-import {AUDIO,MeetingCompletion,OneDb,Recordings,transcriptOf,updateSettings,wavHeader} from "@solum/core";
+import {AUDIO,MeetingCompletion,OneDb,Recordings,transcriptOf,updateSettings,wavHeader,findPlaces} from "@solum/core";
 import {DaemonSpeechOwner,installedSpeechHelper,NativeSpeechService,speechTerminal} from "./nativeSpeechOwner.js";
 
 let dir:string,db:OneDb,service:NativeSpeechService|undefined;
@@ -52,6 +52,36 @@ it("runs exactly one private file-only fake helper, validates digest, saves tran
   expect(existsSync(call.path)).toBe(false);expect(readdirSync(temp)).toEqual([]);expect(sha(source)).toBe(before);
   expect(db.getRecord(record.id)?.body).toContain("We decided to ship the synthetic fixture.");
   expect(service.retry(record.id)).toBeNull();
+});
+it("places default speech copies only inside the current canonical workspace and removes its exact copy",async()=>{
+  const record=finished(),source=original(record),digest=sha(source);
+  const otherName=".solum-speech-123abc",other=join(db.workspaceDir,otherName);
+  mkdirSync(other,{mode:0o700});writeFileSync(join(other,"recording.wav"),"invented unrelated copy");
+  writeFileSync(control,"success");
+  service=new NativeSpeechService(db,new DaemonSpeechOwner(db,{path:helper,current:()=>existsSync(helper)},()=>true,undefined,8000));
+  service.offer(record.id);
+  expect(await service.running()).toMatchObject({state:"done"});
+  const call=JSON.parse(readFileSync(receipt,"utf8"));
+  expect(call.path.startsWith(realpathSync(db.workspaceDir)+"/.solum-speech-")).toBe(true);
+  expect(call.path).not.toBe(source);expect(existsSync(call.path)).toBe(false);
+  expect(readdirSync(db.workspaceDir).filter(name=>name.startsWith(".solum-speech-"))).toEqual([otherName]);
+  expect(readFileSync(join(other,"recording.wav"),"utf8")).toBe("invented unrelated copy");
+  expect(sha(source)).toBe(digest);
+});
+it("lists an actual in-flight default copy as uncertain and never offers it for removal",async()=>{
+  const record=finished();writeFileSync(control,"hold");
+  service=new NativeSpeechService(db,new DaemonSpeechOwner(db,{path:helper,current:()=>existsSync(helper)},()=>true,undefined,8000));
+  service.offer(record.id);const pending=service.running()!;
+  await vi.waitFor(()=>expect(existsSync(receipt)).toBe(true));
+  const call=JSON.parse(readFileSync(receipt,"utf8"));
+  const folder=dirname(call.path);
+  const inventory=await findPlaces(db,{platform:process.platform,home:dir,temporary:temp,env:{}});
+  const listed=inventory.places.find(place=>place.kind==="workspace")!;
+  expect(listed.unsure).toContain(basename(folder));
+  expect(listed.items.some(item=>item.path===realpathSync(db.workspaceDir)||item.path===folder)).toBe(false);
+  expect(existsSync(call.path)).toBe(true);
+  service.cancel(record.id);expect(await pending).toMatchObject({state:"cancelled"});
+  expect(existsSync(folder)).toBe(false);
 });
 it("keeps only a sanitized authorization reason and retries the same sealed record only after explicit request",async()=>{
   writeFileSync(control,"deny");const record=finished(),before=sha(original(record));

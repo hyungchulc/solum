@@ -104,7 +104,7 @@ it("signs in for a tool of the chat, and no token gets to the app, the log, a ba
   const unavailable=await ask(again);
   // The new Home policy excludes a signed-out service before even showing its tool
   // to the model, rather than waiting for an unnecessary approval to fail.
-  expect(unavailable).toMatchObject({status:502,data:{error:expect.stringContaining("No tool is switched on")}});
+  expect(unavailable).toMatchObject({status:502,data:{error:expect.stringContaining("You are signed out of this server")}});
   expect(unavailable.data.waiting).toBeUndefined();
   expect(ctx.toolRuns.size).toBe(0);
   expect(readFileSync(join(dir,"seen"),"utf8")).toBe(priorModelInput);

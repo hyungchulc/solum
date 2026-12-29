@@ -108,7 +108,7 @@ it('shows factual completed notice, review action opens no changes, and later re
 it('closes a previously open workspace when recovery begins, then shows recovery notice only after a verified full bootstrap',async()=>{
   const normal={
     settings:{...DEFAULT_SOLUM_SETTINGS,general:{...DEFAULT_SOLUM_SETTINGS.general,onboardingCompleted:true}},
-    workspaceKey:'normal',workspaceDir:waiting.workspaceDir,databaseRights:'private',
+    workspaceKey:'normal',recordsRevision:'10000000-0000-4000-8000-000000000000',workspaceDir:waiting.workspaceDir,databaseRights:'private',
     budget:{limitUsd:0,spentUsd:0,callsWithoutCost:0,since:'2030-01-01',resetsAt:'2030-02-01',warning:false,usedUp:false,models:[]},
     models:[{id:'solum-local',name:'Solum Local',kind:'builtin',available:true,note:''}],
     records:[],captures:{total:0,listed:0},savedViews:[],dashboards:[],evaluatedDashboards:[],
@@ -121,7 +121,7 @@ it('closes a previously open workspace when recovery begins, then shows recovery
   vi.spyOn(api,'mcpServers').mockResolvedValue({servers:[],grants:{chat:'c',meeting:'m'}})
   let state:Bootstrap|WaitingRecovery=normal
   const fetch=vi.fn(async(path:RequestInfo|URL)=>{
-    if(String(path)==='/api/bootstrap')return json(state)
+    if(String(path)==='/api/bootstrap'||String(path).startsWith('/api/bootstrap?recordsRevision='))return json(state)
     if(String(path)==='/api/backups')return json(list())
     throw new Error('Fixture disables all other operations.')
   })
@@ -135,12 +135,14 @@ it('closes a previously open workspace when recovery begins, then shows recovery
     await screen.findByRole('heading',{name:'Your workspace needs recovery'})
     expect(screen.queryByRole('navigation',{name:'Workspace navigation'})).toBeNull()
     expect(seen).toEqual(expect.arrayContaining(['normal',undefined,'recovery-a']))
-    state={...normal,workspaceKey:'restored',databaseRecovery:{at:'2030-01-02T00:00:00.000Z',outcome:'restored',backup:{name:'synthetic-recovered',folder:'/synthetic'}}}
+    expect(fetch.mock.calls.map(([path])=>String(path))).toContain('/api/bootstrap?recordsRevision='+normal.recordsRevision)
+    state={...normal,workspaceKey:'restored',recordsRevision:undefined,databaseRecovery:{at:'2030-01-02T00:00:00.000Z',outcome:'restored',backup:{name:'synthetic-recovered',folder:'/synthetic'}}}
     mockHome('restored')
     fireEvent.click(screen.getByRole('button',{name:'Check recovery status'}))
     await screen.findByRole('navigation',{name:'Workspace navigation'})
     expect(screen.queryByRole('heading',{name:'Your workspace needs recovery'})).toBeNull()
     expect(screen.getByText('synthetic-recovered')).toBeTruthy()
     expect(seen.at(-1)).toBe('restored')
+    expect(fetch.mock.calls.map(([path])=>String(path)).filter(path=>path.startsWith('/api/bootstrap')).at(-1)).toBe('/api/bootstrap')
   }finally{stop()}
 })
