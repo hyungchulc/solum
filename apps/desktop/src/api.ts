@@ -27,6 +27,7 @@ import type { MemoryPageOutline } from '../../../packages/core/src/memory/links'
 import type { MemoryBacklink, ResolvedMemoryLink } from '../../../packages/core/src/memory/pages'
 import type { McpGrants, McpServerInfo, McpToolMode, NewMcpServer } from '../../../packages/core/src/adapters/mcpServers'
 import type { SentEntry, SentFilter } from '../../../packages/core/src/models/sentLog'
+import type { ExtensionChoices, ExtensionPreview, ExtensionRequest as CoreExtensionRequest, ExtensionResult, ExtensionsState, ExtensionTarget, NewExtension, ShownDraft } from '../../../packages/core/src/extensions/extensions'
 import type { InboxAgent, InboxDoor, InboxKind, InboxTask } from '../../../packages/core/src/adapters/agentInbox'
 import type { TunnelCheck } from '../../../packages/core/src/adapters/tunnels'
 import type { ForestAgent, ForestAgentInfo, ForestAnswers, ForestPreview } from '../../../packages/core/src/memory/forestAgent'
@@ -61,6 +62,9 @@ export interface InboxState {
   agents:(InboxAgent & InboxTasks)[]
 }
 export type ForestReport = Awaited<ReturnType<ForestAgent['doctor']>>
+export type { ExtensionPreview, ExtensionResult, ExtensionsState, ExtensionTarget, ShownDraft }
+/** The command goes as one writes it. solumd takes it apart. */
+export type ExtensionRequest = Exclude<CoreExtensionRequest,{action:'install'}> | {action:'install'; server:Omit<NewExtension,'command'>&{command?:string}; targets:ExtensionTarget[]}
 /** `version` is null while the forest program is not installed. */
 export interface ForestStatus {version:string|null; agent?:ForestAgentInfo; waiting?:number; problem?:{error:string; text?:SolumText}}
 export type { ChannelChat, ChannelLogin, CleanupPlan, CleanupResult, HarnessVersion, StorageAudit }
@@ -277,6 +281,15 @@ export const api = {
   decideCall: (call:string,approved:boolean) => post<Reply|Waiting>('chat/calls/'+id(call),{approved}),
   decideTurnCall: (call:string,approved:boolean,signal?:AbortSignal) => request<TurnReply|Waiting>('chat/calls/'+id(call),'POST',{approved},signal),
   dropCall: (call:string) => request<{dropped:boolean}>('chat/calls/'+id(call),'DELETE'),
+  extensions: () => request<{state:ExtensionsState}>('extensions'),
+  chooseClis: (change:Partial<ExtensionChoices>) => request<{state:ExtensionsState}>('extensions','PATCH',change),
+  searchServers: (words:string,signal?:AbortSignal) => request<{drafts:ShownDraft[]}>('extensions/search?'+new URLSearchParams({q:words}),'GET',undefined,signal,ASKED),
+  resolveServer: (text:string,signal?:AbortSignal) => request<{draft:ShownDraft}>('extensions/resolve','POST',{text},signal,ASKED),
+  previewExtension: (wanted:ExtensionRequest) => request<{preview:ExtensionPreview}>('extensions/preview','POST',{request:wanted},undefined,ASKED),
+  /** `values` are the secrets for the chat of Solum, by name. */
+  applyExtension: (wanted:ExtensionRequest,digest:string,values:Record<string,string>) => request<{results:ExtensionResult[]; state:ExtensionsState}>('extensions/apply','POST',{request:wanted,digest,values},undefined,ASKED),
+  takeServer: (cli:string,name:string,as:string) => request<{id:string; state:ExtensionsState}>('extensions/take','POST',{cli,name,as},undefined,ASKED),
+  releaseExtension: (key:string,target:ExtensionTarget) => request<{state:ExtensionsState}>('extensions/'+id(key)+'/places/'+target,'DELETE'),
   mcpServers: () => request<{servers:McpServerInfo[]; grants:McpGrants}>('mcp/servers'),
   addMcpServer: (server:NewMcpServer) => request<{server:McpServerInfo}>('mcp/servers','POST',server,undefined,ASKED),
   refreshMcpServer: (key:string) => request<{server:McpServerInfo}>('mcp/servers/'+id(key)+'/refresh','POST',{},undefined,ASKED),
