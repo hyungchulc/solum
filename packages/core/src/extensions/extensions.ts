@@ -7,7 +7,7 @@ import { CLI_IDS, CLIS, commandLines, commandOf, entryFor, readEntry, runCli, un
 import { ConfigError, editConfig, entryAt, keepCopy, parseConfig, readConfig, replaceConfig, type ConfigFile } from "./configFile.js";
 import { memberOf } from "./json.js";
 import { checkedName, checkedSpec, joinCommand, samePlace, type ServerSpec } from "./server.js";
-import type { ServerSource } from "./sources.js";
+import type { ServerDraft, ServerSource } from "./sources.js";
 import { canonical, isTable, type Plain, type Table } from "./values.js";
 
 const TABLES = `
@@ -44,7 +44,9 @@ const nameOf = (target: ExtensionTarget) => (target === "solum" ? "Solum" : CLIS
 
 /** What the app shows in the user's language when it has a key. */
 export interface Said { message: string; text?: SolumText }
-const saidOf = (error: Error): Said => { const text = textOf(error); return { message: error.message, ...(text && { text }) }; };
+export const saidOf = (error: Error): Said => { const text = textOf(error); return { message: error.message, ...(text && { text }) }; };
+/** A draft as the app gets it. */
+export type ShownDraft = Omit<ServerDraft, "problem"> & { problem?: Said };
 const note = (key: SolumText["key"], params?: SolumText["params"]): Said => { const text = { key, ...(params && { params }) }; return { message: inEnglish(text), text }; };
 
 export interface NewExtension extends Partial<ServerSpec> {
@@ -91,8 +93,8 @@ export interface ExtensionPreview {
   digest: string;
 }
 
-/** How it is in one place now. `theirs`: somebody else has put the same server there. `taken`: another one has its name. */
-export type PlaceState = "ok" | "gone" | "changed" | "failed" | "theirs" | "taken" | "absent" | "unknown";
+/** How it is in one place now. `theirs`: somebody else has put the same server there. `taken`: another one has its name. `unfit`: this CLI cannot have it. */
+export type PlaceState = "ok" | "gone" | "changed" | "failed" | "theirs" | "taken" | "absent" | "unfit" | "unknown";
 export interface ExtensionPlace {
   target: ExtensionTarget;
   state: PlaceState;
@@ -123,6 +125,7 @@ export interface FoundServer {
   name: string;
   url?: string;
   command?: string;
+  settings: Record<string, string>;
   secrets: string[];
   /** Why Solum cannot take it into its catalog. */
   problem?: Said;
@@ -403,8 +406,8 @@ export class Extensions {
   }
 
   private found(cli: CliId, name: string, entry: Plain): FoundServer {
-    const { url, command, secrets, problem } = readEntry(CLIS[cli], name, entry);
-    return { cli, name, ...(url !== undefined && { url }), ...(command && { command: joinCommand(command) }), secrets: secrets.map((secret) => secret.name), ...(problem && { problem: saidOf(problem) }) };
+    const { url, command, settings, secrets, problem } = readEntry(CLIS[cli], name, entry);
+    return { cli, name, ...(url !== undefined && { url }), ...(command && { command: joinCommand(command) }), settings, secrets: secrets.map((secret) => secret.name), ...(problem && { problem: saidOf(problem) }) };
   }
 
   private async info(cli: Cli): Promise<CliInfo> {
@@ -439,7 +442,13 @@ export class Extensions {
     if (known?.state === "written") return there === undefined || !own ? { target, state: "gone", file: known.file } : { target, state: "changed", file, now: this.found(cli.id, name, there) };
     if (there !== undefined ? samePlace(spec, readEntry(cli, name, there)) : this.twin(cli, read, spec)) return { target, state: "theirs", file };
     if (known) return { target, state: "failed", file, problem: known.problem ?? note("Solum was stopped before this was done.") };
-    return { target, state: there === undefined ? "absent" : "taken", file };
+    if (there !== undefined) return { target, state: "taken", file };
+    try {
+      entryFor(cli, name, spec);
+      return { target, state: "absent", file };
+    } catch (error) {
+      return { target, state: "unfit", file, problem: saidOf(error as Error) };
+    }
   }
 
   /** Brings the catalog up to what the files say, after a stop in the middle of a change. Only the catalog is written. */

@@ -47,9 +47,13 @@ export function isSecretName(name: string): boolean {
 /** Long, with digits, and without a longer word in it. */
 const isRandom = (word: string) => /^[\w+=.~-]{20,}$/.test(word) && (word.match(/\d/g)?.length ?? 0) > 2 && !/[a-z]{6}|[A-Z]{6}/.test(word) && new Set(word).size > 9;
 
-/** For what others have written. It is careful, so it can take something for a secret that is none. */
+/** A word of a command that others have written, or a part of an address. */
+export const isSecretWord = (word: string) => scrubSecrets(word) !== word || word.split(/[\s/:@,;]+/).some(isRandom);
+
+/** For a setting that others have written. It is careful, so it can take something for a secret that is none. */
 export function looksSecret(name: string, value: string): boolean {
-  return isSecretName(name) || scrubSecrets(value) !== value || scrubSecrets(`${name}=${value}`) !== `${name}=${value}` || value.split(/[\s/:@,;]+/).some(isRandom);
+  // One long word with digits in it, that is no path and no address.
+  return isSecretName(name) || isSecretWord(value) || scrubSecrets(`${name}=${value}`) !== `${name}=${value}` || (/^[^\s/\\]{16,}$/.test(value) && /\d/.test(value) && /[A-Za-z]/.test(value));
 }
 
 /** Whether a command seems to have a secret in it. Solum shows it as it is, and it would stand in the files of all CLIs. */
@@ -75,7 +79,7 @@ export const variableFor = (server: string, header: string) =>
 
 /** The words of a command as `splitCommand` reads them. */
 export const joinCommand = (words: string[]) =>
-  words.map((word) => (/^[^\s"']+$/.test(word) ? word : `"${word.replace(/"/g, `"'"'"`)}"`)).join(" ");
+  words.map((word) => (/^[^\s"']+$/.test(word) ? word : /["$`\\]/.test(word) ? `'${word.replace(/'/g, `'"'"'`)}'` : `"${word}"`)).join(" ");
 
 function assertText(text: string, most: number): void {
   if (text.length > most) throw told(TypeError, "This is too long.");

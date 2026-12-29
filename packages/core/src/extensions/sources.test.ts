@@ -3,7 +3,7 @@ import type { AddressInfo } from "node:net";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { textOf } from "../texts.js";
 import { splitCommand } from "../adapters/mcpServers.js";
-import { hasSecret, isSecretName, joinCommand, looksSecret } from "./server.js";
+import { hasSecret, isSecretName, joinCommand, isSecretWord, looksSecret } from "./server.js";
 import { draftOf, ServerSources } from "./sources.js";
 
 let server: http.Server, sources: ServerSources, asked: string[], answers: Record<string, unknown>;
@@ -86,8 +86,9 @@ it("cuts what the registry says to a size that can be shown", () => {
 it("tells a secret by its name and its look", () => {
   for (const name of ["API_KEY", "apiKey", "GITHUB_TOKEN", "Authorization", "X-Api-Key", "DB_PASSWORD", "GOOGLE_APPLICATION_CREDENTIALS"]) expect(isSecretName(name), name).toBe(true);
   for (const name of ["KEYCLOAK_URL", "AUTHOR", "LOG_LEVEL", "TOKEN_FILE", "KEYBOARD", "MONKEY"]) expect(isSecretName(name), name).toBe(false);
-  for (const value of ["info", "https://a.example/some/long/path-to-something-2025", "/Users/me/projects/my-very-long-project-name-2025", "@modelcontextprotocol/server-everything@2025.8.18"]) expect(looksSecret("X", value), value).toBe(false);
-  for (const value of ["ghp_abcdefghijklmnopqrstuvwx", "Zx81kQpLmN0vBt55RrTtYy", "postgres://me:hunter22@db/x", "0f8fad5b-d9cb-469f-a165-70867728950e"]) expect(looksSecret("X", value), value).toBe(true);
+  for (const value of ["info", "https://a.example/some/long/path-to-something-2025", "/Users/me/projects/my-very-long-project-name-2025", "2025-06-18", "eu-central-1"]) expect(looksSecret("X", value), value).toBe(false);
+  for (const word of ["@modelcontextprotocol/server-everything@2025.8.18", "docs-files-mcp@0.3.1-beta.12", "/Users/me/2025-2026/notes"]) expect(isSecretWord(word), word).toBe(false);
+  for (const value of ["ghp_abcdefghijklmnopqrstuvwx", "Zx81kQpLmN0vBt55RrTtYy", "postgres://me:hunter22@db/x", "0f8fad5b-d9cb-469f-a165-70867728950e", "secretish-token-999888777"]) expect(looksSecret("X", value), value).toBe(true);
   expect(hasSecret(["x", "--no-token", "short"])).toBe(false);
   for (const words of [["a b", "", "it's", 'say "hi"', "both ' and \"", "도구"], ["x"]]) expect(splitCommand(joinCommand(words))).toEqual(words);
 });

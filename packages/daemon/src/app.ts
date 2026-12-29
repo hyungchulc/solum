@@ -6,7 +6,7 @@ import path from "node:path";
 import { pipeline } from "node:stream/promises";
 import {
   applyRestore, assertNoExchange, cancelRestore, CONNECTED_DIRS_KEY, createBackup, listBackups, PLUGIN_DIRS_KEY, clearStaging, prepareRestore, restoreStatus, verifyBackup,
-  FOREST_CHOICES, superseded, ForestAgent, ForestError, McpError, McpServers, MCP_TOOL_MODES, ToolRun, type AssistantReply, type ToolStep, answerChat, answerChatFromWeb, answerFromRecords, CAPTION_LIMITS, CONTEXT_LINES, assertExecutionAllowed, AUTO_MODEL, budgetStatus, CaptureStorage, ChannelError, ChannelRuntime, checkMcpServer,
+  Extensions, EXTENSION_TARGETS, OFFICIAL_PLACES, ServerSources, SourceError, type CliPlace, FOREST_CHOICES, superseded, ForestAgent, ForestError, McpError, McpServers, MCP_TOOL_MODES, ToolRun, type AssistantReply, type ToolStep, answerChat, answerChatFromWeb, answerFromRecords, CAPTION_LIMITS, CONTEXT_LINES, assertExecutionAllowed, AUTO_MODEL, budgetStatus, CaptureStorage, ChannelError, ChannelRuntime, checkMcpServer,
   checkSignIn, Conversations,
   agentEndpoint, BRIDGE_PORT, bridgeCommand, detectAvailableModels, embedOnDevice, evaluateExecutionGate, generateGrokBotMcpConfig, getDefaultAgentServices,
   getDefaultChannelAdapters, getSettings, Harness, inEnglish, isDashboardRequest, isDay, isPluginKind, LANGUAGES, LOCAL_MODEL, mediaType, MemoryHub, migrateRepriseExport, MODEL_TASKS,
@@ -20,6 +20,7 @@ import {
 } from "@solum/core";
 import { handleMcpRequest, mcpHttpStatus, mcpParseError } from "./mcp.js";
 import { diagnose } from "./doctor.js";
+import { applyExtension, chooseClis, requestOf, resolveServer, searchServers, takeServer, wordsFor } from "./extensions.js";
 import { problemReport } from "./problemReport.js";
 import { HttpError, refuse } from "./refuse.js";
 import { RepriseImport, type Migrate } from "./repriseImport.js";
@@ -46,6 +47,9 @@ export interface SolumContext {
   toolRuns: Map<string, WaitingChat>;
   /** Solum as an agent of a Memory Forest, if the user has set that up. */
   forest: ForestAgent;
+  /** What the user has installed for all CLIs at once. */
+  extensions: Extensions;
+  serverSources: ServerSources;
   port: number;
   mcpEndpointUrl: string;
   /** When an agent last asked through the bridge, since solumd started. */
@@ -82,7 +86,13 @@ const APP_ORIGINS = new Set(["tauri://localhost", "http://tauri.localhost", "htt
 const endpointUrl = (port: number) => `http://127.0.0.1:${port}/mcp`;
 
 export async function createSolumContext(
-  options: { workspaceDir?: string; port?: number; /** Puts a restore in place that waits for a start. Only for solumd. */ finishRestore?: boolean } = {},
+  options: {
+    workspaceDir?: string; port?: number;
+    /** Puts a restore in place that waits for a start. Only for solumd. */
+    finishRestore?: boolean;
+    /** Whose CLIs these are. */
+    cliPlace?: CliPlace;
+  } = {},
 ): Promise<SolumContext> {
   const chosen = options.workspaceDir || process.env.SOLUM_WORKSPACE_DIR;
   const workspaceDir = path.resolve(chosen || path.join(os.homedir(), ".solum"));
@@ -133,7 +143,11 @@ export async function createSolumContext(
     const forest = new ForestAgent(db), followSettings = settingsFollower(db, memoryHub, repriseCapture, forest);
     await followSettings();
     const channels = new ChannelRuntime(db, (message, signal) => answerMessage(ctx, message, signal));
+    // A test that forgets to give a home must not meet the one of a person.
+    const cliPlace = options.cliPlace ?? (process.env.VITEST ? { home: workspaceDir, env: {} } : { home: os.homedir(), env: process.env });
     const ctx: SolumContext = {
+      extensions: new Extensions(db, cliPlace, () => new McpServers(db)),
+      serverSources: new ServerSources({ registry: process.env.SOLUM_MCP_REGISTRY || OFFICIAL_PLACES.registry, npm: process.env.SOLUM_NPM_REGISTRY || OFFICIAL_PLACES.npm }),
       workspaceDir, workspaceKey: workspaceKey(db), db, memoryHub, vectors, scheduler, repriseCapture, repriseImport: new RepriseImport(db), channels, toolRuns: new Map(), forest, port, mcpEndpointUrl: endpointUrl(port), followSettings,
     };
     // What came in last may have been left when solumd stopped.
@@ -1261,6 +1275,18 @@ function removeMcpServer({ ctx, params }: RouteCall) {
   return { removed: servers.remove(params[0]!) };
 }
 
+/** Writes into the settings of other programs, so only the user can do it and it is audited. */
+async function carryOutExtension({ ctx, body }: RouteCall) {
+  authorizeUserAction(ctx, "settings_change", await wordsFor(ctx, requestOf(body)));
+  return applyExtension(ctx, body);
+}
+
+async function releaseExtension({ ctx, params }: RouteCall) {
+  const target = EXTENSION_TARGETS.find((id) => id === params[1]);
+  if (!target || !ctx.extensions.release(params[0]!, target)) throw new HttpError(404, "Place not found.");
+  return { state: await ctx.extensions.state() };
+}
+
 const checkSetup = (ctx: SolumContext, signal: AbortSignal) => diagnose({
   workspaceDir: ctx.workspaceDir, port: ctx.port, signal,
   running: { activeKind: () => ctx.memoryHub.activeKind, backendReady: (kind) => ctx.memoryHub.kinds.includes(kind) && !ctx.memoryHub.unavailableDir(kind) },
@@ -1278,6 +1304,15 @@ const ROUTES: Route[] = [
   route("POST", "/api/mcp/servers/:id/refresh", startsPrograms(async ({ ctx, params, signal }) => ({ server: found(await new McpServers(ctx.db).refresh(params[0]!, signal), "MCP server") }))),
   route("PATCH", "/api/mcp/servers/:id", changeMcpServer),
   route("DELETE", "/api/mcp/servers/:id", removeMcpServer),
+  route("GET", "/api/extensions", async ({ ctx }) => ({ state: await ctx.extensions.state() })),
+  route("PATCH", "/api/extensions", ({ ctx, body }) => chooseClis(ctx, body)),
+  // These ask servers on the internet, so another website must not start them either.
+  route("GET", "/api/extensions/search", startsPrograms(({ ctx, query, signal }) => searchServers(ctx, query, signal))),
+  route("POST", "/api/extensions/resolve", startsPrograms(({ ctx, body, signal }) => resolveServer(ctx, body, signal))),
+  route("POST", "/api/extensions/preview", startsPrograms(async ({ ctx, body }) => ({ preview: await ctx.extensions.preview(requestOf(body)) }))),
+  route("POST", "/api/extensions/apply", startsPrograms(carryOutExtension)),
+  route("POST", "/api/extensions/take", startsPrograms(({ ctx, body }) => takeServer(ctx, body))),
+  route("DELETE", "/api/extensions/:id/places/:target", releaseExtension),
   route("GET", "/health", ({ ctx }) => ({ ok: true, workspaceDir: ctx.workspaceDir, version: VERSION })),
   route("GET", "/api/bootstrap", bootstrap),
   route("GET", "/api/records", ({ ctx, query }) => ({
@@ -1481,7 +1516,7 @@ function errorStatus(error: unknown): number {
   if (error instanceof ModelError) return 502;
   if (error instanceof ChannelError) return error.refused ? 400 : 502;
   if (error instanceof InputError || error instanceof TypeError || error instanceof RangeError) return 400;
-  if (error instanceof McpError || error instanceof ForestError) return 502;
+  if (error instanceof McpError || error instanceof ForestError || error instanceof SourceError) return 502;
   if (!(error instanceof Error)) return 500;
   if ((error as NodeJS.ErrnoException).code === "ENOENT") return 404;
   if ("code" in error || error instanceof SyntaxError) return 500;

@@ -70,12 +70,16 @@ async function getJson(address: string, what: string, signal?: AbortSignal): Pro
   try {
     const answer = await fetch(address, { headers: { Accept: "application/json" }, redirect: "error", signal: signal ? AbortSignal.any([signal, late]) : late });
     if (!answer.ok) { void answer.body?.cancel(); return { status: answer.status, body: {} }; }
-    const parts: Uint8Array[] = [];
-    let size = 0;
-    for await (const part of answer.body ?? []) {
-      size += part.length;
-      if (size > LARGEST) throw told(SourceError, "{place} sent more than Solum takes.", { place: what });
-      parts.push(part);
+    const parts: Uint8Array[] = [], reader = answer.body!.getReader();
+    for (let size = 0; ;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.length;
+      if (size > LARGEST) {
+        void reader.cancel();
+        throw told(SourceError, "{place} sent more than Solum takes.", { place: what });
+      }
+      parts.push(value);
     }
     return { status: answer.status, body: objectOf(JSON.parse(Buffer.concat(parts).toString("utf8"))) };
   } catch (error) {

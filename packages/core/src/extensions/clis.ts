@@ -6,7 +6,7 @@ import { scrubSecrets } from "../security/scrubSecrets.js";
 import { told } from "../texts.js";
 import { ConfigError, type ConfigFormat } from "./configFile.js";
 import { memberOf } from "./json.js";
-import { addressMayHaveSecret, hasSecret, isReference, looksSecret, variableFor, type SecretRef, type ServerSpec } from "./server.js";
+import { addressMayHaveSecret, hasSecret, isReference, isSecretWord, looksSecret, variableFor, type SecretRef, type ServerSpec } from "./server.js";
 import { isTable, own, type Plain, type Table } from "./values.js";
 
 /** Whose settings these are. Always given, so that a test never meets the ones of a person. */
@@ -206,9 +206,9 @@ export function readEntry(cli: Cli, name: string, entry: Plain): SeenServer {
   const said = () => told(ConfigError, "There seems to be a secret in its command or address. Solum does not take that over.");
   if (command) {
     const words = command as string[];
-    if (hasSecret(words) || words.some((word) => looksSecret("", word))) {
+    if (hasSecret(words) || words.some((word) => isSecretWord(word))) {
       problem = said();
-      command = words.map((word, index) => (index && (looksSecret("", word) || hasSecret([words[index - 1]!, word])) ? HIDDEN : word));
+      command = words.map((word, index) => (index && (isSecretWord(word) || hasSecret([words[index - 1]!, word])) ? HIDDEN : word));
     } else if (words.some(isReference)) problem ??= strange();
   }
   let address = url;

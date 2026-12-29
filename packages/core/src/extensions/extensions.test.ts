@@ -126,6 +126,7 @@ it("writes a reference where the CLI has one, and the value nowhere but into the
   expect(await placeOf("codex")).toBeUndefined();
   const { results } = await extensions.apply(install(docs, ["solum", ...ALL]), preview.digest, { Authorization: "s3cret-value " });
   expect(results.map(({ target }) => target)).not.toContain("antigravity");
+  expect((await placeOf("antigravity"))!.state).toBe("unfit");
   await carry(install(notes, ["solum", ...ALL]), { NOTES_KEY: "k-123456" });
   expect(json("claude").mcpServers).toEqual({
     docs: { type: "http", url: docs.url, headers: { "X-Region": "eu", Authorization: "Bearer ${DOCS_AUTH}" } },
