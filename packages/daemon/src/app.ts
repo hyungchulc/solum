@@ -1556,7 +1556,7 @@ async function handleMcp(req: http.IncomingMessage, res: http.ServerResponse, ct
   // Only a tunnel to here has this port, so this shows that it works, also when agents are switched off.
   if (new URL(`http://${req.headers.host}`).port === String(BRIDGE_PORT) && BRIDGE_PORT !== ctx.port) ctx.bridgeSeenAt = new Date().toISOString();
   const response = await handleMcpRequest(rpcBody, ctx, "http", req.headers);
-  send(res, response === undefined ? 202 : mcpHttpStatus(rpcBody, response), response);
+  send(res, response === undefined ? 202 : mcpHttpStatus(rpcBody, response, req.headers), response);
 }
 
 async function handle(req: http.IncomingMessage, res: http.ServerResponse, ctx: SolumContext) {
