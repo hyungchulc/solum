@@ -2,13 +2,7 @@
 //! A failed replacement disables dispatch, even if the OS refused to release the old reservation.
 use global_hotkey::{hotkey::HotKey, GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
 use serde::Serialize;
-use std::{
-    cell::RefCell,
-    sync::{
-        atomic::{AtomicBool, AtomicU32, Ordering},
-        Mutex,
-    },
-};
+use std::{cell::RefCell, sync::Mutex};
 use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
 
 const WINDOW: &str = "quick-capture";
@@ -20,11 +14,22 @@ thread_local! {
 
 #[derive(Default)]
 pub struct NativeShortcuts {
-    quick: Mutex<Option<HotKey>>,
-    active: AtomicBool,
-    id: AtomicU32,
-    generation: AtomicU32,
-    pressed: AtomicBool,
+    quick: Binding,
+    timeline: Binding,
+}
+
+#[derive(Default)]
+struct Binding {
+    key: Mutex<Option<HotKey>>,
+    dispatch: Mutex<Dispatch>,
+}
+
+#[derive(Default)]
+struct Dispatch {
+    active: bool,
+    id: u32,
+    generation: u64,
+    pressed: bool,
 }
 
 #[derive(Serialize)]
@@ -64,10 +69,35 @@ fn requested_shortcut(shortcut: Option<String>) -> (Option<HotKey>, bool) {
     }
 }
 
-fn press(pressed: &AtomicBool, state: HotKeyState) -> bool {
-    let now = state == HotKeyState::Pressed;
-    let was = pressed.swap(now, Ordering::SeqCst);
-    now && !was
+impl Dispatch {
+    fn press(&mut self, state: HotKeyState) -> bool {
+        let now = state == HotKeyState::Pressed;
+        let was = std::mem::replace(&mut self.pressed, now);
+        now && !was
+    }
+    fn deactivate(&mut self) {
+        self.active = false;
+        self.generation = self.generation.wrapping_add(1);
+        self.pressed = false;
+    }
+    fn matches(&self, id: u32, generation: u64) -> bool {
+        self.active && self.id == id && self.generation == generation
+    }
+}
+impl Binding {
+    fn event(&self, event: GlobalHotKeyEvent) -> Option<u64> {
+        let mut state = self.dispatch.lock().ok()?;
+        if state.active && state.id == event.id && state.press(event.state) {
+            Some(state.generation)
+        } else {
+            None
+        }
+    }
+    fn matches_event(&self, id: u32, generation: u64) -> bool {
+        self.dispatch
+            .lock()
+            .is_ok_and(|state| state.matches(id, generation))
+    }
 }
 
 fn show(app: &tauri::AppHandle) -> Result<(), String> {
@@ -107,62 +137,119 @@ fn hide(app: &tauri::AppHandle) -> Result<(), String> {
 
 pub fn setup(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     let handle = app.handle().clone();
-    // The global-hotkey callback is process-wide. Add future timeline dispatch here, not another handler.
+    // The global-hotkey callback is process-wide. Both actions share this single owner.
     GlobalHotKeyEvent::set_event_handler(Some(move |event: GlobalHotKeyEvent| {
         let state = handle.state::<NativeShortcuts>();
-        if !state.active.load(Ordering::SeqCst) || state.id.load(Ordering::SeqCst) != event.id {
-            return;
-        }
-        let generation = state.generation.load(Ordering::SeqCst);
-        if !press(&state.pressed, event.state) {
-            return;
-        }
-        let opener = handle.clone();
-        let _ = handle.run_on_main_thread(move || {
-            let state = opener.state::<NativeShortcuts>();
-            if state.active.load(Ordering::SeqCst)
-                && state.generation.load(Ordering::SeqCst) == generation
-            {
-                if let Err(error) = show(&opener) {
-                    eprintln!("Quick capture could not open: {error}");
-                    // The binding still works if the small window cannot be created. Bring the
-                    // main app forward and use the same in-app modal; never send draft content.
-                    if let Some(main) = opener.get_webview_window("main") {
-                        let _ = main.unminimize();
-                        let _ = main.show();
-                        let _ = main.set_focus();
-                        let _ = main.eval(
-                            "window.dispatchEvent(new Event('solum:quick-capture-fallback'))",
-                        );
+        for (binding, action) in [
+            (&state.quick, Action::Quick),
+            (&state.timeline, Action::Timeline),
+        ] {
+            let Some(generation) = binding.event(event) else {
+                continue;
+            };
+            let opener = handle.clone();
+            let _ = handle.run_on_main_thread(move || {
+                let state = opener.state::<NativeShortcuts>();
+                let binding = state.binding(action);
+                if !binding.matches_event(event.id, generation) {
+                    return;
+                }
+                match action {
+                    Action::Quick => {
+                        if let Err(error) = show(&opener) {
+                            eprintln!("Quick capture could not open: {error}");
+                            if let Some(main) = opener.get_webview_window("main") {
+                                let _ = main.unminimize();
+                                let _ = main.show();
+                                let _ = main.set_focus();
+                                let _ = main.eval(
+                                    "window.dispatchEvent(new Event('solum:quick-capture-fallback'))",
+                                );
+                            }
+                        }
+                    }
+                    Action::Timeline => {
+                        // Use the existing main Timeline. No second window, capture, or history
+                        // lookup happens in the global callback.
+                        if let Some(main) = opener.get_webview_window("main") {
+                            let _ = main.unminimize();
+                            if main.show().is_ok() && main.set_focus().is_ok() {
+                                let _ = main.eval(
+                                    "window.dispatchEvent(new Event('solum:native-timeline-toggle'))",
+                                );
+                            }
+                        }
                     }
                 }
-            }
-        });
+            });
+            break;
+        }
     }));
     Ok(())
 }
 
-#[tauri::command]
-pub async fn set_quick_capture_shortcut(
+#[derive(Clone, Copy)]
+enum Action {
+    Quick,
+    Timeline,
+}
+
+impl NativeShortcuts {
+    fn binding(&self, action: Action) -> &Binding {
+        match action {
+            Action::Quick => &self.quick,
+            Action::Timeline => &self.timeline,
+        }
+    }
+    fn other(&self, action: Action) -> &Binding {
+        match action {
+            Action::Quick => &self.timeline,
+            Action::Timeline => &self.quick,
+        }
+    }
+}
+
+fn conflicts(next: Option<HotKey>, other: Option<HotKey>) -> bool {
+    matches!((next, other), (Some(a), Some(b)) if a.id() == b.id())
+}
+
+async fn set_shortcut(
     app: tauri::AppHandle,
     shortcut: Option<String>,
+    action: Action,
 ) -> Result<Registration, String> {
     let (tx, rx) = std::sync::mpsc::channel();
     let handle = app.clone();
     app.run_on_main_thread(move || {
-        let state = handle.state::<NativeShortcuts>();
+        let owner = handle.state::<NativeShortcuts>();
+        let state = owner.binding(action);
         let result = (|| {
-            let mut current = state.quick.lock().map_err(|_| "unavailable")?;
+            let mut current = state.key.lock().map_err(|_| "unavailable")?;
             let (next, invalid) = requested_shortcut(shortcut);
-            if next.is_some() && *current == next && state.active.load(Ordering::SeqCst) {
-                return Ok(true);
+            let other = *owner.other(action).key.lock().map_err(|_| "unavailable")?;
+            // Even an inactive retained reservation belongs to its original action.
+            let conflict = conflicts(next, other);
+            let next = if conflict { None } else { next };
+            {
+                // Do not hold this lock while calling the OS: callbacks may arrive then.
+                let mut dispatch = state.dispatch.lock().map_err(|_| "unavailable")?;
+                if next.is_some() && *current == next && dispatch.active {
+                    return Ok(true);
+                }
+                dispatch.deactivate();
             }
-            state.active.store(false, Ordering::SeqCst);
-            state.generation.fetch_add(1, Ordering::SeqCst);
-            state.pressed.store(false, Ordering::SeqCst);
+            let outcome = || {
+                if invalid {
+                    Err("invalid")
+                } else if conflict {
+                    Err("register_failed")
+                } else {
+                    Ok(next.is_some())
+                }
+            };
             // A fresh install sends None, and must not even instantiate the OS manager.
             if current.is_none() && next.is_none() {
-                return if invalid { Err("invalid") } else { Ok(false) };
+                return outcome();
             }
             MANAGER.with(|cell| {
                 let mut manager = cell.borrow_mut();
@@ -177,14 +264,11 @@ pub async fn set_quick_capture_shortcut(
                     |key| manager.unregister(key).map_err(|_| ()),
                 )?;
                 if let Some(key) = next {
-                    state.id.store(key.id(), Ordering::SeqCst);
-                    state.active.store(true, Ordering::SeqCst);
+                    let mut dispatch = state.dispatch.lock().map_err(|_| "unavailable")?;
+                    dispatch.id = key.id();
+                    dispatch.active = true;
                 }
-                if invalid {
-                    Err("invalid")
-                } else {
-                    Ok(next.is_some())
-                }
+                outcome()
             })
         })();
         let _ = tx.send(match result {
@@ -200,6 +284,26 @@ pub async fn set_quick_capture_shortcut(
     })
     .map_err(|error| error.to_string())?;
     rx.recv().map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+pub async fn set_quick_capture_shortcut(
+    app: tauri::AppHandle,
+    shortcut: Option<String>,
+) -> Result<Registration, String> {
+    set_shortcut(app, shortcut, Action::Quick).await
+}
+
+#[tauri::command]
+pub async fn set_timeline_shortcut(
+    app: tauri::AppHandle,
+    window: tauri::WebviewWindow,
+    shortcut: Option<String>,
+) -> Result<Registration, String> {
+    if window.label() != "main" {
+        return Err("Timeline registration belongs to the main window".into());
+    }
+    set_shortcut(app, shortcut, Action::Timeline).await
 }
 
 #[tauri::command]
@@ -239,12 +343,43 @@ pub fn on_window_event(window: &tauri::Window, event: &tauri::WindowEvent) {
 mod tests {
     use super::*;
     #[test]
+    fn action_bindings_have_separate_press_and_generation() {
+        let owner = NativeShortcuts::default();
+        let quick = owner.binding(Action::Quick);
+        let timeline = owner.binding(Action::Timeline);
+        for (binding, id) in [(quick, 10), (timeline, 20)] {
+            let mut state = binding.dispatch.lock().unwrap();
+            state.id = id;
+            state.active = true;
+        }
+        let event = |id, state| GlobalHotKeyEvent { id, state };
+        assert_eq!(quick.event(event(10, HotKeyState::Pressed)), Some(0));
+        assert_eq!(timeline.event(event(10, HotKeyState::Pressed)), None);
+        assert_eq!(timeline.event(event(20, HotKeyState::Pressed)), Some(0));
+        assert_eq!(quick.event(event(10, HotKeyState::Pressed)), None);
+        timeline.dispatch.lock().unwrap().deactivate();
+        assert!(!timeline.matches_event(20, 0));
+        assert!(quick.matches_event(10, 0));
+        assert_eq!(timeline.event(event(20, HotKeyState::Released)), None);
+        assert_eq!(quick.event(event(10, HotKeyState::Released)), None);
+        assert_eq!(quick.event(event(10, HotKeyState::Pressed)), Some(0));
+    }
+    #[test]
+    fn conflicting_key_is_not_owned_twice() {
+        let key: HotKey = "CommandOrControl+Shift+Space".parse().unwrap();
+        let other: HotKey = "CommandOrControl+Shift+C".parse().unwrap();
+        assert!(conflicts(Some(key), Some(key)));
+        assert!(!conflicts(Some(key), Some(other)));
+        assert!(!conflicts(None, Some(key)));
+        assert!(!conflicts(Some(key), None));
+    }
+    #[test]
     fn presses_once_until_release() {
-        let pressed = AtomicBool::new(false);
-        assert!(press(&pressed, HotKeyState::Pressed));
-        assert!(!press(&pressed, HotKeyState::Pressed));
-        assert!(!press(&pressed, HotKeyState::Released));
-        assert!(press(&pressed, HotKeyState::Pressed));
+        let mut dispatch = Dispatch::default();
+        assert!(dispatch.press(HotKeyState::Pressed));
+        assert!(!dispatch.press(HotKeyState::Pressed));
+        assert!(!dispatch.press(HotKeyState::Released));
+        assert!(dispatch.press(HotKeyState::Pressed));
     }
     #[test]
     fn opt_out_releases_old_binding_and_never_registers() {

@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { pipeline } from "node:stream/promises";
 import {
+  Extensions, EXTENSION_TARGETS, OFFICIAL_PLACES, ServerSources, SourceError, type CliPlace,
   applyRestore, assertNoExchange, cancelRestore, clearBackupLeftovers, CONNECTED_DIRS_KEY, createBackup, encryptBackups, encryptionId, listBackups, PLUGIN_DIRS_KEY, clearStaging, prepareRestore, restoreStatus, stopEncryptingBackups, verifyBackup,
   FOREST_CHOICES, superseded, AgentInbox, checkTunnels, INBOX_KINDS, publicAddress, ForestAgent, ForestError, McpError, McpServers, MCP_TOOL_MODES, ToolRun, type AssistantReply, type ToolStep, answerChat, answerChatFromWeb, answerFromRecords, CAPTION_LIMITS, CONTEXT_LINES, assertExecutionAllowed, AUTO_MODEL, budgetStatus, CaptureStorage, ChannelError, ChannelRuntime, checkMcpServer,
   checkSignIn, Conversations,
@@ -20,6 +21,7 @@ import {
 } from "@solum/core";
 import { handleMcpRequest, mcpHttpStatus, mcpParseError } from "./mcp.js";
 import { diagnose } from "./doctor.js";
+import { applyExtension, chooseClis, requestOf, resolveServer, searchServers, takeServer, wordsFor } from "./extensions.js";
 import { problemReport } from "./problemReport.js";
 import { HttpError, refuse } from "./refuse.js";
 import { InboxServer } from "./inboxServer.js";
@@ -50,6 +52,9 @@ export interface SolumContext {
   toolRuns: Map<string, WaitingChat>;
   /** Solum as an agent of a Memory Forest, if the user has set that up. */
   forest: ForestAgent;
+  /** What the user has installed for all CLIs at once. */
+  extensions: Extensions;
+  serverSources: ServerSources;
   /** Tasks for agents in the cloud, and the port on which those can ask for them. */
   inbox: AgentInbox;
   inboxServer: InboxServer;
@@ -89,7 +94,13 @@ const APP_ORIGINS = new Set(["tauri://localhost", "http://tauri.localhost", "htt
 const endpointUrl = (port: number) => `http://127.0.0.1:${port}/mcp`;
 
 export async function createSolumContext(
-  options: { workspaceDir?: string; port?: number; /** Puts a restore in place that waits for a start. Only for solumd. */ finishRestore?: boolean } = {},
+  options: {
+    workspaceDir?: string; port?: number;
+    /** Puts a restore in place that waits for a start. Only for solumd. */
+    finishRestore?: boolean;
+    /** Whose CLIs these are. */
+    cliPlace?: CliPlace;
+  } = {},
 ): Promise<SolumContext> {
   const chosen = options.workspaceDir || process.env.SOLUM_WORKSPACE_DIR;
   const workspaceDir = path.resolve(chosen || path.join(os.homedir(), ".solum"));
@@ -145,8 +156,12 @@ export async function createSolumContext(
     const forest = new ForestAgent(db), followSettings = settingsFollower(db, memoryHub, repriseCapture, forest);
     await followSettings();
     const channels = new ChannelRuntime(db, (message, signal) => answerMessage(ctx, message, signal));
+    // A test that forgets to give a home must not meet the one of a person.
+    const cliPlace = options.cliPlace ?? (process.env.VITEST ? { home: workspaceDir, env: {} } : { home: os.homedir(), env: process.env });
     const inbox = new AgentInbox(db);
     const ctx: SolumContext = {
+      extensions: new Extensions(db, cliPlace, () => new McpServers(db)),
+      serverSources: new ServerSources({ registry: process.env.SOLUM_MCP_REGISTRY || OFFICIAL_PLACES.registry, npm: process.env.SOLUM_NPM_REGISTRY || OFFICIAL_PLACES.npm }),
       workspaceDir, workspaceKey: workspaceKey(db), db, memoryHub, vectors, scheduler, repriseCapture, repriseImport: new RepriseImport(db), channels, mcpServers: new McpServers(db), toolRuns: new Map(), forest, inbox, inboxServer: new InboxServer(inbox, () => ctx.port, () => getSettings(db).connections.mcpServerEnabled), port, mcpEndpointUrl: endpointUrl(port), followSettings,
     };
     // What came in last may have been left when solumd stopped.
@@ -1326,6 +1341,18 @@ function removeMcpServer({ ctx, params }: RouteCall) {
   return { removed: servers.remove(params[0]!) };
 }
 
+/** Writes into the settings of other programs, so only the user can do it and it is audited. */
+async function carryOutExtension({ ctx, body }: RouteCall) {
+  authorizeUserAction(ctx, "settings_change", await wordsFor(ctx, requestOf(body)));
+  return applyExtension(ctx, body);
+}
+
+async function releaseExtension({ ctx, params }: RouteCall) {
+  const target = EXTENSION_TARGETS.find((id) => id === params[1]);
+  if (!target || !(await ctx.extensions.release(params[0]!, target))) throw new HttpError(404, "Place not found.");
+  return { state: await ctx.extensions.state() };
+}
+
 function inboxStatus({ inbox, inboxServer }: SolumContext) {
   return { door: inboxServer.status(), agents: inbox.agents().map((agent) => ({ ...agent, ...inbox.tasks(agent.id) })) };
 }
@@ -1389,6 +1416,15 @@ const ROUTES: Route[] = [
   route("POST", "/api/mcp/servers/:id/sign-in", startsPrograms(signInMcpServer)),
   route("DELETE", "/api/mcp/servers/:id/sign-in", ({ ctx, params }) => ({ server: found(ctx.mcpServers.cancelSignIn(params[0]!), "MCP server") })),
   route("DELETE", "/api/mcp/servers/:id/account", startsPrograms(signOutMcpServer)),
+  route("GET", "/api/extensions", async ({ ctx }) => ({ state: await ctx.extensions.state() })),
+  route("PATCH", "/api/extensions", ({ ctx, body }) => chooseClis(ctx, body)),
+  // These ask servers on the internet, so another website must not start them either.
+  route("GET", "/api/extensions/search", startsPrograms(({ ctx, query, signal }) => searchServers(ctx, query, signal))),
+  route("POST", "/api/extensions/resolve", startsPrograms(({ ctx, body, signal }) => resolveServer(ctx, body, signal))),
+  route("POST", "/api/extensions/preview", startsPrograms(async ({ ctx, body }) => ({ preview: await ctx.extensions.preview(requestOf(body)) }))),
+  route("POST", "/api/extensions/apply", startsPrograms(carryOutExtension)),
+  route("POST", "/api/extensions/take", startsPrograms(({ ctx, body }) => takeServer(ctx, body))),
+  route("DELETE", "/api/extensions/:id/places/:target", releaseExtension),
   route("GET", "/api/inbox", ({ ctx }) => inboxStatus(ctx)),
   route("PATCH", "/api/inbox", changeInboxDoor),
   route("GET", "/api/inbox/tunnels", startsPrograms(async ({ signal }) => ({ tunnels: await checkTunnels({ signal }) }))),
@@ -1609,7 +1645,7 @@ function errorStatus(error: unknown): number {
   if (error instanceof ModelError) return 502;
   if (error instanceof ChannelError) return error.refused ? 400 : 502;
   if (error instanceof InputError || error instanceof TypeError || error instanceof RangeError) return 400;
-  if (error instanceof McpError || error instanceof ForestError) return 502;
+  if (error instanceof McpError || error instanceof ForestError || error instanceof SourceError) return 502;
   if (!(error instanceof Error)) return 500;
   if ((error as NodeJS.ErrnoException).code === "ENOENT") return 404;
   if ("code" in error || error instanceof SyntaxError) return 500;

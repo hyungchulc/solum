@@ -192,7 +192,19 @@ const EXPORTED = /(?:^|\/)conversations(?:-\d+)?\.json$/i;
 /** The files with chats in what the user chose: a zip, its folder, or the file itself. Nothing else in it is read. */
 async function chatFiles(source: ImportSource): Promise<Uint8Array[]> {
   let found: { path: string; bytes: Uint8Array }[] = [];
-  const unzipped = (zip: Uint8Array) => readZip(zip, [], undefined, undefined, (path) => EXPORTED.test(path));
+  // readZip counts selected entries before inflating. Reuse the same budget for every archive and direct JSON
+  // file so several individually valid files cannot collectively exceed the import limit.
+  const budget = { entries: 0, bytes: 0 };
+  const unzipped = (zip: Uint8Array) => readZip(zip, [], budget, 0, (path) => EXPORTED.test(path));
+  const roomFor = (size: number) => {
+    if (budget.entries >= TRANSFER_LIMITS.files || budget.bytes + size > TRANSFER_LIMITS.bytes) throw tooMuch();
+  };
+  const keep = (file: { path: string; bytes: Uint8Array }) => {
+    roomFor(file.bytes.byteLength);
+    budget.entries++;
+    budget.bytes += file.bytes.byteLength;
+    found.push(file);
+  };
   if (source.path !== undefined) {
     if (!isAbsolute(source.path)) throw told(TransferError, "Give the whole path, from the top of the drive.");
     const real = await realpath(source.path).catch(() => undefined), info = real === undefined ? undefined : await lstat(real);
@@ -202,22 +214,37 @@ async function chatFiles(source: ImportSource): Promise<Uint8Array[]> {
       return readFile(file);
     };
     if (info.isDirectory()) {
-      let left = TRANSFER_LIMITS.bytes;
       for (const entry of await readdir(real, { withFileTypes: true })) {
         if (!entry.isFile() || !EXPORTED.test(entry.name)) continue;
         const { size } = await lstat(join(real, entry.name));
-        if ((left -= size) < 0) throw tooMuch();
-        found.push({ path: entry.name, bytes: await read(join(real, entry.name), size) });
+        roomFor(size);
+        keep({ path: entry.name, bytes: await read(join(real, entry.name), size) });
       }
     } else {
       const bytes = await read(real, info.size);
-      found = /\.zip$/i.test(real) ? unzipped(bytes) : [{ path: real, bytes }];
+      if (/\.zip$/i.test(real)) found = unzipped(bytes);
+      else keep({ path: real, bytes });
     }
   } else {
+    const chosen = source.files ?? [];
+    if (chosen.length > TRANSFER_LIMITS.files) throw tooMuch();
+    // Preflight the aggregate input size before allocating decoded buffers. Buffer.byteLength is exact for
+    // canonical Base64 after removing the supported decorations; the decoder remains responsible for validity.
+    // A compressed archive's input and selected inflated JSON use separate budgets, not a double charge.
+    let decodedBytes = 0;
+    for (const { contentBase64 } of chosen) {
+      const undecorated = contentBase64.replace(/^data:[^,]{0,300};base64,/, "").replace(/\s+/g, "");
+      decodedBytes += Buffer.byteLength(undecorated, "base64");
+      if (decodedBytes > TRANSFER_LIMITS.bytes) throw tooMuch();
+    }
+    let actualDecoded = 0;
     for (const { path, contentBase64 } of source.files ?? []) {
       const bytes = decodeBundleBase64(contentBase64, path);
       if (/\.zip$/i.test(path)) found.push(...unzipped(bytes));
-      else if (/\.json$/i.test(path)) found.push({ path, bytes });
+      else if (/\.json$/i.test(path)) keep({ path, bytes });
+      // Also account for the actual decoder result; this protects callers even if decoder details change.
+      actualDecoded += bytes.byteLength;
+      if (actualDecoded > TRANSFER_LIMITS.bytes) throw tooMuch();
     }
   }
   return found.sort((a, b) => (a.path < b.path ? -1 : 1)).map(({ bytes }) => bytes);
