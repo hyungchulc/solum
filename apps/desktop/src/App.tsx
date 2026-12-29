@@ -36,6 +36,8 @@ import { emptyLiveActivity, RunningIndicator } from './components/LiveActivity'
 import { recorder } from './recorder'
 import type { OneDbIntent } from './components/OneDbView'
 import { formatCurrency, useI18n, type MessageKey } from './i18n'
+import { defaultModelOf } from '../../../packages/core/src/settings/settings'
+import { MODE_NAMES } from './modelChoice'
 
 const UsageView = lazy(() => import('./components/UsageView').then(module => ({ default: module.UsageView })))
 
@@ -66,6 +68,8 @@ export default function App() {
   /** The saved view that is open in One DB. A click in the sidebar changes `start`, so that One DB starts again from what is saved. */
   const [oneDb,setOneDb] = useState<{view?:string;start:number}>({start:0})
   const [setup,setSetup] = useState(false)
+  /** The workspace whose first-run Setup was already offered in this window. */
+  const offeredSetup = useRef('')
   const [data,setData] = useState<Bootstrap>()
   const [activity,setActivity] = useState<LiveActivity>(emptyLiveActivity)
   const [error,setError] = useState('')
@@ -154,6 +158,10 @@ export default function App() {
           setPage(state.settings.general.defaultLandingView)
           setSidebarOpen(state.settings.appearance.sidebarDefaultOpen && !over('sidebar'))
           setInspectorOpen(state.settings.appearance.inspectorDefaultOpen && !over('inspector'))
+        }
+        if (offeredSetup.current !== state.workspaceKey) {
+          offeredSetup.current = state.workspaceKey
+          setSetup(!state.settings.general.onboardingCompleted)
         }
       }
     } catch (e) {
@@ -400,8 +408,7 @@ export default function App() {
   </main>
 
   const here = apiOf(data.workspaceKey)
-  const {routingMode,defaultProvider} = data.settings.models
-  const defaultModel = routingMode==='auto' ? 'auto' : defaultProvider
+  const defaultModel = defaultModelOf(data.settings.models)
   const modelId = picked || defaultModel
   const {budget} = data
   const budgetPct = budget.limitUsd > 0 ? Math.round(budget.spentUsd/budget.limitUsd*100) : undefined
@@ -481,7 +488,7 @@ export default function App() {
       </nav>
       <footer className="sidebar-footer">
         {data.settings.usage.showCompactIndicator && <button className={'compact-usage status-'+usageTone} onClick={()=>showView('Usage',true)}>
-          <span><BarChart3/>{t(routingMode==='auto'?'Auto':'Manual')}<strong>{budgetPct===undefined?formatCurrency(locale,budget.spentUsd):budgetPct+'%'}</strong></span>
+          <span><BarChart3/>{t(MODE_NAMES[data.settings.models.routingMode])}<strong>{budgetPct===undefined?formatCurrency(locale,budget.spentUsd):budgetPct+'%'}</strong></span>
           {budgetPct!==undefined && <progress aria-hidden="true" value={Math.min(100,budgetPct)} max={100}/>}
           <small>{t(budgetPct===undefined?'Reported spend':'Budget used')}{data.settings.usage.showEstimatedBadges && budget.callsWithoutCost>0 && <> · {t('Incomplete')}</>}</small>
           <span className="sr-only">{t('Open usage dashboard')}</span>
@@ -529,9 +536,11 @@ export default function App() {
           {page==='Memory' && <MemoryView {...props} page={memoryPage}/>}
           <MeetingsView {...props} visible={page==='Meetings'} defaultModel={defaultModel} opened={meeting} open={setMeeting} start={recordMeeting}/>
           {View && <View {...props}/>}
-          {page==='Usage' && <><SegmentedControl label={t('Usage')} value={usageTab} onChange={setUsageTab} options={[{value:'usage',label:t('Usage')},{value:'sent',label:t('What leaves your computer')}]}/>
-            {usageTab==='sent' ? <SentView models={data.models} privacy={data.settings.privacy} openSettings={()=>setSettingsTab('privacy')}/>
-              : <Suspense fallback={<p role="status">{t('Loading usage…')}</p>}><UsageView {...props} openModelSettings={()=>setSettingsTab('models')}/></Suspense>}</>}
+          {page==='Usage' && <><div className="usage-tabs"><SegmentedControl label={t('Usage')} value={usageTab} onChange={setUsageTab} options={[{value:'usage',label:t('Usage')},{value:'sent',label:t('What leaves your computer')}]}/></div>
+            <div key={usageTab} className="page usage-page" role="region" aria-label={t(usageTab==='usage'?'Usage overview':'What leaves your computer')} tabIndex={0}>
+              {usageTab==='sent' ? <SentView models={data.models} privacy={data.settings.privacy} openSettings={()=>setSettingsTab('privacy')}/>
+                : <Suspense fallback={<p role="status">{t('Loading usage…')}</p>}><UsageView {...props} openModelSettings={()=>setSettingsTab('models')}/></Suspense>}
+            </div></>}
           </Fragment>
         </main>
         <aside id="workspace-inspector" className="inspector" hidden={!inspectorOpen} aria-label={t('Inspector')}>
@@ -564,6 +573,6 @@ export default function App() {
       showTimeline(false);setCommandError('')
       void paletteActions.openRecord(id).catch(failure=>setCommandError(errorMessage(failure)))
     }}/>}
-    {setup && <OnboardingModal {...props} defaultModel={defaultModel} close={()=>setSetup(false)}/>}
+    {setup && <OnboardingModal key={'setup '+data.workspaceKey} {...props} defaultModel={defaultModel} close={()=>setSetup(false)}/>}
   </div></WorkspaceApi>
 }
