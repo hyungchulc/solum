@@ -37,6 +37,8 @@ import { answerHere, queueBehind, sendQueued, unreachedChat, writtenFor } from "
 import { DeviceServer } from "./deviceServer.js";
 import { InboxServer } from "./inboxServer.js";
 import { RepriseImport, type Migrate } from "./repriseImport.js";
+import { ModelDownloads } from "./modelDownloads.js";
+import { askForDownload, forgetDownload, goOnWithDownload, localModels, removeModel, stopDownload } from "./modelRoutes.js";
 import { DataExport, exportPlan, startExport } from "./dataExport.js";
 import { bringChats, bringNotes, previewChatImport, previewNotes, requireWorkspace, takeNotes } from "./noteTransfer.js";
 import { answerAsk, clearAsk, listAsks } from "./agentChanges.js";
@@ -60,6 +62,10 @@ export interface SolumContext {
   scheduler: SchedulerEngine;
   repriseCapture: RepriseCaptureController;
   repriseImport: RepriseImport;
+  /** Models that Ollama is getting for Solum. */
+  modelDownloads: ModelDownloads;
+  /** Absent until canonical Home/Task model-use and deletion serialization is wired. */
+  modelDeletionGuard?: {withExclusiveDelete<T>(model:string,perform:(verify:()=>void)=>Promise<T>):Promise<T>};
   dataExport: DataExport;
   /** Where this Solum has something, on this computer. */
   places(): Promise<PlaceList>;
@@ -269,11 +275,11 @@ export async function createSolumContext(
       extensions, skills: new Skills(db, cliPlace, skillSources, () => extensions.choices()),
       serverSources: new ServerSources({ registry: process.env.SOLUM_MCP_REGISTRY || OFFICIAL_PLACES.registry, npm: process.env.SOLUM_NPM_REGISTRY || OFFICIAL_PLACES.npm }),
       appPlugins: new AppPlugins(db),
-      workspaceDir, workspaceKey: workspaceKey(db), db, memoryHub, vectors, scheduler, repriseCapture, repriseImport: new RepriseImport(db), dataExport: new DataExport(db), channels, mcpServers: new McpServers(db), sync: new FolderSync(db, { rules: () => exclusionRules(db) }), toolRuns: new Map(), chatQueue: new ChatQueue(db, (queued, options) => sendQueued(chatPartsOf(ctx), queued, options)), live: new LiveBoard(), liveCalls: new Map(), forest, devices, deviceServer: new DeviceServer(devices, () => ctx.port), inbox, inboxServer: new InboxServer(inbox, () => ctx.port, () => getSettings(db).connections.mcpServerEnabled), port, mcpEndpointUrl: endpointUrl(port), workspaceFilesystem, databaseIntegrity: integrity, databaseRecovery: storedRecovery, followSettings,
+      workspaceDir, workspaceKey: workspaceKey(db), db, memoryHub, vectors, scheduler, repriseCapture, repriseImport: new RepriseImport(db), dataExport: new DataExport(db), modelDownloads: new ModelDownloads(db), channels, mcpServers: new McpServers(db), sync: new FolderSync(db, { rules: () => exclusionRules(db) }), toolRuns: new Map(), chatQueue: new ChatQueue(db, (queued, options) => sendQueued(chatPartsOf(ctx), queued, options)), live: new LiveBoard(), liveCalls: new Map(), forest, devices, deviceServer: new DeviceServer(devices, () => ctx.port), inbox, inboxServer: new InboxServer(inbox, () => ctx.port, () => getSettings(db).connections.mcpServerEnabled), port, mcpEndpointUrl: endpointUrl(port), workspaceFilesystem, databaseIntegrity: integrity, databaseRecovery: storedRecovery, followSettings,
       places: () => findPlaces(db, thisComputer(process.argv[1] && path.resolve(process.argv[1]))),
     };
     // What came in last may have been left when solumd stopped.
-    if (options.finishRestore) { endOpenAsks(db); forest.start(); notePermissions(ctx, "solum"); bringToForest(ctx); }
+    if (options.finishRestore) { endOpenAsks(db); forest.start(); notePermissions(ctx, "solum"); bringToForest(ctx); ctx.modelDownloads.recall(); }
     return ctx;
   } catch (error) {
     db.close();
@@ -332,6 +338,12 @@ function recoveryOnlyContext(workspaceDir: string, port: number, databaseIntegri
       throw new Error("Solum is waiting for your recovery choice; dataExport is not available.");
     },
   }) as unknown as DataExport;
+  const modelDownloads = new Proxy({}, {
+    get(_target, property) {
+      if (property === "close") return () => Promise.resolve();
+      throw new Error("Solum is waiting for your recovery choice; modelDownloads is not available.");
+    },
+  }) as unknown as ModelDownloads;
   const appPlugins = new Proxy({}, {
     get(_target, property) {
       if (property === "close" || property === "stopAll") return () => Promise.resolve();
@@ -356,6 +368,7 @@ function recoveryOnlyContext(workspaceDir: string, port: number, databaseIntegri
     extensions: unavailable("extensions") as Extensions, serverSources: unavailable("serverSources") as ServerSources,
     mcpServers,
     dataExport,
+    modelDownloads,
     appPlugins,
     places: async () => { throw new Error("Solum is waiting for your recovery choice; places is not available."); },
     live: new LiveBoard(), liveCalls: new Map(),
@@ -440,6 +453,7 @@ interface RouteCall {
   signal: AbortSignal;
   /** The request has the header of `startsPrograms`. */
   asked: boolean;
+  workspaceSeen?:string;
   /** What the user had said about waiting when the request came in, before anything was waited for. */
   waiting: string;
   /** The Home chat privacy policy; absent while the workspace waits for a recovery choice and has no database to read it from. */
@@ -2090,6 +2104,13 @@ const ROUTES: Route[] = [
     return { conversation };
   }),
   route("DELETE", "/api/conversations/:id", ({ ctx, params }) => ({ deleted: found(new Conversations(ctx.db).delete(params[0]!) || null, "Chat") })),
+  route("GET", "/api/local-models", ({ ctx, signal,workspaceSeen }) => localModels(ctx, signal,workspaceSeen)),
+  route("GET", "/api/local-models/downloads", ({ ctx }) => ({ downloads: ctx.modelDownloads.list() })),
+  route("POST", "/api/local-models/downloads", startsPrograms(askForDownload)),
+  route("POST", "/api/local-models/downloads/:id/go-on", startsPrograms(goOnWithDownload)),
+  route("POST", "/api/local-models/downloads/:id/stop", startsPrograms(stopDownload)),
+  route("DELETE", "/api/local-models/downloads/:id", startsPrograms(forgetDownload)),
+  route("POST", "/api/local-models/remove", startsPrograms(removeModel)),
   route("GET", "/api/models/:id/sign-in", startsPrograms(modelSignIn)),
   route("GET", "/api/onboarding", onboardingConnections),
   route("GET", "/api/onboarding/sign-in", startsPrograms(onboardingSignIn)),
@@ -2407,7 +2428,7 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, ctx: 
   const answer = async () => {
     if (!ctx.recoveryOnly) await ctx.followSettings();
     try {
-      return await match.handler({ ctx, params, query, body, signal: gone.signal, asked: req.headers["x-solum-request"] === "1", waiting, home });
+      return await match.handler({ ctx, params, query, body, signal: gone.signal, asked: req.headers["x-solum-request"] === "1", workspaceSeen: typeof req.headers["x-solum-workspace"] === "string" ? req.headers["x-solum-workspace"] : undefined, waiting, home });
     } finally {
       // A look at a server can end what was allowed before, and that is not the user's doing.
       if (req.method !== "GET" && ALLOWS.test(url.pathname)) notePermissions(ctx, url.pathname.endsWith("/refresh") ? "solum" : "user");
