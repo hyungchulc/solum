@@ -192,7 +192,7 @@ export function Timeline({ shortcut, close, openRecord, localShortcut=false, nat
 
   useEffect(() => {
     const element = strip.current!
-    const surface=nativeOverlay?dialog.current!:element
+    const surface:HTMLElement=nativeOverlay?dialog.current!:element
     let wait: ReturnType<typeof setTimeout>
     const wheel = (event: WheelEvent) => {
       // Reprise's local MemoryTimelineScrollInput covers the explorer except
