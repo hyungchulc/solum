@@ -38,7 +38,11 @@ BEGIN
 END;`;
 
 export type WorkerState = "queued" | "claimed" | "sending" | "succeeded" | "failed" | "held" | "cancelled";
-export interface WorkerUsage { tokens: number; costMicros: number }
+export interface WorkerUsage { tokens?: number; costMicros?: number }
+/** Only trusted adapter code may report a provably unsent invocation; never infer it from model output text. */
+export class TaskWorkerNotSent extends Error {
+  constructor() { super("The task was not sent."); }
+}
 export interface WorkerReceipt {
   workerId: string; destination?: Destination; state: WorkerState; reason?: string; claimId?: string; leaseUntil?: number;
   sentAt?: number; finishedAt?: number; receiptAt?: number;
@@ -61,15 +65,15 @@ const live = (state: unknown) => state === "claimed" || state === "sending";
 const integer = (value: unknown) => typeof value === "number" && Number.isSafeInteger(value) && value >= 0 && value <= 1_000_000_000_000;
 function resultOf(value: WorkerResult): WorkerResult {
   if (!value || (value.status !== "succeeded" && value.status !== "failed") || typeof value.text !== "string" || value.text.length > 20_000 || value.text.includes("\0")) throw new TypeError("Invalid worker receipt.");
-  if (value.usage !== undefined && (!integer(value.usage.tokens) || !integer(value.usage.costMicros))) throw new TypeError("Invalid worker usage.");
-  return { text: value.text, status: value.status, ...(value.usage && { usage: {tokens:value.usage.tokens,costMicros:value.usage.costMicros} }) };
+  if (value.usage !== undefined && (!value.usage || (value.usage.tokens===undefined&&value.usage.costMicros===undefined) || (value.usage.tokens!==undefined&&!integer(value.usage.tokens)) || (value.usage.costMicros!==undefined&&!integer(value.usage.costMicros)))) throw new TypeError("Invalid worker usage.");
+  return { text: value.text, status: value.status, ...(value.usage && { usage: { ...(value.usage.tokens!==undefined&&{tokens:value.usage.tokens}), ...(value.usage.costMicros!==undefined&&{costMicros:value.usage.costMicros}) } }) };
 }
 function receipt(row: Record<string, unknown>,destination?:Destination): WorkerReceipt {
   return { workerId: row.worker_id as string, ...(destination&&{destination}), state: row.state as WorkerState, ...(row.reason !== null && { reason: row.reason as string }),
     ...(row.claim_id !== null && { claimId: row.claim_id as string }), ...(row.lease_until !== null && {leaseUntil:row.lease_until as number}),
     ...(row.sent_at!==null&&{sentAt:row.sent_at as number}),...(row.finished_at!==null&&{finishedAt:row.finished_at as number}),...(row.receipt_at!==null&&{receiptAt:row.receipt_at as number}),
     reserved: {tokens:row.reserved_tokens as number,costMicros:row.reserved_cost_micros as number},
-    ...(row.usage_tokens !== null && row.usage_cost_micros !== null && {usage:{tokens:row.usage_tokens as number,costMicros:row.usage_cost_micros as number}}),
+    ...((row.usage_tokens !== null || row.usage_cost_micros !== null) && {usage:{...(row.usage_tokens!==null&&{tokens:row.usage_tokens as number}),...(row.usage_cost_micros!==null&&{costMicros:row.usage_cost_micros as number})}}),
     overBudget:row.over_budget===1,uncertain:row.uncertain===1,...(row.result!==null && {result:row.result as string}),late:row.late===1 };
 }
 
@@ -146,20 +150,20 @@ export class TaskDispatch {
     });
     if(!allowed){this.db.transaction(()=>this.settle(claim.runId));throw new Error("Task permission, claim or budget changed.");}
   }
-  private complete(claim:Claim, answer:WorkerResult|undefined, checked:boolean, rejectedBeforeSend:boolean) {
+  private complete(claim:Claim, answer:WorkerResult|undefined, checked:boolean, rejectedBeforeSend:boolean, unsent=false) {
     this.db.transaction(()=>{
       this.settle(claim.runId);
       const row=this.row(claim);if(!row)return;
       const run=this.db.sqlite.prepare("SELECT state,plan FROM task_admissions WHERE id=?").get(claim.runId);
       const late=!live(row.state), valid=answer!==undefined&&checked;
-      const provenRefusal=rejectedBeforeSend&&!checked&&answer===undefined;
-      if(late&&provenRefusal&&row.sent_at===null){this.db.sqlite.prepare("UPDATE task_dispatch_workers SET uncertain=0 WHERE claim_id=? AND sent_at IS NULL").run(claim.claimId);return;}
-      if(late&&(!valid||row.result!==null||row.usage_tokens!==null))return;
+      const provenRefusal=(rejectedBeforeSend&&!checked&&answer===undefined)||unsent;
+      if(late&&provenRefusal&&(row.sent_at===null||unsent)&&row.receipt_at===null){this.db.sqlite.prepare("UPDATE task_dispatch_workers SET uncertain=0 WHERE claim_id=?").run(claim.claimId);return;}
+      if(late&&(!valid||row.receipt_at!==null))return;
       // A removed projection has no retained worker payload, including a late receipt.
       const keep=run?.plan!==null&&run!==undefined;
-      const usage=valid?answer?.usage:undefined, over=!!usage&&(usage.tokens>Number(row.reserved_tokens)||usage.costMicros>Number(row.reserved_cost_micros));
+      const usage=valid?answer?.usage:undefined, over=(usage?.tokens!==undefined&&usage.tokens>Number(row.reserved_tokens))||(usage?.costMicros!==undefined&&usage.costMicros>Number(row.reserved_cost_micros));
       const state=late?row.state:valid?answer!.status:"held";
-      const reason=late?row.reason:valid?(over?"budget_overrun":answer!.status==="failed"?"worker_failed":null):provenRefusal?"pre_dispatch_refused":"uncertain";
+      const reason=late?row.reason:valid?(over?"budget_overrun":answer!.status==="failed"?"worker_failed":null):provenRefusal?(unsent?"unsent":"pre_dispatch_refused"):"uncertain";
       const uncertain=row.uncertain===1||(!valid&&!provenRefusal);
       this.db.sqlite.prepare(`UPDATE task_dispatch_workers SET state=?,reason=?,uncertain=?,result=?,usage_tokens=?,usage_cost_micros=?,over_budget=?,late=?,lease_until=NULL,finished_at=COALESCE(finished_at,?),receipt_at=?
         WHERE claim_id=? AND owner_id=?`).run(state as string,reason as string|null,uncertain?1:0,keep&&valid?answer!.text:null,usage?.tokens??null,usage?.costMicros??null,over?1:0,late?1:0,this.now(),valid?this.now():null,claim.claimId,claim.ownerId);
@@ -179,15 +183,15 @@ export class TaskDispatch {
         try {controller.signal.throwIfAborted();this.beforeSend(claim,authority,actual);checked=true;}
         catch(error){rejected=true;throw error;}
       }});
-    }).then(answer=>({answer:resultOf(answer)}),()=>({answer:undefined})).catch(()=>({answer:undefined}));
+    }).then(answer=>({answer:resultOf(answer),unsent:false}),error=>({answer:undefined,unsent:error instanceof TaskWorkerNotSent})).catch(()=>({answer:undefined,unsent:false}));
     try{
       const first=await Promise.race([finished,stopped]);
       if("stopped" in first){
         this.complete(claim,undefined,false,false);
         // A trusted adapter is expected to honour abort; one that is late cannot block unrelated work or rewrite
         // the held/cancelled state. Keep only its first valid late receipt while the Task still exists.
-        void finished.then(({answer})=>{if(answer&&checked&&!violated)this.complete(claim,answer,true,false);}).catch(()=>{});
-      } else this.complete(claim,violated?undefined:first.answer,checked&&!violated,rejected&&!violated);
+        void finished.then(({answer,unsent})=>{if(!violated&&(unsent||answer&&checked))this.complete(claim,answer,checked,false,unsent);}).catch(()=>{});
+      } else this.complete(claim,violated?undefined:first.answer,checked&&!violated,rejected&&!violated,first.unsent&&!violated);
     }finally{clearTimeout(timeout);controller.signal.removeEventListener("abort",stop);this.active.delete(claim.claimId);}
   }
   /** Independent work refills capacity when any attempt finishes, not only after every peer completes. */
