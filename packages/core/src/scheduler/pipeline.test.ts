@@ -177,6 +177,29 @@ describe("the steps of the nightly run", () => {
 });
 
 describe("a run", () => {
+  it("make a backup without the job for it, and throw it away when the step is switched off meanwhile", async () => {
+    const folder = join(dir, "backups");
+    mkdirSync(folder); updateSettings(db, { advanced: { backupDir: folder } });
+    save([step("backup")]);
+    expect((await engine.getJob("backup"))!.enabled).toBe(false);
+    const ran = await run();
+    expect(ran).toMatchObject({ status: "ok", metrics: { memoryFiles: expect.any(Number) }, summary: expect.stringMatching(/^Saved solum-backup-/) });
+    expect(readdirSync(folder)).toHaveLength(1);
+    expect(engine.backupsByThemselves()).toEqual({ on: true, lastRunAt: view().last.backup!.finishedAt });
+
+    await engine.toggleJob("backup", true);
+    const running = run();
+    engine.stopBackups();
+    expect(await running).toMatchObject({ status: "error", summary: "The job was switched off while this backup was made, so it was thrown away." });
+    expect(readdirSync(folder)).toHaveLength(1);
+    expect([engine.backupsByThemselves().on, (await engine.getJob("backup"))!.enabled, view().version, view().steps]).toEqual([false, false, 3, [{ ...step("backup"), id: "backup", enabled: false }]]);
+
+    // The nightly run does not go on by itself while its own switch is off.
+    save([step("backup")]);
+    await engine.toggleJob(NIGHTLY, false);
+    expect(engine.backupsByThemselves().on).toBe(false);
+  });
+
   it("ends at a failure or goes on, as the step says, and rings the bell once", async () => {
     const failed = async () => (await new Notices(db, hub).list()).notices.filter(({ kind }) => kind === "job_failed").map(({ id }) => id);
     save([step("old_trash"), step("backup"), step("retrieval_eval")]);

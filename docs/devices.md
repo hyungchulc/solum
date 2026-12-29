@@ -1,0 +1,71 @@
+# Your phone and other devices
+
+The way in for your own devices ([#158](https://github.com/hyungchulc/solum/issues/158)). A paired device can write a quick note and see what is due today. **There is no Solum app for phones yet.** This is the part of solumd that such an app needs, and a program of your own can use it now.
+
+**Not tried** with a real phone or a real Tailscale. It is tested with made-up devices over real HTTP on `127.0.0.1`.
+
+## Pairing
+
+Everything is in **Connections → Your phone and other devices**. It is off until you turn it on.
+
+1. **Let devices in.** Solum then listens on another port of this computer, 47824 unless you choose another one, for programs on this computer only.
+2. **Lead a private https address there**, one that only your own devices reach. With Tailscale: `tailscale serve --bg --https=9443 http://127.0.0.1:47824`. The port 9443 is on purpose: Tailscale Funnel, which is public, can use only 443, 8443 and 10000. Solum starts nothing of this itself, and does not check who can reach the address.
+3. **Give Solum the address**, such as `https://my-mac.tail1234.ts.net:9443`.
+4. **Pair a device** shows a code. It is good once and for 5 minutes. A new one ends the one before.
+5. The device shows a **number of six digits**. Solum shows the name of the device, the same number and what it wants to do. Say yes only when the numbers are the same. A device waits for 5 minutes.
+
+A device stays paired until you press **End**, there or under Security in the list of what is allowed. That counts at once, also for a request that is on its way.
+
+To take the address away again: `tailscale serve --https=9443 off`. Solum cannot do that for you, and the address stays when Solum is closed or removed.
+
+## What a device can do
+
+| Right | Request | What it gives or takes |
+| --- | --- | --- |
+| `note` | `POST /v1/note` | Saves a note as the quick note of the app does, with `#tags`. It gets the property `device` |
+| `today` | `GET /v1/today` | Titles, times and ids of open tasks and events that are due today or overdue. No text of them, no captures, no notes |
+
+A device asks for one or both, and gets exactly what you said yes to. Another right needs a new pairing. Nothing else has a route on this port: no chat, search, memory, settings, passwords, permissions, backups, sync, and no other devices.
+
+## Protocol
+
+Every request goes to the address with its own `Host`, without `Origin` and without cookies. Bodies and answers are JSON. A new connection for each request.
+
+**The code** is a text for a QR code later: `solum://pair?v=1&address=<https address>&secret=<once>`.
+
+```
+POST /v1/pair    {"secret": "…", "name": "My phone", "may": ["note", "today"]}
+              -> {"state": "waiting", "id": "…", "token": "solum_device_…", "check": "012345", "until": "…"}
+GET  /v1/device  Authorization: Bearer <token>
+              -> {"state": "waiting"}   ask again every few seconds
+              -> {"state": "allowed", "name": "My phone", "may": ["note", "today"]}
+POST /v1/note    {"text": "Buy milk #home", "key": "<one for each note>"}
+              -> {"saved": "<id of the note>"}
+GET  /v1/today -> {"day": "2030-01-02", "timeZone": "Europe/Stockholm", "items": [{"id", "type", "title", "dueAt", "startAt", "overdue"}], "more": false}
+```
+
+- `check` must be shown to the user. Keep the token where the system keeps passwords. It is given once.
+- **A queue for notes:** make the `key` when the note is written, and send the same again until there is an answer. It is saved once. Another text under the same key is another note.
+- The day and what is overdue go by the clock of the computer.
+
+| Status | Meaning |
+| --- | --- |
+| 400 | Something in the request is wrong. An unknown right refuses the whole pairing, and does not use up the code |
+| 401 | No good token or code: never paired, refused, out of time, ended, or after a restore |
+| 403 | A browser, another address, no yes yet, or a right that this device does not have |
+| 404, 405, 413 | No such route, another method, or more than about 130 kB |
+| 429 | More than 120 requests of one device in a minute, or more than 30 bad ones of everybody |
+
+## How it is kept
+
+- The code and the devices that wait are only in the memory of solumd. A restart, closing the door and another address or port end them.
+- A code and a token have 256 random bits each. One DB has only the SHA-256 of a token. Neither is in a log, a backup or an export.
+- An export has the list of devices without their hashes. A [restore](backups.md) brings back no device and closes the door.
+- At most 10 devices, and 5 that wait.
+
+## What it does not protect against
+
+- Somebody who has your unlocked phone can do what the phone may. End it on the computer.
+- Whoever sees the code within its time can ask first. They show another number, and your own device gets a 401. That is what the number is for.
+- A public address leads strangers to this port. They get nothing without a token, but they can try, and slow down other strangers. Solum cannot see whether an address is public.
+- Tailscale sees which of your devices talk to each other, not what they say.

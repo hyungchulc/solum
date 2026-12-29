@@ -188,7 +188,17 @@ a separate, explicit same-origin workflow.
 The app shuts down only its retained direct child on final exit (three-second
 grace and force/reap fallback). It constructs a bounded PATH of normal system
 and user CLI install locations, including ~/.local/bin and ~/.grok/bin;
-it does not execute login shell startup scripts. See
+it does not execute login shell startup scripts. solumd adds, after these, the
+folders in the home folder where nvm (its default version), fnm, asdf, mise,
+nodenv, pyenv, Volta, npm, pnpm, Bun and Deno put programs, when they are
+there (`packages/daemon/src/programFolders.ts`). It looks once, at its start.
+For nvm, the first recognized install root is used; an explicit system, unavailable, invalid or cyclic
+default never silently selects a newer Node. An absent/empty default or the aliases
+node/stable select the latest installed version. Alias files are bounded regular
+files, not linked files, linked alias directories or devices; new program folders must resolve within the home
+folder. The fnm default directory may link to another directory inside home. A
+program that is somewhere else needs an explicit existing CLI install path, such
+as a link in ~/.local/bin. See
 [native transport](native-authenticated-transport.md) and
 [frontend transport](managed-frontend.md) for the protocol and limitations.
 Actual installed lifecycle, migration, provider, media, CSP and release
@@ -235,11 +245,23 @@ and holds an exclusive build lock in the Tauri checkout. A pre-existing lock
 inspect it and ensure no build is running before manually clearing it.
 A pre-existing staging folder, overlay or destination image is untouched.
 
-The staged runtime and daemon resource trees are compared byte-for-byte with
+The local builder additionally requires a trusted installed Swift toolchain.
+It builds the dependency-free macOS speech file helper in invocation-owned
+SwiftPM scratch storage, with dependency resolution disabled, one worker and
+the selected arm64/x86-64 macOS 14 target. The thin Mach-O executable is
+staged as `Contents/Resources/speech/bin/solum-local-speech-file`; the
+SwiftPM scratch tree is not bundled. Even `--skip-build` builds this helper.
+It is inert: staging does not invoke it, ask for speech/microphone permission
+or transcribe anything. See [the native helper contract](../native/macos-speech/README.md).
+
+The staged runtime, daemon and speech resource trees are compared byte-for-byte with
 the regular canonical files in the resulting `.app` and with those in the
 `ditto` copy. A missing, extra, linked, non-regular, changed, or non-executable
-runtime file fails rather than modifying the built bundle. This is resource
-integrity verification, not signing, notarization or runtime acceptance.
+required binary fails rather than modifying the built bundle. This is resource
+integrity verification, not signing, notarization or runtime acceptance. Signed
+helper placement, nested-code signing and Speech TCC attribution must be
+verified with the exact signed distribution artifact before invoking it from
+the app; the local builder does not establish those properties.
 The build tools and checkout are trusted; this is not a sandbox against a
 same-user process concurrently replacing the checkout or a selected tool.
 

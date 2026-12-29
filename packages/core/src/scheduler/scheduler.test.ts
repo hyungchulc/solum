@@ -1,8 +1,9 @@
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { SHARE_ENV, Worker } from "node:worker_threads";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { RecordTrash } from "../db/recordTrash.js";
 import { OneDb } from "../db/oneDb.js";
@@ -10,6 +11,7 @@ import { MemoryHub } from "../memory/memoryHub.js";
 import { setSafeMode } from "../recovery/recovery.js";
 import { resetSettings, updateSettings } from "../settings/settings.js";
 import type { MemoryLayer, SchedulerJob } from "../types.js";
+import { nextSlot, previousSlot } from "./cron.js";
 import { ON_MEMORY_CHANGE, SchedulerEngine, startScheduler } from "./scheduler.js";
 
 let dir: string;
@@ -189,6 +191,18 @@ describe("runJobNow", () => {
     const again = await engine.runJobNow("nightly_maintenance", hub);
     expect(again).toMatchObject({ status: "ok", metrics: { proposalsCreated: 0, proposalId: proposal.id } });
     expect(await hub.listProposals()).toHaveLength(1);
+  });
+
+  it("names the page of highlights by the day of the schedule, and not by the one in London", async () => {
+    updateSettings(db, { scheduler: { timeZone: "Asia/Seoul" } });
+    // Half past two at night on the 30th in Seoul.
+    vi.useFakeTimers({ now: Date.UTC(2026, 11, 29, 17, 30), toFake: ["Date"] });
+    try {
+      await engine.runJobNow("nightly_maintenance", hub);
+    } finally {
+      vi.useRealTimers();
+    }
+    expect((await hub.listProposals()).map(({ path, content }) => [path, content.split("\n")[0]])).toEqual([["03-mtm/nightly/2026-12-30.md", "# Daily highlights 2026-12-30"]]);
   });
 
   it("scores perfect retrieval for distinct pages", async () => {
@@ -505,6 +519,36 @@ describe("runDue", () => {
     for (const timeZone of ["Mars/Base", "Seoul?"]) expect(() => updateSettings(db, { scheduler: { timeZone } })).toThrow("time zone");
   });
 
+  it("goes on by the clock of now after the clock was far ahead", async () => {
+    expect(await ran(new Date(2031, 0, 15, 9))).toContain("brief");
+    // Set right again. What ran by the wrong clock is not made up for, and the next times come as the app shows them.
+    expect(await ran(at(11, 9))).toEqual([]);
+    expect((await engine.nextRuns(at(11, 9))).brief).toBe(at(12, 8).toISOString());
+    expect(await ran(at(12, 2))).toContain("nightly_maintenance");
+    expect(await ran(at(12, 8))).toEqual(["brief"]);
+    expect(await ran(at(12, 8, 1))).toEqual([]);
+  });
+
+  it("runs nothing twice when the clock goes back for a while, and shows the time after that", async () => {
+    expect(await ran(at(11, 2, 10))).toEqual(["nightly_maintenance"]);
+    // First by an hour, then by nearly a day.
+    for (const now of [at(11, 1, 10), at(11, 2), at(10, 3), at(11, 2, 11)]) {
+      expect((await engine.nextRuns(now)).nightly_maintenance).toBe(at(12, 2).toISOString());
+      expect(await ran(now)).toEqual([]);
+    }
+    expect(await ran(at(12, 2))).toContain("nightly_maintenance");
+  });
+
+  it("runs a time once that is there twice at the end of daylight saving", async () => {
+    updateSettings(db, { scheduler: { timeZone: "Europe/Berlin" } });
+    await engine.setSchedule("nightly_maintenance", "30 2 * * *");
+    db.sqlite.prepare("UPDATE scheduler_cursors SET handled_until = ?").run("2030-10-26T12:00:00.000Z");
+    // 2:30 in summer time, and 2:30 an hour later.
+    expect(await ran(new Date("2030-10-27T00:30:00Z"))).toEqual(["nightly_maintenance"]);
+    expect(await ran(new Date("2030-10-27T01:30:00Z"))).toEqual([]);
+    expect((await engine.nextRuns(new Date("2030-10-27T01:30:00Z"))).nightly_maintenance).toBe("2030-10-28T01:30:00.000Z");
+  });
+
   it("goes on with the next job after one fails", async () => {
     await engine.registerJob(job({ schedule: "0 2 * * *" }));
     db.sqlite.prepare("UPDATE scheduler_cursors SET handled_until = ?").run(start.toISOString());
@@ -547,6 +591,31 @@ describe("startScheduler", () => {
     expect([stopped, runDue.mock.calls.length]).toEqual([false, 2]);
     finish();
     await stopping;
+  });
+
+  it("follows this computer into another time zone without a restart", async () => {
+    const zone = process.env.TZ, brief = async () => (await engine.nextRuns()).brief;
+    const { TZ: _, ...env } = process.env;
+    const here = execFileSync(process.execPath, ["-p", "Intl.DateTimeFormat().resolvedOptions().timeZone"], { env, encoding: "utf8" }).trim();
+    const at8 = (timeZone: string) => nextSlot("0 8 * * *", new Date(), timeZone)!.toISOString();
+    const away = here === "Pacific/Kiritimati" ? "America/New_York" : "Pacific/Kiritimati";
+    try {
+      process.env.TZ = away;
+      expect(await brief()).toBe(at8(away));
+      // This thread is not told of what another one does, as it is not told when the system changes the zone.
+      await once(new Worker("delete process.env.TZ", { eval: true, env: SHARE_ENV }), "exit");
+      await startScheduler(engine, () => null)();
+      expect(await brief()).toBe(at8(here));
+      expect(new Date(2030, 0, 1).getTime()).toBe(previousSlot("0 0 1 1 *", new Date("2030-01-05T00:00:00Z"), here)!.getTime());
+
+      // One that somebody has set stays.
+      process.env.TZ = away;
+      await startScheduler(engine, () => null)();
+      expect(await brief()).toBe(at8(away));
+    } finally {
+      if (zone === undefined) delete process.env.TZ;
+      else process.env.TZ = zone;
+    }
   });
 });
 

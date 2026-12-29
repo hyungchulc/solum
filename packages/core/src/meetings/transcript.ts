@@ -24,13 +24,19 @@ const CLOCK = String.raw`(?:(\d{1,2}):)?(\d{1,3}):([0-5]\d)(?:[.,](\d{1,3}))?`;
 const msOf = ([, hours, minutes, seconds, part]: RegExpExecArray) =>
   ((Number(hours ?? 0) * 60 + Number(minutes)) * 60 + Number(seconds)) * 1000 + Number((part ?? "").padEnd(3, "0"));
 
-const CUE = new RegExp(`^${CLOCK}\\s+-->\\s+[\\d:.,]+`), LEAD = new RegExp(`^[[(]?${CLOCK}[\\])]?(?:\\s+[-–]\\s+|\\s+|$)`);
-const NAMED = /^([\p{L}\p{N}][\p{L}\p{N} ._'’()-]{0,39}?)\s*[:：]\s+(?=\S)/u, VOICE = /^<v(?:\.[^\s>]+)*\s+([^>]+)>/;
+const CUE = new RegExp(`^${CLOCK}\\s+-->\\s+[\\d:.,]+`), LEAD = new RegExp(`^[[(]?${CLOCK}(?:\\]\\s*(?:[-–]\\s+)?|[\\])]?(?:\\s+[-–]\\s+|\\s+|$))`);
+const NAME = String.raw`([\p{L}\p{N}][\p{L}\p{N} ._'’()-]{0,39}?)`, NAMED = new RegExp(String.raw`^${NAME}\s*[:：]\s+(?=\S)`, "u"), VOICE = /^<v(?:\.[^\s>]+)*\s+([^>]+)>/;
 
-/** Reads what people and programs write: plain lines, "Ana: Hello", "[00:12] Ana: Hello", and WebVTT or SRT subtitles. */
+/** A line of its own above what was said, with who and when: "Ana 00:12". */
+const ABOVE = new RegExp(String.raw`^[ \t]*${NAME}[ \t]+[[(]?((?:\d{1,2}:)?\d{1,3}:[0-5]\d)[\])]?[ \t]*\n\s*(?=\S)`, "gmu");
+
+/** Such lines in the form of all the others. A single one can be a sentence that ends with a time, and so can one in subtitles. */
+const besides = (text: string) => text.includes("-->") || (text.match(ABOVE)?.length ?? 0) < 2 ? text : text.replace(ABOVE, "[$2] $1: ");
+
+/** Reads what people and programs write: plain lines, "Ana: Hello", "[00:12] Ana: Hello", "Ana 00:12" above the words, and WebVTT or SRT subtitles. */
 export function readTranscript(input: string): SpokenLine[] {
   const lines: SpokenLine[] = [];
-  const blocks = input.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n").split(/\n[ \t]*\n/);
+  const blocks = besides(input.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n")).split(/\n[ \t]*\n/);
   for (const block of blocks) {
     const rows = block.split("\n").map((row) => row.trim()).filter(Boolean);
     if (/^(?:WEBVTT|NOTE|STYLE|REGION)(?:\s|$)/.test(rows[0] ?? "") && !rows.some((row) => CUE.test(row))) continue;
@@ -43,15 +49,22 @@ export function readTranscript(input: string): SpokenLine[] {
       if (lead) { ms = msOf(lead); row = row.slice(lead[0].length); }
       const voice = VOICE.exec(row), named = voice ?? NAMED.exec(row);
       if (named) row = row.slice(named[0].length);
-      const text = row.replace(/<[^>]*>/g, "").trim();
+      const bare = row.replace(/<[^>]*>/g, ""), text = (cue === undefined ? bare : withSigns(bare)).trim();
       // A line that says neither when nor who goes on with the one before it.
-      if (open && !lead && !named) { if (text) open.text = `${open.text} ${text}`.trim(); continue; }
-      open = { ...(ms !== undefined && { ms }), speaker: named?.[1]!.trim() ?? "", text };
+      if (open && !lead && !named) { if (text) open.text += (open.text && " ") + text; continue; }
+      open = { ...(ms !== undefined && { ms }), speaker: voice ? speakerName(withSigns(voice[1]!)) : named?.[1]!.trim() ?? "", text };
       lines.push(open);
     }
   }
   return lines.filter(({ text }) => text);
 }
+
+/** A name without what would end it in the text of a transcript, such as the comma in "Kim, Minsu". */
+export const speakerName = (name: string) => name.normalize("NFC").replace(/[^\p{L}\p{N} ._'’()-]/gu, " ").replace(/\s+/g, " ").replace(/^[^\p{L}\p{N}]+/u, "").slice(0, 40).trim();
+
+const SIGNS: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', "#39": "'", nbsp: " ", lrm: "", rlm: "" };
+/** Subtitles write these signs as names, because a bare one would begin something else there. */
+const withSigns = (text: string) => text.replace(/&(amp|lt|gt|quot|#39|nbsp|lrm|rlm);/g, (_, name: string) => SIGNS[name]!);
 
 const written = ({ ms, speaker, text }: SpokenLine) => `- ${ms === undefined ? "" : `[${clockOf(ms)}] `}${speaker && `${speaker}: `}${text.replace(/\s+/g, " ")}`;
 
