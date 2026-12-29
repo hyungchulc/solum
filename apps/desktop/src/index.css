@@ -1117,4 +1117,3 @@ dialog.setup-dialog .setup-frame { height:100%; width:100%; }
 .home-context-details summary { text-align:end; cursor:pointer; }
 .home-context-details[open] { flex-basis:100%; }
 .home-context-details p { margin-block:6px; overflow-wrap:anywhere; }
-
