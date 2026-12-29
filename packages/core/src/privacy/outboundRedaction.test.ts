@@ -63,6 +63,17 @@ describe("redactOutbound", () => {
     expect(redactOutbound("Call 010-1234-5678 4242 4242 4242 4242").text).toBe("Call [PHONE_1] [CARD_1]");
   });
 
+  it("keeps the whole card when a phone-shaped zero-leading group sits inside it", () => {
+    const text = "Card 4242 0424 2424 2420 12/30 and call 010-1234-5678";
+    const result = redactOutbound(text);
+    expect(result.text).toBe("Card [CARD_1] 12/30 and call [PHONE_1]");
+    expect(result.replacements.map((r) => [r.kind, r.value])).toEqual([
+      ["card", "4242 0424 2424 2420"],
+      ["phone", "010-1234-5678"],
+    ]);
+    expect(restoreOutbound(result.text, result.replacements)).toBe(text);
+  });
+
   it("reads cards and phone numbers separated by no-break and other Unicode spaces", () => {
     const text = "Card 4242\u00A04242\u00A04242\u00A04242 and call 010\u00A01234\u00A05678 or +46\u00A073\u00A0968\u00A003\u00A095";
     expect(redactOutbound(text).text).toBe("Card [CARD_1] and call [PHONE_1] or [PHONE_2]");

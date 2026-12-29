@@ -94,15 +94,40 @@ function luhn(digits: string): boolean {
 }
 
 /**
- * Cards as 13–19 digit windows. Digit runs (digits with single horizontal separators or dashes between them) are
- * scanned; a window counts only when both its ends fall on a group boundary - a cut inside a group is not a card -
- * and it passes Luhn with more than one distinct digit. Windows are taken by preference (a usual card length, 16
- * first; then longer; then earlier) without overlap, so two cards side by side, or a card followed by an expiry or a
- * reference number, are all covered. Linear in the number of digits.
+ * Cards as 13–19 digit windows, found in one pass over each digit run (digits with single horizontal separators or
+ * dashes between them). A window counts only when both its ends fall on a group boundary - a cut inside a group is not
+ * a card - and it passes Luhn with more than one distinct digit. Windows are taken by preference (a usual card length,
+ * 16 first; then longer; then earlier) without overlap, so two cards side by side, or a card followed by an expiry or
+ * a reference number, are all covered.
+ *
+ * Work is bounded: each window costs at most 19 digit checks against a per-run byte map and one logarithmic lookup
+ * against the sorted blocked spans, so the scan is O(digits × log(blocked spans)) rather than quadratic.
  */
 function cardSpans(text: string, blocked: readonly Span[] = []): Span[] {
   const isDigit = (ch: string | undefined) => ch !== undefined && ch >= "0" && ch <= "9";
-  const windows: { from: number; to: number; rank: number[] }[] = [];
+  // Blocked spans (phones and resident numbers) sorted by start, with the largest end so far for each prefix: a
+  // window asks in O(log n) whether any blocked span reaches outside it while overlapping it.
+  const sortedBlocked = [...blocked].sort((a, b) => a.start - b.start);
+  const blockedStarts = sortedBlocked.map((span) => span.start);
+  const blockedMaxEnd: number[] = [];
+  for (let k = 0; k < sortedBlocked.length; k++) blockedMaxEnd.push(Math.max(blockedMaxEnd[k - 1] ?? -1, sortedBlocked[k]!.end));
+  const crossesBlocked = (from: number, to: number): boolean => {
+    let low = 0, high = blockedStarts.length;
+    while (low < high) {
+      const mid = (low + high) >> 1;
+      if (blockedStarts[mid]! < to) low = mid + 1;
+      else high = mid;
+    }
+    for (let k = low - 1; k >= 0 && blockedMaxEnd[k]! > from; k--) {
+      const other = sortedBlocked[k]!;
+      // A phone-shaped or resident-number-shaped span wholly inside the card window is part of the card (an internal
+      // zero-leading group); only a span that reaches outside makes the window a neighbour's, not a card.
+      if (other.start < to && other.end > from && !(other.start >= from && other.end <= to)) return true;
+    }
+    return false;
+  };
+
+  const found: Span[] = [];
   let i = 0;
   while (i < text.length) {
     if (!isDigit(text[i]) || isDigit(text[i - 1])) {
@@ -124,6 +149,7 @@ function cardSpans(text: string, blocked: readonly Span[] = []): Span[] {
     i = j;
     const digits = positions.map((position) => text[position]!).join("");
     const n = positions.length;
+    const windows: { start: number; length: number; from: number; to: number; rank: number[] }[] = [];
     for (let start = 0; start < n; start++) {
       if (isDigit(text[positions[start]! - 1])) continue; // begins inside a group
       for (let length = 13; length <= 19 && start + length <= n; length++) {
@@ -133,26 +159,30 @@ function cardSpans(text: string, blocked: readonly Span[] = []): Span[] {
         // All zeros (or one repeated digit) passes Luhn but is not a card.
         if (new Set(window).size < 2 || !luhn(window)) continue;
         const from = positions[start]!, to = positions[last]! + 1;
-        // A window that runs across a phone number or a resident number (e.g. starting at the last group of a phone)
-        // is not a card of its own; it is left to that number.
-        if (blocked.some((other) => from < other.end && other.start < to)) continue;
+        if (crossesBlocked(from, to)) continue;
         const preferred = CARD_LENGTHS.indexOf(length);
-        windows.push({
-          from,
-          to,
-          rank: [preferred < 0 ? CARD_LENGTHS.length : preferred, -length, start],
-        });
+        windows.push({ start, length, from, to, rank: [preferred < 0 ? CARD_LENGTHS.length : preferred, -length, start] });
       }
     }
+    windows.sort((a, b) => a.rank[0]! - b.rank[0]! || a.rank[1]! - b.rank[1]! || a.rank[2]! - b.rank[2]!);
+    const used = new Uint8Array(n);
+    const accepted: { from: number; to: number }[] = [];
+    for (const window of windows) {
+      let free = true;
+      for (let k = window.start; k < window.start + window.length; k++) {
+        if (used[k]) {
+          free = false;
+          break;
+        }
+      }
+      if (!free) continue;
+      used.fill(1, window.start, window.start + window.length);
+      accepted.push({ from: window.from, to: window.to });
+    }
+    accepted.sort((a, b) => a.from - b.from);
+    for (const window of accepted) found.push({ start: window.from, end: window.to, kind: "card" });
   }
-  windows.sort((a, b) => a.rank[0]! - b.rank[0]! || a.rank[1]! - b.rank[1]! || a.rank[2]! - b.rank[2]!);
-  const accepted: { from: number; to: number }[] = [];
-  for (const window of windows) {
-    if (accepted.some((other) => window.from < other.to && other.from < window.to)) continue;
-    accepted.push(window);
-  }
-  accepted.sort((a, b) => a.from - b.from);
-  return accepted.map((window) => ({ start: window.from, end: window.to, kind: "card" as const }));
+  return found;
 }
 
 function residentIdChecksum(digits: string): boolean {
@@ -263,6 +293,9 @@ export function redactOutbound(text: string, options?: OutboundRedactionOptions)
 
   const counters: Record<OutboundKind, number> = { secret: 0, email: 0, card: 0, id: 0, phone: 0, person: 0 };
   const used = new Set<string>();
+  // Placeholders that already stand in the input are collected once, not searched for on every new replacement.
+  const present = new Set<string>();
+  for (const match of text.matchAll(PLACEHOLDER)) present.add(match[0]);
   const byValue = new Map<string, OutboundReplacement>();
   const replacements: OutboundReplacement[] = [];
   let out = "", place = 0;
@@ -276,7 +309,7 @@ export function redactOutbound(text: string, options?: OutboundRedactionOptions)
       do {
         number++;
         placeholder = `[${LABEL[span.kind]}_${number}]`;
-      } while (used.has(placeholder) || text.includes(placeholder));
+      } while (used.has(placeholder) || present.has(placeholder));
       counters[span.kind] = number;
       used.add(placeholder);
       replacement = { placeholder, kind: span.kind, value };
