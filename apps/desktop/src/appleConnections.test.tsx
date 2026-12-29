@@ -1,8 +1,10 @@
-import {fireEvent,render,screen,waitFor} from '@testing-library/react'
-import {describe,expect,it,vi} from 'vitest'
+// @vitest-environment jsdom
+import {cleanup,fireEvent,render,screen,waitFor} from '@testing-library/react'
+import {afterEach,describe,expect,it,vi} from 'vitest'
 import {AppleConnections} from './components/AppleConnections'
 import {appleServices,createAppleConnectionClient,type AppleConnectionClient,type ApplePermissionRow} from './appleConnections'
 
+afterEach(()=>cleanup())
 const rows:ApplePermissionRow[]=appleServices.map(service=>({service,permission:'not-asked',pending:false}))
 describe('Apple connection permissions',()=>{
   it('does not prompt or verify on mount; requests only clicked service; counts only on explicit verify',async()=>{
