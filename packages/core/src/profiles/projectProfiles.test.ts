@@ -298,4 +298,26 @@ describe("project profiles", () => {
     expect(store.resolve(imported.id).values.harness!["ollama/model-0"]).toBe(big);
     expect(Object.keys(store.resolve(imported.id).values.harness!)).toHaveLength(60);
   });
+
+  it("refuses to export a profile that would not re-import (too many flattened scopes or too large after escaping)", () => {
+    // A parent with 60 scopes and a child with 60 different scopes flatten to 120 > 100: export is refused explicitly.
+    const parentHarness: Record<string, string> = {};
+    const childHarness: Record<string, string> = {};
+    for (let i = 0; i < 60; i += 1) {
+      parentHarness[`ollama/parent-${i}`] = "p";
+      childHarness[`ollama/child-${i}`] = "c";
+    }
+    const parent = store.createProfile({ name: "Parent", overrides: { harness: parentHarness } });
+    const child = store.createProfile({ name: "Child", extends: parent.id, overrides: { harness: childHarness } });
+    expect(Object.keys(store.resolve(child.id).values.harness!)).toHaveLength(120);
+    expect(() => store.exportProfile(child.id)).toThrow(/cannot be exported as one portable profile.*at most 100/);
+    // The parent alone (60 scopes) still exports and re-imports.
+    expect(store.importProfile(store.exportProfile(parent.id)).name).toBe("Parent");
+
+    // Control characters are accepted in a rule (raw ≤ 20 000) but escape to 6 characters each in JSON: 7.2 MB > 5 MB.
+    const escaped: Record<string, string> = {};
+    for (let i = 0; i < 60; i += 1) escaped[`ollama/escaped-${i}`] = "\u0001".repeat(20_000);
+    const big = store.createProfile({ name: "Escaped", overrides: { harness: escaped } });
+    expect(() => store.exportProfile(big.id)).toThrow(/larger than 5 MB when written out/);
+  });
 });

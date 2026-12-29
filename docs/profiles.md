@@ -69,6 +69,9 @@ creates a **portable snapshot**: an independent profile that carries exactly the
 not inherit this workspace's default profile, so the destination default's broader model, memory or privacy settings
 are never picked up silently. Pass `{ inheritDefault: true }` to make it a child of this workspace's default instead.
 An optional `name` overrides the file's name. Exporting then importing gives the same effective values.
+`exportProfile` checks the flattened values against the exact import schema and the 5 MB serialized bound first, so
+a profile that could not be imported (e.g. a parent and child together holding more than 100 harness scopes, or rules
+that grow past 5 MB once escaped in JSON) is refused explicitly rather than written as an unreadable file.
 
 ## Turning a profile into settings
 

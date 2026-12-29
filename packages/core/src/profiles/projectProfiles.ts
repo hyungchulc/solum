@@ -521,11 +521,26 @@ export class ProjectProfileStore {
     return DEFAULT_PROFILE_ID;
   }
 
-  /** A JSON file of the profile's effective values (own overrides over its parents), for sharing with a team. */
+  /**
+   * A JSON file of the profile's effective values (own overrides over its parents), for sharing with a team. The
+   * flattened values are checked against the exact import schema first (for example, a parent and child that together
+   * hold more than 100 harness scopes cannot be one portable profile) and the serialized text against the import size
+   * bound, so an export is always something `importProfile` accepts.
+   */
   exportProfile(id: string): string {
     const profile = this.requireProfile(id);
     const resolved = this.resolve(id);
-    return JSON.stringify({ format: "solum-project-profile", version: 1, name: profile.name, overrides: resolved.values }, null, 2);
+    let values: ProfileOverrides;
+    try {
+      values = validateProfileOverrides(resolved.values);
+    } catch (error) {
+      throw new TypeError(`Profile ${profile.name} cannot be exported as one portable profile: ${(error as Error).message}`);
+    }
+    const json = JSON.stringify({ format: "solum-project-profile", version: 1, name: profile.name, overrides: values }, null, 2);
+    if (json.length > MAX_IMPORT_CHARS) {
+      throw new TypeError(`Profile ${profile.name} is larger than 5 MB when written out and could not be imported; shorten its harness rules.`);
+    }
+    return json;
   }
 
   /**
