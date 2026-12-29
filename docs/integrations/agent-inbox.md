@@ -128,7 +128,7 @@ The columns are found by the names in the first row, so you can move them and ad
 - **A task that you cancel** is over in Solum at once, but the agent only hears of it when Solum has written `cancelled` into the sheet. Until then the task says that the agent can still take it. When its row is there twice, Solum writes that into both.
 - **The first answer stays.** When somebody changes the row later, the card shows the new words next to it. An answer in the row of an earlier try, or after you cancelled, is shown as late, as with the inbox.
 - **Changed tasks.** The card says so when `Task` is not what you wrote, and when tasks wait in the sheet that are not from this Solum.
-- **Clear finished tasks** takes the texts of tasks that are over out of the sheet. It looks for late answers first and leaves a row that has just changed. A row with which the agent has gone on stays too. The rows stay, empty and `cleared`, until none is in use, because a row that goes would move the others under an agent that is writing.
+- **Clear finished tasks** takes the texts of tasks that are over out of the sheet. It looks for late answers first and leaves a row that has just changed, in any of its columns and also when a second row with its ID has come. A row with which the agent has gone on stays too. The rows stay, empty and `cleared`, until none is in use, because a row that goes would move the others under an agent that is writing. What you have written into columns of your own stays in any case.
 
 ### What Google does, and what Solum does about it
 
@@ -137,7 +137,7 @@ From the documentation and from what others have seen (sources below):
 - A web app gets no request headers, so the secret is in the body of the POST.
 - It answers a POST with a redirect to `script.googleusercontent.com`, where a GET gets the answer. Solum sends the POST only to `https://script.google.com/macros/s/…/exec`, follows one redirect only to that host, and sends no secret there.
 - A script cannot choose the status code. A quota, a mistake or a sign-in is a page. Only JSON that the script itself has made counts.
-- An answer can be lost after the script has worked. Each request can be made again: a row is added only when its ID is not there, and a status is changed only while the row still is as Solum saw it.
+- An answer can be lost after the script has worked. Each request can be made again: a row is added only when its ID is not there, and a row is changed or cleared only while everything under its ID still is as Solum saw it. The script compares a digest of the whole cells of every row with that ID, so an `Answer ID` that somebody has put right, the end of a long answer and a second row count too.
 - `LockService` keeps two runs of the script apart, but not the agent, which writes directly. So a change by the agent in the same moment can still be overwritten when Solum cancels a task. The time for that is a fraction of a second.
 - The script answers only for the sheet that it was made for. When the address leads to the script of an earlier sheet, Solum says so and writes nothing.
 - Quotas are for each Google account and day: a run may take 6 minutes, 30 may run at once, and scripts may read their properties 50,000 times (consumer accounts). Google names no limit for the number of calls of a web app. While a task is open, Solum makes about 1,440 runs a day, and up to two more each time that it has something to write.

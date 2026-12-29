@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import vm from "node:vm";
@@ -119,6 +119,12 @@ export class FakeGoogle {
       },
       LockService: { getScriptLock: () => ({ tryLock: () => !this.busy, releaseLock() {} }) },
       PropertiesService: { getScriptProperties: () => ({ getProperty: (name: string) => name === SHEET_SECRET ? this.secrets[deployment] ?? null : null }) },
+      Utilities: {
+        DigestAlgorithm: { SHA_256: "sha256" }, Charset: { UTF_8: "utf8" },
+        // Signed bytes, as Java has them.
+        computeDigest: (algorithm: string, text: string, charset: BufferEncoding) => [...new Int8Array(createHash(algorithm).update(text, charset).digest())],
+        base64Encode: (bytes: number[]) => Buffer.from(Int8Array.from(bytes).buffer).toString("base64"),
+      },
       ContentService: { MimeType: { JSON: "json" }, createTextOutput: (text: string) => ({ text, setMimeType() { return this; } }) },
     };
     const context = vm.createContext(services);

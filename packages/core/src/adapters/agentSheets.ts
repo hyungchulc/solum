@@ -5,7 +5,7 @@ import { SentLog } from "../models/sentLog.js";
 import { Credentials } from "../security/credentials.js";
 import { textOf, told, type SolumText } from "../texts.js";
 import { INBOX_LIMITS, InboxRefusal, type AgentInbox } from "./agentInbox.js";
-import { deploymentId, SheetClient, sheetId, type SeenCells, type SeenRow, type SheetAccess, type SheetHosts } from "./agentSheetClient.js";
+import { deploymentId, SheetClient, sheetId, type SeenRow, type SheetAccess, type SheetHosts } from "./agentSheetClient.js";
 import { sheetLink, webAppLink } from "./agentSheetScript.js";
 
 /**
@@ -267,7 +267,7 @@ export class AgentSheets {
         for (const [id, seen] of rows) this.read(this.row(id)!, seen, false, true);
         // An agent can have gone on with one meanwhile.
         const over = new Set(this.finished(agentId)), seen = [...rows.values()].filter(({ id }) => over.has(id)), there = seen.filter(({ count }) => count);
-        const done = await this.client.change(access, { do: "clear", rows: there.map((row) => ({ id: row.id, ...(row.count === 1 && { was: cells(row) }) })) }, signal);
+        const done = await this.client.change(access, { do: "clear", rows: there.map(({ id, print }) => ({ id, print })) }, signal);
         this.dropRows([...done, ...seen.filter(({ count }) => !count).map(({ id }) => id)]);
         cleared += done.length;
         this.still(agentId, signal);
@@ -293,10 +293,15 @@ export class AgentSheets {
     try {
       const secret = sheet.secret === null ? undefined : this.credentials.get(sheet.secret as string);
       if (secret !== undefined && sheet.deployment !== null) for (let from = 0; from < rows.length; from += MOST_ROWS) {
-        const access = { sheet: sheet.sheet as string, deployment: sheet.deployment as string, secret }, ids = rows.slice(from, from + MOST_ROWS);
-        // An answer that Solum has not seen yet would go too.
-        for (const [id, seen] of (await this.client.look(access, ids, signal)).rows) this.read(this.row(id)!, seen, false, true);
-        this.dropRows(await this.client.change(access, { do: "clear", rows: ids.map((id) => ({ id })) }, signal));
+        const access = { sheet: sheet.sheet as string, deployment: sheet.deployment as string, secret };
+        // An answer that Solum has not seen yet would go too. So one that changes in between is looked at again.
+        for (let ids = rows.slice(from, from + MOST_ROWS), look = 0; ids.length && look < 3; look++) {
+          const seen = [...(await this.client.look(access, ids, signal)).rows.values()];
+          for (const one of seen) { const row = this.row(one.id); if (row) this.read(row, one, false, true); }
+          const done = new Set(await this.client.change(access, { do: "clear", rows: seen.map(({ id, print }) => ({ id, print })) }, signal));
+          this.dropRows([...done]);
+          ids = ids.filter((id) => !done.has(id));
+        }
       }
     } catch { /* The user sees what is left. */ }
     await this.stop(agentId);
@@ -427,7 +432,7 @@ export class AgentSheets {
     for (const id of watched) this.read(this.row(id)!, rows.get(id)!, away);
     sqlite.prepare("UPDATE inbox_sheets SET looked_at = ?, strangers = ? WHERE agent_id = ?").run(this.now(), waiting.filter((id) => this.row(id)?.sheet !== sheet).length, agentId);
 
-    const marks = watched.flatMap((id) => { const status = this.ending(id, rows.get(id)!); return status ? [{ id, status, ...(rows.get(id)!.count === 1 && { was: cells(rows.get(id)!) }) }] : []; });
+    const marks = watched.flatMap((id) => { const status = this.ending(id, rows.get(id)!); return status ? [{ id, status, print: rows.get(id)!.print }] : []; });
     if (marks.length) {
       const done = new Set(await this.client.change(access, { do: "mark", marks }, signal));
       for (const { id, status } of marks) if (done.has(id)) sqlite.prepare("UPDATE inbox_sheet_rows SET ended = ? WHERE id = ?").run(status, id);
@@ -556,7 +561,6 @@ export class AgentSheets {
 }
 
 const agentsOff = () => told(TypeError, "The MCP server is off in Settings, under Connections. That shuts out every agent, also here.");
-const cells = ({ status, progress, answer }: SeenCells): SeenCells => ({ status, progress, answer });
 
 /** In a database that a restore has put in place. Solum writes nothing into a sheet until the user has made a new secret for it. */
 export function closeRestoredSheets(sqlite: DatabaseSync): void {

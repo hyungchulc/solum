@@ -2,11 +2,17 @@ import { told } from "../texts.js";
 import { SHEET_COLUMNS, SHEET_LIMITS, SHEET_SECRET, SHEET_TAB, SHEET_VERSION } from "./agentSheetScript.js";
 
 /** What stands in a row, as the sheet shows it. Anybody with access can have written any of it. */
-export interface SeenCells { status: string; progress: string; answer: string }
-export interface SeenRow extends SeenCells { id: string; /** How often the ID is there. The rest is empty unless it is once. */ count: number; task: string; answerId: string; formula: boolean }
+export interface SeenRow {
+  id: string;
+  /** How often the ID is there. The texts are empty unless it is once. */
+  count: number;
+  /** Of everything that stands under the ID, uncut. The script changes nothing that no longer has it. */
+  print: string;
+  task: string; status: string; progress: string; answer: string; answerId: string; formula: boolean;
+}
 
 export type SheetRequest = { do: "hello" } | { do: "look"; ids: string[] } | { do: "put"; rows: { id: string; task: string; attempt: number }[] }
-  | { do: "mark"; marks: { id: string; status: string; /** Not for an ID that is there more than once. */ was?: SeenCells }[] } | { do: "clear"; rows: { id: string; was?: SeenCells }[] };
+  | { do: "mark"; marks: { id: string; status: string; print: string }[] } | { do: "clear"; rows: { id: string; print: string }[] };
 
 /** What a request needs: where the web app is, what it wants to hear, and the sheet that it has to be for. */
 export interface SheetAccess { sheet: string; deployment: string; secret: string }
@@ -96,7 +102,7 @@ export class SheetClient {
     for (const row of list(rows) as Record<string, unknown>[]) {
       const id = text(row?.id);
       if (!asked.has(id) || !Number.isInteger(row.count)) continue;
-      seen.set(id, { id, count: row.count as number, task: text(row.task), status: text(row.status), progress: text(row.progress), answer: text(row.answer), answerId: text(row.answerId), formula: row.formula === true });
+      seen.set(id, { id, count: row.count as number, print: text(row.print), task: text(row.task), status: text(row.status), progress: text(row.progress), answer: text(row.answer), answerId: text(row.answerId), formula: row.formula === true });
     }
     // Not to be mistaken for a sheet without the rows.
     if (seen.size !== asked.size) throw page();

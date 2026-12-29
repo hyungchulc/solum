@@ -488,6 +488,67 @@ describe("under attack", () => {
     expect([task(late.id).late[0]?.text, sheets.notes(odd.id)]).toEqual(["Booked already", [{ kind: "status", status: "finished", text: "Paid already" }]]);
   });
 
+  it("takes only its own columns out of the rows, also when the last one goes, and goes on after that", async () => {
+    await connect();
+    const mine = sheet.tab.at(0, SHEET_COLUMNS.length + 2), note = (row: number) => sheet.tab.at(row, SHEET_COLUMNS.length + 2); mine.shown = "My notes";
+    post("One"); post("Two"); await settled(); note(1).shown = "Ask Kim first"; note(2).formula = note(2).shown = "=A1";
+    answer(0, "Yes"); answer(1, "No"); await look(); expect(await sheets.clear(agent)).toBe(2);
+    expect(sheet.rows()).toEqual([0, 1].map(() => Object.fromEntries(SHEET_COLUMNS.map((name) => [name, ""]))));
+    expect([mine.shown, note(1).shown, note(2).formula]).toEqual(["My notes", "Ask Kim first", "=A1"]);
+    // Rows that only hold the words of others keep nothing from being cleared.
+    post("Three"); await settled(); answer(2, "Yes"); await look(); expect(await sheets.clear(agent)).toBe(1);
+    expect([sheet.rows().length, note(1).shown]).toEqual([2, "Ask Kim first"]);
+  });
+
+  it("leaves what somebody has written into a row that was cleared, or without an ID", async () => {
+    await connect();
+    post("One"); post("Two"); await settled(); answer(0, "Yes"); await look(); await sheets.clear(agent);
+    sheet.write(0, { Answer: "Written later" }); answer(1, "Yes"); await look(); expect(await sheets.clear(agent)).toBe(1);
+    expect(sheet.rows()).toMatchObject([{ Status: "cleared", Answer: "Written later" }, { Status: "cleared", Answer: "" }]);
+    sheet.write(0, { Answer: "" }); sheet.write(2, { Task: "Left by somebody" }); post("Three"); await settled(); answer(3, "Yes"); await look(); await sheets.clear(agent);
+    expect(sheet.rows()).toHaveLength(4); expect(sheet.rows()[2]).toMatchObject({ ID: "", Task: "Left by somebody" });
+  });
+
+  it("clears nothing under an ID when any cell or the number of its rows has changed since the look", async () => {
+    await connect();
+    const long = "x".repeat(30_000), made = post("One"); await settled(); answer(0, long); await look(); expect(task(made.id).state).toBe("done");
+    const double = () => sheet.tab.cells.push(sheet.tab.cells[1]!.map((cell) => ({ ...cell })));
+    const changes: (() => unknown)[] = [
+      () => sheet.write(0, { "Answer ID": "another-id" }),
+      () => sheet.write(0, { "Answer ID": sheet.rows()[0]!.ID }),
+      () => sheet.write(0, { Answer: `${long} and the end` }),
+      () => sheet.write(0, { Task: "Something else" }),
+      double,
+      () => sheet.write(1, { Answer: "Only in the second" }),
+      double,
+      () => sheet.tab.cells.splice(2, 2),
+    ];
+    for (const change of changes) {
+      google.between = ({ do: what }) => { if (what === "look") { google.between = undefined; change(); } };
+      const before = google.requests.length; expect(await sheets.clear(agent)).toBe(0);
+      expect(google.requests.slice(before).map(({ do: what }) => what)).toEqual(["look", "clear"]);
+      expect(sheet.rows().every(({ Status, Answer }) => Status === "done" && Answer)).toBe(true);
+    }
+    expect(await sheets.clear(agent)).toBe(1); expect(sheet.rows()).toEqual([]);
+  });
+
+  it("changes no status under an ID that has got a second row since the look", async () => {
+    await connect();
+    const made = post(); await settled(); inbox.cancel(made.id);
+    google.between = ({ do: what }) => { if (what === "look") { google.between = undefined; sheet.tab.cells.push(sheet.tab.cells[1]!.map((cell) => ({ ...cell }))); sheet.write(1, { Status: "working" }); } };
+    await look(); expect(statuses()).toEqual(["waiting", "working"]);
+    await look(); expect(statuses()).toEqual(["cancelled", "cancelled"]);
+  });
+
+  it("looks again when an answer comes while the sheet is given up, and counts what goes on changing", async () => {
+    await connect();
+    const [once, always] = [post("Once"), post("Always")]; await settled(); inbox.cancel(once.id); inbox.cancel(always.id); await look();
+    let looks = 0; google.between = ({ do: what }) => { if (what === "look") { if (!looks++) answer(0, "Just in time"); sheet.write(1, { Progress: `${looks}` }); } };
+    await sheets.leave(agent);
+    expect([task(once.id).late, sheets.left(agent), looks]).toMatchObject([[{ text: "Just in time" }], 1, 3]);
+    expect(sheet.rows()).toMatchObject([{ Status: "cleared", Answer: "" }, { Status: "cancelled", Task: "Always", Progress: "3" }]);
+  });
+
   it("says that a task can still be taken until the sheet has heard that it is over", async () => {
     await connect();
     const made = post(); await settled(); await sheets.off(agent); inbox.cancel(made.id);

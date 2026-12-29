@@ -19,8 +19,8 @@ export const webAppLink = (deployment: string) => `https://script.google.com/mac
  * The Apps Script that the user puts into a project of its own at script.google.com. Not into the sheet: everybody who can edit a
  * sheet can open the script inside it and read its properties, and the agent can be one of them.
  *
- * It answers only with the secret, touches only the tab of Solum, finds a row only by its ID, and changes a status only while the row
- * still is as Solum has seen it. A web app gets no headers, so the secret is in the body, and it can only answer with 200.
+ * It answers only with the secret, touches only the columns of Solum in its tab, finds a row only by its ID, and changes or clears one
+ * only while everything under that ID still is as Solum has seen it. A web app gets no headers, so the secret is in the body, and it can only answer with 200.
  */
 export const sheetScript = (sheet: string) => `// The mailbox of Solum in a Google Sheet. Put this into a project of its own at script.google.com, not into the sheet.
 // The secret is not in this text. It belongs into Project Settings > Script properties, as ${SHEET_SECRET}.
@@ -91,9 +91,10 @@ function work(ask) {
   const seen = function (row) {
     return { status: cells[row][at.Status].slice(0, 200), progress: cells[row][at.Progress].slice(0, ${SHEET_LIMITS.note}), answer: cells[row][at.Answer].slice(0, ${SHEET_LIMITS.answer}) };
   };
-  const same = function (row, was) {
-    const now = seen(row);
-    return now.status === was.status && now.progress === was.progress && now.answer === was.answer;
+  // Of every row with this ID and the whole text of each cell, also of what is cut when Solum looks.
+  const print = function (id) {
+    const all = JSON.stringify(find(id).map(function (row) { return COLUMNS.map(function (name) { return cells[row][at[name]]; }); }));
+    return Utilities.base64Encode(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, all, Utilities.Charset.UTF_8));
   };
   // Other columns and other rows are never touched.
   const write = function (row, name, value) { tab.getRange(row + 1, at[name] + 1).setNumberFormat('@').setValue(plain(value)); };
@@ -106,9 +107,9 @@ function work(ask) {
       ok: true,
       rows: ask.ids.map(function (id) {
         const found = find(id);
-        if (found.length !== 1) return { id: id, count: found.length };
+        if (found.length !== 1) return { id: id, count: found.length, print: print(id) };
         const row = found[0], now = seen(row);
-        return { id: id, count: 1, task: cells[row][at.Task].slice(0, ${SHEET_LIMITS.task}), status: now.status, progress: now.progress, answer: now.answer, answerId: cells[row][at['Answer ID']].slice(0, 100), formula: !!formulas[row][0] };
+        return { id: id, count: 1, print: print(id), task: cells[row][at.Task].slice(0, ${SHEET_LIMITS.task}), status: now.status, progress: now.progress, answer: now.answer, answerId: cells[row][at['Answer ID']].slice(0, 100), formula: !!formulas[row][0] };
       }),
       // What an agent would take now, so that Solum sees tasks that it has not written.
       waiting: cells.map(function (cell, row) { return row && status(row) === 'waiting' ? cell[at.ID].trim().slice(0, 100) : null; }).filter(function (id) { return id !== null; }).slice(0, 200),
@@ -144,11 +145,11 @@ function work(ask) {
     const marked = [];
     for (const one of ask.marks) {
       const found = find(one.id);
-      if (!found.length || one.was && found.length > 1) continue;
-      if (one.was && status(found[0]) !== one.status && !same(found[0], one.was)) continue;
+      if (!found.length) continue;
+      if ((found.length > 1 || status(found[0]) !== one.status) && print(one.id) !== one.print) continue;
       for (const row of found) {
-        // A row that somebody has doubled comes without "was". An answer in one of them stays.
-        if (one.was ? status(row) !== one.status : status(row) === 'waiting' || status(row) === 'working') write(row, 'Status', one.status);
+        // Somebody may have doubled a row. An answer in one of them stays.
+        if (found.length === 1 ? status(row) !== one.status : status(row) === 'waiting' || status(row) === 'working') write(row, 'Status', one.status);
       }
       marked.push(one.id);
     }
@@ -156,20 +157,23 @@ function work(ask) {
   }
 
   if (ask.do === 'clear') {
-    const cleared = [];
+    const cleared = [], texts = ['Task', 'Progress', 'Answer', 'Answer ID'];
     for (const one of ask.rows) {
-      const found = find(one.id);
-      // Written since Solum has looked.
-      if (one.was && found.length === 1 && !same(found[0], one.was)) continue;
-      for (const row of found) {
-        ['Task', 'Progress', 'Answer', 'Answer ID'].forEach(function (name) { write(row, name, ''); });
+      // Something was written, added or taken away since Solum has looked.
+      if (print(one.id) !== one.print) continue;
+      for (const row of find(one.id)) {
+        texts.forEach(function (name) { write(row, name, ''); cells[row][at[name]] = ''; });
         write(row, 'Status', 'cleared');
         cells[row][at.Status] = 'cleared';
       }
       cleared.push(one.id);
     }
-    // A row that goes would move the others under an agent that is writing. So rows stay until none of them is in use.
-    if (last > 1 && cells.every(function (cell, row) { return !row || cell[at.ID].trim() && status(row) === 'cleared'; })) tab.getRange(2, 1, last - 1, width).clearContent();
+    // A row that goes would move the others under an agent that is writing. So rows stay until none of them is in use. What others
+    // have written next to them, or into one that was cleared, is not for Solum to take away.
+    const none = function (row, names) { return names.every(function (name) { return !cells[row][at[name]].trim(); }); };
+    if (last > 1 && cells.every(function (cell, row) { return !row || none(row, COLUMNS) || status(row) === 'cleared' && none(row, texts); })) {
+      COLUMNS.forEach(function (name) { tab.getRange(2, at[name] + 1, last - 1, 1).clearContent(); });
+    }
     return { ok: true, cleared: cleared };
   }
 
