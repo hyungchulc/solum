@@ -89,14 +89,14 @@ describe("what somebody has decided about", () => {
     await createBackup(db, join(folder, "backups"));
     await encryptBackups(db, "correct horse battery staple", null);
     workspaceKey(db);
-    db.setSetting("memory.connectedDirs", {}); db.setSetting("memory.plugins", {}); db.setSetting("memory.forestAgent", null);
+    db.setSetting("memory.connectedDirs", {}); db.setSetting("memory.plugins", {}); db.setSetting("memory.forestAgent", null); db.setSetting("capture.skippedSecureFields", 2);
     updateSettings(db, { appearance: { theme: "dark" } });
     const rows = db.sqlite.prepare("SELECT key FROM settings").all().map(({ key }) => key as string).filter((key) => key !== "appearance.theme");
     expect(rows.sort()).toEqual([...OTHER_SETTINGS, ...LEFT_SETTINGS].sort());
     // Whoever adds another one, in any file, comes by here and decides about it in transfer/exportTables.ts.
     const src = join(import.meta.dirname, "../.."), roots = [join(src, "src"), join(src, "../daemon/src")];
     const stored = roots.flatMap((root) => files(root).filter((path) => path.endsWith(".ts") && !path.endsWith(".test.ts")).flatMap((path) => [...readFileSync(join(root, path), "utf8").matchAll(/\.setSetting\(([^,]+),/g)].map(([, key]) => key!)));
-    expect([...new Set(stored)].sort()).toEqual(['"workspace.id"', "ENCRYPTION_KEY", "FOREST_AGENT_KEY", "MEMORY_DIRS_KEY", "MEMORY_PLUGINS_KEY", "VERSION_KEY", "path"]);
+    expect([...new Set(stored)].sort()).toEqual(['"workspace.id"', "ENCRYPTION_KEY", "FOREST_AGENT_KEY", "MEMORY_DIRS_KEY", "MEMORY_PLUGINS_KEY", "SECURE_SKIPS_KEY", "VERSION_KEY", "path"]);
   }, 30_000);
 
   // A passphrase takes about a second, as in encryption.test.ts, and more when the computer is busy.

@@ -1,5 +1,6 @@
 import { CONNECTED_DIRS_KEY, PLUGIN_DIRS_KEY } from "../backup/backup.js";
 import { ENCRYPTION_KEY } from "../backup/encryption.js";
+import { SECURE_SKIPS_KEY } from "../reprise/nativeCaptureWriter.js";
 import { GENERATION_KEY } from "../db/workspaceKey.js";
 import { FOREST_AGENT_KEY } from "../memory/forestAgent.js";
 import { scrubSecrets } from "../security/scrubSecrets.js";
@@ -111,7 +112,7 @@ export const SETTINGS_TABLE = "settings";
 /** Rows of it that are no settings and go out in a form of their own. */
 export const OTHER_SETTINGS: ReadonlySet<string> = new Set([CONNECTED_DIRS_KEY, PLUGIN_DIRS_KEY, FOREST_AGENT_KEY]);
 /** Rows of it that stay behind on purpose: the locked key of backups, which nothing but a passphrase guards, and notes of Solum about itself. */
-export const LEFT_SETTINGS: ReadonlySet<string> = new Set([ENCRYPTION_KEY, GENERATION_KEY, "workspace.id", "search.indexVersion"]);
+export const LEFT_SETTINGS: ReadonlySet<string> = new Set([ENCRYPTION_KEY, GENERATION_KEY, "workspace.id", "search.indexVersion", SECURE_SKIPS_KEY]);
 
 /**
  * Tables that stay behind: what Solum makes again by itself, and notes about its own work. None has words of the user that are nowhere else.
