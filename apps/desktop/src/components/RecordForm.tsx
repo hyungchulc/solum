@@ -24,6 +24,12 @@ interface Props {
 type Seen=Required<Pick<UpdateRecordInput,RecordField>>
 /** As it is compared and sent. No date is null. */
 const seenOf=({title,type,body,status,priority,tags,properties,dueAt=null,startAt=null,endAt=null}:OneDbRecord|Seen):Seen=>({title,type,body,status,priority,tags,properties,dueAt,startAt,endAt})
+/** The same time so many days later. A date without a time stays one. */
+function later(value:string,days:number) {
+  const date=dateOf(value)
+  date.setDate(date.getDate()+days)
+  return value.length===10?dayKey(date):date.toISOString()
+}
 const pickFields=(from:Seen,names:RecordField[])=>Object.fromEntries(names.map(name=>[name,from[name]])) as UpdateRecordInput
 
 export function RecordForm(props:Props) {
@@ -81,7 +87,8 @@ function Form({record,records,flagDirectives,close,open,refresh,restart}:Props &
     const common={title,type,priority:value('priority') as OneDbRecord['priority'],
       status:value('status') as RecordStatus,tags:[...new Set(value('tags').split(',').map(tag=>tag.trim()).filter(Boolean))]}
     const day=value('day')
-    const date=day===initialDay?initial:day||undefined
+    const days=day&&initialDay?Math.round((dateOf(day).getTime()-dateOf(initialDay).getTime())/86_400_000):0
+    const date=day===initialDay?initial:initial&&days?later(initial,days):day||undefined
     const isEvent=type==='event'
     if(!record||!seen.current) {
       if(await run('save',()=>api.create({...common,body,...(Object.keys(properties).length>0&&{properties}),provenance:'user_direct',...(isEvent?{startAt:date}:{dueAt:date})}))) close()
@@ -89,7 +96,7 @@ function Form({record,records,flagDirectives,close,open,refresh,restart}:Props &
     }
     const base=seen.current
     const next:Seen={...base,...common,body,properties,...(day!==initialDay||isEvent!==(record.type==='event')?isEvent
-      ?{startAt:date??null,endAt:null,dueAt:null}:{dueAt:date??null,...(record.type==='event'&&{startAt:null,endAt:null})}:{})}
+      ?{startAt:date??null,endAt:date&&base.endAt&&record.type==='event'?later(base.endAt,days):null,dueAt:null}:{dueAt:date??null,...(record.type==='event'&&{startAt:null,endAt:null})}:{})}
     // Only what was changed here. Everything else may have changed elsewhere since the form opened.
     const mine=(Object.keys(next) as RecordField[]).filter(name=>JSON.stringify(next[name])!==JSON.stringify(base[name]))
     if(!mine.length) {close();return}
