@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 
 /** Puts the focus on something as soon as it can have it. While a change is saved, all of the settings are switched off. */
 export function useFocusOn() {
@@ -20,11 +20,17 @@ export function Row({ label, children, hint, id }: { label: string; children: Re
 }
 export function ValueInput({ value, label, id, onChange, min, max, disabled, placeholder }: { value: string | number; label: string; id: string; onChange: (value: string | number) => Promise<boolean>; min?: number; max?: number; disabled?: boolean; placeholder?: string }) {
   const [draft, setDraft] = useState(String(value))
+  const input = useRef<HTMLInputElement>(null)
   useEffect(() => setDraft(String(value)), [value])
-  return <input id={id} aria-label={label} type={typeof value === 'number' ? 'number' : 'text'} value={draft} placeholder={placeholder} disabled={disabled} min={min} max={max} step={id.endsWith('monthlyBudgetUsd') ? '0.01' : 1}
-    onChange={event => setDraft(event.target.value)} onBlur={event => {
-      if (!event.currentTarget.checkValidity() || (typeof value === 'number' && !draft.trim())) { setDraft(String(value)); return }
-      const next = typeof value === 'number' ? Number(draft) : draft
-      if (next !== value) void onChange(next).then(saved => { if (!saved) setDraft(String(value)) })
-    }} onKeyDown={event => { if (event.key === 'Enter') event.currentTarget.blur() }}/>
+  function commit() {
+    if (!input.current!.checkValidity() || (typeof value === 'number' && !draft.trim())) { setDraft(String(value)); return }
+    const next = typeof value === 'number' ? Number(draft) : draft
+    if (next !== value) void onChange(next).then(saved => { if (!saved) setDraft(String(value)) })
+  }
+  // A field that goes away with its window, such as by Escape, is never told that it loses the focus.
+  const leave = useRef(commit)
+  useLayoutEffect(() => { leave.current = commit })
+  useLayoutEffect(() => () => leave.current(), [])
+  return <input ref={input} id={id} aria-label={label} type={typeof value === 'number' ? 'number' : 'text'} value={draft} placeholder={placeholder} disabled={disabled} min={min} max={max} step={id.endsWith('monthlyBudgetUsd') ? '0.01' : 1}
+    onChange={event => setDraft(event.target.value)} onBlur={commit} onKeyDown={event => { if (event.key === 'Enter') event.currentTarget.blur() }}/>
 }
