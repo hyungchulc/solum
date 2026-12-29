@@ -17,6 +17,7 @@ import { RECORDINGS_FOLDER } from "../meetings/recordings.js";
 import { GENERATION_KEY } from "../db/workspaceKey.js";
 import { switchOffRestoredPlugins } from "../appPlugins/note.js";
 import { closeRestoredInbox } from "../adapters/agentInbox.js";
+import { endRestoredDevices } from "../adapters/devices.js";
 import { FOREST_AGENT_KEY } from "../memory/forestAgent.js";
 import { NO_PIPELINES, pipelinesIn, restoredPipelines } from "../scheduler/pipeline.js";
 
@@ -262,6 +263,7 @@ function closeDatabase(path: string): void {
   if (!existsSync(path)) return;
   const sqlite = new DatabaseSync(path);
   try {
+    sqlite.exec("PRAGMA secure_delete = ON");
     // Leaving WAL needs the database for itself.
     const mode = Object.values(sqlite.prepare("PRAGMA journal_mode = DELETE").get()!)[0];
     if (mode !== "delete") throw new Error("database is locked");
@@ -332,6 +334,7 @@ async function exchange(workspaceDir: string): Promise<RestoreStatus | null> {
 /**
  * Makes an old state safe to go on from. A connected chat would answer everything that came in since the backup, so messengers
  * are off until the user turns them on, which starts at the newest message. The inbox for agents is closed, and no token is good.
+ * No device of the user is paired.
  * App plugins are off until the user has looked at each of them again.
  * What reaches beyond the workspace is on only if this workspace already had it on: plugins, which are programs, and memory
  * folders, each from the same place, and jobs with their steps, which may reach no further than before. So a backup from
@@ -362,6 +365,8 @@ function prepareDatabase(workspaceDir: string, before: string, state: RestoreSta
   }
   const sqlite = new DatabaseSync(join(workspaceDir, DATABASE));
   try {
+    // What is taken out below would stay in free space of the file otherwise.
+    sqlite.exec("PRAGMA secure_delete = ON");
     const split = (key: string, known: Record<string, string>) => {
       const all = Object.entries(dirs(sqlite, key));
       return { kept: Object.fromEntries(all.filter(([id, dir]) => known[id] === dir)), out: all.filter(([id, dir]) => known[id] !== dir) };
@@ -388,6 +393,7 @@ function prepareDatabase(workspaceDir: string, before: string, state: RestoreSta
     }
     restorePermissions(sqlite, now.refusals);
     closeRestoredInbox(sqlite);
+    endRestoredDevices(sqlite);
     switchOffRestoredPlugins(sqlite);
     // Chats go to a forest only after a new yes.
     sqlite.prepare("DELETE FROM settings WHERE key = ?").run(FOREST_AGENT_KEY);

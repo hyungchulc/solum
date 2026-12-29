@@ -56,7 +56,7 @@ function shutdown() {
   ctx?.appPlugins.close();
   // Stop accepting/writing new work. Keep the lease until existing work is
   // drained and the database is closed; a crash releases it automatically.
-  const stopped = Promise.all([stopScheduler(), stopChannels(), stopChatQueue(), stopSync(), ctx?.repriseImport.close(), ctx?.dataExport.close(), ctx?.mcpServers.close(), ctx?.inboxServer.close(), ctx?.funnel.stop()]);
+  const stopped = Promise.all([stopScheduler(), stopChannels(), stopChatQueue(), stopSync(), ctx?.repriseImport.close(), ctx?.dataExport.close(), ctx?.mcpServers.close(), ctx?.inboxServer.close(), ctx?.deviceServer.close(), ctx?.funnel.stop()]);
   // Only the port of a public address makes it wait for longer: the next program there would get what agents send.
   const late = () => { if (!ctx?.inboxServer.mustStay) exitDaemon(1); clearTimeout(deadline); deadline = setTimeout(late, 200); };
   let deadline = setTimeout(late, 3000);
@@ -107,7 +107,10 @@ try {
       stopChatQueue = startChatQueue(ctx.chatQueue);
       stopSync = startSync(ctx.sync);
       // Only when the user has opened it.
-      void ctx.inboxServer.start().then(() => ctx!.funnel.resume()).catch((error: Error) => console.error(error));
+      // The door for devices comes second, so it cannot take a port that a public address of the inbox still leads to.
+      const inboxStarted = ctx.inboxServer.start().catch((error: Error) => console.error(error));
+      void inboxStarted.then(() => ctx!.funnel.resume()).catch((error: Error) => console.error(error));
+      void inboxStarted.then(() => ctx!.deviceServer.start());
     }
     server.on("error", (error) => {
       console.error(`Solum daemon error: ${error.message}`);

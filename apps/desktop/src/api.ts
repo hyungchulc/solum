@@ -40,6 +40,7 @@ import type { SentEntry, SentFilter } from '../../../packages/core/src/models/se
 import type { ExtensionChoices, ExtensionPreview, ExtensionRequest as CoreExtensionRequest, ExtensionResult, ExtensionsState, ExtensionTarget, NewExtension, ShownDraft } from '../../../packages/core/src/extensions/extensions'
 import type { SkillPreview, SkillRequest, SkillResult, SkillsState } from '../../../packages/core/src/extensions/skills'
 import type { SkillFinds, SkillSource } from '../../../packages/core/src/extensions/skillSources'
+import type { Device, DeviceDoor, WaitingDevice } from '../../../packages/core/src/adapters/devices'
 import type { InboxAgent, InboxDoor, InboxKind, InboxTask } from '../../../packages/core/src/adapters/agentInbox'
 import type { FunnelLook } from '../../../packages/core/src/adapters/funnel'
 import type { TunnelCheck } from '../../../packages/core/src/adapters/tunnels'
@@ -96,6 +97,14 @@ export interface InboxState {
   /** What solumd last saw of Tailscale Funnel. */
   tailscale?:FunnelLook
   agents:(InboxAgent & InboxTasks)[]
+}
+/** The user's own phones and other devices. */
+export interface DevicesState {
+  door:DeviceDoor & {/** Whether it takes requests now. */ open:boolean; problem?:{error:string; text?:SolumText}; refused:number}
+  /** Until when the code for pairing is good. The code itself is only in the answer that made it. */
+  codeUntil?:string
+  waiting:WaitingDevice[]
+  devices:Device[]
 }
 export type ForestReport = Awaited<ReturnType<ForestAgent['doctor']>>
 export type { ExtensionPreview, ExtensionResult, ExtensionsState, ExtensionTarget, ShownDraft }
@@ -424,6 +433,13 @@ export const api = {
   signInMcpServer: (key:string,client:{clientId?:string; clientSecret?:string}) => request<{signIn:McpSignIn; server:McpServerInfo}>('mcp/servers/'+id(key)+'/sign-in','POST',client,undefined,ASKED),
   cancelMcpSignIn: (key:string) => request<{server:McpServerInfo}>('mcp/servers/'+id(key)+'/sign-in','DELETE'),
   signOutMcpServer: (key:string) => request<{server:McpServerInfo; revoked:boolean}>('mcp/servers/'+id(key)+'/account','DELETE',undefined,undefined,ASKED),
+  devices: () => request<DevicesState>('devices'),
+  changeDevices: (change:Partial<DeviceDoor>) => request<DevicesState>('devices','PATCH',change),
+  newDeviceCode: () => post<DevicesState&{code:string}>('devices/code'),
+  /** A yes to exactly the device that was shown. */
+  allowDevice: (device:string) => post<DevicesState>('devices/waiting/'+id(device)),
+  refuseDevice: (device:string) => request<DevicesState>('devices/waiting/'+id(device),'DELETE'),
+  endDevice: (device:string) => request<DevicesState>('devices/'+id(device),'DELETE'),
   inbox: () => request<InboxState>('inbox'),
   /** Closing it or another port can start Tailscale, for the address that Solum has opened. */
   changeInbox: (change:Partial<Pick<InboxDoor,'enabled'|'port'|'url'>>) => request<InboxState>('inbox','PATCH',change,undefined,ASKED),

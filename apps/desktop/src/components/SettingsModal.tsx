@@ -13,6 +13,7 @@ import { SyncPanel } from './SyncPanel'
 import { ExportPanel } from './ExportPanel'
 import { PrivacyOverview } from './PrivacyOverview'
 import { RemovalPanel } from './RemovalPanel'
+import { isImeEvent } from '../commandPalette'
 import type { HelpPlace } from '../help'
 import { ShortcutRecorder } from './ShortcutRecorder'
 import { isNativeQuickCapture, type NativeCaptureStatus } from '../nativeQuickCapture'
@@ -70,7 +71,7 @@ function PillList({ id, label, items, onChange }: { id: string; label: string; i
     {items.map(item => <li key={item}><span>{item}</span><button type="button" className="icon" aria-label={t('Remove {item}', { item })} onClick={() => onChange(items.filter(value => value !== item))}><X/></button></li>)}
   </ul>{!items.length && <p className="muted">{t('No entries')}</p>}
     <div className="settings-list-add"><input id={id} aria-label={`${label}: ${t('New entry')}`} maxLength={256} value={entry} onChange={event => setEntry(event.target.value)}
-      onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); add() } }}/><button type="button" className="btn" disabled={!entry.trim()} onClick={add}>{t('Add')}</button></div>
+      onKeyDown={event => { if (event.key === 'Enter' && !isImeEvent(event)) { event.preventDefault(); add() } }}/><button type="button" className="btn" disabled={!entry.trim()} onClick={add}>{t('Add')}</button></div>
   </div>
 }
 
@@ -342,7 +343,7 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
         {openPermissions && <Group title={t('What you have allowed')} hint={t('Tools, agents, messengers, folders and everything else that may act or reach beyond this workspace, with a button to take each of them back.')}>
           <Row label={t('What you have allowed')}><button type="button" className="btn" onClick={openPermissions}>{t('Look at it')}</button></Row>
         </Group>}
-        <Group title={t('What leaves your computer')} hint={t('Solum writes down every request to a model and every call of your tools: when, where to, and what was in it by name. The list stays on this computer.')}>
+        <Group title={t('What leaves your computer')} hint={t('Solum writes down every request to a model, every call of your tools and every answer in a messenger: when, where to, and what was in it by name. The list stays on this computer.')}>
           {field('privacy','sentRetentionDays','Keep the list for (days)',undefined,'0 keeps it until you delete it.')}
           {field('privacy','keepSentText','Keep the exact words, too',undefined,'From now on. It is a second copy of your messages, notes and files in this workspace and its backups, and it stays when you delete the original. Switching it off deletes the words that were kept here, not those in backups.')}
           {openSent && <Row label={t('The list')}><button type="button" className="btn" onClick={openSent}>{t('Open the list')}</button></Row>}

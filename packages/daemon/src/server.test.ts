@@ -867,6 +867,8 @@ describe("memory", () => {
 
     const { proposal } = await ok("POST", "/api/memory/reject", { proposalId: outdated });
     expect(proposal).toMatchObject({ id: outdated, status: "rejected" });
+    // The app asks for this again and again, and shows only what waits.
+    expect([(await ok("GET", "/api/bootstrap")).memoryProposals, (await ok("GET", "/api/memory/status")).proposals]).toEqual([[], []]);
     const { statuses } = await ok("GET", "/api/memory/status");
     expect(statuses[0]).toMatchObject({ kind: "memory-forest", pendingProposals: 0 });
     for (const action of ["reject", "commit"]) {

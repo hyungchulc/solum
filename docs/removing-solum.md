@@ -33,6 +33,7 @@ When the [inbox for agents](integrations/agent-inbox.md) has an address of a tun
 - Exports, notes and copies that you saved elsewhere, and backups in a folder that was set before.
 - The checkpoint folder of an answer adapter run. You chose where it is, so it is never listed as Solum's, whatever its name. One that you put into a folder of Solum's, such as `uploads`, would go with that folder.
 - Other programs in which you entered Solum yourself, such as an agent with `http://127.0.0.1:47821/mcp` or `solum-mcp`. Remove it there.
+- An address of Tailscale Serve or another tunnel that you led to a port of Solum, for [your devices](devices.md) or the [inbox for agents](integrations/agent-inbox.md). Take it away there.
 - What programs that Solum starts keep for themselves: Claude, Codex, Ollama, the forest command and tool servers.
 - What you allowed Solum in the settings of the system, such as the microphone and notifications.
 - Whether a password or token still works. Change or revoke it at the service.

@@ -3,6 +3,7 @@ import type { AttachmentMeta, OneDbRecord } from "../types.js";
 import type { OneDb } from "./oneDb.js";
 import { bringLinksBack, keepLinks } from "./recordLinks.js";
 import { HAPPENED_MS } from "./recordSearch.js";
+import { holds } from "./searchIndex.js";
 import { told } from "../texts.js";
 
 const DAY_MS = 86_400_000;
@@ -157,8 +158,8 @@ export class RecordTrash {
     const { sqlite } = this.db;
     return this.db.transaction(() => {
       const { total, through } = sqlite.prepare("SELECT COUNT(*) AS total, COALESCE(MAX(id), 0) AS through FROM trash").get()!;
-      const pattern = `%${query.trim().replace(/[\\%_]/g, "\\$&")}%`;
-      const fits = ["title", "body", "tags"].map((name) => `json_extract(record, '$.${name}') LIKE ?1 ESCAPE '\\'`).join(" OR ");
+      const { pattern, where } = holds(query);
+      const fits = ["title", "body", "tags"].map((name) => where(`json_extract(record, '$.${name}')`, "?1")).join(" OR ");
       const { found } = sqlite.prepare(`SELECT COUNT(*) AS found FROM trash WHERE ${fits}`).get(pattern)!;
       const rows = sqlite.prepare(`SELECT id, record, attachments, deleted_at, deleted_by FROM trash WHERE (${fits}) AND id < ?2 ORDER BY id DESC LIMIT ?3`);
       const items = rows.all(pattern, before, limit).map((row) => {
@@ -242,7 +243,7 @@ export class RecordTrash {
   private remove(where: string, value: SQLInputValue, scrub = true): PurgeResult {
     const removed = this.db.transaction(() => this.drop(where, value));
     // The text of a purged record was in the trash row and its history. secure_delete overwrites the changed pages; the scrub
-    // also clears the old WAL frames, rebuilds the search index and compacts the file. If the database is busy it stays
+    // also clears the old WAL frames, cleans the search index and compacts the file. If the database is busy it stays
     // marked and is tried again later.
     const filesLeft = this.db.removeDeletedFiles({ scrub: false });
     // A busy database or a scrub mark left pending earlier is tried again here, also when this call removed nothing.

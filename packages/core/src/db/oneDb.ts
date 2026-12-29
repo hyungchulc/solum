@@ -19,6 +19,7 @@ import { RECORDINGS_SCHEMA } from "../meetings/recordings.js";
 import { NEWEST_CAPTURES, TIMELINE_SCHEMA } from "../timeline/captureWindow.js";
 import { noteBookmark, noteEdit, TRASH_SCHEMA } from "./recordTrash.js";
 import { rememberBackupFolder } from "./backupFolderPointer.js";
+import { holds } from "./searchIndex.js";
 import { pinWorkspaceIdentity } from "./workspaceIdentity.js";
 import { isBusyError, scrubDatabase, type ScrubResult } from "./scrub.js";
 
@@ -517,7 +518,7 @@ function buildWhere(filter: ListRecordsFilter): { where: string; params: SQLInpu
     params.push(filter.status);
   }
   if (filter.tag) {
-    clauses.push("EXISTS (SELECT 1 FROM json_each(records.tags) WHERE lower(value) = lower(?))");
+    clauses.push("EXISTS (SELECT 1 FROM json_each(records.tags) WHERE lower(nfc(value)) = lower(nfc(?)))");
     params.push(filter.tag);
   }
   if (filter.bookmarked !== undefined) clauses.push(`${filter.bookmarked ? "" : "NOT "}EXISTS (SELECT 1 FROM bookmarks WHERE record_id = records.id)`);
@@ -529,11 +530,8 @@ function buildWhere(filter: ListRecordsFilter): { where: string; params: SQLInpu
   if (filter.captures === false) clauses.push("(type < 'capture' OR type > 'capture')");
   const search = filter.search?.trim();
   if (search) {
-    const pattern = `%${search.replace(/[\\%_]/g, "\\$&")}%`;
-    clauses.push(
-      `(title LIKE ? ESCAPE '\\' OR body LIKE ? ESCAPE '\\'
-        OR EXISTS (SELECT 1 FROM json_each(records.tags) WHERE value LIKE ? ESCAPE '\\'))`,
-    );
+    const { pattern, where } = holds(search);
+    clauses.push(`(${where("title")} OR ${where("body")} OR EXISTS (SELECT 1 FROM json_each(records.tags) WHERE ${where("value")}))`);
     params.push(pattern, pattern, pattern);
   }
   return { where: clauses.length ? `WHERE ${clauses.join(" AND ")}` : "", params };
@@ -651,6 +649,7 @@ export class OneDb {
       this.rights = restrict(this.dbPath);
     }
     this.sqlite = new DatabaseSync(this.dbPath);
+    this.sqlite.function("nfc", { deterministic: true }, (text) => (typeof text === "string" ? text.normalize("NFC") : text));
     this.sqlite.exec(
       // The timeout comes first: switching to WAL needs a lock that another starting process may hold.
       // secure_delete overwrites the cells of deleted rows, so their text does not wait in free pages for reuse.
@@ -745,7 +744,7 @@ export class OneDb {
     return result;
   }
 
-  /** The VACUUM, the WAL checkpoint and the search-index rebuild. Kept apart so a test can place a concurrent mark inside a scrub. */
+  /** The VACUUM, the WAL checkpoint and the cleaning of the search index. Kept apart so a test can place a concurrent mark inside a scrub. */
   private runScrub(): ScrubResult {
     return scrubDatabase(this.sqlite);
   }
