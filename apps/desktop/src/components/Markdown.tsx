@@ -122,7 +122,8 @@ export function Markdown({text,note,pages}:{text:string; note?:NoteActions; page
   const blocks = useMemo(()=>parseMarkdown(text),[text])
   const links = useMemo(()=>{
     if (!pages?.links.length) return undefined
-    const byText = new Map(pages.links.map(link=>[link.raw,link]))
+    // A cell of a table comes without the \ before each | in it.
+    const byText = new Map(pages.links.flatMap(link=>[[link.raw,link],[link.raw.replaceAll('\\|','|'),link]] as const))
     // The longest first, because one can be the start of another.
     const texts = [...byText.keys()].sort((a,b)=>b.length-a.length).map(raw=>raw.replace(/[.*+?^${}()|[\]\\]/g,'\\$&'))
     return {pattern:new RegExp(texts.join('|')),byText,open:pages.open}
