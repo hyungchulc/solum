@@ -80,13 +80,14 @@ After a crash in the middle, the next start goes on where it stopped. Until then
 Some things are changed on purpose:
 
 - **Messengers are off.** The backup would otherwise answer everything that arrived since it was made. Turning one on starts at the newest message. On another computer, connect it again, because its password is not in the backup.
+- **Steps of the nightly run are on only if this workspace had the same step on**, a prompt with the same words for the same model. The settings come back with the backup, so a step is also off when they let it do more than this workspace allowed just before: a prompt for Auto when its list or the choice for that kind of message names another model, or a limit of tokens is higher or gone, any prompt that may leave this computer when the budget is higher or gone, and a step that removes things when it would remove newer ones. Another order of the list is no reason. A setting that cannot be read is one. The Backups panel names the steps that are off.
 - **The inbox for agents is closed**, no agent has a good token, and tasks that were open in the backup are cancelled, because they can have been done since. Open the inbox again and make new tokens.
 - **Memory plugins** start only when this workspace already had the same plugin from the same folder. A plugin is a program, and a backup from someone else must not start one.
 - **Memory folders elsewhere** are connected only when this workspace already had the same folder connected.
 - **Chats go to no Memory Forest** until you set that up again under Memory.
 - **Extensions** are in the list again, and Solum shows which ones the CLIs do not have or have in another way. It writes nothing into a CLI until you ask for it.
 - **Jobs** are on only when they were on in this workspace too.
-- **The folder for backups** stays the one that is set now. So does their [encryption](#encrypted-backups).
+- **The folder for backups**, how many scheduled ones stay in it, and their [encryption](#encrypted-backups) are what is set now.
 
 An app window that was open before the restore gets no answer for what it still shows (409) until it is refreshed.
 
