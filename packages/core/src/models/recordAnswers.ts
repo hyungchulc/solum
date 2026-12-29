@@ -1,3 +1,4 @@
+import { changeProse } from "../markdown.js";
 import type { OneDb } from "../db/oneDb.js";
 import { RecordSearch, type RecordSearchFilters, type RecordSearchHit, type SavedSearch } from "../db/recordSearch.js";
 import type { RecordType } from "../types.js";
@@ -163,14 +164,17 @@ export function passage(db: OneDb, { recordId, excerpt }: Pick<RecordSearchHit, 
   return body.slice(at, at + PASSAGE).replace(/^[\uDC00-\uDFFF]|[\uD800-\uDBFF]$/g, "");
 }
 
-/** Marks the sources that the answer names. A number that stands for no source stays visible as [?], because the statement has nothing behind it. */
+/**
+ * Marks the sources that the answer names. A number that stands for no source stays visible as [?], because the statement has nothing behind it.
+ * Code stays as it is, also where it looks like a source.
+ */
 export function cite(reply: string, sources: { number: number; cited: boolean }[]): Required<Pick<RecordAnswer, "support">> & { answer: string } {
   let invented = false;
-  const answer = reply.replace(/\[(\d+(?:\s*,\s*\d+)*)\]/g, (_, list: string) => list.split(",").map((item) => {
+  const answer = changeProse(reply, (text) => text.replace(/\[(\d+(?:\s*,\s*\d+)*)\]/g, (_, list: string) => list.split(",").map((item) => {
     const source = sources[Number(item) - 1];
     if (!source) invented = true;
     else source.cited = true;
     return source ? `[${source.number}]` : "[?]";
-  }).join(""));
+  }).join("")));
   return { answer, support: !sources.some(({ cited }) => cited) ? "none" : invented ? "partly" : "cited" };
 }
