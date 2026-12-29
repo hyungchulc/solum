@@ -21,7 +21,7 @@ function fixture(){
   const input=new PassThrough(),output=new PassThrough();
   host=Duplex.from({readable:output,writable:input});host.on("error",()=>{});
   let owned=true;
-  bridge=new NativeCaptureWriterBridge(db,Duplex.from({readable:input,writable:output}),Buffer.from(key),launchDigest,()=>owned);
+  bridge=new NativeCaptureWriterBridge(db,Duplex.from({readable:input,writable:output}),Buffer.from(key),launchDigest,()=>owned,()=>true);
   return {client:client(host),revoke:()=>{owned=false;}};
 }
 function client(stream:Duplex,token=key){
@@ -75,7 +75,7 @@ it("independent cross-language HMAC vector and wrong helper session rejected",as
 });
 it("wrong HMAC/public HTTP credential cannot establish writer session",async()=>{
   const input=new PassThrough(),output=new PassThrough();host=Duplex.from({readable:output,writable:input});host.on("error",()=>{});
-  bridge=new NativeCaptureWriterBridge(db,Duplex.from({readable:input,writable:output}),Buffer.from(key),launchDigest,()=>true);
+  bridge=new NativeCaptureWriterBridge(db,Duplex.from({readable:input,writable:output}),Buffer.from(key),launchDigest,()=>true,()=>true);
   const wrong=createHash("sha256").update("solum-managed-http-v1\0").update(challenge).digest();
   expect(await client(host,wrong).hello()).toBeUndefined();expect(db.listRecords()).toEqual([]);
 });
@@ -121,7 +121,7 @@ it("actual isolated child inherited fd3 stores one synthetic record and no repla
     const chunks=[]; for await(const c of process.stdin) chunks.push(c);
     const challenge=Buffer.concat(chunks); const digest=createHash('sha256').update(challenge).digest('hex');
     const db=new OneDb({workspaceDir:process.argv[1]}); const stream=new Socket({fd:3,readable:true,writable:true});
-    new NativeCaptureWriterBridge(db,stream,captureWriterKey(challenge),digest,()=>!stream.destroyed);
+    new NativeCaptureWriterBridge(db,stream,captureWriterKey(challenge),digest,()=>!stream.destroyed,()=>true);
     challenge.fill(0); stream.once('close',()=>db.close());`;
   const child=spawn(process.execPath,["--import","tsx","--input-type=module","-e",script,dir],{stdio:["pipe","ignore","ignore","pipe"],env:{PATH:"/usr/bin:/bin"}});
   const done=new Promise<number|null>((resolve,reject)=>{child.once("exit",resolve);child.once("error",reject);});
@@ -131,3 +131,11 @@ it("actual isolated child inherited fd3 stores one synthetic record and no repla
     expect(await done).toBe(0);expect(db.listRecords()).toHaveLength(1);
   }finally{if(child.exitCode===null&&child.signalCode===null)child.kill("SIGKILL");await done.catch(()=>{});}
 },10_000);
+
+it("production-like default bridge gives only proof/offer and denies admission",async()=>{
+  const input=new PassThrough(),output=new PassThrough();
+  host=Duplex.from({readable:output,writable:input});host.on("error",()=>{});
+  bridge=new NativeCaptureWriterBridge(db,Duplex.from({readable:input,writable:output}),Buffer.from(key),launchDigest,()=>true);
+  const c=client(host);expect((await c.hello())?.type).toBe("hello");
+  expect(await c.admitted()).toBeUndefined();expect(db.listRecords()).toEqual([]);
+});

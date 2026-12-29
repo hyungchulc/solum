@@ -2,6 +2,9 @@ import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import { fstatSync, writeSync } from "node:fs";
 import { addAbortSignal } from "node:stream";
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { Socket } from "node:net";
+import type { OneDb } from "@solum/core";
+import { NativeCaptureWriterBridge, captureWriterKey } from "./nativeCaptureWriterBridge.js";
 
 const challengeLength = 65; // 32 random bytes, encoded as lowercase hex + LF.
 const timeoutMs = 5_000;
@@ -16,7 +19,45 @@ const proofDomain = "solum-managed-proof-v1\0";
 const proofPath = "/api/managed-proof";
 const proofLifetimeMs = 5_000;
 export type ManagedHttpVerifier = (req: IncomingMessage, res: ServerResponse) => boolean;
-export interface ManagedLaunch { digest: string; verifyHttpToken: ManagedHttpVerifier }
+export interface ManagedLaunch { digest: string; verifyHttpToken: ManagedHttpVerifier; captureWriter?: ManagedWriterChannel }
+
+/** Owned optional inherited stream, never a general renderer capability. The
+ * descriptor hint selects a transport only, not authority. Startup challenge
+ * independently derives the key; production admission remains false until a
+ * signed helper and actual direct native gesture are independently verified. */
+class ManagedWriterChannel {
+  private attached=false;
+  private closed=false;
+  private bridge?:NativeCaptureWriterBridge;
+  constructor(private readonly socket:Socket,private readonly key:Buffer,private readonly digest:string){
+    socket.unref();socket.on("error",this.close);socket.once("close",this.close);socket.once("end",this.close);
+  }
+  attach(db:OneDb,stillOwned:()=>boolean):void{
+    if(this.closed||this.attached)return;
+    this.attached=true;
+    try{
+      this.bridge=new NativeCaptureWriterBridge(db,this.socket,this.key,this.digest,stillOwned);
+    }catch{this.close();}
+  }
+  close=()=>{
+    if(this.closed)return;this.closed=true;
+    this.bridge?.close();this.key.fill(0);this.socket.destroy();
+  };
+}
+function adoptWriterSocket(hint:string|undefined):Socket|undefined{
+  if(hint===undefined)return undefined;
+  // Native allocates an exclusive high descriptor; never stdin, stdout,
+  // stderr, arbitrary filenames/listeners or a runtime-provided socket URL.
+  if(!/^[0-9]+$/.test(hint)||hint.length>4)throw new Error("Invalid private writer descriptor.");
+  const fd=Number(hint);
+  if(fd<64||fd>4096||String(fd)!==hint||!fstatSync(fd).isSocket())throw new Error("Invalid private writer descriptor.");
+  const socket=new Socket({fd,readable:true,writable:true});
+  // A TCP descriptor is never a private inherited local control stream.
+  if(socket.remoteAddress!==undefined||socket.localAddress!==undefined||socket.remotePort!==undefined||socket.localPort!==undefined){
+    socket.destroy();throw new Error("Invalid private writer transport.");
+  }
+  return socket;
+}
 
 function rawValues(req: IncomingMessage, name: string): string[] {
   const values: string[] = [];
@@ -127,6 +168,10 @@ function isPipe(fd: number): boolean {
  */
 export async function readManagedLaunch(): Promise<ManagedLaunch | undefined> {
   const managed = process.env.SOLUM_MANAGED_LAUNCH;
+  const writerHint=process.env.SOLUM_MANAGED_WRITER_FD;
+  // Do not delegate descriptor hints to later CLI/plugin children. Hint alone
+  // is never read in a normal non-managed launch and never grants authority.
+  delete process.env.SOLUM_MANAGED_WRITER_FD;
   if (managed === undefined) return undefined;
   if (managed !== "1" || !isPipe(0) || !isPipe(1)) {
     throw new Error("Managed daemon launch requires redirected stdin and stdout.");
@@ -136,6 +181,7 @@ export async function readManagedLaunch(): Promise<ManagedLaunch | undefined> {
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   const frame = Buffer.alloc(challengeLength);
   let used = 0;
+  let writerSocket:Socket|undefined;
   try {
     for await (const chunk of addAbortSignal(controller.signal, process.stdin)) {
       if (!Buffer.isBuffer(chunk) || used + chunk.length > frame.length) {
@@ -151,8 +197,12 @@ export async function readManagedLaunch(): Promise<ManagedLaunch | undefined> {
       throw new Error("Invalid launch frame.");
     }
     const challenge = frame.subarray(0, 64);
-    return { digest: createHash("sha256").update(challenge).digest("hex"), verifyHttpToken: managedHttpVerifier(challenge) };
+    const digest=createHash("sha256").update(challenge).digest("hex");
+    writerSocket=adoptWriterSocket(writerHint);
+    const captureWriter=writerSocket?new ManagedWriterChannel(writerSocket,captureWriterKey(challenge),digest):undefined;
+    return { digest, verifyHttpToken: managedHttpVerifier(challenge), ...(captureWriter&&{captureWriter}) };
   } catch {
+    writerSocket?.destroy();
     throw new Error("Managed daemon launch challenge is missing, invalid, or timed out.");
   } finally {
     clearTimeout(timer);

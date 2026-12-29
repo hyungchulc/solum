@@ -393,6 +393,7 @@ mod tests {
 mod owned;
 #[cfg(unix)]
 pub use owned::{
-    start_owned, start_owned_authenticated, start_owned_authenticated_cancellable, OwnedChild,
-    ShutdownError, ShutdownOutcome, StartupError,
+    start_owned, start_owned_authenticated, start_owned_authenticated_cancellable,
+    start_owned_authenticated_with_writer_channel, CaptureWriterLiveness,
+    OwnedCaptureWriterChannel, OwnedChild, ShutdownError, ShutdownOutcome, StartupError,
 };

@@ -60,6 +60,12 @@ fn profile<'a>(
         _ => Err(State::SigningProfileInvalid),
     }
 }
+/// Only an explicit valid build-time capture profile selects the optional
+/// private launcher channel. Ordinary builds keep their existing startup.
+pub(super) fn capture_profile_configured() -> bool {
+    profile(PINNED_TEAM, LOCAL_TEAM).is_ok()
+}
+
 fn requirement(id: &str, team: &str, profile: Profile) -> Option<String> {
     if !valid_team(team) || !matches!(id, HOST_ID | RUNTIME_ID | HELPER_ID) {
         return None;

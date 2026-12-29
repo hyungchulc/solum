@@ -799,6 +799,129 @@ mod tests {
             .unwrap();
         worker.join().unwrap();
     }
+    /// Explicit synthetic cross-language integration only. Requires the
+    /// already-installed local Node/tsx, no actual daemon, signing or screen.
+    #[test]
+    #[ignore]
+    fn actual_managed_launcher_node_writer_offer_is_dormant_and_not_delegated() {
+        use solum_managed_launch::start_owned_authenticated_with_writer_channel;
+        use std::{path::PathBuf, process::Command, sync::atomic::AtomicBool};
+        let node = PathBuf::from(
+            std::env::var_os("SOLUM_TEST_NODE_BIN").expect("explicit fixture Node path"),
+        );
+        assert!(node.is_absolute());
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../packages/daemon")
+            .canonicalize()
+            .unwrap();
+        let dir = std::env::temp_dir()
+            .canonicalize()
+            .unwrap()
+            .join(format!("solum-capture-launch-fixture-{}", nonce()));
+        std::fs::create_dir(&dir).unwrap();
+        struct Cleanup(PathBuf);
+        impl Drop for Cleanup {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
+        }
+        let _cleanup = Cleanup(dir.clone());
+        // Normal managed startup still uses the exact old stdin EOF receipt,
+        // and ambient descriptor hints cannot activate the optional channel.
+        let normal_script = r#"
+          import {readManagedLaunch,announceManagedReady} from './src/managedLaunch.ts';
+          const managed=await readManagedLaunch();
+          if(!managed||managed.captureWriter||process.env.SOLUM_MANAGED_WRITER_FD!==undefined)process.exit(8);
+          announceManagedReady(managed.digest,47821);setTimeout(()=>process.exit(0),5000);
+        "#;
+        let mut normal = Command::new(&node);
+        normal
+            .current_dir(&root)
+            .env_clear()
+            .env("PATH", "/usr/bin:/bin")
+            .env("SOLUM_MANAGED_WRITER_FD", "777")
+            .args([
+                "--import",
+                "tsx",
+                "--input-type=module",
+                "-e",
+                normal_script,
+            ]);
+        let (mut ordinary, _) = solum_managed_launch::start_owned_authenticated(
+            &mut normal,
+            47821,
+            Duration::from_secs(4),
+        )
+        .unwrap();
+        assert!(ordinary.take_capture_writer_channel().is_none());
+        ordinary.terminate().unwrap();
+        let generation = "synthetic-workspace-generation";
+        let ws = hex(&Sha256::digest(
+            serde_json::to_vec(&[dir.to_str().unwrap(), generation]).unwrap(),
+        ))[..32]
+            .to_owned();
+        let script = r#"
+          import {spawnSync} from 'node:child_process'; import {fstatSync} from 'node:fs';
+          import {OneDb} from '@solum/core'; import {readManagedLaunch,announceManagedReady} from './src/managedLaunch.ts';
+          const fd=Number(process.env.SOLUM_MANAGED_WRITER_FD);
+          const managed=await readManagedLaunch();
+          if(!managed?.captureWriter||process.env.SOLUM_MANAGED_WRITER_FD!==undefined)process.exit(9);
+          const own=fstatSync(fd,{bigint:true});
+          const probe=spawnSync(process.execPath,['-e','try {const s=require("fs").fstatSync(Number(process.argv[1]),{bigint:true});process.exit(s.isSocket()&&s.dev.toString()===process.argv[2]&&s.ino.toString()===process.argv[3]?5:0)}catch{process.exit(0)}',String(fd),own.dev.toString(),own.ino.toString()],{stdio:'ignore',env:{PATH:'/usr/bin:/bin'}});
+          if(probe.status!==0)process.exit(10);
+          const db=new OneDb({workspaceDir:process.argv[1]});
+          db.setSetting('workspace.generation',process.argv[2]);
+          managed.captureWriter.attach(db,()=>true);
+          announceManagedReady(managed.digest,47821);
+          setTimeout(()=>{managed.captureWriter.close();db.close();process.exit(0)},5000);
+        "#;
+        let mut command = Command::new(node);
+        command
+            .current_dir(root)
+            .env_clear()
+            .env("PATH", "/usr/bin:/bin")
+            .args([
+                "--import",
+                "tsx",
+                "--input-type=module",
+                "-e",
+                script,
+                dir.to_str().unwrap(),
+                generation,
+            ]);
+        let cancel = AtomicBool::new(false);
+        let (mut child, _) = start_owned_authenticated_with_writer_channel(
+            command,
+            47821,
+            Duration::from_secs(4),
+            &cancel,
+        )
+        .expect("actual Node inherited descriptor, readiness and descendant probe");
+        let (stream, key, launch, live) = child.take_capture_writer_channel().unwrap().into_parts();
+        let live_check = live.clone();
+        let offered =
+            WriterWire::hello(stream, key, &ws, &launch, move || live_check.is_live()).unwrap();
+        let binding = offered.binding.clone();
+        let helper = "ab".repeat(32);
+        let host = "cd".repeat(32);
+        let session = hex(&Sha256::digest(
+            [
+                "solum-capture-session-v2",
+                &helper,
+                &host,
+                &binding.workspace,
+                &binding.generation,
+                &binding.policy,
+            ]
+            .join("\0")
+            .as_bytes(),
+        ));
+        // Endpoint genuinely authenticated; production admission remains
+        // unavailable absent actual signed helper and native direct consent.
+        assert!(offered.admit(&session, &binding, &helper, &host).is_err());
+        child.terminate().unwrap();
+        assert!(!live.is_live());
+    }
     #[test]
     fn writer_wire_known_vector_and_domain_separation() {
         let key: [u8; 32] = Sha256::digest(

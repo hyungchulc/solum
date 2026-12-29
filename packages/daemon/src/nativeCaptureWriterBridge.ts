@@ -85,9 +85,9 @@ export class NativeCaptureWriterBridge {
   private phase:"hello"|"admit"|"prepare"|"revalidate"|"commit"="hello";
   private input=Buffer.alloc(0);
   private salt="initial";
-  private deadline=performance.now()+FRESH_MS;
-  private timer:ReturnType<typeof setTimeout>;
-  private writer:NativeCaptureWriter;
+  private deadline?:number;
+  private timer?:ReturnType<typeof setTimeout>;
+  private writer?:NativeCaptureWriter;
   private bound?:Binding;
   private session?:string;
   private ticket?:string;
@@ -98,32 +98,34 @@ export class NativeCaptureWriterBridge {
   private key:Buffer;
   private baseSnapshot?:ReturnType<typeof snapshot>;
   constructor(private readonly db:OneDb,private readonly stream:Duplex,key:Buffer,private readonly launchDigest:string,
-      private readonly stillOwned:()=>boolean){
+      private readonly stillOwned:()=>boolean,private readonly admissionAllowed:()=>boolean=()=>false){
     if(key.length!==32||!hex(launchDigest)){key.fill(0);fail();}
     this.key=key;
-    try{this.writer=new NativeCaptureWriter(db,()=>this.authorized(),true);}catch{this.key.fill(0);stream.destroy();fail();}
-    this.timer=setTimeout(()=>this.close(),FRESH_MS); this.timer.unref();
+    // No write/schema work, timeout or admission before the first frame.
+    // A dormant inherited channel can wait for an actual native gesture.
+    // Admission is independently fail-closed by default.
     stream.on("data",this.consume);stream.once("end",this.close);stream.on("error",this.close);stream.once("close",this.close);
   }
   private authorized():boolean{
-    try{return !this.closed&&performance.now()<=this.deadline&&!this.stream.destroyed&&!this.stream.readableEnded&&
-      this.stillOwned()===true&&!!this.bound&&matches(snapshot(this.db,this.writer,this.launchDigest).binding,this.bound);}
+    try{return !this.closed&&this.deadline!==undefined&&performance.now()<=this.deadline&&!this.stream.destroyed&&!this.stream.readableEnded&&
+      this.stillOwned()===true&&this.admissionAllowed()===true&&!!this.bound&&!!this.writer&&matches(snapshot(this.db,this.writer,this.launchDigest).binding,this.bound);}
     catch{return false;}
   }
   close=()=>{
-    if(this.closed)return;this.closed=true;clearTimeout(this.timer);this.writer.pause();this.ticket=undefined;this.receipt=undefined;
+    if(this.closed)return;this.closed=true;if(this.timer)clearTimeout(this.timer);this.writer?.pause();this.ticket=undefined;this.receipt=undefined;
     this.input.fill(0);this.input=Buffer.alloc(0);this.key.fill(0);this.stream.off("data",this.consume);this.stream.destroy();
   };
   private send(value:ObjectValue,finish=false){
     const bytes=encodeCaptureWriterFrame(this.key,"daemon",this.salt,value);
     if(finish){
       // Commit already consumed even if this last reply fails; no retry.
-      this.writer.pause();this.stream.end(bytes,()=>this.close());
+      this.writer?.pause();this.stream.end(bytes,()=>this.close());
     }else if(!this.stream.write(bytes)){this.close();fail();}
   }
   private consume=(chunk:Buffer)=>{
     try{
       if(this.closed||!Buffer.isBuffer(chunk)||this.input.length+chunk.length>MAX_FRAME+1)fail();
+      if(this.deadline===undefined){this.deadline=performance.now()+FRESH_MS;this.timer=setTimeout(()=>this.close(),FRESH_MS);this.timer.unref();}
       this.input=Buffer.concat([this.input,chunk]); const nl=this.input.indexOf(10);
       if(nl<0)return;
       // Native request/response is strictly serial; reject pipelining before
@@ -135,12 +137,13 @@ export class NativeCaptureWriterBridge {
     }catch{this.close();}
   };
   private handle(v:ObjectValue){
-    if(this.closed||performance.now()>this.deadline||this.stillOwned()!==true||v.version!==1||v.seq!==this.seq+1)fail();
+    if(this.closed||this.deadline===undefined||performance.now()>this.deadline||this.stillOwned()!==true||v.version!==1||v.seq!==this.seq+1)fail();
     this.seq++;
     if(this.phase==="hello"){
       if(!exact(v,["type","version","seq","hostNonce"])||v.type!=="hello"||!hex(v.hostNonce))fail();
       const hostNonce=v.hostNonce,daemonNonce=nonce();
       if(hostNonce===daemonNonce)fail();
+      this.writer=new NativeCaptureWriter(this.db,()=>this.authorized(),true);
       const state=snapshot(this.db,this.writer,this.launchDigest);this.baseSnapshot=state;
       this.send({type:"hello",version:1,seq:this.seq,hostNonce,daemonNonce,...state});
       this.salt=hostNonce+daemonNonce;this.phase="admit";return;
@@ -154,10 +157,10 @@ export class NativeCaptureWriterBridge {
       const helperSession=createHash("sha256").update(["solum-capture-session-v2",v.helperNonce,v.helperHostNonce,b.workspace,b.generation,b.policy].join("\0")).digest("hex");
       if(v.session!==helperSession)fail();
       this.bound=this.baseSnapshot.binding;this.session=v.session;
-      if(!this.authorized()||!this.writer.arm())fail();
+      if(!this.authorized()||!this.writer?.arm())fail();
       this.phase="prepare";this.send({type:"admitted",version:1,seq:this.seq,session:this.session,binding:this.bound});return;
     }
-    if(!this.authorized()||v.session!==this.session||!matches(v.binding,this.bound!))fail();
+    if(!this.authorized()||!this.writer||v.session!==this.session||!matches(v.binding,this.bound!))fail();
     const base={version:1,seq:this.seq,session:this.session,binding:this.bound};
     if(this.phase==="prepare"){
       if(!exact(v,[...common,"context"])||v.type!=="prepare"||!source(v.context))fail();

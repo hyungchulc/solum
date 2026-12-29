@@ -54,6 +54,7 @@ function shutdown() {
   if (shuttingDown) return;
   clearTimeout(startupDeadline);
   shuttingDown = true;
+  managed?.captureWriter?.close(); // revoke before any database shutdown
   // Stop accepting/writing new work. Keep the lease until existing work is
   // drained and the database is closed; a crash releases it automatically.
   const stopped = Promise.all([stopScheduler(), stopChannels(), stopChatQueue(), ctx?.repriseImport.close(), ctx?.dataExport.close(), ctx?.mcpServers.close(), ctx?.inboxServer.close(), ctx?.nativeCaptureRuntime?.close(), ctx?.taskLifecycle?.close()]);
@@ -93,6 +94,13 @@ try {
   if (!stopping && ctx) {
     server.off("request", starting);
     createSolumServer(ctx, server, managed?.verifyHttpToken);
+    // Private inherited control descriptor only; no renderer/HTTP route.
+    // Setup/recovery never authorize writing. Production admission remains
+    // independently denied until verified native consent/helper integration.
+    if (!ctx.recoveryOnly) {
+      const owner=ctx;
+      managed?.captureWriter?.attach(owner.db,()=>!stopping&&ctx===owner&&owner.db.getSetting("general.onboardingCompleted")===true);
+    } else managed?.captureWriter?.close();
     // The listener was bound before the context. A production port is fixed;
     // do not announce readiness until the actual context and handler exist.
     // A workspace that waits for the owner's recovery choice has no scheduler, channel, chat queue or inbox server to start.
@@ -130,6 +138,7 @@ try {
   }
 } catch (error) {
   clearTimeout(startupDeadline);
+  managed?.captureWriter?.close();
   console.error(`Solum daemon could not start: ${(error as Error).message}`);
   ctx?.db.close();
   if (server.listening) {

@@ -455,6 +455,9 @@ describe("what this list goes by", () => {
       // Production only checks the metadata of canonical packaged code; the remaining writes, symlink and cleanup are isolated test fixtures.
       "fs,", "fs::{MetadataExt, PermissionsExt}", "fs::symlink_metadata", "fs::symlink_metadata",
       "fs::create_dir", "fs::remove_dir_all", "fs::create_dir_all", "fs::write", "fs::set_permissions", "fs::Permissions", "fs::remove_file", "fs::symlink",
+    ]], ["native_capture_writer_bridge.rs", [
+      // Isolated synthetic cross-language fixture scratch only.
+      "fs::create_dir", "fs::remove_dir_all",
     ]]]);
     // The native shell only plugs in notifications. The capture v2 code is dormant; its fixed nested helper spawn is audited separately below.
     expect([...shell.matchAll(/\.plugin\((\w+)/g)].map((found) => found[1])).toEqual(["tauri_plugin_notification"]);
@@ -477,8 +480,13 @@ describe("what this list goes by", () => {
     const selfPid = /\bstd::process::id\(\)/g;
     const timeline = native.find((path) => basename(path) === "native_timeline.rs")!;
     expect([...readFileSync(timeline, "utf8").matchAll(selfPid)].map(([name]) => name)).toEqual(["std::process::id()", "std::process::id()"]);
+    const writerFixture = native.find((path) => basename(path) === "native_capture_writer_bridge.rs")!;
+    const writerSource=readFileSync(writerFixture,"utf8");
+    const [writerProduction,writerTests]=writerSource.split("#[cfg(test)]");
+    expect(writerProduction).not.toMatch(/\bprocess::|Command::new/);
+    expect([...writerTests.matchAll(/\bprocess::Command|Command::new/g)].map(([name])=>name)).toEqual(["process::Command","Command::new","Command::new"]);
     expect(native.filter((path) => {
-      const source = readFileSync(path, "utf8");
+      const source = path===writerFixture?writerProduction:readFileSync(path, "utf8");
       return /\bprocess::|Command::new/.test(path === timeline ? source.replace(selfPid, "") : source);
     }).map((path) => basename(path))).toEqual(["managed_daemon.rs"]);
   });

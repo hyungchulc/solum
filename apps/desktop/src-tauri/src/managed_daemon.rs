@@ -3,8 +3,8 @@ use crate::managed_transport::{self as transport, ApiRequest, Connection};
 use futures_util::future::{AbortHandle, AbortRegistration, Abortable};
 use serde::{Deserialize, Serialize};
 use solum_managed_launch::{
-    start_owned_authenticated_cancellable, ManagedHttpToken, OwnedChild, ShutdownError,
-    ShutdownOutcome, StartupError,
+    start_owned_authenticated_cancellable, start_owned_authenticated_with_writer_channel,
+    ManagedHttpToken, OwnedChild, ShutdownError, ShutdownOutcome, StartupError,
 };
 use std::os::unix::fs::PermissionsExt;
 use std::{
@@ -447,9 +447,12 @@ fn launch(
     let username = effective_username();
     configure_daemon_env(&mut command, home, &work, port, username.as_deref())
         .ok_or(Reason::StartupFailed)?;
-    let (child, token) =
+    let (child, token) = if crate::native_capture_identity::capture_profile_configured() {
+        start_owned_authenticated_with_writer_channel(command, port, STARTUP_TIMEOUT, cancelled)
+    } else {
         start_owned_authenticated_cancellable(&mut command, port, STARTUP_TIMEOUT, cancelled)
-            .map_err(launch_reason)?;
+    }
+    .map_err(launch_reason)?;
     Ok((child, port, token))
 }
 
