@@ -163,6 +163,16 @@ export interface ModelUpdateDiff {
   baseline: boolean;
 }
 
+/** How many new-model suggestions wait for the user, for a badge or a dashboard. Counts only; no catalog text. */
+export interface ModelUpdateSummary {
+  /** One notice per suggestion id: a suggestion passed twice counts once. */
+  count: number;
+  /** How many waiting suggestions, by provider id. Providers with none are left out. */
+  byProvider: Record<string, number>;
+  /** How many of them learn/train and so need the #302 terms consent before use. */
+  requiresConsent: number;
+}
+
 export interface ModelDecisionInput {
   provider: string;
   modelId: string;
@@ -241,6 +251,23 @@ function cloneSnapshot(snapshot: ModelCatalogSnapshot | null | undefined): Model
 
 function recordSeen(previous: SeenModelRecord | undefined, fingerprint: string, now: string): SeenModelRecord {
   return { fingerprint, firstSeenAt: previous?.firstSeenAt ?? now, lastSeenAt: now };
+}
+
+/**
+ * Counts the suggestions waiting for the user: all of them, by provider, and how many need the #302 consent first.
+ * Pure: nothing is stored and nothing in the suggestions changes. Two suggestions with the same id count once.
+ */
+export function summarizeModelSuggestions(suggestions: readonly ModelUpdateSuggestion[]): ModelUpdateSummary {
+  const byProvider: Record<string, number> = {};
+  const seen = new Set<string>();
+  let requiresConsent = 0;
+  for (const suggestion of suggestions) {
+    if (seen.has(suggestion.id)) continue;
+    seen.add(suggestion.id);
+    byProvider[suggestion.provider] = (byProvider[suggestion.provider] ?? 0) + 1;
+    if (suggestion.requiresConsent) requiresConsent++;
+  }
+  return { count: seen.size, byProvider, requiresConsent };
 }
 
 function suggestionFor(catalog: ProviderCatalog, model: CatalogModel, fingerprint: string, now: string): ModelUpdateSuggestion {
@@ -390,6 +417,19 @@ export function ignoreModel(state: ModelUpdateState, { provider, modelId, finger
 /** Dismissed notices stay quiet for the same version/capability too. */
 export function dismissModel(state: ModelUpdateState, { provider, modelId, fingerprint, now }: ModelDecisionInput): ModelUpdateState {
   return withDecision(state, provider, modelId, { status: "dismissed", fingerprint, updatedAt: now.toISOString() });
+}
+
+/**
+ * "Dismiss all": dismisses several suggestions in one go, each with the same decision as `dismissModel`. When two
+ * entries name the same provider and model, the last one wins. Every other decision and the muted providers of the
+ * state stay as they were; the input state is not mutated.
+ */
+export function dismissModels(state: ModelUpdateState, decisions: readonly ModelDecisionInput[]): ModelUpdateState {
+  const latest = new Map<string, ModelDecisionInput>();
+  for (const decision of decisions) latest.set(`${decision.provider}\u0000${decision.modelId}`, decision);
+  let next = state;
+  for (const decision of latest.values()) next = dismissModel(next, decision);
+  return next;
 }
 
 /** Ask again after a while. An expired snooze returns the suggestion on the next check. */

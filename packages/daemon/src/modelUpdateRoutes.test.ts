@@ -283,3 +283,123 @@ describe("new model detection recorded on disk", () => {
     expect(Object.keys(raw.snapshot.providers)).toEqual(["ollama"]);
   });
 });
+
+interface SummaryAnswer {
+  count: number; byProvider: Record<string, number>; requiresConsent: number;
+  baseline: boolean; enabled: boolean; checkedAt: string; mutedProviders: string[];
+}
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+const summary = async (workspace: string | null = ctx.workspaceKey) => {
+  const answer = await call("GET", "/api/models/suggestions/summary", undefined, workspace);
+  expect(answer.status).toBe(200);
+  return answer.data as SummaryAnswer;
+};
+
+describe("suggestion summary and batch dismiss (#527 Slice 3)", () => {
+  it("summarizes waiting suggestions without recording them, so this workspace is still told what is new", async () => {
+    await suggestions();
+    tags.push({ name: "qwen4:72b", digest: "sha256:qwen4-a", context: 262144 });
+    tags.push({ name: "qwen5:32b", digest: "sha256:qwen5-a", context: 131072 });
+    const before = await readFile(storeFile(), "utf8");
+    expect(await summary()).toMatchObject({
+      count: 2, byProvider: { ollama: 2 }, requiresConsent: 0, baseline: false, enabled: true, mutedProviders: [],
+    });
+    // Neither a call with the key nor one without it records the check: the store stays as it was.
+    expect(await readFile(storeFile(), "utf8")).toBe(before);
+    expect(await summary(null)).toMatchObject({ count: 2, byProvider: { ollama: 2 } });
+    expect(await readFile(storeFile(), "utf8")).toBe(before);
+
+    // The next check of this workspace still announces both, and only then are they quiet.
+    const announced = await suggestions();
+    expect(announced.suggestions.map((s) => s.modelId)).toEqual(["ollama/qwen4:72b", "ollama/qwen5:32b"]);
+    expect(await summary()).toMatchObject({ count: 0, byProvider: {} });
+    expect((await suggestions()).suggestions).toEqual([]);
+  });
+
+  it("counts a snoozed suggestion again once the snooze ends, without hiding it in the meantime", async () => {
+    await suggestions();
+    tags.push({ name: "qwen4:72b", digest: "sha256:qwen4-a", context: 262144 });
+    const [found] = (await suggestions()).suggestions;
+    expect(found).toBeDefined();
+    const until = new Date(Date.now() + 600).toISOString();
+    expect((await call("POST", "/api/models/suggestions/snooze", { ...bodyOf(found!), until })).status).toBe(200);
+    expect(await summary()).toMatchObject({ count: 0, byProvider: {} });
+    expect((await suggestions()).suggestions).toEqual([]);
+
+    // Once the snooze has ended the check asks again; the summary sees it and still does not consume it.
+    let seen: SummaryAnswer | undefined;
+    for (let tries = 0; tries < 60 && !(seen && seen.count > 0); tries++) {
+      await sleep(50);
+      seen = await summary();
+    }
+    expect(seen).toMatchObject({ count: 1, byProvider: { ollama: 1 }, baseline: false });
+    expect((await suggestions()).suggestions.map((s) => s.modelId)).toEqual(["ollama/qwen4:72b"]);
+    expect(await summary()).toMatchObject({ count: 0 });
+  });
+
+  it("dismisses the listed suggestions in one call and leaves a model the user never saw waiting", async () => {
+    await suggestions();
+    tags.push({ name: "qwen4:72b", digest: "sha256:qwen4-a", context: 262144 });
+    tags.push({ name: "qwen5:32b", digest: "sha256:qwen5-a", context: 131072 });
+    const seen = (await suggestions()).suggestions;
+    expect(seen.map((s) => s.modelId)).toEqual(["ollama/qwen4:72b", "ollama/qwen5:32b"]);
+    // A third model appears after the user looked at the list.
+    tags.push({ name: "qwen6:14b", digest: "sha256:qwen6-a", context: 65536 });
+
+    // The list repeats one suggestion: each model is dismissed once, in one write.
+    const answer = await call("POST", "/api/models/suggestions/dismiss-all", { suggestions: [...seen.map(bodyOf), bodyOf(seen[0]!)] });
+    expect(answer.status).toBe(200);
+    expect(answer.data.dismissed).toBe(2);
+    expect(answer.data.state.decisions.ollama["ollama/qwen4:72b"]).toMatchObject({ status: "dismissed", fingerprint: seen[0]!.fingerprint });
+    expect(answer.data.state.decisions.ollama["ollama/qwen5:32b"]).toMatchObject({ status: "dismissed", fingerprint: seen[1]!.fingerprint });
+    // Only what the client named is quiet: the model it never saw is still announced.
+    expect(await summary()).toMatchObject({ count: 1, byProvider: { ollama: 1 } });
+    expect((await suggestions()).suggestions.map((s) => s.modelId)).toEqual(["ollama/qwen6:14b"]);
+    expect(await summary()).toMatchObject({ count: 0 });
+
+    // Sending the same list again changes no decision and reports the same count.
+    const repeat = await call("POST", "/api/models/suggestions/dismiss-all", { suggestions: seen.map(bodyOf) });
+    expect(repeat.status).toBe(200);
+    expect(repeat.data.dismissed).toBe(2);
+    expect(repeat.data.state.decisions).toMatchObject({
+      ollama: {
+        "ollama/qwen4:72b": { status: "dismissed", fingerprint: seen[0]!.fingerprint },
+        "ollama/qwen5:32b": { status: "dismissed", fingerprint: seen[1]!.fingerprint },
+      },
+    });
+    expect(Object.keys(repeat.data.state.decisions)).toEqual(["ollama"]);
+  });
+
+  it("refuses a dismiss-all outside this workspace and rejects malformed lists", async () => {
+    await suggestions();
+    tags.push({ name: "qwen4:72b", digest: "sha256:qwen4-a", context: 262144 });
+    const [found] = (await suggestions()).suggestions;
+    expect(found).toBeDefined();
+    const good = bodyOf(found!), before = JSON.parse(await readFile(storeFile(), "utf8"));
+    expect((await call("POST", "/api/models/suggestions/dismiss-all", { suggestions: [good] }, null)).status).toBe(409);
+    expect((await call("POST", "/api/models/suggestions/dismiss-all", { suggestions: [good] }, "another-workspace")).status).toBe(409);
+    for (const body of [
+      {},
+      { suggestions: [] },
+      { suggestions: "all" },
+      { suggestions: ["ollama/qwen4:72b"] },
+      { suggestions: [{ ...good, fingerprint: "not-a-fingerprint" }] },
+      { suggestions: [{ ...good, modelId: "" }] },
+      { suggestions: [{ ...good, provider: 7 }] },
+      { suggestions: Array.from({ length: 201 }, () => good) },
+    ] as unknown[]) {
+      expect((await call("POST", "/api/models/suggestions/dismiss-all", body)).status, JSON.stringify(body).slice(0, 80)).toBe(400);
+    }
+    expect(JSON.parse(await readFile(storeFile(), "utf8")).state).toEqual(before.state);
+  });
+
+  it("reports detection off from the summary without reading any provider", async () => {
+    expect((await call("PATCH", "/api/settings", { models: { newModelNotices: false } })).status).toBe(200);
+    const hits = ollamaHits;
+    expect(await summary()).toMatchObject({ count: 0, byProvider: {}, requiresConsent: 0, enabled: false, baseline: false });
+    expect(ollamaHits).toBe(hits);
+    expect(existsSync(storeFile())).toBe(false);
+  });
+});
