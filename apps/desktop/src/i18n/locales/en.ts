@@ -693,7 +693,7 @@ export const en = {
   "Nothing needs you.": "Nothing needs you.",
   "Memory shows {current} now. Choose {other} there to decide.": "Memory shows {current} now. Choose {other} there to decide.",
   "Solum could not look again just now, so this can be out of date.": "Solum could not look again just now, so this can be out of date.",
-  "Solum could not look for notices. It tries again in a minute.": "Solum could not look for notices. It tries again in a minute.",
+  "Solum could not look for notices. It tries again in {minutes} min.": "Solum could not look for notices. It tries again in {minutes} min.",
   "And {count} more": "And {count} more",
   "Open Scheduler": "Open Scheduler",
   "Open Memory": "Open Memory",
