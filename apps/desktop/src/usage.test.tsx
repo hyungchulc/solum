@@ -163,3 +163,12 @@ describe('compact usage and chat routing',()=>{
     fireEvent.change(picker,{target:{value:'claude'}});expect(select).toHaveBeenCalledWith('claude')
   })
 })
+
+it('opens the list of what was sent from Usage and from Settings', async () => {
+  const sent = vi.spyOn(api, 'sent').mockResolvedValue({ entries: [], names: [] })
+  render(<App/>); await screen.findByRole('heading', { name: 'Home' })
+  fireEvent.click(screen.getAllByRole('button', { name: /^Settings/ })[0]!); fireEvent.click(screen.getByRole('tab', { name: 'Privacy & Security' })); fireEvent.click(screen.getByRole('button', { name: 'Open the list' }))
+  expect(await screen.findByRole('heading', { name: 'What leaves your computer' })).toBeTruthy(); expect(screen.queryByRole('dialog')).toBeNull(); expect(sent).toHaveBeenCalled()
+  fireEvent.click(screen.getByRole('radio', { name: 'Usage' })); expect(await screen.findByRole('heading', { name: 'Usage overview' })).toBeTruthy()
+  fireEvent.click(screen.getByRole('radio', { name: 'What leaves your computer' })); expect(await screen.findByText('Nothing here.')).toBeTruthy()
+})
