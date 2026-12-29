@@ -1652,4 +1652,5 @@ export const ja = {
   "It waits for you.": "許可するかどうかを選んでください。",
   "No tool that changes nothing is switched on. Choose one under Connections.": "何も変更しないツールがオンになっていません。「接続」で選んでください。",
   "The words that you exclude have changed meanwhile, so nothing more was sent. Ask again.": "その間に除外する単語が変わったため、これ以上は送信していません。もう一度質問してください。",
+  "Your tools have changed since you let a model use them here, so nothing was sent. Look at them and allow it again.": "ここで許可した後にツールが変わったため、何も送信していません。ツールを確認して、もう一度許可してください。",
 } satisfies Record<MessageKey, string>

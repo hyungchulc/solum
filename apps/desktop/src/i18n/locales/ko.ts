@@ -1652,4 +1652,5 @@ export const ko = {
   "It waits for you.": "허용할지 정해 주세요.",
   "No tool that changes nothing is switched on. Choose one under Connections.": "아무것도 바꾸지 않는 도구 중에 켜진 것이 없습니다. 연결 화면에서 고르세요.",
   "The words that you exclude have changed meanwhile, so nothing more was sent. Ask again.": "그사이 제외할 단어가 바뀌어서 더 보내지 않았습니다. 다시 물어보세요.",
+  "Your tools have changed since you let a model use them here, so nothing was sent. Look at them and allow it again.": "여기서 허용한 뒤에 도구가 바뀌어서 아무것도 보내지 않았습니다. 도구를 확인하고 다시 허용하세요.",
 } satisfies Record<MessageKey, string>

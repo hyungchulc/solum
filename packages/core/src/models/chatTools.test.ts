@@ -15,7 +15,7 @@ let live: (id: string) => McpServerInfo["tools"];
 let opening: () => unknown;
 let reply: (tool: string) => Promise<{ text: string; failed: boolean }>;
 const servers = {
-  list: () => list, get: (id: string) => list.find((server) => server.id === id) ?? null,
+  list: () => structuredClone(list), get: (id: string) => list.find((server) => server.id === id) ?? null,
   open: async (id: string) => { await opening(); return {
     tools: live(id), close: () => { closed.push(id); },
     call: async (name: string, input: object) => { calls.push(`${id}.${name} ${JSON.stringify(input)}`); return reply(name); },
@@ -118,8 +118,8 @@ it("goes by what the user allows when a call is sent, not when the message was",
   const off = [() => { list[0]!.enabled = false; }, () => { list.shift(); }, () => find("off"), () => { list[0]!.tools = [{ ...tool("find", "free"), digest: "other" }]; }];
   // Off and on again is no new yes to a call that was allowed before.
   const back = () => { list[0]!.offs++; };
-  for (const [mode, changes] of [["free", off], ["ask", [...off, back]]] as const) {
-    for (const change of changes) {
+  for (const mode of ["free", "ask"] as const) {
+    for (const change of [...off, back]) {
       const before = structuredClone(list[0]!);
       find(mode); opening = change; live = () => [tool("find", mode)];
       plans(use("s1.find"), done);
@@ -181,7 +181,7 @@ it("refuses a plan that it cannot read or that is not in the list, ends after a 
 
 it("in a meeting takes only tools that change nothing, and stops when what was said may not go out any more", async () => {
   let blocked = false;
-  const said = () => { if (blocked) throw new Error("Not any more"); return '["When does the heron fly?"]'; };
+  const along: string[] = [], said = (more: readonly string[] = []) => { along.push(...more); if (blocked) throw new Error("Not any more"); return '["When does the heron fly?"]'; };
   const meeting = () => new ToolRun(db, servers, { modelId: "claude", said }, authorize);
   plans(use("s1.find", { q: "heron" }), done);
   const run = meeting();
@@ -191,6 +191,8 @@ it("in a meeting takes only tools that change nothing, and stops when what was s
   expect(asked()[0]).toContain("anybody in the room can have said it");
   expect(asked().join()).not.toContain("send");
   expect(run.findings()).toContain("find says hello");
+  // Also looked at: what goes into a call, and what came back.
+  expect([along.includes('{"q":"heron"}'), along.some((text) => text.includes("find says hello"))]).toEqual([true, true]);
   blocked = true;
   expect(() => run.findings()).toThrow("Not any more");
 

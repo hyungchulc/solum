@@ -39,6 +39,7 @@ async function add(readOnly = false) {
   const { data } = await call("POST", "/api/mcp/servers", { name: "Mail", command: `"${process.execPath}" "${join(dir, "server.mjs")}"`, secrets: { KEY: "made up" } });
   return data.server as { id: string; tools: { name: string; digest: string; mode: string }[] };
 }
+const grants = async () => (await call("GET", "/api/mcp/servers")).data.grants as { chat: string; meeting: string };
 /** Plans a call first, then says that it is done, and writes the answer when it is asked for one. */
 function installClaude() {
   writeFileSync(join(dir, "claude"), `#!${process.execPath}
@@ -77,7 +78,7 @@ it("adds a server only for the app, never shows its secret, and keeps an account
 it("asks before the call, makes it once, and keeps what it did with the chat", async () => {
   installClaude();
   const { id, tools: [send] } = await add();
-  const ask = (extra: object = {}) => call("POST", "/api/chat", { message: "Tell Kim", modelId: "claude", tools: "claude", ...extra });
+  const ask = async (extra: object = {}) => call("POST", "/api/chat", { message: "Tell Kim", modelId: "claude", tools: "claude", toolsGrant: (await grants()).chat, ...extra });
   expect((await ask()).data.error).toContain("No tool is switched on");
   await call("PATCH", `/api/mcp/servers/${id}`, { tool: "send", digest: send!.digest, mode: "ask" });
   expect((await ask({ modelId: undefined })).status).toBe(409);
@@ -106,7 +107,7 @@ it("asks before the call, makes it once, and keeps what it did with the chat", a
 it("lets the helper of a meeting use a tool that changes nothing, asks first, and stores nothing", async () => {
   installClaude();
   const { id, tools: [found] } = await add(true);
-  const ask = (extra: object = {}) => call("POST", "/api/captions/answer", { lines: ["Who tells Kim?"], modelId: "claude", tools: true, ...extra });
+  const ask = async (extra: object = {}) => call("POST", "/api/captions/answer", { lines: ["Who tells Kim?"], modelId: "claude", tools: true, toolsGrant: (await grants()).meeting, ...extra });
   expect((await ask()).data.error).toContain("No tool that changes nothing is switched on");
   expect((await ask({ tools: false })).data.help).toMatchObject({ answer: "All done: false" });
   await call("PATCH", `/api/mcp/servers/${id}`, { tool: "send", digest: found!.digest, mode: "ask" });
@@ -124,4 +125,25 @@ it("lets the helper of a meeting use a tool that changes nothing, asks first, an
   await call("PATCH", "/api/settings", { privacy: { excludeNotificationKeywords: ["Kim"] } });
   expect((await call("POST", `/api/chat/calls/${late.id}`, { approved: true })).data.error).toContain("have changed meanwhile");
   expect([log().length, ctx.toolRuns.size]).toEqual([1, 0]);
+});
+
+it("takes the yes to tools only for exactly those that were on then, also when they look the same again", async () => {
+  installClaude();
+  const { id, tools: [found] } = await add(true), change = (patch: object) => call("PATCH", `/api/mcp/servers/${id}`, patch), mode = (value: string) => change({ tool: "send", digest: found!.digest, mode: value });
+  await mode("ask");
+  const then = await grants();
+  const both = async () => [
+    await call("POST", "/api/chat", { message: "Tell Kim", modelId: "claude", tools: "claude", toolsGrant: then.chat }),
+    await call("POST", "/api/captions/answer", { lines: ["Who tells Kim?"], modelId: "claude", tools: true, toolsGrant: then.meeting }),
+  ];
+  const waiting = (await both()).map(({ data }) => data.waiting.id);
+  await mode("off"); await mode("ask");
+  for (const { status, data } of await both()) expect([status, data.error]).toEqual([409, expect.stringContaining("Your tools have changed")]);
+  // Neither does a yes to a call from before.
+  for (const call_ of waiting) expect(JSON.stringify((await call("POST", `/api/chat/calls/${call_}`, { approved: true })).data)).toContain("unused");
+  expect(log()).toEqual([]);
+  for (const patch of [{ enabled: false }, { enabled: true }]) await change(patch);
+  const back = await grants(); expect([back.chat, back.meeting]).not.toEqual([then.chat, then.meeting]);
+  await change({ name: "Post" }); expect(await grants()).toEqual(back);
+  expect((await call("POST", "/api/chat", { message: "Tell Kim", modelId: "claude", tools: "claude" })).status).toBe(400);
 });

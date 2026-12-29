@@ -1650,5 +1650,6 @@ export const en = {
   "It waits for you.": "It waits for you.",
   "No tool that changes nothing is switched on. Choose one under Connections.": "No tool that changes nothing is switched on. Choose one under Connections.",
   "The words that you exclude have changed meanwhile, so nothing more was sent. Ask again.": "The words that you exclude have changed meanwhile, so nothing more was sent. Ask again.",
+  "Your tools have changed since you let a model use them here, so nothing was sent. Look at them and allow it again.": "Your tools have changed since you let a model use them here, so nothing was sent. Look at them and allow it again.",
 } as const
 export type MessageKey = keyof typeof en

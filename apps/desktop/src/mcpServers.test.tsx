@@ -12,11 +12,12 @@ const mail:McpServerInfo = {id:'mail',name:'Mail',command:['npx','-y','a b'],sec
 const api = {mcpServers:vi.fn(),addMcpServer:vi.fn(),refreshMcpServer:vi.fn(),renameMcpServer:vi.fn(),switchMcpServer:vi.fn(),allowMcpTool:vi.fn(),removeMcpServer:vi.fn(),chat:vi.fn(),decideCall:vi.fn(),dropCall:vi.fn()}
 const click = (name:string|RegExp) => act(async()=>{ fireEvent.click(screen.getByRole('button',{name})) })
 
-beforeEach(()=>{ act(()=>initializeI18n().setPreference('en')); api.mcpServers.mockResolvedValue({servers:[mail]}); api.dropCall.mockResolvedValue({dropped:true}) })
+const grants = {chat:'g1',meeting:'m1'}
+beforeEach(()=>{ act(()=>initializeI18n().setPreference('en')); api.mcpServers.mockResolvedValue({servers:[mail],grants}); api.dropCall.mockResolvedValue({dropped:true}) })
 afterEach(()=>{ cleanup(); vi.clearAllMocks() })
 
 it('adds a server, says what that means, and forgets the secret',async()=>{
-  api.mcpServers.mockResolvedValue({servers:[]})
+  api.mcpServers.mockResolvedValue({servers:[],grants})
   render(<WorkspaceApi value={api as unknown as Api}><McpServersSection/></WorkspaceApi>)
   await waitFor(()=>expect(api.mcpServers).toHaveBeenCalled())
   await click('Add an MCP server')
@@ -85,16 +86,16 @@ const conversation = {id:'c',title:'C',pinned:false,onDevice:false,createdAt:'',
 const call = (id:string,extra:Partial<ToolCall>={}):ToolCall => ({id,server:{id:'mail',name:'Mail'},tool:'send',readOnly:false,input:{to:'Kim'},...extra})
 
 it('shows each call before it is made, and what the tools did',async()=>{
-  api.mcpServers.mockResolvedValue({servers:[{...mail,tools:[tool('send',{mode:'ask' as never})]}]})
+  api.mcpServers.mockResolvedValue({servers:[{...mail,tools:[tool('send',{mode:'ask' as never})]}],grants})
   const page = render(home())
   await waitFor(()=>expect(box().disabled).toBe(false))
   await write('Hello'); expect(api.chat).toHaveBeenLastCalledWith('Hello',undefined,[],false,undefined)
-  fireEvent.click(box()); screen.getByText(/^Claude chooses tools from what you write/)
+  fireEvent.click(box()); screen.getByText(/^Claude chooses tools from what you write/); screen.getByText('Mail: send')
   const step:ToolStep = {server:'Mail',tool:'send',input:{to:'Kim'},outcome:'failed',text:'Lost'}
   api.chat.mockResolvedValueOnce({waiting:call('1'),tools:[]}); api.decideCall.mockResolvedValueOnce({waiting:call('2',{readOnly:true,input:{q:1}}),tools:[]})
     .mockResolvedValueOnce({reply:'Perhaps sent',modelUsed:'claude',contextSnippets:[],conversation,tools:[step]})
   await write('Tell Kim')
-  expect(api.chat).toHaveBeenLastCalledWith('Tell Kim',undefined,[],false,undefined,undefined,'claude')
+  expect(api.chat).toHaveBeenLastCalledWith('Tell Kim',undefined,[],false,undefined,undefined,'claude','g1')
   const question = () => screen.getByRole('group',{name:'Allow this call?'})
   expect([question().querySelector('pre')!.textContent,question().textContent!.includes('It may change something.')]).toEqual(['{\n  "to": "Kim"\n}',true])
   expect(api.decideCall).not.toHaveBeenCalled()
@@ -109,4 +110,12 @@ it('shows each call before it is made, and what the tools did',async()=>{
   fireEvent.click(box()); api.chat.mockResolvedValueOnce({waiting:call('3'),tools:[]}); await write('Again'); question()
   page.unmount(); await waitFor(()=>expect(api.dropCall).toHaveBeenCalledExactlyOnceWith('3'))
   expect(api.decideCall).toHaveBeenCalledTimes(2)
+})
+
+it('ends the yes to tools when they are other ones by now',async()=>{
+  const now = (chat:string) => api.mcpServers.mockResolvedValue({servers:[{...mail,tools:[tool('send',{mode:'ask' as never})]}],grants:{...grants,chat}})
+  now('g1'); render(home()); await waitFor(()=>expect(box().disabled).toBe(false)); fireEvent.click(box())
+  now('g2'); api.chat.mockRejectedValueOnce(new Error('Your tools have changed'))
+  await write('Tell Kim'); await waitFor(()=>expect(box().checked).toBe(false))
+  api.chat.mockRejectedValueOnce(new Error('No')); await click('Send message'); expect(api.chat).toHaveBeenLastCalledWith('Tell Kim',undefined,[],false,undefined)
 })

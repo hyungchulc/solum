@@ -13,7 +13,7 @@ import { WorkspaceApi } from './workspace'
 const models = [{ id: 'auto', name: 'Auto', kind: 'builtin', available: true }, { id: 'claude', name: 'Claude', kind: 'cli', available: true }]
 const api = { translateCaptions: vi.fn(async ({ lines }: { lines: string[]; before?: string[] }, _signal: AbortSignal) => ({ translations: lines.map((line): string | null => line.toUpperCase()), modelUsed: 'claude' })),
   answerTurn: vi.fn(async ({ lines }: { lines: string[]; before?: string[] }, _signal: AbortSignal) => ({ help: { answer: 'About ' + lines.at(-1), modelUsed: 'claude', withheld: [] as number[], rules: [] as number[] } as TurnAnswer } as { help: TurnAnswer; waiting?: undefined } | { waiting: ToolCall; tools: ToolStep[] })),
-  mcpServers: vi.fn(async () => ({ servers: [] as object[] })), dropCall: vi.fn(async (_: string) => ({ dropped: true })),
+  mcpServers: vi.fn(async () => ({ servers: [] as object[], grants: { chat: 'c', meeting: 'm' } })), dropCall: vi.fn(async (_: string) => ({ dropped: true })),
   decideTurnCall: vi.fn(async (_: string, approved: boolean, _signal: AbortSignal) => ({ help: { answer: approved ? 'It flies on Friday' : 'Nobody knows', modelUsed: 'claude', withheld: [], rules: [],
     tools: [{ server: 'Birds', tool: 'look', input: { q: 'heron' }, outcome: approved ? 'answered' : 'declined', text: '' }] } })) }
 const savePause = vi.fn(), save = vi.fn(async (_: Partial<SolumSettings['appearance']>) => {}), close = vi.fn(), openRecord = vi.fn()
@@ -367,7 +367,7 @@ it('asks again before it translates a recording that was edited, and sends nothi
 })
 
 it('lets a model use tools only while that is on, and shows each call that needs a yes', async () => {
-  const tools = () => screen.getByRole('checkbox', { name: 'Use my tools' }) as HTMLInputElement, look = (mode: string, readOnly = true) => ({ servers: [{ enabled: true, tools: [{ name: 'look', mode, readOnly }] }] })
+  const tools = () => screen.getByRole('checkbox', { name: 'Use my tools' }) as HTMLInputElement, look = (mode: string, readOnly = true, meeting = 'm1') => ({ servers: [{ name: 'Birds', enabled: true, tools: [{ name: 'look', mode, readOnly }] }], grants: { chat: 'c', meeting } })
   const waiting = { id: 'c1', server: { id: 'b', name: 'Birds' }, tool: 'look', readOnly: true, input: { q: 'heron' } }, waits = () => api.answerTurn.mockResolvedValueOnce({ waiting, tools: [] })
   const again = async () => { fireEvent.click(button('Options')); fireEvent.click(button('Options')); await act(async () => {}) }
   // One that changes something is none for a meeting.
@@ -380,7 +380,7 @@ it('lets a model use tools only while that is on, and shows each call that needs
   fireEvent.click(tools()); waits(); fireEvent.click(button('Answer'))
   const question = within(await screen.findByRole('group', { name: 'Allow this call?' }))
   question.getByText('Claude wants to use look of Birds. It gets exactly this:'); question.getByText(/"q": "heron"/)
-  expect([api.answerTurn.mock.calls[0]![0], api.decideTurnCall.mock.calls.length]).toEqual([expect.objectContaining({ tools: true }), 0])
+  expect([api.answerTurn.mock.calls[0]![0], api.decideTurnCall.mock.calls.length]).toEqual([expect.objectContaining({ tools: true, toolsGrant: 'm1' }), 0])
   fireEvent.click(question.getByRole('button', { name: 'Allow once' }))
   await screen.findByText('It flies on Friday'); screen.getByText('Tools used (1)')
   expect(api.decideTurnCall.mock.calls.map(([id, approved]) => [id, approved])).toEqual([['c1', true]])
@@ -400,5 +400,14 @@ it('lets a model use tools only while that is on, and shows each call that needs
   // When no tool is left, one that comes back is no new yes.
   hear({ step: 'listening', session: 2, lines: said('Hello') }); fireEvent.click(tools()); expect(tools().checked).toBe(true)
   api.mcpServers.mockResolvedValue(look('off')); await again(); expect(tools().checked).toBe(false)
-  api.mcpServers.mockResolvedValue(look('free')); await again(); expect([tools().checked, tools().disabled]).toEqual([false, false])
+  api.mcpServers.mockResolvedValue(look('free', true, 'm2')); await again(); expect([tools().checked, tools().disabled]).toEqual([false, false])
+  // Neither are other ones in place of these, which are shown by their names.
+  fireEvent.click(tools()); screen.getByText('Birds: look')
+  api.mcpServers.mockResolvedValue(look('free', true, 'm3')); await again(); expect(tools().checked).toBe(false)
+  // Another window has changed them. solumd refuses, and the app looks again.
+  fireEvent.click(tools()); api.mcpServers.mockResolvedValue(look('free', true, 'm4'))
+  api.answerTurn.mockRejectedValueOnce(new Error('Your tools have changed')); fireEvent.click(button('Answer'))
+  await screen.findByText('Your tools have changed'); await waitFor(() => expect(tools().checked).toBe(false))
+  fireEvent.click(tools()); hear({ lines: [...state.lines, { id: 1, text: 'And now?', at: 0 }] }); fireEvent.click(button('Answer')); await act(async () => {})
+  expect(api.answerTurn.mock.calls.at(-1)![0]).toMatchObject({ toolsGrant: 'm4' })
 })

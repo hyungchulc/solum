@@ -6,7 +6,7 @@ import { linesBefore } from '../captions'
 import { formatNumber, useI18n } from '../i18n'
 import type { SpeechState } from '../speech'
 import { useApi } from '../workspace'
-import { AllowCall, ToolsUsed } from './ChatTools'
+import { AllowCall, ToolsUsed, useMyTools } from './ChatTools'
 import { Markdown } from './Markdown'
 import { RulesUsed } from './RulesUsed'
 import { errorMessage } from './ui'
@@ -31,7 +31,7 @@ export function useTurnHelp({ heard, modelId, onDevice, pauseMs, looking }: { he
   const [recordsFor, setRecordsFor] = useState<string>(), [webFor, setWebFor] = useState<string>(), [toolsFor, setToolsFor] = useState<string>()
   const canSearch = !onDevice && WEB_MODELS.includes(modelId)
   const records = heard.step !== 'off' && recordsFor === terms, web = heard.step !== 'off' && canSearch && webFor === terms
-  const [hasTools, setHasTools] = useState(false), canUseTools = !onDevice && hasTools && modelId !== 'solum-local', tools = heard.step !== 'off' && canUseTools && toolsFor === terms
+  const offered = useMyTools('meeting', looking), toolTerms = JSON.stringify([terms, offered.grant]), canUseTools = !onDevice && !!offered.names.length && modelId !== 'solum-local', tools = heard.step !== 'off' && canUseTools && toolsFor === toolTerms
   /** The call that waits for the user, and what ends the waiting. */
   const [deciding, setDeciding] = useState<{ call: ToolCall; decide: (approved: boolean) => void }>()
   const fresh = heard.lines.filter(({ id }) => id > done), last = fresh.at(-1)
@@ -50,7 +50,7 @@ export function useTurnHelp({ heard, modelId, onDevice, pauseMs, looking }: { he
     tried.current = upTo.id
     setAsking(true); setProblem(undefined)
     try {
-      let result = await api.answerTurn({ lines: turn.map(({ text }) => text), before, modelId, onDevice, ...(records && { records }), ...(web && { web }), ...(tools && { tools }) }, mine.signal)
+      let result = await api.answerTurn({ lines: turn.map(({ text }) => text), before, modelId, onDevice, ...(records && { records }), ...(web && { web }), ...(tools && { tools, toolsGrant: offered.grant }) }, mine.signal)
       while (result.waiting) {
         const { waiting } = result
         const approved = running.current === mine ? await new Promise<boolean | undefined>(decide => {
@@ -69,6 +69,7 @@ export function useTurnHelp({ heard, modelId, onDevice, pauseMs, looking }: { he
     } catch (failure) {
       if (running.current !== mine) return
       setProblem(failure); setAllowed(undefined)
+      if (tools) offered.look()
     } finally {
       if (running.current === mine) { running.current = undefined; setAsking(false) }
     }
@@ -78,13 +79,8 @@ export function useTurnHelp({ heard, modelId, onDevice, pauseMs, looking }: { he
   allowedNow.current = byItself ? terms : undefined
 
   useEffect(() => letGo, [])
-  useEffect(() => {
-    let here = true
-    // When none is left, another one later is no new yes.
-    const know = (has: boolean) => { if (here) { setHasTools(has); if (!has) setToolsFor(undefined) } }
-    api.mcpServers().then(({ servers }) => know(servers.some(({ enabled, tools }) => enabled && tools.some(({ mode, readOnly }) => mode !== 'off' && readOnly))), () => know(false))
-    return () => { here = false }
-  }, [api, looking])
+  // Other tools need another yes, also when these come back.
+  useEffect(() => setToolsFor(undefined), [offered.grant])
   // Who gets it is something else now, so what is on its way is let go.
   useEffect(() => { stop(); forbid(); setProblem(undefined) }, [api, modelId, onDevice])
   // What it may use has changed while it was asked.
@@ -100,7 +96,7 @@ export function useTurnHelp({ heard, modelId, onDevice, pauseMs, looking }: { he
 
   return {
     modelId, records, setRecords: (on: boolean) => setRecordsFor(on ? terms : undefined), web, setWeb: (on: boolean) => setWebFor(on ? terms : undefined), canSearch,
-    tools, setTools: (on: boolean) => setToolsFor(on ? terms : undefined), canUseTools, hasTools, deciding,
+    tools, setTools: (on: boolean) => setToolsFor(on ? toolTerms : undefined), canUseTools, toolNames: offered.names, deciding,
     byItself, setByItself, asking, given, problem, ready: turn.length > 0 && !asking, ask: () => void asked.current(), stop,
   }
 }

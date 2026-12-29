@@ -15,7 +15,7 @@ import {
   summarizeMeeting, transcriptOf, SchedulerEngine, setPartOf, SETTINGS_SECTIONS, settingsToExclusionRules, pageHash, StaleBackupError, StaleImportError, StalePageError, StaleRecordError, answerTurn, saidForTools, translateCaptions, TRUSTED_PROVENANCE_TAGS, UNTRUSTED_PROVENANCE_TAGS, workspaceKey,
   textOf, updateSettings, UsageLog, validateSettingsPatch, VectorIndex, withText, type AnswerMessage, type AttachmentMeta, type ChatRequest, type EarlierMessage, type ExclusionRules, type Language,
   type ExecutionGateRequest,
-  type MemorySystemKind, type ModelProviderInfo, type ProtectedActionType, type SettingsPatch, type SolumSettings, type SolumText,
+  type McpGrants, type MemorySystemKind, type ModelProviderInfo, type ProtectedActionType, type SettingsPatch, type SolumSettings, type SolumText,
   type UpdateRecordInput,
 } from "@solum/core";
 import { handleMcpRequest, mcpParseError } from "./mcp.js";
@@ -673,6 +673,13 @@ interface WaitingChat {
   timer: NodeJS.Timeout;
 }
 
+/** The user has let the model use the tools that were on then, in the window where they said so. */
+function allowedTools({ db }: SolumContext, body: Input, use: keyof McpGrants): McpServers {
+  const servers = new McpServers(db);
+  if (reqString(body, "toolsGrant") !== servers.grants()[use]) throw refuse(409, "Your tools have changed since you let a model use them here, so nothing was sent. Look at them and allow it again.");
+  return servers;
+}
+
 async function chat({ ctx, body, signal }: RouteCall) {
   const conversationId = optString(body, "conversationId"), onDevice = optBoolean(body, "onDevice") ?? false, tools = optString(body, "tools");
   const conversations = new Conversations(ctx.db);
@@ -685,7 +692,7 @@ async function chat({ ctx, body, signal }: RouteCall) {
   };
   if (!tools || isDashboardRequest(question.message)) return finishChat(ctx, question, await answerQuestion(ctx, question, signal));
   const { message, history } = question, modelId = chosenModel(ctx, question.modelId, tools, question.web);
-  const run = new ToolRun(ctx.db, new McpServers(ctx.db), { message, history, modelId, onDevice }, (target) => authorizeUserAction(ctx, "agent_service_call", target));
+  const run = new ToolRun(ctx.db, allowedTools(ctx, body, "chat"), { message, history, modelId, onDevice }, (target) => authorizeUserAction(ctx, "agent_service_call", target));
   const finish: WaitingChat["finish"] = async (run, signal) => {
     const reply = await run.answer((findings) => answerQuestion(ctx, { ...question, findings }, signal), signal);
     return finishChat(ctx, question, { contextSnippets: [], ...reply }, run.steps);
@@ -701,7 +708,7 @@ async function answerCaptions({ ctx, body, signal }: RouteCall) {
     help: await answerTurn(ctx.db, question, { signal, tools, memory: (words, limit) => ctx.memoryHub.search(words, { limit }) }),
   });
   if (!optBoolean(body, "tools")) return finish(undefined, signal);
-  const run = new ToolRun(ctx.db, new McpServers(ctx.db), { said: saidForTools(ctx.db, turn), modelId, onDevice }, (target) => authorizeUserAction(ctx, "agent_service_call", target));
+  const run = new ToolRun(ctx.db, allowedTools(ctx, body, "meeting"), { said: saidForTools(ctx.db, turn), modelId, onDevice }, (target) => authorizeUserAction(ctx, "agent_service_call", target));
   return goOn(ctx, { run, finish }, undefined, signal);
 }
 
@@ -1188,7 +1195,7 @@ function removeMcpServer({ ctx, params }: RouteCall) {
 }
 
 const ROUTES: Route[] = [
-  route("GET", "/api/mcp/servers", ({ ctx }) => ({ servers: new McpServers(ctx.db).list() })),
+  route("GET", "/api/mcp/servers", ({ ctx }) => { const servers = new McpServers(ctx.db); return { servers: servers.list(), grants: servers.grants() }; }),
   route("POST", "/api/mcp/servers", startsPrograms(addMcpServer)),
   route("POST", "/api/mcp/servers/:id/refresh", startsPrograms(async ({ ctx, params, signal }) => ({ server: found(await new McpServers(ctx.db).refresh(params[0]!, signal), "MCP server") }))),
   route("PATCH", "/api/mcp/servers/:id", changeMcpServer),

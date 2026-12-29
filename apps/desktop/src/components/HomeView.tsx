@@ -14,7 +14,7 @@ import { ConversationList } from './ConversationList'
 import { CopyButton, Markdown } from './Markdown'
 import { RulesUsed } from './RulesUsed'
 import { AnswerSources } from './TurnHelp'
-import { AllowCall, ToolsUsed } from './ChatTools'
+import { AllowCall, ToolsUsed, useMyTools } from './ChatTools'
 import { WEB_MODELS } from '../../../../packages/core/src/captions/captions'
 
 const prompts = [
@@ -43,16 +43,12 @@ export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,i
   const [webFor,setWebFor]=useState<string>()
   const model=picked||defaultModel, canSearch=!onDevice&&WEB_MODELS.includes(model), web=canSearch&&webFor===model
   // The same for the tools of the user, which only exist when some are switched on.
-  const [toolsFor,setToolsFor]=useState<string>(), [hasTools,setHasTools]=useState(false)
-  const canUseTools=!onDevice&&hasTools&&model!=='solum-local', tools=canUseTools&&toolsFor===model
+  const mine=useMyTools('chat',visible), hasTools=!!mine.names.length, toolTerms=JSON.stringify([model,mine.grant]), [toolsFor,setToolsFor]=useState<string>()
+  const canUseTools=!onDevice&&hasTools&&model!=='solum-local', tools=canUseTools&&toolsFor===toolTerms
+  // Other tools need another yes, also when these come back.
+  useEffect(()=>setToolsFor(undefined),[mine.grant])
   const forbid=()=>{ setWebFor(undefined);setToolsFor(undefined) }
   useEffect(forbid,[api,model,onDevice])
-  useEffect(()=>{
-    if(!visible) return
-    let here=true
-    api.mcpServers().then(({servers})=>{ if(here) setHasTools(servers.some(server=>server.enabled&&server.tools.some(({mode})=>mode!=='off'))) },()=>{ if(here) setHasTools(false) })
-    return ()=>{ here=false }
-  },[api,visible])
   /** The call that waits, and what ends the waiting. */
   const [asking,setAsking]=useState<{call:ToolCall; decide:(approved?:boolean)=>void}>()
   const waitingCall=useRef(asking);waitingCall.current=asking
@@ -90,7 +86,7 @@ export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,i
     setDraft('')
     setFiles([])
     try {
-      let result=await api.chat(message,picked||undefined,files.map(f=>f.id),onDevice,conversation?.id,...(web||tools?[web?model:undefined,...(tools?[model]:[])]:[]))
+      let result=await api.chat(message,picked||undefined,files.map(f=>f.id),onDevice,conversation?.id,...(web||tools?[web?model:undefined,...(tools?[model,mine.grant]:[])]:[]))
       while(result.waiting) {
         const call=result.waiting
         const approved=await new Promise<boolean|undefined>(decide=>setAsking({call,decide}))
@@ -111,6 +107,7 @@ export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,i
       setDraft(text)
       setFiles(files)
       setError(errorMessage(e))
+      if(tools) mine.look()
     } finally {setBusy(false)}
   }
   /** What the user has typed or attached stays, here and in open. */
@@ -210,13 +207,13 @@ export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,i
             <ModelPicker models={data.models} label={t('Chat model')} picked={picked} defaultModel={defaultModel} disabled={busy||!!opening} onChange={selectModel}/>
             <OnDeviceSwitch checked={onDevice} disabled={busy||!!opening} onChange={setOnDevice}/>
             <label className="flex items-center gap-2 text-xs" title={canSearch?undefined:t('Only Claude and Codex can search the web here.')}><input type="checkbox" checked={web} disabled={busy||!!opening||!canSearch} onChange={e=>setWebFor(e.target.checked?model:undefined)}/>{t('Look it up on the web')}</label>
-            <label className="flex items-center gap-2 text-xs" title={hasTools?undefined:t('Add an MCP server under Connections and switch a tool on first.')}><input type="checkbox" checked={tools} disabled={busy||!!opening||!canUseTools} onChange={e=>setToolsFor(e.target.checked?model:undefined)}/>{t('Use my tools')}</label>
+            <label className="flex items-center gap-2 text-xs" title={hasTools?undefined:t('Add an MCP server under Connections and switch a tool on first.')}><input type="checkbox" checked={tools} disabled={busy||!!opening||!canUseTools} onChange={e=>setToolsFor(e.target.checked?toolTerms:undefined)}/>{t('Use my tools')}</label>
             <button className="send" disabled={locked||!draft.trim()} aria-label={t('Send message')}><ArrowUp/></button>
           </div>
         </form>
         {!empty&&<p className="muted text-xs mt-2">{t(alone?'Solum Local looks only at your message, not at the chat before it.':withheld?'Earlier messages of this chat go along with yours, except the ones that you kept on this computer.':'Earlier messages of this chat go along with yours.')}</p>}
         {web&&<p className="muted text-xs mt-2">{t('{model} searches the web with what you write in this chat. Your notes, files and earlier answers are not part of the search.',{model:data.models.find(o=>o.id===model)?.name??model})}</p>}
-        {tools&&<p className="muted text-xs mt-2">{t('{model} chooses tools from what you write in this chat. Your notes, files and earlier answers are not part of it, but what a tool answers is.',{model:data.models.find(o=>o.id===model)?.name??model})}</p>}
+        {tools&&<p className="muted text-xs mt-2">{t('{model} chooses tools from what you write in this chat. Your notes, files and earlier answers are not part of it, but what a tool answers is.',{model:data.models.find(o=>o.id===model)?.name??model})} <span className="break-words">{mine.names.join(' · ')}</span></p>}
         {(error||uploads.error)&&<p role="alert">{error||uploads.error}</p>}
         {empty&&<div className="prompts">
           {prompts.map(({icon:Icon,label,message})=><button key={label} disabled={locked} title={t(message)} onClick={()=>send(t(message))}><Icon/>{t(label)}</button>)}

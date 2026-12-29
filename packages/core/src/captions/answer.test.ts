@@ -77,6 +77,26 @@ it("gives tools only the lines that may go out, and nothing after other words ar
   expect(() => saidForTools(db, { lines: ["The heron"] })).toThrow("nothing was sent");
 });
 
+it("sends nothing when other words are excluded while it looks for sources", async () => {
+  const exclude = (...words: string[]) => updateSettings(db, { privacy: { excludeNotificationKeywords: words } });
+  const steps = [{ server: "Mail", tool: "find", input: {}, outcome: "answered" as const, text: "The kiln" }], tools = { steps, findings: () => "The kiln is hot" };
+  const page = { path: "a.md", layer: "ltm" as const, title: "Glaze", line: 1, excerpt: "Blue glaze", score: 1, system: "memory-forest" as const };
+  // Of what was said, and of what a tool has answered.
+  for (const word of ["bluebird", "kiln"]) {
+    exclude("verification code");
+    const memory = async () => { exclude("verification code", word); return [page]; };
+    await expect(answerTurn(db, { lines: ["About the bluebird"], modelId: "claude", records: true }, { memory, tools })).rejects.toThrow("have changed meanwhile");
+    expect(asked()).toBeUndefined();
+  }
+  // It was no failure of the model.
+  expect(new UsageLog(db).list().map(({ status }) => status)).toEqual(["stopped", "stopped"]);
+  // What was found here is looked at after that, so it only stays out.
+  exclude("verification code");
+  const memory = async () => { exclude("verification code", "glaze"); return [page]; };
+  expect(await answerTurn(db, { lines: ["About the bluebird"], modelId: "claude", records: true }, { memory, tools })).toMatchObject({ answer: "On Friday.", leftOut: 1 });
+  expect([asked()!.includes("bluebird"), /glaze/i.test(asked()!)]).toEqual([true, false]);
+});
+
 it("asks nobody for what it cannot or may not do", async () => {
   const ask = (more: object) => answerTurn(db, { lines: ["a"], modelId: "claude", ...more });
   await expect(ask({ modelId: "solum-local" })).rejects.toThrow("Solum Local cannot answer this.");

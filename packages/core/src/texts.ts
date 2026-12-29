@@ -284,6 +284,7 @@ export const ERROR_TEXTS = [
   "No tool is switched on. Choose some under Connections.",
   "No tool that changes nothing is switched on. Choose one under Connections.",
   "The words that you exclude have changed meanwhile, so nothing more was sent. Ask again.",
+  "Your tools have changed since you let a model use them here, so nothing was sent. Look at them and allow it again.",
   "Stale question: this call does not wait for an answer any more.",
   "The tool {tool} was switched off or has changed meanwhile, so it was not used.",
   "The server says something else about the tool {tool} than when you allowed it, so it was not used. Look at it again under Connections.",
