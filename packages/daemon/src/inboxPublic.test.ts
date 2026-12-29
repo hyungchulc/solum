@@ -495,6 +495,52 @@ describe("a public address with Tailscale Funnel", () => {
     for (const pid of holders()) process.kill(Number(pid), "SIGKILL");
   }, 30_000);
 
+  it.skipIf(process.platform === "win32")("does not end while the program that keeps the port has not said yet that it has it", async () => {
+    await open(); await ok("PATCH", "", { url: OWN }); expect(ctx.inboxServer.mustStay).toBe(false);
+    // One that starts and never answers. It is given up after five seconds, and solumd would be gone after three.
+    const mute = path.join(dir, "mute"), { execPath } = process; writeFileSync(mute, "#!/bin/sh\nexec /bin/sleep 60\n"); await chmod(mute, 0o755);
+    let closing!: Promise<void>; const seen: boolean[] = [];
+    try {
+      process.execPath = mute; process.kill(Number(holders()[0]), "SIGKILL"); await vi.waitFor(() => expect(holders()).toEqual([]));
+      closing = ctx.inboxServer.close(); const over = soon(4_000);
+      while (!over()) { seen.push(ctx.inboxServer.mustStay); await new Promise((resolve) => setTimeout(resolve, 50)); }
+      expect([...new Set(seen)]).toEqual([true]); expect(await knock(port)).toBe(401);
+    } finally { process.execPath = execPath; }
+    const watched = grab(soon(7_000)); await closing; expect(ctx.inboxServer.mustStay).toBe(false); expect(await watched).toEqual(["EADDRINUSE"]); expect(await knock(port)).toBe(401);
+    for (const pid of holders()) process.kill(Number(pid), "SIGKILL");
+  }, 40_000);
+
+  it.skipIf(process.platform === "win32")("asks the program that keeps the port whether it is there before solumd ends", async () => {
+    await open(); await ok("PATCH", "", { url: OWN }); const [first] = holders();
+    // solumd has not heard of that yet when it closes.
+    process.kill(Number(first), "SIGKILL"); const watched = grab(soon(3_000)); await ctx.inboxServer.close();
+    expect(await watched).toEqual(["EADDRINUSE"]); expect(await knock(port)).toBe(401); expect(holders()).toHaveLength(1); expect(holders()).not.toEqual([first]);
+    for (const pid of holders()) process.kill(Number(pid), "SIGKILL");
+  });
+
+  it.skipIf(process.platform === "win32")("has the port kept for an address that is saved while the inbox is closed", async () => {
+    await ok("PATCH", "", { port }); const { token } = ctx.inbox.add("other", "Mine");
+    await withoutKeepers(async () => {
+      expect((await app("PATCH", "", { url: OWN })).status).toBe(400);
+      expect(ctx.inboxServer.status()).toMatchObject({ enabled: false, open: false, url: "" }); expect(await knock(port)).toBeUndefined();
+    });
+    await ok("PATCH", "", { url: OWN }); expect(ctx.inboxServer.status()).toMatchObject({ enabled: false, open: false, url: OWN, held: port });
+    expect(ctx.inbox.keptPorts()).toHaveLength(1); expect(holders()).toHaveLength(1); expect(await knock(port, token)).toBe(401);
+    // The same one goes on when the inbox is opened and closed.
+    const kept = holders(); await open(); expect(await knock(port, token)).toBe(200); await ok("PATCH", "", { enabled: false }); expect(await knock(port, token)).toBe(401); expect(holders()).toEqual(kept);
+    const watched = grab(soon()); await ctx.inboxServer.close(); expect(await watched).toEqual(["EADDRINUSE"]); expect(await knock(port, token)).toBe(401);
+    for (const pid of holders()) process.kill(Number(pid), "SIGKILL");
+  });
+
+  it.skipIf(process.platform === "win32")("has it kept from the start when such an address was saved before, and gives it back with the address", async () => {
+    ctx.inbox.setDoor({ enabled: false, port, url: OWN }); await ctx.inboxServer.start();
+    expect(ctx.inboxServer.status()).toMatchObject({ open: false, held: port }); expect(ctx.inbox.keptPorts()).toHaveLength(1); expect(await knock(port)).toBe(401);
+    await ok("PATCH", "", { url: "" }); expect(await knock(port)).toBeUndefined(); expect(ctx.inbox.keptPorts()).toEqual([]);
+    const other = net.createServer(); await vi.waitFor(() => new Promise<void>((resolve, reject) => other.once("error", reject).listen(port, "127.0.0.1", resolve)));
+    try { const refused = await app("PATCH", "", { url: OWN }); expect(refused).toMatchObject({ status: 400, data: { text: { key: "Another program uses port {port}. Choose another one." } } }); expect(ctx.inboxServer.status().url).toBe(""); }
+    finally { await new Promise((resolve) => other.close(resolve)); }
+  });
+
   it.skipIf(process.platform === "win32")("takes an address away also when another program has the port", async () => {
     const other = net.createServer((socket) => socket.destroy()); await new Promise<void>((resolve) => other.listen(port, "127.0.0.1", resolve));
     try {

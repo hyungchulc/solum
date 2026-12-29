@@ -100,7 +100,7 @@ const known = (socket, what) => {
     watch();
   });
   socket.write("ok\\n");
-  lines(socket, (line) => { if (line === "free") process.exit(0); if (line.startsWith("asks ")) asks = line === "asks true"; });
+  lines(socket, (line) => { if (line === "free") process.exit(0); if (line === "still") socket.write("holds\\n"); if (line.startsWith("asks ")) asks = line === "asks true"; });
   socket.resume();
 };
 const shake = (socket) => {
@@ -132,6 +132,7 @@ const serve = () => {
 };
 process.on("message", (message, handle) => {
   if (message === "free") process.exit(0);
+  if (message === "still") { if (held) process.send("holds"); return; }
   ({ asks } = message);
   if (!handle) return;
   held = handle; ({ programs, secret } = message); process.send("holds");
@@ -237,6 +238,25 @@ export class PortKeeper {
   }
 
   get lives(): boolean { return !this.over; }
+
+  /**
+   * Whether it still has the port at this moment. One that somebody has just ended can look alive for a while, because the news of that is
+   * on its way. After a no it counts as gone.
+   */
+  async confirm(ms = 2_000): Promise<boolean> {
+    if (this.over || !await this.ready) return false;
+    const { owner, child } = this;
+    const said = owner ? (owner.write("still\n"), (await lineFrom(owner, ms)) === "holds") : await new Promise<boolean>((resolve) => {
+      const done = (holds: boolean) => { clearTimeout(timer); child!.off("message", yes).off("exit", no); resolve(holds); }, yes = () => done(true), no = () => done(false);
+      const timer = setTimeout(no, ms);
+      child!.on("message", yes).on("exit", no);
+      if (child!.connected) child!.send("still", (error) => { if (error) no(); }); else no();
+    });
+    if (!owner?.destroyed) owner?.resume();
+    if (said && !this.over) return true;
+    this.over = true; owner?.destroy(); child?.kill("SIGKILL");
+    return false;
+  }
 
   /** Whether Tailscale can say when nothing leads there any more. */
   mind(asks: boolean) {
