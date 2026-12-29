@@ -42,10 +42,32 @@ const text = (value: unknown): string | null =>
 const integer = (value: unknown, minimum: number): number | null =>
   typeof value === "number" && Number.isSafeInteger(value) && value >= minimum ? value : null;
 
+/** A missing or explicitly empty upstream field is the local-model case.
+ * Nonempty remote_model alone is enough to make local placement uncertain. */
+function upstreamField(tag: Json, key: string): string | null {
+  if (!Object.hasOwn(tag, key) || tag[key] === "") return "";
+  const value = tag[key];
+  return typeof value === "string" && value.length > 0 && !/[\s\x00-\x1f\x7f]/u.test(value) ? value : null;
+}
+
 function tagLocation(tag: Json, server: OllamaServerLocation): OllamaModelLocation {
-  const remote = tag.remote_host;
-  if (!Object.hasOwn(tag, "remote_host") || remote === "") return server;
-  return typeof remote === "string" && remote.trim() ? "ollama-cloud" : "unknown";
+  const host = upstreamField(tag, "remote_host"), model = upstreamField(tag, "remote_model");
+  if (host === null || model === null) return "unknown";
+  if (!host && !model) return server;
+  // remote_host describes an upstream, not necessarily Ollama Cloud. Only
+  // positively identify the supported HTTPS origin, with no userinfo/path.
+  if (/^https:\/\/ollama\.com(?::443)?\/?$/i.test(host)) return "ollama-cloud";
+  return "unknown";
+}
+
+/** Prefer neither conflicting nor malformed identities. Older servers can
+ * omit one of the two keys, but when both occur they must name the same tag. */
+function tagName(tag: Json): string | null {
+  const name = Object.hasOwn(tag, "name") ? text(tag.name) : undefined;
+  const model = Object.hasOwn(tag, "model") ? text(tag.model) : undefined;
+  if (name === null || model === null || (name && model && name !== model)) return null;
+  const identity = name ?? model;
+  return identity && !/[\s\x00-\x1f\x7f]/u.test(identity) ? identity : null;
 }
 
 /**
@@ -56,15 +78,17 @@ function tagLocation(tag: Json, server: OllamaServerLocation): OllamaModelLocati
  * this function does not infer that from model names or perform DNS/network I/O.
  */
 export function parseOllamaTags(value: unknown, server: OllamaServerLocation): OllamaInventory | null {
-  const rows = object(value)?.models;
+  const envelope = object(value);
+  if (!envelope || Object.hasOwn(envelope, "error")) return null;
+  const rows = envelope.models;
   if (!Array.isArray(rows)) return null;
   const models: OllamaInventoryModel[] = [], names = new Set<string>();
   let localListedSizeBytes: number | null = server === "this-computer" ? 0 : null;
   for (const entry of rows) {
     const tag = object(entry);
     if (!tag) return null;
-    const name = text(tag.name) ?? text(tag.model);
-    if (!name || name !== name.trim() || names.has(name)) return null;
+    const name = tagName(tag);
+    if (!name || names.has(name)) return null;
     names.add(name);
     const details = object(tag.details);
     const location = tagLocation(tag, server);
@@ -89,7 +113,8 @@ export function parseOllamaTags(value: unknown, server: OllamaServerLocation): O
  * data remains unknown; never infer capabilities from model names.
  */
 export function enrichOllamaModel(model: OllamaInventoryModel, value: unknown): OllamaInventoryModel {
-  const show = object(value);
+  const envelope = object(value);
+  const show = envelope && !Object.hasOwn(envelope, "error") ? envelope : undefined;
   const details = object(show?.details), info = object(show?.model_info);
   const arch = text(info?.["general.architecture"]);
   // Ollama exposes architecture-specific context length among many fields.

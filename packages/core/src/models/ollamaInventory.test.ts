@@ -30,9 +30,38 @@ describe("read-only Ollama tags metadata", () => {
     expect(list.localListedSizeBytes).toBeNull();
   });
 
+  it("only identifies the official Ollama Cloud HTTPS origin and never assumes remote-model-only is local", () => {
+    for (const remote_host of ["https://ollama.com", "https://ollama.com:443/", "HTTPS://OLLAMA.COM"]) {
+      const list = parseOllamaTags({ models: [{ name: "m", remote_host, remote_model: "big:cloud", size: 10 }] }, "this-computer")!;
+      expect(list.models[0]!.location).toBe("ollama-cloud");
+      expect(list.localListedSizeBytes).toBe(0);
+    }
+    for (const fields of [
+      { remote_model: "big:cloud" },
+      { remote_host: "", remote_model: "big:cloud" },
+      { remote_host: "https://other.example" },
+      { remote_host: "not-a-host" },
+      { remote_host: "http://ollama.com" },
+      { remote_host: "https://ollama.com:444" },
+      { remote_host: "https://ollama.com.example" },
+      { remote_host: "https://other.example@ollama.com" },
+      { remote_host: "https://ollama.com/upstream" },
+      { remote_host: "https://ollama.com?q=x" },
+      { remote_host: "https://ollama.com#label" },
+      { remote_host: "https://ollama.com", remote_model: null },
+      { remote_host: "https://ollama.com", remote_model: "not a model" },
+      { remote_model: 42 },
+    ]) {
+      const list = parseOllamaTags({ models: [{ name: "local", size: 20 }, { name: "m", size: 10, ...fields }] }, "this-computer")!;
+      expect(list.models[1]!.location, JSON.stringify(fields)).toBe("unknown");
+      expect(list.localListedSizeBytes).toBeNull();
+    }
+    expect(parseOllamaTags({ models: [{ name: "m", size: 10, remote_host: "", remote_model: "" }] }, "this-computer")!.localListedSizeBytes).toBe(10);
+  });
+
   it("distinguishes an empty inventory from invalid or ambiguous responses", () => {
     expect(parseOllamaTags({ models: [] }, "this-computer")).toEqual({ models: [], localListedSizeBytes: 0 });
-    for (const value of [null, {}, { error: "stopped" }, { models: null }, { models: [null] }, { models: [{}] }, { models: [{ name: " " }] }, { models: [{ name: "m" }, { name: "m" }] }]) {
+    for (const value of [null, {}, { error: "stopped" }, { models: null }, { models: [null] }, { models: [{}] }, { models: [{ name: " " }] }, { models: [{ name: "m" }, { name: "m" }] }, { models: [], error: "stopped" }, { models: [{ name: "m", model: "n" }] }, { models: [{ name: null, model: "m" }] }, { models: [{ name: "m", model: 12 }] }, { models: [{ name: "m n" }] }]) {
       expect(parseOllamaTags(value, "this-computer")).toBeNull();
     }
   });
@@ -74,7 +103,7 @@ describe("read-only Ollama show metadata", () => {
   });
 
   it("keeps absent or malformed metadata unknown and retains valid tag details", () => {
-    for (const value of [undefined, null, { error: "not found" }, { details: { parameter_size: null, quantization_level: 5 }, model_info: { "general.architecture": "x", "x.context_length": -1 }, capabilities: ["", "vision"] }]) {
+    for (const value of [undefined, null, { error: "not found" }, { error: "not found", capabilities: ["tools"], details: { parameter_size: "2B" }, model_info: { "general.architecture": "x", "x.context_length": 8192 } }, { details: { parameter_size: null, quantization_level: 5 }, model_info: { "general.architecture": "x", "x.context_length": -1 }, capabilities: ["", "vision"] }]) {
       expect(enrichOllamaModel(model, value)).toEqual(model);
     }
     expect(enrichOllamaModel(model, { capabilities: [] }).capabilities).toEqual([]);
