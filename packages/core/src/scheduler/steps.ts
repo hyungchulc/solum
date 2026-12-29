@@ -418,7 +418,7 @@ function noteDate(note: MemoryExportEntry) {
   return note.path.match(/\d{4}-\d{2}-\d{2}/)?.[0] ?? note.updatedAt;
 }
 
-const untrusted: ProvenanceTag[] = ["web", "mail", "message", "notification", "ocr", "file", "tool_output", "agent_service"];
+const untrusted: ProvenanceTag[] = ["web", "mail", "contacts", "calendar", "drive", "docs", "sheets", "slides", "forms", "meet", "tasks", "message", "notification", "ocr", "file", "tool_output", "agent_service"];
 
 async function evaluate(hub: MemoryHub, answers: boolean): Promise<StepResult> {
   const entries = await hub.exportEntries();

@@ -22,6 +22,11 @@ import { AUDIO, Recordings } from "../meetings/recordings.js";
 import { withSummary, withTranscript } from "../meetings/transcript.js";
 import { MemoryHub } from "../memory/memoryHub.js";
 import { ForestReadGrants } from "../memory/forestGrants.js";
+import { ForestProposals } from "../memory/forestProposals.js";
+import { ConnectorStore } from "../connectors/connectorStore.js";
+import { PickedDriveFiles } from "../connectors/pickedDriveFiles.js";
+import { ConnectionGrants } from "../connectors/connectionGrants.js";
+import { CliPermissionStore } from "../models/cliPermissionStore.js";
 import { VectorIndex } from "../memory/vectors.js";
 import { Harness } from "../models/harness.js";
 import { ProjectProfileStore } from "../profiles/projectProfiles.js";
@@ -35,6 +40,8 @@ import { SchedulerEngine } from "../scheduler/scheduler.js";
 import { TaskDispatch } from "../scheduler/taskDispatch.js";
 import { installTaskLifecycleSchema } from "../scheduler/taskLifecycleSchema.js";
 import { TaskAdmissions } from "../scheduler/taskAdmission.js";
+import { TaskRoutingStore } from "../db/taskRoutingStore.js";
+import { WorkspaceLayoutStore } from "../settings/layoutStore.js";
 import { Extensions } from "../extensions/extensions.js";
 import { Skills } from "../extensions/skills.js";
 import { SkillSources } from "../extensions/skillSources.js";
@@ -77,6 +84,13 @@ const put = (path: string, content: string) => { mkdirSync(join(path, ".."), { r
 /** Makes every table that Solum has. */
 async function everything() {
   void new ForestReadGrants(db);
+  void new ForestProposals(db);
+  void new ConnectorStore(db);
+  void new PickedDriveFiles(db);
+  void new ConnectionGrants(db);
+  void new CliPermissionStore(db);
+  void new TaskRoutingStore(db);
+  void new WorkspaceLayoutStore(db);
   await new SchedulerEngine(db).init();
   new Notices(db, hub); new VectorIndex(db, async () => []); new NativeCaptureWriter(db, () => true); new CapturePictures(db);
   new AgentInbox(db); new Devices(db); new AppPlugins(db); new AnswerFeedbackStore(db); new LimitLog(db); new FolderSync(db); new TaskAdmissions(db); new TaskDispatch(db); installTaskLifecycleSchema(db); new Calendars(db, () => DEFAULT_EXCLUSION_RULES); Team.setUp(db, hub);

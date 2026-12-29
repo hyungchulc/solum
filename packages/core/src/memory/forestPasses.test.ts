@@ -58,7 +58,7 @@ afterEach(() => { db.close(); vi.unstubAllEnvs(); rmSync(dir, { recursive: true,
 
 const leftovers = () => (existsSync(join(dir, "workspace/forest")) ? readdirSync(join(dir, "workspace/forest")) : []);
 
-describe.skipIf(!python)("a pass that goes well", { timeout: 20_000 }, () => {
+describe.skipIf(!python)("a pass that goes well", () => {
   it.each(["claude", "codex"])("works on a copy with the tools of Solum alone, and puts the pages in place at the end, with %s", async (model) => {
     const before = everything();
     act(`await use("read", { path: "04 stm/kiln.md" }); await use("forest", { args: ["forest", "search", "kiln", "--root", "studio-forest", "--as=x"] });
@@ -165,7 +165,7 @@ describe.skipIf(!python)("the tools", () => {
   });
 });
 
-describe.skipIf(!python)("a model that does what it should not", { timeout: 20_000 }, () => {
+describe.skipIf(!python)("a model that does what it should not", () => {
   /** The forest and everything beside it is byte for byte as before. */
   async function unchanged(work: () => Promise<unknown>) {
     page("../beside.txt", "mine");
@@ -405,7 +405,7 @@ describe.skipIf(!python)("the yes and the budget", () => {
   });
 });
 
-describe.skipIf(!python)("next to others in the same forest", { timeout: 20_000 }, () => {
+describe.skipIf(!python)("next to others in the same forest", () => {
   const during = (script: string) => act(`await write("04 stm/kiln.md", "# Kiln\\n\\nIt is red.\\n"); ${script} end("ok");`);
 
   it("stops when somebody has changed, added or removed a page meanwhile, and their work stays", async () => {
@@ -496,7 +496,7 @@ describe.skipIf(!python)("a stop in the middle", () => {
     expect(passes.giveUp()).toBeUndefined();
     expect(await passes.recover()).toEqual({ left: ["04 stm/bowl.md"], kept: [] }); expect(passes.kept).toBeUndefined();
     expect([readFileSync(file("04 stm/bowl.md"), "utf8"), readFileSync(file("04 stm/kiln.md"), "utf8")]).toEqual(["MINE", "# Kiln\n\nIt is blue.\n"]);
-  }, 30_000);
+  });
 
   it("gives up on a forest that is gone, and keeps what would have gone back", async () => {
     cpSync(root, join(dir, "copy"), { recursive: true }); writeFileSync(join(dir, "copy/04 stm/kiln.md"), "NEW KILN\n");
@@ -506,7 +506,7 @@ describe.skipIf(!python)("a stop in the middle", () => {
     const folder = passes.giveUp()!;
     expect([passes.unfinished, readFileSync(join(folder, "before/0"), "utf8")]).toEqual([undefined, "# Kiln\n\nIt is blue.\n"]);
     expect([folder.startsWith(passes.kept!), passes.kept]).toEqual([true, join(dir, "workspace/forest/kept")]);
-  }, 30_000);
+  });
 
   it("keeps what an editor writes into the old file while the new one is put in place", async () => {
     cpSync(root, join(dir, "copy"), { recursive: true }); writeFileSync(join(dir, "copy/04 stm/kiln.md"), "NEW KILN\n");

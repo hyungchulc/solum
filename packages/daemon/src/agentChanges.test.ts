@@ -8,6 +8,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { AGENT_ASK_LIMITS, type AgentAsk, beginRun, createBackup, endRun, getSettings, type NoticeList, type UnclearAsk, updateSettings, openMcp, type PermissionList, type PermissionLogEntry, prepareRestore } from "@solum/core";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
 import { answerAsk, callerName, changeFor } from "./agentChanges.js";
+import { forestGrantsOf } from "./forestGrants.js";
 
 let dir: string, ctx: SolumContext, server: http.Server, programs: ChildProcess[];
 const workspace = () => join(dir, "workspace");
@@ -255,7 +256,8 @@ it("knows a client of 2026-07-28 by the name in its request, and never asks twic
   const session = await openMcp({ url: new URL(`http://127.0.0.1:${ctx.port}/mcp`) }, AbortSignal.timeout(15_000));
   try { await session.call("db_create_record", note("Modern", "a name in the arguments")); } finally { session.close(); }
   expect(await asks()).toMatchObject([{ agent: "solum", change: { record: { title: "Modern" } } }]);
-  expect((await tool("memory_propose_write", { path: "02-ltm/a.md", layer: "ltm", content: "x" })).structuredContent.proposal.status).toBe("pending");
+  forestGrantsOf(ctx.db).grant("solum", { scope: { kind: "all" }, mode: "propose", agentName: "solum" });
+  expect((await tool("memory_propose_write", { path: "02-ltm/a.md", layer: "ltm", content: "x", agent: "solum" })).structuredContent.proposal.status).toBe("pending");
   expect(await asks()).toHaveLength(1);
   expect([undefined, null, "x", { name: 1 }, { name: " \n\u200b" }, { name: ` a\u0000b\n c ` }, { name: "x".repeat(300) }].map(callerName)).toEqual([undefined, undefined, undefined, undefined, undefined, "ab c", "x".repeat(100)]);
 });

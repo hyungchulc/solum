@@ -12,9 +12,11 @@ export * from "./workspaceFilesystem.js";
 export * from "./recordLinks.js";
 export { workspaceKey } from "./workspaceKey.js";
 export * from "./recordViews.js";
+export * from "./taskRoutingStore.js";
 export * from "./savedViews.js";
 export * from "./conversations.js";
 export * from "./taskRouting.js";
+export * from "./taskRoutingEnvironment.js";
 
 export * from "./homeConversationSchema.js";
 export type { HomeConversationState,HomeDraft,HomeActive } from "./homeConversationState.js";

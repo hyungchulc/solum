@@ -100,6 +100,14 @@ it('says what private mode has taken out of a request, by kind and number', asyn
   view(); await waitFor(() => expect(items()).toHaveLength(2)); expect(items()[0]!.textContent).toContain('Taken out by private mode (3): names 2 · email addresses 1')
 })
 
+it('shows a sent annotation crop by its numbers only, where it went and what it was for', async () => {
+  vi.mocked(api.sent).mockResolvedValue(page([entry('8', { usedFor: 'annotation', name: 'claude-sonnet-4.5', place: { at: 'provider', name: 'Anthropic' }, parts: [{ kind: 'crop', includesImage: true, regionAreaRatio: 0.0156, destination: 'cloud' }], tokens: undefined, reason: undefined })]))
+  view(); await waitFor(() => expect(items()).toHaveLength(1))
+  const [crop] = items().map(({ textContent }) => textContent)
+  for (const text of ['Capture of the screen', 'claude-sonnet-4.5', 'Left this computer: to Anthropic and its provider', '1,234 characters', 'Answered']) expect(crop).toContain(text)
+  expect(crop).not.toContain('Capture of the screen (1)')
+})
+
 it('shows in the settings what private mode would send, without switching anything on', async () => {
   const settings = structuredClone(DEFAULT_SOLUM_SETTINGS), patch = vi.spyOn(api, 'updateSettings').mockImplementation(async change => ({ settings: { ...settings, privacy: { ...settings.privacy, ...change.privacy } } }))
   const tried = vi.spyOn(api, 'tryPrivateMode').mockResolvedValue({ text: 'Ask [PERSON_1]', counts: { person: 1 } })

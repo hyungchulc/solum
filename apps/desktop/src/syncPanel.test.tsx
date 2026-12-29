@@ -31,7 +31,19 @@ const status = (sync: SyncStatus) => () => [200, { sync }] as [number, unknown]
 const FIND = { timeout: 5_000 }
 const button = (name: string | RegExp) => screen.getByRole<HTMLButtonElement>('button', { name })
 const type = (label: string | RegExp, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } })
-const show = async (sync: SyncStatus) => { answers['GET sync'] = status(sync); render(<WorkspaceApi value={apiOf('key')}><SyncPanel changed={changed}/></WorkspaceApi>); await screen.findByText(/Solum encrypts everything there/, undefined, FIND); if (!sync.on && sync.dir) await waitFor(() => expect((screen.getByLabelText('Sync folder') as HTMLInputElement).value).toBe(sync.dir), FIND) }
+/** Renders the panel with `sync` loaded, and waits until the loaded status has filled the form fields. */
+const show = async (sync: SyncStatus) => {
+  answers['GET sync'] = status(sync); render(<WorkspaceApi value={apiOf('key')}><SyncPanel changed={changed}/></WorkspaceApi>)
+  await screen.findByText(/Solum encrypts everything there/, undefined, FIND)
+  // The folder and name fields are filled from the loaded status by an effect one commit after the text
+  // shows. Waiting for the text alone can resolve before that effect runs, and what is typed before it is
+  // cleared back to the status' own (empty for `off`), which leaves `Go on` disabled. The name field
+  // holds the seeded name until it is edited, so it proves the effect has run even when `sync.dir` is ''.
+  if (!sync.on) await waitFor(() => {
+    expect((screen.getByLabelText('Sync folder') as HTMLInputElement).value).toBe(sync.dir)
+    expect((screen.getByLabelText('What the other devices call this one') as HTMLInputElement).value).toBe(sync.name || sync.suggestedName)
+  }, FIND)
+}
 
 it('says what does not come along, and asks for a passphrase twice before it begins a folder', async () => {
   await show(off)

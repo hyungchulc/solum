@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { getSettings, McpServers, PermissionStore, type Permission, type PermissionList, type PermissionLogEntry, type TakenBack } from "@solum/core";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
+import { forestGrantsOf } from "./forestGrants.js";
 
 let dir: string, ctx: SolumContext, server: http.Server;
 async function start() {
@@ -385,7 +386,8 @@ it("does not take back a tool that was allowed again under a new description, wh
 
 it("tells an agent that something was done although the log could not take it", async () => {
   const errors = vi.spyOn(console, "error").mockImplementation(() => {});
-  await list(); ctx.db.sqlite.exec("CREATE TRIGGER full BEFORE INSERT ON permission_audit BEGIN SELECT RAISE(ABORT, 'The disk is full'); END");
-  const { data } = await call("POST", "/mcp", { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "memory_propose_write", arguments: { path: "02-ltm/once.md", layer: "ltm", content: "Once" } } });
+  await list(); forestGrantsOf(ctx.db).grant("pickle", { scope: { kind: "all" }, mode: "propose", agentName: "pickle" });
+  ctx.db.sqlite.exec("CREATE TRIGGER full BEFORE INSERT ON permission_audit BEGIN SELECT RAISE(ABORT, 'The disk is full'); END");
+  const { data } = await call("POST", "/mcp", { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "memory_propose_write", arguments: { path: "02-ltm/once.md", layer: "ltm", content: "Once", agent: "pickle" } } });
   expect(data.result.isError).toBe(false); expect(errors).toHaveBeenCalledWith(expect.stringContaining("The disk is full")); errors.mockRestore();
 });

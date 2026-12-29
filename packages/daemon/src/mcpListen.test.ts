@@ -7,11 +7,12 @@ import { createInterface } from "node:readline";
 import { openMcp, updateSettings } from "@solum/core";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
+import { forestGrantsOf } from "./forestGrants.js";
 import { handleMcpRequest } from "./mcp.js";
 import { httpOut, LISTEN_LIMITS, type McpOut } from "./mcpListen.js";
 
 const META = "io.modelcontextprotocol/", ID = META + "subscriptionId", VERSION = "2026-07-28";
-const _meta = { [META + "protocolVersion"]: VERSION, [META + "clientCapabilities"]: {} };
+const _meta = { [META + "protocolVersion"]: VERSION, [META + "clientCapabilities"]: {}, [META + "clientInfo"]: { name: "t", version: "1" } };
 const PAGE = "02-ltm/heron.md", SECRET = "The heron eats at noon";
 const limits = { ...LISTEN_LIMITS };
 type Message = { id?: unknown; method?: string; params?: Record<string, any>; result?: any; error?: { code: number; message: string } };
@@ -25,6 +26,7 @@ beforeEach(async () => {
   LISTEN_LIMITS.lookMs = 40;
   workspaceDir = await mkdtemp(path.join(os.tmpdir(), "solum-listen-"));
   ctx = await createSolumContext({ workspaceDir, port: 0 });
+  forestGrantsOf(ctx.db).grant("t", { scope: { kind: "all" }, agentName: "t" });
   server = createSolumServer(ctx);
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   await put(PAGE, "# Heron\n");
@@ -57,8 +59,9 @@ function post(method: string, params: object = {}, { id = 1 as unknown, headers 
 }
 
 /** Opens a stream over HTTP. `next` waits for a message, and gives undefined at the end of the stream. */
-async function listen(notifications: object, options: { id?: unknown; port?: number } = {}) {
-  const stop = new AbortController(), res = await post("subscriptions/listen", { notifications }, { ...options, signal: stop.signal });
+async function listen(notifications: object, options: { id?: unknown; port?: number; agent?: string } = {}) {
+  const meta = options.agent === undefined ? _meta : { ..._meta, [META + "clientInfo"]: { name: options.agent, version: "1" } };
+  const stop = new AbortController(), res = await post("subscriptions/listen", { _meta: meta, notifications }, { ...options, signal: stop.signal });
   closers.push(() => stop.abort());
   if (!res.headers.get("content-type")?.includes("event-stream")) return { res, answer: await res.json() as Message, next: async () => undefined, close: () => {}, raw: () => "" };
   const reader = res.body!.getReader(), decoder = new TextDecoder();
@@ -102,7 +105,7 @@ it("tells which page has changed, and never what is in it", async () => {
   await rm(file(PAGE));
   expect([await stream.next(), await stream.next()]).toEqual([{ ...listChanged, params: { _meta: { [ID]: "s" } } }, updated(uri(), "s")]);
   expect(stream.raw()).not.toContain("heron eats");
-  expect(ctx.db.sqlite.prepare("SELECT event, capability, target FROM permission_audit WHERE event = 'used'").all().map((row) => JSON.stringify(row)).filter((row) => row.includes("subscriptions/listen"))).toHaveLength(1);
+  expect(ctx.db.sqlite.prepare("SELECT event, capability, target FROM permission_audit WHERE event = 'used' AND capability IS NULL").all().map((row) => JSON.stringify(row)).filter((row) => row.includes("subscriptions/listen"))).toHaveLength(1);
 });
 
 it("says nothing about a proposal, a page that was only touched, or one that nobody asked about", async () => {
@@ -111,7 +114,8 @@ it("says nothing about a proposal, a page that was only touched, or one that nob
   const other = await createSolumContext({ workspaceDir, port: 0 });
   try {
     const text = await readFile(file(PAGE), "utf8");
-    const asked = await handleMcpRequest({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "memory_propose_write", arguments: { path: PAGE, layer: "ltm", content: SECRET } } }, other, "stdio");
+    forestGrantsOf(other.db).grant("pickle", { scope: { kind: "all" }, mode: "propose", agentName: "pickle" });
+    const asked = await handleMcpRequest({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "memory_propose_write", arguments: { path: PAGE, layer: "ltm", content: SECRET, agent: "pickle" } } }, other, "stdio");
     expect(asked).toMatchObject({ result: { isError: false } });
     await put(PAGE, text);
     await put("02-ltm/quiet.md", "# Quiet\n");
@@ -292,6 +296,7 @@ it("does not begin a request whose client has gone, unless it is an older one", 
 });
 
 it("is heard by Solum's own client over HTTP", async () => {
+  forestGrantsOf(ctx.db).grant("solum", { scope: { kind: "all" }, agentName: "solum" });
   const session = await openMcp({ url: new URL(`http://127.0.0.1:${ctx.port}/mcp`) }, AbortSignal.timeout(15_000));
   try {
     expect(session.capabilities).toMatchObject({ resources: { subscribe: true, listChanged: true }, tools: { listChanged: false } });
@@ -302,6 +307,55 @@ it("is heard by Solum's own client over HTTP", async () => {
     expect((await session.readResource(told!.params!.uri))[0]!.text).toContain(SECRET);
   } finally { session.close(); }
 });
+
+const grantPickle = async (scope: object) => expect((await fetch(`http://127.0.0.1:${ctx.port}/api/forest-grants/pickle`, {
+  method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ scope, agentName: "pickle" }),
+})).status).toBe(200);
+const forestPrompts = async () => ((await (await fetch(`http://127.0.0.1:${ctx.port}/api/forest-grants`)).json()) as { prompts: { agentId: string; agentName?: string; state: string }[] }).prompts;
+
+it("asks the user once for an agent without a Memory Forest grant, and listens only within the grant", async () => {
+  await put("01-xltm/other.md", "# Other\n");
+  const refused = await listen({ resourcesListChanged: true, resourceSubscriptions: [uri()] }, { id: "p", agent: "pickle" });
+  expect(refused.answer?.error).toMatchObject({ code: -32001, message: expect.stringContaining("no Memory Forest read permission") });
+  expect(await forestPrompts()).toMatchObject([{ agentId: "pickle", agentName: "pickle", state: "asked" }]);
+  // Asked once, not again by a second try.
+  expect((await listen({ resourceSubscriptions: [uri()] }, { id: "p", agent: "pickle" })).answer?.error).toMatchObject({ code: -32001, message: expect.stringContaining("waits for the user's yes") });
+  expect(await forestPrompts()).toHaveLength(1);
+
+  await grantPickle({ kind: "folders", folders: ["02-ltm"] });
+  const stream = await listen({ resourcesListChanged: true, resourceSubscriptions: [uri(), uri("01-xltm/other.md"), uri("05-daily/2026-12-30.md")] }, { id: "p", agent: "pickle" });
+  expect(stream.res.status).toBe(200);
+  expect(await stream.next()).toEqual(acknowledged({ resourcesListChanged: true, resourceSubscriptions: [uri()] }, "p"));
+  // A change outside the granted folder tells nothing: neither an update nor a list change.
+  await put("01-xltm/other.md", "# Other\n\nchanged outside\n");
+  await later(300);
+  expect(stream.raw().match(/data:/g)).toHaveLength(1);
+  // A page inside the folder is told.
+  await put(PAGE, "# Heron\n\nchanged inside\n");
+  expect(await stream.next()).toEqual(updated(uri(), "p"));
+  // Revoking the grant ends the stream at once.
+  await fetch(`http://127.0.0.1:${ctx.port}/api/forest-grants/pickle/revoke`, { method: "POST" });
+  await expectEnd(stream, "revoked", "p");
+  expect((await listen({ resourceSubscriptions: [uri()] }, { id: "q", agent: "pickle" })).answer?.error).toMatchObject({ code: -32001, message: expect.stringContaining("revoked") });
+}, 20_000);
+
+it("keeps a tags-scope listener to the tagged pages, without list changes, and ends it when the scope changes", async () => {
+  await put("02-ltm/tagged.md", "---\ntags: [solum]\n---\n# Tagged\n");
+  await put("02-ltm/plain.md", "# Plain\n");
+  await grantPickle({ kind: "tags", tags: ["solum"] });
+  const taggedUri = uri("02-ltm/tagged.md");
+  const stream = await listen({ resourcesListChanged: true, resourceSubscriptions: [taggedUri, uri("02-ltm/plain.md")] }, { id: "s", agent: "pickle" });
+  // A tags scope hears no list changes (that would need every page read on each look); only the tagged page is acknowledged.
+  expect(await stream.next()).toEqual(acknowledged({ resourceSubscriptions: [taggedUri] }, "s"));
+  await put("02-ltm/plain.md", "# Plain\n\nchanged\n");
+  await later(300);
+  expect(stream.raw().match(/data:/g)).toHaveLength(1);
+  await put("02-ltm/tagged.md", "---\ntags: [solum]\n---\n# Tagged\n\nchanged\n");
+  expect(await stream.next()).toEqual(updated(taggedUri, "s"));
+  // Another scope closes what was opened for the old one.
+  await grantPickle({ kind: "tags", tags: ["work"] });
+  await expectEnd(stream, "changed", "s");
+}, 20_000);
 
 const start = (script: string, env: Record<string, string>) => {
   const child = spawn(process.execPath, ["--no-warnings", "--import", "tsx", `src/${script}`], { cwd: path.join(import.meta.dirname, ".."), env: { PATH: workspaceDir, HOME: workspaceDir, USERPROFILE: workspaceDir, TMPDIR: workspaceDir, OLLAMA_HOST: "127.0.0.1:1", ...env }, stdio: ["pipe", "pipe", "pipe"] });
@@ -363,6 +417,9 @@ it("ends its streams when solumd stops, and does not wait for them", async () =>
   try {
     const solumd = start("server.ts", { SOLUM_WORKSPACE_DIR: dir, SOLUM_PORT: String(port) });
     while (!(await solumd.line()).includes("listening")) { /* It says more before. */ }
+    // The workspace is new, so the listening test agent is granted its Memory Forest read over the API (#524).
+    const granted = await fetch(`http://127.0.0.1:${port}/api/forest-grants/t`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ scope: { kind: "all" } }) });
+    expect(granted.status).toBe(200);
     const stream = await listen({ resourcesListChanged: true }, { port });
     expect(await stream.next()).toEqual(acknowledged({ resourcesListChanged: true }));
     const began = Date.now();

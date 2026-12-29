@@ -1,0 +1,192 @@
+import {
+  connectionGrantStatus, workspaceKey,
+  type ForestProposalCounts,
+} from "@solum/core";
+import type { SolumContext } from "./app.js";
+import { cliPermissionStatus } from "./cliPermissions.js";
+import { connectionBrokerOf } from "./connectionGrants.js";
+import { connectorsStatus } from "./connectors.js";
+import { summaryForestProposals } from "./forestProposals.js";
+import { layoutStoreOf } from "./layoutRoutes.js";
+import { modelSuggestionSummary } from "./modelUpdateRoutes.js";
+import { taskRoutingOf } from "./taskRouting.js";
+
+/**
+ * The daemon's one light, read-only summary for the live landing dashboard (#519, Slice 2):
+ * `GET /api/dashboard/summary`.
+ *
+ * The landing dashboard is meant to be alive: with one small request it can show what is waiting and what is set up
+ * in this workspace, without loading any list. Every number is read now from the store that already owns it — the
+ * Memory Forest proposal queue, the new-model suggestion summary (a free-metadata check that records nothing), the
+ * connector and connection-grant stores, the CLI permission presets, the workspace layout rows and the task routing
+ * audit log. Nothing is cached or copied and nothing is invented: a section that cannot be read now is
+ * `{ available: false }` and every field it does answer is what the store itself says.
+ *
+ * What the answer never carries, for any section: no page path, page text, proposal text, task title or body, model
+ * prompt, token, secret or account name (not even the Google account address), and no record or agent name. Only
+ * counts, booleans, provider ids, a preset word and UTC timestamps go out. The answer is built section by section: a
+ * store that throws (a missing table, a corrupt row) takes only its own section down to `{ available: false }` — the other
+ * sections and the 200 still stand, and the error itself (message, SQL, path) never reaches the answer.
+ *
+ * A plain `GET` like every other read route: it changes nothing, starts no program and needs no `X-Solum-Request`
+ * header. It sits behind the same local boundary as every `/api/...` route (local host and own origin, the workspace
+ * key check, and the recovery-only gate).
+ */
+
+const DAY_MS = 86_400_000;
+
+/** A section that could not be read now. Nothing of the error is in it. */
+export interface DashboardSectionUnavailable {
+  available: false;
+}
+
+/** Memory Forest proposal queue counts (`summaryForestProposals`, #566 `counts()`): counts and a time only. */
+export interface DashboardForestProposals extends ForestProposalCounts {
+  available: true;
+  /** Waiting proposals whose page changed since it was made; absent when the Memory Forest cannot be read now. */
+  stale?: number;
+}
+
+/**
+ * New-model notices (#527): the same non-recording count as `GET /api/models/suggestions/summary` — how many
+ * suggestions wait for the user, by provider, and how many need the #302 terms consent first. The check reads free
+ * provider metadata only and records nothing, so a dashboard that keeps asking cannot swallow a notice: the next
+ * `GET /api/models/suggestions` of this workspace still announces what is new.
+ */
+export interface DashboardModelSuggestions {
+  available: true;
+  /** Settings → Models: "Tell me about new models". */
+  enabled: boolean;
+  /** Waiting suggestions, one per suggestion id. */
+  pending: number;
+  /** Waiting suggestions by provider id. Providers with none are left out. */
+  byProvider: Record<string, number>;
+  /** How many waiting suggestions learn/train and so need the #302 terms consent before use. */
+  requiresConsent: number;
+  /** True when the check only recorded the models that were already there (the first check of a workspace). */
+  baseline: boolean;
+  /** When this check ran (UTC ISO 8601). */
+  checkedAt: string;
+  /** How many providers the user asked not to be told about. */
+  mutedProviders: number;
+}
+
+/** Connected services and active connection grants (#521). Counts only: no account name, address or token. */
+export interface DashboardConnections {
+  available: true;
+  /** Services of a connector that are signed in (`connected` or `authenticated`). */
+  connectedServices: number;
+  /** Connection grants an agent may use right now (enabled, not expired, not revoked, same workspace). */
+  activeGrants: number;
+}
+
+/** CLI permission presets (#525) in one line: how many CLIs of `CLI_PERMISSION_CLIS` are on each preset. */
+export interface DashboardCliPermissions {
+  available: true;
+  manual: number;
+  auto: number;
+  bypass: number;
+}
+
+/** Whether the sidebar and dashboard layouts were saved for this workspace (#518, #519), and when. */
+export interface DashboardLayouts {
+  available: true;
+  sidebar: { usedDefault: boolean; updatedAt: string | null };
+  dashboard: { usedDefault: boolean; updatedAt: string | null };
+}
+
+/** Task routing audit log (#517): kept decisions as counts, newest decision time. No record id, title or body. */
+export interface DashboardTaskRouting {
+  available: true;
+  audit: { total: number; last24h: number; last7d: number; lastDecidedAt: string | null };
+}
+
+/** The whole `GET /api/dashboard/summary` answer. */
+export interface DashboardSummary {
+  generatedAt: string;
+  forestProposals: DashboardForestProposals | DashboardSectionUnavailable;
+  modelSuggestions: DashboardModelSuggestions | DashboardSectionUnavailable;
+  connections: DashboardConnections | DashboardSectionUnavailable;
+  cliPermissions: DashboardCliPermissions | DashboardSectionUnavailable;
+  layouts: DashboardLayouts | DashboardSectionUnavailable;
+  taskRouting: DashboardTaskRouting | DashboardSectionUnavailable;
+}
+
+/** Runs one section and keeps its failure inside it: the answer says only that the section is not available now. */
+async function isolated<T extends object>(load: () => T | Promise<T>): Promise<({ available: true } & T) | DashboardSectionUnavailable> {
+  try {
+    const value = await load();
+    return { available: true, ...value };
+  } catch (error) {
+    // The server's own log gets the reason; the answer, the permission log and the audit carry nothing of it.
+    console.error(`Solum dashboard summary: a section could not be read now: ${error instanceof Error ? error.message : "unknown error"}`);
+    return { available: false };
+  }
+}
+
+/** The same summary the proposal route gives: counts, the last decision time and (when the forest is reachable) stale count. */
+function forestProposalSection(ctx: SolumContext) {
+  return summaryForestProposals({ ctx });
+}
+
+async function modelSuggestionSection(ctx: SolumContext, signal: AbortSignal): Promise<Omit<DashboardModelSuggestions, "available">> {
+  const answer = await modelSuggestionSummary({ ctx, signal });
+  return {
+    enabled: answer.enabled, pending: answer.count, byProvider: answer.byProvider, requiresConsent: answer.requiresConsent,
+    baseline: answer.baseline, checkedAt: answer.checkedAt, mutedProviders: answer.mutedProviders.length,
+  };
+}
+
+function connectionSection(ctx: SolumContext): Omit<DashboardConnections, "available"> {
+  const { connectors } = connectorsStatus({ ctx });
+  const connectedServices = connectors.flatMap((connector) => connector.services)
+    .filter((service) => service.state === "connected" || service.state === "authenticated").length;
+  const now = new Date(), workspace = workspaceKey(ctx.db);
+  const activeGrants = connectionBrokerOf(ctx.db).grants.list()
+    .filter((grant) => connectionGrantStatus(grant, now, workspace) === "active").length;
+  return { connectedServices, activeGrants };
+}
+
+function cliPermissionSection(ctx: SolumContext): Omit<DashboardCliPermissions, "available"> {
+  const counts = { manual: 0, auto: 0, bypass: 0 };
+  for (const entry of cliPermissionStatus(ctx).clis) counts[entry.preset] += 1;
+  return counts;
+}
+
+function layoutSection(ctx: SolumContext): Omit<DashboardLayouts, "available"> {
+  const store = layoutStoreOf(ctx.db);
+  const sidebar = store.getSidebar(), dashboard = store.getDashboard();
+  return {
+    sidebar: { usedDefault: sidebar.usedDefault, updatedAt: sidebar.updatedAt },
+    dashboard: { usedDefault: dashboard.usedDefault, updatedAt: dashboard.updatedAt },
+  };
+}
+
+function taskRoutingSection(ctx: SolumContext): Omit<DashboardTaskRouting, "available"> {
+  // The store creates `task_routing_audit` the first time this workspace needs it; the count reads that table only.
+  taskRoutingOf(ctx.db);
+  const now = Date.now();
+  const row = ctx.db.sqlite.prepare(
+    "SELECT COUNT(*) AS total, MAX(decided_at) AS last, COALESCE(SUM(decided_at >= ?), 0) AS last24h, COALESCE(SUM(decided_at >= ?), 0) AS last7d FROM task_routing_audit",
+  ).get(new Date(now - DAY_MS).toISOString(), new Date(now - 7 * DAY_MS).toISOString()) as { total: number; last: string | null; last24h: number; last7d: number };
+  return {
+    audit: { total: Number(row.total), last24h: Number(row.last24h), last7d: Number(row.last7d), lastDecidedAt: typeof row.last === "string" ? row.last : null },
+  };
+}
+
+/**
+ * `GET /api/dashboard/summary`: every section read now from its own store, each isolated from the others. A read:
+ * nothing is written, started or audited.
+ */
+export async function dashboardSummary({ ctx, signal }: { ctx: SolumContext; signal: AbortSignal }): Promise<DashboardSummary> {
+  const generatedAt = new Date().toISOString();
+  const [forestProposals, modelSuggestions, connections, cliPermissions, layouts, taskRouting] = await Promise.all([
+    isolated(() => forestProposalSection(ctx)),
+    isolated(() => modelSuggestionSection(ctx, signal)),
+    isolated(() => connectionSection(ctx)),
+    isolated(() => cliPermissionSection(ctx)),
+    isolated(() => layoutSection(ctx)),
+    isolated(() => taskRoutingSection(ctx)),
+  ]);
+  return { generatedAt, forestProposals, modelSuggestions, connections, cliPermissions, layouts, taskRouting };
+}

@@ -19,7 +19,11 @@ export * from "./routing.js";
 export * from "./learnOnce.js";
 export * from "./recordAnswers.js";
 export * from "./modelUpdates.js";
+export * from "./modelUpdateCatalog.js";
 export * from "./cliPermissions.js";
+export * from "./cliCapabilityProbe.js";
+export * from "./cliPermissionProbe.js";
+export * from "./cliPermissionStore.js";
 
 export * from "./noAi.js";
 export * from "./namedChoices.js";

@@ -767,7 +767,7 @@ const notReached = (name: string, reason: string | SolumText) => told(ModelError
 
 export const cannotSearch = () => told(ModelError, "This model cannot search the web here. Choose Claude or Codex, or switch the search off.");
 
-const OLLAMA_PREFIX = "ollama/";
+export const OLLAMA_PREFIX = "ollama/";
 
 /** Whether askModel knows how to run this model. It may still not be installed. "ollama" and "opencode" stand for all of their models. */
 export const canAsk = (modelId: string) =>

@@ -7,6 +7,7 @@ import path from "node:path";
 import { checkMcpServer, createBackup, getSettings, MeetingCompletion, prepareRestore, Recordings, updateSettings, PLUGIN_DIRS_KEY, LimitLog, UsageLog, Conversations, NO_AI_TEXTS } from "@solum/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
+import { forestGrantsOf } from "./forestGrants.js";
 import { handleMcpRequest } from "./mcp.js";
 import {createLocalSearch,getLocalSearch,resolveComposerSearch} from "./searchSession.js";
 
@@ -14,6 +15,16 @@ let workspaceDir: string;
 let testHome: string;
 let ctx: SolumContext;
 let server: http.Server;
+
+/** The agent these tests speak as over MCP, and the Memory Forest grant it reads and proposes with (#524). */
+const TEST_AGENT = "test-agent", CLIENT_INFO_KEY = "io.modelcontextprotocol/clientInfo";
+const AGENT_META = { [CLIENT_INFO_KEY]: { name: TEST_AGENT, version: "1" } };
+/** Gives the test agent its client name in `_meta` when the params object names no metadata of its own. */
+const asTestAgent = (params: unknown) => {
+  if (params === undefined) return { _meta: AGENT_META };
+  if (typeof params !== "object" || params === null || Array.isArray(params) || "_meta" in params) return params;
+  return { ...params, _meta: AGENT_META };
+};
 
 beforeEach(async () => {
   workspaceDir = await mkdtemp(path.join(os.tmpdir(), "solum-daemon-"));
@@ -32,6 +43,7 @@ beforeEach(async () => {
     return actualFetch(input,{...init,redirect:"error"});
   });
   ctx = await createSolumContext({ workspaceDir, port: 0 });
+  forestGrantsOf(ctx.db).grant(TEST_AGENT, { scope: { kind: "all" }, mode: "propose", agentName: TEST_AGENT });
   server = createSolumServer(ctx);
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
 });
@@ -77,7 +89,7 @@ async function canonicalAsk(message:string,modelId:string,extra:{onDevice?:boole
   const result=await canonicalCall(message,modelId,extra);expect(result.status,JSON.stringify(result.data)).toBe(200);return result.data;
 }
 
-const rpc = (method: string, params?: unknown) => ok("POST", "/mcp", { jsonrpc: "2.0", id: 1, method, params });
+const rpc = (method: string, params?: unknown) => ok("POST", "/mcp", { jsonrpc: "2.0", id: 1, method, params: asTestAgent(params) });
 const tool = (name: string, args: unknown = {}) => rpc("tools/call", { name, arguments: args });
 /** An agent asks for a change, the user says yes, and the agent asks what became of it. */
 async function allowed(name: string, args: object) {
@@ -1654,7 +1666,7 @@ describe("settings", () => {
     const other = await createSolumContext({ workspaceDir, port: 0 });
     const dirPath = await mkdtemp(path.join(os.tmpdir(), "solum-wiki-"));
     const inOther = async (name: string, args = {}) => ((await handleMcpRequest(
-      { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }, other, "stdio",
+      { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args, _meta: AGENT_META } }, other, "stdio",
     )) as { result: { structuredContent: any } }).result.structuredContent;
     try {
       await ok("PATCH", "/api/settings", { memory: { activeSystem: "llm-wiki" }, connections: { captureIntervalSec: 33 } });
@@ -1687,7 +1699,7 @@ describe("settings", () => {
       expect((await ask("/api/memory/search?q=heron")).hits[0].scores).toEqual({ keyword: 1, hierarchy: 0, rerank: 1 });
       await ok("PATCH", "/api/settings", { memory: { defaultSearchLimit: 2, retrievalMode: "vector", rerank: false, embeddingModel: "bge-m3" } });
       const agent = (await handleMcpRequest({ jsonrpc: "2.0", id: 1, method: "tools/call", params: {
-        name: "memory_search", arguments: { query: "heron" },
+        name: "memory_search", arguments: { query: "heron" }, _meta: AGENT_META,
       } }, ctx, "stdio") as { result: { structuredContent: { hits: { scores: object }[] } } }).result.structuredContent.hits;
       expect(agent.map(({ scores }) => scores)).toEqual([{ keyword: 1 }, { keyword: expect.any(Number) }]);
       expect((await ok("GET", "/api/memory/status")).vectors).toMatchObject({ model: "bge-m3", ready: 0, problem: expect.stringContaining("not running") });
@@ -1767,8 +1779,9 @@ describe("settings", () => {
       expect((await call("DELETE", "/api/memory/plugins/one-file")).status).toBe(409);
 
       // An agent's own process uses the same pages, and only proposes.
+      forestGrantsOf(other.db).grant(TEST_AGENT, { scope: { kind: "all" }, mode: "propose", agentName: TEST_AGENT });
       const propose = async () => (await handleMcpRequest({ jsonrpc: "2.0", id: 1, method: "tools/call", params: {
-        name: "memory_propose_write", arguments: { path: "02-ltm/a.md", layer: "ltm", content: "# A" },
+        name: "memory_propose_write", arguments: { path: "02-ltm/a.md", layer: "ltm", content: "# A" }, _meta: AGENT_META,
       } }, other, "stdio") as { result: { isError: boolean } }).result;
       expect((await propose()).isError).toBe(false);
       const { proposals } = await ok("GET", "/api/memory/status");
@@ -1804,8 +1817,9 @@ describe("settings", () => {
     const started = await createSolumContext({ workspaceDir, port: 0 });
     try {
       const page = { path: "topics/a.md", layer: "wiki", content: "# A" };
+      forestGrantsOf(started.db).grant(TEST_AGENT, { scope: { kind: "all" }, mode: "propose", agentName: TEST_AGENT });
       const propose = async () => (await handleMcpRequest(
-        { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "memory_propose_write", arguments: page } }, started, "stdio",
+        { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "memory_propose_write", arguments: page, _meta: AGENT_META } }, started, "stdio",
       )) as { result: { isError: boolean; content: { text: string }[] } };
       expect((await propose()).result).toMatchObject({ isError: true, content: [{ text: expect.stringContaining("cannot be reached") }] });
       expect(started.memoryHub.unavailableDir()).toBe(dirPath);
@@ -2360,7 +2374,7 @@ describe("MCP", () => {
 
   it("serves 2026-07-28 requests with server/discover and per-request _meta, and keeps the initialize handshake for older revisions", async () => {
     const VERSION = "io.modelcontextprotocol/protocolVersion", CAPS = "io.modelcontextprotocol/clientCapabilities";
-    const meta = { [VERSION]: "2026-07-28", [CAPS]: {} };
+    const meta = { [VERSION]: "2026-07-28", [CAPS]: {}, [CLIENT_INFO_KEY]: { name: TEST_AGENT, version: "1" } };
     const serverInfo = { name: "solum", version: "0.1.0" };
     const capabilities = { tools: { listChanged: false }, resources: { subscribe: false, listChanged: false }, prompts: { listChanged: false } };
     const modernHeaders = (method: string, params?: unknown) => {
@@ -2444,7 +2458,7 @@ describe("MCP", () => {
 
   it("validates 2026-07-28 Streamable HTTP headers against the request body", async () => {
     const VERSION = "io.modelcontextprotocol/protocolVersion", CAPS = "io.modelcontextprotocol/clientCapabilities";
-    const meta = { [VERSION]: "2026-07-28", [CAPS]: {} };
+    const meta = { [VERSION]: "2026-07-28", [CAPS]: {}, [CLIENT_INFO_KEY]: { name: TEST_AGENT, version: "1" } };
     const body = (method: string, params: unknown, id: number | string = 1) => ({ jsonrpc: "2.0", id, method, params });
     const base = { "MCP-Protocol-Version": "2026-07-28", "Mcp-Method": "tools/list" };
     const headers = (extra: Record<string, string> = {}) => ({ ...base, ...extra });
@@ -2872,8 +2886,11 @@ describe("external agent connections", () => {
     expect(names).toContain("db_search");
     expect(names).toContain("scheduler_list");
     expect(check.error).toBeUndefined();
-    // Checking a server runs no tool and writes nothing.
-    expect(ctx.db.listAudit()).toHaveLength(0);
+    // Checking a server runs no tool. Solum's own endpoint also answers the probe's resources/list as the client
+    // "solum", which has no Memory Forest grant (#524): that refusal is the one audit entry and asks the user once.
+    expect(ctx.db.listAudit()).toMatchObject([{ allowed: false, action: "agent_service_call", target: "resources/list", actor: "mcp_http" }]);
+    expect(ctx.db.listAudit()[0]).toMatchObject({ summary: expect.stringContaining("agent solum"), reason: expect.stringContaining("no grant") });
+    expect((await ok("GET", "/api/forest-grants")).prompts).toMatchObject([{ agentId: "solum", state: "asked" }]);
   });
 
   it("refuses a non-http endpoint and reports one that cannot be reached", async () => {

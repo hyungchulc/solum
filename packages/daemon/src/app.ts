@@ -21,6 +21,7 @@ import {
   AppPluginError, AppPlugins, isSafeMode, PLUGIN_PERMISSIONS, StaleAppPluginError,
   textOf, updateSettings, UsageLog, validateSettingsPatch, VectorIndex, withText, type AnswerMessage, type AttachmentMeta, type QueueCheck, type ChatRequest, type EarlierMessage, type ExclusionRules, type Language, type SentFilter,
   type ExecutionGateRequest,
+  type CliProbeRunner,
   type McpGrants, type MemoryAdapterStatus, type MemorySystemKind, type PlaceList, type ModelProviderInfo, type ProtectedActionType, type ReportPart, type SettingsPatch, type SolumSettings, type SolumText,
   type UpdateRecordInput,
 } from "@solum/core";
@@ -47,12 +48,22 @@ import { InboxServer } from "./inboxServer.js";
 import { RepriseImport, type Migrate } from "./repriseImport.js";
 import { ModelDownloads } from "./modelDownloads.js";
 import { askForDownload, forgetDownload, goOnWithDownload, localModels, removeModel, stopDownload } from "./modelRoutes.js";
+import { clearSuggestion, dismissAllSuggestions, dismissSuggestion, ignoreSuggestion, modelSuggestionState, modelSuggestionSummary, modelSuggestions, muteModelProvider, snoozeSuggestion, unignoreSuggestion, unmuteModelProvider } from "./modelUpdateRoutes.js";
 import { DataExport, exportPlan, startExport } from "./dataExport.js";
 import { bringChats, bringNotes, previewChatImport, previewNotes, requireWorkspace, takeNotes } from "./noteTransfer.js";
 import { answerAsk, clearAsk, listAsks } from "./agentChanges.js";
 import { listPermissions, notePermissions, permissionLog, takeBack } from "./permissions.js";
 import { listPages, readPage, requireInstance, savePage } from "./memoryPages.js";
 import { declineForestRead, disableForestRead, enableForestRead, forestGrantStatus, grantForestRead, reopenForestRead, revokeAllForestReads, revokeForestRead } from "./forestGrants.js";
+import { approveForestProposal, listForestProposals, pruneForestProposals, rejectForestProposal, summaryForestProposals } from "./forestProposals.js";
+import { inboxForestToolsOf } from "./forestInbox.js";
+import { connectionGrantsStatus, connectionToolsOf, disableConnectionGrant, enableConnectionGrant, grantConnection, revokeAllConnectionGrants, revokeConnectionGrant, revokeConnectionsOfInboxAgent } from "./connectionGrants.js";
+import { acceptCliBypass, cliBypassAudit, cliPermissionStatus, probeCliPermissions, pruneCliPermissionAudit, revokeCliBypass, setCliPreset } from "./cliPermissions.js";
+import { connectGoogleService, disconnectGoogle, listConnectors, saveGoogleClient, setGoogleServiceCapability } from "./connectors.js";
+import { forgetAllPickedDriveFiles, forgetPickedDriveFile, listPickedDriveFiles, pickDriveFile } from "./drivePicker.js";
+import { clearTaskRouting, listTaskRoutingAudit, planTaskRouting, readTaskRouting, setTaskRouting, summarizeTaskRouting } from "./taskRouting.js";
+import { getDashboardLayout, getSidebarLayout, listLayoutPresets, putDashboardLayout, putSidebarLayout, resetDashboardLayout, resetLayoutPreset, resetSidebarLayout } from "./layoutRoutes.js";
+import { dashboardSummary } from "./dashboardSummary.js";
 import { timelineLines, timelineWindow } from "./timeline.js";
 import {
   asObject, InputError, MEMORY_LAYERS, optBoolean, optCount, optDate, optEnum, optString, optStrings,
@@ -63,6 +74,7 @@ import { TaskLifecycle } from "./taskLifecycle.js";
 import { liveActivity } from "./activity.js";
 import { createLocalSearch, getLocalSearch, rememberLocalSearch, requireSearchWorkspace, resolveComposerSearch, type VerifiedComposerSearch } from "./searchSession.js";
 import { homeConversation, existingHomeConversation, sharedHomeOwns } from "./homeConversation.js";
+import { annotationContext, annotationImagePolicy, annotationPrepare, annotationSent } from "./annotationRoutes.js";
 
 export interface SolumContext {
   workspaceDir: string;
@@ -107,6 +119,10 @@ export interface SolumContext {
   forest: ForestAgent;
   /** What the user has installed for all CLIs at once. */
   extensions: Extensions;
+  /** Whose CLIs these are: the home folder and environment the CLI programs are looked up and run with. */
+  cliPlace: CliPlace;
+  /** Test seam: re-probes one CLI instead of running the CLI's own `--version` / `--help`. */
+  cliProbe?: CliProbeRunner;
   serverSources: ServerSources;
   skills: Skills;
   /** Tasks for agents in the cloud, and the port on which those can ask for them. */
@@ -336,10 +352,10 @@ export async function createSolumContext(
     const skillSources = new SkillSources(cliPlace.home, { api: process.env.SOLUM_GITHUB_API || GITHUB.api, raw: process.env.SOLUM_GITHUB_RAW || GITHUB.raw });
     const inbox = new AgentInbox(db), skills = new Skills(db, cliPlace, skillSources, () => extensions.choices()), devices = new Devices(db);
     const ctx: SolumContext = {
-      extensions, skills, added: new AddedEntries(extensions, skills),
+      extensions, skills, cliPlace, added: new AddedEntries(extensions, skills),
       serverSources: new ServerSources({ registry: process.env.SOLUM_MCP_REGISTRY || OFFICIAL_PLACES.registry, npm: process.env.SOLUM_NPM_REGISTRY || OFFICIAL_PLACES.npm }),
       appPlugins: new AppPlugins(db),
-      workspaceDir, workspaceKey: workspaceKey(db), db, memoryHub, vectors, scheduler, repriseCapture, nativeCaptureRuntime, repriseImport: new RepriseImport(db), dataExport: new DataExport(db), modelDownloads: new ModelDownloads(db), channels, mcpServers: new McpServers(db), mcpListeners: new McpListeners({ db, memoryHub, followSettings }), calendars: new Calendars(db, () => exclusionRules(db)), sync: new FolderSync(db, { rules: () => exclusionRules(db), disabled:true }), toolRuns: new Map(), chatQueue: new ChatQueue(db, (queued, options) => sendQueued(chatPartsOf(ctx), queued, options)), live: new LiveBoard(), liveCalls: new Map(), forest, devices, deviceServer: new DeviceServer(devices, () => ctx.port), inbox, inboxServer: new InboxServer(inbox, () => ctx.port, () => setupReady()&&getSettings(db).connections.mcpServerEnabled), port, mcpEndpointUrl: endpointUrl(port), workspaceFilesystem, databaseIntegrity: integrity, databaseRecovery: storedRecovery, followSettings,
+      workspaceDir, workspaceKey: workspaceKey(db), db, memoryHub, vectors, scheduler, repriseCapture, nativeCaptureRuntime, repriseImport: new RepriseImport(db), dataExport: new DataExport(db), modelDownloads: new ModelDownloads(db), channels, mcpServers: new McpServers(db), mcpListeners: new McpListeners({ db, memoryHub, followSettings }), calendars: new Calendars(db, () => exclusionRules(db)), sync: new FolderSync(db, { rules: () => exclusionRules(db), disabled:true }), toolRuns: new Map(), chatQueue: new ChatQueue(db, (queued, options) => sendQueued(chatPartsOf(ctx), queued, options)), live: new LiveBoard(), liveCalls: new Map(), forest, devices, deviceServer: new DeviceServer(devices, () => ctx.port), inbox, inboxServer: new InboxServer(inbox, () => ctx.port, () => setupReady()&&getSettings(db).connections.mcpServerEnabled, connectionToolsOf(db), () => inboxForestToolsOf(ctx)), port, mcpEndpointUrl: endpointUrl(port), workspaceFilesystem, databaseIntegrity: integrity, databaseRecovery: storedRecovery, followSettings,
       places: () => findPlaces(db, thisComputer(process.argv[1] && path.resolve(process.argv[1]))),
     };
     ctx.closing = new AbortController();
@@ -454,6 +470,7 @@ function recoveryOnlyContext(workspaceDir: string, port: number, databaseIntegri
     repriseImport, channels: unavailable("channels") as ChannelRuntime, toolRuns: new Map(), forest: unavailable("forest") as ForestAgent,
     inbox: unavailable("inbox") as AgentInbox, inboxServer, devices: unavailable("devices") as Devices, deviceServer,
     extensions: unavailable("extensions") as Extensions, serverSources: unavailable("serverSources") as ServerSources,
+    cliPlace: unavailable("cliPlace") as CliPlace,
     mcpServers, calendars,
     mcpListeners: new McpListeners({ db, memoryHub: unavailable("memoryHub") as MemoryHub, followSettings: async () => {} }),
     dataExport,
@@ -2356,11 +2373,11 @@ function addInboxAgent({ ctx, body }: RouteCall) {
   return { id: agent.id, token, ...inboxStatus(ctx) };
 }
 
-/** `what` says for the log what happens to the agent. */
-const withInboxAgent = (what: string, change: (inbox: AgentInbox, id: string) => object | void): Handler => ({ ctx, params }) => {
+/** `what` says for the log what happens to the agent. Revoking its token or removing it also ends every connection grant it held (#521). */
+const withInboxAgent = (what: string, change: (inbox: AgentInbox, id: string, name: string, ctx: SolumContext) => object | void): Handler => ({ ctx, params }) => {
   const { id, name } = found(ctx.inbox.agent(params[0]!), "Agent");
   authorizeUserAction(ctx, "settings_change", `${what} ${name}`);
-  return { ...change(ctx.inbox, id), ...inboxStatus(ctx) };
+  return { ...change(ctx.inbox, id, name, ctx), ...inboxStatus(ctx) };
 };
 
 function postInboxTask({ ctx, params, body }: RouteCall) {
@@ -2519,8 +2536,15 @@ const ROUTES: Route[] = [
   route("GET", "/api/inbox/tunnels", startsPrograms(async ({ signal }) => ({ tunnels: await checkTunnels({ signal }) }))),
   route("POST", "/api/inbox/agents", addInboxAgent),
   route("POST", "/api/inbox/agents/:id/token", withInboxAgent("make a new inbox token for", (inbox, id) => ({ id, token: found(inbox.renew(id), "Agent").token }))),
-  route("POST", "/api/inbox/agents/:id/revoke", withInboxAgent("revoke the inbox token of", (inbox, id) => { inbox.revoke(id); })),
-  route("DELETE", "/api/inbox/agents/:id", withInboxAgent("remove from the inbox the agent", (inbox, id) => { inbox.remove(id); })),
+  route("POST", "/api/inbox/agents/:id/revoke", withInboxAgent("revoke the inbox token of", (inbox, id, name, ctx) => {
+    const revokedConnections = revokeConnectionsOfInboxAgent(ctx, id, name, "token_revoked");
+    inbox.revoke(id);
+    return { revokedConnections };
+  })),
+  route("DELETE", "/api/inbox/agents/:id", withInboxAgent("remove from the inbox the agent", (inbox, id, name, ctx) => {
+    const revokedConnections = revokeConnectionsOfInboxAgent(ctx, id, name, "removed");
+    return { removed: inbox.remove(id), revokedConnections };
+  })),
   route("GET", "/api/inbox/tasks/:id", ({ctx,params}) => ({task:found(ctx.inbox.task(params[0]!), "Task")})),
   route("GET", "/api/inbox/agents/:id/tasks", ({ ctx, params, query }) => ctx.inbox.tasks(found(ctx.inbox.agent(params[0]!), "Agent").id, { before: query.before === undefined ? undefined : rowId(optString(query, "before"), "before") })),
   route("POST", "/api/inbox/agents/:id/tasks", postInboxTask),
@@ -2573,6 +2597,13 @@ const ROUTES: Route[] = [
   route("POST", "/api/records/:id/saved-note/undo", undoSavedNote),
   route("GET", "/api/records/:id/history", recordHistory),
   route("POST", "/api/records/:id/revert", revertRecord),
+  // One DB task execution target routing (#517): the selector on a task, its decision, a plan for waiting tasks and the audit log.
+  route("GET", "/api/tasks/routing/audit", listTaskRoutingAudit),
+  route("GET", "/api/tasks/routing/summary", summarizeTaskRouting),
+  route("POST", "/api/tasks/routing/plan", planTaskRouting),
+  route("GET", "/api/tasks/:id/routing", readTaskRouting),
+  route("PUT", "/api/tasks/:id/routing", setTaskRouting),
+  route("DELETE", "/api/tasks/:id/routing", clearTaskRouting),
   route("GET", "/api/trash", ({ ctx, query }) => new RecordTrash(ctx.db).list({
     query: optString(query, "q"),
     before: query.before === undefined ? undefined : rowId(optString(query, "before"), "before"),
@@ -2632,6 +2663,14 @@ const ROUTES: Route[] = [
   route("GET", "/api/timeline/picture/:id", timelineImage),
   route("GET", "/api/timeline", ({ ctx, query }) => timelineWindow(ctx, query)),
   route("GET", "/api/timeline/lines", ({ ctx, query }) => timelineLines(ctx, query)),
+  // Screen-region annotation context (#520, Slice 2): reads an annotation strictly and builds the injection-safe prompt.
+  route("POST", "/api/annotations/context", annotationContext),
+  // Screen-region annotation picture policy (#520, Slice 4b): the fail-closed decision whether the crop may be sent.
+  route("POST", "/api/annotations/image-policy", annotationImagePolicy),
+  // Screen-region annotation sent log (#520, Slice 4c): records a sent crop as its numbers-only summary.
+  route("POST", "/api/annotations/sent", annotationSent),
+  // Screen-region annotation prepare (#520, Slice 5b): one fail-closed turn, privacy and offline read on the server.
+  route("POST", "/api/annotations/prepare", annotationPrepare),
   route("GET", "/api/searches", ({ ctx }) => ({ searches: new RecordSearch(ctx.db).history() })),
   route("DELETE", "/api/searches", ({ ctx }) => ({ forgotten: new RecordSearch(ctx.db).forget() })),
   route("GET", "/api/searches/:id", ({ ctx, params }) => found(new RecordSearch(ctx.db).reopen(params[0]!), "Search")),
@@ -2693,6 +2732,17 @@ const ROUTES: Route[] = [
   route("POST", "/api/local-models/downloads/:id/stop", startsPrograms(stopDownload)),
   route("DELETE", "/api/local-models/downloads/:id", startsPrograms(forgetDownload)),
   route("POST", "/api/local-models/remove", startsPrograms(removeModel)),
+  route("GET", "/api/models/suggestions", modelSuggestions),
+  route("GET", "/api/models/suggestions/summary", modelSuggestionSummary),
+  route("GET", "/api/models/suggestions/state", modelSuggestionState),
+  route("POST", "/api/models/suggestions/ignore", ignoreSuggestion),
+  route("POST", "/api/models/suggestions/dismiss", dismissSuggestion),
+  route("POST", "/api/models/suggestions/dismiss-all", dismissAllSuggestions),
+  route("POST", "/api/models/suggestions/snooze", snoozeSuggestion),
+  route("POST", "/api/models/suggestions/clear", clearSuggestion),
+  route("POST", "/api/models/suggestions/unignore", unignoreSuggestion),
+  route("POST", "/api/models/providers/:id/mute", muteModelProvider),
+  route("DELETE", "/api/models/providers/:id/mute", unmuteModelProvider),
   route("GET", "/api/models/:id/sign-in", startsPrograms(modelSignIn)),
   route("GET", "/api/onboarding", onboardingConnections),
   route("GET", "/api/onboarding/sign-in", startsPrograms(onboardingSignIn)),
@@ -2864,6 +2914,44 @@ const ROUTES: Route[] = [
   route("POST", "/api/forest-grants/:agentId/revoke", revokeForestRead),
   route("POST", "/api/forest-grants/:agentId/decline", declineForestRead),
   route("POST", "/api/forest-grants/:agentId/reopen", reopenForestRead),
+  // Memory Forest proposal queue (#524): what propose-mode agents proposed, the user's approval or rejection.
+  route("GET", "/api/forest-proposals", listForestProposals),
+  route("GET", "/api/forest-proposals/summary", summaryForestProposals),
+  route("POST", "/api/forest-proposals/prune", pruneForestProposals),
+  route("POST", "/api/forest-proposals/:id/approve", approveForestProposal),
+  route("POST", "/api/forest-proposals/:id/reject", rejectForestProposal),
+  // Connection broker grants (#521): the user's explicit yes for an agent to use a connected service, switch and revoke.
+  route("GET", "/api/connection-grants", connectionGrantsStatus),
+  route("POST", "/api/connection-grants", grantConnection),
+  route("POST", "/api/connection-grants/revoke-all", revokeAllConnectionGrants),
+  route("POST", "/api/connection-grants/:id/disable", disableConnectionGrant),
+  route("POST", "/api/connection-grants/:id/enable", enableConnectionGrant),
+  route("POST", "/api/connection-grants/:id/revoke", revokeConnectionGrant),
+  // CLI permission presets (#525, Slice 4–6): Manual/Auto, the warning dialog's Bypass consent, revoke and the audit log.
+  route("GET", "/api/cli-permissions", ({ ctx }) => cliPermissionStatus(ctx)),
+  route("GET", "/api/cli-permissions/audit", cliBypassAudit),
+  route("POST", "/api/cli-permissions/audit/prune", pruneCliPermissionAudit),
+  route("POST", "/api/cli-permissions/probe", startsPrograms(probeCliPermissions)),
+  route("PUT", "/api/cli-permissions/:cli/preset", setCliPreset),
+  route("POST", "/api/cli-permissions/:cli/accept-bypass", acceptCliBypass),
+  route("POST", "/api/cli-permissions/:cli/revoke-bypass", revokeCliBypass),
+  // Connector accounts (#521): the catalog and the state of the Google connection, the user's own OAuth client, and sign-in.
+  route("GET", "/api/connectors", listConnectors),
+  route("PUT", "/api/connectors/google/client", saveGoogleClient),
+  route("POST", "/api/connectors/google/connect", connectGoogleService),
+  route("POST", "/api/connectors/google/disconnect", disconnectGoogle),
+  route("POST", "/api/connectors/google/services/:serviceId/capabilities", setGoogleServiceCapability),
+  // Google Drive Picker picked files (#521, slice 3h): the files the user explicitly picked, their record and removal.
+  route("GET", "/api/connectors/google/drive/picked", listPickedDriveFiles),
+  route("POST", "/api/connectors/google/drive/picked", pickDriveFile),
+  route("DELETE", "/api/connectors/google/drive/picked/:fileId", forgetPickedDriveFile),
+  route("DELETE", "/api/connectors/google/drive/picked", forgetAllPickedDriveFiles),
+  // Workspace layouts (#518 sidebar, #519 dashboard): the stored layout of this workspace, its save and its reset.
+  route("GET", "/api/layouts/sidebar", getSidebarLayout), route("PUT", "/api/layouts/sidebar", putSidebarLayout), route("DELETE", "/api/layouts/sidebar", resetSidebarLayout),
+  route("GET", "/api/layouts/dashboard", getDashboardLayout), route("PUT", "/api/layouts/dashboard", putDashboardLayout), route("DELETE", "/api/layouts/dashboard", resetDashboardLayout),
+  route("GET", "/api/layouts/presets", listLayoutPresets), route("POST", "/api/layouts/:kind/reset", resetLayoutPreset),
+  // Landing dashboard summary (#519, Slice 2): one light, read-only answer of what is waiting and set up.
+  route("GET", "/api/dashboard/summary", dashboardSummary),
 ];
 
 /**
@@ -2883,7 +2971,7 @@ function isLocalHost(host: string | undefined): boolean {
 }
 
 /** Where the user allows something or takes it back. */
-const ALLOWS = /^\/api\/(settings|mcp|inbox|sync|devices|channels|memory|forest|scheduler|reprise)(\/|$)/;
+const ALLOWS = /^\/api\/(settings|mcp|inbox|sync|devices|channels|memory|forest|connectors|scheduler|reprise)(\/|$)/;
 
 /** The same local request boundary applies to managed startup and ordinary ready routes. */
 export function isTrustedLocalHttpRequest(req: http.IncomingMessage): boolean {
@@ -2953,7 +3041,7 @@ async function send(res: http.ServerResponse, status: number, body?: unknown) {
 }
 
 /** What the app shows. These only read, so they answer while the database is compacted. SQLite would hold them all up while one that writes waits. */
-const ONLY_READS = /^\/(health|api\/(bootstrap|activity|tray-status|settings|records|attachments|recording|timeline|dashboards|conversations|memory|usage|scheduler))(\/|$)/;
+const ONLY_READS = /^\/(health|api\/(bootstrap|activity|tray-status|settings|records|tasks|attachments|recording|timeline|dashboards|conversations|memory|usage|scheduler))(\/|$)/;
 
 async function handleMcp(req: http.IncomingMessage, res: http.ServerResponse, ctx: SolumContext) {
   if (req.method !== "POST") {
