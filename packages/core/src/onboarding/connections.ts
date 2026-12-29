@@ -1,0 +1,110 @@
+import { INBOX_KINDS, type InboxAgent, type InboxKind } from "../adapters/agentInbox.js";
+import { checkSignIn, detectAvailableModels, findExecutable, type SignInCheck } from "../models/providers.js";
+import type { CallOptions } from "../models/providers.js";
+
+export interface OnboardingCli {
+  id: string;
+  name: string;
+  command: string;
+  installed: boolean;
+  /** Solum can ask this command for chat. */
+  runnable: boolean;
+  /** Null when the command was not asked, or gave no clear answer. */
+  signedIn: boolean | null;
+  note: string;
+}
+
+export interface OnboardingOllama {
+  installed: boolean;
+  running: boolean;
+  modelCount: number;
+  note: string;
+}
+
+export interface OnboardingAgent {
+  id: "grok-bot" | "pickle" | "muse" | "dots";
+  name: string;
+  /** Whether Solum can take a connection for this agent in this version. */
+  available: boolean;
+  /** An inbox place exists for this agent. That alone is not a connection. */
+  configured: boolean;
+  /** The agent has an active token and has been seen. */
+  connected: boolean;
+  /** A valid observed agent is not reachable while the inbox is closed. */
+  previouslySeen?: boolean;
+}
+
+export interface OnboardingConnections {
+  clis: OnboardingCli[];
+  ollama: OnboardingOllama;
+  agents: OnboardingAgent[];
+  inboxOpen: boolean;
+  /** True only after an explicit sign-in check. */
+  signInChecked: boolean;
+}
+
+type InboxSight = Pick<InboxAgent, "kind" | "token" | "lastSeenAt">;
+
+/**
+ * Looks for official CLIs and cloud agents. Sign-in is asked only when `checkSignIn` is set, and only with each command's own status.
+ * Solum never reads a CLI token, never starts a login of its own, and never calls a provider API.
+ */
+export async function detectOnboardingConnections({
+  inboxOpen, inboxAgents = [], checkSignIn: askSignIn = false, signal,
+}: {
+  inboxOpen: boolean;
+  inboxAgents?: readonly InboxSight[];
+  /** Ask each installed runnable CLI whether it is signed in. Off unless the user asked. */
+  checkSignIn?: boolean;
+} & CallOptions): Promise<OnboardingConnections> {
+  const models = await detectAvailableModels({ includeOllama: askSignIn });
+  const clis = await Promise.all(models.filter((model) => model.kind === "cli").map(async (model): Promise<OnboardingCli> => {
+    const installed = model.note !== "Command unavailable on PATH.";
+    let signedIn: boolean | null = null;
+    let note = model.note;
+    if (askSignIn && installed && model.available) {
+      const auth: SignInCheck | null = await checkSignIn(model.id, { signal }).catch(() => null);
+      if (auth) {
+        signedIn = auth.signedIn;
+        note = auth.note;
+      }
+    }
+    return {
+      id: model.id, name: model.name, command: model.command ?? model.id,
+      installed, runnable: model.available, signedIn, note,
+    };
+  }));
+  const ollamaModels = models.filter((model) => model.command === "ollama");
+  const ollamaInstalled = (await findExecutable("ollama")) !== undefined;
+  const ollamaEntry = models.find((model) => model.id === "ollama");
+  // detectAvailableModels keeps id "ollama" only when the command is missing, not running, or running with no model.
+  const running = askSignIn && ollamaInstalled && ollamaEntry?.note !== "Installed but not running. Open Ollama to use its models.";
+  const ollama: OnboardingOllama = {
+    installed: ollamaInstalled,
+    running,
+    modelCount: ollamaModels.filter((model) => model.available).length,
+    note: !ollamaInstalled ? "Command unavailable on PATH."
+      : !askSignIn ? "Installed. Running state has not been checked." : ollamaEntry?.note ?? "Runs on this computer.",
+  };
+  const known = inboxAgents.filter((agent) => (INBOX_KINDS as readonly string[]).includes(agent.kind));
+  const sight = (kind: InboxKind) => {
+    const rows = known.filter((agent) => agent.kind === kind);
+    return {
+      configured: rows.length > 0,
+      connected: inboxOpen && rows.some((agent) => agent.token === "active" && !!agent.lastSeenAt),
+      previouslySeen: !inboxOpen && rows.some((agent) => agent.token === "active" && !!agent.lastSeenAt),
+    };
+  };
+  return {
+    clis,
+    ollama,
+    agents: [
+      { id: "grok-bot", name: "Grok Bot", available: false, configured: false, connected: false },
+      { id: "pickle", name: "Pickle", available: true, ...sight("pickle") },
+      { id: "muse", name: "Muse", available: true, ...sight("muse") },
+      { id: "dots", name: "Dots", available: false, configured: false, connected: false },
+    ],
+    inboxOpen,
+    signInChecked: askSignIn,
+  };
+}

@@ -179,17 +179,18 @@ export async function runRouted(
   const usage = new UsageLog(db), log = new SentLog(db, now), limits = new LimitLog(db);
   const harness = new Harness(db);
 
-  const ask = async (modelId: string, reason: string) => {
+  const ask = async (modelId: string, reason: string, localOnly = onDevice === true) => {
     const at = now();
     const started = performance.now();
     const sent = new Map<string, string[] | undefined>(), unsent = new Set<string>();
     const send: Send = async (request, options = {}) => {
-      const place = await placeOf(modelId);
+      // A local-only place is proven by askModel on its exact destination, before the final callback runs.
+      const place = localOnly ? { at: "here" as const } : await placeOf(modelId);
       let entry = "";
       // One that may wait is sent again by Solum, so the command does not do that itself.
       const once = usedFor === "agent_task" || (usedFor === "chat" && getSettings(db).models.whenOffline === "wait");
       // Durable agent tasks use one CLI invocation with retry disabled where the runner supports it.
-      const answer = await askModel(modelId, request, { ...options, once, check: () => {
+      const answer = await askModel(modelId, request, { ...options, once, localOnly, check: () => {
         options.check?.({ model: modelId, place });
         const { system, prompt, web } = request;
         entry = log.begin({ usedFor, name: modelId, place, task, reason, parts: about, web, text: { system, prompt } });
@@ -257,7 +258,8 @@ export async function runRouted(
       continue;
     }
     try {
-      const reply = await ask(id, reason);
+      // Auto expanded a local candidate from the inventory; it must not silently become a remote model.
+      const reply = await ask(id, reason, onDevice === true || isOnDevice(id, models));
       return { ...reply, routing: { task, reason, skipped } };
     } catch (error) {
       if (!(error instanceof ModelError) || error.kind === "stopped" || error.kind === "timeout") throw error;
