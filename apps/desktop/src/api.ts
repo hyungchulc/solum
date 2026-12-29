@@ -26,6 +26,8 @@ import type { HarnessVersion } from '../../../packages/core/src/models/harness'
 import type { MemoryPageOutline } from '../../../packages/core/src/memory/links'
 import type { MemoryBacklink, ResolvedMemoryLink } from '../../../packages/core/src/memory/pages'
 import type { McpGrants, McpServerInfo, McpToolMode, NewMcpServer } from '../../../packages/core/src/adapters/mcpServers'
+import type { AppPluginInfo, AppPluginPreview } from '../../../packages/core/src/appPlugins/appPlugins'
+import type { PluginBlock, PluginField, PluginPermission, PluginView } from '../../../packages/core/src/appPlugins/sdk'
 import type { SentEntry, SentFilter } from '../../../packages/core/src/models/sentLog'
 import type { InboxAgent, InboxDoor, InboxKind, InboxTask } from '../../../packages/core/src/adapters/agentInbox'
 import type { TunnelCheck } from '../../../packages/core/src/adapters/tunnels'
@@ -51,6 +53,7 @@ import type { SolumText } from '../../../packages/core/src/texts'
 export type * from '../../../packages/core/src/types'
 export type { Conversation, ConversationTurn, McpServerInfo, NewMcpServer, SentEntry, SentFilter, ToolCall, ToolStep }
 export type { ForestAnswers, ForestPreview }
+export type { AppPluginInfo, AppPluginPreview, PluginBlock, PluginField, PluginPermission, PluginView }
 export type { InboxKind, InboxTask, TunnelCheck }
 /** `next` when there are older ones. */
 export interface InboxTasks { tasks:InboxTask[]; next?:number }
@@ -114,6 +117,8 @@ export interface Bootstrap {
   agentServices: AgentServiceInfo[]
   /** Which chats go to the forest that Solum is an agent of, if there is one. */
   forestTakes?: ForestAgentInfo['conversations']
+  /** Those that are on, with their commands and panels. */
+  appPlugins?: AppPluginInfo[]
   grokBotBridge: { command: string; /** When an agent last asked through it, since solumd started. */ seenAt?: string }
   grokBotMcpConfig: { mcpServers: { solum: { type: string; url: string } } }
   exclusionRules: ExclusionRules
@@ -281,6 +286,18 @@ export const api = {
   switchMcpServer: (key:string,enabled:boolean) => request<{server:McpServerInfo}>('mcp/servers/'+id(key),'PATCH',{enabled}),
   allowMcpTool: (key:string,{name,digest}:{name:string;digest:string},mode:McpToolMode) => request<{server:McpServerInfo}>('mcp/servers/'+id(key),'PATCH',{tool:name,digest,mode}),
   removeMcpServer: (key:string) => request<{removed:boolean}>('mcp/servers/'+id(key),'DELETE'),
+  appPlugins: () => request<{plugins:AppPluginInfo[]; safeMode:boolean}>('app-plugins'),
+  /** Reads the folder and runs nothing. */
+  previewAppPlugin: (dir:string) => post<{preview:AppPluginPreview}>('app-plugins/preview',{dir}),
+  /** Only as it was shown. solumd refuses when a file is another one by now. */
+  addAppPlugin: ({dir,digest}:AppPluginPreview) => request<{plugin:AppPluginInfo}>('app-plugins','POST',{dir,digest},undefined,ASKED),
+  switchAppPlugin: (key:string,enabled:boolean) => request<{plugin:AppPluginInfo}>('app-plugins/'+id(key),'PATCH',{enabled},undefined,ASKED),
+  allowAppPlugin: (key:string,permission:PluginPermission,allowed:boolean) => request<{plugin:AppPluginInfo}>('app-plugins/'+id(key),'PATCH',{permission,allowed},undefined,ASKED),
+  removeAppPlugin: (key:string) => request<{removed:boolean}>('app-plugins/'+id(key),'DELETE'),
+  runPluginCommand: (key:string,command:string) => request<{outcome:{message:string}|{panel:string}|null}>('app-plugins/'+id(key)+'/commands/'+id(command),'POST',{},undefined,ASKED),
+  /** With an action, what was pressed or sent in it. */
+  openPluginPanel: (key:string,panel:string,action?:{id:string; values:Record<string,string|number|boolean>}) =>
+    request<{view:PluginView}>('app-plugins/'+id(key)+'/panels/'+id(panel),'POST',action?{action:action.id,values:action.values}:{},undefined,ASKED),
   inbox: () => request<InboxState>('inbox'),
   changeInbox: (change:Partial<InboxDoor>) => request<InboxState>('inbox','PATCH',change),
   /** Starts the programs that are installed, only to ask whether they are signed in. */

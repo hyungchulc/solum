@@ -57,6 +57,7 @@ beforeEach(() => {
     agents: [{ id: 'p', kind: 'pickle', name: 'Pickle', createdAt: '2026-12-01T00:00:00Z', token: 'active', tokenMadeAt: '2026-12-01T00:00:00Z', waiting: 1, claimed: 0,
       tasks: [{ number: 1, id: 't1', text: 'Find a florist', createdAt: '2026-12-01T00:00:00Z', state: 'waiting', claims: 0, notes: [], noteCount: 0, late: [] }] }],
   })
+  vi.spyOn(api, 'appPlugins').mockResolvedValue({ plugins: [], safeMode: false })
   vi.spyOn(api, 'mcpServers').mockResolvedValue({ servers: [], grants: { chat: 'c', meeting: 'm' } })
   vi.spyOn(api, 'memoryPages').mockImplementation(async instance => ({ instance, readOnly: false, listed: true, pages: [], dailyNotes: [], dailyFolder: '05-daily' }))
   vi.spyOn(api, 'repriseImport').mockResolvedValue(null)

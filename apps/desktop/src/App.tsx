@@ -29,6 +29,7 @@ import { Captions } from './components/Captions'
 import { HelpWindow } from './components/HelpWindow'
 import { Tips } from './components/Tips'
 import { RecordingBar, RecordingProblem } from './components/RecordingBar'
+import { PluginWindow } from './components/AppPlugins'
 import { recorder } from './recorder'
 import type { OneDbIntent } from './components/OneDbView'
 import { formatCurrency, useI18n, type MessageKey } from './i18n'
@@ -99,6 +100,8 @@ export default function App() {
   }
   const nativeOpening=useRef(false)
   const captureNow = useRef(0)
+  /** What a command of a plugin has left the user with. */
+  const [pluginWindow,setPluginWindow] = useState<Pick<Parameters<typeof PluginWindow>[0],'plugin'|'show'>>()
   const [timeline,setTimeline] = useState(false)
   const [captions,setCaptions] = useState(false)
   const [answer,setAnswer] = useState(0)
@@ -127,7 +130,7 @@ export default function App() {
       if (request === latest.current) {
         showWorkspace(state.workspaceKey)
         setData(state)
-        if (workspace.current !== state.workspaceKey) { setPicked(''); setMemoryPage(undefined); setMeeting(undefined); setKept(''); setOneDbIntent(undefined); setChatIntent(undefined); setOneDb(({start})=>({start:start+1})) }
+        if (workspace.current !== state.workspaceKey) { setPicked(''); setMemoryPage(undefined); setMeeting(undefined); setKept(''); setOneDbIntent(undefined); setPluginWindow(undefined); setChatIntent(undefined); setOneDb(({start})=>({start:start+1})) }
         workspace.current = state.workspaceKey
         workspaceFolder.current = state.workspaceDir
         settingsRef.current = state.settings
@@ -394,6 +397,13 @@ export default function App() {
     runJob: id => once('job:'+id,async()=>{ await here.run(id); await refresh() }),
     // After a refusal too: what the palette shows is old then.
     switchMemory: (kind,instance) => once('memory',async()=>{ try { await here.switchMemory(kind,instance); setMemoryPage(undefined) } finally { await refresh() } }),
+    runPlugin: (plugin,command) => once('plugin:'+plugin.id+':'+command,async()=>{
+      const {workspaceKey} = data
+      try {
+        const {outcome} = await here.runPluginCommand(plugin.id,command)
+        if (workspace.current===workspaceKey) setPluginWindow({plugin,show:outcome&&'panel' in outcome?outcome:{command,message:outcome?.message}})
+      } finally { await refresh() }
+    }),
     stale: refresh,
     failed: setCommandError,
   }
@@ -506,6 +516,7 @@ export default function App() {
       showTimeline(false);setCommandError('')
       void paletteActions.openRecord(id).catch(failure=>setCommandError(errorMessage(failure)))
     }}/>}
+    {pluginWindow && <PluginWindow key={'plugin '+data.workspaceKey} {...pluginWindow} refresh={refresh} close={()=>setPluginWindow(undefined)}/>}
     {setup && <OnboardingModal {...props} defaultModel={defaultModel} close={()=>setSetup(false)}/>}
   </div></WorkspaceApi>
 }

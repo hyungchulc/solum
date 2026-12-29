@@ -88,6 +88,8 @@ Solum does not record the screen itself yet (see [Status](#status)). The timelin
 - **Your own tools in the chat.** Add MCP servers by address or command under **Connections → Tools for the chat**, and choose tool by tool whether a model may use it. Each call is shown with its exact input and waits for your yes, unless you allow a tool that says it changes nothing to go ahead. The model that chooses the calls sees what you wrote and what the tools said, never your notes, files or memory. In a meeting, the assistant can use the tools that change nothing, for what was just said.
 - **Messaging channels.** Solum answers in one chat of yours on **iMessage**, through [BlueBubbles Server](https://bluebubbles.app) on a Mac, or on **Telegram**, through a bot of your own. Messages are treated as untrusted and can only be answered. See [docs/channels.md](docs/channels.md). Slack and WhatsApp are not there yet.
 
+- **App plugins.** Add commands to the command palette, and panels that Solum draws, from a folder on this computer. The app shows what a plugin is, which files it has and what it may do, and nothing runs before your yes. Each one runs in a process of its own, and a change of its files switches it off. It is not kept from the network, so add only what you trust. See [docs/plugins.md](docs/plugins.md) for how to make one. More kinds of plugins are open in [#194](https://github.com/hyungchulc/solum/issues/194).
+
 ### Settings, language and data
 
 - **Settings** window with General, Appearance, Models, Memory, Connections, Scheduler, Privacy & Security, Usage and Advanced.

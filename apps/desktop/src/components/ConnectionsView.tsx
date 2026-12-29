@@ -6,6 +6,7 @@ import { useI18n } from '../i18n'
 import { errorText, said } from '../i18n/said'
 import { NOTE_TEXTS } from '../../../../packages/core/src/texts'
 import { AgentInbox } from './AgentInbox'
+import { AppPluginsSection } from './AppPlugins'
 import { ChannelCard } from './ChannelCard'
 import { McpAnswer, McpServersSection } from './McpServers'
 import { RepriseImport } from './RepriseImport'
@@ -113,6 +114,7 @@ export function ConnectionsView({data,refresh}:ViewProps) {
         </div>
         <AgentInbox flag={data.settings.privacy.flagSuspiciousDirectives}/>
       </section>
+      <AppPluginsSection refresh={refresh}/>
       <RepriseImport status={repriseStatus} refresh={refresh}/>
     </div>
   </>
