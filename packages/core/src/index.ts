@@ -85,3 +85,4 @@ export type { SecretRef, ServerSpec } from "./extensions/server.js";
 export * from "./extensions/skills.js";
 export { SKILL_FOLDERS, type SkillFolderId } from "./extensions/skillFolders.js";
 export { checkedSource, GITHUB, SkillSources, type SkillFinds, type SkillPlaces, type SkillSource } from "./extensions/skillSources.js";
+export * from "./recovery/recovery.js";

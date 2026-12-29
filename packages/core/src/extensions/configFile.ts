@@ -11,13 +11,14 @@ export class ConfigError extends Error {}
 
 const LARGEST = 64 * 1024 * 1024;
 const COPIES = 10;
+const LEFT_MS = 10 * 60_000;
 const FOLDER = "config-copies";
 const BOM = "\uFEFF";
 
 /** A settings file as it was at one moment. */
 export interface ConfigFile {
   path: string;
-  /** Where its content is, when `path` is a link. */
+  /** Where its content is, or will be, when `path` or a folder above it is a link. */
   real: string;
   /** Missing when there is no such file. */
   bytes?: Buffer;
@@ -35,7 +36,7 @@ export function readConfig(path: string): ConfigFile {
   } catch (error) {
     if (code(error) !== "ENOENT") throw told(ConfigError, "Solum cannot read {file}.", { file: path });
     if (lstatSync(path, { throwIfNoEntry: false })) throw told(ConfigError, "{file} is a link that leads nowhere.", { file: path });
-    return { path, real: path, bom: false, text: "", mode: 0o600 };
+    return { path, real: realOf(path), bom: false, text: "", mode: 0o600 };
   }
   const info = statSync(real);
   // A second name of the same file, or another owner, would be lost when it is replaced.
@@ -47,6 +48,13 @@ export function readConfig(path: string): ConfigFile {
   } catch {
     throw told(ConfigError, "Solum cannot read {file}.", { file: path });
   }
+}
+
+/** Of a file that is not there yet. */
+function realOf(path: string): string {
+  const folder = dirname(path);
+  if (folder === path) return path;
+  try { return join(realpathSync(folder), basename(path)); } catch { return join(realOf(folder), basename(path)); }
 }
 
 export type ConfigFormat = "json" | "toml";
@@ -134,8 +142,8 @@ export function replaceConfig(file: ConfigFile, text: string): void {
   if (!file.bytes) mkdirSync(folder, { recursive: true, mode: 0o700 });
   try {
     if (file.bytes) accessSync(file.real, constants.W_OK);
-    // What a stop in the middle of this has left behind.
-    for (const name of readdirSync(folder)) if (name.startsWith(left)) rmSync(join(folder, name), { force: true });
+    // What a stop in the middle of this has left behind. A new one can be of another Solum that writes right now.
+    for (const name of readdirSync(folder)) if (name.startsWith(left) && (lstatSync(join(folder, name), { throwIfNoEntry: false })?.mtimeMs ?? Infinity) < Date.now() - LEFT_MS) rmSync(join(folder, name), { force: true });
     assertSame();
     writePrivately(temporary, (file.bom ? BOM : "") + text, file.mode);
     assertSame();
