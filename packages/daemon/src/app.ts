@@ -9,7 +9,7 @@ import {
   GITHUB, SKILL_FOLDERS, Skills, SkillSources,
   applyRestore, assertNoExchange, cancelRestore, clearBackupLeftovers, CONNECTED_DIRS_KEY, createBackup, encryptBackups, encryptionId, listBackups, PLUGIN_DIRS_KEY, clearStaging, prepareRestore, restoreStatus, stopEncryptingBackups, verifyBackup,
   FOREST_CHOICES, superseded, AgentInbox, checkTunnels, INBOX_KINDS, publicAddress, ForestAgent, ForestError, McpError, McpServers, MCP_TOOL_MODES, ToolRun, type AssistantReply, type ToolStep, answerChat, answerChatFromWeb, answerFromRecords, CAPTION_LIMITS, CONTEXT_LINES, assertExecutionAllowed, AUTO_MODEL, budgetStatus, CaptureStorage, ChannelError, ChannelRuntime, checkMcpServer,
-  ChatQueue, checkSignIn, chosenNow, Conversations,
+  ChatQueue, checkSignIn, chosenNow, Conversations, LiveBoard,
   agentEndpoint, BRIDGE_PORT, bridgeCommand, detectAvailableModels, embedOnDevice, evaluateExecutionGate, generateGrokBotMcpConfig, getDefaultAgentServices,
   getDefaultChannelAdapters, getSettings, Harness, inEnglish, isDashboardRequest, LimitLog, isDay, isPluginKind, LANGUAGES, LOCAL_MODEL, mediaType, MemoryHub, migrateRepriseExport, MODEL_TASKS,
   ModelError, REPORT_PARTS, moveOldSettings, findPlaces, planRemoval, thisComputer, Notices, OneDb, readManifest, reasonOf, Recordings, RecordSearch, RecordTrash, RepriseCaptureController, resetSettings,
@@ -34,6 +34,7 @@ import { InboxServer } from "./inboxServer.js";
 import { RepriseImport, type Migrate } from "./repriseImport.js";
 import { DataExport, exportPlan, startExport } from "./dataExport.js";
 import { bringChats, bringNotes, previewChatImport, previewNotes, requireWorkspace, takeNotes } from "./noteTransfer.js";
+import { listPermissions, notePermissions, permissionLog, takeBack } from "./permissions.js";
 import { listPages, readPage, requireInstance, savePage } from "./memoryPages.js";
 import { timelineLines, timelineWindow } from "./timeline.js";
 import {
@@ -41,6 +42,7 @@ import {
   parseWidgets, PRIORITIES, RECORD_STATUSES, RECORD_TYPES, reqEnum, reqString, searchFilters, WRITE_MODES, type Input,
 } from "./validate.js";
 import { changeSafeMode, clearRecoveryLog, readRecovery } from "./recoveryRoutes.js";
+import { liveActivity } from "./activity.js";
 
 export interface SolumContext {
   workspaceDir: string;
@@ -62,6 +64,10 @@ export interface SolumContext {
   toolRuns: Map<string, WaitingChat>;
   /** Chat messages that wait until the service of their model can be reached. */
   chatQueue: ChatQueue;
+  /** Chat and channel answers that this process is still writing. */
+  live: LiveBoard;
+  /** The live-board id of a chat that waits for a tool decision. */
+  liveCalls: Map<string, string>;
   /** Solum as an agent of a Memory Forest, if the user has set that up. */
   forest: ForestAgent;
   /** What the user has installed for all CLIs at once. */
@@ -180,11 +186,11 @@ export async function createSolumContext(
     const ctx: SolumContext = {
       extensions, skills: new Skills(db, cliPlace, skillSources, () => extensions.choices()),
       serverSources: new ServerSources({ registry: process.env.SOLUM_MCP_REGISTRY || OFFICIAL_PLACES.registry, npm: process.env.SOLUM_NPM_REGISTRY || OFFICIAL_PLACES.npm }),
-      workspaceDir, workspaceKey: workspaceKey(db), db, memoryHub, vectors, scheduler, repriseCapture, repriseImport: new RepriseImport(db), dataExport: new DataExport(db), channels, mcpServers: new McpServers(db), toolRuns: new Map(), chatQueue: new ChatQueue(db, (queued, options) => sendQueued(chatPartsOf(ctx), queued, options)), forest, inbox, inboxServer: new InboxServer(inbox, () => ctx.port, () => getSettings(db).connections.mcpServerEnabled), port, mcpEndpointUrl: endpointUrl(port), workspaceFilesystem, followSettings,
+      workspaceDir, workspaceKey: workspaceKey(db), db, memoryHub, vectors, scheduler, repriseCapture, repriseImport: new RepriseImport(db), dataExport: new DataExport(db), channels, mcpServers: new McpServers(db), toolRuns: new Map(), chatQueue: new ChatQueue(db, (queued, options) => sendQueued(chatPartsOf(ctx), queued, options)), live: new LiveBoard(), liveCalls: new Map(), forest, inbox, inboxServer: new InboxServer(inbox, () => ctx.port, () => getSettings(db).connections.mcpServerEnabled), port, mcpEndpointUrl: endpointUrl(port), workspaceFilesystem, followSettings,
       places: () => findPlaces(db, thisComputer(process.argv[1] && path.resolve(process.argv[1]))),
     };
     // What came in last may have been left when solumd stopped.
-    if (options.finishRestore) { forest.start(); bringToForest(ctx); }
+    if (options.finishRestore) { forest.start(); notePermissions(ctx, "solum"); bringToForest(ctx); }
     return ctx;
   } catch (error) {
     db.close();
@@ -195,12 +201,17 @@ export async function createSolumContext(
 const exclusionRules = (db: OneDb) => settingsToExclusionRules(getSettings(db));
 
 function settingsFollower(db: OneDb, hub: MemoryHub, capture: RepriseCaptureController, forest: ForestAgent): () => Promise<void> {
-  const failedPlugins = new Map<MemorySystemKind, number>();
+  const failedPlugins = new Map<MemorySystemKind, number>(), connected = new Set<MemorySystemKind>();
   const follow = async () => {
     const stored = db.getSetting<Partial<Record<MemorySystemKind, string>>>(MEMORY_DIRS_KEY) ?? {};
     for (const kind of FOLDER_KINDS) {
       const dir = stored[kind];
-      if (!dir) continue;
+      if (!dir) {
+        // Taken back, perhaps by another process on the workspace.
+        if (connected.delete(kind) && (hub.unavailableDir(kind) ?? hub.getAdapter(kind).rootDir) !== path.join(db.workspaceDir, kind)) await hub.leaveFolder(kind);
+        continue;
+      }
+      connected.add(kind);
       const away = hub.unavailableDir(kind);
       // Checked on every call, because a drive can go away and come back at any time.
       try {
@@ -288,11 +299,13 @@ function found<T>(value: T | null | undefined, label: string): T {
   return value;
 }
 
-function authorizeUserAction(ctx: SolumContext, action: ProtectedActionType, target: string) {
-  assertExecutionAllowed(
-    { action, target, provenance: "user_direct", actor: UI_ACTOR },
-    (d) => ctx.db.recordAudit({ ...d, actor: UI_ACTOR }),
-  );
+function authorizeUserAction(ctx: SolumContext, action: ProtectedActionType, target: string, approvalId?: string) {
+  // A model's tool call is never a direct request of the user: the user allowed that exact call by a yes to its question, or by
+  // a standing yes bound to the same call and the same message.
+  const request: ExecutionGateRequest = approvalId === undefined
+    ? { action, target, provenance: "user_direct", actor: UI_ACTOR }
+    : { action, target, provenance: "approved_plan", approvalId, approvedAction: action, approvedTarget: target, actor: UI_ACTOR };
+  assertExecutionAllowed(request, (d) => ctx.db.recordAudit({ ...d, actor: UI_ACTOR }));
 }
 
 const listDashboards = ({ db }: SolumContext) => {
@@ -477,6 +490,7 @@ async function bootstrap({ ctx }: RouteCall) {
     repriseStatus: ctx.repriseCapture.status(),
     settings: getSettings(ctx.db),
     budget: budgetStatus(ctx.db),
+    activity: liveActivity(ctx),
     ...securityStatus(ctx),
   };
 }
@@ -794,7 +808,33 @@ function allowedTools({ mcpServers: servers }: SolumContext, body: Input, use: k
   return servers;
 }
 
-async function chat({ ctx, body, signal, waiting }: RouteCall) {
+function chatReplyKind(result: unknown): "waiting" | "queued" | "done" {
+  if (result && typeof result === "object" && "waiting" in result && (result as { waiting?: unknown }).waiting) return "waiting";
+  if (result && typeof result === "object" && "queued" in result && (result as { queued?: unknown }).queued) return "queued";
+  return "done";
+}
+
+async function chat(call: RouteCall) {
+  const { ctx, body } = call;
+  const model = (typeof body.modelId === "string" && body.modelId) || chosenNow(ctx.db, undefined);
+  const id = ctx.live.begin({ kind: "chat", agent: model, model, task: typeof body.message === "string" ? body.message : "Chat", status: "running" });
+  try {
+    const result = await answerChatRequest(call);
+    const kind = chatReplyKind(result);
+    if (kind === "waiting") {
+      const waiting = (result as { waiting: { id: string; tool: string } }).waiting;
+      ctx.live.update(id, { status: "waiting", task: waiting.tool });
+      ctx.liveCalls.set(waiting.id, id);
+    } else if (kind === "queued") ctx.live.end(id, "waiting");
+    else ctx.live.end(id, "done");
+    return result;
+  } catch (error) {
+    ctx.live.end(id, "failed");
+    throw error;
+  }
+}
+
+async function answerChatRequest({ ctx, body, signal, waiting }: RouteCall) {
   const conversationId = optString(body, "conversationId"), onDevice = optBoolean(body, "onDevice") ?? false, tools = optString(body, "tools");
   const conversations = new Conversations(ctx.db);
   if (conversationId !== undefined) found(conversations.get(conversationId), "Chat");
@@ -825,7 +865,7 @@ export type ChatParts = ReturnType<typeof chatPartsOf>;
 async function answerNow(ctx: SolumContext, question: ChatQuestion, tools: string | undefined, body: Input, signal: AbortSignal) {
   if (!tools || isDashboardRequest(question.message)) return finishChat(ctx, question, await answerQuestion(ctx, question, signal));
   const { message, history, onDevice } = question, modelId = chosenModel(ctx, question.modelId, tools, question.web);
-  const run = new ToolRun(ctx.db, allowedTools(ctx, body, "chat"), { message, history, modelId, onDevice }, (target) => authorizeUserAction(ctx, "agent_service_call", target));
+  const run = new ToolRun(ctx.db, allowedTools(ctx, body, "chat"), { message, history, modelId, onDevice }, (target, approvalId) => authorizeUserAction(ctx, "agent_service_call", target, approvalId));
   const finish: WaitingChat["finish"] = async (run, signal) => {
     const reply = await run.answer((findings) => {
       const told = { ...question, findings, answered: run.answered() };
@@ -844,7 +884,7 @@ async function answerCaptions({ ctx, body, signal }: RouteCall) {
     help: await answerTurn(ctx.db, question, { signal, tools, memory: (words, limit) => ctx.memoryHub.search(words, { limit }) }),
   });
   if (!optBoolean(body, "tools")) return finish(undefined, signal);
-  const run = new ToolRun(ctx.db, allowedTools(ctx, body, "meeting"), { said: saidForTools(ctx.db, turn), modelId, onDevice }, (target) => authorizeUserAction(ctx, "agent_service_call", target));
+  const run = new ToolRun(ctx.db, allowedTools(ctx, body, "meeting"), { said: saidForTools(ctx.db, turn), modelId, onDevice }, (target, approvalId) => authorizeUserAction(ctx, "agent_service_call", target, approvalId));
   return goOn(ctx, { run, finish }, undefined, signal);
 }
 
@@ -856,7 +896,7 @@ async function goOn(ctx: SolumContext, { run, finish }: Pick<WaitingChat, "run" 
     if (call) {
       signal.throwIfAborted();
       waiting = true;
-      const timer = setTimeout(() => letGo(ctx, call.id)?.run.close(), DECIDE_MS);
+      const timer = setTimeout(() => expireCall(ctx, call.id), DECIDE_MS);
       timer.unref();
       ctx.toolRuns.set(call.id, { run, finish, timer });
       return { waiting: call, tools: run.steps };
@@ -874,17 +914,52 @@ function letGo({ toolRuns }: SolumContext, id: string): WaitingChat | undefined 
   return chat;
 }
 
+/** The question is no longer open, so the chat must not stay waiting on the Dashboard. */
+function expireCall(ctx: SolumContext, id: string): void {
+  letGo(ctx, id)?.run.close();
+  const live = ctx.liveCalls.get(id);
+  ctx.liveCalls.delete(id);
+  if (live) ctx.live.end(live, "failed");
+}
+
 /** Taken away first, so that no call is made twice. */
-async function decideCall({ ctx, params, body, signal }: RouteCall) {
+async function decideCall(call: RouteCall) {
+  const { ctx, params, body, signal } = call;
   const approved = optBoolean(body, "approved");
   if (approved === undefined) throw new InputError("approved must be true or false.");
-  const id = params[0]!, chat = letGo(ctx, id);
+  const id = params[0]!;
+  // First, so that a refused one leaves the question open. It is bound to the tool as it was shown.
+  if (approved && optBoolean(body, "always")) {
+    ctx.toolRuns.get(id)?.run.allowAlways(id, optBoolean(body, "warned") ?? false);
+    notePermissions(ctx, "user");
+  }
+  const chat = letGo(ctx, id);
   if (!chat) throw refuse(409, "This question is no longer open, so nothing was done. Ask again.");
-  return goOn(ctx, chat, { id, approved }, signal);
+  const live = ctx.liveCalls.get(id);
+  ctx.liveCalls.delete(id);
+  if (live) ctx.live.update(live, { status: "running" });
+  try {
+    const result = await goOn(ctx, chat, { id, approved }, signal);
+    const kind = chatReplyKind(result);
+    if (kind === "waiting") {
+      const waiting = (result as { waiting: { id: string; tool: string } }).waiting;
+      if (live) {
+        ctx.live.update(live, { status: "waiting", task: waiting.tool });
+        ctx.liveCalls.set(waiting.id, live);
+      }
+    } else if (live) ctx.live.end(live, "done");
+    return result;
+  } catch (error) {
+    if (live) ctx.live.end(live, "failed");
+    throw error;
+  }
 }
 
 function dropCall({ ctx, params }: RouteCall) {
   const chat = letGo(ctx, params[0]!);
+  const live = ctx.liveCalls.get(params[0]!);
+  ctx.liveCalls.delete(params[0]!);
+  if (live) ctx.live.end(live, "failed");
   chat?.run.close();
   return { dropped: !!chat };
 }
@@ -917,6 +992,18 @@ const CHAT_NOTICES = {
 
 /** For a message from a connected chat. It is only ever text for a model that has no tools. */
 async function answerMessage(ctx: SolumContext, { text }: Parameters<AnswerMessage>[0], signal: AbortSignal): ReturnType<AnswerMessage> {
+  const id = ctx.live.begin({ kind: "channel", agent: "Solum", task: text, status: "running" });
+  try {
+    const result = await answerChannel(ctx, text, signal);
+    ctx.live.end(id, "done");
+    return result;
+  } catch (error) {
+    ctx.live.end(id, "failed");
+    throw error;
+  }
+}
+
+async function answerChannel(ctx: SolumContext, text: string, signal: AbortSignal): ReturnType<AnswerMessage> {
   await ctx.followSettings();
   const notices = CHAT_NOTICES[/\p{Script=Hangul}/u.test(text) ? "ko" : /[\p{Script=Hiragana}\p{Script=Katakana}]/u.test(text) ? "ja" : "en"];
   if (isDashboardRequest(text)) return { reply: notices.dashboard };
@@ -1552,6 +1639,7 @@ const ROUTES: Route[] = [
   route("DELETE", "/api/inbox/tasks/:id", ({ ctx, params }) => ({ removed: ctx.inbox.forget(params[0]!), ...inboxStatus(ctx) })),
   route("GET", "/health", ({ ctx }) => ({ ok: true, workspaceDir: ctx.workspaceDir, version: VERSION })),
   route("GET", "/api/bootstrap", bootstrap),
+  route("GET", "/api/activity", ({ ctx }) => liveActivity(ctx)),
   route("GET", "/api/records", ({ ctx, query }) => ({
     records: ctx.db.listRecords({
       ...(query.ids !== undefined && { ids: idList(query) }),
@@ -1702,6 +1790,10 @@ const ROUTES: Route[] = [
   route("GET", "/api/usage", usage),
   route("POST", "/api/chats/preview", ({ ctx, body }) => previewChatImport(ctx, body)),
   route("POST", "/api/chats/import", ({ ctx, body }) => bringChats(ctx, body)),
+  route("GET", "/api/permissions", ({ ctx }) => listPermissions(ctx)),
+  route("GET", "/api/permissions/log", ({ ctx, query }) => permissionLog(ctx, { before: query.before === undefined ? undefined : rowId(optString(query, "before"), "before"), limit: Math.min(optCount(query, "limit") || 50, 200) })),
+  // It can go back to a memory that is read with a program.
+  route("POST", "/api/permissions/revoke", startsPrograms(({ ctx, body }) => takeBack(ctx, body))),
   route("GET", "/api/sent", ({ ctx, query }) => new SentLog(ctx.db).list(sentFilter(query), { before: query.before === undefined ? undefined : rowId(optString(query, "before"), "before"), limit: Math.min(optCount(query, "limit") || 50, 200) })),
   route("GET", "/api/sent/export", ({ ctx, query }) => ({ content: new SentLog(ctx.db).export(optEnum(query, "format", ["json", "csv"]) ?? "json", sentFilter(query)) })),
   route("GET", "/api/sent/:id/text", ({ ctx, params }) => ({ text: new SentLog(ctx.db).text(params[0]!) })),
@@ -1772,6 +1864,9 @@ function isLocalHost(host: string | undefined): boolean {
   const url = `http://${host}`;
   return host !== undefined && URL.canParse(url) && LOCAL_HOSTS.has(new URL(url).hostname);
 }
+
+/** Where the user allows something or takes it back. */
+const ALLOWS = /^\/api\/(settings|mcp|inbox|channels|memory|forest|scheduler|reprise)(\/|$)/;
 
 /** The same local request boundary applies to managed startup and ordinary ready routes. */
 export function isTrustedLocalHttpRequest(req: http.IncomingMessage): boolean {
@@ -1922,7 +2017,14 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, ctx: 
   const gone = new AbortController();
   res.on("close", () => gone.abort());
   await ctx.followSettings();
-  await send(res, 200, await match.handler({ ctx, params, query, body, signal: gone.signal, asked: req.headers["x-solum-request"] === "1", waiting }));
+  let answer: unknown;
+  try {
+    answer = await match.handler({ ctx, params, query, body, signal: gone.signal, asked: req.headers["x-solum-request"] === "1", waiting });
+  } finally {
+    // A look at a server can end what was allowed before, and that is not the user's doing.
+    if (req.method !== "GET" && ALLOWS.test(url.pathname)) notePermissions(ctx, url.pathname.endsWith("/refresh") ? "solum" : "user");
+  }
+  await send(res, 200, answer);
 }
 
 export function createSolumServer(ctx: SolumContext, server = http.createServer(), managed?: ManagedHttpVerifier): http.Server {
