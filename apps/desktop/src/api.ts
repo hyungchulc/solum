@@ -24,6 +24,8 @@ import type { Notice, NoticeList } from '../../../packages/core/src/notices'
 import type { HarnessVersion } from '../../../packages/core/src/models/harness'
 import type { MemoryPageOutline } from '../../../packages/core/src/memory/links'
 import type { MemoryBacklink, ResolvedMemoryLink } from '../../../packages/core/src/memory/pages'
+import type { McpServerInfo, McpToolMode, NewMcpServer } from '../../../packages/core/src/adapters/mcpServers'
+import type { ToolCall, ToolStep } from '../../../packages/core/src/models/chatTools'
 import type { Conversation, ConversationTurn } from '../../../packages/core/src/db/conversations'
 import type { ChannelLogin } from '../../../packages/core/src/adapters/channelRuntime'
 import type { ChannelChat } from '../../../packages/core/src/adapters/channels'
@@ -41,7 +43,7 @@ import type { McpServerCheck } from '../../../packages/core/src/adapters/mcpClie
 import type { SolumText } from '../../../packages/core/src/texts'
 
 export type * from '../../../packages/core/src/types'
-export type { Conversation, ConversationTurn }
+export type { Conversation, ConversationTurn, McpServerInfo, NewMcpServer, ToolCall, ToolStep }
 export type { ChannelChat, ChannelLogin, CleanupPlan, CleanupResult, HarnessVersion, StorageAudit }
 export type { BackupSummary, Notice, NoticeList, SavedView, DoctorReport, RestoreStatus }
 export type { RecordAnswer, RecordChange, RecordField, TrashItem, TrashList, RecordSearchFilters, RecordSearchHit, SavedSearch }
@@ -105,10 +107,15 @@ interface Reply {
   contextSnippets:string[]
   rules?:number[]
   web?:ConversationTurn['web']
+  tools?:ToolStep[]
+  waiting?:undefined
   conversation:Conversation
   generatedDashboard?:LiveDashboardSpec
   evaluatedDashboard?:EvaluatedDashboard | null
 }
+
+/** Nothing is answered yet, because the user has to decide about a call of a tool. */
+interface Waiting { waiting:ToolCall; tools:ToolStep[] }
 
 /** Newest first. `truncated` when there are more than were asked for. */
 export interface RecentMemory {
@@ -224,8 +231,17 @@ export const api = {
   security: (signal:AbortSignal) => request<Pick<Bootstrap,'audit'|'exclusionRules'>>('security','GET',undefined,signal),
   /** Without a model, solumd uses the default of the workspace as it is at that moment. */
   /** Without a conversation, solumd starts one. Otherwise its earlier messages go along. */
-  chat: (message:string,modelId:string|undefined,attachmentIds:string[],onDevice=false,conversationId?:string,/** The model that may search the web for it. */ web?:string) =>
-    post<Reply>('chat',{message,modelId,attachmentIds,onDevice,conversationId,web}),
+  chat: (message:string,modelId:string|undefined,attachmentIds:string[],onDevice=false,conversationId?:string,/** The models that may search the web for it, and use the tools of the user. */ web?:string,tools?:string) =>
+    post<Reply|Waiting>('chat',{message,modelId,attachmentIds,onDevice,conversationId,web,tools}),
+  decideCall: (call:string,approved:boolean) => post<Reply|Waiting>('chat/calls/'+id(call),{approved}),
+  dropCall: (call:string) => request<{dropped:boolean}>('chat/calls/'+id(call),'DELETE'),
+  mcpServers: () => request<{servers:McpServerInfo[]}>('mcp/servers'),
+  addMcpServer: (server:NewMcpServer) => request<{server:McpServerInfo}>('mcp/servers','POST',server,undefined,ASKED),
+  refreshMcpServer: (key:string) => request<{server:McpServerInfo}>('mcp/servers/'+id(key)+'/refresh','POST',{},undefined,ASKED),
+  renameMcpServer: (key:string,name:string) => request<{server:McpServerInfo}>('mcp/servers/'+id(key),'PATCH',{name}),
+  switchMcpServer: (key:string,enabled:boolean) => request<{server:McpServerInfo}>('mcp/servers/'+id(key),'PATCH',{enabled}),
+  allowMcpTool: (key:string,{name,digest}:{name:string;digest:string},mode:McpToolMode) => request<{server:McpServerInfo}>('mcp/servers/'+id(key),'PATCH',{tool:name,digest,mode}),
+  removeMcpServer: (key:string) => request<{removed:boolean}>('mcp/servers/'+id(key),'DELETE'),
   conversations: (q:string,signal?:AbortSignal) => request<{conversations:Conversation[]}>('conversations?q='+id(q),'GET',undefined,signal),
   conversation: (key:string) => request<{conversation:Conversation; turns:ConversationTurn[]}>('conversations/'+id(key)),
   updateConversation: (key:string,patch:{title?:string; pinned?:boolean}) => request<{conversation:Conversation}>('conversations/'+id(key),'PATCH',patch),

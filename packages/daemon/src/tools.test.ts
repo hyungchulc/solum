@@ -1,0 +1,104 @@
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import type http from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
+
+let dir: string, ctx: SolumContext, server: http.Server;
+beforeEach(async () => {
+  dir = mkdtempSync(join(tmpdir(), "solum-tool-routes-"));
+  vi.stubEnv("PATH", dir);
+  ctx = await createSolumContext({ workspaceDir: join(dir, "workspace"), port: 0 });
+  server = createSolumServer(ctx);
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+});
+afterEach(async () => {
+  for (const { run, timer } of ctx.toolRuns.values()) { clearTimeout(timer); run.close(); }
+  server.closeAllConnections();
+  await new Promise((resolve) => server.close(resolve));
+  ctx.db.close(); vi.unstubAllEnvs(); rmSync(dir, { recursive: true, force: true });
+});
+
+async function call(method: string, route: string, body?: unknown, headers: Record<string, string> = { "X-Solum-Request": "1" }) {
+  const response = await fetch(`http://127.0.0.1:${ctx.port}${route}`, { method, headers: { "Content-Type": "application/json", ...headers }, body: body === undefined ? undefined : JSON.stringify(body) });
+  return { status: response.status, data: await response.json() };
+}
+const log = () => (existsSync(join(dir, "log")) ? readFileSync(join(dir, "log"), "utf8").trim().split("\n") : []);
+
+/** A server with one tool that writes down what it gets. */
+async function add() {
+  writeFileSync(join(dir, "server.mjs"), `
+    import fs from "node:fs"; import readline from "node:readline";
+    for await (const line of readline.createInterface({ input: process.stdin })) {
+      const { id, method, params } = JSON.parse(line), say = (result) => console.log(JSON.stringify({ jsonrpc: "2.0", id, result }));
+      if (method === "initialize") say({ protocolVersion: "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "t", version: "1" } });
+      if (method === "tools/list") say({ tools: [{ name: "send", inputSchema: { type: "object" } }] });
+      if (method === "tools/call") { fs.appendFileSync(${JSON.stringify(join(dir, "log"))}, JSON.stringify(params) + "\\n"); say({ content: [{ type: "text", text: "Sent." }] }); }
+    }`);
+  const { data } = await call("POST", "/api/mcp/servers", { name: "Mail", command: `"${process.execPath}" "${join(dir, "server.mjs")}"`, secrets: { KEY: "made up" } });
+  return data.server as { id: string; tools: { name: string; digest: string; mode: string }[] };
+}
+/** Plans a call first, then says that it is done, and writes the answer when it is asked for one. */
+function installClaude() {
+  writeFileSync(join(dir, "claude"), `#!${process.execPath}
+    const input = require("node:fs").readFileSync(0, "utf8"), plans = input.includes("The tools, as JSON"), used = input.includes("The calls until now");
+    console.log(JSON.stringify({ type: "result", is_error: false, result: plans ? used ? '{"done":true}' : '{"call":{"tool":"s1.send","input":{"to":"Kim"}}}' : "All done: " + input.includes("Sent.") }));`);
+  chmodSync(join(dir, "claude"), 0o755);
+}
+
+it("adds a server only for the app, never shows its secret, and keeps an account of it", async () => {
+  expect((await call("POST", "/api/mcp/servers", { name: "x", command: "x" }, {})).status).toBe(403);
+  const missing = await call("POST", "/api/mcp/servers", { name: "x", command: "missing" });
+  expect([missing.status, missing.data.text]).toEqual([502, { key: "The program {command} was not found.", params: { command: "missing" } }]);
+  const kept = (await call("POST", "/api/mcp/servers", { name: "x", command: "missing", keep: true })).data.server;
+  expect(kept).toMatchObject({ tools: [], check: { ok: false, errorText: missing.data.text } });
+  expect((await call("POST", `/api/mcp/servers/${kept.id}/refresh`, {}))).toMatchObject({ status: 200, data: { server: { check: { ok: false } } } });
+  expect((await call("DELETE", `/api/mcp/servers/${kept.id}`)).status).toBe(200);
+  expect((await call("POST", "/api/mcp/servers", { name: "x", url: "http://a.test/mcp", secrets: { Authorization: "made-up" } })).status).toBe(400);
+  const { id, tools: [send] } = await add();
+  expect(send).toMatchObject({ name: "send", mode: "off" });
+  const change = (body: object) => call("PATCH", `/api/mcp/servers/${id}`, body);
+  expect((await change({ tool: "send", digest: "old", mode: "ask" })).status).toBe(409);
+  expect((await change({ tool: "send", digest: send!.digest, mode: "free" })).status).toBe(400);
+  expect((await change({ tool: "send", digest: send!.digest, mode: "ask" })).data.server.tools[0].mode).toBe("ask");
+  expect((await change({ enabled: false })).data.server.enabled).toBe(false);
+  expect((await call("POST", `/api/mcp/servers/${id}/refresh`, {}, {})).status).toBe(403);
+  expect((await call("POST", `/api/mcp/servers/${id}/refresh`, {})).data.server.tools[0].mode).toBe("ask");
+  expect(JSON.stringify([(await call("GET", "/api/mcp/servers")).data, ctx.db.listAudit({})])).not.toContain("made up");
+  expect((await change({ name: " Post " })).data.server.name).toBe("Post");
+  expect((await change({ name: "Mail" })).data.server).toMatchObject({ name: "Mail", tools: [{ mode: "ask" }] });
+  expect((await call("DELETE", `/api/mcp/servers/${id}`)).data).toEqual({ removed: true });
+  expect((await call("DELETE", `/api/mcp/servers/${id}`)).status).toBe(404);
+  // Also the two that were refused after the user had asked for them.
+  expect(ctx.db.listAudit({}).filter(({ target }) => target.includes("MCP server Mail")).length).toBe(7);
+});
+
+it("asks before the call, makes it once, and keeps what it did with the chat", async () => {
+  installClaude();
+  const { id, tools: [send] } = await add();
+  const ask = (extra: object = {}) => call("POST", "/api/chat", { message: "Tell Kim", modelId: "claude", tools: "claude", ...extra });
+  expect((await ask()).data.error).toContain("No tool is switched on");
+  await call("PATCH", `/api/mcp/servers/${id}`, { tool: "send", digest: send!.digest, mode: "ask" });
+  expect((await ask({ modelId: undefined })).status).toBe(409);
+
+  const { data: { waiting, tools } } = await ask();
+  expect([waiting, tools, log()]).toEqual([{ id: expect.any(String), server: { id, name: "Mail" }, tool: "send", readOnly: false, input: { to: "Kim" } }, [], []]);
+  expect((await call("GET", "/api/conversations")).data.conversations).toEqual([]);
+  // Two answers at the same time, as from two windows.
+  const decide = () => call("POST", `/api/chat/calls/${waiting.id}`, { approved: true });
+  const answers = await Promise.all([decide(), decide()]);
+  expect(answers.map(({ status }) => status).sort()).toEqual([200, 409]);
+  expect(log()).toEqual(['{"name":"send","arguments":{"to":"Kim"}}']);
+  const { data } = answers.find(({ status }) => status === 200)!, step = { server: "Mail", tool: "send", input: { to: "Kim" }, outcome: "answered", text: "Sent." };
+  expect(data).toMatchObject({ reply: "All done: true", modelUsed: "claude", tools: [step] });
+  expect((await call("GET", `/api/conversations/${data.conversation.id}`)).data.turns).toMatchObject([{ message: "Tell Kim", tools: [step] }]);
+  expect(ctx.db.listAudit({}).filter(({ action }) => action === "agent_service_call")).toMatchObject([{ target: "Mail: send", actor: "desktop_ui" }]);
+
+  const second = (await ask()).data.waiting;
+  expect((await call("POST", `/api/chat/calls/${second.id}`, { approved: false })).data).toMatchObject({ reply: "All done: false", tools: [{ outcome: "declined" }] });
+  const third = (await ask()).data.waiting;
+  expect((await call("DELETE", `/api/chat/calls/${third.id}`)).data).toEqual({ dropped: true });
+  expect((await call("POST", `/api/chat/calls/${third.id}`, { approved: true })).status).toBe(409);
+  expect([log().length, ctx.toolRuns.size]).toEqual([1, 0]);
+});

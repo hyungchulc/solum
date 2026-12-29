@@ -6,6 +6,7 @@ import { useI18n } from '../i18n'
 import { errorText, said } from '../i18n/said'
 import { NOTE_TEXTS } from '../../../../packages/core/src/texts'
 import { ChannelCard } from './ChannelCard'
+import { McpAnswer, McpServersSection } from './McpServers'
 import { RepriseImport } from './RepriseImport'
 import { CopyText, Disclosure, EmptyState, StatusPill, Toggle, errorMessage, stamp, useAction, type ViewProps } from './ui'
 
@@ -62,12 +63,7 @@ function McpServerCheckCard({defaultUrl}:{defaultUrl:string}) {
     </form>
     {error && <p role="alert">{error}</p>}
     {check && (check.ok ? <div role="status" className="space-y-2">
-      <p className="muted">
-        {check.server?.name && t('Server: {name}',{name:check.server.name+(check.server.version?' '+check.server.version:'')})}
-        {check.protocolVersion && ((check.server?.name?' · ':'')+t('Protocol: {version}',{version:check.protocolVersion}))}
-        {(check.server?.name||check.protocolVersion?' · ':'')+t('Latency: {ms} ms',{ms:check.latencyMs})}
-      </p>
-      {!!capabilities.length && <p className="muted">{t('Capabilities: {names}',{names:capabilities.join(', ')})}</p>}
+      <McpAnswer check={{...check,capabilities}}/>
       <Disclosure title={t('Tools: {count}',{count:check.tools?.length??0})}>
         {check.tools?.length ? <ul className="space-y-1">
           {check.tools.map(tool=><li key={tool.name}><strong>{tool.name}</strong>{tool.description && <span className="muted"> — {tool.description}</span>}</li>)}
@@ -100,6 +96,7 @@ export function ConnectionsView({data,refresh}:ViewProps) {
           {channels.map(channel=><ChannelCard key={channel.id} channel={channel} data={data} refresh={refresh}/>)}
         </div>
       </section>
+      <McpServersSection/>
       <section className="space-y-3">
         <h2>{t('External Agents')}</h2>
         <div className="grid md:grid-cols-2 gap-4 items-start">

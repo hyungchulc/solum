@@ -32,7 +32,7 @@ export async function answerChatFromWeb(
   const { answer, searched, pages: found } = await searchWeb(db, { about, modelId, onDevice }, options);
   const pages = found.map((page, index) => ({ number: index + 1, cited: false, ...page }));
   const reply = await answerChat(db, {
-    ...request, ...(answer && { findings: `${FINDINGS}\n${JSON.stringify({ text: answer, pages: pages.map(({ number, title, url }) => ({ number, title, url })) })}` }),
+    ...request, ...(answer && { findings: `${request.findings ? `${request.findings}\n\n` : ""}${FINDINGS}\n${JSON.stringify({ text: answer, pages: pages.map(({ number, title, url }) => ({ number, title, url })) })}` }),
   }, options);
   return { ...reply, reply: answer ? cite(reply.reply, pages).answer : reply.reply, web: { searched, pages } };
 }
