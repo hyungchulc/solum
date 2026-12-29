@@ -133,7 +133,7 @@ export class InboxServer {
   ) {}
 
   status(): InboxDoorStatus {
-    const problem = this.problem ?? (this.lost[0] && told(Error, "Another program has port {port} now, and a public address may still lead there. Switch that address off.", { port: this.lost[0].port }));
+    const problem = this.problem ?? (this.lost[0] && told(Error, "Another program has port {port} now, and a public address may still lead there. Switch that address off at once where you opened it, because Solum cannot do that. Then give your agents new tokens.", { port: this.lost[0].port }));
     const text = textOf(problem), door = this.inbox.door(), { server, url, result, at } = this.checked ?? {};
     return { ...door, ...(result && at && server === this.server && url === door.url && { check: { result, at } }), open: !!this.server, agentsOff: !this.allowed(), refused: this.refused, ...(this.old[0] && { held: this.old[0].port }), ...(problem && { problem: { error: problem.message, ...(text && { text }) } }) };
   }

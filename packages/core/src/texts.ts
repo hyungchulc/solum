@@ -624,7 +624,7 @@ export const ERROR_TEXTS = [
   "An agent in the cloud cannot reach this address. It needs a public name, such as the one that your tunnel shows.",
   "Choose a port from 1024 to 65535 that Solum does not use for something else.",
   "Another program uses port {port}. Choose another one.",
-  "Another program has port {port} now, and a public address may still lead there. Switch that address off.",
+  "Another program has port {port} now, and a public address may still lead there. Switch that address off at once where you opened it, because Solum cannot do that. Then give your agents new tokens.",
   "Solum could not start the small program that keeps port {port} when Solum ends. So the inbox is closed there. Switch it on again to try once more.",
   "Solum could not start the small program that keeps port {port} when Solum ends. An address may only lead to a port that is kept, so nothing was changed. Try it again.",
   "The inbox could not be opened: {reason}",

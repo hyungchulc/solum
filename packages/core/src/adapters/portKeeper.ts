@@ -184,7 +184,7 @@ const READY = 6;
  * A small program that has the same listening socket as solumd, from when a public address leads to that port. While solumd lives it does nothing.
  * When solumd ends, is killed or crashes, it is there already, so no other program can take the port in between. It refuses everybody until
  * Tailscale says that nothing public leads there. The next solumd does not take the port back: it opens connections to the keeper, and the
- * keeper gives each one a request from outside. So the port has the same owner all the time.
+ * keeper gives each one a request from outside. So the port has one owner for as long as the keeper runs. When the keeper itself is killed, the port is free until solumd has taken it again.
  */
 export class PortKeeper {
   /** False when it could not start or did not say in time that it has the port. */

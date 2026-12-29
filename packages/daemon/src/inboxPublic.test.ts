@@ -431,7 +431,7 @@ describe("a public address with Tailscale Funnel", () => {
       expect(heard.length).toBeGreaterThan(0); expect(heard.join("")).toMatch(/^(SOLUM-KEEPER [0-9a-f]{48}\n)+$/); expect(heard.join("")).not.toContain(secret);
       // It has the port. So the inbox is closed, says why, and what is known about the address stays.
       expect(next.inboxServer.status()).toMatchObject({ open: false, enabled: true, problem: { text: { key: "Another program uses port {port}. Choose another one." } } }); expect(next.inbox.keptPorts()).toEqual([{ port, secret }]);
-      await next.inboxServer.change({ enabled: false }); expect(next.inboxServer.status()).toMatchObject({ problem: { text: { key: "Another program has port {port} now, and a public address may still lead there. Switch that address off." } } }); expect(next.inbox.keptPorts()).toEqual([{ port, secret }]);
+      await next.inboxServer.change({ enabled: false }); expect(next.inboxServer.status()).toMatchObject({ problem: { text: { key: "Another program has port {port} now, and a public address may still lead there. Switch that address off at once where you opened it, because Solum cannot do that. Then give your agents new tokens." } } }); expect(next.inbox.keptPorts()).toEqual([{ port, secret }]);
       await next.inboxServer.close(); expect(next.inbox.keptPorts()).toEqual([{ port, secret }]);
       await new Promise((resolve) => other.close(resolve));
     }, async () => {
@@ -538,7 +538,7 @@ describe("a public address with Tailscale Funnel", () => {
       const listen = vi.spyOn(next.inboxServer as unknown as { bind(server: unknown, port: number): Promise<void> }, "bind").mockImplementation(async () => { await vi.waitFor(() => new Promise<void>((resolve, reject) => other.once("error", reject).listen(port, "127.0.0.1", resolve))); throw new Error("EADDRINUSE"); });
       process.kill(Number(first), "SIGKILL"); await next.inboxServer.close(); listen.mockRestore();
       // solumd cannot keep what somebody else has. What it knows about it stays, and the next one says so.
-      expect(next.inbox.keptPorts()).toEqual([{ port, secret }]); expect(next.inboxServer.status()).toMatchObject({ open: false, problem: { text: { key: "Another program has port {port} now, and a public address may still lead there. Switch that address off." } } }); expect(holders()).toEqual([]);
+      expect(next.inbox.keptPorts()).toEqual([{ port, secret }]); expect(next.inboxServer.status()).toMatchObject({ open: false, problem: { text: { key: "Another program has port {port} now, and a public address may still lead there. Switch that address off at once where you opened it, because Solum cannot do that. Then give your agents new tokens." } } }); expect(holders()).toEqual([]);
       await new Promise((resolve) => other.close(resolve));
     });
   });
