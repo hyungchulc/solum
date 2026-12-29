@@ -7,6 +7,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { OneDb } from "../db/oneDb.js";
 import { getSettings, moveOldSettings, updateSettings } from "../settings/settings.js";
 import { OPENCODE_MODELS, OPENCODE_TERMS_VERSION } from "./openCode.js";
+import { allowLearnOnce, hasLearnOnce } from "./learnOnce.js";
 import { askModel, canAsk, canSearchWeb, checkSignIn, detectAvailableModels, placeOf } from "./providers.js";
 import { Harness } from "./harness.js";
 import { answerChat } from "./routing.js";
@@ -383,6 +384,38 @@ it("lets Auto ask a model that may learn only after a yes to the current terms f
   // A yes to the current version of the terms, for this exact model, lets Auto ask it.
   updateSettings(db, { models: { learnsConsent: { "opencode/big-pickle": OPENCODE_TERMS_VERSION } } });
   expect(await answerChat(db, { ...chat, modelId: "auto" })).toMatchObject({ reply: "Hello.", modelUsed: "opencode/big-pickle" });
+});
+
+it("refuses a model that may learn when it is picked without a yes, lets one Use once through and uses it up, and asks again", async () => {
+  install("opencode", print(text("Hello."), finish()));
+  const learns = "opencode/big-pickle";
+  await expect(answerChat(db, { ...chat, modelId: learns })).rejects.toThrow("It may learn from what is sent to it, and you have not agreed to that for this model.");
+  expect(called()).toBeUndefined();
+  // A Use once for another model does not let this one out.
+  allowLearnOnce(db, "opencode/iceman-free");
+  await expect(answerChat(db, { ...chat, modelId: learns })).rejects.toThrow("It may learn from what is sent to it");
+  expect(called()).toBeUndefined();
+  // Use once: one request goes out, and nothing of it is kept.
+  allowLearnOnce(db, learns);
+  expect(await answerChat(db, { ...chat, modelId: learns })).toMatchObject({ reply: "Hello.", modelUsed: learns });
+  expect(hasLearnOnce(db, learns)).toBe(false);
+  expect(getSettings(db).models.learnsConsent).toEqual({});
+  await expect(answerChat(db, { ...chat, modelId: learns })).rejects.toThrow("It may learn from what is sent to it, and you have not agreed to that for this model.");
+  // A yes to older terms does not count; the current terms do.
+  updateSettings(db, { models: { learnsConsent: { [learns]: "2025-01-01" } } });
+  await expect(answerChat(db, { ...chat, modelId: learns })).rejects.toThrow("It may learn from what is sent to it");
+  updateSettings(db, { models: { learnsConsent: { [learns]: OPENCODE_TERMS_VERSION } } });
+  expect(await answerChat(db, { ...chat, modelId: learns })).toMatchObject({ reply: "Hello.", modelUsed: learns });
+});
+
+it("lets one Auto request go to a model that may learn with Use once, and passes it over again after", async () => {
+  install("opencode", print(text("Hello."), finish()));
+  updateSettings(db, { models: { providerPriority: ["opencode/big-pickle", MODEL] } });
+  expect((await answerChat(db, { ...chat, modelId: "auto" })).modelUsed).toBe(MODEL);
+  allowLearnOnce(db, "opencode/big-pickle");
+  expect(await answerChat(db, { ...chat, modelId: "auto" })).toMatchObject({ reply: "Hello.", modelUsed: "opencode/big-pickle" });
+  expect(getSettings(db).models.learnsConsent).toEqual({});
+  expect((await answerChat(db, { ...chat, modelId: "auto" })).modelUsed).toBe(MODEL);
 });
 
 it("removes a stored choice of a model that may learn when there is no yes to the current terms, keeps the rest, and runs once", async () => {

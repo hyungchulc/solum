@@ -28,3 +28,9 @@ export const OPENCODE_TERMS_VERSION = "2026-12-29";
 /** The ids of the OpenCode models whose terms say that what is sent to them may be used to improve the model. */
 export const OPENCODE_LEARNS: readonly string[] = Object.entries(OPENCODE_MODELS)
   .filter(([, model]) => model.terms === "learns").map(([name]) => `opencode/${name}`);
+
+/** Whether the user has agreed to the terms as they are now, for this exact model. An empty or older version does not count. */
+export const hasLearnConsent = (consent: Record<string, string> | undefined, id: string): boolean => consent?.[id] === OPENCODE_TERMS_VERSION;
+
+/** Whether this is a model whose terms say that what is sent to it may be used to improve it. */
+export const isLearnModel = (id: string): boolean => OPENCODE_LEARNS.includes(id);

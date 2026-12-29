@@ -1,6 +1,6 @@
 import { join } from "node:path";
 
-export { OPENCODE_LEARNS, OPENCODE_MODELS, OPENCODE_NOTES, OPENCODE_TERMS_VERSION } from "./openCodeTerms.js";
+export { hasLearnConsent, isLearnModel, OPENCODE_LEARNS, OPENCODE_MODELS, OPENCODE_NOTES, OPENCODE_TERMS_VERSION } from "./openCodeTerms.js";
 
 const DENY_ALL = [{ action: "*", resource: "*", effect: "deny" }];
 

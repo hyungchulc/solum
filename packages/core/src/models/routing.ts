@@ -10,7 +10,8 @@ import { askModel, canAsk, checkSignIn, detectAvailableModels, effortsOf, ModelE
 import { hiddenPart, SentLog, type SentPart, type SentUse } from "./sentLog.js";
 import { budgetStatus, countsForCap, UsageLog, type ModelCall } from "./usage.js";
 import { inEnglish, reasonOf, told, type SolumText } from "../texts.js";
-import { OPENCODE_TERMS_VERSION } from "./openCodeTerms.js";
+import { hasLearnConsent } from "./openCodeTerms.js";
+import { hasLearnOnce, takeLearnOnce } from "./learnOnce.js";
 
 export interface ChatRequest extends Omit<AssistantRequest, "system"> {
   /** Ask only models that run on this computer. */
@@ -167,13 +168,15 @@ function overLimit(db: OneDb, id: string, here: boolean, now: Date): SolumText |
  * Why a model must not be asked now. Checked right before each attempt: while the model before it was at work, another request
  * can have used up the budget, and the user can have changed the settings.
  */
-function refusal(db: OneDb, { id, model, tier, out }: Attempt, asked: Asked, models: ModelProviderInfo[], now: Date): Refusal | undefined {
+function refusal(db: OneDb, { id, model, tier, out }: Attempt, asked: Asked, models: ModelProviderInfo[], now: Date, consumeOnce = false): Refusal | undefined {
   const { settings, chosen, order } = listed(db, asked, models), here = isOnDevice(id, models);
   if (!chosen.includes(id) && !order.includes(id)) return { reason: { key: "It is no longer in your list." } };
   if (asked.onDevice && !here) return { reason: { key: "It does not run on this computer." } };
   if (!models.some((one) => one.id === id && one.available)) return { reason: { key: "It is not available." } };
   // A model whose terms say that what is sent to it may learn from it needs a yes to the current version of the terms, for it alone.
-  if (models.find((one) => one.id === id)?.learns && settings.learnsConsent[id] !== OPENCODE_TERMS_VERSION) {
+  // A "Use once" lets exactly one request through, and is gone right after: it is taken only by the check right before that send.
+  if (models.find((one) => one.id === id)?.learns && !hasLearnConsent(settings.learnsConsent, id)
+    && !(consumeOnce ? takeLearnOnce(db, id) : hasLearnOnce(db, id))) {
     return { reason: { key: "It may learn from what is sent to it, and you have not agreed to that for this model." } };
   }
   if (out) return { reason: { key: "Its models are weaker or stronger than you allow for this kind of message." } };
@@ -391,6 +394,11 @@ export async function runRouted(
         : told(ModelError, "Private mode lets only models on this computer answer. Choose one of those, or change it under Privacy & Security in the settings.");
     }
     // A model that runs here stays here. One that the user picks out there is asked there, as they chose.
+    // A model whose terms say that what is sent to it may learn from it needs a yes to the current terms, also when it is picked
+    // here: a "Use once" lets this one request through and is used up by it, and nothing of it is kept.
+    if (models.find((one) => one.id === wanted)?.learns && !hasLearnConsent(getSettings(db).models.learnsConsent, wanted) && !takeLearnOnce(db, wanted)) {
+      throw told(ModelError, "It may learn from what is sent to it, and you have not agreed to that for this model.");
+    }
     const localOnly = onDevice === true || isOnDevice(wanted, models);
     const { routing, ...reply } = await ask(wanted, namesFor(db, wanted).standard, because ? [{ key: because as SolumText["key"] }] : [{ key: "Chosen by you." }], models, undefined, localOnly);
     return reply.modelUsed === LOCAL_MODEL ? reply : { ...reply, routing };
@@ -429,7 +437,7 @@ export async function runRouted(
       // What was picked as a model of this computer, or a message that may only go to one, is only sent when it still is one now:
       // askModel verifies a local-only model on its exact destination right before the call.
       const localOnly = onDevice === true || isOnDevice(id, models);
-      return await ask(id, model, whyOf(db, attempt, asked, need(), models), models, () => refusal(db, attempt, asked, models, now()), localOnly);
+      return await ask(id, model, whyOf(db, attempt, asked, need(), models), models, () => refusal(db, attempt, asked, models, now(), true), localOnly);
     } catch (error) {
       if (error instanceof PassedOver) { passOver(attempt, error.refused); continue; }
       // Never twice in one request, whatever else it could answer with.

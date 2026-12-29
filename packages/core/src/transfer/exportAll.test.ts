@@ -111,6 +111,7 @@ describe("what somebody has decided about", () => {
     db.setSetting("memory.connectedDirs", {}); db.setSetting("memory.plugins", {}); db.setSetting("memory.forestAgent", null); db.setSetting("memory.forestPassSeen", {}); db.setSetting("capture.skippedSecureFields", 2);
     db.setSetting("extensions.choices", { sync: true, out: [] }); db.setSetting("agentInbox.door", { enabled: false, port: 47823, url: "" }); db.setSetting("devices.door", { enabled: false }); db.setSetting("sync.folder", null);
     db.setSetting("database.recovery", { at: "2030-01-01T00:00:00.000Z", outcome: "empty" });
+    db.setSetting("auto.listCleared", true); db.setSetting("models.learnsCleared", true);
     db.setSetting("ollama.downloads", []);
     updateSettings(db, { appearance: { theme: "dark" } });
     const rows = db.sqlite.prepare("SELECT key FROM settings").all().map(({ key }) => key as string).filter((key) => key !== "appearance.theme");
