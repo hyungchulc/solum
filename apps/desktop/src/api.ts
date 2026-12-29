@@ -17,6 +17,7 @@ import type { LinePlace, TimelineLines, TimelineWindow } from '../../../packages
 import type { RecordAnswer } from '../../../packages/core/src/models/recordAnswers'
 import type { SavedView } from '../../../packages/core/src/db/savedViews'
 import type { DoctorReport } from '../../../packages/core/src/doctorReport'
+import type { ReportPart } from '../../../packages/core/src/problemReport'
 import type { CleanupPlan, CleanupResult, StorageAudit } from '../../../packages/core/src/db/storage'
 import type { BackupSummary } from '../../../packages/core/src/backup/backup'
 import type { RestoreStatus } from '../../../packages/core/src/backup/restore'
@@ -37,7 +38,8 @@ import type { SignInCheck } from '../../../packages/core/src/models/providers'
 import type { ImportOptions, ImportPreview, ImportResult } from '../../../packages/core/src/transfer/importNotes'
 import type { ImportSource } from '../../../packages/core/src/transfer/notes'
 import type { ExportedNotes } from '../../../packages/core/src/transfer/exportNotes'
-export type { ExportedNotes, ImportOptions, ImportPreview, ImportResult, ImportSource }
+import type { ChatPreview, PlannedChat } from '../../../packages/core/src/transfer/chats'
+export type { ChatPreview, PlannedChat, ExportedNotes, ImportOptions, ImportPreview, ImportResult, ImportSource }
 import type { BudgetStatus, ModelCall, ModelUsageTotal } from '../../../packages/core/src/models/usage'
 import type { Language } from '../../../packages/core/src/languages'
 import type { RepriseCaptureStatus } from '../../../packages/core/src/reprise/repriseCapture'
@@ -133,6 +135,7 @@ export interface RecentMemory {
 }
 
 /** What is imported, exactly as the preview was made for it. */
+export interface ChatsToImport { workspace:string; source:ImportSource }
 export interface NotesToImport { workspace:string; source:ImportSource; options:ImportOptions }
 
 const sentQuery = ({left,...filter}:SentFilter,more:Record<string,string>|false) => new URLSearchParams({...filter,...(left&&{left:'true'}),...more})
@@ -218,6 +221,8 @@ type MemorySelection = {active:MemorySystemKind; status:MemoryAdapterStatus}
 
 export const api = {
   previewNotes: ({workspace,source,options}:NotesToImport,signal?:AbortSignal) => request<{preview:ImportPreview}>('notes/preview','POST',{workspace,...source,...options},signal),
+  previewChats: ({workspace,source}:ChatsToImport) => request<{preview:ChatPreview}>('chats/preview','POST',{workspace,...source}),
+  importChats: ({workspace,source}:ChatsToImport,receipt:string) => post<{result:{created:number; grown:number}}>('chats/import',{workspace,...source,receipt}),
   /** Does what the preview with this receipt showed, or nothing. */
   importNotes: ({workspace,source,options}:NotesToImport,receipt:string) => post<{result:ImportResult}>('notes/import',{workspace,...source,...options,receipt}),
   /** Into a new folder on this computer, or as a zip. */
@@ -231,6 +236,8 @@ export const api = {
   /** Also forgets the note about the last one. */
   cancelRestore: (restore:string) => request<{restore:null}>('backups/restore/'+id(restore),'DELETE'),
   doctor: (signal?:AbortSignal) => request<{report:DoctorReport}>('doctor','GET',undefined,signal,ASKED),
+  /** A text with these parts, made for the user to read. Nothing of it is kept or sent. It starts programs, as `doctor` does. */
+  problemReport: (description:string,parts:readonly ReportPart[],signal?:AbortSignal) => request<{report:string}>('problem-report','POST',{description,parts},signal,ASKED),
   notices: () => request<NoticeList>('notices'),
   seeNotices: (ids:string[]) => post<NoticeList>('notices/seen',{ids}),
   usage: (signal?: AbortSignal) => request<UsageReport>('usage', 'GET', undefined, signal),

@@ -65,8 +65,10 @@ export * from "./capture/quickCapture.js";
 export { TransferError, writeZip } from "./transfer/zip.js";
 export type { ImportFormat, ImportSource, LeftOutFile } from "./transfer/notes.js";
 export * from "./transfer/importNotes.js";
+export { importChats, previewChats, type ChatAction, type ChatPreview, type PlannedChat } from "./transfer/chats.js";
 export * from "./transfer/exportNotes.js";
 
 export * from "./doctorReport.js";
+export * from "./problemReport.js";
 export * from "./memory/links.js";
 export * from "./memory/pages.js";
