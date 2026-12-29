@@ -22,7 +22,7 @@ public struct NativeWireContext: Codable, Equatable, Sendable {
     public let visibleWindowTitles: [String]
     public let hasCompleteSourceInventory: Bool
     public let secureFieldActive: Bool
-    init(_ context: ScreenCaptureContext, secure: Bool) {
+    public init(_ context: ScreenCaptureContext, secure: Bool) {
         activeApp = NativeWireApp(context.activeApp); windowTitle=context.windowTitle;windowIdentity=context.windowIdentity
         displayId=context.displayID;visibleApps=context.visibleApps.map(NativeWireApp.init)
         visibleNotificationApps=context.visibleNotificationApps.map(NativeWireApp.init)
@@ -43,11 +43,12 @@ public struct NativeWireSample: Codable, Equatable, Sendable {
     public let context: NativeWireContext
     public let text: String
     public let capturedAt: String
+    public init(context:NativeWireContext,text:String,capturedAt:String){self.context=context;self.text=text;self.capturedAt=capturedAt}
 }
 
 /// No pixels, permission requests, external calls or writes are made without an explicit prepare + daemon grant.
 @MainActor
-public final class NativeOwnedCapture {
+public final class NativeOwnedCapture: NativeCaptureProtocolOwner {
     private let source: OwnedWindowCaptureSource
     private let secureState: @MainActor () -> NativeSecureFieldState
     private var prepared: (context:ScreenCaptureContext,secure:Bool)?

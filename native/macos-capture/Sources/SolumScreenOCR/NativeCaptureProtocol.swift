@@ -1,4 +1,5 @@
 import Foundation
+import Darwin
 
 private struct Request: Decodable {
     let type:String
@@ -26,9 +27,13 @@ private final class Channel: @unchecked Sendable {
                         self.buffered.removeSubrange(...newline)
                         continuation.resume(returning:try? JSONDecoder().decode(Request.self,from:line));return
                     }
-                    guard let chunk=try? FileHandle.standardInput.read(upToCount:4096), !chunk.isEmpty,
-                          self.buffered.count+chunk.count<=self.limit else { continuation.resume(returning:nil);return }
-                    self.buffered.append(chunk)
+                    // POSIX read returns the available pipe bytes; Foundation read(upToCount:) may wait
+                    // for the full requested size while the parent is waiting for our first reply.
+                    var bytes=[UInt8](repeating:0,count:4096)
+                    let count=bytes.withUnsafeMutableBytes { Darwin.read(STDIN_FILENO,$0.baseAddress,$0.count) }
+                    if count<0 && errno==EINTR { continue }
+                    guard count>0,self.buffered.count+count<=self.limit else { continuation.resume(returning:nil);return }
+                    self.buffered.append(contentsOf:bytes.prefix(count))
                 }
             }
         }
@@ -39,9 +44,16 @@ private final class Channel: @unchecked Sendable {
     }
 }
 
+@MainActor
+public protocol NativeCaptureProtocolOwner:AnyObject {
+    func permitted()->Bool
+    func prepare(policy:NativeWirePolicy) async -> NativeWireContext?
+    func capture(policy:NativeWirePolicy,authorize:@MainActor (NativeWireContext) async -> Bool) async -> NativeWireSample?
+}
+
 /// Only the inherited private pipe speaks this fixed protocol. No listener, arbitrary commands, paths or raw pixel output.
 @MainActor
-public func runOwnedCaptureProtocol(_ owner:NativeOwnedCapture) async {
+public func runOwnedCaptureProtocol(_ owner:any NativeCaptureProtocolOwner) async {
     let channel=Channel()
     var lastID=0
     while let request=await channel.next() {
