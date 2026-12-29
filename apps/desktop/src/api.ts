@@ -1,5 +1,5 @@
 import { initializeI18n, translate } from './i18n'
-import { packagedDaemonUnavailable } from './daemonConnection'
+import { packagedDaemonUnavailable, usesManagedDaemon, managedRequest, managedMediaAddress, managedDaemonGeneration, requireManagedGeneration, type ManagedMethod } from './daemonConnection'
 import type {
   AgentServiceInfo, AttachmentMeta, ChannelAdapterInfo, ExclusionRules, ExecutionGateDecision,
   LiveDashboardSpec, MemoryAdapterStatus, MemoryProposal, MemorySearchHit, MemorySystemKind, MemoryTimelineEntry,
@@ -210,7 +210,7 @@ export class WorkspaceGone extends Error {
   }
 }
 
-async function request<T>(path:string, method='GET', body?:unknown, signal?:AbortSignal, headers?:Record<string,string>):Promise<T> {
+async function request<T>(path:string, method:ManagedMethod='GET', body?:unknown, signal?:AbortSignal, headers?:Record<string,string>):Promise<T> {
   requireDaemonConnection()
   // Before anything is waited for, because the next call may be for another one. Only this one asks which workspace is open.
   const workspace = path === 'bootstrap' ? undefined : acting
@@ -219,10 +219,13 @@ async function request<T>(path:string, method='GET', body?:unknown, signal?:Abor
     if (workspace !== shown) throw new WorkspaceGone(false)
   }
   const all = {...(body !== undefined && {'Content-Type':'application/json'}),...(workspace !== undefined && {'X-Solum-Workspace':workspace}),...headers}
-  const response = await fetch('/api/'+path, {
-    method, signal, cache:'no-store', ...(Object.keys(all).length>0 && {headers:all}), ...(body !== undefined && {body:JSON.stringify(body)})
-  })
+  const encoded=body!==undefined?JSON.stringify(body):undefined
+  const generation=usesManagedDaemon()?managedDaemonGeneration():undefined
+  const response = generation!==undefined
+    ? await managedRequest({method,path:'/api/'+path,...(encoded!==undefined&&{body:encoded}),...(workspace!==undefined&&{workspace}),...(headers?.['X-Solum-Request']==='1'&&{confirmed:true})},signal,()=>{if(workspace!==undefined&&workspace!==shown)throw new WorkspaceGone(false)}).then(reply=>({ok:reply.status>=200&&reply.status<300,status:reply.status,text:async()=>reply.body}))
+    : await fetch('/api/'+path, {method,signal,cache:'no-store',...(Object.keys(all).length>0&&{headers:all}),...(encoded!==undefined&&{body:encoded})})
   const text = await response.text()
+  if(generation!==undefined)requireManagedGeneration(generation)
   // Neither an answer nor an error of the one before gets into what is shown now.
   if (workspace !== undefined && workspace !== shown) throw new WorkspaceGone(response.ok && method !== 'GET')
   let result
@@ -232,11 +235,19 @@ async function request<T>(path:string, method='GET', body?:unknown, signal?:Abor
   return result
 }
 /** The address of a file for an `<audio>`, which loads only the parts that it plays. First it makes sure that the file is there. */
-async function fileAddress(path:string, signal?:AbortSignal):Promise<string> {
+async function fileAddress(attachment:string, signal?:AbortSignal):Promise<string> {
   requireDaemonConnection()
   const workspace = acting
   if (workspace === undefined) throw new Error('This request is for no workspace. Use useApi() or apiOf().')
   if (workspace !== shown) throw new WorkspaceGone(false)
+  if(usesManagedDaemon()) {
+    const generation=managedDaemonGeneration()
+    const address=await managedMediaAddress(attachment,workspace,signal,()=>{if(workspace!==shown)throw new WorkspaceGone(false)})
+    requireManagedGeneration(generation)
+    if(workspace!==shown)throw new WorkspaceGone(false)
+    return address
+  }
+  const path='attachments/'+encodeURIComponent(attachment)+'/audio'
   const response = await fetch('/api/'+path, {signal,cache:'no-store',headers:{'X-Solum-Workspace':workspace,Range:'bytes=0-0'}})
   const problem = response.ok ? void await response.arrayBuffer() : await response.json().catch(()=>null) as {error?:string;text?:SolumText}|null
   if (workspace !== shown) throw new WorkspaceGone(false)
@@ -381,7 +392,7 @@ export const api = {
   translateCaptions: (ask:CaptionContext&{lines:string[];to:string;modelId:string;onDevice:boolean},signal?:AbortSignal) => request<TranslatedCaptions>('captions/translate','POST',ask,signal),
   answerTurn: (ask:CaptionContext&{lines:string[];modelId:string;onDevice:boolean;records?:boolean;web?:boolean;tools?:boolean;toolsGrant?:string},signal?:AbortSignal) => request<TurnReply|Waiting>('captions/answer','POST',ask,signal),
   summarize: (key:string,ask:{seen:{title:string;body:string};modelId:string;onDevice:boolean},signal?:AbortSignal) => request<{summary:MeetingSummary}>('records/'+id(key)+'/summary','POST',ask,signal),
-  audio: (attachment:string,signal?:AbortSignal) => fileAddress('attachments/'+id(attachment)+'/audio',signal),
+  audio: (attachment:string,signal?:AbortSignal) => fileAddress(attachment,signal),
   /** The recording that is being made, here or in another window. */
   recording: () => request<{recording:RecordingState|null}>('recording'),
   /** The window chooses the lease, so that it can ask again, or end what it started without having heard of it. */
@@ -495,10 +506,15 @@ export type Api = typeof api
 const known = new Map<string,Api>()
 /** The api for one workspace, for good. Every method makes its request at once, so this holds whatever the caller waited for before. */
 export function apiOf(workspace:string):Api {
-  let bound = known.get(workspace)
-  if (!bound) known.set(workspace,bound = new Proxy(api,{get(target,name) {
+  const generation=usesManagedDaemon()?managedDaemonGeneration():undefined
+  const key=JSON.stringify([workspace,generation])
+  let bound = known.get(key)
+  if (!bound) known.set(key,bound = new Proxy(api,{get(target,name) {
     const method = Reflect.get(target,name) as unknown
     return typeof method !== 'function' ? method : (...args:unknown[]) => {
+      // A remounted app can show the same workspace key after a connection
+      // loss. A handler retained by its previous window must still stay old.
+      if(generation!==undefined&&generation!==managedDaemonGeneration())return Promise.reject(new WorkspaceGone(false))
       const before = acting
       acting = workspace
       try { return method(...args) as unknown } finally { acting = before }
