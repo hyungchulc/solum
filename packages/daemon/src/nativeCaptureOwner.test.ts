@@ -82,7 +82,7 @@ describe("owned capture pipe boundary",()=>{
     transport=fake("slow");expect(await transport.arm()).toBe(true);
     const attempt=transport.captureOnce();transport.pause();expect(await attempt).toBe(false);await empty();
   });
-  it.skipIf(!process.env.SOLUM_SYNTHETIC_SWIFT_FIXTURE)("runs the generated-image Swift fixture over the same inherited pipes, Vision OCR to real One DB and FTS",async()=>{
+  it.skipIf(!process.env.SOLUM_SYNTHETIC_SWIFT_FIXTURE)("runs a deterministic Swift native payload over the real inherited pipes into One DB, FTS and Timeline",async()=>{
     const binary=process.env.SOLUM_SYNTHETIC_SWIFT_FIXTURE!;
     owner=new NativeCaptureOwner(db,()=>spawn(binary,["--synthetic-owned-capture-test"],{stdio:["pipe","pipe","ignore"],env:{PATH:"/usr/bin:/bin",LANG:"en_US.UTF-8"}}));
     expect(await owner.arm()).toBe(true);
