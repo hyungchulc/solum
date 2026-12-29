@@ -22,7 +22,7 @@ const fixture = () => ({
     {id:'solum-local',name:'Solum Local',kind:'builtin',available:true,note:''},
     {id:'codex',name:'Codex',kind:'cli',command:'codex',available:true,note:'',efforts:levels,takesModel:true}, {id:'claude',name:'Claude',kind:'cli',command:'claude',available:true,note:'',efforts:[...levels,'max'],takesModel:true},
     {id:'ollama/small',name:'Small',kind:'local',command:'ollama',available:true,note:''}, {id:'auto',name:'Auto',kind:'builtin',available:true,note:''}, {id:'quota',name:'Quota',kind:'builtin',available:true,note:''},
-  ], savedViews: [], captures: {total:0,listed:0}, records:[],dashboards:[],evaluatedDashboards:[],activeMemorySystem:'memory-forest',memoryStatuses:[],memoryProposals:[],
+  ], savedViews: [], profiles: [], captures: {total:0,listed:0}, records:[],dashboards:[],evaluatedDashboards:[],activeMemorySystem:'memory-forest',memoryStatuses:[],memoryProposals:[],
   jobs:[],runs:[],overlaps:[],channels:[],agentServices:[], grokBotBridge:{command:'ssh'}, grokBotMcpConfig:{mcpServers:{}},
   exclusionRules:{excludeApps:[],excludeNotifications:{apps:[],keywords:[]}},audit:[], repriseStatus:{enabled:false,note:'',requiredPermissions:[],config:{}},
 }) as unknown as Bootstrap

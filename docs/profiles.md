@@ -71,8 +71,8 @@ choice of a model reads the settings of a chat, so another one of these needs it
 
 `ProfileOverrides` — anything left out is inherited:
 
-- `models`: `routingMode` (`auto` / `manual`), `defaultProvider`, `reasoningEffort`, `taskOverrides` (per task category: `chat`,
-  `coding`, `analysis`, `quick_lookup`, `local_private`) and `monthlyBudgetUsd`. Task routes merge per task, so a child can change
+- `models`: `routingMode` (`manual`, `auto`, `quota`, `auto_quota`), `defaultProvider`, `reasoningEffort`, `taskOverrides` (per role: `chat`,
+  `coding`, `analysis`, `quick_lookup`, `summary`, `writing`, `local_private`) and `monthlyBudgetUsd`. Task routes merge per task, so a child can change
   only `coding`.
 - `allowedProviders`: provider ids this project may use (the whole list is replaced when set).
 - `enabledSkills`, `enabledMcpServers`: ids enabled in this project (whole list replaced when set). Nothing uses `enabledSkills`
