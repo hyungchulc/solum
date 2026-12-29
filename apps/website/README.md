@@ -8,7 +8,9 @@ Part of [#174](https://github.com/hyungchulc/solum/issues/174). Nothing here is 
 
 | Path | What it is |
 | --- | --- |
-| `/`, `/ko/` | Landing page: hero with waitlist, memory, agents, workspace, "what leaves your computer", companies with contact form, FAQ, waitlist again |
+| `/`, `/ko/` | Landing page: hero with waitlist, memory, agents, workspace, "what leaves your computer", companies with contact form, what Solum is today, waitlist again |
+| `/faq/`, `/ko/faq/` | Questions and answers |
+| `/compare/`, `/ko/compare/` | Comparison with Notion and Obsidian, with sources and the day they were checked |
 | `/privacy/`, `/ko/privacy/` | Privacy and data page |
 | `/license/`, `/ko/license/` | License summary |
 | `/robots.txt`, `/sitemap.xml`, `/llms.txt` | For search engines and AI assistants |
@@ -20,6 +22,16 @@ Part of [#174](https://github.com/hyungchulc/solum/issues/174). Nothing here is 
 | `wrangler.toml` | Pages config and the D1 binding, with a placeholder database id |
 
 Still to come from #174: download page (waits for the distribution channel in #173), docs and changelog.
+
+## Search engines and AI assistants
+
+The reasons and sources are in [docs/research/geo.md](../../docs/research/geo.md).
+
+- **Facts about Solum** are written once for each language, in `about`, `faq` and `compare` in `src/i18n`. The schema.org data (`src/schema.ts`) and `llms.txt` (`src/llms.ts`) repeat those sentences. Change them when Solum changes, first of all at the first release.
+- **A new page** goes into `PAGE_PATHS` in `src/sitePages.ts`, which the sitemap and `llms.txt` read.
+- **Crawlers** are in one list, `src/crawlers.ts`. All are let in. Set `allow: false` to turn one away.
+- **The comparison** was checked against the pages in `src/compareSources.ts`. After a new check, change the facts, `COMPARE_CHECKED` and the date in `compare.checked` of both languages together.
+- **The build fails** (`scripts/check-build.mjs`) on a dead internal link, a page without exactly one h1, a page that is missing in the sitemap or the other way round, structured data that does not parse or says what the page does not show, a rating, review, version or download in it, and any claim that Solum is open source.
 
 ## Domain
 
@@ -110,6 +122,8 @@ These steps create accounts and buy a domain, so they are yours to do or approve
    Deploy once more after setting secrets, so the functions pick them up.
 
 8. **Custom domain.** In **Workers & Pages → solum-website → Custom domains**, add the domain and `www` if wanted.
+
+9. **AI crawlers.** In **Security → Settings**, filter by **Bot traffic** and open the policies for AI crawlers and agents. They should say the same as `src/crawlers.ts`, because Cloudflare can block crawlers or put its own rules above our `robots.txt`. Then open `https://<your-domain>/robots.txt` and check that it is ours.
 
 Cloudflare Pages can also build from a Git repository on each push, but this repository is private and the site is small, so deploying with `wrangler pages deploy` from a local build is enough.
 

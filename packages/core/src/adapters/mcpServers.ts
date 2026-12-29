@@ -99,12 +99,15 @@ const START_MS = 90_000;
 /** For one read of a resource or a prompt, or a list of them. */
 const READ_MS = 30_000;
 
-/** The words of a command. Quotes keep words together, and nothing is expanded. */
+/** The words of a command. Quotes keep words together, as a backslash before a space does, and nothing is expanded. */
 export function splitCommand(text: string): string[] {
   const words: string[] = [];
   let word: string | undefined, quote = "";
-  for (const letter of text.trim()) {
-    if (quote) {
+  // The other backslashes stay, because they are in the paths of Windows.
+  for (const [letter] of text.matchAll(/\\[ \t]|[^]/gu)) {
+    if (letter.length > 1 && letter[0] === "\\") {
+      word = (word ?? "") + (quote ? letter : letter[1]);
+    } else if (quote) {
       if (letter === quote) quote = ""; else word += letter;
     } else if (letter === '"' || letter === "'") {
       quote = letter; word ??= "";

@@ -12,8 +12,9 @@ Settings, Advanced, Prepare to remove Solum. It shows every place on this comput
 | --- | --- |
 | The workspace (`~/.solum`, or the folder that you chose), by what is in it: records and chats, files, memory, passwords, what a restore has set aside, and files for Solum's own work | Yours to choose. The whole folder only when nothing else is in it. Otherwise the plan names what is Solum's one by one, and what stays |
 | Backups of this workspace in the folder that is set now, and ones that were cut off | Yours to choose, when the manifest or the database in them names this workspace. Those of other workspaces, and ones that cannot be read, stay. What was cut off and does not say whose it is, also an export, is listed as "not sure whose" and is in no plan. Encrypted backups name their workspace in `manifest.json`, which is not encrypted, so this needs no passphrase. The app counts them and says, in the plan too, that without the passphrase that was set when one was made nobody can open it |
+| The files of this device in the [sync folder](sync.md) | Yours to choose. Turning sync off can remove them too. The files of your other devices and the key there stay |
 | What the system keeps for the app under `dev.solum.app` or `solum-desktop`, such as WebKit, Caches and Preferences in the Library of a Mac, `AppData` on Windows, and `~/.local/share`, `~/.cache` and `~/.config` on Linux | Yours to choose, with a command for the trash |
-| Temporary folders with a name that Solum gives (`solum-model-`, `solum-memory-check-`, `solum-retrieval-eval-`, `solum-answer-adapter-`), such as ones that a crash has left | They stay. Anybody can name a folder so, and nothing in one proves who made it, so the app only names them as "not sure whose". The system clears its temporary folder by itself after a while |
+| Temporary folders with a name that Solum gives (`solum-model-`, `solum-plugin-`, `solum-memory-check-`, `solum-retrieval-eval-`, `solum-answer-adapter-`), such as ones that a crash has left | They stay. Anybody can name a folder so, and nothing in one proves who made it, so the app only names them as "not sure whose". The system clears its temporary folder by itself after a while |
 | `.solum-meta` in a memory folder that you connected: proposals, and what pages were before | Yours to choose. The pages stay |
 | Memory folders and plugins that you connected, a Memory Forest in which Solum is an agent, another workspace of Solum in the usual place, and the program itself | They stay, always |
 | On a Mac, passwords of messengers and tool servers in the keychain, under `com.solum.credentials` | Disconnecting them in Connections deletes them. The app says how many are there, and in which keychain |
@@ -30,6 +31,7 @@ Beyond that, Solum adds no login item. It changes the configuration of another p
 - Exports, notes and copies that you saved elsewhere, and backups in a folder that was set before.
 - The checkpoint folder of an answer adapter run. You chose where it is, so it is never listed as Solum's, whatever its name. One that you put into a folder of Solum's, such as `uploads`, would go with that folder.
 - Other programs in which you entered Solum yourself, such as an agent with `http://127.0.0.1:47821/mcp` or `solum-mcp`. Remove it there.
+- An address of Tailscale Serve or another tunnel that you led to a port of Solum, for [your devices](devices.md) or the [inbox for agents](integrations/agent-inbox.md). Take it away there.
 - What programs that Solum starts keep for themselves: Claude, Codex, Ollama, the forest command and tool servers.
 - What you allowed Solum in the settings of the system, such as the microphone and notifications.
 - Whether a password or token still works. Change or revoke it at the service.

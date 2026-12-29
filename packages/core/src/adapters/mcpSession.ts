@@ -246,7 +246,7 @@ function nextEventBoundary(text: string): { index: number; length: number } | un
   return { index: crlf, length: 4 };
 }
 
-async function readLimited(response: Response, limit: number): Promise<string> {
+export async function readLimited(response: Response, limit: number): Promise<string> {
   const reader = response.body?.getReader();
   if (!reader) return "";
   const chunks: Uint8Array[] = [];

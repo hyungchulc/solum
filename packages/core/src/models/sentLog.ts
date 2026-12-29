@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { OneDb } from "../db/oneDb.js";
+import type { HiddenCounts } from "../privacy/privateMode.js";
 import { getSettings } from "../settings/settings.js";
 import { UsageLog } from "./usage.js";
 
@@ -34,9 +35,11 @@ export type SentUse = "chat" | "channel" | "web_search" | "tool_choice" | "tool"
 
 /** One thing that a request had in it. `names` are titles of pages and records, names of files, or addresses. */
 export interface SentPart {
-  kind: "message" | "earlier" | "files" | "memory" | "records" | "said" | "transcript" | "tool_list" | "tool_answers" | "web" | "input" | "task";
+  kind: "message" | "earlier" | "files" | "memory" | "records" | "said" | "transcript" | "tool_list" | "tool_answers" | "web" | "input" | "task" | "answer" | "hidden";
   count?: number;
   names?: string[];
+  /** Of "hidden": how many different values of each kind private mode has taken out. */
+  kinds?: HiddenCounts;
 }
 
 export interface SentEntry {
@@ -109,7 +112,7 @@ export class SentLog {
   }
 
   /** What a tool has answered while the request goes on, before the model gets it. When this fails, it must not get it. */
-  more(id: string, name: string, text: string): void {
+  more(id: string, name: string, text: string, hidden?: SentPart): void {
     this.db.transaction(() => {
       const row = this.db.sqlite.prepare("SELECT parts, text FROM sent_requests WHERE id = ?").get(id);
       // The user can empty the list meanwhile.
@@ -117,6 +120,7 @@ export class SentLog {
       const parts = JSON.parse(row.parts as string) as SentPart[], kept = row.text === null ? null : JSON.parse(row.text as string) as { tools?: string[] };
       const memory = parts.find(({ kind }) => kind === "memory") ?? parts[parts.push({ kind: "memory", names: [] }) - 1]!;
       memory.names = [...new Set([...memory.names!, name])];
+      if (hidden?.count) parts.splice(parts.findIndex(({ kind }) => kind === "hidden") >>> 0, 1, hidden);
       this.db.sqlite.prepare("UPDATE sent_requests SET parts = ?, characters = characters + ?, text = ? WHERE id = ?")
         .run(JSON.stringify(parts), text.length, kept && JSON.stringify({ ...kept, tools: [...kept.tools ?? [], text] }), id);
     });
@@ -160,7 +164,7 @@ export class SentLog {
     return "\ufeff" + [columns, ...entries.map((entry) => [
       entry.at, entry.usedFor, entry.name, "name" in entry.place ? `${entry.place.at}: ${entry.place.name}` : entry.place.at, entry.task, entry.reason, entry.status, entry.characters,
       entry.tokens?.input, entry.tokens?.output, entry.tokens?.source, entry.web ? "yes" : "no", entry.searched?.join("; "),
-      entry.parts.map(({ kind, count, names }) => `${kind}${count === undefined ? "" : ` (${count})`}${names ? `: ${names.join("; ")}` : ""}`).join(" | "),
+      entry.parts.map(({ kind, count, names, kinds }) => `${kind}${count === undefined ? "" : ` (${count})`}${names ? `: ${names.join("; ")}` : ""}${kinds ? `: ${Object.entries(kinds).map(([kind, count]) => `${kind} ${count}`).join("; ")}` : ""}`).join(" | "),
       "text" in entry ? JSON.stringify(entry.text) : undefined,
     ])].map((row) => row.map(cell).join(",")).join("\r\n") + "\r\n";
   }
@@ -174,6 +178,12 @@ export class SentLog {
 function cell(value: string | number | undefined): string {
   const text = typeof value === "string" ? value.replace(/^(?=[=+\-@\t\r])/, "'") : String(value ?? "");
   return /[",\r\n]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
+}
+
+/** What private mode has taken out of a request, for the list. */
+export function hiddenPart(cover: { counts: HiddenCounts }): SentPart {
+  const kinds = cover.counts;
+  return { kind: "hidden", count: Object.values(kinds).reduce((sum, one) => sum + one, 0), kinds };
 }
 
 function condition({ usedFor, name, left, since, until }: SentFilter, before?: number) {
