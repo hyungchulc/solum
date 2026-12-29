@@ -28,7 +28,7 @@ const unreachable = (dir: string) =>
 function whileAway(adapter: MemoryAdapter, dir: string): MemoryAdapter {
   const refuse = async (): Promise<never> => { throw unreachable(dir); };
   const changed: Partial<MemoryAdapter> = {
-    proposeWrite: refuse, commitWrite: refuse, rejectWrite: refuse, rollback: refuse, exportEntries: refuse, importEntries: refuse,
+    proposeWrite: refuse, proposeAll: refuse, commitWrite: refuse, rejectWrite: refuse, rollback: refuse, exportEntries: refuse, importEntries: refuse,
     upsertImportedCapture: refuse,
     status: async () => ({ ...(await adapter.status()), unavailableDir: dir }),
   };

@@ -9,7 +9,7 @@ import type {
   ExecutionGateDecision, MemoryAdapter, MemoryAdapterStatus, MemoryApproval, MemoryExportEntry, MemoryLayer,
   MemoryHitScores, MemoryProposal, MemorySearchHit, MemorySystemKind, MemoryTimelineEntry, ProvenanceTag,
 } from "../types.js";
-import { outlinedLinks, type MemoryPageOutline } from "./links.js";
+import { outlinedLinks, withoutCode, type MemoryPageOutline } from "./links.js";
 import { authorOf, isBy, linesIn, NOBODY } from "./authors.js";
 import { isDay, Newest } from "./newest.js";
 import { lockJob } from "../scheduler/jobLock.js";
@@ -29,6 +29,7 @@ export type MemoryAudit = (entry: ExecutionGateDecision & { actor: string; summa
 type WriteInput = Parameters<MemoryAdapter["proposeWrite"]>[0];
 type State = {
   revision: string;
+  /** The text of one that is committed or rejected is in `textFile`, because this is read and written whole each time. */
   proposals: MemoryProposal[];
   baseHashes: Record<string, string>;
 };
@@ -44,6 +45,7 @@ type Snapshot = {
 /** Where Solum keeps proposals and revisions, apart from the pages. */
 export const meta = ".solum-meta";
 const stateFile = meta + "/state.json";
+const textFile = (proposalId: string) => `${meta}/texts/${proposalId}.txt`;
 const dayPattern = /\d{4}-\d{2}-\d{2}/;
 const queues = new Map<string, Promise<unknown>>();
 
@@ -74,8 +76,14 @@ export function validatePath(path: string) {
   if (!path.split("/").every(isName)) throw new Error("Invalid relative memory path");
 }
 
+/** The first top heading of a page. A comment in a block of code begins the same way, and is none. */
+export function headingOf(content: string): string | undefined {
+  const line = withoutCode(content).findIndex((text) => /^#[ \t]+./.test(text));
+  return line < 0 ? undefined : content.split(/\r?\n/)[line]!.slice(1).trim() || undefined;
+}
+
 export function titleOf(path: string, content: string) {
-  return content.match(/^#[ \t]+(.+)$/m)?.[1].trim() || basename(path, ".md");
+  return headingOf(content) ?? basename(path, ".md");
 }
 
 export abstract class MarkdownAdapter implements MemoryAdapter {
@@ -192,6 +200,13 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
     return JSON.parse(data);
   }
 
+  private async keep(state: State) {
+    // An earlier version of Solum has left them all in the state.
+    const settled = new Set(state.proposals.filter(({ status, content }) => status !== "pending" && content)), texts = [...settled];
+    for (let i = 0; i < texts.length; i += READ_AT_ONCE) await Promise.all(texts.slice(i, i + READ_AT_ONCE).map(({ id, content }) => this.save(textFile(id), content)));
+    await this.save(stateFile, JSON.stringify({ ...state, proposals: state.proposals.map((item) => (settled.has(item) ? { ...item, content: "" } : item)) }));
+  }
+
   protected async pages(): Promise<string[]> {
     const paths: string[] = [];
     const walk = async (parent: string) => {
@@ -286,7 +301,8 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
         const revision = proposal.mode === "append" ? "{}" : await this.load(`${meta}/revisions/${proposal.revisionId}.json`);
         if (revision === null) continue;
         const before = new Set(linesIn((JSON.parse(revision) as Partial<Snapshot>).before ?? ""));
-        for (const line of linesIn(proposal.content)) if (!before.has(line) && !(proposal.mode === "append" && by.has(line))) by.set(line, authorOf(proposal));
+        const text = proposal.content || ((await this.load(textFile(proposal.id))) ?? "");
+        for (const line of linesIn(text)) if (!before.has(line) && !(proposal.mode === "append" && by.has(line))) by.set(line, authorOf(proposal));
       }
       return (text) => [...new Set(linesIn(text).map((line) => by.get(line) ?? NOBODY))].sort();
     };
@@ -337,28 +353,42 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
 
   async proposeWrite(input: WriteInput): Promise<MemoryProposal> {
     return this.changing(async () => {
-      if (this.checkPage(input.path) !== input.layer) throw new Error("Path and memory layer do not match");
-      const state = await this.state();
-      const { seen, ...rest } = input;
-      const before = await this.load(input.path);
-      if (seen === undefined) {
-        if (state.revision !== input.baseRevision) throw told(Error, "Stale baseRevision");
-      } else if (hash(before) !== seen) {
-        throw told(StalePageError, "This page was changed elsewhere while it was open here. Nothing was saved.", undefined, before);
-      }
-      const proposal: MemoryProposal = {
-        ...rest, baseRevision: state.revision, mode: input.mode ?? "append", id: randomUUID(), system: this.kind,
-        status: "pending", createdAt: new Date().toISOString(),
-      };
-      state.baseHashes[proposal.id] = hash(before);
-      state.proposals.push(proposal);
+      const state = await this.state(), proposal = await this.propose(state, input);
       if ((input.layer === "stm" || input.layer === "daily") && trustedWrite(input.provenance)) {
         await this.commit(state, proposal, input.authorModel, input.provenance);
       } else {
-        await this.save(stateFile, JSON.stringify(state));
+        await this.keep(state);
       }
       return proposal;
     });
+  }
+
+  async proposeAll(inputs: WriteInput[]): Promise<(MemoryProposal | Error)[]> {
+    return this.changing(async () => {
+      const state = await this.state(), results: (MemoryProposal | Error)[] = [];
+      for (const input of inputs) results.push(await this.propose(state, input).catch((error: Error) => error));
+      await this.keep(state);
+      return results;
+    });
+  }
+
+  /** Puts it into the state, which the caller keeps. */
+  private async propose(state: State, input: WriteInput): Promise<MemoryProposal> {
+    if (this.checkPage(input.path) !== input.layer) throw new Error("Path and memory layer do not match");
+    const { seen, ...rest } = input;
+    const before = await this.load(input.path);
+    if (seen === undefined) {
+      if (state.revision !== input.baseRevision) throw told(Error, "Stale baseRevision");
+    } else if (hash(before) !== seen) {
+      throw told(StalePageError, "This page was changed elsewhere while it was open here. Nothing was saved.", undefined, before);
+    }
+    const proposal: MemoryProposal = {
+      ...rest, baseRevision: state.revision, mode: input.mode ?? "append", id: randomUUID(), system: this.kind,
+      status: "pending", createdAt: new Date().toISOString(),
+    };
+    state.baseHashes[proposal.id] = hash(before);
+    state.proposals.push(proposal);
+    return proposal;
   }
 
   async commitWrite(proposalId: string, actor: string, provenance: ProvenanceTag, approval: MemoryApproval = {}) {
@@ -382,7 +412,7 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
       const proposal = this.pending(state, proposalId);
       proposal.status = "rejected";
       delete state.baseHashes[proposalId];
-      await this.save(stateFile, JSON.stringify(state));
+      await this.keep(state);
       return proposal;
     });
   }
@@ -425,7 +455,7 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
       // Inside, because a store of a plugin can report a failure after it has kept the page.
       await write(after);
       await this.onChange([path], action);
-      await this.save(stateFile, JSON.stringify(state));
+      await this.keep(state);
     } catch (error) {
       try {
         await write(before);
@@ -559,7 +589,7 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
         if (added.length) {
           state.revision = randomUUID();
           await this.onChange(added, "Imported by " + actor.replace(/[\r\n]/g, " "));
-          await this.save(stateFile, JSON.stringify(state));
+          await this.keep(state);
         }
         return { imported: added.length };
       } catch (error) {

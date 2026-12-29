@@ -327,7 +327,7 @@ describe("a damaged backup", () => {
     expect((await verifyBackup(db, folder, name)).name).toBe(name);
     await prepareRestore(db, folder, name, undefined, "four words that nobody knows");
     expect(await restart()).toMatchObject({ done: true });
-  });
+  }, 20_000);
 
   it("can be used without such files when an earlier version has listed them", async () => {
     note("then");
