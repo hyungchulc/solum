@@ -63,6 +63,7 @@ export * from "./adapters/mcpServers.js";
 export * from "./adapters/mcpSession.js";
 export * from "./shortcuts/shortcuts.js";
 export * from "./capture/quickCapture.js";
+export * from "./calendar/ics.js";
 export { TransferError, writeZip } from "./transfer/zip.js";
 export type { ImportFormat, ImportSource, LeftOutFile } from "./transfer/notes.js";
 export * from "./transfer/importNotes.js";
