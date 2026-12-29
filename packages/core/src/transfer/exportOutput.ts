@@ -20,8 +20,8 @@ export class Output {
 
   constructor(readonly root: string, private readonly signal?: AbortSignal, private readonly onProgress?: (written: { files: number; bytes: number }) => void) {}
 
-  /** A piece at a time, so that nothing has to fit into memory, and never over a file that is there. */
-  async write(path: string, pieces: Pieces): Promise<void> {
+  /** A piece at a time, so that nothing has to fit into memory, and never over a file that is there. Answers how many bytes it has. */
+  async write(path: string, pieces: Pieces): Promise<number> {
     this.signal?.throwIfAborted();
     const full = join(this.root, ...path.split("/")), hash = createHash("sha256");
     await mkdir(dirname(full), { recursive: true, mode: 0o700 });
@@ -54,6 +54,7 @@ export class Output {
       throw error;
     }
     this.files.push({ path, bytes, sha256: hash.digest("hex") });
+    return bytes;
   }
 
   /** Takes back a folder, to write it again. Without one, everything, also the names of folders. */

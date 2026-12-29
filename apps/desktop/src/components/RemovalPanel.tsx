@@ -27,6 +27,9 @@ const parts: Record<NonNullable<Place['parts']>[number]['kind'],MessageKey> = {
 const byHand = (platform:string):MessageKey => platform==='darwin' ? 'In Finder, press Shift+Command+G to open a folder by its path, and Shift+Command+Period to see names that begin with a dot.'
   : platform==='win32' ? 'In Explorer, paste the path of a folder into the address bar to open it.' : 'In most file managers, Ctrl+L opens a folder by its path, and Ctrl+H shows names that begin with a dot.'
 
+/** A name can have a line break in it, and would add a line of its own to the plan. */
+const inOneLine = (text:string) => text.replace(/[\p{Cc}\p{Zl}\p{Zp}]/gu,'\ufffd')
+
 /** What this window has stored itself. solumd cannot see it. */
 function ofThisWindow() {
   try {
@@ -43,7 +46,7 @@ export function RemovalPanel({workspace}:{workspace:string}) {
   const [chosen,setChosen] = useState<string[]>([])
   const [steps,setSteps] = useState<RemovalStep[]>()
   const {run,busy,error} = useAction()
-  const count = (value:number) => formatNumber(locale,value), size = (value:number) => formatBytes(locale,value), names = (all:string[]) => all.join(', ')
+  const count = (value:number) => formatNumber(locale,value), size = (value:number) => formatBytes(locale,value), names = (all:string[]) => all.map(inOneLine).join(', ')
   const can = ({owner,items}:Place) => owner==='solum'&&items.length>0
   const window_ = ofThisWindow(), inApp = '__TAURI_INTERNALS__' in window
 
@@ -67,6 +70,7 @@ export function RemovalPanel({workspace}:{workspace:string}) {
     {place.parts && <ul className="muted">{place.parts.map(part=><li key={part.kind}>{t(parts[part.kind])}: {size(part.bytes)}</li>)}</ul>}
     {place.kind==='backups' && place.items.length>0 && <p className="muted break-all">{names(place.items.map(({path})=>path.split(/[\\/]/).pop()!))}</p>}
     {place.stays && <p className="break-all">{t("Not Solum's, or connected by you, so it stays: {names}",{names:names(place.stays)})}</p>}
+    {place.unsure && <p className="break-all">{t('Not sure whose, so it stays: {names}',{names:names(place.unsure)})}</p>}
     {!!place.others && <p className="muted">{t('Backups of other workspaces or that cannot be read, which stay: {count}',{count:count(place.others)})}</p>}
   </>
 
@@ -76,10 +80,10 @@ export function RemovalPanel({workspace}:{workspace:string}) {
     ...(steps.some(({kind})=>kind==='workspace')&&list.places[0]?.parts?.some(({kind})=>kind==='passwords')
       ? [{text:t('Disconnect messengers and remove tool servers in Connections. That deletes their saved passwords. At the service itself, a password or token still works until you change it there.')}] : []),
     {text:t('Quit Solum, solumd, and the agents that use solum-mcp.')},
-    ...steps.flatMap(({folders,stays,commands})=>folders.map(({from,names:all},index)=>({
-      text:t('Open {folder} and move this to the trash:',{folder:from}), names:all,
-      ...(index===0&&stays&&{stays:t('Leave this where it is: {names}',{names:names(stays)})}), ...(index===0&&commands&&{commands}),
-    }))),
+    ...steps.flatMap(({folders,stays:left=[],unsure=[],commands})=>{ const stays = [...left,...unsure]; return folders.map(({from,names:all},index)=>({
+      text:t('Open {folder} and move this to the trash:',{folder:inOneLine(from)}), names:all.map(inOneLine),
+      ...(index===0&&stays.length&&{stays:t('Leave this where it is: {names}',{names:names(stays)})}), ...(index===0&&commands&&{commands}),
+    })) }),
     {text:t('Look into the trash, and empty it when you are sure. Until then, your text and the passwords are still in it.')},
   ] as {text:string;names?:string[];stays?:string;commands?:string[]}[] : undefined
   const asText = said && [...said.map(({text,names:all,stays,commands},index)=>[`${index+1}. ${text}`,...(all??[]).map(name=>`   - ${name}`),...(stays?[`   ${stays}`]:[]),...(commands?[`   ${t('Or with this command, which moves it to the trash too:')}`,...commands.map(command=>`   ${command}`)]:[])].join('\n')),

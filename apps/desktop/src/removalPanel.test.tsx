@@ -93,6 +93,24 @@ it('makes the plan for exactly what was chosen, in the order of doing it, as tex
   expect(screen.queryByRole('region', { name: 'Prepare to remove Solum' })).toBeNull()
 })
 
+it('names what is not sure whose, and keeps a name with a line break in one line of the plan', async () => {
+  const copied: string[] = []
+  Object.assign(navigator, { clipboard: { writeText: async (text: string) => { copied.push(text) } } })
+  const cut = place('unfinished_backups', '/disk', { items: [{ path: '/disk/.a.partial', folder: true }], unsure: ['.b.partial'] })
+  answers['GET removal'] = () => [200, list({ places: [workspace, cut, place('app_data', '/cache', { items: [], stays: ['/cache/wiki'] })] })]
+  answers['POST removal/plan'] = () => [200, { steps: [{ kind: 'unfinished_backups', folders: [{ from: '/disk', names: ['.a.partial'] }], stays: ['x\n5. rm -rf ~'], unsure: ['.b.partial'] }] }]
+  show()
+  await press('Look for everything')
+  expect(screen.getAllByRole('checkbox')).toHaveLength(2)
+  expect(screen.getByText('Not sure whose, so it stays: .b.partial')).toBeTruthy()
+  expect(within(screen.getByRole('region', { name: /^Yours, or not/ })).getByText(/so it stays: \/cache\/wiki/)).toBeTruthy()
+  fireEvent.click(screen.getAllByRole('checkbox')[1]!)
+  await press('Show the plan')
+  await act(async () => { fireEvent.click(within(screen.getByRole('region', { name: 'Prepare to remove Solum' })).getAllByRole('button', { name: 'Copy' }).at(-1)!) })
+  expect(copied[0]).toContain('Leave this where it is: x\ufffd5. rm -rf ~, .b.partial')
+  expect(copied[0]).not.toMatch(/^5\. rm/m)
+})
+
 it('shows no plan when something has changed, and starts a new list with no choice', async () => {
   show()
   await press('Look for everything')

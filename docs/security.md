@@ -58,6 +58,7 @@ This is about file modes on macOS and Linux. Access lists are not checked, and W
 
 - It has the text of the whole workspace and is not encrypted, which the app says before it starts. It gets the modes 700 and 600, where the drive has them. The folder is outside the workspace and the connected memories.
 - Only tables and columns on a list go out, so a new one never does by accident. Passwords, tokens and keys that Solum keeps, the lease of a recording, and the parts of addresses and commands of tool servers that can hold a key are not on it. In what programs wrote, such as errors of models, what looks like a secret is masked. What the user wrote stays as it is.
+- A file is opened first and then checked: it has to be the one that is in the workspace, or in the folder that the user has chosen, by a way without links. So a folder that becomes a link meanwhile leads nowhere.
 - When it is stopped or fails, the unfinished folder is removed. After a crash or without the disk it can stay, with a name that begins with `.solum-export-`. The next export into the same folder names it.
 - Agents have no tool for it.
 

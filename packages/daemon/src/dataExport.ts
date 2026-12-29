@@ -65,10 +65,10 @@ export async function exportPlan(ctx: SolumContext): Promise<{ plan: ExportPlan 
 export async function startExport(ctx: SolumContext, body: Input): Promise<{ export: ExportState }> {
   requireWorkspace(ctx, body);
   const { copy = [] } = body, { memoryHub } = ctx;
-  if (!Array.isArray(copy) || !copy.every((item): item is ElsewhereMemory => typeof item?.system === "string" && typeof item.dir === "string")) throw new InputError("copy must be a list of folders with system and dir.");
+  if (!Array.isArray(copy) || !copy.every((item): item is ElsewhereMemory => typeof item?.system === "string" && typeof item.dir === "string" && (item.leadsTo === undefined || typeof item.leadsTo === "string"))) throw new InputError("copy must be a list of folders with system and dir.");
   const plugins = Object.keys(ctx.db.getSetting<Record<string, string>>(PLUGIN_DIRS_KEY) ?? {}).map((id) => {
     const kind = memoryHub.kinds.filter(isPluginKind).find((known) => known === `custom:${id}` && !memoryHub.unavailableDir(known));
     return { id, ...(kind && { pages: () => memoryHub.getAdapter(kind).exportEntries() }) };
   });
-  return { export: await ctx.dataExport.start({ folder: reqString(body, "folder"), language: optEnum(body, "language", LANGUAGES), copy: copy.map(({ system, dir }) => ({ system, dir })), plugins }) };
+  return { export: await ctx.dataExport.start({ folder: reqString(body, "folder"), language: optEnum(body, "language", LANGUAGES), copy: copy.map(({ system, dir, leadsTo }) => ({ system, dir, ...(leadsTo !== undefined && { leadsTo }) })), plugins }) };
 }

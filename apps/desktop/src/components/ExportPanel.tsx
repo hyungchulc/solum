@@ -13,6 +13,7 @@ const steps: Record<ExportState['step'],MessageKey> = {files:'Copying your files
 const reasons: Record<LeftOut['reason'],MessageKey> = {
   missing:'The file is missing.', folder:'It is a folder. Its files are there one by one.', link:'It is a link to somewhere else.', short:'It was only partly there.',
   hidden:'Its name begins with a dot, so it is hidden.', unreachable:'The plugin did not give its pages.', own_format:'The plugin has a format of its own. Its pages are in the export.',
+  no_folder:'The folder is not there, such as on a disk that is not connected.', empty:'The folder is empty, such as when its disk is not connected.', unreadable:'It could not be read.', workspace:'It is the workspace of Solum, which has passwords. Its data is in the export already.',
 }
 const key = ({system,dir}:ElsewhereMemory) => system+'\0'+dir
 
@@ -56,7 +57,7 @@ export function ExportPanel({workspace}:{workspace:string}) {
     {!!plan?.elsewhere.length && <fieldset className="space-y-1" disabled={running||!!busy}>
       <legend>{t('Memory folders elsewhere are only named in the export. Choose the ones that you want copied too.')}</legend>
       {plan.elsewhere.map(item=><label key={key(item)} className="flex items-center gap-2 break-all"><input type="checkbox" checked={chosen.includes(key(item))}
-        onChange={event=>setChosen(event.target.checked?[...chosen,key(item)]:chosen.filter(one=>one!==key(item)))}/>{memoryNames[item.system as keyof typeof memoryNames]}: {item.dir}</label>)}
+        onChange={event=>setChosen(event.target.checked?[...chosen,key(item)]:chosen.filter(one=>one!==key(item)))}/>{memoryNames[item.system as keyof typeof memoryNames]}: {item.dir}{item.leadsTo && ` (${t('It is a link to {path}.',{path:item.leadsTo})})`}</label>)}
     </fieldset>}
     <label className="block space-y-1"><span>{t('Folder that gets the export')}</span>
       <input id={EXPORT_FIELD} className="field" value={folder} disabled={running||!!busy} spellCheck={false} placeholder={t('The whole path of a folder that exists')} aria-describedby="export-place" onChange={event=>setFolder(event.target.value)}/></label>
@@ -77,7 +78,7 @@ export function ExportPanel({workspace}:{workspace:string}) {
         <ul className="muted max-h-40 overflow-y-auto break-all">{result.leftOut.slice(0,MOST_SHOWN).map(({what,reason},index)=><li key={index}>{what}: {t(reasons[reason])}</li>)}</ul>
         {result.leftOut.length>MOST_SHOWN && <p className="muted">{t('The first {count} are shown.',{count:count(MOST_SHOWN)})}</p>}</details>}
       {!!result?.unknown.length && <p role="alert">{t('This version of Solum does not know these parts of the database, so they are not in it: {names}',{names:result.unknown.join(', ')})}</p>}
-      {!!result?.unfinished.length && <p>{t('Exports that were cut off earlier are still there, and are not encrypted. Delete them when no other Solum is writing one: {folders}',{folders:result.unfinished.join(', ')})}</p>}
+      {!!result?.unfinished.length && <p>{t('Exports that were cut off earlier are still there, and are not encrypted. Solum cannot tell whose they are. Delete only your own, when no other Solum is writing one: {folders}',{folders:result.unfinished.join(', ')})}</p>}
     </div>}
   </form>
 }

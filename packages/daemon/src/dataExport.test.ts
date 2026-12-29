@@ -1,4 +1,4 @@
-import { cp, mkdir, mkdtemp, readdir, readFile, rm } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readdir, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
@@ -8,7 +8,7 @@ import { createSolumContext, createSolumServer, type SolumContext } from "./app.
 let dir: string, workspace: string, folder: string, ctx: SolumContext, server: http.Server;
 
 beforeEach(async () => {
-  dir = await mkdtemp(path.join(os.tmpdir(), "solum-export-"));
+  dir = await realpath(await mkdtemp(path.join(os.tmpdir(), "solum-export-")));
   workspace = path.join(dir, "workspace");
   folder = path.join(dir, "out");
   await mkdir(folder);
@@ -71,7 +71,7 @@ it("runs one at a time, and leaves nothing when it is stopped or when Solum ends
 it("is only for the workspace and the folders that the window shows", async () => {
   expect((await start({ workspace: "/elsewhere" })).status).toBe(409);
   expect((await call("POST", "export", { workspace, folder }, { "X-Solum-Workspace": "before-a-restore" })).status).toBe(409);
-  for (const body of [{ folder: "" }, { copy: "all" }, { copy: [{ dir: "/x" }] }, { language: "xx" }]) expect((await start(body)).status, JSON.stringify(body)).toBe(400);
+  for (const body of [{ folder: "" }, { copy: "all" }, { copy: [{ dir: "/x" }] }, { copy: [{ system: "llm-wiki", dir: "/x", leadsTo: 1 }] }, { language: "xx" }]) expect((await start(body)).status, JSON.stringify(body)).toBe(400);
   expect((await call("POST", "export", { workspace, folder }, { Origin: "https://elsewhere.example" })).status).toBe(403);
   await start({ copy: [{ system: "llm-wiki", dir: "/not/connected" }] });
   expect(await ended()).toMatchObject({ error: expect.stringContaining("Stale choice"), errorText: { key: expect.any(String) } });
@@ -80,6 +80,21 @@ it("is only for the workspace and the folders that the window shows", async () =
   await start({ folder: workspace });
   expect((await ended()).errorText.key).toContain("cannot go into the workspace");
   expect(await readdir(folder)).toEqual([]);
+});
+
+it("copies a folder behind a link only when it leads where the window has shown", async () => {
+  const wiki = path.join(dir, "wiki"), real = path.join(dir, "real");
+  await mkdir(real); await writeFile(path.join(real, "index.md"), "mine"); await symlink(real, wiki);
+  ctx.db.setSetting("memory.connectedDirs", { "llm-wiki": wiki });
+  const { data: { plan } } = await call("GET", "export/plan");
+  expect(plan.elsewhere).toEqual([{ system: "llm-wiki", dir: wiki, leadsTo: real }]);
+  await start({ copy: [{ system: "llm-wiki", dir: wiki }] });
+  expect((await ended()).errorText.key).toContain("leads to another place");
+  await start({ copy: plan.elsewhere });
+  expect((await ended()).result).toMatchObject({ elsewhere: [{ copied: true, leadsTo: real }], leftOut: [] });
+  await rm(real, { recursive: true });
+  await start({ copy: plan.elsewhere });
+  expect((await ended()).result).toMatchObject({ elsewhere: [{ copied: false }], leftOut: [{ reason: "no_folder" }] });
 });
 
 it("has the pages of a plugin, by what the plugin says", async () => {

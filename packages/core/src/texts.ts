@@ -345,6 +345,7 @@ export const ERROR_TEXTS = [
   "This is too much for a zip file here. Give a new folder on this computer instead.",
   "The export cannot go into the workspace or into a folder of a memory. Choose another folder.",
   "Stale choice: this memory folder is not connected any more. Nothing was exported. Look at the list again.",
+  "Stale choice: this memory folder leads to another place than when you looked. Nothing was exported. Look at the list again.",
   "There is not enough free space in this folder.",
   "Stale request: an export of everything is running already.",
   "Stale request: this export has ended, and another one may be running.",

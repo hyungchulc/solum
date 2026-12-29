@@ -1,9 +1,9 @@
 import { randomUUID } from "node:crypto";
-import { constants } from "node:fs";
+import { constants, type BigIntStats } from "node:fs";
 import { lstat, mkdir, open, readdir, realpath, rename, rm, stat, statfs } from "node:fs/promises";
-import { basename, isAbsolute, join, relative } from "node:path";
+import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { attachmentPaths, cannotFlush, CONNECTED_DIRS_KEY, PLUGIN_DIRS_KEY, stamp } from "../backup/backup.js";
+import { attachmentPaths, cannotFlush, CONNECTED_DIRS_KEY, MEMORY_FOLDERS, PLUGIN_DIRS_KEY, stamp } from "../backup/backup.js";
 import { recordsOf, type OneDb } from "../db/oneDb.js";
 import { sizeOf } from "../db/storage.js";
 import type { Language } from "../languages.js";
@@ -14,6 +14,7 @@ import { meta } from "../memory/memoryForest.js";
 import type { ChatWeb } from "../models/chatSources.js";
 import type { ToolStep } from "../models/chatTools.js";
 import { SentLog } from "../models/sentLog.js";
+import { within } from "../paths.js";
 import { getSettings } from "../settings/settings.js";
 import { told, type SolumText } from "../texts.js";
 import type { MemoryExportEntry, OneDbRecord } from "../types.js";
@@ -35,12 +36,18 @@ const OWN_MEMORIES = ["memory-forest", "llm-wiki"];
 export interface ElsewhereMemory {
   system: string;
   dir: string;
+  /** `dir` has a link in it, and this is where it led when the user looked. */
+  leadsTo?: string;
 }
 
 export interface LeftOut {
   what: string;
-  /** `short`: only its beginning was there. `hidden`: files whose name begins with a dot. `unreachable`: a plugin that did not answer. */
-  reason: "missing" | "folder" | "link" | "short" | "hidden" | "unreachable" | "own_format";
+  /**
+   * `short`: only its beginning was there. `hidden`: files whose name begins with a dot. `unreachable`: a plugin that did not answer.
+   * `no_folder` and `empty`: a memory whose folder is not there or has nothing in it. `unreadable`: no permission, or the disk failed.
+   * `workspace`: the workspace itself, inside of a folder that the user has connected.
+   */
+  reason: "missing" | "folder" | "link" | "short" | "hidden" | "unreachable" | "own_format" | "no_folder" | "empty" | "unreadable" | "workspace";
 }
 
 export interface ExportCounts { records: number; captures: number; trash: number; chats: number; meetings: number; files: number; memoryPages: number }
@@ -111,6 +118,12 @@ const setting = <T>(sqlite: DatabaseSync, key: string): T | undefined => {
   return row ? JSON.parse(row.value as string) as T : undefined;
 };
 const elsewhereOf = (sqlite: DatabaseSync): ElsewhereMemory[] => Object.entries(setting<Record<string, string>>(sqlite, CONNECTED_DIRS_KEY) ?? {}).map(([system, dir]) => ({ system, dir }));
+/** With where each leads to, so that a yes is for that place and not for wherever a link points later. */
+const shownElsewhere = (sqlite: DatabaseSync) => Promise.all(elsewhereOf(sqlite).map(async (item): Promise<ElsewhereMemory> => {
+  const real = await realpath(item.dir).catch(() => undefined);
+  return { ...item, ...(real !== undefined && real !== resolve(item.dir) && { leadsTo: real }) };
+}));
+const notConnected = () => told(Error, "Stale choice: this memory folder is not connected any more. Nothing was exported. Look at the list again.");
 const has = (sqlite: DatabaseSync, table: string) => sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = ?").get(table) !== undefined;
 /** A day here, and not in UTC. */
 const dayOf = (at: Date | string) => stamp(new Date(at)).replace(/^(\d{4})(\d\d)(\d\d).*/, "$1-$2-$3");
@@ -129,14 +142,14 @@ function countsOf(sqlite: DatabaseSync): ExportPlan["counts"] {
 async function sizesOf(db: OneDb, copy: readonly ElsewhereMemory[]): Promise<{ files: number; text: number }> {
   const files = number(db.sqlite, `SELECT (SELECT COALESCE(SUM(size_bytes), 0) FROM attachments)
     + (SELECT COALESCE(SUM(json_extract(a.value, '$.size_bytes')), 0) FROM trash, json_each(trash.attachments) a) + (SELECT COALESCE(SUM(bytes), 0) FROM recordings)`);
-  const memory = await Promise.all([...OWN_MEMORIES.map((name) => join(db.workspaceDir, name)), ...copy.map(({ dir }) => dir)].map(sizeOf));
+  const memory = await Promise.all([...OWN_MEMORIES.map((name) => join(db.workspaceDir, name)), ...copy.map(({ dir, leadsTo }) => leadsTo ?? dir)].map(sizeOf));
   const pragma = (name: string) => number(db.sqlite, `PRAGMA ${name}`);
   return { files: files + memory.reduce((sum, bytes) => sum + bytes, 0), text: (pragma("page_count") - pragma("freelist_count")) * pragma("page_size") };
 }
 
 export async function planExport(db: OneDb): Promise<ExportPlan> {
   const { files, text } = await sizesOf(db, []);
-  return { counts: countsOf(db.sqlite), bytes: files + text, elsewhere: elsewhereOf(db.sqlite) };
+  return { counts: countsOf(db.sqlite), bytes: files + text, elsewhere: await shownElsewhere(db.sqlite) };
 }
 
 /** The real path of the folder that the export goes into. It must be there, so that a disk that is not connected is noticed. */
@@ -146,8 +159,7 @@ async function placeFor(db: OneDb, folder: string): Promise<string> {
   if (!real || !(await stat(real)).isDirectory()) throw told(TransferError, "There is no folder at {path}.", { path: folder });
   const plugins = Object.values(setting<Record<string, string>>(db.sqlite, PLUGIN_DIRS_KEY) ?? {});
   for (const dir of [db.workspaceDir, ...elsewhereOf(db.sqlite).map(({ dir }) => dir), ...plugins]) {
-    const inside = relative(await realpath(dir).catch(() => dir), real);
-    if (!inside || (!inside.startsWith("..") && !isAbsolute(inside))) throw told(TransferError, "The export cannot go into the workspace or into a folder of a memory. Choose another folder.");
+    if (within(await realpath(dir).catch(() => dir), real)) throw told(TransferError, "The export cannot go into the workspace or into a folder of a memory. Choose another folder.");
   }
   return real;
 }
@@ -162,8 +174,13 @@ const unfinishedIn = async (root: string) => (await readdir(root)).filter((name)
 export async function exportAll(db: OneDb, options: ExportOptions): Promise<ExportSummary> {
   const { copy = [], now = new Date(), signal } = options;
   const root = await placeFor(db, options.folder), unfinished = await unfinishedIn(root);
-  const connected = elsewhereOf(db.sqlite);
-  if (copy.some(({ system, dir }) => !connected.some((item) => item.system === system && item.dir === dir))) throw told(Error, "Stale choice: this memory folder is not connected any more. Nothing was exported. Look at the list again.");
+  const connected = await shownElsewhere(db.sqlite);
+  for (const { system, dir, leadsTo } of copy) {
+    const now = connected.find((item) => item.system === system && item.dir === dir);
+    if (!now) throw notConnected();
+    // One that is not there now leads nowhere. It is left out and named.
+    if (now.leadsTo !== leadsTo && await realpath(dir).catch(() => undefined) !== undefined) throw told(Error, "Stale choice: this memory folder leads to another place than when you looked. Nothing was exported. Look at the list again.");
+  }
   const { bavail, bsize } = await statfs(root);
   if (bavail * bsize < (await sizesOf(db, copy)).files) throw told(TransferError, "There is not enough free space in this folder.");
   // What the user does not want kept any more is not here either.
@@ -204,31 +221,63 @@ async function flushFolder(path: string): Promise<void> {
   await handle?.close();
 }
 
-/** A file as it is, from `start` on and at most `most` bytes. Never through a link. */
-async function reader(path: string): Promise<{ size: number; pieces(start?: number, most?: number): AsyncGenerator<Buffer>; close(): Promise<void> } | "missing" | "folder"> {
-  const file = await open(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0)).catch((error: NodeJS.ErrnoException) => {
-    if (error.code === "ENOENT" || error.code === "ELOOP" || error.code === "ENOTDIR") return undefined;
-    // On Windows a folder cannot be opened.
-    if (error.code === "EISDIR") return "folder" as const;
-    throw error;
-  });
-  if (!file || file === "folder") return file ?? "missing";
-  const info = await file.stat();
-  if (!info.isFile()) {
-    await file.close();
-    return "folder";
+const infoOf = (path: string) => lstat(path, { bigint: true });
+const same = (one: BigIntStats, two: BigIntStats) => one.dev === two.dev && one.ino === two.ino;
+
+/** What is at `path` in `root`, which is a real path. Undefined when there is a link on the way or at its end, so that nothing outside of `root` is read. */
+async function plainInfo(root: string, path: string): Promise<BigIntStats | undefined> {
+  if (await realpath(root) !== root) return undefined;
+  let at = root, info = await infoOf(root);
+  for (const part of path.split("/").filter(Boolean)) {
+    at = join(at, part);
+    info = await infoOf(at);
+    if (info.isSymbolicLink()) return undefined;
   }
-  return {
-    size: info.size, close: () => file.close(),
-    async *pieces(start = 0, most = Number.MAX_SAFE_INTEGER) {
-      for (let done = 0; done < most;) {
-        const room = Buffer.allocUnsafe(Math.min(1024 * 1024, most - done)), { bytesRead } = await file.read(room, 0, room.length, start + done);
-        if (!bytesRead) return;
-        yield room.subarray(0, bytesRead);
-        done += bytesRead;
-      }
-    },
-  };
+  return info;
+}
+
+const problemOf = (error: unknown) => {
+  const { code } = error as NodeJS.ErrnoException;
+  return code === "ENOENT" || code === "ENOTDIR" ? "missing" as const : code === "ELOOP" ? "link" as const : code === "EISDIR" ? "folder" as const : "unreadable" as const;
+};
+/** The disk or the permission failed in the middle of a file. What was written of it goes. */
+class Unreadable extends Error {}
+
+interface Reader { size: number; pieces(start?: number, most?: number): AsyncGenerator<Buffer>; close(): Promise<void> }
+
+/** The file at `path` in `root` as it is, from `start` on and at most `most` bytes. Never through a link, also not one that a folder on the way has become. */
+async function reader(root: string, path: string): Promise<Reader | "missing" | "folder" | "link" | "unreadable"> {
+  // Without O_NONBLOCK, a pipe with that name would hold up everything.
+  const opened = await open(join(root, ...path.split("/")), constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0)).catch(problemOf);
+  if (typeof opened === "string") {
+    // On Windows a link to a folder cannot be opened either.
+    return opened === "missing" ? opened : plainInfo(root, path).then((info) => (info ? opened : "link"), problemOf);
+  }
+  const file = opened;
+  try {
+    // Looked at after it was opened: this very file is in `root` by a way without links.
+    const info = await file.stat({ bigint: true }), there = await plainInfo(root, path);
+    const problem = !there ? "link" : !info.isFile() ? "folder" : !same(info, there) ? "missing" : undefined;
+    if (problem) {
+      await file.close();
+      return problem;
+    }
+    return {
+      size: Number(info.size), close: () => file.close(),
+      async *pieces(start = 0, most = Number.MAX_SAFE_INTEGER) {
+        for (let done = 0; done < most;) {
+          const room = Buffer.allocUnsafe(Math.min(1024 * 1024, most - done));
+          const { bytesRead } = await file.read(room, 0, room.length, start + done).catch((error: unknown) => { throw new Unreadable((error as Error).message); });
+          if (!bytesRead) return;
+          yield room.subarray(0, bytesRead);
+          done += bytesRead;
+        }
+      },
+    };
+  } catch (error) {
+    await file.close().catch(() => {});
+    return problemOf(error);
+  }
 }
 
 /** One entry in each line, so that it can be read without loading all of it. */
@@ -249,6 +298,8 @@ class Export {
   /** The names that a folder has already. */
   private readonly taken = new Map<string, Set<string>>();
   private readonly words: ExportWords;
+  /** The real path of the workspace. */
+  private root = "";
 
   constructor(private readonly db: OneDb, private readonly sqlite: DatabaseSync, private readonly output: Output, private readonly options: ExportOptions & { now: Date; last: boolean }) {
     this.words = EXPORT_WORDS[options.language ?? "en"];
@@ -256,6 +307,10 @@ class Export {
 
   async run(): Promise<Omit<ExportSummary, "folder" | "unfinished">> {
     const { onStep, copy = [], now } = this.options, counts = countsOf(this.sqlite);
+    this.root = await realpath(this.db.workspaceDir);
+    // What was chosen is of the same moment as everything else here.
+    const connected = elsewhereOf(this.sqlite), chosen = (item: ElsewhereMemory) => copy.find(({ system, dir }) => system === item.system && dir === item.dir);
+    if (copy.some(({ system, dir }) => !connected.some((item) => item.system === system && item.dir === dir))) throw notConnected();
     const names = noteNames(this.sqlite.prepare(`SELECT id, title FROM records WHERE ${NO_CAPTURE}`).all().map((row) => row as unknown as Pick<OneDbRecord, "id" | "title">)
       .sort((a, b) => a.title.localeCompare(b.title) || (a.id < b.id ? -1 : 1)));
     const chats = this.chatNames();
@@ -268,12 +323,12 @@ class Export {
     await this.output.write("data/meetings.json", list(this.meetings(attached)));
     await this.settings();
     onStep?.("memory");
-    const elsewhere = elsewhereOf(this.sqlite).map((item) => ({ ...item, copied: copy.some(({ system, dir }) => system === item.system && dir === item.dir) }));
-    const memoryPages = await this.memories(elsewhere.filter(({ copied }) => copied));
+    const { pages: memoryPages, copied } = await this.memories(connected.flatMap((item) => chosen(item) ?? []), connected);
+    const elsewhere = connected.map((item) => ({ ...item, ...chosen(item), copied: copied.has(chosen(item)!) }));
     onStep?.("finishing");
     const away = elsewhere.filter(({ copied }) => !copied);
     await this.output.write("README.md", [this.words.readme({ date: dayOf(now), elsewhere: away.map(({ system, dir }) => `- ${system}: ${dir}`) })]);
-    const files = [...this.output.files], bytes = this.output.bytes, all = { ...counts, memoryPages };
+    const files = [...this.output.files], bytes = this.output.bytes, all = { ...counts, files: this.places.size, memoryPages };
     await this.output.write("manifest.json", this.manifest({ counts: all, elsewhere, unknown }, files));
     return { files: files.length, bytes, counts: all, leftOut: this.leftOut, elsewhere, unknown };
   }
@@ -297,24 +352,36 @@ class Export {
     yield "}\n";
   }
 
+  /** Writes a file as it is. Answers what was wrong with it, and has written nothing then. One that is `short` is written as far as it goes. */
+  private async copyFile(root: string, from: string, to: () => string, expected = 0): Promise<{ path: string; short: boolean } | Exclude<Awaited<ReturnType<typeof reader>>, Reader>> {
+    const file = await reader(root, from);
+    if (typeof file === "string") return file;
+    const path = to();
+    try {
+      const bytes = await this.output.write(path, file.pieces());
+      return { path, short: bytes < Math.max(expected, file.size) };
+    } catch (error) {
+      if (error instanceof Unreadable) return "unreadable";
+      throw error;
+    } finally {
+      await file.close();
+    }
+  }
+
   /** All files first: they are what can go away while this goes on. Answers what each record has, from the folder of the notes. */
   private async attachments(names: ReadonlyMap<string, string>, chats: { files: Map<string, string> }): Promise<Map<string, string[]>> {
     const attached = new Map<string, string[]>(), missing: string[] = [], trashed = new Set<string>();
     const take = async (row: Row, folder: string, recordId?: string) => {
       const from = String(row.relative_path), name = String(row.name);
       // Solum writes only such paths.
-      const file = from.startsWith(`${UPLOADS}/`) && !from.split(/[\\/]/).includes("..") ? await reader(join(this.db.workspaceDir, from)) : "missing";
+      const file = from.startsWith(`${UPLOADS}/`) && !from.split(/[\\/]/).includes("..") ? await this.copyFile(this.root, from, () => this.free(folder, name), Number(row.size_bytes)) : "missing";
       if (typeof file === "string") {
         if (file === "missing") missing.push(from);
         this.leftOut.push({ what: `${folder}/${name}`, reason: file });
         return;
       }
-      const path = this.free(folder, name);
-      try {
-        await this.output.write(path, file.pieces());
-      } finally {
-        await file.close();
-      }
+      const { path, short } = file;
+      if (short) this.leftOut.push({ what: path, reason: "short" });
       this.places.set(from, path);
       if (recordId) attached.set(recordId, [...attached.get(recordId) ?? [], path.slice("notes/".length)]);
     };
@@ -339,21 +406,26 @@ class Export {
     const row = this.sqlite.prepare("SELECT record_id, attachment_id, bytes FROM recordings").get() as { record_id: string; attachment_id: string; bytes: number } | undefined;
     if (!row?.bytes) return;
     const { live, kept } = recordingPaths(row.attachment_id), empty = wavHeader(0).length, path = this.free(`notes/attachments/${names.get(row.record_id)!}`, "recording, not finished.wav");
+    let reason: LeftOut["reason"] = "missing";
     for (const from of [live, kept]) {
-      const file = await reader(join(this.db.workspaceDir, from));
-      if (typeof file === "string") continue;
+      const file = await reader(this.root, from);
+      if (typeof file === "string") { if (file !== "missing") reason = file; continue; }
       try {
         const bytes = Math.max(0, Math.min(row.bytes, file.size - empty));
-        if (bytes < row.bytes) this.leftOut.push({ what: path, reason: "short" });
-        await this.output.write(path, (async function* () { yield wavHeader(bytes); yield* file.pieces(empty, bytes); })());
+        const written = await this.output.write(path, (async function* () { yield wavHeader(bytes); yield* file.pieces(empty, bytes); })());
+        if (written < row.bytes + empty) this.leftOut.push({ what: path, reason: "short" });
+      } catch (error) {
+        if (!(error instanceof Unreadable)) throw error;
+        reason = "unreadable";
+        continue;
       } finally {
         await file.close();
       }
       attached.set(row.record_id, [...attached.get(row.record_id) ?? [], path.slice("notes/".length)]);
       return;
     }
-    missing.push(live);
-    this.leftOut.push({ what: path, reason: "missing" });
+    if (reason === "missing") missing.push(live);
+    this.leftOut.push({ what: path, reason });
   }
 
   /** In the form of an export of notes, so that Solum can take this folder back. */
@@ -437,19 +509,37 @@ class Export {
     }));
   }
 
-  private async memories(copied: readonly ElsewhereMemory[]): Promise<number> {
-    const names = new Set<string>(), before = this.output.files.length;
-    for (const name of OWN_MEMORIES) await this.memoryFolder(join(this.db.workspaceDir, name), freeName(name, "", names));
-    for (const { system, dir } of copied) await this.memoryFolder(dir, freeName(safeName(`${system}, ${basename(dir)}`), "", names));
-    for (const { id, pages } of this.options.plugins ?? []) {
-      const name = freeName(id, "", names), state = join(this.db.workspaceDir, "memory-plugins", id);
-      const found = await pages?.().catch(() => undefined);
-      if (!found) this.leftOut.push({ what: `memory/${name}`, reason: "unreachable" });
-      for (const { path, content } of found ?? []) await this.output.write(this.pagePath(name, path), [content]);
-      await this.memoryFolder(state, name, true);
-      if ((await readdir(join(state, "data")).catch(() => [])).length) this.leftOut.push({ what: `memory-plugins/${id}/data`, reason: "own_format" });
+  private async memories(chosen: readonly ElsewhereMemory[], connected: readonly ElsewhereMemory[]): Promise<{ pages: number; copied: Set<ElsewhereMemory> }> {
+    const names = new Set<string>(), before = this.output.files.length, copied = new Set<ElsewhereMemory>();
+    const leave = (name: string, reason: LeftOut["reason"]) => this.leftOut.push({ what: `memory/${name}`, reason });
+    for (const system of OWN_MEMORIES) {
+      const name = freeName(system, "", names), problem = await this.memoryFolder(this.root, system, name);
+      // Solum makes no folder in the workspace for one that is elsewhere.
+      if (problem && !(problem === "no_folder" && connected.some((item) => item.system === system))) leave(name, problem);
     }
-    return this.output.files.slice(before).filter(({ path }) => path.startsWith("memory/") && path.endsWith(".md")).length;
+    for (const item of chosen) {
+      const name = freeName(safeName(`${item.system}, ${basename(item.dir)}`), "", names), before = [this.output.files.length, this.leftOut.length];
+      const problem = await realpath(item.dir).then((root) => {
+        // It was the right one when the export began.
+        if (root !== (item.leadsTo ?? resolve(item.dir))) return "link";
+        return within(this.root, root) && !MEMORY_FOLDERS.includes(relative(this.root, root).split(sep)[0]!) ? "workspace" : this.memoryFolder(root, "", name);
+      }, (error: unknown) => (problemOf(error) === "unreadable" ? "unreadable" : "no_folder"));
+      if (problem) leave(name, problem);
+      else if (this.output.files.length > before[0]!) copied.add(item);
+      // The place of a disk that is not connected can look like this.
+      else if (this.leftOut.length === before[1]) leave(name, "empty");
+    }
+    for (const { id, pages } of this.options.plugins ?? []) {
+      const name = freeName(id, "", names), state = `memory-plugins/${id}`;
+      const found = await pages?.().catch(() => undefined);
+      if (!found) leave(name, "unreachable");
+      for (const { path, content } of found ?? []) await this.output.write(this.pagePath(name, path), [content]);
+      const problem = await this.memoryFolder(this.root, state, name, true);
+      if (problem && problem !== "no_folder") this.leftOut.push({ what: state, reason: problem });
+      const data = await readdir(join(this.root, state, "data")).catch((error: unknown) => (problemOf(error) === "missing" ? [] : undefined));
+      if (!data || data.length) this.leftOut.push({ what: `${state}/data`, reason: found ? "own_format" : "unreachable" });
+    }
+    return { pages: this.output.files.slice(before).filter(({ path }) => path.startsWith("memory/") && path.endsWith(".md")).length, copied };
   }
 
   /** With another name when two differ only in case, which are one file on most Macs and on Windows. */
@@ -461,53 +551,71 @@ class Export {
   }
 
   /**
-   * Copies the visible files of a memory while nothing in it changes, or tries again. What Solum keeps beside the pages, proposals and what
-   * pages were before, goes to `data`.
+   * Copies the visible files of the memory at `at` in `base` while nothing in it changes, or tries again. What Solum keeps beside the pages,
+   * proposals and what pages were before, goes to `data`. Answers why there is no copy, when all of it is left out.
    */
-  private async memoryFolder(root: string, name: string, onlyNotes = false): Promise<void> {
+  private async memoryFolder(base: string, at: string, name: string, onlyNotes = false): Promise<LeftOut["reason"] | undefined> {
+    const places = [`memory/${name}`, `data/memory-history/${name}`], look = () => walk(base, at, onlyNotes, this.root);
     for (let attempt = 1; ; attempt++) {
-      const before = await walk(root, onlyNotes);
-      const places = [`memory/${name}`, `data/memory-history/${name}`];
+      const before = await look(), out: LeftOut[] = [];
+      if (before.problem) return before.problem;
       for (const path of before.files) {
-        const file = await reader(join(root, ...path.split("/")));
-        // It is noticed below.
-        if (typeof file === "string") continue;
-        try {
-          await this.output.write(path.startsWith(meta + "/") ? places[1] + path.slice(meta.length) : this.pagePath(name, path), file.pieces());
-        } finally {
-          await file.close();
-        }
+        const file = await this.copyFile(base, at ? `${at}/${path}` : path, () => (path.startsWith(meta + "/") ? places[1] + path.slice(meta.length) : this.pagePath(name, path)));
+        if (typeof file === "string") out.push({ what: `${places[0]}/${path}`, reason: file });
+        else if (file.short) out.push({ what: file.path, reason: "short" });
       }
-      if ((await walk(root, onlyNotes)).state === before.state) {
-        this.leftOut.push(...before.out.map(({ path, reason }) => ({ what: `${places[0]}/${path}`, reason })));
-        return;
+      const after = await look();
+      if (after.state === before.state) {
+        this.leftOut.push(...before.out.map(({ path, reason }) => ({ what: `${places[0]}/${path}`, reason })), ...out);
+        return undefined;
       }
-      if (attempt === TRIES) throw told(TransferError, "The memory kept changing while it was copied. Try again in a moment.");
+      if (attempt === TRIES && !after.problem) throw told(TransferError, "The memory kept changing while it was copied. Try again in a moment.");
       for (const place of onlyNotes ? places.slice(1) : places) await this.output.takeBack(place);
       // The pages of a plugin are there already.
       if (!onlyNotes) for (const folder of [...this.taken.keys()]) if (folder === places[0] || folder.startsWith(places[0] + "/")) this.taken.delete(folder);
+      if (attempt === TRIES) return after.problem;
     }
   }
 }
 
-/** The files of a memory, from its top. Links are not followed, and of hidden ones only the notes of Solum are taken. */
-async function walk(root: string, onlyNotes: boolean): Promise<{ files: string[]; out: { path: string; reason: "link" | "hidden" }[]; state: string }> {
-  const files: string[] = [], out: { path: string; reason: "link" | "hidden" }[] = [], state: string[] = [];
-  const into = async (parent: string): Promise<void> => {
-    const entries = await readdir(join(root, parent), { withFileTypes: true }).catch((error: NodeJS.ErrnoException) => { if (error.code === "ENOENT") return []; throw error; });
-    for (const entry of entries.sort((a, b) => (a.name < b.name ? -1 : 1))) {
+interface Walked { files: string[]; out: { path: string; reason: LeftOut["reason"] }[]; state: string; problem?: "no_folder" | "link" | "unreadable" }
+
+/**
+ * The files of the memory at `at` in `base`, from its top. Links are not followed, also not for the folder itself, and of hidden ones only the
+ * notes of Solum are taken. The workspace has passwords, so it is not entered when the memory is around it.
+ */
+async function walk(base: string, at: string, onlyNotes: boolean, workspace: string): Promise<Walked> {
+  const files: string[] = [], out: Walked["out"] = [], state: string[] = [];
+  /** Answers what was wrong with the folder. */
+  const into = async (parent: string): Promise<Walked["problem"]> => {
+    const here = [at, parent].filter(Boolean).join("/"), full = join(base, ...here.split("/"));
+    let names;
+    try {
+      const info = await plainInfo(base, here);
+      if (!info) return "link";
+      if (!info.isDirectory()) return "no_folder";
+      state.push(`${parent}\n${info.dev} ${info.ino}`);
+      names = await readdir(full, { withFileTypes: true });
+    } catch (error) {
+      const problem = problemOf(error);
+      return problem === "missing" || problem === "folder" ? "no_folder" : problem;
+    }
+    for (const entry of names.sort((a, b) => (a.name < b.name ? -1 : 1))) {
       const path = parent + entry.name;
       if (!parent && onlyNotes && entry.name !== meta) continue;
       if (entry.name.startsWith(".") && !(!parent && entry.name === meta)) {
         if (entry.name !== ".DS_Store") out.push({ path, reason: "hidden" });
-      } else if (entry.isDirectory()) await into(path + "/");
-      else if (entry.isFile()) {
-        const info = await lstat(join(root, path)).catch(() => undefined);
+      } else if (entry.isDirectory()) {
+        const problem = join(full, entry.name) === workspace ? "workspace" : await into(path + "/");
+        if (problem) out.push({ path, reason: problem });
+      } else if (entry.isFile()) {
+        const info = await infoOf(join(full, entry.name)).catch(() => undefined);
         files.push(path);
-        state.push(`${path}\n${info?.size}\n${info?.mtimeMs}`);
-      } else out.push({ path, reason: "link" });
+        state.push(`${path}\n${info?.dev} ${info?.ino}\n${info?.size}\n${info?.mtimeNs}`);
+      } else out.push({ path, reason: entry.isSymbolicLink() ? "link" : "unreadable" });
     }
+    return undefined;
   };
-  await into("");
-  return { files, out, state: state.join("\n") };
+  const problem = await into("");
+  return { files, out, state: JSON.stringify([problem, state, out]), ...(problem && { problem }) };
 }

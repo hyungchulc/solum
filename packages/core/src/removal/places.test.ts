@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createBackup } from "../backup/backup.js";
 import { OneDb } from "../db/oneDb.js";
@@ -96,7 +96,7 @@ describe("the places of Solum", () => {
     await createBackup(other, folder, { now: new Date(2031, 0, 1) });
     other.close();
     put(join(folder, "photos/a.jpg")); put(join(folder, "solum-backup-20320101-000000/manifest.json"), "{");
-    put(join(folder, ".solum-backup-20300101-000000-0a1b2c3d.partial/solum.db"));
+    db.sqlite.prepare("VACUUM INTO ?").run((put(join(folder, ".solum-backup-20300101-000000-0a1b2c3d.partial/x")), join(folder, ".solum-backup-20300101-000000-0a1b2c3d.partial/solum.db")));
     expect(await of("backups")).toMatchObject([{ path: folder, items: [{ path: join(folder, name) }], others: 2, there: true }]);
     expect((await of("unfinished_backups"))[0]!.items).toEqual([{ path: join(folder, ".solum-backup-20300101-000000-0a1b2c3d.partial"), folder: true }]);
   });
@@ -105,6 +105,8 @@ describe("the places of Solum", () => {
     put(join(home, "Library/WebKit/dev.solum.app/LocalStorage/x"), "12345"); put(join(home, "Library/Preferences/dev.solum.app.plist")); put(join(home, "Library/Caches/solum-desktop/x"));
     put(join(home, "Library/WebKit/dev.solum.application/x")); put(join(home, "Library/Caches/com.example/x"));
     put(join(base, "tmp/solum-model-aB3xYz/instructions.txt")); put(join(base, "tmp/solum-model-notes/x")); put(join(base, "tmp/solum-other-aB3xYz/x")); put(join(base, "tmp/solum-model-abcdef"));
+    // Made by hand, and not by a program for its owner only.
+    put(join(base, "tmp/solum-model-latest/x")); chmodSync(join(base, "tmp/solum-model-aB3xYz"), 0o700); chmodSync(join(base, "tmp/solum-model-latest"), 0o755);
     expect((await of("app_data")).map(({ path, bytes }) => [path, bytes])).toEqual([
       [join(home, "Library/WebKit/dev.solum.app"), 5], [join(home, "Library/Preferences/dev.solum.app.plist"), 1], [join(home, "Library/Caches/solum-desktop"), 1],
     ]);
@@ -125,12 +127,109 @@ describe("the places of Solum", () => {
   });
 });
 
+describe("what the user has connected", () => {
+  const cache = () => join(home, "Library/Caches/dev.solum.app");
+  const memory = (dir: string) => db.setSetting("memory.connectedDirs", { "llm-wiki": dir });
+  /** The places that a plan can have. */
+  const free = async () => (await look()).places.filter(({ items }) => items.length).map(({ kind }) => kind);
+
+  it("keeps the place around it from going, however its path is written", async () => {
+    put(join(cache(), "wiki/index.md"), "mine"); put(join(cache(), "x"));
+    symlinkSync(join(cache(), "wiki"), join(base, "link")); symlinkSync(join(home, "Library"), join(base, "lib"));
+    const inside = join(cache(), "wiki");
+    for (const dir of [inside, cache(), `${inside}/`, `${cache()}/x/../wiki`, join(base, "link"), join(base, "lib/Caches/dev.solum.app/wiki"), join(home, "library/CACHES/Dev.Solum.App/wiki"), join(cache(), "not there now"), join(home, "Library")]) {
+      memory(dir);
+      const list = await look(), found = list.places.find(({ kind }) => kind === "app_data")!;
+      expect([dir, found.items, found.stays]).toEqual([dir, [], [dir.replace(/\/$/, "").replace("x/../", "")]]);
+      expect(() => planRemoval(list, list.digest, [found.id])).toThrow("not Solum's");
+    }
+    // One with nearly the same name is another.
+    memory(`${cache()}-mine`);
+    expect(await free()).toEqual(["workspace", "app_data"]);
+  });
+
+  it("counts for a link that is the place itself", async () => {
+    put(join(base, "disk/wiki/index.md")); mkdirSync(join(cache(), ".."), { recursive: true }); symlinkSync(join(base, "disk"), cache());
+    memory(join(base, "disk/wiki"));
+    expect(await free()).toEqual(["workspace"]);
+  });
+
+  it("counts for each kind of place, and for a plugin, a forest, the workspace, a keychain and the folder for backups", async () => {
+    const left = join(base, "tmp/solum-model-aB3xYz"), backups = join(base, "backups");
+    put(join(cache(), "x")); put(join(left, "x")); chmodSync(left, 0o700); put(join(backups, "photo.jpg"));
+    updateSettings(db, { advanced: { backupDir: backups } });
+    const { name } = await createBackup(db, backups);
+    expect(await free()).toEqual(["workspace", "backups", "app_data", "temporary"]);
+    for (const [dir, stays] of [[join(left, "a"), "temporary"], [cache(), "app_data"], [join(backups, name, "a"), "backups"]] as const) {
+      db.setSetting("memory.plugins", { box: dir });
+      expect((await free()).includes(stays), stays).toBe(false);
+    }
+    // All that is in a folder of the user's stays, too.
+    db.setSetting("memory.plugins", { box: base });
+    expect(await free()).toEqual([]);
+    db.setSetting("memory.plugins", {});
+    db.setSetting("memory.forestAgent", { dir: join(cache(), "forest"), name: "Solum" });
+    expect(await free()).not.toContain("app_data");
+    db.setSetting("memory.forestAgent", null);
+    updateSettings(db, { advanced: { backupDir: join(cache(), "backups") } });
+    expect(await free()).toEqual(["workspace", "temporary"]);
+    updateSettings(db, { advanced: { backupDir: "" } });
+    put(join(workspace, ".solum-keychain/credentials/a.json")); writeFileSync(join(workspace, ".solum-keychain/credentials/a.json"), JSON.stringify({ createdAt: 1, keychain: join(cache(), "my.keychain-db") }));
+    expect(await free()).toEqual(["workspace", "temporary"]);
+    db.close();
+    db = new OneDb({ workspaceDir: join(cache(), "workspace") });
+    expect(await free()).toEqual(["workspace", "temporary"]);
+  });
+
+  it("has notes of Solum that go, but not when they are in another folder of the user's", async () => {
+    put(join(base, "wiki/.solum-meta/x"));
+    memory(join(base, "wiki"));
+    expect(await free()).toEqual(["workspace", "memory_notes"]);
+    db.setSetting("memory.connectedDirs", { "llm-wiki": join(base, "wiki"), "memory-forest": join(base, "wiki/.solum-meta/x") });
+    expect(await free()).toEqual(["workspace"]);
+  });
+});
+
+describe("what was cut off", () => {
+  it("is Solum's only when it says so itself", async () => {
+    const folder = join(base, "backups"), other = new OneDb({ workspaceDir: join(base, "other") });
+    updateSettings(db, { advanced: { backupDir: folder } });
+    const mine = join(folder, (await createBackup(db, folder)).name), theirs = join(folder, (await createBackup(other, folder, { now: new Date(2031, 0, 1) })).name);
+    other.close();
+    const part = (n: number, files: Record<string, string>, what = "backup") => { const dir = join(folder, `.solum-${what}-20300101-00000${n}-0a1b2c3d.partial`); mkdirSync(dir); for (const [name, from] of Object.entries(files)) writeFileSync(join(dir, name), readFileSync(from)); return basename(dir); };
+    put(join(base, "bad"), "{"); put(join(base, "nobody"), "{}");
+    const own = [part(0, { "manifest.json": join(mine, "manifest.json") }), part(1, { "solum.db": join(mine, "solum.db") })];
+    part(2, { "manifest.json": join(theirs, "manifest.json") }); part(3, { "solum.db": join(theirs, "solum.db"), "manifest.json": join(theirs, "manifest.json") });
+    const unsure = [part(4, {}), part(5, { "manifest.json": join(base, "bad") }), part(6, { "manifest.json": join(base, "nobody"), "solum.db": join(mine, "solum.db") }), part(7, { "manifest.json": join(theirs, "manifest.json"), "solum.db": join(mine, "solum.db") }), part(8, { "solum.db": join(base, "bad") })];
+    unsure.push(part(9, { "manifest.json": join(mine, "manifest.json") }, "export"));
+    const before = files(folder), list = await look(), found = list.places.find(({ kind }) => kind === "unfinished_backups")!;
+    expect(found).toMatchObject({ items: own.map((name) => ({ path: join(folder, name), folder: true })), others: 2, unsure });
+    expect(files(folder)).toEqual(before);
+    const [step] = planRemoval(list, list.digest, [found.id]);
+    expect(step).toEqual({ kind: "unfinished_backups", folders: [{ from: folder, names: own }], unsure });
+    // With none of its own, there is nothing to choose.
+    for (const name of own) rmSync(join(folder, name), { recursive: true });
+    const next = await look();
+    expect(() => planRemoval(next, next.digest, [found.id])).toThrow("not Solum's");
+  });
+
+  it("is in the workspace only when it is a copy of this database", async () => {
+    const other = new OneDb({ workspaceDir: join(base, "other") });
+    db.setSetting("workspace.id", "me"); other.setSetting("workspace.id", "them");
+    for (const [from, name] of [[db, "a"], [other, "b"]] as const) from.sqlite.prepare("VACUUM INTO ?").run(join(workspace, `.backup-copy-${name}.db`));
+    other.close();
+    put(join(workspace, ".backup-copy-c.db"));
+    const [place] = await of("workspace"), names = place!.items.map(({ path }) => basename(path));
+    expect([place!.unsure, names]).toEqual([[".backup-copy-b.db", ".backup-copy-c.db"], [".backup-copy-a.db", "solum.db", "solum.db-shm", "solum.db-wal"]]);
+  });
+});
+
 describe("the plan", () => {
   it("has exactly what was chosen, from the list that was seen", async () => {
     put(join(home, "Library/Caches/dev.solum.app/x")); put(join(workspace, "my.txt"));
     const list = await look(), [mine, cache] = list.places;
     const [one, two] = planRemoval(list, list.digest, [cache!.id, mine!.id]);
-    expect(one).toEqual({ kind: "app_data", folders: [{ from: join(home, "Library/Caches"), names: ["dev.solum.app"] }], commands: [`mv -n '${cache!.path}' ~/.Trash/`] });
+    expect(one).toEqual({ kind: "app_data", folders: [{ from: join(home, "Library/Caches"), names: ["dev.solum.app"] }], commands: [`mv -n '${cache!.path}' ~/.Trash/'dev.solum.app (Caches)'`] });
     // The workspace has the work of the user, so there is no command for it.
     expect(two).toEqual({ kind: "workspace", folders: [{ from: workspace, names: ["solum.db", "solum.db-shm", "solum.db-wal"] }], stays: ["my.txt"] });
     expect(planRemoval(list, list.digest, [])).toEqual([]);
@@ -143,6 +242,31 @@ describe("the plan", () => {
     expect(() => planRemoval(next, list.digest, [mine!.id])).toThrow("Stale list");
   });
 
+  it("gives commands that shells read as one path, for any name, and none for one that a shell could read in another way", () => {
+    if (process.platform === "win32") return;
+    const bin = join(base, "bin"), trash = join(base, "fake/.Trash");
+    mkdirSync(bin); mkdirSync(trash, { recursive: true });
+    // Stands in for the program of the system, and says exactly what it was given.
+    writeFileSync(join(bin, "gio"), `#!${process.execPath}\nconsole.log(JSON.stringify(process.argv.slice(2)))\n`, { mode: 0o755 });
+    const names = ["-rf", "--", "two  words", "$(touch pwned)", "`touch pwned`", "$HOME", "~", "*", "a;touch pwned", "a&&touch pwned|x", "''", "'; touch pwned; '", '"', "#", "한글 é 日本", "%PATH%", "{a,b}", "🌲"];
+    for (const [index, name] of names.entries()) {
+      const path = join(base, `in${index}`, name), env = { ...process.env, HOME: join(base, "fake"), PATH: `${bin}:${process.env.PATH}` };
+      mkdirSync(path, { recursive: true });
+      expect(JSON.parse(execFileSync("sh", ["-c", trashCommand({ path, folder: true }, "linux")!], { env, cwd: base, encoding: "utf8" }))).toEqual(["trash", path]);
+      execFileSync("sh", ["-c", trashCommand({ path, folder: true }, "darwin")!], { env, cwd: base });
+      expect([existsSync(path), existsSync(join(trash, `${name} (in${index})`))]).toEqual([false, true]);
+      expect(trashCommand({ path: `C:\\${name}`, folder: true }, "win32")).toContain(`DeleteDirectory('C:\\${name.replaceAll("'", "''")}', `);
+    }
+    expect(existsSync(join(base, "pwned"))).toBe(false);
+    // Two folders with the same name both go.
+    for (const place of ["Caches", "WebKit"]) { put(join(base, place, "same/x")); execFileSync("sh", ["-c", trashCommand({ path: join(base, place, "same"), folder: true }, "darwin")!], { env: { ...process.env, HOME: join(base, "fake") } }); }
+    expect(readdirSync(trash)).toEqual(expect.arrayContaining(["same (Caches)", "same (WebKit)"]));
+    // fish reads \\' within quotes as a quote, and csh the exclamation mark as a command from before.
+    for (const path of ["/a\\'; touch pwned #", "/a!b", "/a\nb", "/a\rb", "/a\u0085b", "/a\u202eb", "/a\u200bb", "/a\ufffd", "/a\ud800", "-rf", "relative/x"]) for (const platform of ["darwin", "linux"] as const) expect(trashCommand({ path, folder: true }, platform), path).toBeUndefined();
+    for (const path of ["C:\\a\nb", "C:\\a\u2019; x", "\\\\server\\share\\x", "\\x", "x", "-x"]) expect(trashCommand({ path, folder: true }, "win32"), path).toBeUndefined();
+    expect(appFolders({ platform: "linux", home: "/h", temporary: "/t", env: { XDG_DATA_HOME: "-rf", XDG_CACHE_HOME: "../x" } })).toEqual(APP_NAMES.map((name) => `/h/.config/${name}`));
+  });
+
   it("gives commands that a shell reads as exactly one path, and changes nothing itself", async () => {
     const odd = join(base, `it's $(touch pwned) "x" \`y\` ; rm`), trash = join(base, "fake/.Trash");
     put(join(odd, "x")); mkdirSync(trash, { recursive: true });
@@ -150,7 +274,7 @@ describe("the plan", () => {
     expect(files(base)).toEqual(before);
     if (process.platform !== "win32") {
       execFileSync("sh", ["-c", command], { env: { ...process.env, HOME: join(base, "fake") }, cwd: base });
-      expect([existsSync(odd), readdirSync(trash), existsSync(join(base, "pwned"))]).toEqual([false, [odd.slice(base.length + 1)], false]);
+      expect([existsSync(odd), readdirSync(trash), existsSync(join(base, "pwned"))]).toEqual([false, [`${odd.slice(base.length + 1)} (${basename(base)})`], false]);
     }
     expect(trashCommand({ path: "/home/a'b/.cache/x", folder: true }, "linux")).toBe(`gio trash '/home/a'\\''b/.cache/x'`);
     expect(trashCommand({ path: "C:\\Users\\O'Neil\\x", folder: false }, "win32")).toContain("DeleteFile('C:\\Users\\O''Neil\\x', 'OnlyErrorDialogs', 'SendToRecycleBin')");

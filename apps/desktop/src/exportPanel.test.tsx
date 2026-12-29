@@ -66,6 +66,18 @@ it('shows how far it is, stops it, and tells how it ended', async () => {
   expect(sent.length).toBe(asked)
 })
 
+it('shows where a folder with a link leads, sends exactly that, and says that it was not copied', async () => {
+  const linked = { ...wiki, leadsTo: '/disk/wiki' }
+  answers['GET export/plan'] = () => [200, { plan: { ...plan, elsewhere: [linked] } }]
+  answers['POST export'] = () => [200, { export: now = state({ result: { ...result, elsewhere: [{ ...linked, copied: false }], leftOut: [{ what: 'memory/llm-wiki, wiki', reason: 'no_folder' }] } }) }]
+  await show()
+  type('/out')
+  fireEvent.click(screen.getByRole('checkbox', { name: 'LLM Wiki: /me/wiki (It is a link to /disk/wiki.)' }))
+  await act(async () => { fireEvent.click(button('Export everything')) })
+  expect(sent.find(({ method }) => method === 'POST')!.body).toMatchObject({ copy: [linked] })
+  expect(screen.getByRole('listitem').textContent).toBe('memory/llm-wiki, wiki: The folder is not there, such as on a disk that is not connected.')
+})
+
 it('names what is not in it', async () => {
   now = state({ result: { ...result, leftOut: [{ what: 'notes/attachments/Plan/a.pdf', reason: 'missing' }], unknown: ['new_table'], unfinished: ['/out/.old.partial'] } })
   await show()

@@ -1,7 +1,8 @@
 import { execFileSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
-import { chmodSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { basename, dirname, join, resolve } from "node:path";
+import { chmodSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { physicalPath } from "../paths.js";
 
 /** Where one folder of saved passwords keeps them, by name. */
 export interface SecretVault {
@@ -32,26 +33,6 @@ function runSecurity(args: string[], input?: string): { status: number; stdout: 
     const failure = error as { status?: number | null; stdout?: string | Buffer; stderr?: string | Buffer };
     if (typeof failure.status === "number") return { status: failure.status, stdout: String(failure.stdout ?? ""), stderr: String(failure.stderr ?? "") };
     throw new Error("The macOS keychain could not be reached.");
-  }
-}
-
-/**
- * The physical folder of a workspace, so a path through a symbolic link and the real one are the same workspace. When the
- * folder does not exist yet, the nearest existing parent is resolved, so the result is the same once the folder is made.
- */
-function physicalPath(workspaceDir: string): string {
-  const absolute = resolve(workspaceDir);
-  const missing: string[] = [];
-  let current = absolute;
-  for (;;) {
-    try {
-      return join(realpathSync(current), ...missing);
-    } catch {
-      const parent = dirname(current);
-      if (parent === current) return absolute;
-      missing.unshift(basename(current));
-      current = parent;
-    }
   }
 }
 

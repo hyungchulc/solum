@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -27,7 +27,8 @@ import { previewImport } from "./importNotes.js";
 
 let base: string, workspace: string, folder: string, db: OneDb, hub: MemoryHub;
 beforeEach(async () => {
-  base = mkdtempSync(join(tmpdir(), "solum 내보내기 "));
+  // On a Mac the temporary folder is behind a link.
+  base = realpathSync(mkdtempSync(join(tmpdir(), "solum 내보내기 ")));
   workspace = join(base, "작업 공간");
   folder = join(base, "외장 disk");
   mkdirSync(folder);
@@ -239,7 +240,7 @@ describe("an export of everything", () => {
     put(join(workspace, "memory-forest/.git/config"), "hidden");
     const out = await run();
     expect(out.leftOut).toEqual([
-      { what: "notes/attachments/Title a/gone.txt", reason: "missing" }, { what: "notes/attachments/Title a/link.txt", reason: "missing" }, { what: "notes/attachments/Title b/odd.txt", reason: "missing" },
+      { what: "notes/attachments/Title a/gone.txt", reason: "missing" }, { what: "notes/attachments/Title a/link.txt", reason: "link" }, { what: "notes/attachments/Title b/odd.txt", reason: "missing" },
       { what: "memory/memory-forest/.git", reason: "hidden" }, { what: "memory/memory-forest/02-ltm/out", reason: "link" },
     ]);
     expect(json(out, "manifest.json").leftOut).toEqual(out.leftOut);

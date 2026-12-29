@@ -11,13 +11,15 @@ Settings, Advanced, Prepare to remove Solum. It shows every place on this comput
 | Place | What happens to it |
 | --- | --- |
 | The workspace (`~/.solum`, or the folder that you chose), by what is in it: records and chats, files, memory, passwords, what a restore has set aside, and files for Solum's own work | Yours to choose. The whole folder only when nothing else is in it. Otherwise the plan names what is Solum's one by one, and what stays |
-| Backups of this workspace in the folder that is set now, and ones that were cut off | Yours to choose. Those of other workspaces, and ones that cannot be read, stay |
+| Backups of this workspace in the folder that is set now, and ones that were cut off | Yours to choose, when the manifest or the database in them names this workspace. Those of other workspaces, and ones that cannot be read, stay. What was cut off and does not say whose it is, also an export, is listed as "not sure whose" and is in no plan |
 | What the system keeps for the app under `dev.solum.app` or `solum-desktop`, such as WebKit, Caches and Preferences in the Library of a Mac, `AppData` on Windows, and `~/.local/share`, `~/.cache` and `~/.config` on Linux | Yours to choose, with a command for the trash |
 | Temporary folders that a crash has left | The same |
 | `.solum-meta` in a memory folder that you connected: proposals, and what pages were before | Yours to choose. The pages stay |
 | Memory folders and plugins that you connected, a Memory Forest in which Solum is an agent, another workspace of Solum in the usual place, and the program itself | They stay, always |
 | On a Mac, passwords of messengers and tool servers in the keychain, under `com.solum.credentials` | Disconnecting them in Connections deletes them. The app says how many are there, and in which keychain |
 | The settings that the window or the browser keeps, such as the language | The app says how many there are and where |
+
+What you connected wins over everything else here. A place that has a memory folder, plugin, forest, workspace, keychain or the folder for backups in it, or that is in such a memory, plugin or forest, does not go as a whole, not even a cache of the app. Links, `..` and upper and lower case make no difference, and what could be the same place counts as the same.
 
 The plan has a command only for what holds no work of yours and is Solum's beyond doubt. It moves things to the trash (`mv` on a Mac, `gio trash` on Linux, the recycle bin on Windows), and Solum never runs it.
 

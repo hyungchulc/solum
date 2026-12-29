@@ -60,8 +60,9 @@ All of the database is read at one moment, while Solum goes on working. When som
 What is not in it:
 
 - Passwords, tokens and keys of messengers and tool servers. Of a tool server there is the name, the start of its address or its program, and its tools, but not the rest of the address or command, because those can hold a key. What you wrote yourself is not searched for secrets.
-- Memory folders elsewhere, unless you tick them. They are named. Hidden files and links in a memory are left out and named.
-- Files that are missing. They are named, in the app too.
+- Memory folders elsewhere, unless you tick them. They are named. One that you ticked and that is not there, is empty or cannot be read is named as not copied. Hidden files and links in a memory are left out and named.
+- Files that are missing, cannot be read or are only partly there. They are named, in the app too.
+- What a link in the workspace leads to, also when a whole folder such as `memory-forest` or `uploads` is one. When a connected folder has a link in its path, the app shows first where it leads, and only that place is copied. A workspace inside of a connected folder is left out, because it has passwords.
 - Backups, workspaces from before a restore, and what Solum makes again by itself, such as the search index.
 - A table or column of the database that this version does not know, such as after a newer one was used. It is named.
 

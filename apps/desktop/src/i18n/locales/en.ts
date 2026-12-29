@@ -1959,7 +1959,6 @@ export const en = {
   "The plugin did not give its pages.": "The plugin did not give its pages.",
   "The plugin has a format of its own. Its pages are in the export.": "The plugin has a format of its own. Its pages are in the export.",
   "This version of Solum does not know these parts of the database, so they are not in it: {names}": "This version of Solum does not know these parts of the database, so they are not in it: {names}",
-  "Exports that were cut off earlier are still there, and are not encrypted. Delete them when no other Solum is writing one: {folders}": "Exports that were cut off earlier are still there, and are not encrypted. Delete them when no other Solum is writing one: {folders}",
   "The export cannot go into the workspace or into a folder of a memory. Choose another folder.": "The export cannot go into the workspace or into a folder of a memory. Choose another folder.",
   "Stale choice: this memory folder is not connected any more. Nothing was exported. Look at the list again.": "Stale choice: this memory folder is not connected any more. Nothing was exported. Look at the list again.",
   "There is not enough free space in this folder.": "There is not enough free space in this folder.",
@@ -2015,5 +2014,12 @@ export const en = {
   "In most file managers, Ctrl+L opens a folder by its path, and Ctrl+H shows names that begin with a dot.": "In most file managers, Ctrl+L opens a folder by its path, and Ctrl+H shows names that begin with a dot.",
   "The whole plan as text": "The whole plan as text",
   "View as table": "View as table",
+  "The folder is not there, such as on a disk that is not connected.": "The folder is not there, such as on a disk that is not connected.",
+  "The folder is empty, such as when its disk is not connected.": "The folder is empty, such as when its disk is not connected.",
+  "It could not be read.": "It could not be read.",
+  "It is the workspace of Solum, which has passwords. Its data is in the export already.": "It is the workspace of Solum, which has passwords. Its data is in the export already.",
+  "Not sure whose, so it stays: {names}": "Not sure whose, so it stays: {names}",
+  "Stale choice: this memory folder leads to another place than when you looked. Nothing was exported. Look at the list again.": "Stale choice: this memory folder leads to another place than when you looked. Nothing was exported. Look at the list again.",
+  "Exports that were cut off earlier are still there, and are not encrypted. Solum cannot tell whose they are. Delete only your own, when no other Solum is writing one: {folders}": "Exports that were cut off earlier are still there, and are not encrypted. Solum cannot tell whose they are. Delete only your own, when no other Solum is writing one: {folders}",
 } as const
 export type MessageKey = keyof typeof en
