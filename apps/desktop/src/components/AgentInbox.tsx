@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from 'react'
-import { Cloud, Inbox } from 'lucide-react'
+import { useCallback, useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { Check, Cloud, ExternalLink, Inbox } from 'lucide-react'
 import type { InboxKind, InboxState, InboxTask, TunnelCheck } from '../api'
 import { useApi } from '../workspace'
 import { formatNumber, useI18n, type MessageKey } from '../i18n'
@@ -18,15 +18,16 @@ const LOOK_MS = 5_000
 const LATE_MS = 15 * 60_000
 const SHOWN = 5, LONG = 600, MOST = 8_000
 
-/** The apps whose own ways in Solum knows. `fallback` is the next one when the first does not work. */
+/** The apps whose own ways in Solum knows. */
 const APPS = {
   pickle: { name: 'Pickle', about: 'Pickle, the personal agent for calls, bookings and errands. A scheduled task there looks into the inbox.' },
   muse: { name: 'Meta Muse', about: 'Muse, the personal agent of Meta. A custom connector there reaches the inbox.' },
 } as const satisfies Record<Exclude<InboxKind,'other'>,{name:string;about:MessageKey}>
-const ROUTES: Record<InboxKind,{first:MessageKey;next:MessageKey}> = {
-  pickle: { first:'A scheduled task that asks the inbox over HTTPS', next:'A shared Google Sheet as the mailbox. Solum cannot do that yet.' },
-  muse: { first:'A custom connector to the inbox over MCP', next:'A schedule that asks the inbox over HTTPS. After that, a shared Google Sheet, which Solum cannot do yet.' },
-  other: { first:'The inbox over HTTPS or MCP', next:'None. This agent has to reach the inbox.' },
+/** `next` is another way for the same agent, when there is one. */
+const ROUTES: Record<InboxKind,{first:MessageKey;next?:MessageKey}> = {
+  pickle: { first:'A scheduled task that asks the inbox over HTTPS' },
+  muse: { first:'A custom connector to the inbox over MCP', next:'A schedule that asks the inbox over HTTPS' },
+  other: { first:'The inbox over HTTPS or MCP' },
 }
 const USED = { http:'The inbox over HTTPS', mcp:'The inbox over MCP' } as const satisfies Record<string,MessageKey>
 
@@ -128,7 +129,7 @@ function NewToken({agent,token,forget}:{agent:Agent;token:string;forget:()=>void
 function AgentCard({agent,door,token,flag,shown,made,forget}:{agent:Agent;door:Door;token?:string;flag:boolean;shown:Shown;made:(answer:InboxState&{id:string;token:string})=>void;forget:()=>void}) {
   const api = useApi(), {t,locale} = useI18n(), {busy,error,run} = useAction()
   const [asking,setAsking] = useState<'renew'|'revoke'|'remove'>()
-  const {name,kind,lastSeenAt,lastRoute} = agent, active = agent.token==='active'
+  const {name,kind,lastSeenAt,lastRoute} = agent, {next} = ROUTES[kind], active = agent.token==='active'
   const late = !!lastSeenAt && Date.now()-Date.parse(lastSeenAt)>LATE_MS
   const pill:{label:MessageKey;tone:StatusTone} = !active ? {label:'No good token',tone:'warning'} : !door.open||door.agentsOff ? {label:'Cannot come in now',tone:'neutral'} : !lastSeenAt ? {label:'No check-in yet',tone:'neutral'} : late ? {label:'No check-in lately',tone:'warning'} : {label:'Checks in',tone:'success'}
   const change = {
@@ -141,7 +142,7 @@ function AgentCard({agent,door,token,flag,shown,made,forget}:{agent:Agent;door:D
     <div className="flex items-center gap-2 flex-wrap"><Cloud className="text-accent"/><h3>{name}</h3><span className="ml-auto"><StatusPill tone={pill.tone}>{t(pill.label)}</StatusPill></span></div>
     <dl className="space-y-1">
       <div><dt className="inline muted">{t('Way in:')} </dt><dd className="inline">{t(lastRoute ? USED[lastRoute] : ROUTES[kind].first)}{!lastRoute && ' '+t('(not used yet)')}</dd></div>
-      <div><dt className="inline muted">{t('If that does not work:')} </dt><dd className="inline">{t(kind==='muse'&&lastRoute==='http' ? ROUTES.pickle.next : ROUTES[kind].next)}</dd></div>
+      {next && lastRoute!=='http' && <div><dt className="inline muted">{t('If that does not work:')} </dt><dd className="inline">{t(next)}</dd></div>}
       <div><dt className="inline muted">{t('Last check-in:')} </dt><dd className="inline">{lastSeenAt ? stamp(lastSeenAt,locale) : t('Never')}</dd></div>
     </dl>
     {agent.token==='restored' && <p className="warning rounded-lg p-2">{t('A backup was restored, so the token from before is no longer good. Make a new one.')}</p>}
@@ -173,20 +174,22 @@ const FOUND: Record<TunnelCheck['state'],MessageKey> = {
   unclear: '{program}: installed, but it gave no clear answer. It may not be running, or there is no network.',
 }
 
-function Tunnel({door,take}:{door:Door;take:(address:string)=>void}) {
+/** For those who do it by themselves. Solum knows nothing of such a tunnel and does not close it. */
+function OtherWay({door,shown}:{door:Door;shown:Shown}) {
   const api = useApi(), {t} = useI18n(), {busy,error,run} = useAction()
-  const [found,setFound] = useState<TunnelCheck[]>()
+  const [found,setFound] = useState<TunnelCheck[]>(), [address,setAddress] = useState(door.url)
   const {tailscale,cloudflared} = tunnelCommands(door.port,door.url)
-  return <Disclosure title={t('Open a tunnel to the inbox')}>
+  useEffect(()=>setAddress(door.url),[door.url])
+  const take = (url:string) => void run('take',async()=>shown(await api.changeInbox({url})))
+  return <Disclosure title={t('Another way to get an address')}>
     <div className="space-y-3">
-      <p>{t('Solum opens no tunnel. You run one of these in a terminal, with an account of your own. It has to go to port {port}, never to the port of the app.',{port:door.port})}</p>
-      <button className="btn" disabled={!!busy} onClick={()=>void run('look',async()=>setFound((await api.inboxTunnels()).tunnels))}>{t(busy?'Looking…':'Look for Tailscale and cloudflared')}</button>
+      <p>{t('Run one of these in a terminal, with an account of your own. It has to go to port {port}, never to the port of the app. Solum does not close it for you.',{port:door.port})}</p>
+      <button className="btn" disabled={!!busy} onClick={()=>void run('look',async()=>setFound((await api.inboxTunnels()).tunnels))}>{t(busy==='look'?'Looking…':'Look for Tailscale and cloudflared')}</button>
       <p className="muted">{t('This starts the two programs once to ask whether they are signed in, and changes nothing. cloudflared asks Cloudflare for that.')}</p>
       {found && <ul role="status" className="space-y-1">{found.map(({program,state,address})=><li key={program} className="flex items-center gap-2 flex-wrap">{t(FOUND[state],{program:PROGRAMS[program]})}
         {address && address!==door.url && <button className="btn" onClick={()=>take(address)}>{t('Take {address}',{address:address.replace('https://','')})}</button>}</li>)}</ul>}
-      {error && <p role="alert">{error}</p>}
       <h4>Tailscale Funnel</h4>
-      <p className="muted">{t('Gives this computer a public address that ends in ts.net. Tailscale says that it cannot read what goes through. Funnel is a beta, and on a Mac it needs the open source variant of Tailscale.')}</p>
+      <p className="muted">{t('Gives this computer a public address that ends in ts.net. Tailscale says that it cannot read what goes through. Funnel is a beta.')} {t(MAC_NOTE)}</p>
       <CopyText text={tailscale.on}/>
       <p className="muted">{t('To close it again:')}</p>
       <CopyText text={tailscale.off}/>
@@ -194,40 +197,133 @@ function Tunnel({door,take}:{door:Door;take:(address:string)=>void}) {
       <p className="muted">{t('Needs a domain of your own at Cloudflare. Cloudflare can read what goes through. Do not use a quick tunnel, because its address changes each time.')}</p>
       <CopyText text={cloudflared}/>
       <p className="muted">{t('The last command has to go on running. Stop it to close the tunnel.')}</p>
+      <form className="space-y-1" onSubmit={e=>{ e.preventDefault();take(address.trim()) }}>
+        <label className="block space-y-1"><span>{t('Public address that your tunnel shows')}</span>
+          <span className="flex gap-2"><input className="field" type="url" spellCheck={false} placeholder="https://my-mac.tail1234.ts.net" value={address} disabled={!!busy} onChange={e=>setAddress(e.target.value)}/>
+            <button className="btn" disabled={!!busy||address.trim()===door.url}>{t('Save')}</button></span></label>
+      </form>
+      {error && <p role="alert">{error}</p>}
     </div>
   </Disclosure>
 }
 
-function DoorCard({door,shown}:{door:Door;shown:Shown}) {
+const MAC_NOTE = 'On a Mac it depends on which Tailscale is installed. The open source one (brew install tailscale) can do it, as Tailscale describes it.' satisfies MessageKey
+const NOT_READY = {
+  missing: 'Tailscale is not on this computer. Install it from tailscale.com, sign in there, and look again.',
+  signed_out: 'Tailscale is installed, but not signed in. Open it, sign in, and look again.',
+  stopped: 'Tailscale is signed in, but switched off. Switch it on and look again.',
+} as const satisfies Record<string,MessageKey>
+const REACHES: Record<NonNullable<Door['check']>['result'],{text:MessageKey;good?:true}> = {
+  reaches: { text:'Yes. The request came in here, so an agent in the cloud can reach the inbox too.', good:true },
+  other: { text:'Something answers at this address, but not this inbox. Look where the tunnel leads.' },
+  not_public: { text:'Not public yet: the public name servers do not know the name, or only with an address inside your own network. After opening, that can take up to 10 minutes. Try again then.' },
+  no_answer: { text:'No answer from this address. The tunnel may be closed, or it is not ready yet.' },
+  certificate: { text:'No secure connection: the certificate is missing, or it is not good for this name. A new address can need a minute for that.' },
+  no_dns: { text:'The public name servers could not be asked. Is this computer online?' },
+}
+
+/** One address, one button. What is there already is told apart by who opened it. */
+function Address({state,shown}:{state:InboxState;shown:Shown}) {
   const api = useApi(), {t,locale} = useI18n(), {busy,error,run} = useAction()
-  const [asking,setAsking] = useState(false), [port,setPort] = useState(String(door.port)), [address,setAddress] = useState(door.url)
+  const [asking,setAsking] = useState(false)
+  const {door,tailscale:seen} = state, {url,funnel,check} = door
+  // A yes is for what was shown when it was asked.
+  const wanted = seen?.address
+  const test = async() => shown(await api.checkInbox())
+  const look = () => run('look',async()=>{ const next = await api.lookAtFunnel();shown(next);setAsking(next.tailscale?.state==='ready') })
+  const publish = (address:string) => run('open',async()=>{ const next = await api.openFunnel(address);shown(next);setAsking(next.tailscale?.state==='ready');if (next.tailscale?.state==='open') await test() })
+  const off = () => run('off',async()=>{ setAsking(false);shown(await api.closeFunnel()) })
+  const problem = seen?.problem && <p role="alert">{errorText(seen.problem.error,seen.problem.text,locale)}</p>
+  const byHand = seen?.command && <><p>{t('You can switch it off yourself in a terminal:')}</p><CopyText text={seen.command}/></>
+  if (funnel && !door.open) return <div className="warning rounded-lg p-3 space-y-2">
+    <p>{t('The public address {address} is still there and leads to port {port} of this computer, where the inbox does not listen now. Switch it off, so that no other program gets it.',{address:funnel.address,port:funnel.port})}</p>
+    {problem}{byHand}
+    <button className="btn" disabled={!!busy} onClick={()=>void off()}>{t(busy==='off'?'Switching off…':'Switch the address off')}</button>
+    {error && <p role="alert">{error}</p>}
+  </div>
+  if (!door.open) return null
+  return <div className="space-y-3">
+    {url ? <>
+      <p className="break-all"><strong>{url}</strong></p>
+      {funnel?.address===url ? <p className="muted">{t('Solum has opened it with Tailscale. It stays, also after a restart of this computer, until you switch it off here or close the inbox.')}</p>
+        : <p className="muted">{t('Solum has not opened this address, so it does not close it either.')}</p>}
+      <div className="actions !justify-start"><button className="btn" disabled={!!busy} onClick={()=>void run('check',test)}>{t(busy==='check'||busy==='open'?'Trying it…':'Does it reach this computer?')}</button>
+        {funnel && <button className="btn" disabled={!!busy} onClick={()=>void off()}>{t(busy==='off'?'Switching off…':'Switch the address off')}</button>}</div>
+      <div role="status">{check && <p className={REACHES[check.result].good?'':'warning rounded-lg p-2'}>{t(REACHES[check.result].text)} <time className="muted" dateTime={check.at}>{stamp(check.at,locale)}</time></p>}</div>
+      <p className="muted">{t('For this, Solum asks two public name servers (1.1.1.1 of Cloudflare and 8.8.8.8 of Google) for the name, goes to the address as an agent would, and sees whether its own request comes in.')}</p>
+    </> : <>
+      <p>{t('Agents in the cloud come over the internet, so the inbox needs a public address. Tailscale can give it one. You need an account there.')}</p>
+      {asking && seen?.state==='ready' && wanted ? <div role="group" aria-label={t('Make the inbox public?')} className="warning rounded-lg p-3 space-y-2">
+        {problem}
+        <p>{t('This computer then has the public address {address}. Everybody on the internet can find it.',{address:wanted})}</p>
+        <p>{t('Only the inbox can be reached there, and only with the token of an agent. Your notes, chats, memory and the app cannot.')}</p>
+        <p>{t('It stays, also after a restart of this computer, until you switch it off here or close the inbox.')}</p>
+        <div className="actions"><button className="btn" autoFocus disabled={!!busy} onClick={()=>setAsking(false)}>{t('Cancel')}</button>
+          <button className="btn primary" disabled={!!busy} onClick={()=>void publish(wanted)}>{t(busy==='open'?'Opening…':'Make it public')}</button></div>
+      </div> : seen?.state==='needs_approval' && wanted && seen.link ? <div className="space-y-2">
+        <p>{t('Tailscale wants your approval once, on its own page. Allow Funnel there, then come back and go on.')}</p>
+        <p><a className="inline-flex items-center gap-1 text-accent hover:underline break-all" href={seen.link} target="_blank" rel="noreferrer">{seen.link}<ExternalLink/></a></p>
+        <button className="btn primary" disabled={!!busy} onClick={()=>void publish(wanted)}>{t(busy?'Opening…':'I have allowed it, go on')}</button>
+      </div> : seen?.state==='by_hand'||seen?.state==='open' ? <div className="space-y-2">
+        <p>{t('{address} leads to the inbox already. Somebody opened it outside Solum, so Solum does not close it.',{address:wanted!})}</p>
+        <div className="actions !justify-start"><button className="btn primary" disabled={!!busy} onClick={()=>void run('take',async()=>{ shown(await api.changeInbox({url:wanted!}));await test() })}>{t('Use this address')}</button></div>
+        {byHand}
+      </div> : <div className="space-y-2">
+        {seen && seen.state in NOT_READY && <><p className="warning rounded-lg p-2">{t(NOT_READY[seen.state as keyof typeof NOT_READY])}</p>{seen.state==='missing' && <p className="muted">{t(MAC_NOTE)}</p>}</>}
+        {seen?.state==='failed' && <>{problem}{byHand}</>}
+        <button className="btn primary" disabled={!!busy} onClick={()=>void look()}>{t(busy==='look'?'Looking…':seen && seen.state!=='ready'?'Look again':'Get an address with Tailscale')}</button>
+        {!seen && <p className="muted">{t('This first looks whether Tailscale is there and signed in. Nothing is opened before you say yes.')}</p>}
+      </div>}
+    </>}
+    {url && seen?.state==='failed' && <>{problem}{byHand}</>}
+    {error && <p role="alert">{error}</p>}
+    <OtherWay door={door} shown={shown}/>
+  </div>
+}
+
+function Step({number,title,done,children}:{number:number;title:string;done:boolean;children:ReactNode}) {
+  const {t} = useI18n()
+  return <li className="border-t pt-3 space-y-3">
+    <h4 className="flex items-center gap-2"><span aria-hidden="true" className={'inline-flex size-5 shrink-0 items-center justify-center rounded-full border text-xs '+(done?'text-accent':'muted')}>{done?<Check className="size-3"/>:number}</span>{title}{done && <span className="sr-only">{t('Done')}</span>}</h4>
+    {children}
+  </li>
+}
+
+function DoorCard({state,shown}:{state:InboxState;shown:Shown}) {
+  const api = useApi(), {t,locale} = useI18n(), {busy,error,run} = useAction()
+  const {door,agents} = state
+  const [asking,setAsking] = useState(false), [port,setPort] = useState(String(door.port))
   const change = (what:Parameters<typeof api.changeInbox>[0]) => run('door',async()=>shown(await api.changeInbox(what)))
-  const portNumber = Number(port)
+  const portNumber = Number(port), ready = door.open && !!door.url
+  const last = agents.filter(({lastSeenAt})=>lastSeenAt).sort((a,b)=>b.lastSeenAt!.localeCompare(a.lastSeenAt!))[0]
   return <article className="card space-y-3" aria-label={t('Inbox for agents in the cloud')}>
     <div className="flex items-center gap-2 flex-wrap"><Inbox className="text-accent"/><h3>{t('Inbox for agents in the cloud')}</h3>
-      <span className="ml-auto flex items-center gap-2"><StatusPill tone={door.open?'success':door.enabled?'destructive':'neutral'}>{t(door.open?'The inbox is open':door.enabled?'Could not be opened':'The inbox is closed')}</StatusPill>
-        <Toggle label={t('Open the inbox for agents')} checked={door.enabled} disabled={!!busy} onChange={on=>{ if (on) setAsking(true); else { setAsking(false);void change({enabled:false}) } }}/></span></div>
+      <span className="ml-auto"><StatusPill tone={door.open?'success':door.enabled?'destructive':'neutral'}>{t(door.open?'The inbox is open':door.enabled?'Could not be opened':'The inbox is closed')}</StatusPill></span></div>
     <p>{t('Pickle and Muse run in the cloud and cannot reach this computer. You leave a task for them here. They look into this inbox by themselves, take the task and leave their answer.')}</p>
-    {door.problem && <p role="alert">{errorText(door.problem.error,door.problem.text,locale)}</p>}
     {door.agentsOff && <p className="warning rounded-lg p-2">{t('The MCP server is off in Settings, under Connections. That shuts out every agent, also here.')}</p>}
-    {asking && !door.enabled && <form role="group" aria-label={t('Open the inbox?')} className="warning rounded-lg p-3 space-y-2" onSubmit={e=>{ e.preventDefault();void change({enabled:true,port:portNumber}).then(done=>{ if (done) setAsking(false) }) }}>
-      <p>{t('Solum then takes requests on a second port of this computer. Only this inbox is there. Your notes, chats, memory and the app are not.')}</p>
-      <p>{t('Whoever has the token of an agent can take the tasks that you leave for that agent, and answer them. Without a token there is nothing to see.')}</p>
-      <p>{t('It is on the internet only once you open a tunnel to this port.')}</p>
-      <label className="block space-y-1"><span>{t('Port on this computer')}</span><input className="field" autoFocus inputMode="numeric" required pattern="[0-9]{4,5}" value={port} disabled={!!busy} onChange={e=>setPort(e.target.value)}/></label>
-      <div className="actions"><button type="button" className="btn" disabled={!!busy} onClick={()=>setAsking(false)}>{t('Cancel')}</button><button className="btn primary" disabled={!!busy||!/^\d{4,5}$/.test(port)}>{t('Open the inbox')}</button></div>
-    </form>}
-    {door.enabled && <>
-      <p className="muted">{t('Port {port} on this computer.',{port:door.port})}{door.refused>0 && ' '+t('Requests without a good token since Solum started: {count}. Programs that try out addresses find every public one, so some are normal.',{count:formatNumber(locale,door.refused)})}</p>
-      <Tunnel door={door} take={url=>{ setAddress(url);void change({url}) }}/>
-      <form className="space-y-1" onSubmit={e=>{ e.preventDefault();void change({url:address.trim()}) }}>
-        <label className="block space-y-1"><span>{t('Public address that your tunnel shows')}</span>
-          <span className="flex gap-2"><input className="field" type="url" spellCheck={false} placeholder="https://my-mac.tail1234.ts.net" value={address} disabled={!!busy} onChange={e=>setAddress(e.target.value)}/>
-            <button className="btn" disabled={!!busy||address.trim()===door.url}>{t('Save')}</button></span></label>
-        <p className="muted">{t('It goes only into the texts for the agents. Solum does not check whether it leads here.')}</p>
-      </form>
-    </>}
-    {error && <p role="alert">{error}</p>}
+    <ol className="space-y-3">
+      <Step number={1} title={t('Open the inbox')} done={door.open}>
+        <div className="flex items-center gap-3"><p className="muted flex-1 min-w-0">{door.enabled ? <>{t('Port {port} on this computer.',{port:door.port})}{door.refused>0 && ' '+t('Requests without a good token since Solum started: {count}. Programs that try out addresses find every public one, so some are normal.',{count:formatNumber(locale,door.refused)})}</> : t('It is closed until you open it.')}</p>
+          <Toggle label={t('Open the inbox for agents')} checked={door.enabled} disabled={!!busy} onChange={on=>{ if (on) setAsking(true); else { setAsking(false);void change({enabled:false}) } }}/></div>
+        {door.problem && <p role="alert">{errorText(door.problem.error,door.problem.text,locale)}</p>}
+        {asking && !door.enabled && <form role="group" aria-label={t('Open the inbox?')} className="warning rounded-lg p-3 space-y-2" onSubmit={e=>{ e.preventDefault();void change({enabled:true,port:portNumber}).then(done=>{ if (done) setAsking(false) }) }}>
+          <p>{t('Solum then takes requests on a second port of this computer. Only this inbox is there. Your notes, chats, memory and the app are not.')}</p>
+          <p>{t('Whoever has the token of an agent can take the tasks that you leave for that agent, and answer them. Without a token there is nothing to see.')}</p>
+          <p>{door.funnel ? t('It is on the internet at once, because {address} is still there.',{address:door.funnel.address}) : t('It is on the internet only once it has a public address. That is the next step.')}</p>
+          <label className="block space-y-1"><span>{t('Port on this computer')}</span><input className="field" autoFocus inputMode="numeric" required pattern="[0-9]{4,5}" value={port} disabled={!!busy} onChange={e=>setPort(e.target.value)}/></label>
+          <div className="actions"><button type="button" className="btn" disabled={!!busy} onClick={()=>setAsking(false)}>{t('Cancel')}</button><button className="btn primary" disabled={!!busy||!/^\d{4,5}$/.test(port)}>{t('Open the inbox')}</button></div>
+        </form>}
+        {error && <p role="alert">{error}</p>}
+      </Step>
+      <Step number={2} title={t('Give it an address')} done={ready && door.check?.result==='reaches'}>
+        <Address state={state} shown={shown}/>
+      </Step>
+      <Step number={3} title={t('Connect Pickle or Muse')} done={!!last}>
+        <p className="muted">{last ? t('{name} came last at {time}.',{name:last.name,time:stamp(last.lastSeenAt!,locale)})
+          : !ready ? t('After the first two steps, connect the agent in its card below.')
+          : agents.length ? t('Now copy the text in the card below into the chat with the agent, and give it the token when it asks for a secret.') : t('Now press Connect in the card of Pickle or Muse below. You get a text for its chat and a token.')}</p>
+      </Step>
+    </ol>
   </article>
 }
 
@@ -265,7 +361,7 @@ export function AgentInbox({flag}:{flag:boolean}) {
   const [tokens,setTokens] = useState<Record<string,string>>({})
   /** What the user has done last wins over a look that was on its way. */
   const turn = useRef(0)
-  const shown = useCallback((next:InboxState) => { turn.current++;setState({door:next.door,agents:next.agents});setError('') },[])
+  const shown = useCallback((next:InboxState) => { turn.current++;setState({door:next.door,tailscale:next.tailscale,agents:next.agents});setError('') },[])
   useEffect(()=>{
     let here = true
     const look = () => {
@@ -284,7 +380,7 @@ export function AgentInbox({flag}:{flag:boolean}) {
   const {door,agents} = state
   return <div className="space-y-3">
     {error && <p role="alert">{error}</p>}
-    <DoorCard door={door} shown={shown}/>
+    <DoorCard state={state} shown={shown}/>
     <div className="grid md:grid-cols-2 gap-4 items-start">
       {agents.map(agent=><AgentCard key={agent.id} agent={agent} door={door} token={tokens[agent.id]} flag={flag} shown={shown} made={made} forget={()=>forget(agent.id)}/>)}
       {(['pickle','muse'] as const).filter(kind=>!agents.some(agent=>agent.kind===kind)).map(kind=><Connect key={kind} kind={kind} shown={made}/>)}

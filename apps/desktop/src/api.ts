@@ -28,6 +28,7 @@ import type { MemoryBacklink, ResolvedMemoryLink } from '../../../packages/core/
 import type { McpGrants, McpServerInfo, McpToolMode, NewMcpServer } from '../../../packages/core/src/adapters/mcpServers'
 import type { SentEntry, SentFilter } from '../../../packages/core/src/models/sentLog'
 import type { InboxAgent, InboxDoor, InboxKind, InboxTask } from '../../../packages/core/src/adapters/agentInbox'
+import type { FunnelLook } from '../../../packages/core/src/adapters/funnel'
 import type { TunnelCheck } from '../../../packages/core/src/adapters/tunnels'
 import type { ForestAgent, ForestAgentInfo, ForestAnswers, ForestPreview } from '../../../packages/core/src/memory/forestAgent'
 import type { ToolCall, ToolStep } from '../../../packages/core/src/models/chatTools'
@@ -56,7 +57,9 @@ export type { InboxKind, InboxTask, TunnelCheck }
 export interface InboxTasks { tasks:InboxTask[]; next?:number }
 /** The inbox for agents in the cloud. */
 export interface InboxState {
-  door:InboxDoor & {/** Whether it takes requests now. */ open:boolean; /** Every agent is switched off in the settings. */ agentsOff:boolean; problem?:{error:string; text?:SolumText}; refused:number}
+  door:InboxDoor & {/** Whether it takes requests now. */ open:boolean; /** Every agent is switched off in the settings. */ agentsOff:boolean; problem?:{error:string; text?:SolumText}; refused:number; /** Whether the address leads here, when it was last tried. */ check?:{result:'reaches'|'other'|'not_public'|'no_answer'|'certificate'|'no_dns'; at:string}}
+  /** What solumd last saw of Tailscale Funnel. */
+  tailscale?:FunnelLook
   agents:(InboxAgent & InboxTasks)[]
 }
 export type ForestReport = Awaited<ReturnType<ForestAgent['doctor']>>
@@ -282,7 +285,14 @@ export const api = {
   allowMcpTool: (key:string,{name,digest}:{name:string;digest:string},mode:McpToolMode) => request<{server:McpServerInfo}>('mcp/servers/'+id(key),'PATCH',{tool:name,digest,mode}),
   removeMcpServer: (key:string) => request<{removed:boolean}>('mcp/servers/'+id(key),'DELETE'),
   inbox: () => request<InboxState>('inbox'),
-  changeInbox: (change:Partial<InboxDoor>) => request<InboxState>('inbox','PATCH',change),
+  /** Closing it or another port can start Tailscale, for the address that Solum has opened. */
+  changeInbox: (change:Partial<Pick<InboxDoor,'enabled'|'port'|'url'>>) => request<InboxState>('inbox','PATCH',change,undefined,ASKED),
+  /** Only looks. */
+  lookAtFunnel: () => request<InboxState>('inbox/funnel','GET',undefined,undefined,ASKED),
+  /** Makes the inbox public at the address that the user has said yes to. */
+  openFunnel: (address:string) => request<InboxState>('inbox/funnel','POST',{address},undefined,ASKED),
+  closeFunnel: () => request<InboxState>('inbox/funnel','DELETE',undefined,undefined,ASKED),
+  checkInbox: () => post<InboxState>('inbox/check'),
   /** Starts the programs that are installed, only to ask whether they are signed in. */
   inboxTunnels: () => request<{tunnels:TunnelCheck[]}>('inbox/tunnels','GET',undefined,undefined,ASKED),
   /** The token is in this answer only. */
