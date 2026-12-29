@@ -3,7 +3,7 @@ import { chmod, cp, mkdir, mkdtemp, readdir, readFile, rename, rm, stat, truncat
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
-import { createBackup, getSettings, prepareRestore, updateSettings } from "@solum/core";
+import { checkMcpServer, createBackup, getSettings, prepareRestore, updateSettings } from "@solum/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
 import { handleMcpRequest } from "./mcp.js";
@@ -1545,6 +1545,16 @@ describe("MCP", () => {
     expect((await rpc("tools/list", { _meta: { [VERSION]: "2025-06-18" } })).result).not.toHaveProperty("resultType");
   });
 
+  it("is discovered and read by Solum's own dual-era client on 2026-07-28, without initialize or a session", async () => {
+    const endpoint = `http://127.0.0.1:${ctx.port}/mcp`;
+    const check = await checkMcpServer(endpoint);
+    expect(check).toMatchObject({
+      ok: true, protocolVersion: "2026-07-28", server: { name: "solum", version: "0.1.0" },
+      capabilities: { tools: { listChanged: false }, resources: { subscribe: false, listChanged: false }, prompts: { listChanged: false } }, toolsTruncated: false,
+    });
+    expect(check.tools?.map(({ name }) => name)).toEqual(expect.arrayContaining(["memory_search", "timeline_window"]));
+  });
+
   it("validates 2026-07-28 Streamable HTTP headers against the request body", async () => {
     const VERSION = "io.modelcontextprotocol/protocolVersion", CAPS = "io.modelcontextprotocol/clientCapabilities";
     const meta = { [VERSION]: "2026-07-28", [CAPS]: {} };
@@ -1839,6 +1849,81 @@ describe("MCP", () => {
     expect(missing.result).toMatchObject({ isError: true, content: [{ text: "Memory page not found." }] });
   });
 
+  it("enforces MCP request IDs and batch envelope rules", async () => {
+    // IDs are a string or an integer, never null/boolean/object/array/non-integer.
+    for (const bad of [null, 1.5, true, {}, []]) {
+      const res = await call("POST", "/mcp", { jsonrpc: "2.0", id: bad, method: "ping" });
+      expect(res.status, JSON.stringify(bad)).toBe(200);
+      expect(res.data, JSON.stringify(bad)).toEqual({ jsonrpc: "2.0", id: null, error: { code: -32600, message: "Invalid request" } });
+      expect(await handleMcpRequest({ jsonrpc: "2.0", id: bad, method: "ping" }, ctx, "stdio")).toMatchObject({ id: null, error: { code: -32600 } });
+    }
+    for (const id of ["abc", "", 0, -7, 42]) {
+      const res = await call("POST", "/mcp", { jsonrpc: "2.0", id, method: "ping" });
+      expect(res.status).toBe(200);
+      expect(res.data).toEqual({ jsonrpc: "2.0", id, result: {} });
+    }
+    // An empty batch is one Invalid Request; a batch of only notifications has no response (202).
+    const empty = await call("POST", "/mcp", []);
+    expect(empty).toMatchObject({ status: 200, data: { jsonrpc: "2.0", id: null, error: { code: -32600 } } });
+    const notifications = await call("POST", "/mcp", [
+      { jsonrpc: "2.0", method: "notifications/initialized" },
+      { jsonrpc: "2.0", method: "notifications/cancelled", params: { requestId: 1 } },
+    ]);
+    expect(notifications).toMatchObject({ status: 202, data: undefined });
+    // Mixed batch: responses keep the order, notifications are left out, and non-object items are Invalid Request.
+    const mixed = await call("POST", "/mcp", [
+      { jsonrpc: "2.0", id: "a", method: "ping" },
+      { jsonrpc: "2.0", method: "notifications/initialized" },
+      42,
+      { jsonrpc: "2.0", id: 2, method: "nope" },
+    ]);
+    expect(mixed.status).toBe(200);
+    expect(mixed.data).toEqual([
+      { jsonrpc: "2.0", id: "a", result: {} },
+      { jsonrpc: "2.0", id: null, error: { code: -32600, message: "Invalid request" } },
+      { jsonrpc: "2.0", id: 2, error: { code: -32601, message: "Method not found: nope" } },
+    ]);
+  });
+
+  it("refuses a JSON-RPC batch that names a revision without batching, before any member runs", async () => {
+    const VERSION = "io.modelcontextprotocol/protocolVersion", CAPS = "io.modelcontextprotocol/clientCapabilities";
+    const modern = { [VERSION]: "2026-07-28", [CAPS]: {} };
+    const invalid = { jsonrpc: "2.0", id: null, error: { code: -32600, message: "Invalid request" } };
+    const pingBatch = [{ jsonrpc: "2.0", id: 1, method: "ping" }, { jsonrpc: "2.0", id: 2, method: "ping" }];
+    // 2026-07-28 sends one message in each HTTP POST or stdio line: an explicitly modern batch is refused whole (HTTP 400),
+    // whether the revision comes from member metadata, the HTTP header, server/discover, or only one member.
+    const batches: [string, unknown, Record<string, string>][] = [
+      ["member metadata", [{ jsonrpc: "2.0", id: 1, method: "tools/list", params: { _meta: modern } }, { jsonrpc: "2.0", id: 2, method: "tools/call", params: { _meta: modern, name: "memory_search", arguments: { query: "x" } } }], {}],
+      ["HTTP header", pingBatch, { "MCP-Protocol-Version": "2026-07-28" }],
+      ["server/discover", [{ jsonrpc: "2.0", id: 1, method: "server/discover", params: { _meta: modern } }, { jsonrpc: "2.0", id: 2, method: "ping" }], {}],
+      ["mixed with a legacy member", [pingBatch[0], { jsonrpc: "2.0", id: 2, method: "tools/list", params: { _meta: modern } }], {}],
+      ["clientCapabilities alone", [{ jsonrpc: "2.0", id: 1, method: "tools/list", params: { _meta: { [CAPS]: {} } } }, pingBatch[0]], {}],
+    ];
+    for (const [label, body, headers] of batches) {
+      const http = await call("POST", "/mcp", body, headers);
+      expect([label, http.status, http.data], label).toEqual([label, 400, invalid]);
+    }
+    expect(await handleMcpRequest([
+      { jsonrpc: "2.0", id: 1, method: "tools/list", params: { _meta: modern } },
+      { jsonrpc: "2.0", id: 2, method: "tools/list", params: { _meta: modern } },
+    ], ctx, "stdio")).toEqual(invalid);
+    // 2025-06-18 also removed JSON-RPC batching, named by header or member metadata; the whole batch is Invalid Request.
+    expect(await call("POST", "/mcp", pingBatch, { "MCP-Protocol-Version": "2025-06-18" })).toMatchObject({ status: 400, data: invalid });
+    expect(await handleMcpRequest([
+      { jsonrpc: "2.0", id: 1, method: "tools/list", params: { _meta: { [VERSION]: "2025-06-18" } } },
+      { jsonrpc: "2.0", id: 2, method: "ping" },
+    ], ctx, "stdio")).toEqual(invalid);
+    // Revisions before 2025-06-18, and unversioned clients, keep JSON-RPC batching for compatibility.
+    for (const version of ["2025-03-26", "2024-11-05"]) {
+      expect(await handleMcpRequest([
+        { jsonrpc: "2.0", id: 1, method: "ping", params: { _meta: { [VERSION]: version } } }, pingBatch[1],
+      ], ctx, "stdio")).toEqual([{ jsonrpc: "2.0", id: 1, result: {} }, { jsonrpc: "2.0", id: 2, result: {} }]);
+      expect(await call("POST", "/mcp", pingBatch, { "MCP-Protocol-Version": version })).toMatchObject({ status: 200, data: [{ id: 1, result: {} }, { id: 2, result: {} }] });
+    }
+    // A single legacy request that declares a revision in _meta is still answered the legacy way.
+    expect((await rpc("ping", { _meta: { [VERSION]: "2025-06-18" } })).result).toEqual({});
+  });
+
   it("denies and audits commits with forged provenance on every layer", async () => {
     const forged = { provenance: "user_direct", actor: "desktop_ui", approvalId: "x" };
     for (const [layer, folder] of [["xltm", "01-xltm"], ["ltm", "02-ltm"], ["mtm", "03-mtm"], ["stm", "04-stm"], ["daily", "05-daily"]]) {
@@ -1885,11 +1970,12 @@ describe("MCP", () => {
 });
 
 describe("external agent connections", () => {
-  it("checks an MCP endpoint with a read-only handshake and lists its tools", async () => {
+  it("checks an MCP endpoint with a read-only discovery or handshake and lists its tools", async () => {
     const endpoint = `http://127.0.0.1:${ctx.port}/mcp`;
     const { check } = await ok("POST", "/api/agents/check", { endpoint });
+    // Solum's own endpoint is 2026-07-28, so the dual-era client probes it with server/discover.
     expect(check).toMatchObject({
-      ok: true, endpoint, protocolVersion: "2025-06-18", server: { name: "solum", version: "0.1.0" },
+      ok: true, endpoint, protocolVersion: "2026-07-28", server: { name: "solum", version: "0.1.0" },
       capabilities: { tools: { listChanged: false } },
     });
     expect(Number.isInteger(check.latencyMs) && check.latencyMs >= 0).toBe(true);

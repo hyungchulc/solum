@@ -143,39 +143,42 @@ const retrievalOptions = (mode: BenchmarkMode): RetrievalOptions => ({
   // Deliberately do not supply similar(): the normal local fallback, no embeddings or external provider.
 });
 
-async function scoreCase(entry: BenchmarkCase, mode: BenchmarkMode): Promise<Row> {
-  const { abstention, category, evidence } = entry;
-  // No annotated evidence is not a retrieval failure. Answer/abstention accuracy
-  // requires a separate answer protocol and is not claimed by this runner.
-  if (abstention || !evidence.length) return { category, abstention };
+/** Both benchmarks use exactly the same neutral corpus pages and local retrieval path. */
+export function renderBenchmarkSession(session: BenchmarkSession, index: number): string {
+  const line = (s: string) => s.replace(/[\r\n]+/g, " ");
+  return [`# Session ${index + 1}`, "", `Date: ${line(session.date)}`, "", ...session.turns.map(turn => `${line(turn.speaker)}: ${turn.text}`)].join("\n");
+}
+
+export async function retrieveBenchmarkHits(entry: BenchmarkCase, mode: BenchmarkMode) {
   const root = await mkdtemp(join(tmpdir(), "solum-retrieval-eval-"));
   try {
     const folder = join(root, "05-daily");
     await mkdir(folder, { mode: 0o700 });
-    const byPath = new Map<string, string>();
-    // Numeric paths and neutral headings avoid leaking benchmark answer labels.
-    // One page per session in supplied order, with original timestamp and speakers.
+    const byPath = new Map<string, number>();
     for (const [i, session] of entry.sessions.entries()) {
       const name = `session-${String(i+1).padStart(6,"0")}.md`, path = "05-daily/" + name;
-      byPath.set(path, session.id);
-      const line = (s: string) => s.replace(/[\r\n]+/g, " ");
-      const content = [`# Session ${i+1}`, "", `Date: ${line(session.date)}`, "", ...session.turns.map(turn => `${line(turn.speaker)}: ${turn.text}`)].join("\n");
-      await writeFile(join(folder, name), content, { mode: 0o600, flag: "wx" });
+      byPath.set(path, i);
+      await writeFile(join(folder, name), renderBenchmarkSession(session, i), { mode: 0o600, flag: "wx" });
     }
     const adapter = new MemoryForestAdapter(root);
     await adapter.init();
     const before = performance.now(), hits = await adapter.search(entry.question, { limit: LIMIT, retrieval: retrievalOptions(mode) });
     const latencyMs = performance.now() - before;
-    const correct = new Set(evidence), matches = hits.map(hit => correct.has(byPath.get(hit.path) ?? ""));
-    const rank = matches.indexOf(true), found = new Set(hits.flatMap(hit => {
-      const id = byPath.get(hit.path); return id !== undefined && correct.has(id) ? [id] : [];
-    })).size;
-    return { category, abstention: false, score: { evidence: correct.size, at1: Number(rank === 0),
-      at3: Number(rank >= 0 && rank < 3), at5: Number(rank >= 0), recall5: found / correct.size,
-      all5: Number(found === correct.size), reciprocalRank: rank < 0 ? 0 : 1 / (rank+1), latencyMs } };
+    return { hits: hits.map(hit => ({ index: byPath.get(hit.path), excerpt: hit.excerpt })), latencyMs };
   } finally {
     await rm(root, { recursive: true, force: true });
   }
+}
+
+async function scoreCase(entry: BenchmarkCase, mode: BenchmarkMode): Promise<Row> {
+  const { abstention, category, evidence } = entry;
+  if (abstention || !evidence.length) return { category, abstention };
+  const { hits, latencyMs } = await retrieveBenchmarkHits(entry, mode);
+  const correct = new Set(evidence), matches = hits.map(hit => hit.index !== undefined && correct.has(entry.sessions[hit.index]!.id));
+  const rank = matches.indexOf(true), found = new Set(hits.flatMap(hit => hit.index === undefined ? [] : [entry.sessions[hit.index]!.id]).filter(id => correct.has(id))).size;
+  return { category, abstention: false, score: { evidence: correct.size, at1: Number(rank === 0),
+    at3: Number(rank >= 0 && rank < 3), at5: Number(rank >= 0), recall5: found / correct.size,
+    all5: Number(found === correct.size), reciprocalRank: rank < 0 ? 0 : 1 / (rank+1), latencyMs } };
 }
 
 /** Deterministic retrieval metrics; timings separately describe this machine/run. */
@@ -183,11 +186,23 @@ export async function runRetrievalBenchmark(file: string, format: BenchmarkForma
   const mode = options.mode ?? "hybrid", limit = options.limit;
   if (mode !== "keyword" && mode !== "hybrid") throw new TypeError("Mode must be keyword or hybrid.");
   if (limit !== undefined && (!Number.isSafeInteger(limit) || limit < 1)) throw new TypeError("Limit must be a positive integer.");
+  const { raw, sha256, bytes } = await readBenchmarkJson(file);
+  const all = parseBenchmark(raw, format), cases = limit === undefined ? all : all.slice(0, limit), rows: Row[] = [];
+  for (const entry of cases) rows.push(await scoreCase(entry, mode));
+  return {
+    schemaVersion: 1, dataset: { format, sha256, bytes, availableQuestions: all.length, evaluatedQuestions: cases.length },
+    retrieval: { adapter: "memory-forest", unit: "session", mode, k: LIMIT, rerank: true, weights: retrievalOptions(mode).weights, embeddings: false },
+    metrics: aggregate(rows), byCategory: Object.fromEntries([...new Set(rows.map(row => row.category))].sort().map(category => [category, aggregate(rows.filter(row => row.category === category))])),
+  };
+}
+
+/** Load an exact bounded local JSON snapshot. */
+export async function readBenchmarkJson(file: string, maxBytes = MAX_INPUT) {
   const handle = await open(file, "r");
   let bytes: Buffer;
   try {
     const info = await handle.stat();
-    if (!info.isFile() || info.size > MAX_INPUT) throw new TypeError("Expected a regular benchmark JSON file no larger than 512 MiB (use the S split).");
+    if (!info.isFile() || info.size > maxBytes) throw new TypeError(maxBytes === MAX_INPUT ? "Expected a regular benchmark JSON file no larger than 512 MiB (use the S split)." : "Expected a regular JSON file within the response size limit.");
     // Read a bounded snapshot, including one extra byte to detect growth.
     const buffer = Buffer.alloc(info.size + 1);
     let length = 0;
@@ -202,11 +217,5 @@ export async function runRetrievalBenchmark(file: string, format: BenchmarkForma
   const sha256 = createHash("sha256").update(bytes).digest("hex");
   let raw: unknown;
   try { raw = JSON.parse(bytes.toString("utf8")); } catch { throw new TypeError("Invalid benchmark JSON."); }
-  const all = parseBenchmark(raw, format), cases = limit === undefined ? all : all.slice(0, limit), rows: Row[] = [];
-  for (const entry of cases) rows.push(await scoreCase(entry, mode));
-  return {
-    schemaVersion: 1, dataset: { format, sha256, bytes: bytes.length, availableQuestions: all.length, evaluatedQuestions: cases.length },
-    retrieval: { adapter: "memory-forest", unit: "session", mode, k: LIMIT, rerank: true, weights: retrievalOptions(mode).weights, embeddings: false },
-    metrics: aggregate(rows), byCategory: Object.fromEntries([...new Set(rows.map(row => row.category))].sort().map(category => [category, aggregate(rows.filter(row => row.category === category))])),
-  };
+  return { raw, sha256, bytes: bytes.length };
 }
