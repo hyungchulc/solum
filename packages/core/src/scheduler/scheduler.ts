@@ -367,23 +367,22 @@ export class SchedulerEngine {
   /** Only on a Mac, and only when the user has chosen a time for old capture pictures to become smaller. */
   private async shrinkOldPictures(): Promise<Result | null> {
     if (process.platform !== "darwin") return null;
-    const days = getSettings(this.db).advanced.shrinkCapturePicturesDays;
+    const currentDays = () => getSettings(this.db).advanced.shrinkCapturePicturesDays;
+    const days = currentDays();
     if (!days) return null;
-    const { compressed, bytesSaved, kept, unchanged, failed, skipped } = await new CapturePictures(this.db).shrink(days);
-    if (skipped) {
-      return {
-        summary: skipped === "recording" ? "Did not make old capture pictures smaller, because a recording is going on."
-          : skipped === "battery" ? "Did not make old capture pictures smaller, because the Mac is on battery power."
-          : "Did not make old capture pictures smaller on this computer.",
-        metrics: { picturesShrunk: 0, pictureBytesSaved: 0 },
-      };
-    }
-    if (!compressed && !unchanged && !failed) return null;
+    // The setting is read again for every picture, so turning it off stops a run that is already going on.
+    const { compressed, bytesSaved, unchanged, failed, skipped } = await new CapturePictures(this.db).shrink(days, { currentDays });
+    if (!compressed && !unchanged && !failed && !skipped) return null;
     return {
       summary: [
         compressed && `Made ${compressed} old capture pictures half the size and saved ${bytesSaved} bytes.`,
         unchanged && `${unchanged} were not made smaller.`,
         failed && `${failed} pictures could not be changed yet.`,
+        skipped === "recording" && "Stopped, because a recording is going on.",
+        skipped === "battery" && "Stopped, because the Mac is on battery power.",
+        skipped === "power-unknown" && "Stopped, because it could not confirm that the Mac is on wall power.",
+        skipped === "off" && "Stopped, because old capture pictures are now kept as they are.",
+        skipped === "unsupported" && "Did not make old capture pictures smaller on this computer.",
       ].filter(Boolean).join("\n"),
       metrics: { picturesShrunk: compressed, pictureBytesSaved: bytesSaved, ...(failed && { picturesFailed: failed }) },
     };

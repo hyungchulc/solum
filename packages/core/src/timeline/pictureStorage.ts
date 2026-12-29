@@ -1,10 +1,11 @@
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { lstatSync, mkdirSync, rmSync } from "node:fs";
-import { dirname, extname, join } from "node:path";
+import { chmodSync, linkSync, lstatSync, mkdirSync, realpathSync, rmSync, type BigIntStats } from "node:fs";
+import { dirname, extname, join, posix } from "node:path";
 import { setImmediate } from "node:timers/promises";
 import type { OneDb } from "../db/oneDb.js";
 import { HAPPENED_MS } from "../db/recordSearch.js";
+import { getSettings } from "../settings/settings.js";
 
 const DAY_MS = 86_400_000;
 const UPLOADS_DIR = "uploads";
@@ -12,6 +13,8 @@ const UPLOADS_DIR = "uploads";
 const SIPS = "/usr/bin/sips";
 const PMSET = "/usr/bin/pmset";
 const TIMEOUT_MS = 30_000;
+/** The name of a temporary folder inside `uploads/` that only this run made and only it removes. */
+const TEMP_DIR = /^\.shrink-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 /** Runs a macOS system program directly, without a shell. Injected in tests; the real programs are the default. */
 export type PictureRun = (program: string, args: string[]) => { status: number; stdout: string; stderr: string };
@@ -21,7 +24,12 @@ export interface PictureCompactionOptions {
   platform?: NodeJS.Platform;
   run?: PictureRun;
   now?: Date;
+  /** The setting as it is right now. Read before every picture and again before it is taken over, so turning it off stops a run that is going on. */
+  currentDays?: () => number;
 }
+
+/** Why a run did nothing or stopped: another system, the setting turned off, a recording, battery power, or power that could not be confirmed. */
+export type PictureSkip = "unsupported" | "off" | "recording" | "battery" | "power-unknown";
 
 export interface PictureCompactionResult {
   /** Pictures half the size that are now the file of their capture. */
@@ -33,8 +41,8 @@ export interface PictureCompactionResult {
   unchanged: number;
   /** Pictures that could not be changed now. The original stays, and the next night tries again. */
   failed: number;
-  /** Why the whole run did nothing, when it did nothing: another system, a recording, battery power. */
-  skipped?: "unsupported" | "recording" | "battery";
+  /** Why the run stopped or did nothing, when it did: another system, the setting off, a recording, battery or unconfirmed power. */
+  skipped?: PictureSkip;
 }
 
 /** One picture that was looked at, once: this is what keeps the night from trying it again. */
@@ -47,6 +55,12 @@ const SCHEMA = `CREATE TABLE IF NOT EXISTS picture_compaction (
   original_height INTEGER NOT NULL,
   width INTEGER NOT NULL,
   height INTEGER NOT NULL
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS picture_compaction_pending (
+  output_path TEXT PRIMARY KEY,
+  temp_dir TEXT NOT NULL,
+  run_id TEXT NOT NULL,
+  created_at TEXT NOT NULL
 ) WITHOUT ROWID;`;
 
 function runProgram(program: string, args: string[]): { status: number; stdout: string; stderr: string } {
@@ -61,11 +75,24 @@ function runProgram(program: string, args: string[]): { status: number; stdout: 
   }
 }
 
-/** True on a Mac that runs on its battery, when `pmset -g batt` says so. Other systems are never called a battery. */
-export function onBatteryPower(options: PictureCompactionOptions = {}): boolean {
-  if ((options.platform ?? process.platform) !== "darwin") return false;
+export type PowerSource = "ac" | "battery" | "unknown";
+
+/**
+ * What `pmset -g batt` says right now. Anything besides a clear "AC Power" — a failure, an empty or unfamiliar answer,
+ * a UPS — is `unknown`, and nothing runs then: guessing wrong would spend a battery the user meant to keep.
+ */
+export function powerSource(options: PictureCompactionOptions = {}): PowerSource {
+  if ((options.platform ?? process.platform) !== "darwin") return "ac";
   const result = (options.run ?? runProgram)(PMSET, ["-g", "batt"]);
-  return result.status === 0 && /Battery Power/i.test(result.stdout);
+  if (result.status !== 0) return "unknown";
+  if (/Battery Power/i.test(result.stdout)) return "battery";
+  if (/AC Power/i.test(result.stdout)) return "ac";
+  return "unknown";
+}
+
+/** True unless the Mac is clearly on wall power: on battery, or when the power source cannot be confirmed. */
+export function onBatteryPower(options: PictureCompactionOptions = {}): boolean {
+  return powerSource(options) !== "ac";
 }
 
 /** A portable on-disk name, kept well under the common 255-byte filename limit. The same rule OneDb uses for uploads. */
@@ -92,20 +119,68 @@ function dimensions(path: string, options: PictureCompactionOptions): Dimensions
   return Number.isInteger(width) && Number.isInteger(height) && width > 0 && height > 0 ? { width, height } : undefined;
 }
 
+/** The canonical `uploads/` folder of a workspace and the identity of the folder itself. */
+interface Uploads {
+  dir: string;
+  dev: bigint;
+  ino: bigint;
+}
+
+/**
+ * `uploads/` inside the workspace, through its real path. It has to be a real folder directly inside the workspace:
+ * a link, also one of its ancestors, could lead outside or back somewhere else, so nothing is touched then.
+ */
+function uploadsDir(workspaceDir: string): Uploads | undefined {
+  try {
+    const workspace = realpathSync(workspaceDir);
+    const dir = join(workspace, UPLOADS_DIR);
+    const info = lstatSync(dir, { bigint: true, throwIfNoEntry: false });
+    if (!info || info.isSymbolicLink() || !info.isDirectory()) return undefined;
+    if (dirname(dir) !== workspace || realpathSync(dir) !== dir) return undefined;
+    return { dir, dev: info.dev, ino: info.ino };
+  } catch {
+    return undefined;
+  }
+}
+
+/** A path Solum itself writes for an upload: exactly `uploads/<one name>`, with no way out of that folder. */
+function uploadFileName(relativePath: string): string | undefined {
+  if (!relativePath.startsWith(`${UPLOADS_DIR}/`)) return undefined;
+  const fileName = relativePath.slice(UPLOADS_DIR.length + 1);
+  if (!fileName || fileName === "." || fileName === "..") return undefined;
+  if (/[/\\\u0000-\u001f\u007f]/.test(fileName)) return undefined;
+  if (posix.normalize(relativePath) !== relativePath || posix.basename(relativePath) !== fileName) return undefined;
+  return fileName;
+}
+
+interface OwnedFile {
+  path: string;
+  info: BigIntStats;
+  uploads: Uploads;
+}
+
 interface Candidate {
   id: string;
   recordId: string;
   name: string;
   relativePath: string;
   sizeBytes: number;
+  happened: number;
 }
+
+type OneOutcome =
+  | { outcome: "compressed"; saved: number }
+  | { outcome: "kept" | "unchanged" | "failed" }
+  | { outcome: "stopped"; skipped: PictureSkip };
 
 /**
  * Makes old pictures of captures smaller by themselves, with the Mac's own encoder. A picture of a capture older than
- * the chosen days is written anew at half its width and height, read back to confirm it, and only then does the
- * database and the capture point at the new file; the old file is removed after that. Bookmarked captures keep their
- * full picture, a picture that is already compacted is not looked at again, and nothing runs on battery power or
- * during a recording, or anywhere but macOS.
+ * the chosen days is written anew at half its width and height in a private folder of its own, read back to confirm it,
+ * and only then does the database and the capture point at the new file; the old file is removed after that. Bookmarked
+ * captures keep their full picture, a picture that is already compacted is not looked at again, and nothing runs on
+ * battery power (or when the power source cannot be confirmed) or during a recording, or anywhere but macOS. Every
+ * picture checks those conditions again, and so does the step that takes the picture over, so a recording or a changed
+ * setting stops a run that is already going on.
  */
 export class CapturePictures {
   constructor(private readonly db: OneDb) {
@@ -115,11 +190,16 @@ export class CapturePictures {
   async shrink(days: number, options: PictureCompactionOptions = {}): Promise<PictureCompactionResult> {
     const result: PictureCompactionResult = { compressed: 0, bytesSaved: 0, kept: 0, unchanged: 0, failed: 0 };
     if ((options.platform ?? process.platform) !== "darwin") return { ...result, skipped: "unsupported" };
-    if (days <= 0) return result;
-    const now = options.now ?? new Date();
-    const cutoff = now.getTime() - days * DAY_MS;
+    // Whatever an interrupted run left behind before a picture was taken over is removed first.
+    this.clearInterrupted();
+    // A file of a run that stopped right after taking a picture over is removed here, even when nothing is left to shrink.
+    this.db.removeDeletedFiles();
+    if (!Number.isFinite(days) || days <= 0) return result;
+    const now = (options.now ?? new Date()).getTime();
+    const currentDays = options.currentDays ?? (() => getSettings(this.db).advanced.shrinkCapturePicturesDays);
+    const cutoff = now - days * DAY_MS;
     const candidates = this.db.sqlite.prepare(`
-      SELECT a.id, a.record_id AS recordId, a.name, a.relative_path AS relativePath, a.size_bytes AS sizeBytes
+      SELECT a.id, a.record_id AS recordId, a.name, a.relative_path AS relativePath, a.size_bytes AS sizeBytes, ${HAPPENED_MS} AS happened
       FROM attachments a JOIN records r ON r.id = a.record_id
       LEFT JOIN bookmarks b ON b.record_id = r.id
       LEFT JOIN picture_compaction p ON p.attachment_id = a.id
@@ -128,12 +208,20 @@ export class CapturePictures {
       ORDER BY ${HAPPENED_MS}, a.rowid
     `).all(cutoff) as unknown as Candidate[];
     if (!candidates.length) return result;
-    if (this.recording()) return { ...result, skipped: "recording" };
-    if (onBatteryPower(options)) return { ...result, skipped: "battery" };
+    const runId = randomUUID();
     for (const candidate of candidates) {
       // A capture that was bookmarked while the pictures before it were being made smaller stays whole.
-      if (this.bookmarked(candidate.recordId)) { result.kept++; continue; }
-      const outcome = this.one(candidate, now, cutoff, options);
+      if (this.bookmarked(candidate.recordId)) {
+        result.kept++;
+        await setImmediate();
+        continue;
+      }
+      // Look at the conditions again for every picture: a recording, the battery or a changed setting stops the run here.
+      const gate = this.gate(now, options, currentDays);
+      if ("stopped" in gate) { result.skipped = gate.stopped; break; }
+      if (!(candidate.happened < gate.cutoff)) break;
+      const outcome = this.one(candidate, now, runId, options, currentDays);
+      if (outcome.outcome === "stopped") { result.skipped = outcome.skipped; break; }
       if (outcome.outcome === "compressed") { result.compressed++; result.bytesSaved += outcome.saved; }
       else result[outcome.outcome]++;
       // Let the rest of the daemon work between two pictures.
@@ -141,6 +229,17 @@ export class CapturePictures {
     }
     this.db.removeDeletedFiles();
     return result;
+  }
+
+  /** Where the run must stop right now, or the moment under which captures are old enough. */
+  private gate(now: number, options: PictureCompactionOptions, currentDays: () => number): { cutoff: number } | { stopped: PictureSkip } {
+    const days = currentDays();
+    if (!Number.isFinite(days) || days <= 0) return { stopped: "off" };
+    if (this.recording()) return { stopped: "recording" };
+    const power = powerSource(options);
+    if (power === "battery") return { stopped: "battery" };
+    if (power !== "ac") return { stopped: "power-unknown" };
+    return { cutoff: now - days * DAY_MS };
   }
 
   private recording(): boolean {
@@ -151,6 +250,90 @@ export class CapturePictures {
     return this.db.sqlite.prepare("SELECT 1 FROM bookmarks WHERE record_id = ?").get(recordId) !== undefined;
   }
 
+  private uploads(): Uploads | undefined {
+    return uploadsDir(this.db.workspaceDir);
+  }
+
+  /** A file the database points at in `uploads/`, through its real path, with its identity as it is now. */
+  private ownedUpload(relativePath: string): OwnedFile | undefined {
+    try {
+      const uploads = this.uploads();
+      if (!uploads) return undefined;
+      const fileName = uploadFileName(relativePath);
+      if (!fileName) return undefined;
+      const path = join(uploads.dir, fileName);
+      if (dirname(path) !== uploads.dir) return undefined;
+      const info = lstatSync(path, { bigint: true, throwIfNoEntry: false });
+      if (!info || info.isSymbolicLink() || !info.isFile() || info.size <= 0n) return undefined;
+      if (realpathSync(path) !== path) return undefined;
+      return { path, info, uploads };
+    } catch {
+      return undefined;
+    }
+  }
+
+  /** True when the source is still the very same file, at the very same place, with the very same bytes. */
+  private sourceUnchanged(source: OwnedFile): boolean {
+    try {
+      const uploads = this.uploads();
+      if (!uploads || uploads.dir !== source.uploads.dir || uploads.dev !== source.uploads.dev || uploads.ino !== source.uploads.ino) return false;
+      if (dirname(source.path) !== uploads.dir) return false;
+      const info = lstatSync(source.path, { bigint: true, throwIfNoEntry: false });
+      if (!info || info.isSymbolicLink() || !info.isFile()) return false;
+      if (info.dev !== source.info.dev || info.ino !== source.info.ino || info.size !== source.info.size || info.mtimeNs !== source.info.mtimeNs) return false;
+      return realpathSync(source.path) === source.path;
+    } catch {
+      return false;
+    }
+  }
+
+  /** True when the new file at its final name is still the very file that was made and put there. */
+  private publishedUnchanged(target: string, published: BigIntStats, uploads: Uploads): boolean {
+    try {
+      const current = this.uploads();
+      if (!current || current.dir !== uploads.dir || current.dev !== uploads.dev || current.ino !== uploads.ino) return false;
+      if (dirname(target) !== current.dir) return false;
+      const info = lstatSync(target, { bigint: true, throwIfNoEntry: false });
+      if (!info || info.isSymbolicLink() || !info.isFile()) return false;
+      if (info.dev !== published.dev || info.ino !== published.ino || info.size !== published.size) return false;
+      return realpathSync(target) === target;
+    } catch {
+      return false;
+    }
+  }
+
+  private pathInUse(relativePath: string): boolean {
+    if (this.db.sqlite.prepare("SELECT 1 FROM attachments WHERE relative_path = ?").get(relativePath) !== undefined) return true;
+    return this.db.sqlite.prepare("SELECT 1 FROM trash, json_each(trash.attachments) WHERE json_extract(value, '$.relative_path') = ? LIMIT 1").get(relativePath) !== undefined;
+  }
+
+  /** Removes the new files and temporary folders that a run stopped before it took a picture over has left. */
+  private clearInterrupted(): void {
+    const rows = this.db.sqlite.prepare("SELECT output_path AS outputPath, temp_dir AS tempDir FROM picture_compaction_pending").all() as { outputPath: string; tempDir: string }[];
+    if (!rows.length) return;
+    const uploads = this.uploads();
+    if (!uploads) return;
+    for (const row of rows) {
+      try {
+        const tempName = row.tempDir.startsWith(`${UPLOADS_DIR}/`) ? row.tempDir.slice(UPLOADS_DIR.length + 1) : "";
+        if (TEMP_DIR.test(tempName)) {
+          const tempPath = join(uploads.dir, tempName);
+          const info = lstatSync(tempPath, { bigint: true, throwIfNoEntry: false });
+          if (info && !info.isSymbolicLink() && info.isDirectory() && realpathSync(tempPath) === tempPath) rmSync(tempPath, { recursive: true, force: true });
+        }
+        const fileName = uploadFileName(row.outputPath);
+        if (fileName) {
+          const output = join(uploads.dir, fileName);
+          const info = lstatSync(output, { bigint: true, throwIfNoEntry: false });
+          if (info && !info.isSymbolicLink() && info.isFile() && realpathSync(output) === output && !this.pathInUse(row.outputPath)) rmSync(output, { force: true });
+        }
+        this.db.sqlite.prepare("DELETE FROM picture_compaction_pending WHERE output_path = ?").run(row.outputPath);
+      } catch {
+        // Not removed now: the note stays, and the next run tries again.
+      }
+    }
+  }
+
   private remember(attachmentId: string, now: Date, originalBytes: number, newBytes: number, before: Dimensions, after: Dimensions): void {
     this.db.sqlite.prepare(
       `INSERT OR REPLACE INTO picture_compaction
@@ -159,65 +342,131 @@ export class CapturePictures {
     ).run(attachmentId, now.toISOString(), originalBytes, newBytes, before.width, before.height, after.width, after.height);
   }
 
-  private one(candidate: Candidate, now: Date, cutoff: number, options: PictureCompactionOptions): { outcome: "compressed"; saved: number } | { outcome: "kept" | "unchanged" | "failed" } {
-    // Only files Solum wrote for this workspace, at the path the database has, and still what the database says.
-    const relative = candidate.relativePath;
-    if (!relative.startsWith(`${UPLOADS_DIR}/`) || relative.includes("..") || relative.includes("\\")) return { outcome: "kept" };
-    const source = join(this.db.workspaceDir, relative);
-    const info = lstatSync(source, { throwIfNoEntry: false });
-    if (!info?.isFile() || info.isSymbolicLink() || info.size === 0) return { outcome: "kept" };
-    if (info.size !== candidate.sizeBytes) return { outcome: "kept" };
-    const before = dimensions(source, options);
+  private one(candidate: Candidate, now: number, runId: string, options: PictureCompactionOptions, currentDays: () => number): OneOutcome {
+    // Only files Solum wrote for this workspace, at the canonical path the database has, and still what the database says.
+    const source = this.ownedUpload(candidate.relativePath);
+    if (!source || Number(source.info.size) !== candidate.sizeBytes) return { outcome: "kept" };
+    const before = dimensions(source.path, options);
     if (!before) return { outcome: "failed" };
     if (before.width < 2 || before.height < 2) return { outcome: "kept" };
-    const width = Math.max(1, Math.floor(before.width / 2)), height = Math.max(1, Math.floor(before.height / 2));
-    // A new file of its own: the old picture stays in place until the database points at the new one.
-    const newRelative = `${UPLOADS_DIR}/${randomUUID()}-${diskName(candidate.name)}`;
-    const target = join(this.db.workspaceDir, newRelative);
-    let created = false;
+    const width = Math.max(1, Math.floor(before.width / 2));
+    const height = Math.max(1, Math.floor(before.height / 2));
+    const uploads = this.uploads();
+    if (!uploads || uploads.dir !== source.uploads.dir || uploads.dev !== source.uploads.dev || uploads.ino !== source.uploads.ino) return { outcome: "kept" };
+
+    const fileName = `${randomUUID()}-${diskName(candidate.name)}`;
+    const newRelative = `${UPLOADS_DIR}/${fileName}`;
+    const target = join(uploads.dir, fileName);
+    const tempName = `.shrink-${randomUUID()}`;
+    const tempDirRelative = `${UPLOADS_DIR}/${tempName}`;
+    const tempDir = join(uploads.dir, tempName);
+    const tempOut = join(tempDir, fileName);
+
+    let journaled = false;
+    let tempMine = false;
+    let linked: BigIntStats | undefined;
+    let done = false;
     try {
-      mkdirSync(dirname(target), { recursive: true, mode: 0o700 });
-      const encoded = (options.run ?? runProgram)(SIPS, ["-z", String(height), String(width), source, "--out", target]);
-      created = lstatSync(target, { throwIfNoEntry: false })?.isFile() === true;
-      if (encoded.status !== 0 || !created) return { outcome: "failed" };
-      const after = lstatSync(target)!;
-      if (after.size === 0) return { outcome: "failed" };
+      // The note comes first: if Solum stops anywhere from here on, the next run knows what it left behind and removes it.
+      this.db.sqlite.prepare(
+        "INSERT INTO picture_compaction_pending (output_path, temp_dir, run_id, created_at) VALUES (?, ?, ?, ?)",
+      ).run(newRelative, tempDirRelative, runId, new Date(now).toISOString());
+      journaled = true;
+      // A folder of this run alone: `mkdir` without `recursive` fails when anything is already there.
+      mkdirSync(tempDir, { mode: 0o700 });
+      tempMine = true;
+
+      const encoded = (options.run ?? runProgram)(SIPS, ["-z", String(height), String(width), source.path, "--out", tempOut]);
+      if (encoded.status !== 0) return { outcome: "failed" };
+      const made = lstatSync(tempOut, { bigint: true, throwIfNoEntry: false });
+      if (!made || made.isSymbolicLink() || !made.isFile() || made.size === 0n) return { outcome: "failed" };
+      if (dirname(tempOut) !== tempDir || realpathSync(tempOut) !== tempOut) return { outcome: "failed" };
       // Read the new file back: it has to be a picture of the size that was asked for.
-      const size = dimensions(target, options);
+      const size = dimensions(tempOut, options);
       if (!size || size.width !== width || size.height !== height) return { outcome: "failed" };
-      if (after.size >= info.size) {
-        // Not smaller: keep the original picture, and remember the picture so the night does not try it again.
-        this.db.transaction(() => this.remember(candidate.id, now, info.size, info.size, before, before));
-        return { outcome: "unchanged" };
+      chmodSync(tempOut, 0o600);
+
+      const smaller = made.size < source.info.size;
+      if (smaller) {
+        // Give it its final name without ever replacing or following something that is already there; the new file
+        // stays this run's own file, the same inode that was just written and read back.
+        linkSync(tempOut, target);
+        const published = lstatSync(target, { bigint: true, throwIfNoEntry: false });
+        if (!published || published.isSymbolicLink() || !published.isFile()
+          || published.dev !== made.dev || published.ino !== made.ino || published.size !== made.size) {
+          if (published && !published.isSymbolicLink() && published.dev === made.dev && published.ino === made.ino) rmSync(target, { force: true });
+          return { outcome: "failed" };
+        }
+        linked = published;
       }
-      let switched = false;
-      this.db.transaction(() => {
-        // Look again: a bookmark, a change or a deletion since the picture was chosen leaves it as it is.
+
+      const decision = this.db.transaction((): OneOutcome => {
+        // Look at everything once more right before the picture is taken over: conditions, source file, new file.
+        const live = this.gate(now, options, currentDays);
+        if ("stopped" in live) return { outcome: "stopped", skipped: live.stopped };
+        if (!(candidate.happened < live.cutoff)) return { outcome: "kept" };
+        if (!this.sourceUnchanged(source)) return { outcome: "kept" };
+        if (linked && !this.publishedUnchanged(target, linked, uploads)) return { outcome: "kept" };
+
         const still = this.db.sqlite.prepare(`
-          SELECT a.relative_path AS relativePath FROM attachments a JOIN records r ON r.id = a.record_id
+          SELECT a.relative_path AS relativePath, a.size_bytes AS sizeBytes FROM attachments a JOIN records r ON r.id = a.record_id
           WHERE a.id = ? AND r.type = 'capture' AND r.status IN ('inbox', 'archived') AND a.kind = 'image'
             AND NOT EXISTS (SELECT 1 FROM bookmarks b WHERE b.record_id = r.id)
             AND NOT EXISTS (SELECT 1 FROM picture_compaction p WHERE p.attachment_id = a.id)
             AND ${HAPPENED_MS} < ?
-        `).get(candidate.id, cutoff) as { relativePath: string } | undefined;
-        if (!still || still.relativePath !== candidate.relativePath) return;
-        const { changes } = this.db.sqlite.prepare("UPDATE attachments SET relative_path = ?, size_bytes = ? WHERE id = ? AND relative_path = ?")
-          .run(newRelative, after.size, candidate.id, candidate.relativePath);
-        if (changes !== 1) return;
+        `).get(candidate.id, live.cutoff) as { relativePath: string; sizeBytes: number } | undefined;
+        if (!still || still.relativePath !== candidate.relativePath || still.sizeBytes !== candidate.sizeBytes) return { outcome: "kept" };
+
+        if (!smaller) {
+          // Not smaller: keep the original picture, and remember the picture so the night does not try it again.
+          this.remember(candidate.id, new Date(now), Number(source.info.size), Number(source.info.size), before, before);
+          return { outcome: "unchanged" };
+        }
+        const { changes } = this.db.sqlite.prepare(
+          "UPDATE attachments SET relative_path = ?, size_bytes = ? WHERE id = ? AND relative_path = ? AND size_bytes = ?",
+        ).run(newRelative, Number(made.size), candidate.id, candidate.relativePath, candidate.sizeBytes);
+        if (changes !== 1) return { outcome: "kept" };
         // The old file goes only after the database knows the new one. Noted in the same step, so a stop now
         // still removes it later and never loses the picture.
         this.db.sqlite.prepare("INSERT OR IGNORE INTO deleted_files VALUES (?)").run(candidate.relativePath);
-        this.remember(candidate.id, now, info.size, after.size, before, size);
-        switched = true;
+        this.remember(candidate.id, new Date(now), Number(source.info.size), Number(made.size), before, size);
+        return { outcome: "compressed", saved: Number(source.info.size - made.size) };
       });
-      if (!switched) return { outcome: "kept" };
-      created = false;
-      return { outcome: "compressed", saved: info.size - after.size };
+      if (decision.outcome === "compressed" || decision.outcome === "unchanged") done = true;
+      return decision;
     } catch {
       return { outcome: "failed" };
     } finally {
-      // A new file that the database does not point at is not kept.
-      if (created) rmSync(target, { force: true });
+      let clean = true;
+      // This run made the temporary folder without `recursive`, so it never was someone else's.
+      if (tempMine) {
+        try {
+          rmSync(tempDir, { recursive: true, force: true });
+        } catch {
+          clean = false;
+        }
+      }
+      // A final file that the database does not point at is removed again, but only while it is still the very file made here.
+      if (linked && !done) {
+        try {
+          const current = lstatSync(target, { bigint: true, throwIfNoEntry: false });
+          if (current) {
+            if (!current.isSymbolicLink() && current.isFile() && current.dev === linked.dev && current.ino === linked.ino) rmSync(target, { force: true });
+            else clean = false;
+          }
+        } catch {
+          clean = false;
+        }
+      }
+      // The note goes only once this run's leftovers are gone. After a commit the attachment points at the new file,
+      // so a later run keeps that and removes only what this run could not clean up.
+      if (journaled && clean) {
+        try {
+          this.db.sqlite.prepare("DELETE FROM picture_compaction_pending WHERE output_path = ? AND run_id = ?").run(newRelative, runId);
+        } catch {
+          // The note stays, and the next run removes what is left.
+        }
+      }
     }
   }
 }
