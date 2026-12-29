@@ -19,6 +19,8 @@ export const RUN_TEXTS = [
   "Kept {count} that are bookmarked or in use.",
   "Stopped, because you chose to keep them all.",
   "{count} of their files could not be removed yet.",
+  "Removed the sound of {count} meetings older than {days} days.",
+  "Kept the sound of {count} that are bookmarked or have no transcript.",
   "Removed {count} records from the trash.",
   "Skipped. The connected memory is maintained outside Solum.",
   "{pages} memory pages and {proposals} pending proposals.",

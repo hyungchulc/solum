@@ -466,6 +466,8 @@ export interface SolumSettings {
   advanced: {
     /** Captures older than this are removed every night. 0 keeps them all. */
     dataRetentionDays: number;
+    /** The sound of meetings older than this is removed every night, and their text stays. 0 keeps it all. */
+    soundRetentionDays: number;
     /** Records that have been in the trash for longer are removed for good every night. 0 keeps them all. */
     trashRetentionDays: number;
     /** Where backups go. Empty until the user has chosen a folder. */

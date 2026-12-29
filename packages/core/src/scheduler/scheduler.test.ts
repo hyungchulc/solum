@@ -245,6 +245,20 @@ describe("old captures", () => {
   });
 });
 
+describe("the sound of old meetings", () => {
+  it("is removed by the nightly run only when the user has set how long to keep it", async () => {
+    db.createRecord({ id: "m", type: "event", title: "m", body: "## Transcript\n\n- Ana: Hello\n", startAt: "2001-01-01T00:00:00Z", provenance: "user_direct", properties: { kind: "meeting" } });
+    db.addAttachment({ name: "a.wav", mimeType: "audio/wav", bytes: Buffer.alloc(50), recordId: "m" });
+    updateSettings(db, { advanced: { dataRetentionDays: 365 } });
+    expect((await engine.runJobNow("nightly_maintenance", hub)).metrics).not.toHaveProperty("soundRemoved");
+    expect(db.getRecord("m")!.attachments).toHaveLength(1);
+    updateSettings(db, { advanced: { soundRetentionDays: 30 } });
+    const { summary, metrics } = await engine.runJobNow("nightly_maintenance", hub);
+    expect([summary, metrics]).toEqual([expect.stringContaining("Removed the sound of 1 meetings older than 30 days."), expect.objectContaining({ soundRemoved: 1, soundBytes: 50, soundKept: 0 })]);
+    expect(db.getRecord("m")!.attachments).toEqual([]);
+  });
+});
+
 describe("the trash", () => {
   it("is emptied by the nightly run only of what has been there for longer than the user has set", async () => {
     const trash = new RecordTrash(db);

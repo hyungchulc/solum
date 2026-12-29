@@ -15,6 +15,7 @@ export * from "./captions/captions.js";
 export * from "./captions/translate.js";
 export * from "./captions/withheld.js";
 export * from "./meetings/recordings.js";
+export * from "./meetings/soundStorage.js";
 export * from "./meetings/summary.js";
 export * from "./meetings/transcript.js";
 export * from "./timeline/captureWindow.js";
