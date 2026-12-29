@@ -4,13 +4,13 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { Credentials, systemVault } from "./credentials.js";
 import { KeychainVault, keychainAccount } from "./keychain.js";
-import { SecretServiceVault, secretServiceAvailable, type SecretToolRun } from "./secretService.js";
+import { SecretServiceVault, hasKeyringIndex, secretServiceAvailable, type SecretToolRun } from "./secretService.js";
 
 const SERVICE = "com.solum.credentials";
 
 function fakeSecretTool() {
   const items = new Map<string, string>(), calls: { args: string[]; input?: string }[] = [];
-  let failLookup = false, failStore = false, failClear = false, ignoreStore = false, locked = false, missingClearFails = false;
+  let failLookup = false, failStore = false, failClear = false, failSearch = false, ignoreStore = false, locked = false, missingClearFails = false;
   const run: SecretToolRun = (args, input) => {
     calls.push({ args: [...args], ...(input !== undefined && { input }) });
     const accountAt = args.indexOf("account"), serviceAt = args.indexOf("service");
@@ -19,7 +19,21 @@ function fakeSecretTool() {
     if (args[0] === "lookup") {
       if (failLookup) return { status: 1, stdout: "", stderr: "secret-tool: The name org.freedesktop.secrets was not provided" };
       const value = items.get(account);
+      // A locked keyring cannot hand out the secret, and secret-tool reports that exactly like a missing item.
+      if (locked && value !== undefined) return { status: 1, stdout: "", stderr: "" };
       return value === undefined ? { status: 1, stdout: "", stderr: "" } : { status: 0, stdout: value, stderr: "" };
+    }
+    if (args[0] === "search") {
+      if (!args.includes("--all")) return { status: 1, stdout: "", stderr: "missing --all" };
+      if (failSearch) return { status: 1, stdout: "", stderr: "secret-tool: The name org.freedesktop.secrets was not provided" };
+      const value = items.get(account);
+      if (value === undefined) return { status: 0, stdout: "", stderr: "" };
+      // Like secret-tool: a locked item is listed, without its secret, with a message on stderr.
+      return {
+        status: 0,
+        stdout: `[no path]\nlabel = Solum credentials\n${locked ? "" : `secret = ${value}\n`}created = 2026-01-01 00:00:00\n`,
+        stderr: locked ? "secret-tool: cannot retrieve the secret of a locked item" : "",
+      };
     }
     if (args[0] === "store") {
       if (!args[1]?.startsWith("--label=Solum ")) return { status: 1, stdout: "", stderr: "missing label" };
@@ -41,6 +55,7 @@ function fakeSecretTool() {
   return {
     items, calls, run,
     setFailLookup: (value: boolean) => { failLookup = value; },
+    setFailSearch: (value: boolean) => { failSearch = value; },
     setFailStore: (value: boolean) => { failStore = value; },
     setFailClear: (value: boolean) => { failClear = value; },
     setIgnoreStore: (value: boolean) => { ignoreStore = value; },
@@ -89,11 +104,14 @@ describe("Linux Secret Service vault", () => {
     expect(text).not.toContain("secret 🔐");
     // Values that are not printable ASCII travel only on stdin, as base64.
     for (const store of stores.filter(({ input }) => input?.startsWith("v2:"))) expect(store.input).toMatch(/^v2:[A-Za-z0-9+/]+=*$/);
-    // Deletion confirms with a lookup; nothing ever lists the whole keyring.
     expect(fake.calls.filter(({ args }) => args[0] === "clear")).toHaveLength(5);
-    // One lookup confirms each save, one serves each read, and one confirms each delete.
-    expect(fake.calls.filter(({ args }) => args[0] === "lookup")).toHaveLength(20);
-    expect(fake.calls.some(({ args }) => args[0] === "search" || args[0] === "dump")).toBe(false);
+    // One lookup confirms each save, one serves each read, and a quiet-absent lookup (after delete) is checked once.
+    expect(fake.calls.filter(({ args }) => args[0] === "lookup")).toHaveLength(15);
+    // A search is made only for one exact service and account (locked-or-not check): never to list a keyring.
+    const searches = fake.calls.filter(({ args }) => args[0] === "search");
+    expect(searches).toHaveLength(10);
+    for (const { args } of searches) expect(args).toEqual(["search", "--all", "service", SERVICE, "account", expect.stringMatching(/^[a-z0-9]{24}-credentials-/)]);
+    expect(fake.calls.some(({ args }) => args[0] === "dump")).toBe(false);
   });
 
   it("keeps workspaces and folders apart, validates names, and refuses oversized values first", () => {
@@ -177,16 +195,26 @@ describe("Linux Secret Service vault", () => {
     expect(() => vault.set("ignored", "value")).toThrow(/could not be saved/);
     fake.setIgnoreStore(false);
 
-    fake.items.set(account("kept"), "v1:kept");
+    vault.set("kept", "kept-value");
     fake.setFailClear(true);
     expect(() => vault.delete("kept")).toThrow(/could not be removed/);
     fake.setFailClear(false);
 
-    // A locked keyring answers clear with success but keeps the item; the lookup afterwards catches that.
+    // A locked keyring answers clear with success but keeps the item, and lookup reports it like an absent item:
+    // the search still lists it, so delete fails closed and keeps the journal, and get does not say "missing".
+    const keptAccount = account("kept");
+    expect(journal(workspace)[keptAccount]).toBeDefined();
     fake.setLocked(true);
     expect(() => vault.delete("kept")).toThrow(/could not be removed/);
+    expect(fake.items.get(keptAccount)).toBe("v1:kept-value");
+    expect(journal(workspace)[keptAccount]).toBeDefined();
+    expect(() => vault.get("kept")).toThrow(/cannot be read/);
+    // A failed search is "unknown" too: neither get nor delete guesses.
     fake.setLocked(false);
-
+    fake.setFailSearch(true);
+    expect(() => vault.get("never-there")).toThrow(/cannot be read/);
+    fake.setFailSearch(false);
+    expect(vault.get("kept")).toBe("kept-value");
     // Clearing an item that is already gone is fine whether clear reports it or not.
     fake.setMissingClearFails(true);
     expect(() => vault.delete("never-there")).not.toThrow();
@@ -228,7 +256,9 @@ describe("Linux Secret Service vault", () => {
     expect(fake.items.has(otherWorkspace)).toBe(true);
     expect(fake.items.has("other-app")).toBe(true);
     expect(Object.keys(journal(workspace)).sort()).toEqual([account("live"), account("new-orphan")].sort());
-    expect(fake.calls.some(({ args }) => args[0] === "search")).toBe(false);
+    expect(fake.calls.some(({ args }) => args[0] === "dump")).toBe(false);
+    // Searches only name the exact service and account of an item it clears, never the whole keyring.
+    for (const { args } of fake.calls.filter(({ args }) => args[0] === "search")) expect(args).toEqual(["search", "--all", "service", SERVICE, "account", expect.stringMatching(/^[a-z0-9]{24}-credentials-/)]);
   });
 
   it("keeps an item in the index when removal fails and tries again next time", () => {
@@ -333,6 +363,22 @@ describe("Credentials with the Secret Service", () => {
     expect(() => second.get("other-token")).toThrow(/could not be saved/);
     expect(readFileSync(join(other, "other-token"), "utf8")).toBe("kept-until-saved");
   });
+});
+
+it("treats any file at the keyring index path as a used index, so a non-directory marker still prevents fallback", () => {
+  dir = mkdtempSync(join(tmpdir(), "solum-keyring-"));
+  const workspace = join(dir, "workspace");
+  mkdirSync(join(workspace, ".solum-keyring"), { recursive: true });
+  // A regular file where the folder's index directory would be is not "never used the keyring".
+  writeFileSync(join(workspace, ".solum-keyring", "credentials"), "marker", "utf8");
+  expect(hasKeyringIndex(workspace, "credentials")).toBe(true);
+  expect(hasKeyringIndex(workspace, "other")).toBe(false);
+  const bin = join(dir, "bin");
+  mkdirSync(bin);
+  const path = join(bin, "secret-tool");
+  writeFileSync(path, "#!/bin/sh\necho 'secret-tool: The name org.freedesktop.secrets was not provided' >&2; exit 1\n");
+  chmodSync(path, 0o755);
+  expect(systemVault(workspace, "credentials", "linux", { PATH: bin, DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/1000/bus" })).toBeInstanceOf(SecretServiceVault);
 });
 
 describe("choosing the Secret Service on Linux", () => {

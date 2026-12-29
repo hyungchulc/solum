@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { accessSync, chmodSync, constants, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { accessSync, chmodSync, constants, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { delimiter, join } from "node:path";
 import { keychainAccount, type SecretVault } from "./keychain.js";
 
@@ -113,7 +113,10 @@ const indexDirOf = (workspaceDir: string, folder: string) => join(workspaceDir, 
  */
 export function hasKeyringIndex(workspaceDir: string, folder: string): boolean {
   try {
-    return statSync(indexDirOf(workspaceDir, folder)).isDirectory();
+    // Anything at that path (a directory, or a marker file or link someone left) says this workspace used the keyring:
+    // only when nothing is there at all may it start on plain files.
+    lstatSync(indexDirOf(workspaceDir, folder));
+    return true;
   } catch (error) {
     // An index that cannot be looked at is no reason to fall back to plain files either.
     return (error as NodeJS.ErrnoException).code !== "ENOENT";
@@ -232,12 +235,30 @@ export class SecretServiceVault implements SecretVault {
     return entries;
   }
 
+  /**
+   * How many keyring items match this exact service and account. `secret-tool search --all` lists matching items
+   * whether their keyring is locked or not (a locked item is listed without its secret), unlike `lookup`, which
+   * reports a locked item exactly like a missing one. A search that fails says nothing either way (`unknown`).
+   */
+  private searchItems(account: string): number {
+    const result = this.run(["search", "--all", "service", SERVICE, "account", account]);
+    if (result.status !== 0) throw new Error("The keyring could not be searched.");
+    return result.stdout.split("\n").filter((line) => line.startsWith("[")).length;
+  }
+
   get(name: string): string | undefined {
     const account = this.account(name);
     this.readEntry(account);
     const result = this.run(["lookup", "service", SERVICE, "account", account]);
-    // `secret-tool lookup` exits 1 with nothing on stderr when no item matched; a message means the keyring failed.
-    if (result.status === 1 && result.stderr.trim() === "") return undefined;
+    // `secret-tool lookup` exits 1 with nothing on stderr when no item matched, and also when the item is in a locked
+    // keyring that could not be unlocked. Only a search finding no item proves it is absent; a locked item (found but
+    // unreadable) or a search that fails is an error, never "no password".
+    if (result.status === 1 && result.stderr.trim() === "") {
+      let found: number;
+      try { found = this.searchItems(account); } catch { throw readError(); }
+      if (found > 0) throw readError();
+      return undefined;
+    }
     if (result.status !== 0) throw readError();
     return decodeSecret(result.stdout);
   }
@@ -263,8 +284,11 @@ export class SecretServiceVault implements SecretVault {
     const result = this.run(["clear", "service", SERVICE, "account", account]);
     // `clear` exits 1 with nothing on stderr when nothing matched, which is already the state we want.
     if (!(result.status === 0 || (result.status === 1 && result.stderr.trim() === ""))) throw removeError();
-    const check = this.run(["lookup", "service", SERVICE, "account", account]);
-    if (!(check.status === 1 && check.stderr.trim() === "")) throw removeError();
+    // `clear` skips items of a locked keyring and still succeeds, and `lookup` cannot tell a locked item from an
+    // absent one. A search lists exact-attribute matches including locked items: only none found proves it is gone.
+    let left: number;
+    try { left = this.searchItems(account); } catch { throw removeError(); }
+    if (left > 0) throw removeError();
   }
 
   delete(name: string): void {
