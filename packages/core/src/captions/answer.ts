@@ -79,7 +79,7 @@ export async function answerTurn(
   // The web first says what it needs from this computer: only what was said.
   const [known, findings] = await Promise.all([
     records ? fromWorkspace(db, kept.join(" "), memory) : { sources: [], texts: [], leftOut: 0 },
-    web ? searchWeb(db, { text: `${LOOK_UP}\n\n${said}`, about: [{ kind: "said", count: kept.length }], modelId, onDevice }, { ...options, check }) : undefined,
+    web ? searchWeb(db, { text: `${LOOK_UP}\n\n${said}`, about: [{ kind: "said", count: kept.length }], modelId, onDevice }, { ...options, check: () => check() }) : undefined,
   ]);
   // Nothing else to weigh it against, so a second request would only take time.
   const alone = !!findings?.answer && !known.sources.length && !answered;

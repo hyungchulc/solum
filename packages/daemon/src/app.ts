@@ -8,13 +8,13 @@ import {
   Extensions, EXTENSION_TARGETS, OFFICIAL_PLACES, ServerSources, SourceError, type CliPlace,
   applyRestore, assertNoExchange, cancelRestore, clearBackupLeftovers, CONNECTED_DIRS_KEY, createBackup, encryptBackups, encryptionId, listBackups, PLUGIN_DIRS_KEY, clearStaging, prepareRestore, restoreStatus, stopEncryptingBackups, verifyBackup,
   FOREST_CHOICES, superseded, AgentInbox, checkTunnels, INBOX_KINDS, publicAddress, ForestAgent, ForestError, McpError, McpServers, MCP_TOOL_MODES, ToolRun, type AssistantReply, type ToolStep, answerChat, answerChatFromWeb, answerFromRecords, CAPTION_LIMITS, CONTEXT_LINES, assertExecutionAllowed, AUTO_MODEL, budgetStatus, CaptureStorage, ChannelError, ChannelRuntime, checkMcpServer,
-  checkSignIn, Conversations,
+  ChatQueue, checkSignIn, chosenNow, Conversations,
   agentEndpoint, BRIDGE_PORT, bridgeCommand, detectAvailableModels, embedOnDevice, evaluateExecutionGate, generateGrokBotMcpConfig, getDefaultAgentServices,
   getDefaultChannelAdapters, getSettings, Harness, inEnglish, isDashboardRequest, LimitLog, isDay, isPluginKind, LANGUAGES, LOCAL_MODEL, mediaType, MemoryHub, migrateRepriseExport, MODEL_TASKS,
   ModelError, REPORT_PARTS, moveOldSettings, Notices, OneDb, readManifest, reasonOf, Recordings, RecordSearch, RecordTrash, RepriseCaptureController, resetSettings,
   resolveModels, SavedViews,
   summarizeMeeting, transcriptOf, SchedulerEngine, setPartOf, SETTINGS_SECTIONS, settingsToExclusionRules, stepCatalog, pageHash, StaleBackupError, StaleImportError, StalePageError, StaleRecordError, answerTurn, saidForTools, SENT_USES, SentLog, translateCaptions, TRUSTED_PROVENANCE_TAGS, UNTRUSTED_PROVENANCE_TAGS, workspaceKey,
-  textOf, updateSettings, UsageLog, validateSettingsPatch, VectorIndex, withText, type AnswerMessage, type AttachmentMeta, type ChatRequest, type EarlierMessage, type ExclusionRules, type Language, type SentFilter,
+  textOf, updateSettings, UsageLog, validateSettingsPatch, VectorIndex, withText, type AnswerMessage, type AttachmentMeta, type QueueCheck, type ChatRequest, type EarlierMessage, type ExclusionRules, type Language, type SentFilter,
   type ExecutionGateRequest,
   type McpGrants, type MemorySystemKind, type ModelProviderInfo, type ProtectedActionType, type ReportPart, type SettingsPatch, type SolumSettings, type SolumText,
   type UpdateRecordInput,
@@ -24,6 +24,7 @@ import { diagnose } from "./doctor.js";
 import { applyExtension, chooseClis, requestOf, resolveServer, searchServers, takeServer, wordsFor } from "./extensions.js";
 import { problemReport } from "./problemReport.js";
 import { HttpError, refuse } from "./refuse.js";
+import { answerHere, queueBehind, sendQueued, unreachedChat, writtenFor } from "./offline.js";
 import { InboxServer } from "./inboxServer.js";
 import { RepriseImport, type Migrate } from "./repriseImport.js";
 import { ModelDownloads } from "./modelDownloads.js";
@@ -54,6 +55,8 @@ export interface SolumContext {
   mcpServers: McpServers;
   /** Questions that wait until the user has decided about a call of a tool, by the id of the call. */
   toolRuns: Map<string, WaitingChat>;
+  /** Chat messages that wait until the service of their model can be reached. */
+  chatQueue: ChatQueue;
   /** Solum as an agent of a Memory Forest, if the user has set that up. */
   forest: ForestAgent;
   /** What the user has installed for all CLIs at once. */
@@ -166,7 +169,7 @@ export async function createSolumContext(
     const ctx: SolumContext = {
       extensions: new Extensions(db, cliPlace, () => ctx.mcpServers),
       serverSources: new ServerSources({ registry: process.env.SOLUM_MCP_REGISTRY || OFFICIAL_PLACES.registry, npm: process.env.SOLUM_NPM_REGISTRY || OFFICIAL_PLACES.npm }),
-      workspaceDir, workspaceKey: workspaceKey(db), db, memoryHub, vectors, scheduler, repriseCapture, repriseImport: new RepriseImport(db), modelDownloads: new ModelDownloads(db), channels, mcpServers: new McpServers(db), toolRuns: new Map(), forest, inbox, inboxServer: new InboxServer(inbox, () => ctx.port, () => getSettings(db).connections.mcpServerEnabled), port, mcpEndpointUrl: endpointUrl(port), followSettings,
+      workspaceDir, workspaceKey: workspaceKey(db), db, memoryHub, vectors, scheduler, repriseCapture, repriseImport: new RepriseImport(db), modelDownloads: new ModelDownloads(db), channels, mcpServers: new McpServers(db), toolRuns: new Map(), chatQueue: new ChatQueue(db, (queued, options) => sendQueued(chatPartsOf(ctx), queued, options)), forest, inbox, inboxServer: new InboxServer(inbox, () => ctx.port, () => getSettings(db).connections.mcpServerEnabled), port, mcpEndpointUrl: endpointUrl(port), followSettings,
     };
     // What came in last may have been left when solumd stopped.
     if (options.finishRestore) { forest.start(); bringToForest(ctx); ctx.modelDownloads.recall(); }
@@ -248,6 +251,8 @@ interface RouteCall {
   signal: AbortSignal;
   /** The request has the header of `startsPrograms`. */
   asked: boolean;
+  /** What the user had said about waiting when the request came in, before anything was waited for. */
+  waiting: string;
 }
 
 type Handler = (call: RouteCall) => unknown;
@@ -689,7 +694,7 @@ async function attachmentSnippets(ctx: SolumContext, items: AttachmentMeta[]): P
   }));
 }
 
-interface Question {
+export interface Question {
   message: string;
   /** What was said in the same chat before. */
   history?: EarlierMessage[];
@@ -703,18 +708,19 @@ interface Question {
   answered?: string[];
   usedFor?: "chat" | "channel";
   files?: Pick<AttachmentMeta, "name">[];
+  /** Why this model is asked, when the user did not pick it for this moment. */
+  because?: string;
 }
 
 /** The default can have changed since the user allowed a model to search or to use tools. */
 function chosenModel(ctx: SolumContext, modelId: string | undefined, ...allowed: (string | undefined)[]): string {
-  const { routingMode, defaultProvider } = getSettings(ctx.db).models;
-  const chosen = modelId || (routingMode === "auto" ? AUTO_MODEL : defaultProvider);
+  const chosen = chosenNow(ctx.db, modelId);
   if (allowed.some((id) => id && id !== chosen)) throw refuse(409, "Another model would do this now than the one you allowed it for, so nothing was sent. Check the model and try again.");
   return chosen;
 }
 
-/** Answers with what the workspace knows. Changes nothing in it. */
-async function answerQuestion(ctx: SolumContext, { message, history, attached = [], files = [], modelId, onDevice, web, findings, answered = [], usedFor }: Question, signal: AbortSignal) {
+/** Answers with what the workspace knows. Changes nothing in it. `check` gets every text of the user that goes along, right before that. */
+async function answerQuestion(ctx: SolumContext, { message, history, attached = [], files = [], modelId, onDevice, web, findings, answered = [], usedFor, because }: Question, signal: AbortSignal, check?: QueueCheck) {
   const chosen = chosenModel(ctx, modelId, web);
   const hits = await ctx.memoryHub.search(message, { limit: 5 });
   const contextSnippets = [...attached, ...hits.map((hit) => hit.excerpt).filter(Boolean)];
@@ -722,17 +728,19 @@ async function answerQuestion(ctx: SolumContext, { message, history, attached = 
     total: ctx.db.countRecords(), tasks: ctx.db.countRecords({ type: "task" }), projects: ctx.db.countRecords({ type: "project" }), events: ctx.db.countRecords({ type: "event" }),
   };
   const answer: Awaited<ReturnType<typeof answerChatFromWeb>> = await (web ? answerChatFromWeb : answerChat)(ctx.db, {
-    onDevice, message, history, contextSnippets, recordStats, findings, usedFor,
+    onDevice, message, history, contextSnippets, recordStats, findings, usedFor, because,
     about: [
       { kind: "files", names: files.map(({ name }) => name) }, { kind: "memory", names: hits.filter(({ excerpt }) => excerpt).map(({ title }) => title) },
       ...(findings ? [{ kind: "tool_answers" as const, names: answered }] : []),
     ],
     modelId: chosen,
-  }, { signal });
+  }, { signal, ...(check && { check: (to) => check([message, ...(history ?? []).map(({ text }) => text), ...contextSnippets], to) }) });
   return { ...answer, contextSnippets, recordStats };
 }
 
-interface ChatQuestion extends Question {
+export interface ChatQuestion extends Question {
+  /** Who that is when the question comes in, also when the user picked nobody. */
+  chosen: string;
   conversationId?: string;
   files: AttachmentMeta[];
   onDevice: boolean;
@@ -752,21 +760,43 @@ function allowedTools({ mcpServers: servers }: SolumContext, body: Input, use: k
   return servers;
 }
 
-async function chat({ ctx, body, signal }: RouteCall) {
+async function chat({ ctx, body, signal, waiting }: RouteCall) {
   const conversationId = optString(body, "conversationId"), onDevice = optBoolean(body, "onDevice") ?? false, tools = optString(body, "tools");
   const conversations = new Conversations(ctx.db);
   if (conversationId !== undefined) found(conversations.get(conversationId), "Chat");
   const files = attachmentsOf(ctx, optStrings(body, "attachmentIds") ?? []);
+  const modelId = optString(body, "modelId") || undefined;
   const question: ChatQuestion = {
-    message: reqString(body, "message"), modelId: optString(body, "modelId") || undefined, onDevice, web: optString(body, "web"), conversationId, files,
+    message: reqString(body, "message"), modelId, chosen: chosenNow(ctx.db, modelId), onDevice, web: optString(body, "web"), conversationId, files,
     history: conversationId === undefined ? [] : conversations.history(conversationId, onDevice),
     attached: await attachmentSnippets(ctx, files),
   };
+  const written = await writtenFor(ctx, question, waiting), behind = await queueBehind(ctx, question, written, tools);
+  if (behind) return behind;
+  try {
+    return await answerNow(ctx, question, tools, body, signal);
+  } catch (error) {
+    return await unreachedChat(chatPartsOf(ctx), question, written, tools, error, signal);
+  }
+}
+
+/** What sending later and asking another model need of this file. */
+const chatPartsOf = (ctx: SolumContext) => ({
+  ctx, answer: (question: Question, signal: AbortSignal, check?: QueueCheck) => answerQuestion(ctx, question, signal, check),
+  finish: (question: ChatQuestion, answer: Parameters<typeof finishChat>[2], take?: () => boolean) => finishChat(ctx, question, answer, [], take),
+  files: async (ids: string[]) => { const files = attachmentsOf(ctx, ids); return { files, attached: await attachmentSnippets(ctx, files) }; },
+});
+export type ChatParts = ReturnType<typeof chatPartsOf>;
+
+async function answerNow(ctx: SolumContext, question: ChatQuestion, tools: string | undefined, body: Input, signal: AbortSignal) {
   if (!tools || isDashboardRequest(question.message)) return finishChat(ctx, question, await answerQuestion(ctx, question, signal));
-  const { message, history } = question, modelId = chosenModel(ctx, question.modelId, tools, question.web);
+  const { message, history, onDevice } = question, modelId = chosenModel(ctx, question.modelId, tools, question.web);
   const run = new ToolRun(ctx.db, allowedTools(ctx, body, "chat"), { message, history, modelId, onDevice }, (target) => authorizeUserAction(ctx, "agent_service_call", target));
   const finish: WaitingChat["finish"] = async (run, signal) => {
-    const reply = await run.answer((findings) => answerQuestion(ctx, { ...question, findings, answered: run.answered() }, signal), signal);
+    const reply = await run.answer((findings) => {
+      const told = { ...question, findings, answered: run.answered() };
+      return answerQuestion(ctx, told, signal).catch((error: unknown) => answerHere(chatPartsOf(ctx), told, false, error, signal));
+    }, signal);
     return finishChat(ctx, question, { contextSnippets: [], ...reply }, run.steps);
   };
   return goOn(ctx, { run, finish }, undefined, signal);
@@ -825,11 +855,14 @@ function dropCall({ ctx, params }: RouteCall) {
   return { dropped: !!chat };
 }
 
-function finishChat(ctx: SolumContext, { message, modelId, onDevice, conversationId, files }: ChatQuestion, answer: Partial<Awaited<ReturnType<typeof answerQuestion>>> & AssistantReply & { contextSnippets: string[] }, steps: ToolStep[] = []) {
+function finishChat(ctx: SolumContext, { message, modelId, onDevice, conversationId, files }: ChatQuestion, answer: Partial<Awaited<ReturnType<typeof answerQuestion>>> & AssistantReply & { contextSnippets: string[] }, steps: ToolStep[] = [], take?: () => boolean) {
   const { reply, modelUsed, usage, routing, rules, web, generatedDashboard, contextSnippets } = answer, tools = steps.length ? steps : undefined;
   const conversation = new Conversations(ctx.db).add(conversationId, {
     message, reply, modelId, modelUsed, routing, rules, web, tools, onDevice, context: contextSnippets, files: files.map(({ id, name }) => ({ id, name })),
-  });
+  }, take);
+  if (conversation && !take) ctx.chatQueue.chatChanged(conversation.id, onDevice ? undefined : { modelId });
+  // An answer from a service is the best sign of a connection.
+  if (!onDevice && modelUsed !== LOCAL_MODEL && !modelUsed.startsWith("ollama/")) ctx.chatQueue.hint();
   if (!conversation) throw refuse(409, "This chat was deleted while Solum was answering.");
   bringToForest(ctx);
   if (!generatedDashboard) return { reply, modelUsed, usage, routing, rules, web, tools, contextSnippets, conversation };
@@ -877,6 +910,7 @@ async function changeSettings({ ctx, body }: RouteCall) {
   forgetVectors(ctx, settings);
   // What it holds and how long is the user's to say, and that counts at once.
   new SentLog(ctx.db).tidy();
+  ctx.chatQueue.settle();
   await ctx.followSettings();
   return { settings };
 }
@@ -890,6 +924,7 @@ async function restoreSettings({ ctx, body }: RouteCall) {
   const settings = resetSettings(ctx.db, optEnum(body, "section", SETTINGS_SECTIONS));
   forgetVectors(ctx, settings);
   new SentLog(ctx.db).tidy();
+  ctx.chatQueue.settle();
   await ctx.followSettings();
   return { settings };
 }
@@ -1523,10 +1558,20 @@ const ROUTES: Route[] = [
   route("POST", "/api/chat", chat),
   route("POST", "/api/chat/calls/:id", decideCall),
   route("DELETE", "/api/chat/calls/:id", dropCall),
+  route("DELETE", "/api/chat/queue/:id", ({ ctx, params }) => {
+    const taken = ctx.chatQueue.take(rowId(params[0], "The id"));
+    if (!taken) throw refuse(404, "This message does not wait any more.");
+    const files = taken.files.map(({ id }) => id);
+    return { ...taken, files: ctx.db.listAttachments().filter(({ id }) => files.includes(id)) };
+  }),
+  // The user has switched the chat to this computer.
+  route("POST", "/api/conversations/:id/hold", ({ ctx, params }) => { ctx.chatQueue.chatChanged(params[0]!); return { queue: ctx.chatQueue.of(params[0]!) }; }),
+  // The window sees a connection again. That is a hint and no proof.
+  route("POST", "/api/online", ({ ctx }) => { ctx.chatQueue.hint(); ctx.channels.hint(); return {}; }),
   route("GET", "/api/conversations", ({ ctx, query }) => ({ conversations: new Conversations(ctx.db).list(optString(query, "q")) })),
   route("GET", "/api/conversations/:id", ({ ctx, params }) => {
     const conversations = new Conversations(ctx.db);
-    return { conversation: found(conversations.get(params[0]!), "Chat"), turns: conversations.turns(params[0]!) };
+    return { conversation: found(conversations.get(params[0]!), "Chat"), turns: conversations.turns(params[0]!), queue: ctx.chatQueue.of(params[0]!) };
   }),
   route("PATCH", "/api/conversations/:id", ({ ctx, params, body }) => {
     const forest = optBoolean(body, "forest");
@@ -1780,6 +1825,7 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, ctx: 
     throw refuse(409, "Solum has another workspace open now, or a backup was restored in this one. Nothing was done. Refresh to see it.");
   }
 
+  const waiting = ctx.chatQueue.consent();
   let params: string[];
   try {
     params = match.pattern.exec(url.pathname)!.slice(1).map(decodeURIComponent);
@@ -1802,7 +1848,7 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, ctx: 
   const gone = new AbortController();
   res.on("close", () => gone.abort());
   await ctx.followSettings();
-  await send(res, 200, await match.handler({ ctx, params, query, body, signal: gone.signal, asked: req.headers["x-solum-request"] === "1" }));
+  await send(res, 200, await match.handler({ ctx, params, query, body, signal: gone.signal, asked: req.headers["x-solum-request"] === "1", waiting }));
 }
 
 export function createSolumServer(ctx: SolumContext, server = http.createServer()): http.Server {

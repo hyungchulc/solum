@@ -25,6 +25,8 @@ export const DEFAULT_SOLUM_SETTINGS: SolumSettings = {
     providerPriority: ["codex", "claude", "grok", "agy", "cursor-agent", "ollama"],
     taskOverrides: { chat: "", coding: "", analysis: "", quick_lookup: "", local_private: "" },
     monthlyBudgetUsd: 0, autoFallbackOnRateLimit: true, tokenLimits: {}, limitWarnings: true, limitWarningPct: 80,
+    // Nothing goes to another model or out at another time before the user says so.
+    whenOffline: "tell",
   },
   memory: {
     activeSystem: "memory-forest", autoIndexCaptures: true, defaultSearchLimit: 20, timelineWindowDays: 30,
@@ -75,6 +77,7 @@ const CHOICES: Record<string, readonly string[]> = {
   "memory.retrievalMode": ["hybrid", "keyword", "vector", "hierarchy"],
   "models.openaiAuthMode": ["codex-cli", "chatgpt-oauth"],
   "models.reasoningEffort": ["auto", "low", "medium", "high"],
+  "models.whenOffline": ["tell", "wait", "local"],
   "privacy.gateStrictness": ["strict", "standard"],
 };
 
