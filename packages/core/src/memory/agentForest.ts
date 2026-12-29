@@ -4,6 +4,7 @@ import { basename, join, resolve } from "node:path";
 import type {
   MemoryAdapter, MemoryAdapterStatus, MemoryLayer, MemorySearchHit, MemoryTimelineEntry,
 } from "../types.js";
+import { validatePath } from "./memoryForest.js";
 import { isDay, Newest } from "./newest.js";
 import { told } from "../texts.js";
 
@@ -73,7 +74,14 @@ export function runForest(args: string[], signal?: AbortSignal): Promise<unknown
 const dayBefore = (day: string, days: number) => new Date(Date.parse(day + "T00:00:00Z") - days * 86_400_000).toISOString().slice(0, 10);
 
 function layerOf(path: string): MemoryLayer | undefined {
-  return layers[path.split("/", 1)[0]!];
+  const folder = path.split("/", 1)[0]!;
+  // Own keys only: "constructor/x.md" or "toString/x.md" must not read as a layer.
+  return Object.hasOwn(layers, folder) ? layers[folder] : undefined;
+}
+
+/** The forest reads "page#section" itself, so only the page part is Solum's path to check. */
+function pagePathOf(path: string) {
+  return path.split("#", 1)[0]!;
 }
 
 function pageOf(path: string) {
@@ -180,10 +188,14 @@ export class AgentForestAdapter implements MemoryAdapter {
   }
 
   async read(path: string, lineStart?: number, lineEnd?: number) {
-    if (!layerOf(path)) throw new Error("Invalid memory page path");
+    // A layer at the start is not enough: "04 stm/../../x.md" would leave the forest. Validate the
+    // page on its own and check the layer on that same value; the section after "#" is the forest's.
+    const page = pagePathOf(path);
+    validatePath(page);
+    if (!layerOf(page)) throw new Error("Invalid memory page path");
     const { results } = await this.ask(["read"], path);
     // Other results are rules the forest attaches to the page.
-    const text = results.find((item) => item.path === path.split("#", 1)[0])?.sections[0]?.text;
+    const text = results.find((item) => item.path === page)?.sections[0]?.text;
     if (text === undefined) throw Object.assign(new Error("Memory Forest returned no such page"), { code: "ENOENT" });
     const lines = text.split(/\r?\n/);
     if (lines.at(-1) === "") lines.pop();
