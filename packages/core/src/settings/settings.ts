@@ -54,7 +54,6 @@ export const SETTINGS_SECTIONS = Object.keys(DEFAULT_SOLUM_SETTINGS) as Settings
 export const STAGED_SETTINGS: ReadonlySet<string> = new Set([
   "general.launchAtLogin",
   "models.openaiAuthMode",
-  "connections.tailscaleBridgeEnabled",
 ]);
 
 /** Outside agents may change how Solum looks. Everything else can affect privacy, trust or cost. */

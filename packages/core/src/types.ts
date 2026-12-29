@@ -443,7 +443,9 @@ export interface SolumSettings {
   };
   connections: {
     mcpServerEnabled: boolean; mcpHttpEnabled: boolean; repriseCaptureEnabled: boolean;
-    captureIntervalSec: number; tailscaleBridgeEnabled: boolean;
+    captureIntervalSec: number;
+    /** The address for Grok Bot is the one on a VM that a tunnel leads from. The tunnel itself is the user's. */
+    tailscaleBridgeEnabled: boolean;
   };
   scheduler: {
     /** Off pauses every job. Each one can still be run by hand. */

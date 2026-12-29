@@ -55,7 +55,7 @@ describe("server basics", () => {
     const data = await ok("GET", "/api/bootstrap");
     expect(Object.keys(data).sort()).toEqual([
       "activeMemorySystem", "agentServices", "audit", "budget", "captures", "channels", "dashboards", "databaseRights", "evaluatedDashboards",
-      "exclusionRules", "grokBotMcpConfig", "jobs", "memoryProposals", "memoryStatuses", "models", "nextRuns",
+      "exclusionRules", "grokBotBridge", "grokBotMcpConfig", "jobs", "memoryProposals", "memoryStatuses", "models", "nextRuns",
       "overlaps", "records", "repriseStatus", "runs", "savedViews", "schedulerTimeZone", "settings", "workspaceDir", "workspaceKey",
     ]);
     expect(data.records.length).toBeGreaterThan(0);
@@ -1178,7 +1178,7 @@ describe("settings", () => {
     const before = await ok("GET", "/api/settings");
     for (const [patch, reason] of [
       [{ appearance: { theme: "dark", accent: "teal" } }, "appearance.accent must be one of"],
-      [{ appearance: { theme: "dark" }, connections: { tailscaleBridgeEnabled: true } }, "connections.tailscaleBridgeEnabled cannot be changed yet"],
+      [{ appearance: { theme: "dark" }, general: { launchAtLogin: true } }, "general.launchAtLogin cannot be changed yet"],
       [{ models: { claudeAuthMode: "oauth" } }, "Unknown setting"],
     ] as const) {
       expect(await call("PATCH", "/api/settings", patch)).toMatchObject({ status: 400, data: { error: expect.stringContaining(reason) } });
@@ -1457,6 +1457,27 @@ describe("MCP", () => {
     expect((await tool("db_query", { type: "task" })).result.structuredContent.records.length).toBeGreaterThan(0);
     expect((await tool("scheduler_list")).result.structuredContent.jobs).toHaveLength(5);
     expect((await tool("scheduler_run", { jobId: "brief" })).result.structuredContent.run.status).toBe("ok");
+  });
+
+  it("gives agents the address of the bridge while the user wants that, and tells when one has come through it", async () => {
+    const shown = async () => { const { grokBotMcpConfig, grokBotBridge, agentServices } = await ok("GET", "/api/bootstrap"); return { url: grokBotMcpConfig.mcpServers.solum.url, hint: agentServices[0].configHint, ...grokBotBridge }; };
+    const here = `http://127.0.0.1:${ctx.port}/mcp`, there = "http://127.0.0.1:47822/mcp";
+    expect(await shown()).toEqual({ url: here, hint: expect.stringContaining(here), command: `ssh -N -L 127.0.0.1:47822:127.0.0.1:${ctx.port} user@solum-host` });
+    await ok("PATCH", "/api/settings", { connections: { tailscaleBridgeEnabled: true } });
+    await rpc("ping");
+    // Saved, and nothing has come through a tunnel yet.
+    expect(await shown()).toMatchObject({ url: there, hint: expect.stringContaining(there) });
+    expect(await shown()).not.toHaveProperty("seenAt");
+    // The tunnel ends here as it is, so the address is still the one on the VM.
+    const answer = await new Promise<string>((resolve, reject) => {
+      const request = http.request({ host: "127.0.0.1", port: ctx.port, path: "/mcp", method: "POST", headers: { Host: "127.0.0.1:47822", "Content-Type": "application/json" } }, (res) => {
+        let text = "";
+        res.on("data", (chunk) => (text += chunk)).on("end", () => resolve(text));
+      });
+      request.on("error", reject).end(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "ping" }));
+    });
+    expect(JSON.parse(answer)).toEqual({ jsonrpc: "2.0", id: 1, result: {} });
+    expect(Date.now() - Date.parse((await shown()).seenAt)).toBeLessThan(5000);
   });
 
   it("lets agents in only while the user allows it", async () => {

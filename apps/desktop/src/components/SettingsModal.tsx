@@ -263,7 +263,7 @@ export function SettingsModal({ data, initialTab = 'general', close, onSettings,
         <Group title={t('Services')}>
           {field('connections','mcpServerEnabled','MCP server enabled',undefined,'Off shuts out every agent from its next request on.')}{field('connections','mcpHttpEnabled','HTTP MCP transport enabled')}
           {field('connections','repriseCaptureEnabled','Reprise capture enabled',undefined,'Native capture is staged; nothing is recorded in this build.')}
-          {field('connections','captureIntervalSec','Capture interval (sec)')}{field('connections','tailscaleBridgeEnabled','Tailscale VM bridge')}
+          {field('connections','captureIntervalSec','Capture interval (sec)')}
         </Group>
       </>
       case 'scheduler': return <Group title={t('Automation policy')} hint={t('Each job has its own switch in the Scheduler view.')}>

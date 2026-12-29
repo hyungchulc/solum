@@ -173,7 +173,6 @@ export const en = {
   "HTTP MCP transport enabled": "HTTP MCP transport enabled",
   "Reprise capture enabled": "Reprise capture enabled",
   "Capture interval (sec)": "Capture interval (sec)",
-  "Tailscale VM bridge": "Tailscale VM bridge",
   "Unified scheduler enabled": "Unified scheduler enabled",
   "Execution Gate strictness": "Execution Gate strictness",
   "Strict": "Strict",
@@ -1556,5 +1555,7 @@ export const en = {
   "{count} older pictures are in movies that Reprise has made to save room. Solum cannot bring them yet, so only their text came. Keep Reprise’s folder until it can.": "{count} older pictures are in movies that Reprise has made to save room. Solum cannot bring them yet, so only their text came. Keep Reprise’s folder until it can.",
   "This is not a picture or a recording that Solum knows.": "This is not a picture or a recording that Solum knows.",
   "Stale request: this import has ended, and another one may be running.": "Stale request: this import has ended, and another one may be running.",
+  "An agent last asked through the bridge at {time}.": "An agent last asked through the bridge at {time}.",
+  "No agent has asked through the bridge since Solum started. Solum opens no tunnel itself, and sees the bridge only when it is used.": "No agent has asked through the bridge since Solum started. Solum opens no tunnel itself, and sees the bridge only when it is used.",
 } as const
 export type MessageKey = keyof typeof en
