@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { BookOpen, Check, MessageCircle, Plug, Settings2, Trees, X } from 'lucide-react'
 import { useApi } from '../workspace'
 import { assistantIdentity } from '../../../../packages/core/src/settings/assistantIdentity'
@@ -12,17 +12,8 @@ type Notice = {key:MessageKey;params:Record<string,string|number>}
 
 type MemoryViewProps = ViewProps & {page?:{path:string;instance?:string};openSearch?:()=>void;openSettings?:()=>void}
 
-/** Scope transient approvals, errors and navigation to the exact connected memory.
- * A late completion from a previous memory must not appear after an engine switch. */
-export function MemoryView(props:MemoryViewProps) {
-  const {data}=props
-  const current=data.memoryStatuses.find(s=>s.kind===data.activeMemorySystem)
-  const scope=JSON.stringify([data.workspaceKey,data.workspaceDir,data.activeMemorySystem,current?.instance])
-  return <ActiveMemoryView key={scope} {...props}/>
-}
-
 /** `page` is one that the command palette asked for. */
-function ActiveMemoryView({data,refresh,page,openSearch,openSettings}:MemoryViewProps) {
+export function MemoryView({data,refresh,page,openSearch,openSettings}:MemoryViewProps) {
   const api = useApi()
   const {t,locale} = useI18n()
   const {activeMemorySystem:active,memoryStatuses,memoryProposals} = data
@@ -31,7 +22,14 @@ function ActiveMemoryView({data,refresh,page,openSearch,openSettings}:MemoryView
   const Icon=active==='memory-forest'?Trees:active.startsWith('custom:')?Plug:BookOpen
   const reachable=!!current&&!current.unavailableDir&&!current.problem
   const pending=memoryProposals.filter(p=>p.status==='pending'&&p.system===active)
-  const [message,setMessage]=useState<Notice>()
+  // Keep the timeline disclosure/navigation mounted across memory changes, but
+  // invalidate transient action receipts even when switching away and back.
+  const scope=JSON.stringify([data.workspaceKey,data.workspaceDir,active,current?.instance])
+  const activeScope=useRef({key:scope,token:Symbol()})
+  if(activeScope.current.key!==scope)activeScope.current={key:scope,token:Symbol()}
+  const scopeToken=activeScope.current.token
+  const [message,setMessage]=useState<{token:symbol;notice:Notice}>()
+  const [actionToken,setActionToken]=useState<symbol>()
   /** Only for the connection that it was asked for, because another one has other pages. */
   const [requested,setRequested] = useState<{instance?:string; page:{path:string}}>()
   const request = (page:{path:string;instance?:string}) => {
@@ -41,7 +39,10 @@ function ActiveMemoryView({data,refresh,page,openSearch,openSettings}:MemoryView
   // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(()=>{ if (page) request(page) },[page])
   const {busy,error,run} = useAction(refresh)
-  const act = (key:string,action:()=>Promise<Notice|void>) => run(key,async()=>{setMessage(undefined);setMessage(await action()??undefined)})
+  const act = (key:string,action:()=>Promise<Notice|void>) => run(key,async()=>{
+    const token=scopeToken;setActionToken(token);setMessage(undefined)
+    const notice=await action();if(notice&&activeScope.current.token===token)setMessage({token,notice})
+  })
 
   return <>
     <div className="page memory-view">
@@ -58,8 +59,8 @@ function ActiveMemoryView({data,refresh,page,openSearch,openSettings}:MemoryView
         {!current&&<p role="status" className="muted">{t('No registered memory systems were reported.')}</p>}
         {reachable&&!current.instance&&<p role="status" className="muted">{t('The active memory did not report a page connection.')}</p>}
         {current&&!reachable&&<p role="alert">{t('{name} is out of reach.',{name})} {current.problem??t('Its folder {folder} cannot be opened.',{folder:current.unavailableDir!})}</p>}
-      {error && <p role="alert">{error}</p>}
-      {message && <p className="text-accent" role="status">{t(message.key,message.params)}</p>}
+      {error && actionToken===scopeToken && <p role="alert">{error}</p>}
+      {message?.token===scopeToken && <p className="text-accent" role="status">{t(message.notice.key,message.notice.params)}</p>}
       {reachable && current.instance && <MemoryPages key={JSON.stringify([data.workspaceDir,current.instance])} workspace={data.workspaceDir} memory={current} requested={requested?.instance===current.instance?requested.page:undefined} refresh={refresh}/>}
       {reachable && current.instance && <MemoryTimeline memory={current} refresh={refresh} days={data.settings.memory.timelineWindowDays} openPage={path=>request({path,instance:current.instance})}/>}
       <section className="card">
