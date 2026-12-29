@@ -65,7 +65,7 @@ async function show() {
 const names = () => screen.getAllByRole('button', { name: /^Move .* with the arrow keys/ }).map(item => item.getAttribute('aria-label')!.replace(/^Move (.*) with the arrow keys.*/, '$1'))
 const card = (name: string) => screen.getByRole('switch', { name: 'Run ' + name }).closest('li')!
 const stored = async () => (await api.pipeline(NIGHTLY)).pipeline
-const DEFAULT = ['Remove old captures', 'Remove the sound of old meetings', 'Empty the old trash', 'Collect daily notes', 'Leave out repeated lines', 'Propose highlights']
+const DEFAULT = ['Remove old captures', 'Shrink old capture pictures', 'Remove the sound of old meetings', 'Empty the old trash', 'Collect daily notes', 'Leave out repeated lines', 'Propose highlights']
 const spoken = () => screen.getAllByRole('status').map(item => item.textContent).join(' ')
 
 it('shows what each step does, takes, gives and asks, before and after a run', async () => {
@@ -106,25 +106,25 @@ it('moves a step by drag and drop, by keys and by buttons, keeps the focus and s
   // A file, or anything else that is dragged over it, is no step.
   expect(at('dragOver', card('Propose highlights'), 135, { types: ['Files'] })).toBe(false)
   at('drop', card('Empty the old trash'), 135)
-  await waitFor(() => expect(names().slice(0, 3)).toEqual(['Remove the sound of old meetings', 'Empty the old trash', 'Remove old captures']))
+  await waitFor(() => expect(names().slice(0, 3)).toEqual(['Shrink old capture pictures', 'Remove the sound of old meetings', 'Empty the old trash']))
   expect(card('Empty the old trash').dataset.drop).toBeUndefined()
-  expect(spoken()).toContain('Remove old captures is now number 3 of 6.')
+  expect(spoken()).toContain('Remove old captures is now number 4 of 7.')
 
   const handle = () => screen.getByRole('button', { name: /^Move Remove old captures with/ })
   handle().focus(); fireEvent.keyDown(handle(), { key: 'ArrowUp' })
-  await waitFor(() => expect(names()[1]).toBe('Remove old captures'))
+  await waitFor(() => expect(names()[2]).toBe('Remove old captures'))
   expect(document.activeElement).toBe(handle())
   const down = () => screen.getByRole('button', { name: 'Move Remove old captures down' })
   down().focus(); fireEvent.click(down())
-  await waitFor(() => expect(names()[2]).toBe('Remove old captures'))
+  await waitFor(() => expect(names()[3]).toBe('Remove old captures'))
   expect(document.activeElement).toBe(down())
   const last = screen.getByRole('button', { name: 'Move Propose highlights down' })
   expect(last.getAttribute('aria-disabled')).toBe('true')
   fireEvent.click(last)
   await waitFor(() => expect(spoken()).toContain('Propose highlights is the last already.'))
-  expect((await stored()).steps.map(({ kind }) => kind)).toEqual(['old_sound', 'old_trash', 'old_captures', 'collect_notes', 'leave_out_repeats', 'propose_highlights'])
+  expect((await stored()).steps.map(({ kind }) => kind)).toEqual(['old_pictures', 'old_sound', 'old_trash', 'old_captures', 'collect_notes', 'leave_out_repeats', 'propose_highlights'])
   fireEvent.click(screen.getByRole('button', { name: 'Remove Empty the old trash' }))
-  await waitFor(() => expect(names()).toHaveLength(5))
+  await waitFor(() => expect(names()).toHaveLength(6))
   expect(document.activeElement).toBe(handle())
 }, 30_000)
 
@@ -142,7 +142,7 @@ it('never writes over what another window has changed, and keeps what the user i
   await show()
   const add = async (kind: string) => { fireEvent.click(screen.getByRole('button', { name: 'Add a step' })); fireEvent.click(await screen.findByRole('button', { name: 'Add ' + kind })) }
   await add('Workspace Backup')
-  await waitFor(() => expect(names()).toHaveLength(7))
+  await waitFor(() => expect(names()).toHaveLength(8))
   // Off as a job, so there is nothing to say about that. The eval is on.
   expect(within(card('Workspace Backup')).queryByText(/^The same also runs/)).toBeNull()
   await add('Memory Retrieval Eval')
@@ -164,7 +164,7 @@ it('never writes over what another window has changed, and keeps what the user i
   fireEvent.click(form.getByRole('button', { name: 'Add this step' }))
   expect((await form.findByText(/^Stale steps/)).getAttribute('role')).toBe('alert')
   expect((form.getByLabelText('Prompt') as HTMLTextAreaElement).value).toBe('One kind sentence.')
-  await waitFor(() => expect(names()[0]).toBe('Remove the sound of old meetings'))
+  await waitFor(() => expect(names()[0]).toBe('Shrink old capture pictures'))
   fireEvent.click(form.getByRole('button', { name: 'Add this step' }))
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
   expect(names().at(-1)).toBe('Kind words'); expect(names()).not.toContain('Remove old captures')
@@ -201,11 +201,11 @@ it('goes back to the default once the user has seen what goes, and lets a run be
   fireEvent.click(region.getByRole('button', { name: 'Stop' }))
   await waitFor(() => expect(within(card('Kind words')).getByText('Stopped')).toBeTruthy(), { timeout: 5000 })
   // The list of all runs is read on its own.
-  await waitFor(() => expect(data.runs[0]).toMatchObject({ status: 'stopped', steps: 4 }), { timeout: 5000 })
+  await waitFor(() => expect(data.runs[0]).toMatchObject({ status: 'stopped', steps: 5 }), { timeout: 5000 })
 
   fireEvent.click(region.getByRole('button', { name: 'Back to the default' }))
   const dialog = within(await screen.findByRole('dialog', { name: 'Back to the default' }))
-  expect(dialog.getAllByRole('listitem').map(item => item.textContent)).toEqual(['Kind wordsOne kind sentence.', 'Remove old captures', 'Remove the sound of old meetings', 'Empty the old trash', 'Propose highlights'])
+  expect(dialog.getAllByRole('listitem').map(item => item.textContent)).toEqual(['Kind wordsOne kind sentence.', 'Remove old captures', 'Shrink old capture pictures', 'Remove the sound of old meetings', 'Propose highlights'])
   expect((await stored()).isDefault).toBe(false)
   fireEvent.click(dialog.getByRole('button', { name: 'Go back to the default' }))
   await waitFor(() => expect(names()).toEqual(DEFAULT))

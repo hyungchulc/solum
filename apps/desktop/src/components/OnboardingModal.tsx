@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from 'react'
 import { ArrowRight, Check } from 'lucide-react'
 import { useApi } from '../workspace'
 import { useI18n, type MessageKey } from '../i18n'
+import { isChoosing } from '../../../../packages/core/src/settings/settings'
+import { startAuto } from '../../../../packages/core/src/settings/presets'
 import { said } from '../i18n/said'
 import { NOTE_TEXTS } from '../../../../packages/core/src/texts'
 import type { ExclusionRules } from '../../../../packages/core/src/types'
@@ -32,7 +34,7 @@ const memoryIdentity = (data: ViewProps['data'], kind: ViewProps['data']['active
 }
 
 const chosenModel = (settings: ViewProps['data']['settings']) =>
-  settings.models.routingMode === 'auto' ? 'auto' : settings.models.defaultProvider
+  isChoosing(settings.models.routingMode) ? settings.models.routingMode : settings.models.defaultProvider
 
 export function OnboardingModal({data,refresh,defaultModel,close}:ViewProps & {
   defaultModel:string; close:()=>void
@@ -97,7 +99,7 @@ export function OnboardingModal({data,refresh,defaultModel,close}:ViewProps & {
       await api.updateSettings({
         general: { onboardingCompleted: true },
         ...(privacyEdited ? { privacy: { telemetryAsked: true, telemetryShare: share } } : {}),
-        ...(modelEdited ? { models: model === 'auto' ? { routingMode: 'auto' as const } : { routingMode: 'manual' as const, defaultProvider: model } } : {}),
+        ...(modelEdited ? { models: isChoosing(model) ? { routingMode: model, ...(model !== 'quota' && startAuto(fresh.settings.models)) } : { routingMode: 'manual' as const, defaultProvider: model } } : {}),
       })
     })
     if (ok && alive.current) close()
