@@ -103,8 +103,8 @@ function hiding(place: McpPlace): <T>(value: T) => T {
 }
 
 interface Transport {
-  /** Without an id, nothing comes back. */
-  send(message: JsonObject, signal: AbortSignal): Promise<unknown>;
+  /** Without an id, nothing comes back. `extra` holds the per-call `Mcp-Param-*` headers of a modern HTTP request. */
+  send(message: JsonObject, signal: AbortSignal, extra?: Record<string, string>): Promise<unknown>;
   /** From now on, as the protocol wants it. */
   agreed(protocolVersion: string): void;
   close(): void;
@@ -243,13 +243,78 @@ function validDiscover(result: unknown): { protocolVersion: string; server: { na
   return { protocolVersion: MCP_CLIENT_MODERN_VERSION, server, capabilities: caps };
 }
 
+/** A header value as 2026-07-28 wants it: plain when it is safe ASCII, otherwise the Base64 sentinel. */
+function encodeHeaderValue(value: string): string {
+  const safe = /^[\x21-\x7e](?:[\x20-\x7e\t]*[\x21-\x7e])?$/.test(value) && !/^=\?base64\?.*\?=$/s.test(value);
+  return safe ? value : `=?base64?${Buffer.from(value, "utf8").toString("base64")}?=`;
+}
+
 /** The Mcp-Name header of a modern request, Base64 encoded when the value cannot safely be sent as plain ASCII. */
 function nameHeaderOf(message: JsonObject): Record<string, string> {
   const params = asObject(message.params);
   const value = message.method === "tools/call" || message.method === "prompts/get" ? params?.name : message.method === "resources/read" ? params?.uri : undefined;
-  if (typeof value !== "string") return {};
-  const safe = /^[\x21-\x7e](?:[\x20-\x7e\t]*[\x21-\x7e])?$/.test(value) && !/^=\?base64\?.*\?=$/s.test(value);
-  return { "Mcp-Name": safe ? value : `=?base64?${Buffer.from(value, "utf8").toString("base64")}?=` };
+  return typeof value === "string" ? { "Mcp-Name": encodeHeaderValue(value) } : {};
+}
+
+/** One parameter of a tool that a 2026-07-28 server mirrors into an `Mcp-Param-{Name}` header. */
+interface ParamHeader { name: string; path: string[]; type: "string" | "integer" | "boolean" }
+/** An HTTP field name (RFC 9110 tchar, 1*tchar). */
+const HEADER_NAME = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
+const PRIMITIVE_TYPES = new Set(["string", "integer", "boolean"]);
+
+/**
+ * The `x-mcp-header` annotations of a tool schema, when the definition follows the 2026-07-28 rules: non-empty token
+ * header names, unique without regard to case, on primitive-typed parameters (not number) reachable through a chain of
+ * `properties` keys only — never through items, composition, conditionals or a reference. `undefined` when the tool
+ * definition is invalid and must be left out of tools/list.
+ */
+function paramHeadersOf(schema: unknown): ParamHeader[] | undefined {
+  if (typeof schema !== "object" || schema === null || Array.isArray(schema)) return [];
+  const headers: ParamHeader[] = [], accepted = new Set<object>(), names = new Set<string>();
+  const walk = (node: unknown, path: string[]): boolean => {
+    if (typeof node !== "object" || node === null || Array.isArray(node)) return true;
+    const object = node as JsonObject;
+    if ("x-mcp-header" in object) {
+      const name = object["x-mcp-header"], type = object.type;
+      if (typeof name !== "string" || !HEADER_NAME.test(name) || typeof type !== "string" || !PRIMITIVE_TYPES.has(type)) return false;
+      if (!path.length || names.has(name.toLowerCase())) return false;
+      names.add(name.toLowerCase());
+      accepted.add(object);
+      headers.push({ name, path: [...path], type: type as ParamHeader["type"] });
+    }
+    const properties = object.properties;
+    if (typeof properties === "object" && properties !== null && !Array.isArray(properties)) {
+      for (const [key, child] of Object.entries(properties as JsonObject)) if (!walk(child, [...path, key])) return false;
+    }
+    return true;
+  };
+  if (!walk(schema, [])) return undefined;
+  // An annotation anywhere outside a chain of `properties` keys (items, oneOf/anyOf/allOf/not, if/then/else, $defs,
+  // a $ref target...) makes the tool definition invalid.
+  let misplaced = false;
+  const scan = (node: unknown): void => {
+    if (misplaced || typeof node !== "object" || node === null) return;
+    if (Array.isArray(node)) return void node.forEach(scan);
+    if ("x-mcp-header" in (node as JsonObject) && !accepted.has(node as object)) return void (misplaced = true);
+    for (const value of Object.values(node as JsonObject)) scan(value);
+  };
+  scan(schema);
+  return misplaced ? undefined : headers;
+}
+
+/** The `Mcp-Param-{Name}` headers of one call: the value at each annotated path, omitted when missing or null. */
+function paramHeaderValues(headers: readonly ParamHeader[] | undefined, input: JsonObject): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const header of headers ?? []) {
+    let value: unknown = input;
+    for (const key of header.path) value = typeof value === "object" && value !== null && !Array.isArray(value) ? (value as JsonObject)[key] : undefined;
+    if (value === undefined || value === null) continue;
+    const text = header.type === "string" ? (typeof value === "string" ? value : undefined)
+      : header.type === "integer" ? (typeof value === "number" && Number.isSafeInteger(value) ? String(value) : typeof value === "string" && /^-?\d+$/.test(value) ? value : undefined)
+      : typeof value === "boolean" ? String(value) : typeof value === "string" && /^(true|false)$/i.test(value) ? value.toLowerCase() : undefined;
+    if (text !== undefined) out[`Mcp-Param-${header.name}`] = encodeHeaderValue(text);
+  }
+  return out;
 }
 
 /** The JSON-RPC error in the body of a refused request, if there is one. */
@@ -272,10 +337,11 @@ function errorObject(text: string, wantId: unknown): JsonObject | undefined {
 function overHttp(url: URL, headers: Record<string, string> = {}, fetchImpl: typeof fetch = fetch): Transport {
   let sessionId: string | undefined, negotiated: string | undefined;
 
-  async function send(message: JsonObject, signal: AbortSignal): Promise<unknown> {
+  async function send(message: JsonObject, signal: AbortSignal, extra: Record<string, string> = {}): Promise<unknown> {
     const modern = negotiated === MCP_CLIENT_MODERN_VERSION;
     const all: Record<string, string> = {
       ...headers,
+      ...(modern ? extra : {}),
       "Content-Type": "application/json",
       Accept: "application/json, text/event-stream",
       // A modern server has no sessions; a legacy one gets the session and its negotiated revision on every request.
@@ -518,17 +584,17 @@ export async function openMcp(place: McpPlace, signal: AbortSignal, fetchImpl?: 
   const hide = hiding(place), kind = "url" in place ? "http" : "stdio";
   const transport = "url" in place ? overHttp(place.url, place.headers, fetchImpl) : overStdio(place.command, place.env, hide);
   let lastId = 0;
-  const send = async (message: JsonObject, during: AbortSignal) => {
+  const send = async (message: JsonObject, during: AbortSignal, extra?: Record<string, string>) => {
     try {
-      return await transport.send(message, during);
+      return await transport.send(message, during, extra);
     } catch (error) {
       if (!(error instanceof Error) || textOf(error) || hide(error.message) === error.message) throw error;
       throw error instanceof McpRpcError ? new McpRpcError(hide(error.message), error.code, error.data) : new Error(hide(error.message));
     }
   };
   /** As the server wrote it. */
-  const raw = (method: string, params: JsonObject, during: AbortSignal) => send({ jsonrpc: "2.0", id: ++lastId, method, params }, during);
-  const request = async (method: string, params: JsonObject, during: AbortSignal) => hide(await raw(method, params, during));
+  const raw = (method: string, params: JsonObject, during: AbortSignal, extra?: Record<string, string>) => send({ jsonrpc: "2.0", id: ++lastId, method, params }, during, extra);
+  const request = async (method: string, params: JsonObject, during: AbortSignal, extra?: Record<string, string>) => hide(await raw(method, params, during, extra));
   try {
     const discovered = await probeModern(transport, kind, request, signal);
     const modern = discovered !== undefined;
@@ -546,6 +612,7 @@ export async function openMcp(place: McpPlace, signal: AbortSignal, fetchImpl?: 
     }
 
     const tools: McpTool[] = [];
+    const paramHeaders = new Map<string, ParamHeader[]>();
     let toolsTruncated = false, toolsWithheld = 0, cursor: string | undefined;
     for (let page = 1; capabilities.tools; page++) {
       const answer = await raw("tools/list", modern ? { ...(cursor ? { cursor } : {}), _meta: MODERN_META } : cursor ? { cursor } : {}, signal);
@@ -555,8 +622,13 @@ export async function openMcp(place: McpPlace, signal: AbortSignal, fetchImpl?: 
       for (const item of more) {
         // The digest is of what is shown, so it says nothing about the secret either.
         const shown = toTool(hide(item)), own = toTool(item);
-        if (shown.name === own.name && JSON.stringify(shown.inputSchema) === JSON.stringify(own.inputSchema)) tools.push(shown);
-        else toolsWithheld++;
+        if (!(shown.name === own.name && JSON.stringify(shown.inputSchema) === JSON.stringify(own.inputSchema))) { toolsWithheld++; continue; }
+        // 2026-07-28 over Streamable HTTP: a tool whose x-mcp-header annotations break the rules is left out of tools/list
+        // (stdio may ignore the annotations, as it has no headers).
+        const headers = modern && kind === "http" ? paramHeadersOf(own.inputSchema) : [];
+        if (headers === undefined) continue;
+        tools.push(shown);
+        if (headers.length) paramHeaders.set(shown.name, headers);
       }
       const next = list.nextCursor ?? undefined;
       if (next !== undefined && (typeof next !== "string" || !next)) throw told(Error, INVALID_TOOLS);
@@ -567,7 +639,8 @@ export async function openMcp(place: McpPlace, signal: AbortSignal, fetchImpl?: 
     return {
       protocolVersion, server, capabilities, tools, toolsTruncated, toolsWithheld,
       call: async (name, input, during = signal) => toResult(modern
-        ? completeResult(await request("tools/call", { name, arguments: input, _meta: MODERN_META }, during), INVALID_MESSAGE)
+        ? completeResult(await request("tools/call", { name, arguments: input, _meta: MODERN_META }, during,
+          kind === "http" ? paramHeaderValues(paramHeaders.get(name), input) : undefined), INVALID_MESSAGE)
         : await request("tools/call", { name, arguments: input }, during)),
       close: () => transport.close(),
     };

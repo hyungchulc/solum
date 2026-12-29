@@ -95,6 +95,56 @@ describe("a 2026-07-28 server over HTTP", () => {
     expect(seen[3]!.headers["mcp-name"]).toBe(`=?base64?${Buffer.from("=?base64?literal?=", "utf8").toString("base64")}?=`);
   });
 
+  it("mirrors annotated tool parameters into Mcp-Param headers and leaves out tools with invalid annotations", async () => {
+    const seen: Seen[] = [];
+    const tools = [
+      { name: "read", inputSchema: { type: "object", properties: {
+        region: { type: "string", "x-mcp-header": "Region" },
+        count: { type: "integer", "x-mcp-header": "Count" },
+        flag: { type: "boolean", "x-mcp-header": "Flag" },
+        nested: { type: "object", properties: { at: { type: "string", "x-mcp-header": "NestedAt" } } },
+        plain: { type: "string" },
+      } } },
+      { name: "plain_tool" },
+      // Invalid annotations: each tool definition must be left out of tools/list.
+      { name: "in_items", inputSchema: { type: "object", properties: { list: { type: "array", items: { type: "string", "x-mcp-header": "InItems" } } } } },
+      { name: "in_all_of", inputSchema: { type: "object", allOf: [{ properties: { a: { type: "string", "x-mcp-header": "InAllOf" } } }] } },
+      { name: "as_number", inputSchema: { type: "object", properties: { n: { type: "number", "x-mcp-header": "NumberOf" } } } },
+      { name: "bad_name", inputSchema: { type: "object", properties: { a: { type: "string", "x-mcp-header": "Bad Name" } } } },
+      { name: "empty_name", inputSchema: { type: "object", properties: { a: { type: "string", "x-mcp-header": "" } } } },
+      { name: "duplicate_name", inputSchema: { type: "object", properties: { a: { type: "string", "x-mcp-header": "Same" }, b: { type: "string", "x-mcp-header": "same" } } } },
+      { name: "in_definition", inputSchema: { type: "object", properties: { a: { $ref: "#/$defs/a" } }, $defs: { a: { type: "string", "x-mcp-header": "Ref" } } } },
+    ];
+    await withHttp((body, headers, res) => {
+      const params = (body.params ?? {}) as Record<string, unknown>;
+      seen.push({ method: String(body.method), headers, params });
+      if (body.method === "server/discover") return json(res, { jsonrpc: "2.0", id: body.id, result: { resultType: "complete", supportedVersions: ["2026-07-28"], capabilities: { tools: {} }, _meta: { [SERVER_INFO]: { name: "Headers", version: "1" } } } });
+      if (body.method === "tools/list") return json(res, { jsonrpc: "2.0", id: body.id, result: { resultType: "complete", tools } });
+      json(res, { jsonrpc: "2.0", id: body.id, result: { resultType: "complete", content: [{ type: "text", text: "ok" }] } });
+    }, async (url) => {
+      const session = await openMcp({ url: new URL(url) }, AbortSignal.timeout(5000));
+      expect(session.tools.map(({ name }) => name)).toEqual(["read", "plain_tool"]);
+      await session.call("read", { region: "us-west1", count: 42, flag: true, nested: { at: "Hello, 世界" }, plain: "x" });
+      await session.call("read", { region: null, count: 7, flag: false, nested: {} });
+      await session.call("read", { region: "=?base64?literal?=", count: "12", nested: { at: " padded " } });
+      session.close();
+    });
+    expect(seen.map(({ method }) => method)).toEqual(["server/discover", "tools/list", "tools/call", "tools/call", "tools/call"]);
+    expect(seen[2]!.headers["mcp-param-region"]).toBe("us-west1");
+    expect(seen[2]!.headers["mcp-param-count"]).toBe("42");
+    expect(seen[2]!.headers["mcp-param-flag"]).toBe("true");
+    expect(seen[2]!.headers["mcp-param-nestedat"]).toBe(`=?base64?${Buffer.from("Hello, 世界", "utf8").toString("base64")}?=`);
+    expect(seen[2]!.headers["mcp-param-plain"]).toBeUndefined();
+    // null and missing values are left out, an integer given as text is still sent, and unsafe values use the sentinel.
+    expect(seen[3]!.headers["mcp-param-region"]).toBeUndefined();
+    expect(seen[3]!.headers["mcp-param-count"]).toBe("7");
+    expect(seen[3]!.headers["mcp-param-flag"]).toBe("false");
+    expect(seen[3]!.headers["mcp-param-nestedat"]).toBeUndefined();
+    expect(seen[4]!.headers["mcp-param-region"]).toBe(`=?base64?${Buffer.from("=?base64?literal?=", "utf8").toString("base64")}?=`);
+    expect(seen[4]!.headers["mcp-param-count"]).toBe("12");
+    expect(seen[4]!.headers["mcp-param-nestedat"]).toBe(`=?base64?${Buffer.from(" padded ", "utf8").toString("base64")}?=`);
+  });
+
   it("refuses a result that asks for input, which Solum cannot give", async () => {
     const seen: Seen[] = [];
     await withHttp(modernServer(seen, { call: (res, body) => json(res, { jsonrpc: "2.0", id: body.id, result: { resultType: "input_required" } }) }), async (url) => {
@@ -183,13 +233,13 @@ describe("a program over stdio", () => {
         const { id, method, params } = JSON.parse(line);
         fs.appendFileSync(log, JSON.stringify({ method, params }) + "\\n");
         if (method === "server/discover") say({ jsonrpc: "2.0", id, result: { resultType: "complete", supportedVersions: ["2026-07-28"], capabilities: { tools: {} }, _meta: { "io.modelcontextprotocol/serverInfo": { name: "Modern stdio", version: "1.0" } } } });
-        if (method === "tools/list") say({ jsonrpc: "2.0", id, result: { resultType: "complete", tools: [{ name: "look" }] } });
+        if (method === "tools/list") say({ jsonrpc: "2.0", id, result: { resultType: "complete", tools: [{ name: "look" }, { name: "annotated", inputSchema: { type: "object", properties: { n: { type: "number", "x-mcp-header": "N" } } } }] } });
         if (method === "tools/call") say({ jsonrpc: "2.0", id, result: { resultType: "complete", content: [{ type: "text", text: "saw " + params.arguments.at }] } });
       }`);
     const session = await openMcp({ command }, AbortSignal.timeout(10_000));
     expect(session.protocolVersion).toBe("2026-07-28");
     expect(session.server).toEqual({ name: "Modern stdio", version: "1.0" });
-    expect(session.tools.map(({ name }) => name)).toEqual(["look"]);
+    expect(session.tools.map(({ name }) => name)).toEqual(["look", "annotated"]);
     expect(await session.call("look", { at: "home" })).toEqual({ text: "saw home", failed: false });
     session.close();
     const requests = logged();
