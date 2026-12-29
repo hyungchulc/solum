@@ -408,8 +408,9 @@
   .chat-thread { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: none; contain: paint; }
   .chat-thread-inner { max-width: 720px; margin: auto; padding: 24px 28px; }
   .chat-thread-inner > * + * { margin-top: 20px; }
-  .message-user { background: var(--fill-active); border-radius: 14px; border-end-end-radius: 4px; margin-inline-start: auto; width: fit-content; max-width: 85%; padding: 11px 15px; white-space: pre-wrap; overflow-wrap: anywhere; }
-  .message-queued > .message-user { opacity: .7; }
+  .message-user { background: var(--accent); color: var(--accent-contrast); border-radius: 14px; border-end-end-radius: 4px; margin-inline-start: auto; width: fit-content; max-width: 85%; padding: 11px 15px; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .message-user .muted { color: inherit; }
+  .message-user::selection, .message-user *::selection { background: var(--accent-contrast); color: var(--accent); }
   .queued-line { display: flex; gap: 8px; align-items: center; justify-content: flex-end; margin-block-start: 6px; font: var(--type-caption); color: var(--label-secondary); overflow-wrap: anywhere; }
   .message-assistant { padding: 4px 0; line-height: 1.65; }
   .markdown { overflow-wrap: anywhere; }

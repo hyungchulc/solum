@@ -18,6 +18,7 @@ import { chatOrigins } from './ChatImport'
 import { CopyButton, Markdown } from './Markdown'
 import { RulesUsed } from './RulesUsed'
 import { AnswerSources } from './TurnHelp'
+import { RecordContextSources } from './RecordContextSources'
 import { AllowCall, alwaysOf, ToolsUsed, useMyTools, type Decision } from './ChatTools'
 import { pressed } from '../shortcuts'
 import { WEB_MODELS } from '../../../../packages/core/src/captions/captions'
@@ -28,7 +29,7 @@ const prompts = [
   {icon:Monitor,label:'Build a live dashboard',message:'Build a live dashboard for active projects'},
   {icon:CalendarDays,label:'Plan my week',message:'Plan my week around upcoming tasks and events'}
 ] as const satisfies readonly {icon:unknown;label:MessageKey;message:MessageKey}[]
-type Message = {text:string; model?:string; files?:string[]; context?:string[]; memoryContext?:ConversationTurn['memoryContext']; routing?:ConversationTurn['routing']; rules?:number[]; web?:ConversationTurn['web']; tools?:ConversationTurn['tools']; onDevice?:boolean}
+type Message = {text:string; model?:string; files?:string[]; context?:string[]; memoryContext?:ConversationTurn['memoryContext']; recordContext?:ConversationTurn['recordContext']; routing?:ConversationTurn['routing']; rules?:number[]; web?:ConversationTurn['web']; tools?:ConversationTurn['tools']; onDevice?:boolean}
 
 export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,inspector,openInspector,activity}:ViewProps & {
   /** The model for this chat only. Empty follows the default of the workspace. */
@@ -39,7 +40,12 @@ export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,i
   const { t, locale } = useI18n()
   const identity=assistantIdentity(data.settings.general)
   const draftKey=data.workspaceKey??''
-  const canonical=useCanonicalHome(draftKey,true,{value:readChatDraft(draftKey),onDevice:readChatDraftPrivate(draftKey)})
+  const legacyValue=readChatDraft(draftKey),legacyPrivate=readChatDraftPrivate(draftKey)
+  const canonical=useCanonicalHome(draftKey,true,{value:legacyValue,onDevice:legacyPrivate,consume:()=>{
+    // Consume only the exact pre-upgrade unsent draft. Never mirror server
+    // drafts to this old key: another window may already have sent them.
+    if(readChatDraft(draftKey)===legacyValue&&readChatDraftPrivate(draftKey)===legacyPrivate)writeChatDraft(draftKey,'')
+  }})
   const conversation=canonical.snapshot?.conversation
   const queue=canonical.snapshot?.queue??[]
   const active=canonical.snapshot?.active
@@ -50,7 +56,7 @@ export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,i
   const setDraft=(value:string)=>canonical.editDraft(current=>({value,onDevice:current.onDevice||onDevice}))
   const messages:Message[]=(canonical.snapshot?.turns??[]).flatMap(turn=>[
     ...(turn.imported&&!turn.message&&!turn.files.length?[]:[{text:turn.message,files:turn.files.map(f=>f.name),onDevice:turn.onDevice}]),
-    ...(turn.imported&&!turn.reply&&!turn.context.length?[]:[{text:turn.reply,model:turn.modelUsed,context:turn.context,memoryContext:turn.memoryContext,routing:turn.routing,rules:turn.rules,web:turn.web,tools:turn.tools}]),
+    ...(turn.imported&&!turn.reply&&!turn.context.length?[]:[{text:turn.reply,model:turn.modelUsed,context:turn.context,memoryContext:turn.memoryContext,recordContext:turn.recordContext,routing:turn.routing,rules:turn.rules,web:turn.web,tools:turn.tools}]),
   ])
   const requestedModel=picked||defaultModel
   const isLocal=(id:string)=>id==='auto'||id==='solum-local'||data.models.some(item=>item.id===id&&item.kind==='local')
@@ -76,9 +82,6 @@ export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,i
   const locked=busy||!!(active&&active.phase!=='interrupted')||!!queue.length||!!uploads.pending||!canonical.ready||canonical.conflict
   const submitInFlight=useRef(false),cancelInFlight=useRef(false)
   useEffect(()=>{
-    // Keep the pre-upgrade draft only as local recovery; never use it as a
-    // separate conversation authority. The backend owns revision and privacy.
-    if(canonical.ready&&!busy)writeChatDraft(draftKey,draft,undefined,onDevice)
     if(canonical.ready&&onDevice&&!canonical.draft.onDevice&&(draft.trim()||files.length||uploads.pending))canonical.editDraft({onDevice:true})
   },[canonical.ready,canonical.draft.onDevice,onDevice,draftKey,draft,files.length,uploads.pending,busy])
   const boards=data.evaluatedDashboards
@@ -148,12 +151,13 @@ export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,i
             {m.routing && <p className="routing-rationale"><span>{t('Routing rationale')}</span> {said(m.routing.reason,PICK_TEXTS,locale)}</p>}
             {instead && <p className="routing-rationale">{instead}</p>}
             {!!m.rules?.length&&<RulesUsed ids={m.rules} models={data.models}/>}
+            {m.recordContext&&<RecordContextSources context={m.recordContext} records={data.records}/>}
             {m.memoryContext&&<section className="mt-3 border-t pt-2 space-y-1"><h4>{t('Memory sources supplied ({count})',{count:m.memoryContext.sources.length})}</h4>
               <p className="muted">{t(m.model==='solum-local'?'These are the memory passages quoted in this answer.':'These memory passages were supplied with the request. They do not prove which claims the model used.')}</p>
               <ul className="divide-y">{m.memoryContext.sources.map((source,index)=>{
                 const current=data.memoryStatuses.find(item=>item.kind===source.system)
                 const stale=!current||current.instance!==source.instance||current.currentRevision!==m.memoryContext!.revision||!!current.unavailableDir||!!current.readOnly
-                return <li key={index} className="py-2 break-words"><strong>{source.title}</strong>
+                return <li key={index} className="py-2 break-words"><strong>[M{index+1}] {source.title}</strong>
                   <p className="muted">{source.system} · {source.path} · {t('Line {line}',{line:source.line})}</p>
                   {stale&&<p role="status" className="muted">{t('Historical source (live revision not confirmed)')}</p>}
                 </li>
@@ -175,6 +179,7 @@ export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,i
             </div>
           </div>)}
           {active&&<div className="message-user">{active.message}</div>}
+          {!!active?.tools?.length&&<ToolsUsed steps={active.tools}/>}
           {asking&&<AllowCall call={asking} model={nameOf(active?.modelId??'auto')} busy={busy} decide={decision=>void decide(decision)}/>}
           {asking&&active&&<button type='button' className='btn' onClick={()=>void cancel()}>{t('Cancel')}</button>}
           {active&&!asking&&<div className="muted flex gap-2 items-center">{active.phase==='interrupted'?t('Interrupted'):<><LoaderCircle className="animate-spin"/>{t('Thinking…')}</>}<button type="button" className="btn" onClick={()=>void cancel()}>{t('Cancel')}</button></div>}

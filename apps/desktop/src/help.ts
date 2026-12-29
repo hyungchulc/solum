@@ -9,7 +9,7 @@ const basics = {
   models: { title: 'Connect a model', text: [
     'Solum Local answers without any setup. It quotes your notes, and nothing leaves this computer.',
     'For Claude, Codex, Grok or Gemini, install its command and sign in to it in a terminal. Then open Settings, Models, and press “Check sign-in”. Solum uses that sign-in and never reads its password or key. Models in Ollama show up by themselves while Ollama runs.',
-    'Pick a model below the message for one chat, or a default provider in Settings, Models.',
+    'Pick a model below the message for the next answer, or a default provider in Settings, Models.',
   ] },
   data: { title: 'What leaves this computer', text: [
     'Solum keeps your records, chats, memory and recordings on this computer. It has no server of its own.',
@@ -21,7 +21,7 @@ const basics = {
 } as const satisfies Record<string, { title: MessageKey; text: readonly MessageKey[] }>
 
 const views = {
-  Home: 'Write a message and press Enter. The model that is picked below it answers, with the notes and records that fit. Chats are saved, and you can rename, pin and search them. Ask for a dashboard, and it appears in the inspector. The inspector also shows live activity: which model or agent is working, on what task, and whether it is running, waiting, done or failed. Projects in progress are listed together when more than one is under way.',
+  Home: 'Write a message and send it. Home and Timeline share one conversation and draft in this workspace. Choosing another model changes the next answer without starting a new conversation. The assistant can use available read tools and shows their sources. Ask for a dashboard, and it appears in the inspector. The inspector also shows live activity: which model or agent is working, on what task, and whether it is running, waiting, done or failed. Projects in progress are listed together when more than one is under way.',
   'One DB': 'Tasks, events, notes, projects and captures are records in one place. Look at them as a table, a board, a gallery, a calendar or a dashboard, and save a view with its filters. Deleted records go to the trash, and a record can go back to an earlier version.',
   Memory: 'Memory is a set of Markdown pages that models get when they fit a question. Read and edit the pages here, follow their links, and approve or reject the pages that are proposed. Further down, you can connect another folder, add a plugin or change the memory in use.',
   Meetings: 'Record a meeting from the microphone. The sound stays on this computer. Solum does not write the transcript itself yet, so paste one or choose a file. Then you can rename speakers, play the sound from a line and ask for a summary.',

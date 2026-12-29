@@ -22,6 +22,7 @@ import {
 import { Disclosure, EmptyState, Mark, MetricWidget, SegmentedControl, StatusDot, StatusPill, colors, dateOf, dayKey, errorMessage, shortDate, statuses } from './components/ui'
 import { api, type Bootstrap, type OneDbRecord } from './api'
 import App from './App'
+import { mockHome } from './homeTestFixture'
 import { DEFAULT_VIEW } from '../../../packages/core/src/db/recordViews'
 import { DEFAULT_SOLUM_SETTINGS, mergeSettings } from '../../../packages/core/src/settings/settings'
 import { HomeView } from './components/HomeView'
@@ -433,6 +434,7 @@ const fixture = (): Bootstrap => ({
 const conversation = { id: 'c1', title: 'Chat', pinned: false, onDevice: false, createdAt: '', updatedAt: '' }
 const refresh = vi.fn(async () => {})
 beforeEach(() => {
+  mockHome(fixture().workspaceKey)
   vi.clearAllMocks()
   let savedSettings = structuredClone(DEFAULT_SOLUM_SETTINGS)
   vi.spyOn(api, 'updateSettings').mockImplementation(async patch => { savedSettings=mergeSettings(savedSettings,patch); return {settings:savedSettings} })
@@ -561,15 +563,16 @@ describe('desktop workflow preservation', () => {
 
   it('keeps the chat draft across navigation and restores a failed message', async () => {
     vi.spyOn(api, 'bootstrap').mockResolvedValue(fixture())
-    const chat = vi.spyOn(api, 'chat').mockRejectedValue(new Error('Model offline'))
+    const chat = vi.spyOn(api, 'askHome').mockRejectedValue(new Error('Model offline'))
     render(h(App)); await screen.findByRole('heading', { name: 'Home' })
+    await waitFor(()=>expect((screen.getByRole('combobox',{name:'Chat model'}) as HTMLSelectElement).disabled).toBe(false))
     fireEvent.change(screen.getByRole('textbox', { name: 'Message Solum' }), { target: { value: 'Remember this idea' } })
     fireEvent.click(within(screen.getByRole('navigation')).getByRole('button', { name: 'Memory' }))
     fireEvent.click(within(screen.getByRole('navigation')).getByRole('button', { name: 'Home' }))
     expect((screen.getByRole('textbox', { name: 'Message Solum' }) as HTMLTextAreaElement).value).toBe('Remember this idea')
     fireEvent.click(screen.getByRole('button', { name: 'Send message' }))
     await screen.findByRole('alert')
-    expect(chat).toHaveBeenCalledWith('Remember this idea', undefined, [], false, undefined)
+    expect(chat).toHaveBeenCalledWith(expect.objectContaining({message:'Remember this idea',attachmentIds:[],onDevice:false,expectedRevision:expect.any(Number)}))
     expect((screen.getByRole('textbox', { name: 'Message Solum' }) as HTMLTextAreaElement).value).toBe('Remember this idea')
   })
 
@@ -577,9 +580,13 @@ describe('desktop workflow preservation', () => {
     const inspector = document.createElement('aside'); document.body.append(inspector)
     const openInspector = vi.fn()
     const board = { dashboard: { id: 'board-1', title: 'Launch', description: '', widgets: [], createdAt: '', updatedAt: '' }, widgets: [], evaluatedAt: '' }
-    vi.spyOn(api, 'chat').mockResolvedValue({ reply: 'Here is your dashboard', modelUsed: 'solum-local', contextSnippets: ['source note'], conversation, evaluatedDashboard: board })
+    const home=mockHome(fixture().workspaceKey)
+    home.ask.mockImplementation(async req=>home.accept(req,{reply:'Here is your dashboard',modelUsed:'solum-local',contextSnippets:['source note'],conversation,evaluatedDashboard:board}))
     render(h(HomeView, { data: fixture(), refresh, visible: true, picked: '', defaultModel: 'solum-local', selectModel: vi.fn(), inspector, openInspector }))
+    await waitFor(()=>expect((screen.getByRole('button',{name:'Build a live dashboard'}) as HTMLButtonElement).disabled).toBe(false))
     fireEvent.click(screen.getByRole('button', { name: 'Build a live dashboard' }))
+    expect(home.ask).not.toHaveBeenCalled();expect((screen.getByRole('textbox',{name:'Message Solum'}) as HTMLTextAreaElement).value).toContain('Build a live dashboard')
+    fireEvent.click(screen.getByRole('button',{name:'Send message'}))
     await screen.findByText('Here is your dashboard')
     expect(within(inspector).getByRole('combobox', { name: 'Live dashboard' })).toBeTruthy()
     expect(openInspector).toHaveBeenCalledOnce()
@@ -589,8 +596,12 @@ describe('desktop workflow preservation', () => {
 
   it('uploads dropped files through the unchanged upload API and includes attachments in chat', async () => {
     const upload = vi.spyOn(api, 'upload').mockResolvedValue({ attachment: { id: 'file-1', name: 'notes.txt', kind: 'file', mimeType: 'text/plain', sizeBytes: 5, relativePath: 'files/notes.txt', uploadedAt: '' } })
-    const chat = vi.spyOn(api, 'chat').mockResolvedValue({ reply: 'Noted', modelUsed: 'solum-local', contextSnippets: [], conversation })
+    const home=mockHome(fixture().workspaceKey)
+    home.attachments.set('file-1',{id:'file-1',name:'notes.txt',kind:'file',mimeType:'text/plain',sizeBytes:5,relativePath:'files/notes.txt',uploadedAt:''})
+    home.ask.mockImplementation(async req=>home.accept(req,{reply:'Noted',modelUsed:'solum-local',conversation}))
+    const chat=home.ask
     const { container } = render(h(HomeView, { data: fixture(), refresh, visible: true, picked: '', defaultModel: 'solum-local', selectModel: vi.fn() }))
+    await waitFor(()=>expect((screen.getByRole('combobox',{name:'Chat model'}) as HTMLSelectElement).disabled).toBe(false))
     const file = new File(['hello'], 'notes.txt', { type: 'text/plain' })
     const dataTransfer = { types: ['Files'], files: [file], items: [] }
     const composer = container.querySelector('.composer')!
@@ -601,7 +612,7 @@ describe('desktop workflow preservation', () => {
     expect(upload).toHaveBeenCalledWith(expect.objectContaining({ name: 'notes.txt', contentBase64: 'aGVsbG8=' }), undefined)
     fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Read this' } })
     fireEvent.click(screen.getByRole('button', { name: 'Send message' }))
-    await waitFor(() => expect(chat).toHaveBeenCalledWith('Read this', undefined, ['file-1'], false, undefined))
+    await waitFor(() => expect(chat).toHaveBeenCalledWith(expect.objectContaining({message:'Read this',attachmentIds:['file-1'],onDevice:false,expectedRevision:expect.any(Number)})))
   })
 
   it('filters records and opens a working edit sheet', async () => {
