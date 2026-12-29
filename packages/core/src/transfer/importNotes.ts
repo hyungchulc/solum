@@ -129,10 +129,13 @@ type IdOf = (identity: string) => string | undefined;
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 const wholesOf = (note: ReadNote, idOf: IdOf) => [...new Set(note.within.flatMap((identity) => idOf(identity) ?? []))];
 
+/** A link that the reader of Notion made for a relation or a table. Without a record to lead to, it is only its text. */
+const isInner = ({ format }: Bundle, target: string) => format === "notion" && target.startsWith("import:");
+
 /** The text of a record, with links to the records that the linked notes have become. */
 function bodyOf(bundle: Bundle, note: ReadNote, idOf: IdOf): string {
   return mapLinks(note.body, (link) => {
-    const other = bundle.linked(note, link), id = other && idOf(other.identity), isOurs = /^import:/.test(link.target);
+    const other = bundle.linked(note, link), id = other && idOf(other.identity), isOurs = isInner(bundle, link.target);
     if (!id && !isOurs) return undefined;
     const text = link.kind === "markdown" ? link.text : link.text || posix.basename(link.target).replace(/\.md$/i, "") + (link.heading && ` > ${link.heading}`);
     return id ? `[${text.replaceAll("[", "(").replaceAll("]", ")")}](solum://record/${id})` : text;
@@ -288,7 +291,7 @@ function pageText(bundle: Bundle, note: ReadNote, target: string, at: (note: Rea
   if (note.kind === "page") return note.body;
   const body = mapLinks(note.body, (link) => {
     const other = bundle.linked(note, link), page = other && at(other);
-    if (!page) return /^import:/.test(link.target) ? link.text : undefined;
+    if (!page) return isInner(bundle, link.target) ? link.text : undefined;
     const heading = link.heading && "#" + link.heading, sign = link.embed ? "!" : "";
     if (link.kind === "markdown") return `${sign}[${link.text}](${linkTarget(posix.relative(posix.dirname(target), page))}${heading && "#" + encodeURIComponent(link.heading)})`;
     const name = page.slice(0, -3);

@@ -269,6 +269,11 @@ describe("importing into One DB", () => {
     expect((await bring(root)).created).toBe(2);
   });
 
+  it("leaves a link alone that only looks like one of its own", async () => {
+    await bring(await put("inner", { "a.md": "[x](import:y)" }));
+    expect(titled("a").body).toBe("[x](import:y)");
+  });
+
   it("takes a table that a note links to as its file, and any other as rows", async () => {
     const root = await put("tables", { "Note.md": "[data](data.csv)", "data.csv": "Name\nOne\n", "other.csv": "Name\nTwo\n" });
     expect((await bring(root)).seen.notes.map(({ title, files }) => [title, files])).toEqual([["Note", 1], ["Two", 0]]);
