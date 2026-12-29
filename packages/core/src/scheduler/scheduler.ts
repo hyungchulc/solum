@@ -255,6 +255,11 @@ export class SchedulerEngine {
     });
   }
 
+  /** Also while it runs, when `toggleJob` has to wait: a run writes nothing back that could switch it on again. */
+  switchOff(id: string): void {
+    this.db.sqlite.prepare("UPDATE scheduler_jobs SET enabled = 0 WHERE id = ?").run(id);
+  }
+
   /** A cron schedule or `ON_MEMORY_CHANGE`. The job waits for its next time, or for the next change. */
   async setSchedule(id: string, schedule: string) {
     checkSchedule(schedule);
