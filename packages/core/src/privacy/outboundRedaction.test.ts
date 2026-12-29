@@ -63,6 +63,17 @@ describe("redactOutbound", () => {
     expect(redactOutbound("Call 010-1234-5678 4242 4242 4242 4242").text).toBe("Call [PHONE_1] [CARD_1]");
   });
 
+  it("redacts a US phone followed by one space and a card, and an international phone before a card", () => {
+    expect(redactOutbound("415-555-0132 4242 4242 4242 4242").text).toBe("[PHONE_1] [CARD_1]");
+    const intl = redactOutbound("+1 (415) 555-0132 4242 4242 4242 4242");
+    expect(intl.text).toBe("[CARD_1]");
+    expect(restoreOutbound(intl.text, intl.replacements)).toBe("+1 (415) 555-0132 4242 4242 4242 4242");
+    const text = "Call +82 10-1234-5678 4111 1111 1111 1111 now";
+    const result = redactOutbound(text);
+    expect(result.text).toBe("Call [PHONE_1] [CARD_1] now");
+    expect(restoreOutbound(result.text, result.replacements)).toBe(text);
+  });
+
   it("keeps the whole card when a phone-shaped zero-leading group sits inside it", () => {
     const text = "Card 4242 0424 2424 2420 12/30 and call 010-1234-5678";
     const result = redactOutbound(text);

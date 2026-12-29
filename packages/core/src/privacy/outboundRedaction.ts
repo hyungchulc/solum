@@ -56,8 +56,8 @@ const ATEXT = "A-Za-z0-9!#$%&'*+/=?^_`{|}~";
 
 const EMAIL = new RegExp(`(?<![${ATEXT}.-])[${ATEXT}-](?:[${ATEXT}.-]{0,62}[${ATEXT}-])?@(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\\.)+[A-Za-z]{2,24}(?![A-Za-z0-9-])`, "g");
 
-/** Starts with a plus and country code; the rest is digits with spaces, dots, dashes or a parenthesized area code. */
-const INTERNATIONAL_PHONE = new RegExp(`(?<![\\w+])\\+[0-9][0-9${H}().-]{5,22}[0-9](?!\\d)`, "g");
+/** Characters that may stand inside an international phone number after the '+'. */
+const PHONE_CHAR = new RegExp(`^[0-9${H}().-]$`);
 /** 010-1234-5678, 02-123-4567, 031 123 4567, 0507-1234-5678: a leading zero and separators between the groups. */
 const KOREAN_PHONE = new RegExp(`(?<!\\d)0[1-9]\\d{0,2}[${H}.-]\\d{3,4}[${H}.-]\\d{4}(?!\\d)`, "g");
 /** 01012345678: a Korean mobile number written without separators. */
@@ -95,10 +95,10 @@ function luhn(digits: string): boolean {
 
 /**
  * Cards as 13–19 digit windows, found in one pass over each digit run (digits with single horizontal separators or
- * dashes between them). A window counts only when both its ends fall on a group boundary - a cut inside a group is not
- * a card - and it passes Luhn with more than one distinct digit. Windows are taken by preference (a usual card length,
- * 16 first; then longer; then earlier) without overlap, so two cards side by side, or a card followed by an expiry or
- * a reference number, are all covered.
+ * dashes between them). Window ends must fall on group boundaries - a cut inside a group is not a card - and the
+ * digits must pass Luhn with more than one distinct digit. Windows are taken by preference (not crossing a phone or
+ * resident number first, then a usual card length with 16 first, then longer, then earlier) without overlap, so two
+ * cards side by side, or a card followed by an expiry or a reference number, are all covered.
  *
  * Work is bounded: each window costs at most 19 digit checks against a per-run byte map and one logarithmic lookup
  * against the sorted blocked spans, so the scan is O(digits × log(blocked spans)) rather than quadratic.
@@ -159,12 +159,14 @@ function cardSpans(text: string, blocked: readonly Span[] = []): Span[] {
         // All zeros (or one repeated digit) passes Luhn but is not a card.
         if (new Set(window).size < 2 || !luhn(window)) continue;
         const from = positions[start]!, to = positions[last]! + 1;
-        if (crossesBlocked(from, to)) continue;
+        // A window that crosses a phone or resident number is only a fallback: one that does not is taken first, and if
+        // there is none the crossing window is still covered together with that number (union), never left half redacted.
+        const crosses = crossesBlocked(from, to) ? 1 : 0;
         const preferred = CARD_LENGTHS.indexOf(length);
-        windows.push({ start, length, from, to, rank: [preferred < 0 ? CARD_LENGTHS.length : preferred, -length, start] });
+        windows.push({ start, length, from, to, rank: [crosses, preferred < 0 ? CARD_LENGTHS.length : preferred, -length, start] });
       }
     }
-    windows.sort((a, b) => a.rank[0]! - b.rank[0]! || a.rank[1]! - b.rank[1]! || a.rank[2]! - b.rank[2]!);
+    windows.sort((a, b) => a.rank[0]! - b.rank[0]! || a.rank[1]! - b.rank[1]! || a.rank[2]! - b.rank[2]! || a.rank[3]! - b.rank[3]!);
     const used = new Uint8Array(n);
     const accepted: { from: number; to: number }[] = [];
     for (const window of windows) {
@@ -218,6 +220,30 @@ function looksLikeInternationalPhone(value: string): boolean {
   return digits.length >= 10 || /[ ().-]/.test(value.slice(1));
 }
 
+/**
+ * International numbers start with '+' and a country code. The run after '+' is read as a growing number and the
+ * longest prefix that ends on a digit-group boundary with 8–15 digits is taken, so a card written right after the
+ * number does not swallow the phone and a too-long greedy match does not lose the phone.
+ */
+function internationalPhoneSpans(text: string): Span[] {
+  const isDigit = (ch: string | undefined) => ch !== undefined && ch >= "0" && ch <= "9";
+  const spans: Span[] = [];
+  for (let i = 0; i < text.length; i++) {
+    if (text[i] !== "+" || /[\w+]/.test(text[i - 1] ?? "")) continue;
+    let digits = 0, bestEnd = -1;
+    for (let j = i + 1; j < text.length && j - i <= 40 && PHONE_CHAR.test(text[j]!); j++) {
+      if (!isDigit(text[j])) continue;
+      digits++;
+      if (digits > 15) break;
+      if (isDigit(text[j + 1])) continue; // test only at the end of a digit group
+      if (digits >= 8 && looksLikeInternationalPhone(text.slice(i, j + 1))) bestEnd = j + 1;
+    }
+    if (bestEnd > 0 && isDigit(text[bestEnd])) bestEnd = -1; // part of a longer digit run, not a number
+    if (bestEnd > 0) spans.push({ start: i, end: bestEnd, kind: "phone" });
+  }
+  return spans;
+}
+
 function nameSpans(text: string, names: readonly string[] | undefined): Span[] {
   if (!names?.length) return [];
   const seen = new Set<string>();
@@ -251,21 +277,28 @@ function spansOf(text: string, options: OutboundRedactionOptions | undefined): S
   for (const span of secretSpans(text)) found.push({ ...span, kind: "secret" });
   for (const match of text.matchAll(EMAIL)) found.push({ start: match.index, end: match.index + match[0].length, kind: "email" });
   const phones: Span[] = [];
-  for (const match of text.matchAll(INTERNATIONAL_PHONE)) {
-    if (looksLikeInternationalPhone(match[0])) phones.push({ start: match.index, end: match.index + match[0].length, kind: "phone" });
-  }
+  phones.push(...internationalPhoneSpans(text));
   for (const match of text.matchAll(KOREAN_PHONE)) phones.push({ start: match.index, end: match.index + match[0].length, kind: "phone" });
   for (const match of text.matchAll(KOREAN_MOBILE_PLAIN)) phones.push({ start: match.index, end: match.index + match[0].length, kind: "phone" });
   for (const match of text.matchAll(NORTH_AMERICAN_PHONE)) phones.push({ start: match.index, end: match.index + match[0].length, kind: "phone" });
+  // A number begins at its own first digit: a later match that starts inside a span already found is the tail of that
+  // number running into the next one (for example the last four digits of a US phone and the first groups of a card),
+  // not another phone. Keep the earlier (then longer) one, so the card behind it is not blocked.
+  phones.sort((a, b) => a.start - b.start || b.end - a.end);
+  const resolvedPhones: Span[] = [];
+  for (const phone of phones) {
+    if (resolvedPhones.length > 0 && phone.start < resolvedPhones[resolvedPhones.length - 1]!.end) continue;
+    resolvedPhones.push(phone);
+  }
   const ids: Span[] = [];
   for (const match of text.matchAll(KOREAN_ID)) {
     const span = residentIdSpan(text, match);
     if (span) ids.push(span);
   }
-  found.push(...phones, ...ids);
+  found.push(...resolvedPhones, ...ids);
   // A card window only stands on its own: one that runs across a phone number or resident number is that number's
   // neighbour, not a card (e.g. a phone followed by a card by a single space).
-  found.push(...cardSpans(text, [...phones, ...ids]));
+  found.push(...cardSpans(text, [...resolvedPhones, ...ids]));
   found.push(...nameSpans(text, options?.names));
   return found;
 }
