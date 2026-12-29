@@ -213,4 +213,26 @@ describe("the Google Drive Picker picked-file registry (#521, slice 3h)", () => 
       await google.close();
     }
   });
+
+  it("answers whether a file id is picked and lists every picked id, failing closed for a value that is not an id", () => {
+    expect(store.has(FILE_ID)).toBe(false);
+    expect(store.ids()).toEqual([]);
+    clock += 1000;
+    store.pick({ fileId: "first_file" }, { at: clock });
+    clock += 1000;
+    store.pick({ fileId: FILE_ID }, { at: clock });
+    expect(store.has("first_file")).toBe(true);
+    expect(store.has(FILE_ID)).toBe(true);
+    expect(store.has(` ${FILE_ID} `)).toBe(true);
+    expect(store.has("never_picked")).toBe(false);
+    // Anything that is not a Google file id is simply not picked, never an error on the read path.
+    for (const bad of ["", "a/b", "has space", "x".repeat(257), 42 as unknown as string, undefined as unknown as string]) {
+      expect(store.has(bad), JSON.stringify(bad)).toBe(false);
+    }
+    // Newest pick first, and a removed pick is gone at once.
+    expect(store.ids()).toEqual([FILE_ID, "first_file"]);
+    expect(store.remove("first_file")).toBe(true);
+    expect(store.has("first_file")).toBe(false);
+    expect(store.ids()).toEqual([FILE_ID]);
+  });
 });

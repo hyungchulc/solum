@@ -95,6 +95,11 @@ export interface DriveFileMetadata extends DriveFile {
 export interface DriveFileListResult {
   files: DriveFile[];
   nextPageToken?: string;
+  /**
+   * Set by `DriveReadOnlyAdapter` when the list was cut to the files the user picked in Solum's Google Drive
+   * picker (`drive.file` only). `nextPageToken` still walks the rest of Drive's pages; each page is cut the same way.
+   */
+  pickedOnly?: true;
   provenance: "drive";
 }
 

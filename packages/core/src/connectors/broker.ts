@@ -43,12 +43,23 @@ export interface ConnectionAdapterCall {
   signal?: AbortSignal;
 }
 
+/** A refusal an adapter decides before the provider is called, such as a Drive file the user did not pick. */
+export interface ConnectionAdapterDenial {
+  denial: ConnectionDenialCode;
+  reason: string;
+}
+
 /** A connector adapter. It never sees a token: the provider connection it wraps holds that in Solum. */
 export interface ConnectionAdapter {
   readonly connectorId: string;
   readonly serviceId: string;
   readonly capabilities: readonly ConnectorCapability[];
   actionsFor(capability: ConnectorCapability): readonly string[];
+  /**
+   * Optional: a refusal for this call before the provider is reached, decided from the adapter's own state (for
+   * example the Drive picked-file registry). Meant to be cheap and synchronous; it never calls the provider.
+   */
+  authorizeCall?(call: ConnectionAdapterCall): ConnectionAdapterDenial | undefined;
   call(call: ConnectionAdapterCall): Promise<unknown>;
 }
 
@@ -70,7 +81,8 @@ export type ConnectionDenialCode =
   | "grant_expired"
   | "workspace_changed"
   | "capability_not_granted"
-  | "scope_not_granted";
+  | "scope_not_granted"
+  | "file_not_picked";
 
 export type ConnectionRequestDecisionKind = "already_granted" | "needs_approval" | "needs_connection" | "denied";
 
@@ -504,6 +516,14 @@ export class ConnectionBroker {
     }
     if (!neededScopes.every((scope) => grant.scopes.includes(scope))) {
       return { ...deniedCall("scope_not_granted", `The grant does not cover the scope ${service.name} needs.`), ...withCapability, grantId: grant.id };
+    }
+    const refused = adapter.authorizeCall?.({
+      capability, action,
+      ...(input.input !== undefined && { input: input.input }),
+      ...(input.signal !== undefined && { signal: input.signal }),
+    });
+    if (refused) {
+      return { ...deniedCall(refused.denial, refused.reason), ...withCapability, grantId: grant.id };
     }
     return { allowed: true, decision: "allowed", reason: `Allowed by the connection grant for agent ${agentId}.`, ...withCapability, grantId: grant.id };
   }

@@ -315,8 +315,38 @@ With the picked files kept here, `DriveReader` (`drive.ts`) sees them through it
 
 - **Not built in this slice:** the Picker page and its window, storing or using the API key, the Connections screen
   card for picked files and EN/KO/JA strings, whole-Drive search (`drive.readonly`, `drive.metadata.readonly`),
-  uploading, creating, changing and sharing files (`drive.file` write is refused), and passing a picked file id into a
-  read call as a filter (the reader already lists what `drive.file` allows).
+  uploading, creating, changing and sharing files (`drive.file` write is refused). Passing a picked file id into a
+  broker read call as an allowlist filter is slice 4c, below.
+
+### Picked-file allowlist on the broker read path (slice 4c)
+
+`DriveReadOnlyAdapter` (`driveAdapter.ts`) takes two optional options and the daemon's `connectionBrokerOf`
+(`packages/daemon/src/connectionGrants.ts`) fills both for the workspace's Google connection:
+
+- `pickedFiles` — the `PickedDriveFiles` store of the workspace database (`drive_picked_files`, read fresh on every
+  call; `has(fileId)` and `ids()`).
+- `grantedScopes` — `google.store.service("google", "drive")?.scopes`, the scopes Google granted to this Drive
+  connection now.
+
+While the connection holds only `drive.file` (or `drive.metadata.readonly`, which is metadata only) and does **not**
+include `drive.readonly`, every read through the broker is limited to the picked files, fail-closed:
+
+- `getFileMetadata` and `readTextExport` of a file id that is not in `drive_picked_files` are refused **before any
+  request to Google** — as a broker denial `denial: "file_not_picked"` (audited as `denied`, agent/action/verdict
+  only) and as `DriveAdapterError` code `file_not_picked` from a direct `adapter.call`. A registry that is empty
+  refuses every file id. Only input that is not a valid Google file id is not picked (`has` returns `false`).
+- `listFiles` returns only the files Drive returned that are in the registry, marked `pickedOnly: true` (the
+  intersection; an empty registry is an empty list). `nextPageToken` still walks Drive's pages and each page is cut
+  the same way. A Drive `query` is passed to Drive unmodified; the picked filter is applied to the answer.
+- The registry is read on every call, so a pick that was forgotten (`DELETE .../picked/:fileId`, or `remove`) is
+  refused at the very next call; the broker's second check after the provider call also discards a result whose pick
+  was removed while the call was waiting.
+- When Google granted the advanced whole-Drive scope `drive.readonly` (explicitly on), the allowlist is lifted: the
+  three reads work on the whole Drive as in slice 3c and `listFiles` carries no `pickedOnly` flag. A bare
+  `DriveReadOnlyAdapter(reader)` with no `pickedFiles` keeps the slice 3c behaviour (nothing filtered).
+- Nothing new is stored: the filter reads `drive_picked_files` and the connector state only; no file content, name or
+  token enters the audit log or any table (the existing `drive_picked_files` row keeps the name and MIME type the
+  Picker gave).
 
 ## Google Docs read-only (slice 3e)
 
