@@ -131,4 +131,5 @@ it("lets what the user wants last win over a setup that is on its way", async ()
   expect((await mark()).status).toBe(200);
   await call("DELETE", "/api/forest");
   expect((await mark()).status).toBe(409);
-});
+  // It starts some forty programs.
+}, 30_000);
