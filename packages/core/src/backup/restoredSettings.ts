@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
-import { DatabaseSync } from "node:sqlite";
+import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { MCP_TOOL_MODES, type McpToolChoice, type McpToolMode } from "../adapters/mcpServers.js";
+import { DEFAULT_PROFILE_ID } from "../profiles/projectProfiles.js";
 import { DEFAULT_SOLUM_SETTINGS, OLD_SETTINGS, validateSettingsPatch } from "../settings/settings.js";
 import type { SettingsPatch, SettingsSection, SolumSettings } from "../types.js";
 
@@ -39,7 +40,7 @@ const { privacy, models } = DEFAULT_SOLUM_SETTINGS;
 export const RESTORED: {
   settings: { [S in SettingsSection]: { [F in keyof SolumSettings[S]]: Decision<SolumSettings[S][F]> } };
   keys: Record<string, "back" | "now" | "narrower" | "new">;
-  tables: Record<string, "back" | "narrower">;
+  tables: Record<string, "back" | "now" | "narrower">;
 } = {
   settings: {
     general: {
@@ -47,7 +48,7 @@ export const RESTORED: {
       answerShortcut: "back", answerPauseMs: "back", language: "back", noticePopups: "back", showTips: "back",
     },
     appearance: {
-      theme: "back", accent: "back", density: "back", sidebarDefaultOpen: "back", inspectorDefaultOpen: "back", reducedMotion: "back",
+      theme: "back", accent: "back", density: "back", sidebarDefaultOpen: "back", inspectorDefaultOpen: "back", reducedMotion: "back", highContrast: "back", textSize: "back",
       // The languages of captions send nothing. Each time, the user starts the captions and their translation.
       captionSize: "back", captionColor: "back", captionBackdrop: "back", captionLines: "back", captionX: "back", captionY: "back", captionSpoken: "back", captionTarget: "back",
     },
@@ -87,6 +88,8 @@ export const RESTORED: {
       gateStrictness: { pick: (now, backup) => now === "strict" ? now : backup, narrowest: "strict" },
       flagSuspiciousDirectives: onWins,
       excludeApps: both(privacy.excludeApps), excludeNotificationApps: both(privacy.excludeNotificationApps), excludeNotificationKeywords: both(privacy.excludeNotificationKeywords),
+      // What is captured less, or cleaned of secrets, in one of them.
+      skipSecureFields: onWins, scrubCaptures: onWins,
       keepSentText: offWins, sentRetentionDays: keepsLonger,
     },
     usage: { showCompactIndicator: "back", showEstimatedBadges: "back", quotaWarningThresholdPct: "back", resetDayOfMonth: "back" },
@@ -98,8 +101,11 @@ export const RESTORED: {
   },
   /** Solum's own notes among the settings. One that is not here is of another version. It does nothing in this one, and does not come back to do it later. */
   keys: {
-    "workspace.id": "back", "workspace.generation": "new", "search.indexVersion": "back", "backup.encryption": "now",
-    // `restore.ts` has the code: only what this workspace had too, and the agent of a forest never.
+    // The number of password fields that were met belongs to the captures that come back with it.
+    "workspace.id": "back", "workspace.generation": "new", "search.indexVersion": "back", "capture.skippedSecureFields": "back",
+    // `restore.ts` has the code of these. A workspace that never had an answer about encryption takes the one of a backup that the user has just opened.
+    "backup.encryption": "now",
+    // Only what this workspace had too, and the agent of a forest never.
     "memory.connectedDirs": "narrower", "memory.plugins": "narrower", "memory.forestAgent": "narrower",
   },
   tables: {
@@ -111,10 +117,17 @@ export const RESTORED: {
     conversations: "narrower",
     // The window that recorded has to begin anew.
     recordings: "narrower",
+    // What an agent, a server or a skill may do: every no of both, and only a yes that is in both. So one that was taken back or used up since stays so.
+    permission_grants: "narrower",
+    // A profile can name other models and rules for a folder. The ones of now stay as they are. One that only the backup has comes back, but is used
+    // for no folder until the user says so. The default one is used everywhere, so it is always the one of now.
+    project_profiles: "narrower", project_profile_folders: "now",
+    // The calls of both, or a restore would give back the budget that was used up since.
+    model_usage: "narrower",
     // What the user has, and what was. Nothing in these lets Solum do anything.
     records: "back", record_changes: "back", record_links: "back", bookmarks: "back", dashboards: "back", attachments: "back", deleted_files: "back", trash: "back", trash_links: "back",
     saved_views: "back", saved_searches: "back", saved_search_hits: "back", search_docs: "back", search_index: "back", search_pending: "back", imported_notes: "back", conversation_turns: "back", harness_versions: "back",
-    channel_messages: "back", channel_sent: "back", memory_vectors: "back", model_usage: "back", notices_seen: "back", native_capture_policy: "back", security_audit: "back",
+    channel_messages: "back", channel_sent: "back", memory_vectors: "back", notices_seen: "back", native_capture_policy: "back", security_audit: "back", permission_audit: "back",
     sent_requests: "back", scheduler_runs: "back", scheduler_cursors: "back", scheduler_seen_memory: "back",
   },
 };
@@ -169,6 +182,9 @@ export function narrower(sqlite: DatabaseSync, before: string): NarrowerThanBack
   const old = new DatabaseSync(existsSync(before) ? before : ":memory:", { readOnly: existsSync(before) });
   try {
     const writes: (() => void)[] = [], chats = narrowerChats(sqlite, old, writes), servers = narrowerServers(sqlite, old, writes);
+    usageOfBoth(sqlite, old, writes);
+    narrowerPermissions(sqlite, old, writes);
+    narrowerProfiles(sqlite, old, writes);
     return { settings: narrowerSettings(sqlite, old, writes), servers, chats, write: () => { for (const write of writes) write(); } };
   } finally {
     old.close();
@@ -211,7 +227,7 @@ const rank = (mode?: McpToolMode) => Math.max(0, MCP_TOOL_MODES.indexOf(mode!));
 function toolsOf(text: unknown): McpToolChoice[] {
   try {
     const tools = JSON.parse(text as string) as McpToolChoice[];
-    return Array.isArray(tools) ? tools : [];
+    return Array.isArray(tools) && tools.every((tool) => tool && typeof tool === "object") ? tools : [];
   } catch { return []; }
 }
 
@@ -245,4 +261,43 @@ function narrowerChats(sqlite: DatabaseSync, old: DatabaseSync, writes: (() => v
     writes.push(() => sqlite.prepare("UPDATE conversations SET model = ?, on_device = ? WHERE id = ?").run(next, stays, id!));
     return [id as string];
   });
+}
+
+type Row = Record<string, SQLInputValue>;
+const rowsOf = (sqlite: DatabaseSync, table: string) => (has(sqlite, table) ? sqlite.prepare(`SELECT * FROM ${table}`).all() : []) as Row[];
+
+/** Puts these rows in the place of all in a table. The first of two with the same key counts. The table gets the form of now, also when the backup is from before there was one. */
+function replaceRows(sqlite: DatabaseSync, old: DatabaseSync, table: string, rows: Row[], writes: (() => void)[]): void {
+  const form = old.prepare("SELECT sql FROM sqlite_schema WHERE type = 'table' AND name = ?").get(table)?.sql as string | undefined;
+  if (!form && !has(sqlite, table)) return;
+  writes.push(() => {
+    // Its indexes are made again when it is used.
+    sqlite.exec(form ? `DROP TABLE IF EXISTS ${table}; ${form}` : `DELETE FROM ${table}`);
+    const known = new Set(sqlite.prepare("SELECT name FROM pragma_table_info(?)").all(table).map(({ name }) => name as string));
+    for (const row of rows) {
+      const names = Object.keys(row).filter((name) => known.has(name));
+      sqlite.prepare(`INSERT OR IGNORE INTO ${table} (${names.join(", ")}) VALUES (${names.map(() => "?").join(", ")})`).run(...names.map((name) => row[name]!));
+    }
+  });
+}
+
+function usageOfBoth(sqlite: DatabaseSync, old: DatabaseSync, writes: (() => void)[]): void {
+  const calls = new Map([...rowsOf(sqlite, "model_usage"), ...rowsOf(old, "model_usage")].map((row) => [row.id, row]));
+  // The last one in the table counts as the newest.
+  replaceRows(sqlite, old, "model_usage", [...calls.values()].sort((a, b) => a.at! < b.at! ? -1 : Number(a.at! > b.at!)), writes);
+}
+
+/** No list says which ones were left out: whatever has no answer asks again, with what it wants to do. */
+function narrowerPermissions(sqlite: DatabaseSync, old: DatabaseSync, writes: (() => void)[]): void {
+  const now = rowsOf(old, "permission_grants"), backup = rowsOf(sqlite, "permission_grants");
+  const key = (row: Row) => JSON.stringify([row.subject_kind, row.subject_id, row.capability, row.scope, row.mode]);
+  const then = new Set(backup.map(key)), isNo = ({ mode }: Row) => mode === "deny";
+  const known = new Set(now.map(key));
+  replaceRows(sqlite, old, "permission_grants", [...now.filter((row) => isNo(row) || then.has(key(row))), ...backup.filter((row) => isNo(row) && !known.has(key(row)))], writes);
+}
+
+function narrowerProfiles(sqlite: DatabaseSync, old: DatabaseSync, writes: (() => void)[]): void {
+  const now = rowsOf(old, "project_profiles"), known = new Set([DEFAULT_PROFILE_ID, ...now.map(({ id }) => id)]);
+  replaceRows(sqlite, old, "project_profiles", [...now, ...rowsOf(sqlite, "project_profiles").filter(({ id }) => !known.has(id!))], writes);
+  replaceRows(sqlite, old, "project_profile_folders", rowsOf(old, "project_profile_folders"), writes);
 }

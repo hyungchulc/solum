@@ -1996,7 +1996,7 @@ export const ko = {
   "View as table": "표로 보기",
   "These settings are not as in the backup, because this workspace allowed less or deleted later. On a new computer that is how Solum starts. Change the ones that you want:": "이 작업 공간이 더 적게 허용했거나 더 늦게 삭제했기 때문에 다음 설정은 백업과 다릅니다. 새 컴퓨터에서는 Solum의 처음 설정을 따릅니다. 원하는 항목은 직접 바꾸십시오:",
   "These MCP servers are off: {names}. A tool that this workspace did not allow is off too, or asks first. Look at them in Connections before you turn them on.": "다음 MCP 서버는 꺼져 있습니다: {names}. 이 작업 공간에서 허용하지 않았던 도구도 꺼져 있거나 먼저 묻습니다. 켜기 전에 연결 화면에서 확인하십시오.",
-  "Chats that keep the model from before the restore, or stay on this computer as before: {count}": "복원 전의 모델을 그대로 쓰거나 전처럼 이 컴퓨터 안에서만 답하는 대화: {count}개",
+  "Chats that keep the model from before the restore, or stay on this computer as before: {count}": "복원 전의 모델을 그대로 쓰거나 전처럼 이 컴퓨터 안에서만 답하는 채팅: {count}개",
   "What this workspace does not allow stays off, even if the backup had it on. A new computer allows only what Solum starts with. Afterwards you see here which settings that were.": "이 작업 공간에서 허용하지 않는 것은 백업에서 켜져 있었더라도 꺼진 채로 둡니다. 새 컴퓨터에서는 Solum이 처음에 허용하는 것만 허용합니다. 어떤 설정이 그랬는지는 복원한 뒤 여기에 표시됩니다.",
   "Captured text": "캡처한 텍스트",
   "For what Solum takes from the screen, and for captures from Reprise. Your own notes and chats and the transcripts of meetings are never changed.": "Solum이 화면에서 읽은 내용과 Reprise에서 가져온 캡처에 적용됩니다. 직접 쓴 메모와 채팅, 회의 녹취록은 바꾸지 않습니다.",

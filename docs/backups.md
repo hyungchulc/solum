@@ -71,7 +71,7 @@ Do this only with a backup of your own, because the paths come from it. `key.txt
 ## Restoring
 
 1. Choose a backup and confirm, with its passphrase if it is encrypted. Solum checks every file and puts a copy into the workspace. A backup that is damaged, was changed, or is from a newer version is refused.
-2. Close agents that use `solum-mcp`, and restart Solum. While another program has the workspace open, nothing is changed, and the next start tries again.
+2. Close agents that use `solum-mcp`, and restart Solum. While another program has the workspace open, or when Solum cannot read one of the two databases, nothing is changed, and the next start tries again.
 3. The workspace from before is moved into `before-restore-…` in the workspace. Solum never deletes it. To go back, stop Solum and move its content back.
 
 After a crash in the middle, the next start goes on where it stopped. Until then, nothing else opens the workspace.
@@ -86,6 +86,9 @@ Some things are changed on purpose:
 - **MCP servers** are off. When you turn one on, its tools allow no more than they did in this workspace: a tool that was off here stays off, and one that asked first asks. The tools of a server that this workspace did not have are all off.
 - **Settings** never allow more than they did here, see [below](#settings-after-a-restore).
 - **Chats** that are in both keep the model that they have now, or Solum on this computer if the backup had that. One that stays on this computer now goes on doing so.
+- **Permissions** of agents, servers and skills: a refusal from before or after the backup stays, and what was allowed stays allowed only if it is in both. Anything else asks again. No screen shows them yet.
+- **Project profiles** that this workspace has, and the folders that they are for, stay as they are now. One that only the backup has comes back for no folder. The default profile is the one of now. No screen shows them yet either.
+- **What models have cost** since the backup still counts for your budget and limits.
 - **The folder for backups** and how many stay in it are the ones that are set now. So is their [encryption](#encrypted-backups).
 
 An app window that was open before the restore gets no answer for what it still shows (409) until it is refreshed.
@@ -99,7 +102,7 @@ A restore is no new yes. What you have switched off or narrowed since the backup
 | Setting | After a restore |
 | --- | --- |
 | Access for agents (MCP, also over HTTP), the bridge for Tailscale, capture, captures into memory, the exact words of what was sent, the scheduler, going on with the next model after a limit | On only if it is on in both |
-| Execution Gate, flags for suspicious directives | Strict, or on, if it is in one of them |
+| Execution Gate, flags for suspicious directives, skipping password fields, removing keys and passwords from captures | Strict, or on, if it is in one of them |
 | Excluded apps, notification apps and keywords | Those of both |
 | Auto or one model | Auto only if both have it |
 | The default model and the ones for a kind of task | The one of now, unless the backup had one that stays on this computer (Solum Local, or Ollama as a whole) |

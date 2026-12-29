@@ -6,7 +6,12 @@ import { McpServers } from "../adapters/mcpServers.js";
 import { OneDb } from "../db/oneDb.js";
 import { DEFAULT_SOLUM_SETTINGS, getSettings, OLD_SETTINGS, moveOldSettings, SETTINGS_SECTIONS, updateSettings } from "../settings/settings.js";
 import type { SettingsPatch } from "../types.js";
-import { createBackup } from "./backup.js";
+import { budgetStatus, UsageLog } from "../models/usage.js";
+import { ProjectProfileStore } from "../profiles/projectProfiles.js";
+import { SchedulerEngine } from "../scheduler/scheduler.js";
+import { PermissionStore, type PermissionChoice, type PermissionRequest } from "../security/permissions.js";
+import { createBackup, listBackups, PLUGIN_DIRS_KEY } from "./backup.js";
+import { encryptBackups, ENCRYPTION_KEY } from "./encryption.js";
 import { applyRestore, prepareRestore } from "./restore.js";
 import { NARROWED_SETTINGS, RESTORED } from "./restoredSettings.js";
 
@@ -40,10 +45,17 @@ const raw = (key: string, text: string) => db.sqlite.prepare("INSERT OR REPLACE 
 const dirs = [join(import.meta.dirname, ".."), join(import.meta.dirname, "../../../daemon/src")];
 const files = dirs.flatMap((dir) => readdirSync(dir, { recursive: true, encoding: "utf8" }).filter((file) => file.endsWith(".ts") && !/(\.(test|d)|testVault)\.ts$/.test(file)).map((file) => readFileSync(join(dir, file), "utf8")));
 
+/** What is stored has to be what `RESTORED` decides about. */
+function decided(kind: "settings" | "keys" | "tables", stored: string[], rows: string[]) {
+  const where = `RESTORED.${kind} in packages/core/src/backup/restoredSettings.ts`;
+  expect(stored.filter((name) => !rows.includes(name)), `New. Add a line for each to ${where}: "back" if it cannot make Solum do, send, spend or delete more than the user allows now, else "now" or a rule for the narrower one`).toEqual([]);
+  expect(rows.filter((name) => !stored.includes(name)), `Nothing stores these any more. Take them out of ${where}`).toEqual([]);
+}
+
 describe("the decisions of a restore", () => {
   it("are there for every setting, and for nothing else", () => {
-    for (const section of SETTINGS_SECTIONS) expect(Object.keys(RESTORED.settings[section]).sort(), section).toEqual(Object.keys(DEFAULT_SOLUM_SETTINGS[section]).sort());
-    expect(Object.keys(RESTORED.settings)).toEqual(SETTINGS_SECTIONS);
+    const names = (settings: object) => Object.entries(settings).flatMap(([section, fields]) => Object.keys(fields as object).map((field) => `${section}.${field}`));
+    decided("settings", names(DEFAULT_SOLUM_SETTINGS), names(RESTORED.settings));
   });
 
   it("are there for every key that Solum stores among the settings", () => {
@@ -61,12 +73,12 @@ describe("the decisions of a restore", () => {
     // The settings themselves are written by their paths.
     const own = [...new Set(found)].filter((key) => key !== "path" && !SETTINGS_SECTIONS.some((section) => Object.hasOwn(DEFAULT_SOLUM_SETTINGS[section], key.split(".")[1]!) && key.startsWith(`${section}.`)));
     expect(own.length).toBeGreaterThan(4);
-    expect(own.sort()).toEqual(Object.keys(RESTORED.keys).sort());
+    decided("keys", own, Object.keys(RESTORED.keys));
   });
 
   it("are there for every table", () => {
     const tables = [...files.join("\n").matchAll(/CREATE (?:VIRTUAL )?TABLE (?:IF NOT EXISTS )?([a-z_]+)/g)].map(([, name]) => name!);
-    expect([...new Set(tables)].sort()).toEqual(Object.keys(RESTORED.tables).sort());
+    decided("tables", [...new Set(tables)], Object.keys(RESTORED.tables));
   });
 });
 
@@ -74,7 +86,7 @@ describe("the decisions of a restore", () => {
 const CASES: [path: string, backup: unknown, now: unknown, after: unknown][] = [
   ...["connections.mcpServerEnabled", "connections.mcpHttpEnabled", "connections.repriseCaptureEnabled", "connections.tailscaleBridgeEnabled", "memory.autoIndexCaptures", "models.autoFallbackOnRateLimit", "scheduler.enabled", "privacy.keepSentText"]
     .flatMap((path) => [[path, true, false, false], [path, false, true, false], [path, true, true, true]] as [string, unknown, unknown, unknown][]),
-  ["privacy.flagSuspiciousDirectives", false, true, true], ["privacy.flagSuspiciousDirectives", true, false, true],
+  ...["privacy.flagSuspiciousDirectives", "privacy.skipSecureFields", "privacy.scrubCaptures"].flatMap((path) => [[path, false, true, true], [path, true, false, true], [path, false, false, false]] as [string, unknown, unknown, unknown][]),
   ["privacy.gateStrictness", "standard", "strict", "strict"], ["privacy.gateStrictness", "strict", "standard", "strict"],
   ...["excludeApps", "excludeNotificationApps", "excludeNotificationKeywords"].map((field) => [`privacy.${field}`, ["Old", "Both"], ["Both", "New"], ["Old", "Both", "New"]] as [string, unknown, unknown, unknown]),
   ["privacy.excludeApps", ["B", "A"], ["A", "B"], ["B", "A"]], ["privacy.excludeApps", [], ["New"], ["New"]], ["privacy.excludeApps", ["Old"], [], ["Old"]],
@@ -90,7 +102,7 @@ const CASES: [path: string, backup: unknown, now: unknown, after: unknown][] = [
   ...["advanced.dataRetentionDays", "advanced.soundRetentionDays", "advanced.trashRetentionDays", "privacy.sentRetentionDays"]
     .flatMap((path) => [[path, 7, 0, 0], [path, 0, 7, 0], [path, 7, 90, 90], [path, 90, 7, 90]] as [string, unknown, unknown, unknown][]),
   ["advanced.backupsKept", 1, 9, 9], ["advanced.backupsKept", 9, 1, 1],
-  ["appearance.theme", "dark", "light", "dark"], ["general.language", "ko", "en", "ko"], ["memory.embeddingModel", "nomic", "", "nomic"],
+  ["appearance.theme", "dark", "light", "dark"], ["appearance.highContrast", true, false, true], ["appearance.textSize", "large", "default", "large"], ["general.language", "ko", "en", "ko"], ["memory.embeddingModel", "nomic", "", "nomic"],
 ];
 
 describe("a restore", () => {
@@ -213,5 +225,141 @@ describe("a restore", () => {
     const status = await restored(() => { db.sqlite.exec("DELETE FROM conversations"); put("a", "claude", 1); put("b", null, 0); put("d", "codex", 0); put("same", "claude", 0); });
     expect(db.sqlite.prepare("SELECT id, model, on_device FROM conversations ORDER BY id").all().map((row) => Object.values(row))).toEqual([["a", "claude", 1], ["b", null, 1], ["c", null, 0], ["d", "ollama", 0], ["same", "claude", 0]]);
     expect(status.chatsKept!.sort()).toEqual(["a", "b"]);
+  });
+
+  it("gives back nothing of the budget that was used up since", async () => {
+    const call = (costUsd: number, at: string) => new UsageLog(db).record({ at, model: "codex", task: "chat", reason: "", status: "ok", inputTokens: 1, cachedInputTokens: 0, outputTokens: 1, usageSource: "measured", costUsd, durationMs: 1 }).id;
+    updateSettings(db, { models: { monthlyBudgetUsd: 5 } });
+    const now = new Date(2026, 5, 20), ids = [call(1, new Date(2026, 5, 10).toISOString())];
+    await restored(() => ids.push(call(4, new Date(2026, 5, 15).toISOString())));
+    expect(new UsageLog(db).list().map(({ id }) => id)).toEqual(ids.reverse());
+    expect(budgetStatus(db, now)).toMatchObject({ spentUsd: 5, usedUp: true });
+  });
+
+  const ask = (target: string, more: Partial<PermissionRequest> = {}): PermissionRequest => ({ subject: { kind: "agent", id: "helper" }, capability: "read_files", target, ...more });
+  const say = (choice: PermissionChoice, ...targets: string[]) => { for (const target of targets) new PermissionStore(db).decide(ask(target), choice); };
+  const take = (target: string) => { const store = new PermissionStore(db); store.revoke(store.list().find(({ scope }) => scope === target)!.id); };
+  const answers = (...targets: string[]) => targets.map((target) => new PermissionStore(db).evaluate(ask(target)).decision);
+
+  it("brings back no yes that was taken back or used up since, and loses no no", async () => {
+    say("always_allow", "/both", "/taken-back", "/now-denied"); say("allow_once", "/once", "/used"); say("deny", "/no-then", "/no-both");
+    await restored(() => {
+      take("/taken-back"); take("/no-then"); answers("/used");
+      say("deny", "/now-denied", "/no-now"); say("always_allow", "/only-now");
+    });
+    // Its yes is in both, and so is the one that has not been used. A no wins over a yes.
+    expect(answers("/both", "/once", "/once", "/taken-back", "/used", "/only-now", "/now-denied", "/no-then", "/no-both", "/no-now")).toEqual(["allow", "allow", "ask", "ask", "ask", "ask", "deny", "deny", "deny", "deny"]);
+    expect(new PermissionStore(db).list().map(({ scope }) => scope).sort()).toEqual(["/both", "/no-both", "/no-now", "/no-then", "/now-denied", "/now-denied"]);
+  });
+
+  it("takes no yes for another capability, another agent or a wider place as the same", async () => {
+    say("always_allow", "/a/b");
+    new PermissionStore(db).decide(ask("/w", { capability: "write_files" }), "always_allow");
+    new PermissionStore(db).decide(ask("/w", { subject: { kind: "skill", id: "helper" } }), "always_allow");
+    new PermissionStore(db).decide(ask("/a/x"), "always_allow", { scope: "/a" });
+    await restored(() => { new PermissionStore(db).resetAll(); say("always_allow", "/a/b", "/w"); });
+    expect(new PermissionStore(db).list().map(({ scope }) => scope)).toEqual(["/a/b"]);
+  });
+
+  it("keeps every no over a backup from before there were permissions, and gives no yes on a new computer", async () => {
+    await restored(() => { say("deny", "/no"); say("always_allow", "/yes"); });
+    expect(answers("/no", "/yes")).toEqual(["deny", "ask"]);
+
+    say("always_allow", "/yes");
+    const { name } = await createBackup(db, folder);
+    db.close();
+    workspace = join(base, "new computer");
+    db = new OneDb({ workspaceDir: workspace });
+    await prepareRestore(db, folder, name);
+    db.close();
+    await applyRestore(workspace);
+    db = new OneDb({ workspaceDir: workspace });
+    expect(answers("/no", "/yes")).toEqual(["deny", "ask"]);
+  });
+
+  it("takes a no from a table that has fewer columns than the one of now, or more", async () => {
+    say("deny", "/then");
+    db.sqlite.exec("ALTER TABLE permission_grants ADD COLUMN later TEXT");
+    await restored(() => { db.sqlite.exec("DROP TABLE permission_grants"); say("deny", "/now"); });
+    expect(answers("/then", "/now")).toEqual(["deny", "deny"]);
+    await restored(() => { db.sqlite.exec("ALTER TABLE permission_grants ADD COLUMN note TEXT"); db.sqlite.exec("UPDATE permission_grants SET note = 'mine'"); });
+    expect(answers("/then", "/now")).toEqual(["deny", "deny"]);
+    expect(db.sqlite.prepare("SELECT DISTINCT note FROM permission_grants").all().map(({ note }) => note)).toEqual(["mine"]);
+  });
+
+  it("leaves the profiles of now and their folders as they are, and brings the others back for no folder", async () => {
+    const profiles = () => new ProjectProfileStore(db);
+    const open = { models: { defaultProvider: "codex" }, allowedProviders: ["codex", "claude"] }, shut = { allowedProviders: ["ollama"] };
+    profiles().updateProfile("default", { overrides: open });
+    const kept = profiles().createProfile({ name: "Kept", overrides: open }), gone = profiles().createProfile({ name: "Gone", extends: kept.id, overrides: { harness: { global: "Written by hand." } } });
+    profiles().bindFolder("/kept", kept.id); profiles().bindFolder("/gone", gone.id); profiles().bindFolder("/unbound", kept.id);
+    let made = "";
+    await restored(() => {
+      profiles().deleteProfile(gone.id); profiles().unbindFolder("/unbound");
+      profiles().updateProfile("default", { overrides: {} }); profiles().updateProfile(kept.id, { overrides: shut });
+      made = profiles().createProfile({ name: "Made", overrides: shut }).id;
+      profiles().bindFolder("/made", made);
+    });
+    expect(profiles().list().map(({ name, overrides }) => [name, overrides])).toEqual([["Default", {}], ["Gone", { harness: { global: "Written by hand." } }], ["Kept", shut], ["Made", shut]]);
+    expect(profiles().resolve(gone.id).values).toMatchObject(shut);
+    expect(["/kept", "/made", "/gone", "/unbound"].map((dir) => profiles().profileForFolder(dir))).toEqual([kept.id, made, "default", "default"]);
+  });
+
+  it("lets a default profile of a backup decide nothing where there was none", async () => {
+    const all = () => new ProjectProfileStore(db);
+    all().updateProfile("default", { overrides: { models: { defaultProvider: "codex" } } });
+    const mine = all().createProfile({ name: "Mine" });
+    all().bindFolder("/mine", mine.id);
+    await restored(() => db.sqlite.exec("DROP TABLE project_profiles; DROP TABLE project_profile_folders"));
+    expect(all().list().map(({ name, overrides }) => [name, overrides])).toEqual([["Default", {}], ["Mine", {}]]);
+    expect(all().bindings()).toEqual([]);
+  });
+
+  it("is as narrow from an encrypted backup, from the same one again, and with everything that solumd has made in the database", async () => {
+    await new SchedulerEngine(db).init();
+    await encryptBackups(db, "a passphrase that is long", null);
+    updateSettings(db, { connections: { repriseCaptureEnabled: true } });
+    say("always_allow", "/yes");
+    const { name } = await createBackup(db, folder);
+    updateSettings(db, { connections: { repriseCaptureEnabled: false }, scheduler: { enabled: false, timeZone: "Asia/Seoul" } });
+    take("/yes");
+    for (let time = 1; time <= 2; time++) {
+      await prepareRestore(db, folder, name, undefined, "a passphrase that is long");
+      db.close();
+      expect(await applyRestore(workspace), `time ${time}`).toMatchObject({ done: true, settingsKept: ["connections.repriseCaptureEnabled", "scheduler.enabled"] });
+      db = new OneDb({ workspaceDir: workspace });
+      expect([getSettings(db).connections.repriseCaptureEnabled, getSettings(db).scheduler.enabled, answers("/yes")]).toEqual([false, false, ["ask"]]);
+    }
+  });
+
+  it("does not begin with a database that it cannot read, and leaves everything as it was", async () => {
+    db.sqlite.exec("PRAGMA foreign_keys = OFF; DROP TABLE scheduler_jobs");
+    const { name } = await createBackup(db, folder);
+    db.createRecord({ id: "since", type: "note", title: "since", provenance: "user_direct" });
+    await prepareRestore(db, folder, name);
+    db.close();
+    expect(await applyRestore(workspace)).toMatchObject({ done: false, problem: "This backup is damaged: its database is not sound." });
+    db = new OneDb({ workspaceDir: workspace });
+    expect(db.getRecord("since")).toBeTruthy();
+    expect(readdirSync(workspace).filter((entry) => entry.startsWith("before-restore-"))).toEqual([]);
+    expect((await listBackups(db, folder)).length).toBe(1);
+  });
+
+  it.each(["now", "backup"])("does not stop at plugins or tools that cannot be read in %s, and allows none of them", async (where) => {
+    new McpServers(db);
+    const good = () => { db.setSetting(PLUGIN_DIRS_KEY, { mine: "/plugins/mine" }); db.sqlite.exec("DELETE FROM mcp_servers"); db.sqlite.exec(`INSERT INTO mcp_servers (id, name, url, secrets, enabled, tools, last_check) VALUES ('s', 's', 'https://a.test/', '[]', 1, '[{"name":"a","digest":"d","mode":"free"}]', '{}')`); };
+    const bad = () => db.sqlite.exec("UPDATE mcp_servers SET tools = '[null]'");
+    good();
+    if (where === "backup") bad();
+    // No backup is made of a workspace whose plugins cannot be read.
+    expect(await restored(() => { good(); if (where === "now") { bad(); raw(PLUGIN_DIRS_KEY, "{"); } })).toMatchObject({ done: true });
+    expect(db.getSetting(PLUGIN_DIRS_KEY)).toEqual(where === "now" ? {} : { mine: "/plugins/mine" });
+    expect(new McpServers(db).list()[0]!.tools.filter(({ mode }) => mode !== "off")).toEqual([]);
+  });
+
+  it("does not go on to plain backups when it cannot read how they are encrypted now", async () => {
+    await restored(() => raw(ENCRYPTION_KEY, "{"));
+    await expect(createBackup(db, folder)).rejects.toThrow();
+    expect(readdirSync(folder)).toHaveLength(1);
   });
 });

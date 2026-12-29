@@ -22,6 +22,7 @@ export const NARROWED_LABELS: Record<string,readonly [place:MessageKey,label:Mes
   'scheduler.enabled':['Scheduler','Unified scheduler enabled'],
   'privacy.gateStrictness':['Privacy & Security','Execution Gate strictness'], 'privacy.flagSuspiciousDirectives':['Privacy & Security','Flag suspicious directives'],
   'privacy.excludeApps':['Privacy & Security','Excluded Apps'], 'privacy.excludeNotificationApps':['Privacy & Security','Excluded Notification Apps'], 'privacy.excludeNotificationKeywords':['Privacy & Security','Excluded Notification Keywords'],
+  'privacy.skipSecureFields':['Privacy & Security','Skip capture while a password field is active'], 'privacy.scrubCaptures':['Privacy & Security','Remove keys and passwords from captured text'],
   'privacy.keepSentText':['Privacy & Security','Keep the exact words, too'], 'privacy.sentRetentionDays':['Privacy & Security','Keep the list for (days)'],
   'advanced.dataRetentionDays':['Advanced','Keep captures for (days)'], 'advanced.soundRetentionDays':['Advanced','Keep the sound of meetings for (days)'], 'advanced.trashRetentionDays':['Advanced','Keep the trash for (days)'],
 }

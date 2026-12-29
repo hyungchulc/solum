@@ -243,6 +243,7 @@ async function exchange(workspaceDir: string): Promise<RestoreStatus | null> {
       writeState(workspaceDir, state);
       // Whoever opened it before the line above is noticed here, and whoever comes after it is turned away.
       closeDatabase(at(workspaceDir, DATABASE));
+      requireReadable(at(ready, DATABASE), at(workspaceDir, DATABASE));
       mkdirSync(aside, { recursive: true, mode: 0o700 });
       for (const item of ITEMS) {
         if (there(at(workspaceDir, item)) && !there(at(aside, item))) renameSync(at(workspaceDir, item), at(aside, item));
@@ -270,6 +271,34 @@ async function exchange(workspaceDir: string): Promise<RestoreStatus | null> {
   return restoreStatus(workspaceDir);
 }
 
+function withDatabase<T>(path: string, look: (sqlite: DatabaseSync) => T): T {
+  const sqlite = new DatabaseSync(path, { readOnly: true });
+  try { return look(sqlite); } finally { sqlite.close(); }
+}
+
+/** As it is stored. */
+const textIn = (sqlite: DatabaseSync, key: string) => sqlite.prepare("SELECT value FROM settings WHERE key = ?").get(key)?.value as string | undefined;
+/** Nothing for one that cannot be read. */
+const setting = (sqlite: DatabaseSync, key: string): unknown => { try { return JSON.parse(textIn(sqlite, key) ?? "null"); } catch { return null; } };
+const dirs = (sqlite: DatabaseSync, key: string) => (setting(sqlite, key) ?? {}) as Record<string, string>;
+const jobsOn = (sqlite: DatabaseSync) => sqlite.prepare("SELECT id FROM scheduler_jobs WHERE enabled = 1").all().map((row) => row.id as string);
+/** What reaches beyond a workspace, or decides about its backups. */
+const reaches = (sqlite: DatabaseSync) => ({ plugins: dirs(sqlite, PLUGIN_DIRS_KEY), folders: dirs(sqlite, CONNECTED_DIRS_KEY), jobs: jobsOn(sqlite), encryption: textIn(sqlite, ENCRYPTION_KEY) });
+
+/** Reads all that `prepareDatabase` will read, while everything is as it was. There, a database that it cannot read would leave Solum without a workspace. */
+function requireReadable(ready: string, before: string): void {
+  withDatabase(ready, (sqlite) => {
+    try {
+      reaches(sqlite);
+      narrower(sqlite, "");
+    } catch {
+      throw told(BackupError, "This backup is damaged: its database is not sound.");
+    }
+    if (existsSync(before)) withDatabase(before, reaches);
+    narrower(sqlite, before);
+  });
+}
+
 /**
  * Makes an old state safe to go on from. A connected chat would answer everything that came in since the backup, so messengers
  * are off until the user turns them on, which starts at the newest message. What reaches beyond the workspace is on only if this
@@ -279,21 +308,7 @@ async function exchange(workspaceDir: string): Promise<RestoreStatus | null> {
  * key that the user has just opened. Otherwise it would go on without encryption, and nobody would have said so.
  */
 function prepareDatabase(workspaceDir: string, before: string, state: RestoreState): void {
-  const setting = (sqlite: DatabaseSync, key: string) => {
-    const row = sqlite.prepare("SELECT value FROM settings WHERE key = ?").get(key);
-    return row ? JSON.parse(row.value as string) as unknown : undefined;
-  };
-  const dirs = (sqlite: DatabaseSync, key: string) => (setting(sqlite, key) ?? {}) as Record<string, string>;
-  const jobsOn = (sqlite: DatabaseSync) => sqlite.prepare("SELECT id FROM scheduler_jobs WHERE enabled = 1").all().map((row) => row.id as string);
-  const now = { plugins: {} as Record<string, string>, folders: {} as Record<string, string>, jobs: [] as string[], encryption: undefined as unknown };
-  if (existsSync(before)) {
-    const old = new DatabaseSync(before, { readOnly: true });
-    try {
-      Object.assign(now, { plugins: dirs(old, PLUGIN_DIRS_KEY), folders: dirs(old, CONNECTED_DIRS_KEY), jobs: jobsOn(old), encryption: setting(old, ENCRYPTION_KEY) });
-    } finally {
-      old.close();
-    }
-  }
+  const now = existsSync(before) ? withDatabase(before, reaches) : { plugins: {}, folders: {}, jobs: [], encryption: undefined };
   const sqlite = new DatabaseSync(join(workspaceDir, DATABASE));
   try {
     // Everything that has no code of its own below, as `RESTORED` says. First and by itself, so that the rest sees the settings as they
@@ -326,13 +341,15 @@ function prepareDatabase(workspaceDir: string, before: string, state: RestoreSta
     // The window that recorded has to begin anew. What this one has can be finished.
     if (sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'recordings'").get()) sqlite.prepare("UPDATE recordings SET lease = ?").run(randomUUID());
     for (const id of jobs) sqlite.prepare("UPDATE scheduler_jobs SET enabled = 0 WHERE id = ?").run(id);
-    const set = (key: string, value: unknown) => sqlite.prepare("INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at")
-      .run(key, JSON.stringify(value), new Date().toISOString());
-    if (plugins.out.length) set(PLUGIN_DIRS_KEY, plugins.kept);
-    if (folders.out.length) set(CONNECTED_DIRS_KEY, folders.kept);
-    const from = setting(sqlite, ENCRYPTION_KEY), encryption = now.encryption ?? (isKey(from) && from.recipient === state.opened?.recipient ? from : undefined);
+    const setText = (key: string, text: string) => sqlite.prepare("INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at")
+      .run(key, text, new Date().toISOString());
+    const set = (key: string, value: unknown) => setText(key, JSON.stringify(value));
+    // Also in the place of one that cannot be read.
+    for (const [key, { kept }] of [[PLUGIN_DIRS_KEY, plugins], [CONNECTED_DIRS_KEY, folders]] as const) if (textIn(sqlite, key) !== undefined) set(key, kept);
+    // As it is stored, so that one that cannot be read still stops backups instead of making plain ones.
+    const from = setting(sqlite, ENCRYPTION_KEY), encryption = now.encryption ?? (isKey(from) && from.recipient === state.opened?.recipient ? textIn(sqlite, ENCRYPTION_KEY) : undefined);
     if (encryption === undefined) sqlite.prepare("DELETE FROM settings WHERE key = ?").run(ENCRYPTION_KEY);
-    else set(ENCRYPTION_KEY, encryption);
+    else setText(ENCRYPTION_KEY, encryption);
     const active = setting(sqlite, ACTIVE_MEMORY_KEY);
     // What an app still shows is of the workspace from before.
     set(GENERATION_KEY, randomUUID());
