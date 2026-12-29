@@ -182,6 +182,33 @@ describe('keyboard and landmarks', () => {
     expect(document.activeElement).toBe(main)
   })
 
+  it('keeps focus off the page heading on the first load, and moves it to the new heading when another view is chosen', async () => {
+    render(<App />)
+    const home = await screen.findByRole('heading', { name: 'Home', level: 1 })
+    await settle()
+    expect(document.activeElement).not.toBe(home)
+    fireEvent.click(within(screen.getByRole('navigation')).getByRole('button', { name: 'Search' }))
+    const search = await screen.findByRole('heading', { name: 'Search', level: 1 })
+    await settle()
+    expect(document.activeElement).toBe(search)
+    expect(search.tabIndex).toBe(-1)
+    fireEvent.click(within(screen.getByRole('navigation')).getByRole('button', { name: 'Memory' }))
+    await settle()
+    expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'Memory', level: 1 }))
+  })
+
+  it('keeps a control that was focused on purpose after choosing a view', async () => {
+    render(<App />)
+    await screen.findByRole('heading', { name: 'Home', level: 1 })
+    await settle()
+    const palette = screen.getByRole('button', { name: /Open command palette/ })
+    fireEvent.click(within(screen.getByRole('navigation')).getByRole('button', { name: 'Search' }))
+    palette.focus()
+    await settle()
+    expect(screen.getByRole('heading', { name: 'Search', level: 1 })).toBeTruthy()
+    expect(document.activeElement).toBe(palette)
+  })
+
   it('lets an empty state keep the page heading order', () => {
     const { container } = render(<EmptyState level={2} title="No meetings yet" description="Record one." />)
     expect(within(container).getByRole('heading', { level: 2, name: 'No meetings yet' })).toBeTruthy()
