@@ -12,6 +12,7 @@ import {
 import { ENCRYPTION_KEY, isKey } from "./encryption.js";
 import { RECORDINGS_FOLDER } from "../meetings/recordings.js";
 import { GENERATION_KEY } from "../db/workspaceKey.js";
+import { switchOffRestoredPlugins } from "../appPlugins/appPlugins.js";
 import { closeRestoredInbox } from "../adapters/agentInbox.js";
 import { FOREST_AGENT_KEY } from "../memory/forestAgent.js";
 
@@ -267,6 +268,7 @@ async function exchange(workspaceDir: string): Promise<RestoreStatus | null> {
 /**
  * Makes an old state safe to go on from. A connected chat would answer everything that came in since the backup, so messengers
  * are off until the user turns them on, which starts at the newest message. The inbox for agents is closed, and no token is good.
+ * App plugins are off until the user has looked at each of them again.
  * What reaches beyond the workspace is on only if this workspace already had it on: plugins, which are programs, and memory
  * folders, each from the same place, and jobs. So a backup from elsewhere starts nothing and opens nothing by itself. The folder
  * for backups stays the one of now, and so does their encryption. Only a workspace that never had an answer to that takes the one
@@ -308,6 +310,7 @@ function prepareDatabase(workspaceDir: string, before: string, state: RestoreSta
     if (sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'channel_connections'").get()) sqlite.exec("UPDATE channel_connections SET enabled = 0");
     if (sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'mcp_servers'").get()) sqlite.exec("UPDATE mcp_servers SET enabled = 0");
     closeRestoredInbox(sqlite);
+    switchOffRestoredPlugins(sqlite);
     // Chats go to a forest only after a new yes.
     sqlite.prepare("DELETE FROM settings WHERE key = ?").run(FOREST_AGENT_KEY);
     // The window that recorded has to begin anew. What this one has can be finished.

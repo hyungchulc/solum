@@ -13,6 +13,7 @@ import {
   ModelError, REPORT_PARTS, moveOldSettings, Notices, OneDb, readManifest, reasonOf, Recordings, RecordSearch, RecordTrash, RepriseCaptureController, resetSettings,
   resolveModels, SavedViews,
   summarizeMeeting, transcriptOf, SchedulerEngine, setPartOf, SETTINGS_SECTIONS, settingsToExclusionRules, pageHash, StaleBackupError, StaleImportError, StalePageError, StaleRecordError, answerTurn, saidForTools, SENT_USES, SentLog, translateCaptions, TRUSTED_PROVENANCE_TAGS, UNTRUSTED_PROVENANCE_TAGS, workspaceKey,
+  AppPluginError, AppPlugins, isSafeMode, PLUGIN_PERMISSIONS, StaleAppPluginError,
   textOf, updateSettings, UsageLog, validateSettingsPatch, VectorIndex, withText, type AnswerMessage, type AttachmentMeta, type ChatRequest, type EarlierMessage, type ExclusionRules, type Language, type SentFilter,
   type ExecutionGateRequest,
   type McpGrants, type MemorySystemKind, type ModelProviderInfo, type ProtectedActionType, type ReportPart, type SettingsPatch, type SolumSettings, type SolumText,
@@ -51,6 +52,8 @@ export interface SolumContext {
   /** Tasks for agents in the cloud, and the port on which those can ask for them. */
   inbox: AgentInbox;
   inboxServer: InboxServer;
+  /** Programs that add commands and panels to the app. Those that keep the memory are in `memoryHub`. */
+  appPlugins: AppPlugins;
   port: number;
   mcpEndpointUrl: string;
   /** When an agent last asked through the bridge, since solumd started. */
@@ -145,7 +148,7 @@ export async function createSolumContext(
     const channels = new ChannelRuntime(db, (message, signal) => answerMessage(ctx, message, signal));
     const inbox = new AgentInbox(db);
     const ctx: SolumContext = {
-      workspaceDir, workspaceKey: workspaceKey(db), db, memoryHub, vectors, scheduler, repriseCapture, repriseImport: new RepriseImport(db), channels, toolRuns: new Map(), forest, inbox, inboxServer: new InboxServer(inbox, () => ctx.port, () => getSettings(db).connections.mcpServerEnabled), port, mcpEndpointUrl: endpointUrl(port), followSettings,
+      workspaceDir, workspaceKey: workspaceKey(db), db, memoryHub, vectors, scheduler, repriseCapture, repriseImport: new RepriseImport(db), channels, toolRuns: new Map(), forest, inbox, appPlugins: new AppPlugins(db), inboxServer: new InboxServer(inbox, () => ctx.port, () => getSettings(db).connections.mcpServerEnabled), port, mcpEndpointUrl: endpointUrl(port), followSettings,
     };
     // What came in last may have been left when solumd stopped.
     if (options.finishRestore) { forest.start(); bringToForest(ctx); }
@@ -432,6 +435,8 @@ async function bootstrap({ ctx }: RouteCall) {
     ...schedule,
     channels: channelStatus(ctx),
     agentServices: getDefaultAgentServices(agentUrl),
+    // Only what can be used now.
+    appPlugins: isSafeMode(ctx.workspaceDir) ? [] : ctx.appPlugins.known().filter(({ enabled }) => enabled),
     forestTakes: ctx.forest.info()?.conversations,
     grokBotMcpConfig: generateGrokBotMcpConfig(agentUrl),
     grokBotBridge: { command: bridgeCommand(ctx.mcpEndpointUrl), ...(ctx.bridgeSeenAt && { seenAt: ctx.bridgeSeenAt }) },
@@ -1354,6 +1359,35 @@ async function changeInboxDoor({ ctx, body }: RouteCall) {
   return inboxStatus(ctx);
 }
 
+async function listAppPlugins({ ctx }: RouteCall) {
+  return { plugins: await ctx.appPlugins.list(), safeMode: isSafeMode(ctx.workspaceDir) };
+}
+
+/** The yes of the user to a program and its permissions, for exactly the files that they have seen. */
+async function addAppPlugin({ ctx, body }: RouteCall) {
+  const dir = reqString(body, "dir"), digest = reqString(body, "digest");
+  authorizeUserAction(ctx, "settings_change", `add the app plugin in ${dir}`);
+  return { plugin: await ctx.appPlugins.add({ dir, digest }) };
+}
+
+async function changeAppPlugin({ ctx, params, body }: RouteCall) {
+  const id = params[0]!, enabled = optBoolean(body, "enabled"), permission = optEnum(body, "permission", PLUGIN_PERMISSIONS), allowed = optBoolean(body, "allowed");
+  found(ctx.appPlugins.get(id), "Plugin");
+  if (enabled !== undefined) {
+    authorizeUserAction(ctx, "settings_change", `switch the app plugin ${id} ${enabled ? "on" : "off"}`);
+    return { plugin: found(await ctx.appPlugins.setEnabled(id, enabled), "Plugin") };
+  }
+  if (!permission || allowed === undefined) throw new InputError("Give enabled, or permission and allowed.");
+  authorizeUserAction(ctx, "settings_change", `${allowed ? "allow" : "stop allowing"} ${permission} for the app plugin ${id}`);
+  return { plugin: found(ctx.appPlugins.setPermission(id, permission, allowed), "Plugin") };
+}
+
+function removeAppPlugin({ ctx, params }: RouteCall) {
+  const { id } = found(ctx.appPlugins.get(params[0]!), "Plugin");
+  authorizeUserAction(ctx, "settings_change", `remove the app plugin ${id}`);
+  return { removed: ctx.appPlugins.remove(id) };
+}
+
 const checkSetup = (ctx: SolumContext, signal: AbortSignal) => diagnose({
   workspaceDir: ctx.workspaceDir, port: ctx.port, signal,
   running: { activeKind: () => ctx.memoryHub.activeKind, backendReady: (kind) => ctx.memoryHub.kinds.includes(kind) && !ctx.memoryHub.unavailableDir(kind) },
@@ -1382,6 +1416,15 @@ const ROUTES: Route[] = [
   route("POST", "/api/inbox/agents/:id/tasks", postInboxTask),
   route("POST", "/api/inbox/tasks/:id/cancel", cancelInboxTask),
   route("DELETE", "/api/inbox/tasks/:id", ({ ctx, params }) => ({ removed: ctx.inbox.forget(params[0]!), ...inboxStatus(ctx) })),
+  route("GET", "/api/app-plugins", listAppPlugins),
+  route("POST", "/api/app-plugins/preview", async ({ ctx, body }) => ({ preview: await ctx.appPlugins.preview(reqString(body, "dir")) })),
+  route("POST", "/api/app-plugins", startsPrograms(addAppPlugin)),
+  route("PATCH", "/api/app-plugins/:id", startsPrograms(changeAppPlugin)),
+  route("DELETE", "/api/app-plugins/:id", removeAppPlugin),
+  route("POST", "/api/app-plugins/:id/commands/:command", startsPrograms(async ({ ctx, params }) => found(await ctx.appPlugins.runCommand(params[0]!, params[1]!), "Command"))),
+  route("POST", "/api/app-plugins/:id/panels/:panel", startsPrograms(async ({ ctx, params, body }) => ({
+    view: found(await ctx.appPlugins.openPanel(params[0]!, params[1]!, body.action === undefined ? undefined : { id: body.action, values: body.values }), "Panel"),
+  }))),
   route("GET", "/health", ({ ctx }) => ({ ok: true, workspaceDir: ctx.workspaceDir, version: VERSION })),
   route("GET", "/api/bootstrap", bootstrap),
   route("GET", "/api/records", ({ ctx, query }) => ({
@@ -1587,11 +1630,11 @@ async function readBody(req: http.IncomingMessage): Promise<string> {
 
 function errorStatus(error: unknown): number {
   if (error instanceof HttpError) return error.status;
-  if ([StalePageError, StaleBackupError, StaleImportError].some((Kind) => error instanceof Kind)) return 409;
+  if ([StalePageError, StaleBackupError, StaleImportError, StaleAppPluginError].some((Kind) => error instanceof Kind)) return 409;
   if (error instanceof ModelError) return 502;
   if (error instanceof ChannelError) return error.refused ? 400 : 502;
   if (error instanceof InputError || error instanceof TypeError || error instanceof RangeError) return 400;
-  if (error instanceof McpError || error instanceof ForestError) return 502;
+  if (error instanceof McpError || error instanceof ForestError || error instanceof AppPluginError) return 502;
   if (!(error instanceof Error)) return 500;
   if ((error as NodeJS.ErrnoException).code === "ENOENT") return 404;
   if ("code" in error || error instanceof SyntaxError) return 500;

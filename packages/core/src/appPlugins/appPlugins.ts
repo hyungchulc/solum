@@ -1,0 +1,360 @@
+import type { DatabaseSync } from "node:sqlite";
+import type { OneDb } from "../db/oneDb.js";
+import { RecordSearch } from "../db/recordSearch.js";
+import { isSafeMode } from "../recovery/recovery.js";
+import { evaluateExecutionGate } from "../security/provenanceGate.js";
+import { inEnglish, textOf, told, type SolumText } from "../texts.js";
+import type { ProtectedActionType } from "../types.js";
+import { readPlugin, type CheckedManifest, type PluginCopy } from "./folder.js";
+import { AppPluginError, PluginProcess, PluginRefused } from "./process.js";
+import { PLUGIN_LIMITS, type PluginJson, type PluginOutcome, type PluginPermission, type PluginRecordHit, type PluginRecordType, type PluginView } from "./sdk.js";
+import { checkAction, checkOutcome, checkView, PluginShapeError } from "./view.js";
+
+const TABLES = `
+CREATE TABLE IF NOT EXISTS app_plugins (
+  id TEXT PRIMARY KEY,
+  dir TEXT NOT NULL,
+  -- Of the files that the user has said yes to. Nothing runs without it.
+  digest TEXT,
+  manifest TEXT NOT NULL,
+  -- The permissions that count now, as JSON.
+  granted TEXT NOT NULL,
+  enabled INTEGER NOT NULL,
+  -- Why it is off or was stopped, as JSON.
+  note TEXT
+);
+CREATE TABLE IF NOT EXISTS app_plugin_storage (
+  plugin_id TEXT NOT NULL REFERENCES app_plugins(id) ON DELETE CASCADE,
+  key TEXT NOT NULL,
+  value TEXT NOT NULL,
+  PRIMARY KEY (plugin_id, key)
+) WITHOUT ROWID;`;
+
+/** What the user has looked at is not what is there now. */
+export class StaleAppPluginError extends Error {}
+
+export interface AppPluginNote { at: string; error: string; text?: SolumText }
+
+export type AppPluginInfo = Pick<CheckedManifest, "id" | "name" | "version" | "description" | "contributes"> & {
+  dir: string;
+  enabled: boolean;
+  /** Its files are not those that the user has said yes to, so it needs another look before it can be on. */
+  unread: boolean;
+  permissions: { name: PluginPermission; allowed: boolean }[];
+  note?: AppPluginNote;
+};
+
+export type AppPluginPreview = CheckedManifest & {
+  dir: string;
+  /** Goes back with the yes, which is for exactly these files. */
+  digest: string;
+  files: { path: string; size: number }[];
+};
+
+const UI_ACTOR = "desktop_ui";
+const FOUND: readonly PluginRecordType[] = ["task", "note", "event", "project", "artifact"];
+const DAY = /^\d{4}-\d\d-\d\d$/, MOMENT = /^\d{4}-\d\d-\d\dT\d\d:\d\d(:\d\d(\.\d{1,3})?)?Z$/;
+
+/** The app plugins of a workspace. Only the user can add one or switch it on, and each runs only while the user wants something from it. */
+export class AppPlugins {
+  private readonly running = new Map<string, { digest: string; process: PluginProcess }>();
+  /** How often the user has decided about each one. A later word wins over one that is still being carried out. */
+  private readonly words = new Map<string, number>();
+  private closed = false;
+
+  constructor(private readonly db: OneDb) {
+    db.sqlite.exec(TABLES);
+  }
+
+  /** As it was when somebody last looked. */
+  known(): AppPluginInfo[] {
+    return this.db.sqlite.prepare("SELECT * FROM app_plugins").all().map(toRow).map(toInfo).sort((a, b) => a.name.localeCompare(b.name) || (a.id < b.id ? -1 : 1));
+  }
+
+  /** Looks into the folders first. A plugin whose files have changed is off from then on. */
+  async list(): Promise<AppPluginInfo[]> {
+    for (const { id, unread } of this.known()) if (!unread) await this.look(id).catch(() => {});
+    return this.known();
+  }
+
+  get(id: string): AppPluginInfo | null {
+    const row = this.row(id);
+    return row ? toInfo(row) : null;
+  }
+
+  /** Reads the folder and runs nothing. */
+  async preview(dir: string): Promise<AppPluginPreview> {
+    const copy = await read(dir), known = this.row(copy.manifest.id);
+    if (known && known.dir !== copy.dir) throw told(TypeError, "There is a plugin with the id {id} from another folder already. Remove that one first.", { id: known.id });
+    return { ...copy.manifest, dir: copy.dir, digest: copy.digest, files: [...copy.files].map(([path, { length }]) => ({ path, size: length })).sort((a, b) => (a.path < b.path ? -1 : 1)) };
+  }
+
+  /** The yes of the user to what `preview` has shown. It is on from then on, with the permissions that it asks for. */
+  async add({ dir, digest }: { dir: string; digest: string }): Promise<AppPluginInfo> {
+    const copy = await read(dir), { id, permissions } = copy.manifest;
+    if (copy.dir !== dir || copy.digest !== digest) throw told(StaleAppPluginError, "The plugin has changed since you looked at it, so nothing was switched on. Look at it again.");
+    this.db.transaction(() => {
+      const known = this.row(id);
+      if (known && known.dir !== dir) throw told(TypeError, "There is a plugin with the id {id} from another folder already. Remove that one first.", { id });
+      this.db.sqlite.prepare(
+        `INSERT INTO app_plugins (id, dir, digest, manifest, granted, enabled) VALUES (?, ?, ?, ?, ?, 1)
+         ON CONFLICT (id) DO UPDATE SET digest = excluded.digest, manifest = excluded.manifest, granted = excluded.granted, enabled = 1, note = NULL`,
+      ).run(id, dir, digest, JSON.stringify(copy.manifest), JSON.stringify(permissions));
+    });
+    this.word(id);
+    this.stop(id);
+    return this.get(id)!;
+  }
+
+  /** Off counts at once, also for what it is doing. On needs the files that the user has said yes to. */
+  async setEnabled(id: string, on: boolean): Promise<AppPluginInfo | null> {
+    const word = this.word(id);
+    if (!on) {
+      this.db.sqlite.prepare("UPDATE app_plugins SET enabled = 0 WHERE id = ?").run(id);
+      this.stop(id);
+      return this.get(id);
+    }
+    if (!this.row(id)) return null;
+    const { digest } = await this.look(id);
+    if (this.words.get(id) === word) this.db.sqlite.prepare("UPDATE app_plugins SET enabled = 1 WHERE id = ? AND digest = ?").run(id, digest);
+    return this.get(id);
+  }
+
+  /** Counts from the next thing that the plugin asks for, also while it is at work. */
+  setPermission(id: string, name: PluginPermission, allowed: boolean): AppPluginInfo | null {
+    return this.db.transaction(() => {
+      const row = this.row(id);
+      if (!row) return null;
+      if (!row.manifest.permissions.includes(name)) throw new TypeError("The plugin does not ask for this permission.");
+      const granted = row.manifest.permissions.filter((one) => (one === name ? allowed : row.granted.includes(one)));
+      this.db.sqlite.prepare("UPDATE app_plugins SET granted = ? WHERE id = ?").run(JSON.stringify(granted), id);
+      return this.get(id);
+    });
+  }
+
+  /** With what it has stored. The records that it has made stay. */
+  remove(id: string): boolean {
+    const { changes } = this.db.sqlite.prepare("DELETE FROM app_plugins WHERE id = ?").run(id);
+    this.word(id);
+    this.stop(id);
+    return changes > 0;
+  }
+
+  /** Null when there is no such command, and nothing is asked then. */
+  async runCommand(id: string, command: string): Promise<{ outcome: Exclude<PluginOutcome, void> | null } | null> {
+    const contributes = this.row(id)?.manifest.contributes;
+    if (!contributes?.commands.some((one) => one.id === command)) return null;
+    return { outcome: await this.use(id, "command.run", { id: command }, (raw) => checkOutcome(raw, contributes.panels.map((panel) => panel.id))) };
+  }
+
+  /** Null when there is no such panel. With an action, what the user has pressed or sent in it. */
+  async openPanel(id: string, panel: string, action?: { id: unknown; values: unknown }): Promise<PluginView | null> {
+    if (!this.row(id)?.manifest.contributes.panels.some((one) => one.id === panel)) return null;
+    if (!action) return this.use(id, "panel.open", { id: panel }, checkView);
+    let given;
+    try { given = checkAction(action.id, action.values); } catch (error) { throw new TypeError((error as Error).message); }
+    return this.use(id, "panel.action", { id: panel, action: given }, checkView);
+  }
+
+  /** Kills every one that runs, such as in safe mode. */
+  stopAll(): void {
+    for (const id of [...this.running.keys()]) this.stop(id);
+  }
+
+  close(): void {
+    this.closed = true;
+    this.stopAll();
+  }
+
+  private row(id: string): Row | undefined {
+    const row = this.db.sqlite.prepare("SELECT * FROM app_plugins WHERE id = ?").get(id);
+    return row && toRow(row);
+  }
+
+  private word(id: string): number {
+    const next = (this.words.get(id) ?? 0) + 1;
+    this.words.set(id, next);
+    return next;
+  }
+
+  private stop(id: string): void {
+    this.running.get(id)?.process.stop();
+  }
+
+  /** The files as they are now, if they are the ones that the user has said yes to. Otherwise the plugin is off until the next yes. */
+  private async look(id: string): Promise<PluginCopy> {
+    const row = this.row(id);
+    if (!row?.digest) throw told(StaleAppPluginError, "Look at this plugin again before you switch it on.");
+    let copy: PluginCopy | undefined, why: Error | undefined;
+    try {
+      copy = await read(row.dir);
+    } catch (error) {
+      why = told(StaleAppPluginError, "The files of this plugin cannot be used any more, so it is off. {reason}", { reason: textOf(error) ?? (error as Error).message });
+    }
+    if (copy && copy.digest === row.digest) return copy;
+    why ??= told(StaleAppPluginError, "The files of this plugin have changed, so it is off. Look at it again before you switch it on.");
+    // Not when the user has said yes to other files meanwhile.
+    const { changes } = this.db.sqlite.prepare("UPDATE app_plugins SET enabled = 0, digest = NULL, note = ? WHERE id = ? AND digest = ?").run(JSON.stringify(toNote(why)), id, row.digest);
+    if (changes) this.stop(id);
+    throw why;
+  }
+
+  private async use<T>(id: string, method: string, params: object, check: (raw: unknown) => T): Promise<T> {
+    if (isSafeMode(this.db.workspaceDir)) throw told(AppPluginError, "Plugins do not run in safe mode.");
+    const off = () => told(AppPluginError, "This plugin is off.");
+    if (!this.row(id)?.enabled) throw off();
+    const copy = await this.look(id), row = this.row(id);
+    // It could have been switched off or replaced while the files were read. From here to the call nothing waits.
+    if (!row?.enabled || row.digest !== copy.digest || this.closed) throw off();
+    const process = this.start(id, copy), raw = await process.call(method, params);
+    let answer: T;
+    try {
+      answer = check(raw);
+    } catch (error) {
+      if (!(error instanceof PluginShapeError)) throw error;
+      throw told(AppPluginError, "{name} gave Solum something that it cannot show: {reason}", { name: row.manifest.name, reason: error.message });
+    }
+    if (process.ended) throw process.ended;
+    this.db.sqlite.prepare("UPDATE app_plugins SET note = NULL WHERE id = ? AND digest = ?").run(id, copy.digest);
+    return answer;
+  }
+
+  private start(id: string, copy: PluginCopy): PluginProcess {
+    const now = this.running.get(id);
+    if (now && !now.process.ended && now.digest === copy.digest) return now.process;
+    now?.process.stop();
+    this.db.recordAudit({ ...evaluateExecutionGate({ action: "shell_exec", target: `start the app plugin ${id}`, provenance: "user_direct", actor: UI_ACTOR }), actor: UI_ACTOR });
+    const { digest } = copy, denied = new Set<PluginPermission>();
+    const entry = { digest, process: undefined as unknown as PluginProcess };
+    entry.process = new PluginProcess(copy, (method, params) => this.answer(id, digest, entry.process, denied, method, params), (fault) => {
+      if (this.running.get(id) === entry) this.running.delete(id);
+      if (!fault || this.closed) return;
+      this.db.transaction(() => {
+        this.db.sqlite.prepare("UPDATE app_plugins SET note = ? WHERE id = ? AND digest = ?").run(JSON.stringify(toNote(fault)), id, digest);
+        this.audit(id, "shell_exec", `run the app plugin ${id}`, false, "Stopped: the plugin did not work as it should.", fault.message);
+      });
+    });
+    if (!entry.process.ended) this.running.set(id, entry);
+    return entry.process;
+  }
+
+  private audit(id: string, action: ProtectedActionType, target: string, allowed: boolean, reason: string, summary?: string) {
+    this.db.recordAudit({ allowed, reason, provenance: "tool_output", action, target, checkedAt: new Date().toISOString(), actor: `plugin:${id}`, ...(summary && { summary }) });
+  }
+
+  /** Everything that a plugin can get from Solum goes through here, and is checked with what the user allows at this moment. */
+  private async answer(id: string, digest: string, process: PluginProcess, denied: Set<PluginPermission>, method: string, params: unknown): Promise<unknown> {
+    const given = (typeof params === "object" && params !== null && !Array.isArray(params) ? params : {}) as Record<string, unknown>;
+    const here = () => {
+      const row = process.ended ? undefined : this.row(id);
+      if (!row?.enabled || row.digest !== digest) throw new PluginRefused("not_allowed", "The plugin is off.");
+      return row;
+    };
+    const need = (permission: PluginPermission, action: ProtectedActionType, target: string) => {
+      if (here().granted.includes(permission)) return;
+      if (!denied.has(permission)) this.audit(id, action, target, false, "Denied: the user does not let this plugin do that.");
+      denied.add(permission);
+      throw new PluginRefused("not_allowed", `The user does not allow "${permission}".`);
+    };
+    switch (method) {
+      case "records.search": {
+        const allowed = () => need("records.search", "agent_service_call", "search records");
+        allowed();
+        const { query, type, limit = 10 } = fields(given, ["query", "type", "limit"]);
+        if (typeof query !== "string" || query.length > 500) throw invalid("query must be a text with at most 500 characters.");
+        if (type !== undefined && !FOUND.includes(type as PluginRecordType)) throw invalid(`type must be one of: ${FOUND.join(", ")}.`);
+        if (!Number.isSafeInteger(limit) || (limit as number) < 1 || (limit as number) > 20) throw invalid("limit must be a whole number from 1 to 20.");
+        const search = new RecordSearch(this.db), found = [];
+        // One kind after the other, so that captures of the screen neither come out nor push the others off the list.
+        for (const kind of type === undefined ? FOUND : [type as PluginRecordType]) found.push(...await search.search(query, { type: kind, limit: limit as number }));
+        // The user may have withdrawn it meanwhile.
+        allowed();
+        return found.sort((a, b) => b.score - a.score).slice(0, limit as number)
+          .map((hit): PluginRecordHit => ({ id: hit.recordId, type: hit.type as PluginRecordType, title: hit.title.slice(0, 1000), excerpt: hit.excerpt.slice(0, 1000), at: hit.at }));
+      }
+      case "records.create": {
+        need("records.create", "create_record", "create a record");
+        const { type, title, body = "", tags = [], dueAt } = fields(given, ["type", "title", "body", "tags", "dueAt"]);
+        if (type !== "task" && type !== "note") throw invalid("type must be task or note.");
+        if (typeof title !== "string" || !title.trim() || title.length > 300) throw invalid("title must be a text with at most 300 characters.");
+        if (typeof body !== "string" || body.length > 100_000) throw invalid("body must be a text with at most 100000 characters.");
+        if (!Array.isArray(tags) || tags.length > 20 || !tags.every((tag) => typeof tag === "string" && tag.trim() && tag.length <= 60)) throw invalid("tags must be a list of at most 20 short texts.");
+        if (dueAt !== undefined && (typeof dueAt !== "string" || !(DAY.test(dueAt) || MOMENT.test(dueAt)) || Number.isNaN(Date.parse(dueAt)))) throw invalid("dueAt must be a day such as 2026-12-31, or a time in UTC such as 2026-12-31T09:00:00Z.");
+        if (process.created >= PLUGIN_LIMITS.created) throw new PluginRefused("too_much", `A plugin can make at most ${PLUGIN_LIMITS.created} records at a time.`);
+        process.created++;
+        return this.db.transaction(() => {
+          const record = this.db.createRecord({ type, title: title.trim(), body, tags: tags as string[], ...(dueAt !== undefined && { dueAt: dueAt as string }), provenance: "tool_output", properties: { plugin: id } });
+          this.audit(id, "create_record", record.id, true, "Allowed by the permissions that the user gave this plugin.");
+          return { id: record.id };
+        });
+      }
+      case "storage.get": case "storage.set": case "storage.delete": {
+        here();
+        const { key, value } = fields(given, method === "storage.set" ? ["key", "value"] : ["key"]);
+        if (typeof key !== "string" || !key || key.length > PLUGIN_LIMITS.storageKeyLength) throw invalid(`key must be a text with at most ${PLUGIN_LIMITS.storageKeyLength} characters.`);
+        if (method === "storage.get") {
+          const row = this.db.sqlite.prepare("SELECT value FROM app_plugin_storage WHERE plugin_id = ? AND key = ?").get(id, key);
+          return row ? JSON.parse(row.value as string) as PluginJson : null;
+        }
+        if (method === "storage.delete") return void this.db.sqlite.prepare("DELETE FROM app_plugin_storage WHERE plugin_id = ? AND key = ?").run(id, key);
+        if (value === undefined) throw invalid("value must be something that JSON can hold.");
+        return this.store(id, key, JSON.stringify(value));
+      }
+      case "storage.keys":
+        here();
+        return this.db.sqlite.prepare("SELECT key FROM app_plugin_storage WHERE plugin_id = ? ORDER BY key").all(id).map((row) => row.key);
+      default: throw invalid("Solum has nothing with this name for plugins.");
+    }
+  }
+
+  private store(id: string, key: string, value: string): void {
+    this.db.transaction(() => {
+      const others = this.db.sqlite.prepare("SELECT count(*) AS keys, coalesce(sum(length(CAST(key AS BLOB)) + length(CAST(value AS BLOB))), 0) AS bytes FROM app_plugin_storage WHERE plugin_id = ? AND key <> ?").get(id, key)!;
+      if ((others.keys as number) >= PLUGIN_LIMITS.storageKeys || (others.bytes as number) + Buffer.byteLength(key) + Buffer.byteLength(value) > PLUGIN_LIMITS.storageBytes) {
+        throw new PluginRefused("too_much", `The storage of a plugin holds at most ${PLUGIN_LIMITS.storageKeys} keys and ${PLUGIN_LIMITS.storageBytes} bytes.`);
+      }
+      this.db.sqlite.prepare("INSERT INTO app_plugin_storage VALUES (?, ?, ?) ON CONFLICT (plugin_id, key) DO UPDATE SET value = excluded.value").run(id, key, value);
+    });
+  }
+}
+
+/** After a backup was restored, no plugin starts until the user has looked at it again. A backup can be somebody else's. */
+export function switchOffRestoredPlugins(sqlite: DatabaseSync): void {
+  if (!sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'app_plugins'").get()) return;
+  const why = told(StaleAppPluginError, "A backup was restored, so this plugin is off. Look at it again before you switch it on.");
+  sqlite.prepare("UPDATE app_plugins SET enabled = 0, digest = NULL, note = ?").run(JSON.stringify(toNote(why)));
+}
+
+const invalid = (message: string) => new PluginRefused("invalid", message);
+
+function fields(given: Record<string, unknown>, known: string[]): Record<string, unknown> {
+  const extra = Object.keys(given).find((key) => !known.includes(key));
+  if (extra !== undefined) throw invalid(`There is no "${extra.slice(0, 40)}" here.`);
+  return given;
+}
+
+/** An error of the file system is for the user, too. */
+async function read(dir: string): Promise<PluginCopy> {
+  try {
+    return await readPlugin(dir);
+  } catch (error) {
+    if (textOf(error)) throw error;
+    throw told(TypeError, "The plugin folder cannot be read: {reason}", { reason: (error as Error).message });
+  }
+}
+
+interface Row { id: string; dir: string; digest: string | null; manifest: CheckedManifest; granted: PluginPermission[]; enabled: boolean; note?: AppPluginNote }
+
+const toRow = (row: Record<string, unknown>): Row => ({
+  id: row.id as string, dir: row.dir as string, digest: row.digest as string | null, manifest: JSON.parse(row.manifest as string) as CheckedManifest,
+  granted: JSON.parse(row.granted as string) as PluginPermission[], enabled: row.enabled === 1 && row.digest !== null, ...(row.note !== null && { note: JSON.parse(row.note as string) as AppPluginNote }),
+});
+
+const toInfo = ({ id, dir, digest, manifest: { name, version, description, permissions, contributes }, granted, enabled, note }: Row): AppPluginInfo => ({
+  id, name, version, description, contributes, dir, enabled, unread: digest === null, permissions: permissions.map((one) => ({ name: one, allowed: granted.includes(one) })), ...(note && { note }),
+});
+
+const toNote = (why: Error): AppPluginNote => {
+  const text = textOf(why);
+  return { at: new Date().toISOString(), error: text ? inEnglish(text) : why.message, ...(text && { text }) };
+};

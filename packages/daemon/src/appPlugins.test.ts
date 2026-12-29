@@ -1,0 +1,91 @@
+import { appendFileSync, cpSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import type http from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, expect, it } from "vitest";
+import { applyRestore, createBackup, prepareRestore } from "@solum/core";
+import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
+
+let root: string, dir: string, ctx: SolumContext, server: http.Server;
+async function start(finishRestore = false) {
+  ctx = await createSolumContext({ workspaceDir: join(root, "workspace"), port: 0, finishRestore });
+  server = createSolumServer(ctx);
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+}
+async function stop() {
+  ctx.appPlugins.close();
+  server.closeAllConnections();
+  await new Promise((resolve) => server.close(resolve));
+  ctx.db.close();
+}
+beforeEach(async () => {
+  root = realpathSync(mkdtempSync(join(tmpdir(), "solum-app-plugin-routes-")));
+  dir = join(root, "plugin");
+  cpSync(join(import.meta.dirname, "../../../examples/app-plugin"), dir, { recursive: true });
+  await start();
+});
+afterEach(async () => { await stop(); rmSync(root, { recursive: true, force: true }); });
+
+async function call(method: string, route: string, body?: unknown, headers: Record<string, string> = { "X-Solum-Request": "1" }) {
+  const response = await fetch(`http://127.0.0.1:${ctx.port}/api/${route}`, { method, headers: { "Content-Type": "application/json", ...headers }, body: body === undefined ? undefined : JSON.stringify(body) });
+  return { status: response.status, data: await response.json() };
+}
+const add = async () => {
+  const { preview } = (await call("POST", "app-plugins/preview", { dir })).data;
+  return call("POST", "app-plugins", { dir: preview.dir, digest: preview.digest });
+};
+
+it("adds a plugin only for the app and after its files were shown, and runs only what it has", async () => {
+  expect((await call("POST", "app-plugins", { dir, digest: "x" }, {})).status).toBe(403);
+  expect(await call("POST", "app-plugins", { dir, digest: "x" })).toMatchObject({ status: 409, data: { text: { key: "The plugin has changed since you looked at it, so nothing was switched on. Look at it again." } } });
+  expect(await call("POST", "app-plugins/preview", { dir: join(root, "gone") })).toMatchObject({ status: 400, data: { text: { key: "There is no folder at {path}." } } });
+  expect((await call("GET", "bootstrap")).data.appPlugins).toEqual([]);
+  expect(await add()).toMatchObject({ status: 200, data: { plugin: { id: "reading-list", enabled: true } } });
+  expect((await call("GET", "bootstrap")).data.appPlugins).toMatchObject([{ id: "reading-list", contributes: { commands: [{ id: "open" }, { id: "next" }] } }]);
+
+  expect((await call("POST", "app-plugins/reading-list/commands/open", {}, {})).status).toBe(403);
+  expect(await call("POST", "app-plugins/reading-list/commands/open")).toEqual({ status: 200, data: { outcome: { panel: "list" } } });
+  expect((await call("POST", "app-plugins/reading-list/commands/other")).status).toBe(404);
+  expect((await call("POST", "app-plugins/__proto__/commands/open")).status).toBe(404);
+  const { data } = await call("POST", "app-plugins/reading-list/panels/list", { action: "add", values: { title: "Dune" } });
+  expect(data.view.blocks[1]).toMatchObject({ type: "table", rows: [[1, "Dune"]] });
+  expect((await call("POST", "app-plugins/reading-list/panels/list", { action: "add", values: { title: [] } })).status).toBe(400);
+
+  // Agents have no way to them.
+  const tools = await fetch(`http://127.0.0.1:${ctx.port}/mcp`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }) });
+  expect(await tools.text()).not.toContain("plugin");
+
+  expect((await call("PATCH", "app-plugins/reading-list", { permission: "records.create", allowed: false })).data.plugin.permissions[1]).toEqual({ name: "records.create", allowed: false });
+  expect(await call("POST", "app-plugins/reading-list/commands/next")).toMatchObject({ status: 502, data: { text: { key: "{name}: {reason}" } } });
+  expect((await call("PATCH", "app-plugins/reading-list", { enabled: false })).data.plugin.enabled).toBe(false);
+  expect((await call("GET", "bootstrap")).data.appPlugins).toEqual([]);
+  expect((await call("POST", "app-plugins/reading-list/commands/open")).data.error).toBe("This plugin is off.");
+  expect((await call("DELETE", "app-plugins/reading-list")).data).toEqual({ removed: true });
+  expect((await call("DELETE", "app-plugins/reading-list")).status).toBe(404);
+  expect(ctx.db.listAudit().map(({ target }) => target)).toEqual(expect.arrayContaining([`add the app plugin in ${dir}`, "stop allowing records.create for the app plugin reading-list", "switch the app plugin reading-list off", "remove the app plugin reading-list"]));
+});
+
+it("offers nothing of a changed plugin or in safe mode", async () => {
+  await add();
+  await call("PUT", "recovery/safe-mode", { on: true });
+  expect((await call("GET", "bootstrap")).data.appPlugins).toEqual([]);
+  expect((await call("GET", "app-plugins")).data).toMatchObject({ safeMode: true, plugins: [{ enabled: true }] });
+  expect((await call("POST", "app-plugins/reading-list/commands/open")).status).toBe(502);
+  await call("PUT", "recovery/safe-mode", { on: false });
+  appendFileSync(join(dir, "index.mjs"), "\n// new\n");
+  expect(await call("POST", "app-plugins/reading-list/commands/open")).toMatchObject({ status: 409 });
+  expect((await call("GET", "bootstrap")).data.appPlugins).toEqual([]);
+  expect((await call("GET", "app-plugins")).data.plugins).toMatchObject([{ enabled: false, unread: true }]);
+});
+
+it("needs a new look after a backup was restored", async () => {
+  await add();
+  const backups = join(root, "backups"), { name } = await createBackup(ctx.db, backups);
+  await prepareRestore(ctx.db, backups, name);
+  await stop();
+  expect((await applyRestore(join(root, "workspace")))?.problem).toBeUndefined();
+  await start(true);
+  expect((await call("GET", "app-plugins")).data.plugins).toMatchObject([{ id: "reading-list", enabled: false, unread: true }]);
+  expect((await call("PATCH", "app-plugins/reading-list", { enabled: true })).status).toBe(409);
+  expect((await add()).data.plugin.enabled).toBe(true);
+});
