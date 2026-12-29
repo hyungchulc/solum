@@ -691,13 +691,13 @@ dialog.command-palette { width: 640px; max-width: 94vw; margin: 12vh auto auto; 
 [data-theme="dark"] dialog.command-palette { box-shadow: 0 28px 90px rgba(0, 0, 0, 0.55), 0 0 0 1px var(--separator); }
 dialog.command-palette[open] { animation: command-palette-in var(--motion-duration) var(--motion-ease); }
 @keyframes command-palette-in { from { opacity: 0; transform: translateY(-6px) scale(0.985); } to { opacity: 1; transform: none; } }
-.command-palette-panel { display: flex; flex-direction: column; max-height: min(560px, 76dvh); }
-.command-palette-input { display: flex; align-items: center; gap: 10px; padding: 0 14px; height: 54px; border-bottom: 1px solid var(--separator); }
-.command-palette-input .command-palette-glyph { width: 18px; height: 18px; color: var(--label-tertiary); }
-.command-palette-input input { flex: 1; min-width: 0; border: 0; outline: none; background: transparent; color: var(--label-primary); font: 400 calc(16px * var(--text-scale))/calc(22px * var(--text-scale)) var(--font-sans); letter-spacing: -0.01em; padding: 0; }
+.command-palette-panel { display: flex; flex-direction: column; max-height: min(560px, 76dvh); min-height: 0; overflow: hidden; }
+.command-palette-input { display: flex; flex: 0 0 auto; align-items: center; gap: 10px; padding: 10px 14px; min-height: max(54px, calc(22px * var(--text-scale) + 26px)); border-bottom: 1px solid var(--separator); }
+.command-palette-input .command-palette-glyph { width: 18px; height: 18px; flex: 0 0 auto; color: var(--label-tertiary); }
+.command-palette-input input { flex: 1; min-width: 0; border: 0; outline: none; background: transparent; color: var(--label-primary); font: 400 calc(16px * var(--text-scale))/calc(22px * var(--text-scale)) var(--font-sans); letter-spacing: -0.01em; padding: 5px 8px; min-height: max(34px, calc(22px * var(--text-scale) + 10px)); border-radius: var(--radius-control); }
 .command-palette-input input::placeholder { color: var(--label-tertiary); }
 .command-palette-key { display: inline-flex; align-items: center; justify-content: center; min-width: 20px; height: 20px; padding: 0 5px; border: 1px solid var(--separator); border-bottom-width: 1.5px; border-radius: 5px; background: var(--fill-subtle); color: var(--label-tertiary); font: 500 calc(11px * var(--text-scale))/1 var(--font-sans); white-space: nowrap; }
-.command-palette-list { overflow-y: auto; padding: 6px; min-height: 80px; }
+.command-palette-list { flex: 1 1 auto; overflow-y: auto; overscroll-behavior: contain; padding: 6px; min-height: 0; }
 .command-palette-group + .command-palette-group { margin-top: 4px; }
 .command-palette-heading { padding: 8px 10px 4px; font: var(--type-subheadline); letter-spacing: 0.02em; color: var(--label-tertiary); }
 .command-palette-option { display: flex; align-items: center; gap: 10px; min-height: 36px; padding: 6px 10px; border-radius: 8px; color: var(--label-primary); cursor: default; }
@@ -713,7 +713,7 @@ dialog.command-palette[open] { animation: command-palette-in var(--motion-durati
 .command-palette-confirm { display: flex; align-items: center; gap: 8px; padding: 10px 14px; border-top: 1px solid var(--separator); background: var(--fill-subtle); font: var(--type-body); }
 .command-palette-confirm span { flex: 1; min-width: 0; }
 .command-palette-problem { margin: 0; padding: 8px 14px; border-top: 1px solid var(--separator); color: var(--destructive); font: var(--type-caption); }
-.command-palette-footer { display: flex; align-items: center; gap: 14px; padding: 8px 14px; border-top: 1px solid var(--separator); color: var(--label-tertiary); font: var(--type-caption); }
+.command-palette-footer { display: flex; flex: 0 0 auto; align-items: center; gap: 14px; padding: 8px 14px; border-top: 1px solid var(--separator); color: var(--label-tertiary); font: var(--type-caption); }
 .command-palette-footer span { display: inline-flex; align-items: center; gap: 4px; }
 .command-palette-status { margin-inline-start: auto; }
 .command-palette-status svg { width: 12px; height: 12px; }
@@ -834,3 +834,8 @@ dialog.timeline { width: 100vw; max-width: none; height: 100dvh; max-height: non
 .home-lookup-content { display: grid; gap: 12px; }
 .home-lookup-content[hidden], .home-local-lookup[hidden] { display: none; }
 .home-lookup-filters summary { cursor: pointer; }
+
+/* Keep the Usage navigation outside the scrolled dashboard, with a clear inset and gap. */
+.usage-section-shell { display: flex; flex: 1; flex-direction: column; min-height: 0; min-width: 0; overflow: hidden; }
+.usage-section-tabs { flex: 0 0 auto; padding: 4px 0 12px; }
+.usage-section-content { flex: 1 1 auto; min-height: 0; min-width: 0; overflow: auto; overscroll-behavior: contain; padding-block-start: 4px; padding-block-end: 16px; }
