@@ -35,7 +35,7 @@ These screenshots are from the current build on `main` (7e4890d, 2026-12-29), ta
 - **Live activity.** The inspector on Home and a compact indicator in the toolbar show chats, jobs and agent tasks while they run: the model or agent, the task, and whether it is running, waiting, done or failed. Work is grouped by the projects it names, and projects that are in progress are listed together. When nothing is running, the inspector says that no agents are currently running.
 - **Rules.** Standing instructions for every model, for one model, or for a kind of message, with version history and a preview of what a model gets. Each answer can show which rules it used.
 - **Usage.** Tokens, reported cost and daily totals per model, budget, daily and monthly limits per model and for all together, and the log of routing decisions. Claude's 5-hour and weekly limits show how much is used, when they reset and how old the value is, with a hint when one resets soon with room left and, with Quota on, whom it would ask first now. Codex reports only when a limit that was hit resets. A notice warns once for each window (80% unless you change it, or off), and an answer that came from another model because of a limit says which limit, when it resets and who answered. Solum never buys or turns on paid extra use. The usage charts also open as a table.
-- **What leaves your computer.** A list, under Usage, of every request to a model, every call of your tools and every task that an agent took: when, where to, what was in it by name, and how much. It can be filtered, exported and deleted. The exact words are kept only if you switch that on.
+- **What leaves your computer.** A list, under Usage, of every request to a model, every call of your tools, every answer in a messenger and every task that an agent took: when, where to, what was in it by name, and how much. It can be filtered, exported and deleted. The exact words are kept only if you switch that on.
 
 ### One DB
 
@@ -43,7 +43,7 @@ These screenshots are from the current build on `main` (7e4890d, 2026-12-29), ta
 - **Five views.** Table, Board, Gallery, Calendar and Dashboard. Saved views keep filters, sorting and grouping, and can be pinned to the sidebar. Records can link to each other and carry their own properties.
 - **Notes.** A block menu (type `/`), checklists you can tick, and properties.
 - **Trash and history.** Deleted records go to the trash and can be restored. Earlier versions of a record can be viewed and restored.
-- **Import and export.** Import Markdown notes from an Obsidian vault, a Notion "Markdown & CSV" export, any folder of Markdown notes, or a Solum export, with a preview first. Export records and memory pages as Markdown in a zip file or folder. See [docs/notes-import-export.md](docs/notes-import-export.md).
+- **Import and export.** Import an Obsidian vault, an export of a Notion workspace (HTML, or Markdown and CSV), any folder of Markdown notes, or a Solum export, with a preview first. From Notion come the tree of pages, databases with their kinds of columns and relations, and files, and the preview names what does not. Import again later, and only what is new or has changed there comes; what you have changed in Solum stays. Export records and memory pages as Markdown in a zip file or folder. See [docs/notes-import-export.md](docs/notes-import-export.md).
 - **Quick capture.** Save a note or task from anywhere in the app with a shortcut (default `Cmd/Ctrl+Shift+C`). The shortcut works while Solum is in front.
 - **Menu bar and system tray.** On macOS, a monochrome menu bar icon shows whether Solum is idle, recording a meeting, or running an agent task, and whether capture is paused. On Windows, the same status and actions sit in the notification-area tray. The menu opens Solum, opens the timeline, pauses or resumes capture, and quits. Closing the main window hides it and leaves the icon in place.
 
@@ -94,7 +94,9 @@ Solum does not record the screen itself yet (see [Status](#status)). The timelin
 - **Your own tools in the chat.** Add MCP servers by address or command under **Connections → Tools for the chat**, and choose tool by tool whether a model may use it. Each call is shown with its exact input and waits for your yes: **Allow once**, **Do not allow**, or **Always allow this tool…**, which says first what that means when the tool can change something or reaches outside. For a tool that acts, that standing yes covers only that exact call under the same message; another input or another message asks again. The model that chooses the calls sees what you wrote and what the tools said, never your notes, files or memory. In a meeting, the assistant can use the tools that change nothing, for what was just said. A server that wants a sign-in (OAuth) gets one in your browser, after Solum has shown you where that leads. An access token of your own still works.
 - **Extensions.** Install an MCP server once under **Connections → Extensions**, and Claude Code, Codex, Cursor, Grok, Gemini CLI, Antigravity and OpenCode on this computer have it, and the chat of Solum too. Search the official MCP Registry or paste an address, an npm package or a command. Solum shows every line that would change in each settings file and writes only after your yes, keeps a copy of the file from before, never changes an entry that is not its own, and tells you when somebody else changed one. Secrets are written nowhere: a CLI gets the name of a variable, and Antigravity, which has no documented way for that, gets no server with a secret. Servers that a CLI has already can be taken into the list.
 - **Skills for every CLI.** Under **Connections → Extensions → Skills**, give the address of a public repository on GitHub, of a folder in it or of a `SKILL.md`, or a folder on this computer. Solum shows the whole `SKILL.md`, every file with its size, the programs in it, the rights that it asks for and the exact commit, and writes exactly that only after your yes. It uses the fewest folders that reach your CLIs: `~/.agents/skills` for Codex, Cursor, Grok, Gemini CLI, Antigravity and OpenCode (or `$GEMINI_CLI_HOME/.agents/skills` when Gemini CLI has its own home), and `~/.claude/skills` for Claude Code, which Cursor, Grok and OpenCode read too. A folder that somebody else has made or changed is replaced or removed only when you allow it, and a copy is kept. Skills that a CLI has already can be taken into the list, and Solum looks for an update when you ask and shows what is new first. Solum's own chat does not use skills yet.
-- **Messaging channels.** Solum answers in one chat of yours on **iMessage**, through [BlueBubbles Server](https://bluebubbles.app) on a Mac, or on **Telegram**, through a bot of your own. Messages are treated as untrusted and can only be answered. See [docs/channels.md](docs/channels.md). Slack and WhatsApp are not there yet.
+- **Messaging channels.** Solum answers in one chat of yours on **iMessage**, through [BlueBubbles Server](https://bluebubbles.app) on a Mac, on **Telegram**, through a bot of your own, or on **Slack**, through an app of your own and Socket Mode. Messages are treated as untrusted and can only be answered. See [docs/channels.md](docs/channels.md). The Slack part was tested only against a made-up Slack so far. WhatsApp is not there yet.
+
+- **App plugins.** Add commands to the command palette, and panels that Solum draws, from a folder on this computer. The app shows what a plugin is, which files it has and what it may do, and nothing runs before your yes. Each one runs in a process of its own, and a change of its files switches it off. It is not kept from the network, so add only what you trust. See [docs/plugins.md](docs/plugins.md) for how to make one. More kinds of plugins are open in [#194](https://github.com/hyungchulc/solum/issues/194).
 
 ### Settings, language and data
 
@@ -103,6 +105,7 @@ Solum does not record the screen itself yet (see [Status](#status)). The timelin
 - **Languages.** English, Korean and Japanese, picked in Settings or from the system language.
 - **Command palette** (`Cmd/Ctrl+K`) to go to any view, record or memory page and run commands.
 - **Backups.** Make, check, schedule and restore workspace backups, and encrypt new ones with a passphrase if you want (off by default). Encrypted ones are in the [age](https://age-encryption.org) format, so they also open without Solum. See [docs/backups.md](docs/backups.md).
+- **Sync between your own devices.** Records with their links, bookmarks and trash, and chats, on several of your computers, over a folder that they share, such as in iCloud Drive, Dropbox, Syncthing or on a network drive. Everything there is encrypted with a passphrase of yours, and there is no server. What was changed on two devices is shown side by side for you to choose. Off by default. Files, settings and memory do not come along yet. See [docs/sync.md](docs/sync.md).
 - **Export everything.** Take out all of a workspace in open formats: Markdown for notes, chats, memory pages and meetings, JSON for everything else, and your files as they are, with a list of checksums. See [docs/notes-import-export.md](docs/notes-import-export.md#everything).
 - **Prepare to remove Solum.** See every place where Solum has stored something, and get a plan for moving what you choose to the trash. Solum itself deletes nothing. See [docs/removing-solum.md](docs/removing-solum.md).
 - **Storage.** Storage overview and cleanup of old captures. On a Mac, old capture pictures can also be made half the size every night (`advanced.shrinkCapturePicturesDays`).
@@ -113,6 +116,7 @@ Solum does not record the screen itself yet (see [Status](#status)). The timelin
 
 ### Security
 
+- **Privacy at a glance.** A summary in **Settings → Privacy & Security** of what is on this computer, what can leave it and why, and how long things are kept, as it is at that moment. Each line leads to the screen that controls it. It can be copied or saved as Markdown for an IT reviewer, and holds only numbers, switches and fixed sentences: no title, path or name.
 - **What you have allowed.** The Security view lists everything that may act or reach beyond the workspace: MCP servers and each of their tools, other agents over MCP, the inbox for agents in the cloud and each agent with a token, connected messengers, memory folders and plugins, a connected Memory Forest, the models that get your messages by default, screen capture, scheduled backups and system notifications. Each has what it may do in plain words, since when, and its last use where Solum records that. **Take back** counts at once, also for a tool call that is under way, and **Take everything back** shows the whole list first and takes back only what was on it with the revision that was shown; what changed since is named and left alone. A record says by name, without contents, what was allowed, refused, taken back and used. See [docs/permissions.md](docs/permissions.md).
 - **Provenance Execution Gate.** Only `user_direct` requests or target-bound `approved_plan` requests can authorize outbound or mutating actions. Content from `web`, `mail`, `message`, `notification`, `ocr`, `file`, `tool_output` and external `agent_service` calls is untrusted data.
 - **Privacy exclusions.** `Exclude App` and `Exclude Notifications` rules filter sensitive content before it is stored.
@@ -146,6 +150,7 @@ Other open issues have a first slice on `main`:
 
 - Crash recovery ([#190](https://github.com/hyungchulc/solum/issues/190)): unsent chat drafts are kept for each workspace in the app window's local storage after the app closes.
 - Offline mode ([#191](https://github.com/hyungchulc/solum/issues/191)): a notice, shown when the browser reports offline, says what still works without a network connection and what needs one.
+- Sync between your own devices ([#189](https://github.com/hyungchulc/solum/issues/189)): records and chats over a shared folder. Settings, memory, files, and a direct link between devices are missing, and no real sync service was tried yet.
 - Accessibility pass ([#192](https://github.com/hyungchulc/solum/issues/192)): the usage charts open as a table.
 
 **Planned:**
@@ -158,7 +163,7 @@ Other open issues have a first slice on `main`:
 - Reminders sync with Apple Reminders, Google Tasks and Microsoft To Do ([#144](https://github.com/hyungchulc/solum/issues/144))
 - Windows and Linux desktop builds ([#156](https://github.com/hyungchulc/solum/issues/156))
 - Web app ([#157](https://github.com/hyungchulc/solum/issues/157))
-- iOS and Android apps ([#158](https://github.com/hyungchulc/solum/issues/158))
+- iOS and Android apps. The [research](docs/research/mobile.md) recommends one app with React Native and Expo ([#158](https://github.com/hyungchulc/solum/issues/158))
 - Team and enterprise use. The [research](docs/research/multi-user.md) recommends one central server for each company, with an access list on every entry ([#159](https://github.com/hyungchulc/solum/issues/159))
 - More models: OpenCode, Apple's on-device model and your own API keys ([#132](https://github.com/hyungchulc/solum/issues/132))
 - Other memory backends such as Mem0 ([#52](https://github.com/hyungchulc/solum/issues/52)), and more languages ([#31](https://github.com/hyungchulc/solum/issues/31))
@@ -187,12 +192,12 @@ flowchart LR
     Models["Model router + rules"]
     Meetings["Meetings · captions · timeline"]
     Capture["Reprise import / capture boundary"]
-    Channels["Channels<br/>iMessage · Telegram"]
+    Channels["Channels<br/>iMessage · Telegram · Slack"]
   end
 
   CLIs["Installed official CLIs · Ollama"]
   Agents["External agents<br/>Grok Bot · Claude Code · Codex · generic MCP"]
-  Messengers["iMessage (BlueBubbles) · Telegram"]
+  Messengers["iMessage (BlueBubbles) · Telegram · Slack"]
 
   UI -->|"fetch"| REST
   Agents -->|"MCP"| MCP
@@ -280,7 +285,7 @@ node packages/daemon/dist/mcpStdio.js
 
 ## System notifications
 
-The installed Tauri desktop app can optionally show an operating-system notification when new notices arrive while Solum is open. In Settings → General, enable **System notifications on this device** and grant permission if requested. This is off by default and device-local (not included in database backups or writable through an agent's settings API). The OS sees only a generic message, never the notice's job, memory path, author, cost, or summary. Existing notices and notices accumulated before enabling are still in the bell, not sent to the OS. Browser-only development mode has no system-notification switch. Delivery depends on installed-app and operating-system permission settings; the in-app bell always works independently.
+The installed Tauri desktop app can optionally show an operating-system notification when new notices arrive while Solum is open. In Settings → General, enable **System notifications on this device** and grant permission if requested. This is off by default and device-local (not included in database backups or writable through an agent's settings API). The OS sees only a generic message, never the notice's job, memory path, author, cost, or summary. Existing notices and notices accumulated before enabling are still in the bell, not sent to the OS. Clicking the system notification brings Solum to the front and opens the notices list, where the notice leads to its own view; the notification itself still carries no notice content. Browser-only development mode has no system-notification switch. Delivery depends on installed-app and operating-system permission settings; the in-app bell always works independently.
 
 ## Troubleshooting: `solum doctor`
 
@@ -315,10 +320,12 @@ pnpm test
 - [Messaging Channels](docs/channels.md)
 - [Inbox for Agents in the Cloud](docs/integrations/agent-inbox.md)
 - [Backup and Restore](docs/backups.md)
+- [Sync between Your Own Devices](docs/sync.md)
 - [Crash Recovery and Safe Mode](docs/recovery.md)
 - [Import and Export](docs/notes-import-export.md)
 - [Removing Solum](docs/removing-solum.md)
 - [Native Packaging](docs/daemon-packaging.md)
+- [Packaged App Verification](docs/packaged-verification.md)
 - [Security Boundaries](docs/security.md)
 - [Roadmap](docs/ROADMAP.md)
 - [Release Checklist](docs/release-checklist.md)

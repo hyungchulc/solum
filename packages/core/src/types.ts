@@ -191,6 +191,7 @@ export interface MemoryProposal {
   system: MemorySystemKind;
   path: string;
   layer: MemoryLayer;
+  /** Empty in listProposals once it is committed or rejected. */
   content: string;
   mode: "append" | "replace";
   baseRevision: string;
@@ -270,6 +271,8 @@ export interface MemoryAdapter {
      */
     seen?: string;
   }): Promise<MemoryProposal>;
+  /** Many at once, such as an import, with an error in place of each one that is refused. All of them wait for the user. */
+  proposeAll(inputs: Parameters<MemoryAdapter["proposeWrite"]>[0][]): Promise<(MemoryProposal | Error)[]>;
   /** All pages without their texts. Missing when the memory does not give out its list. */
   outlines?(): Promise<MemoryPageOutline[]>;
   commitWrite(
@@ -413,7 +416,9 @@ export interface RepriseImportState {
 }
 
 export type ThemePreference = "light" | "dark" | "system";
-export type AccentPreference = "blue" | "purple" | "pink" | "orange" | "green" | "graphite";
+export type AccentPreset = "blue" | "purple" | "pink" | "orange" | "green" | "graphite";
+/** Custom values are canonical #RRGGBB after settings validation. */
+export type AccentPreference = AccentPreset | `#${string}`;
 export type DensityMode = "compact" | "comfortable" | "spacious";
 /** How large text is drawn in the app. */
 export type TextSize = "default" | "large" | "larger";
@@ -530,6 +535,9 @@ export interface SolumSettings {
     evalAlertPct: number;
   };
   privacy: {
+    /** Restricts Home chat only, including queued chat. */
+    homeLocalOnly: boolean;
+    homeWebSearch: boolean;
     gateStrictness: GateStrictness;
     /** Marks text from elsewhere that reads like orders to a model. It changes nothing about what is allowed. */
     flagSuspiciousDirectives: boolean;
