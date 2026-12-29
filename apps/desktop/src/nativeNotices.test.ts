@@ -144,9 +144,9 @@ describe('native notices opt-in',()=>{
     const tapped=vi.fn()
     controller.onTap(tapped)
     // The first registration hangs, then consent is switched off and on again before it answers.
-    let resolveOld!: (value:{unregister:()=>Promise<void>})=>void
+    let resolveOld!: (value:{unregister:ReturnType<typeof vi.fn>})=>void
     let oldAction: ((event:{actionId?:unknown})=>void)|undefined
-    plugin.onAction.mockImplementationOnce(cb=>{ oldAction=cb; return new Promise(resolve=>{ resolveOld=resolve }) })
+    plugin.onAction.mockImplementationOnce(cb=>{ oldAction=cb; return new Promise<{unregister:ReturnType<typeof vi.fn>}>(resolve=>{ resolveOld=resolve }) })
     const oldTap = (actionId='tap') => oldAction?.({actionId})
     const enabling=controller.setEnabled(true)
     await vi.waitFor(()=>expect(oldAction).toBeTypeOf('function'))
