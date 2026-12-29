@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
@@ -39,11 +39,13 @@ describe("recording audio input", () => {
     const { record, lease } = started.data;
     const piece = Buffer.alloc(4, 1).toString("base64");
     // Characters that are not base64 must not be skipped into a shorter piece.
-    for (const contentBase64 of ["!!!!", "AA!A", `${piece}=`]) {
+    const before = ctx.db.sqlite.prepare("SELECT bytes, heard_at FROM recordings").get();
+    for (const contentBase64 of ["!!!!", "AA!A", `${piece}=`, "==", "A=", "AQEBAQ=", "AQEBAh==", "AQEBAh", "AQJ="]) {
       const refused = await call("POST", "/api/recording/audio", { lease, offset: 0, contentBase64 });
       expect(refused.status, contentBase64).toBe(400);
       expect(refused.data.error).toContain("contentBase64");
       expect((await call("GET", "/api/recording")).data.recording.ms).toBe(0);
+      expect(ctx.db.sqlite.prepare("SELECT bytes, heard_at FROM recordings").get()).toEqual(before);
     }
     // An empty piece only says that the window is still there, and a valid one is kept.
     expect(await call("POST", "/api/recording/audio", { lease, offset: 0, contentBase64: "" })).toMatchObject({ status: 200, data: { bytes: 0 } });
@@ -51,7 +53,26 @@ describe("recording audio input", () => {
     expect((await call("POST", "/api/recording/audio", { lease, offset: 1, contentBase64: piece })).status).toBe(400);
     expect(await call("POST", "/api/recording/audio", { lease, offset: 0, contentBase64: piece })).toMatchObject({ status: 200, data: { bytes: 4 } });
     expect((await call("POST", "/api/recording/audio", { lease, offset: 4, contentBase64: `data:application/octet-stream;base64,${piece}` })).data).toEqual({ bytes: 8 });
+    expect(await call("POST", "/api/recording/audio", { lease, offset: 8, contentBase64: piece.replace(/=+$/, "") })).toMatchObject({ status: 200, data: { bytes: 12 } });
     expect((await call("POST", "/api/recording/end", { recordId: record.id })).status).toBe(200);
+  });
+});
+
+describe("attachment Base64 input", () => {
+  it("rejects invalid padding and pad bits without creating an attachment, and preserves valid encodings", async () => {
+    for (const contentBase64 of ["==", "A=", "AQEBAQ=", "AQEBAh==", "AQJ", "AQJ="]) {
+      const refused = await call("POST", "/api/upload", { name: "dummy.bin", contentBase64 });
+      expect(refused, contentBase64).toMatchObject({ status: 400, data: { error: "contentBase64 is not valid base64." } });
+    }
+    expect(ctx.db.sqlite.prepare("SELECT COUNT(*) AS n FROM attachments").get()).toEqual({ n: 0 });
+    for (const [contentBase64, expected] of [
+      ["", []], ["AQ==", [1]], ["AQ", [1]], ["AQI=", [1, 2]], ["AQI", [1, 2]],
+      ["AQID", [1, 2, 3]], ["data:application/octet-stream;base64,AQ I=\n", [1, 2]],
+    ] as const) {
+      const uploaded = await call("POST", "/api/upload", { name: "dummy.bin", contentBase64 });
+      expect(uploaded.status, contentBase64).toBe(200);
+      expect(await readFile(path.join(workspaceDir, uploaded.data.attachment.relativePath))).toEqual(Buffer.from(expected));
+    }
   });
 });
 
