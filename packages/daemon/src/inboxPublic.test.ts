@@ -399,6 +399,61 @@ describe("a public address with Tailscale Funnel", () => {
     } finally { next.inbox.setDoor({ url: "" }); await next.inboxServer.close(); await next.funnel.stop(); next.db.close(); }
   });
 
+  /** A solumd that has ended while the address of the user's own still leads to its port, and one that starts after it. */
+  async function after(use: (next: SolumContext) => Promise<void>, before = async () => {}) {
+    await open(); await ok("PATCH", "", { url: "https://inbox.example.com" }); await ctx.inboxServer.close();
+    const next = await createSolumContext({ workspaceDir: path.join(dir, "next"), port: 0 });
+    next.inbox.setDoor(ctx.inbox.door()); next.inbox.setKeptPorts(ctx.inbox.keptPorts()); expect(next.inbox.keptPorts()).toHaveLength(1);
+    try { await before(); await use(next); } finally { next.inbox.setDoor({ url: "", funnel: undefined }); await next.inboxServer.free(); await next.inboxServer.close(); await next.funnel.stop(); next.db.close(); }
+  }
+
+  it.skipIf(process.platform === "win32")("never lets go of the port when the next solumd takes over, and answers through the one that has it", async () => {
+    await after(async (next) => {
+      const { token } = next.inbox.add("other", "Mine"), taken = grab(soon(2_500)), statuses: unknown[] = [], over = soon(2_500), [holder] = holders();
+      const asked = (async () => { while (!over()) { statuses.push(await knock(port, token)); await new Promise((resolve) => setTimeout(resolve, 40)); } })();
+      await next.inboxServer.start(); expect(next.inboxServer.status()).toMatchObject({ open: true, port }); expect(next.inboxServer.status().problem).toBeUndefined();
+      await asked; expect(await taken).toEqual(["EADDRINUSE"]); expect(holders()).toEqual([holder]);
+      // Refused before, answered after. Nothing in between, and never by somebody else.
+      expect(statuses.lastIndexOf(401)).toBeLessThan(statuses.indexOf(200)); expect([...new Set(statuses)].sort()).toEqual([200, 401].filter((one) => statuses.includes(one))); expect(statuses.at(-1)).toBe(200);
+      expect(await Promise.all(Array.from({ length: 40 }, () => knock(port, token)))).toEqual(Array(40).fill(200)); expect(await knock(port)).toBe(401);
+      // And once more, through the same one.
+      await next.inboxServer.close(); expect(await knock(port, token)).toBe(401); expect(holders()).toEqual([holder]);
+      // Only the user knows when that address is closed, and here nobody comes back to say so.
+      process.kill(Number(holder), "SIGKILL");
+    });
+  });
+
+  it.skipIf(process.platform === "win32")("tells nobody else at the port anything, and forgets nothing about it", async () => {
+    const heard: string[] = []; let other!: net.Server;
+    await after(async (next) => {
+      const { secret } = next.inbox.keptPorts()[0]!;
+      await next.inboxServer.start(); await new Promise((resolve) => setTimeout(resolve, 300));
+      expect(heard.length).toBeGreaterThan(0); expect(heard.join("")).toMatch(/^(SOLUM-KEEPER [0-9a-f]{48}\n)+$/); expect(heard.join("")).not.toContain(secret);
+      // It has the port. So the inbox is closed, says why, and what is known about the address stays.
+      expect(next.inboxServer.status()).toMatchObject({ open: false, enabled: true, problem: { text: { key: "Another program uses port {port}. Choose another one." } } }); expect(next.inbox.keptPorts()).toEqual([{ port, secret }]);
+      await next.inboxServer.change({ enabled: false }); expect(next.inboxServer.status()).toMatchObject({ problem: { text: { key: "Another program has port {port} now, and a public address may still lead there. Switch that address off." } } }); expect(next.inbox.keptPorts()).toEqual([{ port, secret }]);
+      await next.inboxServer.close(); expect(next.inbox.keptPorts()).toEqual([{ port, secret }]);
+      await new Promise((resolve) => other.close(resolve));
+    }, async () => {
+      for (const pid of holders()) process.kill(Number(pid), "SIGKILL");
+      other = net.createServer((socket) => socket.on("error", () => {}).on("data", (data) => { heard.push(data.toString("latin1")); socket.end("0123456789abcdef0123456789abcdef0123456789abcdef " + "0".repeat(64) + "\nok\n"); }));
+      await vi.waitFor(() => new Promise<void>((resolve, reject) => other.once("error", reject).listen(port, "127.0.0.1", resolve)));
+    });
+  });
+
+  it.skipIf(process.platform === "win32")("has the port again when somebody ends what holds it, and closes the inbox when that cannot be started", async () => {
+    await after(async (next) => {
+      const { token } = next.inbox.add("other", "Mine"); await next.inboxServer.start(); const [first] = holders();
+      process.kill(Number(first), "SIGKILL"); await vi.waitFor(async () => { expect(await knock(port, token)).toBe(200); expect(holders()).toHaveLength(1); expect(holders()).not.toEqual([first]); }, 10_000);
+      const { execPath } = process, [second] = holders();
+      try {
+        process.execPath = path.join(dir, "nothing"); process.kill(Number(second), "SIGKILL");
+        await vi.waitFor(() => expect(next.inboxServer.status()).toMatchObject({ open: false, held: port, problem: { text: { key: expect.stringContaining("could not start the small program") } } }), 10_000); expect(await knock(port, token)).toBe(401);
+      } finally { process.execPath = execPath; }
+      await next.inboxServer.change({ enabled: true }); expect(next.inboxServer.status()).toMatchObject({ open: true }); expect(await knock(port, token)).toBe(200);
+    });
+  });
+
   it.skipIf(process.platform === "win32")("lets go of a port by itself when Tailscale says that the address of the user's own is gone", async () => {
     await open(); set({ config: entry(443, `http://127.0.0.1:${port}`) }); await ok("PATCH", "", { url: FIRST });
     await ctx.inboxServer.close(); expect(await knock(port)).toBe(401);

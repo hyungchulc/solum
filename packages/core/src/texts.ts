@@ -624,6 +624,8 @@ export const ERROR_TEXTS = [
   "An agent in the cloud cannot reach this address. It needs a public name, such as the one that your tunnel shows.",
   "Choose a port from 1024 to 65535 that Solum does not use for something else.",
   "Another program uses port {port}. Choose another one.",
+  "Another program has port {port} now, and a public address may still lead there. Switch that address off.",
+  "Solum could not start the small program that keeps port {port} when Solum ends. So the inbox is closed there. Switch it on again to try once more.",
   "The inbox could not be opened: {reason}",
   "Tailscale gave no clear answer. It may not be running, or there is no network.",
   "Tailscale gives this computer no public name.",

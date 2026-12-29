@@ -4,6 +4,7 @@ import type { OneDb } from "../db/oneDb.js";
 import { SentLog } from "../models/sentLog.js";
 import { PermissionStore } from "../security/permissions.js";
 import { told } from "../texts.js";
+import type { KeptPort } from "./portKeeper.js";
 
 /**
  * The inbox for agents that live in the cloud and cannot reach this computer, such as Pickle and Muse. The user leaves a task here,
@@ -178,10 +179,10 @@ export class AgentInbox {
     return door;
   }
 
-  /** The ports that a program of Solum keeps when solumd ends, and what the next solumd says to get them back. It is good for nothing else. */
-  keptPorts(): { port: number; secret: string }[] { return this.db.getSetting<{ port: number; secret: string }[]>(KEPT_KEY) ?? []; }
+  /** The ports that a program of Solum keeps when solumd ends, with what only that program and Solum know. Also those where it is not found any more. */
+  keptPorts(): KeptPort[] { return this.db.getSetting<KeptPort[]>(KEPT_KEY) ?? []; }
 
-  setKeptPorts(ports: { port: number; secret: string }[]) { if (ports.length || this.keptPorts().length) this.db.setSetting(KEPT_KEY, ports); }
+  setKeptPorts(ports: KeptPort[]) { if (ports.length || this.keptPorts().length) this.db.setSetting(KEPT_KEY, ports); }
 
   agents(): InboxAgent[] {
     this.settleNow();
