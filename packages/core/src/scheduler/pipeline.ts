@@ -279,7 +279,9 @@ function reachesFurther({ kind, prompt }: PipelineStep, from: PipelinesThen["rea
   if (!prompt.onDevice && (unread("models.monthlyBudgetUsd") || above(to.settings.models.monthlyBudgetUsd, from.settings.models.monthlyBudgetUsd))) return true;
   // The user has picked that one model for this step, whatever the list of Auto says.
   if (prompt.modelId !== AUTO_MODEL) return false;
-  if (unread("models.providerPriority", "models.taskOverrides", "models.tokenLimits")) return true;
+  if (unread("models.providerPriority", "models.taskOverrides", "models.tokenLimits", "models.autoFallbackOnRateLimit")) return true;
+  // With it, a limit of the first one sends the same prompt on to the next.
+  if (to.settings.models.autoFallbackOnRateLimit && !from.settings.models.autoFallbackOnRateLimit) return true;
   const ofOllama = (id: string) => id === "ollama" || id.startsWith("ollama/");
   const asks = ({ settings: { models } }: PipelinesThen["reach"]) => new Set([models.taskOverrides[prompt.onDevice ? "local_private" : classifyTask(prompt.prompt)], ...models.providerPriority]
     // Solum Local sends nothing. A prompt that stays here can only go to Ollama.
