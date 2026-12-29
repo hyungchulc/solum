@@ -17,6 +17,7 @@ export type ProvenanceTag =
   | "docs"
   | "sheets"
   | "slides"
+  | "forms"
   | "tasks"
   | "message"
   | "notification"

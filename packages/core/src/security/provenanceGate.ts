@@ -11,6 +11,7 @@ export const UNTRUSTED_PROVENANCE_TAGS: readonly ProvenanceTag[] = [
   "docs",
   "sheets",
   "slides",
+  "forms",
   "tasks",
   "message",
   "notification",
