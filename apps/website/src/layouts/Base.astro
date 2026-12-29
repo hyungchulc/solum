@@ -16,6 +16,8 @@ const { locale, path = "/", title, description, jsonLd = [], noindex = false } =
 const t = dict(locale);
 const pageTitle = title ? `${title} · ${SITE_NAME}` : t.meta.title;
 const pageDescription = description ?? t.meta.description;
+const ogTitle = title ? pageTitle : t.meta.ogTitle;
+const ogDescription = title || description ? pageDescription : t.meta.ogDescription;
 const canonical = new URL(localePath(locale, path), SITE_URL).href;
 const enUrl = new URL(localePath("en", path), SITE_URL).href;
 const koUrl = new URL(localePath("ko", path), SITE_URL).href;
@@ -36,8 +38,8 @@ const otherHref = localePath(t.otherLang as Locale, path);
     <link rel="alternate" hreflang="x-default" href={enUrl} />
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content={SITE_NAME} />
-    <meta property="og:title" content={pageTitle} />
-    <meta property="og:description" content={pageDescription} />
+    <meta property="og:title" content={ogTitle} />
+    <meta property="og:description" content={ogDescription} />
     <meta property="og:url" content={canonical} />
     <meta property="og:image" content={ogImage} />
     <meta property="og:image:width" content="1200" />
@@ -46,8 +48,8 @@ const otherHref = localePath(t.otherLang as Locale, path);
     <meta property="og:locale" content={locale === "ko" ? "ko_KR" : "en_US"} />
     <meta property="og:locale:alternate" content={locale === "ko" ? "en_US" : "ko_KR"} />
     <meta name="twitter:card" content="summary_large_image" />
-    <meta name="twitter:title" content={pageTitle} />
-    <meta name="twitter:description" content={pageDescription} />
+    <meta name="twitter:title" content={ogTitle} />
+    <meta name="twitter:description" content={ogDescription} />
     <meta name="twitter:image" content={ogImage} />
     <meta name="twitter:image:alt" content={t.meta.ogAlt} />
     <meta name="theme-color" content="#faf9f6" media="(prefers-color-scheme: light)" />

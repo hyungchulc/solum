@@ -46,27 +46,35 @@ const jsonLd = [
 ];
 ---
 <Base locale={locale} path="/" jsonLd={jsonLd}>
-  <!-- HERO: provocative hook, before/after comparison, cross-platform waitlist -->
   <section class="hero wrap" id="waitlist">
     <div class="hero-top">
       <div class="hero-copy">
-        <p class="kicker"><i aria-hidden="true"></i>{t.hero.kicker}</p>
+        <p class="kicker">{t.hero.kicker}</p>
         <h1>
-          <span class="a">{t.hero.titleA}</span>
-          <span><span class="b1">{t.hero.titleB1}</span>{" "}<span class="b2">{t.hero.titleB2}</span></span>
-          <span class="c">{t.hero.titleC}</span>
+          <span class="a">{t.hero.titleA}</span>{" "}
+          <span class="c">{t.hero.titleB}</span>
         </h1>
         <p class="lead">{t.hero.lead}</p>
+        <div class="hero-actions">
+          <a class="btn hero-cta" href="#signup">{t.hero.cta}</a>
+          <a class="arrow-link" href="#forest">{t.hero.secondary}<span aria-hidden="true">→</span></a>
+        </div>
+        <p class="hero-devices">{t.hero.devices}</p>
       </div>
     </div>
+  </section>
 
-    <div class="hero-visual">
-      <Compare t={t} />
-    </div>
-
+  <section class="wrap" id="signup">
     <div class="hero-waitlist-band">
       <p class="waitlist-note">{t.hero.note}</p>
       <WaitlistForm t={t} id="wl-hero" />
+    </div>
+  </section>
+
+  <section class="pain-band">
+    <div class="wrap">
+      <h2>{t.pain.title}<br />{t.pain.title2}</h2>
+      <Compare t={t} />
     </div>
   </section>
 
