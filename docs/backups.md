@@ -46,4 +46,4 @@ To move to another computer, copy the backup folder there, choose the folder tha
 
 ## Encrypted backups (in progress, #166)
 
-A passphrase-encrypted backup option is not wired into the app yet. The age v1 passphrase (scrypt) helper that it will use is in `packages/core/src/backup/age.ts` (`ageEncrypt`, `ageDecrypt`); files it writes open with standard `age` or `rage` tools and the other way round. Until the setting, backup and restore flow land, backups stay unencrypted as described above.
+A passphrase-encrypted backup option is not wired into the app yet. The age v1 passphrase (scrypt) helper that it will use is in `packages/core/src/backup/age.ts` (`ageEncrypt`, `ageDecrypt`); files it writes open with standard `age` or `rage` tools and the other way round. It is a synchronous in-memory helper: factor 18 (the default) needs about 256 MiB and blocks while scrypt runs, and files up to factor 22 are accepted on read. Before it is wired into backup and restore, the daemon needs to run it off its main loop (worker/streaming) with a memory policy, and a Settings toggle and passphrase prompt must be added. Until then, backups stay unencrypted as described above.

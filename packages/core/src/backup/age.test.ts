@@ -53,6 +53,9 @@ describe("age v1 passphrase format", () => {
     const withHeader = (header: string) => Buffer.concat([Buffer.from(header, "latin1"), TESTKIT_SCRYPT.subarray(headerEnd(TESTKIT_SCRYPT))]);
     expect(() => ageDecrypt("password", Buffer.from("not an age file"))).toThrow(/Not an age v1 file/);
     expect(() => ageDecrypt("password", withHeader(text.replace("-> scrypt", "-> X25519")))).toThrow(/not encrypted with a passphrase/);
+    // scrypt needs exactly three arguments: an extra one or a missing work factor is a header failure, before any scrypt work.
+    expect(() => ageDecrypt("password", withHeader(text.replace(" 10\n", " 10 extra\n")))).toThrow(/exactly three arguments/);
+    expect(() => ageDecrypt("password", withHeader(text.replace(/ scrypt rF0\/NwblUHHTpgQgRpe5CQ 10\n/, " scrypt rF0/NwblUHHTpgQgRpe5CQ\n")))).toThrow(/exactly three arguments/);
     expect(() => ageDecrypt("password", withHeader(text.replace(" 10\n", " 23\n")))).toThrow(/too high/);
     expect(() => ageDecrypt("password", withHeader(text.replace(" 10\n", " 010\n")))).toThrow(/Invalid scrypt work factor/);
     expect(() => ageDecrypt("password", withHeader(text.replace(" 10\n", " 0xa\n")))).toThrow(/Invalid scrypt work factor/);

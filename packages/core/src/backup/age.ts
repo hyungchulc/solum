@@ -111,9 +111,10 @@ function parseHeader(data: Buffer): Header {
     if (line.startsWith("--- ")) {
       if (line.length !== 47) throw new AgeError("Invalid header MAC line.");
       if (stanzas.length !== 1) throw new AgeError(stanzas.length ? "Passphrase files have exactly one recipient stanza." : "The age file has no recipient stanza.");
+      if (stanzas[0]!.args.length !== 3) throw new AgeError("An scrypt stanza has exactly three arguments.");
       const [kind, salt, workFactor] = stanzas[0]!.args;
       if (kind !== "scrypt") throw new AgeError("This age file is not encrypted with a passphrase (only scrypt is supported).");
-      return { salt: salt ?? "", workFactor: workFactor ?? "", body: stanzas[0]!.body, mac: line.slice(4), signed: data.subarray(0, offset + 3), payloadAt: end + 1 };
+      return { salt: salt!, workFactor: workFactor!, body: stanzas[0]!.body, mac: line.slice(4), signed: data.subarray(0, offset + 3), payloadAt: end + 1 };
     }
     if (!line.startsWith("-> ")) throw new AgeError("Invalid line in the age header.");
     const args = line.slice(3).split(" ");
