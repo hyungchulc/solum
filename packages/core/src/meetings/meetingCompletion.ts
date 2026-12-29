@@ -9,7 +9,7 @@ import { isSafeMode } from "../recovery/recovery.js";
 import { getSettings } from "../settings/settings.js";
 import type { OneDbRecord } from "../types.js";
 import { pickedNotes } from "./summary.js";
-import { SUMMARY_HEADINGS, TRANSCRIPT_HEADINGS, TRANSCRIPT_LIMITS, summaryOf, transcriptOf, withSummary, withTranscript } from "./transcript.js";
+import { SUMMARY_HEADINGS, TRANSCRIPT_HEADINGS, TRANSCRIPT_LIMITS, summaryOf, transcriptOf, withSummary, withTranscript, type SpokenLine } from "./transcript.js";
 
 const CHOICE = "privacy.meetingAutoSummary";
 export const MEETING_COMPLETION_SCHEMA = `
@@ -31,7 +31,9 @@ CREATE TABLE IF NOT EXISTS meeting_completion (
   source_digest TEXT,
   created_at TEXT NOT NULL,
   finished_at TEXT,
-  notice_claimed_at TEXT
+  notice_claimed_at TEXT,
+  failure_reason TEXT,
+  speech_language TEXT
 ) WITHOUT ROWID;
 ${Object.entries({insert:"NEW.key",delete:"OLD.key",update:"OLD.value <> NEW.value AND NEW.key"}).map(([write,key])=>`
 CREATE TRIGGER IF NOT EXISTS meeting_completion_policy_${write} AFTER ${write} ON settings WHEN ${key}='${CHOICE}'
@@ -39,18 +41,21 @@ BEGIN UPDATE meeting_completion_policy SET generation=generation+1 WHERE lane=1;
 `).join("")}`;
 
 export type MeetingCompletionState = "waiting_transcript"|"transcribing"|"done"|"no_summary"|"cancelled"|"failed";
-export interface MeetingCompletionStatus { state:MeetingCompletionState; createdAt:string; finishedAt?:string }
+export const SPEECH_FAILURES=["authorizationNotDetermined","authorizationDenied","authorizationRestricted","authorizationUnknown","invalidLocale","invalidFile","invalidTimeout","invalidRequest","unavailable","onDeviceUnsupported","busy","recognitionFailed","emptyTranscript","transcriptTooLarge","responseTooLarge","timedOut","fileTooLarge","helperUnavailable"] as const;
+export type SpeechFailure=typeof SPEECH_FAILURES[number];
+export interface MeetingCompletionStatus { state:MeetingCompletionState; createdAt:string; finishedAt?:string;reason?:SpeechFailure;language?:string }
 export interface MeetingTranscriptSource {
   recordId:string; attachmentId:string; workspaceKey:string;
   /** Exact sealed file in this workspace. Only a trusted native host receives this. */
-  relativePath:string; sizeBytes:number;
+  relativePath:string; sizeBytes:number;language?:string;
 }
 export interface MeetingTranscriptClaim extends MeetingTranscriptSource {
   claim:string; sourceDigest:string;
 }
 type Row = { record_id:string; attachment_id:string; workspace_key:string; generation:number; record_revision:string;
   file_identity:string; state:MeetingCompletionState; claim:string|null; claim_at:string|null; claim_expires_at:string|null; source_digest:string|null; created_at:string;
-  finished_at:string|null; notice_claimed_at:string|null };
+  finished_at:string|null; notice_claimed_at:string|null;failure_reason:string|null;speech_language:string|null };
+const LANGUAGE=/^[a-z]{2,3}-[A-Z]{2}$/;
 const CLAIM_MS=150_000; // #301 recognition at most 120s plus bounded host startup.
 const hex64 = /^[0-9a-f]{64}$/;
 const hash = (value:unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
@@ -60,7 +65,7 @@ function policy(db:OneDb) {
   const row=db.sqlite.prepare(`SELECT (SELECT value FROM settings WHERE key=?) AS choice,
     (SELECT generation FROM meeting_completion_policy WHERE lane=1) AS generation,
     (SELECT value FROM settings WHERE key=?) AS workspace_generation`).get(CHOICE,GENERATION_KEY)!;
-  return { allowed:row.choice==='"solum-local"'&&!isSafeMode(db.workspaceDir), generation:Number(row.generation),
+  return { allowed:(row.choice===undefined||row.choice===null?getSettings(db).privacy.meetingAutoSummary==="solum-local":row.choice==='"solum-local"')&&!isSafeMode(db.workspaceDir), generation:Number(row.generation),
     workspaceKey:keyOf(db,JSON.parse(row.workspace_generation as string) as string) };
 }
 
@@ -77,19 +82,22 @@ function source(db:OneDb,record:OneDbRecord,attachmentId:string) {
     const stat=lstatSync(path,{bigint:true});
     if(!path.startsWith(root+sep)||realpathSync(path)!==path||!stat.isFile()||stat.nlink!==1n||stat.size!==BigInt(attachment.sizeBytes)) return undefined;
     return {attachment,path,identity:hash([stat.dev,stat.ino,stat.size,stat.mtimeNs,stat.ctimeNs].map(String)),
-      revision:hash([record.id,record.title,record.body,record.endAt,attachment.id,attachment.relativePath,attachment.sizeBytes])};
+      revision:hash([record.id,record.endAt,attachment.id,attachment.relativePath,attachment.sizeBytes]),
+      legacyRevision:hash([record.id,record.title,record.body,record.endAt,attachment.id,attachment.relativePath,attachment.sizeBytes])};
   } catch {return undefined;}
 }
-const statusOf = (row:Row):MeetingCompletionStatus=>({state:row.state,createdAt:row.created_at,...(row.finished_at&&{finishedAt:row.finished_at})});
+const failureOf=(value:unknown):SpeechFailure|undefined=>typeof value==="string"&&SPEECH_FAILURES.includes(value as SpeechFailure)?value as SpeechFailure:undefined;
+const statusOf = (row:Row):MeetingCompletionStatus=>({state:row.state,createdAt:row.created_at,...(row.finished_at&&{finishedAt:row.finished_at}),...(row.state==="failed"&&failureOf(row.failure_reason)&&{reason:failureOf(row.failure_reason)}),...(row.speech_language&&{language:row.speech_language})});
+const MISSING={en:"(This part could not be transcribed.)",ko:"(이 부분은 받아쓰지 못했습니다.)",ja:"（この部分は文字に起こせませんでした。）"} as const;
 const labels={en:["Decisions","To do","Main points"],ko:["결정 사항","할 일","주요 내용"],ja:["決定事項","やること","主なポイント"]} as const;
 
 /** Enroll only a successful, exact-lease finalization; called inside its DB transaction. No generic record update calls this. */
-export function enrollMeetingCompletion(db:OneDb,record:OneDbRecord,attachmentId:string,now:string):void {
+export function enrollMeetingCompletion(db:OneDb,record:OneDbRecord,attachmentId:string,now:string,language?:string):void {
   const current=policy(db), owned=source(db,record,attachmentId);
   if(!current.allowed||!owned||transcriptOf(record.body).length||summaryOf(record.body)) return;
   db.sqlite.prepare(`INSERT OR IGNORE INTO meeting_completion (record_id, attachment_id, workspace_key, generation,
-    record_revision, file_identity, state, created_at) VALUES(?,?,?,?,?,?,'waiting_transcript',?)`)
-    .run(record.id,attachmentId,current.workspaceKey,current.generation,owned.revision,owned.identity,now);
+    record_revision, file_identity, state, created_at,speech_language) VALUES(?,?,?,?,?,?,'waiting_transcript',?,?)`)
+    .run(record.id,attachmentId,current.workspaceKey,current.generation,owned.revision,owned.identity,now,language&&LANGUAGE.test(language)?language:null);
 }
 
 /**
@@ -103,17 +111,17 @@ export class MeetingCompletion {
   private row(id:string):Row|undefined {
     return this.db.sqlite.prepare("SELECT * FROM meeting_completion WHERE record_id=?").get(id) as Row|undefined;
   }
-  private finish(id:string,state:MeetingCompletionState,at:string) {
-    this.db.sqlite.prepare("UPDATE meeting_completion SET state=?,finished_at=? WHERE record_id=?").run(state,at,id);
+  private finish(id:string,state:MeetingCompletionState,at:string,reason?:SpeechFailure) {
+    this.db.sqlite.prepare("UPDATE meeting_completion SET state=?,finished_at=?,failure_reason=? WHERE record_id=?").run(state,at,reason??null,id);
     return statusOf(this.row(id)!);
   }
   private valid(row:Row) {
     const current=policy(this.db);
     if(!current.allowed||current.workspaceKey!==row.workspace_key||current.generation!==row.generation) return undefined;
     const record=this.db.getRecord(row.record_id);
-    if(!record) return undefined;
+    if(!record||transcriptOf(record.body).length||summaryOf(record.body)) return undefined;
     const owned=source(this.db,record,row.attachment_id);
-    if(!owned||owned.revision!==row.record_revision||owned.identity!==row.file_identity) return undefined;
+    if(!owned||(owned.revision!==row.record_revision&&owned.legacyRevision!==row.record_revision)||owned.identity!==row.file_identity) return undefined;
     return {record,owned};
   }
   private pending(row:Row) {return row.state==="waiting_transcript"||row.state==="transcribing";}
@@ -125,7 +133,7 @@ export class MeetingCompletion {
       const row=this.row(id);
       if(!row) return null;
       if(this.pending(row)&&!this.valid(row)) return this.finish(id,"cancelled",now.toISOString());
-      if(this.expired(row,now)) return this.finish(id,"failed",now.toISOString());
+      if(this.expired(row,now)) return this.finish(id,"failed",now.toISOString(),"timedOut");
       return statusOf(row);
     });
   }
@@ -136,6 +144,27 @@ export class MeetingCompletion {
     });
   }
 
+  /** A trusted owner may explain a failed preflight without claiming or reading the original audio. */
+  failPending(id:string,reason:SpeechFailure,now=new Date()):MeetingCompletionStatus|null {
+    return this.db.transaction(()=>{
+      const row=this.row(id);
+      if(!row||row.state!=="waiting_transcript")return row?statusOf(row):null;
+      return this.valid(row)?this.finish(id,"failed",now.toISOString(),failureOf(reason)??"recognitionFailed"):this.finish(id,"cancelled",now.toISOString());
+    });
+  }
+  canRetry(id:string):boolean{
+    return this.db.transaction(()=>{const row=this.row(id);return !!row&&["failed","cancelled","waiting_transcript"].includes(row.state)&&!!this.valid(row);});
+  }
+  /** Explicit owning UI retry only. No old claim, altered source or changed consent survives. */
+  retry(id:string,language?:string):MeetingCompletionStatus|null{
+    if(language!==undefined&&!LANGUAGE.test(language))throw new TypeError("language must be such as ko-KR.");
+    return this.db.transaction(()=>{
+      const row=this.row(id);
+      if(!row||!["failed","cancelled","waiting_transcript"].includes(row.state)||!this.valid(row))return null;
+      this.db.sqlite.prepare("UPDATE meeting_completion SET state='waiting_transcript',claim=NULL,claim_at=NULL,claim_expires_at=NULL,source_digest=NULL,finished_at=NULL,failure_reason=NULL,speech_language=COALESCE(?,speech_language) WHERE record_id=?").run(language??null,id);
+      return statusOf(this.row(id)!);
+    });
+  }
   /** Current enrolled exact source, for a trusted native owner only, never HTTP/MCP. */
   pendingSource(id:string):MeetingTranscriptSource|null {
     return this.db.transaction(()=>{
@@ -143,7 +172,7 @@ export class MeetingCompletion {
       if(!row||row.state!=="waiting_transcript")return null;
       const valid=this.valid(row);
       if(!valid){this.finish(id,"cancelled",new Date().toISOString());return null;}
-      return {recordId:id,attachmentId:row.attachment_id,workspaceKey:row.workspace_key,relativePath:valid.owned.attachment.relativePath,sizeBytes:valid.owned.attachment.sizeBytes};
+      return {recordId:id,attachmentId:row.attachment_id,workspaceKey:row.workspace_key,relativePath:valid.owned.attachment.relativePath,sizeBytes:valid.owned.attachment.sizeBytes,...(row.speech_language&&{language:row.speech_language})};
     });
   }
 
@@ -177,49 +206,95 @@ export class MeetingCompletion {
     if(digest!==sourceDigest||signal?.aborted)return null;
     return this.db.transaction(()=>{
       const row=this.row(id);
-      if(!row||row.state!=="waiting_transcript"||row.record_revision!==previous.record_revision||row.file_identity!==previous.file_identity) return null;
+      if(!row||row.state!=="waiting_transcript"||row.record_revision!==previous.record_revision||row.file_identity!==previous.file_identity||row.speech_language!==previous.speech_language||row.generation!==previous.generation||row.workspace_key!==previous.workspace_key) return null;
       const data=this.valid(row);
       if(!data){this.finish(id,"cancelled",now.toISOString());return null;}
       const claim=randomUUID();
-      this.db.sqlite.prepare("UPDATE meeting_completion SET state='transcribing',claim=?,claim_at=?,claim_expires_at=?,source_digest=? WHERE record_id=?").run(claim,now.toISOString(),new Date(now.getTime()+CLAIM_MS).toISOString(),sourceDigest,id);
+      this.db.sqlite.prepare("UPDATE meeting_completion SET state='transcribing',claim=?,claim_at=?,claim_expires_at=?,source_digest=?,record_revision=? WHERE record_id=?").run(claim,now.toISOString(),new Date(now.getTime()+CLAIM_MS).toISOString(),sourceDigest,data.owned.revision,id);
       return {claim,recordId:id,attachmentId:row.attachment_id,workspaceKey:row.workspace_key,
-        relativePath:data.owned.attachment.relativePath,sizeBytes:data.owned.attachment.sizeBytes,sourceDigest};
+        relativePath:data.owned.attachment.relativePath,sizeBytes:data.owned.attachment.sizeBytes,sourceDigest,...(row.speech_language&&{language:row.speech_language})};
     });
   }
 
+  private matches(row:Row,claim:MeetingTranscriptClaim):boolean{
+    return row.claim===claim.claim&&row.source_digest===claim.sourceDigest&&row.workspace_key===claim.workspaceKey&&row.attachment_id===claim.attachmentId&&(row.speech_language??undefined)===claim.language;
+  }
+  /** Renewable only for the same sealed file, workspace, consent generation, language and token; never revives an expired job. */
+  renew(claim:MeetingTranscriptClaim,now=new Date()):boolean{
+    return this.db.transaction(()=>{
+      const row=this.row(claim.recordId);
+      if(!row||!this.matches(row,claim)||row.state!=="transcribing"||this.expired(row,now))return false;
+      const data=this.valid(row);
+      if(!data){this.finish(row.record_id,"cancelled",now.toISOString());return false;}
+      if(claim.relativePath!==data.owned.attachment.relativePath||claim.sizeBytes!==data.owned.attachment.sizeBytes)return false;
+      this.db.sqlite.prepare("UPDATE meeting_completion SET claim_at=?,claim_expires_at=? WHERE record_id=?").run(now.toISOString(),new Date(now.getTime()+CLAIM_MS).toISOString(),row.record_id);
+      return true;
+    });
+  }
   /** Exact matching receipt only; duplicate/late/cancelled claims cannot publish a second summary or notice. */
   complete(claim:MeetingTranscriptClaim,terminal:unknown,stillAuthorizedOnDevice:boolean,now=new Date()):MeetingCompletionStatus|null {
     return this.db.transaction(()=>{
       const row=this.row(claim.recordId);
-      if(!row||row.claim!==claim.claim||row.source_digest!==claim.sourceDigest||row.workspace_key!==claim.workspaceKey||row.attachment_id!==claim.attachmentId) return null;
+      if(!row||!this.matches(row,claim)) return null;
       if(row.state!=="transcribing") return statusOf(row);
-      if(this.expired(row,now)) return this.finish(row.record_id,"failed",now.toISOString());
+      if(this.expired(row,now)) return this.finish(row.record_id,"failed",now.toISOString(),"timedOut");
       const data=this.valid(row);
-      if(!data||stillAuthorizedOnDevice!==true||claim.relativePath!==data.owned.attachment.relativePath||claim.sizeBytes!==data.owned.attachment.sizeBytes) return this.finish(row.record_id,"cancelled",now.toISOString());
+      if(!data||stillAuthorizedOnDevice!==true) return this.finish(row.record_id,"cancelled",now.toISOString());
+      if(claim.relativePath!==data.owned.attachment.relativePath||claim.sizeBytes!==data.owned.attachment.sizeBytes)return null;
       const output=terminal as Record<string,unknown>|null;
+      // Only the trusted owner can construct a segmented final receipt.
+      // Each helper remains the original one-file ABI, not a result endpoint.
+      if(output?.version===1&&output.status==="transcribedPieces"){
+        const lines=output.lines,missing=output.missing;
+        const totalMs=(claim.sizeBytes-44)/32;
+        if(Object.keys(output).sort().join(",")!=="lines,missing,status,version"||!Array.isArray(lines)||!Array.isArray(missing)||lines.length+missing.length>TRANSCRIPT_LIMITS.lines)
+          return this.finish(row.record_id,"failed",now.toISOString(),"transcriptTooLarge");
+        const validTime=(ms:unknown)=>typeof ms==="number"&&Number.isSafeInteger(ms)&&ms>=0&&ms<totalMs;
+        let previous=-1,chars=0,bytes=0;const seen=new Set<number>(),spoken:SpokenLine[]=[];
+        for(const line of lines){
+          if(!line||typeof line!=="object"||Object.keys(line).sort().join(",")!=="ms,text"||!validTime(line.ms)||line.ms<=previous||typeof line.text!=="string")
+            return this.finish(row.record_id,"failed",now.toISOString(),"recognitionFailed");
+          const text=line.text.replace(/\s+/gu," ").trim();
+          if(!text)return this.finish(row.record_id,"failed",now.toISOString(),"recognitionFailed");
+          chars+=text.length;bytes+=Buffer.byteLength(text,"utf8");
+          if(chars>TRANSCRIPT_LIMITS.characters||bytes>2*1024*1024)return this.finish(row.record_id,"failed",now.toISOString(),"transcriptTooLarge");
+          previous=line.ms;seen.add(line.ms);spoken.push({ms:line.ms,speaker:"Speech",text});
+        }
+        previous=-1;
+        for(const ms of missing){if(!validTime(ms)||ms<=previous||seen.has(ms))return this.finish(row.record_id,"failed",now.toISOString(),"recognitionFailed");previous=ms;}
+        if(!spoken.length)return this.finish(row.record_id,"failed",now.toISOString(),missing.length?"recognitionFailed":"emptyTranscript");
+        return this.publish(row,data.record,spoken,missing,now);
+      }
       // #301 v1 success is one private terminal object; no partial output, timestamps, or speaker identity are implied.
       if(!output||typeof output!=="object"||Array.isArray(output)||output.version!==1||output.status!=="transcribed"||
         Object.keys(output).sort().join(",")!=="status,text,version"||typeof output.text!=="string"||
-        output.text.length>TRANSCRIPT_LIMITS.characters||Buffer.byteLength(JSON.stringify(output),"utf8")+1>2*1024*1024) return this.finish(row.record_id,output?.status==="cancelled"?"cancelled":"failed",now.toISOString());
+        output.text.length>TRANSCRIPT_LIMITS.characters||Buffer.byteLength(JSON.stringify(output),"utf8")+1>2*1024*1024) {
+          const keys=output&&typeof output==="object"?Object.keys(output).sort().join(","):"";
+          if(output?.version===1&&output.status==="cancelled"&&keys==="status,version")return this.finish(row.record_id,"cancelled",now.toISOString());
+          const reason=output?.version===1&&output.status==="failed"&&keys==="code,status,version"?failureOf(output.code):output?.version===1&&output.status==="timedOut"&&keys==="status,version"?"timedOut":undefined;
+          return this.finish(row.record_id,"failed",now.toISOString(),reason??"recognitionFailed");
+        }
       const spoken=output.text.replace(/\s+/gu," ").trim();
-      if(!spoken) return this.finish(row.record_id,"failed",now.toISOString());
-      const {record}=data;
+      if(!spoken) return this.finish(row.record_id,"failed",now.toISOString(),"emptyTranscript");
+      return this.publish(row,data.record,[{speaker:"Speech",text:spoken}],[],now);
+    });
+  }
+  private publish(row:Row,record:OneDbRecord,spoken:SpokenLine[],missing:number[],now:Date):MeetingCompletionStatus{
       if(transcriptOf(record.body).length||summaryOf(record.body)) return this.finish(row.record_id,"cancelled",now.toISOString());
       const language=getSettings(this.db).general.language;
-      const locale=language==="ko"||language==="ja"?language:"en";
-      // The current file helper does not diarize. "Speech" is a neutral source label, not a speaker identification.
-      const transcript=withTranscript(record.body,[{speaker:"Speech",text:spoken}],TRANSCRIPT_HEADINGS[locale]);
-      const notes=pickedNotes([{speaker:"",text:spoken}]);
+      const named=language==="system"?row.speech_language?.split("-")[0]:language;
+      const locale=named==="ko"||named==="ja"?named:"en";
+      const lines=[...spoken,...missing.map(ms=>({ms,speaker:"Speech",text:MISSING[locale]}))].sort((a,b)=>(a.ms??0)-(b.ms??0));
+      if(lines.reduce((sum,line)=>sum+line.text.length,0)>TRANSCRIPT_LIMITS.characters||lines.reduce((sum,line)=>sum+Buffer.byteLength(line.text,"utf8"),0)>2*1024*1024)return this.finish(row.record_id,"failed",now.toISOString(),"transcriptTooLarge");
+      const transcript=withTranscript(record.body,lines,TRANSCRIPT_HEADINGS[locale]);
+      const notes=pickedNotes(spoken.map(({text})=>({speaker:"",text})));
       const text=[notes.decisions,notes.todos,notes.points].flatMap((items,i)=>items.length?
         [`**${labels[locale][i]}**\n\n${items.map(item=>"- "+item).join("\n")}`]:[]).join("\n\n");
       const body=text?withSummary(transcript,text,SUMMARY_HEADINGS[locale]):transcript;
-      // Recheck the physical source immediately before publishing (the DB lock protects record/settings, not an external file writer).
       if(!this.valid(row))return this.finish(row.record_id,"cancelled",now.toISOString());
-      // Both publication and the durable success receipt are one SQLite transaction; preserve history without nesting transactions.
       noteEdit(this.db.sqlite,record.id,"solum", [["body",body]]);
       this.db.updateRecord(record.id,{body});
       return this.finish(row.record_id,text?"done":"no_summary",now.toISOString());
-    });
   }
 
   /** A stable completion notice; no audio, transcript or private source digest leaves this local record. */

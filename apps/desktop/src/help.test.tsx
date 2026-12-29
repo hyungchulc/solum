@@ -168,33 +168,6 @@ describe('the list of shortcuts', () => {
   })
 })
 
-describe('the tips', () => {
-  const tips = () => screen.queryByRole('region', { name: 'Tips' })
-  it('can be read, skipped for good and shown again from Help', async () => {
-    await open()
-    expect(document.activeElement).toBe(document.body)
-    expect(tips()!.textContent).toContain('Press Ctrl+K to go to any view')
-    fireEvent.click(button('Next tip')); expect(tips()!.textContent).toContain('Press Ctrl+Shift+C')
-    fireEvent.click(button('Back')); expect(tips()!.textContent).toContain('Press Ctrl+K')
-    await act(async () => { fireEvent.click(button('Skip the tips')) })
-    await waitFor(() => expect(tips()).toBeNull())
-    expect([stored.general.showTips, document.activeElement]).toEqual([false, button('Help: Home')])
-    fireEvent.click(button('Help: Home'))
-    await act(async () => { fireEvent.click(inHelp().getByRole('button', { name: 'Show the tips on Home again' })) })
-    await waitFor(() => expect(tips()).toBeTruthy())
-    expect([stored.general.showTips, inHelp().queryByRole('button', { name: /tips/ })]).toEqual([true, null])
-  })
-  it('end with the last one, and are only on Home', async () => {
-    await open()
-    fireEvent.click(within(screen.getByRole('navigation')).getByRole('button', { name: 'Rules' })); expect(tips()).toBeNull()
-    fireEvent.click(within(screen.getByRole('navigation')).getByRole('button', { name: 'Home' }))
-    while (screen.queryByRole('button', { name: 'Next tip' })) fireEvent.click(button('Next tip'))
-    expect(tips()!.textContent).toContain('Press ? for all keyboard shortcuts.')
-    await act(async () => { fireEvent.click(button('Done')) })
-    await waitFor(() => expect(tips()).toBeNull())
-  })
-})
-
 describe('the report about a problem', () => {
   const field = () => inHelp().getByRole('textbox', { name: 'What happened?' }) as HTMLTextAreaElement
   const text = () => inHelp().queryByRole('region', { name: 'Text of the report' })

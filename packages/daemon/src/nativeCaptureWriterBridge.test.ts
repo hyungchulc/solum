@@ -54,7 +54,7 @@ function client(stream:Duplex,token=key){
   return {exchange,hello,admitted,prepare,grant,commit,lastFrame:()=>lastFrame!};
 }
 async function ready(c:ReturnType<typeof client>){
-  expect((await c.hello())?.type).toBe("hello");expect((await c.admitted())?.type).toBe("admitted");
+  const offer=await c.hello();expect(offer?.type).toBe("hello");expect(offer?.authorityReady).toBe(true);expect((await c.admitted())?.type).toBe("admitted");
   const p=await c.prepare();expect(p?.type).toBe("prepared");return p!;
 }
 it("private writer bridge stores only after exact receipt and independent grant",async()=>{
@@ -154,6 +154,11 @@ it("production-like default bridge gives only proof/offer and denies admission",
   const input=new PassThrough(),output=new PassThrough();
   host=Duplex.from({readable:output,writable:input});host.on("error",()=>{});
   bridge=new NativeCaptureWriterBridge(db,Duplex.from({readable:input,writable:output}),Buffer.from(key),launchDigest,()=>true);
-  const c=client(host);expect((await c.hello())?.type).toBe("hello");
+  const c=client(host);const offer=await c.hello();expect(offer?.type).toBe("hello");expect(offer?.authorityReady).toBe(false);
   expect(await c.admitted()).toBeUndefined();expect(db.listRecords()).toEqual([]);
+});
+
+it("caller cannot assert independent verifier readiness in hello",async()=>{
+  const {client:c}=fixture();expect(await c.exchange("hello",{hostNonce:"12".repeat(32),authorityReady:true})).toBeUndefined();
+  expect(db.listRecords()).toEqual([]);
 });

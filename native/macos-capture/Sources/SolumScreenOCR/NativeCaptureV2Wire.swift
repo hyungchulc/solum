@@ -159,8 +159,9 @@ internal func runCaptureV2Wire(channel:CaptureV2Channel,authority:NativeCaptureS
     }
     var last:UInt64=0
     // Construct a real owner only after an authenticated, explicitly consented
-    // admission. The production launcher currently supplies no factory.
+    // admission. Production supplies only the real signed-parent source.
     var currentAcquisition:CaptureAcquisitionChallenge?
+    guard channel.connected(),authority.authorized(receipt) else{return}
     let owner=makeOwner?({
         guard channel.connected(),authority.authorized(receipt) else{return false}
         return currentAcquisition.map{authority.permitsAcquisition(receipt,challenge:$0)} ?? true
@@ -235,13 +236,14 @@ internal func runCaptureV2Wire(channel:CaptureV2Channel,authority:NativeCaptureS
     }
 }
 
-/// Production is a verified-parent, private descriptor diagnostic only. It can
-/// establish an inert session or report unavailable; it cannot construct a
-/// fixture, native source, TCC request, metadata/AX read or capture.
+/// Production entry: direct signed parent + private fd3 admission is required
+/// before constructing the real owner. No ambient flag or fixture. Availability
+/// only checks existing permissions; prepare is sent only after the native
+/// host obtains independent writer admission, and pixels require its fresh grant.
 @MainActor
 public func runOwnedCaptureV2(parent:NativeCaptureParentIdentity) async {
     guard parent.current(),let channel=CaptureV2Channel(fd:NativeCaptureParentIdentity.inheritedFD)else{return}
-    await runCaptureV2Wire(channel:channel,authority:NativeCaptureSessionAuthority(parent:parent,channelCurrent:{channel.connected()}))
+    await runCaptureV2Wire(channel:channel,authority:NativeCaptureSessionAuthority(parent:parent,channelCurrent:{channel.connected()}),makeOwner:{ current in makeMacCaptureV2Owner(currentAuthority:current) })
 }
 
 #if DEBUG

@@ -256,8 +256,7 @@ fn sample_payload(encoded: &str, expected: &Context, claimed: &str) -> io::Resul
     Ok(value)
 }
 /// One-use direct native user note. Cannot be constructed by renderer or wire,
-/// and intentionally has no production constructor until native consent and
-/// current private writer bridge are connected. No saved preference restores it.
+/// and must be created by the explicit native review. No saved preference restores it.
 pub(super) struct Consent {
     binding: Binding,
     issued: Instant,
@@ -336,12 +335,13 @@ fn review_copy(policy: &ReviewPolicy, language: &str) -> NativeReviewCopy {
         policy.excluded_keywords,
     );
     match language{
-        "ko"=>NativeReviewCopy{title:"이 Mac에서 화면 텍스트 캡처를 시작할까요?".into(),message:format!("화면 픽셀은 이 Mac의 메모리에서 OCR로 분석되고 텍스트만 저장됩니다. 이미지, 동영상, 오디오를 저장하거나 전송하지 않습니다. macOS 화면 기록 및 손쉬운 사용 권한이 별도로 필요할 수 있습니다.\n\n간격: {i}초. 제외 앱 {a}개, 알림 앱 {n}개, 제외 알림 키워드 {k}개. 보안 입력은 캡처하지 않습니다. 비밀정보 제거: {}.\n\n시작 후 언제든 중단할 수 있습니다.",if policy.scrub{"켜짐"}else{"꺼짐"}),cancel:"취소",confirm:"시작에 동의"},
-        "ja"=>NativeReviewCopy{title:"この Mac で画面テキストの収集を開始しますか？".into(),message:format!("画面ピクセルをこの Mac のメモリで OCR 分析し、テキストのみを保存します。画像・動画・音声は保存または送信しません。macOS の画面収録・アクセシビリティ許可が別途必要な場合があります。\n\n間隔: {i} 秒。除外アプリ {a}、通知アプリ {n}、除外通知キーワード {k}。セキュア入力は収集しません。機密情報の除去: {}。\n\nいつでも停止できます。",if policy.scrub{"オン"}else{"オフ"}),cancel:"キャンセル",confirm:"開始に同意"},
-        _=>NativeReviewCopy{title:"Start screen-text capture on this Mac?".into(),message:format!("Screen pixels are analysed locally in memory for OCR; only text is stored on this Mac. No images, video or audio are stored or sent. macOS Screen Recording and Accessibility permissions may be required separately.\n\nInterval: {i} seconds. Excluded apps: {a}; notification apps: {n}; notification keywords: {k}. Secure input is never captured. Secret scrubbing: {}.\n\nYou can stop at any time.",if policy.scrub{"on"}else{"off"}),cancel:"Cancel",confirm:"Agree to start"},
+        "ko"=>NativeReviewCopy{title:"이 Mac에서 화면 텍스트를 한 번 캡처할까요?".into(),message:format!("화면 픽셀은 이 Mac의 메모리에서 OCR로 분석되고 텍스트만 저장됩니다. 이미지, 동영상, 오디오를 저장하거나 전송하지 않습니다. macOS 화면 기록 및 손쉬운 사용 권한이 별도로 필요할 수 있습니다.\n\n설정된 간격: {i}초 (이번에는 한 번만 캡처). 제외 앱 {a}개, 알림 앱 {n}개, 제외 알림 키워드 {k}개. 보안 입력은 캡처하지 않습니다. 비밀정보 제거: {}.\n\n동의 후 4초 안에 원하는 앱으로 전환하세요. 반복 캡처하지 않습니다.",if policy.scrub{"켜짐"}else{"꺼짐"}),cancel:"취소",confirm:"한 번 캡처"},
+        "ja"=>NativeReviewCopy{title:"この Mac で画面テキストを一度収集しますか？".into(),message:format!("画面ピクセルをこの Mac のメモリで OCR 分析し、テキストのみを保存します。画像・動画・音声は保存または送信しません。macOS の画面収録・アクセシビリティ許可が別途必要な場合があります。\n\n設定された間隔: {i} 秒（今回は一度だけ）。除外アプリ {a}、通知アプリ {n}、除外通知キーワード {k}。セキュア入力は収集しません。機密情報の除去: {}。\n\n同意後 4 秒以内に対象のアプリに切り替えてください。繰り返し収集はしません。",if policy.scrub{"オン"}else{"オフ"}),cancel:"キャンセル",confirm:"一度収集"},
+        _=>NativeReviewCopy{title:"Capture screen text once on this Mac?".into(),message:format!("Screen pixels are analysed locally in memory for OCR; only text is stored on this Mac. No images, video or audio are stored or sent. macOS Screen Recording and Accessibility permissions may be required separately.\n\nConfigured interval: {i} seconds (one capture only). Excluded apps: {a}; notification apps: {n}; notification keywords: {k}. Secure input is never captured. Secret scrubbing: {}.\n\nAfter confirming, switch to your intended app within 4 seconds. No repeated capture.",if policy.scrub{"on"}else{"off"}),cancel:"Cancel",confirm:"Capture once"},
     }
 }
 extern "C" {
+    fn solum_capture_permissions_ready() -> bool;
     fn solum_capture_confirm_text_only(
         title: *const c_char,
         message: *const c_char,
@@ -350,6 +350,7 @@ extern "C" {
     ) -> bool;
 }
 fn native_review(copy: &NativeReviewCopy) -> bool {
+    if unsafe { !solum_capture_permissions_ready() } { return false; }
     let Ok(title) = CString::new(copy.title.as_str()) else {
         return false;
     };
@@ -391,7 +392,7 @@ fn confirm_review(
 }
 /// Real native AppKit confirmation over an authenticated exact policy offer.
 /// The opaque review intent is retained from the successful native extraction;
-/// no production issuer or caller exists until signed/source/authority verified.
+/// only the verified native menu path can issue it, after independent writer readiness.
 /// Must run from native main event, never renderer, no TCC request here.
 pub(super) fn review_native_consent(
     intent: super::managed_daemon::NativeCaptureGestureIntent,
@@ -1308,11 +1309,11 @@ impl<V: FnMut(u32, &Binding) -> bool> DormantSession<V> {
         Ok(())
     }
 }
-/// Intentionally unreachable in production until trusted native consent issuer
-/// and authenticated writer bridge exist. No renderer route may construct a
+/// Native-only once-launch, after trusted consent and independent authenticated
+/// writer readiness. No renderer route may construct a
 /// Consent or supply arbitrary path/identity/daemon generation. The bridge's
 /// callback must independently bind the same current native-owned daemon.
-fn launch_dormant<'a>(
+pub(super) fn launch_verified_once<'a>(
     package: &'a VerifiedCapturePackage,
     consent: Consent,
     mut bridge_current: impl FnMut(&Binding) -> bool + 'a,

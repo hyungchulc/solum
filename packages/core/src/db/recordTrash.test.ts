@@ -25,6 +25,10 @@ const attach = (recordId: string) => db.addAttachment({ name: "a.txt", bytes: Bu
 const files = () => (existsSync(join(dir, "uploads")) ? readdirSync(join(dir, "uploads")).length : 0);
 
 describe("the trash", () => {
+  it("never treats an unrelated untouched record as a saved-chat note",()=>{
+    add("a",{type:"task"});expect(trash.putUntouched("a","unrelated-receipt","me")).toEqual({state:"missing"});expect(db.getRecord("a")).not.toBeNull();
+  });
+
   it("takes a record out of every view, and brings it back whole", async () => {
     add("a", { tags: ["t"], properties: { n: { deep: 1 } }, dueAt: "2030-01-02" });
     attach("a");

@@ -1,5 +1,13 @@
 #import <AppKit/AppKit.h>
+#import <ApplicationServices/ApplicationServices.h>
+#import <CoreGraphics/CoreGraphics.h>
 #include <stdbool.h>
+
+// Existing grants only. No system permission request or prompt. Actual helper
+// separately preflights its own attribution before any source read.
+bool solum_capture_permissions_ready(void) {
+    return [NSThread isMainThread] && CGPreflightScreenCaptureAccess() && AXIsProcessTrusted();
+}
 
 // Called only by the private native capture review after an authenticated
 // writer offer and verified native gesture. No TCC request, app activation,

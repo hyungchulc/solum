@@ -118,6 +118,7 @@ export type NewTurn = Omit<ConversationTurn, "createdAt" | "imported"> & { model
 export class Conversations {
   constructor(private readonly db: OneDb, private readonly now: () => Date = () => new Date()) {
     db.sqlite.exec(TABLES);
+    db.sqlite.exec("CREATE TRIGGER IF NOT EXISTS forget_chat_note_origin AFTER DELETE ON conversation_turns BEGIN DELETE FROM chat_note_origins WHERE turn_id=OLD.id; END");
     addColumn(db, "conversations", "forest", "INTEGER NOT NULL DEFAULT 0");
     addColumn(db, "conversation_turns", "rules", "TEXT");
     addColumn(db, "conversation_turns", "web", "TEXT");

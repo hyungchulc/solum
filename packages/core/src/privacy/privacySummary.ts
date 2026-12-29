@@ -268,9 +268,9 @@ export const PRIVACY_SUMMARY_TEXTS = {
   },
 
   "never.telemetry": {
-    en: "Solum sends no telemetry and no usage reports. Setup asks once, sharing stays off unless you opt in, that answer is a preference and does not authorize collection, and this version still sends nothing.",
-    ko: "Solum은 텔레메트리와 사용 기록을 보내지 않습니다. 첫 설정에서 한 번 묻고, 직접 허용하기 전에는 공유가 꺼져 있으며, 그 답은 선호일 뿐 수집을 허가하지 않고, 이 버전은 아직 아무것도 보내지 않습니다.",
-    ja: "Solum はテレメトリーも利用レポートも送りません。セットアップで一度尋ね、自分で許可するまで共有はオフで、その答えは好みであり収集を許可せず、このバージョンはまだ何も送りません。",
+    en: "Solum sends no telemetry and no usage reports. Sharing is off unless you switch it on in Settings, that switch is a preference and does not authorize collection, and this version still sends nothing.",
+    ko: "Solum은 텔레메트리와 사용 기록을 보내지 않습니다. 설정에서 직접 켜기 전에는 공유가 꺼져 있으며, 그 선택은 선호일 뿐 수집을 허가하지 않고, 이 버전은 아직 아무것도 보내지 않습니다.",
+    ja: "Solum はテレメトリーも利用レポートも送りません。設定で自分でオンにするまで共有はオフで、その選択は好みであり収集を許可せず、このバージョンはまだ何も送りません。",
   },
   "never.crash-reports": { en: "Solum sends no crash reports.", ko: "Solum은 충돌 보고서를 보내지 않습니다.", ja: "Solum はクラッシュレポートを送りません。" },
   "leaves.request-list": {

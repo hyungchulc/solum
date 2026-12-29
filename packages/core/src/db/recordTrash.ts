@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { DatabaseSync, SQLInputValue } from "node:sqlite";
 import type { AttachmentMeta, OneDbRecord } from "../types.js";
 import type { OneDb } from "./oneDb.js";
@@ -43,6 +44,15 @@ CREATE TABLE IF NOT EXISTS trash (
   deleted_at TEXT NOT NULL,
   deleted_by TEXT NOT NULL
 );
+-- Immutable receipt identity follows only the original record incarnation.
+CREATE TABLE IF NOT EXISTS chat_note_origins (
+  receipt_id TEXT PRIMARY KEY,
+  turn_id INTEGER NOT NULL UNIQUE,
+  original_id TEXT NOT NULL,
+  record_id TEXT UNIQUE REFERENCES records(id) ON DELETE SET NULL,
+  trash_id INTEGER UNIQUE REFERENCES trash(id) ON DELETE SET NULL,
+  digest TEXT NOT NULL
+);
 `;
 
 type Row = Record<string, SQLInputValue>;
@@ -64,6 +74,11 @@ export interface TrashItem {
   attachments: Pick<AttachmentMeta, "name" | "sizeBytes">[];
   deletedAt: string;
   deletedBy: string;
+}
+
+export interface UntouchedRecord {
+  state: "new" | "changed" | "trash" | "missing";
+  title?: string;
 }
 
 export interface TrashList {
@@ -128,25 +143,72 @@ export class RecordTrash {
 
   /** Takes a record out of One DB, with its attachments, bookmark, links and history. Its files stay until it is purged. */
   put(recordId: string, actor: string): boolean {
+    return this.db.transaction(() => this.move(recordId, actor));
+  }
+
+  /** The caller holds the transaction. */
+  private move(recordId: string, actor: string): boolean {
     const { sqlite } = this.db;
-    return this.db.transaction(() => {
-      const record = sqlite.prepare("SELECT * FROM records WHERE id = ?").get(recordId);
-      if (!record) return false;
-      if (sqlite.prepare("SELECT 1 FROM recordings WHERE record_id = ?").get(recordId)) throw told(Error, "Stale choice: this meeting is being recorded. End the recording first.");
-      note(sqlite, recordId, actor, "trash");
-      const attachments = sqlite.prepare("SELECT * FROM attachments WHERE record_id = ? ORDER BY rowid").all(recordId);
-      const changes = sqlite.prepare("SELECT * FROM record_changes WHERE record_id = ? ORDER BY id").all(recordId);
-      const bookmark = sqlite.prepare("SELECT created_at FROM bookmarks WHERE record_id = ?").get(recordId);
-      const { lastInsertRowid } = sqlite.prepare("INSERT INTO trash (record, attachments, changes, bookmarked_at, deleted_at, deleted_by) VALUES (?, ?, ?, ?, ?, ?)").run(
-        JSON.stringify(record), JSON.stringify(attachments), JSON.stringify(changes),
-        (bookmark?.created_at as string | undefined) ?? null, new Date().toISOString(), actor,
-      );
-      keepLinks(sqlite, lastInsertRowid, recordId);
-      sqlite.prepare("DELETE FROM records WHERE id = ?").run(recordId);
-      // Removing the attachments has noted their files for removal. These stay.
-      const keep = sqlite.prepare("DELETE FROM deleted_files WHERE relative_path = ?");
-      for (const { relative_path: path } of attachments) keep.run(path as string);
-      return true;
+    const record = sqlite.prepare("SELECT * FROM records WHERE id = ?").get(recordId);
+    if (!record) return false;
+    if (sqlite.prepare("SELECT 1 FROM recordings WHERE record_id = ?").get(recordId)) throw told(Error, "Stale choice: this meeting is being recorded. End the recording first.");
+    note(sqlite, recordId, actor, "trash");
+    const attachments = sqlite.prepare("SELECT * FROM attachments WHERE record_id = ? ORDER BY rowid").all(recordId);
+    const changes = sqlite.prepare("SELECT * FROM record_changes WHERE record_id = ? ORDER BY id").all(recordId);
+    const bookmark = sqlite.prepare("SELECT created_at FROM bookmarks WHERE record_id = ?").get(recordId);
+    const { lastInsertRowid } = sqlite.prepare("INSERT INTO trash (record, attachments, changes, bookmarked_at, deleted_at, deleted_by) VALUES (?, ?, ?, ?, ?, ?)").run(
+      JSON.stringify(record), JSON.stringify(attachments), JSON.stringify(changes),
+      (bookmark?.created_at as string | undefined) ?? null, new Date().toISOString(), actor,
+    );
+    keepLinks(sqlite, lastInsertRowid, recordId);
+    sqlite.prepare("UPDATE chat_note_origins SET trash_id=? WHERE record_id=?").run(lastInsertRowid,recordId);
+    sqlite.prepare("DELETE FROM records WHERE id = ?").run(recordId);
+    // Removing the attachments has noted their files for removal. These stay.
+    const keep = sqlite.prepare("DELETE FROM deleted_files WHERE relative_path = ?");
+    for (const { relative_path: path } of attachments) keep.run(path as string);
+    return true;
+  }
+
+  /** Register the original note incarnation and its exact canonical receipt, in the caller's transaction. */
+  registerSavedNote(recordId:string, receiptId:string, conversationId:string):void {
+    const {sqlite}=this.db;
+    if(!sqlite.isTransaction)throw new Error("Saved note receipt requires its transaction.");
+    const record=sqlite.prepare("SELECT * FROM records WHERE id=? AND type='note' AND provenance='user_direct'").get(recordId);
+    const turn=sqlite.prepare("SELECT id FROM conversation_turns WHERE conversation_id=? AND imported=0 AND on_device=0 ORDER BY id DESC LIMIT 1").get(conversationId);
+    if(!record||!turn||!this.hasReceipt(Number(turn.id),recordId,receiptId))throw new Error("Saved note receipt is unavailable.");
+    sqlite.prepare("INSERT INTO chat_note_origins(receipt_id,turn_id,original_id,record_id,digest) VALUES(?,?,?,?,?)")
+      .run(receiptId,turn.id!,recordId,recordId,createHash("sha256").update(JSON.stringify(record)).digest("hex"));
+  }
+  private hasReceipt(turnId:number,recordId:string,receiptId:string):boolean {
+    const {sqlite}=this.db;
+    if(!sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='home_conversation'").get())return false;
+    return !!sqlite.prepare(`SELECT 1 FROM conversation_turns t JOIN home_conversation h ON h.conversation_id=t.conversation_id,
+      json_each(t.tools) step WHERE t.id=? AND t.imported=0 AND t.on_device=0
+      AND json_extract(step.value,'$.savedNote.recordId')=? AND json_extract(step.value,'$.savedNote.receiptId')=?
+      AND json_extract(step.value,'$.server')='Solum' AND json_extract(step.value,'$.tool')='save_note'`).get(turnId,recordId,receiptId);
+  }
+  /** No generic untouched record qualifies: the durable canonical receipt and original incarnation must match. */
+  untouched(recordId:string,receiptId:string):UntouchedRecord {
+    const {sqlite}=this.db,origin=sqlite.prepare("SELECT * FROM chat_note_origins WHERE receipt_id=? AND original_id=?").get(receiptId,recordId);
+    if(!origin||!this.hasReceipt(Number(origin.turn_id),recordId,receiptId))return {state:"missing"};
+    if(origin.record_id===recordId){
+      const record=this.db.getRecord(recordId),row=sqlite.prepare("SELECT * FROM records WHERE id=?").get(recordId);
+      if(!record||!row)return {state:"missing"};
+      const more=["SELECT 1 FROM record_changes WHERE record_id=?1","SELECT 1 FROM attachments WHERE record_id=?1","SELECT 1 FROM bookmarks WHERE record_id=?1",
+        "SELECT 1 FROM record_links WHERE part_id=?1 OR whole_id=?1"].some(sql=>sqlite.prepare(`${sql} LIMIT 1`).get(recordId));
+      const same=createHash("sha256").update(JSON.stringify(row)).digest("hex")===origin.digest;
+      return {state:more||!same?"changed":"new",title:record.title};
+    }
+    if(origin.trash_id!==null){
+      const kept=sqlite.prepare("SELECT json_extract(record, '$.title') AS title FROM trash WHERE id=?").get(origin.trash_id!);
+      if(kept)return {state:"trash",title:kept.title as string};
+    }
+    return {state:"missing"};
+  }
+  putUntouched(recordId:string,receiptId:string,actor:string):UntouchedRecord {
+    return this.db.transaction(()=>{
+      if(this.untouched(recordId,receiptId).state==="new")this.move(recordId,actor);
+      return this.untouched(recordId,receiptId);
     });
   }
 
@@ -193,6 +255,7 @@ export class RecordTrash {
       if (row.bookmarked_at !== null) insert(sqlite, "bookmarks", { record_id: recordId, created_at: row.bookmarked_at! });
       bringLinksBack(sqlite, id, recordId);
       note(sqlite, recordId, actor, "restore");
+      sqlite.prepare("UPDATE chat_note_origins SET record_id=?,trash_id=NULL WHERE trash_id=?").run(recordId,id);
       sqlite.prepare("DELETE FROM trash WHERE id = ?").run(id);
       return this.db.getRecord(recordId);
     });

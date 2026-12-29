@@ -8,7 +8,7 @@ import type { Duplex } from "node:stream";
 import { getSettings,NativeCaptureWriter,workspaceKey,type OneDb,type NativeCaptureContext,type NativeCaptureSample } from "@solum/core";
 type ObjectValue=Record<string,unknown>;
 type Binding={workspace:string;generation:string;policy:string};
-const MAX_BODY=7*1024*1024, MAX_FRAME=Math.ceil(MAX_BODY/3)*4+256, FRESH_MS=15_000;
+const MAX_BODY=7*1024*1024, MAX_FRAME=Math.ceil(MAX_BODY/3)*4+256, FRESH_MS=15_000, REVIEW_MS=45_000;
 const HEX=/^[0-9a-f]{64}$/;
 const hex=(value:unknown):value is string=>typeof value==="string"&&value.length===64&&HEX.test(value);
 const nonce=()=>randomBytes(32).toString("hex");
@@ -138,7 +138,7 @@ export class NativeCaptureWriterBridge {
   private consume=(chunk:Buffer)=>{
     try{
       if(this.closed||!Buffer.isBuffer(chunk)||this.input.length+chunk.length>MAX_FRAME+1)fail();
-      if(this.deadline===undefined){this.deadline=performance.now()+FRESH_MS;this.timer=setTimeout(()=>this.close(),FRESH_MS);this.timer.unref();}
+      if(this.deadline===undefined){this.deadline=performance.now()+REVIEW_MS;this.timer=setTimeout(()=>this.close(),REVIEW_MS);this.timer.unref();}
       this.input=Buffer.concat([this.input,chunk]); const nl=this.input.indexOf(10);
       if(nl<0)return;
       // Native request/response is strictly serial; reject pipelining before
@@ -158,7 +158,9 @@ export class NativeCaptureWriterBridge {
       if(hostNonce===daemonNonce)fail();
       this.writer=new NativeCaptureWriter(this.db,()=>this.authorized(),true);
       const state=snapshot(this.db,this.writer,this.launchDigest);this.baseSnapshot=state;
-      this.send({type:"hello",version:1,seq:this.seq,hostNonce,daemonNonce,...state});
+      // Merely advertises that the already independently constructed native
+      // verifier exists; never a grant. Default production remains false.
+      this.send({type:"hello",version:1,seq:this.seq,hostNonce,daemonNonce,...state,authorityReady:this.admissionAuthority!==undefined});
       this.salt=hostNonce+daemonNonce;this.phase="admit";return;
     }
     const common=["type","version","seq","binding","session"];
@@ -175,6 +177,10 @@ export class NativeCaptureWriterBridge {
         this.admissionAuthority?.bindHelper({pid:v.helperPid,startSeconds:v.helperStartSeconds,startMicros:v.helperStartMicros})!==true)fail();
       this.bound=this.baseSnapshot.binding;this.session=v.session;
       if(!this.authorized()||!this.writer?.arm())fail();
+      // Review interval is not an acquisition lease. Reset once, only after
+      // exact helper binding and policy/native authority admission.
+      if(this.timer)clearTimeout(this.timer);
+      this.deadline=performance.now()+FRESH_MS;this.timer=setTimeout(()=>this.close(),FRESH_MS);this.timer.unref();
       // While helper is preparing/acquiring, revoke on owner or policy drift
       // even without another request. This cheap watch does not repeatedly
       // invoke expensive native signature verification; authority is still

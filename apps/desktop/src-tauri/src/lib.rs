@@ -1,6 +1,8 @@
 #[cfg(target_os = "macos")]
 mod apple_connections;
 #[cfg(target_os = "macos")]
+mod desktop_actions;
+#[cfg(target_os = "macos")]
 mod managed_daemon;
 #[cfg(target_os = "macos")]
 mod managed_transport;
@@ -162,6 +164,10 @@ pub fn run() {
             managed_daemon::managed_daemon_cancel,
             #[cfg(target_os = "macos")]
             managed_daemon::managed_daemon_media_ready,
+            #[cfg(target_os = "macos")]
+            managed_daemon::desktop_open_link,
+            #[cfg(target_os = "macos")]
+            managed_daemon::desktop_save_file,
             #[cfg(target_os = "macos")]
             apple_connections::apple_connection_permissions,
             #[cfg(target_os = "macos")]

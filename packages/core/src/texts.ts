@@ -178,7 +178,9 @@ export const GATE_TEXTS = [
 
 /** The first line of an answer of Solum Local. The lines after it are the user's notes. */
 export const LOCAL_TEXTS = [
-  "No language model was used. Solum Local cannot choose search tools or reason over workspace sources. Select an available model to ask the assistant.",
+  "No AI is connected yet. Connect one and I can answer.",
+  "Solum Local is chosen here, and it cannot answer questions. Choose an AI and I can answer.",
+  "None of your AIs could answer this time. Open “Answer details” to see why, then choose one and ask again.",
   "Created “{title}” with live One DB queries.",
   "From your workspace",
   "I couldn’t find supporting notes for that question. One DB has {total} records, including {tasks} tasks, {projects} projects and {events} events. Try a project name or a tag.",
@@ -545,6 +547,7 @@ export const ERROR_TEXTS = [
   "This picture is too large to show.",
   "This file is not a picture that Solum can show.",
   "This chat was deleted while Solum was answering.",
+  "This note was changed since it was saved, so it was not removed. Open it to delete it.",
   "Another model would do this now than the one you allowed it for, so nothing was sent. Check the model and try again.",
   "A quote in the command is not closed.",
   "Give it a name with 80 characters at most.",

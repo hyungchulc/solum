@@ -5,6 +5,7 @@ import { isImeEvent } from '../commandPalette'
 import { formatNumber, useI18n, type MessageKey } from '../i18n'
 import { inLocale } from '../i18n/said'
 import { useApi } from '../workspace'
+import { saveFile } from '../desktopFiles'
 import { errorMessage, Modal, SegmentedControl } from './ui'
 import { encode } from './uploads'
 
@@ -32,11 +33,7 @@ function useful(files: File[]) {
   return files.filter(file => file === settings || !pathOf(file).split('/').some(part => part.startsWith('.') || part === 'node_modules' || part === '__MACOSX'))
 }
 
-function save(base64: string, name: string) {
-  const url = URL.createObjectURL(new Blob([Uint8Array.from(atob(base64), char => char.charCodeAt(0))], { type: 'application/zip' }))
-  Object.assign(document.createElement('a'), { href: url, download: name }).click()
-  setTimeout(() => URL.revokeObjectURL(url), 60_000)
-}
+const zipOf=(base64:string)=>new Blob([Uint8Array.from(atob(base64),char=>char.charCodeAt(0))],{type:'application/zip'})
 
 /** Notes of other apps come in, and records and memory pages go out, all on this computer. */
 export function NoteTransfer({ workspace, captures, records, shown, refresh, close }: { workspace: string; captures: number; records: OneDbRecord[]; shown: OneDbRecord[]; refresh: () => Promise<unknown>; close: () => void }) {
@@ -179,10 +176,10 @@ function Export({ workspace, busy, run, captures, records: all, shown: inView }:
   // One that was deleted since it was chosen is not asked for.
   const wanted = scope === 'none' ? [] : scope === 'all' ? records : scope === 'shown' ? shown : records.filter(({ id }) => chosen.has(id))
   const target = folder.trim()
-  const take = () => void run('export', async () => {
+  const take = (trusted:boolean) => void run('export', async () => {
     setDone(undefined)
     const answer = await api.exportNotes(workspace, { records: !!wanted.length, ...(scope !== 'all' && wanted.length && { ids: wanted.map(({ id }) => id) }), memory, ...(target && { folder: target }) })
-    if (answer.zipBase64) save(answer.zipBase64, `solum-notes-${new Date().toLocaleDateString('sv')}.zip`)
+    if (answer.zipBase64 && !await saveFile(api,`solum-notes-${new Date().toLocaleDateString('sv')}.zip`,zipOf(answer.zipBase64),trusted)) return
     setDone(answer)
   })
   const toggle = (id: string) => setChosen(now => { const next = new Set(now); if (!next.delete(id)) next.add(id); return next })
@@ -197,7 +194,7 @@ function Export({ workspace, busy, run, captures, records: all, shown: inView }:
     </fieldset>
     {captures > 0 && <p className="muted">{t('Captures stay out: {count}. A backup has them.', count(captures))}</p>}
     <label className="block space-y-1">{t('New folder on this computer')}<input className="field" placeholder={t('Whole path of a new folder, or empty for a zip file')} value={folder} disabled={!!busy} onChange={e => setFolder(e.target.value)}/></label>
-    <div className="actions"><button className="btn primary" disabled={!!busy || (!wanted.length && !memory)} onClick={take}><Download />{t(target ? 'Save into the folder' : 'Save a zip file')}</button></div>
+    <div className="actions"><button className="btn primary" disabled={!!busy || (!wanted.length && !memory)} onClick={event=>take(event.isTrusted)}><Download />{t(target ? 'Save into the folder' : 'Save a zip file')}</button></div>
     {done && <div role="status" className="space-y-2">
       <p>{t('Exported. Records: {records}. Memory pages: {pages}.', { records: formatNumber(locale, done.records), pages: formatNumber(locale, done.pages) })} {done.folder && <span className="muted break-all">{done.folder}</span>}</p>
       {!!done.leftOut.length && <details open><summary>{t('Attachments that are not in it: {count}', count(done.leftOut.length))}</summary>

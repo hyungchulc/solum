@@ -24,6 +24,8 @@ const STATUS: &str = "tray-status";
 const OPEN: &str = "tray-open";
 const TIMELINE: &str = "tray-timeline";
 const CAPTURE: &str = "tray-capture";
+#[cfg(target_os = "macos")]
+const CAPTURE_ONCE: &str = "tray-capture-one-window";
 const QUIT: &str = "tray-quit";
 const POLL: Duration = Duration::from_secs(2);
 const HTTP_TIMEOUT: Duration = Duration::from_millis(800);
@@ -422,6 +424,8 @@ struct TrayMenu {
     open: MenuItem<tauri::Wry>,
     timeline: MenuItem<tauri::Wry>,
     capture: MenuItem<tauri::Wry>,
+    #[cfg(target_os = "macos")]
+    capture_once: Option<MenuItem<tauri::Wry>>,
     quit: MenuItem<tauri::Wry>,
 }
 
@@ -453,13 +457,25 @@ fn build_menu(
     let quit = MenuItem::with_id(app, QUIT, &labels.quit, true, None::<&str>)
         .map_err(|error| error.to_string())?;
     let separator = PredefinedMenuItem::separator(app).map_err(|error| error.to_string())?;
-    let menu = Menu::with_items(
-        app,
-        &[
-            &status, &separator, &open, &timeline, &capture, &separator, &quit,
-        ],
-    )
-    .map_err(|error| error.to_string())?;
+    #[cfg(target_os = "macos")]
+    let capture_once = if !tauri::is_dev() && crate::native_capture_identity::capture_profile_configured() {
+        let label = match system_locale().as_str() {
+            "ko" => "화면 텍스트 한 번 캡처…", "ja" => "画面テキストを一度収集…",
+            _ => "Capture screen text once…",
+        };
+        Some(MenuItem::with_id(app, CAPTURE_ONCE, label,
+            snapshot.reachable && snapshot.capture_enabled, None::<&str>)
+            .map_err(|error| error.to_string())?)
+    } else { None };
+    #[cfg(target_os = "macos")]
+    let menu = if let Some(once) = &capture_once {
+        Menu::with_items(app, &[&status, &separator, &open, &timeline, &capture, once, &separator, &quit])
+    } else {
+        Menu::with_items(app, &[&status, &separator, &open, &timeline, &capture, &separator, &quit])
+    }.map_err(|error| error.to_string())?;
+    #[cfg(not(target_os = "macos"))]
+    let menu = Menu::with_items(app, &[&status, &separator, &open, &timeline, &capture, &separator, &quit])
+        .map_err(|error| error.to_string())?;
     Ok((
         menu,
         TrayMenu {
@@ -467,6 +483,8 @@ fn build_menu(
             open,
             timeline,
             capture,
+            #[cfg(target_os = "macos")]
+            capture_once,
             quit,
         },
     ))
@@ -478,6 +496,10 @@ fn apply_menu(menu: &TrayMenu, labels: &TrayLabels, snapshot: &Snapshot) {
     let _ = menu.timeline.set_text(&labels.timeline);
     let _ = menu.capture.set_text(labels.capture_text(snapshot));
     let _ = menu.capture.set_enabled(snapshot.reachable);
+    #[cfg(target_os = "macos")]
+    if let Some(once) = &menu.capture_once {
+        let _ = once.set_enabled(snapshot.reachable && snapshot.capture_enabled);
+    }
     let _ = menu.quit.set_text(&labels.quit);
 }
 
@@ -588,6 +610,22 @@ fn handle_menu(app: &tauri::AppHandle, id: &str) {
             };
             let handle = app.clone();
             thread::spawn(move || toggle_capture(&handle, snapshot));
+        }
+        #[cfg(target_os = "macos")]
+        CAPTURE_ONCE => {
+            // Distinct direct native menu event: never issued by the Pause/Resume
+            // preference toggle, renderer or API, and the modal still confirms.
+            if tauri::is_dev() || !crate::native_capture_identity::capture_profile_configured() {
+                return;
+            }
+            let snapshot = app.try_state::<TrayHost>()
+                .and_then(|host| host.snapshot.lock().ok().map(|snapshot| snapshot.clone()));
+            let Some(snapshot) = snapshot.filter(|s| s.reachable && s.capture_enabled) else { return; };
+            let Some(workspace) = snapshot.workspace else { return; };
+            // Explicitly bring up the main app for its native consent dialog.
+            // The review explains switching to the intended app afterward.
+            show_main(app);
+            crate::managed_daemon::capture_once_from_tray(app, workspace, system_locale());
         }
         QUIT => app.exit(0),
         _ => {}

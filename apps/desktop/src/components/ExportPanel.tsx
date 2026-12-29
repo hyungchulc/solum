@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react'
+import { useEffect,useState } from 'react'
+import { isImeEvent } from '../commandPalette'
 import { type ElsewhereMemory, type ExportPlan, type ExportState, type LeftOut } from '../api'
 import { useApi } from '../workspace'
 import { formatNumber, useI18n, type MessageKey } from '../i18n'
@@ -23,33 +24,56 @@ export function ExportPanel({workspace}:{workspace:string}) {
   const {t,locale} = useI18n()
   const [plan,setPlan] = useState<ExportPlan>()
   const [work,setWork] = useState<ExportState|null>(null)
+  const [known,setKnown]=useState(false),[recheck,setRecheck]=useState(0)
   const [folder,setFolder] = useState('')
   const [chosen,setChosen] = useState<string[]>([])
   const [lost,setLost] = useState('')
+  /** Why there is no plan. Nothing can be exported without one, so it stays while other questions are answered. */
+  const [unplanned,setUnplanned] = useState('')
   const {run,busy,error} = useAction()
   const count = (value:number) => formatNumber(locale,value), size = (value:number) => formatBytes(locale,value)
   const running = !!work?.running, result = work?.result
 
   useEffect(()=>{
-    let live = true
-    let wait: ReturnType<typeof setTimeout>|undefined
-    const look = () => void api.exportState().then(next=>{
-      if (!live) return
-      setLost(''); setWork(next)
-      if (next?.running) wait = setTimeout(look,EVERY)
+    let live=true,wait:ReturnType<typeof setTimeout>|undefined
+    setKnown(false)
+    const look=()=>void api.exportState().then(next=>{
+      if(!live)return
+      setLost('');setKnown(true);setWork(next)
+      if(next?.running)wait=setTimeout(look,EVERY)
     },problem=>{
-      if (!live) return
-      setLost(errorMessage(problem)); wait = setTimeout(look,EVERY*5)
+      if(!live)return
+      setKnown(false);setLost(errorMessage(problem));wait=setTimeout(look,EVERY*5)
     })
     look()
-    // After one has ended, too: what is connected can be something else by then.
-    if (!running) void api.exportPlan().then(next=>{ if (live) setPlan(next) },problem=>{ if (live) setLost(errorMessage(problem)) })
-    return ()=>{ live = false; clearTimeout(wait) }
-  },[api,running])
+    return()=>{live=false;clearTimeout(wait)}
+  },[api,running,recheck])
+  useEffect(()=>{
+    let live=true,again:ReturnType<typeof setTimeout>|undefined
+    // Never carry an earlier plan (or an approval to copy an old folder) past
+    // a failed status check, a new workspace, or an export that may have changed it.
+    setPlan(undefined);setChosen([]);setUnplanned('')
+    if(!known||running)return
+    const measure=()=>void api.exportPlan().then(next=>{
+      if(live){setPlan(next);setUnplanned('')}
+    },problem=>{
+      if(!live)return
+      setPlan(undefined);setUnplanned(errorMessage(problem));again=setTimeout(measure,EVERY*5)
+    })
+    measure()
+    return()=>{live=false;clearTimeout(again)}
+  },[api,known,running,recheck])
+  const canStart=known&&!running&&!busy&&!lost&&!!plan&&!!folder.trim()
+  const start=()=>{
+    if(!canStart)return
+    const request={workspace,folder:folder.trim(),language:locale,copy:(plan?.elsewhere??[]).filter(item=>chosen.includes(key(item)))}
+    // A submit consumes this plan, even if the daemon refuses it or completes
+    // synchronously. No second submit can observe the previous folder choice.
+    setKnown(false);setPlan(undefined);setChosen([])
+    void run('start',async()=>{try{setWork(await api.startExport(request))}finally{setRecheck(value=>value+1)}})
+  }
 
-  const start = () => void run('start',async()=>setWork(await api.startExport({workspace,folder:folder.trim(),language:locale,copy:(plan?.elsewhere??[]).filter(item=>chosen.includes(key(item)))})))
-
-  return <form className="space-y-3 p-3" onSubmit={event=>{ event.preventDefault(); start() }}>
+  return <form className="space-y-3 p-3" onKeyDown={event=>{if(event.key==="Enter"&&isImeEvent(event))event.preventDefault()}} onSubmit={event=>{ event.preventDefault(); start() }}>
     <p className="muted">{t('Everything that you have in Solum, to read without it or to take elsewhere: notes, chats, memory pages and meetings as Markdown, all records, settings, rules, jobs, usage and logs as JSON, and your files and recordings as they are.')}</p>
     <p>{t('The export is not encrypted. Anyone who can open the folder can read all of it. Passwords, tokens and keys of messengers and tool servers are not in it. What you have written yourself is, also a password in a note.')}</p>
     {plan && <p>{t('About {size}. Records: {records}. Captures: {captures}. In the trash: {trash}. Chats: {chats}. Meetings: {meetings}. Files: {files}.',
@@ -62,13 +86,13 @@ export function ExportPanel({workspace}:{workspace:string}) {
     <label className="block space-y-1"><span>{t('Folder that gets the export')}</span>
       <input id={EXPORT_FIELD} className="field" value={folder} disabled={running||!!busy} spellCheck={false} placeholder={t('The whole path of a folder that exists')} aria-describedby="export-place" onChange={event=>setFolder(event.target.value)}/></label>
     <p id="export-place" className="muted">{t('Solum makes a new folder in it and never writes over anything.')}</p>
-    <div className="actions"><button className="btn primary" disabled={running||!!busy||!plan||!folder.trim()}>{t(running||busy==='start'?'Exporting…':'Export everything')}</button></div>
-    {(error||lost) && <p role="alert">{error||lost}</p>}
+    <div className="actions"><button className="btn primary" disabled={!canStart}>{t(running||busy==='start'?'Exporting…':'Export everything')}</button></div>
+    {(error||lost||(!running&&unplanned)) && <p role="alert">{error||lost||unplanned}</p>}
     {work && <div className="space-y-2">
       {running && <div className="flex items-center gap-3">
         <progress className="flex-1" aria-label={t('Export everything')} {...(work.step!=='finishing'&&{value:Math.min(work.written.bytes,work.expected),max:Math.max(1,work.expected)})}/>
         <span className="muted">{t('Written so far: {size}',{size:size(work.written.bytes)})}</span>
-        <button type="button" className="btn" disabled={busy==='stop'} onClick={()=>void run('stop',async()=>setWork(await api.stopExport(work.id)))}>{t('Stop')}</button>
+        <button type="button" className="btn" disabled={busy==='stop'} onClick={()=>void run('stop',async()=>{try{setWork(await api.stopExport(work.id))}finally{setKnown(false);setPlan(undefined);setChosen([]);setRecheck(value=>value+1)}})}>{t('Stop')}</button>
       </div>}
       <p role="status" className="break-all">{running ? t(steps[work.step]) : result ? t('Exported to {folder}. Files: {count}. Size: {size}.',{folder:result.folder,count:count(result.files),size:size(result.bytes)})
         : t(work.stopped?'The export was stopped.':'The export has failed.')}</p>
