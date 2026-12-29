@@ -2254,6 +2254,10 @@ export const en = {
   "There is a skill called {name} in the list already.": "There is a skill called {name} in the list already.",
   "Somebody else has changed it there, so Solum does not write over it.": "Somebody else has changed it there, so Solum does not write over it.",
   "There is another skill with this name, and not from Solum.": "There is another skill with this name, and not from Solum.",
+  "There seems to be a key or a password in these files. Solum would keep it in its list and its backups, and write it into every folder that you choose: {files}": "There seems to be a key or a password in these files. Solum would keep it in its list and its backups, and write it into every folder that you choose: {files}",
+  "It is a file for secrets, so it is not shown here.": "It is a file for secrets, so it is not shown here.",
+  "{file} is a file for secrets. Solum would copy it into its list and its backups, so it does not take this skill. Move the file out of the folder first.": "{file} is a file for secrets. Solum would copy it into its list and its backups, so it does not take this skill. Move the file out of the folder first.",
+  "There seems to be a key or a password in {files}, and Solum would keep it in its list and its backups. Look at the skill before you take it: Paste {folder} under Add.": "There seems to be a key or a password in {files}, and Solum would keep it in its list and its backups. Look at the skill before you take it: Paste {folder} under Add.",
   // end of skills
   "Captured text": "Captured text",
   "For what Solum takes from the screen, and for captures from Reprise. Your own notes and chats and the transcripts of meetings are never changed.": "For what Solum takes from the screen, and for captures from Reprise. Your own notes and chats and the transcripts of meetings are never changed.",

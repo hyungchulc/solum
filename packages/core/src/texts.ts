@@ -461,6 +461,8 @@ export const ERROR_TEXTS = [
   "There is a skill called {name} in the list already.",
   "Somebody else has changed it there, so Solum does not write over it.",
   "There is another skill with this name, and not from Solum.",
+  "{file} is a file for secrets. Solum would copy it into its list and its backups, so it does not take this skill. Move the file out of the folder first.",
+  "There seems to be a key or a password in {files}, and Solum would keep it in its list and its backups. Look at the skill before you take it: Paste {folder} under Add.",
 ] as const;
 
 export const SOLUM_TEXTS = [...PICK_TEXTS, ...RUN_TEXTS, ...GATE_TEXTS, ...LOCAL_TEXTS, ...DASHBOARD_TEXTS, ...NOTE_TEXTS, ...ERROR_TEXTS] as const;

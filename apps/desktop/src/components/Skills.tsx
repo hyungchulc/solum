@@ -30,16 +30,24 @@ const KINDS:Record<Difference['change'],[MessageKey,StatusTone]> = {added:['New'
 
 function Differences({title,all}:{title:string; all:Difference[]}) {
   const {t} = useI18n()
-  return <div className="space-y-2"><p>{title}</p>{all.map(({path,change,lines,executable})=><div key={path} className="space-y-1">
+  return <div className="space-y-2"><p>{title}</p>{all.map(({path,change,lines,executable,secret})=><div key={path} className="space-y-1">
     <div className="flex items-center gap-2 flex-wrap"><code className="break-all">{path}</code><StatusPill tone={KINDS[change][1]}>{t(KINDS[change][0])}</StatusPill>{executable!==undefined && <span className="muted">{t(executable?'It can be started now.':'It cannot be started any more.')}</span>}</div>
     {lines ? <pre className="extension-diff" role="group" tabIndex={0} aria-label={t('Lines that change in {file}',{file:path})}>{lines.map((line,index)=>line ? <span key={index} className={line[0]==='+'?'put':line[0]==='-'?'taken':undefined}>{line[0]+' '+line[1]+'\n'}</span> : <span key={index} className="muted">{'…\n'}</span>)}</pre>
-      : executable===undefined && <p className="muted">{t('It is no text, or too long to be compared here.')}</p>}</div>)}</div>
+      : (secret||executable===undefined) && <p className="muted">{t(secret?'It is a file for secrets, so it is not shown here.':'It is no text, or too long to be compared here.')}</p>}</div>)}</div>
 }
 
-/** Everything that the user can know before the yes. */
-function AboutSkill({about,source}:{about:About; source:SkillSource}) {
+/** Everything that the user can know before the yes. With `folded` its files wait behind a line, and what is special about it does not. */
+function AboutSkill({about,source,folded}:{about:About; source:SkillSource; folded:boolean}) {
   const {t,locale} = useI18n(), list = (all:string[]) => all.map(one=><div key={one}><code className="break-all">{one}</code></div>)
   const settings = (all:About['rights']) => all.map(({name,value})=><div key={name}><code className="break-words whitespace-pre-wrap">{name+(value.includes('\n')||/^\s/.test(value)?':\n':': ')+value}</code></div>)
+  const files = <>
+    <div className="space-y-1"><h4 id="skill-text">SKILL.md</h4><pre className="extension-diff" role="group" tabIndex={0} aria-labelledby="skill-text">{about.text}</pre></div>
+    <div className="space-y-1"><h4>{t('{count} files, {size}',{count:about.files.length,size:formatBytes(locale,about.bytes)})}</h4>
+      <ul className="divide-y">{about.files.map(({path,size,executable,program,text})=>{
+        const line = <><code className="break-all">{path}</code> <span className="muted">{formatBytes(locale,size)}</span> {program && <span className="chip">{t(executable?'Program, can be started':'Program')}</span>}</>
+        return <li key={path} className="py-1.5">{text!==undefined ? <details><summary>{line}</summary><pre className="extension-diff mt-1" role="group" tabIndex={0} aria-label={path}>{text}</pre></details> : <>{line}{path!=='SKILL.md' && <p className="muted">{t('It is no text, or too long to be shown here.')}</p>}</>}</li>
+      })}</ul></div>
+  </>
   return <div className="space-y-4">
     <p>{about.description}</p>
     <p className="warning rounded-lg p-3">{t('A skill tells an AI what to do, and the AI does it with your rights on this computer. Read all of it, and install only one that you trust.')}</p>
@@ -50,6 +58,7 @@ function AboutSkill({about,source}:{about:About; source:SkillSource}) {
       {!!about.hosts.length && <><dt>{t('Addresses in its files')}</dt><dd><code className="break-all">{about.hosts.join(', ')}</code><p className="muted">{t('It can reach others too.')}</p></dd></>}
       {!!about.others.length && <><dt>{t('Other settings')}</dt><dd>{settings(about.others)}</dd></>}
     </dl>
+    {!!about.secrets.length && <p className="warning rounded-lg p-3">{t('There seems to be a key or a password in these files. Solum would keep it in its list and its backups, and write it into every folder that you choose: {files}',{files:about.secrets.join(', ')})}</p>}
     {!!about.more.length && <p className="warning rounded-lg p-3">{t('These files make more of it than a skill. A CLI can load programs or servers that they name: {files}',{files:about.more.join(', ')})}</p>}
     {!!about.inner.length && <p className="warning rounded-lg p-3">{t('There are more skills inside, and some CLIs load them too: {files}',{files:about.inner.join(', ')})}</p>}
     {about.hidden && <p className="warning rounded-lg p-3">{t('There are letters in it that cannot be seen. They are shown as ‹U+…› here.')}</p>}
@@ -57,12 +66,7 @@ function AboutSkill({about,source}:{about:About; source:SkillSource}) {
     {about.long && <p className="muted">{t('Its description is longer than the 1024 characters that the format allows. Some CLIs may cut it, or leave the skill out.')}</p>}
     {!!about.orders.length && <div className="warning rounded-lg p-3 space-y-1"><p>{t('Look closely at these places. A skill without such places is not safe for that reason.')}</p>
       <ul className="list-disc pl-5 break-words">{about.orders.map(({file,words},index)=><li key={index}>{t('{name}: {reason}',{name:file,reason:words})}</li>)}</ul></div>}
-    <div className="space-y-1"><h4 id="skill-text">SKILL.md</h4><pre className="extension-diff" role="group" tabIndex={0} aria-labelledby="skill-text">{about.text}</pre></div>
-    <div className="space-y-1"><h4>{t('{count} files, {size}',{count:about.files.length,size:formatBytes(locale,about.bytes)})}</h4>
-      <ul className="divide-y">{about.files.map(({path,size,executable,program,text})=>{
-        const line = <><code className="break-all">{path}</code> <span className="muted">{formatBytes(locale,size)}</span> {program && <span className="chip">{t(executable?'Program, can be started':'Program')}</span>}</>
-        return <li key={path} className="py-1.5">{text!==undefined ? <details><summary>{line}</summary><pre className="extension-diff mt-1" role="group" tabIndex={0} aria-label={path}>{text}</pre></details> : <>{line}{path!=='SKILL.md' && <p className="muted">{t('It is no text, or too long to be shown here.')}</p>}</>}</li>
-      })}</ul></div>
+    {folded ? <Disclosure title={t('All of the skill')}><div className="space-y-4">{files}</div></Disclosure> : files}
   </div>
 }
 
@@ -101,8 +105,8 @@ function Preview({wanted,folders,cancel,done}:{wanted:Wanted; folders:Folder[]; 
   return <div role="group" aria-label={t('What would change')} aria-busy={looking} className="space-y-4">
     {preview && <>
       <h3 ref={title} tabIndex={-1} className="outline-none break-words">{t(({install:'Install the skill {name}?',write:'Write the skill {name}?',update:'Update the skill {name}?',remove:'Remove the skill {name}?'} as const)[action],{name:preview.name})}</h3>
-      {action==='update' && <><Differences title={t('What is new in it')} all={preview.differences??[]}/><p className="muted"><Source source={preview.source}/></p></>}
-      {preview.about && (action==='install' ? <AboutSkill about={preview.about} source={preview.source}/> : <Disclosure title={t('All of the skill')}><AboutSkill about={preview.about} source={preview.source}/></Disclosure>)}
+      {action==='update' && <Differences title={t('What is new in it')} all={preview.differences??[]}/>}
+      {preview.about && <AboutSkill about={preview.about} source={preview.source} folded={action!=='install'}/>}
       <fieldset className="space-y-2" disabled={!!busy}><legend className="font-medium">{t(leaving?'Folders that it is in':'Where it goes')}</legend>
         <ul className="divide-y">{rows.map(({id,path,clis})=>{
           const one = planned.get(id), [word,tone] = CHANGES[one?.change ?? 'none'], file = one?.path ?? `${path}/${preview.name}`

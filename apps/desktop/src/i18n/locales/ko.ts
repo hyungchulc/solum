@@ -2256,6 +2256,10 @@ export const ko = {
   "There is a skill called {name} in the list already.": "목록에 {name}(이)라는 스킬이 이미 있습니다.",
   "Somebody else has changed it there, so Solum does not write over it.": "다른 곳에서 바꾼 내용이 있어 덮어쓰지 않습니다.",
   "There is another skill with this name, and not from Solum.": "이름이 같은 다른 스킬이 있습니다. Solum이 넣은 것은 아닙니다.",
+  "There seems to be a key or a password in these files. Solum would keep it in its list and its backups, and write it into every folder that you choose: {files}": "이 파일에 키나 비밀번호가 있는 것 같습니다. 설치하면 Solum의 목록과 백업에 남고, 고른 폴더마다 저장됩니다: {files}",
+  "It is a file for secrets, so it is not shown here.": "비밀 정보를 담는 파일이라 여기에 표시하지 않습니다.",
+  "{file} is a file for secrets. Solum would copy it into its list and its backups, so it does not take this skill. Move the file out of the folder first.": "{file}은(는) 비밀 정보를 담는 파일입니다. Solum의 목록과 백업에 복사되므로 이 스킬을 가져오지 않습니다. 먼저 파일을 폴더 밖으로 옮기세요.",
+  "There seems to be a key or a password in {files}, and Solum would keep it in its list and its backups. Look at the skill before you take it: Paste {folder} under Add.": "{files}에 키나 비밀번호가 있는 것 같습니다. 가져오면 Solum의 목록과 백업에 남습니다. 추가 탭에 {folder}을(를) 붙여 넣고 내용을 먼저 확인하세요.",
   // end of skills
   "Captured text": "캡처한 텍스트",
   "For what Solum takes from the screen, and for captures from Reprise. Your own notes and chats and the transcripts of meetings are never changed.": "Solum이 화면에서 읽은 내용과 Reprise에서 가져온 캡처에 적용됩니다. 직접 쓴 메모와 채팅, 회의 녹취록은 바꾸지 않습니다.",

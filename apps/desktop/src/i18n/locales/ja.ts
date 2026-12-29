@@ -2256,6 +2256,10 @@ export const ja = {
   "There is a skill called {name} in the list already.": "一覧には {name} というスキルがすでにあります。",
   "Somebody else has changed it there, so Solum does not write over it.": "別の場所で変更されているため、上書きしません。",
   "There is another skill with this name, and not from Solum.": "同じ名前の別のスキルがあります。Solum が入れたものではありません。",
+  "There seems to be a key or a password in these files. Solum would keep it in its list and its backups, and write it into every folder that you choose: {files}": "次のファイルにキーかパスワードが含まれているようです。Solum の一覧とバックアップに残り、選んだすべてのフォルダに書き込まれます: {files}",
+  "It is a file for secrets, so it is not shown here.": "秘密の情報を入れるファイルのため、ここには表示しません。",
+  "{file} is a file for secrets. Solum would copy it into its list and its backups, so it does not take this skill. Move the file out of the folder first.": "{file} は秘密の情報を入れるファイルです。Solum の一覧とバックアップにコピーされるため、このスキルは取り込みません。先にファイルをフォルダの外に移してください。",
+  "There seems to be a key or a password in {files}, and Solum would keep it in its list and its backups. Look at the skill before you take it: Paste {folder} under Add.": "{files} にキーかパスワードが含まれているようです。取り込むと Solum の一覧とバックアップに残ります。「追加」に {folder} を貼り付けて、先に内容を確認してください。",
   // end of skills
   "Captured text": "キャプチャしたテキスト",
   "For what Solum takes from the screen, and for captures from Reprise. Your own notes and chats and the transcripts of meetings are never changed.": "Solum が画面から読み取った内容と、Reprise から取り込んだキャプチャが対象です。自分で書いたノートやチャット、会議の文字起こしは変更しません。",

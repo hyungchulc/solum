@@ -104,5 +104,5 @@ it("finds the skills in a folder of this computer", async () => {
 
 it("takes back only a source that it could have given", () => {
   expect(checkedSource({ ...pdf, branch: "main" })).toEqual({ ...pdf, branch: "main" });
-  for (const bad of [{ commit: undefined }, { commit: "main" }, { ref: "me" }, { ref: "me/.." }, { path: "../x" }, { path: "a//b" }, { type: "folder", ref: "x" }]) expect(() => checkedSource({ ...pdf, ...bad } as SkillSource), JSON.stringify(bad)).toThrow();
+  for (const bad of [{ commit: undefined }, { commit: "main" }, { ref: "me" }, { ref: "me/.." }, { path: "../x" }, { path: "a//b" }, { branch: "../../../x" }, { type: "folder", ref: "x" }]) expect(() => checkedSource({ ...pdf, ...bad } as SkillSource), JSON.stringify(bad)).toThrow();
 });

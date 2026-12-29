@@ -65,7 +65,7 @@ export class SkillSources {
   /** The files of one skill, and exactly where they come from. Without a commit it takes the newest one of its branch. */
   async read(source: SkillSource, signal?: AbortSignal): Promise<{ source: SkillSource; files: SkillFile[] }> {
     if (source.type !== "github") {
-      return { source, files: readSkill(source.path ? join(source.ref, source.path) : source.ref, [".git"]) };
+      return { source, files: readSkill(source.path ? join(source.ref, source.path) : source.ref, true) };
     }
     const commit = source.commit ?? await this.commitOf(source.ref, source.branch, signal);
     if (!commit) throw noSuch(source.ref);
@@ -198,7 +198,7 @@ async function get(address: string, most: number, accept?: string, signal?: Abor
 
 /** A source as the app sends it back, or as it stands in a backup. */
 export function checkedSource({ type, ref, path, branch, commit }: SkillSource): SkillSource {
-  const parts = path ? path.split("/") : [];
+  const parts = [path, branch].flatMap((one) => (one ? one.split("/") : []));
   if (parts.some((part) => !part || /^\.+$|[\\\0]/.test(part)) || (commit !== undefined && !COMMIT.test(commit))) throw new TypeError("This is no source of a skill.");
   if (type === "github" ? !/^[\w.-]{1,100}\/[\w.-]{1,100}$/.test(ref) || ref.split("/").some((part) => /^\.+$/.test(part)) || !commit : !isAbsolute(ref) && !win32.isAbsolute(ref)) throw new TypeError("This is no source of a skill.");
   return { type, ref, path, ...(branch && { branch }), ...(type === "github" && commit && { commit }) };

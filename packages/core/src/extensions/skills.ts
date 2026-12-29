@@ -6,7 +6,7 @@ import { told } from "../texts.js";
 import { CLI_IDS, CLIS, commandOf, type CliId, type CliPlace } from "./clis.js";
 import { EXTENSION_TABLES, note, saidOf, type ExtensionChoices, type Said } from "./extensions.js";
 import { aboutSkill, checkedPaths, differences, digestOf, isSkillName, readFront, SKILL_FILE, SKILL_LIMITS, textOfFile, visible, type FileDifference, type SkillAbout, type SkillFile } from "./skill.js";
-import { failed, folderPath, foldersFor, foldersOf, isSameFolder, keepSkill, lookAt, putSkill, readsFolder, readSkill, recoverSkill, SKILL_FOLDERS, skillsIn, standingKey, takesOne, type SkillFolderId, type Standing } from "./skillFolders.js";
+import { failed, folderPath, foldersFor, foldersOf, isSameFolder, keepSkill, lookAt, putSkill, readsFolder, readSkill, realOf, recoverSkill, SKILL_FOLDERS, skillsIn, standingKey, takesOne, type Owner, type SkillFolderId, type Standing } from "./skillFolders.js";
 import { checkedSource, type SkillFinds, type SkillSource, type SkillSources } from "./skillSources.js";
 
 // The skill itself is one of the extensions, and its folders are their places. This has its files, so that Solum can write them again.
@@ -99,6 +99,7 @@ export class Skills {
 
   constructor(private readonly db: OneDb, private readonly place: CliPlace, private readonly sources: SkillSources, private readonly choices: () => ExtensionChoices, private readonly now: () => Date = () => new Date()) {
     db.sqlite.exec(EXTENSION_TABLES + TABLES);
+    this.settle();
   }
 
   /** Reads the folders of the CLIs. The only thing it changes there is to put right what a stop of Solum has left. */
@@ -138,7 +139,9 @@ export class Skills {
   async take(path: string): Promise<string> {
     const found = (await this.state()).found.find((one) => one.path === path);
     if (!found) throw told(TypeError, "This skill is not there any more.");
-    const files = readSkill(path, [".git"]);
+    const files = readSkill(path, true), { secrets } = aboutSkill(files);
+    // Here nobody looks at it first.
+    if (secrets.length) throw told(TypeError, "There seems to be a key or a password in {files}, and Solum would keep it in its list and its backups. Look at the skill before you take it: Paste {folder} under Add.", { files: secrets.join(", "), folder: path });
     return this.db.transaction(() => this.insert({ files, source: { type: "found", ref: path, path: "" } }));
   }
 
@@ -185,8 +188,8 @@ export class Skills {
     const results = doing.map(({ folder, path, change, files, before, mine }): SkillResult => {
       let copy: string | undefined;
       try {
-        copy = before && !mine ? keepSkill(before.files!, basename(path), this.db.workspaceDir, this.now()) : undefined;
-        putSkill(path, files, before?.digest);
+        copy = before && !mine ? this.owner(path).keep(before.files!) : undefined;
+        putSkill(path, files, before?.digest, this.owner(path, mine ? [before!.digest!] : []));
         if (change === "remove") this.release(id, folder); else this.mark(id, folder, "written", undefined, digestOf(files!));
         return { folder, path, ok: true, ...(copy && { copy }) };
       } catch (error) {
@@ -211,16 +214,16 @@ export class Skills {
     if (request.action === "install") this.assertNew(name);
     if (about && about.name !== name) throw told(TypeError, "This skill is called {name} now. Install it as a new one, and remove the old one if you do not need it.", { name: about!.name });
     const folders = request.action === "install" || request.action === "write" ? request.folders : request.action === "remove" && request.folders ? request.folders : [...known.keys()];
-    const steps = SKILL_FOLDERS.filter((id) => folders.includes(id)).map((id) => this.planFolder(id, name, known.get(id), files, !!request.over?.includes(id), here, request.action === "update"));
+    const steps = SKILL_FOLDERS.filter((id) => folders.includes(id)).map((id) => this.planFolder(id, name, known.get(id), files, !!request.over?.includes(id), here));
     const source = fresh?.source ?? row!.source, moved = (one: Step) => (one.problem ? [] : [{ path: one.path, there: one.change === "none" ? !!one.before : one.change !== "remove" }]);
     const changes = steps.map(({ before, mine, files, ...change }) => change);
     const preview = { action: request.action, name, source, ...(about && { about }), ...(request.action === "update" && { differences: differences(this.files(row!.id), files!) }), changes, notes: this.twice(name, here, steps.flatMap(moved)) };
-    const digest = createHash("sha256").update(JSON.stringify([request, row ?? null, [...known], preview, steps.map(({ before }) => standingKey(before))])).digest("hex");
+    const digest = createHash("sha256").update(JSON.stringify([request, row ?? null, [...known], preview, steps.map(({ path, before }) => [realOf(path), standingKey(before)])])).digest("hex");
     return { preview: { ...preview, digest }, steps };
   }
 
-  private planFolder(folder: SkillFolderId, name: string, known: Known | undefined, files: SkillFile[] | undefined, over: boolean, here: CliId[], isUpdate: boolean): Step {
-    const root = folderPath(folder, this.place), now = join(root, name), path = files && !isUpdate ? now : known?.file ?? now, before = lookAt(path);
+  private planFolder(folder: SkillFolderId, name: string, known: Known | undefined, files: SkillFile[] | undefined, over: boolean, here: CliId[]): Step {
+    const root = folderPath(folder, this.place), now = join(root, name), path = files ? now : known?.file ?? now, before = lookAt(path);
     const mine = known?.file === path && !!before?.digest && !before.problem && known.written.includes(before.digest);
     const step: Step = { folder, path, clis: this.readers(root, here), change: "none", notes: [], before, mine, ...(files && { files }) };
     const stop = (problem: Said, canAllow = false) => ({ ...step, problem, ...(canAllow && { canAllow: true as const }) });
@@ -267,8 +270,8 @@ export class Skills {
     try {
       const text = textOfFile(bytes);
       if (text === undefined) throw told(TypeError, "Solum cannot read this SKILL.md as text.");
-      const { front } = readFront(text);
-      return { path, name: front.name, description: front.description };
+      const { name, description } = readFront(text);
+      return { path, name, description };
     } catch (error) {
       return problem(error as Error);
     }
@@ -284,10 +287,14 @@ export class Skills {
     return { folder, path, state: !there ? "gone" : mine ? "old" : "changed", ...problem };
   }
 
+  private owner(path: string, written: string[] = []): Owner {
+    return { written, keep: (files) => keepSkill(files, basename(path), this.db.workspaceDir, this.now()) };
+  }
+
   /** After a stop in the middle of a change: puts the folder from before back, and brings the list up to what is there. */
   private settle(): void {
     for (const row of this.rows()) for (const [folder, known] of this.known(row)) {
-      if (known.state === "writing" || known.state === "removing") try { recoverSkill(known.file, known.state === "removing"); } catch { /* The state of the folder says what is wrong. */ }
+      if (known.state !== "written") try { recoverSkill(known.file, this.owner(known.file, known.written), known.state === "removing"); } catch { /* The state of the folder says what is wrong. */ }
       const there = known.state === "written" ? undefined : lookAt(known.file);
       if (known.state === "removing" && !there) this.db.sqlite.prepare("DELETE FROM extension_places WHERE extension_id = ? AND target = ?").run(row.id, folder);
       if (known.state === "writing" || known.state === "failed") {

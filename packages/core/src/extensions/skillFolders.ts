@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
-import { chmodSync, closeSync, constants, existsSync, fstatSync, fsyncSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { basename, dirname, join } from "node:path";
+import { chmodSync, closeSync, constants, existsSync, fstatSync, fsyncSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { basename, dirname, join, resolve } from "node:path";
 import { textOf, told } from "../texts.js";
 import type { CliId, CliPlace } from "./clis.js";
 import { checkedPaths, digestOf, isLeftover, SKILL_FILE, SKILL_LIMITS, type SkillFile } from "./skill.js";
@@ -49,7 +49,13 @@ export const readsFolder = (cli: CliId, path: string, place: CliPlace) => READS[
 export const foldersOf = (clis: readonly CliId[], place: CliPlace) => [...new Set(clis.flatMap((cli) => READS[cli].folders(place)))];
 export const takesOne = (cli: CliId) => !!READS[cli].takesOne;
 
-const realOf = (path: string) => { try { return realpathSync(path); } catch { return path; } };
+/** Where a path leads, also when the end of it is not there yet. */
+export function realOf(path: string, links = 40): string {
+  try { return realpathSync(path); } catch { /* Something of it is missing. */ }
+  const parent = dirname(path);
+  try { if (links) return realOf(resolve(parent, readlinkSync(path)), links - 1); } catch { /* It is no link. */ }
+  return parent === path ? path : join(realOf(parent, links), basename(path));
+}
 /** Whether two of the folders are one, because one is a link to the other. */
 export const isSameFolder = (one: string, other: string) => realOf(one) === realOf(other);
 
@@ -63,13 +69,13 @@ export function foldersFor(clis: readonly CliId[], place: CliPlace): SkillFolder
 const code = (error: unknown) => (error as NodeJS.ErrnoException).code;
 export const failed = (path: string, error: unknown): Error => (code(error) ? told(TypeError, "Solum could not write {file}: {reason}", { file: path, reason: code(error)! }) : (error as Error));
 
-/** All files in a folder, or why it is none that Solum takes. It follows no link in it. `without` stands for what is not part of a skill, such as `.git`. */
-export function readSkill(folder: string, without: readonly string[] = []): SkillFile[] {
+/** All files in a folder, or why it is none that Solum takes. It follows no link in it. What git keeps is no part of a skill, so a source is read without it. */
+export function readSkill(folder: string, isSource = false): SkillFile[] {
   const found: { path: string; size: number; full: string }[] = [];
   let seen = 0;
   const walk = (path: string, at: string, depth: number) => {
     for (const entry of readdirSync(path, { withFileTypes: true })) {
-      if (isLeftover(entry.name) || (!depth && without.includes(entry.name))) continue;
+      if (isLeftover(entry.name) || (isSource && /^\.git$/i.test(entry.name))) continue;
       const full = join(path, entry.name), inside = at + entry.name;
       if (entry.isSymbolicLink()) throw told(TypeError, "There is a link in this folder, and Solum follows none there: {file}", { file: inside });
       if (++seen > SKILL_LIMITS.files * 4) throw told(TypeError, "This skill has more than {count} files, so Solum does not take it.", { count: SKILL_LIMITS.files });
@@ -117,17 +123,50 @@ export function lookAt(path: string): Standing {
 /** For what Solum compares. */
 export const standingKey = (standing: Standing) => (standing ? [standing.digest ?? null, standing.problem ? textOf(standing.problem) ?? standing.problem.message : null] : null);
 
-// Hidden, so that no CLI takes one of them for a skill.
-const newOf = (path: string) => join(dirname(path), `.solum-new-${basename(path)}`);
+// Hidden, so that no CLI takes one of them for a skill. A second solumd with another workspace makes a new one of its own.
+const newOf = (path: string, pid: number | string = process.pid) => join(dirname(path), `.solum-new-${basename(path)}.${pid}`);
 const oldOf = (path: string) => join(dirname(path), `.solum-old-${basename(path)}`);
 
-/** Puts right what a stop in the middle of `putSkill` has left. The folder from before comes back when the new one did not get to its place. */
-export function recoverSkill(path: string, leaving = false): void {
-  rmSync(newOf(path), { recursive: true, force: true });
-  const old = oldOf(path);
-  if (!lstatSync(old, { throwIfNoEntry: false })) return;
-  if (leaving || lstatSync(path, { throwIfNoEntry: false })) rmSync(old, { recursive: true, force: true });
-  else renameSync(old, path);
+/** Deletes a folder, also with others in it that are read-only. */
+function discard(folder: string): void {
+  try { return rmSync(folder, { recursive: true, force: true }); } catch { /* It needs more. */ }
+  const open = (path: string) => { chmodSync(path, 0o700); for (const entry of readdirSync(path, { withFileTypes: true })) if (entry.isDirectory()) open(join(path, entry.name)); };
+  open(folder);
+  rmSync(folder, { recursive: true, force: true });
+}
+
+const isRunning = (pid: number) => { try { return process.kill(pid, 0); } catch (error) { return code(error) === "EPERM"; } };
+/** What this program has left there, and any that does not run any more. */
+function discardNew(path: string): void {
+  const start = basename(newOf(path, ""));
+  for (const name of existsSync(dirname(path)) ? readdirSync(dirname(path)) : []) {
+    const pid = name.startsWith(start) ? Number(name.slice(start.length)) : NaN;
+    if (pid === process.pid || (pid > 0 && !isRunning(pid))) discard(join(dirname(path), name));
+  }
+}
+
+/** How to tell what Solum has written, and to keep a copy of anything else. */
+export interface Owner { written: readonly string[]; keep(files: SkillFile[]): string }
+
+/**
+ * Puts right what a stop in the middle of `putSkill` has left. The folder from before comes back when nothing has got its place. It is
+ * deleted only as long as it is what Solum has written, because somebody can have saved something in it at the last moment.
+ */
+export function recoverSkill(path: string, { written, keep }: Owner, leaving = false): void {
+  discardNew(path);
+  const old = oldOf(path), standing = lookAt(old);
+  if (!standing) return;
+  const isMine = !standing.problem && written.includes(standing.digest!);
+  if (!lstatSync(path, { throwIfNoEntry: false }) && !(leaving && isMine)) return renameSync(old, path);
+  if (standing.problem) throw standing.problem;
+  if (!isMine) keep(standing.files!);
+  dropOld(path);
+}
+
+/** Under the name of a new one, so that the half of it is never taken for the folder from before. */
+function dropOld(path: string): void {
+  renameSync(oldOf(path), newOf(path));
+  discard(newOf(path));
 }
 
 function writeTree(folder: string, files: SkillFile[]): void {
@@ -149,13 +188,13 @@ function writeTree(folder: string, files: SkillFile[]): void {
  * Puts a skill in the place of what stands there, or takes it away without `files`. `expected` is the digest of what the user has seen there.
  * The new folder is written beside it and gets its name in one step. Nothing here waits, so nothing else of Solum can come in between.
  */
-export function putSkill(path: string, files: SkillFile[] | undefined, expected: string | undefined): void {
+export function putSkill(path: string, files: SkillFile[] | undefined, expected: string | undefined, owner: Owner): void {
   const fresh = newOf(path), old = oldOf(path);
   const isExpected = (at: string) => { const standing = lookAt(at); return !standing?.problem && standing?.digest === expected; };
   const changed = () => told(TypeError, "{file} was changed by something else at this moment, so Solum has not touched it. Look at it again.", { file: path });
   try {
     if (files) mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
-    recoverSkill(path);
+    recoverSkill(path, owner);
     if (!isExpected(path)) throw changed();
     if (files) {
       writeTree(fresh, files);
@@ -169,11 +208,11 @@ export function putSkill(path: string, files: SkillFile[] | undefined, expected:
     if (files) {
       try { renameSync(fresh, path); } catch (error) { if (expected !== undefined) renameSync(old, path); throw error; }
     }
-    rmSync(old, { recursive: true, force: true });
+    if (expected !== undefined) dropOld(path);
   } catch (error) {
     throw failed(path, error);
   } finally {
-    rmSync(fresh, { recursive: true, force: true });
+    discard(fresh);
   }
 }
 
@@ -186,7 +225,7 @@ export function keepSkill(files: SkillFile[], name: string, workspaceDir: string
   if (!lstatSync(folder).isDirectory()) throw told(TypeError, "This has to be a folder, not a link: {folder}", { folder });
   try { writeTree(copy, files); } catch (error) { rmSync(copy, { recursive: true, force: true }); throw failed(copy, error); }
   const own = new RegExp(`^${name}-\\d{8}T\\d{6}-[0-9a-f]{6}$`);
-  for (const older of readdirSync(folder).filter((one) => own.test(one)).sort().slice(0, -KEPT)) rmSync(join(folder, older), { recursive: true, force: true });
+  for (const older of readdirSync(folder).filter((one) => own.test(one) && one !== basename(copy)).sort().slice(0, 1 - KEPT)) rmSync(join(folder, older), { recursive: true, force: true });
   return copy;
 }
 
