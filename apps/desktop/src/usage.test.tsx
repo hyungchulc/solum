@@ -165,6 +165,25 @@ describe('compact usage and chat routing',()=>{
     expect(screen.getByRole('tab',{name:'Models'}).getAttribute('aria-selected')).toBe('true')
   })
 
+  it('scales the SVG chart labels and the budget gauge with the text size setting',async()=>{
+    act(()=>initializeTheme().setTextSize('larger'))
+    try{
+      render(<UsageView data={fixture()} refresh={vi.fn(async()=>{})} openModelSettings={vi.fn()}/>)
+      await screen.findAllByText('View as table')
+      const ticks=await waitFor(()=>{
+        const found=[...document.querySelectorAll('.evil-chart svg text')] as SVGTextElement[]
+        expect(found.length).toBeGreaterThan(0)
+        return found
+      })
+      for(const tick of ticks) expect(Number(tick.getAttribute('font-size'))).toBeGreaterThanOrEqual(10.5*1.3-0.01)
+      const {container}=render(<BudgetGauge percent={80} label="Budget used"/>)
+      expect(container.querySelector('.quota-radial text')!.getAttribute('font-size')).toBe(String(11*1.3))
+      act(()=>initializeTheme().setTextSize('default'))
+      const {container:atDefault}=render(<BudgetGauge percent={80} label="Budget used"/>)
+      expect(atDefault.querySelector('.quota-radial text')!.getAttribute('font-size')).toBe('11')
+    } finally { act(()=>initializeTheme().setTextSize('default')) }
+  })
+
   it('shows the amount without a budget, and nothing when switched off',async()=>{
     const data=fixture();data.budget={...budget,limitUsd:0,spentUsd:1.5,warning:false}
     vi.mocked(api.bootstrap).mockResolvedValue(data)

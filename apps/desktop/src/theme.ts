@@ -37,6 +37,9 @@ export const appearanceTokens = {
 } as const
 
 export const isThemeMode = (value: unknown): value is ThemeMode => themeModes.includes(value as ThemeMode)
+/** The same factors as --text-scale in index.css. SVG charts size their text in JS, so they read this. */
+export const textScaleFactors: Record<TextSize, number> = { default: 1, large: 1.15, larger: 1.3 }
+export const textScaleOf = (size: TextSize): number => textScaleFactors[size] ?? 1
 export const isTextSize = (value: unknown): value is TextSize => textSizes.includes(value as TextSize)
 export const isAccentColor = (value: unknown): value is AccentColor => accentColors.includes(value as AccentColor)
 export const resolveTheme = (mode: ThemeMode, prefersDark: boolean): ResolvedTheme => mode === 'system' ? prefersDark ? 'dark' : 'light' : mode
@@ -106,7 +109,11 @@ export function initializeTheme() {
     // Access to localStorage itself can throw in restricted webviews.
     let storage: ThemeEnvironment['storage']
     try { storage = window.localStorage } catch { storage = { getItem: () => null, setItem: () => {} } }
-    controller = createThemeController({ storage, root: document.documentElement, media: window.matchMedia(colorSchemeQuery), events: window })
+    // A webview or a test without matchMedia still gets a controller; the system theme then reads as light.
+    const media: ThemeEnvironment['media'] = typeof window.matchMedia === 'function'
+      ? window.matchMedia(colorSchemeQuery)
+      : { matches: false, addEventListener: () => {}, removeEventListener: () => {} }
+    controller = createThemeController({ storage, root: document.documentElement, media, events: window })
   }
   return controller
 }

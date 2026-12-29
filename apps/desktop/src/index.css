@@ -390,7 +390,7 @@
   .dashboard-record span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
   .dashboard-metrics { display: grid; grid-template-columns: repeat(auto-fit,minmax(100px,1fr)); gap: 8px; }
   .dashboard-metrics .metric-widget { padding: 11px 12px; }
-  .dashboard-metrics .metric-value { font-size: calc(20px * var(--text-scale)); line-height: 25px; }
+  .dashboard-metrics .metric-value { font-size: calc(20px * var(--text-scale)); line-height: calc(25px * var(--text-scale)); }
 }
 
 @media (max-width: 1100px) {

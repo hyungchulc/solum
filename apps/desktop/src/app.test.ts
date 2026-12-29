@@ -17,7 +17,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { afterEach, beforeEach, vi } from 'vitest'
 import {
   accentColors, accentMetadata, appearanceTokens, colorSchemeQuery, createThemeController,
-  initializeTheme, isAccentColor, isThemeMode, resolveTheme, resolveTokens, themeModes, themeStorageKeys,
+  initializeTheme, isAccentColor, isThemeMode, resolveTheme, resolveTokens, textScaleFactors, themeModes, themeStorageKeys,
 } from './theme'
 import { Disclosure, EmptyState, Mark, MetricWidget, SegmentedControl, StatusDot, StatusPill, colors, dateOf, dayKey, errorMessage, shortDate, statuses } from './components/ui'
 import { api, type Bootstrap, type OneDbRecord } from './api'
@@ -196,6 +196,13 @@ describe('HIG design contracts', () => {
     // No font declaration keeps a fixed pixel size that the setting would not reach.
     const fixed = [...css.matchAll(/font(?:-size)?:\s*[^;]+;/g)].map(match => match[0]).filter(value => /\d+(?:\.\d+)?px/.test(value) && !value.includes('var(--text-scale)'))
     expect(fixed).toEqual([])
+    // The JS factor charts use in SVG matches the CSS variable, and no component keeps a literal pixel text size.
+    expect(textScaleFactors).toEqual({ default: 1, large: 1.15, larger: 1.3 })
+    for (const name of ['components/Dashboard.tsx', 'components/charts/EvilCharts.tsx']) {
+      const code = source('./' + name)
+      expect(code, name).not.toMatch(/text-\[\d+(?:\.\d+)?px\]/)
+      expect(code, name).not.toMatch(/fontSize\s*[:=]\s*\{?\s*["']?\d+(?:\.\d+)?\s*["']?\s*(?=[,}>]|$)/)
+    }
   })
 
   it('keeps all component colors semantic and removes light-only document styling', () => {
