@@ -4,7 +4,7 @@ import { setImmediate } from "node:timers/promises";
 import { excerptAround, matchesPrefix, queryTerms, rankPages } from "../memory/ranking.js";
 import type { RecordType } from "../types.js";
 import { toMillis, type OneDb } from "./oneDb.js";
-import { INDEX_VERSION, indexed, SEARCH_INDEX_SQL as INDEX, VERSION_KEY } from "./searchIndex.js";
+import { indexed, SEARCH_INDEX_SQL as INDEX, searchIndexNeedsBuild, writeSearchIndexVersion } from "./searchIndex.js";
 
 const BATCH = 500;
 const HISTORY_LIMIT = 200;
@@ -95,11 +95,12 @@ function conditions({ type, app, since, until }: RecordSearchFilters) {
 export class RecordSearch {
   constructor(private readonly db: OneDb) {
     db.sqlite.exec(HISTORY);
-    if (db.getSetting(VERSION_KEY) === INDEX_VERSION) return;
+    if (!searchIndexNeedsBuild(db.sqlite)) return;
     db.transaction(() => {
-      if (db.getSetting(VERSION_KEY) === INDEX_VERSION) return;
+      // Another process may have built it meanwhile.
+      if (!searchIndexNeedsBuild(db.sqlite)) return;
       db.sqlite.exec(INDEX);
-      db.setSetting(VERSION_KEY, INDEX_VERSION);
+      writeSearchIndexVersion(db.sqlite);
     });
   }
 

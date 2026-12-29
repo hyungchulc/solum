@@ -39,16 +39,81 @@ END;
 INSERT INTO search_pending SELECT id FROM records;
 `;
 
+/** What a built search index consists of, all or nothing. */
+const INDEX_OBJECTS: readonly { name: string; type: "table" | "trigger" }[] = [
+  { name: "search_index", type: "table" },
+  { name: "search_docs", type: "table" },
+  { name: "search_pending", type: "table" },
+  { name: "search_record_added", type: "trigger" },
+  { name: "search_record_changed", type: "trigger" },
+  { name: "search_record_deleted", type: "trigger" },
+];
+
 export const indexed = (text: string) => [...terms(text)].map(({ term }) => term).join(" ");
+
+/** The stored index version, read straight from the settings table. Undefined when it was never written or cannot be read. */
+export function storedSearchIndexVersion(sqlite: DatabaseSync): number | undefined {
+  try {
+    const row = sqlite.prepare("SELECT value FROM settings WHERE key = ?").get(VERSION_KEY) as { value?: string } | undefined;
+    if (typeof row?.value !== "string") return undefined;
+    const parsed = JSON.parse(row.value) as unknown;
+    return typeof parsed === "number" ? parsed : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Writes the index version of this build. Call it in the same transaction as the index tables it describes. */
+export function writeSearchIndexVersion(sqlite: DatabaseSync): void {
+  sqlite
+    .prepare(
+      `INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?)
+       ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
+    )
+    .run(VERSION_KEY, JSON.stringify(INDEX_VERSION), new Date().toISOString());
+}
+
+/** True when the full-text index and every table and trigger that belongs to it exist. */
+export function searchIndexIsComplete(sqlite: DatabaseSync): boolean {
+  const rows = sqlite.prepare("SELECT name, type FROM sqlite_schema WHERE name IN ('search_index', 'search_docs', 'search_pending', 'search_record_added', 'search_record_changed', 'search_record_deleted')").all() as { name: string; type: string }[];
+  const have = new Set(rows.map(({ name, type }) => `${type}:${name}`));
+  return INDEX_OBJECTS.every(({ name, type }) => have.has(`${type}:${name}`));
+}
+
+/** Whether the index needs to be built again: never built at this version, or left incomplete by an interrupted build. */
+export function searchIndexNeedsBuild(sqlite: DatabaseSync): boolean {
+  return storedSearchIndexVersion(sqlite) !== INDEX_VERSION || !searchIndexIsComplete(sqlite);
+}
 
 /**
  * Drops the full-text index with all its shadow tables and builds it empty again, queueing every record that is still
- * there. Terms of deleted records that stayed in FTS5 segments are gone with the old tables. Returns false when the
- * workspace has no search index yet (nothing to erase).
+ * there. Terms of deleted records that stayed in FTS5 segments are gone with the old tables. The whole rebuild runs in
+ * one transaction together with the index version, so an interruption leaves either the old index or the new one, never
+ * a missing table with a version that says it is built. A partial or missing index left by an earlier run is rebuilt
+ * too. Returns false when the workspace never built a search index (nothing to erase or repair).
  */
 export function resetSearchIndex(sqlite: DatabaseSync): boolean {
-  const exists = sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'search_index'").get();
-  if (!exists) return false;
-  sqlite.exec(SEARCH_INDEX_SQL);
+  if (!searchIndexIsComplete(sqlite) && storedSearchIndexVersion(sqlite) === undefined && !hasAnyIndexObject(sqlite)) return false;
+  const rebuild = () => {
+    sqlite.exec(SEARCH_INDEX_SQL);
+    writeSearchIndexVersion(sqlite);
+  };
+  // The scrub runs outside a transaction; a direct caller inside one keeps it and gets the rebuild with its commit.
+  if ((sqlite as { isTransaction?: boolean }).isTransaction === true) {
+    rebuild();
+    return true;
+  }
+  sqlite.exec("BEGIN IMMEDIATE");
+  try {
+    rebuild();
+    sqlite.exec("COMMIT");
+  } catch (error) {
+    try { sqlite.exec("ROLLBACK"); } catch { /* Nothing was open to roll back. */ }
+    throw error;
+  }
   return true;
+}
+
+function hasAnyIndexObject(sqlite: DatabaseSync): boolean {
+  return sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name IN ('search_index', 'search_docs', 'search_pending', 'search_record_added', 'search_record_changed', 'search_record_deleted') LIMIT 1").get() !== undefined;
 }

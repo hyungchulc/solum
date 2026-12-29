@@ -70,6 +70,7 @@ export function removeOldSound(db: OneDb, days: number, now = new Date(), curren
     }
   }
   const filesLeft = db.removeDeletedFiles({ scrub: false });
-  if (result.removed > 0) db.flushScrub();
+  // Also retry a scrub mark that an earlier run left pending when this run removed nothing.
+  db.flushScrub();
   return { ...result, filesLeft };
 }

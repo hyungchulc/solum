@@ -189,8 +189,9 @@ export class CaptureStorage {
     }
     const filesLeft = this.db.removeDeletedFiles({ scrub: false });
     // One scrub per cleanup: it clears the old WAL frames, rebuilds the search index and compacts the file; when the
-    // database is busy it stays marked for the next time.
-    const scrub = result.captures ? this.db.flushScrub() : { freedBytes: 0 };
+    // database is busy it stays marked for the next time. It also retries a mark that an earlier cleanup left pending,
+    // even when this one found no capture to remove.
+    const scrub = this.db.flushScrub();
     return { ...result, filesLeft, freedBytes: scrub.freedBytes ?? 0 };
   }
 

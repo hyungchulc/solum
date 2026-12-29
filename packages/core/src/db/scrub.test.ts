@@ -27,7 +27,9 @@ const inRawBytes = (marker: string, folder = dir) => {
   const files = [join(folder, "solum.db"), join(folder, "solum.db-wal")];
   return files.some((file) => existsSync(file) && readFileSync(file).includes(marker));
 };
-const pendingRow = () => db.sqlite.prepare("SELECT generation FROM scrub_state WHERE id = 1").get() as { generation: number } | undefined;
+const pendingRow = () => db.sqlite.prepare("SELECT generation FROM scrub_state WHERE id = 1 AND pending = 1").get() as { generation: number } | undefined;
+/** The one scrub_state row, kept after a scrub with `pending = 0` so its generation is never reused. */
+const scrubRow = () => db.sqlite.prepare("SELECT generation, pending FROM scrub_state WHERE id = 1").get() as { generation: number; pending: number } | undefined;
 const add = (id: string, marker: string, more: Partial<Parameters<OneDb["createRecord"]>[0]> = {}) =>
   db.createRecord({ id, type: "note", title: `Title ${id}`, body: `a private note ${marker}`, provenance: "user_direct", ...more });
 
@@ -56,6 +58,8 @@ describe("secure delete and scrub", () => {
     expect(trash.purge(id!)).toEqual({ removed: 1, filesLeft: 0 });
     expect(inRawBytes(marker)).toBe(false);
     expect(pendingRow()).toBeUndefined();
+    // Two marks (the trash row and the attachment path it freed) share one pending flag; the generation only grows.
+    expect(scrubRow()).toEqual({ generation: 2, pending: 0 });
     expect(db.hasPendingScrub).toBe(false);
   });
 
@@ -95,7 +99,8 @@ describe("secure delete and scrub", () => {
     expect(inRawBytes(marker)).toBe(true);
     expect(db.flushScrub()).toMatchObject({ scrubbed: true });
     expect(inRawBytes(marker)).toBe(false);
-    expect(db.hasPendingScrub).toBe(false);
+    expect(pendingRow()).toBeUndefined();
+    expect(scrubRow()).toEqual({ generation: 2, pending: 0 });
 
     const pathMarker = "SYNTHETIC_DELETED_FILE_2d90";
     db.sqlite.prepare("INSERT INTO deleted_files (relative_path) VALUES (?)").run(`uploads/${pathMarker}`);
@@ -170,6 +175,7 @@ describe("secure delete and scrub", () => {
     expect(db.flushScrub()).toMatchObject({ scrubbed: true });
     expect(inRawBytes(marker)).toBe(false);
     expect(pendingRow()).toBeUndefined();
+    expect(scrubRow()).toEqual({ generation: 1, pending: 0 });
   });
 
   it("keeps the pending mark when another connection makes the scrub busy, and retries later", () => {
@@ -243,7 +249,7 @@ describe("secure delete and scrub", () => {
       try {
         expect(inRawBytes(marker, crashed)).toBe(false);
         expect(reopened.hasPendingScrub).toBe(false);
-        expect(reopened.sqlite.prepare("SELECT generation FROM scrub_state WHERE id = 1").get()).toBeUndefined();
+        expect(reopened.sqlite.prepare("SELECT generation, pending FROM scrub_state WHERE id = 1").get()).toEqual({ generation: 1, pending: 0 });
       } finally {
         reopened.close();
       }
@@ -292,7 +298,128 @@ describe("secure delete and scrub", () => {
     // The next flush reads the newer generation, scrubs, and clears exactly that one.
     expect(db.flushScrub()).toMatchObject({ scrubbed: true });
     expect(pendingRow()).toBeUndefined();
+    expect(scrubRow()).toEqual({ generation: 2, pending: 0 });
     expect(db.hasPendingScrub).toBe(false);
     expect(inRawBytes(first)).toBe(false);
+  });
+
+  it("never clears a newer pending mark after an earlier generation was cleared and the workspace was marked again", () => {
+    add("one", "SYNTHETIC_ABA_ONE_4a11");
+    add("two", "SYNTHETIC_ABA_TWO_4a22");
+    const other = new OneDb({ workspaceDir: dir });
+    db.markScrubNeeded(); // generation 1, pending
+    expect(pendingRow()).toEqual({ generation: 1 });
+    const seam = db as unknown as { runScrub: () => ScrubResult };
+    const originalRun = seam.runScrub.bind(db);
+    let interleaved = false;
+    const spy = vi.spyOn(seam, "runScrub").mockImplementation(() => {
+      if (!interleaved) {
+        interleaved = true;
+        // Another connection finishes a full scrub of generation 1 (the pending flag is cleared, the generation stays) ...
+        expect(other.flushScrub()).toMatchObject({ scrubbed: true });
+        expect(scrubRow()).toEqual({ generation: 1, pending: 0 });
+        // ... and a new delete marks the workspace again. Under a reused generation this would be number 1 once more.
+        other.transaction(() => other.markScrubNeeded());
+        expect(pendingRow()).toEqual({ generation: 2 });
+      }
+      return originalRun();
+    });
+    // This scrub read generation 1 before the interleaving. It finishes after generation 2 was marked, so it must not
+    // clear that newer mark.
+    const result = db.flushScrub();
+    spy.mockRestore();
+    other.close();
+    expect(interleaved).toBe(true);
+    expect(result).toMatchObject({ scrubbed: true, deferred: "newer" });
+    expect(pendingRow()).toEqual({ generation: 2 });
+    expect(db.hasPendingScrub).toBe(true);
+    expect(db.flushScrub()).toMatchObject({ scrubbed: true });
+    expect(scrubRow()).toEqual({ generation: 2, pending: 0 });
+  });
+
+  it("rebuilds the full-text index atomically and repairs one left incomplete before clearing the pending mark", async () => {
+    const term = "zebraquartzmarker";
+    add("indexed", `A private note with ${term} in it`);
+    add("stays", "A note that stays");
+    const search = new RecordSearch(db);
+    expect((await search.search(term)).map(({ recordId }) => recordId)).toEqual(["indexed"]);
+
+    // The delete commits with its mark, as if the process stopped right after it (no scrub ran yet).
+    db.transaction(() => {
+      db.sqlite.prepare("DELETE FROM records WHERE id = ?").run("indexed");
+      db.markScrubNeeded();
+    });
+    // A rebuild that stops right after dropping search_index (as an interrupted untransactional rebuild once could): the
+    // table is gone, the version setting still says the index is built, and a scrub is pending.
+    db.sqlite.exec("DROP TABLE search_index");
+    expect(db.sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'search_index'").get()).toBeUndefined();
+    expect(db.getSetting("search.indexVersion")).toBe(2);
+
+    // The next scrub repairs the index instead of clearing the pending mark over a missing table.
+    expect(db.flushScrub()).toMatchObject({ scrubbed: true });
+    expect(db.sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'search_index'").get()).toBeDefined();
+    expect(pendingRow()).toBeUndefined();
+    expect(inRawBytes(term)).toBe(false);
+    expect((await search.search(term)).map(({ recordId }) => recordId)).toEqual([]);
+    expect((await search.search("stays")).map(({ recordId }) => recordId)).toEqual(["stays"]);
+
+    // A search after an interrupted rebuild recovers the version/table mismatch itself too.
+    db.sqlite.exec("DROP TABLE search_index");
+    const recovered = new RecordSearch(db);
+    expect((await recovered.search("stays")).map(({ recordId }) => recordId)).toEqual(["stays"]);
+    expect(db.sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'search_pending'").get()).toBeDefined();
+  });
+
+  it("rolls back an interrupted index rebuild and leaves the pending mark and old index in place", () => {
+    const term = "zebraquartzmarker";
+    add("indexed", `A private note with ${term} in it`);
+    const search = new RecordSearch(db);
+    expect(search).toBeInstanceOf(RecordSearch);
+    db.transaction(() => {
+      db.sqlite.prepare("DELETE FROM records WHERE id = ?").run("indexed");
+      db.markScrubNeeded();
+    });
+    // Make the rebuild fail partway: DROP TABLE search_docs refuses a view of that name, after search_index was dropped.
+    db.sqlite.exec("DROP TABLE search_docs; CREATE VIEW search_docs AS SELECT 1 AS doc");
+    expect(() => db.flushScrub()).toThrow(/DROP VIEW/);
+    expect(pendingRow()).toEqual({ generation: 1 });
+    // The rollback put back what the failed rebuild had already dropped: the index table and its triggers.
+    expect(db.sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'search_index'").get()).toBeDefined();
+    expect(db.sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'trigger' AND name = 'search_record_added'").get()).toBeDefined();
+    expect(db.getSetting("search.indexVersion")).toBe(2);
+
+    // Once the obstacle is gone the same mark scrubs and rebuilds.
+    db.sqlite.exec("DROP VIEW search_docs");
+    expect(db.flushScrub()).toMatchObject({ scrubbed: true });
+    expect(pendingRow()).toBeUndefined();
+    expect(inRawBytes(term)).toBe(false);
+    expect(db.sqlite.prepare("SELECT COUNT(*) AS n FROM search_index").get()).toEqual({ n: 0 });
+  });
+
+  it("retries a pending scrub when a later cleanup finds nothing new to delete", async () => {
+    const marker = "SYNTHETIC_ZERO_CAPTURE_a5e0";
+    const now = new Date("2030-02-01T00:00:00.000Z");
+    add("old-capture", marker, { type: "capture", startAt: new Date(now.getTime() - 31 * DAY).toISOString() });
+    db.sqlite.exec("PRAGMA busy_timeout = 50");
+    const reader = new DatabaseSync(join(dir, "solum.db"));
+    reader.exec("PRAGMA busy_timeout = 50; BEGIN");
+    reader.prepare("SELECT COUNT(*) AS n FROM records").get();
+    const storage = new CaptureStorage(db);
+    expect((await storage.clean(30, now)).captures).toBe(1);
+    expect(db.hasPendingScrub).toBe(true);
+    reader.exec("COMMIT");
+    reader.close();
+
+    // No capture is old enough any more, so this cleanup deletes nothing: the earlier pending mark is still retried.
+    expect((await storage.clean(30, now)).captures).toBe(0);
+    expect(db.hasPendingScrub).toBe(false);
+    expect(inRawBytes(marker)).toBe(false);
+
+    // The same for the nightly trash retention when it finds nothing to remove.
+    expect(db.flushScrub()).toMatchObject({ scrubbed: true });
+    db.markScrubNeeded();
+    expect(db.hasPendingScrub).toBe(true);
+    expect(trash.purgeOldRetention(30, 30, new Date("2030-03-05T00:00:00.000Z"))).toEqual({ removed: 0, filesLeft: 0 });
+    expect(db.hasPendingScrub).toBe(false);
   });
 });

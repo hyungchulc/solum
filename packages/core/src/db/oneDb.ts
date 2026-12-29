@@ -19,12 +19,14 @@ import { NEWEST_CAPTURES, TIMELINE_SCHEMA } from "../timeline/captureWindow.js";
 import { noteBookmark, noteEdit, TRASH_SCHEMA } from "./recordTrash.js";
 import { scrubDatabase, type ScrubResult } from "./scrub.js";
 
-// One row, marked in the same transaction as a permanent delete. The generation grows with every mark, so a scrub that
-// started before a newer delete never clears the newer mark.
+// One row, marked in the same transaction as a permanent delete. The generation grows with every mark and the row is
+// kept after a scrub with `pending = 0`, so a generation number is never reused: an older scrub that finishes late cannot
+// clear the mark of a newer delete (even if something was scrubbed and marked again in between).
 const SCRUB_STATE_SCHEMA = `
 CREATE TABLE IF NOT EXISTS scrub_state (
   id INTEGER PRIMARY KEY CHECK (id = 1),
   generation INTEGER NOT NULL,
+  pending INTEGER NOT NULL DEFAULT 0,
   marked_at TEXT NOT NULL
 );`;
 
@@ -431,6 +433,8 @@ export class OneDb {
     );
     this.sqlite.exec(SCHEMA + TRASH_SCHEMA + LINKS_SCHEMA + TIMELINE_SCHEMA + RECORDINGS_SCHEMA + SCRUB_STATE_SCHEMA);
     addColumn(this, "dashboards", "drawn_by_solum", "INTEGER");
+    // A row written before the pending flag existed only stayed behind while a scrub was needed.
+    addColumn(this, "scrub_state", "pending", "INTEGER NOT NULL DEFAULT 1");
     // A scrub that could not finish last time (the database was busy, or the process stopped) is tried again now.
     if (this.hasPendingScrub) {
       try {
@@ -452,17 +456,19 @@ export class OneDb {
 
   /**
    * Marks that a scrub is needed. Call it inside the same transaction as the delete: the mark commits and rolls back
-   * with it, so a crash right after the delete cannot lose it. Every mark raises the generation.
+   * with it, so a crash right after the delete cannot lose it. Every mark raises the generation, which is kept after a
+   * scrub, so a generation number is never used twice.
    */
   markScrubNeeded(): void {
     if (!this.persistent) return;
-    this.sqlite.prepare(`INSERT INTO scrub_state (id, generation, marked_at) VALUES (1, 1, ?)
-      ON CONFLICT(id) DO UPDATE SET generation = generation + 1, marked_at = excluded.marked_at`).run(new Date().toISOString());
+    this.sqlite.prepare(`INSERT INTO scrub_state (id, generation, pending, marked_at) VALUES (1, 1, 1, ?)
+      ON CONFLICT(id) DO UPDATE SET generation = generation + 1, pending = 1, marked_at = excluded.marked_at`).run(new Date().toISOString());
   }
 
+  /** The generation of the pending scrub, or null when no scrub is pending. */
   private scrubGeneration(): number | null {
     if (!this.persistent) return null;
-    const row = this.sqlite.prepare("SELECT generation FROM scrub_state WHERE id = 1").get() as { generation?: number } | undefined;
+    const row = this.sqlite.prepare("SELECT generation FROM scrub_state WHERE id = 1 AND pending = 1").get() as { generation?: number } | undefined;
     return typeof row?.generation === "number" ? row.generation : null;
   }
 
@@ -480,7 +486,8 @@ export class OneDb {
   /**
    * Overwrites deleted content in the database, its WAL and the search index. Never runs inside a transaction: the mark
    * stays and the next flush (or the next start) does it then. A busy database also stays marked; it is not an error.
-   * The mark is cleared only for the generation read before the scrub, so a deletion marked meanwhile stays pending.
+   * Only the generation read before the scrub is marked as not pending, and only while it is still the pending one: a
+   * deletion marked meanwhile (a newer generation) stays pending. The generation itself is kept, never reset.
    */
   scrubNow(): ScrubResult {
     if (!this.persistent) return { scrubbed: true };
@@ -489,7 +496,7 @@ export class OneDb {
     if (generation === null) return { scrubbed: true };
     const result = this.runScrub();
     if (!result.scrubbed) return result;
-    const cleared = Number(this.sqlite.prepare("DELETE FROM scrub_state WHERE id = 1 AND generation = ?").run(generation).changes);
+    const cleared = Number(this.sqlite.prepare("UPDATE scrub_state SET pending = 0 WHERE id = 1 AND generation = ? AND pending = 1").run(generation).changes);
     if (cleared === 0) return { ...result, deferred: "newer" };
     return result;
   }

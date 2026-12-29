@@ -231,7 +231,8 @@ export class RecordTrash {
     const removed = (byDeleted?.removed ?? 0) + (byCaptured?.removed ?? 0);
     // The second call already counted every file that is still there, including any the first could not remove.
     const filesLeft = byCaptured?.filesLeft ?? byDeleted?.filesLeft ?? 0;
-    if (removed > 0) this.db.flushScrub();
+    // Also retry a scrub mark that an earlier run left pending when this run removed nothing.
+    this.db.flushScrub();
     return { removed, filesLeft };
   }
 
@@ -251,7 +252,8 @@ export class RecordTrash {
     // also clears the old WAL frames, rebuilds the search index and compacts the file. If the database is busy it stays
     // marked and is tried again later.
     const filesLeft = this.db.removeDeletedFiles({ scrub: false });
-    if (scrub && removed > 0) this.db.flushScrub();
+    // A busy database or a scrub mark left pending earlier is tried again here, also when this call removed nothing.
+    if (scrub) this.db.flushScrub();
     return { removed, filesLeft };
   }
 
