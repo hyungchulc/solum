@@ -345,6 +345,7 @@ export const ERROR_TEXTS = [
   // transfer
   "This is more than Solum takes at once: {files} files or {size} MB.",
   "This zip file is damaged.",
+  "This file is not valid base64: {path}",
   "There is no folder, zip or JSON file at {path}.",
   "This zip file is too large to read. Unpack it, and give the path of its folder.",
   "The file with the chats is damaged. Download the export again.",

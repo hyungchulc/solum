@@ -1342,6 +1342,7 @@ export const ja = {
   "It is a folder. Its files are there one by one.": "フォルダです。中のファイルは一つずつ入っています。",
   "This is more than Solum takes at once: {files} files or {size} MB.": "Solum が一度に扱える量を超えています: {files} ファイルまたは {size} MB。",
   "This zip file is damaged.": "この zip ファイルは壊れています。",
+  "This file is not valid base64: {path}": "このファイルは有効な base64 ではありません: {path}",
   "This zip file uses something that Solum cannot read, such as a password or more than 4 GB.": "この zip ファイルには、パスワードや 4 GB を超えるサイズなど、Solum が読めないものが使われています。",
   "This path leads out of its folder or cannot be used everywhere: {path}": "このパスはフォルダの外に出るか、どこでも使えるものではありません: {path}",
   "Give the whole path, from the top of the drive.": "ドライブの先頭からのフルパスを入力してください。",

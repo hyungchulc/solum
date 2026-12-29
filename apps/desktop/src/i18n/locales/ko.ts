@@ -1342,6 +1342,7 @@ export const ko = {
   "It is a folder. Its files are there one by one.": "폴더입니다. 안의 파일은 하나씩 들어 있습니다.",
   "This is more than Solum takes at once: {files} files or {size} MB.": "Solum이 한 번에 다룰 수 있는 양을 넘었습니다: 파일 {files}개 또는 {size}MB.",
   "This zip file is damaged.": "이 zip 파일은 손상되었습니다.",
+  "This file is not valid base64: {path}": "이 파일은 올바른 base64가 아닙니다: {path}",
   "This zip file uses something that Solum cannot read, such as a password or more than 4 GB.": "이 zip 파일에는 비밀번호나 4GB가 넘는 크기처럼 Solum이 읽을 수 없는 것이 있습니다.",
   "This path leads out of its folder or cannot be used everywhere: {path}": "이 경로는 폴더 밖으로 나가거나 모든 컴퓨터에서 쓸 수 없습니다: {path}",
   "Give the whole path, from the top of the drive.": "드라이브의 맨 위부터 전체 경로를 입력하세요.",
