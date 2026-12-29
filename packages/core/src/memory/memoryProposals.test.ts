@@ -1,9 +1,10 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { OneDb } from "../db/oneDb.js";
 import type { MemoryLayer, MemorySystemKind, ProvenanceTag } from "../types.js";
+import { lockJob } from "../scheduler/jobLock.js";
 import { SchedulerEngine } from "../scheduler/scheduler.js";
 import { MemoryHub } from "./memoryHub.js";
 
@@ -179,5 +180,53 @@ describe.each(systems)("$kind proposals", ({ kind, prefix }) => {
     expect((await hub.status()).pendingProposals).toBe(0);
     await expect(approve(id)).rejects.toThrow(/No pending proposal/);
     await expect(read("02-ltm/a.md")).rejects.toThrow();
+  });
+
+  /** What another program on the workspace has, such as solum-mcp: modules of its own, so nothing in memory is shared. */
+  const otherProgram = async () => {
+    vi.resetModules();
+    const other = new (await import("./memoryHub.js")).MemoryHub(dir, kind);
+    await other.init();
+    return other;
+  };
+  const proposal = (name: string) => ({
+    path: `${prefix}02-ltm/${name}.md`, layer: "ltm" as const, content: `# ${name}\n`, mode: "replace" as const, baseRevision: "0",
+    authorModel: "agent", provenance: "tool_output" as const, evidenceRefs: [],
+  });
+
+  it("keeps what several programs propose at the same time", async () => {
+    const programs = [hub, await otherProgram(), await otherProgram()];
+    await Promise.all(programs.map(async (program, who) => {
+      for (let i = 0; i < 20; i++) await program.proposeWrite(proposal(`${who}-${i}`));
+    }));
+    expect(new Set((await hub.listProposals()).map(({ path }) => path)).size).toBe(60);
+  });
+
+  it("keeps what the user approves while another program proposes, and can undo it", async () => {
+    const other = await otherProgram(), ids: string[] = [];
+    for (let i = 0; i < 20; i++) ids.push((await hub.proposeWrite(proposal(`mine-${i}`))).id);
+    const revisions: string[] = [];
+    await Promise.all([
+      (async () => { for (const id of ids) revisions.push((await hub.commitWrite(id, "owner", "user_direct")).revisionId); })(),
+      // Each revision is another one by then, which is refused. That is told, and the rest goes on.
+      (async () => {
+        for (let i = 0; i < 20; i++) await other.proposeWrite({ ...proposal(`theirs-${i}`), baseRevision: (await other.status()).currentRevision }).catch(() => {});
+      })(),
+    ]);
+    const known = await hub.listProposals();
+    expect(known.filter(({ id, status }) => ids.includes(id) && status === "committed")).toHaveLength(20);
+    await hub.rollback(revisions.at(-1)!, "owner", "user_direct");
+    await expect(hub.read(`${prefix}02-ltm/mine-19.md`)).rejects.toThrow();
+  });
+
+  it("waits while another program changes the memory", async () => {
+    const unlock = lockJob(db, `memory ${hub.rootDir}`)!;
+    let done = false;
+    const waiting = hub.proposeWrite(proposal("later")).then(() => { done = true; });
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(done).toBe(false);
+    unlock();
+    await waiting;
+    expect((await hub.listProposals()).map(({ path }) => path)).toEqual([`${prefix}02-ltm/later.md`]);
   });
 });
