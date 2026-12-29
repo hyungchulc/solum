@@ -1,5 +1,5 @@
 import type { MemoryAdapter, MemoryExportEntry, MemoryLayer } from "../types.js";
-import { folders, MarkdownAdapter } from "./memoryForest.js";
+import { folders, headingOf, MarkdownAdapter } from "./memoryForest.js";
 
 const start = "<!-- solum:pages -->";
 const end = "<!-- /solum:pages -->";
@@ -32,7 +32,7 @@ export class LlmWikiAdapter extends MarkdownAdapter implements MemoryAdapter {
     for (const path of paths) {
       if (path === "index.md" || path === "log.md") continue;
       const page = await this.load(path);
-      const title = page?.match(/^#[ \t]+(.+)$/m)?.[1].trim() ?? path.slice(0, -3);
+      const title = (page !== null && headingOf(page)) || path.slice(0, -3);
       const href = path.split("/").map(part => encodeURIComponent(part).replaceAll(")", "%29")).join("/");
       links.push("- [" + title.replace(/[\[\]\\]/g, "\\$&") + "](" + href + ")");
     }

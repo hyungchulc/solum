@@ -64,9 +64,9 @@ describe('editing',()=>{
 })
 
 describe('the field',()=>{
-  function Field({start=''}:{start?:string}) {
+  function Field({start='',more=[]}:{start?:string;more?:OneDbRecord[]}) {
     const [value,setValue]=useState(start)
-    return <NotesEditor value={value} change={setValue} records={[record('a',{title:'Plan [A] *b*'}),record('me')]} own="me"/>
+    return <NotesEditor value={value} change={setValue} records={[record('a',{title:'Plan [A] *b*'}),record('me'),...more]} own="me"/>
   }
   const field=()=>screen.getByLabelText('Notes') as HTMLTextAreaElement
   function type(text:string,composing=false) {
@@ -103,6 +103,11 @@ describe('the field',()=>{
     expect(field().value).toBe('# ')
     type('- 가',true); fireEvent.keyDown(field(),{key:'Enter',isComposing:true}); expect(field().value).toBe('- 가')
     fireEvent.compositionEnd(field()); fireEvent.keyDown(field(),{key:'Enter'}); expect(field().value).toBe('- 가\n- ')
+  })
+  it('finds a record to link whose title came from the Finder, where Korean letters are kept in parts',()=>{
+    const title='한글.pdf'.normalize('NFD')
+    render(<Field more={[record('k',{title})]}/>); type('/link'); fireEvent.keyDown(field(),{key:'Enter'})
+    type('/한글'); expect(options()).toEqual([title])
   })
   it('links to a record that can be found by its title',()=>{
     render(<Field/>); type('/link'); fireEvent.keyDown(field(),{key:'Enter'})
