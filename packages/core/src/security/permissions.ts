@@ -595,6 +595,44 @@ export class PermissionStore {
     this.recordAudit({ event: yes ? "granted" : "denied", subject: { kind: "agent", id: agent }, capability: "change_solum", target, ...(yes && { mode: "once" }), decision: yes ? "allow" : "deny", reason: `${yes ? "Allowed" : "Refused"} agent ${agent} ${target} once.`, actor: "user" });
   }
 
+  /**
+   * A brokered connection decision (#521): only the agent, connector, service, action and verdict. The connector
+   * broker builds the draft with `buildConnectionAuditEntry`; nothing here accepts a message body, a token or a secret.
+   */
+  noteConnection(draft: {
+    event: "granted" | "revoked" | "used" | "denied";
+    subject: { kind: "connector"; id: string };
+    target: string;
+    actor: string;
+    decision: "allow" | "deny" | "ask";
+    reason: string;
+    grantId?: string;
+  }): void {
+    if (!draft || typeof draft !== "object") throw new TypeError("A connection audit entry is required.");
+    if (draft.subject?.kind !== "connector") throw new TypeError("A connection audit entry belongs to a connector.");
+    if (!["granted", "revoked", "used", "denied"].includes(draft.event)) throw new TypeError("Unknown connection audit event.");
+    if (!["allow", "deny", "ask"].includes(draft.decision)) throw new TypeError("Unknown connection audit decision.");
+    const subject = checkSubject(draft.subject);
+    const target = cleanText(draft.target, "The target", MAX_TARGET);
+    const actor = cleanText(draft.actor, "The actor", MAX_ACTOR);
+    const reason = cleanText(draft.reason, "The reason", MAX_REASON);
+    this.recordAudit({
+      event: draft.event as PermissionAuditEvent,
+      subject,
+      target,
+      decision: draft.decision as PermissionDecision,
+      reason,
+      actor,
+      ...(draft.grantId !== undefined && { grantId: cleanText(draft.grantId, "The grant id", MAX_ID) }),
+    });
+  }
+
+  /** The connector broker's entries in the permission audit log (#521), newest first. */
+  listConnectionAudit(limit = 100): PermissionAuditEntry[] {
+    const bounded = Number.isFinite(limit) ? Math.min(Math.max(Math.trunc(limit), 1), MAX_AUDIT_LIMIT) : 100;
+    return (this.db.sqlite.prepare("SELECT * FROM permission_audit WHERE subject_kind = 'connector' ORDER BY rowid DESC LIMIT ?").all(bounded) as Row[]).map(auditFromRow);
+  }
+
   /** What the log has said last about each switch of a feature, and since when. Nobody asks this what is allowed. */
   noted(): Map<string, FeaturePermission & { at: string; before: boolean }> {
     return new Map(this.db.sqlite.prepare(`SELECT * FROM permission_audit WHERE rowid IN
