@@ -3,6 +3,7 @@ import { CalendarDays, ChevronLeft, ChevronRight, FileText, Folder, Link2, Penci
 import { type MemoryAdapterStatus, type MemoryPage, type MemoryPageList } from '../api'
 import { useApi } from '../workspace'
 import { useI18n, type MessageKey } from '../i18n'
+import { pressed } from '../shortcuts'
 import { CopyButton, Markdown } from './Markdown'
 import { layers } from './memoryLayers'
 import { dayKey, errorMessage, shortDate } from './ui'
@@ -261,8 +262,8 @@ export function MemoryPages({workspace,memory,requested,refresh}:{workspace:stri
             : <textarea className="field memory-editor" autoFocus spellCheck={false} readOnly={saving} aria-label={t('Markdown source of {path}',{path:draft.path})} value={draft.text}
                 onChange={event=>setDraft({...draft,text:event.target.value})} onKeyDown={event=>{
                   if (composes(event)) return
-                  if ((event.metaKey||event.ctrlKey)&&!event.altKey&&!event.shiftKey&&event.key.toLowerCase()==='s') {event.preventDefault();saveDraft()}
-                  if (event.key==='Escape') {event.preventDefault();stop()}
+                  if (pressed(event,'savePage')) {event.preventDefault();saveDraft()}
+                  if (pressed(event,'stopEditing')) {event.preventDefault();stop()}
                 }}/>
             : page ? <article><Markdown text={page.content} pages={{links:page.links,open}}/></article>
             : shown.missing ? <><p>{t('{path} does not exist yet.',{path:shown.path})}</p>

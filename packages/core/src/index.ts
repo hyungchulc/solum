@@ -71,5 +71,6 @@ export * from "./transfer/exportAll.js";
 export * from "./removal/places.js";
 
 export * from "./doctorReport.js";
+export * from "./problemReport.js";
 export * from "./memory/links.js";
 export * from "./memory/pages.js";
