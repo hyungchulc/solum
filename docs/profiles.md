@@ -20,10 +20,9 @@ later slices of #187; today nothing in the app reads a profile yet.
 - `memory`: `activeSystem` (`memory-forest`, `llm-wiki` or `custom:<id>`) and `retrievalMode`.
 - `memoryScope`: `{ "kind": "workspace" }`, `{ "kind": "folder", "folder": "…" }` or
   `{ "kind": "plugin", "pluginId": "…" }` — replaced as a whole when set.
-- `harness`: System Harness rules by scope (for example `global`, `task:coding`). Each scope is replaced on its own;
-  rules text follows the harness limit (20 000 characters). A scope name must be one safe key (`A–Z`, `a–z`, `0–9`,
-  `. _ : / -`, starting with a letter or digit, at most 100 characters) and never `__proto__`, `constructor` or
-  `prototype`.
+- `harness`: System Harness rules by scope. Each scope is replaced on its own; rules text follows the harness limit
+  (20 000 characters). A scope must be one that Solum actually uses (`global`, `task:<category>`, a provider id, or
+  `ollama/<model>`); anything else, including `__proto__`, `constructor`, `prototype`, is refused.
 - `privacy`: `gateStrictness` (`strict` / `standard`), `keepSentText`, `flagSuspiciousDirectives`.
 
 Unknown keys, wrong types, control characters and out-of-range values are refused (`validateProfileOverrides`). A
@@ -51,15 +50,21 @@ and binding all run in one database transaction, so a refused delete leaves its 
 `bindFolder(folder, profileId)` binds a folder to a profile, `unbindFolder(folder)` removes the binding, and
 `profileForFolder(folder)` returns the profile of the longest bound folder that covers the path — a sibling with the
 same text prefix (`/Users/amy/work` vs `/Users/amy/workforce`) does not match — or `default` when none does.
-Folders are canonical absolute paths only: forward slashes, no trailing slash, no empty segment, no `.` or `..`
-segment, no wildcard, no control characters; a Windows drive path is compared without case. A relative path or a UNC
-path is refused rather than guessed. Deleting a profile removes its bindings in the same transaction.
+Folders are canonical absolute paths only: forward slashes, no trailing slash (a drive root is kept as `C:/` and
+normalising it again is a no-op), no empty segment, no `.` or `..` segment, no wildcard. Leading/trailing whitespace
+is refused rather than trimmed, and a POSIX path containing a backslash is refused as ambiguous (a backslash is only
+a separator in a Windows drive path). A Windows path also refuses a colon segment (alternate data stream), a segment
+ending in a dot or space, and reserved device names (`CON`, `NUL`, `COM1`, …). A relative path or a UNC path is
+refused rather than guessed. Deleting a profile removes its bindings in the same transaction. The executor that
+later applies a profile to a folder must resolve symlinks/reparse points and re-check the folder identity at the
+moment it acts (this store validates the path spelling only).
 
 ## Export and import
 
 `exportProfile(id)` writes a JSON file (`format: "solum-project-profile"`, `version: 1`) with the profile's name and
 its **effective** overrides (own overrides over its parents), so a team can share one. `importProfile(json)` checks the
-strict envelope (only `format`, `version`, `name`, `overrides`; at most 1 MB; overrides validated) and by default
+strict envelope (only `format`, `version`, `name`, `overrides`; at most 5 MB, which holds the largest valid profile —
+100 harness scopes × 20 000 characters; overrides validated) and by default
 creates a **portable snapshot**: an independent profile that carries exactly the exported effective values and does
 not inherit this workspace's default profile, so the destination default's broader model, memory or privacy settings
 are never picked up silently. Pass `{ inheritDefault: true }` to make it a child of this workspace's default instead.

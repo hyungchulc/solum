@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
 import type { OneDb } from "../db/oneDb.js";
 import type { GateStrictness, MemorySystemKind, ModelRoutingMode, ReasoningEffort, SettingsPatch, TaskCategory } from "../types.js";
-import { MAX_RULES_LENGTH } from "../models/harness.js";
+import { MAX_RULES_LENGTH, EVERY_MODEL, TASK_SCOPES } from "../models/harness.js";
+import { canAsk } from "../models/providers.js";
 
 // Project profiles — core model (#187).
 //
@@ -25,8 +26,13 @@ const RETRIEVAL_MODES = ["hybrid", "keyword", "vector", "hierarchy"] as const;
 const GATE_STRICTNESS: readonly GateStrictness[] = ["strict", "standard"];
 /** A harness scope is one safe word-like key: no leading punctuation, no whitespace, no prototype names. */
 const HARNESS_SCOPE = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,99}$/;
-const RESERVED_KEYS = new Set(["__proto__", "constructor", "prototype"]);
-const MAX_IMPORT_CHARS = 1_000_000;
+const MAX_IMPORT_CHARS = 5_000_000;
+const WINDOWS_RESERVED = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\..*)?$/i;
+
+/** A harness scope Solum actually uses: global, a task:<category> scope, a provider id or ollama:<model>. */
+function isHarnessScope(scope: string): boolean {
+  return scope === EVERY_MODEL || TASK_SCOPES.includes(scope) || canAsk(scope);
+}
 const EXPORT_KEYS = ["format", "version", "name", "overrides"] as const;
 
 export type MemoryScope =
@@ -152,28 +158,40 @@ function cleanEnum<T extends string>(value: unknown, allowed: readonly T[], fiel
 }
 
 /**
- * Canonical absolute folder path: forward slashes, no trailing slash, no empty segment, no `.` or `..` segment and no
- * wildcard; a Windows drive path is compared without case. A relative path or a UNC path is refused as ambiguous.
+ * Canonical absolute folder path: forward slashes, no trailing slash (a drive root is kept as `C:/` and normalising it
+ * again is a no-op), no empty segment, no `.` or `..` segment and no wildcard. Leading/trailing whitespace is refused
+ * rather than trimmed; a POSIX path containing a backslash is refused as ambiguous (a backslash is only a separator in
+ * a Windows drive path); a Windows path refuses a colon segment (alternate data stream), a segment ending in a dot or
+ * space, and reserved device names (CON, NUL, COM1, …). A drive path is compared without case.
  */
-export function normalizeProfileFolder(value: string): string {
+export function normalizeProfileFolder(value: unknown): string {
   if (typeof value !== "string") throw new TypeError("The folder must be text.");
+  if (!value) throw new TypeError("The folder must not be empty.");
+  if (value.length > 1000) throw new TypeError("The folder must be at most 1000 characters.");
+  if (value !== value.trim()) throw new TypeError("The folder must not start or end with whitespace.");
   if (/[\x00-\x1f\x7f]/.test(value)) throw new TypeError("The folder must not contain control characters.");
   if (value.includes("*") || value.includes("?")) throw new TypeError("The folder must not contain wildcards.");
-  const trimmed = value.trim();
-  if (!trimmed) throw new TypeError("The folder must not be empty.");
-  let path = trimmed.replace(/\\/g, "/");
-  if (path.includes("//")) throw new TypeError("The folder must not contain an empty path segment.");
-  const windows = /^[A-Za-z]:/.test(path);
+  const windows = /^[A-Za-z]:/.test(value);
+  let path: string;
   if (windows) {
-    path = path.toLowerCase();
-    if (!/^[a-z]:\//.test(path)) throw new TypeError("The folder must be a drive path such as C:/folder.");
-  } else if (!path.startsWith("/")) {
-    throw new TypeError("The folder must be an absolute path.");
+    if (!/^[A-Za-z]:[\\/]/.test(value)) throw new TypeError("The folder must be a drive path such as C:/folder.");
+    path = value.toLowerCase().replace(/\\/g, "/");
+  } else {
+    if (value.includes("\\")) throw new TypeError("The folder must not contain backslashes; write a POSIX path with /.");
+    if (!value.startsWith("/")) throw new TypeError("The folder must be an absolute path.");
+    path = value;
   }
-  if (path.length > 1 && path.endsWith("/") && !/^[a-z]:\/$/.test(path) && path !== "/") path = path.replace(/\/+$/, "");
-  if (/^[a-z]:\/$/.test(path)) path = path.slice(0, 2);
-  if (path.split("/").some((segment) => segment === "." || segment === "..")) {
-    throw new TypeError("The folder must not contain . or .. segments.");
+  if (path.includes("//")) throw new TypeError("The folder must not contain an empty path segment.");
+  // A drive root (`c:/`) and the POSIX root (`/`) keep their trailing slash so normalizing them again is a no-op.
+  if (path.length > 1 && path.endsWith("/") && !/^[a-z]:\/$/.test(path)) path = path.replace(/\/+$/, "");
+  const body = windows ? path.slice(2) : path;
+  for (const segment of body.split("/")) {
+    if (segment === "." || segment === "..") throw new TypeError("The folder must not contain . or .. segments.");
+    if (windows && segment) {
+      if (segment.includes(":")) throw new TypeError("The folder must not contain a colon segment.");
+      if (segment.endsWith(".") || segment.endsWith(" ")) throw new TypeError("The folder must not have a segment ending in a dot or space.");
+      if (WINDOWS_RESERVED.test(segment)) throw new TypeError("The folder must not use a reserved device name.");
+    }
   }
   return path;
 }
@@ -190,7 +208,7 @@ function cleanMemoryScope(value: unknown): MemoryScope {
   if (record.kind === "workspace") { onlyKeys(record, ["kind"], "memoryScope setting"); return { kind: "workspace" }; }
   if (record.kind === "folder") {
     onlyKeys(record, ["kind", "folder"], "memoryScope setting");
-    return { kind: "folder", folder: normalizeProfileFolder(cleanText(record.folder, "The memory folder", 1000)) };
+    return { kind: "folder", folder: normalizeProfileFolder(record.folder) };
   }
   if (record.kind === "plugin") {
     onlyKeys(record, ["kind", "pluginId"], "memoryScope setting");
@@ -257,6 +275,7 @@ export function validateProfileOverrides(input: unknown): ProfileOverrides {
 
   if (record.memoryScope !== undefined) out.memoryScope = cleanMemoryScope(record.memoryScope);
 
+
   if (record.harness !== undefined) {
     if (!record.harness || typeof record.harness !== "object" || Array.isArray(record.harness)) throw new TypeError("harness must be an object of scope to rules text.");
     const entries = Object.entries(record.harness as Record<string, unknown>);
@@ -264,8 +283,8 @@ export function validateProfileOverrides(input: unknown): ProfileOverrides {
     const harness: Record<string, string> = {};
     for (const [scope, text] of entries) {
       const name = cleanText(scope, "A harness scope", 100);
-      if (!HARNESS_SCOPE.test(name) || RESERVED_KEYS.has(name.toLowerCase())) {
-        throw new TypeError(`harness scope "${name}" is not a safe scope name.`);
+      if (!HARNESS_SCOPE.test(name) || !isHarnessScope(name)) {
+        throw new TypeError(`harness scope "${name}" is not a harness scope (use global, task:<category>, a provider id or ollama:<model>).`);
       }
       if (typeof text !== "string") throw new TypeError(`harness.${name} must be text.`);
       if (text.length > MAX_RULES_LENGTH) throw new TypeError(`harness.${name} must be at most ${MAX_RULES_LENGTH} characters.`);
@@ -471,7 +490,7 @@ export class ProjectProfileStore {
 
   /** Binds a folder to a profile. The longest bound folder covering a path wins. */
   bindFolder(folder: string, profileId: string): FolderBinding {
-    const normalized = normalizeProfileFolder(cleanText(folder, "The folder", 1000));
+    const normalized = normalizeProfileFolder(folder);
     const cleanProfileId = cleanText(profileId, "The profile id");
     return this.db.transaction(() => {
       this.requireProfile(cleanProfileId);
@@ -486,7 +505,6 @@ export class ProjectProfileStore {
   unbindFolder(folder: string): boolean {
     return Number(this.db.sqlite.prepare("DELETE FROM project_profile_folders WHERE folder = ?").run(normalizeProfileFolder(folder)).changes) > 0;
   }
-
   /** Every folder binding, longest folder first. */
   bindings(): FolderBinding[] {
     return (this.db.sqlite.prepare("SELECT folder, profile_id, created_at FROM project_profile_folders ORDER BY length(folder) DESC, folder")
@@ -495,7 +513,7 @@ export class ProjectProfileStore {
 
   /** The profile a path belongs to: the longest bound folder that covers it, or the default profile. */
   profileForFolder(folder: string): string {
-    const normalized = normalizeProfileFolder(cleanText(folder, "The folder", 1000));
+    const normalized = normalizeProfileFolder(folder);
     for (const binding of this.bindings()) {
       const prefix = binding.folder.endsWith("/") ? binding.folder : binding.folder + "/";
       if (normalized === binding.folder || normalized.startsWith(prefix)) return binding.profileId;
@@ -518,7 +536,7 @@ export class ProjectProfileStore {
    */
   importProfile(json: string, options: { name?: string; inheritDefault?: boolean } = {}): ProjectProfile {
     if (typeof json !== "string") throw new TypeError("The profile file must be text.");
-    if (json.length > MAX_IMPORT_CHARS) throw new TypeError("The profile file is larger than 1 MB.");
+    if (json.length > MAX_IMPORT_CHARS) throw new TypeError("The profile file is larger than 5 MB.");
     let parsed: unknown;
     try { parsed = JSON.parse(json); } catch { throw new TypeError("The profile file is not valid JSON."); }
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new TypeError("The profile file must be a JSON object.");

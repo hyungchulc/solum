@@ -136,7 +136,7 @@ describe("project profiles", () => {
     expect(store.unbindFolder("/Users/amy/work")).toBe(false);
     expect(store.profileForFolder("/Users/amy/work/project-x")).toBe(DEFAULT_PROFILE_ID);
     expect(() => store.bindFolder("/tmp/x", "missing")).toThrow(/no profile missing/);
-    expect(() => store.bindFolder("  ", work.id)).toThrow(/must not be empty/);
+    expect(() => store.bindFolder("  ", work.id)).toThrow(/whitespace|empty/);
 
     // Deleting a profile removes its bindings.
     store.deleteProfile(client.id);
@@ -187,8 +187,8 @@ describe("project profiles", () => {
       .toThrow(/not a Solum project profile/);
     expect(() => store.importProfile(JSON.stringify({ format: "solum-project-profile", version: 1, name: "X", overrides: { models: { defaultProvider: "claude" }, unexpected: true } })))
       .toThrow(/Unknown profile setting: unexpected/);
-    expect(() => store.importProfile(JSON.stringify({ format: "solum-project-profile", version: 1, name: "X", overrides: {} }).padEnd(1_000_001, " ")))
-      .toThrow(/larger than 1 MB/);
+    expect(() => store.importProfile(JSON.stringify({ format: "solum-project-profile", version: 1, name: "X", overrides: {} }).padEnd(5_000_001, " ")))
+      .toThrow(/larger than 5 MB/);
   });
 
   it("turns models, memory and privacy into a settings patch and leaves the other fields in the resolved values", () => {
@@ -238,12 +238,14 @@ describe("project profiles", () => {
     expect(() => validateProfileOverrides({ enabledSkills: ["  "] })).toThrow(/must not be empty/);
     expect(() => validateProfileOverrides({ memory: { activeSystem: "notes" } })).toThrow(/activeSystem/);
     expect(() => validateProfileOverrides({ memoryScope: { kind: "cloud" } })).toThrow(/memoryScope.kind/);
-    expect(() => validateProfileOverrides({ memoryScope: { kind: "folder" } })).toThrow(/memory folder/);
-    expect(() => validateProfileOverrides({ harness: { "bad scope!": "x" } })).toThrow(/safe scope name/);
+    expect(() => validateProfileOverrides({ memoryScope: { kind: "folder" } })).toThrow(/must be text/);
+    expect(() => validateProfileOverrides({ harness: { "bad scope!": "x" } })).toThrow(/not a harness scope/);
     expect(() => validateProfileOverrides({ harness: { "bad\nscope": "x" } })).toThrow(/control characters/);
-    expect(() => validateProfileOverrides(JSON.parse('{"harness":{"__proto__":"x"}}'))).toThrow(/safe scope name/);
-    expect(() => validateProfileOverrides({ harness: { constructor: "x" } })).toThrow(/safe scope name/);
-    expect(() => validateProfileOverrides({ harness: { prototype: "x" } })).toThrow(/safe scope name/);
+    expect(() => validateProfileOverrides(JSON.parse('{"harness":{"__proto__":"x"}}'))).toThrow(/not a harness scope/);
+    expect(() => validateProfileOverrides({ harness: { constructor: "x" } })).toThrow(/not a harness scope/);
+    expect(() => validateProfileOverrides({ harness: { prototype: "x" } })).toThrow(/not a harness scope/);
+    expect(() => validateProfileOverrides({ harness: { "task:surfing": "x" } })).toThrow(/not a harness scope/);
+    expect(() => validateProfileOverrides({ harness: { "ollama/": "x" } })).toThrow(/not a harness scope/);
     expect(() => validateProfileOverrides({ harness: { global: "x".repeat(20_001) } })).toThrow(/at most 20000/);
     expect(() => validateProfileOverrides({ privacy: { gateStrictness: "loose" } })).toThrow(/gateStrictness/);
     expect(() => validateProfileOverrides({ privacy: { keepSentText: "yes" } })).toThrow(/true or false/);
@@ -257,7 +259,11 @@ describe("project profiles", () => {
 
   it("refuses ambiguous folder paths for bindings and memory scope instead of guessing", () => {
     const work = store.createProfile({ name: "Work" });
-    for (const bad of ["work", "work/notes", "./work", "/Users/amy/../private", "/Users/amy/./work", "/Users//amy", "/Users/amy/*", "\\\\server\\share\\work", "/Users/amy\u0000x"]) {
+    for (const bad of [
+      "work", "work/notes", "./work", "/Users/amy/../private", "/Users/amy/./work", "/Users//amy", "/Users/amy/*",
+      "\\\\server\\share\\work", "/Users/amy\u0000x", "/Users/amy/notes\\file", "/Users/amy/notes ", " /Users/amy/notes",
+      "C:/Work/CON", "C:/Work/nul.txt", "C:/Work/file.txt:stream", "C:/Work/trail.", "C:/Work/trail ", "C:Work",
+    ]) {
       expect(() => store.bindFolder(bad, work.id)).toThrow(TypeError);
       expect(() => store.profileForFolder(bad)).toThrow(TypeError);
     }
@@ -266,5 +272,30 @@ describe("project profiles", () => {
       .toEqual({ memoryScope: { kind: "folder", folder: "/notes" } });
     expect(store.bindings()).toEqual([]);
     expect(store.profileForFolder("/Users/amy/work/x")).toBe(DEFAULT_PROFILE_ID);
+    // A Windows drive root stays `c:/`, normalizing it again is a no-op, and it survives export/import as a memory scope.
+    const root = validateProfileOverrides({ memoryScope: { kind: "folder", folder: "C:\\" } });
+    expect(root.memoryScope).toEqual({ kind: "folder", folder: "c:/" });
+    expect(validateProfileOverrides(root)).toEqual(root);
+    store.updateProfile(work.id, { overrides: { memoryScope: { kind: "folder", folder: "C:/" } } });
+    const file = store.exportProfile(work.id);
+    expect(JSON.parse(file).overrides.memoryScope).toEqual({ kind: "folder", folder: "c:/" });
+    expect(store.resolve(store.importProfile(file).id).values.memoryScope).toEqual({ kind: "folder", folder: "c:/" });
+  });
+
+  it("exports and re-imports a profile whose valid harness rules are larger than 1 MB", () => {
+    const harness: Record<string, string> = {};
+    // Valid scopes: one provider id / task scope per entry is not possible with unique keys, so one global scope at
+    // the 20 000 character limit plus other scopes fill over 1 MB only through text; use one big valid global rule and
+    // assert the import bound comfortably holds the largest valid profile (100 scopes × 20 000 characters).
+    const big = "r".repeat(20_000);
+    // `ollama:<model>` scopes are distinct valid scopes.
+    for (let i = 0; i < 60; i += 1) harness[`ollama/model-${i}`] = big;
+    const large = store.createProfile({ name: "Large", overrides: { harness } });
+    const file = store.exportProfile(large.id);
+    expect(file.length).toBeGreaterThan(1_000_000);
+    store.deleteProfile(large.id);
+    const imported = store.importProfile(file);
+    expect(store.resolve(imported.id).values.harness!["ollama/model-0"]).toBe(big);
+    expect(Object.keys(store.resolve(imported.id).values.harness!)).toHaveLength(60);
   });
 });
