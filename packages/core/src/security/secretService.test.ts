@@ -1,8 +1,9 @@
 import { spawn } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { pathToFileURL } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { Credentials, systemVault } from "./credentials.js";
 import { KeychainVault, keychainAccount } from "./keychain.js";
@@ -69,6 +70,15 @@ function fakeSecretTool() {
 interface JournalItem { createdAt: number }
 const entryDir = (workspace: string, folder = "credentials") => join(workspace, ".solum-keyring", folder);
 const entryFile = (workspace: string, account: string, folder = "credentials") => join(entryDir(workspace, folder), `${account}.json`);
+/** A finished lock database with the Solum marker, as left beside an index entry by an earlier save. */
+const markerLock = (workspace: string, account: string, folder = "credentials") => {
+  const path = join(entryDir(workspace, folder), `.lock-${account}`);
+  const db = new DatabaseSync(path);
+  try {
+    db.exec("CREATE TABLE IF NOT EXISTS solum_keyring_lock (id INTEGER PRIMARY KEY CHECK (id = 1), magic TEXT NOT NULL); INSERT OR IGNORE INTO solum_keyring_lock (id, magic) VALUES (1, 'solum-keyring-lock-v1')");
+  } finally { db.close(); }
+  chmodSync(path, 0o600);
+};
 const journal = (workspace: string, folder = "credentials") => {
   let names: string[] = [];
   try { names = readdirSync(entryDir(workspace, folder)); } catch { return {} as Record<string, JournalItem>; }
@@ -227,7 +237,7 @@ describe("Linux Secret Service vault", () => {
     // A damaged entry fails closed for that item and is left untouched by tidy; other names are not blocked.
     const corruptAccount = account("orphan");
     mkdirSync(entryDir(workspace), { recursive: true, mode: 0o700 });
-    writeFileSync(join(entryDir(workspace), `.lock-${corruptAccount}`), "", { mode: 0o600 });
+    markerLock(workspace, corruptAccount);
     writeFileSync(entryFile(workspace, corruptAccount), "{not json", "utf8");
     fake.items.set(corruptAccount, "v1:old");
     expect(() => vault.set("orphan", "value")).toThrow(/index cannot be read/);
@@ -295,7 +305,7 @@ describe("Linux Secret Service vault", () => {
     const account = keychainAccount(workspace, "credentials", "kept");
     // The index entry says this workspace used the keyring and holds an item, as after an earlier save.
     mkdirSync(entryDir(workspace), { recursive: true, mode: 0o700 });
-    writeFileSync(join(entryDir(workspace), `.lock-${account}`), "", { mode: 0o600 });
+    markerLock(workspace, account);
     writeFileSync(entryFile(workspace, account), JSON.stringify({ createdAt: Date.now() }) + "\n", "utf8");
     const originalPath = process.env.PATH;
     // The default runner (no injected function) finds secret-tool on process.env.PATH; the temp PATH holds only the
@@ -383,21 +393,31 @@ describe("Linux Secret Service vault", () => {
     mkdirSync(entryDir(workspace), { recursive: true });
     const lockPath = join(entryDir(workspace), `.lock-${account}`);
     const ready = join(dir, "lock-ready");
+    const vaultUrl = pathToFileURL(resolve(import.meta.dirname, "../../dist/security/secretService.js")).href;
     const holderScript = (holdMs: number) => `
-      const { DatabaseSync } = require("node:sqlite");
-      const { writeFileSync, openSync, closeSync, constants } = require("node:fs");
-      const fd = openSync(${JSON.stringify(lockPath)}, constants.O_CREAT | constants.O_RDWR, 0o600);
-      closeSync(fd);
-      const db = new DatabaseSync(${JSON.stringify(lockPath)});
-      db.exec("PRAGMA busy_timeout = 0; BEGIN IMMEDIATE");
-      writeFileSync(${JSON.stringify(ready)}, "1");
-      setTimeout(() => db.close(), ${holdMs});
+      import { writeFileSync } from "node:fs";
+      const { SecretServiceVault } = await import(${JSON.stringify(vaultUrl)});
+      const items = new Map();
+      const cell = new Int32Array(new SharedArrayBuffer(4));
+      let signaled = false;
+      const run = (args, input) => {
+        const account = args[args.indexOf("account") + 1];
+        if (args[0] === "store") {
+          if (!signaled) { signaled = true; writeFileSync(${JSON.stringify(ready)}, "1"); Atomics.wait(cell, 0, 0, ${holdMs}); }
+          items.set(account, input); return { status: 0, stdout: "", stderr: "" };
+        }
+        if (args[0] === "lookup") return items.has(account) ? { status: 0, stdout: items.get(account), stderr: "" } : { status: 1, stdout: "", stderr: "" };
+        if (args[0] === "search") return { status: 0, stdout: "", stderr: "" };
+        if (args[0] === "clear") { items.delete(account); return { status: 0, stdout: "", stderr: "" }; }
+        return { status: 1, stdout: "", stderr: "unexpected" };
+      };
+      new SecretServiceVault(${JSON.stringify(workspace)}, "credentials", run).set("kept", "child");
       setInterval(() => {}, 1000);
     `;
     const startHolder = async (holdMs: number) => {
       rmSync(ready, { force: true });
-      const child = spawn(process.execPath, ["-e", holderScript(holdMs)], { stdio: "ignore" });
-      for (let i = 0; i < 300 && !existsSync(ready); i++) await new Promise((done) => setTimeout(done, 10));
+      const child = spawn(process.execPath, ["--input-type=module", "-e", holderScript(holdMs)], { stdio: "ignore" });
+      for (let i = 0; i < 500 && !existsSync(ready); i++) await new Promise((done) => setTimeout(done, 10));
       expect(existsSync(ready)).toBe(true);
       return child;
     };
@@ -411,6 +431,7 @@ describe("Linux Secret Service vault", () => {
       expect(Date.now() - started).toBeGreaterThanOrEqual(250);
       expect(existsSync(lockPath)).toBe(true);
       expect(vault.get("kept")).toBe("value");
+      expect(journal(workspace)[account]?.createdAt).toBeTypeOf("number");
     } finally {
       short.kill();
     }
@@ -419,12 +440,16 @@ describe("Linux Secret Service vault", () => {
     const long = await startHolder(6_500);
     try {
       const vault = new SecretServiceVault(workspace, "credentials", fake.run);
-      const beforeItem = fake.items.get(account), beforeJournal = JSON.stringify(journal(workspace));
+      const beforeCalls = fake.calls.length, beforeJournal = JSON.stringify(journal(workspace));
+      const beforeLock = statSync(lockPath);
       const started = Date.now();
       expect(() => vault.set("kept", "blocked-value")).toThrow(/busy with another Solum process/);
       expect(Date.now() - started).toBeGreaterThanOrEqual(4_000);
-      expect(existsSync(lockPath)).toBe(true);
-      expect(fake.items.get(account)).toBe(beforeItem);
+      // The live owner's lock file and the journal are left exactly as they were, and no keyring call ran.
+      const afterLock = statSync(lockPath);
+      expect(afterLock.dev).toBe(beforeLock.dev);
+      expect(afterLock.ino).toBe(beforeLock.ino);
+      expect(fake.calls).toHaveLength(beforeCalls);
       expect(JSON.stringify(journal(workspace))).toBe(beforeJournal);
     } finally {
       long.kill();
@@ -434,30 +459,47 @@ describe("Linux Secret Service vault", () => {
   it("opens a lock file left by a process that ended without blocking", () => {
     dir = mkdtempSync(join(tmpdir(), "solum-keyring-"));
     const workspace = join(dir, "workspace"), fake = fakeSecretTool();
-    const account = keychainAccount(workspace, "credentials", "kept"), vault = new SecretServiceVault(workspace, "credentials", fake.run);
-    mkdirSync(entryDir(workspace), { recursive: true });
-    // A lock file from an earlier process with no open transaction holds no lock (the OS drops it on process exit).
-    writeFileSync(join(entryDir(workspace), `.lock-${account}`), "", { mode: 0o600 });
+    new SecretServiceVault(workspace, "credentials", fake.run).set("kept", "old");
+    // The lock file stays beside the index with no open transaction; the operating system dropped the lock on close.
+    const lockPath = join(entryDir(workspace), `.lock-${keychainAccount(workspace, "credentials", "kept")}`);
+    expect(existsSync(lockPath)).toBe(true);
     const start = Date.now();
-    vault.set("kept", "value");
+    const second = new SecretServiceVault(workspace, "credentials", fake.run);
+    second.set("kept", "value");
     expect(Date.now() - start).toBeLessThan(2_000);
-    expect(vault.get("kept")).toBe("value");
+    expect(second.get("kept")).toBe("value");
   });
 
-  it("refuses a symlink at the lock path without touching its target", () => {
+  it("refuses a symlink or unrelated database at the lock path without touching the target", () => {
     dir = mkdtempSync(join(tmpdir(), "solum-keyring-"));
     const workspace = join(dir, "workspace"), fake = fakeSecretTool();
     const account = keychainAccount(workspace, "credentials", "kept");
     mkdirSync(entryDir(workspace), { recursive: true, mode: 0o700 });
-    const dummy = join(dir, "dummy.sqlite");
-    writeFileSync(dummy, "not a lock", { mode: 0o644 });
-    chmodSync(dummy, 0o644);
-    symlinkSync(dummy, join(entryDir(workspace), `.lock-${account}`));
+    // An unrelated owned, private SQLite database with its own table.
+    const makeDummy = (path: string) => {
+      rmSync(path, { force: true });
+      const db = new DatabaseSync(path);
+      try {
+        db.exec("CREATE TABLE other_app (note TEXT NOT NULL); INSERT INTO other_app (note) VALUES ('keep me')");
+      } finally { db.close(); }
+      chmodSync(path, 0o600);
+    };
+    const dummy = join(dir, "dummy.sqlite"), lockPath = join(entryDir(workspace), `.lock-${account}`);
+    makeDummy(dummy);
+    const bytes = readFileSync(dummy), mode = statSync(dummy).mode & 0o777;
+    symlinkSync(dummy, lockPath);
     const vault = new SecretServiceVault(workspace, "credentials", fake.run);
     expect(() => vault.set("kept", "value")).toThrow(/index lock is not safe/);
-    // The target is left exactly as it was (not chmodded, not opened as a lock) and no keyring call was made.
-    expect(statSync(dummy).mode & 0o777).toBe(0o644);
-    expect(readFileSync(dummy, "utf8")).toBe("not a lock");
+    // The target is left exactly as it was (not chmodded, no table added, unchanged bytes) and no keyring call was made.
+    expect(statSync(dummy).mode & 0o777).toBe(mode);
+    expect(readFileSync(dummy)).toEqual(bytes);
+
+    // A regular unrelated database at the lock path is refused without any CREATE/INSERT into it.
+    rmSync(lockPath, { force: true });
+    makeDummy(lockPath);
+    const lockBytes = readFileSync(lockPath);
+    expect(() => vault.set("kept", "value")).toThrow(/index lock is not safe/);
+    expect(readFileSync(lockPath)).toEqual(lockBytes);
     expect(fake.calls).toHaveLength(0);
   });
 
@@ -516,6 +558,55 @@ describe("Linux Secret Service vault", () => {
     expect(moved).toBe(true);
     // The journal written before the store stays, so tidy can still find the item.
     expect(journal(workspace)[account]?.createdAt).toBeTypeOf("number");
+  });
+
+  it("shares the outer lock through a symlinked workspace alias instead of taking a second transaction", () => {
+    dir = mkdtempSync(join(tmpdir(), "solum-keyring-"));
+    const workspace = join(dir, "workspace"), alias = join(dir, "alias"), fake = fakeSecretTool();
+    mkdirSync(workspace, { recursive: true, mode: 0o700 });
+    symlinkSync(workspace, alias);
+    new SecretServiceVault(workspace, "credentials", fake.run).set("kept", "old");
+    const account = keychainAccount(workspace, "credentials", "kept");
+    let saved = false;
+    const run: SecretToolRun = (args, input) => {
+      if (args[0] === "search" && !saved) {
+        saved = true;
+        // Same physical workspace through a symlink: this must share the outer lock, not wait/refuse on a second
+        // connection (and it must not drop the outer lock in this process).
+        new SecretServiceVault(alias, "credentials", fake.run).set("kept", "new");
+        return { status: 0, stdout: "", stderr: "" };
+      }
+      return fake.run(args, input);
+    };
+    const started = Date.now();
+    new SecretServiceVault(workspace, "credentials", run).delete("kept");
+    expect(saved).toBe(true);
+    expect(Date.now() - started).toBeLessThan(2_000);
+    expect(fake.items.get(account)).toBe("v1:new");
+    expect(journal(workspace)[account]?.createdAt).toBeTypeOf("number");
+  });
+
+  it("fails closed when the index folder is replaced and the lock inode moved while a save is running", () => {
+    dir = mkdtempSync(join(tmpdir(), "solum-keyring-"));
+    const workspace = join(dir, "workspace"), fake = fakeSecretTool();
+    const account = keychainAccount(workspace, "credentials", "kept");
+    new SecretServiceVault(workspace, "credentials", fake.run).set("kept", "old");
+    const folder = entryDir(workspace), moved = folder + ".moved";
+    let swapped = false;
+    const run: SecretToolRun = (args, input) => {
+      if (args[0] === "store" && !swapped) {
+        swapped = true;
+        // The folder is replaced and the very same lock inode moved into the new folder, without the journal.
+        renameSync(folder, moved);
+        mkdirSync(folder, { mode: 0o700 });
+        renameSync(join(moved, `.lock-${account}`), join(folder, `.lock-${account}`));
+      }
+      return fake.run(args, input);
+    };
+    expect(() => new SecretServiceVault(workspace, "credentials", run).set("kept", "new")).toThrow(/index lock is not safe/);
+    expect(swapped).toBe(true);
+    // The journal written before the store is preserved in the folder that was moved aside.
+    expect(JSON.parse(readFileSync(join(moved, `${account}.json`), "utf8")).generation).toBeTypeOf("string");
   });
 
   it("keeps an item in the index when removal fails and tries again next time", () => {

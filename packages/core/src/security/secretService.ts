@@ -1,7 +1,8 @@
 import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { accessSync, chmodSync, closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { delimiter, join } from "node:path";
+import { accessSync, chmodSync, closeSync, constants, existsSync, linkSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { delimiter, dirname, join } from "node:path";
+import type { Stats } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { keychainAccount, type SecretVault } from "./keychain.js";
 
@@ -127,17 +128,32 @@ const lockError = () => new Error("The keyring index lock is not safe to use.");
 const uidNow = () => (typeof process.getuid === "function" ? process.getuid() : undefined);
 
 /** The index and lock files must be the user's own, real, and private: no symlink and nobody else can write. */
-function checkPrivateDirectory(path: string, missingOk: boolean): boolean {
-  let info: ReturnType<typeof lstatSync>;
+function checkPrivateDirectory(path: string, missingOk: boolean): Stats | undefined {
+  let info: Stats;
   try {
     info = lstatSync(path);
   } catch (error) {
-    if (missingOk && (error as NodeJS.ErrnoException).code === "ENOENT") return false;
+    if (missingOk && (error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
     throw indexError();
   }
   const uid = uidNow();
   if (!info.isDirectory() || info.isSymbolicLink() || (info.mode & 0o022) !== 0 || (uid !== undefined && info.uid !== uid)) throw indexError();
-  return true;
+  return info;
+}
+
+/** A publication hard link left by a crash between link() and unlink() of our own temp file; removes only that inode. */
+function removePublicationLink(lockPath: string, account: string, dev: number, ino: number) {
+  const directory = dirname(lockPath);
+  let names: string[];
+  try { names = readdirSync(directory); } catch { return; }
+  const prefix = `.lock-${account}.`;
+  for (const name of names) {
+    if (!name.startsWith(prefix) || !name.endsWith(".new")) continue;
+    try {
+      const info = lstatSync(join(directory, name));
+      if (info.isFile() && !info.isSymbolicLink() && info.dev === dev && info.ino === ino) rmSync(join(directory, name), { force: true });
+    } catch { /* Gone or not ours. */ }
+  }
 }
 
 const safeFolder = (folder: string) => folder.replace(/[^A-Za-z0-9_.-]/g, "_");
@@ -247,19 +263,53 @@ export class SecretServiceVault implements SecretVault {
 
   /** Makes the index directory chain private (0700, this user, real folders) or fails closed. */
   private ensureIndexDirectories() {
-    const base = join(this.workspaceDir, ".solum-keyring");
-    try { mkdirSync(base, { recursive: true, mode: 0o700 }); } catch { throw indexError(); }
-    checkPrivateDirectory(base, false);
-    const directory = this.indexDir();
-    try { mkdirSync(directory, { mode: 0o700 }); } catch (error) { if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw indexError(); }
-    checkPrivateDirectory(directory, false);
+    const basePath = join(this.workspaceDir, ".solum-keyring");
+    try { mkdirSync(basePath, { recursive: true, mode: 0o700 }); } catch { throw indexError(); }
+    const base = checkPrivateDirectory(basePath, false);
+    if (!base) throw indexError();
+    const dirPath = this.indexDir();
+    try { mkdirSync(dirPath, { mode: 0o700 }); } catch (error) { if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw indexError(); }
+    const folder = checkPrivateDirectory(dirPath, false);
+    if (!folder) throw indexError();
+    let physical: string;
+    try { physical = realpathSync(dirPath); } catch { throw indexError(); }
+    return { basePath, base, dirPath: physical, folder };
   }
 
   /** Reads may proceed only while the index directory chain is private and owned by this user. */
   private checkIndexDirectories() {
-    const base = join(this.workspaceDir, ".solum-keyring");
-    if (!checkPrivateDirectory(base, true)) return;
+    const basePath = join(this.workspaceDir, ".solum-keyring");
+    if (!checkPrivateDirectory(basePath, true)) return;
     checkPrivateDirectory(this.indexDir(), true);
+  }
+
+  /**
+   * Builds a lock database in a private, uniquely named file made with O_EXCL and publishes it to the lock pathname
+   * with link() (atomic; fails when a lock file is already there). The marker is never created or written through the
+   * shared pathname, so a pathname swapped for a symlink or another database before our open can only be read, and the
+   * identity check refuses it before any transaction is used.
+   */
+  private initializeLockFile(lockPath: string, account: string) {
+    const directory = dirname(lockPath);
+    const temporary = join(directory, `.lock-${account}.${process.pid}.${randomBytes(8).toString("hex")}.new`);
+    try {
+      const fd = openSync(temporary, constants.O_CREAT | constants.O_EXCL | constants.O_RDWR | NO_FOLLOW, 0o600);
+      closeSync(fd);
+      const db = new DatabaseSync(temporary);
+      try {
+        db.exec(`CREATE TABLE IF NOT EXISTS solum_keyring_lock (id INTEGER PRIMARY KEY CHECK (id = 1), magic TEXT NOT NULL); INSERT OR IGNORE INTO solum_keyring_lock (id, magic) VALUES (1, '${LOCK_MAGIC}')`);
+      } finally { db.close(); }
+      try {
+        linkSync(temporary, lockPath);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw lockError();
+      }
+    } catch (error) {
+      if (error instanceof Error && error.message === lockError().message) throw error;
+      throw lockError();
+    } finally {
+      try { rmSync(temporary, { force: true }); } catch { /* A publication link is cleaned when next seen. */ }
+    }
   }
 
   /**
@@ -267,116 +317,97 @@ export class SecretServiceVault implements SecretVault {
    * own beside the index (`.lock-<account>`), the same way the scheduler's job lock works. The operating system drops
    * the lock when the process ends, however it ends, so no lock is ever taken from a live owner or by age.
    *
-   * The lock file and the index folders are checked before use: real folders owned by this user that nobody else can
-   * write, a regular lock file we own (mode 0600, one link) opened without following a link, and a lock database that
-   * is either empty (just created with O_EXCL) or carries the Solum lock marker. A lock path that disappears while its
-   * journal entry exists, or is replaced while held, fails closed; the file is never removed, restored or chmodded. A
-   * lock still held after LOCK_WAIT_MS fails the operation without touching the lock or the journal. Reentrant calls in
-   * this process share the outer lock (and its checks); the generation check in delete/tidy keeps their journal entry.
+   * Identity is checked without opening a second raw descriptor on the locked inode (closing any descriptor of the
+   * inode drops the process-wide POSIX lock): the index folders and lock path are checked with lstat before opening
+   * SQLite, the marker is read before taking the transaction, and path/folder dev+ino are checked again after BEGIN
+   * IMMEDIATE and around every journal/keyring step. The lock database is published from a private temp file (never
+   * written through the shared pathname), must be a regular private file of this user with one link (no symlink), and
+   * must carry the Solum lock marker. A lock path that disappears while its journal exists, a replaced lock or index
+   * folder, or any other uncertainty fails closed; files are never removed, restored or chmodded. A lock still held
+   * after LOCK_WAIT_MS fails the operation without touching the lock or journal. Held locks are keyed by the physical
+   * index folder, so a symlink alias of the same workspace shares the outer lock (and its generation check) instead of
+   * taking a second transaction in this process.
    */
   private withAccountLock<T>(account: string, work: (verify: () => void) => T): T {
-    this.ensureIndexDirectories();
-    const lockPath = join(this.indexDir(), `.lock-${account}`);
+    const dirs = this.ensureIndexDirectories();
+    const lockPath = join(dirs.dirPath, `.lock-${account}`);
     const held = heldLocks.get(lockPath);
     if (held) {
       held.depth++;
       try { return work(held.verify); } finally { held.depth--; }
     }
+    const basePath = dirs.basePath, folderPath = dirs.dirPath;
+    const baseDev = dirs.base.dev, baseIno = dirs.base.ino, folderDev = dirs.folder.dev, folderIno = dirs.folder.ino;
+    const checkDirectories = () => {
+      const base = checkPrivateDirectory(basePath, false);
+      const folder = checkPrivateDirectory(folderPath, false);
+      if (!base || !folder || base.dev !== baseDev || base.ino !== baseIno || folder.dev !== folderDev || folder.ino !== folderIno) throw lockError();
+    };
+    checkDirectories();
     const deadline = Date.now() + LOCK_WAIT_MS;
     const busy = () => new Error("The system keyring is busy with another Solum process.");
     let lock: DatabaseSync | undefined;
-    let fd: number | undefined;
-    let device = 0, inode = 0;
+    let lockDev = 0, lockIno = 0;
     for (;;) {
-      if (fd === undefined) {
-        let created = false;
-        if (!existsSync(lockPath)) {
-          // The journal of an item can only exist after its lock file was made. A journal with no lock file means the
-          // live lock pathname was moved or removed: fail closed instead of starting a second lock on a new file.
-          if (existsSync(this.entryFile(account))) throw lockError();
-          try {
-            fd = openSync(lockPath, constants.O_CREAT | constants.O_EXCL | constants.O_RDWR | NO_FOLLOW, 0o600);
-            created = true;
-          } catch (error) {
-            if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw lockError();
-          }
-        }
-        const uid = uidNow();
-        if (fd === undefined) {
-          // An existing lock path must be a regular file of ours, private, with one link, opened without following a link.
-          let before: ReturnType<typeof lstatSync>;
-          try {
-            before = lstatSync(lockPath);
-          } catch (error) {
-            if ((error as NodeJS.ErrnoException).code === "ENOENT") { if (Date.now() >= deadline) throw busy(); sleep(15); continue; }
-            throw lockError();
-          }
-          if (!before.isFile() || before.isSymbolicLink() || before.nlink !== 1 || (before.mode & 0o077) !== 0 || (uid !== undefined && before.uid !== uid)) throw lockError();
-          try {
-            fd = openSync(lockPath, constants.O_RDWR | NO_FOLLOW);
-          } catch (error) {
-            if ((error as NodeJS.ErrnoException).code === "ENOENT") { if (Date.now() >= deadline) throw busy(); sleep(15); continue; }
-            throw lockError();
-          }
-          const opened = fd;
-          if (opened === undefined) throw lockError();
-          const info = fstatSync(opened);
-          if (!info.isFile() || info.nlink !== 1 || info.dev !== before.dev || info.ino !== before.ino || (info.mode & 0o077) !== 0 || (uid !== undefined && info.uid !== uid)) {
-            closeSync(opened); fd = undefined; throw lockError();
-          }
-        }
-        if (fd === undefined) throw lockError();
-        const info = fstatSync(fd);
-        if (!info.isFile() || info.nlink !== 1 || (info.mode & 0o077) !== 0 || (uid !== undefined && info.uid !== uid)) {
-          closeSync(fd); fd = undefined; throw lockError();
-        }
-        device = info.dev; inode = info.ino;
-        if (created || info.size === 0) {
-          // An empty lock database (just made with O_EXCL, or left empty by a crash before its first write) gets the
-          // marker; a nonempty database at the lock path must be ours already, or it is not a lock file we can trust.
-          try {
-            const fresh = new DatabaseSync(lockPath);
-            try {
-              fresh.exec(`CREATE TABLE IF NOT EXISTS solum_keyring_lock (id INTEGER PRIMARY KEY CHECK (id = 1), magic TEXT NOT NULL); INSERT OR IGNORE INTO solum_keyring_lock (id, magic) VALUES (1, '${LOCK_MAGIC}')`);
-            } finally { fresh.close(); }
-          } catch (error) {
-            if ((error as { errcode?: number }).errcode === SQLITE_BUSY) { closeSync(fd); fd = undefined; if (Date.now() >= deadline) throw busy(); sleep(15); continue; }
-            closeSync(fd); fd = undefined; throw lockError();
-          }
-        }
+      let info: Stats | undefined;
+      try {
+        info = lstatSync(lockPath);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw lockError();
       }
+      if (!info) {
+        // A journal can only exist after its lock file was published. Its lock file missing means the live lock path
+        // was moved or removed: fail closed instead of publishing a second lock over a journal that is still there.
+        if (existsSync(this.entryFile(account))) throw lockError();
+        this.initializeLockFile(lockPath, account);
+        checkDirectories();
+        continue;
+      }
+      if (info.nlink === 2) {
+        removePublicationLink(lockPath, account, info.dev, info.ino);
+        try { info = lstatSync(lockPath); } catch { continue; }
+      }
+      const uid = uidNow();
+      if (!info.isFile() || info.isSymbolicLink() || info.nlink !== 1 || (info.mode & 0o077) !== 0 || (uid !== undefined && info.uid !== uid)) throw lockError();
+      lockDev = info.dev; lockIno = info.ino;
       const candidate = new DatabaseSync(lockPath);
       try {
+        // Read-only check first: an unrelated database is refused without any write or schema change.
         const row = candidate.prepare("SELECT magic FROM solum_keyring_lock WHERE id = 1").get() as { magic?: unknown } | undefined;
         if (row?.magic !== LOCK_MAGIC) throw lockError();
         candidate.exec("PRAGMA busy_timeout = 0; BEGIN IMMEDIATE");
       } catch (error) {
         try { candidate.close(); } catch { /* Already closed. */ }
-        closeSync(fd); fd = undefined;
         if ((error as { errcode?: number }).errcode === SQLITE_BUSY) {
           if (Date.now() >= deadline) throw busy();
           sleep(15);
           continue;
         }
-        throw error instanceof Error && error.message === lockError().message ? error : lockError();
-      }
-      // The pathname must still name the very inode we opened and validated; a replaced/moved lock is not used.
-      let current: ReturnType<typeof lstatSync> | undefined;
-      try { current = lstatSync(lockPath); } catch { current = undefined; }
-      const uid = uidNow();
-      if (!current || current.dev !== device || current.ino !== inode || !current.isFile() || current.nlink !== 1 || (current.mode & 0o077) !== 0 || (uid !== undefined && current.uid !== uid)) {
-        try { candidate.close(); } catch { /* Closed. */ }
-        closeSync(fd);
+        if (error instanceof Error && error.message === lockError().message) throw error;
         throw lockError();
+      }
+      // After the transaction starts, the path and the index folders must still be the very ones validated above.
+      let after: Stats | undefined;
+      try { after = lstatSync(lockPath); } catch { after = undefined; }
+      const uidAfter = uidNow();
+      const same = after && after.dev === lockDev && after.ino === lockIno && after.isFile() && after.nlink === 1 && (after.mode & 0o077) === 0 && (uidAfter === undefined || after.uid === uidAfter);
+      if (!same) {
+        try { candidate.close(); } catch { /* Closed. */ }
+        throw lockError();
+      }
+      try { checkDirectories(); } catch (error) {
+        try { candidate.close(); } catch { /* Closed. */ }
+        throw error;
       }
       lock = candidate;
       break;
     }
     const verify = () => {
-      let info: ReturnType<typeof lstatSync>;
-      try { info = lstatSync(lockPath); } catch { throw lockError(); }
+      let info: Stats | undefined;
+      try { info = lstatSync(lockPath); } catch { info = undefined; }
       const uid = uidNow();
-      if (info.dev !== device || info.ino !== inode || !info.isFile() || info.nlink !== 1 || (info.mode & 0o077) !== 0 || (uid !== undefined && info.uid !== uid)) throw lockError();
+      if (!info || info.dev !== lockDev || info.ino !== lockIno || !info.isFile() || info.nlink !== 1 || (info.mode & 0o077) !== 0 || (uid !== undefined && info.uid !== uid)) throw lockError();
+      checkDirectories();
     };
     heldLocks.set(lockPath, { depth: 1, verify });
     try {
@@ -384,7 +415,6 @@ export class SecretServiceVault implements SecretVault {
     } finally {
       heldLocks.delete(lockPath);
       try { lock.close(); } catch { /* The operating system releases it when the process ends. */ }
-      try { closeSync(fd); } catch { /* Already closed. */ }
     }
   }
 
