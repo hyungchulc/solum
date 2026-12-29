@@ -307,7 +307,6 @@ export default function App() {
       setNativeTimelineStatus(status)
     })
   },[timelineShortcut,nativeTimelineEnabled,firstRun])
-  },[timelineShortcut,nativeTimelineEnabled])
   useEffect(()=>{
     if(!isNativeQuickCapture())return
     void publishTrayLabels(trayLabels(key=>t(key))).catch(()=>{})
