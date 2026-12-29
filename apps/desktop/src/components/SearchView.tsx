@@ -3,8 +3,9 @@ import { LoaderCircle, Search, Sparkles, Square, X } from 'lucide-react'
 import { type OneDbRecord, type RecordAnswer, type RecordSearchFilters, type RecordSearchHit, type SavedSearch } from '../api'
 import { useApi } from '../workspace'
 import { formatDate, useI18n } from '../i18n'
-import { said } from '../i18n/said'
-import { PICK_TEXTS } from '../../../../packages/core/src/texts'
+import { isChoosing } from '../../../../packages/core/src/settings/settings'
+import { MODE_NAMES } from '../modelChoice'
+import { whyText } from '../i18n/said'
 import { BookmarkButton } from './BookmarkButton'
 import { RulesUsed } from './RulesUsed'
 import { ModelPicker, OnDeviceSwitch } from './ModelPicker'
@@ -90,7 +91,7 @@ export function SearchView({data,refresh,visible,defaultModel}:ViewProps & {visi
 
   const destination = model?.id==='solum-local' ? t('Solum Local only finds records. Choose another model for a written answer.')
     : staysHere ? t('Your question and the text that is found stay on this computer.')
-    : t('To answer, {model} gets your question and the text of the records that are found.',{model:model?.id==='auto'?t('the model that Auto picks'):model?.name??(picked||defaultModel)})
+    : t('To answer, {model} gets your question and the text of the records that are found.',{model:model&&isChoosing(model.id)?t('the model that {mode} picks',{mode:t(MODE_NAMES[model.id])}):model?.name??(picked||defaultModel)})
   const list = (hits:RecordSearchHit[],answer?:RecordAnswer) => <ol className="search-hits">{hits.map((hit,i)=>{
     const record = data.records.find(item=>item.id===hit.recordId) ?? others.find(item=>item.id===hit.recordId)
     return <li key={hit.recordId} className="card" id={answer?'source-'+(i+1):undefined} tabIndex={-1}>
@@ -143,7 +144,7 @@ export function SearchView({data,refresh,visible,defaultModel}:ViewProps & {visi
         })}</p>
         {answer.support==='none' && <p className="warning rounded-lg p-3">{t('The answer names none of the records. Check it before you rely on it.')}</p>}
         {answer.support==='partly' && <p className="warning rounded-lg p-3">{t('[?] marks a source that does not exist. Check those statements.')}</p>}
-        <p className="routing-rationale"><span>{data.models.find(item=>item.id===answer.modelUsed)?.name??answer.modelUsed}</span> {answer.routing&&said(answer.routing.reason,PICK_TEXTS,locale)}</p>
+        <p className="routing-rationale"><span>{data.models.find(item=>item.id===answer.modelUsed)?.name??answer.modelUsed}</span> {answer.routing&&whyText(answer.routing,locale)}</p>
         {!!answer.rules?.length && <RulesUsed ids={answer.rules} models={data.models}/>}
       </article>}
       {answer && <p className="muted">{t('Searched for')} {[...answer.plan.queries.map(text=>'“'+text+'”'),answer.plan.filters.type && t(recordTypes[answer.plan.filters.type]),answer.plan.filters.app,

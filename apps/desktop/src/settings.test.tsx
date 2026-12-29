@@ -166,7 +166,7 @@ describe('Settings window integration',()=>{
     const choices=[...(screen.getByRole('combobox',{name:'Default provider'}) as HTMLSelectElement).options].map(option=>option.value)
     expect(choices.sort()).toEqual(['codex','ollama/small','solum-local'])
     select('Default provider','codex');await saved();select('Coding','ollama/small');await saved()
-    fireEvent.click(screen.getByRole('button',{name:'Move claude up'}));await saved()
+    fireEvent.click(screen.getByRole('button',{name:'Move Claude up'}));await saved()
     expect(stored.models).toMatchObject({routingMode:'auto',defaultProvider:'codex',taskOverrides:{coding:'ollama/small'}})
     expect(stored.models.providerPriority[0]).toBe('claude')
   })

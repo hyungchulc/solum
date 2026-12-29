@@ -4,6 +4,8 @@ import { CAPTION_LANGUAGES } from '../../../../packages/core/src/captions/captio
 import type { Bootstrap, SolumSettings } from '../api'
 import { createTranslator, nowPlaying, type SaidLine, type Translator } from '../captions'
 import { formatNumber, useI18n, type MessageKey } from '../i18n'
+import { isChoosing } from '../../../../packages/core/src/settings/settings'
+import { MODE_NAMES } from '../modelChoice'
 import { pressed } from '../shortcuts'
 import { speech } from '../speech'
 import { useApi } from '../workspace'
@@ -141,7 +143,7 @@ export function Captions({ data, defaultModel, asked, save, savePause, close, op
         <ModelPicker models={data.models} label={t('Model for translations and answers')} picked={picked} defaultModel={defaultModel} disabled={false} onChange={setPicked}/>
         <OnDeviceSwitch checked={onDevice} disabled={false} onChange={setOnDevice}/>
         <p className="muted">{stays ? t('Only a model on this computer gets what is said.')
-          : modelId === 'auto' ? t('Auto gives every caption while it translates, and what was said last for every answer, to the models that it picks. That can be many requests, and more than one model can get them.')
+          : isChoosing(modelId) ? t('{mode} gives every caption while it translates, and what was said last for every answer, to the models that it picks. That can be many requests, and more than one model can get them.', { mode: t(MODE_NAMES[modelId]) })
           : t('{model} gets every caption while it translates, and what was said last for every answer. That can be many requests.', { model: model?.name ?? modelId })}</p>
         {!stays && <p className="muted">{t('Lines with words that you have excluded in the privacy settings are not sent, and neither is the line after them. A word that was misheard is not found.')}</p>}
       </fieldset>

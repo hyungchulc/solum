@@ -53,7 +53,8 @@ afterEach(async () => {
 });
 
 function program(name: string, script: string) {
-  writeFileSync(join(dir, name), `#!${process.execPath}\n${script}`);
+  // A question about the sign-in ("claude auth status", "codex login status") asks nobody anything.
+  writeFileSync(join(dir, name), `#!${process.execPath}\nconst aboutSignIn = ["auth", "login"].includes(process.argv[2]); if (aboutSignIn) process.exit(0);\n${script}`);
   chmodSync(join(dir, name), 0o755);
 }
 const connection = (now: "on" | "off" | string) => writeFileSync(join(dir, "connection"), now === "on" ? "" : now === "off" ? "API Error: Unable to connect to API (ENOTFOUND)" : now);

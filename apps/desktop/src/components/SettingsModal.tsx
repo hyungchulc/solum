@@ -1,8 +1,8 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { ArrowDown, ArrowUp, BarChart3, CalendarClock, CircleHelp, Cpu, Palette, Plug, ShieldCheck, SlidersHorizontal, Trees, Wrench, X } from 'lucide-react'
-import { type Bootstrap, type SettingsPatch, type SettingsSection, type SignInCheck, type SolumSettings, type TaskCategory } from '../api'
+import { useEffect, useRef, useState } from 'react'
+import { BarChart3, CalendarClock, CircleHelp, Cpu, Palette, Plug, ShieldCheck, SlidersHorizontal, Trees, Wrench, X } from 'lucide-react'
+import { type Bootstrap, type SettingsPatch, type SettingsSection, type SignInCheck, type SolumSettings } from '../api'
 import { useApi } from '../workspace'
-import { SETTING_RANGES, SETTINGS_SECTIONS, STAGED_SETTINGS, mergeSettings } from '../../../../packages/core/src/settings/settings'
+import { SETTING_RANGES, SETTINGS_SECTIONS, STAGED_SETTINGS, isChoosing, mergeSettings } from '../../../../packages/core/src/settings/settings'
 import { accentColors, initializeTheme } from '../theme'
 import { initializeI18n, LOCALES, SUPPORTED_LOCALES, useI18n, type MessageKey } from '../i18n'
 import { said } from '../i18n/said'
@@ -17,6 +17,9 @@ import { isNativeQuickCapture, type NativeCaptureStatus } from '../nativeQuickCa
 import { StoragePanel } from './StoragePanel'
 import { DoctorPanel } from './DoctorPanel'
 import { isNativeNoticeAvailable, nativeNotices } from '../nativeNotices'
+import { AutoAndQuota, OrderList, Presets, Roles, RoutingMode } from './ModelChoice'
+import { Group, Row, ValueInput } from './settingsParts'
+import { EFFORT_NAMES, effortsToSet } from '../modelChoice'
 import { SegmentedControl, StatusPill, errorMessage, memoryNames } from './ui'
 
 export const settingsTabs = [
@@ -40,22 +43,6 @@ export function syncSettingsPresentation(settings: SolumSettings) {
   initializeI18n().syncFromSettings(settings.general)
 }
 
-function Group({ title, children, hint }: { title: string; children: ReactNode; hint?: string }) {
-  return <section className="settings-group"><h3>{title}</h3><div className="settings-group-body">{children}</div>{hint && <p className="settings-hint">{hint}</p>}</section>
-}
-function Row({ label, children, hint, id }: { label: string; children: ReactNode; hint?: string; id?: string }) {
-  return <div className="settings-row"><div className="settings-label"><label htmlFor={id}>{label}</label>{hint && <p>{hint}</p>}</div><div className="settings-control">{children}</div></div>
-}
-function ValueInput({ value, label, id, onChange, min, max, disabled }: { value: string | number; label: string; id: string; onChange: (value: string | number) => Promise<boolean>; min?: number; max?: number; disabled?: boolean }) {
-  const [draft, setDraft] = useState(String(value))
-  useEffect(() => setDraft(String(value)), [value])
-  return <input id={id} aria-label={label} type={typeof value === 'number' ? 'number' : 'text'} value={draft} disabled={disabled} min={min} max={max} step={id.endsWith('monthlyBudgetUsd') ? '0.01' : 1}
-    onChange={event => setDraft(event.target.value)} onBlur={event => {
-      if (!event.currentTarget.checkValidity() || (typeof value === 'number' && !draft.trim())) { setDraft(String(value)); return }
-      const next = typeof value === 'number' ? Number(draft) : draft
-      if (next !== value) void onChange(next).then(saved => { if (!saved) setDraft(String(value)) })
-    }} onKeyDown={event => { if (event.key === 'Enter') event.currentTarget.blur() }}/>
-}
 function PillList({ label, items, onChange }: { label: string; items: string[]; onChange: (items: string[]) => void }) {
   const { t } = useI18n()
   const [entry, setEntry] = useState('')
@@ -134,6 +121,9 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
     return () => { element.close(); previous?.focus() }
   }, [])
   useEffect(() => { setSettings(data.settings) }, [data.settings])
+  // What is switched off while a change is saved loses the focus, so it gets that back.
+  const focused = useRef<HTMLElement>(null)
+  useEffect(() => { if (!busy && document.activeElement === document.body && focused.current?.isConnected) focused.current.focus() }, [busy])
 
   async function save(patch: SettingsPatch) {
     if (lock.current) return false
@@ -177,12 +167,13 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
     </Row>
   }
   // What Solum can ask now, and what is already chosen. Auto is the routing mode and not a model of its own.
-  const providerOptions = [...new Set([...data.models.filter(model => model.available && model.id !== 'auto').map(model => model.id), settings.models.defaultProvider, ...Object.values(settings.models.taskOverrides).filter(Boolean)])]
+  const providerOptions = [...new Set([...data.models.filter(model => model.available && !isChoosing(model.id)).map(model => model.id), settings.models.defaultProvider, ...Object.values(settings.models.taskOverrides).filter(Boolean)])]
     .map(id => ({ value: id, label: data.models.find(model => model.id === id)?.name ?? id }))
   // Models on this computer cost nothing. One that has a limit is shown wherever it is, so that it can be taken away.
-  const limited = [...new Set([...data.models.filter(model => model.available && model.kind === 'cli').map(model => model.id), ...Object.keys(settings.models.tokenLimits)])]
+  const limited = [...new Set([...data.models.filter(model => model.available && model.kind === 'cli').map(model => model.id), ...Object.keys(settings.models.tokenLimits), ...Object.keys(settings.models.dailyTokenLimits)])]
     .map(id => ({ value: id, label: data.models.find(model => model.id === id)?.name ?? id }))
-  const overrides: [TaskCategory, MessageKey][] = [['chat', 'Chat'], ['coding', 'Coding'], ['analysis', 'Analysis'], ['quick_lookup', 'Quick Lookup'], ['local_private', 'Local & Private']]
+  const choice = { models: data.models, settings: settings.models, save: (patch: SettingsPatch['models']) => save({ models: patch }), busy }
+  const levels: Option[] = [{ value: 'auto', label: t('Automatic') }, ...effortsToSet(data.models, '', settings.models.reasoningEffort).map(level => ({ value: level, label: t(EFFORT_NAMES[level]) }))]
   const pane = () => {
     switch (tab) {
       case 'general': return <>
@@ -251,8 +242,9 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
       </>
       case 'models': return <>
         <div className="settings-notice"><Cpu/><div><h3>{t('CLI-First Execution Policy')}</h3><p>{t('Models use their official installed CLI and its existing login. Solum never reads CLI tokens or uses them to call provider APIs. Only OpenAI / GPT offers the ChatGPT login preference.')}</p></div></div>
-        <Group title={t('Execution')} hint={t('Auto asks the models in your list and says why. Manual always asks the default model. You can still pick another in the chat.')}>
-          <Row label={t('Routing mode')}><SegmentedControl label={t('Routing mode')} value={settings.models.routingMode} options={options([['auto','Auto'],['manual','Manual']])} onChange={value => change('models','routingMode',value as 'auto' | 'manual')}/></Row>
+        <Presets {...choice}/>
+        <Group title={t('Execution')} hint={t('Auto picks by the kind of message and how hard it is. Quota picks by what is left of your subscriptions. With both, Auto picks how strong a model answers and Quota picks whose. Manual always asks the default provider. You can still pick another model in the chat, and that always counts.')}>
+          <RoutingMode {...choice}/>
           {field('models','openaiAuthMode','OpenAI / GPT auth mode',options([['codex-cli','Codex CLI (Default)'],['chatgpt-oauth','ChatGPT Login']]))}
         </Group>
         <Group title={t('Detected CLI providers')} hint={t('Installed does not mean signed in. Each CLI manages its own authentication.')}>
@@ -260,16 +252,15 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
         </Group>
         <Group title={t('Models and budget')}>
           {field('models','defaultProvider','Default provider',providerOptions)}
-          {field('models','reasoningEffort','Reasoning effort',options([['auto','Set by the provider'],['low','Low'],['medium','Medium'],['high','High']]))}
+          {field('models','reasoningEffort','Reasoning effort',levels,'How long a model thinks. It is apart from which model answers. “Automatic” leaves it to Auto where that goes by how hard a message is, and to the program everywhere else. A model that lacks a level uses the next lower one, and says so.')}
           {field('models','monthlyBudgetUsd','Monthly budget (USD)',undefined,'0 means no budget cap. Only the cost that a provider reports counts.')}
           {field('models','autoFallbackOnRateLimit','Auto-fallback on rate limit')}
           {field('models','whenOffline','When there is no connection',options([['local','Use a model on this computer'],['wait','Wait until there is a connection'],['tell','Only tell me']]),'For a chat message whose model cannot be reached. Another choice here keeps back the messages that still wait.')}
-          <div className="settings-list"><h4>{t('Provider priority')}</h4><p className="muted">{t('Highest priority first.')}</p><ol className="provider-priority">
-            {settings.models.providerPriority.map((provider, index, order) => <li key={provider}><span>{index+1}. {providerOptions.find(option=>option.value===provider)?.label ?? data.models.find(model=>model.id===provider)?.name ?? provider}</span>{([-1, 1] as const).map(direction => <button key={direction} type="button" className="icon" disabled={index+direction < 0 || index+direction >= order.length} aria-label={t(direction === -1 ? 'Move {item} up' : 'Move {item} down', {item:provider})} onClick={() => {
-              const next = [...order]; [next[index], next[index+direction]] = [next[index+direction], next[index]]; change('models','providerPriority',next)
-            }}>{direction === -1 ? <ArrowUp/> : <ArrowDown/>}</button>)}</li>)}
-          </ol></div>
+          <div className="settings-list"><h4>{t('Provider priority')}</h4><p className="muted">{t('Highest priority first.')}</p>
+            <OrderList label={t('Provider priority')} order={settings.models.providerPriority} models={data.models} save={order => void change('models','providerPriority',order)}/></div>
         </Group>
+        <Roles {...choice} options={providerOptions}/>
+        <AutoAndQuota {...choice}/>
         <Group title={t('Warnings before a limit')} hint={t('Once for each window, when a program reports with an answer that this much of its limit is used. Codex does not report that.')}>
           {field('models','limitWarnings','Warn me before a limit')}{field('models','limitWarningPct','Warn at (%)')}
         </Group>
@@ -277,9 +268,13 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
           {limited.map(({value:model,label}) => <Row key={model} id={`token-limit-${model}`} label={label}><ValueInput id={`token-limit-${model}`} label={t('Soft limit for {model}, in tokens a month',{model:label})} value={settings.models.tokenLimits[model]??0}
             min={SETTING_RANGES['models.tokenLimits'][0]} max={SETTING_RANGES['models.tokenLimits'][1]} onChange={tokens=>change('models','tokenLimits',{[model]:tokens as number})}/></Row>)}
           {!limited.length && <p className="muted">{t('No model outside this computer is installed.')}</p>}
+          {field('models','tokenCapMonth','All models together, in tokens a month')}
         </Group>
-        <Group title={t('Per-task overrides')}>{overrides.map(([category,label]) => <Row key={category} id={`override-${category}`} label={t(label)}><select id={`override-${category}`} value={settings.models.taskOverrides[category]} onChange={event => change('models','taskOverrides',{...settings.models.taskOverrides,[category]:event.target.value})}>
-          <option value="">{t('Use default')}</option>{providerOptions.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}</select></Row>)}</Group>
+        <Group title={t('Soft limits for a day')} hint={t('Counted in the same way, from midnight to midnight. Models in Ollama are not part of “All models together”.')}>
+          {limited.map(({value:model,label}) => <Row key={model} id={`daily-limit-${model}`} label={label}><ValueInput id={`daily-limit-${model}`} label={t('Daily limit for {model}, in tokens',{model:label})} value={settings.models.dailyTokenLimits[model]??0}
+            min={SETTING_RANGES['models.dailyTokenLimits'][0]} max={SETTING_RANGES['models.dailyTokenLimits'][1]} onChange={tokens=>change('models','dailyTokenLimits',{[model]:tokens as number})}/></Row>)}
+          {field('models','tokenCapDay','All models together, in tokens a day')}
+        </Group>
       </>
       case 'memory': return <>
         <Group title={t('Memory')}>
@@ -347,6 +342,7 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
       case 'advanced': return <>
         <Group title={t('Local daemon')}>
           {field('advanced','dataRetentionDays','Keep captures for (days)',undefined,'Older ones are deleted every night, except bookmarked ones and those in use. 0 keeps them all.')}
+          {field('advanced','shrinkCapturePicturesDays','Shrink old capture pictures (days)',undefined,"Pictures of captures older than this are made half the size every night with the Mac's own tool. Bookmarked captures keep their full picture. 0 keeps them as they are.")}
           {field('advanced','soundRetentionDays','Keep the sound of meetings for (days)',undefined,'Older sound is deleted every night, for good. The meeting, its transcript and its summary stay. Bookmarked meetings and those without a transcript keep their sound. 0 keeps it all.')}
           {field('advanced','trashRetentionDays','Keep the trash for (days)',undefined,'Records that have been in the trash for longer are removed for good every night. 0 keeps them all. Captures in the trash also go when they are older than captures are kept.')}
         </Group>
@@ -383,7 +379,7 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
       <button type="button" className="icon" aria-label={t('Help: {topic}', { topic: t(current.title) })} title={t('Help: {topic}', { topic: t(current.title) })} aria-haspopup="dialog" onClick={() => help(`settings:${tab}`)}><CircleHelp/></button>
       <button type="button" className="icon" aria-label={t('Close')} disabled={busy} onClick={close}><X/></button></div></div>
       <div className="settings-pane" role="tabpanel" id={`settings-pane-${tab}`} aria-labelledby={`settings-tab-${tab}`} tabIndex={0} key={tab}>
-        <fieldset disabled={busy} className="settings-fields">{pane()}</fieldset>
+        <fieldset disabled={busy} className="settings-fields" onFocus={event => { focused.current = event.target }}>{pane()}</fieldset>
         {reset && <section className="settings-confirm" role="alertdialog" aria-label={reset==='all' ? t('Reset all settings to defaults?') : t('Reset {section}?',{section:t(settingsTabs.find(item=>item.id===reset)!.title)})}>
           <h3>{reset==='all' ? t('Reset all settings to defaults?') : t('Reset {section}?',{section:t(settingsTabs.find(item=>item.id===reset)!.title)})}</h3><p>{t('Your saved preferences will be replaced with defaults. This cannot be undone.')}</p>
           <div><button className="btn" disabled={busy} onClick={() => setReset(undefined)}>{t('Cancel')}</button><button className="btn danger" disabled={busy} onClick={confirmReset}>{t('Reset')}</button></div>
