@@ -65,26 +65,28 @@ export const PRIVACY_SUMMARY_TEXTS = {
     ja: "バックアップ: フォルダーが選ばれていないため、Solum はバックアップを作りません。",
   },
   // A backup is a full copy of that moment, so an earlier copy stays after a delete or retention, and the folder
-  // the user chose can be on another disk, a network drive or a synced folder.
+  // the user chose can be on another disk, a network drive or a synced folder. The encryption setting only applies to
+  // new backups: ones made earlier stay as they were (plain, or encrypted with the passphrase set then). `kept` is the
+  // configured number of scheduled backups of this workspace (up to that many; backups the user made stay).
   "backups.this-computer.not-encrypted": {
-    en: "Backups go to the folder you chose in Settings, which is on this computer ({kept} scheduled backups are kept). They are not encrypted; they are protected by file permissions. Each one is a full copy of the database (including the list of what was sent) and memory as it was then, so what you delete later stays in older backups; retention does not delete them.",
-    ko: "백업은 설정에서 고른 폴더로 갑니다. 이 폴더는 이 컴퓨터에 있습니다({kept}개 예약 백업 보관). 암호화되어 있지 않고 파일 권한으로만 보호됩니다. 백업마다 그때의 데이터베이스(보낸 내용 목록 포함)와 메모리를 통째로 복사한 것이라, 나중에 지운 내용도 이전 백업에 남아 있으며 보관 기간 설정은 백업을 지우지 않습니다.",
-    ja: "バックアップは設定で選んだフォルダーに保存されます。そのフォルダーはこのコンピューター上にあります({kept} 件の予約バックアップを保持)。暗号化されておらず、ファイルの権限だけで保護されています。各バックアップはその時点のデータベース(送った内容の一覧を含む)とメモリの完全なコピーなので、後で消したものも古いバックアップに残り、保存期間の設定では削除されません。",
+    en: "Backups go to the folder you chose in Settings, which is on this computer. Up to {kept} scheduled backups of this workspace are kept; ones you make yourself stay. New backups are not encrypted and are protected by file permissions only; backups made while encryption was on stay encrypted with the passphrase set then. Each backup is a full copy of the database (including the list of what was sent and any exact request words kept then), memory and files as they were, so what you delete later stays in older backups, and retention does not delete them.",
+    ko: "백업은 설정에서 고른 폴더로 갑니다. 이 폴더는 이 컴퓨터에 있습니다. 이 작업 공간의 예약 백업은 최대 {kept}개까지 보관하며, 직접 만든 백업은 남습니다. 새 백업은 암호화되지 않고 파일 권한으로만 보호됩니다. 암호화가 켜져 있을 때 만든 백업은 그때 설정한 암호 문구로 암호화된 채 남습니다. 백업마다 그때의 데이터베이스(보낸 내용 목록과 그때 보관하던 요청의 정확한 문구 포함), 메모리와 파일을 통째로 복사한 것이라, 나중에 지운 내용도 이전 백업에 남아 있으며 보관 기간 설정은 백업을 지우지 않습니다.",
+    ja: "バックアップは設定で選んだフォルダーに保存されます。そのフォルダーはこのコンピューター上にあります。このワークスペースの予約バックアップは最大 {kept} 件まで保持され、自分で作ったバックアップは残ります。新しいバックアップは暗号化されず、ファイルの権限だけで保護されます。暗号化がオンの間に作ったバックアップは、そのとき設定したパスフレーズで暗号化されたまま残ります。各バックアップはその時点のデータベース(送った内容の一覧と、そのとき保持していたリクエストの正確な文面を含む)、メモリとファイルの完全なコピーなので、後で消したものも古いバックアップに残り、保存期間の設定では削除されません。",
   },
   "backups.this-computer.encrypted": {
-    en: "Backups go to the folder you chose in Settings, which is on this computer ({kept} scheduled backups are kept). They are encrypted. Each one is a full copy of the database (including the list of what was sent) and memory as it was then, so what you delete later stays in older backups; retention does not delete them.",
-    ko: "백업은 설정에서 고른 폴더로 갑니다. 이 폴더는 이 컴퓨터에 있습니다({kept}개 예약 백업 보관). 암호화되어 있습니다. 백업마다 그때의 데이터베이스(보낸 내용 목록 포함)와 메모리를 통째로 복사한 것이라, 나중에 지운 내용도 이전 백업에 남아 있으며 보관 기간 설정은 백업을 지우지 않습니다.",
-    ja: "バックアップは設定で選んだフォルダーに保存されます。そのフォルダーはこのコンピューター上にあります({kept} 件の予約バックアップを保持)。暗号化されています。各バックアップはその時点のデータベース(送った内容の一覧を含む)とメモリの完全なコピーなので、後で消したものも古いバックアップに残り、保存期間の設定では削除されません。",
+    en: "Backups go to the folder you chose in Settings, which is on this computer. Up to {kept} scheduled backups of this workspace are kept; ones you make yourself stay. New backups are encrypted with the passphrase you set; each encrypted backup needs the passphrase it was made with, and backups made before you turned encryption on are not encrypted. Each backup is a full copy of the database (including the list of what was sent and any exact request words kept then), memory and files as they were, so what you delete later stays in older backups, and retention does not delete them.",
+    ko: "백업은 설정에서 고른 폴더로 갑니다. 이 폴더는 이 컴퓨터에 있습니다. 이 작업 공간의 예약 백업은 최대 {kept}개까지 보관하며, 직접 만든 백업은 남습니다. 새 백업은 설정한 암호 문구로 암호화됩니다. 암호화된 백업은 만들 때 쓴 암호 문구가 있어야 열 수 있고, 암호화를 켜기 전에 만든 백업은 암호화되어 있지 않습니다. 백업마다 그때의 데이터베이스(보낸 내용 목록과 그때 보관하던 요청의 정확한 문구 포함), 메모리와 파일을 통째로 복사한 것이라, 나중에 지운 내용도 이전 백업에 남아 있으며 보관 기간 설정은 백업을 지우지 않습니다.",
+    ja: "バックアップは設定で選んだフォルダーに保存されます。そのフォルダーはこのコンピューター上にあります。このワークスペースの予約バックアップは最大 {kept} 件まで保持され、自分で作ったバックアップは残ります。新しいバックアップは設定したパスフレーズで暗号化されます。暗号化されたバックアップは作ったときのパスフレーズが必要で、暗号化をオンにする前に作ったバックアップは暗号化されていません。各バックアップはその時点のデータベース(送った内容の一覧と、そのとき保持していたリクエストの正確な文面を含む)、メモリとファイルの完全なコピーなので、後で消したものも古いバックアップに残り、保存期間の設定では削除されません。",
   },
   "backups.elsewhere.not-encrypted": {
-    en: "Backups go to the folder you chose in Settings ({kept} scheduled backups are kept). That folder may be on another disk, a network drive or a synced folder, so backups can be outside this computer. They are not encrypted; anyone who can open that folder can read them. Each one is a full copy of the database (including the list of what was sent) and memory as it was then, so what you delete later stays in older backups; retention does not delete them.",
-    ko: "백업은 설정에서 고른 폴더로 갑니다({kept}개 예약 백업 보관). 그 폴더는 다른 디스크, 네트워크 드라이브 또는 동기화 폴더일 수 있어 백업이 이 컴퓨터 밖으로 나갈 수 있습니다. 암호화되어 있지 않아 그 폴더를 열 수 있는 사람은 누구나 읽을 수 있습니다. 백업마다 그때의 데이터베이스(보낸 내용 목록 포함)와 메모리를 통째로 복사한 것이라, 나중에 지운 내용도 이전 백업에 남아 있으며 보관 기간 설정은 백업을 지우지 않습니다.",
-    ja: "バックアップは設定で選んだフォルダーに保存されます({kept} 件の予約バックアップを保持)。そのフォルダーは別のディスク、ネットワークドライブ、同期フォルダーのことがあるため、バックアップがこのコンピューターの外に出ることがあります。暗号化されておらず、そのフォルダーを開ける人は誰でも読めます。各バックアップはその時点のデータベース(送った内容の一覧を含む)とメモリの完全なコピーなので、後で消したものも古いバックアップに残り、保存期間の設定では削除されません。",
+    en: "Backups go to the folder you chose in Settings. That folder may be on another disk, a network drive or a synced folder, so backups can be outside this computer. Up to {kept} scheduled backups of this workspace are kept; ones you make yourself stay. New backups are not encrypted: anyone who can open that folder can read them; backups made while encryption was on stay encrypted with the passphrase set then. Each backup is a full copy of the database (including the list of what was sent and any exact request words kept then), memory and files as they were, so what you delete later stays in older backups, and retention does not delete them.",
+    ko: "백업은 설정에서 고른 폴더로 갑니다. 그 폴더는 다른 디스크, 네트워크 드라이브 또는 동기화 폴더일 수 있어 백업이 이 컴퓨터 밖으로 나갈 수 있습니다. 이 작업 공간의 예약 백업은 최대 {kept}개까지 보관하며, 직접 만든 백업은 남습니다. 새 백업은 암호화되지 않아 그 폴더를 열 수 있는 사람은 누구나 읽을 수 있습니다. 암호화가 켜져 있을 때 만든 백업은 그때 설정한 암호 문구로 암호화된 채 남습니다. 백업마다 그때의 데이터베이스(보낸 내용 목록과 그때 보관하던 요청의 정확한 문구 포함), 메모리와 파일을 통째로 복사한 것이라, 나중에 지운 내용도 이전 백업에 남아 있으며 보관 기간 설정은 백업을 지우지 않습니다.",
+    ja: "バックアップは設定で選んだフォルダーに保存されます。そのフォルダーは別のディスク、ネットワークドライブ、同期フォルダーのことがあるため、バックアップがこのコンピューターの外に出ることがあります。このワークスペースの予約バックアップは最大 {kept} 件まで保持され、自分で作ったバックアップは残ります。新しいバックアップは暗号化されず、そのフォルダーを開ける人は誰でも読めます。暗号化がオンの間に作ったバックアップは、そのとき設定したパスフレーズで暗号化されたまま残ります。各バックアップはその時点のデータベース(送った内容の一覧と、そのとき保持していたリクエストの正確な文面を含む)、メモリとファイルの完全なコピーなので、後で消したものも古いバックアップに残り、保存期間の設定では削除されません。",
   },
   "backups.elsewhere.encrypted": {
-    en: "Backups go to the folder you chose in Settings ({kept} scheduled backups are kept). That folder may be on another disk, a network drive or a synced folder, so backups can be outside this computer. They are encrypted. Each one is a full copy of the database (including the list of what was sent) and memory as it was then, so what you delete later stays in older backups; retention does not delete them.",
-    ko: "백업은 설정에서 고른 폴더로 갑니다({kept}개 예약 백업 보관). 그 폴더는 다른 디스크, 네트워크 드라이브 또는 동기화 폴더일 수 있어 백업이 이 컴퓨터 밖으로 나갈 수 있습니다. 암호화되어 있습니다. 백업마다 그때의 데이터베이스(보낸 내용 목록 포함)와 메모리를 통째로 복사한 것이라, 나중에 지운 내용도 이전 백업에 남아 있으며 보관 기간 설정은 백업을 지우지 않습니다.",
-    ja: "バックアップは設定で選んだフォルダーに保存されます({kept} 件の予約バックアップを保持)。そのフォルダーは別のディスク、ネットワークドライブ、同期フォルダーのことがあるため、バックアップがこのコンピューターの外に出ることがあります。暗号化されています。各バックアップはその時点のデータベース(送った内容の一覧を含む)とメモリの完全なコピーなので、後で消したものも古いバックアップに残り、保存期間の設定では削除されません。",
+    en: "Backups go to the folder you chose in Settings. That folder may be on another disk, a network drive or a synced folder, so backups can be outside this computer. Up to {kept} scheduled backups of this workspace are kept; ones you make yourself stay. New backups are encrypted with the passphrase you set; each encrypted backup needs the passphrase it was made with, and backups made before you turned encryption on are not encrypted. Each backup is a full copy of the database (including the list of what was sent and any exact request words kept then), memory and files as they were, so what you delete later stays in older backups, and retention does not delete them.",
+    ko: "백업은 설정에서 고른 폴더로 갑니다. 그 폴더는 다른 디스크, 네트워크 드라이브 또는 동기화 폴더일 수 있어 백업이 이 컴퓨터 밖으로 나갈 수 있습니다. 이 작업 공간의 예약 백업은 최대 {kept}개까지 보관하며, 직접 만든 백업은 남습니다. 새 백업은 설정한 암호 문구로 암호화됩니다. 암호화된 백업은 만들 때 쓴 암호 문구가 있어야 열 수 있고, 암호화를 켜기 전에 만든 백업은 암호화되어 있지 않습니다. 백업마다 그때의 데이터베이스(보낸 내용 목록과 그때 보관하던 요청의 정확한 문구 포함), 메모리와 파일을 통째로 복사한 것이라, 나중에 지운 내용도 이전 백업에 남아 있으며 보관 기간 설정은 백업을 지우지 않습니다.",
+    ja: "バックアップは設定で選んだフォルダーに保存されます。そのフォルダーは別のディスク、ネットワークドライブ、同期フォルダーのことがあるため、バックアップがこのコンピューターの外に出ることがあります。このワークスペースの予約バックアップは最大 {kept} 件まで保持され、自分で作ったバックアップは残ります。新しいバックアップは設定したパスフレーズで暗号化されます。暗号化されたバックアップは作ったときのパスフレーズが必要で、暗号化をオンにする前に作ったバックアップは暗号化されていません。各バックアップはその時点のデータベース(送った内容の一覧と、そのとき保持していたリクエストの正確な文面を含む)、メモリとファイルの完全なコピーなので、後で消したものも古いバックアップに残り、保存期間の設定では削除されません。",
   },
   "local.exclusions": {
     en: "Left out before anything is kept: {apps} excluded apps, {notificationApps} excluded notification apps and {notificationKeywords} excluded notification keywords.",
@@ -103,14 +105,14 @@ export const PRIVACY_SUMMARY_TEXTS = {
     ja: "自動選択はモデルを代わりに選ぶことがあります。このコンピューターに留まると指定した作業は Solum Local のままです。",
   },
   "leaves.provider.claude": {
-    en: "Claude runs as a command with the account signed in on this computer. When you choose it, its provider gets your message, earlier messages of that chat, workspace notes (memory excerpts and attached file excerpts) and your standing rules; search results when a web search is used. Used {used} times in the last 30 days.",
-    ko: "Claude는 이 컴퓨터에 로그인된 계정으로 명령으로 실행됩니다. 고르면 메시지, 그 대화의 이전 메시지, 작업 공간 노트(메모리 발췌와 첨부 파일 발췌), 사용자의 상시 지침이 제공사로 갑니다. 웹 검색을 쓰면 검색 결과도 갑니다. 최근 30일 동안 {used}회 사용했습니다.",
-    ja: "Claude はこのコンピューターでログイン済みのアカウントのコマンドとして動きます。選ぶと、メッセージ、そのチャットの以前のメッセージ、ワークスペースのノート(メモリの抜粋と添付ファイルの抜粋)、ユーザーの常設の指示が提供元に送られます。ウェブ検索を使うときは検索結果も送られます。過去 30 日間に {used} 回使いました。",
+    en: "Claude runs as a command with the account signed in on this computer. When you choose it, its provider gets your message, earlier messages and answers of that chat, workspace notes (memory excerpts and attached file excerpts), record excerpts when you ask about your records, the tools offered and what they answer when you let it use tools, and your standing rules; search results when a web search is used. Used {used} times in the last 30 days.",
+    ko: "Claude는 이 컴퓨터에 로그인된 계정으로 명령으로 실행됩니다. 고르면 메시지, 그 대화의 이전 메시지와 답변, 작업 공간 노트(메모리 발췌와 첨부 파일 발췌), 레코드에 대해 물을 때 그 레코드 발췌, 도구 사용을 허용했을 때 제공한 도구와 도구의 응답, 사용자의 상시 지침이 제공사로 갑니다. 웹 검색을 쓰면 검색 결과도 갑니다. 최근 30일 동안 {used}회 사용했습니다.",
+    ja: "Claude はこのコンピューターでログイン済みのアカウントのコマンドとして動きます。選ぶと、メッセージ、そのチャットの以前のメッセージと回答、ワークスペースのノート(メモリの抜粋と添付ファイルの抜粋)、レコードについて尋ねるときはそのレコードの抜粋、ツールの使用を許したときは提示したツールとその回答、ユーザーの常設の指示が提供元に送られます。ウェブ検索を使うときは検索結果も送られます。過去 30 日間に {used} 回使いました。",
   },
   "leaves.provider.codex": {
-    en: "Codex runs as a command with the account signed in on this computer. When you choose it, its provider gets your message, earlier messages of that chat, workspace notes (memory excerpts and attached file excerpts) and your standing rules; search results when a web search is used. Used {used} times in the last 30 days.",
-    ko: "Codex는 이 컴퓨터에 로그인된 계정으로 명령으로 실행됩니다. 고르면 메시지, 그 대화의 이전 메시지, 작업 공간 노트(메모리 발췌와 첨부 파일 발췌), 사용자의 상시 지침이 제공사로 갑니다. 웹 검색을 쓰면 검색 결과도 갑니다. 최근 30일 동안 {used}회 사용했습니다.",
-    ja: "Codex はこのコンピューターでログイン済みのアカウントのコマンドとして動きます。選ぶと、メッセージ、そのチャットの以前のメッセージ、ワークスペースのノート(メモリの抜粋と添付ファイルの抜粋)、ユーザーの常設の指示が提供元に送られます。ウェブ検索を使うときは検索結果も送られます。過去 30 日間に {used} 回使いました。",
+    en: "Codex runs as a command with the account signed in on this computer. When you choose it, its provider gets your message, earlier messages and answers of that chat, workspace notes (memory excerpts and attached file excerpts), record excerpts when you ask about your records, the tools offered and what they answer when you let it use tools, and your standing rules; search results when a web search is used. Used {used} times in the last 30 days.",
+    ko: "Codex는 이 컴퓨터에 로그인된 계정으로 명령으로 실행됩니다. 고르면 메시지, 그 대화의 이전 메시지와 답변, 작업 공간 노트(메모리 발췌와 첨부 파일 발췌), 레코드에 대해 물을 때 그 레코드 발췌, 도구 사용을 허용했을 때 제공한 도구와 도구의 응답, 사용자의 상시 지침이 제공사로 갑니다. 웹 검색을 쓰면 검색 결과도 갑니다. 최근 30일 동안 {used}회 사용했습니다.",
+    ja: "Codex はこのコンピューターでログイン済みのアカウントのコマンドとして動きます。選ぶと、メッセージ、そのチャットの以前のメッセージと回答、ワークスペースのノート(メモリの抜粋と添付ファイルの抜粋)、レコードについて尋ねるときはそのレコードの抜粋、ツールの使用を許したときは提示したツールとその回答、ユーザーの常設の指示が提供元に送られます。ウェブ検索を使うときは検索結果も送られます。過去 30 日間に {used} 回使いました。",
   },
   "leaves.ollama.local": {
     en: "Ollama runs models on this computer. Requests to them stay here.",
@@ -186,25 +188,37 @@ export const PRIVACY_SUMMARY_TEXTS = {
   // The night-time job only runs while the scheduler is on. It keeps bookmarked or in-use items, stops when the setting
   // is changed to keep everything, and a file it cannot remove stays. The sent list is trimmed when it is looked at.
   "kept.captures.days": {
-    en: "Captures older than {days} days are removed by the nightly maintenance job while the scheduler is on. Bookmarked or in-use captures are kept, and files that cannot be removed stay.",
-    ko: "캡처는 {days}일이 지나면 스케줄러가 켜져 있는 동안 야간 유지 관리 작업이 삭제합니다. 북마크되었거나 사용 중인 캡처는 남고, 지우지 못한 파일은 그대로 남습니다.",
-    ja: "キャプチャは {days} 日を過ぎると、スケジューラーがオンの間、夜間メンテナンスのジョブが削除します。ブックマーク済みまたは使用中のキャプチャは残り、削除できなかったファイルはそのまま残ります。",
+    en: "Captures older than {days} days are removed by the Nightly Memory Maintenance job when it runs and succeeds (the scheduler and that job must be on), or when you remove them yourself in Settings. Bookmarked or in-use captures are kept, and files that cannot be removed stay.",
+    ko: "캡처는 {days}일이 지나면 Nightly Memory Maintenance 작업이 실행되어 성공했을 때(스케줄러와 그 작업이 켜져 있어야 함), 또는 설정에서 직접 지울 때 삭제됩니다. 북마크되었거나 사용 중인 캡처는 남고, 지우지 못한 파일은 그대로 남습니다.",
+    ja: "キャプチャは {days} 日を過ぎると、Nightly Memory Maintenance のジョブが実行されて成功したとき(スケジューラーとそのジョブがオンの必要があります)、または設定で自分で削除したときに削除されます。ブックマーク済みまたは使用中のキャプチャは残り、削除できなかったファイルはそのまま残ります。",
   },
   "kept.sound.forever": { en: "Meeting recordings: kept until you delete them.", ko: "회의 녹음: 직접 지울 때까지 보관합니다.", ja: "会議の録音: 自分で消すまで保持します。" },
   "kept.sound.days": {
-    en: "Meeting recordings older than {days} days are removed by the nightly maintenance job while the scheduler is on. Their text stays. Bookmarked recordings and recordings without a transcript are kept, and files that cannot be removed stay.",
-    ko: "회의 녹음은 {days}일이 지나면 스케줄러가 켜져 있는 동안 야간 유지 관리 작업이 삭제합니다. 대화 내용은 남습니다. 북마크된 녹음과 대화 내용이 없는 녹음은 남고, 지우지 못한 파일은 그대로 남습니다.",
-    ja: "会議の録音は {days} 日を過ぎると、スケジューラーがオンの間、夜間メンテナンスのジョブが削除します。文字おこしは残ります。ブックマーク済みの録音と文字おこしのない録音は残り、削除できなかったファイルはそのまま残ります。",
+    en: "Meeting recordings older than {days} days are removed by the Nightly Memory Maintenance job when it runs and succeeds (the scheduler and that job must be on). Their text stays. Bookmarked recordings and recordings without a transcript are kept, and files that cannot be removed stay.",
+    ko: "회의 녹음은 {days}일이 지나면 Nightly Memory Maintenance 작업이 실행되어 성공했을 때(스케줄러와 그 작업이 켜져 있어야 함) 삭제됩니다. 대화 내용은 남습니다. 북마크된 녹음과 대화 내용이 없는 녹음은 남고, 지우지 못한 파일은 그대로 남습니다.",
+    ja: "会議の録音は {days} 日を過ぎると、Nightly Memory Maintenance のジョブが実行されて成功したとき(スケジューラーとそのジョブがオンの必要があります)に削除されます。文字おこしは残ります。ブックマーク済みの録音と文字おこしのない録音は残り、削除できなかったファイルはそのまま残ります。",
   },
   "kept.trash.forever": {
     en: "Deleted records: kept in the trash until you delete them for good.",
     ko: "삭제한 레코드: 완전히 지울 때까지 휴지통에 보관합니다.",
     ja: "削除したレコード: 完全に消すまでゴミ箱に保持します。",
   },
+  // Captures in the trash have their own retention too: when you keep captures for a set time, old ones leave the trash
+  // by when they were captured, even when deleted records are kept forever.
+  "kept.trash.forever-captures": {
+    en: "Deleted records: kept in the trash until you delete them for good, except captures older than {days} days, which the Nightly Memory Maintenance job removes from the trash when it runs and succeeds (the scheduler and that job must be on).",
+    ko: "삭제한 레코드: 완전히 지울 때까지 휴지통에 보관합니다. 다만 {days}일이 지난 캡처는 Nightly Memory Maintenance 작업이 실행되어 성공했을 때(스케줄러와 그 작업이 켜져 있어야 함) 휴지통에서 삭제됩니다.",
+    ja: "削除したレコード: 完全に消すまでゴミ箱に保持します。ただし {days} 日を過ぎたキャプチャは、Nightly Memory Maintenance のジョブが実行されて成功したとき(スケジューラーとそのジョブがオンの必要があります)にゴミ箱から削除されます。",
+  },
   "kept.trash.days": {
-    en: "Deleted records are removed from the trash for good after {days} days by the nightly maintenance job while the scheduler is on. Captures in the trash go by when they were captured.",
-    ko: "삭제한 레코드는 {days}일이 지나면 스케줄러가 켜져 있는 동안 야간 유지 관리 작업이 휴지통에서 영구 삭제합니다. 휴지통의 캡처는 찍은 시점을 기준으로 합니다.",
-    ja: "削除したレコードは {days} 日を過ぎると、スケジューラーがオンの間、夜間メンテナンスのジョブがゴミ箱から完全に削除します。ゴミ箱のキャプチャは撮った時点が基準です。",
+    en: "Deleted records are removed from the trash for good after {days} days in the trash by the Nightly Memory Maintenance job when it runs and succeeds (the scheduler and that job must be on), or when you empty them yourself.",
+    ko: "삭제한 레코드는 휴지통에 {days}일이 지나면 Nightly Memory Maintenance 작업이 실행되어 성공했을 때(스케줄러와 그 작업이 켜져 있어야 함), 또는 직접 비울 때 휴지통에서 영구 삭제됩니다.",
+    ja: "削除したレコードはゴミ箱に {days} 日入ると、Nightly Memory Maintenance のジョブが実行されて成功したとき(スケジューラーとそのジョブがオンの必要があります)、または自分で空にしたときにゴミ箱から完全に削除されます。",
+  },
+  "kept.trash.days-captures": {
+    en: "Deleted records are removed from the trash for good after {days} days in the trash by the Nightly Memory Maintenance job when it runs and succeeds (the scheduler and that job must be on), or when you empty them yourself. Captures in the trash are also removed once they are older than {captureDays} days, counted from when they were captured; bookmarked ones stay until the trash time ends.",
+    ko: "삭제한 레코드는 휴지통에 {days}일이 지나면 Nightly Memory Maintenance 작업이 실행되어 성공했을 때(스케줄러와 그 작업이 켜져 있어야 함), 또는 직접 비울 때 휴지통에서 영구 삭제됩니다. 휴지통의 캡처는 찍은 시점부터 {captureDays}일이 지나도 삭제되며, 북마크된 캡처는 휴지통 기간이 끝날 때까지 남습니다.",
+    ja: "削除したレコードはゴミ箱に {days} 日入ると、Nightly Memory Maintenance のジョブが実行されて成功したとき(スケジューラーとそのジョブがオンの必要があります)、または自分で空にしたときにゴミ箱から完全に削除されます。ゴミ箱のキャプチャは、撮った時点から {captureDays} 日を過ぎても削除され、ブックマーク済みのキャプチャはゴミ箱の期間が終わるまで残ります。",
   },
   "kept.requests.forever": {
     en: "The list of what was sent: kept until you delete it.",
@@ -216,8 +230,16 @@ export const PRIVACY_SUMMARY_TEXTS = {
     ko: "보낸 내용 목록: {days}일이 지난 항목은 목록을 열 때, Solum이 시작할 때, 설정을 저장할 때 삭제됩니다.",
     ja: "送った内容の一覧: {days} 日を過ぎた項目は、一覧を開いたとき、Solum の起動時、設定を保存したときに削除されます。",
   },
-  "kept.exact-words.off": { en: "Exact words of requests: not kept.", ko: "요청의 정확한 문구: 보관하지 않습니다.", ja: "リクエストの正確な文面: 保持しません。" },
-  "kept.exact-words.on": { en: "Exact words of requests: kept with the list.", ko: "요청의 정확한 문구: 목록과 함께 보관합니다.", ja: "リクエストの正確な文面: 一覧と一緒に保持します。" },
+  "kept.exact-words.off": {
+    en: "Exact words of requests: not kept in One DB; words kept before are cleared, and older backups can still hold them.",
+    ko: "요청의 정확한 문구: One DB에는 보관하지 않습니다. 이전에 보관하던 문구는 지워지며, 이전 백업에는 남아 있을 수 있습니다.",
+    ja: "リクエストの正確な文面: One DB には保持しません。以前に保持していた文面は消され、古いバックアップには残っていることがあります。",
+  },
+  "kept.exact-words.on": {
+    en: "Exact words of requests: kept with the list, so backups keep them too.",
+    ko: "요청의 정확한 문구: 목록과 함께 보관하며, 백업에도 복사됩니다.",
+    ja: "リクエストの正確な文面: 一覧と一緒に保持され、バックアップにもコピーされます。",
+  },
 
   "never.telemetry": {
     en: "Solum has no telemetry and sends no usage reports.",
@@ -225,10 +247,15 @@ export const PRIVACY_SUMMARY_TEXTS = {
     ja: "Solum にはテレメトリーがなく、利用レポートを送りません。",
   },
   "never.crash-reports": { en: "Solum sends no crash reports.", ko: "Solum은 충돌 보고서를 보내지 않습니다.", ja: "Solum はクラッシュレポートを送りません。" },
+  "leaves.request-list": {
+    en: "The list of what was sent: Solum sends it nowhere itself, but every backup copies it into the folder you chose, which can be outside this computer. Connected MCP agents have no tool for it.",
+    ko: "보낸 내용 목록: Solum이 직접 어디로 보내지는 않지만, 모든 백업에 복사되어 직접 고른 폴더로 갑니다. 그 폴더는 이 컴퓨터 밖일 수 있습니다. 연결된 MCP 에이전트에는 이를 읽는 도구가 없습니다.",
+    ja: "送った内容の一覧: Solum 自身はどこへも送りませんが、すべてのバックアップにコピーされて選んだフォルダーに入り、そのフォルダーはこのコンピューターの外のことがあります。接続された MCP エージェントにはそれを読むツールがありません。",
+  },
   "never.request-list": {
-    en: "The list of what was sent stays in One DB and is sent nowhere. Connected MCP agents have no tool for it.",
-    ko: "보낸 내용 목록은 One DB에만 있고 어디로도 보내지 않습니다. 연결된 MCP 에이전트에는 이를 읽는 도구가 없습니다.",
-    ja: "送った内容の一覧は One DB にだけあり、どこへも送りません。接続された MCP エージェントにはそれを読むツールがありません。",
+    en: "Solum sends the list of what was sent nowhere itself: it is kept in One DB (and copied into every backup), and connected MCP agents have no tool for it.",
+    ko: "보낸 내용 목록은 Solum이 어디로도 보내지 않습니다. One DB에 보관하며(모든 백업에도 복사됨), 연결된 MCP 에이전트에는 이를 읽는 도구가 없습니다.",
+    ja: "送った内容の一覧は Solum がどこへも送りません。One DB に保持し(すべてのバックアップにもコピーされます)、接続された MCP エージェントにはそれを読むツールがありません。",
   },
   "never.problem-report": {
     en: "A problem report is made only when you ask, is kept nowhere, and is sent nowhere.",
@@ -329,11 +356,12 @@ export function buildPrivacySummary(input: PrivacySummaryInput): PrivacySummary 
   add({ id: "local.attachments", group: "on-this-computer", tag: "local", key: "local.attachments", params: { count: whole(input.counts.attachments) }, screen: "storage" });
   add({ id: "local.trash", group: "on-this-computer", tag: "local", key: "local.trash", params: { count: whole(input.counts.trash) }, screen: "storage" });
   const backupFolder = typeof settings.advanced.backupDir === "string" && settings.advanced.backupDir.trim() !== "";
+  // Only a folder the caller checked on a local disk is Local. A folder the user chose can be another disk, a
+  // network drive or a synced folder, so anything else is treated as leaving this computer.
+  const backupsLeave = backupFolder && input.backups.folder !== "this-computer";
   if (!backupFolder) add({ id: "backups", group: "on-this-computer", tag: "local", key: "local.backups.none", setting: "advanced.backupDir", screen: "storage" });
   else {
-    // Only a folder the caller checked on a local disk is Local. A folder the user chose can be another disk, a
-    // network drive or a synced folder, so anything else stays in the "can leave" group and is never called Local.
-    const onThisComputer = input.backups.folder === "this-computer";
+    const onThisComputer = !backupsLeave;
     add({
       id: "backups", group: onThisComputer ? "on-this-computer" : "can-leave", tag: onThisComputer ? "local" : "leaves",
       key: `${onThisComputer ? "backups.this-computer" : "backups.elsewhere"}.${input.backups.encrypted ? "encrypted" : "not-encrypted"}`,
@@ -400,15 +428,25 @@ export function buildPrivacySummary(input: PrivacySummaryInput): PrivacySummary 
   add({ id: "can-leave.gate", group: "can-leave", tag: "local", key: strict ? "leaves.gate.strict" : "leaves.gate.standard", setting: "privacy.gateStrictness", screen: "privacy" });
 
   // Kept for. Each line names the setting that changes it.
-  const foreverOrDays = (value: unknown, base: "kept.captures" | "kept.sound" | "kept.trash" | "kept.requests", setting: string, screen: PrivacyScreen): PrivacySummaryItem => {
+  const foreverOrDays = (value: unknown, base: "kept.captures" | "kept.sound" | "kept.requests", setting: string, screen: PrivacyScreen): PrivacySummaryItem => {
     const days = daysOf(value);
     return days === 0
       ? { id: `kept.${base.slice(5)}`, group: "kept-for", tag: "local", key: `${base}.forever`, setting, screen }
       : { id: `kept.${base.slice(5)}`, group: "kept-for", tag: "local", key: `${base}.days`, params: { days }, setting, screen };
   };
+  const captureDays = daysOf(settings.advanced.dataRetentionDays);
+  const trashDays = daysOf(settings.advanced.trashRetentionDays);
   add(foreverOrDays(settings.advanced.dataRetentionDays, "kept.captures", "advanced.dataRetentionDays", "memory"));
   add(foreverOrDays(settings.advanced.soundRetentionDays, "kept.sound", "advanced.soundRetentionDays", "memory"));
-  add(foreverOrDays(settings.advanced.trashRetentionDays, "kept.trash", "advanced.trashRetentionDays", "storage"));
+  // Captures in the trash leave when they are older than the capture retention, even when the trash itself is kept forever.
+  add({
+    id: "kept.trash", group: "kept-for", tag: "local", setting: "advanced.trashRetentionDays", screen: "storage",
+    ...(trashDays === 0 && captureDays === 0
+      ? { key: "kept.trash.forever" as const }
+      : trashDays === 0 ? { key: "kept.trash.forever-captures" as const, params: { days: captureDays } }
+      : captureDays === 0 ? { key: "kept.trash.days" as const, params: { days: trashDays } }
+      : { key: "kept.trash.days-captures" as const, params: { days: trashDays, captureDays } }),
+  });
   add(foreverOrDays(settings.privacy.sentRetentionDays, "kept.requests", "privacy.sentRetentionDays", "whatLeaves"));
   add({
     id: "kept.exact-words", group: "kept-for", tag: "local",
@@ -418,7 +456,10 @@ export function buildPrivacySummary(input: PrivacySummaryInput): PrivacySummary 
   // Never sent by Solum.
   add({ id: "never.telemetry", group: "never-sent", tag: "local", key: "never.telemetry" });
   add({ id: "never.crash-reports", group: "never-sent", tag: "local", key: "never.crash-reports" });
-  add({ id: "never.request-list", group: "never-sent", tag: "local", key: "never.request-list", screen: "whatLeaves" });
+  // Solum never sends the sent list, but every backup copies the database. When the backup folder can be outside this
+  // computer the list is copied there too, so it moves to the group of things that can leave.
+  if (backupsLeave) add({ id: "never.request-list", group: "can-leave", tag: "leaves", key: "leaves.request-list", screen: "whatLeaves" });
+  else add({ id: "never.request-list", group: "never-sent", tag: "local", key: "never.request-list", screen: "whatLeaves" });
   add({ id: "never.problem-report", group: "never-sent", tag: "local", key: "never.problem-report", screen: "whatLeaves" });
 
   const counts: Record<PrivacyTag, number> = { local: 0, leaves: 0, optional: 0 };

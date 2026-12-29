@@ -42,7 +42,7 @@ describe("privacy at a glance", () => {
       // Both the same placeholders in every language, and only the fixed names that take a number (or the
       // header's version/date/setting). No sentence has a hole for a name, path, title or other text.
       const holes = (text: string) => [...text.matchAll(/\{(\w+)\}/g)].map(([, name]) => name).sort();
-      const numeric = ["count", "messages", "megabytes", "used", "days", "kept", "apps", "notificationApps", "notificationKeywords", "servers", "programs", "remote", "ask", "free", "version", "date", "setting"];
+      const numeric = ["count", "messages", "megabytes", "used", "days", "captureDays", "kept", "apps", "notificationApps", "notificationKeywords", "servers", "programs", "remote", "ask", "free", "version", "date", "setting"];
       expect(holes(texts.en), key).toEqual(holes(texts.ko));
       expect(holes(texts.en), key).toEqual(holes(texts.ja));
       for (const name of holes(texts.en)) expect(numeric, `${key} {${name}}`).toContain(name);
@@ -103,7 +103,7 @@ describe("privacy at a glance", () => {
     const one = keyed(a);
     expect(one["kept.captures"]).toMatchObject({ key: "kept.captures.days", params: { days: 14 } });
     expect(one["kept.sound"]).toMatchObject({ key: "kept.sound.days", params: { days: 7 } });
-    expect(one["kept.trash"]).toMatchObject({ key: "kept.trash.days", params: { days: 90 } });
+    expect(one["kept.trash"]).toMatchObject({ key: "kept.trash.days-captures", params: { days: 90, captureDays: 14 } });
     expect(one["kept.requests"]!.key).toBe("kept.requests.forever");
     expect(one["kept.exact-words"]!.key).toBe("kept.exact-words.on");
     expect(one["can-leave.gate"]!.key).toBe("leaves.gate.strict");
@@ -112,11 +112,11 @@ describe("privacy at a glance", () => {
     expect(one["can-leave.mcp-server"]).toMatchObject({ key: "leaves.mcp-server.off", tag: "local" });
     expect(keyed(b)["kept.requests"]).toMatchObject({ key: "kept.requests.days", params: { days: 7 } });
     expect(keyed(b)["kept.exact-words"]!.key).toBe("kept.exact-words.off");
-    expect(privacySummaryMarkdown(a, "en")).toContain("Captures older than 14 days are removed by the nightly maintenance job while the scheduler is on.");
+    expect(privacySummaryMarkdown(a, "en")).toContain("Captures older than 14 days are removed by the Nightly Memory Maintenance job when it runs and succeeds");
     expect(privacySummaryMarkdown(b, "en")).toContain("The list of what was sent: entries older than 7 days are removed when the list is opened, when Solum starts, and when settings are saved.");
   });
 
-  it("states that scheduled retention is conditional and can keep protected items or leave files behind", () => {
+  it("states that scheduled retention is conditional on the job running and succeeding, and can keep protected items", () => {
     const settings = withSettings((s) => {
       s.advanced.dataRetentionDays = 14;
       s.advanced.soundRetentionDays = 7;
@@ -125,14 +125,20 @@ describe("privacy at a glance", () => {
     });
     const byId = keyed(buildPrivacySummary(input({ settings })));
     const line = (id: string, locale: "en" | "ko" | "ja" = "en") => privacySummaryLine(byId[id]!, locale);
-    expect(line("kept.captures")).toContain("nightly maintenance job while the scheduler is on");
+    expect(line("kept.captures")).toContain("Nightly Memory Maintenance job when it runs and succeeds");
+    expect(line("kept.captures")).toContain("the scheduler and that job must be on");
+    expect(line("kept.captures")).toContain("or when you remove them yourself in Settings");
     expect(line("kept.captures")).toContain("Bookmarked or in-use captures are kept");
     expect(line("kept.captures")).toContain("files that cannot be removed stay");
-    expect(line("kept.sound")).toContain("while the scheduler is on");
+    expect(line("kept.sound")).toContain("Nightly Memory Maintenance job when it runs and succeeds");
     expect(line("kept.sound")).toContain("Their text stays");
     expect(line("kept.sound")).toContain("recordings without a transcript are kept");
-    expect(line("kept.trash")).toContain("while the scheduler is on");
-    expect(line("kept.trash")).toContain("Captures in the trash go by when they were captured");
+    expect(line("kept.trash")).toContain("Nightly Memory Maintenance job when it runs and succeeds");
+    expect(line("kept.trash")).toContain("or when you empty them yourself");
+    // Captures in the trash have their own retention, counted from when they were captured.
+    expect(byId["kept.trash"]).toMatchObject({ key: "kept.trash.days-captures", params: { days: 90, captureDays: 14 } });
+    expect(line("kept.trash")).toContain("Captures in the trash are also removed once they are older than 14 days, counted from when they were captured");
+    expect(line("kept.trash")).toContain("bookmarked ones stay until the trash time ends");
     // The sent list is not on a timer; it is trimmed when it is looked at.
     expect(line("kept.requests")).toContain("when the list is opened");
     expect(line("kept.requests")).toContain("when Solum starts");
@@ -142,9 +148,34 @@ describe("privacy at a glance", () => {
         expect(line(id, locale), `${id} ${locale}`).not.toMatch(/removed after|삭제됩니다\.$|削除されます。$/);
       }
     }
-    // With the scheduler paused the same setting still produces the conditional sentence, never a promise.
+    // With the scheduler paused the same setting still produces the conditional sentence, never a promise: nothing is
+    // removed merely because the scheduler is on, only when the job actually runs.
     const paused = keyed(buildPrivacySummary(input({ settings: withSettings((s) => { s.scheduler.enabled = false; s.advanced.dataRetentionDays = 14; }) })));
-    expect(privacySummaryLine(paused["kept.captures"]!, "en")).toContain("while the scheduler is on");
+    expect(privacySummaryLine(paused["kept.captures"]!, "en")).toContain("when it runs and succeeds");
+    expect(privacySummaryLine(paused["kept.captures"]!, "en")).not.toMatch(/while the scheduler is on\./);
+  });
+
+  it("keeps capture retention of the trash separate from the trash setting, also when the trash is kept forever", () => {
+    // Trash kept forever, captures kept 14 days: captures in the trash still leave after 14 days.
+    const foreverTrash = withSettings((s) => { s.advanced.trashRetentionDays = 0; s.advanced.dataRetentionDays = 14; s.advanced.soundRetentionDays = 0; s.privacy.sentRetentionDays = 30; });
+    const a = keyed(buildPrivacySummary(input({ settings: foreverTrash })));
+    expect(a["kept.trash"]).toMatchObject({ id: "kept.trash", group: "kept-for", tag: "local", key: "kept.trash.forever-captures", params: { days: 14 }, setting: "advanced.trashRetentionDays" });
+    expect(privacySummaryLine(a["kept.trash"]!, "en")).toContain("kept in the trash until you delete them for good, except captures older than 14 days");
+    expect(privacySummaryLine(a["kept.trash"]!, "en")).toContain("Nightly Memory Maintenance job removes from the trash when it runs and succeeds");
+    expect(privacySummaryLine(a["kept.trash"]!, "ko")).toContain("14일이 지난 캡처");
+    expect(privacySummaryLine(a["kept.trash"]!, "ja")).toContain("14 日を過ぎたキャプチャ");
+
+    // Both kept forever: the plain sentence, no capture exception.
+    const b = keyed(buildPrivacySummary(input({ settings: withSettings((s) => { s.advanced.trashRetentionDays = 0; s.advanced.dataRetentionDays = 0; }) })));
+    expect(b["kept.trash"]).toMatchObject({ key: "kept.trash.forever" });
+    expect(b["kept.trash"]!.params).toBeUndefined();
+    expect(privacySummaryLine(b["kept.trash"]!, "en")).toBe("Deleted records: kept in the trash until you delete them for good.");
+
+    // Trash kept 30 days, captures kept forever: the trash setting alone decides.
+    const c = keyed(buildPrivacySummary(input({ settings: withSettings((s) => { s.advanced.trashRetentionDays = 30; s.advanced.dataRetentionDays = 0; }) })));
+    expect(c["kept.trash"]).toMatchObject({ key: "kept.trash.days", params: { days: 30 } });
+    expect(privacySummaryLine(c["kept.trash"]!, "en")).toBe("Deleted records are removed from the trash for good after 30 days in the trash by the Nightly Memory Maintenance job when it runs and succeeds (the scheduler and that job must be on), or when you empty them yourself.");
+    expect(privacySummaryLine(c["kept.trash"]!, "en")).not.toContain("Captures in the trash");
   });
 
   it("does not call a backup Local unless its folder was checked on this computer, and says it keeps earlier copies", () => {
@@ -152,8 +183,8 @@ describe("privacy at a glance", () => {
     const here = keyed(buildPrivacySummary(input({ settings, backups: { encrypted: false, folder: "this-computer" } })));
     expect(here["backups"]).toMatchObject({ group: "on-this-computer", tag: "local", key: "backups.this-computer.not-encrypted", params: { kept: 4 } });
     expect(privacySummaryLine(here["backups"]!, "en")).toContain("which is on this computer");
-    expect(privacySummaryLine(here["backups"]!, "en")).toContain("full copy of the database (including the list of what was sent)");
-    expect(privacySummaryLine(here["backups"]!, "en")).toContain("what you delete later stays in older backups; retention does not delete them");
+    expect(privacySummaryLine(here["backups"]!, "en")).toContain("full copy of the database (including the list of what was sent and any exact request words kept then)");
+    expect(privacySummaryLine(here["backups"]!, "en")).toContain("what you delete later stays in older backups, and retention does not delete them");
 
     const folders: (PrivacySummaryInput["backups"]["folder"])[] = ["elsewhere", "unknown", undefined, "/Users/Alice/Backups" as PrivacySummaryInput["backups"]["folder"]];
     for (const folder of folders) {
@@ -165,7 +196,7 @@ describe("privacy at a glance", () => {
     }
     const encryptedAway = keyed(buildPrivacySummary(input({ settings, backups: { encrypted: true, folder: "elsewhere" } })));
     expect(encryptedAway["backups"]).toMatchObject({ key: "backups.elsewhere.encrypted", tag: "leaves" });
-    expect(privacySummaryLine(encryptedAway["backups"]!, "en")).toContain("They are encrypted.");
+    expect(privacySummaryLine(encryptedAway["backups"]!, "en")).toContain("New backups are encrypted with the passphrase you set");
 
     // With no folder chosen nothing is made, wherever the caller says a folder would be.
     const none = keyed(buildPrivacySummary(input({ backups: { encrypted: false, folder: "elsewhere" } })));
@@ -173,6 +204,63 @@ describe("privacy at a glance", () => {
     const md = privacySummaryMarkdown(buildPrivacySummary(input({ settings, backups: { encrypted: false, folder: "elsewhere" } })), "en");
     expect(md).toContain("## Can leave this computer when you ask a model or a tool, or to a backup folder you chose");
     expect(md).toContain("- **Leaves** — Backups go to the folder you chose in Settings");
+  });
+
+  it("describes backup encryption as applying to new backups only, and the kept number as an up-to target", () => {
+    const settings = withSettings((s) => { s.advanced.backupDir = "/chosen/backups"; s.advanced.backupsKept = 5; });
+    const plain = keyed(buildPrivacySummary(input({ settings, backups: { encrypted: false, folder: "this-computer" } })));
+    const plainText = privacySummaryLine(plain["backups"]!, "en");
+    // Not "They are not encrypted" as a blanket about every backup: older encrypted ones stay encrypted.
+    expect(plainText).toContain("New backups are not encrypted");
+    expect(plainText).not.toMatch(/\. They are not encrypted/);
+    expect(plainText).toContain("backups made while encryption was on stay encrypted with the passphrase set then");
+
+    const on = keyed(buildPrivacySummary(input({ settings, backups: { encrypted: true, folder: "this-computer" } })));
+    const onText = privacySummaryLine(on["backups"]!, "en");
+    expect(onText).toContain("New backups are encrypted with the passphrase you set");
+    expect(onText).toContain("each encrypted backup needs the passphrase it was made with");
+    expect(onText).toContain("backups made before you turned encryption on are not encrypted");
+    expect(onText).not.toMatch(/\. They are encrypted\./);
+
+    for (const item of [plain["backups"]!, on["backups"]!]) {
+      for (const locale of LANGUAGES) {
+        const line = privacySummaryLine(item, locale);
+        expect(line, `${item.key} ${locale}`).toContain("5");
+      }
+    }
+    // Configured target, not a guaranteed count: "up to 5", and backups the user makes stay.
+    expect(plainText).toContain("Up to 5 scheduled backups of this workspace are kept; ones you make yourself stay");
+    expect(onText).not.toContain("5 scheduled backups are kept)");
+    expect(privacySummaryLine(plain["backups"]!, "ko")).toContain("최대 5개까지 보관하며, 직접 만든 백업은 남습니다");
+    expect(privacySummaryLine(on["backups"]!, "ja")).toContain("最大 5 件まで保持され、自分で作ったバックアップは残ります");
+    // Encryption wording is about new backups in every language too.
+    expect(privacySummaryLine(plain["backups"]!, "ko")).toContain("새 백업은 암호화되지 않고");
+    expect(privacySummaryLine(on["backups"]!, "ja")).toContain("新しいバックアップは設定したパスフレーズで暗号化されます");
+  });
+
+  it("stops saying the sent list is sent nowhere or kept nowhere when a backup folder can leave this computer", () => {
+    const settings = withSettings((s) => { s.advanced.backupDir = "/chosen/backups"; });
+    // No folder or a folder on this computer: the sent list stays in One DB and in local backups only.
+    const local = keyed(buildPrivacySummary(input()));
+    expect(local["never.request-list"]).toMatchObject({ group: "never-sent", tag: "local", key: "never.request-list" });
+    expect(privacySummaryLine(local["never.request-list"]!, "en")).toContain("copied into every backup");
+    const here = keyed(buildPrivacySummary(input({ settings, backups: { encrypted: false, folder: "this-computer" } })));
+    expect(here["never.request-list"]).toMatchObject({ group: "never-sent", tag: "local" });
+    // Folder elsewhere or not known: backups copy the database there, so the list can leave this computer.
+    for (const folder of ["elsewhere", "unknown", undefined] as const) {
+      const away = keyed(buildPrivacySummary(input({ settings, backups: { encrypted: false, folder } })));
+      expect(away["never.request-list"], String(folder)).toMatchObject({ group: "can-leave", tag: "leaves", key: "leaves.request-list" });
+      expect(privacySummaryLine(away["never.request-list"]!, "en")).toContain("every backup copies it into the folder you chose, which can be outside this computer");
+      expect(privacySummaryLine(away["never.request-list"]!, "en")).not.toContain("stays in One DB and is sent nowhere");
+      expect(privacySummaryLine(away["never.request-list"]!, "ko")).toContain("모든 백업에 복사되어");
+      expect(privacySummaryLine(away["never.request-list"]!, "ja")).toContain("すべてのバックアップにコピーされて");
+    }
+    // Exact words: kept is copied to backups; not kept is not kept in One DB, and old backups can still hold it.
+    const wordsOn = keyed(buildPrivacySummary(input({ settings: withSettings((s) => { s.privacy.keepSentText = true; }) })));
+    expect(privacySummaryLine(wordsOn["kept.exact-words"]!, "en")).toContain("backups keep them too");
+    expect(privacySummaryLine(local["kept.exact-words"]!, "en")).toContain("not kept in One DB");
+    expect(privacySummaryLine(local["kept.exact-words"]!, "en")).toContain("older backups can still hold them");
+    expect(privacySummaryLine(local["kept.exact-words"]!, "en")).not.toBe("Exact words of requests: not kept.");
   });
 
   it("keeps the inbound MCP server and the outgoing MCP tool servers apart", () => {
@@ -212,7 +300,7 @@ describe("privacy at a glance", () => {
     expect(md).toContain("MCP tool servers that Solum may call: 1 switched on");
   });
 
-  it("names the parts a provider receives: message, history, notes, attachment excerpts and rules", () => {
+  it("names the parts a provider receives: message, history, notes, record excerpts, tool answers and rules", () => {
     const byId = keyed(buildPrivacySummary(input()));
     for (const id of ["can-leave.provider.claude"]) {
       for (const locale of LANGUAGES) {
@@ -222,10 +310,17 @@ describe("privacy at a glance", () => {
     }
     const en = privacySummaryLine(byId["can-leave.provider.claude"]!, "en");
     expect(en).toContain("your message");
-    expect(en).toContain("earlier messages of that chat");
+    expect(en).toContain("earlier messages and answers of that chat");
     expect(en).toContain("memory excerpts and attached file excerpts");
     expect(en).toContain("your standing rules");
     expect(en).toContain("search results when a web search is used");
+    // Record Q&A context and what tools answer are sent too.
+    expect(en).toContain("record excerpts when you ask about your records");
+    expect(en).toContain("the tools offered and what they answer when you let it use tools");
+    expect(privacySummaryLine(byId["can-leave.provider.claude"]!, "ko")).toContain("레코드에 대해 물을 때 그 레코드 발췌");
+    expect(privacySummaryLine(byId["can-leave.provider.claude"]!, "ko")).toContain("도구 사용을 허용했을 때 제공한 도구와 도구의 응답");
+    expect(privacySummaryLine(byId["can-leave.provider.claude"]!, "ja")).toContain("レコードについて尋ねるときはそのレコードの抜粋");
+    expect(privacySummaryLine(byId["can-leave.provider.claude"]!, "ja")).toContain("ツールの使用を許したときは提示したツールとその回答");
   });
 
   it("never puts a path, title, name or keyword into the summary or its Markdown", () => {
