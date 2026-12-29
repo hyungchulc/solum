@@ -584,7 +584,10 @@ function validateModernHeaders(method: string, params: Input, declared: string, 
 export function mcpHttpStatus(rpcBody: unknown, response: unknown): number {
   if (response === undefined) return 202;
   if (Array.isArray(response)) {
-    return response.some((one) => typeof one === "object" && one !== null && (one as { error?: { code?: unknown } }).error?.code === UNSUPPORTED_PROTOCOL_VERSION) ? 400 : 200;
+    return response.some((one) => {
+      const code = typeof one === "object" && one !== null ? (one as { error?: { code?: unknown } }).error?.code : undefined;
+      return code === UNSUPPORTED_PROTOCOL_VERSION || code === HEADER_MISMATCH;
+    }) ? 400 : 200;
   }
   const code = (response as { error?: { code?: unknown } }).error?.code;
   if (typeof code !== "number") return 200;
@@ -620,7 +623,8 @@ export async function handleMcpRequest(
 
   const request = (typeof rpcBody === "object" && rpcBody !== null ? rpcBody : {}) as Input;
   const { id, method } = request;
-  const validId = id === undefined || id === null || typeof id === "string" || typeof id === "number";
+  // MCP request IDs are a string or an integer, never null (JSON-RPC 2.0 leaves null to error replies).
+  const validId = id === undefined || typeof id === "string" || (typeof id === "number" && Number.isInteger(id));
   if (request.jsonrpc !== "2.0" || !validId) {
     return failure(validId ? id ?? null : null, INVALID_REQUEST, "Invalid request");
   }

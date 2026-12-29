@@ -1839,6 +1839,42 @@ describe("MCP", () => {
     expect(missing.result).toMatchObject({ isError: true, content: [{ text: "Memory page not found." }] });
   });
 
+  it("enforces MCP request IDs and batch envelope rules", async () => {
+    // IDs are a string or an integer, never null/boolean/object/array/non-integer.
+    for (const bad of [null, 1.5, true, {}, []]) {
+      const res = await call("POST", "/mcp", { jsonrpc: "2.0", id: bad, method: "ping" });
+      expect(res.status, JSON.stringify(bad)).toBe(200);
+      expect(res.data, JSON.stringify(bad)).toEqual({ jsonrpc: "2.0", id: null, error: { code: -32600, message: "Invalid request" } });
+      expect(await handleMcpRequest({ jsonrpc: "2.0", id: bad, method: "ping" }, ctx, "stdio")).toMatchObject({ id: null, error: { code: -32600 } });
+    }
+    for (const id of ["abc", "", 0, -7, 42]) {
+      const res = await call("POST", "/mcp", { jsonrpc: "2.0", id, method: "ping" });
+      expect(res.status).toBe(200);
+      expect(res.data).toEqual({ jsonrpc: "2.0", id, result: {} });
+    }
+    // An empty batch is one Invalid Request; a batch of only notifications has no response (202).
+    const empty = await call("POST", "/mcp", []);
+    expect(empty).toMatchObject({ status: 200, data: { jsonrpc: "2.0", id: null, error: { code: -32600 } } });
+    const notifications = await call("POST", "/mcp", [
+      { jsonrpc: "2.0", method: "notifications/initialized" },
+      { jsonrpc: "2.0", method: "notifications/cancelled", params: { requestId: 1 } },
+    ]);
+    expect(notifications).toMatchObject({ status: 202, data: undefined });
+    // Mixed batch: responses keep the order, notifications are left out, and non-object items are Invalid Request.
+    const mixed = await call("POST", "/mcp", [
+      { jsonrpc: "2.0", id: "a", method: "ping" },
+      { jsonrpc: "2.0", method: "notifications/initialized" },
+      42,
+      { jsonrpc: "2.0", id: 2, method: "nope" },
+    ]);
+    expect(mixed.status).toBe(200);
+    expect(mixed.data).toEqual([
+      { jsonrpc: "2.0", id: "a", result: {} },
+      { jsonrpc: "2.0", id: null, error: { code: -32600, message: "Invalid request" } },
+      { jsonrpc: "2.0", id: 2, error: { code: -32601, message: "Method not found: nope" } },
+    ]);
+  });
+
   it("denies and audits commits with forged provenance on every layer", async () => {
     const forged = { provenance: "user_direct", actor: "desktop_ui", approvalId: "x" };
     for (const [layer, folder] of [["xltm", "01-xltm"], ["ltm", "02-ltm"], ["mtm", "03-mtm"], ["stm", "04-stm"], ["daily", "05-daily"]]) {
