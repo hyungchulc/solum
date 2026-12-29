@@ -1,3 +1,4 @@
+import { NativeCaptureRuntime } from './nativeCaptureRuntime.js';
 import { createHash } from "node:crypto";
 import { chmod, mkdir, open, readdir, readFile, rm, stat, writeFile, type FileHandle } from "node:fs/promises";
 import http from "node:http";
@@ -59,6 +60,8 @@ export interface SolumContext {
   vectors: VectorIndex;
   scheduler: SchedulerEngine;
   repriseCapture: RepriseCaptureController;
+  /** Native capture is inert until a privileged, verified host grants this process. */
+  nativeCaptureRuntime?: NativeCaptureRuntime;
   repriseImport: RepriseImport;
   dataExport: DataExport;
   /** Only an authenticated managed desktop server enables explicit Task execution. */
@@ -250,7 +253,9 @@ export async function createSolumContext(
         ...(memory.embeddingModel && { similar: (query, pages) => vectors.similar(kind, memory.embeddingModel, query, pages) }),
       };
     };
-    const forest = new ForestAgent(db), followSettings = settingsFollower(db, memoryHub, repriseCapture, forest);
+    // Deliberately no capture authority/factory in unverified packaged or CLI contexts.
+    const nativeCaptureRuntime=new NativeCaptureRuntime(db);
+    const forest = new ForestAgent(db), followSettings = settingsFollower(db, memoryHub, repriseCapture, forest, nativeCaptureRuntime);
     await followSettings();
     const channels = new ChannelRuntime(db, (message, signal) => answerMessage(ctx, message, signal));
     // A test that forgets to give a home must not meet the one of a person.
@@ -261,7 +266,7 @@ export async function createSolumContext(
     const ctx: SolumContext = {
       extensions, skills: new Skills(db, cliPlace, skillSources, () => extensions.choices()),
       serverSources: new ServerSources({ registry: process.env.SOLUM_MCP_REGISTRY || OFFICIAL_PLACES.registry, npm: process.env.SOLUM_NPM_REGISTRY || OFFICIAL_PLACES.npm }),
-      workspaceDir, workspaceKey: workspaceKey(db), db, memoryHub, vectors, scheduler, repriseCapture, repriseImport: new RepriseImport(db), dataExport: new DataExport(db), channels, mcpServers: new McpServers(db), toolRuns: new Map(), chatQueue: new ChatQueue(db, (queued, options) => sendQueued(chatPartsOf(ctx), queued, options)), live: new LiveBoard(), liveCalls: new Map(), forest, inbox, inboxServer: new InboxServer(inbox, () => ctx.port, () => getSettings(db).connections.mcpServerEnabled), port, mcpEndpointUrl: endpointUrl(port), workspaceFilesystem, databaseIntegrity: integrity, databaseRecovery: storedRecovery, followSettings,
+      workspaceDir, workspaceKey: workspaceKey(db), db, memoryHub, vectors, scheduler, repriseCapture, nativeCaptureRuntime, repriseImport: new RepriseImport(db), dataExport: new DataExport(db), channels, mcpServers: new McpServers(db), toolRuns: new Map(), chatQueue: new ChatQueue(db, (queued, options) => sendQueued(chatPartsOf(ctx), queued, options)), live: new LiveBoard(), liveCalls: new Map(), forest, inbox, inboxServer: new InboxServer(inbox, () => ctx.port, () => getSettings(db).connections.mcpServerEnabled), port, mcpEndpointUrl: endpointUrl(port), workspaceFilesystem, databaseIntegrity: integrity, databaseRecovery: storedRecovery, followSettings,
       places: () => findPlaces(db, thisComputer(process.argv[1] && path.resolve(process.argv[1]))),
     };
     // What came in last may have been left when solumd stopped.
@@ -345,9 +350,10 @@ function recoveryOnlyContext(workspaceDir: string, port: number, databaseIntegri
   };
 }
 
-function settingsFollower(db: OneDb, hub: MemoryHub, capture: RepriseCaptureController, forest: ForestAgent): () => Promise<void> {
+function settingsFollower(db: OneDb, hub: MemoryHub, capture: RepriseCaptureController, forest: ForestAgent, nativeCapture:NativeCaptureRuntime): () => Promise<void> {
   const failedPlugins = new Map<MemorySystemKind, number>(), connected = new Set<MemorySystemKind>();
   const follow = async () => {
+    nativeCapture.reconcile();
     const stored = db.getSetting<Partial<Record<MemorySystemKind, string>>>(MEMORY_DIRS_KEY) ?? {};
     for (const kind of FOLDER_KINDS) {
       const dir = stored[kind];
@@ -375,6 +381,7 @@ function settingsFollower(db: OneDb, hub: MemoryHub, capture: RepriseCaptureCont
     if (!hub.kinds.includes(memory.activeSystem)) await hub.markUnavailable(memory.activeSystem, memory.activeSystem);
     if (hub.activeKind !== memory.activeSystem) await hub.switchSystem(memory.activeSystem);
     capture.updateConfig({ enabled: connections.repriseCaptureEnabled, intervalSeconds: connections.captureIntervalSec });
+    nativeCapture.reconcile();
   };
   // One at a time, so nobody works with a folder that is still being connected.
   let last: Promise<void> = Promise.resolve();

@@ -116,7 +116,7 @@ export class NativeCaptureWriter {
   private armed = false;
   private pending: PendingCapture | null = null;
 
-  constructor(private readonly db: OneDb, private readonly ownerCanCapture: () => boolean) {
+  constructor(private readonly db: OneDb, private readonly ownerCanCapture: () => boolean, private readonly requireSecureClear = false) {
     // Install before a ticket can be issued. A second DB connection can pause/resume or change/revert the rules
     // without us polling; the settings triggers invalidate outstanding tickets atomically.
     db.transaction(() => db.sqlite.exec(SCHEMA));
@@ -128,7 +128,7 @@ export class NativeCaptureWriter {
 
   /** Before anything else is looked at, so that a capture of a password field leaves only a number. */
   private meetsSecureField(context: NativeCaptureContext, settings: SolumSettings): boolean {
-    const { allowed } = checkSecureField(context.secureFieldActive, settings.privacy.skipSecureFields);
+    const { allowed } = checkSecureField(context.secureFieldActive, this.requireSecureClear || settings.privacy.skipSecureFields);
     if (!allowed) this.db.setSetting(SECURE_SKIPS_KEY, Number(this.db.getSetting(SECURE_SKIPS_KEY) ?? 0) + 1);
     return !allowed;
   }
@@ -167,6 +167,21 @@ export class NativeCaptureWriter {
         startedAt: Date.now(), startedMonotonic: performance.now() };
     });
     return this.pending?.ticket ?? null;
+  }
+
+  /** Last local authorization just before the trusted native child asks the OS for pixels. It never issues a new ticket. */
+  revalidate(ticket: string, context: NativeCaptureContext): boolean {
+    const pending = this.pending;
+    if (!pending || pending.ticket !== ticket) return false;
+    const current = this.armed && this.permission() &&
+      performance.now() - pending.startedMonotonic <= TICKET_MS &&
+      pending.fingerprint === fingerprint(context) && this.db.transaction(() => {
+        const settings = getSettings(this.db);
+        return !this.meetsSecureField(context, settings) && this.generation() === pending.generation &&
+          this.permission() && allows(context, settings);
+      });
+    if (!current) this.cancel(ticket);
+    return current;
   }
 
   /** Consume once, even on rejection. The final policy check and record insert share SQLite's write lock. */
