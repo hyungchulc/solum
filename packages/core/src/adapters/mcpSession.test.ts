@@ -656,8 +656,10 @@ describe("a program over stdio", () => {
         if (method === "initialize") say({ jsonrpc: "2.0", id, result: { protocolVersion: "2024-11-05", capabilities: {}, serverInfo: { name: "Quiet", version: "1" } } });
       }`);
     const session = await openMcp({ command }, AbortSignal.timeout(10_000));
-    session.close();
     expect(session.protocolVersion).toBe("2024-11-05");
+    // The program adds a line to its log only after it has read it, which can be after the handshake has answered here.
+    for (let tries = 0; tries < 200 && methods().length < 3; tries++) await new Promise((resolve) => setTimeout(resolve, 10));
+    session.close();
     expect(methods().slice(0, 3)).toEqual(["server/discover", "initialize", "notifications/initialized"]);
     rmSync(join(dir, "log"));
     (await openMcp({ command }, AbortSignal.timeout(2500), undefined, session.protocolVersion)).close();
