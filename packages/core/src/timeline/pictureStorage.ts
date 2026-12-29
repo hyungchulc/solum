@@ -425,7 +425,7 @@ export class CapturePictures {
     if (!fileName) return false;
     const outputPath = join(uploads.dir, fileName);
     if (dirname(outputPath) !== uploads.dir) return false;
-    if (row.phase === "committed") return this.recoverSource(row, uploads);
+    if (row.phase === "committed") return this.recoverCommitted(row, uploads, outputPath);
     const outInfo = lstatSync(outputPath, { bigint: true, throwIfNoEntry: false });
     if (!outInfo) return true;
     // Before the database took it over, a file at the final name is this run's own only when it is the recorded inode.
@@ -437,6 +437,25 @@ export class CapturePictures {
     if (this.pathInUse(row.outputPath)) return false;
     rmSync(outputPath, { force: true });
     return !lstatSync(outputPath, { bigint: true, throwIfNoEntry: false });
+  }
+
+  /**
+   * A note that the database has already taken a picture over: the recorded original is removed only while an
+   * attachment still points at the recorded final file and that file is still the very file the note recorded.
+   * When the final file is gone or was replaced, the original stays as the only intact picture and the note stays
+   * unresolved: a missing output is never taken as permission to delete the original.
+   */
+  private recoverCommitted(row: PendingRow, uploads: Uploads, outputPath: string): boolean {
+    // Nothing was to be removed (the encoder made no smaller file): the attachment kept its original picture.
+    if (row.sourcePath === null) return true;
+    if (this.db.sqlite.prepare("SELECT 1 FROM attachments WHERE relative_path = ?").get(row.outputPath) === undefined) return false;
+    const outInfo = lstatSync(outputPath, { bigint: true, throwIfNoEntry: false });
+    if (!outInfo || outInfo.isSymbolicLink() || !outInfo.isFile()) return false;
+    if (row.fileDev === null || row.fileIno === null || row.fileSize === null) return false;
+    const published = outInfo.dev.toString() === row.fileDev && outInfo.ino.toString() === row.fileIno
+      && Number(outInfo.size) === row.fileSize && realpathSync(outputPath) === outputPath;
+    if (!published) return false;
+    return this.recoverSource(row, uploads);
   }
 
   /**

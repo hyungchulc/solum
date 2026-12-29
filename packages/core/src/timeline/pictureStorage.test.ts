@@ -504,13 +504,14 @@ describe("old capture pictures", () => {
     // (with the identity the old file had), and the temporary folder with the new file's other link.
     writeFileSync(oldPath, Buffer.alloc(1000, 1));
     const oldId = identity(oldPath);
+    const outId = identity(join(dir, after.relativePath));
     const tempName = `.shrink-${randomUUID()}`;
     const tempDir = join(dir, "uploads", tempName);
     mkdirSync(tempDir, { mode: 0o700 });
     const tempId = identity(tempDir);
     linkSync(join(dir, after.relativePath), join(tempDir, basename(after.relativePath)));
     insertPending({ outputPath: after.relativePath, tempDir: `uploads/${tempName}`, phase: "committed",
-      tempDev: tempId.dev, tempIno: tempId.ino, fileDev: "0", fileIno: "0", fileSize: 0,
+      tempDev: tempId.dev, tempIno: tempId.ino, fileDev: outId.dev, fileIno: outId.ino, fileSize: outId.size,
       sourcePath: before.relativePath, sourceDev: oldId.dev, sourceIno: oldId.ino, sourceSize: oldId.size });
     // Nothing of it goes through the generic, path-only list of deleted files.
     expect(db.sqlite.prepare("SELECT COUNT(*) AS n FROM deleted_files").get()).toEqual({ n: 0 });
@@ -521,6 +522,52 @@ describe("old capture pictures", () => {
     expect(existsSync(tempDir)).toBe(false);
     expect(pendingCount()).toBe(0);
     expect(readdirSync(join(dir, "uploads"))).toEqual([basename(after.relativePath)]);
+  });
+
+  it("keeps the original and its note when the freshly taken-over picture is deleted during the yield after the commit", async () => {
+    db.createRecord({ id: "old", ...OLD, title: "Old" });
+    const meta = attach("old");
+    const oldPath = join(dir, meta.relativePath);
+    let output = "";
+    const result = await shrink(7, {
+      onCall: (program, args) => {
+        if (program === "/usr/bin/sips" && args.includes("-z")) {
+          output = join(dir, "uploads", basename(args[args.indexOf("--out") + 1]!));
+          // Deleted in the yield right after the commit, before the run's clean-up.
+          queueMicrotask(() => rmSync(output));
+        }
+      },
+    });
+    expect(result).toEqual({ compressed: 1, bytesSaved: 500, kept: 0, unchanged: 0, failed: 0 });
+    expect(existsSync(output)).toBe(false);
+    // Missing output is no permission to delete the original: it and the unresolved note stay.
+    expect(existsSync(oldPath)).toBe(true);
+    expect(pendingCount()).toBe(1);
+    expect(db.getRecord("old")!.attachments[0]!.relativePath).toBe(`uploads/${basename(output)}`);
+  });
+
+  it("keeps the original and its note when the freshly taken-over picture is replaced by an unrelated same-size file during the yield", async () => {
+    db.createRecord({ id: "old", ...OLD, title: "Old" });
+    const meta = attach("old");
+    const oldPath = join(dir, meta.relativePath);
+    let output = "";
+    const moved = join(dir, "moved-output.png");
+    const result = await shrink(7, {
+      onCall: (program, args) => {
+        if (program === "/usr/bin/sips" && args.includes("-z")) {
+          output = join(dir, "uploads", basename(args[args.indexOf("--out") + 1]!));
+          // The committed output is moved away and an unrelated file of the same size put at its final name.
+          queueMicrotask(() => { renameSync(output, moved); writeFileSync(output, Buffer.alloc(500, 9)); });
+        }
+      },
+    });
+    expect(result).toEqual({ compressed: 1, bytesSaved: 500, kept: 0, unchanged: 0, failed: 0 });
+    expect(readFileSync(output).equals(Buffer.alloc(500, 9))).toBe(true);
+    expect(existsSync(moved)).toBe(true);
+    // The recorded output identity no longer matches the final name: the original and the note are conserved.
+    expect(existsSync(oldPath)).toBe(true);
+    expect(pendingCount()).toBe(1);
+    expect(db.getRecord("old")!.attachments[0]!.relativePath).toBe(`uploads/${basename(output)}`);
   });
 
   it("leaves an unrelated file at the old pathname of a taken-over picture alone, even during the yield after the commit", async () => {
