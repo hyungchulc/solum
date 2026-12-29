@@ -133,6 +133,44 @@ describe("run marker and unclean stops", () => {
     expect(existsSync(runFile(ws))).toBe(false);
   });
 
+  it("keeps only bounded ISO times from a damaged marker, safe-mode file or crash log, and skips an oversized marker", () => {
+    dir = mkdtempSync(join(tmpdir(), "solum-recovery-"));
+    const ws = join(dir, "workspace");
+    mkdirSync(recoveryDir(ws), { recursive: true });
+    // A marker with a made-up start time counts as damaged: none of its details go into the crash log.
+    writeFileSync(runFile(ws), JSON.stringify({ pid: 4242, startedAt: "yesterday <b>not a date</b>", safeMode: true, uncleanShutdown: false }), "utf8");
+    expect(recoveryStatus(ws, {})).toMatchObject({ running: false, uncleanShutdown: true });
+    const at = new Date("2026-01-02T04:00:00Z");
+    expect(beginRun(ws, { now: at })).toEqual({ uncleanShutdown: true, safeMode: false });
+    expect(readCrashLog(ws)).toEqual([{ at: at.toISOString(), kind: "unclean_stop" }]);
+    endRun(ws);
+
+    // A marker larger than the read cap is not read into memory and counts as damaged without details.
+    clearCrashLog(ws);
+    writeFileSync(runFile(ws), JSON.stringify({ pid: 4242, startedAt: "2026-01-01T00:00:00.000Z", safeMode: false, uncleanShutdown: false, pad: "x".repeat(20 * 1024) }), "utf8");
+    expect(beginRun(ws, { now: new Date("2026-01-02T05:00:00Z") })).toEqual({ uncleanShutdown: true, safeMode: false });
+    expect(readCrashLog(ws)).toEqual([{ at: "2026-01-02T05:00:00.000Z", kind: "unclean_stop" }]);
+    endRun(ws);
+
+    // The requested time in the safe-mode file is kept only when it is an ISO time; the file still turns safe mode on.
+    writeFileSync(safeModeFile(ws), JSON.stringify({ requestedAt: "not a date" }), "utf8");
+    expect(safeModeStatus(ws, {})).toEqual({ on: true, source: "file" });
+
+    // Crash log lines: a non-date time skips the line, a non-date start time is left out, an oversized line too.
+    writeFileSync(crashFile(ws), [
+      JSON.stringify({ at: "not-a-date", kind: "unclean_stop", pid: 7 }),
+      JSON.stringify({ at: "2026-01-02T06:00:00.000Z", kind: "unclean_stop", pid: 8, startedAt: "junk" }),
+      JSON.stringify({ at: "2026-01-02T07:00:00.000Z", kind: "unclean_stop", pid: 9, startedAt: "2026-01-02T06:30:00.000Z" }),
+    ].join("\n") + "\n", "utf8");
+    expect(readCrashLog(ws)).toEqual([
+      { at: "2026-01-02T06:00:00.000Z", kind: "unclean_stop", pid: 8 },
+      { at: "2026-01-02T07:00:00.000Z", kind: "unclean_stop", pid: 9, startedAt: "2026-01-02T06:30:00.000Z" },
+    ]);
+    // Only the end of a huge crash log (64 KiB) is read, so an oversized last line is skipped without reading it all.
+    writeFileSync(crashFile(ws), JSON.stringify({ at: "2026-01-02T08:00:00.000Z", kind: "unclean_stop", pid: 10, pad: "x".repeat(70 * 1024) }) + "\n", "utf8");
+    expect(readCrashLog(ws)).toEqual([]);
+  });
+
   it("keeps only the newest entries of the local crash log, skips damaged lines, and clears it", () => {
     dir = mkdtempSync(join(tmpdir(), "solum-recovery-"));
     const ws = join(dir, "workspace"), base = Date.parse("2026-01-02T00:00:00Z");
@@ -226,5 +264,25 @@ describe("the marker and the process exit", () => {
     beginRun(ws, { now: new Date("2026-01-02T04:00:00Z") });
     expect(readCrashLog(ws)).toEqual([expect.objectContaining({ kind: "unclean_stop", pid: printed.pid })]);
     endRun(ws);
+  });
+
+  it("keeps clean-exit tracking when endRun is called with another pid", () => {
+    dir = mkdtempSync(join(tmpdir(), "solum-recovery-"));
+    const ws = join(dir, "workspace");
+    mkdirSync(ws, { recursive: true });
+    const path = join(ws, "wrong-end.mts");
+    writeFileSync(path, [
+      `import { beginRun, endRun } from ${JSON.stringify(pathToFileURL(source).href)};`,
+      `import { existsSync } from "node:fs";`,
+      `const ws = process.argv[2]!;`,
+      `beginRun(ws, { safeMode: false });`,
+      `const wrong = endRun(ws, process.pid + 1);`,
+      `console.log(JSON.stringify({ wrong, marker: existsSync(${JSON.stringify(join(ws, RECOVERY_FOLDER, "run.json"))}) }));`,
+    ].join("\n") + "\n");
+    const printed = JSON.parse(execFileSync(process.execPath, ["--experimental-strip-types", path, ws], { encoding: "utf8" })) as { wrong: boolean; marker: boolean };
+    // The no-op for another pid left the marker, and the clean exit (code 0) still removed it.
+    expect(printed).toEqual({ wrong: false, marker: true });
+    expect(existsSync(runFile(ws))).toBe(false);
+    expect(recoveryStatus(ws, {})).toMatchObject({ running: false, uncleanShutdown: false, crashes: [] });
   });
 });

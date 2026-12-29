@@ -284,7 +284,8 @@ export class SchedulerEngine {
   private claim({ id, schedule }: SchedulerJob, now: Date) {
     return this.db.transaction(() => {
       const { enabled, timeZone } = getSettings(this.db).scheduler;
-      const slot = enabled && previousSlot(schedule, now, timeZone);
+      // Safe mode may have been turned on since the caller looked; then the slot stays unclaimed for later.
+      const slot = enabled && !isSafeMode(this.db.workspaceDir) && previousSlot(schedule, now, timeZone);
       return slot ? this.take(id, slot.toISOString()) : false;
     });
   }
@@ -304,7 +305,7 @@ export class SchedulerEngine {
    */
   private claimChange(id: string, revision: string, now: Date) {
     return this.db.transaction(() => {
-      if (!getSettings(this.db).scheduler.enabled) return false;
+      if (!getSettings(this.db).scheduler.enabled || isSafeMode(this.db.workspaceDir)) return false;
       const job = this.find(id);
       const seen = this.db.sqlite.prepare("SELECT revision FROM scheduler_seen_memory WHERE job_id = ?").get(id)?.revision;
       if (!job || !isScheduled(job) || seen === revision) return false;
@@ -323,6 +324,8 @@ export class SchedulerEngine {
     // are caught up once, like after a pause, when safe mode is turned off.
     if (isSafeMode(this.db.workspaceDir)) return runs;
     for (const { id } of (await this.listJobs()).filter(isScheduled)) {
+      // Safe mode may have been turned on while an earlier job of this pass was running.
+      if (isSafeMode(this.db.workspaceDir)) break;
       // A run in progress, here or in another process, keeps the slot open for the next check.
       const unlock = lockJob(this.db, id);
       if (!unlock) continue;
@@ -330,6 +333,8 @@ export class SchedulerEngine {
         // Only now can nobody change it. The user may have while an earlier job was running.
         const job = this.find(id);
         if (!job || !isScheduled(job)) continue;
+        // Checked again right before claiming, so the slot of a job skipped for safe mode is still caught up later.
+        if (isSafeMode(this.db.workspaceDir)) continue;
         let due: boolean;
         if (job.schedule === ON_MEMORY_CHANGE) {
           const revision = await memoryRevision(hub);

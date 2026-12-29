@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { chmodSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, fstatSync, mkdirSync, openSync, readSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 
 /**
@@ -28,6 +28,15 @@ export const CRASH_LOG_LIMIT = 20;
 const SAFE_MODE_FILE = "safe-mode.json";
 const RUN_FILE = "run.json";
 const CRASH_LOG_FILE = "crashes.jsonl";
+/** A marker or safe-mode file is a few dozen bytes; anything larger is damaged and is not read into memory. */
+const MAX_JSON_BYTES = 16 * 1024;
+/** The crash log keeps 20 short lines; a larger file is read from its end only. */
+const MAX_CRASH_LOG_BYTES = 64 * 1024;
+/** A time this code writes (`Date#toISOString`); anything else in a marker or crash entry is not kept. */
+const ISO_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/;
+
+const isoTime = (value: unknown): string | undefined =>
+  typeof value === "string" && value.length <= 24 && ISO_TIME.test(value) && !Number.isNaN(Date.parse(value)) ? value : undefined;
 
 /** One daemon run that did not shut down cleanly. */
 export interface CrashEntry {
@@ -94,13 +103,26 @@ function writeAtomic(path: string, text: string) {
   }
 }
 
-/** `exists` is true for a file that is there but cannot be read or holds something else than JSON. */
+/** `exists` is true for a file that is there but cannot be read, is too large, or holds something else than JSON. */
 function readJsonObject(path: string): { exists: false } | { exists: true; value?: Record<string, unknown> } {
-  let text: string;
+  let handle: number;
   try {
-    text = readFileSync(path, "utf8");
+    handle = openSync(path, "r");
   } catch (error) {
     return (error as NodeJS.ErrnoException).code === "ENOENT" ? { exists: false } : { exists: true };
+  }
+  let text: string;
+  try {
+    // One byte more than allowed tells a larger file apart without reading the whole of it.
+    const buffer = Buffer.alloc(MAX_JSON_BYTES + 1);
+    let size = 0, read = 0;
+    while (size < buffer.length && (read = readSync(handle, buffer, size, buffer.length - size, null)) > 0) size += read;
+    if (size > MAX_JSON_BYTES) return { exists: true };
+    text = buffer.subarray(0, size).toString("utf8");
+  } catch {
+    return { exists: true };
+  } finally {
+    closeSync(handle);
   }
   try {
     const value = JSON.parse(text) as unknown;
@@ -120,7 +142,7 @@ function envSafeMode(env: NodeJS.ProcessEnv): boolean {
 /** Whether safe mode is on for this workspace, and why. `SOLUM_SAFE_MODE` wins over the file. */
 export function safeModeStatus(workspaceDir: string, env: NodeJS.ProcessEnv = process.env): SafeModeStatus {
   const file = readJsonObject(safeModeFile(workspaceDir));
-  const requestedAt = file.exists && typeof file.value?.requestedAt === "string" ? file.value.requestedAt : undefined;
+  const requestedAt = file.exists ? isoTime(file.value?.requestedAt) : undefined;
   if (envSafeMode(env)) return { on: true, source: "environment", ...(requestedAt && { requestedAt }) };
   // A file that is there counts also when its text is damaged: it was put there to keep the next start in safe mode.
   if (file.exists) return { on: true, source: "file", ...(requestedAt && { requestedAt }) };
@@ -143,11 +165,13 @@ function readRunFile(workspaceDir: string): { exists: false } | { exists: true; 
   const read = readJsonObject(runFile(workspaceDir));
   if (!read.exists) return { exists: false };
   const value = read.value;
+  const startedAt = isoTime(value?.startedAt);
   if (!value || typeof value.pid !== "number" || !Number.isInteger(value.pid) || value.pid <= 0
-    || typeof value.startedAt !== "string" || typeof value.safeMode !== "boolean" || typeof value.uncleanShutdown !== "boolean") {
+    || !startedAt || typeof value.safeMode !== "boolean" || typeof value.uncleanShutdown !== "boolean") {
+    // A marker with a missing or made-up start time is damaged: nothing from it is copied into the crash log.
     return { exists: true };
   }
-  return { exists: true, value: { pid: value.pid, startedAt: value.startedAt, safeMode: value.safeMode, uncleanShutdown: value.uncleanShutdown } };
+  return { exists: true, value: { pid: value.pid, startedAt, safeMode: value.safeMode, uncleanShutdown: value.uncleanShutdown } };
 }
 
 function isAlive(pid: number): boolean {
@@ -166,26 +190,51 @@ function parseCrash(line: string): CrashEntry | undefined {
   try { value = JSON.parse(line); } catch { return undefined; }
   if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;
   const entry = value as Record<string, unknown>;
-  if (typeof entry.at !== "string" || entry.kind !== "unclean_stop") return undefined;
+  const at = isoTime(entry.at), startedAt = isoTime(entry.startedAt);
+  if (!at || entry.kind !== "unclean_stop") return undefined;
   const pid = typeof entry.pid === "number" && Number.isInteger(entry.pid) && entry.pid > 0 ? entry.pid : undefined;
   return {
-    at: entry.at,
+    at,
     kind: "unclean_stop",
     ...(pid !== undefined && { pid }),
-    ...(typeof entry.startedAt === "string" && { startedAt: entry.startedAt }),
+    ...(startedAt !== undefined && { startedAt }),
     ...(typeof entry.safeMode === "boolean" && { safeMode: entry.safeMode }),
   };
 }
 
-/** The entries of the local crash log, oldest first. Damaged lines are skipped. */
-export function readCrashLog(workspaceDir: string): CrashEntry[] {
-  let text: string;
+/** The end of the local crash log file, at most `MAX_CRASH_LOG_BYTES`, so a huge file is never read into memory. */
+function readCrashTail(workspaceDir: string): string[] {
+  let handle: number;
   try {
-    text = readFileSync(crashFile(workspaceDir), "utf8");
+    handle = openSync(crashFile(workspaceDir), "r");
   } catch {
     return [];
   }
-  return text.split("\n").flatMap((line) => {
+  try {
+    const size = fstatSync(handle).size;
+    const length = Math.min(size, MAX_CRASH_LOG_BYTES);
+    const start = size - length;
+    const buffer = Buffer.alloc(length);
+    let offset = 0;
+    while (offset < length) {
+      const read = readSync(handle, buffer, offset, length - offset, start + offset);
+      if (read <= 0) break;
+      offset += read;
+    }
+    const lines = buffer.subarray(0, offset).toString("utf8").split("\n");
+    // When only the end was read, its first line may begin in the middle of an entry.
+    if (start > 0) lines.shift();
+    return lines;
+  } catch {
+    return [];
+  } finally {
+    closeSync(handle);
+  }
+}
+
+/** The entries of the local crash log, oldest first. Damaged lines are skipped. */
+export function readCrashLog(workspaceDir: string): CrashEntry[] {
+  return readCrashTail(workspaceDir).flatMap((line) => {
     const entry = line.trim() ? parseCrash(line) : undefined;
     return entry ? [entry] : [];
   }).slice(-CRASH_LOG_LIMIT);
@@ -239,12 +288,16 @@ export function beginRun(workspaceDir: string, options: { pid?: number; now?: Da
   return { uncleanShutdown, safeMode, ...(previousRun && { previous: previousRun }) };
 }
 
-/** Takes the run marker away when it belongs to `pid`. Another process's marker is left alone. */
+/**
+ * Takes the run marker away when it belongs to `pid`. Another process's marker is left alone, and so is this
+ * process's clean-exit tracking: a no-op for a pid that is not the marker's must not stop the marker being removed
+ * when this process exits cleanly.
+ */
 export function endRun(workspaceDir: string, pid: number = process.pid): boolean {
-  activeRuns.delete(workspaceDir);
   const current = readRunFile(workspaceDir);
   if (!current.exists || !current.value || current.value.pid !== pid) return false;
   rmSync(runFile(workspaceDir), { force: true });
+  if (activeRuns.get(workspaceDir) === pid) activeRuns.delete(workspaceDir);
   return true;
 }
 

@@ -38,7 +38,7 @@ describe("crash recovery endpoints", () => {
   it("reports safe mode and the crash log, lets the user turn safe mode on and off, and leaves jobs alone while it is on", async () => {
     const initial = await call("GET", "/api/recovery");
     expect(initial.status).toBe(200);
-    expect(initial.data.recovery).toEqual({ safeMode: { on: false }, running: false, uncleanShutdown: false, crashes: [] });
+    expect(initial.data.recovery).toEqual({ safeMode: { on: false }, running: false, uncleanShutdown: false, crashes: [], restartRequired: false });
 
     const on = await call("PUT", "/api/recovery/safe-mode", { on: true });
     expect(on.status).toBe(200);
@@ -85,5 +85,30 @@ describe("crash recovery endpoints", () => {
     const cleared = await call("DELETE", "/api/recovery/crashes");
     expect(cleared.status).toBe(200);
     expect(cleared.data.recovery.crashes).toEqual([]);
+  });
+
+  it("gates a loaded plugin the moment safe mode is on and says a restart is still required", async () => {
+    const example = path.resolve(import.meta.dirname, "../../../examples/memory-plugin");
+    const added = await call("POST", "/api/memory/plugins", { dirPath: example });
+    expect(added.status).toBe(200);
+    const kind = added.data.kind as string;
+    expect((await call("POST", "/api/memory/switch", { kind })).status).toBe(200);
+    expect((await call("GET", "/api/recovery")).data.recovery.restartRequired).toBe(false);
+
+    const on = await call("PUT", "/api/recovery/safe-mode", { on: true });
+    expect(on.status).toBe(200);
+    expect(on.data.recovery.restartRequired).toBe(true);
+    // The plugin stays selected, but the hub answers through its stand-in and calls none of the plugin's code.
+    expect(ctx.memoryHub.activeKind).toBe(kind);
+    expect(await ctx.memoryHub.status()).toMatchObject({ kind, unavailableDir: example, fileCount: 0 });
+    const bootstrap = await call("GET", "/api/bootstrap");
+    expect(bootstrap.status).toBe(200);
+    expect(bootstrap.data.activeMemorySystem).toBe(kind);
+    expect(bootstrap.data.memoryStatuses.find((status: { kind: string }) => status.kind === kind)).toMatchObject({ unavailableDir: example });
+
+    const off = await call("PUT", "/api/recovery/safe-mode", { on: false });
+    expect(off.data.recovery.restartRequired).toBe(false);
+    expect(ctx.memoryHub.kinds).toContain(kind);
+    expect((await ctx.memoryHub.status()).unavailableDir).toBeUndefined();
   });
 });

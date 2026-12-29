@@ -447,6 +447,24 @@ describe("runDue", () => {
       });
       expect(await ran(minutes(1))).toEqual(["brief"]);
     });
+
+    it("starts no further job when safe mode is turned on while one runs, and keeps the missed slot for after", async () => {
+      await engine.registerJob(job({ type: "brief", schedule: "* * * * *" }));
+      db.sqlite.prepare("UPDATE scheduler_cursors SET handled_until = ?").run(minutes(-60).toISOString());
+      const status = hub.status.bind(hub);
+      vi.spyOn(hub, "status").mockImplementation(async () => {
+        setSafeMode(dir, true, new Date("2029-12-31T00:00:00Z"));
+        return status();
+      });
+      expect(await ran(minutes(1))).toEqual(["brief"]);
+      // The second due job did not claim its slot while safe mode was on.
+      expect(await engine.listRuns()).toHaveLength(1);
+      vi.restoreAllMocks();
+      setSafeMode(dir, false);
+      expect(await ran(minutes(1))).toEqual(["extra"]);
+      // From then on both every-minute jobs run as usual.
+      expect(await ran(minutes(2))).toEqual(["brief", "extra"]);
+    });
   });
 
   it("runs by the user's time zone", async () => {

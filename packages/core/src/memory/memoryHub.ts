@@ -52,6 +52,8 @@ export class MemoryHub {
   private readonly away = new Map<MemorySystemKind, string>();
   private readonly plugins = new Map<MemorySystemKind, string>();
   private readonly instances = new Map<MemorySystemKind, string>();
+  /** Stands in for a loaded plugin while safe mode is on, so none of its code runs. The real adapter stays registered. */
+  private readonly gated = new Map<MemorySystemKind, MemoryAdapter>();
   private selected: MemorySystemKind;
   private count = 0;
   /** How to search one system. Asked before each search. Without it, a search goes by words alone. */
@@ -75,6 +77,7 @@ export class MemoryHub {
     this.adapters.set(adapter.kind, adapter);
     this.instances.set(adapter.kind, randomUUID());
     this.away.delete(adapter.kind);
+    this.gated.delete(adapter.kind);
     this.count++;
   }
 
@@ -89,6 +92,17 @@ export class MemoryHub {
   getAdapter(kind: MemorySystemKind) {
     const adapter = this.adapters.get(kind);
     if (!adapter) throw new Error("Unknown memory system: " + kind);
+    // Safe mode: a plugin that was loaded before it was turned on stands in as unavailable at once. Its adapter and
+    // the selection stay registered, so leaving safe mode brings the same plugin back without loading it again.
+    if (isPluginKind(kind) && isSafeMode(this.workspaceDir)) {
+      let gated = this.gated.get(kind);
+      if (!gated) {
+        const dir = this.plugins.get(kind) ?? this.away.get(kind) ?? kind;
+        gated = whileAway(this.pluginAdapter(kind, pluginId(kind), nothing), dir);
+        this.gated.set(kind, gated);
+      }
+      return gated;
+    }
     return adapter;
   }
 
@@ -134,6 +148,9 @@ export class MemoryHub {
   /** The folder that a plugin was loaded from. */
   pluginDir(kind: MemorySystemKind) { return this.plugins.get(kind); }
 
+  /** Plugins whose code was loaded in this process (it may have timers of its own that gating cannot stop). */
+  pluginsLoaded(): MemorySystemKind[] { return [...this.plugins.keys()]; }
+
   /** Runs the plugin's code. Loading the same folder again picks up a changed main file. Does not switch to it. */
   async usePlugin(pluginDir: string): Promise<MemorySystemKind> {
     // Safe mode: no plugin's code runs. Its pages and settings stay as they are; leaving safe mode loads it again.
@@ -155,6 +172,7 @@ export class MemoryHub {
     if (kind === this.activeKind) throw told(Error, "This memory is in use. Switch to another one first");
     this.adapters.delete(kind);
     this.away.delete(kind);
+    this.gated.delete(kind);
     this.plugins.delete(kind);
     this.instances.delete(kind);
     this.count++;

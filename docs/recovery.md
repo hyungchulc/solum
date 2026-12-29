@@ -13,8 +13,8 @@ What Solum keeps when it stops unexpectedly, how a crash is noticed at the next 
 
 Safe mode starts Solum without the things that run on their own:
 
-- **memory plugins** do not load; their files and settings stay where they are, and a plugin that was the active memory system stands in as unavailable, so the built-in memories still work;
-- **scheduled jobs** do not run by themselves (`nextRuns` is empty and nothing is due). A job the user runs now from the Scheduler still runs. The time that passed while safe mode was on is caught up once — only the latest missed time of each job — when safe mode is turned off, as after a pause.
+- **memory plugins** do not load; their files and settings stay where they are, and a plugin that was the active memory system stands in as unavailable, so the built-in memories still work. A plugin that was already loaded when safe mode is turned on is gated at once: every call goes to an empty stand-in instead of its code, while it stays registered and selected, so turning safe mode off brings the same plugin back without loading it again;
+- **scheduled jobs** do not run by themselves (`nextRuns` is empty and nothing is due). A job the user runs now from the Scheduler still runs. The time that passed while safe mode was on is caught up once — only the latest missed time of each job — when safe mode is turned off, as after a pause. While a pass over due jobs is running, safe mode is checked again before each job is claimed, so turning it on halfway starts no further job and does not claim its slot.
 
 Everything else works as usual: chats, One DB, built-in memory systems, connectors, MCP.
 
@@ -31,6 +31,8 @@ PUT /api/recovery/safe-mode
 ```
 
 Turning it off is `{ "on": false }` (or removing the file / unsetting the variable). The file stays until it is taken away; a clean stop does not remove it.
+
+A plugin's own timers that started before safe mode was turned on cannot be stopped from outside the plugin. When safe mode is on and a plugin's code was loaded in this process, the recovery status therefore also says `restartRequired: true`: the app can show that a controlled restart is pending instead of showing safe mode as fully in effect. After a restart with safe mode on, no plugin loads and `restartRequired` is false.
 
 ## An unclean stop and the local crash log
 
@@ -53,12 +55,12 @@ The local crash log keeps at most the last 20 entries, one JSON object a line:
 { "at": "2026-12-29T03:10:00.000Z", "kind": "unclean_stop", "pid": 12345, "startedAt": "2026-12-29T03:00:00.000Z", "safeMode": false }
 ```
 
-It holds only a time, the kind, and the process id, start time and safe-mode flag of the run that did not end — nothing the user wrote or named, no file path, no error text. A damaged line is skipped when it is read; a damaged marker still counts as an unclean stop (without its details). Solum sends the log nowhere; the app shows it and the user chooses whether to share it (#170).
+It holds only a time, the kind, and the process id, start time and safe-mode flag of the run that did not end — nothing the user wrote or named, no file path, no error text. A damaged line is skipped when it is read, and times must be bounded ISO strings (`2026-12-29T03:00:00.000Z`): a line whose time is not one is skipped, and a marker whose start time is not one (or a marker or safe-mode file larger than 16 KiB) counts as damaged, so nothing from it is copied into the crash log. Only the last 64 KiB of the crash log is read. Solum sends the log nowhere; the app shows it and the user chooses whether to share it (#170).
 
 ## API
 
-- `GET /api/recovery` → `{ recovery: { safeMode: { on, source?, requestedAt? }, running, uncleanShutdown, crashes } }`.
-  `running` is true when the marker belongs to a process that is alive; `uncleanShutdown` is true when the last run left its marker behind or the current run started after such a run.
+- `GET /api/recovery` → `{ recovery: { safeMode: { on, source?, requestedAt? }, running, uncleanShutdown, crashes, restartRequired } }`.
+  `running` is true when the marker belongs to a process that is alive; `uncleanShutdown` is true when the last run left its marker behind or the current run started after such a run; `restartRequired` is true while safe mode is on and plugin code loaded in this process before (see above).
 - `PUT /api/recovery/safe-mode` with `{ on: boolean }` → turns safe mode on or off for the file above and returns the new recovery status. Audited as `settings_change` (`safe mode on` / `safe mode off`).
 - `DELETE /api/recovery/crashes` → empties the local crash log and returns the new recovery status.
 
