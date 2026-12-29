@@ -86,7 +86,7 @@ Solum does not record the screen itself yet (see [Status](#status)). The timelin
 ### Connections
 
 - **MCP server.** A JSON-RPC 2.0 endpoint (`POST http://127.0.0.1:47821/mcp`) and `solum-mcp` over stdio, so other agents can search and read memory, records, the timeline, meetings and usage, create records, and list or run jobs. Memory writes and most settings stay with you.
-- **Agent services.** Connections lists Grok Bot (with an optional Tailscale SSH VM bridge), Meta Muse, Pickle and a generic MCP/webhook agent. The *Check an MCP server* card does a read-only `initialize` + `tools/list` handshake with an HTTP MCP endpoint. The Tailscale bridge has one saved switch in **Connections**, which shows the bridge address and when an agent last connected.
+- **Agent services.** Connections lists Grok Bot (with an optional Tailscale SSH VM bridge), Meta Muse, Pickle and a generic MCP/webhook agent. The *Check an MCP server* card does a read-only `initialize` + `tools/list` handshake with an HTTP MCP endpoint. The Tailscale bridge has one saved switch in **Connections**, which shows the bridge address and when the last request with the port of the bridge came in. That is a hint and no proof of who asked, and the switch neither starts nor stops the tunnel itself.
 - **Your own tools in the chat.** Add MCP servers by address or command under **Connections → Tools for the chat**, and choose tool by tool whether a model may use it. Each call is shown with its exact input and waits for your yes, unless you allow a tool that says it changes nothing to go ahead. The model that chooses the calls sees what you wrote and what the tools said, never your notes, files or memory.
 - **Messaging channels.** Solum answers in one chat of yours on **iMessage**, through [BlueBubbles Server](https://bluebubbles.app) on a Mac, or on **Telegram**, through a bot of your own. Messages are treated as untrusted and can only be answered. See [docs/channels.md](docs/channels.md). Slack and WhatsApp are not there yet.
 
@@ -113,7 +113,6 @@ Solum does not record the screen itself yet (see [Status](#status)). The timelin
 
 - Optional encrypted local vault for the database and attachments ([#104](https://github.com/hyungchulc/solum/pull/104), [#16](https://github.com/hyungchulc/solum/issues/16))
 - Native global quick capture window ([#121](https://github.com/hyungchulc/solum/pull/121), [#65](https://github.com/hyungchulc/solum/issues/65))
-- Connecting an external MCP agent service ([#146](https://github.com/hyungchulc/solum/pull/146), [#18](https://github.com/hyungchulc/solum/issues/18))
 - Native screen capture on macOS ([#29](https://github.com/hyungchulc/solum/pull/29), [#32](https://github.com/hyungchulc/solum/pull/32), [#11](https://github.com/hyungchulc/solum/issues/11)) and macOS packaging ([#145](https://github.com/hyungchulc/solum/pull/145), [#20](https://github.com/hyungchulc/solum/issues/20))
 
 **Partly done.** These work inside the app, but the parts that live outside it are missing: a window over other apps, a global shortcut that works while another app is in front, system audio, or automatic meeting detection.
@@ -126,6 +125,7 @@ Solum does not record the screen itself yet (see [Status](#status)). The timelin
 
 **Planned:**
 
+- Handing work to external agent services over MCP ([#18](https://github.com/hyungchulc/solum/issues/18)). Their tools can already be used in the chat.
 - Update checks and automatic updates ([#134](https://github.com/hyungchulc/solum/issues/134))
 - Calendar sync with Apple, Google, CalDAV and ICS calendars ([#143](https://github.com/hyungchulc/solum/issues/143))
 - Reminders sync with Apple Reminders, Google Tasks and Microsoft To Do ([#144](https://github.com/hyungchulc/solum/issues/144))
@@ -213,10 +213,11 @@ Run `pnpm build` before `pnpm typecheck`: the daemon's type check reads the buil
 
 ### Run as a native desktop app (Tauri v2)
 
+The Tauri CLI is not one of the packages that `pnpm install` brings ([#20](https://github.com/hyungchulc/solum/issues/20)), so `pnpm tauri:dev` and `pnpm tauri:build` need a `tauri` command on your PATH. Without one, run a pinned version once from the folder of the app. On a Mac this has built a debug app:
+
 ```bash
-pnpm tauri:dev
-# or build a native bundle:
-pnpm tauri:build
+cd apps/desktop
+pnpm dlx @tauri-apps/cli@2.13.1 build --debug --bundles app
 ```
 
 The native window uses a separately running `solumd`. A packaged app that starts the daemon itself is still in progress ([#20](https://github.com/hyungchulc/solum/issues/20), [docs/daemon-packaging.md](docs/daemon-packaging.md)).

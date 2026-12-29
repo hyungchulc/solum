@@ -1,6 +1,10 @@
 # Public release checklist (#21)
 
-Prepared for the owner's sign-off before `hyungchulc/solum` changes visibility to public. Each item records how it was checked and what remains for the owner.
+Prepared for the owner's sign-off before `hyungchulc/solum` changes visibility to public.
+
+> **Owner decision 2026-12-29 10:01 KST:** Solum is not open source for now, and the repository stays private. This checklist applies only if the owner later decides to publish.
+
+Each item records how it was checked and what remains for the owner.
 
 Status snapshot: **2026-12-29 (KST)**, `main` at the merge of #60.
 
@@ -54,10 +58,10 @@ See [`docs/security.md`](docs/security.md) for the full boundary description and
 
 ## 3. Documentation and developer essentials
 
-- [x] README: overview, screenshots, core capabilities, **architecture diagram** (added), quick start (web/dev + Tauri), MCP connection, testing commands, documentation links, MIT license.
+- [x] README: overview, screenshots, core capabilities, **architecture diagram** (added), quick start (web/dev + Tauri), MCP connection, testing commands, documentation links, proprietary license.
 - [x] `CONTRIBUTING.md` (added): setup, commands, architecture rules to respect, PR rules (one feature per branch, issue link, tests, EN/KO i18n keys, independent FINAL on the same head, no personal data), memory plugin guide, security reporting.
 - [x] `docs/i18n.md` translation guide; `docs/memory-plugins.md`; `docs/ROADMAP.md`; `docs/decisions.md`.
-- [x] Licenses present: MIT (`LICENSE`), Inter and Pretendard OFL texts, EvilCharts license in `apps/desktop`.
+- [x] Licenses present: Solum proprietary license (`LICENSE`; free for personal, non-commercial use, companies and organizations need a separate license), Inter and Pretendard OFL texts, EvilCharts license in `apps/desktop`.
 - [ ] **CI on every PR** — no `.github/workflows` exists yet. Issue #70 has the workflow ready, but pushing `.github/workflows/ci.yml` needs the GitHub App **Workflows** permission (or a manual commit in the GitHub UI).
 - [ ] Repository description, topics and a public README screenshot refresh (optional, owner).
 - [ ] `docs/design.md` / `docs/blueprint.md` still describe the initial v2 design; they are historical docs and link to the current design system/decisions. Owner confirms they can stay public as-is.
