@@ -55,7 +55,7 @@ describe("server basics", () => {
     const data = await ok("GET", "/api/bootstrap");
     expect(Object.keys(data).sort()).toEqual([
       "activeMemorySystem", "activity", "agentServices", "audit", "budget", "captures", "channels", "dashboards", "databaseRights", "evaluatedDashboards",
-      "exclusionRules", "grokBotBridge", "grokBotMcpConfig", "jobs", "memoryProposals", "memoryStatuses", "models", "nextRuns",
+      "exclusionRules", "grokBotBridge", "grokBotMcpConfig", "incognito", "jobs", "memoryProposals", "memoryStatuses", "models", "nextRuns",
       "overlaps", "records", "repriseStatus", "runs", "savedViews", "schedulerTimeZone", "settings", "workspaceDir", "workspaceFilesystem", "workspaceKey",
     ]);
     expect(data.records.length).toBeGreaterThan(0);
@@ -134,7 +134,7 @@ describe("server basics", () => {
     expect(connections.signInChecked).toBe(false);
     expect(connections.clis.every((cli: { signedIn: boolean | null }) => cli.signedIn === null)).toBe(true);
     expect(connections.clis.map((cli: { id: string }) => cli.id)).toEqual(expect.arrayContaining(["claude", "codex", "grok", "agy", "opencode"]));
-    expect(connections.agents.map((agent: { id: string }) => agent.id)).toEqual(["grok-bot", "incognito", "jobspickle", "muse", "dots"]);
+    expect(connections.agents.map((agent: { id: string }) => agent.id)).toEqual(["grok-bot", "pickle", "muse", "dots"]);
     expect(connections.agents.find((agent: { id: string }) => agent.id === "grok-bot")).toMatchObject({ connected: false });
     expect(connections).not.toHaveProperty("mcpUrl");
     expect(JSON.stringify(connections)).not.toMatch(/token|password|@/i);
