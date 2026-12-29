@@ -1471,6 +1471,67 @@ describe("MCP", () => {
     expect((await tool("scheduler_run", { jobId: "brief" })).result.structuredContent.run.status).toBe("ok");
   });
 
+  it("serves 2026-07-28 requests with server/discover and per-request _meta, and keeps the initialize handshake for older revisions", async () => {
+    const VERSION = "io.modelcontextprotocol/protocolVersion", CAPS = "io.modelcontextprotocol/clientCapabilities";
+    const meta = { [VERSION]: "2026-07-28", [CAPS]: {} };
+    const serverInfo = { name: "solum", version: "0.1.0" };
+    const capabilities = { tools: { listChanged: false }, resources: { subscribe: false, listChanged: false }, prompts: { listChanged: false } };
+    const post = (method: string, params?: unknown, id: number | string = 1) => call("POST", "/mcp", { jsonrpc: "2.0", id, method, ...(params !== undefined && { params }) });
+    const discovered = await rpc("server/discover", { _meta: meta });
+    expect(discovered.result).toMatchObject({
+      resultType: "complete", supportedVersions: ["2026-07-28", "2025-06-18", "2025-03-26", "2024-11-05"], capabilities,
+      _meta: { "io.modelcontextprotocol/serverInfo": serverInfo }, ttlMs: 0, cacheScope: "private",
+    });
+    // 2026-07-28 works without initialize or a session id, on both transports.
+    const listed = await rpc("tools/list", { _meta: meta });
+    expect(listed.result).toMatchObject({ resultType: "complete", _meta: { "io.modelcontextprotocol/serverInfo": serverInfo }, ttlMs: 0, cacheScope: "private" });
+    expect(listed.result.tools.map((t: { name: string }) => t.name)).toContain("memory_search");
+    const search = await rpc("tools/call", { _meta: meta, name: "memory_search", arguments: { query: "enduring principles" } });
+    expect(search.result).toMatchObject({ resultType: "complete", isError: false });
+    expect(search.result).not.toHaveProperty("ttlMs");
+    const instance = ctx.memoryHub.instance() as string, uri = `solum://memory/${instance}/01-xltm/index.md`;
+    expect((await rpc("resources/read", { _meta: meta, uri })).result).toMatchObject({ resultType: "complete", ttlMs: 0, cacheScope: "private" });
+    const viaStdio = await handleMcpRequest({ jsonrpc: "2.0", id: 1, method: "tools/list", params: { _meta: meta } }, ctx, "stdio");
+    expect(viaStdio).toMatchObject({ result: { resultType: "complete", _meta: { "io.modelcontextprotocol/serverInfo": serverInfo } } });
+    // An unsupported revision fails with the spec error, the supported list and HTTP 400, not an internal error.
+    const unsupported = await post("tools/list", { _meta: { [VERSION]: "1900-01-01" } });
+    expect(unsupported.status).toBe(400);
+    expect(unsupported.data.error).toEqual({ code: -32022, message: "Unsupported protocol version", data: { supported: ["2026-07-28", "2025-06-18", "2025-03-26", "2024-11-05"], requested: "1900-01-01" } });
+    // Modern requests must carry both required _meta fields as object/string; missing or malformed metadata is -32602 with HTTP 400.
+    for (const badMeta of [{ [VERSION]: "2026-07-28" }, { [CAPS]: {} }, { [VERSION]: "2026-07-28", [CAPS]: null }, { [VERSION]: "2026-07-28", [CAPS]: [] }, { [VERSION]: "2026-07-28", [CAPS]: "x" }, { [VERSION]: 20260728, [CAPS]: {} }, { [CAPS]: "x" }]) {
+      const bad = await post("tools/list", { _meta: badMeta }, 11);
+      expect(bad.status, JSON.stringify(badMeta)).toBe(400);
+      expect(bad.data).toMatchObject({ id: 11, error: { code: -32602 } });
+      const stdio = await handleMcpRequest({ jsonrpc: "2.0", id: 12, method: "tools/list", params: { _meta: badMeta } }, ctx, "stdio");
+      expect(stdio).toMatchObject({ id: 12, error: { code: -32602 } });
+    }
+    expect((await rpc("tools/list", { _meta: "x" })).error.code).toBe(-32602);
+    expect((await post("server/discover", {}, 13)).status).toBe(400);
+    expect((await post("server/discover", { _meta: { [VERSION]: "2026-07-28" } }, 14)).data).toMatchObject({ id: 14, error: { code: -32602 } });
+    // Malformed params are a JSON-RPC error with the request id on both transports, legacy and modern.
+    for (const bad of [[], "x", 1]) {
+      expect(await rpc("tools/list", bad)).toMatchObject({ id: 1, error: { code: -32602 } });
+      expect(await handleMcpRequest({ jsonrpc: "2.0", id: 7, method: "tools/list", params: bad }, ctx, "stdio")).toMatchObject({ id: 7, error: { code: -32602 } });
+    }
+    // Removed in 2026-07-28: handshake and ping. Legacy requests keep them.
+    const modernPing = await post("ping", { _meta: meta });
+    expect([modernPing.status, modernPing.data.error.code]).toEqual([404, -32601]);
+    const modernInit = await post("initialize", { _meta: meta, protocolVersion: "2026-07-28" });
+    expect([modernInit.status, modernInit.data.error.code]).toEqual([404, -32601]);
+    expect((await rpc("ping")).result).toEqual({});
+    const legacy = await rpc("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "t", version: "1" } });
+    expect(legacy.result).toMatchObject({ protocolVersion: "2025-06-18", capabilities, serverInfo });
+    expect(legacy.result).not.toHaveProperty("resultType");
+    expect((await rpc("tools/list")).result).not.toHaveProperty("resultType");
+    // Resource not found is Invalid Params (HTTP 400) in 2026-07-28, and the old code stays for older revisions.
+    const missing = `solum://memory/${instance}/01-xltm/missing.md`;
+    const modernMissing = await post("resources/read", { _meta: meta, uri: missing });
+    expect([modernMissing.status, modernMissing.data.error.code]).toEqual([400, -32602]);
+    expect((await rpc("resources/read", { uri: missing })).error.code).toBe(-32002);
+    // A declared legacy revision in _meta is still answered the legacy way (HTTP 200).
+    expect((await rpc("tools/list", { _meta: { [VERSION]: "2025-06-18" } })).result).not.toHaveProperty("resultType");
+  });
+
   it("lists memory pages as read-only MCP resources and reads one", async () => {
     const init = await rpc("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "t", version: "1" } });
     expect(init.result.capabilities).toEqual({ tools: { listChanged: false }, resources: { subscribe: false, listChanged: false }, prompts: { listChanged: false } });
