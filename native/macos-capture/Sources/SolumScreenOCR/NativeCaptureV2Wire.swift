@@ -1,0 +1,178 @@
+import Foundation
+import Darwin
+
+/// Deliberately flat, bounded ASCII JSON. No duplicate keys, escaped strings,
+/// floats, null, nested values, unknown fields, or ambiguous numeric encoding.
+/// This wire cannot carry candidate text, pixels, filesystem paths or secrets.
+internal enum CaptureV2Value:Equatable {
+    case text(String),number(UInt64),flag(Bool)
+    var json:Any {switch self{case .text(let value):return value;case .number(let value):return value;case .flag(let value):return value}}
+}
+internal struct CaptureV2Packet:Equatable {
+    let fields:[String:CaptureV2Value]
+    subscript(key:String)->CaptureV2Value?{fields[key]}
+    func text(_ key:String)->String?{if case .text(let value)=fields[key]{return value};return nil}
+    func number(_ key:String)->UInt64?{if case .number(let value)=fields[key]{return value};return nil}
+    func flag(_ key:String)->Bool?{if case .flag(let value)=fields[key]{return value};return nil}
+    func exact(_ keys:[String])->Bool{Set(fields.keys)==Set(keys)}
+    var type:String?{text("type")}
+    var versionOK:Bool{number("version")==2}
+    func encoded()->Data?{try? JSONSerialization.data(withJSONObject:fields.mapValues(\.json),options:[.sortedKeys])}
+
+    static func decode(_ data:Data)->Self? {
+        guard !data.isEmpty,data.count<=128*1024 else{return nil}
+        let bytes=Array(data);var i=0,fields:[String:CaptureV2Value]=[:]
+        func ws(){while i<bytes.count,[9,13,32].contains(bytes[i]){i+=1}}
+        func take(_ c:UInt8)->Bool{ws();guard i<bytes.count,bytes[i]==c else{return false};i+=1;return true}
+        func alphaNum(_ c:UInt8)->Bool{(48...57).contains(c)||(65...90).contains(c)||(97...122).contains(c)||c==45||c==95}
+        func string()->String?{
+            guard take(34)else{return nil};let start=i
+            while i<bytes.count,alphaNum(bytes[i]),i-start<128{i+=1}
+            guard i>start,i<bytes.count,bytes[i]==34 else{return nil}
+            let value=String(decoding:bytes[start..<i],as:UTF8.self);i+=1;return value
+        }
+        func token(_ expected:[UInt8])->Bool{guard i+expected.count<=bytes.count,Array(bytes[i..<i+expected.count])==expected else{return false};i+=expected.count;return true}
+        func value()->CaptureV2Value? {
+            ws();guard i<bytes.count else{return nil}
+            if bytes[i]==34{return string().map(CaptureV2Value.text)}
+            if token([116,114,117,101]){return .flag(true)} // true
+            if token([102,97,108,115,101]){return .flag(false)} // false
+            let start=i
+            while i<bytes.count,(48...57).contains(bytes[i]),i-start<16{i+=1}
+            guard i>start,(i-start==1||bytes[start] != 48),let n=UInt64(String(decoding:bytes[start..<i],as:UTF8.self)),n<=9_007_199_254_740_991 else{return nil}
+            return .number(n)
+        }
+        guard take(123)else{return nil}
+        while true {
+            guard fields.count<16,let key=string(),fields[key]==nil,take(58),let item=value()else{return nil}
+            fields[key]=item
+            if take(125){ws();return i==bytes.count ? Self(fields:fields):nil}
+            guard take(44)else{return nil}
+        }
+    }
+}
+
+/// One inherited anonymous connected stream. Absolute monotonic deadlines cover
+/// the ENTIRE packet, including partial reads/writes, not each individual byte.
+/// EOF/HUP/error/revocation fail closed. SIGPIPE never terminates another process.
+internal final class CaptureV2Channel {
+    private let fd:Int32
+    private let timeout:TimeInterval
+    private var buffer=Data()
+    private var closed=false
+    private let limit=128*1024
+    init?(fd:Int32,timeout:TimeInterval=15) {
+        guard timeout.isFinite,timeout>0,timeout<=15 else{return nil}
+        var noSignal:Int32=1
+        guard setsockopt(fd,SOL_SOCKET,SO_NOSIGPIPE,&noSignal,socklen_t(MemoryLayout<Int32>.size))==0 else{return nil}
+        self.fd=fd;self.timeout=timeout
+    }
+    deinit{closeOwned()}
+    func closeOwned(){if !closed{closed=true;_ = Darwin.shutdown(fd,SHUT_RDWR);_ = Darwin.close(fd)}}
+    private func wait(_ event:Int16,until:TimeInterval)->Bool {
+        while !closed {
+            let left=until-ProcessInfo.processInfo.systemUptime
+            guard left>0 else{return false}
+            var ready=pollfd(fd:fd,events:event,revents:0)
+            let result=Darwin.poll(&ready,1,Int32(max(1,ceil(left*1000))))
+            if result<0&&errno==EINTR{continue}
+            guard result==1,ready.revents & Int16(POLLERR|POLLHUP|POLLNVAL)==0 else{return false}
+            return ready.revents & event != 0
+        }
+        return false
+    }
+    func connected()->Bool {
+        var state=pollfd(fd:fd,events:0,revents:0)
+        return !closed&&Darwin.poll(&state,1,0)>=0&&state.revents & Int16(POLLERR|POLLHUP|POLLNVAL)==0
+    }
+    func receive()->CaptureV2Packet? {
+        let until=ProcessInfo.processInfo.systemUptime+timeout
+        while !closed {
+            if let newline=buffer.firstIndex(of:10) {
+                guard newline<=limit,buffer.count==newline+1,connected()else{return nil}
+                let packet=CaptureV2Packet.decode(buffer.prefix(upTo:newline));buffer.removeAll(keepingCapacity:true);return packet
+            }
+            guard buffer.count<=limit,wait(Int16(POLLIN),until:until)else{return nil}
+            var bytes=[UInt8](repeating:0,count:4096)
+            let count=bytes.withUnsafeMutableBytes{Darwin.recv(fd,$0.baseAddress,$0.count,MSG_DONTWAIT)}
+            if count<0&&(errno==EINTR||errno==EAGAIN||errno==EWOULDBLOCK){continue}
+            guard count>0,buffer.count+count<=limit+1 else{return nil}
+            buffer.append(contentsOf:bytes.prefix(count))
+        }
+        return nil
+    }
+    func send(_ packet:CaptureV2Packet)->Bool {
+        guard let encoded=packet.encoded(),encoded.count<=limit else{return false}
+        return sendRaw(encoded+Data([10]))
+    }
+    // Internal seam only: synthetic socket tests exercise malformed raw input.
+    func sendRaw(_ bytes:Data)->Bool {
+        let until=ProcessInfo.processInfo.systemUptime+timeout
+        var offset=0
+        while offset<bytes.count {
+            guard wait(Int16(POLLOUT),until:until)else{return false}
+            let count=bytes.withUnsafeBytes{Darwin.send(fd,$0.baseAddress!.advanced(by:offset),bytes.count-offset,MSG_DONTWAIT)}
+            if count<0&&(errno==EINTR||errno==EAGAIN||errno==EWOULDBLOCK){continue}
+            guard count>0 else{return false};offset+=count
+        }
+        return true
+    }
+}
+
+/// Only a synthetic test adapter can currently supply a context/complete
+/// operation. It has no payload, OS API, capture or metadata acquisition.
+internal struct CaptureV2Fixture {
+    let prepare:()->String?
+    let finish:()->Bool
+}
+
+@MainActor
+internal func runCaptureV2Wire(channel:CaptureV2Channel,authority:NativeCaptureSessionAuthority,fixture:CaptureV2Fixture?=nil) {
+    defer {authority.revoke();channel.closeOwned()}
+    func reply(_ type:String,_ extra:[String:CaptureV2Value]=[:])->Bool{
+        channel.send(CaptureV2Packet(fields:["type":.text(type),"version":.number(2)].merging(extra){_,new in new}))
+    }
+    let common=["type","version","session","workspace","generation","policy","id"]
+    guard let nonce=authority.hello(),reply("hello",["helperNonce":.text(nonce)]),let admit=channel.receive(),
+          admit.versionOK,admit.type=="admit",admit.exact(["type","version","helperNonce","hostNonce","workspace","generation","policy","explicitConsent"]),
+          let helperNonce=admit.text("helperNonce"),let hostNonce=admit.text("hostNonce"),let workspace=admit.text("workspace"),let generation=admit.text("generation"),let policy=admit.text("policy"),
+          let explicit=admit.flag("explicitConsent"),let receipt=authority.admit(helperNonce:helperNonce,hostNonce:hostNonce,binding:CaptureSessionBinding(workspace:workspace,generation:generation,policy:policy),explicitConsent:explicit),
+          reply("admitted",["session":.text(receipt.session),"workspace":.text(workspace),"generation":.text(generation),"policy":.text(policy)]) else{return}
+    func bound(_ packet:CaptureV2Packet)->Bool {
+        channel.connected()&&packet.versionOK&&packet.text("session")==receipt.session&&packet.text("workspace")==workspace&&packet.text("generation")==generation&&packet.text("policy")==policy&&authority.authorized(receipt)
+    }
+    var last:UInt64=0
+    while let packet=channel.receive() {
+        guard bound(packet),let id=packet.number("id"),id>last else{return};last=id
+        switch packet.type {
+        case "status":
+            guard packet.exact(common),reply("status",["id":.number(id),"available":.flag(fixture != nil)])else{return}
+        case "revoke":
+            guard packet.exact(common)else{return};return
+        case "prepare":
+            guard packet.exact(common)else{return}
+            // Production must stay dormant; there is no native source or
+            // independent writer ticket bridge in this change.
+            guard let fixture else{_=reply("unavailable",["id":.number(id)]);return}
+            guard let context=fixture.prepare(),authority.prepare(receipt,id:id,context:context),reply("prepared",["id":.number(id),"context":.text(context)])else{return}
+        case "capture":
+            guard let fixture,packet.exact(common+["preparedID","context"]),let prepared=packet.number("preparedID"),let context=packet.text("context"),
+                  let challenge=authority.challenge(receipt,preparedID:prepared,id:id,context:context),
+                  reply("challenge",["id":.number(id),"session":.text(receipt.session),"nonce":.text(challenge.nonce),"context":.text(context)]),
+                  let grant=channel.receive(),grant.type=="grant",grant.exact(common+["nonce","context","allowed"]),bound(grant),grant.number("id")==id,
+                  grant.text("nonce")==challenge.nonce,grant.text("context")==context,let allowed=grant.flag("allowed"),
+                  authority.grant(receipt,challenge:challenge,allowed:allowed),channel.connected(),authority.permitsAcquisition(receipt,challenge:challenge),
+                  channel.connected(),fixture.finish(),channel.connected(),authority.finish(receipt,challenge:challenge),reply("completed",["id":.number(id)])else{return}
+        default:return
+        }
+    }
+}
+
+/// Production is a verified-parent, private descriptor diagnostic only. It can
+/// establish an inert session or report unavailable; it cannot construct a
+/// fixture, native source, TCC request, metadata/AX read or capture.
+@MainActor
+public func runOwnedCaptureV2(parent:NativeCaptureParentIdentity) {
+    guard parent.current(),let channel=CaptureV2Channel(fd:NativeCaptureParentIdentity.inheritedFD)else{return}
+    runCaptureV2Wire(channel:channel,authority:NativeCaptureSessionAuthority(parent:parent,channelCurrent:{channel.connected()}))
+}

@@ -74,15 +74,18 @@ The local release builder now performs a pure capture profile/staging preflight.
 
 The `--owned-capture-v1` production entry has been removed; the separately built
 synthetic fixture retains the v1 codec for existing daemon regression tests.
-`--owned-capture-v2` currently returns even if a pinned, signed direct parent
-is verified. It creates no capture source or permission/metadata request.
+`--owned-capture-v2` now runs a bounded diagnostic handshake only if a pinned,
+signed direct parent is verified. It reports unavailable and creates no capture
+source or permission/metadata request.
 This is intentional: the proposed native Rust host must directly launch and
 retain the exact helper child on an anonymous AF_UNIX stream (fd 3), independently
 verify child identity and issue the explicit, fresh native user grant after
 mutual verification. The generic Node stdio parent cannot satisfy this stronger
 contract. See [the helper contract](../native/macos-capture/README.md#production-helper-containment-and-future-authenticated-session)
 for compile-time Developer ID versus separate Apple Development pins, exact
-kernel peer identity and nonreplay session/acquisition receipts. No production
-transport activation, signing/TCC, screen capture or app permission has been
-proven by these source and synthetic tests. Do not stage/launch it as a product
-capture feature until the host and helper are integrated and qualified.
+kernel peer identity, exact v2 diagnostic wire fields and nonreplay
+session/acquisition receipts. Actual AF_UNIX synthetic socketpair tests exercise
+admission, malformed/duplicate/wrong-binding/expired input, and one-use invented
+acquisition receipts. No production capture transport activation, real signing/TCC,
+screen capture or app permission has been proven. Do not stage/launch it as a
+product capture feature until host and helper are integrated and qualified.

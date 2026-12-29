@@ -6,10 +6,9 @@ import SolumScreenOCR
     @MainActor static func main() async {
         guard CommandLine.arguments.dropFirst().elementsEqual(["--owned-capture-v2"]),
               let parent=NativeCaptureParentIdentity.verifyInherited(),parent.current() else{return}
-        // Even a signed direct peer is only identity, not recording consent.
-        // Until the native host proves its retained child and binds its direct
-        // user action to a fresh session/receipt, do not instantiate a source,
-        // inspect TCC/AX, read metadata or enter the old v1 protocol.
-        return
+        // The authenticated v2 stream is diagnostic only: it has no native
+        // source or writer bridge, never checks TCC/AX, and reports unavailable.
+        // Do not enter the old v1 protocol or instantiate a capture source.
+        runOwnedCaptureV2(parent:parent)
     }
 }

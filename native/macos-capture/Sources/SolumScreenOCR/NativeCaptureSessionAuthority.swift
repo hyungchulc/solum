@@ -45,13 +45,16 @@ public final class NativeCaptureSessionAuthority {
     /// The production executable is still inert. A trusted host can construct
     /// this only after its same-stream mutual live code verification exists.
     public convenience init(parent:NativeCaptureParentIdentity) {
-        self.init(verified:{parent.current()},clock:{ProcessInfo.processInfo.systemUptime},random:Self.nonce)
+        self.init(parent:parent,channelCurrent:{true})
+    }
+    internal convenience init(parent:NativeCaptureParentIdentity,channelCurrent:@escaping ()->Bool) {
+        self.init(verified:{channelCurrent()&&parent.current()&&channelCurrent()},clock:{ProcessInfo.processInfo.systemUptime},random:Self.nonce)
     }
     // Internal deterministic clock/nonce/identity seam; tests use invented values.
     init(verified:@escaping ()->Bool,clock:@escaping ()->TimeInterval,random:@escaping ()->String?) {
         self.verified=verified;self.clock=clock;self.random=random
     }
-    static func valid(_ value:String)->Bool {value.utf8.count==64 && value.utf8.allSatisfy{(48...57).contains($0)||(97...102).contains($0)}}
+    nonisolated static func valid(_ value:String)->Bool {value.utf8.count==64 && value.utf8.allSatisfy{(48...57).contains($0)||(97...102).contains($0)}}
     private static func nonce()->String? {
         var bytes=[UInt8](repeating:0,count:32)
         guard SecRandomCopyBytes(kSecRandomDefault,bytes.count,&bytes)==errSecSuccess else{return nil}
