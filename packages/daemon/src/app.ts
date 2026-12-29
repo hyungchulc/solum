@@ -24,6 +24,8 @@ import { problemReport } from "./problemReport.js";
 import { HttpError, refuse } from "./refuse.js";
 import { InboxServer } from "./inboxServer.js";
 import { RepriseImport, type Migrate } from "./repriseImport.js";
+import { ModelDownloads } from "./modelDownloads.js";
+import { askForDownload, forgetDownload, goOnWithDownload, localModels, removeModel, stopDownload } from "./modelRoutes.js";
 import { bringChats, bringNotes, previewChatImport, previewNotes, takeNotes } from "./noteTransfer.js";
 import { listPages, readPage, requireInstance, savePage } from "./memoryPages.js";
 import { timelineLines, timelineWindow } from "./timeline.js";
@@ -43,6 +45,8 @@ export interface SolumContext {
   scheduler: SchedulerEngine;
   repriseCapture: RepriseCaptureController;
   repriseImport: RepriseImport;
+  /** Models that Ollama is getting for Solum. */
+  modelDownloads: ModelDownloads;
   channels: ChannelRuntime;
   /** Questions that wait until the user has decided about a call of a tool, by the id of the call. */
   toolRuns: Map<string, WaitingChat>;
@@ -145,10 +149,10 @@ export async function createSolumContext(
     const channels = new ChannelRuntime(db, (message, signal) => answerMessage(ctx, message, signal));
     const inbox = new AgentInbox(db);
     const ctx: SolumContext = {
-      workspaceDir, workspaceKey: workspaceKey(db), db, memoryHub, vectors, scheduler, repriseCapture, repriseImport: new RepriseImport(db), channels, toolRuns: new Map(), forest, inbox, inboxServer: new InboxServer(inbox, () => ctx.port, () => getSettings(db).connections.mcpServerEnabled), port, mcpEndpointUrl: endpointUrl(port), followSettings,
+      workspaceDir, workspaceKey: workspaceKey(db), db, memoryHub, vectors, scheduler, repriseCapture, repriseImport: new RepriseImport(db), modelDownloads: new ModelDownloads(db), channels, toolRuns: new Map(), forest, inbox, inboxServer: new InboxServer(inbox, () => ctx.port, () => getSettings(db).connections.mcpServerEnabled), port, mcpEndpointUrl: endpointUrl(port), followSettings,
     };
     // What came in last may have been left when solumd stopped.
-    if (options.finishRestore) { forest.start(); bringToForest(ctx); }
+    if (options.finishRestore) { forest.start(); bringToForest(ctx); ctx.modelDownloads.recall(); }
     return ctx;
   } catch (error) {
     db.close();
@@ -1464,6 +1468,13 @@ const ROUTES: Route[] = [
     return { conversation };
   }),
   route("DELETE", "/api/conversations/:id", ({ ctx, params }) => ({ deleted: found(new Conversations(ctx.db).delete(params[0]!) || null, "Chat") })),
+  route("GET", "/api/local-models", ({ ctx, signal }) => localModels(ctx, signal)),
+  route("GET", "/api/local-models/downloads", ({ ctx }) => ({ downloads: ctx.modelDownloads.list() })),
+  route("POST", "/api/local-models/downloads", startsPrograms(askForDownload)),
+  route("POST", "/api/local-models/downloads/:id/go-on", startsPrograms(goOnWithDownload)),
+  route("POST", "/api/local-models/downloads/:id/stop", startsPrograms(stopDownload)),
+  route("DELETE", "/api/local-models/downloads/:id", startsPrograms(forgetDownload)),
+  route("POST", "/api/local-models/remove", startsPrograms(removeModel)),
   route("GET", "/api/models/:id/sign-in", startsPrograms(modelSignIn)),
   route("POST", "/api/agents/check", checkAgent),
   route("GET", "/api/memory/status", ({ ctx }) => memoryStatus(ctx)),

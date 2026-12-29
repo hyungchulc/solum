@@ -13,6 +13,7 @@ import { ENCRYPTION_KEY, isKey } from "./encryption.js";
 import { RECORDINGS_FOLDER } from "../meetings/recordings.js";
 import { GENERATION_KEY } from "../db/workspaceKey.js";
 import { closeRestoredInbox } from "../adapters/agentInbox.js";
+import { MODEL_DOWNLOADS_KEY } from "../models/modelName.js";
 import { FOREST_AGENT_KEY } from "../memory/forestAgent.js";
 
 /** Everything of a workspace that a backup replaces. Passwords of messengers and Solum's locks stay as they are. */
@@ -310,6 +311,8 @@ function prepareDatabase(workspaceDir: string, before: string, state: RestoreSta
     closeRestoredInbox(sqlite);
     // Chats go to a forest only after a new yes.
     sqlite.prepare("DELETE FROM settings WHERE key = ?").run(FOREST_AGENT_KEY);
+    // They tell of the Ollama that was there when the backup was made.
+    sqlite.prepare("DELETE FROM settings WHERE key = ?").run(MODEL_DOWNLOADS_KEY);
     // The window that recorded has to begin anew. What this one has can be finished.
     if (sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'recordings'").get()) sqlite.prepare("UPDATE recordings SET lease = ?").run(randomUUID());
     for (const id of jobs) sqlite.prepare("UPDATE scheduler_jobs SET enabled = 0 WHERE id = ?").run(id);

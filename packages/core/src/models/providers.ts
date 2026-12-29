@@ -226,7 +226,8 @@ async function runCli(id: string, provider: CliProvider, request: ModelRequest, 
   }
 }
 
-function ollamaUrl(path: string) {
+/** The one address of Ollama that Solum talks to. */
+export function ollamaUrl(path: string) {
   const host = process.env.OLLAMA_HOST || "127.0.0.1:11434";
   const url = new URL(host.includes("://") ? host : `http://${host}`);
   if (!url.port && !host.includes("://")) url.port = "11434";
@@ -321,7 +322,7 @@ export async function placeOf(modelId: string): Promise<SentPlace> {
   return { at: "unknown" };
 }
 
-function ollamaElsewhere(): string | undefined {
+export function ollamaElsewhere(): string | undefined {
   const { hostname } = ollamaUrl("/");
   return /^(localhost|127(\.\d+){3}|\[::1\])$/.test(hostname) ? undefined : `Runs on ${hostname}, not on this computer.`;
 }

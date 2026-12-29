@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { MODEL_DOWNLOADS_KEY } from "../models/modelName.js";
 import { FOREST_AGENT_KEY } from "../memory/forestAgent.js";
 import { OneDb } from "../db/oneDb.js";
 import { RecordTrash } from "../db/recordTrash.js";
@@ -494,6 +495,7 @@ describe("a restore", () => {
     };
     db.setSetting(CONNECTED_DIRS_KEY, { "llm-wiki": "/mine/wiki", "memory-forest": "/theirs/forest" });
     db.setSetting(FOREST_AGENT_KEY, { dir: "/theirs/forest", id: "solum" });
+    db.setSetting(MODEL_DOWNLOADS_KEY, [{ id: "a", state: "running" }]);
     updateSettings(db, { advanced: { backupDir: "/theirs/backups" } });
     jobs(["a", "b", "backup"]);
     const { name } = await createBackup(db, folder);
@@ -504,6 +506,7 @@ describe("a restore", () => {
     expect(await restart()).toMatchObject({ done: true, foldersLeftOut: ["/theirs/forest"], jobsOff: ["b", "backup"] });
     expect(db.getSetting(CONNECTED_DIRS_KEY)).toEqual({ "llm-wiki": "/mine/wiki" });
     expect(db.getSetting(FOREST_AGENT_KEY) ?? null).toBeNull();
+    expect(db.getSetting(MODEL_DOWNLOADS_KEY) ?? null).toBeNull();
     expect(getSettings(db).advanced.backupDir).toBe(folder);
     expect(db.sqlite.prepare("SELECT id FROM scheduler_jobs WHERE enabled = 1").all()).toEqual([{ id: "a" }]);
   });

@@ -1,0 +1,228 @@
+import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
+import http from "node:http";
+import type { AddressInfo } from "node:net";
+import os from "node:os";
+import path from "node:path";
+import { updateSettings, type ModelDownload } from "@solum/core";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
+import { ModelDownloads } from "./modelDownloads.js";
+
+const GB = 1e9;
+let home: string, ctx: SolumContext, server: http.Server;
+/** A made-up Ollama. It keeps what has come of a model, like the real one, and sends a piece for each call of `more`. */
+let ollama: http.Server, models: any[], pulls: { model: string; host?: string; res: http.ServerResponse; open: boolean }[], done: Record<string, number>, size: Record<string, number>, deletes: string[];
+
+const row = (value: unknown) => JSON.stringify(value) + "\n";
+const tell = (index: number) => { const { model, res } = pulls[index]!; res.write(row({ status: "pulling a", digest: `sha256:${model}`, total: size[model], completed: done[model] })); };
+const more = (index: number, bytes: number) => { done[pulls[index]!.model]! += bytes; tell(index); };
+const finish = (index: number) => {
+  const { model, res } = pulls[index]!;
+  models.push({ name: model, size: size[model], digest: `d-${model}` });
+  res.end(row({ status: "verifying sha256 digest" }) + row({ status: "success" }));
+};
+
+beforeEach(async () => {
+  home = await realpath(await mkdtemp(path.join(os.tmpdir(), "solum-downloads-")));
+  [models, pulls, done, size, deletes] = [[], [], {}, {}, []];
+  ollama = http.createServer(async (req, res) => {
+    let text = "";
+    for await (const chunk of req) text += chunk;
+    const body = text && JSON.parse(text);
+    if (req.url === "/api/tags") return res.end(JSON.stringify({ models }));
+    if (req.url === "/api/version") return res.end('{"version":"0.12.0"}');
+    if (req.url === "/api/ps") return res.end('{"models":[]}');
+    if (req.url === "/api/delete") { deletes.push(body.model); models = models.filter(({ name }) => name !== body.model); return res.end(); }
+    if (req.url !== "/api/pull") return res.writeHead(404).end();
+    const pull = { model: body.model, res, open: true };
+    res.on("close", () => { pull.open = false; });
+    size[body.model] ??= 4 * GB;
+    done[body.model] ??= 0;
+    res.write(row({ status: "pulling manifest" }));
+    pulls.push(pull);
+    tell(pulls.length - 1);
+  });
+  await new Promise<void>((resolve) => ollama.listen(0, "127.0.0.1", resolve));
+  vi.stubEnv("OLLAMA_HOST", `127.0.0.1:${(ollama.address() as AddressInfo).port}`);
+  vi.stubEnv("OLLAMA_MODELS", "");
+  vi.stubEnv("HOME", home);
+  vi.stubEnv("PATH", home);
+  await mkdir(path.join(home, ".ollama/models"), { recursive: true });
+  ctx = await createSolumContext({ workspaceDir: path.join(home, "workspace"), port: 0 });
+  server = createSolumServer(ctx);
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+});
+afterEach(async () => {
+  await ctx.modelDownloads.close();
+  server.closeAllConnections();
+  await new Promise((resolve) => server.close(resolve));
+  ollama.closeAllConnections();
+  ollama.close();
+  ctx.db.close();
+  vi.unstubAllEnvs();
+  await rm(home, { recursive: true, force: true });
+});
+
+async function call(method: string, route: string, body?: unknown, headers: Record<string, string> = { "X-Solum-Request": "1" }) {
+  const response = await fetch(`http://127.0.0.1:${ctx.port}/api/local-models${route}`, { method, headers: { "Content-Type": "application/json", ...headers }, ...(body !== undefined && { body: JSON.stringify(body) }) });
+  return { status: response.status, data: await response.json() as any };
+}
+const list = async (): Promise<ModelDownload[]> => (await call("GET", "/downloads")).data.downloads;
+const until = (check: (job: ModelDownload) => boolean) => vi.waitFor(async () => { const [job] = await list(); if (!job || !check(job)) throw new Error(JSON.stringify(job)); return job; }, { timeout: 3000, interval: 10 });
+const get = async (model: string, host?: string) => (await call("POST", "/downloads", { model, host })).data.download as ModelDownload;
+const goOn = (id: string, bytes?: number | null) => call("POST", `/downloads/${id}/go-on`, { bytes });
+
+describe("downloads of models", () => {
+  it("asks with the size before the rest is loaded, goes on after a yes to that size, and says when it is there", async () => {
+    const { id } = await get("chat");
+    const asks = await until(({ state }) => state === "asks");
+    expect(asks).toMatchObject({ model: "chat:latest", host: "registry.ollama.ai", totalBytes: 4 * GB, doneBytes: 0, freeBytes: expect.any(Number) });
+    await vi.waitFor(() => expect(pulls[0]!.open).toBe(false));
+    expect((await goOn(id, 3 * GB)).status).toBe(409);
+    expect((await goOn(id)).status).toBe(409);
+    expect(pulls).toHaveLength(1);
+
+    expect((await goOn(id, 4 * GB)).status).toBe(200);
+    await vi.waitFor(() => expect(pulls).toHaveLength(2));
+    more(1, GB);
+    expect(await until(({ doneBytes }) => doneBytes === GB)).toMatchObject({ state: "running", step: "downloading" });
+    finish(1);
+    expect((await until(({ state }) => state === "done")).endedAt).toBeTruthy();
+    const targets = ctx.db.listAudit({ limit: 10 }).map(({ target }) => target);
+    expect(targets).toContain("let Ollama get the model chat:latest from registry.ollama.ai");
+    expect(targets).toContain("let Ollama go on with the model chat:latest from registry.ollama.ai, 4000000000 bytes");
+    expect((await call("DELETE", `/downloads/${id}`)).data).toEqual({ downloads: [] });
+  });
+
+  it("asks again when it turns out to be larger than the yes, and not for the small files at the end", async () => {
+    const { id } = await get("chat");
+    await until(({ state }) => state === "asks");
+    await goOn(id, 4 * GB);
+    await vi.waitFor(() => expect(pulls).toHaveLength(2));
+    pulls[1]!.res.write(row({ status: "pulling b", digest: "sha256:b", total: 9000 }));
+    await until(({ totalBytes }) => totalBytes === 4 * GB + 9000);
+    pulls[1]!.res.write(row({ status: "pulling c", digest: "sha256:c", total: GB }));
+    expect(await until(({ state }) => state === "asks")).toMatchObject({ totalBytes: 5 * GB + 9000, agreed: 4 * GB });
+  });
+
+  it("stops, and goes on later without another question and from what is there", async () => {
+    const { id } = await get("chat");
+    await until(({ state }) => state === "asks");
+    await goOn(id, 4 * GB);
+    await vi.waitFor(() => expect(pulls).toHaveLength(2));
+    more(1, GB);
+    await until(({ doneBytes }) => doneBytes === GB);
+    expect((await call("POST", `/downloads/${id}/stop`)).data.download).toMatchObject({ state: "stopped", doneBytes: GB });
+    await vi.waitFor(() => expect(pulls[1]!.open).toBe(false));
+    expect((await goOn(id)).status).toBe(200);
+    expect(await until(({ state, step }) => state === "running" && step === "downloading")).toMatchObject({ doneBytes: GB });
+  });
+
+  it("gets a model once, whatever it is called and however many ask at the same moment, and a few at a time", async () => {
+    const both = await Promise.all(["chat", "Chat:latest", "library/chat"].map((model) => call("POST", "/downloads", { model })));
+    expect(both.map(({ status }) => status).sort()).toEqual([200, 409, 409]);
+    const { id } = await until(({ state }) => state === "asks");
+    expect((await Promise.all([goOn(id, 4 * GB), goOn(id, 4 * GB)])).map(({ status }) => status).sort()).toEqual([200, 409]);
+    await vi.waitFor(() => expect(pulls).toHaveLength(2));
+    await get("b"); await get("c");
+    const { status, data } = await call("POST", "/downloads", { model: "d" });
+    expect([status, data.text.params]).toEqual([409, { count: 3 }]);
+  });
+
+  it("goes to another server only when that very server was allowed, and nowhere without the header", async () => {
+    expect((await call("POST", "/downloads", { model: "chat" }, {})).status).toBe(403);
+    expect((await call("POST", "/remove", { model: "chat" }, {})).status).toBe(403);
+    for (const host of [undefined, "ollama.com"]) {
+      const { status, data } = await call("POST", "/downloads", { model: "hf.co/a/b", host });
+      expect([status, data.text.params]).toEqual([400, { host: "hf.co" }]);
+    }
+    for (const model of ["127.0.0.1/a/b", "https://ollama.com/library/chat", "a b", ""]) expect((await call("POST", "/downloads", { model })).status).toBe(400);
+    expect(pulls).toHaveLength(0);
+    expect((await get("hf.co/a/b", "hf.co")).host).toBe("hf.co");
+    await vi.waitFor(() => expect(pulls[0]!.model).toBe("hf.co/a/b:latest"));
+  });
+
+  it("does not begin when the rest is larger than what is free, and says when the size is not known", async () => {
+    let free: number | null = 3 * GB;
+    const downloads = new ModelDownloads(ctx.db, async () => free);
+    const last = () => downloads.list()[0]!;
+    await downloads.start({ name: "chat:latest", host: "registry.ollama.ai", otherHost: false, cloud: false });
+    await vi.waitFor(() => expect(last().state).toBe("asks"));
+    expect(last().freeBytes).toBe(3 * GB);
+    await expect(downloads.goOn(last().id, 4 * GB)).rejects.toThrow("not enough free space");
+    expect([last().state, pulls.length]).toEqual(["asks", 1]);
+    done["chat:latest"] = 2 * GB;
+    // Not known any more, such as when the folder was moved. Then Solum leaves it to Ollama.
+    free = null;
+    await downloads.goOn(last().id, 4 * GB);
+    await vi.waitFor(() => expect(last().doneBytes).toBe(2 * GB));
+    await downloads.close();
+    expect(last()).toMatchObject({ state: "interrupted", freeBytes: null });
+
+    size["odd:latest"] = -1;
+    const others = new ModelDownloads(ctx.db, async () => free);
+    const { id } = await others.start({ name: "odd:latest", host: "registry.ollama.ai", otherHost: false, cloud: false });
+    await vi.waitFor(() => expect(others.list()[0]).toMatchObject({ state: "asks", totalBytes: null }));
+    await others.goOn(id, null);
+    await vi.waitFor(() => expect(others.list()[0]).toMatchObject({ state: "running", step: "downloading" }));
+    await others.close();
+  });
+
+  it("says after a restart what was going on, and begins nothing by itself", async () => {
+    const { id } = await get("chat");
+    await until(({ state }) => state === "asks");
+    await goOn(id, 4 * GB);
+    await vi.waitFor(() => expect(pulls).toHaveLength(2));
+    more(1, GB);
+    await until(({ doneBytes }) => doneBytes === GB);
+    // A crash: the last thing in the database is "running".
+    const next = new ModelDownloads(ctx.db);
+    next.recall();
+    expect(next.list()[0]).toMatchObject({ id, state: "interrupted", agreed: 4 * GB });
+    expect(pulls).toHaveLength(2);
+  });
+
+  it("says why it has failed, and does not call it done when the model is not there", async () => {
+    await get("chat");
+    const { id } = await until(({ state }) => state === "asks");
+    await goOn(id, 4 * GB);
+    await vi.waitFor(() => expect(pulls).toHaveLength(2));
+    pulls[1]!.res.end(row({ error: "dial tcp: lookup registry.ollama.ai: no such host" }));
+    expect(await until(({ state }) => state === "failed")).toMatchObject({ errorText: { params: { host: "registry.ollama.ai" } } });
+    await goOn(id);
+    await vi.waitFor(() => expect(pulls).toHaveLength(3));
+    pulls[2]!.res.end(row({ status: "success" }));
+    expect((await until(({ state }) => state === "failed")).error).toContain("not in its list");
+  });
+});
+
+describe("removing a model", () => {
+  const chat = { name: "chat:latest", size: 4 * GB, digest: "d" };
+  const yes = { model: "chat:latest", sizeBytes: 4 * GB, digest: "d" };
+
+  it("removes it after the yes, and writes that down", async () => {
+    models = [chat];
+    const { status, data } = await call("POST", "/remove", yes);
+    expect([status, data.local.models, deletes]).toEqual([200, [], ["chat:latest"]]);
+    expect(ctx.db.listAudit({ limit: 1 })[0]).toMatchObject({ target: "the model chat:latest in Ollama, 4000000000 bytes" });
+  });
+
+  it("refuses one that the settings use, one that is being downloaded, and one that is not what was seen", async () => {
+    models = [chat];
+    expect((await call("POST", "/remove", { ...yes, digest: "e" })).status).toBe(409);
+    expect((await call("POST", "/remove", { model: "chat:latest" })).status).toBe(409);
+    updateSettings(ctx.db, { memory: { embeddingModel: "chat" } });
+    expect((await call("POST", "/remove", yes)).data.error).toContain("use this model");
+    updateSettings(ctx.db, { memory: { embeddingModel: "" }, models: { defaultProvider: "ollama/chat:latest" } });
+    expect((await call("POST", "/remove", yes)).status).toBe(409);
+    updateSettings(ctx.db, { models: { defaultProvider: "solum-local" } });
+    await get("chat");
+    expect((await call("POST", "/remove", yes)).data.error).toContain("being downloaded");
+    expect(deletes).toEqual([]);
+  });
+
+  it("shows what is there", async () => {
+    models = [chat];
+    expect((await call("GET", "", undefined, {})).data).toMatchObject({ local: { state: "ready", models: [{ name: "chat:latest" }], freeBytes: expect.any(Number) }, downloads: [] });
+  });
+});
