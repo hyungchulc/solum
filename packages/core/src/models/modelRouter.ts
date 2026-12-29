@@ -38,6 +38,8 @@ export interface AssistantRequest {
   system?: string;
   effort?: ModelRequest["effort"];
   contextSnippets: string[];
+  /** What a search of the web has found, with how to use it. See chatSources.ts. */
+  findings?: string;
   /** Earlier messages of the same chat, oldest first. */
   history?: EarlierMessage[];
   recordStats: { total: number; tasks: number; projects: number; events: number };
@@ -57,7 +59,7 @@ export async function generateAssistantReply(input: AssistantRequest, options?: 
   if (input.modelId !== LOCAL_MODEL && !isDashboardRequest(message)) {
     const notes = contextSnippets.length ? "\n\nWorkspace notes, as JSON:\n" + JSON.stringify(contextSnippets) : "";
     const earlier = history.length ? "Earlier messages of this chat, as JSON:\n" + JSON.stringify(history) + "\n\nThe message to answer:\n" : "";
-    const { text, usage } = await askModel(input.modelId, { system: input.system ?? SOLUM_RULES, prompt: earlier + message + notes, effort: input.effort }, options);
+    const { text, usage } = await askModel(input.modelId, { system: input.system ?? SOLUM_RULES, prompt: earlier + message + notes + (input.findings ? "\n\n" + input.findings : ""), effort: input.effort }, options);
     return { reply: text, modelUsed: input.modelId, usage };
   }
   const modelUsed = LOCAL_MODEL;

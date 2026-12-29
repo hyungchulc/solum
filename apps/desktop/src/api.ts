@@ -104,6 +104,7 @@ interface Reply {
   modelUsed:string
   contextSnippets:string[]
   rules?:number[]
+  web?:ConversationTurn['web']
   conversation:Conversation
   generatedDashboard?:LiveDashboardSpec
   evaluatedDashboard?:EvaluatedDashboard | null
@@ -223,8 +224,8 @@ export const api = {
   security: (signal:AbortSignal) => request<Pick<Bootstrap,'audit'|'exclusionRules'>>('security','GET',undefined,signal),
   /** Without a model, solumd uses the default of the workspace as it is at that moment. */
   /** Without a conversation, solumd starts one. Otherwise its earlier messages go along. */
-  chat: (message:string,modelId:string|undefined,attachmentIds:string[],onDevice=false,conversationId?:string) =>
-    post<Reply>('chat',{message,modelId,attachmentIds,onDevice,conversationId}),
+  chat: (message:string,modelId:string|undefined,attachmentIds:string[],onDevice=false,conversationId?:string,/** The model that may search the web for it. */ web?:string) =>
+    post<Reply>('chat',{message,modelId,attachmentIds,onDevice,conversationId,web}),
   conversations: (q:string,signal?:AbortSignal) => request<{conversations:Conversation[]}>('conversations?q='+id(q),'GET',undefined,signal),
   conversation: (key:string) => request<{conversation:Conversation; turns:ConversationTurn[]}>('conversations/'+id(key)),
   updateConversation: (key:string,patch:{title?:string; pinned?:boolean}) => request<{conversation:Conversation}>('conversations/'+id(key),'PATCH',patch),

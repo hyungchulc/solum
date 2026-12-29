@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import type { ChatWeb } from "../models/chatSources.js";
 import type { Routing } from "../models/routing.js";
 import { addColumn, type OneDb } from "./oneDb.js";
 import { told } from "../texts.js";
@@ -55,6 +56,8 @@ export interface ConversationTurn {
   routing?: Routing;
   /** The versions of the user's rules that the answer was written with. */
   rules?: number[];
+  /** Only when the user let the model search the web for it. */
+  web?: ChatWeb;
   context: string[];
   files: { id: string; name: string }[];
   createdAt: string;
@@ -71,6 +74,7 @@ export class Conversations {
   constructor(private readonly db: OneDb, private readonly now: () => Date = () => new Date()) {
     db.sqlite.exec(TABLES);
     addColumn(db, "conversation_turns", "rules", "TEXT");
+    addColumn(db, "conversation_turns", "web", "TEXT");
   }
 
   /** Pinned ones first, then the newest. With words, only those that hold all of them in the title or a message. */
@@ -128,10 +132,10 @@ export class Conversations {
           .run(conversation, cut(line, TITLE_LENGTH), modelId ?? null, onDevice, at, at);
       } else if (!this.db.sqlite.prepare("UPDATE conversations SET model = ?, on_device = ?, updated_at = ? WHERE id = ?")
         .run(modelId ?? null, onDevice, at, id).changes) return null;
-      this.db.sqlite.prepare(`INSERT INTO conversation_turns (conversation_id, message, reply, model_used, on_device, routing, context, files, created_at, rules)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(conversation, turn.message, turn.reply, turn.modelUsed, onDevice,
+      this.db.sqlite.prepare(`INSERT INTO conversation_turns (conversation_id, message, reply, model_used, on_device, routing, context, files, created_at, rules, web)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(conversation, turn.message, turn.reply, turn.modelUsed, onDevice,
         turn.routing ? JSON.stringify(turn.routing) : null, JSON.stringify(turn.context), JSON.stringify(turn.files), at,
-        turn.rules ? JSON.stringify(turn.rules) : null);
+        turn.rules ? JSON.stringify(turn.rules) : null, turn.web ? JSON.stringify(turn.web) : null);
       return this.get(conversation);
     });
   }
@@ -177,6 +181,7 @@ const toTurn = (row: Row): ConversationTurn => ({
   message: row.message as string, reply: row.reply as string, modelUsed: row.model_used as string, onDevice: row.on_device === 1,
   ...(row.routing !== null && { routing: JSON.parse(row.routing as string) as Routing }),
   ...(row.rules !== null && { rules: JSON.parse(row.rules as string) as number[] }),
+  ...(row.web !== null && { web: JSON.parse(row.web as string) as ChatWeb }),
   context: JSON.parse(row.context as string) as string[], files: JSON.parse(row.files as string) as ConversationTurn["files"],
   createdAt: row.created_at as string,
 });

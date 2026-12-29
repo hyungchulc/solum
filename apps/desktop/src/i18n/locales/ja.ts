@@ -1572,4 +1572,6 @@ export const ja = {
   "Also given, but not named in the answer: {count}": "回答には出ていないが、一緒に渡されたもの: {count} 件",
   "Records and memories that were not sent because of your excluded words: {count}.": "除外した言葉のために送らなかった記録とメモリ: {count} 件。",
   "The search named no page, so check this answer yourself.": "検索で根拠となるページが示されなかったため、この回答はご自身で確認してください。",
+  "{model} searches the web with what you write in this chat. Your notes, files and earlier answers are not part of the search.": "{model} がこのチャットに書いた内容でウェブを検索します。ノート、ファイル、以前の回答は検索には使われません。",
+  "Another model would search the web now than the one you allowed it for, so nothing was sent. Check the model and try again.": "許可したモデルとは別のモデルがウェブを検索することになるため、何も送信しませんでした。モデルを確認してもう一度お試しください。",
 } satisfies Record<MessageKey, string>
