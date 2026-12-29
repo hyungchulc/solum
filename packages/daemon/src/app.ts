@@ -10,12 +10,12 @@ import {
   checkSignIn, Conversations,
   agentEndpoint, BRIDGE_PORT, bridgeCommand, detectAvailableModels, embedOnDevice, evaluateExecutionGate, generateGrokBotMcpConfig, getDefaultAgentServices,
   getDefaultChannelAdapters, getSettings, Harness, inEnglish, isDashboardRequest, isDay, isPluginKind, LANGUAGES, LOCAL_MODEL, mediaType, MemoryHub, migrateRepriseExport, MODEL_TASKS,
-  ModelError, REPORT_PARTS, moveOldSettings, Notices, OneDb, readManifest, reasonOf, Recordings, RecordSearch, RecordTrash, RepriseCaptureController, resetSettings,
+  ModelError, PERMISSION_CAPABILITIES, PERMISSION_SUBJECT_KINDS, PermissionStore, REPORT_PARTS, moveOldSettings, Notices, OneDb, readManifest, reasonOf, Recordings, RecordSearch, RecordTrash, RepriseCaptureController, resetSettings,
   resolveModels, SavedViews,
   summarizeMeeting, transcriptOf, SchedulerEngine, setPartOf, SETTINGS_SECTIONS, settingsToExclusionRules, pageHash, StaleBackupError, StaleImportError, StalePageError, StaleRecordError, answerTurn, saidForTools, SENT_USES, SentLog, translateCaptions, TRUSTED_PROVENANCE_TAGS, UNTRUSTED_PROVENANCE_TAGS, workspaceKey,
   textOf, updateSettings, UsageLog, validateSettingsPatch, VectorIndex, withText, type AnswerMessage, type AttachmentMeta, type ChatRequest, type EarlierMessage, type ExclusionRules, type Language, type SentFilter,
   type ExecutionGateRequest,
-  type McpGrants, type MemorySystemKind, type ModelProviderInfo, type ProtectedActionType, type ReportPart, type SettingsPatch, type SolumSettings, type SolumText,
+  type McpGrants, type MemorySystemKind, type ModelProviderInfo, type PermissionChoice, type PermissionRequest, type ProtectedActionType, type ReportPart, type SettingsPatch, type SolumSettings, type SolumText,
   type UpdateRecordInput,
 } from "@solum/core";
 import { handleMcpRequest, mcpHttpStatus, mcpParseError } from "./mcp.js";
@@ -874,6 +874,48 @@ async function restoreSettings({ ctx, body }: RouteCall) {
   return { settings };
 }
 
+const PERMISSION_CHOICES: readonly PermissionChoice[] = ["allow_once", "always_allow", "deny"];
+
+/** `subject` and capability of a permission request, validated before any store or audit call. */
+function permissionRequestFrom(body: Input): PermissionRequest {
+  const subject = asObject(body.subject, "subject");
+  return {
+    subject: { kind: reqEnum(subject, "kind", PERMISSION_SUBJECT_KINDS), id: reqString(subject, "id") },
+    capability: reqEnum(body, "capability", PERMISSION_CAPABILITIES),
+    target: reqString(body, "target"),
+  };
+}
+
+/** The permissions center: every grant, or those of one subject/capability, with the recent permission audit. Read-only. */
+function listPermissions({ ctx, query }: RouteCall) {
+  const kind = optEnum(query, "subjectKind", PERMISSION_SUBJECT_KINDS), id = optString(query, "subjectId");
+  if ((kind === undefined) !== (id === undefined)) throw new InputError("subjectKind and subjectId must be given together.");
+  const capability = optEnum(query, "capability", PERMISSION_CAPABILITIES);
+  const store = new PermissionStore(ctx.db);
+  return {
+    grants: store.list({ ...(kind && id ? { subject: { kind, id } } : {}), ...(capability && { capability }) }),
+    audit: store.listAudit(optCount(query, "limit") ?? 100),
+  };
+}
+
+/** Records the user's answer to one permission request. Only the user can grant or deny through the local API. */
+function decidePermission({ ctx, body }: RouteCall) {
+  const request = permissionRequestFrom(body), choice = reqEnum(body, "choice", PERMISSION_CHOICES), scope = optString(body, "scope");
+  authorizeUserAction(ctx, "settings_change", `permissions: ${choice} ${request.subject.kind} ${request.subject.id} ${request.capability}`);
+  return { grant: new PermissionStore(ctx.db).decide(request, choice, { ...(scope !== undefined && { scope }), actor: UI_ACTOR }) };
+}
+
+function revokePermission({ ctx, params }: RouteCall) {
+  const store = new PermissionStore(ctx.db), grant = found(store.get(params[0]!), "Permission grant");
+  authorizeUserAction(ctx, "settings_change", `permissions: revoke ${grant.subject.kind} ${grant.subject.id} ${grant.capability}`);
+  return { removed: store.revoke(grant.id, UI_ACTOR) };
+}
+
+function resetPermissions({ ctx }: RouteCall) {
+  authorizeUserAction(ctx, "settings_change", "permissions: reset all");
+  return { removed: new PermissionStore(ctx.db).resetAll(UI_ACTOR) };
+}
+
 function changeExclusions({ ctx, body }: RouteCall) {
   const rules = (body.exclusionRules ?? body) as unknown as ExclusionRules;
   updateSettings(ctx.db, { privacy: {
@@ -1543,6 +1585,10 @@ const ROUTES: Route[] = [
   route("GET", "/api/settings", ({ ctx }) => ({ settings: getSettings(ctx.db) })),
   route("PATCH", "/api/settings", changeSettings),
   route("POST", "/api/settings/reset", restoreSettings),
+  route("GET", "/api/permissions", listPermissions),
+  route("POST", "/api/permissions/decide", decidePermission),
+  route("DELETE", "/api/permissions/:id", revokePermission),
+  route("POST", "/api/permissions/reset", resetPermissions),
   route("GET", "/api/security", ({ ctx }) => securityStatus(ctx)),
   route("PUT", "/api/security/exclusions", changeExclusions),
   route("POST", "/api/security/test-gate", testGate),

@@ -9,6 +9,7 @@ import type { OneDb } from "../db/oneDb.js";
 // from tools, web pages and messages is data, and a permission never turns untrusted content into an instruction.
 
 const SUBJECT_KINDS = ["mcp_server", "skill", "connector", "agent"] as const;
+export const PERMISSION_SUBJECT_KINDS = SUBJECT_KINDS;
 export type PermissionSubjectKind = typeof SUBJECT_KINDS[number];
 
 export interface PermissionSubject {
