@@ -267,3 +267,107 @@ describe("seedDemoDataIfEmpty", () => {
     expect(db.listRecords()).toHaveLength(1);
   });
 });
+
+describe("legacy settings migration", () => {
+  it("migrates legacy section/value_json settings and internal_preferences without data loss", async () => {
+    const { DatabaseSync } = await import("node:sqlite");
+    const { getSettings } = await import("../settings/settings.js");
+    const legacyDir = mkdtempSync(join(tmpdir(), "solum-legacy-db-"));
+    try {
+      const legacyPath = join(legacyDir, "solum.db");
+      const raw = new DatabaseSync(legacyPath);
+      raw.exec(`
+        CREATE TABLE settings (
+          section TEXT PRIMARY KEY,
+          value_json TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        );
+        CREATE TABLE internal_preferences (
+          key TEXT PRIMARY KEY,
+          value TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        );
+      `);
+      raw.prepare("INSERT INTO settings (section, value_json, updated_at) VALUES (?, ?, ?)").run(
+        "appearance",
+        JSON.stringify({ theme: "dark", density: "compact" }),
+        "2026-12-28T14:27:38.141Z",
+      );
+      raw.prepare("INSERT INTO settings (section, value_json, updated_at) VALUES (?, ?, ?)").run(
+        "models",
+        JSON.stringify({ defaultProvider: "claude", reasoningEffort: "high" }),
+        "2026-12-28T14:27:38.141Z",
+      );
+      raw.prepare("INSERT INTO settings (section, value_json, updated_at) VALUES (?, ?, ?)").run(
+        "broken",
+        "not-valid-json",
+        "2026-12-28T14:27:38.141Z",
+      );
+      raw.prepare("INSERT INTO internal_preferences (key, value, updated_at) VALUES (?, ?, ?)").run(
+        "memory.active",
+        JSON.stringify("memory-forest"),
+        "2026-12-28T14:27:38.141Z",
+      );
+      raw.close();
+
+      const migrated = new OneDb({ workspaceDir: legacyDir });
+      try {
+        const settings = getSettings(migrated);
+        expect(settings.appearance.theme).toBe("dark");
+        expect(settings.appearance.density).toBe("compact");
+        expect(settings.models.defaultProvider).toBe("claude");
+        expect(settings.models.reasoningEffort).toBe("high");
+        expect(migrated.getSetting("memory.active")).toBe("memory-forest");
+        const rawBroken = migrated.sqlite
+          .prepare("SELECT value FROM settings WHERE key = ?")
+          .get("legacy.broken") as { value: string } | undefined;
+        expect(rawBroken?.value).toBe("not-valid-json");
+        const backupRows = migrated.sqlite
+          .prepare("SELECT section FROM settings_legacy_backup ORDER BY section")
+          .all() as { section: string }[];
+        expect(backupRows.map((r) => r.section)).toEqual(["appearance", "broken", "models"]);
+      } finally {
+        migrated.close();
+      }
+
+      // Reopening is idempotent and does not fail or duplicate backups.
+      const reopened = new OneDb({ workspaceDir: legacyDir });
+      try {
+        expect(getSettings(reopened).appearance.theme).toBe("dark");
+        const backups = reopened.sqlite
+          .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'settings_legacy_backup%'")
+          .all();
+        expect(backups).toHaveLength(1);
+      } finally {
+        reopened.close();
+      }
+    } finally {
+      rmSync(legacyDir, { recursive: true, force: true });
+    }
+  });
+
+  it("tolerates an unknown legacy settings schema by backing it up and recreating settings", async () => {
+    const { DatabaseSync } = await import("node:sqlite");
+    const unknownDir = mkdtempSync(join(tmpdir(), "solum-unknown-db-"));
+    try {
+      const raw = new DatabaseSync(join(unknownDir, "solum.db"));
+      raw.exec("CREATE TABLE settings (foo TEXT PRIMARY KEY, bar TEXT NOT NULL)");
+      raw.prepare("INSERT INTO settings (foo, bar) VALUES (?, ?)").run("alpha", "beta");
+      raw.close();
+
+      const opened = new OneDb({ workspaceDir: unknownDir });
+      try {
+        opened.setSetting("appearance.theme", "light");
+        expect(opened.getSetting("appearance.theme")).toBe("light");
+        const preserved = opened.sqlite
+          .prepare("SELECT foo, bar FROM settings_legacy_backup")
+          .all();
+        expect(preserved).toEqual([{ foo: "alpha", bar: "beta" }]);
+      } finally {
+        opened.close();
+      }
+    } finally {
+      rmSync(unknownDir, { recursive: true, force: true });
+    }
+  });
+});
