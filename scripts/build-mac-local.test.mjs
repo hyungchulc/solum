@@ -7,6 +7,7 @@ import {
   macTargetForArch,
   nodeArchiveUrl,
   parseArgs,
+  resolveTauriCommand,
 } from './build-mac-local.mjs';
 
 test('macTargetForArch and dmgArchLabel map supported macOS architectures', () => {
@@ -50,4 +51,19 @@ test('parseArgs handles output, node-archive, and skip-build flags', () => {
   assert.equal(parsed.nodeArchive, '/tmp/node.tar.gz');
   assert.equal(parsed.skipBuild, true);
   assert.throws(() => parseArgs(['--unknown']));
+});
+
+test('resolveTauriCommand prefers local bin, then cargo tauri, then pnpm dlx', () => {
+  assert.deepEqual(resolveTauriCommand({ hasLocalBin: true, hasCargoTauri: true }), {
+    bin: 'pnpm',
+    args: ['--filter', '@solum/desktop', 'exec', 'tauri'],
+  });
+  assert.deepEqual(resolveTauriCommand({ hasLocalBin: false, hasCargoTauri: true }), {
+    bin: 'cargo',
+    args: ['tauri'],
+  });
+  assert.deepEqual(resolveTauriCommand({ hasLocalBin: false, hasCargoTauri: false }), {
+    bin: 'pnpm',
+    args: ['dlx', '@tauri-apps/cli@^2'],
+  });
 });

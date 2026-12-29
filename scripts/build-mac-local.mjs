@@ -44,6 +44,16 @@ export function bundleOverlayConfig(stagedRelDir = '.staged-resources') {
   };
 }
 
+export function resolveTauriCommand({ hasLocalBin = false, hasCargoTauri = false } = {}) {
+  if (hasLocalBin) {
+    return { bin: 'pnpm', args: ['--filter', '@solum/desktop', 'exec', 'tauri'] };
+  }
+  if (hasCargoTauri) {
+    return { bin: 'cargo', args: ['tauri'] };
+  }
+  return { bin: 'pnpm', args: ['dlx', '@tauri-apps/cli@^2'] };
+}
+
 export function buildHdiutilArgs({ volumeName = 'Solum', stagingDir, dmgPath }) {
   if (!stagingDir || !dmgPath) {
     throw new Error('stagingDir and dmgPath are required');
@@ -156,10 +166,19 @@ async function main() {
     await writeFile(overlayPath, JSON.stringify(bundleOverlayConfig('.staged-resources'), null, 2) + '\n');
 
     // Build only the .app bundle via Tauri so Finder AppleScript (-1743) is never invoked.
+    const hasLocalBin = existsSync(join(repo, 'apps', 'desktop', 'node_modules', '.bin', 'tauri'));
+    let hasCargoTauri = false;
+    try {
+      execFileSync('cargo', ['tauri', '--version'], { stdio: 'ignore' });
+      hasCargoTauri = true;
+    } catch {
+      hasCargoTauri = false;
+    }
+    const tauriCmd = resolveTauriCommand({ hasLocalBin, hasCargoTauri });
     execFileSync(
-      'pnpm',
-      ['--filter', '@solum/desktop', 'exec', 'tauri', 'build', '--bundles', 'app', '--config', overlayPath],
-      { cwd: repo, stdio: 'inherit' },
+      tauriCmd.bin,
+      [...tauriCmd.args, 'build', '--bundles', 'app', '--config', overlayPath],
+      { cwd: join(repo, 'apps', 'desktop'), stdio: 'inherit' },
     );
 
     const appPath = join(tauriDir, 'target', 'release', 'bundle', 'macos', 'Solum.app');
