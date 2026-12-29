@@ -18,6 +18,7 @@ import {
   TASK_ROUTING_AUDIT_PRUNE_LIMITS,
   TaskRoutingStore,
   taskRoutingInputFor,
+  taskRoutingSummaryOf,
   withTaskExecutionTarget,
   withoutTaskExecutionTarget,
   type RecordTaskRoutingDecision,
@@ -789,5 +790,110 @@ describe("keeping the routing audit log on One DB", () => {
     expect(() => store.listAudit()).toThrow(/valid date/);
     update("decided_at", "2026-12-30T03:00:00.000Z");
     expect(store.listAudit().entries).toHaveLength(1);
+  });
+});
+
+describe("the task routing summary of One DB", () => {
+  let dir: string, db: OneDb;
+  const now = new Date("2026-12-30T03:00:00.000Z");
+  const addTask = (id: string, properties: Record<string, unknown> = {}) =>
+    db.createRecord({
+      id,
+      type: "task",
+      title: SECRET_TITLE,
+      body: SECRET_BODY,
+      tags: ["secret-tag"],
+      properties: { project: "solum", secretProperty: SECRET_PROPERTY, ...properties },
+      provenance: "user_direct",
+    });
+
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), "solum-task-routing-summary-"));
+    db = new OneDb({ workspaceDir: dir });
+  });
+
+  afterEach(() => {
+    db.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("counts tasks by selector, unassigned and invalid, reading no task text and creating no audit table", () => {
+    // A fresh workspace: nothing to count, no audit table, and the read creates none.
+    expect(taskRoutingSummaryOf(db, { now })).toEqual({
+      generatedAt: "2026-12-30T03:00:00.000Z",
+      tasks: { total: 0, assigned: { delegate: 0, auto: 0, local: 0, cloud: 0 }, unassigned: 0, invalid: 0 },
+      audit: { total: 0, last24h: 0, last7d: 0, lastDecidedAt: null, byResolved: { delegate: 0, local: 0, cloud: 0, manual_required: 0 } },
+    });
+    expect(db.sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'task_routing_audit'").get()).toBeUndefined();
+
+    addTask("delegate", stored("delegate", "Mina"));
+    addTask("auto", stored("auto"));
+    addTask("auto-assignee", stored("auto", "Mina"));
+    addTask("local", stored("local"));
+    addTask("cloud", stored("cloud"));
+    addTask("plain");
+    addTask("other-props", { project: "other" });
+    // A delegate without an assignee is not a readable selector: never guessed into a target.
+    addTask("corrupt", { taskExecutionTarget: '{"target":"delegate"}' });
+    addTask("bad-json");
+    db.sqlite.prepare("UPDATE records SET properties = ? WHERE id = ?").run("not json", "bad-json");
+    // A note that even keeps a selector is not a task.
+    db.createRecord({ id: "note", type: "note", title: SECRET_TITLE, body: SECRET_BODY, provenance: "user_direct", properties: stored("local") });
+
+    const summary = taskRoutingSummaryOf(db, { now });
+    expect(summary.tasks).toEqual({ total: 9, assigned: { delegate: 1, auto: 2, local: 1, cloud: 1 }, unassigned: 2, invalid: 2 });
+    // Every task is in exactly one bucket.
+    expect(summary.tasks.total).toBe(Object.values(summary.tasks.assigned).reduce((a, b) => a + b, 0) + summary.tasks.unassigned + summary.tasks.invalid);
+    expect(summary.audit).toEqual({ total: 0, last24h: 0, last7d: 0, lastDecidedAt: null, byResolved: { delegate: 0, local: 0, cloud: 0, manual_required: 0 } });
+    // With tasks present the read still creates no audit table.
+    expect(db.sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'task_routing_audit'").get()).toBeUndefined();
+
+    // No title, body, tag, property value, record id or assignee is in the summary.
+    const text = JSON.stringify(summary);
+    for (const secret of [SECRET_TITLE, SECRET_BODY, SECRET_PROPERTY, "secret-tag", "Mina", "taskExecutionTarget"]) {
+      expect(text).not.toContain(secret);
+    }
+    for (const id of ["auto-assignee", "plain", "other-props", "corrupt", "bad-json", "note"]) {
+      expect(text, id).not.toContain(`"${id}"`);
+    }
+    expect(db.getRecord("delegate")!.properties.secretProperty).toBe(SECRET_PROPERTY);
+  });
+
+  it("counts kept decisions in the last 24 hours and 7 days at one instant, boundaries included, and refuses a bad row or clock", () => {
+    const store = new TaskRoutingStore(db);
+    addTask("t1", stored("local"));
+    addTask("t2", stored("delegate", "Mina"));
+    const HOUR = 3_600_000, DAY = 86_400_000;
+    const at = (offset: number) => new Date(now.getTime() + offset);
+    // now, exactly 24h ago (inside 24h), 24h + 1ms ago (7d only), exactly 7d ago (inside 7d), 7d + 1ms ago (outside both)
+    store.recordAudit(store.resolve("t1")!, { at: at(0), actor: "desktop_ui" });
+    store.recordAudit(store.resolve("t1")!, { at: at(-24 * HOUR) });
+    store.recordAudit(store.resolve("t1")!, { at: at(-24 * HOUR - 1) });
+    store.recordAudit(store.resolve("t2")!, { at: at(-7 * DAY) });
+    store.recordAudit(store.resolve("t2")!, { at: at(-7 * DAY - 1) });
+
+    const summary = taskRoutingSummaryOf(db, { now });
+    expect(summary.generatedAt).toBe("2026-12-30T03:00:00.000Z");
+    expect(summary.audit).toEqual({
+      total: 5, last24h: 2, last7d: 4, lastDecidedAt: "2026-12-30T03:00:00.000Z",
+      byResolved: { delegate: 2, local: 3, cloud: 0, manual_required: 0 },
+    });
+    // The counts stay nested: every 24h decision is in the 7d count, and every 7d decision in the total.
+    expect(summary.audit.last24h).toBeLessThanOrEqual(summary.audit.last7d);
+    expect(summary.audit.last7d).toBeLessThanOrEqual(summary.audit.total);
+    expect(Object.values(summary.audit.byResolved).reduce((a, b) => a + b, 0)).toBe(summary.audit.total);
+
+    // One instant drives both windows: a later `now` slides them together.
+    const later = taskRoutingSummaryOf(db, { now: at(24 * HOUR) }).audit;
+    expect(later).toMatchObject({ total: 5, last24h: 1, last7d: 3 });
+    // The same instant as a text date gives the same answer.
+    expect(taskRoutingSummaryOf(db, { now: at(0).toISOString() })).toEqual(summary);
+    expect(() => taskRoutingSummaryOf(db, { now: "never" })).toThrow(/valid date/i);
+
+    // A stored row the summary cannot read is refused instead of being counted.
+    db.sqlite.prepare("UPDATE task_routing_audit SET decided_at = 'never' WHERE id = 1").run();
+    expect(() => taskRoutingSummaryOf(db, { now })).toThrow(/not a valid date/);
+    db.sqlite.prepare("UPDATE task_routing_audit SET decided_at = '   '").run();
+    expect(() => taskRoutingSummaryOf(db, { now })).toThrow(/no time/);
   });
 });

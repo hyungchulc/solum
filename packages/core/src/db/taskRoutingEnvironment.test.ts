@@ -8,7 +8,7 @@ import { UsageLog } from "../models/usage.js";
 import { updateSettings } from "../settings/settings.js";
 import type { ModelProviderInfo } from "../types.js";
 import { OneDb } from "./oneDb.js";
-import { taskRoutingEnvironmentFrom, hasLocalTaskExecutor, quotaHeadroomOfLimits, taskRoutingEnvironmentOf } from "./taskRoutingEnvironment.js";
+import { taskRoutingEnvironmentFrom, taskRoutingEnvironmentSnapshot, hasLocalTaskExecutor, quotaHeadroomOfLimits, taskRoutingEnvironmentOf } from "./taskRoutingEnvironment.js";
 import { resolveRecordTaskRouting } from "./taskRoutingStore.js";
 
 const HOUR = 3_600_000;
@@ -243,5 +243,44 @@ describe("the routing environment read from One DB", () => {
   it("takes the offline reading from what the caller proved", () => {
     expect(taskRoutingEnvironmentOf(db, { now, offline: true })).toMatchObject({ offline: true });
     expect(taskRoutingEnvironmentOf(db, { now, offline: false })).not.toHaveProperty("offline");
+  });
+});
+
+describe("the routing environment snapshot", () => {
+  it("states availability and policies as booleans and keeps a missing quota signal unknown", () => {
+    // A missing flag is not confirmed: the snapshot uses the resolver's readings.
+    expect(taskRoutingEnvironmentSnapshot()).toEqual({
+      localAvailable: true, cloudAvailable: true, hasQuotaHeadroom: "unknown", offline: false, privateOnly: false, localOnly: false,
+    });
+    // The assembled environment of a workspace that proved nothing is fail-closed.
+    expect(taskRoutingEnvironmentSnapshot(taskRoutingEnvironmentFrom({ now }))).toEqual({
+      localAvailable: false, cloudAvailable: false, hasQuotaHeadroom: "unknown", offline: false, privateOnly: false, localOnly: false,
+    });
+    expect(taskRoutingEnvironmentSnapshot(taskRoutingEnvironmentFrom({
+      localExecutor: true, cloudAgent: true, limits: roomy("codex"), cloudProviders: ["codex"], privateMode: true, privateLocalOnly: true, offline: true, now,
+    }))).toEqual({
+      localAvailable: true, cloudAvailable: true, hasQuotaHeadroom: "confirmed", offline: true, privateOnly: true, localOnly: true,
+    });
+    // Exhausted quota is `exhausted`; unknown, null and missing stay `unknown` and never read as headroom.
+    expect(taskRoutingEnvironmentSnapshot({ hasQuotaHeadroom: false }).hasQuotaHeadroom).toBe("exhausted");
+    for (const unknown of [undefined, null, "unknown" as const]) {
+      expect(taskRoutingEnvironmentSnapshot({ hasQuotaHeadroom: unknown }).hasQuotaHeadroom).toBe("unknown");
+    }
+    expect(taskRoutingEnvironmentSnapshot({ hasQuotaHeadroom: true }).hasQuotaHeadroom).toBe("confirmed");
+    expect(() => taskRoutingEnvironmentSnapshot(null as never)).toThrow(/routing environment/);
+  });
+
+  it("matches the environment inputs a recorded decision keeps (minus the per-task need)", () => {
+    const environments = [
+      taskRoutingEnvironmentFrom({ now }),
+      taskRoutingEnvironmentFrom({ localExecutor: true, cloudAgent: true, now }),
+      taskRoutingEnvironmentFrom({ localExecutor: true, cloudAgent: true, limits: roomy("codex"), cloudProviders: ["codex"], privateMode: true, privateLocalOnly: true, offline: true, now }),
+    ];
+    for (const environment of environments) {
+      const decision = resolveRecordTaskRouting({ id: "t1", type: "task", properties: {} }, environment);
+      const { requiresLocal, quotaHeadroom, ...rest } = decision.inputs;
+      expect(requiresLocal).toBe(false);
+      expect(taskRoutingEnvironmentSnapshot(environment)).toEqual({ ...rest, hasQuotaHeadroom: quotaHeadroom });
+    }
   });
 });

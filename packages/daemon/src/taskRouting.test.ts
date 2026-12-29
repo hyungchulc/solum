@@ -78,6 +78,18 @@ const REAL_INPUTS = {
   localAvailable: true, cloudAvailable: false, quotaHeadroom: "unknown",
 };
 const WITH_CLOUD = { ...REAL_INPUTS, cloudAvailable: true };
+/** The same workspace readings as the flat snapshot `GET /api/tasks/routing/summary` reports. */
+const REAL_ENVIRONMENT = {
+  localAvailable: true, cloudAvailable: false, hasQuotaHeadroom: "unknown", offline: false, privateOnly: false, localOnly: false,
+};
+
+/** A summary snapshot as the environment inputs a decision records (`requiresLocal` is per task). */
+function promisedInputs(snapshot: typeof REAL_ENVIRONMENT) {
+  return {
+    localOnly: snapshot.localOnly, privateOnly: snapshot.privateOnly, offline: snapshot.offline,
+    localAvailable: snapshot.localAvailable, cloudAvailable: snapshot.cloudAvailable, quotaHeadroom: snapshot.hasQuotaHeadroom,
+  };
+}
 
 /** A connected cloud agent: the inbox door is open and an agent holds a live token. */
 function connectAgent() {
@@ -440,5 +452,73 @@ describe("One DB task routing API", () => {
     const closed = await ok("GET", "/api/tasks/t1/routing");
     expect(closed.routing.inputs).toMatchObject({ cloudAvailable: false, localAvailable: false });
     expect(closed.routing.resolution).toMatchObject({ target: "manual_required", reason: "cloud_unavailable" });
+  });
+
+  it("summarizes routing: selector counts, recent audit decisions and the live conditions at one instant, with no task text", async () => {
+    // A fresh workspace: nothing to count, no audit table, and the summary read creates none.
+    expect(ctx.db.sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'task_routing_audit'").get()).toBeUndefined();
+    const empty = await ok("GET", "/api/tasks/routing/summary");
+    expect(empty).toMatchObject({
+      tasks: { total: 0, assigned: { delegate: 0, auto: 0, local: 0, cloud: 0 }, unassigned: 0, invalid: 0 },
+      audit: { total: 0, last24h: 0, last7d: 0, lastDecidedAt: null, byResolved: { delegate: 0, local: 0, cloud: 0, manual_required: 0 } },
+      environment: REAL_ENVIRONMENT,
+    });
+    expect(Date.parse(empty.generatedAt)).not.toBeNaN();
+    expect(ctx.db.sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'task_routing_audit'").get()).toBeUndefined();
+
+    addTask("d", { properties: stored("delegate", "Mina") });
+    addTask("a", { properties: stored("auto") });
+    addTask("l", { properties: stored("local") });
+    addTask("c", { properties: stored("cloud") });
+    addTask("u");
+    // A delegate without an assignee is not a readable selector: counted as invalid, never guessed into a target.
+    addTask("x", { properties: { taskExecutionTarget: '{"target":"delegate"}' } });
+    ctx.db.createRecord({ id: "n1", type: "note", title: SECRET_TITLE, body: SECRET_BODY, provenance: "user_direct", properties: stored("local") });
+
+    // Two decisions kept by the API: a selector change and a cleared selector.
+    await ok("PUT", "/api/tasks/a/routing", { target: "local" });
+    await ok("DELETE", "/api/tasks/l/routing");
+
+    const summary = await ok("GET", "/api/tasks/routing/summary");
+    expect(summary.tasks).toEqual({ total: 6, assigned: { delegate: 1, auto: 0, local: 1, cloud: 1 }, unassigned: 2, invalid: 1 });
+
+    const audit = await ok("GET", "/api/tasks/routing/audit");
+    expect(summary.audit).toEqual({
+      total: 2, last24h: 2, last7d: 2, lastDecidedAt: audit.entries[0].at,
+      byResolved: { delegate: 0, local: 2, cloud: 0, manual_required: 0 },
+    });
+    // The snapshot is exactly the environment inputs a decision made now records (minus the per-task need).
+    expect(summary.environment).toEqual(REAL_ENVIRONMENT);
+    const { requiresLocal, quotaHeadroom, ...rest } = audit.entries[0].inputs;
+    expect(requiresLocal).toBe(false);
+    expect(summary.environment).toEqual({ ...rest, hasQuotaHeadroom: quotaHeadroom });
+    const routing = await ok("GET", "/api/tasks/d/routing");
+    expect(routing.routing.inputs).toEqual(REAL_INPUTS);
+
+    // No title, body, tag, property, assignee, record id or note text leaves the summary.
+    const text = JSON.stringify(summary);
+    for (const secret of [SECRET_TITLE, SECRET_BODY, SECRET_PROPERTY, "secret-tag", "Mina", "taskExecutionTarget", '"u"', '"x"', '"n1"', "note"]) {
+      expect(text, secret).not.toContain(secret);
+    }
+
+    // With private mode on, a connected agent and fresh roomy limits, the snapshot and the next kept decision agree.
+    connectAgent();
+    saveRoomyLimits("codex");
+    updateSettings(ctx.db, { privacy: { privateMode: true, privateLocalOnly: true } });
+    const underPolicy = await ok("GET", "/api/tasks/routing/summary");
+    const expected = { localAvailable: true, cloudAvailable: true, hasQuotaHeadroom: "confirmed", offline: false, privateOnly: true, localOnly: true };
+    expect(underPolicy.environment).toEqual(expected);
+    const put = await ok("PUT", "/api/tasks/c/routing", { target: "auto" });
+    expect(put.audit.inputs).toEqual({ requiresLocal: false, ...promisedInputs(expected) });
+    expect(put.audit).toMatchObject({ resolved: "local", reason: "local_only" });
+    const after = await ok("GET", "/api/tasks/routing/summary");
+    expect(after.audit).toMatchObject({ total: 3, last24h: 3, last7d: 3 });
+    expect(after.audit.byResolved.local).toBe(3);
+
+    // The summary is a plain read of the workspace's own conditions: a query "what if" is not applied to it.
+    expect((await ok("GET", "/api/tasks/routing/summary?offline=true&cloudAvailable=false")).environment).toEqual(expected);
+    // Other methods on the summary route are refused with 405.
+    expect((await call("POST", "/api/tasks/routing/summary", {})).status).toBe(405);
+    expect((await call("DELETE", "/api/tasks/routing/summary")).status).toBe(405);
   });
 });
