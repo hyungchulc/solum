@@ -462,6 +462,9 @@ describe("startup database integrity and recovery (#240)", () => {
       await expect(Promise.resolve((ctx.inboxServer as unknown as { close: () => unknown }).close())).resolves.toBeUndefined();
       await expect(Promise.resolve((ctx.repriseImport as unknown as { close: () => unknown }).close())).resolves.toBeUndefined();
       expect(() => (ctx.mcpServers as unknown as { list: unknown }).list).toThrow(/waiting for your recovery choice/);
+      // The request pipeline reads the pending chat consent question for every request, including recovery routes.
+      expect((ctx.chatQueue as unknown as { consent: () => string }).consent()).toBe("");
+      expect(() => (ctx.chatQueue as unknown as { hint: unknown }).hint).toThrow(/waiting for your recovery choice/);
     } finally {
       await close();
     }

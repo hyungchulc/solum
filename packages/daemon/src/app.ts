@@ -281,6 +281,14 @@ function recoveryOnlyContext(workspaceDir: string, port: number, databaseIntegri
       throw new Error("Solum is waiting for your recovery choice; mcpServers is not available.");
     },
   }) as unknown as McpServers;
+  // The request pipeline reads the pending consent question for every request: no question is waiting here.
+  const chatQueue = new Proxy({}, {
+    get(_target, property) {
+      if (property === "consent") return () => "";
+      if (property === "close") return () => Promise.resolve();
+      throw new Error("Solum is waiting for your recovery choice; chatQueue is not available.");
+    },
+  }) as unknown as ChatQueue;
   const workspaceKey = createHash("sha256").update(JSON.stringify([workspaceDir, "recovery-only"])).digest("hex").slice(0, 32);
   return {
     workspaceDir, workspaceKey, db,
@@ -290,7 +298,7 @@ function recoveryOnlyContext(workspaceDir: string, port: number, databaseIntegri
     inbox: unavailable("inbox") as AgentInbox, inboxServer,
     extensions: unavailable("extensions") as Extensions, serverSources: unavailable("serverSources") as ServerSources,
     mcpServers,
-    chatQueue: unavailable("chatQueue") as ChatQueue,
+    chatQueue,
     port, mcpEndpointUrl: endpointUrl(port), databaseIntegrity, databaseRecovery, followSettings: async () => {}, recoveryOnly: true,
   };
 }
