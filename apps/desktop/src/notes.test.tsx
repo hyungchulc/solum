@@ -132,6 +132,14 @@ describe('the record form',()=>{
   })
   afterEach(()=>{cleanup();vi.restoreAllMocks();for(const mock of [close,open]) mock.mockClear()})
 
+  it('says of a capture how many secrets were taken out, and of nothing else',()=>{
+    form(record('a',{type:'capture',properties:{secretsRemoved:2}}))
+    expect(screen.getByText(/taken out before this was stored: 2/)).toBeTruthy()
+    cleanup();form(record('a',{type:'capture',properties:{}}))
+    expect(screen.queryByText(/taken out before this was stored/)).toBeNull()
+    cleanup();form(record('a',{properties:{secretsRemoved:2}}))
+    expect(screen.queryByText(/taken out before this was stored/)).toBeNull()
+  })
   it('shows notes as they look, and saves a ticked box at once and alone',async()=>{
     const update=vi.spyOn(api,'update').mockResolvedValue({record:other})
     const body='# Plan\n- [ ] one\n- [x] two\n\n[there](solum://record/b) [gone](solum://record/x) <b>raw</b>  \n'

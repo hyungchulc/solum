@@ -2,7 +2,7 @@
 
 This small, independent Rust library implements the launcher side of the
 opt-in protocol documented in [daemon packaging](../../docs/daemon-packaging.md).
-It is not yet linked into the Tauri app and does not start a process.
+It is not yet linked into the Tauri app. The matcher itself does not start a process; the optional Unix owned-child helper below can run a caller-supplied command.
 
 The future launcher must:
 
@@ -34,3 +34,29 @@ permissions or a real workspace:
 ```sh
 cargo test --manifest-path native/managed-launch/Cargo.toml --locked
 ```
+
+## Owned child startup on Unix
+
+The separate `start_owned(&mut Command, port, timeout)` helper is available on
+Unix (intended for macOS; no Windows implementation). The caller supplies an
+already selected, verified executable, arguments, environment, workspace and
+port. The helper overwrites its three standard streams and the managed-launch
+environment flag, sends a fresh challenge then closes stdin, matches the
+receipt before the deadline, and checks the owned child handle. It does not
+probe an existing listener. It discards stderr (at most 64 KiB observed before
+matching), and the matcher bounds stdout. Nonblocking pipe reads allow the
+deadline to progress even if the child stops writing.
+
+On success, the returned `OwnedChild` keeps the direct child handle and one
+reader thread that drains bounded chunks from stdout and stderr without
+retaining output. Poll `try_wait` for point-in-time liveness. If desired,
+`terminate` force-stops and reaps the direct child. Dropping the owner attempts
+the same cleanup and stops the readers, including on startup failure. No
+process-group/descendant cleanup is implemented, and OS spawn/kill/wait
+themselves do not provide hard real-time timing guarantees. Graceful shutdown,
+crash supervision, parent death, actual daemon integration, Tauri wiring,
+authentication and installation remain separate work.
+
+The tests use the test executable itself as a disposable fake child, no actual
+daemon or external process/service, and verify startup receipt, timeout and
+failure, output bounds, continuous drain, and direct-child reaping.
