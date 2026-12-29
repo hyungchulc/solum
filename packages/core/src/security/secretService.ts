@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { accessSync, chmodSync, constants, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { accessSync, chmodSync, closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { delimiter, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { keychainAccount, type SecretVault } from "./keychain.js";
@@ -115,12 +115,30 @@ const newGeneration = () => randomBytes(12).toString("hex");
 /** How long a same-account change waits for another Solum process holding its lock, and the SQLite busy code. */
 const LOCK_WAIT_MS = 5_000;
 const SQLITE_BUSY = 5;
+const LOCK_MAGIC = "solum-keyring-lock-v1";
+const NO_FOLLOW = (constants as { O_NOFOLLOW?: number }).O_NOFOLLOW ?? 0;
 const sleepCell = new Int32Array(new SharedArrayBuffer(4));
-interface LockHolder { depth: number }
+interface LockHolder { depth: number; verify: () => void }
 /** Locks held by this process, by lock file path: a reentrant call from a runner hook shares the outer one. */
 const heldLocks = new Map<string, LockHolder>();
 
 const sleep = (ms: number) => { Atomics.wait(sleepCell, 0, 0, ms); };
+const lockError = () => new Error("The keyring index lock is not safe to use.");
+const uidNow = () => (typeof process.getuid === "function" ? process.getuid() : undefined);
+
+/** The index and lock files must be the user's own, real, and private: no symlink and nobody else can write. */
+function checkPrivateDirectory(path: string, missingOk: boolean): boolean {
+  let info: ReturnType<typeof lstatSync>;
+  try {
+    info = lstatSync(path);
+  } catch (error) {
+    if (missingOk && (error as NodeJS.ErrnoException).code === "ENOENT") return false;
+    throw indexError();
+  }
+  const uid = uidNow();
+  if (!info.isDirectory() || info.isSymbolicLink() || (info.mode & 0o022) !== 0 || (uid !== undefined && info.uid !== uid)) throw indexError();
+  return true;
+}
 
 const safeFolder = (folder: string) => folder.replace(/[^A-Za-z0-9_.-]/g, "_");
 const indexDirOf = (workspaceDir: string, folder: string) => join(workspaceDir, ".solum-keyring", safeFolder(folder));
@@ -197,6 +215,7 @@ export class SecretServiceVault implements SecretVault {
 
   /** The index entry of one item; undefined when it has none. A damaged entry fails closed instead of guessing. */
   private readEntry(account: string): KeyringItem | undefined {
+    this.checkIndexDirectories();
     let text: string;
     try {
       text = readFileSync(this.entryFile(account), "utf8");
@@ -226,45 +245,146 @@ export class SecretServiceVault implements SecretVault {
     rmSync(this.entryFile(account), { force: true });
   }
 
+  /** Makes the index directory chain private (0700, this user, real folders) or fails closed. */
+  private ensureIndexDirectories() {
+    const base = join(this.workspaceDir, ".solum-keyring");
+    try { mkdirSync(base, { recursive: true, mode: 0o700 }); } catch { throw indexError(); }
+    checkPrivateDirectory(base, false);
+    const directory = this.indexDir();
+    try { mkdirSync(directory, { mode: 0o700 }); } catch (error) { if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw indexError(); }
+    checkPrivateDirectory(directory, false);
+  }
+
+  /** Reads may proceed only while the index directory chain is private and owned by this user. */
+  private checkIndexDirectories() {
+    const base = join(this.workspaceDir, ".solum-keyring");
+    if (!checkPrivateDirectory(base, true)) return;
+    checkPrivateDirectory(this.indexDir(), true);
+  }
+
   /**
    * One change of one item at a time, across Solum processes: an open SQLite write transaction on a small file of its
    * own beside the index (`.lock-<account>`), the same way the scheduler's job lock works. The operating system drops
-   * the lock when the process ends, however it ends, so no lock is ever taken from a live owner or by age, and no
-   * other process's fresh lock can be overwritten or removed. A lock still held after LOCK_WAIT_MS fails the operation
-   * with an error (leaving the lock and the journal as they are). Reentrant calls in this process (from a runner hook
-   * in tests) share the outer lock; the generation check in delete/tidy makes sure their new journal entry is kept.
+   * the lock when the process ends, however it ends, so no lock is ever taken from a live owner or by age.
+   *
+   * The lock file and the index folders are checked before use: real folders owned by this user that nobody else can
+   * write, a regular lock file we own (mode 0600, one link) opened without following a link, and a lock database that
+   * is either empty (just created with O_EXCL) or carries the Solum lock marker. A lock path that disappears while its
+   * journal entry exists, or is replaced while held, fails closed; the file is never removed, restored or chmodded. A
+   * lock still held after LOCK_WAIT_MS fails the operation without touching the lock or the journal. Reentrant calls in
+   * this process share the outer lock (and its checks); the generation check in delete/tidy keeps their journal entry.
    */
-  private withAccountLock<T>(account: string, work: () => T): T {
-    const directory = this.indexDir();
-    mkdirSync(directory, { recursive: true, mode: 0o700 });
-    const lockPath = join(directory, `.lock-${account}`);
+  private withAccountLock<T>(account: string, work: (verify: () => void) => T): T {
+    this.ensureIndexDirectories();
+    const lockPath = join(this.indexDir(), `.lock-${account}`);
     const held = heldLocks.get(lockPath);
     if (held) {
       held.depth++;
-      try { return work(); } finally { held.depth--; }
+      try { return work(held.verify); } finally { held.depth--; }
     }
     const deadline = Date.now() + LOCK_WAIT_MS;
+    const busy = () => new Error("The system keyring is busy with another Solum process.");
     let lock: DatabaseSync | undefined;
+    let fd: number | undefined;
+    let device = 0, inode = 0;
     for (;;) {
+      if (fd === undefined) {
+        let created = false;
+        if (!existsSync(lockPath)) {
+          // The journal of an item can only exist after its lock file was made. A journal with no lock file means the
+          // live lock pathname was moved or removed: fail closed instead of starting a second lock on a new file.
+          if (existsSync(this.entryFile(account))) throw lockError();
+          try {
+            fd = openSync(lockPath, constants.O_CREAT | constants.O_EXCL | constants.O_RDWR | NO_FOLLOW, 0o600);
+            created = true;
+          } catch (error) {
+            if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw lockError();
+          }
+        }
+        const uid = uidNow();
+        if (fd === undefined) {
+          // An existing lock path must be a regular file of ours, private, with one link, opened without following a link.
+          let before: ReturnType<typeof lstatSync>;
+          try {
+            before = lstatSync(lockPath);
+          } catch (error) {
+            if ((error as NodeJS.ErrnoException).code === "ENOENT") { if (Date.now() >= deadline) throw busy(); sleep(15); continue; }
+            throw lockError();
+          }
+          if (!before.isFile() || before.isSymbolicLink() || before.nlink !== 1 || (before.mode & 0o077) !== 0 || (uid !== undefined && before.uid !== uid)) throw lockError();
+          try {
+            fd = openSync(lockPath, constants.O_RDWR | NO_FOLLOW);
+          } catch (error) {
+            if ((error as NodeJS.ErrnoException).code === "ENOENT") { if (Date.now() >= deadline) throw busy(); sleep(15); continue; }
+            throw lockError();
+          }
+          const opened = fd;
+          if (opened === undefined) throw lockError();
+          const info = fstatSync(opened);
+          if (!info.isFile() || info.nlink !== 1 || info.dev !== before.dev || info.ino !== before.ino || (info.mode & 0o077) !== 0 || (uid !== undefined && info.uid !== uid)) {
+            closeSync(opened); fd = undefined; throw lockError();
+          }
+        }
+        if (fd === undefined) throw lockError();
+        const info = fstatSync(fd);
+        if (!info.isFile() || info.nlink !== 1 || (info.mode & 0o077) !== 0 || (uid !== undefined && info.uid !== uid)) {
+          closeSync(fd); fd = undefined; throw lockError();
+        }
+        device = info.dev; inode = info.ino;
+        if (created || info.size === 0) {
+          // An empty lock database (just made with O_EXCL, or left empty by a crash before its first write) gets the
+          // marker; a nonempty database at the lock path must be ours already, or it is not a lock file we can trust.
+          try {
+            const fresh = new DatabaseSync(lockPath);
+            try {
+              fresh.exec(`CREATE TABLE IF NOT EXISTS solum_keyring_lock (id INTEGER PRIMARY KEY CHECK (id = 1), magic TEXT NOT NULL); INSERT OR IGNORE INTO solum_keyring_lock (id, magic) VALUES (1, '${LOCK_MAGIC}')`);
+            } finally { fresh.close(); }
+          } catch (error) {
+            if ((error as { errcode?: number }).errcode === SQLITE_BUSY) { closeSync(fd); fd = undefined; if (Date.now() >= deadline) throw busy(); sleep(15); continue; }
+            closeSync(fd); fd = undefined; throw lockError();
+          }
+        }
+      }
       const candidate = new DatabaseSync(lockPath);
       try {
+        const row = candidate.prepare("SELECT magic FROM solum_keyring_lock WHERE id = 1").get() as { magic?: unknown } | undefined;
+        if (row?.magic !== LOCK_MAGIC) throw lockError();
         candidate.exec("PRAGMA busy_timeout = 0; BEGIN IMMEDIATE");
-        lock = candidate;
-        break;
       } catch (error) {
         try { candidate.close(); } catch { /* Already closed. */ }
-        if ((error as { errcode?: number }).errcode !== SQLITE_BUSY) throw error;
+        closeSync(fd); fd = undefined;
+        if ((error as { errcode?: number }).errcode === SQLITE_BUSY) {
+          if (Date.now() >= deadline) throw busy();
+          sleep(15);
+          continue;
+        }
+        throw error instanceof Error && error.message === lockError().message ? error : lockError();
       }
-      if (Date.now() >= deadline) throw new Error("The system keyring is busy with another Solum process.");
-      sleep(15);
+      // The pathname must still name the very inode we opened and validated; a replaced/moved lock is not used.
+      let current: ReturnType<typeof lstatSync> | undefined;
+      try { current = lstatSync(lockPath); } catch { current = undefined; }
+      const uid = uidNow();
+      if (!current || current.dev !== device || current.ino !== inode || !current.isFile() || current.nlink !== 1 || (current.mode & 0o077) !== 0 || (uid !== undefined && current.uid !== uid)) {
+        try { candidate.close(); } catch { /* Closed. */ }
+        closeSync(fd);
+        throw lockError();
+      }
+      lock = candidate;
+      break;
     }
-    try { chmodSync(lockPath, 0o600); } catch { /* Checked where the drive has modes. */ }
-    heldLocks.set(lockPath, { depth: 1 });
+    const verify = () => {
+      let info: ReturnType<typeof lstatSync>;
+      try { info = lstatSync(lockPath); } catch { throw lockError(); }
+      const uid = uidNow();
+      if (info.dev !== device || info.ino !== inode || !info.isFile() || info.nlink !== 1 || (info.mode & 0o077) !== 0 || (uid !== undefined && info.uid !== uid)) throw lockError();
+    };
+    heldLocks.set(lockPath, { depth: 1, verify });
     try {
-      return work();
+      return work(verify);
     } finally {
       heldLocks.delete(lockPath);
       try { lock.close(); } catch { /* The operating system releases it when the process ends. */ }
+      try { closeSync(fd); } catch { /* Already closed. */ }
     }
   }
 
@@ -273,6 +393,7 @@ export class SecretServiceVault implements SecretVault {
    * item so that `tidy` leaves them alone; other files and temporary files are not looked at.
    */
   private listEntries(): { account: string; item?: KeyringItem }[] | undefined {
+    this.checkIndexDirectories();
     let names: string[];
     try {
       names = readdirSync(this.indexDir());
@@ -340,14 +461,19 @@ export class SecretServiceVault implements SecretVault {
     const encoded = encodeSecret(value);
     // Checked before the index or the keyring is changed: a value secret-tool would cut short must not replace a good one.
     if (Buffer.byteLength(encoded, "utf8") > MAX_ENCODED) throw new Error("This password is too long to store in the system keyring.");
-    this.withAccountLock(account, () => {
+    this.withAccountLock(account, (verify) => {
+      verify();
       const existing = this.readEntry(account);
+      verify();
       // Remember the item's name before saving it, so a crash before the database row is saved leaves it findable. Each
       // save is a new generation, so a delete that read an earlier entry never removes this one's journal.
       this.writeEntry(account, { createdAt: existing?.createdAt ?? this.now(), generation: newGeneration() });
+      verify();
       const result = this.run(["store", `--label=Solum ${this.folder}: ${name}`, "service", SERVICE, "account", account], encoded);
+      verify();
       if (result.status !== 0 || result.stderr.trim() !== "") throw saveError();
       if (this.get(name) !== value) throw saveError();
+      verify();
     });
   }
 
@@ -355,7 +481,8 @@ export class SecretServiceVault implements SecretVault {
    * Removes the item and confirms with a lookup that it is gone. `secret-tool clear` skips items of a locked keyring
    * and still succeeds, so a successful clear alone does not prove anything was removed.
    */
-  private clearStored(account: string) {
+  private clearStored(account: string, verify: () => void) {
+    verify();
     const result = this.run(["clear", "service", SERVICE, "account", account]);
     // `clear` exits 1 with nothing on stderr when nothing matched, which is already the state we want. Any message on
     // stderr makes the outcome unknown, even beside exit 0.
@@ -363,19 +490,24 @@ export class SecretServiceVault implements SecretVault {
     // `clear` skips items of a locked keyring and still succeeds, and `lookup` cannot tell a locked item from an
     // absent one. A search lists exact-attribute matches including locked items: only none found proves it is gone.
     let left: number;
+    verify();
     try { left = this.searchItems(account); } catch { throw removeError(); }
     if (left > 0) throw removeError();
   }
 
   delete(name: string): void {
     const account = this.account(name);
-    this.withAccountLock(account, () => {
+    this.withAccountLock(account, (verify) => {
+      verify();
       const existing = this.readEntry(account);
-      this.clearStored(account);
+      verify();
+      this.clearStored(account, verify);
       if (!existing) return;
+      verify();
       const current = this.readEntry(account);
       // Remove the index entry only if it is still the one this delete read: a same-name save that happened meanwhile
       // (another process, or a reentrant call in this one) wrote a new generation, which must stay for tidy to find.
+      verify();
       if (current && sameEntry(current, existing)) this.removeEntry(account);
     });
   }
@@ -395,12 +527,16 @@ export class SecretServiceVault implements SecretVault {
     for (const { account, item } of listed) {
       if (!item || wanted.has(account) || !account.startsWith(this.scope + "-") || item.createdAt >= cutoff.getTime()) continue;
       try {
-        this.withAccountLock(account, () => {
+        this.withAccountLock(account, (verify) => {
+          verify();
           const current = this.readEntry(account);
           // Only the very entry that was listed (same generation), still old and unused, is removed.
           if (!current || !sameEntry(current, item) || wanted.has(account) || current.createdAt >= cutoff.getTime()) return;
-          this.clearStored(account);
+          verify();
+          this.clearStored(account, verify);
+          verify();
           const after = this.readEntry(account);
+          verify();
           if (after && sameEntry(after, current)) this.removeEntry(account);
         });
       } catch {
