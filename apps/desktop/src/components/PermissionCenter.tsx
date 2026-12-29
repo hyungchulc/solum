@@ -19,21 +19,29 @@ const TITLES: Partial<Record<Kind, MessageKey>> = {
 }
 const AREAS: readonly (readonly [MessageKey, readonly Kind[]])[] = [
   ['Tools of MCP servers', ['mcp-server']], ['Other agents over MCP', ['agents', 'agents-write', 'agents-http']], ['Messengers', ['channel']], ['Memory outside the workspace', ['folder', 'plugin', 'forest']],
-  ['Models', ['models']], ['This computer', ['capture', 'speech', 'notices', 'backup']],
+  ['Models', ['models']], ['This computer', ['capture', 'speech', 'notices', 'backup']], ['Rules that you have set', ['rule']],
 ]
 const CHATS = {
   all: 'It gets every chat, but those kept to this computer, and Solum reads the forest as its agent.', asked: 'It gets the chats that you have marked, and Solum reads the forest as its agent.', none: 'It gets no chats. Solum reads the forest as its agent.',
 } as const satisfies Record<NonNullable<Permission['chats']>, MessageKey>
+/** Of a rule: who, and what it may do. The app shows the exact folder, host, command or action below. */
+const WHO = { mcp_server: 'MCP server', skill: 'Skill', connector: 'Connector', agent: 'Agent' } as const satisfies Record<NonNullable<Permission['subject']>, MessageKey>
+const MAY = {
+  read_files: 'Read files', write_files: 'Write files', network: 'Use the network', run_commands: 'Run a command', send_messages: 'Send messages', outside_action: 'Act outside Solum',
+} as const satisfies Record<NonNullable<Permission['capability']>, MessageKey>
 /** What becomes of it, where that is more than being off. */
 const AFTER: Partial<Record<Kind, MessageKey>> = {
   'mcp-server': 'It is switched off, and so is each of its tools. A call that is under way is stopped.', 'mcp-tool': 'The tool is off. A call that is under way is stopped.',
   folder: 'Solum uses its own folder in the workspace again. Nothing in this folder is changed.', plugin: 'If it is the memory in use, Memory Forest takes its place. Its pages stay. What its code has started itself ends when Solum starts again.',
   forest: 'It gets no more chats. What it has stays there.', models: 'Solum Local answers unless you choose another model. It sends nothing.', channel: 'Solum reads and answers nothing there until you switch it on again.',
   'agents-write': 'The execution gate is strict from then on.', backup: 'One that is being made is thrown away.', speech: 'It stops listening now.',
+  rule: 'Solum asks again the next time.',
 }
 
 /** Where one would not expect what follows from a single press. */
-const TOLD: readonly Kind[] = ['folder', 'plugin', 'forest', 'models', 'agents-write']
+const TOLD: readonly Kind[] = ['folder', 'plugin', 'forest', 'models', 'agents-write', 'rule']
+/** A refusal allows nothing, so it is not in what is taken back at once. */
+const isRefusal = (item: Item) => 'level' in item && item.level === 'deny'
 
 function useTexts(data: ViewProps['data']) {
   const { t, locale } = useI18n(), model = (id: string) => data.models.find(known => known.id === id)?.name ?? id
@@ -53,6 +61,7 @@ function useTexts(data: ViewProps['data']) {
       case 'models': return [t(item.auto ? 'Auto may give your message, with the notes and records that fit, to: {models}' : 'Without another choice in the chat, your message goes there, with the notes and records that fit: {models}', { models: (item.models ?? []).map(model).join(', ') }), t('It also writes the answers in connected messengers.')]
       case 'capture': return [t('Solum may record the screen. This version records nothing yet.')]
       case 'backup': return [t(item.encrypted ? 'A copy of the whole workspace goes to this folder by itself, encrypted.' : 'A copy of the whole workspace goes to this folder by itself, without encryption.')]
+      case 'rule': return [`${t(WHO[item.subject!])} · ${t(MAY[item.capability!])}`, ...(item.place === '*' ? [t('Without a limit')] : [])]
       case 'notices': return [t('On this device, Solum may show a general message of the system. It says nothing about the content.')]
       case 'speech': return [t(speech.get().local ? 'It is listening now, and the sound stays on this computer.' : 'It is listening now, and the maker of the speech recognition may get the sound.')]
     }
@@ -62,13 +71,13 @@ function useTexts(data: ViewProps['data']) {
 }
 type Texts = ReturnType<typeof useTexts>
 
-const LEVELS = { free: 'Runs by itself', ask: 'Asks each time', on: 'Allowed', off: 'Switched off' } as const satisfies Record<Permission['level'], MessageKey>
+const LEVELS = { free: 'Runs by itself', ask: 'Asks each time', on: 'Allowed', off: 'Switched off', once: 'Allowed once', always: 'Runs by itself', deny: 'Refused' } as const satisfies Record<Permission['level'], MessageKey>
 
 function When({ item, recordedSince, texts: { t, time } }: { item: Item; recordedSince: string; texts: Texts }) {
   if (!('level' in item)) return null
   return <p className="muted text-xs">{[
     !item.since ? t('Since when is not known') : item.before ? t('Already so on {time}, when this record began', { time: time(item.since) }) : t('Since {time}', { time: time(item.since) }),
-    item.lastUsed ? t('Last recorded use: {time}', { time: time(item.lastUsed) }) : item.tracked ? t('No use recorded since {time}', { time: time(recordedSince) }) : t('Solum does not write down when it is used'),
+    ...(isRefusal(item) || item.level === 'once' ? [] : [item.lastUsed ? t('Last recorded use: {time}', { time: time(item.lastUsed) }) : item.tracked ? t('No use recorded since {time}', { time: time(item.kind === 'rule' ? item.since! : recordedSince) }) : t('Solum does not write down when it is used')]),
   ].join(' · ')}</p>
 }
 
@@ -78,27 +87,29 @@ function Row({ item, recordedSince, texts, busy, takeBack, askAgain }: RowProps)
   return <div className="flex flex-wrap items-start gap-3">
     <div className="min-w-0 flex-1 basis-64 space-y-1">
       <div className="flex flex-wrap items-center gap-2"><strong className="break-all">{name}</strong>
-        {'level' in item && <StatusPill tone={item.level === 'free' ? 'warning' : item.level === 'off' ? 'neutral' : 'success'}>{t(LEVELS[item.level])}</StatusPill>}
+        {'level' in item && <StatusPill tone={item.level === 'free' || item.level === 'always' ? 'warning' : item.level === 'off' || item.level === 'deny' ? 'neutral' : 'success'}>{t(LEVELS[item.level])}</StatusPill>}
         {'away' in item && item.away && <StatusPill tone="neutral">{t('Did not answer')}</StatusPill>}</div>
       {what(item).map(line => <p key={line} className="break-words">{line}</p>)}
-      {'place' in item && item.place && item.kind !== 'channel' && <p className="muted break-all"><code>{item.place}</code></p>}
+      {'place' in item && item.place && item.place !== '*' && item.kind !== 'channel' && <p className="muted break-all"><code>{item.place}</code></p>}
       {'description' in item && item.description && <p className="muted break-words">{t('In the words of the server: {text}', { text: item.description.length > 300 ? item.description.slice(0, 300) + '…' : item.description })}</p>}
       {TOLD.includes(item.kind) && <p className="muted break-words">{t('When you take it back: {what}', { what: t(AFTER[item.kind]!) })}</p>}
       <When item={item} recordedSince={recordedSince} texts={texts}/>
     </div>
     <div className="actions">
       {item.kind === 'mcp-tool' && item.level === 'free' && <button type="button" className="btn" disabled={busy} aria-label={t('Ask each time again: {name}', { name: item.name })} onClick={() => askAgain(item)}>{t('Ask each time')}</button>}
-      <button type="button" className="btn" disabled={busy} aria-label={t('Take back: {name}', { name: item.name || name })} title={AFTER[item.kind] && t(AFTER[item.kind]!)} onClick={() => takeBack(item)}>{t('Take back')}</button>
+      <button type="button" className="btn" disabled={busy} aria-label={t(isRefusal(item) ? 'Remove the refusal: {name}' : 'Take back: {name}', { name: item.name || name })} title={AFTER[item.kind] && t(AFTER[item.kind]!)} onClick={() => takeBack(item)}>{t(isRefusal(item) ? 'Remove the refusal' : 'Take back')}</button>
     </div>
   </div>
 }
 
-const BY = { user: 'You', model: 'A model that uses your tools', mcp_http: 'An agent at the MCP address', mcp_stdio: 'An agent through solum-mcp', solum: 'Solum itself' } as const satisfies Record<PermissionLogEntry['by'], MessageKey>
+const BY: Record<string, MessageKey> = { user: 'You', model: 'A model that uses your tools', mcp_http: 'An agent at the MCP address', mcp_stdio: 'An agent through solum-mcp', solum: 'Solum itself' }
 function eventOf({ event, level }: PermissionLogEntry): MessageKey {
-  if (event === 'use') return 'Used'
-  if (event === 'deny') return 'Refused'
-  if (event === 'revoke') return level === 'ask' ? 'Asks each time again' : 'Taken back'
-  return level === 'free' ? 'Allowed without a question' : level === 'ask' ? 'Allowed, asks each time' : 'Allowed'
+  if (event === 'used') return 'Used'
+  if (event === 'denied') return 'Refused'
+  if (event === 'reset') return 'All rules were removed'
+  if (event === 'revoked') return level === 'ask' ? 'Asks each time again' : level === 'deny' ? 'Refusal removed' : 'Taken back'
+  if (level === 'deny') return 'Refused from now on'
+  return level === 'once' ? 'Allowed once' : level === 'free' || level === 'always' ? 'Allowed without a question' : level === 'ask' ? 'Allowed, asks each time' : 'Allowed'
 }
 
 /** Read when the user opens it, and again when something was changed here. */
@@ -112,16 +123,17 @@ function History({ changes, texts: { t, title, time } }: { changes: number; text
     }, failure => { if (mine === newest.current) setError(errorMessage(failure)) })
   }
   useEffect(() => { if (open) load(); return () => { newest.current++ } }, [api, open, changes])
-  const about = ({ subject, name }: PermissionLogEntry) => {
+  const about = ({ subject, name, capability, target }: PermissionLogEntry) => {
+    if (capability) return [name, t(MAY[capability]), target === '*' ? t('Without a limit') : target].filter(Boolean).join(' · ')
     const kind = subject.split(':', 1)[0]!, known = Object.hasOwn(TITLES, kind) ? title({ kind: kind as Kind, name: '' }) : ''
     return [known, name].filter(Boolean).join(': ')
   }
   return <Disclosure title={t('What was allowed, refused, taken back and used')} onOpen={setOpen}>
-    <p className="muted">{t('By name and without contents. The last 1,000 of each kind stay for each area. Agents cannot read this.')}</p>
+    <p className="muted">{t('By name, and for a rule with the exact folder, address, command or action, but never with what was sent or answered. Of uses and refusals, the last 1,000 of each area stay. Agents cannot read this.')}</p>
     {error && <p role="alert">{error}</p>}
     {entries && !entries.length && <p className="muted">{t('Nothing here.')}</p>}
     <ol className="divide-y">{entries?.map(entry => <li key={entry.number} className="py-2 flex flex-wrap gap-x-3 gap-y-1">
-      <time className="muted" dateTime={entry.at}>{time(entry.at)}</time><strong>{t(eventOf(entry))}</strong><span className="break-all">{about(entry)}</span><span className="muted">{t(BY[entry.by])}</span></li>)}</ol>
+      <time className="muted" dateTime={entry.at}>{time(entry.at)}</time><strong>{t(eventOf(entry))}</strong><span className="break-all">{about(entry)}</span>{entry.by && <span className="muted">{BY[entry.by] ? t(BY[entry.by]!) : entry.by}</span>}</li>)}</ol>
     {next !== undefined && <button type="button" className="btn" onClick={() => load(next)}>{t('Show more')}</button>}
   </Disclosure>
 }
@@ -156,6 +168,7 @@ export function PermissionCenter({ data, refresh }: Pick<ViewProps, 'data' | 're
     ...(notices ? [{ id: 'own:notices', kind: 'notices', name: '', tracked: false, off: () => nativeNotices.setEnabled(false) } as const] : []),
   ]
   const items: Item[] = [...found?.permissions ?? [], ...own], toolsOf = (server: string) => items.filter((item): item is Permission => item.kind === 'mcp-tool' && item.server === server)
+  const allowed = items.filter(item => item.kind !== 'mcp-tool' && !isRefusal(item))
   const query = words.trim().toLocaleLowerCase(locale)
   const fits = (item: Item): boolean => !query || [title(item), 'place' in item ? item.place : '', 'description' in item ? item.description : '', ...('people' in item ? item.people ?? [] : [])].some(text => text?.toLocaleLowerCase(locale).includes(query))
   const nameOf = (item: Item) => item.name || title(item)
@@ -165,15 +178,21 @@ export function PermissionCenter({ data, refresh }: Pick<ViewProps, 'data' | 're
   const takeBack = (wanted: Item[]) => run('off', async () => {
     setDone(''); setFailed([])
     const ids = wanted.filter(item => !('off' in item)).map(({ id }) => id), problems: string[] = []
-    // First what is of this window, which no answer of solumd can keep from it.
-    for (const item of wanted) if ('off' in item) await item.off()
-    setNotices(nativeNotices.enabled())
+    // First what is of this window, which no answer of solumd can keep from it, and which keeps nothing from solumd.
+    for (const item of wanted) if ('off' in item) {
+      try {
+        await item.off()
+        if (item.kind === 'notices' && nativeNotices.enabled()) throw new Error(t('It is still allowed, or was allowed again at the same moment. Look at it again.'))
+      } catch (failure) { problems.push(`${nameOf(item)}: ${errorMessage(failure)}`) }
+    }
+    setNotices(nativeNotices.enabled()); setFailed(problems)
     if (ids.length) {
-      const result = await api.takeBack(ids)
+      // Without an answer, only a look can say what was taken back.
+      const result = await api.takeBack(ids).catch((failure: unknown) => { void look(); throw failure })
       newest.current++
       setFound(result); setProblem('')
       for (const { id, error, text } of result.failed) problems.push(`${nameOf(wanted.find(item => item.id === id)!)}: ${errorText(error, text, locale)}`)
-      setFailed(problems)
+      setFailed([...problems])
     }
     setAsking(undefined)
     tell(t('Taken back: {count}', { count: formatNumber(locale, wanted.length - problems.length) }) + (wanted.length === 1 && !problems.length ? ` (${nameOf(wanted[0]!)})` : ''))
@@ -190,7 +209,7 @@ export function PermissionCenter({ data, refresh }: Pick<ViewProps, 'data' | 're
 
   return <section className="card space-y-4" aria-labelledby="permission-center">
     <div className="flex flex-wrap items-center gap-3"><h2 id="permission-center" className="flex items-center gap-2 flex-1 basis-64"><ShieldOff className="text-accent"/>{t('What you have allowed')}</h2>
-      <button ref={all} type="button" className="btn danger" disabled={!!busy || !found || !items.length || !!asking} onClick={() => setAsking(items.filter(({ kind }) => kind !== 'mcp-tool'))}>{t('Take everything back')}</button></div>
+      <button ref={all} type="button" className="btn danger" disabled={!!busy || !found || !allowed.length || !!asking} onClick={() => setAsking(allowed)}>{t('Take everything back')}</button></div>
     <p className="muted">{t('Everything that may act or reach beyond this workspace, as each feature has it now. Taking something back counts at once. To allow more, go to the feature itself.')}</p>
     <p ref={status} role="status" tabIndex={-1} className={done ? '' : 'sr-only'}>{done}</p>
     {(problem || error) && <p role="alert">{problem || error}</p>}
@@ -205,7 +224,7 @@ export function PermissionCenter({ data, refresh }: Pick<ViewProps, 'data' | 're
     </div>}
     {items.length > MANY && <input type="search" className="field" aria-label={t('Find a permission')} placeholder={t('Find a permission')} value={words} onChange={event => setWords(event.target.value)}/>}
     {!found && !problem && <p className="muted">{t('Loading…')}</p>}
-    {found && !items.length && <p>{t('Nothing may act or reach beyond this workspace by itself now.')}</p>}
+    {found && !allowed.length && <p>{t('Nothing may act or reach beyond this workspace by itself now.')}</p>}
     {found && AREAS.map(([area, kinds]) => {
       const shown = items.filter(item => kinds.includes(item.kind) && (fits(item) || item.kind === 'mcp-server' && toolsOf(item.server!).some(fits)))
       return shown.length ? <section key={area} className="space-y-2"><h3>{t(area)}</h3><ul className="divide-y">{shown.map(item => {

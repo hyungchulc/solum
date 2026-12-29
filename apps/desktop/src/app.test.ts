@@ -16,8 +16,8 @@ import { createElement as h } from 'react'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, vi } from 'vitest'
 import {
-  accentColors, accentMetadata, appearanceTokens, colorSchemeQuery, createThemeController,
-  initializeTheme, isAccentColor, isThemeMode, resolveTheme, resolveTokens, themeModes, themeStorageKeys,
+  accentColors, accentMetadata, appearanceTokens, colorSchemeQuery, createThemeController, highContrastTokens,
+  initializeTheme, isAccentColor, isThemeMode, resolveTheme, resolveTokens, textScaleFactors, themeModes, themeStorageKeys,
 } from './theme'
 import { Disclosure, EmptyState, Mark, MetricWidget, SegmentedControl, StatusDot, StatusPill, colors, dateOf, dayKey, errorMessage, shortDate, statuses } from './components/ui'
 import { api, type Bootstrap, type OneDbRecord } from './api'
@@ -52,8 +52,8 @@ function themeHarness(saved: Record<string, string> = {}, dark = false) {
 describe('appearance preferences', () => {
   it('defaults to the system appearance and blue without writing a preference', () => {
     const env = themeHarness({}, true)
-    expect(env.controller.getSnapshot()).toEqual({ mode: 'system', resolved: 'dark', accent: 'blue', density: 'comfortable', reducedMotion: false })
-    expect(env.root.dataset).toMatchObject({ theme: 'dark', accent: 'blue', density: 'comfortable', reducedMotion: 'false' })
+    expect(env.controller.getSnapshot()).toEqual({ mode: 'system', resolved: 'dark', accent: 'blue', density: 'comfortable', reducedMotion: false, highContrast: false, textSize: 'default' })
+    expect(env.root.dataset).toMatchObject({ theme: 'dark', accent: 'blue', density: 'comfortable', reducedMotion: 'false', contrast: 'normal', textSize: 'default' })
     expect(env.values.size).toBe(0)
     env.controller.dispose()
   })
@@ -90,7 +90,7 @@ describe('appearance preferences', () => {
 
   it('falls back on corrupt saved values and rejects invalid setters', () => {
     const env = themeHarness({ 'solum.theme': 'sepia', 'solum.accent': 'red' })
-    expect(env.controller.getSnapshot()).toEqual({ mode: 'system', resolved: 'light', accent: 'blue', density: 'comfortable', reducedMotion: false })
+    expect(env.controller.getSnapshot()).toEqual({ mode: 'system', resolved: 'light', accent: 'blue', density: 'comfortable', reducedMotion: false, highContrast: false, textSize: 'default' })
     env.controller.setMode('invalid' as never); env.controller.setAccent('invalid' as never)
     expect(env.root.dataset).toMatchObject({ theme: 'light', accent: 'blue' })
     expect(isThemeMode(null)).toBe(false); expect(isAccentColor('constructor')).toBe(false)
@@ -110,12 +110,44 @@ describe('appearance preferences', () => {
 
   it('syncs storage changes and clears from another window', () => {
     const env = themeHarness()
-    env.values.set('solum.theme', 'dark'); env.values.set('solum.accent', 'pink')
+    env.values.set('solum.theme', 'dark'); env.values.set('solum.accent', 'pink'); env.values.set('solum.highContrast', 'true'); env.values.set('solum.textSize', 'larger')
     env.events.dispatchEvent(new StorageEvent('storage', { key: 'solum.accent' }))
-    expect(env.root.dataset).toMatchObject({ theme: 'dark', accent: 'pink' })
+    expect(env.root.dataset).toMatchObject({ theme: 'dark', accent: 'pink', contrast: 'more', textSize: 'larger' })
     env.values.clear(); env.events.dispatchEvent(new StorageEvent('storage', { key: null }))
-    expect(env.root.dataset).toMatchObject({ theme: 'light', accent: 'blue' })
+    expect(env.root.dataset).toMatchObject({ theme: 'light', accent: 'blue', contrast: 'normal', textSize: 'default' })
     env.controller.dispose()
+  })
+
+  it('turns on more contrast on request, persists it, and follows the appearance settings', () => {
+    const env = themeHarness()
+    env.controller.setHighContrast(true)
+    expect(env.root.dataset.contrast).toBe('more')
+    expect(env.values.get(themeStorageKeys.highContrast)).toBe('true')
+    const restored = themeHarness(Object.fromEntries(env.values))
+    expect(restored.controller.getSnapshot().highContrast).toBe(true)
+    expect(restored.root.dataset.contrast).toBe('more')
+    restored.controller.syncFromSettings({ ...DEFAULT_SOLUM_SETTINGS.appearance, highContrast: false })
+    expect(restored.root.dataset.contrast).toBe('normal')
+    restored.controller.syncFromSettings({ ...DEFAULT_SOLUM_SETTINGS.appearance, highContrast: true })
+    expect(restored.root.dataset.contrast).toBe('more')
+    expect(restored.values.get(themeStorageKeys.highContrast)).toBe('true')
+    restored.controller.dispose()
+  })
+
+  it('changes the text size on request, persists it, and follows the appearance settings', () => {
+    const env = themeHarness({ 'solum.textSize': 'giant' })
+    expect(env.controller.getSnapshot().textSize).toBe('default')
+    env.controller.setTextSize('large')
+    expect(env.root.dataset.textSize).toBe('large')
+    expect(env.values.get(themeStorageKeys.textSize)).toBe('large')
+    env.controller.setTextSize('invalid' as never)
+    expect(env.root.dataset.textSize).toBe('large')
+    const restored = themeHarness(Object.fromEntries(env.values))
+    expect(restored.controller.getSnapshot().textSize).toBe('large')
+    restored.controller.syncFromSettings({ ...DEFAULT_SOLUM_SETTINGS.appearance, textSize: 'larger' })
+    expect(restored.root.dataset.textSize).toBe('larger')
+    expect(restored.values.get(themeStorageKeys.textSize)).toBe('larger')
+    env.controller.dispose(); restored.controller.dispose()
   })
 
   it('notifies subscribers and releases OS and storage listeners on disposal', () => {
@@ -152,11 +184,62 @@ describe('HIG design contracts', () => {
     }
   })
 
+  it.each(['light', 'dark'] as const)('matches the %s high contrast tokens to exported metadata', appearance => {
+    const block = css.match(new RegExp(appearance === 'light' ? '\\[data-contrast="more"\\] \\{([^}]+)\\}' : '\\[data-theme="dark"\\]\\[data-contrast="more"\\] \\{([^}]+)\\}'))![1]
+    for (const [key, value] of Object.entries(highContrastTokens[appearance])) expect(block, key).toContain('--' + key + ': ' + value + ';')
+    expect(css).toContain('[data-contrast="more"] {\n  --label-secondary')
+    expect(css).toContain('--focus-ring: var(--accent);')
+    expect(css).toContain('@media (prefers-contrast: more)')
+    expect(css).toContain('@media (prefers-reduced-transparency: reduce)')
+  })
+
+  it('meets WCAG AA for text in both themes, and more contrast makes the muted text readable', () => {
+    const rgb = (value: string, base: readonly number[]): number[] => {
+      const hex = /^#([0-9a-f]{6})$/i.exec(value)
+      if (hex) return [0, 2, 4].map(index => parseInt(hex[1]!.slice(index, index + 2), 16))
+      const rgba = /^rgba\((\d+), (\d+), (\d+), ([\d.]+)\)$/.exec(value)!
+      const [r, g, b, a] = [Number(rgba[1]), Number(rgba[2]), Number(rgba[3]), Number(rgba[4])]
+      return [r, g, b].map((channel, index) => Math.round(channel! * a + base[index]! * (1 - a)))
+    }
+    const luminance = (color: readonly number[]) => {
+      const linear = color.map(value => { const channel = value / 255; return channel <= 0.03928 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4 })
+      return 0.2126 * linear[0]! + 0.7152 * linear[1]! + 0.0722 * linear[2]!
+    }
+    const contrast = (a: readonly number[], b: readonly number[]) => { const [high, low] = [luminance(a), luminance(b)].sort((x, y) => y - x); return (high! + 0.05) / (low! + 0.05) }
+    for (const theme of ['light', 'dark'] as const) {
+      const canvas = rgb(appearanceTokens[theme]['bg-canvas'], [0, 0, 0])
+      const tokens = appearanceTokens[theme]
+      for (const [key, value] of Object.entries({ 'label-primary': tokens['label-primary'], 'label-secondary': tokens['label-secondary'], destructive: tokens.destructive })) {
+        expect(contrast(rgb(value, canvas), canvas), `${theme} ${key}`).toBeGreaterThanOrEqual(4.5)
+      }
+      for (const [key, value] of Object.entries({ ...highContrastTokens[theme], 'label-primary': tokens['label-primary'], destructive: tokens.destructive })) {
+        if (key === 'separator' || key.startsWith('fill-')) continue
+        expect(contrast(rgb(value, canvas), canvas), `${theme} high contrast ${key}`).toBeGreaterThanOrEqual(4.5)
+      }
+      expect(contrast(rgb(highContrastTokens[theme]['label-tertiary'], canvas), canvas)).toBeGreaterThan(contrast(rgb(tokens['label-tertiary'], canvas), canvas))
+      expect(contrast(rgb(highContrastTokens[theme]['label-secondary'], canvas), canvas)).toBeGreaterThan(contrast(rgb(tokens['label-secondary'], canvas), canvas))
+    }
+  })
+
+  it('clears the settings backdrop blur when transparency is reduced, after the default rule that sets it, with the prefixed declaration first', () => {
+    const base = css.indexOf('.settings-backdrop::backdrop { background: var(--scrim); backdrop-filter: blur(5px); }')
+    const reduce = css.lastIndexOf('@media (prefers-reduced-transparency: reduce)')
+    expect(base).toBeGreaterThan(-1)
+    expect(reduce).toBeGreaterThan(base)
+    // The prefixed declaration comes first and the standard one last, so the production CSS minifier keeps the standard
+    // declaration (when the prefixed one came last it retained only -webkit-backdrop-filter:none).
+    expect(css.slice(reduce)).toMatch(/\.settings-backdrop::backdrop\s*\{\s*-webkit-backdrop-filter:\s*none;\s*backdrop-filter:\s*none;\s*\}/)
+    // Every backdrop-filter pair in the sheet is in that order.
+    for (const [pair] of css.matchAll(/[^;{}]*backdrop-filter:[^;{}]*;[^;{}]*backdrop-filter:[^;{}]*;/g)) {
+      expect(pair, pair).toMatch(/-webkit-backdrop-filter:[^;]+;\s*backdrop-filter:/)
+    }
+  })
+
   it('uses SF typography, tabular figures, native pane geometry, vibrancy, focus rings and reduced motion', () => {
     expect(css).toContain('font-family: "Inter Variable"')
     expect(css).toContain('font-family: "Pretendard Variable"')
     expect(css).toContain('"SF Pro Text"')
-    expect(css).toContain('--type-largeTitle: 600 28px/34px')
+    expect(css).toContain('--type-largeTitle: 600 calc(28px * var(--text-scale))/calc(34px * var(--text-scale))')
     expect(css).toContain('font-variant-numeric: tabular-nums')
     expect(css).toContain('--sidebar-width: 224px')
     expect(css).toContain('--inspector-width: 292px')
@@ -167,6 +250,26 @@ describe('HIG design contracts', () => {
     expect(css).toContain('@media (prefers-reduced-motion: reduce)')
     expect(css).toContain('transition: none !important; animation: none !important')
     expect(css).toContain('[hidden] { display: none !important; }')
+  })
+
+  it('scales every text size with the text size setting', () => {
+    expect(css).toContain('--text-scale: 1;')
+    expect(css).toContain(':root[data-text-size="large"] { --text-scale: 1.15; }')
+    expect(css).toContain(':root[data-text-size="larger"] { --text-scale: 1.3; }')
+    for (const token of ['xs', 'sm', 'base', 'lg', 'xl', '2xl', '3xl']) {
+      expect(css).toContain(`--text-${token}: calc(`)
+      expect(css).toContain(`--text-${token}--line-height: calc(`)
+    }
+    // No font declaration keeps a fixed pixel size that the setting would not reach.
+    const fixed = [...css.matchAll(/font(?:-size)?:\s*[^;]+;/g)].map(match => match[0]).filter(value => /\d+(?:\.\d+)?px/.test(value) && !value.includes('var(--text-scale)'))
+    expect(fixed).toEqual([])
+    // The JS factor charts use in SVG matches the CSS variable, and no component keeps a literal pixel text size.
+    expect(textScaleFactors).toEqual({ default: 1, large: 1.15, larger: 1.3 })
+    for (const name of ['components/Dashboard.tsx', 'components/charts/EvilCharts.tsx']) {
+      const code = source('./' + name)
+      expect(code, name).not.toMatch(/text-\[\d+(?:\.\d+)?px\]/)
+      expect(code, name).not.toMatch(/fontSize\s*[:=]\s*\{?\s*["']?\d+(?:\.\d+)?\s*["']?\s*(?=[,}>]|$)/)
+    }
   })
 
   it('keeps all component colors semantic and removes light-only document styling', () => {

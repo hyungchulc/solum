@@ -3,7 +3,7 @@ import type http from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { getSettings, McpServers, type Permission, type PermissionList, type PermissionLogEntry, type TakenBack } from "@solum/core";
+import { getSettings, McpServers, PermissionStore, type Permission, type PermissionList, type PermissionLogEntry, type TakenBack } from "@solum/core";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
 
 let dir: string, ctx: SolumContext, server: http.Server;
@@ -73,9 +73,10 @@ it("shows what each feature itself allows, without a switch of its own, and only
   expect(then.permissions.find(({ kind }) => kind === "capture")).not.toHaveProperty("before");
   await call("PATCH", "/api/settings", { models: { routingMode: "manual" }, connections: { mcpServerEnabled: false, repriseCaptureEnabled: false } });
   expect(kinds(await list())).toEqual([]);
-  expect(await lines()).toEqual(expect.arrayContaining(["revoke · off · user", "grant · on · user"]));
-  expect((await log()).map(({ event, subject }) => `${event} ${subject}`).sort()).toEqual(["grant capture", "grant models", "revoke agents", "revoke agents-http", "revoke agents-write", "revoke capture", "revoke models"]);
+  expect(await lines()).toEqual(expect.arrayContaining(["revoked · off · user", "granted · on · user"]));
+  expect((await log()).map(({ event, subject }) => `${event} ${subject}`).sort()).toEqual(["granted capture", "granted models", "revoked agents", "revoked agents-http", "revoked agents-write", "revoked capture", "revoked models"]);
   for (const [method, route, body] of [["GET", "/api/permissions"], ["POST", "/api/permissions/revoke", { ids: ["agents"] }]] as const) expect((await call(method, route, body, { "X-Solum-Workspace": "another" })).status).toBe(409);
+  expect((await call("POST", "/api/permissions/revoke", { ids: ["agents"] }, {})).status).toBe(403);
   for (const ids of [undefined, [], "agents", [1]]) expect((await call("POST", "/api/permissions/revoke", { ids })).status).toBe(400);
   expect((await call("GET", "/api/permissions", undefined, { Origin: "https://a.example" })).status).toBe(403);
 });
@@ -105,8 +106,8 @@ it("lets a tool that acts go without a question only after a warning, for exactl
   await call("POST", `/api/mcp/servers/${mail.id}/refresh`, {});
   expect(kinds(await list())).not.toContain("mcp-tool free");
   expect(await lines()).toEqual([
-    "grant · Mail · on · user", "grant · Mail: send · ask · user", "grant · Mail: send · free · user", "use · Mail: send · model", "use · Mail: send · model", "use · Mail: send · model",
-    "deny · Mail: send · user", "revoke · Mail: send · off · solum",
+    "granted · Mail · on · user", "granted · Mail: send · ask · user", "granted · Mail: send · free · user", "used · Mail: send · model", "used · Mail: send · model", "used · Mail: send · model",
+    "denied · Mail: send · user", "revoked · Mail: send · off · solum",
   ]);
   expect(JSON.stringify(await log())).not.toMatch(/Private|made up|says the server|Sends/);
 });
@@ -217,7 +218,7 @@ it("writes down what agents use and are refused, by name only, and lets no agent
   expect((await list()).permissions.map(({ kind, lastUsed }) => [kind, !!lastUsed])).toEqual([["agents", true], ["agents-write", true], ["agents-http", true]]);
   await revoke("agents-write"); await tool("db_create_record", { type: "note", title: "heron secret" });
   await revoke("agents"); await tool("heron secret");
-  expect(await lines()).toEqual(["use · db_query · mcp_http", "use · db_create_record · mcp_http", "deny · memory_rollback · mcp_http", "revoke · off · user", "deny · db_create_record · mcp_http", "revoke · off · user", "revoke · off · user", "deny · tools/call · mcp_http"]);
+  expect(await lines()).toEqual(["used · db_query · mcp_http", "used · db_create_record · mcp_http", "denied · memory_rollback · mcp_http", "revoked · off · user", "denied · db_create_record · mcp_http", "revoked · off · user", "revoked · off · user", "denied · tools/call · mcp_http"]);
   expect(JSON.stringify(await log())).not.toContain("heron");
   await call("PATCH", "/api/settings", { connections: { mcpServerEnabled: true } });
   const offered = await call("POST", "/mcp", { jsonrpc: "2.0", id: 1, method: "tools/list" });
@@ -229,4 +230,73 @@ it("reads the record in pages, and refuses a place that is none", async () => {
   const page = (await call("GET", "/api/permissions/log?limit=2")).data; expect(page.entries).toHaveLength(2);
   const rest = (await call("GET", `/api/permissions/log?before=${page.next}`)).data; expect([rest.entries.length, rest.next]).toEqual([1, undefined]);
   expect((await call("GET", "/api/permissions/log?before=x")).status).toBe(400);
+});
+
+it("lists the rules of the store with the switches, takes them back with everything else, and leaves refusals alone", async () => {
+  serve(); const mail = await add(), store = new PermissionStore(ctx.db), subject = { kind: "mcp_server", id: mail.id } as const;
+  const always = store.decide({ subject, capability: "run_commands", target: "deploy --token HERON-key" }, "always_allow", { actor: "user" });
+  store.decide({ subject: { kind: "skill", id: "tidy" }, capability: "write_files", target: "/notes" }, "allow_once", { actor: "user" });
+  const never = store.decide({ subject, capability: "send_messages", target: "email:kim@example.com" }, "deny", { actor: "user" });
+  store.evaluate({ subject, capability: "run_commands", target: "deploy --token HERON-key", actor: "model" });
+  const { permissions } = await list(), rules = permissions.filter(({ kind }) => kind === "rule");
+  expect(rules).toMatchObject([
+    { id: `rule:${never.id}`, level: "deny", name: "Mail", capability: "send_messages", place: "email:kim@example.com" }, { level: "once", name: "tidy", subject: "skill", place: "/notes" },
+    { level: "always", name: "Mail", subject: "mcp_server", place: "deploy --token [redacted]", since: always.createdAt, lastUsed: expect.any(String) },
+  ]);
+  // As the app does it: a refusal is no permission.
+  const { permissions: left, failed } = await revoke(...permissions.filter(({ level }) => level !== "deny").map(({ id }) => id));
+  expect([left.map(({ id }) => id), failed]).toEqual([[`rule:${never.id}`], []]);
+  expect(store.evaluate({ subject, capability: "run_commands", target: "deploy --token HERON-key" }).decision).toBe("ask");
+  expect(store.evaluate({ subject, capability: "send_messages", target: "email:kim@example.com" }).decision).toBe("deny");
+  const written = await log(); expect(JSON.stringify([permissions, written])).not.toContain("HERON");
+  expect(written.filter(({ capability }) => capability).map(({ event, name, level, target, by }) => [event, name, level, target, by].join(" · "))).toEqual([
+    "granted · Mail · always · deploy --token [redacted] · user", "granted · tidy · once · /notes · user", "granted · Mail · deny · email:kim@example.com · user", "used · Mail · always · deploy --token [redacted] · model",
+    "revoked · tidy · once · /notes · user", "revoked · Mail · always · deploy --token [redacted] · user", "denied · Mail · deny · email:kim@example.com · ",
+  ]);
+  // One by itself can go, and then it asks again.
+  await revoke(`rule:${never.id}`); expect(store.evaluate({ subject, capability: "send_messages", target: "email:kim@example.com" }).decision).toBe("ask");
+});
+
+it("shows no key that is a part of an address or a command", async () => {
+  serve(); await call("POST", "/api/mcp/servers", { name: "Keyed", command: `"${process.execPath}" "${join(dir, "server.mjs")}" --api-key HERON-key`, secrets: {} });
+  await call("POST", "/api/mcp/servers", { name: "Far", url: "http://127.0.0.1:9/mcp?token=HERON-key", secrets: {}, keep: true });
+  const places = (await list()).permissions.filter(({ kind }) => kind === "mcp-server").map(({ place }) => place);
+  expect(places).toEqual(["http://127.0.0.1:9/mcp", expect.stringMatching(/server\.mjs --api-key \[redacted\]$/)]); expect(JSON.stringify([await list(), await log()])).not.toContain("HERON");
+});
+
+it("says what could not be taken back, and takes back the rest", async () => {
+  serve(); const mail = await add(); await allow(mail, "send", "ask"); await call("PATCH", "/api/settings", { connections: { repriseCaptureEnabled: true } });
+  ctx.db.sqlite.prepare("INSERT INTO channel_connections VALUES ('telegram', 'c1', 'yes', 1, ?, '', '', ?, '[]')").run(Date.now(), JSON.stringify({ id: "1", name: "Family", people: ["kim"] }));
+  ctx.db.sqlite.exec("CREATE TRIGGER full BEFORE UPDATE ON mcp_servers BEGIN SELECT RAISE(ABORT, 'The disk is full'); END");
+  // Another window allows it again at the same moment.
+  const again = vi.spyOn(ctx.channels, "setEnabled").mockResolvedValue(undefined);
+  const { permissions, failed } = await revoke(...(await list()).permissions.map(({ id }) => id));
+  expect(permissions.map(({ kind }) => kind)).toEqual(["mcp-server", "mcp-tool", "channel"]);
+  expect(failed).toMatchObject([{ id: `mcp:${mail.id}`, error: "The disk is full" }, { id: `mcp:${mail.id}:send`, error: "The disk is full" }, { id: "channel:telegram:c1", error: expect.stringContaining("still allowed"), text: {} }]);
+  expect(getSettings(ctx.db).connections).toMatchObject({ mcpServerEnabled: false, repriseCaptureEnabled: false });
+  again.mockRestore(); ctx.db.sqlite.exec("DROP TRIGGER full");
+  expect(await revoke(...permissions.map(({ id }) => id))).toMatchObject({ permissions: [], failed: [] });
+});
+
+it("lets no yes for good through that another window gives while everything is taken back", async () => {
+  serve(); installClaude("send"); mkdirSync(join(dir, "wiki"));
+  await call("POST", "/api/memory/connect", { kind: "llm-wiki", dirPath: join(dir, "wiki") });
+  const mail = await add(); await allow(mail, "send", "ask");
+  const { waiting } = await ask(), ids = (await list()).permissions.map(({ id }) => id);
+  // The folder takes a moment, and the yes comes in the middle of it.
+  let go = () => {}; const held = new Promise<void>((resolve) => { go = resolve; }), leave = ctx.memoryHub.leaveFolder.bind(ctx.memoryHub);
+  const spy = vi.spyOn(ctx.memoryHub, "leaveFolder").mockImplementation(async (...args) => { await held; await leave(...args); });
+  const folderFirst = [...ids].sort((a, b) => Number(b.startsWith("folder")) - Number(a.startsWith("folder"))), all = revoke(...folderFirst);
+  await vi.waitFor(() => expect(spy).toHaveBeenCalled());
+  const yes = call("POST", `/api/chat/calls/${waiting.id}`, { approved: true, always: true, warned: true });
+  await new Promise((resolve) => setTimeout(resolve, 50)); go();
+  expect((await all).permissions).toEqual([]); await yes;
+  expect([(await list()).permissions, new McpServers(ctx.db).get(mail.id)!.tools.map(({ mode, warned }) => [mode, warned])]).toEqual([[], [["off", undefined], ["off", undefined]]]);
+}, 20_000);
+
+it("tells an agent that something was done although the log could not take it", async () => {
+  const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+  await list(); ctx.db.sqlite.exec("CREATE TRIGGER full BEFORE INSERT ON permission_audit BEGIN SELECT RAISE(ABORT, 'The disk is full'); END");
+  const { data } = await call("POST", "/mcp", { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "db_create_record", arguments: { type: "note", title: "Once" } } });
+  expect(data.result.isError).toBe(false); expect(errors).toHaveBeenCalledWith(expect.stringContaining("The disk is full")); errors.mockRestore();
 });

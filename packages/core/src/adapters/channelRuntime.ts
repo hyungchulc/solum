@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import type { OneDb } from "../db/oneDb.js";
 import { lockJob } from "../scheduler/jobLock.js";
 import { assertExecutionAllowed } from "../security/provenanceGate.js";
-import { PermissionLog } from "../security/permissionLog.js";
+import { PermissionStore } from "../security/permissions.js";
 import { Credentials } from "../security/credentials.js";
 import type { ChannelAdapterInfo } from "../types.js";
 import { BlueBubbles } from "./blueBubbles.js";
@@ -370,7 +370,7 @@ export class ChannelRuntime {
       provenance: "approved_plan", approvalId: connection.consent, approvedAction: "send_message", approvedTarget: this.connection(id)!.chat.id,
     }, (decision) => this.db.recordAudit({ ...decision, actor }));
     mark("sending");
-    new PermissionLog(this.db).add({ event: "use", subject: channelPermission(id, connection.id), name: getDefaultChannelAdapters().find((known) => known.id === id)!.name, by: "solum" });
+    new PermissionStore(this.db).noteFeature("used", { id: channelPermission(id, connection.id), name: getDefaultChannelAdapters().find((known) => known.id === id)!.name }, "solum");
     const parts = connector.parts?.(reply) ?? [reply];
     const partly = () => told(ChannelError, "Only the first part of an answer was sent. Solum does not send it again.");
     for (const [index, part] of parts.entries()) {

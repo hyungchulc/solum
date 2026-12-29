@@ -4,7 +4,7 @@ import { acts, McpError, watchMcpServers, type McpServerInfo, type McpServers, t
 import type { McpSession } from "../adapters/mcpSession.js";
 import type { EarlierMessage } from "../db/conversations.js";
 import type { OneDb } from "../db/oneDb.js";
-import { PermissionLog } from "../security/permissionLog.js";
+import { PermissionStore } from "../security/permissions.js";
 import { told } from "../texts.js";
 import type { ChatWeb } from "./chatSources.js";
 import { LOCAL_MODEL, type AssistantReply } from "./modelRouter.js";
@@ -136,8 +136,8 @@ export class ToolRun {
     }
   }
 
-  private note(event: "use" | "deny", { server, tool }: Offered): void {
-    new PermissionLog(this.db).add({ event, subject: toolPermission(server.id, tool.name), name: `${server.name}: ${tool.name}`, by: event === "use" ? "model" : "user" });
+  private note(event: "used" | "denied", { server, tool }: Offered): void {
+    new PermissionStore(this.db).noteFeature(event, { id: toolPermission(server.id, tool.name), name: `${server.name}: ${tool.name}` }, event === "used" ? "model" : "user");
   }
 
   /** Goes on until a call needs the user or nothing is left to call. `answer` is what the user said to the call that waited. */
@@ -149,7 +149,7 @@ export class ToolRun {
       if (answer.approved) await this.call(waiting.offered, waiting.call.input, true, options.signal);
       else {
         this.steps.push({ server: waiting.offered.server.name, tool: waiting.offered.tool.name, input: waiting.call.input, outcome: "declined", text: "" });
-        this.note("deny", waiting.offered);
+        this.note("denied", waiting.offered);
       }
     }
     while (this.steps.length < MAX_STEPS) {
@@ -307,7 +307,7 @@ Say what was done and what was not, only as it stands here. "failed" means that 
       // Nothing from here to the call may wait.
       this.authorize(`${server.name}: ${tool.name}`);
       const log = new SentLog(this.db), entry = log.begin({ usedFor: "tool", name: `${server.name}: ${tool.name}`, place: placeOfServer(server), parts: [{ kind: "input" }], text: { input } });
-      this.note("use", offered);
+      this.note("used", offered);
       this.heard.add(server.id);
       const late = AbortSignal.timeout(CALL_MS), step = { server: server.name, tool: tool.name, input };
       try {

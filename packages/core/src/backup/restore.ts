@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { OneDb } from "../db/oneDb.js";
+import { refusalsIn, restorePermissions, type PermissionGrant } from "../security/permissions.js";
 import { textOf, told, type SolumText } from "../texts.js";
 import type { McpToolChoice } from "../adapters/mcpServers.js";
 import {
@@ -276,7 +277,7 @@ async function exchange(workspaceDir: string): Promise<RestoreStatus | null> {
  * from elsewhere starts nothing and opens nothing by itself. The folder for backups stays the one of now, and so does their
  * encryption. Only a workspace that never had an answer to that takes the one of an encrypted backup, if that is locked with the very
  * key that the user has just opened. Otherwise it would go on without encryption, and nobody would have said so. What the user has
- * switched off here themselves stays off, and no tool goes on without a question.
+ * switched off or refused here themselves stays like that, and no tool goes on without a question.
  */
 function prepareDatabase(workspaceDir: string, before: string, state: RestoreState): void {
   const setting = (sqlite: DatabaseSync, key: string) => {
@@ -285,11 +286,11 @@ function prepareDatabase(workspaceDir: string, before: string, state: RestoreSta
   };
   const dirs = (sqlite: DatabaseSync, key: string) => (setting(sqlite, key) ?? {}) as Record<string, string>;
   const jobsOn = (sqlite: DatabaseSync) => sqlite.prepare("SELECT id FROM scheduler_jobs WHERE enabled = 1").all().map((row) => row.id as string);
-  const now = { plugins: {} as Record<string, string>, folders: {} as Record<string, string>, jobs: [] as string[], backupDir: undefined as unknown, encryption: undefined as unknown, off: [] as typeof SWITCHED_OFF };
+  const now = { plugins: {} as Record<string, string>, folders: {} as Record<string, string>, jobs: [] as string[], backupDir: undefined as unknown, encryption: undefined as unknown, off: [] as typeof SWITCHED_OFF, refusals: [] as PermissionGrant[] };
   if (existsSync(before)) {
     const old = new DatabaseSync(before, { readOnly: true });
     try {
-      Object.assign(now, { plugins: dirs(old, PLUGIN_DIRS_KEY), folders: dirs(old, CONNECTED_DIRS_KEY), jobs: jobsOn(old), backupDir: setting(old, BACKUP_DIR_KEY), encryption: setting(old, ENCRYPTION_KEY), off: SWITCHED_OFF.filter(([key, off]) => setting(old, key) === off) });
+      Object.assign(now, { plugins: dirs(old, PLUGIN_DIRS_KEY), folders: dirs(old, CONNECTED_DIRS_KEY), jobs: jobsOn(old), backupDir: setting(old, BACKUP_DIR_KEY), encryption: setting(old, ENCRYPTION_KEY), off: SWITCHED_OFF.filter(([key, off]) => setting(old, key) === off), refusals: refusalsIn(old) });
     } finally {
       old.close();
     }
@@ -318,6 +319,7 @@ function prepareDatabase(workspaceDir: string, before: string, state: RestoreSta
         save.run(JSON.stringify(all.map(({ warned: _, ...tool }) => ({ ...tool, mode: tool.mode === "free" ? "ask" : tool.mode }))), id!);
       }
     }
+    restorePermissions(sqlite, now.refusals);
     // Chats go to a forest only after a new yes.
     sqlite.prepare("DELETE FROM settings WHERE key = ?").run(FOREST_AGENT_KEY);
     // The window that recorded has to begin anew. What this one has can be finished.

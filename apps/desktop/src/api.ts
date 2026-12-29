@@ -26,8 +26,8 @@ import type { HarnessVersion } from '../../../packages/core/src/models/harness'
 import type { MemoryPageOutline } from '../../../packages/core/src/memory/links'
 import type { MemoryBacklink, ResolvedMemoryLink } from '../../../packages/core/src/memory/pages'
 import type { McpGrants, McpServerInfo, McpToolMode, NewMcpServer } from '../../../packages/core/src/adapters/mcpServers'
-import type { Permission, PermissionList, TakenBack } from '../../../packages/core/src/security/permissions'
-import type { PermissionLogEntry } from '../../../packages/core/src/security/permissionLog'
+import type { Permission, PermissionList, TakenBack } from '../../../packages/core/src/security/permissionCenter'
+import type { PermissionLogEntry } from '../../../packages/core/src/security/permissions'
 import type { SentEntry, SentFilter } from '../../../packages/core/src/models/sentLog'
 import type { ForestAgent, ForestAgentInfo, ForestAnswers, ForestPreview } from '../../../packages/core/src/memory/forestAgent'
 import type { ToolCall, ToolStep } from '../../../packages/core/src/models/chatTools'
@@ -270,7 +270,7 @@ export const api = {
   permissions: () => request<PermissionList>('permissions'),
   permissionLog: (before?:number) => request<{entries:PermissionLogEntry[]; next?:number}>('permissions/log'+(before===undefined?'':'?before='+before)),
   /** Exactly these. One that could not be taken back is in `failed`, and does not keep the others from it. */
-  takeBack: (ids:string[]) => post<TakenBack>('permissions/revoke',{ids}),
+  takeBack: (ids:string[]) => request<TakenBack>('permissions/revoke','POST',{ids},undefined,ASKED),
   dropCall: (call:string) => request<{dropped:boolean}>('chat/calls/'+id(call),'DELETE'),
   mcpServers: () => request<{servers:McpServerInfo[]; grants:McpGrants}>('mcp/servers'),
   addMcpServer: (server:NewMcpServer) => request<{server:McpServerInfo}>('mcp/servers','POST',server,undefined,ASKED),

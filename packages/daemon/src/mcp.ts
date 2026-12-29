@@ -1,5 +1,5 @@
 import {
-  assertExecutionAllowed, budgetStatus, checkReaderPath, getSettings, isAgentWritable, PermissionLog, RecordSearch, SETTINGS_SECTIONS, settingPaths, summaryOf, transcriptOf, updateSettings, UsageLog, validateSettingsPatch,
+  assertExecutionAllowed, budgetStatus, checkReaderPath, getSettings, isAgentWritable, PermissionStore, RecordSearch, SETTINGS_SECTIONS, settingPaths, summaryOf, transcriptOf, updateSettings, UsageLog, validateSettingsPatch,
   type ProtectedActionType,
 } from "@solum/core";
 import type { SolumContext } from "./app.js";
@@ -341,10 +341,14 @@ function modernResult(method: string, result: unknown) {
   };
 }
 
-/** What an agent used or was refused, by the name of the tool. Never what it asked or got. */
-function note({ db }: SolumContext, event: "use" | "deny", method: string, tool: unknown, transport: McpTransport) {
+/** What an agent used or was refused, by the name of the tool. Never what it asked or got. What is done is done, so a log that fails is no error for the agent, which would do it again. */
+function note({ db }: SolumContext, event: "used" | "denied", method: string, tool: unknown, transport: McpTransport) {
   const known = typeof tool === "string" && Object.hasOwn(TOOLS, tool) ? tool : undefined;
-  new PermissionLog(db).add({ event, subject: known && TOOLS[known]!.writes && known !== "memory_propose_write" ? "agents-write" : "agents", name: known ?? method, by: `mcp_${transport}` });
+  try {
+    new PermissionStore(db).noteFeature(event, { id: known && TOOLS[known]!.writes && known !== "memory_propose_write" ? "agents-write" : "agents", name: known ?? method }, `mcp_${transport}`);
+  } catch (error) {
+    console.error(`The log of permissions could not be written: ${(error as Error).message}`);
+  }
 }
 
 async function callTool(params: Input, ctx: SolumContext, transport: McpTransport) {
@@ -357,8 +361,12 @@ async function callTool(params: Input, ctx: SolumContext, transport: McpTranspor
     await ctx.followSettings();
     // The settings pass can wait on connected folders; the user may have switched agents off meanwhile.
     assertSwitchedOn(ctx, transport);
-    const output = await TOOLS[name]!.run(args, ctx, `mcp_${transport}`);
-    note(ctx, "use", "tools/call", name, transport);
+    const output = await TOOLS[name]!.run(args, ctx, `mcp_${transport}`).catch((error: unknown) => {
+      // It got past the switches, and may have done a part of it.
+      if (!(error instanceof RpcError || error instanceof InputError)) note(ctx, "used", "tools/call", name, transport);
+      throw error;
+    });
+    note(ctx, "used", "tools/call", name, transport);
     assertSwitchedOn(ctx, transport);
     return { content: [{ type: "text", text: JSON.stringify(output, null, 2) }], structuredContent: output, isError: false };
   } catch (error) {
@@ -510,10 +518,10 @@ function getPrompt(params: Input) {
 async function dispatch(method: string, params: Input, ctx: SolumContext, transport: McpTransport) {
   try {
     const answer = await answerTo(method, params, ctx, transport);
-    if (method === "resources/list" || method === "resources/read") note(ctx, "use", method, undefined, transport);
+    if (method === "resources/list" || method === "resources/read") note(ctx, "used", method, undefined, transport);
     return answer;
   } catch (error) {
-    if (error instanceof RpcError && error.code === EXECUTION_DENIED && /^(tools\/call|resources\/(list|read))$/.test(method)) note(ctx, "deny", method, params.name, transport);
+    if (error instanceof RpcError && error.code === EXECUTION_DENIED && /^(tools\/call|resources\/(list|read))$/.test(method)) note(ctx, "denied", method, params.name, transport);
     throw error;
   }
 }

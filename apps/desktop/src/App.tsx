@@ -21,7 +21,8 @@ import { CommandPalette, type PaletteActions, type PaletteMode } from './compone
 import { isImeEvent, paletteShortcut } from './commandPalette'
 import { isApplePlatform, pressed, shownKeys, type ShortcutId } from './shortcuts'
 import type { HelpPlace } from './help'
-import { QuickCapture } from './components/QuickCapture'
+import { QuickCapture, quickCaptures } from './components/QuickCapture'
+import { isNativeQuickCapture, nativeCapturePreference, nativeQuickCapture, type NativeCaptureStatus } from './nativeQuickCapture'
 import { Timeline } from './components/Timeline'
 import { MeetingsView } from './components/MeetingsView'
 import { Captions } from './components/Captions'
@@ -86,6 +87,15 @@ export default function App() {
   const paletteNow = useRef<PaletteMode>(undefined)
   /** How often quick capture was asked for since it was closed. The keyboard handler reads the ref. */
   const [capture,setCapture] = useState(0)
+  const [nativeCaptureEnabled,setNativeCaptureEnabled] = useState(()=>nativeCapturePreference.enabled())
+  const [nativeCaptureStatus,setNativeCaptureStatus] = useState<NativeCaptureStatus>('inactive')
+  const [nativeCapturePreferenceFailed,setNativeCapturePreferenceFailed] = useState(false)
+  const toggleNativeCapture = (enabled:boolean) => {
+    const saved=nativeCapturePreference.setEnabled(enabled)
+    setNativeCaptureEnabled(saved&&enabled)
+    setNativeCapturePreferenceFailed(!saved)
+  }
+  const nativeOpening=useRef(false)
   const captureNow = useRef(0)
   const [timeline,setTimeline] = useState(false)
   const [captions,setCaptions] = useState(false)
@@ -102,6 +112,7 @@ export default function App() {
   const appearanceVersion = useRef(0)
   const settingsRef = useRef<SolumSettings | undefined>(undefined)
   const workspace = useRef('')
+  const workspaceFolder = useRef('')
   const macOverlay = /Mac/.test(navigator.platform) && '__TAURI_INTERNALS__' in window
   const openInspector = useCallback(()=>setInspectorOpen(true),[])
 
@@ -116,6 +127,7 @@ export default function App() {
         setData(state)
         if (workspace.current !== state.workspaceKey) { setPicked(''); setMemoryPage(undefined); setMeeting(undefined); setKept(''); setOneDbIntent(undefined); setChatIntent(undefined); setOneDb(({start})=>({start:start+1})) }
         workspace.current = state.workspaceKey
+        workspaceFolder.current = state.workspaceDir
         settingsRef.current = state.settings
         syncSettingsPresentation(state.settings)
         if (!loaded.current) {
@@ -203,12 +215,26 @@ export default function App() {
       if(hit('sidebar')) {event.preventDefault();setSidebarOpen(value=>!value)}
       if(hit('inspector')) {event.preventDefault();setInspectorOpen(value=>!value)}
     }
+    const nativeFallback=()=>setCapture(++captureNow.current)
     window.addEventListener('keydown',onKey)
-    return ()=>window.removeEventListener('keydown',onKey)
+    window.addEventListener('solum:quick-capture-fallback',nativeFallback)
+    return ()=>{window.removeEventListener('keydown',onKey);window.removeEventListener('solum:quick-capture-fallback',nativeFallback)}
   },[])
 
+  const quickCaptureShortcut=data?.settings.general.quickCaptureShortcut
+  useEffect(()=>{
+    if(!isNativeQuickCapture()||!quickCaptureShortcut)return
+    void nativeQuickCapture.register(nativeCaptureEnabled?quickCaptureShortcut:null,setNativeCaptureStatus)
+  },[quickCaptureShortcut,nativeCaptureEnabled])
+  const openCapture = () => {
+    const local=quickCaptures.get(workspace.current)
+    // If a native-open failure left a local draft, finish it here before trying another webview.
+    if(!isNativeQuickCapture()||captureNow.current||local.text||local.tags||local.dueDate||local.saving||quickCaptures.before(workspaceFolder.current,workspace.current)){setCapture(++captureNow.current);return}
+    if(nativeOpening.current)return
+    nativeOpening.current=true
+    void nativeQuickCapture.open().catch(()=>setCapture(++captureNow.current)).finally(()=>{nativeOpening.current=false})
+  }
   const showTimeline = (open: boolean) => { timelineNow.current = open;setTimeline(open) }
-  const openCapture = () => setCapture(++captureNow.current)
   const closeCapture = () => { captureNow.current = 0;setCapture(0) }
   function openPalette(mode: PaletteMode) {
     setCommandError('')
@@ -266,7 +292,7 @@ export default function App() {
     const version=++appearanceVersion.current
     const previous=settingsRef.current ?? data.settings
     const here=apiOf(data.workspaceKey)
-    const optimistic={...previous,appearance:{...previous.appearance,theme:theme.mode,accent:theme.accent,density:theme.density,reducedMotion:theme.reducedMotion,...patch}}
+    const optimistic={...previous,appearance:{...previous.appearance,theme:theme.mode,accent:theme.accent,density:theme.density,reducedMotion:theme.reducedMotion,highContrast:theme.highContrast,textSize:theme.textSize,...patch}}
     syncSettingsPresentation(optimistic)
     appearanceSave.current=appearanceSave.current.then(async()=>{
       try {
@@ -358,6 +384,7 @@ export default function App() {
   const props = {data,refresh,inspector,openInspector}
   const current = navigation.find(item=>item.label===page)!
   return <WorkspaceApi value={here}><div className="workspace-window" data-macos-overlay={macOverlay}>
+    <a className="skip-link" href="#main-content" onClick={event => { event.preventDefault(); document.getElementById('main-content')?.focus() }}>{t('Skip to main content')}</a>
     <aside id="workspace-sidebar" className={'sidebar '+(macOverlay?'pt-9':'')} hidden={!sidebarOpen} aria-label={t('Sidebar')}>
       <div className="brand" data-tauri-drag-region><Mark width={25}/><span data-tauri-drag-region>Solum</span></div>
       <nav aria-label={t('Workspace navigation')}>
@@ -371,10 +398,11 @@ export default function App() {
         </div>)}
       </nav>
       <footer className="sidebar-footer">
-        {data.settings.usage.showCompactIndicator && <button className={'compact-usage status-'+usageTone} aria-label={t('Open usage dashboard')} onClick={()=>setPage('Usage')}>
+        {data.settings.usage.showCompactIndicator && <button className={'compact-usage status-'+usageTone} onClick={()=>setPage('Usage')}>
           <span><BarChart3/>{t(routingMode==='auto'?'Auto':'Manual')}<strong>{budgetPct===undefined?formatCurrency(locale,budget.spentUsd):budgetPct+'%'}</strong></span>
-          {budgetPct!==undefined && <progress aria-label={t('Budget used')} value={Math.min(100,budgetPct)} max={100}/>}
+          {budgetPct!==undefined && <progress aria-hidden="true" value={Math.min(100,budgetPct)} max={100}/>}
           <small>{t(budgetPct===undefined?'Reported spend':'Budget used')}{data.settings.usage.showEstimatedBadges && budget.callsWithoutCost>0 && <> · {t('Incomplete')}</>}</small>
+          <span className="sr-only">{t('Open usage dashboard')}</span>
         </button>}
         <button className="source-row settings-entry" aria-keyshortcuts="Meta+," onClick={()=>setSettingsTab('general')}><Settings2/><span>{t('Settings')}</span><kbd>{shownKeys('settings',general)[0]}</kbd></button>
         <SegmentedControl label={t('Appearance')} value={theme.mode} onChange={value=>void saveAppearance({theme:value})}
@@ -394,9 +422,9 @@ export default function App() {
         <button className="icon" title={t('Toggle sidebar')+shown('sidebar')} aria-label={t('Toggle sidebar')} aria-keyshortcuts="Meta+Alt+S" aria-controls="workspace-sidebar" aria-expanded={sidebarOpen} onClick={()=>setSidebarOpen(value=>!value)}><PanelLeft/></button>
         <div className="toolbar-heading" data-tauri-drag-region><h1 data-tauri-drag-region>{t(page)}</h1><span data-tauri-drag-region>{t(current.subtitle)}</span></div>
         <div className="toolbar-actions">
-          <button className="command-palette-trigger" aria-label={t('Open command palette')} aria-keyshortcuts={isApplePlatform()?'Meta+K':'Control+K'} aria-haspopup="dialog"
+          <button className="command-palette-trigger" aria-keyshortcuts={isApplePlatform()?'Meta+K':'Control+K'} aria-haspopup="dialog"
             title={t('Open command palette')} onClick={()=>openPalette('commands')}>
-            <Search/><span>{t('Search')}</span><kbd>{shownKeys('palette',general)[0]}</kbd></button>
+            <Search/><span>{t('Search')}</span><kbd>{shownKeys('palette',general)[0]}</kbd><span className="sr-only">{t('Open command palette')}</span></button>
           <RecordingBar/>
           <button className="icon" aria-label={t('Quick capture')} aria-haspopup="dialog" title={t('Quick capture')+shown('quickCapture')} onClick={openCapture}><SquarePen/></button>
           <button className="icon" aria-label={t('Timeline')} aria-haspopup="dialog" title={t('Timeline')+shown('timeline')} onClick={()=>showTimeline(true)}><History/></button>
@@ -410,7 +438,7 @@ export default function App() {
         </div>
       </header>
       <div className="workspace-body">
-        <main className="content-canvas" aria-label={t(page)}>
+        <main id="main-content" tabIndex={-1} className="content-canvas" aria-label={t(page)}>
           <OfflineNotice/>
           <RecordingProblem/>
           {page==='Home' && general.showTips && <Tips general={general} done={()=>{ void showTips(false);helpButton.current?.focus() }}/>}
@@ -446,7 +474,7 @@ export default function App() {
         </aside>
       </div>
     </div>
-    {settingsTab && <SettingsModal key={'settings '+data.workspaceKey} data={data} initialTab={settingsTab} close={()=>setSettingsTab(undefined)} onSettings={applySettings} onData={refresh} openSent={()=>{ setSettingsTab(undefined);setUsageTab('sent');showView('Usage') }} openPermissions={()=>{ setSettingsTab(undefined);showView('Security') }} help={openHelp}/>}
+    {settingsTab && <SettingsModal key={'settings '+data.workspaceKey} data={data} nativeCaptureStatus={nativeCaptureStatus} nativeCaptureEnabled={nativeCaptureEnabled} nativeCapturePreferenceFailed={nativeCapturePreferenceFailed} onNativeCaptureEnabled={toggleNativeCapture} initialTab={settingsTab} close={()=>setSettingsTab(undefined)} onSettings={applySettings} onData={refresh} openSent={()=>{ setSettingsTab(undefined);setUsageTab('sent');showView('Usage') }} openPermissions={()=>{ setSettingsTab(undefined);showView('Security') }} help={openHelp}/>}
     {palette && <CommandPalette key={'palette '+data.workspaceKey} data={data} running={running} mode={palette} dark={theme.resolved==='dark'} actions={paletteActions} close={closePalette}/>}
     {help && <HelpWindow general={general} workspace={data.workspaceKey} place={help} go={setHelp} close={closeHelp} showTips={general.showTips ? undefined : ()=>void showTips(true)}/>}
     {capture>0 && <QuickCapture key={data.workspaceKey} workspace={data.workspaceKey} folder={data.workspaceDir} shortcut={data.settings.general.quickCaptureShortcut} asked={capture} close={closeCapture} onSaved={()=>void refresh()}

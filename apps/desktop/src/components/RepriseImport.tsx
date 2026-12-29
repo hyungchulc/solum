@@ -17,6 +17,7 @@ function Counts({ report, problems }: { report: RepriseMigrationReport; problems
   const counts = [
     ['Scanned', report.scanned], ['Imported', report.imported], ['Updated', report.updated ?? 0], ['Excluded', report.filteredByExcludeApps],
     ...(report.tooOld ? [['Too old', report.tooOld] as const] : []),
+    ...(report.secretsRemoved ? [['Keys and passwords removed', report.secretsRemoved] as const] : []),
     ...(report.pictures ? [['Pictures', report.pictures] as const] : []), ...(report.recordings ? [['Recordings', report.recordings] as const] : []),
     ['Added to memory', report.indexedInMemory],
   ] as const
