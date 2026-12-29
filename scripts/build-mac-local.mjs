@@ -133,7 +133,11 @@ export async function buildMacLocal({ argv = process.argv.slice(2), env = proces
     const tauriCmd = resolveTauriCommand({ localBin: existsSync(localBin) ? localBin : undefined, hasCargoTauri });
     verifyCli(tauriCmd, opts.tauriVersion, run, desktop);
     const archivePath = await selectedArchive(target, opts.nodeArchive);
-    if (!opts.skipBuild) run('pnpm', ['build'], { cwd: repoDir, stdio: 'inherit' });
+    // The website is not bundled by this command. Keep the initial build limited to
+    // the desktop and daemon graph; pnpm's workspace lock verification is unchanged.
+    if (!opts.skipBuild) run('pnpm', [
+      '--recursive', '--filter', '@solum/core', '--filter', '@solum/daemon', '--filter', '@solum/desktop', 'build',
+    ], { cwd: repoDir, stdio: 'inherit' });
     stagedDir = await mkdtemp(join(tauriDir, '.solum-local-stage-')); stagedId = await infoOf(stagedDir);
     const stageNode = join(repoDir, 'scripts', 'stage-node.mjs'), stageDaemon = join(repoDir, 'scripts', 'stage-daemon.mjs');
     run(process.execPath, [stageNode, target, archivePath, join(stagedDir, 'runtime')], { cwd: repoDir, stdio: 'inherit' });

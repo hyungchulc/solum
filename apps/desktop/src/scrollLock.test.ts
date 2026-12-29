@@ -46,6 +46,12 @@ describe('locked app shell scrolling', () => {
     expect(css).toMatch(/\.settings-pane\s*\{[^}]*overscroll-behavior:\s*none/)
   })
 
+  it('keeps a permanent gap below pinned Usage/Sent tabs and clearance after the last card', () => {
+    // Padding on the fixed header remains when the independently scrollable page reaches its end.
+    expect(css).toMatch(/\.usage-tabs\s*\{[^}]*flex-shrink:\s*0[^}]*padding:\s*0 4px 12px[^}]*background:\s*var\(--bg-canvas\)/)
+    expect(css).toMatch(/\.usage-page\s*\{[^}]*padding:\s*4px 4px 16px[^}]*scroll-padding-block:\s*8px 16px/)
+  })
+
   it('clips structural wrappers without turning them into scroll containers', () => {
     for(const selector of ['workspace-window','workspace-main','workspace-body']) expect(css).toMatch(new RegExp('\\.'+selector+'\\s*\\{[^}]*overflow:\\s*clip'))
   })

@@ -1,18 +1,23 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import type { Backups } from '../api'
 import { useApi } from '../workspace'
 import { useI18n } from '../i18n'
 import { isLongEnough, normalPassphrase, PASSPHRASE_LEAST } from '../../../../packages/core/src/backup/passphrase'
 
 /** Turns encryption of new backups on, off, or to another passphrase. That is in here only while its form is open. */
-export function BackupEncryption({found,busy,act}:{found:Backups;busy:string;act:(key:string,action:()=>Promise<string>)=>Promise<void>}) {
+type Props = {found:Backups;busy:string;act:(key:string,action:()=>Promise<string>)=>Promise<void>}
+export function BackupEncryption(props:Props) {
+  const {found} = props
+  // Reset the form immediately on a changed backup identity, without a mount-time passive close effect.
+  return <BackupEncryptionForm key={JSON.stringify([found.workspace,found.folder,found.encryption])} {...props}/>
+}
+
+function BackupEncryptionForm({found,busy,act}:Props) {
   const api = useApi(), {t} = useI18n()
   const [open,setOpen] = useState<'set'|'stop'>()
   const [first,setFirst] = useState(''), [again,setAgain] = useState('')
   const {encryption} = found
   const close = () => { setOpen(undefined); setFirst(''); setAgain('') }
-  // What a form asks about is what was there when it was opened.
-  useEffect(close,[found.folder,encryption])
   const differs = normalPassphrase(first)!==normalPassphrase(again)
   return <div className="space-y-2">
     <p>{encryption ? t('New backups are encrypted with your passphrase.') : t('New backups are not encrypted. Anyone who can open the folder can read them.')}</p>
