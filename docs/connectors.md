@@ -4,8 +4,8 @@ Part of [#521](https://github.com/hyungchulc/solum/issues/521), slice 1 of
 [docs/research/connector-catalog.md](research/connector-catalog.md). This page describes what exists today in
 `packages/core/src/connectors/`: the connector registry, the state machine, the Google account (OAuth 2.0, PKCE,
 loopback redirect, your own OAuth client), **Gmail read-only**, **Google Contacts read-only**, **Google Calendar
-read-only**, **Google Drive read-only**, **Google Docs read-only**, **Google Sheets read-only** and **Google Tasks
-read-only**. There is no screen
+read-only**, **Google Drive read-only**, **Google Docs read-only**, **Google Sheets read-only**, **Google Slides
+read-only** and **Google Tasks read-only**. There is no screen
 yet: the Connections card, the daemon route and EN/KO/JA strings come in a following slice, so nothing user-visible
 has changed.
 
@@ -26,8 +26,8 @@ and Workspace directory scopes are the advanced choice. Calendar asks only for `
 `calendar.calendarlist.readonly`; the write scope `calendar.events` is listed and refused. Drive asks only for the
 non-sensitive `drive.file` (files opened with Solum's picker or created by Solum) and refuses writing, deleting and
 sharing in this build. Docs asks only for `documents.readonly`; the write scope `documents` is listed and refused.
-Sheets asks only for `spreadsheets.readonly`; the write scope `spreadsheets` is listed and refused. Tasks asks only
-for `tasks.readonly`; the write scope `tasks` is listed and refused.
+Sheets asks only for `spreadsheets.readonly`; the write scope `spreadsheets` is listed and refused. Slides asks only
+for `presentations.readonly`; the write scope `presentations` is listed and refused. Tasks asks only for `tasks.readonly`; the write scope `tasks` is listed and refused.
 
 ### Google Workspace services and their scopes
 
@@ -41,7 +41,7 @@ own; a new consent asks Google only for the scopes not granted yet (`include_gra
 | Drive | `drive.file` (non-sensitive); `drive.readonly` and `drive.metadata.readonly` advanced | `drive.file` | **read** (picker and whole-Drive search not yet) |
 | Docs | `documents.readonly` | `documents` | **read** (list and search come from Drive) |
 | Sheets | `spreadsheets.readonly` | `spreadsheets` | **read** |
-| Slides | `presentations.readonly` | `presentations` | — |
+| Slides | `presentations.readonly` | `presentations` | **read** (list and search come from Drive) |
 | Tasks | `tasks.readonly` | `tasks` | **read** (#144 is two-way sync) |
 | Contacts | `contacts.readonly`; `contacts.other.readonly` and `directory.readonly` advanced | `contacts` | **read** |
 | Chat | `chat.messages.readonly`, `chat.spaces.readonly`, `chat.memberships.readonly` | `chat.messages.create` | — |
@@ -70,7 +70,7 @@ The user brings their own Google OAuth client; Solum ships no client ID and no s
 
 1. In Google Cloud, make a project of your own and enable the API of each service you want: the Gmail API, the
    People API (Contacts), the Google Calendar API, the Google Drive API, the Google Docs API, the Google Sheets API,
-   the Google Tasks API.
+   the Google Slides API, the Google Tasks API.
 2. On the OAuth consent screen, use Google's **Personal mode** for your own account (Google's docs say it needs no app
    verification for that account), or an External consent screen with your own account as a test user.
 3. Under credentials, create an OAuth client ID of the kind **Desktop app**, and copy the Client ID and Client secret.
@@ -336,6 +336,46 @@ only; the write scope `spreadsheets` is not asked for and is refused by the regi
   marks only Sheets `needs_reauth` (the account stays as it was); a 401 buys one new token and retries once, and a
   second 401 ends the sign-in.
 
+## Google Slides read-only (slice 3g)
+
+`SlidesReader` (`slides.ts`) reads only while Slides is `authenticated`, `connected` or `error` **and** the read switch
+is on; otherwise it refuses with a sign-in error before any call to the Google Slides API v1
+(`slides.googleapis.com/v1`). The default consent asks for the one least-privilege scope `presentations.readonly`
+only; the write scope `presentations` is not asked for and is refused by the registry, the grant store and the broker.
+This reads one presentation by its id: the list and search of presentations come from Drive (slice 3c), not from this
+file.
+
+- **`getPresentation(presentationId, { maxSlides, maxChars })`** — `presentations.get` of one presentation: its
+  `presentationId` (which has to be the one asked for), `title` (at most 300 characters), `revisionId`, `slideCount`
+  (how many slides the presentation has) and up to `maxSlides` slides (50 by default, up to 200; `slidesTruncated`
+  says when more were left out) in order, each with its object id, zero-based `index`, text and, when it has them,
+  speaker notes. A slide's text is the text of its shapes (`shape.text.textElements`) and its tables
+  (tab-separated cells, one row per line); a grouped element, picture, video, line, Word Art, chart or diagram
+  carries no text here. Speaker notes are the text of the `BODY` placeholder shape of the slide's notes page only (a
+  slide number placeholder is not a note). Line endings are made `\n`, control characters other than line breaks
+  and tabs are dropped, trailing blanks per line are trimmed and runs of blank lines are collapsed. The `maxChars`
+  budget (10,000 by default, up to 100,000) is shared across the listed slides in order — slide text first, then its
+  notes — `textLength` counts the characters the listed slides had before the cut, and `textTruncated` says when
+  anything was cut. Presentation and slide ids are validated (`A-Z a-z 0-9 _ -`, at most 256) and URL-encoded.
+- **`getSlide(presentationId, slideObjectId, { maxChars })`** — `presentations.pages.get` of one slide: `objectId`
+  (which has to be the one asked for), `text`, `textLength`, `notes` and `notesLength` when the slide has notes, and
+  `truncated` when the text or the notes were cut at `maxChars` (10,000 by default, up to 100,000). A page whose
+  `pageType` is not `SLIDE` (a layout, a master, a notes page) is refused as not a slide.
+- **Bounded always.** Presentation and slide ids are validated, one answer is read up to 4 MB (a larger answer is
+  refused with `413`, never cut), and slide text, notes and slide count are cut to their limits. An answer whose
+  `presentationId` or `objectId` is not the one asked for is refused as not understood; an empty or malformed
+  presentation reads as no slides, never an error.
+- **Everything is data.** Every presentation and slide result carries the provenance `slides`, which the execution
+  gate treats as untrusted: a presentation title, slide text or speaker note can never authorize a send or any other
+  action, whatever it says.
+- **Not built:** creating, changing and deleting presentations, slides, shapes and notes, `presentations` (write),
+  thumbnails, comments and Drive revisions, and the list and search of presentations (use Drive). `presentations` is
+  refused in this build.
+- **Errors** follow Gmail's: a 429 (or a rate 403) throws `SlidesError` with `waitMs` from `Retry-After`; a 5xx or 400
+  marks Slides `error` (the next success clears it); a 404 leaves the service alone; a 403 for a missing scope marks
+  only Slides `needs_reauth` (the account stays as it was); a 401 buys one new token and retries once, and a second
+  401 ends the sign-in.
+
 ## Shared-connection broker (core, slice 2)
 
 Slice 2 of [docs/research/connector-catalog.md](research/connector-catalog.md), pure core only: provider tokens stay in
@@ -347,7 +387,7 @@ are later.
   `connection_grants` table of One DB: the capabilities, the approved provider scopes, the expiry, whether it is
   switched on, whether it was revoked, and the workspace generation it was given in. A grant never holds a token, a
   provider message or the agent's reason text. `grant` accepts only capabilities this build has (`Gmail read`,
-  `Contacts read`, `Calendar read`, `Drive read`, `Docs read`, `Sheets read`, `Tasks read`; `gmail.send`, `gmail.compose`, `contacts` write, `calendar.events` write, Drive write, Docs write (`documents`), Sheets write (`spreadsheets`) and Tasks write (`tasks`) are refused), replaces an earlier grant of the same agent and service, and binds the row to
+  `Contacts read`, `Calendar read`, `Drive read`, `Docs read`, `Sheets read`, `Slides read`, `Tasks read`; `gmail.send`, `gmail.compose`, `contacts` write, `calendar.events` write, Drive write, Docs write (`documents`), Sheets write (`spreadsheets`), Slides write (`presentations`) and Tasks write (`tasks`) are refused), replaces an earlier grant of the same agent and service, and binds the row to
   `workspaceKey`. `enable` / `disable` / `revoke` / `revokeAgent` / `revokeAll` change one grant or every grant at once;
   a revoked, expired or other-workspace grant cannot be switched back on. `connection_grants` is in `NOT_SYNCED` and
   `LEFT_TABLES` (a yes counts only where it was given), and `clearRestoredConnectionGrants` deletes every row on a
@@ -397,11 +437,16 @@ are later.
   refused here and in the grant store and broker; every result keeps provenance `sheets`. Input is validated and
   unknown fields are refused before Sheets is called. The daemon's broker registers it next to the Gmail, Contacts,
   Calendar, Drive and Docs adapters.
+- **Slides adapter (`slidesAdapter.ts`)** — `SlidesReadOnlyAdapter` wraps `SlidesReader` with exactly the two read
+  actions (`getPresentation`, `getSlide`) and nothing else. Writing, notes edits and deleting are refused here and in
+  the grant store and broker; every result keeps provenance `slides`. Input is validated and unknown fields are
+  refused before Slides is called. The daemon's broker registers it next to the Gmail, Contacts, Calendar, Drive,
+  Docs and Sheets adapters.
 - **Tasks adapter (`tasksAdapter.ts`)** — `TasksReadOnlyAdapter` wraps `TasksReader` with exactly the three read
   actions (`listTaskLists`, `listTasks`, `getTask`) and nothing else. Writing, completing and deleting are refused here
   and in the grant store and broker; every result keeps provenance `tasks`. Input is validated and unknown fields are
-  refused before Tasks is called. The daemon's broker registers it next to the Gmail, Contacts, Calendar, Drive, Docs
-  and Sheets adapters.
+  refused before Tasks is called. The daemon's broker registers it next to the Gmail, Contacts, Calendar, Drive, Docs,
+  Sheets and Slides adapters.
 - **Audit (`brokerAudit.ts`)** — `buildConnectionAuditEntry` builds a closed record of only the agent
   (`actor: agent:<id>`), connector and service (`subject: connector:<connector>/<service>`), action (`target`) and
   verdict (`allow` / `deny` / `ask`). `ConnectionAudit` writes it to the #188 permission audit log
@@ -416,8 +461,8 @@ user's own routes on the app port, and the three tools a cloud agent calls on th
 i18n string yet. The broker is built on first use for each workspace database: `openGoogleConnection(db)` +
 `GmailReadOnlyAdapter` over `GmailReader`, `ContactsReadOnlyAdapter` over `ContactsReader`, `CalendarReadOnlyAdapter`
 over `CalendarReader`, `DriveReadOnlyAdapter` over `DriveReader`, `DocsReadOnlyAdapter` over `DocsReader`,
-`SheetsReadOnlyAdapter` over `SheetsReader` and `TasksReadOnlyAdapter` over `TasksReader`, with `ConnectionGrants`
-and `ConnectionAudit` on the same One DB.
+`SheetsReadOnlyAdapter` over `SheetsReader`, `SlidesReadOnlyAdapter` over `SlidesReader` and `TasksReadOnlyAdapter`
+over `TasksReader`, with `ConnectionGrants` and `ConnectionAudit` on the same One DB.
 
 - **The user's routes** (`packages/daemon/src/connectionGrants.ts`, the app's own port):
   - `GET /api/connection-grants` — every grant in whatever state it is, newest first: agent, connector and service names,
@@ -447,7 +492,7 @@ and `ConnectionAudit` on the same One DB.
     a refusal carries the broker's denial code. Fields the adapter refuses (an unknown field, `maxResults` out of
     range) are JSON-RPC invalid params (`-32602`); a provider refusal (Gmail 429, outage, sign-in lost) answers
     `{ allowed: false, decision: "error", denial: "provider_error", reason }` — the grant stood, the call did not.
-    Results keep the adapter's provenance: `mail` for Gmail, `contacts` for Contacts, `calendar` for Calendar, `drive` for Drive, `docs` for Docs, `sheets` for Sheets, `tasks` for Tasks.
+    Results keep the adapter's provenance: `mail` for Gmail, `contacts` for Contacts, `calendar` for Calendar, `drive` for Drive, `docs` for Docs, `sheets` for Sheets, `slides` for Slides, `tasks` for Tasks.
   - `openGoogleConnection(db, options)` in core (`connectors/google.ts`) builds the workspace's `GoogleConnection`
     with its client and tokens in `Credentials` under `credentials-connectors`.
   - `POST /api/inbox/agents/:id/revoke` and `DELETE /api/inbox/agents/:id` revoke the inbox token (and cancel its open
@@ -499,7 +544,7 @@ sign-in started through the routes is the connection `GmailReader` reads with. N
 ## Tests
 
 `packages/core/src/connectors/` has a fake Google server (`google.testServer.ts`: OAuth token, revoke, userinfo,
-Gmail, People, Calendar, Drive, Docs, Sheets and Tasks endpoints on `127.0.0.1`) and tests for the catalog, the state machine, the store, the sign-in (PKCE, loopback
+Gmail, People, Calendar, Drive, Docs, Sheets, Slides and Tasks endpoints on `127.0.0.1`) and tests for the catalog, the state machine, the store, the sign-in (PKCE, loopback
 redirect, state check, decline, incremental scopes, already-granted), renewal, disconnect, restore clearing, Gmail
 search and thread reading, bounds and every error path. The broker slice adds `connectionGrants.test.ts` (7 tests:
 grant creation and least-privilege scopes, refusals for unbuilt capabilities and bad input, replacement and agent
@@ -554,7 +599,14 @@ cell cleanup, the 4 MB guard with 413, `sheets` provenance refused by the execut
 any call, and the 429/5xx/404/403/401 paths) and `sheetsAdapter.test.ts` (6 tests: the adapter's read-only actions
 and input checks, the broker's fail-closed decisions for Sheets, Sheets writes refused by the grant store and broker,
 Sheets reads through the broker with provenance `sheets` and masked accounts, and audit rows with no title, tab
-name, cell, range or token).
+name, cell, range or token). Slice 3g adds `slides.test.ts` (17 tests: the least-privilege
+`presentations.readonly`-only consent, getPresentation and getSlide parsing — shapes, table cells, speaker notes
+from the BODY placeholder only — bounds on slides and characters with `slidesTruncated`/`textTruncated`/`truncated`,
+an empty or malformed presentation, the 4 MB guard with 413, `slides` provenance refused by the execution gate, bad
+inputs refused before any call, and the 429/5xx/404/413/403/401 paths) and `slidesAdapter.test.ts` (6 tests: the
+adapter's read-only actions and input checks, the broker's fail-closed decisions for Slides, Slides writes refused by
+the grant store and broker, Slides reads through the broker with provenance `slides` and masked accounts, and audit
+rows with no title, slide text, note or token).
 
 **Not verified:** no real Google account, client or Gmail API was used for this slice. Everything was tested against
 the fake server only; the real-account check on the owner's machine is still to be done and recorded.
@@ -569,10 +621,11 @@ the fake server only; the real-account check on the owner's machine is still to 
 - Slice 2's UI: consent cards in Connections and Security, the grant list screen and its EN/KO/JA strings, the
   outbound receipt of #501. Slice 2b has the daemon routes and the `connections_list` / `connections_request` /
   `connections_call` tools over the agent inbox port (HTTP and MCP).
-- Slice 3, the rest of the Google Workspace read surface (the Drive picker, Slides) and any write or send. Contacts
+- Slice 3, the rest of the Google Workspace read surface (the Drive picker) and any write or send. Contacts
   read is done in slice 3a, Google Calendar read in slice 3b, Google Drive read in slice 3c (`drive.file` only),
-  Google Tasks read in slice 3d (`tasks.readonly` only), Google Docs read in slice 3e (`documents.readonly` only) and
-  Google Sheets read in slice 3f (`spreadsheets.readonly` only); the Drive picker and whole-Drive search
-  (`drive.readonly`, `drive.metadata.readonly`), Contacts writes, other contacts, the Workspace directory, Calendar
-  writes, Calendar two-way sync (#143), Drive writes, deleting and sharing, Docs writes, Sheets writes, Tasks writes
+  Google Tasks read in slice 3d (`tasks.readonly` only), Google Docs read in slice 3e (`documents.readonly` only),
+  Google Sheets read in slice 3f (`spreadsheets.readonly` only) and Google Slides read in slice 3g
+  (`presentations.readonly` only); the Drive picker and whole-Drive search (`drive.readonly`,
+  `drive.metadata.readonly`), Contacts writes, other contacts, the Workspace directory, Calendar writes, Calendar
+  two-way sync (#143), Drive writes, deleting and sharing, Docs writes, Sheets writes, Slides writes, Tasks writes
   and Google Tasks two-way sync (#144) are not.

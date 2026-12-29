@@ -196,6 +196,7 @@ describe("connector accounts API (#521)", () => {
     expect(google.services.find((service: { serviceId: string }) => service.serviceId === "calendar")).toMatchObject({ state: "discovered", available: ["read"] });
     expect(google.services.find((service: { serviceId: string }) => service.serviceId === "drive")).toMatchObject({ state: "discovered", available: ["read"] });
     expect(google.services.find((service: { serviceId: string }) => service.serviceId === "sheets")).toMatchObject({ state: "discovered", available: ["read"] });
+    expect(google.services.find((service: { serviceId: string }) => service.serviceId === "slides")).toMatchObject({ state: "discovered", available: ["read"] });
     expect(google.services.find((service: { serviceId: string }) => service.serviceId === "tasks")).toMatchObject({ state: "discovered", available: ["read"] });
     expect(google.services.find((service: { serviceId: string }) => service.serviceId === "docs")).toMatchObject({ state: "discovered", available: ["read"] });
     const slack = connectors.find((connector: { id: string }) => connector.id === "slack");
@@ -251,7 +252,7 @@ describe("connector accounts API (#521)", () => {
     // A service, capability or body this build cannot connect is 400 and Google is never asked.
     const invalid: unknown[] = [
       {}, { serviceId: "" }, { serviceId: "keep" }, { serviceId: "gmail", capabilities: [] }, { serviceId: "gmail", capabilities: ["read", "write"] },
-      { serviceId: "gmail", capabilities: ["delete"] }, { serviceId: "gmail", capabilities: "read" }, { serviceId: "slides" },
+      { serviceId: "gmail", capabilities: ["delete"] }, { serviceId: "gmail", capabilities: "read" }, { serviceId: "chat" },
     ];
     for (const body of invalid) expect((await call("POST", "/api/connectors/google/connect", body)).status, JSON.stringify(body)).toBe(400);
     expect(fake.requests).toEqual([]);
@@ -322,7 +323,7 @@ describe("connector accounts API (#521)", () => {
     for (const body of [{}, { capability: "delete", enabled: true }, { capability: "read" }, { capability: "read", enabled: "yes" }, { capability: "write", enabled: true }]) {
       expect((await call("POST", "/api/connectors/google/services/gmail/capabilities", body)).status, JSON.stringify(body)).toBe(400);
     }
-    // Calendar, Drive, Docs and Tasks read are built now, so turning them on before they are connected is 409; Slides read is not built and is 400.
+    // Calendar, Drive, Docs, Sheets, Slides and Tasks read are built now, so turning them on before they are connected is 409; Chat read is not built and is 400.
     const calendarNotConnected = await call("POST", "/api/connectors/google/services/calendar/capabilities", { capability: "read", enabled: true });
     expect(calendarNotConnected.status).toBe(409);
     expect(calendarNotConnected.data.error).toContain("Connect Google Calendar first");
@@ -335,10 +336,13 @@ describe("connector accounts API (#521)", () => {
     const sheetsNotConnected = await call("POST", "/api/connectors/google/services/sheets/capabilities", { capability: "read", enabled: true });
     expect(sheetsNotConnected.status).toBe(409);
     expect(sheetsNotConnected.data.error).toContain("Connect Google Sheets first");
+    const slidesNotConnected = await call("POST", "/api/connectors/google/services/slides/capabilities", { capability: "read", enabled: true });
+    expect(slidesNotConnected.status).toBe(409);
+    expect(slidesNotConnected.data.error).toContain("Connect Google Slides first");
     const tasksNotConnected = await call("POST", "/api/connectors/google/services/tasks/capabilities", { capability: "read", enabled: true });
     expect(tasksNotConnected.status).toBe(409);
     expect(tasksNotConnected.data.error).toContain("Connect Google Tasks first");
-    expect((await call("POST", "/api/connectors/google/services/slides/capabilities", { capability: "read", enabled: true })).status).toBe(400);
+    expect((await call("POST", "/api/connectors/google/services/chat/capabilities", { capability: "read", enabled: true })).status).toBe(400);
 
     await ok("PUT", "/api/connectors/google/client", { clientId: CLIENT_ID, clientSecret: CLIENT_SECRET });
     const started = await ok("POST", "/api/connectors/google/connect", { serviceId: "gmail" });

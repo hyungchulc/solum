@@ -39,6 +39,7 @@ describe("evaluateExecutionGate", () => {
       drive: true,
       docs: true,
       sheets: true,
+      slides: true,
       tasks: true,
       message: true,
       notification: true,
