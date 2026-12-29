@@ -1,0 +1,222 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { OneDb } from "../db/oneDb.js";
+import { PermissionStore, OUTSIDE_CAPABILITIES, PERMISSION_CAPABILITIES, type PermissionRequest } from "./permissions.js";
+
+let dir: string, db: OneDb, store: PermissionStore;
+const now = { at: new Date("2026-12-29T06:00:00.000Z") };
+const clock = () => now.at;
+const server = { kind: "mcp_server", id: "notion" } as const;
+const skill = { kind: "skill", id: "summarize" } as const;
+
+const read = (target: string, subject: PermissionRequest["subject"] = server): PermissionRequest =>
+  ({ subject, capability: "read_files", target });
+const outside = (target: string, capability: PermissionRequest["capability"] = "send_messages"): PermissionRequest =>
+  ({ subject: server, capability, target });
+
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), "solum-permissions-"));
+  db = new OneDb({ workspaceDir: join(dir, "workspace") });
+  store = new PermissionStore(db, clock);
+});
+afterEach(() => { db.close(); rmSync(dir, { recursive: true, force: true }); });
+
+describe("permissions center", () => {
+  it("asks on first use with the exact capability and target, and writes nothing yet", () => {
+    const result = store.evaluate(read("/Users/amy/Documents/notes"));
+    expect(result.decision).toBe("ask");
+    expect(result.reason).toContain("mcp server notion");
+    expect(result.reason).toContain("read_files");
+    expect(result.reason).toContain("/Users/amy/Documents/notes");
+    expect(result.request).toEqual({ subject: server, capability: "read_files", target: "/Users/amy/Documents/notes" });
+    expect(store.list()).toEqual([]);
+    expect(store.listAudit()).toEqual([]);
+  });
+
+  it("allow once covers exactly one matching use and is spent, then it asks again", () => {
+    const request = read("/Users/amy/Documents/notes");
+    const grant = store.decide(request, "allow_once", { actor: "desktop_ui" });
+    expect(grant.mode).toBe("once");
+    expect(grant.scope).toBe("/Users/amy/Documents/notes");
+
+    const first = store.evaluate({ ...request, actor: "mcp_tool" });
+    expect(first.decision).toBe("allow");
+    expect(first.consumedOnce).toBe(true);
+    expect(first.grantId).toBe(grant.id);
+
+    const second = store.evaluate(request);
+    expect(second.decision).toBe("ask");
+    expect(store.get(grant.id)).toBeUndefined();
+
+    const audit = store.listAudit();
+    expect(audit.map((entry) => entry.event)).toEqual(["used", "granted"]);
+    expect(audit[1]).toMatchObject({ actor: "desktop_ui", mode: "once", decision: "allow" });
+    expect(audit[0]).toMatchObject({ actor: "mcp_tool", mode: "once", decision: "allow", target: "/Users/amy/Documents/notes" });
+  });
+
+  it("a standing allow covers the folder and its files, not a sibling with the same prefix", () => {
+    const folder = read("/Users/amy/Documents");
+    store.decide(folder, "always_allow", { actor: "desktop_ui" });
+    expect(store.evaluate(read("/Users/amy/Documents/notes/a.md")).decision).toBe("allow");
+    expect(store.evaluate(read("/Users/amy/Documents/a.md")).decision).toBe("allow");
+    expect(store.evaluate(read("/Users/amy/DocumentsBackup/a.md")).decision).toBe("ask");
+    expect(store.evaluate(read("/Users/amy/Desktop/a.md")).decision).toBe("ask");
+    // Backslashes and a drive letter are the same folder as the forward-slash form.
+    store.decide(read("C:\\Work\\Solum"), "always_allow");
+    expect(store.evaluate(read("c:/work/solum/src/a.ts")).decision).toBe("allow");
+    expect(store.evaluate(read("C:\\Work\\Other\\a.ts")).decision).toBe("ask");
+  });
+
+  it("a network wildcard covers subdomains only, and an exact host covers that host", () => {
+    const network = (target: string): PermissionRequest => ({ subject: server, capability: "network", target });
+    store.decide(network("*.example.com"), "always_allow");
+    expect(store.evaluate(network("API.example.com:443")).decision).toBe("allow");
+    expect(store.evaluate(network("a.b.example.com")).decision).toBe("allow");
+    expect(store.evaluate(network("example.com")).decision).toBe("ask");
+    expect(store.evaluate(network("example.com.evil.test")).decision).toBe("ask");
+
+    store.decide(network("https://docs.solum.app/page"), "always_allow");
+    expect(store.evaluate(network("docs.solum.app")).decision).toBe("allow");
+    expect(store.evaluate(network("docs.solum.app:443")).decision).toBe("allow");
+    expect(store.evaluate(network("other.solum.app")).decision).toBe("ask");
+  });
+
+  it("a standing deny wins over an allow and is recorded, and the model is told it was denied", () => {
+    store.decide(read("/Users/amy/Documents"), "always_allow");
+    store.decide(read("/Users/amy/Documents/private"), "deny");
+    const result = store.evaluate(read("/Users/amy/Documents/private/taxes.pdf"));
+    expect(result.decision).toBe("deny");
+    expect(result.reason).toMatch(/^Denied:/);
+    expect(result.reason).toContain("read_files");
+    expect(result.reason).toContain("/Users/amy/Documents/private/taxes.pdf");
+    expect(store.evaluate(read("/Users/amy/Documents/public/a.md")).decision).toBe("allow");
+    expect(store.listAudit().some((entry) => entry.event === "denied" && entry.decision === "deny")).toBe(true);
+  });
+
+  it("outside actions always ask, and only a standing rule for that exact action and target allows them", () => {
+    for (const capability of OUTSIDE_CAPABILITIES) {
+      expect(store.evaluate({ subject: server, capability, target: "email:amy@example.com" }).decision).toBe("ask");
+    }
+    // A standing rule for a different target does not cover this one, and a wildcard standing allow is refused.
+    store.decide(outside("email:amy@example.com"), "always_allow");
+    expect(store.evaluate(outside("email:amy@example.com")).decision).toBe("allow");
+    expect(store.evaluate(outside("email:amy@example.com", "outside_action")).decision).toBe("ask");
+    expect(store.evaluate(outside("email:bob@example.com")).decision).toBe("ask");
+    expect(() => store.decide(outside("email:bob@example.com"), "always_allow", { scope: "*" }))
+      .toThrow(/exact action and target/);
+    expect(() => store.decide(outside("email:bob@example.com"), "always_allow", { scope: "email:amy@example.com" }))
+      .toThrow(/exact action and target/);
+    // Allow once works for one outside action too.
+    store.decide(outside("email:bob@example.com"), "allow_once");
+    expect(store.evaluate(outside("email:bob@example.com")).decision).toBe("allow");
+    expect(store.evaluate(outside("email:bob@example.com")).decision).toBe("ask");
+  });
+
+  it("a deny with scope * blocks a whole capability, including outside actions", () => {
+    expect(store.decide(outside("delete:records:42", "outside_action"), "deny", { scope: "*" }).scope).toBe("*");
+    expect(store.evaluate(outside("delete:records:42", "outside_action")).decision).toBe("deny");
+    expect(store.evaluate(outside("post:blog:1", "outside_action")).decision).toBe("deny");
+    // Other capabilities and other subjects are unaffected.
+    expect(store.evaluate(outside("send:email:amy@example.com", "send_messages")).decision).toBe("ask");
+    expect(store.evaluate({ subject: skill, capability: "outside_action", target: "post:blog:1" }).decision).toBe("ask");
+  });
+
+  it("lists grants with when granted and last used, and Revoke makes the next request ask again", () => {
+    const allowed = store.decide(read("/Users/amy/Documents"), "always_allow", { actor: "desktop_ui" });
+    expect(allowed.createdAt).toBe(now.at.toISOString());
+    expect(allowed.lastUsedAt).toBeUndefined();
+    expect(allowed.useCount).toBe(0);
+
+    evaluateAt("2026-12-29T06:05:00.000Z", read("/Users/amy/Documents/a.md"));
+    evaluateAt("2026-12-29T06:06:00.000Z", read("/Users/amy/Documents/b.md"));
+    const [listed] = store.list();
+    expect(listed).toMatchObject({ id: allowed.id, mode: "always", lastUsedAt: "2026-12-29T06:06:00.000Z", useCount: 2 });
+
+    expect(store.revoke(allowed.id, "desktop_ui")).toBe(true);
+    expect(store.revoke(allowed.id)).toBe(false);
+    expect(store.list()).toEqual([]);
+    expect(store.evaluate(read("/Users/amy/Documents/a.md")).decision).toBe("ask");
+    expect(store.listAudit()[0]).toMatchObject({ event: "revoked", grantId: allowed.id, actor: "desktop_ui", decision: "deny" });
+  });
+
+  it("filters grants by subject and capability, and Reset all removes every subject's grants", () => {
+    store.decide(read("/Users/amy/Documents"), "always_allow");
+    store.decide(read("/tmp/other", skill), "always_allow");
+    store.decide({ subject: server, capability: "run_commands", target: "git status" }, "always_allow");
+    expect(store.list().length).toBe(3);
+    expect(store.list({ subject: server }).length).toBe(2);
+    expect(store.list({ subject: skill, capability: "read_files" }).length).toBe(1);
+    expect(store.list({ capability: "run_commands" }).map((grant) => grant.scope)).toEqual(["git status"]);
+
+    expect(store.resetAll("desktop_ui")).toBe(3);
+    expect(store.list()).toEqual([]);
+    expect(store.evaluate(read("/Users/amy/Documents")).decision).toBe("ask");
+    expect(store.listAudit()[0]).toMatchObject({ event: "reset", actor: "desktop_ui" });
+    expect(store.listAudit()[0]!.reason).toContain("3 grants removed");
+  });
+
+  it("keeps grants and the audit log across a restart, newest audit first", () => {
+    store.decide(read("/Users/amy/Documents"), "always_allow");
+    store.evaluate(read("/Users/amy/Documents/a.md"));
+    db.close();
+    db = new OneDb({ workspaceDir: join(dir, "workspace") });
+    const reopened = new PermissionStore(db, clock);
+    expect(reopened.list().length).toBe(1);
+    expect(reopened.evaluate(read("/Users/amy/Documents/b.md")).decision).toBe("allow");
+    const events = reopened.listAudit(1);
+    expect(events.length).toBe(1);
+    expect(events[0]!.event).toBe("used");
+    expect(reopened.listAudit().map((entry) => entry.event)).toEqual(["used", "used", "granted"]);
+  });
+
+  it("run_commands matches the exact command and asks for anything else", () => {
+    store.decide({ subject: server, capability: "run_commands", target: "git status" }, "always_allow");
+    expect(store.evaluate({ subject: server, capability: "run_commands", target: "git status" }).decision).toBe("allow");
+    expect(store.evaluate({ subject: server, capability: "run_commands", target: "git status --short" }).decision).toBe("ask");
+    expect(store.evaluate({ subject: server, capability: "run_commands", target: "rm -rf /" }).decision).toBe("ask");
+  });
+
+  it("a separate store on a new workspace starts empty and never leaks into another workspace", () => {
+    store.decide(read("/Users/amy/Documents"), "always_allow");
+    const otherDir = mkdtempSync(join(tmpdir(), "solum-permissions-other-"));
+    try {
+      const otherDb = new OneDb({ workspaceDir: join(otherDir, "workspace") });
+      const other = new PermissionStore(otherDb, clock);
+      expect(other.list()).toEqual([]);
+      expect(other.evaluate(read("/Users/amy/Documents")).decision).toBe("ask");
+      otherDb.close();
+    } finally {
+      rmSync(otherDir, { recursive: true, force: true });
+    }
+  });
+
+  it("rejects malformed requests, scopes and answers", () => {
+    expect(() => store.evaluate({ subject: { kind: "friend" as never, id: "x" }, capability: "read_files", target: "/a" }))
+      .toThrow(/subject must be one of/);
+    expect(() => store.evaluate({ subject: { kind: "agent", id: "  " }, capability: "read_files", target: "/a" }))
+      .toThrow(/subject id/);
+    expect(() => store.evaluate({ subject: server, capability: "delete_all" as never, target: "/a" }))
+      .toThrow(/capability must be one of/);
+    expect(() => store.evaluate(read("*"))).toThrow(/exact folder, host, command or action/);
+    expect(() => store.evaluate(read("x".repeat(1001)))).toThrow(/at most 1000/);
+    expect(() => store.decide(read("/Users/amy/Documents"), "sometimes" as never)).toThrow(/allow_once, always_allow or deny/);
+    // A standing scope has to cover the request it answers, and an allow scope cannot end in a bare wildcard.
+    expect(() => store.decide(read("/Users/amy/Documents/a.md"), "always_allow", { scope: "/Users/amy/Desktop" }))
+      .toThrow(/scope must cover/);
+    expect(() => store.decide(read("/Users/amy/Documents/a.md"), "always_allow", { scope: "/Users/*" }))
+      .toThrow(/wildcard/);
+    expect(() => store.evaluate({ subject: server, capability: "network", target: "not a host" }))
+      .toThrow(/host name/);
+    expect(() => store.evaluate({ subject: server, capability: "run_commands", target: "ls" })).not.toThrow();
+    expect(PERMISSION_CAPABILITIES).toContain("outside_action");
+  });
+});
+
+function evaluateAt(at: string, request: PermissionRequest) {
+  now.at = new Date(at);
+  const result = store.evaluate(request);
+  now.at = new Date("2026-12-29T06:00:00.000Z");
+  return result;
+}
