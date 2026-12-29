@@ -1,4 +1,4 @@
-import { mkdtemp, readdir, readFile, rm, stat, utimes, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, stat, utimes, writeFile } from "node:fs/promises";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
@@ -338,6 +338,25 @@ describe("iMessage", () => {
     await check();
     expect(mac.sent.map(({ message }) => message)).toEqual(["I could not answer this. Solum says why under Connections."]);
     expect((await channel()).problem).toContain("A message got no answer.");
+  });
+
+  it("says in the chat when the memory fails, and does not leave the message without a word", async () => {
+    const dirPath = path.join(workspaceDir, "plugin");
+    await mkdir(dirPath);
+    await writeFile(path.join(dirPath, "solum-memory.json"), JSON.stringify({ id: "far", name: "Far", main: "far.mjs" }));
+    await writeFile(path.join(dirPath, "far.mjs"), `export default () => ({ list: async () => [], read: async () => null, write: async () => {}, remove: async () => {}, search: async () => { throw new Error("Far is not reachable"); } });`);
+    const added = await fetch(`http://127.0.0.1:${ctx.port}/api/memory/plugins`, { method: "POST", headers: { "Content-Type": "application/json", "X-Solum-Request": "1" }, body: JSON.stringify({ dirPath }) });
+    expect(added.status).toBe(200);
+    expect((await call("POST", "/api/memory/switch", { kind: "custom:far" })).status).toBe(200);
+    await connect();
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    mac.write("오늘 뭐 있어?");
+    await check();
+    await check();
+    expect(mac.sent.map(({ message }) => message)).toEqual(["답하지 못했어요. 이유는 Solum의 연결 화면에 있어요."]);
+    expect((await channel()).problem).toBe("Solum could not make an answer. Its log says more.");
+    expect(log.mock.calls.flat().map(String).join()).toContain("Far is not reachable");
+    log.mockRestore();
   });
 
   it("answers nothing that was written while it was off or after it was disconnected", async () => {

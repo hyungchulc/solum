@@ -316,6 +316,7 @@ const restrictiveLegacyValue: Record<string, unknown> = {
   "connections.mcpServerEnabled": false, "connections.mcpHttpEnabled": false,
   "connections.tailscaleBridgeEnabled": false, "scheduler.enabled": false,
   "memory.autoIndexCaptures": false, "general.launchAtLogin": false,
+  "privacy.homeLocalOnly": true, "privacy.homeWebSearch": false,
   "privacy.keepSentText": false, "privacy.skipSecureFields": true,
   "privacy.scrubCaptures": true, "privacy.flagSuspiciousDirectives": true,
   "privacy.gateStrictness": "strict", "models.routingMode": "manual",
@@ -673,6 +674,9 @@ export class OneDb {
     migrateLegacySettingsTable(this.sqlite);
     this.sqlite.exec(SCHEMA + TRASH_SCHEMA + LINKS_SCHEMA + TIMELINE_SCHEMA + RECORDINGS_SCHEMA + SCRUB_STATE_SCHEMA);
     addColumn(this, "dashboards", "drawn_by_solum", "INTEGER");
+    // What the import wrote, to tell later what the user has changed. And for a deleted record, where it came from.
+    addColumn(this, "imported_notes", "written", "TEXT");
+    addColumn(this, "trash", "imported", "TEXT");
     // A row written before the pending flag existed only stayed behind while a scrub was needed.
     addColumn(this, "scrub_state", "pending", "INTEGER NOT NULL DEFAULT 1");
     // A scrub that could not finish last time (the database was busy, or the process stopped) is tried again now.
@@ -923,13 +927,15 @@ export class OneDb {
   updateRecord(id: string, patch: UpdateRecordInput, actor?: string): OneDbRecord | null {
     const set = columnsOf(patch);
     if (actor === undefined) this.write(id, set);
-    else {
-      this.transaction(() => {
-        noteEdit(this.sqlite, id, actor, set);
-        this.write(id, set);
-      });
-    }
+    else this.transaction(() => this.editRecord(id, patch, actor));
     return this.getRecord(id);
+  }
+
+  /** The same for a caller that holds the transaction. */
+  editRecord(id: string, patch: UpdateRecordInput, actor: string): void {
+    const set = columnsOf(patch);
+    noteEdit(this.sqlite, id, actor, set);
+    this.write(id, set);
   }
 
   /** A bookmark keeps a capture from being removed when it gets old. Returns null when there is no such record. */
@@ -1003,7 +1009,7 @@ export class OneDb {
     return meta;
   }
 
-  /** Puts a file into the workspace. Until `listFile`, nothing knows of it. */
+  /** Puts a file into the workspace. `listFile` has to follow before anything else happens, or it is removed with the deleted files. */
   storeFile(input: Omit<AddAttachmentInput, "recordId">): AttachmentMeta {
     const id = randomUUID();
     const name = baseName(input.name) || "file";
@@ -1021,6 +1027,8 @@ export class OneDb {
 
     const absolutePath = join(this.workspaceDir, meta.relativePath);
     mkdirSync(dirname(absolutePath), { recursive: true });
+    // Until it is listed, it counts as one to be removed. So nothing stays when Solum stops in between.
+    this.sqlite.prepare("INSERT OR IGNORE INTO deleted_files VALUES (?)").run(meta.relativePath);
     try {
       writeFileSync(absolutePath, input.bytes, { flag: "wx", mode: 0o600 });
     } catch (error) {
@@ -1033,6 +1041,7 @@ export class OneDb {
   /** For a file that did not get listed. */
   dropFile({ relativePath }: AttachmentMeta): void {
     rmSync(join(this.workspaceDir, relativePath), { force: true });
+    this.sqlite.prepare("DELETE FROM deleted_files WHERE relative_path = ?").run(relativePath);
   }
 
   /** Makes a stored file an attachment. The caller holds the transaction. */
@@ -1043,6 +1052,7 @@ export class OneDb {
          VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(id, recordId ?? null, name, mimeType, sizeBytes, relativePath, kind, uploadedAt);
+    this.sqlite.prepare("DELETE FROM deleted_files WHERE relative_path = ?").run(relativePath);
     if (recordId !== undefined) this.sqlite.prepare("UPDATE records SET updated_at = ? WHERE id = ?").run(uploadedAt, recordId);
   }
 
@@ -1307,14 +1317,16 @@ export class OneDb {
 
   /** Takes the write lock first, so what `work` reads cannot change under it in another process. */
   transaction<T>(work: () => T): T {
-    this.sqlite.exec("BEGIN IMMEDIATE");
+    // One inside another is a part of it: it can fail alone, and nothing of it stays when the outer one fails.
+    const inner = this.transactionDepth > 0;
+    this.sqlite.exec(inner ? "SAVEPOINT inner" : "BEGIN IMMEDIATE");
     this.transactionDepth++;
     try {
       const result = work();
-      this.sqlite.exec("COMMIT");
+      this.sqlite.exec(inner ? "RELEASE inner" : "COMMIT");
       return result;
     } catch (error) {
-      this.sqlite.exec("ROLLBACK");
+      this.sqlite.exec(inner ? "ROLLBACK TO inner; RELEASE inner" : "ROLLBACK");
       throw error;
     } finally {
       this.transactionDepth--;
