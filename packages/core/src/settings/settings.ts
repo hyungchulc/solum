@@ -16,7 +16,7 @@ export const DEFAULT_SOLUM_SETTINGS: SolumSettings = {
     answerShortcut: "CommandOrControl+Shift+A", answerPauseMs: 2500, language: "system", noticePopups: true, showTips: true,
   },
   appearance: {
-    theme: "system", accent: "blue", density: "comfortable", sidebarDefaultOpen: true, inspectorDefaultOpen: true, reducedMotion: false, highContrast: false,
+    theme: "system", accent: "blue", density: "comfortable", sidebarDefaultOpen: true, inspectorDefaultOpen: true, reducedMotion: false, highContrast: false, textSize: "default",
     captionSize: 28, captionColor: "white", captionBackdrop: 75, captionLines: 2, captionX: 50, captionY: 90, captionSpoken: "", captionTarget: "",
   },
   models: {
@@ -66,6 +66,7 @@ const CHOICES: Record<string, readonly string[]> = {
   "appearance.theme": ["light", "dark", "system"],
   "appearance.accent": ["blue", "purple", "pink", "orange", "green", "graphite"],
   "appearance.density": ["compact", "comfortable", "spacious"],
+  "appearance.textSize": ["default", "large", "larger"],
   "appearance.captionColor": ["white", "yellow", "black"],
   "appearance.captionSpoken": ["", ...CAPTION_LANGUAGES],
   "appearance.captionTarget": ["", ...CAPTION_LANGUAGES],

@@ -11,7 +11,7 @@ From a clean checkout, after installing the locked dependencies:
 ```sh
 pnpm --filter @solum/daemon... build
 node scripts/stage-daemon.mjs /absolute/path/to/new-daemon-resource
-node --test scripts/stage-daemon.test.mjs scripts/daemon-ownership.test.mjs
+node --test scripts/stage-daemon.test.mjs scripts/daemon-ownership.test.mjs scripts/managed-daemon-ready.test.mjs
 ```
 
 The output directory's parent must already exist. The output itself must not
@@ -53,6 +53,102 @@ shutdown drains work and closes the database, then explicitly terminates the
 process so a plugin timer or watcher cannot outlive the OS-released lock. The process tests use only
 disposable workspaces and verify port refusal, concurrent starts, aliases,
 crash recovery, pending restore preservation, and shutdown with a live plugin timer.
+
+## Pinned Node runtime for macOS
+
+Do not copy Node from Homebrew or depend on the user's PATH: those executables
+may refer to other files in a developer's installation. The staging tool takes
+a locally supplied, official Node.js 24 LTS archive for `darwin-arm64` or
+`darwin-x64`, pinned to Node **v24.24.0** (the December 2026 security release).
+It checks the exact archive size and SHA-256 before unpacking only the
+`bin/node` executable and `LICENSE` into a new resource directory. It also
+writes `runtime.json` with the pinned release, target, source URL and archive
+digest. The resource does not contain npm, a package manager, a shell script,
+or a path to the build machine. There is no download at app startup.
+
+The version and digests in `scripts/stage-node.mjs` were taken from the
+[official release](https://nodejs.org/en/blog/release/v24.24.0) and
+[signed checksum file](https://nodejs.org/dist/v24.24.0/SHASUMS256.txt).
+Maintainers should independently verify the release signature before changing a
+pin: use an isolated GPG home, get the release public key from the official
+[Node.js release keys repository](https://github.com/nodejs/release-keys),
+check its full fingerprint, then verify the detached signature
+`SHASUMS256.txt.sig` against `SHASUMS256.txt`. For this version the expected
+signer is `5BE8A3F6C8A5C01D106C0AD820B1A390B168D356`. Review the new signed
+hashes and sizes for both targets, update the pins together, and repeat the
+native smoke tests. Do not accept an unpinned archive or quietly fall back to a
+system Node. No release key, archive or executable needs to be committed.
+
+For example, on a macOS build host, using the archive from
+`https://nodejs.org/dist/v24.24.0/`:
+
+```sh
+node scripts/stage-node.mjs darwin-arm64 \
+  /absolute/path/to/node-v24.24.0-darwin-arm64.tar.gz \
+  /absolute/path/to/new-node-resource
+# For Intel, use darwin-x64 and the corresponding signed archive.
+node --test scripts/stage-node.test.mjs
+```
+
+All output paths must be new. The input must be a regular file, not a symlink,
+and its bytes must match the pinned archive. Extraction uses the host's
+`/usr/bin/tar` and fixed member names, not arbitrary archive paths. The
+script reads a bounded archive snapshot (at most 128 MiB), hashes that same
+snapshot, and never extracts unverified bytes. It is a build-host tool, not a
+sandbox against somebody who can concurrently replace build directories.
+
+After building the Solum sources, run the existing relocation and process
+tests using the staged runtime itself (choose the host's architecture). Move
+the staged runtime directory first to test that it is relocatable:
+
+```sh
+pnpm --filter @solum/daemon... build
+NODE=/absolute/path/to/relocated-node-resource/bin/node
+env -i HOME=/absolute/path/to/disposable-home PATH= "$NODE" --version
+env -i HOME=/absolute/path/to/disposable-home PATH= "$NODE" --test \
+  scripts/stage-node.test.mjs scripts/stage-daemon.test.mjs scripts/daemon-ownership.test.mjs
+```
+
+Keep the Node license alongside the runtime when constructing the native
+bundle. Inspect its architecture and dynamic libraries on each target; a
+staged x64 file inspected on an arm64 Mac is not an Intel runtime test.
+
+This is **not** a self-contained macOS app or distribution build. The tools
+stage daemon and Node resources separately. They do not add a Tauri resource
+mapping, start/stop a sidecar in the window, change the fixed daemon endpoint,
+or sign/notarize anything. A future native launcher must use the correct
+verified resource directory, manage only its own daemon, fail safely if a port
+or workspace is occupied, and handle graceful shutdown. Issue #20 remains
+open through native integration, actual install, and signed/notarized build
+verification.
+
+A native launcher can opt into an attributed startup receipt by setting
+`SOLUM_MANAGED_LAUNCH=1` on its own child process with stdin and stdout both
+redirected to pipes. Generate 32 fresh random bytes for each launch, send their
+64-character lowercase hex representation plus LF through stdin, then close
+the pipe's write end. The daemon requires this exact frame and EOF within
+five seconds before binding a listener or opening a workspace. It never
+echoes the raw challenge. Ordinary CLI launches (without this variable) do
+not read stdin.
+
+After the listener, exclusive workspace lease, context, HTTP routes,
+scheduler and channel runtime are ready, the daemon writes one line to
+stdout beginning with `SOLUM_MANAGED_READY `, followed by a JSON object:
+
+```json
+{"version":1,"digest":"<SHA-256 of the 64 ASCII hex characters, not LF>","pid":123,"port":47821}
+```
+
+The launcher must drain stdout, match the exact version/digest/PID/port
+against its own fresh challenge and process handle, and enforce a bounded
+startup wait. It must not claim a daemon based on a log message or a
+successful `/health` response alone. Failed launch, missing receipt, exited
+child or inconsistent metadata is not readiness; terminate only the child
+the launcher owns. This receipt attributes startup to that process, not
+to another listener. It is not a credential for HTTP/MCP requests, does
+not authenticate those requests, and does not supervise the child if the
+launcher later exits. The native lifecycle and authentication decisions
+remain separate work.
 
 This is **not** a self-contained macOS app or distribution build. It does not
 bundle Node itself, add a Tauri resource mapping, start/stop a sidecar in the

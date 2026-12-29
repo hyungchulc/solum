@@ -55,6 +55,8 @@ This tries your store with an empty temporary folder as `dataDir` and lists what
 
 ## Use it
 
+Adding or reloading a plugin runs its code. Send the `X-Solum-Request: 1` header with those POST requests; Solum refuses them otherwise. This local request guard is not a password.
+
 | Request | What it does |
 |---|---|
 | `POST /api/memory/plugins` with `{ "dirPath": "/path/to/your/plugin" }` | Adds it. Send it again after you change the main file, and restart agents that are connected. With `"reload": "custom:your-id"` it only loads that plugin again, and refuses if it now comes from another folder |
