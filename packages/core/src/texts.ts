@@ -474,6 +474,9 @@ export const ERROR_TEXTS = [
   "The server does not offer prompts.",
   "The server does not support protocol version {version}.",
   "The server needs something that Solum cannot give.",
+  "The server spoke MCP {version} before and does not any more. Look at it again under Connections.",
+  "The server did not take the call, because it wants something else for this tool by now. Look at it again under Connections.",
+  "The server knows neither way to begin that Solum speaks: MCP {version} or the older handshake.",
   "The server wants a part of this input in a header too, and that part has a saved secret in it. So Solum did not send it.",
   "Enter the address of BlueBubbles Server, such as http://127.0.0.1:1234.",
   "Use an address on this computer, or one that starts with https.",
@@ -838,6 +841,8 @@ export const ERROR_TEXTS = [
   "Stale request: an export of everything is running already.",
   "Stale request: this export has ended, and another one may be running.",
   "Stale list: something is in another place since you looked. Look at the list again.",
+  "Stale list: what Solum has added to other programs, or a file of theirs, has changed since you looked. So nothing was taken out now. Look at the list again.",
+  "There is nothing here that Solum can take out.",
   "This is not Solum's to remove, or nothing is there.",
   // Sync between the user's own devices. See sync/folderSync.ts.
   "The sync folder must be a whole path to a folder that is there.",

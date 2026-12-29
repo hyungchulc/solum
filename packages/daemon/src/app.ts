@@ -6,7 +6,7 @@ import path from "node:path";
 import { pipeline } from "node:stream/promises";
 import {
   Extensions, EXTENSION_TARGETS, OFFICIAL_PLACES, ServerSources, SourceError, type CliPlace,
-  GITHUB, SKILL_FOLDERS, Skills, SkillSources,
+  AddedEntries, GITHUB, SKILL_FOLDERS, Skills, SkillSources,
   applyRestore, assertNoExchange, cancelRestore, clearBackupLeftovers, CONNECTED_DIRS_KEY, createBackup, encryptBackups, encryptionId, listBackups, PLUGIN_DIRS_KEY, clearStaging, prepareRestore, restoreStatus, stopEncryptingBackups, verifyBackup,
   FOREST_CHOICES, superseded, AgentInbox, checkTunnels, INBOX_KINDS, publicAddress, deviceAddress, Devices, ForestAgent, ForestError, ForestPasses, McpError, McpServers, MCP_TOOL_MODES, ToolRun, type AssistantReply, type ToolStep, answerChat, answerChatFromWeb, answerFromRecords, CAPTION_LIMITS, CONTEXT_LINES, assertExecutionAllowed, AUTO_MODEL, budgetStatus, defaultModelOf, EFFORTS, quotaOrder, type Effort, CaptureStorage, ChannelError, ChannelRuntime, checkMcpServer,
   ChatQueue, checkSignIn, refreshQuotaStatus, chosenNow, Conversations, detectOnboardingConnections, LiveBoard, homePolicy, requireHomePolicy, type HomePolicy,
@@ -69,6 +69,8 @@ export interface SolumContext {
   dataExport: DataExport;
   /** Where this Solum has something, on this computer. */
   places(): Promise<PlaceList>;
+  /** What Solum has put into the settings of other programs. */
+  added: AddedEntries;
   channels: ChannelRuntime;
   /** One for all requests, because it knows which sign-in waits. Close it before the database. */
   mcpServers: McpServers;
@@ -271,9 +273,9 @@ export async function createSolumContext(
     const cliPlace = options.cliPlace ?? (process.env.VITEST ? { home: workspaceDir, env: {} } : { home: os.homedir(), env: process.env });
     const extensions = new Extensions(db, cliPlace, () => ctx.mcpServers);
     const skillSources = new SkillSources(cliPlace.home, { api: process.env.SOLUM_GITHUB_API || GITHUB.api, raw: process.env.SOLUM_GITHUB_RAW || GITHUB.raw });
-    const inbox = new AgentInbox(db), devices = new Devices(db);
+    const inbox = new AgentInbox(db), skills = new Skills(db, cliPlace, skillSources, () => extensions.choices()), devices = new Devices(db);
     const ctx: SolumContext = {
-      extensions, skills: new Skills(db, cliPlace, skillSources, () => extensions.choices()),
+      extensions, skills, added: new AddedEntries(extensions, skills),
       serverSources: new ServerSources({ registry: process.env.SOLUM_MCP_REGISTRY || OFFICIAL_PLACES.registry, npm: process.env.SOLUM_NPM_REGISTRY || OFFICIAL_PLACES.npm }),
       appPlugins: new AppPlugins(db),
       workspaceDir, workspaceKey: workspaceKey(db), db, memoryHub, vectors, scheduler, repriseCapture, repriseImport: new RepriseImport(db), dataExport: new DataExport(db), modelDownloads: new ModelDownloads(db), channels, mcpServers: new McpServers(db), mcpListeners: new McpListeners({ db, memoryHub, followSettings }), sync: new FolderSync(db, { rules: () => exclusionRules(db) }), toolRuns: new Map(), chatQueue: new ChatQueue(db, (queued, options) => sendQueued(chatPartsOf(ctx), queued, options)), live: new LiveBoard(), liveCalls: new Map(), forest, devices, deviceServer: new DeviceServer(devices, () => ctx.port), inbox, inboxServer: new InboxServer(inbox, () => ctx.port, () => getSettings(db).connections.mcpServerEnabled), port, mcpEndpointUrl: endpointUrl(port), workspaceFilesystem, databaseIntegrity: integrity, databaseRecovery: storedRecovery, followSettings,
@@ -375,7 +377,7 @@ function recoveryOnlyContext(workspaceDir: string, port: number, databaseIntegri
     places: async () => { throw new Error("Solum is waiting for your recovery choice; places is not available."); },
     live: new LiveBoard(), liveCalls: new Map(),
     chatQueue,
-    skills: unavailable("skills") as Skills,
+    skills: unavailable("skills") as Skills, added: unavailable("added") as AddedEntries,
     workspaceFilesystem: checkWorkspaceFilesystem(workspaceDir),
     port, mcpEndpointUrl: endpointUrl(port), databaseIntegrity, databaseRecovery, followSettings: async () => {}, recoveryOnly: true,
   };
@@ -1826,6 +1828,12 @@ async function releaseExtension({ ctx, params }: RouteCall) {
   return { state: await ctx.extensions.state() };
 }
 
+/** Everything that Solum has put into the settings of other programs, as the user has seen it in one list. */
+async function takeOutAdded({ ctx, body }: RouteCall) {
+  requireWorkspace(ctx, body);
+  return { taken: await ctx.added.takeOut(reqString(body, "digest"), (going) => authorizeUserAction(ctx, "settings_change", `take out what Solum has added to other programs: ${going.map(({ kind, name, file }) => `${kind} ${name} (${file})`).join(", ")}`)) };
+}
+
 /** Writes into folders of other programs, so only the user can do it and it is audited. */
 async function carryOutSkill({ ctx, body }: RouteCall) {
   authorizeUserAction(ctx, "settings_change", await wordsForSkill(ctx, skillRequestOf(body)));
@@ -2198,8 +2206,9 @@ const ROUTES: Route[] = [
   route("GET", "/api/export", ({ ctx }) => ({ export: ctx.dataExport.current() })),
   route("POST", "/api/export", ({ ctx, body }) => startExport(ctx, body)),
   route("DELETE", "/api/export/:id", async ({ ctx, params }) => ({ export: await ctx.dataExport.stop(params[0]!) })),
-  // Only looks, and says what the user can do. Nothing here removes anything.
-  route("GET", "/api/removal", async ({ ctx }) => ({ ...await ctx.places(), mcp: ctx.mcpEndpointUrl })),
+  // Only looks, and says what the user can do. Nothing of Solum's own is removed here.
+  route("GET", "/api/removal", async ({ ctx }) => ({ ...await ctx.places(), mcp: ctx.mcpEndpointUrl, added: await ctx.added.list() })),
+  route("POST", "/api/removal/added", startsPrograms(takeOutAdded)),
   route("POST", "/api/removal/plan", async ({ ctx, body }) => {
     requireWorkspace(ctx, body);
     const ids = optStrings(body, "ids");

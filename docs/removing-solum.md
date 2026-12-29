@@ -1,10 +1,23 @@
 # Removing Solum
 
-Settings, Advanced, Prepare to remove Solum. It shows every place on this computer where this Solum has stored something, and makes a plan for the ones that you choose. **Solum deletes nothing.** solumd runs in the workspace that would go, and a wrong path here would take data that nobody can bring back. So you move things to the trash of the system yourself, after you have quit Solum.
+Settings, Advanced, Prepare to remove Solum. It shows every place on this computer where this Solum has stored something, and makes a plan for the ones that you choose. **Solum deletes none of its own data.** solumd runs in the workspace that would go, and a wrong path here would take data that nobody can bring back. So you move things to the trash of the system yourself, after you have quit Solum.
 
 1. Take your data with you: [export everything](notes-import-export.md#everything), or make a [backup](backups.md).
 2. Press "Look for everything". Only what is really there is listed, with its path and size.
-3. Choose, and press "Show the plan". Copy it, because you need it when Solum is closed. When something is in another place by then, there is no plan, and you look again.
+3. Take out [what Solum has added to other programs](#what-solum-has-added-to-other-programs), as long as Solum is still there.
+4. Choose, and press "Show the plan". Copy it, because you need it when Solum is closed. When something is in another place by then, there is no plan, and you look again.
+
+## What Solum has added to other programs
+
+[Extensions](security.md#extensions-settings-files-of-other-programs) that you installed stand in the settings of Claude Code, Codex, Cursor, Grok, Gemini CLI, Antigravity and OpenCode, and skills in their folders. The first list names each one with its program and its file. "Take all of these out" takes out exactly these, and nothing else:
+
+- The yes is for the list on the screen. When you, another window or another program has changed one of the entries or files since, nothing is taken out, and you see the list as it is now.
+- An entry that was changed after Solum wrote it is yours, and stays. So does one in a file that Solum cannot read, that is gone, or that is behind another link than before. For Claude Code its own command makes the change, so without that command its entries stay too. Each is listed with the reason.
+- The rest of a file stays as it is, with its comments. Where Solum had to make the list of servers first, an empty one stays. Claude Code writes its file in its own way.
+- Each one is a try of its own. When one fails, the app says which and why, and the next press goes on with what is left.
+- A copy of each settings file from before is in `config-copies` in the workspace. When you remove the workspace, it goes too.
+
+Solum keeps its own list of extensions, and what the chat of Solum uses. Do this before you remove the workspace, because only the workspace knows which entries are Solum's.
 
 ## What is listed
 
@@ -24,7 +37,7 @@ What you connected wins over everything else here. A place that has a memory fol
 
 The plan has a command only for what holds no work of yours and is Solum's beyond doubt. It moves things to the trash (`mv` on a Mac, `gio trash` on Linux, the recycle bin on Windows), and Solum never runs it.
 
-Beyond that, Solum adds no login item. It changes the configuration of another program only when the user adds or removes an extension there, and those files are listed as the user's own, with its entries in them, which Connections takes out. The shortcut for [quick capture](native-quick-capture.md) in every app is off until you turn it on, and the system has it only while Solum runs. `packages/core/src/removal/places.test.ts` checks the code for this. Another test lets a real solumd work on a computer of its own and compares every file that it made with the list. A change that writes somewhere else has to add that place.
+Beyond that, Solum adds no login item. It changes the configuration of another program only when the user adds or removes an extension there, and those files are listed as the user's own, with its entries in them, which go with the button above or one by one in Connections. The shortcut for [quick capture](native-quick-capture.md) in every app is off until you turn it on, and the system has it only while Solum runs. `packages/core/src/removal/places.test.ts` checks the code for this. Another test lets a real solumd work on a computer of its own and compares every file that it made with the list. A change that writes somewhere else has to add that place.
 
 ## What Solum cannot know
 

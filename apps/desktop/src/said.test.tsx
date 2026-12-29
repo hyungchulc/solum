@@ -34,7 +34,7 @@ it('translates what Solum Local says, but neither the notes it quotes nor anothe
   render(<HomeView data={{models:[],conversations:[],evaluatedDashboards:[],records:[]} as unknown as Bootstrap} refresh={async()=>{}} visible picked="" defaultModel="solum-local" selectModel={()=>{}}/>)
   await answer('solum-local')
   expect(screen.getByText('작업 공간에서 찾은 내용')).toBeTruthy(); expect(screen.getByText('It is not available.')).toBeTruthy()
-  expect(screen.getByText(/목록에서 대화에 쓸 수 있는 첫 모델입니다\./)).toBeTruthy()
+  expect(screen.getByText(/목록에서 채팅에 쓸 수 있는 첫 모델입니다\./)).toBeTruthy()
   await answer('claude')
   expect(screen.getByText('From your workspace')).toBeTruthy()
 })
@@ -62,7 +62,7 @@ it('translates the notes about models, with their names as they are',async()=>{
     model('claude','Runs through the claude command, with the account signed in there. It receives your message and matching notes.'),
     model('new','A note from a newer Solum.')])
   expect(screen.getByText('메시지마다 모델을 고르고 이유를 알려줍니다. 사용할 수 있는 모델: Claude, Runs on this computer. (Ollama).')).toBeTruthy()
-  expect(screen.getByText('claude 명령과 그 명령에 로그인된 계정으로 실행됩니다. 메시지와 관련 노트가 전달됩니다.')).toBeTruthy()
+  expect(screen.getByText('claude 명령과 그 명령에 로그인된 계정으로 실행됩니다. 메시지와 관련 메모가 전달됩니다.')).toBeTruthy()
   expect(screen.getByText('A note from a newer Solum.')).toBeTruthy()
   cleanup()
   show([model('auto','None of the models Auto may ask is available.',false)])
