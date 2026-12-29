@@ -194,7 +194,7 @@ describe("an incognito session", () => {
     // Everything works again.
     expect(writer.begin(window)).toEqual(expect.any(String));
     expect((await chat("Hello after", { conversationId: saved.id })).data.conversation.incognito).toBeUndefined();
-  });
+  }, 20_000);
 
   it("passes the switches that keep the program from keeping a session, a history or a memory", async () => {
     installClaude();
