@@ -34,6 +34,7 @@ describe("evaluateExecutionGate", () => {
       approved_plan: true,
       web: true,
       mail: true,
+      contacts: true,
       message: true,
       notification: true,
       ocr: true,

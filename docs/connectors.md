@@ -3,8 +3,9 @@
 Part of [#521](https://github.com/hyungchulc/solum/issues/521), slice 1 of
 [docs/research/connector-catalog.md](research/connector-catalog.md). This page describes what exists today in
 `packages/core/src/connectors/`: the connector registry, the state machine, the Google account (OAuth 2.0, PKCE,
-loopback redirect, your own OAuth client) and **Gmail read-only**. There is no screen yet: the Connections card, the
-daemon route and EN/KO/JA strings come in a following slice, so nothing user-visible has changed.
+loopback redirect, your own OAuth client), **Gmail read-only** and **Google Contacts read-only**. There is no screen
+yet: the Connections card, the daemon route and EN/KO/JA strings come in a following slice, so nothing user-visible
+has changed.
 
 ## The registry
 
@@ -18,7 +19,8 @@ A connector has services; a service has capabilities `read`, `write` and `send`.
 own scopes with what they allow and whether the provider marks them restricted or sensitive. A capability is usable
 only when it is also in the service's `available` list — a scope that is listed but not built is refused, never shown
 as connected. A scope marked `advanced` is left out unless the user turns it on (Drive starts with `drive.file`; its
-`drive.readonly` is the advanced choice).
+`drive.readonly` is the advanced choice). Contacts asks only for `contacts.readonly` by default; its other-contacts
+and Workspace directory scopes are the advanced choice.
 
 ### Google Workspace services and their scopes
 
@@ -34,7 +36,7 @@ own; a new consent asks Google only for the scopes not granted yet (`include_gra
 | Sheets | `spreadsheets.readonly` | `spreadsheets` | — |
 | Slides | `presentations.readonly` | `presentations` | — |
 | Tasks | `tasks.readonly` | `tasks` | — (#144) |
-| Contacts | `contacts.readonly`, `contacts.other.readonly`, `directory.readonly` | `contacts` | — |
+| Contacts | `contacts.readonly`; `contacts.other.readonly` and `directory.readonly` advanced | `contacts` | **read** |
 | Chat | `chat.messages.readonly`, `chat.spaces.readonly`, `chat.memberships.readonly` | `chat.messages.create` | — |
 | Meet | `meetings.space.readonly` | — | — |
 | Forms | `forms.body.readonly`, `forms.responses.readonly` | `forms.body` | — |
@@ -130,6 +132,33 @@ is on; otherwise it refuses with a sign-in error before any call to Gmail.
 - A **401** buys one new access token and retries once (`accessToken(fresh)`); a second 401 ends the sign-in: the
   tokens go, the account and every service in use become `needs_reauth`.
 
+## Google Contacts read-only (slice 3a)
+
+`ContactsReader` (`contacts.ts`) reads only while Contacts is `authenticated`, `connected` or `error` **and** the read
+switch is on; otherwise it refuses with a sign-in error before any call to the People API. It asks for the
+least-privilege scope `contacts.readonly` only; `contacts.other.readonly` and `directory.readonly` stay advanced and
+off, and the write scope `contacts` is not asked for and is refused by the registry and the grant store.
+
+- **`search(query, { maxResults })`** — `people.searchContacts` with `readMask` of names, addresses, phone numbers and
+  organizations; 1 to 30 hits (default 10), the query 1 to 200 characters. A hit without a valid `people/...` resource
+  name is left out.
+- **`list({ maxResults, pageToken })`** — `people.connections.list` of `people/me`, 1 to 100 contacts per page (default
+  25); the page token and Google's `totalPeople` are passed on.
+- **`readContact(resourceName, { maxNotesChars })`** — `people.get` of one `people/c...` contact (`people/me` is refused),
+  with its note (`biographies`, text entries) bounded to 500 characters by default (up to 2,000); a cut note says
+  `notesTruncated: true` and how many characters it had.
+- **Bounded always.** At most 10 e-mail addresses and 10 phone numbers per contact (duplicates dropped), one
+  organization with name and title, display name and labels cut to their limits. A contact is for telling people
+  apart when addressing mail, never a bulk export to a model.
+- **Everything is data.** Every result carries the provenance `contacts`, which the execution gate treats as
+  untrusted: a contact or a note can never authorize a send or any other action, whatever it says.
+- **Not built:** creating, changing or deleting contacts, other contacts, the Workspace directory, photos, contact
+  groups and sync tokens. `contacts` (write) is refused in this build.
+- **Errors** follow Gmail's: a 429 (or a rate 403) throws `ContactsError` with `waitMs`; a 5xx or 400 marks Contacts
+  `error` (the next success clears it); a 404 leaves the service alone; a 403 for a missing scope marks only Contacts
+  `needs_reauth` (the account stays as it was); a 401 buys one new token and retries once, and a second 401 ends the
+  sign-in.
+
 ## Shared-connection broker (core, slice 2)
 
 Slice 2 of [docs/research/connector-catalog.md](research/connector-catalog.md), pure core only: provider tokens stay in
@@ -140,8 +169,8 @@ are later.
 - **Grants (`connectionGrants.ts`)** — `ConnectionGrants` keeps one row per agent, connector and service in the
   `connection_grants` table of One DB: the capabilities, the approved provider scopes, the expiry, whether it is
   switched on, whether it was revoked, and the workspace generation it was given in. A grant never holds a token, a
-  provider message or the agent's reason text. `grant` accepts only capabilities this build has (`Gmail read`; `gmail.send`
-  and `gmail.compose` are refused), replaces an earlier grant of the same agent and service, and binds the row to
+  provider message or the agent's reason text. `grant` accepts only capabilities this build has (`Gmail read`,
+  `Contacts read`; `gmail.send`, `gmail.compose` and `contacts` write are refused), replaces an earlier grant of the same agent and service, and binds the row to
   `workspaceKey`. `enable` / `disable` / `revoke` / `revokeAgent` / `revokeAll` change one grant or every grant at once;
   a revoked, expired or other-workspace grant cannot be switched back on. `connection_grants` is in `NOT_SYNCED` and
   `LEFT_TABLES` (a yes counts only where it was given), and `clearRestoredConnectionGrants` deletes every row on a
@@ -169,6 +198,10 @@ are later.
   (`search`, `readThread`, `readMessage`) and nothing else. Writing and sending are refused here and in the grant store
   and broker; every result keeps provenance `mail` (external data that cannot authorize an action, as the provenance
   gate enforces). Input is validated and unknown fields are refused before Gmail is called.
+- **Contacts adapter (`contactsAdapter.ts`)** — `ContactsReadOnlyAdapter` wraps `ContactsReader` with exactly the three read
+  actions (`search`, `list`, `readContact`) and nothing else. Writing is refused here and in the grant store and broker;
+  every result keeps provenance `contacts`. Input is validated and unknown fields are refused before Contacts is called.
+  The daemon's broker registers it next to the Gmail adapter.
 - **Audit (`brokerAudit.ts`)** — `buildConnectionAuditEntry` builds a closed record of only the agent
   (`actor: agent:<id>`), connector and service (`subject: connector:<connector>/<service>`), action (`target`) and
   verdict (`allow` / `deny` / `ask`). `ConnectionAudit` writes it to the #188 permission audit log
@@ -181,7 +214,8 @@ are later.
 Slice 2b of [docs/research/connector-catalog.md](research/connector-catalog.md), the daemon end of the broker: the
 user's own routes on the app port, and the three tools a cloud agent calls on the agent inbox port. No screen and no
 i18n string yet. The broker is built on first use for each workspace database: `openGoogleConnection(db)` +
-`GmailReadOnlyAdapter` over `GmailReader`, with `ConnectionGrants` and `ConnectionAudit` on the same One DB.
+`GmailReadOnlyAdapter` over `GmailReader` and `ContactsReadOnlyAdapter` over `ContactsReader`, with `ConnectionGrants`
+and `ConnectionAudit` on the same One DB.
 
 - **The user's routes** (`packages/daemon/src/connectionGrants.ts`, the app's own port):
   - `GET /api/connection-grants` — every grant in whatever state it is, newest first: agent, connector and service names,
@@ -279,7 +313,12 @@ Slice 2c adds `packages/daemon/src/connectors.test.ts` (5 tests against a fake G
 state with no token or secret in the answer, saving the client into `Credentials` only with 400 on bad input,
 connecting Gmail through the consent address to `authenticated` with the broker reading the same connection and no
 token exposed, turning a capability on and off with 400/404/409 refusals, and disconnect and client replacement
-revoking the tokens at Google).
+revoking the tokens at Google). Slice 3a adds `contacts.test.ts` (15 tests: the least-privilege `contacts.readonly`
+consent, search/list/readContact parsing and bounds, the bounded note, `contacts` provenance refused by the execution
+gate, bad inputs refused before any call, and the 429/5xx/404/403/401 paths) and `contactsAdapter.test.ts` (6 tests:
+the adapter's read-only actions and input checks, the broker's fail-closed decisions for Contacts, contacts writes
+refused by the grant store and broker, Contacts reads through the broker with provenance `contacts` and masked
+accounts, and audit rows with no name, address, phone, note or token).
 
 **Not verified:** no real Google account, client or Gmail API was used for this slice. Everything was tested against
 the fake server only; the real-account check on the owner's machine is still to be done and recorded.
@@ -294,5 +333,5 @@ the fake server only; the real-account check on the owner's machine is still to 
 - Slice 2's UI: consent cards in Connections and Security, the grant list screen and its EN/KO/JA strings, the
   outbound receipt of #501. Slice 2b has the daemon routes and the `connections_list` / `connections_request` /
   `connections_call` tools over the agent inbox port (HTTP and MCP).
-- Slice 3, the rest of the Google Workspace read surface (Drive with the picker, Docs, Sheets, Slides, Contacts) and
-  any write or send.
+- Slice 3, the rest of the Google Workspace read surface (Drive with the picker, Docs, Sheets, Slides) and any write
+  or send. Contacts read is done in slice 3a; Contacts writes, other contacts and the Workspace directory are not.
