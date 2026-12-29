@@ -94,7 +94,7 @@ Solum does not record the screen itself yet (see [Status](#status)). The timelin
 
 ### Settings, language and data
 
-- **Settings** window with General, Appearance, Models, Memory, Connections, Scheduler, Privacy & Security, Usage and Advanced.
+- **Settings** window with General, Appearance, Models, Memory, Connections, Scheduler, Privacy & Security, Usage and Advanced. Open it from the sidebar **Settings** row or with `Cmd/Ctrl+,`. **Advanced → Run setup again** opens the Setup Wizard.
 - **Languages.** English, Korean and Japanese, picked in Settings or from the system language.
 - **Command palette** (`Cmd/Ctrl+K`) to go to any view, record or memory page and run commands.
 - **Backups.** Make, check, schedule and restore workspace backups, and encrypt new ones with a passphrase if you want (off by default). Encrypted ones are in the [age](https://age-encryption.org) format, so they also open without Solum. See [docs/backups.md](docs/backups.md).
