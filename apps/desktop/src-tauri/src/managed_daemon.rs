@@ -448,7 +448,7 @@ pub fn start_for_app(app: &tauri::App) {
     });
 }
 
-fn trusted_window(window: &WebviewWindow) -> bool {
+pub(crate) fn trusted_window(window: &WebviewWindow) -> bool {
     if !matches!(
         window.label(),
         "main" | "quick-capture" | crate::native_timeline::LABEL

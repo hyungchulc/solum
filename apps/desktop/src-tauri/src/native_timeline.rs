@@ -210,7 +210,7 @@ pub async fn open_timeline_overlay(
     app: tauri::AppHandle,
     window: WebviewWindow,
 ) -> Result<(), String> {
-    if window.label() != "main" {
+    if window.label() != "main" || !crate::managed_daemon::trusted_window(&window) {
         return Err("Timeline unavailable".into());
     }
     let (tx, rx) = std::sync::mpsc::channel();
@@ -226,7 +226,7 @@ pub async fn close_timeline_overlay(
     app: tauri::AppHandle,
     window: WebviewWindow,
 ) -> Result<(), String> {
-    if window.label() != LABEL {
+    if window.label() != LABEL || !crate::managed_daemon::trusted_window(&window) {
         return Err("Timeline unavailable".into());
     }
     let (tx, rx) = std::sync::mpsc::channel();
