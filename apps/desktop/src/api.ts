@@ -90,6 +90,7 @@ export interface Bootstrap {
   overlaps: {schedule:string; jobIds:string[]}[]
   channels: ChannelAdapterInfo[]
   agentServices: AgentServiceInfo[]
+  grokBotBridge: { command: string; /** When an agent last asked through it, since solumd started. */ seenAt?: string }
   grokBotMcpConfig: { mcpServers: { solum: { type: string; url: string } } }
   exclusionRules: ExclusionRules
   repriseStatus: RepriseCaptureStatus

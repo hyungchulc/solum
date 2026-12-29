@@ -25,7 +25,7 @@ const fixture=():Bootstrap=>({
     {id:'nightly',name:'Nightly',type:'nightly_maintenance',schedule:'0 3 * * *',owner:'solum_daemon',enabled:false,description:''},
     {id:'theirs',name:'Theirs',type:'brief',schedule:'*/10 1-5 * * 1',owner:'external_mcp',enabled:true,description:''},
   ],runs:[],overlaps:[],channels:[],agentServices:[],
-  grokBotMcpConfig:{mcpServers:{solum:{type:'http',url:''}}},exclusionRules:{excludeApps:[],excludeNotifications:{apps:[],keywords:[]}},audit:[],
+  grokBotBridge: { command: 'ssh …' }, grokBotMcpConfig:{mcpServers:{solum:{type:'http',url:''}}},exclusionRules:{excludeApps:[],excludeNotifications:{apps:[],keywords:[]}},audit:[],
   repriseStatus:{enabled:false,capturing:false,stage:'staged',platform:'linux',platformSupported:true,nativeBackendAvailable:false,requiredPermissions:[],note:'',config:{enabled:false,captureScreen:true,captureAudio:false,intervalSeconds:10}},
 })
 const refresh=vi.fn(async()=>{})

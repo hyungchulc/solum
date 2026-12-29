@@ -8,7 +8,7 @@ import {
   applyRestore, assertNoExchange, cancelRestore, CONNECTED_DIRS_KEY, createBackup, listBackups, PLUGIN_DIRS_KEY, clearStaging, prepareRestore, restoreStatus, verifyBackup,
   answerChat, answerChatFromWeb, answerFromRecords, CAPTION_LIMITS, CONTEXT_LINES, assertExecutionAllowed, AUTO_MODEL, budgetStatus, CaptureStorage, ChannelError, ChannelRuntime, checkMcpServer,
   checkSignIn, Conversations,
-  detectAvailableModels, embedOnDevice, evaluateExecutionGate, generateGrokBotMcpConfig, getDefaultAgentServices,
+  agentEndpoint, BRIDGE_PORT, bridgeCommand, detectAvailableModels, embedOnDevice, evaluateExecutionGate, generateGrokBotMcpConfig, getDefaultAgentServices,
   getDefaultChannelAdapters, getSettings, Harness, inEnglish, isDashboardRequest, isDay, isPluginKind, LANGUAGES, LOCAL_MODEL, mediaType, MemoryHub, migrateRepriseExport, MODEL_TASKS,
   ModelError, moveOldSettings, Notices, OneDb, readManifest, reasonOf, Recordings, RecordSearch, RecordTrash, RepriseCaptureController, resetSettings,
   resolveModels, SavedViews,
@@ -43,6 +43,8 @@ export interface SolumContext {
   channels: ChannelRuntime;
   port: number;
   mcpEndpointUrl: string;
+  /** When an agent last asked through the bridge, since solumd started. */
+  bridgeSeenAt?: string;
   /**
    * Makes the memory in use and the capture preference follow the stored settings. Another process on the workspace may
    * have changed them, so every request and scheduled check does this first. Everything else reads settings when it needs them.
@@ -376,6 +378,7 @@ async function bootstrap({ ctx }: RouteCall) {
   const [models, memory, schedule] = await Promise.all([
     listModels(ctx), memoryStatus(ctx), schedulerStatus(ctx),
   ]);
+  const agentUrl = agentEndpoint(ctx.mcpEndpointUrl, getSettings(ctx.db).connections.tailscaleBridgeEnabled);
   return {
     workspaceDir: ctx.workspaceDir,
     workspaceKey: ctx.workspaceKey,
@@ -389,8 +392,9 @@ async function bootstrap({ ctx }: RouteCall) {
     memoryProposals: memory.proposals,
     ...schedule,
     channels: channelStatus(ctx),
-    agentServices: getDefaultAgentServices(ctx.mcpEndpointUrl),
-    grokBotMcpConfig: generateGrokBotMcpConfig(ctx.mcpEndpointUrl),
+    agentServices: getDefaultAgentServices(agentUrl),
+    grokBotMcpConfig: generateGrokBotMcpConfig(agentUrl),
+    grokBotBridge: { command: bridgeCommand(ctx.mcpEndpointUrl), ...(ctx.bridgeSeenAt && { seenAt: ctx.bridgeSeenAt }) },
     repriseStatus: ctx.repriseCapture.status(),
     settings: getSettings(ctx.db),
     budget: budgetStatus(ctx.db),
@@ -1304,6 +1308,8 @@ async function handleMcp(req: http.IncomingMessage, res: http.ServerResponse, ct
     send(res, 400, mcpParseError());
     return;
   }
+  // Only a tunnel to here has this port, so this shows that it works, also when agents are switched off.
+  if (new URL(`http://${req.headers.host}`).port === String(BRIDGE_PORT) && BRIDGE_PORT !== ctx.port) ctx.bridgeSeenAt = new Date().toISOString();
   const response = await handleMcpRequest(rpcBody, ctx, "http");
   send(res, response === undefined ? 202 : 200, response);
 }
