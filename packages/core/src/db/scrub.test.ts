@@ -32,6 +32,17 @@ const inRawBytes = (marker: string, folder = dir) => {
 const pendingRow = () => db.sqlite.prepare("SELECT generation FROM scrub_state WHERE id = 1 AND pending = 1").get() as { generation: number } | undefined;
 /** The one scrub_state row, kept after a scrub with `pending = 0` so its generation is never reused. */
 const scrubRow = () => db.sqlite.prepare("SELECT generation, pending FROM scrub_state WHERE id = 1").get() as { generation: number; pending: number } | undefined;
+/** Damages the index the way a broken file on disk looks. Node 24's sqlite keeps defensive mode on, which refuses any write into a virtual table's shadow tables, so it is off for this one statement. */
+const damageSearchIndex = () => {
+  const sqlite = db.sqlite as unknown as { enableDefensive?: (on: boolean) => void };
+  sqlite.enableDefensive?.(false);
+  try {
+    db.sqlite.exec("UPDATE search_index_data SET block = x'0000' WHERE id > 10");
+  } finally {
+    sqlite.enableDefensive?.(true);
+  }
+};
+
 const add = (id: string, marker: string, more: Partial<Parameters<OneDb["createRecord"]>[0]> = {}) =>
   db.createRecord({ id, type: "note", title: `Title ${id}`, body: `a private note ${marker}`, provenance: "user_direct", ...more });
 
@@ -200,7 +211,7 @@ describe("secure delete and scrub", () => {
     const search = new RecordSearch(db);
     await search.search("note");
     trash.put("gone", "me");
-    db.sqlite.exec("UPDATE search_index_data SET block = x'0000' WHERE id > 10");
+    damageSearchIndex();
     trash.empty(trash.list().through);
     expect(db.hasPendingScrub).toBe(false);
     expect((await search.search("stays")).map(({ recordId }) => recordId)).toEqual(["stays"]);
@@ -644,7 +655,7 @@ describe("a scrub in the background", () => {
     const search = new RecordSearch(db);
     await search.search("note");
     trash.put("gone", "me");
-    db.sqlite.exec("UPDATE search_index_data SET block = x'0000' WHERE id > 10");
+    damageSearchIndex();
     trash.empty(trash.list().through);
     await done();
     expect((await search.search("stays")).map(({ recordId }) => recordId)).toEqual(["stays"]);
