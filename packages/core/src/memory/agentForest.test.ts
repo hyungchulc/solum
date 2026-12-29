@@ -2,6 +2,7 @@ import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { OneDb } from "../db/oneDb.js";
 import { SchedulerEngine } from "../scheduler/scheduler.js";
 import type { ForestRunner } from "./agentForest.js";
 import { MemoryHub } from "./memoryHub.js";
@@ -81,7 +82,7 @@ beforeEach(async () => {
 
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
-const connect = (reader?: string) => hub.connectExisting("memory-forest", forest, { run, reader });
+const connect = (reader?: string) => hub.connectExisting("memory-forest", forest, { run, reader: () => reader });
 
 describe("connecting an Agent Memory Forest", () => {
   it("finds its pages and writes nothing into it", async () => {
@@ -166,6 +167,41 @@ describe("connecting an Agent Memory Forest", () => {
     await expect(hub.read("06 istm/kiln-bot/2042-05-14.jsonl")).rejects.toThrow(/Invalid memory page/);
   });
 
+  it("refuses to read a path that could leave the forest, even when a layer names its first folder", async () => {
+    await connect();
+    const before = run.mock.calls.length;
+    for (const path of [
+      "04 stm/../../outside.md", "04 stm/./page.md", "04 stm/page.md/..", "04 stm\\..\\page.md",
+      "04 stm/page.md ", "04 stm/page.md/../outside.md#Limits",
+    ]) {
+      await expect(hub.read(path), path).rejects.toThrow(/Invalid relative memory path/);
+    }
+    // A layer is an own key of the folder map, not an inherited object property.
+    for (const path of ["constructor/x.md", "toString/x.md", "__proto__/x.md"]) {
+      await expect(hub.read(path), path).rejects.toThrow(/Invalid memory page path/);
+    }
+    expect(run.mock.calls).toHaveLength(before);
+  });
+
+  it("checks the page part of a page#section path and hands the whole value to the forest", async () => {
+    await connect();
+    const path = "04 stm/studio/kiln/settings.md";
+    // The forest splits page and section itself: a section heading may hold spaces or end in one,
+    // and the value goes to the forest unchanged.
+    for (const selector of ["#Limits", "#Limits ", "#Glaze loads"]) {
+      const read = await hub.read(path + selector);
+      expect(read.path).toBe(path + selector);
+      expect(read.content).toContain("Glaze loads");
+      expect(run.mock.lastCall![0]).toEqual(["read", "--json", "--root", forest, "--", path + selector]);
+    }
+    // The page before the section is still checked; an empty page is not a page.
+    const before = run.mock.calls.length;
+    await expect(hub.read("04 stm/studio/kiln/settings #Limits")).rejects.toThrow(/Invalid relative memory path/);
+    await expect(hub.read("#Limits")).rejects.toThrow(/Invalid relative memory path/);
+    await expect(hub.read("06 istm/kiln-bot/2042-05-14.jsonl#Limits")).rejects.toThrow(/Invalid memory page/);
+    expect(run.mock.calls).toHaveLength(before);
+  });
+
   it("dates each timeline line by itself, not by when it was superseded", async () => {
     await connect();
     expect((await hub.timeline()).map(({ date, layer }) => [date, layer])).toEqual([
@@ -176,6 +212,47 @@ describe("connecting an Agent Memory Forest", () => {
     expect(await hub.timeline({ since: "2042-05-01T00:00:00Z" })).toHaveLength(2);
     expect(run.mock.lastCall![0].at(-1)).toBe("2042-05-01..9999-12-30");
     expect(await hub.timeline({ subject: "Settings" })).toHaveLength(2);
+  });
+
+  it("asks for the newest days first and only as far back as needed", async () => {
+    await connect();
+    const ranges = () => run.mock.calls.filter(([args]) => args[0] === "timeline").map(([args]) => args.at(-1));
+    const { signal } = new AbortController();
+    expect((await hub.timeline({ since: "2042-01-01", until: "2042-05-16", newest: true, limit: 2, signal })).map(({ date, layer }) => [date, layer]))
+      .toEqual([["2042-05-14", "stm"], ["2042-05-14", "daily"]]);
+    expect(ranges()).toEqual(["2042-05-10..2042-05-16"]);
+    expect(run.mock.lastCall![1]).toBeInstanceOf(AbortSignal);
+    run.mockClear();
+    expect((await hub.timeline({ since: "2042-02-20", until: "2042-05-16", newest: true, limit: 9 })).map(({ date }) => date)).toEqual(["2042-05-14", "2042-05-14", "2042-03-01"]);
+    expect(ranges()).toEqual(["2042-05-10..2042-05-16", "2042-04-26..2042-05-09", "2042-03-29..2042-04-25", "2042-02-20..2042-03-28"]);
+  });
+
+  it("does not take a full answer for the newest one, and says when days can be missing", async () => {
+    await connect();
+    // Like the forest: the oldest pages first, up to the limit, and no word about the rest.
+    const pages = new Map<string, number>([["2042-05-16", 1200], ["2042-05-15", 3], ["2042-05-13", 700], ["2042-05-12", 700]]);
+    run.mockImplementation(async (args) => {
+      const [since, until] = args.at(-1)!.split("..") as [string, string];
+      const all = [...pages].filter(([day]) => day >= since && day <= until).sort().flatMap(([day, count]) =>
+        Array.from({ length: count }, (_, i) => ({ path: `05 daily/${day}-${i}.md`, sections: [{ text: `- ${day} 09:00 x` }] })));
+      return { ok: true, results: all.slice(0, Number(args[args.indexOf("--limit") + 1])) };
+    });
+    const missing = vi.fn();
+    const dates = async (limit: number, until = "2042-05-15") => {
+      const count = new Map<string, number>();
+      for (const { date } of await hub.timeline({ since: "2042-05-01", until, newest: true, limit, onIncomplete: missing })) count.set(date, (count.get(date) ?? 0) + 1);
+      return [...count];
+    };
+    expect(await dates(500)).toEqual([["2042-05-15", 3], ["2042-05-13", 497]]);
+    expect(await dates(1500)).toEqual([["2042-05-15", 3], ["2042-05-13", 700], ["2042-05-12", 700]]);
+    expect(missing).not.toHaveBeenCalled();
+    expect(await dates(1002, "2042-05-16")).toEqual([["2042-05-16", 1000], ["2042-05-15", 2]]);
+    expect(missing).toHaveBeenCalledOnce();
+    // A dense forest cannot keep it busy for ever.
+    run.mockClear(); missing.mockClear();
+    run.mockImplementation(async (args) => ({ ok: true, results: Array.from({ length: Number(args[args.indexOf("--limit") + 1]) }, () => ({ path: "05 daily/x.md", sections: [] })) }));
+    expect(await dates(10)).toEqual([]);
+    expect(run.mock.calls.length).toBeLessThanOrEqual(40); expect(missing).toHaveBeenCalled();
   });
 
   it("refuses every write", async () => {
@@ -189,12 +266,14 @@ describe("connecting an Agent Memory Forest", () => {
 
   it("leaves nightly maintenance to the forest", async () => {
     await connect();
-    const scheduler = new SchedulerEngine(dir);
+    const db = new OneDb({ workspaceDir: dir });
+    const scheduler = new SchedulerEngine(db);
     await scheduler.init();
     for (const id of ["nightly_maintenance", "retrieval_eval", "answer_eval"]) {
       expect(await scheduler.runJobNow(id, hub)).toMatchObject({ status: "ok", summary: expect.stringContaining("Skipped") });
     }
     expect(await scheduler.runJobNow("brief", hub)).toMatchObject({ status: "ok", metrics: { fileCount: 3 } });
+    db.close();
   });
 
   it("is not opened as an LLM Wiki", async () => {

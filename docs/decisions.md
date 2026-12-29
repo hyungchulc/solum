@@ -7,7 +7,7 @@ These authoritative owner decisions supersede Phase 1 design drafts:
 | # | Decision | Impact on Solum |
 |---|---|---|
 | 1 | **Product name is `Solum`** | Repo `hyungchulc/solum`, packages `@solum/*`, app identifier `dev.solum.app`. |
-| 2 | **Public open-source product from day one** | No Mac-only build assumption, no hardcoded personal paths, MIT license, English README for outside users. |
+| 2 | **Public open-source product from day one** (public open-source and license parts superseded 2026-12-29, see below) | No Mac-only build assumption, no hardcoded personal paths, MIT license, English README for outside users. |
 | 3 | **Reprise absorbed into Solum** | No separate Reprise installation required. Solum provides direct migration from existing Reprise DBs/exports and a built-in capture module interface; search lives exclusively in Solum. |
 | 4 | **Pluggable memory with Memory Forest + LLM Wiki** | Default is automatic Memory Forest; Karpathy-style LLM Wiki is a built-in first-class adapter; clean `MemoryAdapter` interface allows plugging in additional systems. Supports connect existing, start new, and cross-adapter migration. |
 | 5 | **Nightly maintenance & evals built into Scheduler** | Unified scheduler includes first-class `nightly_maintenance`, `retrieval_eval`, and `answer_eval` job types with single-owner enforcement. |
@@ -18,12 +18,19 @@ These authoritative owner decisions supersede Phase 1 design drafts:
 | 10 | **Provenance Execution Gate** | Only `user_direct` or explicitly `approved_plan` can trigger outbound/mutating actions. Untrusted data (`web`, `mail`, `message`, `notification`, `ocr`, `file`, `tool_output`, `agent_service`) is blocked by code and covered by automated tests. |
 | 11 | **Pre-ingest Exclude App & Exclude Notifications** | Exclusion filters execute before storage or memory ingest. |
 
+## Later Owner Decision (2026-12-29 10:01 KST)
+
+| Decision | Impact on Solum |
+|---|---|
+| **Not open source for now; source stays private** | Supersedes the public open-source and license parts of decision 2; no Mac-only build assumption, no hardcoded personal paths and an English README still hold. Solum is distributed as a closed app under the proprietary license in `LICENSE`: free for individuals for personal, non-commercial use; use by or on behalf of a company or organization needs a separate license from the owner. The GitHub repository stays private. |
+
 ## Architecture Decision Records (ADRs)
 
 - **ADR-001: Node 24 `node:sqlite` for local One-DB** — Chosen over `better-sqlite3` to eliminate C++ toolchain / `node-gyp` build failures for strangers cloning the repo on macOS, Linux, or Windows while keeping real SQLite WAL durability.
 - **ADR-002: Dual-mode Tauri v2 + Browser Dev Shell** — `apps/desktop/src-tauri` provides the lightweight native Tauri v2 desktop wrapper, while `pnpm dev` runs the exact same React UI against `solumd` in any browser so contributors without Rust/WebKitGTK can develop and test immediately.
 - **ADR-003: Single-Owner Scheduler Lock** — Every scheduled job declares exactly one `owner` (`solum_daemon`, `external_mcp`, or `disabled`), preventing multi-scheduler overlap.
 - **ADR-004: Server-Enforced Provenance on MCP & Localhost CSRF Protection** — Incorporated from Gemini (`agy`) security critique: `solumd` ignores caller-asserted provenance on `/mcp` (always tagging external MCP calls as `agent_service`) and rejects non-local `Origin`/`Host` headers with HTTP 403.
+- **ADR-005: Encrypted backups are age files, one for each file**: The age v1 format is written with Node's own crypto, so a backup opens with `age` or `rage` and needs no dependency. A key pair locks the files and the passphrase locks the key, so the schedule needs no secret. One file for each file, with numbers for names and an encrypted manifest: a bad spot costs one file and not the rest, checking and removing old ones work without the passphrase, files over 4 GB arise only where the workspace has them, and no archive of somebody else has to be parsed. The price is that the number of files and their sizes can be seen.
 
 ## Multi-Model Build Attribution
 
@@ -34,3 +41,10 @@ These authoritative owner decisions supersede Phase 1 design drafts:
 | **Grok (`grok-4.7`)** | Lightweight **Tauri v2** Rust desktop shell (`apps/desktop/src-tauri/Cargo.toml`, `build.rs`, `tauri.conf.json`, `capabilities/default.json`, `src/lib.rs`, `src/main.rs`). *(Timed out on Wave 2 core test lane; Claude completed those tests.)* | Validated Cargo/JSON/Rust structure. |
 | **Gemini (`agy`)** | Independent security, UX, migration, and onboarding critique (Wave 1). Surfaced caller-asserted MCP provenance forgery & localhost CSRF risks, both addressed in `@solum/daemon`. | Incorporated into ADR-004 and `packages/daemon/src/mcp.ts` / `app.ts`. |
 | **Orchestrator (Aria / Grok Bot)** | Private repo creation (`hyungchulc/solum`), v2 docs & shared type contracts, cross-lane integration, end-to-end Playwright verification & screenshot capture, README, cleanup, and git releases. | Full monorepo `pnpm typecheck`, `pnpm build`, `pnpm test` passing (124/124 tests). |
+
+## CLI-First Model Execution (No Custom OAuth / No Token Harvesting)
+
+- **Decision (2026-12-28):** Every model provider runs exclusively through its official installed CLI (`claude`, `codex`, `grok`, `gemini`/`agy`, `cursor-agent`, `ollama`, etc.) using that CLI's own existing login.
+- **Hard boundary:** Solum must never implement custom OAuth flows for model providers, never read/harvest/reuse CLI credential files or tokens, and never call provider HTTP APIs directly with harvested credentials.
+- **Single exception (GPT / OpenAI only):** In Settings > Models, GPT/OpenAI alone offers a product option between **Codex CLI (default)** and **ChatGPT-account OAuth sign-in**. This is a product option, not an established provider capability: tie it to an officially supported integration for Solum and fail closed when unavailable; never reuse another client's OAuth client or CLI credentials; Codex CLI stays the working default. No other provider exposes an OAuth option.
+- **Detection contract:** Provider availability is determined strictly by checking whether the CLI binary exists on `PATH` and querying its own login/status command.

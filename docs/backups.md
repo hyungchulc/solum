@@ -1,0 +1,92 @@
+# Backup and restore
+
+Settings, Advanced, Backups. Solum does not send a backup anywhere. Unless you [encrypt your backups](#encrypted-backups), treat them like the workspace itself: anyone who can open the folder can read them.
+
+## What is in a backup
+
+A backup is a folder named `solum-backup-` and its date, in the folder that you chose.
+
+| In it | Not in it |
+| --- | --- |
+| `solum.db`: records, trash, history, chats, rules, settings, job runs, usage, audit log | Passwords of connected messengers (`credentials/`) |
+| `uploads/`: the files that the database lists | Files in `uploads/` that nothing lists |
+| `memory-forest/`, `llm-wiki/`, `memory-plugins/`: memory in the workspace | Memory folders elsewhere and the code of plugins. `manifest.json` says where they are. Back them up on their own |
+| `manifest.json`: format, date, counts, and the size and SHA-256 of every file | What Claude, Codex or Ollama keep. Solum never reads it |
+
+The database is copied with `VACUUM INTO`, so it is right even while Solum writes. The files are the ones that this copy lists. Memory folders are copied again when something changes in them meanwhile. A backup gets its name only when everything is in it. Solum asks the system to write it to the disk before that. Some network and removable drives do not support this or answer too early, so check a backup there before you rely on it.
+
+A file that the database lists and the disk does not have, and a link inside one of the folders, cannot be copied. (The folders themselves may be links. What they lead to is copied.) Such a backup is still made, and says "Not complete" with the path of each in the list, after a check, and before a restore.
+
+"Back up on a schedule" turns on the job "Workspace Backup". Its time can be changed in the Scheduler. It keeps the number of backups that you set. Before it removes older ones, it checks the newest. When that is damaged or has gaps, it also keeps the newest one that is complete and undamaged, however old it is. It never deletes a damaged one, the ones that you made yourself, those of another workspace, or anything else in the folder.
+
+When the folder is not there, such as on a disk that is not connected, no backup is made and the job fails. Solum tells you so.
+
+## Encrypted backups
+
+"Encrypt new backups" asks for a passphrase of at least 12 characters, twice. Nobody can recover it, and Solum does not keep it. Without it, the backups that are made with it are lost.
+
+- **Only new backups change.** Backups without encryption stay readable for everyone, also when you turn this on, and stay restorable. Encrypted ones keep the passphrase that they were made with, also when you set another one or turn this off. Delete old ones yourself if they should not be readable.
+- **The schedule asks for nothing.** The passphrase opens a key, and the key opens the backups. The workspace has the public half of the key, which can only lock, and the secret half only in the form that needs the passphrase. That form is in every backup too, so a backup and its passphrase are all that you need.
+- **Restoring asks for the passphrase** before you restart. A wrong one changes nothing. Solum then checks and decrypts everything into the workspace, where nothing is encrypted, so the restart needs no passphrase and none is kept for it. Cancelling the restore removes that copy.
+- **After a restore**, new backups are encrypted as they were in this workspace before, or not. A workspace where you never chose, such as on a new computer, goes on with the passphrase of the encrypted backup that you restored.
+
+### What is in one
+
+| File | What it is |
+| --- | --- |
+| `manifest.json` | Not encrypted: the date, a random id of the workspace, whether the schedule made it, whether it is complete, and the size and SHA-256 of the encrypted files |
+| `key.age` | The key, encrypted with the passphrase |
+| `contents.age` | The manifest of a usual backup, encrypted with the key, and which file has which number |
+| `files/1.age`, `files/2.age`, … | The database, uploads, recordings and memory, each encrypted with the key |
+
+So whoever has the folder sees how many files there are, how big each one is and when the backup was made. They see no names, no text and no counts of records.
+
+While Solum makes one, nothing readable gets into the folder for backups, not even for a moment. SQLite can only copy the database into a file, so that copy is in the workspace (`.backup-copy-…`, mode 600) until it is encrypted. What a crash leaves of it goes at the next start. In the folder for backups a crash can leave a hidden folder that ends in `.partial`. It is no backup, and you can delete it. One from before you turned encryption on is readable. A plain backup that is being made while you turn encryption on is thrown away. The schedule then makes it again with encryption, and the app asks you to try again.
+
+### What can be checked without the passphrase
+
+"Check", and the check before older backups are removed, tell that every encrypted file is there and as it was when it was made. A damaged backup is found this way, never counts as a good one and is never removed. The database was checked right before it was encrypted.
+
+Every encrypted file must also have the form that a passphrase, or that key, can open: the header, its size, and for `key.age` the exact length. A restore reads the key and the list of files through the same check, before it tries the passphrase, so a backup that it would refuse there never counts as a good one either. Before every backup, Solum checks that the key in the workspace is still the one that your passphrase had opened when you set it, and makes no backup otherwise.
+
+Some things show only with the passphrase. What is encrypted in a file proves itself only when it is opened, so without it nobody sees when somebody has changed encrypted bytes and also the sizes and sums in `manifest.json`, which anyone with the folder can write. Such a backup counts as a good one until you restore it, and then it is refused. Damage by a disk or a copy does not look like this, because the sums do not fit then.
+
+The checks also cannot tell whether you still know the passphrase, or whether somebody made the whole backup anew. Only a restore shows that. It compares what anyone can read with what only the key can tell. An old backup whose passphrase you have forgotten counts as a good one, because Solum cannot know.
+
+### Opening one without Solum
+
+The files are in the format of [age](https://age-encryption.org), version 1. With `age` (or `rage`) and `jq`, in the folder of the backup:
+
+```sh
+age -d -o ../key.txt key.age            # asks for the passphrase
+age -d -i ../key.txt contents.age | jq -r '.files[] | [.stored, .path] | @tsv' |
+while IFS="$(printf '\t')" read -r stored path; do
+  mkdir -p "../restored/$(dirname "$path")"
+  age -d -i ../key.txt -o "../restored/$path" "$stored"
+done
+```
+
+Do this only with a backup of your own, because the paths come from it. `key.txt` opens every backup that was made with this passphrase, so delete it afterwards.
+
+## Restoring
+
+1. Choose a backup and confirm, with its passphrase if it is encrypted. Solum checks every file and puts a copy into the workspace. A backup that is damaged, was changed, or is from a newer version is refused.
+2. Close agents that use `solum-mcp`, and restart Solum. While another program has the workspace open, nothing is changed, and the next start tries again.
+3. The workspace from before is moved into `before-restore-…` in the workspace. Solum never deletes it. To go back, stop Solum and move its content back.
+
+After a crash in the middle, the next start goes on where it stopped. Until then, nothing else opens the workspace.
+
+Some things are changed on purpose:
+
+- **Messengers are off.** The backup would otherwise answer everything that arrived since it was made. Turning one on starts at the newest message. On another computer, connect it again, because its password is not in the backup.
+- **Memory plugins** start only when this workspace already had the same plugin from the same folder. A plugin is a program, and a backup from someone else must not start one.
+- **Memory folders elsewhere** are connected only when this workspace already had the same folder connected.
+- **Chats go to no Memory Forest** until you set that up again under Memory.
+- **Jobs** are on only when they were on in this workspace too.
+- **The folder for backups** stays the one that is set now. So does their [encryption](#encrypted-backups).
+
+An app window that was open before the restore gets no answer for what it still shows (409) until it is refreshed.
+
+Settings, Advanced, Backups says which of these were left out, so you can turn them on again.
+
+To move to another computer, copy the backup folder there, choose the folder that it is in, and restore.

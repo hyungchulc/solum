@@ -1,0 +1,220 @@
+// @vitest-environment jsdom
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { DEFAULT_SOLUM_SETTINGS } from '../../../packages/core/src/settings/settings'
+import { api, type Bootstrap, type BudgetStatus, type ModelCall, type ModelUsageTotal, type UsageReport } from './api'
+import App from './App'
+import { dailyPoints, UsageView } from './components/UsageView'
+import { HomeView } from './components/HomeView'
+import { BudgetGauge, ModelBreakdownBarChart, UsageTrendAreaChart } from './components/charts/EvilCharts'
+import { initializeI18n } from './i18n'
+import { initializeTheme } from './theme'
+
+const total = (model: string, values: Partial<ModelUsageTotal> = {}): ModelUsageTotal =>
+  ({ model, calls: 1, failures: 0, inputTokens: 0, cachedInputTokens: 0, outputTokens: 0, estimatedCalls: 0, unknownCalls: 0, callsWithoutCost: 0, ...values })
+const call = (id: string, values: Partial<ModelCall> = {}): ModelCall => ({
+  id, at: '2026-12-28T12:00:00Z', model: 'claude', task: 'coding', reason: 'Your choice for coding.', status: 'ok', inputTokens: 1, cachedInputTokens: 0, outputTokens: 1,
+  usageSource: 'measured', durationMs: 5, ...values,
+})
+const budget: BudgetStatus = { limitUsd: 10, spentUsd: 8, callsWithoutCost: 3, since: '2026-12-01T00:00:00', resetsAt: '2027-01-01T00:00:00', warning: true, usedUp: false,models:[] }
+const report = (): UsageReport => ({
+  days: 30, budget: { ...budget },
+  totals: [
+    total('claude', { calls: 6, inputTokens: 1000, outputTokens: 500, costUsd: 8 }),
+    total('codex', { calls: 4, failures: 1, inputTokens: 60, outputTokens: 40, unknownCalls: 1, callsWithoutCost: 4 }),
+    total('ollama/small', { calls: 2, estimatedCalls: 2, callsWithoutCost: 2 }),
+  ],
+  daily: [{ date: '2026-12-28', ...total('claude') }],
+  calls: [call('1'), call('2', { model: 'codex', task: 'chat', reason: 'First available in your list for chat.', status: 'limit', error: 'Codex says that its limit is used up.', usageSource: 'unknown' })],
+})
+function fixture(): Bootstrap {
+  return {
+    settings: structuredClone(DEFAULT_SOLUM_SETTINGS), workspaceDir:'/workspace/solum',workspaceKey:'key', budget:{...budget}, databaseRights:'private', nextRuns:{}, schedulerTimeZone:'UTC',
+    models:[{id:'solum-local',name:'Solum Local',kind:'builtin',available:true,note:'Offline'},{id:'claude',name:'Claude',kind:'cli',command:'claude',available:true,note:''},{id:'codex',name:'Codex',kind:'cli',command:'codex',available:true,note:''},{id:'auto',name:'Auto',kind:'builtin',available:true,note:''}],
+    savedViews: [], captures: {total:0,listed:0}, records:[],dashboards:[],evaluatedDashboards:[],activeMemorySystem:'memory-forest',memoryStatuses:[],memoryProposals:[],
+    jobs:[],runs:[],overlaps:[],channels:[],agentServices:[],
+    grokBotBridge: { command: 'ssh …' }, grokBotMcpConfig:{mcpServers:{solum:{type:'http',url:'http://localhost:47821/mcp'}}},
+    exclusionRules:{excludeApps:[],excludeNotifications:{apps:[],keywords:[]}},audit:[],
+    repriseStatus:{enabled:false,capturing:false,stage:'staged',platform:'linux',platformSupported:false,nativeBackendAvailable:false,requiredPermissions:[],note:'Staged',config:{enabled:false,captureScreen:true,captureAudio:false,intervalSeconds:10}},
+  }
+}
+beforeEach(() => {
+  window.matchMedia=vi.fn(()=>Object.assign(new EventTarget(),{matches:false})) as unknown as typeof window.matchMedia
+  HTMLDialogElement.prototype.showModal=function(){this.open=true}
+  HTMLDialogElement.prototype.close=function(){this.open=false}
+  localStorage.clear(); window.history.replaceState({},'', '/')
+  act(()=>{initializeI18n().setPreference('en');initializeTheme().syncFromSettings(DEFAULT_SOLUM_SETTINGS.appearance)})
+  vi.spyOn(api,'usage').mockResolvedValue(report())
+  vi.spyOn(api,'bootstrap').mockResolvedValue(fixture())
+})
+afterEach(()=>{cleanup();vi.restoreAllMocks()})
+
+describe('Usage dashboard',()=>{
+  const view=(data=fixture(),refresh=vi.fn(async()=>{}),openModelSettings=vi.fn())=>render(<UsageView data={data} refresh={refresh} openModelSettings={openModelSettings}/>)
+  const card=(name:string)=>screen.getByRole('heading',{level:4,name}).closest('article')!
+
+  it('shows what was reported, and how much of it is estimated or missing',async()=>{
+    const warn=vi.spyOn(console,'warn'), error=vi.spyOn(console,'error'), openModelSettings=vi.fn()
+    const limited=report();limited.budget.models=[{model:'codex',limitTokens:1000,usedTokens:1200,incomplete:true,usedUp:true},{model:'claude',limitTokens:4000,usedTokens:1000,incomplete:false,usedUp:false}]
+    vi.mocked(api.usage).mockResolvedValue(limited)
+    view(fixture(),undefined,openModelSettings)
+    const tokens=(await screen.findByText('Tokens in 30 days')).closest('.usage-kpi') as HTMLElement
+    expect(within(tokens).getByText('1,600')).toBeTruthy();expect(within(tokens).getByText('Incomplete')).toBeTruthy()
+    const spend=screen.getByText('Reported spend').closest('.usage-kpi') as HTMLElement
+    expect(spend.textContent).toContain('$8.00');expect(within(spend).getByText('Incomplete')).toBeTruthy()
+    expect(screen.getByRole('img',{name:'Budget used: 80%'})).toBeTruthy()
+    expect(screen.getByRole('img',{name:'Limit of Claude used: 25%'})).toBeTruthy()
+    expect(screen.getByRole('list',{name:'Soft limits for Auto'}).textContent).toMatch(/^Codex120%1,200 of 1,000 tokens\. Starts over on Jan 1, 2027\.Incomplete: .*Auto passes over it\.ClaudeMeasured/)
+    expect(screen.getByText(/^3 requests reported no cost/)).toBeTruthy()
+    expect(screen.getByText(/^1 requests reported no usage/)).toBeTruthy()
+    expect(screen.getByText('You reached your warning mark for this budget.')).toBeTruthy()
+    expect(within(card('Claude')).getByText('Measured')).toBeTruthy();expect(within(card('Claude')).getByText('$8.00 reported')).toBeTruthy()
+    expect(within(card('Codex')).getByText('Incomplete')).toBeTruthy();expect(within(card('Codex')).getByText('No cost reported')).toBeTruthy()
+    expect(within(card('ollama/small')).getByText('Estimated')).toBeTruthy()
+    for(const name of ['Daily usage over time','Usage by model']) expect(screen.getByRole('group',{name}).querySelector('svg')).toBeTruthy()
+    const feed=screen.getByRole('region',{name:'Recent requests'})
+    for(const text of ['Coding','Your choice for coding.','Answered','Limit reached','Codex says that its limit is used up.']) expect(within(feed).getByText(text)).toBeTruthy()
+    fireEvent.click(screen.getByRole('button',{name:/Open model routing settings/}));expect(openModelSettings).toHaveBeenCalledOnce()
+    fireEvent.click(screen.getByRole('radio',{name:'Requests'}));expect(screen.getByRole('radio',{name:'Requests'}).getAttribute('aria-checked')).toBe('true')
+    expect(warn).not.toHaveBeenCalled();expect(error).not.toHaveBeenCalled()
+  })
+
+  it('calls a total measured only when every request reported it, and shows no gauge without a budget',async()=>{
+    const measured=report();measured.totals=[total('claude',{costUsd:0})];measured.budget={...budget,limitUsd:0,callsWithoutCost:0,warning:false}
+    vi.mocked(api.usage).mockResolvedValue(measured)
+    view();await screen.findByText('Reported spend')
+    expect(screen.getAllByText('Measured')).toHaveLength(3);expect(screen.queryByText('Incomplete')).toBeNull()
+    expect(screen.queryByRole('img')).toBeNull();expect(screen.getByText('No budget cap')).toBeTruthy()
+  })
+
+  it('refreshes, and hides the badges when the user wants that',async()=>{
+    const data=fixture();data.settings.usage.showEstimatedBadges=false
+    const refresh=vi.fn(async()=>{})
+    view(data,refresh);await screen.findByText('Reported spend')
+    for(const badge of ['Estimated','Measured','Incomplete']) expect(screen.queryByText(badge)).toBeNull()
+    fireEvent.click(screen.getByRole('button',{name:'Refresh'}))
+    await waitFor(()=>expect(api.usage).toHaveBeenCalledTimes(2));expect(refresh).toHaveBeenCalledOnce()
+  })
+
+  it('recovers from a failed load and says that nothing was asked yet',async()=>{
+    vi.mocked(api.usage).mockRejectedValueOnce(new Error('Daemon unavailable'))
+    view();expect((await screen.findByRole('alert')).textContent).toContain('Couldn’t load usage.')
+    vi.mocked(api.usage).mockResolvedValue({...report(),totals:[],daily:[],calls:[]})
+    fireEvent.click(screen.getByRole('button',{name:'Refresh'}))
+    expect(await screen.findByText('No requests yet.')).toBeTruthy()
+    expect(screen.getByText('Routing decisions appear after your next message.')).toBeTruthy()
+  })
+
+  it('speaks Korean',async()=>{
+    act(()=>initializeI18n().setPreference('ko'))
+    view();await screen.findByText('최근 30일 토큰 수')
+    for(const label of ['보고된 비용','모델별 사용량','최근 요청','한도 도달','실측']) expect(screen.getByText(label)).toBeTruthy()
+    expect(screen.queryByText('Reported spend')).toBeNull()
+  })
+
+  it('gives every day a point, by the days of this computer',()=>{
+    const points=dailyPoints({days:3,daily:[{date:'2026-12-31',...total('a',{inputTokens:2,outputTokens:1})},{date:'2026-12-31',...total('b',{calls:2,inputTokens:4})}]},new Date(2027,0,1,0,30))
+    expect(points).toEqual([{date:'2026-12-30',tokens:0,requests:0},{date:'2026-12-31',tokens:7,requests:3},{date:'2027-01-01',tokens:0,requests:0}])
+  })
+
+  it.each(['light','dark'] as const)('uses semantic chart colors in %s mode and keeps the gauge inside its ring',appearance=>{
+    act(()=>initializeTheme().setMode(appearance))
+    render(<><UsageTrendAreaChart data={dailyPoints(report())}/><BudgetGauge label="Budget" percent={150}/></>)
+    expect(document.documentElement.dataset.theme).toBe(appearance)
+    const ring=screen.getByRole('img',{name:'Budget: 150%'}).querySelectorAll('circle')[1]
+    expect(ring.getAttribute('stroke')).toBe('var(--status-destructive)');expect(ring.getAttribute('stroke-dasharray')).toBe('100 100')
+    expect(document.querySelector('stop')?.getAttribute('stop-color')).toBe('var(--accent)')
+  })
+
+  it('offers the usage charts as tables for keyboard and screen-reader users, and hides the drawing from them',()=>{
+    render(<>
+      <UsageTrendAreaChart data={[{date:'2026-12-28',tokens:1200,requests:3},{date:'2026-12-29',tokens:0,requests:1}]} metric="tokens"/>
+      <ModelBreakdownBarChart totals={[{...total('claude',{inputTokens:1000,outputTokens:500}),name:'Claude'}]}/>
+    </>)
+    const summaries=screen.getAllByText('View as table')
+    expect(summaries).toHaveLength(2)
+    expect(summaries.every(summary=>summary.tagName==='SUMMARY'&&summary.closest('details')?.classList.contains('chart-table'))).toBe(true)
+    const rows=(table:HTMLTableElement)=>[...table.querySelectorAll('tr')].map(row=>[...row.querySelectorAll('th,td')].map(cell=>cell.textContent))
+    const daily=summaries[0]!.closest('details')!.querySelector('table')!
+    expect(rows(daily).slice(0,1)).toEqual([['Date','Tokens']])
+    expect(rows(daily).slice(1)).toEqual([[expect.stringContaining('2026'),'1,200'],[expect.stringContaining('2026'),'0']])
+    const byModel=summaries[1]!.closest('details')!.querySelector('table')!
+    expect(rows(byModel)).toEqual([['Model','Input tokens','Output tokens'],['Claude','1,000','500']])
+    // The chart drawing is decorative once read out; the text alternative and summary carry it to assistive tech.
+    for(const summary of summaries){
+      const group=summary.closest('.evil-chart')!
+      expect(group.getAttribute('role')).toBe('group')
+      const drawing=group.querySelector('[aria-hidden="true"]')!
+      expect(drawing).toBeTruthy()
+      expect(drawing.contains(group.querySelector('table')!)).toBe(false)
+      // The Recharts accessibility layer is off for these charts: nothing focusable or application-like stays in the hidden drawing.
+      expect(drawing.querySelector('[tabindex]:not([tabindex="-1"])')).toBeNull()
+      expect(drawing.querySelector('[role="application"]')).toBeNull()
+    }
+  })
+})
+
+describe('compact usage and chat routing',()=>{
+  it('shows the budget, opens Usage, and from there the model settings',async()=>{
+    render(<App/>);await screen.findByRole('heading',{name:'Home'})
+    const indicator=screen.getByRole('button',{name:/Open usage dashboard/})
+    expect(indicator.className).toContain('status-warning');expect(indicator.textContent).toContain('80%');expect(indicator.textContent).toContain('Incomplete')
+    fireEvent.click(indicator);await screen.findByText('Reported spend')
+    expect(screen.getByRole('main',{name:'Usage'})).toBeTruthy()
+    fireEvent.click(screen.getByRole('button',{name:/Open model routing settings/}))
+    expect(screen.getByRole('tab',{name:'Models'}).getAttribute('aria-selected')).toBe('true')
+  })
+
+  it('scales the SVG chart labels and the budget gauge with the text size setting',async()=>{
+    act(()=>initializeTheme().setTextSize('larger'))
+    try{
+      render(<UsageView data={fixture()} refresh={vi.fn(async()=>{})} openModelSettings={vi.fn()}/>)
+      await screen.findAllByText('View as table')
+      const ticks=await waitFor(()=>{
+        const found=[...document.querySelectorAll('.evil-chart svg text')] as SVGTextElement[]
+        expect(found.length).toBeGreaterThan(0)
+        return found
+      })
+      for(const tick of ticks) expect(Number(tick.getAttribute('font-size'))).toBeGreaterThanOrEqual(10.5*1.3-0.01)
+      const {container}=render(<BudgetGauge percent={80} label="Budget used"/>)
+      expect(container.querySelector('.quota-radial text')!.getAttribute('font-size')).toBe(String(11*1.3))
+      act(()=>initializeTheme().setTextSize('default'))
+      const {container:atDefault}=render(<BudgetGauge percent={80} label="Budget used"/>)
+      expect(atDefault.querySelector('.quota-radial text')!.getAttribute('font-size')).toBe('11')
+    } finally { act(()=>initializeTheme().setTextSize('default')) }
+  })
+
+  it('shows the amount without a budget, and nothing when switched off',async()=>{
+    const data=fixture();data.budget={...budget,limitUsd:0,spentUsd:1.5,warning:false}
+    vi.mocked(api.bootstrap).mockResolvedValue(data)
+    const {unmount}=render(<App/>);await screen.findByRole('heading',{name:'Home'})
+    const indicator=screen.getByRole('button',{name:/Open usage dashboard/})
+    expect(indicator.textContent).toContain('$1.50');expect(within(indicator).queryByRole('progressbar')).toBeNull()
+    unmount();data.settings.usage.showCompactIndicator=false
+    render(<App/>);await screen.findByRole('heading',{name:'Home'})
+    expect(screen.queryByRole('button',{name:/Open usage dashboard/})).toBeNull()
+    expect(within(screen.getByRole('navigation')).getByRole('button',{name:'Usage'})).toBeTruthy()
+  })
+
+  it('offers Auto once and says why it picked a model',async()=>{
+    const select=vi.fn(), refresh=vi.fn(async()=>{})
+    vi.spyOn(api,'chat').mockResolvedValue({conversation:{id:'c',title:'T',pinned:false,onDevice:false,createdAt:'',updatedAt:''},reply:'Answer',modelUsed:'claude',contextSnippets:[],routing:{task:'chat',reason:'First available in your list for chat.',skipped:[]}})
+    render(<HomeView data={fixture()} refresh={refresh} visible picked="" defaultModel="auto" selectModel={select}/>)
+    const picker=screen.getByRole('combobox',{name:'Chat model'}) as HTMLSelectElement
+    expect([...picker.options].filter(option=>option.value==='auto')).toHaveLength(1)
+    fireEvent.change(screen.getByRole('textbox',{name:'Message Solum'}),{target:{value:'Hello'}})
+    fireEvent.click(screen.getByRole('button',{name:'Send message'}))
+    expect(await screen.findByText('First available in your list for chat.')).toBeTruthy()
+    expect(api.chat).toHaveBeenCalledWith('Hello',undefined,[],false,undefined)
+    fireEvent.change(picker,{target:{value:'claude'}});expect(select).toHaveBeenCalledWith('claude')
+  })
+})
+
+it('opens the list of what was sent from Usage and from Settings', async () => {
+  const sent = vi.spyOn(api, 'sent').mockResolvedValue({ entries: [], names: [] })
+  render(<App/>); await screen.findByRole('heading', { name: 'Home' })
+  fireEvent.click(screen.getAllByRole('button', { name: /^Settings/ })[0]!); fireEvent.click(screen.getByRole('tab', { name: 'Privacy & Security' })); fireEvent.click(screen.getByRole('button', { name: 'Open the list' }))
+  expect(await screen.findByRole('heading', { name: 'What leaves your computer' })).toBeTruthy(); expect(screen.queryByRole('dialog')).toBeNull(); expect(sent).toHaveBeenCalled()
+  fireEvent.click(screen.getByRole('radio', { name: 'Usage' })); expect(await screen.findByRole('heading', { name: 'Usage overview' })).toBeTruthy()
+  fireEvent.click(screen.getByRole('radio', { name: 'What leaves your computer' })); expect(await screen.findByText('Nothing here.')).toBeTruthy()
+})

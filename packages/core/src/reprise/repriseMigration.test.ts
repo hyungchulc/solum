@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -6,7 +6,7 @@ import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { OneDb } from "../db/oneDb.js";
 import { DEFAULT_EXCLUSION_RULES as rules } from "../security/ingestFilter.js";
-import { RepriseCaptureController } from "./repriseCapture.js";
+import { RepriseCaptureController, type CapturePreflight } from "./repriseCapture.js";
 import { migrateRepriseExport } from "./repriseMigration.js";
 
 let dir: string;
@@ -134,10 +134,115 @@ describe("SQLite migration", () => {
       properties: { sourceId: "moments:screen-1", appName: "Editor", bundleId: "example.editor" },
     });
     expect(records.find(r => r.title === "Standup")).toMatchObject({
-      body: "Discussed tests", provenance: "ocr", startAt: "2030-01-02T03:04:06.500Z",
+      body: "## Transcript\n\n- Discussed tests", type: "event", provenance: "ocr", startAt: "2030-01-02T03:04:06.500Z",
     });
     expect(await run()).toMatchObject({ imported: 0, indexedInMemory: 0, errors: [] });
     expect(onMemoryIndex).toHaveBeenCalledTimes(2);
+  });
+
+  it("scrubs credential-shaped strings from captured OCR text and titles before storage and indexing", async () => {
+    const onMemoryIndex = vi.fn(async () => {});
+    const sourcePath = jsonl({
+      id: 1, app_name: "Terminal", window_title: "Deploy Bearer syntheticBearerToken0123456789",
+      ocr_text: "curl -H 'Authorization: Bearer syntheticBearerToken0123456789' https://a.test/?api_key=syntheticKey123", captured_at: "2030-01-02T03:04:05Z",
+    });
+    const report = await migrateRepriseExport({ sourcePath, db, rules, onMemoryIndex });
+    expect(report).toMatchObject({ imported: 1, indexedInMemory: 1, errors: [] });
+    const [record] = db.listRecords();
+    expect(record!.title).toBe("Deploy Bearer [redacted]");
+    expect(record!.body).toBe("curl -H 'Authorization: Bearer [redacted]' https://a.test/?api_key=[redacted]");
+    expect(JSON.stringify([db.listRecords(), onMemoryIndex.mock.calls])).not.toMatch(/syntheticBearerToken|syntheticKey123/);
+  });
+
+  it("drops a capture address that carries a credential, on fresh import and on refresh, and keeps a clean one", async () => {
+    const sourcePath = sqlite(`CREATE TABLE moments (id TEXT PRIMARY KEY, timestamp REAL, app_name TEXT, window_title TEXT, text TEXT, kind TEXT, url TEXT);
+      INSERT INTO moments VALUES ('s1', 1893553445, 'Browser', 'Page', 'screen text', 'screen', 'https://a.test/view?id=1&access_token=syntheticUrlToken123');`);
+    const onMemoryIndex = vi.fn(async () => {});
+    const run = () => migrateRepriseExport({ sourcePath, db, rules, onMemoryIndex });
+    const update = (sql: string) => {
+      const source = new DatabaseSync(sourcePath);
+      try { source.exec(sql); } finally { source.close(); }
+    };
+    expect(await run()).toMatchObject({ imported: 1, indexedInMemory: 1, errors: [] });
+    const record = db.listRecords()[0]!;
+    expect(record.properties.url).toBeUndefined();
+    expect(record.properties.repriseSeen).toEqual({});
+    expect(JSON.stringify([db.listRecords(), onMemoryIndex.mock.calls])).not.toContain("syntheticUrlToken123");
+    // A refresh with another token in the address keeps nothing of it either.
+    update("UPDATE moments SET text='screen text 2', url='https://a.test/view?id=1&api_key=syntheticNewKey456' WHERE id='s1'");
+    expect(await run()).toMatchObject({ updated: 1, errors: [] });
+    expect(JSON.stringify(db.listRecords())).not.toMatch(/syntheticUrlToken123|syntheticNewKey456/);
+    // An address without a credential-shaped part is kept as the link it is.
+    update("UPDATE moments SET text='screen text 3', url='https://a.test/view?id=1' WHERE id='s1'");
+    expect(await run()).toMatchObject({ updated: 1, errors: [] });
+    expect(db.listRecords()[0]!.properties).toMatchObject({ url: "https://a.test/view?id=1", repriseSeen: { url: "https://a.test/view?id=1" } });
+  });
+
+  it("scrubs a request for pending memory indexing of a legacy capture title", async () => {
+    const sourcePath = jsonl({ id: 1, app_name: "Browser", window_title: "Plan", ocr_text: "Ship docs", captured_at: "2030-01-02T03:04:05Z" });
+    const onMemoryIndex = vi.fn(async () => {});
+    expect(await migrateRepriseExport({ sourcePath, db, rules, onMemoryIndex })).toMatchObject({ imported: 1, indexedInMemory: 1, errors: [] });
+    const record = db.listRecords()[0]!;
+    db.updateRecord(record.id, { title: "Display Bearer syntheticLegacy123456789", properties: { ...record.properties, memoryIndexed: false } });
+    const retry = vi.fn(async () => {});
+    expect(await migrateRepriseExport({ sourcePath, db, rules, onMemoryIndex: retry })).toMatchObject({ imported: 0, indexedInMemory: 1, errors: [] });
+    expect(retry.mock.calls[0]).toEqual([expect.objectContaining({ title: "Display Bearer [redacted]", content: "Ship docs" })]);
+    expect(JSON.stringify(retry.mock.calls)).not.toContain("syntheticLegacy123456789");
+    expect(db.getRecord(record.id)!.properties.memoryIndexed).toBe(true);
+  });
+
+  it("counts what it took out, for each capture and for the import, and leaves meetings as they were said", async () => {
+    const sourcePath = sqlite(`CREATE TABLE moments (id TEXT PRIMARY KEY, timestamp REAL, app_name TEXT, window_title TEXT, text TEXT, kind TEXT, url TEXT);
+      INSERT INTO moments VALUES ('s1', 1893553445, 'Browser', 'pw: syntheticPw1', 'password: syntheticPw2 api_key=syntheticKey123', 'screen', 'https://a.test/?token=syntheticUrl1'),
+        ('s2', 1893553446, 'Editor', 'Plan', 'nothing in it', 'screen', NULL), ('m1', 1893553447, 'Reprise', 'Standup', 'We say password: heron7', 'meeting', NULL);`);
+    const report = await migrateRepriseExport({ sourcePath, db, rules });
+    expect(report).toMatchObject({ imported: 3, secretsRemoved: 4, errors: [] });
+    const [first, second, meeting] = ["s1", "s2", "m1"].map((id) => db.listRecords().find(({ properties }) => properties.sourceId === `moments:${id}`)!);
+    expect(first).toMatchObject({ title: "pw: [redacted]", body: "password: [redacted] api_key=[redacted]", properties: { secretsRemoved: 4 } });
+    expect(second!.properties).not.toHaveProperty("secretsRemoved");
+    expect(meeting!.body).toContain("password: heron7");
+    expect(await migrateRepriseExport({ sourcePath, db, rules })).not.toHaveProperty("secretsRemoved");
+  });
+
+  it("obeys the setting for each capture, and another import of a library follows it, but not over what the user has written", async () => {
+    const sourcePath = sqlite(`CREATE TABLE moments (id TEXT PRIMARY KEY, timestamp REAL, app_name TEXT, window_title TEXT, text TEXT, kind TEXT, url TEXT);
+      INSERT INTO moments VALUES ('s1', 1893553445, 'Notes', 'One', 'password: syntheticPw1', 'screen', 'https://a.test/?token=syntheticUrl1'), ('s2', 1893553446, 'Notes', 'Two', 'password: syntheticPw2', 'screen', NULL);`);
+    let scrub = false;
+    const pages: string[] = [];
+    const run = (after = scrub) => migrateRepriseExport({ sourcePath, db, rules, get scrubCaptures() { return scrub; }, onMemoryIndex: async ({ content }) => { pages.push(content); scrub = after; } });
+    const one = (title: string) => db.listRecords().find((record) => record.title === title)!;
+    // Switched on during the import.
+    expect(await run(true)).toMatchObject({ imported: 2, secretsRemoved: 1 });
+    expect([one("One").body, one("Two").body]).toEqual(["password: syntheticPw1", "password: [redacted]"]);
+    expect(one("One").properties.url).toContain("syntheticUrl1");
+    expect(pages).toEqual(["password: syntheticPw1", "password: [redacted]"]);
+
+    expect(await run()).toMatchObject({ imported: 0, updated: 1, secretsRemoved: 2, errors: [] });
+    expect(one("One")).toMatchObject({ body: "password: [redacted]", properties: { secretsRemoved: 2 } });
+    expect(allText()).not.toMatch(/syntheticPw|syntheticUrl/);
+
+    db.updateRecord(one("Two").id, { body: "My own password: syntheticOwn1" });
+    scrub = false;
+    expect(await run()).toMatchObject({ updated: 1, errors: [expect.stringContaining("local edits")] });
+    expect(one("One").properties).not.toHaveProperty("secretsRemoved");
+    scrub = true;
+    await run();
+    expect(one("Two").body).toBe("My own password: syntheticOwn1");
+  });
+
+  it("makes no id from a text with a password in it, and still finds what came under the older id", async () => {
+    const line = { app_name: "Notes", window_title: "Plan", ocr_text: "pin password: 4711", captured_at: "2030-01-02T03:04:05Z" };
+    const older = (text: string) => `reprise-${createHash("sha256").update(JSON.stringify([undefined, "Notes", "Plan", text, undefined, "2030-01-02T03:04:05.000Z"])).digest("hex").slice(0, 32)}`;
+    const run = (scrubCaptures: boolean) => migrateRepriseExport({ sourcePath: jsonl(line), db, rules, scrubCaptures });
+    expect(await run(true)).toMatchObject({ imported: 1 });
+    expect(db.listRecords()[0]).toMatchObject({ body: "pin password: [redacted]" });
+    expect(db.listRecords()[0]!.id).not.toBe(older(line.ocr_text));
+    for (const scrub of [true, false]) expect(await run(scrub)).toMatchObject({ imported: 0, errors: [] });
+
+    db.deleteRecord(db.listRecords()[0]!.id);
+    db.createRecord({ id: older(line.ocr_text), type: "capture", title: "Plan", body: "from an earlier version", provenance: "ocr" });
+    expect(await run(true)).toMatchObject({ imported: 0, errors: [] });
+    expect(db.listRecords()).toHaveLength(1);
   });
 
   it("refreshes native moments in place when their OCR or transcript changes", async () => {
@@ -152,7 +257,7 @@ describe("SQLite migration", () => {
     source.close();
     expect(await run()).toMatchObject({ imported: 0, updated: 2, indexedInMemory: 2, errors: [] });
     expect(db.listRecords().map(r => r.id).sort()).toEqual(ids);
-    expect(db.listRecords().map(r => r.body).sort()).toEqual(["new OCR", "new transcript"]);
+    expect(db.listRecords().map(r => r.body).sort()).toEqual(["## Transcript\n\n- new transcript", "new OCR"]);
     expect(await run()).toMatchObject({ imported: 0, indexedInMemory: 0, errors: [] });
     expect(onMemoryIndex).toHaveBeenCalledTimes(4);
   });
@@ -234,11 +339,28 @@ describe("RepriseCaptureController", () => {
     let current = rules;
     const controller = new RepriseCaptureController({ getRules: () => current, platform: "plan9" });
     expect(controller.status().platformSupported).toBe(false);
-    expect(controller.shouldCapture({ appName: "Editor" }).allowed).toBe(false);
+    const editor = { appName: "Editor", secureFieldActive: false };
+    expect(controller.shouldCapture(editor)).toEqual({ allowed: false, matchedRule: "capture:disabled" });
     controller.enable();
-    expect(controller.shouldCapture({ appName: "Editor" }).allowed).toBe(true);
-    expect(controller.shouldCapture({ appName: "1Password" }).allowed).toBe(false);
+    expect(controller.shouldCapture(editor)).toEqual({ allowed: true });
+    expect(controller.shouldCapture({ ...editor, appName: "1Password" })).toEqual({ allowed: false, matchedRule: "excludeApps:1Password" });
     current = { ...rules, excludeApps: ["Editor"] };
-    expect(controller.shouldCapture({ appName: "Editor" }).allowed).toBe(false);
+    expect(controller.shouldCapture(editor)).toEqual({ allowed: false, matchedRule: "excludeApps:Editor" });
+  });
+
+  it("asks for an explicit no about password fields before a capture, unless the user switched that off", () => {
+    let skip = true;
+    const controller = new RepriseCaptureController({ getRules: () => rules, skipSecureFields: () => skip, config: { enabled: true } });
+    const unknown = [{}, { secureFieldActive: undefined }, { secureFieldActive: null }, { secureFieldActive: "false" }, { secureFieldActive: 0 },
+      { secureFieldActive: true }, { secureField: false }].map((state) => ({ appName: "Editor", ...state }) as unknown as CapturePreflight);
+    for (const candidate of unknown) expect(controller.shouldCapture(candidate)).toEqual({ allowed: false, matchedRule: "secureField" });
+    expect(controller.shouldCapture({ appName: "Editor", secureFieldActive: false })).toEqual({ allowed: true });
+    // Without a setting to read it is on.
+    expect(new RepriseCaptureController({ getRules: () => rules, config: { enabled: true } }).shouldCapture(unknown[0]!).allowed).toBe(false);
+    skip = false;
+    for (const candidate of unknown) {
+      expect(controller.shouldCapture(candidate)).toEqual({ allowed: true });
+      expect(controller.shouldCapture({ ...candidate, appName: "1Password" }).allowed).toBe(false);
+    }
   });
 });

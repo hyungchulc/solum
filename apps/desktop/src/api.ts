@@ -1,19 +1,95 @@
+import { initializeI18n, translate } from './i18n'
 import type {
   AgentServiceInfo, AttachmentMeta, ChannelAdapterInfo, ExclusionRules, ExecutionGateDecision,
-  LiveDashboardSpec, MemoryAdapterStatus, MemoryProposal, MemorySearchHit, MemorySystemKind,
-  ModelProviderInfo, OneDbRecord, ExecutionGateRequest, RepriseMigrationReport,
-  SchedulerJob, SchedulerRunRecord
+  LiveDashboardSpec, MemoryAdapterStatus, MemoryProposal, MemorySearchHit, MemorySystemKind, MemoryTimelineEntry,
+  ModelProviderInfo, OneDbRecord, ExecutionGateRequest, RepriseImportState, RepriseMigrationReport,
+  SolumSettings, SettingsPatch, SettingsSection, SchedulerJob, SchedulerRunRecord
 } from '../../../packages/core/src/types'
 import type { CreateRecordInput, UpdateRecordInput, EvaluatedDashboard, SecurityAuditEntry } from '../../../packages/core/src/db/oneDb'
+import type { RecordSearchFilters, RecordSearchHit, SavedSearch } from '../../../packages/core/src/db/recordSearch'
+import type { PurgeResult, RecordChange, RecordField, TrashItem, TrashList } from '../../../packages/core/src/db/recordTrash'
+import type { MeetingSummary } from '../../../packages/core/src/meetings/summary'
+import type { CaptionContext } from '../../../packages/core/src/captions/captions'
+import type { TurnAnswer } from '../../../packages/core/src/captions/answer'
+import type { TranslatedCaptions } from '../../../packages/core/src/captions/translate'
+import type { RecordingState } from '../../../packages/core/src/meetings/recordings'
+import type { LinePlace, TimelineLines, TimelineWindow } from '../../../packages/core/src/timeline/timeline'
+import type { RecordAnswer } from '../../../packages/core/src/models/recordAnswers'
+import type { SavedView } from '../../../packages/core/src/db/savedViews'
+import type { DoctorReport } from '../../../packages/core/src/doctorReport'
+import type { ReportPart } from '../../../packages/core/src/problemReport'
+import type { CleanupPlan, CleanupResult, StorageAudit } from '../../../packages/core/src/db/storage'
+import type { BackupSummary, NewBackup } from '../../../packages/core/src/backup/backup'
+import type { RestoreStatus } from '../../../packages/core/src/backup/restore'
+import type { Notice, NoticeList } from '../../../packages/core/src/notices'
+import type { HarnessVersion } from '../../../packages/core/src/models/harness'
+import type { MemoryPageOutline } from '../../../packages/core/src/memory/links'
+import type { MemoryBacklink, ResolvedMemoryLink } from '../../../packages/core/src/memory/pages'
+import type { McpGrants, McpServerInfo, McpToolMode, NewMcpServer } from '../../../packages/core/src/adapters/mcpServers'
+import type { SentEntry, SentFilter } from '../../../packages/core/src/models/sentLog'
+import type { ForestAgent, ForestAgentInfo, ForestAnswers, ForestPreview } from '../../../packages/core/src/memory/forestAgent'
+import type { ToolCall, ToolStep } from '../../../packages/core/src/models/chatTools'
+import type { Conversation, ConversationTurn } from '../../../packages/core/src/db/conversations'
+import type { ChannelLogin } from '../../../packages/core/src/adapters/channelRuntime'
+import type { ChannelChat } from '../../../packages/core/src/adapters/channels'
+import type { DatabaseRights } from '../../../packages/core/src/db/oneDb'
+import type { Routing } from '../../../packages/core/src/models/routing'
+import type { SignInCheck } from '../../../packages/core/src/models/providers'
+import type { ImportOptions, ImportPreview, ImportResult } from '../../../packages/core/src/transfer/importNotes'
+import type { ImportSource } from '../../../packages/core/src/transfer/notes'
+import type { ExportedNotes } from '../../../packages/core/src/transfer/exportNotes'
+import type { ChatPreview, PlannedChat } from '../../../packages/core/src/transfer/chats'
+export type { ChatPreview, PlannedChat, ExportedNotes, ImportOptions, ImportPreview, ImportResult, ImportSource }
+import type { BudgetStatus, ModelCall, ModelUsageTotal } from '../../../packages/core/src/models/usage'
+import type { Language } from '../../../packages/core/src/languages'
 import type { RepriseCaptureStatus } from '../../../packages/core/src/reprise/repriseCapture'
+import type { McpServerCheck } from '../../../packages/core/src/adapters/mcpClient'
+import type { SolumText } from '../../../packages/core/src/texts'
 
 export type * from '../../../packages/core/src/types'
-export type { EvaluatedDashboard, UpdateRecordInput }
+export type { Conversation, ConversationTurn, McpServerInfo, NewMcpServer, SentEntry, SentFilter, ToolCall, ToolStep }
+export type { ForestAnswers, ForestPreview }
+export type ForestReport = Awaited<ReturnType<ForestAgent['doctor']>>
+/** `version` is null while the forest program is not installed. */
+export interface ForestStatus {version:string|null; agent?:ForestAgentInfo; waiting?:number; problem?:{error:string; text?:SolumText}}
+export type { ChannelChat, ChannelLogin, CleanupPlan, CleanupResult, HarnessVersion, StorageAudit }
+export type { BackupSummary, Notice, NoticeList, SavedView, DoctorReport, RestoreStatus }
+export type { RecordAnswer, RecordChange, RecordField, TrashItem, TrashList, RecordSearchFilters, RecordSearchHit, SavedSearch }
+export type { BudgetStatus, EvaluatedDashboard, McpServerCheck, ModelCall, ModelUsageTotal, SignInCheck, UpdateRecordInput }
+
+export interface Backups {
+  workspace: string
+  folder: string
+  restore: RestoreStatus | null
+  /** Stands for the passphrase that new backups are encrypted with. Missing when they are not. */
+  encryption?: string
+  /** Newest first. */
+  backups: (BackupSummary | {name:string; problem:string; text?:SolumText})[]
+}
+
+/** Today and the days before it. The budget has a period of its own. */
+export interface UsageReport {
+  days: number
+  totals: ModelUsageTotal[]
+  /** Only days with a request. */
+  daily: (ModelUsageTotal & {date:string})[]
+  budget: BudgetStatus
+  /** Newest first. */
+  calls: ModelCall[]
+}
 
 export interface Bootstrap {
+  settings: SolumSettings
+  budget: BudgetStatus
+  databaseRights: DatabaseRights
   workspaceDir: string
+  /** Goes back with every request. Another one after a restore, too. */
+  workspaceKey: string
   models: ModelProviderInfo[]
+  /** All but older captures. See `captures`, and `recordsOf` for one that is not here. */
   records: OneDbRecord[]
+  captures: {total:number;listed:number}
+  savedViews: SavedView[]
   dashboards: LiveDashboardSpec[]
   evaluatedDashboards: EvaluatedDashboard[]
   activeMemorySystem: MemorySystemKind
@@ -21,9 +97,14 @@ export interface Bootstrap {
   memoryProposals: MemoryProposal[]
   jobs: SchedulerJob[]
   runs: SchedulerRunRecord[]
+  nextRuns: Record<string,string>
+  schedulerTimeZone: string
   overlaps: {schedule:string; jobIds:string[]}[]
   channels: ChannelAdapterInfo[]
   agentServices: AgentServiceInfo[]
+  /** Which chats go to the forest that Solum is an agent of, if there is one. */
+  forestTakes?: ForestAgentInfo['conversations']
+  grokBotBridge: { command: string; /** When an agent last asked through it, since solumd started. */ seenAt?: string }
   grokBotMcpConfig: { mcpServers: { solum: { type: string; url: string } } }
   exclusionRules: ExclusionRules
   repriseStatus: RepriseCaptureStatus
@@ -31,48 +112,274 @@ export interface Bootstrap {
 }
 
 interface Reply {
+  /** Only when Auto picked the model. */
+  routing?:Routing
   reply:string
   modelUsed:string
   contextSnippets:string[]
+  rules?:number[]
+  web?:ConversationTurn['web']
+  tools?:ToolStep[]
+  waiting?:undefined
+  conversation:Conversation
   generatedDashboard?:LiveDashboardSpec
   evaluatedDashboard?:EvaluatedDashboard | null
 }
 
+/** Nothing is answered yet, because the user has to decide about a call of a tool. */
+interface Waiting { waiting:ToolCall; tools:ToolStep[] }
+interface TurnReply { help:TurnAnswer; waiting?:undefined }
+
+/** Newest first. `truncated` when there are more than were asked for. */
+export interface RecentMemory {
+  system:MemorySystemKind; instance:string; revision:string; readAt:string
+  changed:boolean; incomplete:boolean; truncated:boolean; entries:MemoryTimelineEntry[]
+}
+
+/** What is imported, exactly as the preview was made for it. */
+export interface ChatsToImport { workspace:string; source:ImportSource }
+export interface NotesToImport { workspace:string; source:ImportSource; options:ImportOptions }
+
+const sentQuery = ({left,...filter}:SentFilter,more:Record<string,string>|false) => new URLSearchParams({...filter,...(left&&{left:'true'}),...more})
+
 export const endpoint = 'http://127.0.0.1:47821'
 const base = '__TAURI_INTERNALS__' in window && location.port !== '1420' ? endpoint : ''
 
-async function request<T>(path:string, method='GET', body?:unknown, signal?:AbortSignal):Promise<T> {
+/** solumd wants it for requests that start programs or load code, because another website cannot send it. */
+const ASKED = {'X-Solum-Request':'1'}
+
+/** The key of the workspace that the app shows. */
+let shown: string|undefined
+/** Told at once when another one is shown, for what must not wait until its next request. */
+const watchers = new Set<(key?:string)=>void>()
+export const watchWorkspace = (watcher:(key?:string)=>void) => { watchers.add(watcher); return () => { watchers.delete(watcher) } }
+export const showWorkspace = (key?:string) => {
+  if (key === shown) return
+  shown = key
+  for (const watcher of [...watchers]) watcher(key)
+}
+/** The one that the call which is being made right now is for. See `apiOf`. */
+let acting: string|undefined
+
+/** The app shows another workspace by now. `done` when solumd had already done what was asked, in the one from before. */
+export class WorkspaceGone extends Error {
+  readonly status = 409
+  constructor(readonly done:boolean) {
+    super(translate(initializeI18n().getSnapshot().locale,done?'This was done in the workspace that was open before.':'Solum shows another workspace by now. Nothing was done.'))
+  }
+}
+
+async function request<T>(path:string, method='GET', body?:unknown, signal?:AbortSignal, headers?:Record<string,string>):Promise<T> {
+  // Before anything is waited for, because the next call may be for another one. Only this one asks which workspace is open.
+  const workspace = path === 'bootstrap' ? undefined : acting
+  if (path !== 'bootstrap') {
+    if (workspace === undefined) throw new Error('This request is for no workspace. Use useApi() or apiOf().')
+    if (workspace !== shown) throw new WorkspaceGone(false)
+  }
+  const all = {...(body !== undefined && {'Content-Type':'application/json'}),...(workspace !== undefined && {'X-Solum-Workspace':workspace}),...headers}
   const response = await fetch(base+'/api/'+path, {
-    method, signal, cache:'no-store',
-    ...(body !== undefined && {headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)})
+    method, signal, cache:'no-store', ...(Object.keys(all).length>0 && {headers:all}), ...(body !== undefined && {body:JSON.stringify(body)})
   })
   const text = await response.text()
+  // Neither an answer nor an error of the one before gets into what is shown now.
+  if (workspace !== undefined && workspace !== shown) throw new WorkspaceGone(response.ok && method !== 'GET')
   let result
   try { result = text ? JSON.parse(text) : null }
   catch { throw new Error('Unexpected response from solumd ('+response.status+').') }
-  if (!response.ok) throw new Error(result?.error?.message || result?.error || result?.message || 'Request failed ('+response.status+').')
+  if (!response.ok) throw Object.assign(new Error(result?.error?.message || result?.error || result?.message || 'Request failed ('+response.status+').'),{status:response.status,text:result?.text as SolumText|undefined,record:result?.record as OneDbRecord|undefined,page:result?.page as {content:string|null;seen:string|null}|undefined})
   return result
+}
+/** The address of a file for an `<audio>`, which loads only the parts that it plays. First it makes sure that the file is there. */
+async function fileAddress(path:string, signal?:AbortSignal):Promise<string> {
+  const workspace = acting
+  if (workspace === undefined) throw new Error('This request is for no workspace. Use useApi() or apiOf().')
+  if (workspace !== shown) throw new WorkspaceGone(false)
+  const response = await fetch(base+'/api/'+path, {signal,cache:'no-store',headers:{'X-Solum-Workspace':workspace,Range:'bytes=0-0'}})
+  const problem = response.ok ? void await response.arrayBuffer() : await response.json().catch(()=>null) as {error?:string;text?:SolumText}|null
+  if (workspace !== shown) throw new WorkspaceGone(false)
+  if (!response.ok) throw Object.assign(new Error(problem?.error || 'Request failed ('+response.status+').'),{status:response.status,text:problem?.text})
+  return base+'/api/'+path+'?'+new URLSearchParams({workspace})
 }
 const post = <T = unknown>(path:string, body:unknown={}) => request<T>(path,'POST',body)
 const id = encodeURIComponent
 
+export interface MemoryPageList {
+  instance:string; readOnly:boolean
+  /** False when the memory does not give out its list. */
+  listed:boolean
+  pages:Pick<MemoryPageOutline,'path'|'title'|'layer'|'updatedAt'>[]
+  dailyNotes:{date:string;path:string;title:string}[]
+  /** Where a new note of a day goes. */
+  dailyFolder:string
+}
+export interface MemoryPage {
+  instance:string; path:string; title:string; layer:MemoryPageOutline['layer']; content:string; readOnly:boolean; listed:boolean
+  /** Goes back with a change, so that it reaches only this text. */
+  seen:string
+  links:ResolvedMemoryLink[]; backlinks:MemoryBacklink[]; backlinkCount:number
+}
+
 type MemorySelection = {active:MemorySystemKind; status:MemoryAdapterStatus}
 
 export const api = {
+  previewNotes: ({workspace,source,options}:NotesToImport,signal?:AbortSignal) => request<{preview:ImportPreview}>('notes/preview','POST',{workspace,...source,...options},signal),
+  previewChats: ({workspace,source}:ChatsToImport) => request<{preview:ChatPreview}>('chats/preview','POST',{workspace,...source}),
+  importChats: ({workspace,source}:ChatsToImport,receipt:string) => post<{result:{created:number; grown:number}}>('chats/import',{workspace,...source,receipt}),
+  /** Does what the preview with this receipt showed, or nothing. */
+  importNotes: ({workspace,source,options}:NotesToImport,receipt:string) => post<{result:ImportResult}>('notes/import',{workspace,...source,...options,receipt}),
+  /** Into a new folder on this computer, or as a zip. */
+  exportNotes: (workspace:string,what:{ids?:string[]; records:boolean; memory:boolean; folder?:string}) =>
+    post<Omit<ExportedNotes,'files'>&{folder?:string; zipBase64?:string}>('notes/export',{workspace,...what}),
+  backups: () => request<Backups>('backups'),
+  /** Only as the user saw it: encrypted with the passphrase that was set then, or without encryption. */
+  createBackup: (encryption?:string) => post<{backup:NewBackup}>('backups',{encryption:encryption??''}),
+  /** From now on, for new backups. `seen` is what `Backups` said before. */
+  encryptBackups: (passphrase:string,seen?:string) => request<{encryption:string}>('backups/encryption','PUT',{passphrase,seen}),
+  stopEncryptingBackups: (seen:string) => request<{encryption:null}>('backups/encryption/'+id(seen),'DELETE'),
+  verifyBackup: (name:string) => post<{backup:BackupSummary}>('backups/verify',{name}),
+  /** Only the backup that was shown, from the folder and for the workspace that were shown with it. */
+  restoreBackup: ({workspace,folder}:Backups,{name,digest}:BackupSummary,passphrase?:string) => post<{restore:RestoreStatus}>('backups/restore',{workspace,folder,name,digest,passphrase,confirm:true}),
+  /** Also forgets the note about the last one. */
+  cancelRestore: (restore:string) => request<{restore:null}>('backups/restore/'+id(restore),'DELETE'),
+  doctor: (signal?:AbortSignal) => request<{report:DoctorReport}>('doctor','GET',undefined,signal,ASKED),
+  /** A text with these parts, made for the user to read. Nothing of it is kept or sent. It starts programs, as `doctor` does. */
+  problemReport: (description:string,parts:readonly ReportPart[],signal?:AbortSignal) => request<{report:string}>('problem-report','POST',{description,parts},signal,ASKED),
+  notices: () => request<NoticeList>('notices'),
+  seeNotices: (ids:string[]) => post<NoticeList>('notices/seen',{ids}),
+  usage: (signal?: AbortSignal) => request<UsageReport>('usage', 'GET', undefined, signal),
+  sent: (filter:SentFilter,before?:number) => request<{entries:SentEntry[];next?:number;names:string[]}>('sent?'+sentQuery(filter,before!==undefined&&{before:String(before)})),
+  sentText: (entry:string) => request<{text:Record<string,unknown>|null}>('sent/'+id(entry)+'/text'),
+  exportSent: (format:'json'|'csv',filter:SentFilter) => request<{content:string}>('sent/export?'+sentQuery(filter,{format})),
+  deleteSent: () => request<{removed:number}>('sent','DELETE'),
+  signIn: (model: string) => request<SignInCheck>('models/'+id(model)+'/sign-in','GET',undefined,undefined,ASKED),
+  checkMcp: (endpoint: string) => post<{check: McpServerCheck}>('agents/check', {endpoint}),
+  updateSettings: (patch: SettingsPatch) => request<{settings: SolumSettings}>('settings', 'PATCH', patch),
+  resetSettings: (section?: SettingsSection) => post<{settings: SolumSettings}>('settings/reset', section ? {section} : {}),
   bootstrap: () => request<Bootstrap>('bootstrap','GET',undefined,AbortSignal.timeout(12000)),
   security: (signal:AbortSignal) => request<Pick<Bootstrap,'audit'|'exclusionRules'>>('security','GET',undefined,signal),
-  chat: (message:string,modelId:string,attachmentIds:string[]) => post<Reply>('chat',{message,modelId,attachmentIds}),
+  /** Without a model, solumd uses the default of the workspace as it is at that moment. */
+  /** Without a conversation, solumd starts one. Otherwise its earlier messages go along. */
+  chat: (message:string,modelId:string|undefined,attachmentIds:string[],onDevice=false,conversationId?:string,/** The models that may search the web for it, and use the tools of the user. */ web?:string,tools?:string,/** The tools that were on when the user said so. */ toolsGrant?:string) =>
+    post<Reply|Waiting>('chat',{message,modelId,attachmentIds,onDevice,conversationId,web,tools,toolsGrant}),
+  decideCall: (call:string,approved:boolean) => post<Reply|Waiting>('chat/calls/'+id(call),{approved}),
+  decideTurnCall: (call:string,approved:boolean,signal?:AbortSignal) => request<TurnReply|Waiting>('chat/calls/'+id(call),'POST',{approved},signal),
+  dropCall: (call:string) => request<{dropped:boolean}>('chat/calls/'+id(call),'DELETE'),
+  mcpServers: () => request<{servers:McpServerInfo[]; grants:McpGrants}>('mcp/servers'),
+  addMcpServer: (server:NewMcpServer) => request<{server:McpServerInfo}>('mcp/servers','POST',server,undefined,ASKED),
+  refreshMcpServer: (key:string) => request<{server:McpServerInfo}>('mcp/servers/'+id(key)+'/refresh','POST',{},undefined,ASKED),
+  renameMcpServer: (key:string,name:string) => request<{server:McpServerInfo}>('mcp/servers/'+id(key),'PATCH',{name}),
+  switchMcpServer: (key:string,enabled:boolean) => request<{server:McpServerInfo}>('mcp/servers/'+id(key),'PATCH',{enabled}),
+  allowMcpTool: (key:string,{name,digest}:{name:string;digest:string},mode:McpToolMode) => request<{server:McpServerInfo}>('mcp/servers/'+id(key),'PATCH',{tool:name,digest,mode}),
+  removeMcpServer: (key:string) => request<{removed:boolean}>('mcp/servers/'+id(key),'DELETE'),
+  conversations: (q:string,signal?:AbortSignal) => request<{conversations:Conversation[]}>('conversations?q='+id(q),'GET',undefined,signal),
+  conversation: (key:string) => request<{conversation:Conversation; turns:ConversationTurn[]}>('conversations/'+id(key)),
+  updateConversation: (key:string,patch:{title?:string; pinned?:boolean; forest?:boolean}) => request<{conversation:Conversation}>('conversations/'+id(key),'PATCH',patch),
+  deleteConversation: (key:string) => request<{deleted:boolean}>('conversations/'+id(key),'DELETE'),
   upload: (file:Pick<AttachmentMeta,'kind'|'mimeType'|'name'> & {contentBase64:string}, recordId?:string) =>
     post<{attachment:AttachmentMeta}>('upload',{...file,recordId}),
-  create: (input:CreateRecordInput) => post<{record:OneDbRecord}>('records',input),
-  update: (key:string,patch:UpdateRecordInput) => request<{record:OneDbRecord}>('records/'+id(key),'PATCH',patch),
+  /** With a workspace, only there: solumd refuses when it has another one open by now. */
+  recordsOf: (ids:string[]) => request<{records:OneDbRecord[]}>('records?'+new URLSearchParams({ids:JSON.stringify(ids)})),
+  create: (input:CreateRecordInput,workspace?:string) => post<{record:OneDbRecord}>('records',{...input,...(workspace!==undefined&&{workspace})}),
+  /** With `seen`, what the changed fields were for the user. solumd saves nothing (409) when one is something else by now. */
+  update: (key:string,patch:UpdateRecordInput,seen?:UpdateRecordInput) => request<{record:OneDbRecord}>('records/'+id(key),'PATCH',{...patch,...(seen&&{seen})}),
+  /** `part` is or is no longer part of `whole`. */
+  linkRecord: (part:string,whole:string,on:boolean) => request<{record:OneDbRecord}>('records/'+id(part)+'/part-of/'+id(whole),on?'PUT':'DELETE'),
+  /** A part of what was captured: around a moment, next to a frame that is known, or the newest. */
+  timeline: (place:{around?:number;before?:{at:number;id:string};after?:{at:number;id:string}}) => {
+    const near = place.before ?? place.after
+    const query = new URLSearchParams(near ? {[place.before?'before':'after']:new Date(near.at).toISOString(),id:near.id} : place.around===undefined ? {} : {around:new Date(place.around).toISOString()})
+    return request<TimelineWindow>('timeline'+(query.size?'?'+query:''))
+  },
+  /** Of the transcript in exactly this text. The model has to be named, so nobody else gets it. */
+  /** Nothing of it is kept. The model has to be named, so nobody else gets it. */
+  translateCaptions: (ask:CaptionContext&{lines:string[];to:string;modelId:string;onDevice:boolean},signal?:AbortSignal) => request<TranslatedCaptions>('captions/translate','POST',ask,signal),
+  answerTurn: (ask:CaptionContext&{lines:string[];modelId:string;onDevice:boolean;records?:boolean;web?:boolean;tools?:boolean;toolsGrant?:string},signal?:AbortSignal) => request<TurnReply|Waiting>('captions/answer','POST',ask,signal),
+  summarize: (key:string,ask:{seen:{title:string;body:string};modelId:string;onDevice:boolean},signal?:AbortSignal) => request<{summary:MeetingSummary}>('records/'+id(key)+'/summary','POST',ask,signal),
+  audio: (attachment:string,signal?:AbortSignal) => fileAddress('attachments/'+id(attachment)+'/audio',signal),
+  /** The recording that is being made, here or in another window. */
+  recording: () => request<{recording:RecordingState|null}>('recording'),
+  /** The window chooses the lease, so that it can ask again, or end what it started without having heard of it. */
+  startRecording: (title:string,lease:string,signal?:AbortSignal) => request<{record:OneDbRecord;lease:string}>('recording','POST',{title,lease},signal),
+  addRecording: (lease:string,offset:number,contentBase64:string,signal?:AbortSignal) => request<{bytes:number}>('recording/audio','POST',{lease,offset,contentBase64},signal),
+  /** Of this window by its lease, or that of another one by its record. */
+  endRecording: (which:{lease:string}|{recordId:string},signal?:AbortSignal) => request<{record:OneDbRecord|null}>('recording/end','POST',which,signal),
+  /** What was said around a moment, or on one side of a line. */
+  timelineLines: (place:{at:number}|{until:LinePlace}|{from:LinePlace}) => {
+    const line = 'until' in place ? place.until : 'from' in place ? place.from : undefined
+    const time = new Date(line?.at ?? (place as {at:number}).at).toISOString()
+    return request<TimelineLines>('timeline/lines?'+new URLSearchParams(line ? {['until' in place?'until':'from']:time,id:line.id} : {at:time}))
+  },
+  picture: (attachment:string,signal?:AbortSignal) => request<{dataUrl:string}>('attachments/'+id(attachment)+'/image','GET',undefined,signal),
+  createView: (name:string,view:SavedView['view']) => post<{view:SavedView}>('views',{name,view}),
+  updateView: (key:string,patch:Partial<Omit<SavedView,'id'>>) => request<{view:SavedView}>('views/'+id(key),'PATCH',patch),
+  deleteView: (key:string) => request<{deleted:boolean}>('views/'+id(key),'DELETE'),
   remove: (key:string) => request<{deleted:boolean}>('records/'+id(key),'DELETE'),
-  async search(q:string,signal:AbortSignal) {
-    const {hits} = await request<{hits:MemorySearchHit[]}>('memory/search?q='+id(q),'GET',undefined,signal)
+  recordHistory: (key:string) => request<{changes:RecordChange[];createdAt:string}>('records/'+id(key)+'/history'),
+  revertRecord: (key:string,before:number) => post<{record:OneDbRecord}>('records/'+id(key)+'/revert',{before}),
+  /** `before` is the last id of the page before. */
+  trash: ({query='',before,limit}:{query?:string;before?:number;limit?:number}={}) =>
+    request<TrashList>('trash?'+new URLSearchParams({...(query.trim()&&{q:query.trim()}),...(before!==undefined&&{before:String(before)}),...(limit!==undefined&&{limit:String(limit)})})),
+  restore: (item:number) => post<{record:OneDbRecord}>('trash/'+item+'/restore'),
+  purge: (item:number) => request<PurgeResult>('trash/'+item,'DELETE'),
+  /** `through` comes with the list that the user has seen. */
+  emptyTrash: (through:number) => request<PurgeResult>('trash?through='+through,'DELETE'),
+  bookmark: (key:string,on:boolean) => request<{record:OneDbRecord}>('records/'+id(key)+'/bookmark',on?'PUT':'DELETE'),
+  /** Runs on this computer only. Both keep the search in the history. */
+  searchRecords: (query:string,filters:RecordSearchFilters,signal?:AbortSignal,save=true) =>
+    request<{hits:RecordSearchHit[]}>('search','POST',{...filters,query,save},signal),
+  /** `announcedDefault` is the default that the user was told about. solumd sends nothing when it has changed since. */
+  ask: (question:string,{filters,...to}:{modelId?:string;announcedDefault?:string;onDevice:boolean;filters:RecordSearchFilters},signal?:AbortSignal) =>
+    request<RecordAnswer>('search/ask','POST',{...filters,...to,question,save:true},signal),
+  searches: () => request<{searches:SavedSearch[]}>('searches'),
+  reopenSearch: (key:string) => request<{search:SavedSearch;hits:RecordSearchHit[]}>('searches/'+id(key)),
+  forgetSearches: (key?:string) => request<{forgotten:number|boolean}>('searches'+(key?'/'+id(key):''),'DELETE'),
+  rules: () => request<{rules:HarnessVersion[]}>('harness'),
+  saveStandingRules: (scope:string,text:string) => request<{version:HarnessVersion}>('harness','PUT',{scope,text}),
+  ruleVersions: (scope:string) => request<{versions:HarnessVersion[]}>('harness/versions?scope='+id(scope)),
+  restoreRules: (version:number) => post<{version:HarnessVersion}>('harness/versions/'+version+'/restore'),
+  /** The exact instructions of a model. `draft` holds text that is not saved yet, by scope. */
+  /** Those that an answer was written with. */
+  usedRules: (ids:number[]) => request<{versions:HarnessVersion[]}>('harness/versions?ids='+ids.join()),
+  previewRules: (model:string,draft:Record<string,string>,task?:string) =>
+    post<{prompt:string}>('harness/preview',{model,draft,...(task==='local_private'?{onDevice:true}:{task})}),
+  storage: () => request<StorageAudit>('storage'),
+  planCleanup: (olderThanDays:number) => post<CleanupPlan>('storage/clean',{olderThanDays}),
+  /** Removes what the plan showed. solumd removes nothing when that has changed. */
+  cleanStorage: ({before,receipt}:CleanupPlan) => post<CleanupResult>('storage/clean',{before,receipt,confirm:true}),
+  /** Newest first. */
+  jobRuns: (key:string,limit:number) => request<{runs:SchedulerRunRecord[]}>('scheduler/'+id(key)+'/runs?limit='+limit),
+  schedule: (key:string,schedule:string) => post<{job:SchedulerJob}>('scheduler/'+id(key)+'/schedule',{schedule}),
+  /** With `instance`, of that connection of a memory only. solumd refuses when another one is in use by then. */
+  async search(q:string,signal:AbortSignal,instance?:string) {
+    const {hits} = await request<{hits:MemorySearchHit[]}>('memory/search?'+new URLSearchParams({q,...(instance&&{instance})}),'GET',undefined,signal,ASKED)
     return hits
   },
-  switchMemory:(kind:MemorySystemKind) => post<MemorySelection>('memory/switch',{kind}),
+  channelChats:(channel:ChannelAdapterInfo['id'],login:ChannelLogin) => post<{chats:ChannelChat[]}>('channels/'+channel+'/chats',login),
+  /** `people` are the ones on the screen. solumd refuses when others are in the chat by now. */
+  connectChannel:(channel:ChannelAdapterInfo['id'],login:ChannelLogin,{id:chat,people}:ChannelChat,names:string[]) =>
+    post<{channel:ChannelAdapterInfo}>('channels/'+channel,{...login,chat,people,names}),
+  switchChannel:(channel:ChannelAdapterInfo['id'],enabled:boolean) => request<{channel:ChannelAdapterInfo}>('channels/'+channel,'PATCH',{enabled}),
+  disconnectChannel:(channel:ChannelAdapterInfo['id']) => request<{disconnected:string}>('channels/'+channel,'DELETE'),
+  /** Of one connection of a memory only. Both days are part of it. It can start the program of a connected memory. */
+  recentMemory: (range:{instance:string;since:string;until:string},signal?:AbortSignal) =>
+    request<RecentMemory>('memory/recent?'+new URLSearchParams(range),'GET',undefined,signal,ASKED),
+  /** The pages of one connection of a memory. It can start the program of a connected memory. */
+  memoryPages: (instance:string) => request<MemoryPageList>('memory/pages?'+new URLSearchParams({instance}),'GET',undefined,undefined,ASKED),
+  memoryPage: (instance:string,path:string) => request<MemoryPage>('memory/page?'+new URLSearchParams({instance,path}),'GET',undefined,undefined,ASKED),
+  /** `seen` comes from the page as it was read, or is null for a new one. When another text is there by now, the error has it in `page`. */
+  saveMemoryPage: (input:{instance:string;path:string;content:string;seen:string|null}) => post<{saved:boolean;unchanged:boolean;path:string}>('memory/page',input),
+  /** With `instance`, only to that connection of the memory. */
+  switchMemory:(kind:MemorySystemKind,instance?:string) => post<MemorySelection>('memory/switch',{kind,instance}),
+  forest:() => request<ForestStatus>('forest','GET',undefined,undefined,ASKED),
+  previewForest:(answers:ForestAnswers) => request<{preview:ForestPreview}>('forest/preview','POST',answers,undefined,ASKED),
+  setUpForest:(answers:ForestAnswers,digest:string) => request<ForestStatus>('forest/setup','POST',{...answers,digest},undefined,ASKED),
+  checkForest:(phrase:boolean) => request<{report:ForestReport}>('forest/doctor','POST',{phrase},undefined,ASKED),
+  bringToForest:() => request<{brought:number}>('forest/bring','POST',{},undefined,ASKED),
+  leaveForest:() => request<ForestStatus>('forest','DELETE',undefined,undefined,ASKED),
   connect:(kind:MemorySystemKind,dirPath:string) => post<MemorySelection>('memory/connect',{kind,dirPath}),
+  /** Runs the code of the plugin. `reload` names one that was added before, and solumd refuses if it now comes from another folder. */
+  addMemoryPlugin:(dirPath:string,reload?:MemorySystemKind) => request<{kind:MemorySystemKind;status:MemoryAdapterStatus}>('memory/plugins','POST',{dirPath,reload},undefined,ASKED),
+  removeMemoryPlugin:(kind:MemorySystemKind) => request<{removed:string}>('memory/plugins/'+id(kind.replace('custom:','')),'DELETE'),
   migrate:(from:MemorySystemKind,to:MemorySystemKind) =>
     post<{migrated:number;from:MemorySystemKind;to:MemorySystemKind}>('memory/migrate',{from,to}),
   commit:(proposalId:string) => post<{revisionId:string;path:string}>('memory/commit',{proposalId}),
@@ -84,7 +391,25 @@ export const api = {
     return (await post<{decision:ExecutionGateDecision}>('security/test-gate',input)).decision
   },
   capture:(enabled:boolean) => post<{status:RepriseCaptureStatus}>('reprise/toggle',{enabled}),
-  async importReprise(input:{sourcePath:string}|{sampleJsonl:string}) {
-    return (await post<{report:RepriseMigrationReport}>('reprise/migrate',input)).report
-  },
+  importSample:async(sampleJsonl:string) => (await post<{report:RepriseMigrationReport}>('reprise/migrate',{sampleJsonl})).report,
+  /** The one that solumd is doing, or the last one since it has started. */
+  repriseImport:async() => (await request<{import:RepriseImportState|null}>('reprise/import')).import,
+  startRepriseImport:async(input:{sourcePath:string;recoveryKey?:string;withFiles:boolean;language:Language}) => (await post<{import:RepriseImportState}>('reprise/import',input)).import,
+  stopRepriseImport:async(which:string) => (await request<{import:RepriseImportState|null}>('reprise/import/'+id(which),'DELETE')).import,
+}
+
+export type Api = typeof api
+const known = new Map<string,Api>()
+/** The api for one workspace, for good. Every method makes its request at once, so this holds whatever the caller waited for before. */
+export function apiOf(workspace:string):Api {
+  let bound = known.get(workspace)
+  if (!bound) known.set(workspace,bound = new Proxy(api,{get(target,name) {
+    const method = Reflect.get(target,name) as unknown
+    return typeof method !== 'function' ? method : (...args:unknown[]) => {
+      const before = acting
+      acting = workspace
+      try { return method(...args) as unknown } finally { acting = before }
+    }
+  }}))
+  return bound
 }

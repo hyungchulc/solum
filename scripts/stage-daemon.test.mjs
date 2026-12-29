@@ -1,0 +1,127 @@
+import assert from 'node:assert/strict';
+import { spawn, spawnSync } from 'node:child_process';
+import { once } from 'node:events';
+import { lstat, mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:net';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { test } from 'node:test';
+import { setTimeout as sleep } from 'node:timers/promises';
+
+const script = fileURLToPath(new URL('./stage-daemon.mjs', import.meta.url));
+const repo = resolve(dirname(script), '..');
+const stage = (output, cwd) => spawnSync(process.execPath, [script, output], { cwd, encoding: 'utf8', timeout: 15_000 });
+
+async function files(dir, prefix = '') {
+  const out = [];
+  for (const name of await readdir(dir)) {
+    const relative = join(prefix, name), path = join(dir, name), info = await lstat(path);
+    assert.equal(info.isSymbolicLink(), false, relative);
+    if (info.isDirectory()) out.push(...await files(path, relative));
+    else { assert.ok(info.isFile()); out.push(relative); }
+  }
+  return out;
+}
+
+async function freePort() {
+  const server = createServer();
+  server.listen(0, '127.0.0.1'); await once(server, 'listening');
+  const { port } = server.address();
+  await new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
+  return port;
+}
+
+async function withDaemon(resource, workspace, isolatedHome, action) {
+  const port = await freePort();
+  const child = spawn(process.execPath, [join(resource, 'daemon', 'dist', 'server.js')],
+    { cwd: isolatedHome, env: { PATH: '', HOME: isolatedHome, USERPROFILE: isolatedHome,
+        SOLUM_WORKSPACE_DIR: workspace, SOLUM_PORT: String(port), OLLAMA_HOST: '127.0.0.1:1' }, stdio: ['ignore','pipe','pipe'] });
+  let log = '';
+  child.stdout.on('data', chunk => { log += chunk; });
+  child.stderr.on('data', chunk => { log += chunk; });
+  const exit = once(child, 'exit');
+  const url = 'http://127.0.0.1:'+port;
+  try {
+    const deadline = Date.now() + 10_000;
+    // Wait for THIS child to report the bound port, not another listener.
+    while (!log.includes('Solum daemon listening on '+url)) {
+      if (child.exitCode !== null || Date.now() > deadline) throw Error('Staged daemon did not start: '+log);
+      await sleep(30);
+    }
+    const health = await (await fetch(url+'/health', { signal:AbortSignal.timeout(2000) })).json();
+    assert.equal(health.workspaceDir, workspace);
+    assert.equal(health.ok, true);
+    await action(url);
+  } finally {
+    if (child.exitCode === null && child.signalCode === null) child.kill('SIGTERM');
+    const timer = globalThis.setTimeout(() => child.kill('SIGKILL'), 5000);
+    try {
+      const [code, signal] = await exit;
+      assert.equal(signal, null, log);
+      assert.equal(code, 0, log);
+    } finally { clearTimeout(timer); }
+  }
+}
+
+test('staged daemon relocates, runs without pnpm or developer dependencies, and persists a synthetic record', {timeout:30_000}, async () => {
+  const root = await mkdtemp(join(tmpdir(),'solum-stage-test-'));
+  try {
+    const output = join(root,'new resource');
+    const result = stage(output, root);
+    assert.equal(result.status, 0, result.stderr);
+    const tree = await files(output);
+    assert.ok(tree.includes(join('daemon','dist','server.js')));
+    assert.ok(tree.includes(join('node_modules','@solum','core','dist','index.js')));
+    assert.ok(tree.includes('LICENSE'));
+    assert.ok(tree.every(name => !/\.test\.js$|\.map$|\.ts$/.test(name)));
+    assert.equal(await readFile(join(root,'new resource','LICENSE'),'utf8'), await readFile(join(repo,'LICENSE'),'utf8'));
+    const relocated = join(root,'relocated resource');
+    await rename(output, relocated);
+    const workspace = join(root,'synthetic workspace'), home=join(root,'isolated home');
+    await mkdir(home);
+    let id;
+    await withDaemon(relocated, workspace, home, async url=>{
+      const res=await fetch(url+'/api/records',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({type:'note',title:'Staged synthetic note',body:'Only disposable content'})});
+      assert.ok(res.ok, await res.clone().text());
+      id=(await res.json()).record.id;
+    });
+    await withDaemon(relocated, workspace, home, async url=>{
+      const {records}=await (await fetch(url+'/api/records')).json();
+      assert.equal(records.find(r=>r.id===id)?.body,'Only disposable content');
+    });
+    assert.deepEqual(await readdir(home), []);
+  } finally { await rm(root,{recursive:true,force:true}); }
+});
+
+test('refuses existing output without changing it', async ()=>{
+  const root=await mkdtemp(join(tmpdir(),'solum-stage-existing-'));
+  try {
+    await writeFile(join(root,'keep.txt'),'keep');
+    const result=stage(root,root);
+    assert.notEqual(result.status,0);
+    assert.match(result.stderr,/already exists/i);
+    assert.deepEqual(await readdir(root),['keep.txt']);
+    assert.equal(await readFile(join(root,'keep.txt'),'utf8'),'keep');
+  } finally { await rm(root,{recursive:true,force:true}); }
+});
+
+test('missing compiled module fails before creating the output directory', async ()=>{
+  const root=await mkdtemp(join(tmpdir(),'solum-stage-unbuilt-'));
+  try {
+    // A minimal private fixture for the planner, never disturb the real build.
+    const scripts=join(root,'scripts'); await mkdir(scripts);
+    await writeFile(join(scripts,'stage-daemon.mjs'),await readFile(script));
+    for (const name of ['core','daemon']) {
+      const pkg=join(root,'packages',name);
+      await mkdir(join(pkg,'src'),{recursive:true});
+      await writeFile(join(pkg,'package.json'),await readFile(join(repo,'packages',name,'package.json')));
+      await writeFile(join(pkg,'src','index.ts'),'export {};');
+    }
+    const output=join(root,'out');
+    const result=spawnSync(process.execPath,[join(scripts,'stage-daemon.mjs'),output],{cwd:root,encoding:'utf8'});
+    assert.notEqual(result.status,0);
+    assert.match(result.stderr,/Missing or non-regular compiled module/);
+    await assert.rejects(lstat(output),{code:'ENOENT'});
+  } finally { await rm(root,{recursive:true,force:true}); }
+});

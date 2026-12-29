@@ -1,26 +1,47 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { createReadStream } from "node:fs";
-import { open } from "node:fs/promises";
-import { extname } from "node:path";
+import { open, rm } from "node:fs/promises";
+import { basename, extname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { DatabaseSync } from "node:sqlite";
+import { setImmediate } from "node:timers/promises";
 import type { OneDb } from "../db/oneDb.js";
+import { RecordTrash } from "../db/recordTrash.js";
 import { evaluateIngestFilter } from "../security/ingestFilter.js";
-import type { ExclusionRules, RepriseMigrationReport } from "../types.js";
+import { cleanCaptureUrl, removeSecrets, scrubSecrets } from "../security/scrubSecrets.js";
+import { copyRepriseFile, NoRoomError, type RepriseFiles } from "./repriseFiles.js";
+import { meetingText } from "./repriseMeeting.js";
+import { repriseLibraryAt } from "./repriseVault.js";
+import { openStaging, type Staging } from "./staging.js";
+import type { Language } from "../languages.js";
+import type { ExclusionRules, OneDbRecord, RepriseMigrationReport } from "../types.js";
 
 export interface RepriseMigrationOptions {
   sourcePath: string;
   db: OneDb;
+  /** Read again for every capture, because a large import takes a while. */
   rules: ExclusionRules;
+  /** Takes keys and passwords out of captures, unless it is false. Read again for every capture, too. */
+  scrubCaptures?: boolean;
+  /** Leaves out captures from before this time, which the next cleanup would remove again. */
+  notBefore?: Date;
   /** Identifies the destination memory, so switching adapters does not suppress native refreshes. */
   memoryIndexKey?: string;
+  /** Where the pictures and recordings are, to bring them too. Without it, only what is in the library itself comes over. */
+  files?: RepriseFiles;
+  /** Of the headings in the text of a meeting. */
+  language?: Language;
+  signal?: AbortSignal;
+  /** Called with the same report while it grows. */
+  onProgress?: (report: RepriseMigrationReport) => void;
+  /** Resolves to false when it wrote no page, so that a later import can still do it. */
   onMemoryIndex?: (entry: {
     title: string;
     content: string;
     appName?: string;
     capturedAt: string;
     nativeMoment?: { recordId: string; previousPageHash?: string; copiedPageHashes?: string[] };
-  }) => Promise<void | { pageHash: string }>;
+  }) => Promise<void | false | { pageHash: string }>;
 }
 
 interface CaptureItem {
@@ -33,9 +54,28 @@ interface CaptureItem {
   ocrText?: string;
   transcript?: string;
   capturedAt?: string;
+  /** Only Reprise itself has the rest. */
+  meeting?: { segments?: string; summary?: string; seconds?: number; sound?: string };
+  picture?: string;
+  /** The picture is only in a movie of old ones. */
+  inMovie?: boolean;
+  bookmarked?: boolean;
+  url?: string;
 }
 
 type Row = Record<string, unknown>;
+
+/** What was last brought besides the text, to see what is new and what the user has changed since. */
+interface Seen {
+  url?: string;
+  endAt?: string;
+  bookmarked?: true;
+}
+
+const EXTENSIONS: Record<string, string> = {
+  "image/heic": ".heic", "image/jpeg": ".jpg", "image/png": ".png", "image/gif": ".gif", "image/webp": ".webp",
+  "audio/mp4": ".m4a", "audio/wav": ".wav", "audio/mpeg": ".mp3", "audio/ogg": ".ogg", "audio/flac": ".flac",
+};
 
 const SQLITE_HEADER = "SQLite format 3\0";
 const DB_EXTENSIONS = new Set([".db", ".sqlite", ".sqlite3"]);
@@ -186,6 +226,8 @@ function* readSqlite(path: string, report: RepriseMigrationReport): Generator<Ca
       return { chain, linked };
     };
 
+    const summaries = present.has("meeting_summaries") ? source.prepare("SELECT summary FROM meeting_summaries WHERE moment_id = ?") : undefined;
+    report.total = tables.reduce((sum, table) => sum + (source.prepare(`SELECT count(*) AS n FROM "${table}"`).get()!.n as number), 0);
     for (const table of tables) {
       const columns = columnsOf(table);
       const has = (names: readonly string[]) => names.some((name) => columns.has(name));
@@ -221,8 +263,17 @@ function* readSqlite(path: string, report: RepriseMigrationReport): Generator<Ca
         const text = pick(row, COLUMNS.genericText);
         const isTranscript = table === "transcripts" ||
           (table === "moments" && pick(row, ["kind"]) === "meeting");
+        const native = table === "moments" && pick(row, COLUMNS.id) !== undefined, id = pick(row, COLUMNS.id);
         yield {
           source: label,
+          ...(native && isTranscript && { meeting: {
+            segments: pick(row, ["transcript_segments"]), summary: summaries && pick(summaries.get(id!) ?? {}, ["summary"]),
+            seconds: Number(pick(row, ["audio_duration"])) || undefined, sound: pick(row, ["video_path"]),
+          } }),
+          ...(native && !isTranscript && pick(row, ["image_path"]) && { picture: pick(row, ["image_path"]) }),
+          ...(native && !isTranscript && !pick(row, ["image_path"]) && pick(row, ["video_path"]) && { inMovie: true }),
+          ...(native && Number(row.bookmarked) === 1 && { bookmarked: true }),
+          ...(native && pick(row, ["url"]) && { url: pick(row, ["url"]) }),
           sourceId: `${table}:${pick(row, COLUMNS.id) ?? index}`,
           ...(table === "moments" && { nativeMomentId: pick(row, COLUMNS.id) }),
           appName,
@@ -252,6 +303,17 @@ function recordIdFor(item: CaptureItem): string {
   return `reprise-${createHash("sha256").update(key).digest("hex").slice(0, 32)}`;
 }
 
+/**
+ * An id from a text with a password in it would let somebody who has the rest of the text try passwords on it. So it comes from the
+ * text without. A record that an earlier import, or one with the other setting, has made under the other id is still found.
+ */
+function idFor(item: CaptureItem, title: string, body: string, hasSecrets: boolean, scrub: boolean, db: OneDb): string {
+  const id = recordIdFor(item);
+  if (item.nativeMomentId || !hasSecrets || db.getRecord(id)) return id;
+  const without = recordIdFor({ ...item, windowTitle: title, ocrText: body, transcript: undefined });
+  return scrub || db.getRecord(without) ? without : id;
+}
+
 function sourceHash(title: string, body: string, capturedAt: string | undefined,
                     appName: unknown, bundleId: unknown): string {
   return createHash("sha256").update(JSON.stringify([title, body, capturedAt, appName, bundleId])).digest("hex");
@@ -263,25 +325,42 @@ async function importItem(
   item: CaptureItem,
   options: RepriseMigrationOptions,
   report: RepriseMigrationReport,
+  staging?: Staging,
 ): Promise<void> {
-  const { db, rules, onMemoryIndex } = options;
-  const body = [item.ocrText, item.transcript].filter(Boolean).join("\n\n");
+  const { db, rules, onMemoryIndex, scrubCaptures: scrub = true } = options;
+  const { meeting } = item;
+  const rawBody = meeting ? meetingText({ ...meeting, text: item.transcript ?? "" }, options.language ?? "en")
+    : [item.ocrText, item.transcript].filter(Boolean).join("\n\n");
 
+  // Exclusions are checked on the raw candidate, before any scrubbing, as at the native capture boundary.
   const verdict = evaluateIngestFilter(
-    { kind: "capture", appName: item.appName, bundleId: item.bundleId, title: item.windowTitle, body },
+    { kind: "capture", appName: item.appName, bundleId: item.bundleId, title: item.windowTitle, body: rawBody, site: item.url && (URL.canParse(item.url) ? new URL(item.url).host : item.url) },
     rules,
   );
   if (!verdict.allowed) {
     report.filteredByExcludeApps += 1;
     return;
   }
-  if (!body && !item.windowTitle) {
+  // Captures get old. A meeting is a record like those that Solum makes, and stays.
+  if (!meeting && options.notBefore && item.capturedAt && Date.parse(item.capturedAt) < options.notBefore.getTime()) {
+    report.tooOld = (report.tooOld ?? 0) + 1;
+    return;
+  }
+  const rawTitle = item.windowTitle ?? item.appName ?? "Imported capture";
+  // Screen text is captured without the user typing it, so credential-shaped strings never reach storage or the index.
+  // A meeting is what was said, and keeps its text as it is.
+  const cleanBody = removeSecrets(meeting ? "" : rawBody), cleanTitle = removeSecrets(meeting ? "" : rawTitle);
+  const kept = meeting || !scrub;
+  const body = kept ? rawBody : cleanBody.text, title = kept ? rawTitle : cleanTitle.text;
+  if (!body && !item.windowTitle && !item.picture && !meeting?.sound) {
     report.errors.push(`${item.source}: skipped because it has no text.`);
     return;
   }
 
-  const id = recordIdFor(item);
-  const title = item.windowTitle ?? item.appName ?? "Imported capture";
+  // An address with a token or a password in it is not kept as a link that would no longer work.
+  const url = scrub ? cleanCaptureUrl(item.url) : item.url;
+  const secretsRemoved = (kept ? 0 : cleanBody.removed + cleanTitle.removed) + Number(url !== item.url);
+  const id = idFor(item, cleanTitle.text, cleanBody.text, cleanBody.removed + cleanTitle.removed > 0, scrub, db);
   const native = !!item.nativeMomentId;
   const incomingHash = sourceHash(title, body, item.capturedAt, item.appName, item.bundleId);
   const sourceProps = {
@@ -290,19 +369,27 @@ async function importItem(
     ...(item.appName && { appName: item.appName }),
     ...(item.bundleId && { bundleId: item.bundleId }),
     ...(item.capturedAt && { capturedAt: item.capturedAt }),
+    // Something that was said, with no screen to it.
+    ...(meeting ? { kind: "meeting" } : item.transcript && !item.ocrText && { kind: "transcript" }),
+    ...(url && { url }),
+    ...(secretsRemoved && { secretsRemoved }),
     ...(native && { repriseSourceHash: incomingHash }),
   };
+  const type = meeting ? "event" : "capture";
+  const endAt = meeting?.seconds && item.capturedAt ? new Date(Date.parse(item.capturedAt) + meeting.seconds * 1000).toISOString() : undefined;
   let record = db.getRecord(id);
   if (!record) {
     record = db.createRecord({
-      id, type: "capture", title, body, provenance: "ocr", startAt: item.capturedAt,
-      tags: ["reprise"], properties: sourceProps,
+      id, type, title, body, provenance: "ocr", startAt: item.capturedAt, endAt,
+      tags: ["reprise"], properties: { ...sourceProps, ...(native && { repriseSeen: { ...(url && { url }), ...(endAt && { endAt }) } }) },
     });
     report.imported += 1;
-  } else if (native && (record.type !== "capture" || record.properties.sourceId !== item.sourceId)) {
+    if (secretsRemoved) report.secretsRemoved = (report.secretsRemoved ?? 0) + secretsRemoved;
+    // An earlier version brought meetings as captures.
+  } else if (native && (record.type !== type && record.type !== "capture" || record.properties.sourceId !== item.sourceId)) {
     report.errors.push(`${item.source}: existing record does not match this Reprise capture; not overwritten.`);
     return;
-  } else if (native && record.properties.repriseSourceHash !== incomingHash) {
+  } else if (native && (record.type !== type || record.properties.repriseSourceHash !== incomingHash)) {
     const previous = sourceHash(record.title, record.body, record.startAt,
       record.properties.appName, record.properties.bundleId);
     if (previous !== record.properties.repriseSourceHash) {
@@ -310,24 +397,31 @@ async function importItem(
       return;
     }
     const properties = { ...record.properties };
-    for (const key of ["appName", "bundleId", "capturedAt"]) delete properties[key];
+    for (const key of ["appName", "bundleId", "capturedAt", "secretsRemoved"]) delete properties[key];
+    const { url: _, ...text } = sourceProps;
     record = db.updateRecord(id, {
-      title, body, startAt: item.capturedAt ?? null,
-      properties: { ...properties, ...sourceProps, memoryIndexed: false },
+      type, title, body, startAt: item.capturedAt ?? null,
+      properties: { ...properties, ...text, memoryIndexed: false },
     })!;
     report.updated = (report.updated ?? 0) + 1;
+    if (secretsRemoved) report.secretsRemoved = (report.secretsRemoved ?? 0) + secretsRemoved;
   }
+  if (native) bringRest(record, { ...(url && { url }), ...(endAt && { endAt }), ...(item.bookmarked && { bookmarked: true }) }, secretsRemoved, scrub, db);
 
+  if (options.files && item.inMovie) report.inMovies = (report.inMovies ?? 0) + 1;
+  await bringFile(record.id, item, options, staging, report);
   if (!onMemoryIndex) return;
   const indexKey = options.memoryIndexKey ?? "default";
   const priorIndexes = (record.properties.nativeMemoryIndexes ?? {}) as NativeIndexState;
   const indexed = priorIndexes[indexKey];
   if (native ? indexed?.sourceHash === incomingHash : record.properties.memoryIndexed === true) return;
-  let indexResult: void | { pageHash: string };
+  let indexResult: void | false | { pageHash: string };
+  // A title stored before the scrubber (or edited by hand) still goes to a new index callback only scrubbed, for a capture.
+  const indexedTitle = native ? title : kept ? record.title : scrubSecrets(record.title);
   try {
     indexResult = await onMemoryIndex({
-      title: native ? title : record.title,
-      content: body || title,
+      title: indexedTitle,
+      content: body || indexedTitle,
       ...(item.appName && { appName: item.appName }),
       capturedAt: item.capturedAt ?? record.createdAt,
       ...(native && { nativeMoment: { recordId: id, previousPageHash: indexed?.pageHash,
@@ -338,6 +432,7 @@ async function importItem(
     report.errors.push(`${item.source}: imported, but memory indexing failed: ${message(error)}`);
     return;
   }
+  if (indexResult === false) return;
   const latest = db.getRecord(id);
   // A newer concurrent import must not be marked indexed by an older callback.
   if (latest && (!native || latest.properties.repriseSourceHash === incomingHash)) {
@@ -351,6 +446,62 @@ async function importItem(
   report.indexedInMemory += 1;
 }
 
+/** The address, the end and the bookmark, also for a record that an earlier import brought without them. What the user has changed stays. */
+function bringRest({ id }: OneDbRecord, now: Seen, secretsRemoved: number, scrub: boolean, db: OneDb): void {
+  const { properties, endAt, bookmarkedAt } = db.getRecord(id)!, seen = (properties.repriseSeen ?? {}) as Seen;
+  // An address stored by an earlier import that carries a credential is taken out too, when nothing of it changed otherwise.
+  const unsafeUrl = scrub && typeof properties.url === "string" && scrubSecrets(properties.url) !== properties.url;
+  if (now.url === seen.url && now.endAt === seen.endAt && now.bookmarked === seen.bookmarked && properties.repriseSeen && !unsafeUrl) return;
+  // Somebody who took the bookmark off does not want it back.
+  if (now.bookmarked && !seen.bookmarked && !bookmarkedAt && !new RecordTrash(db).history(id).some(({ action }) => action === "unbookmark")) db.setBookmark(id, true);
+  const next: Record<string, unknown> = { ...properties, repriseSeen: now };
+  if (properties.url === seen.url || unsafeUrl) {
+    delete next.url;
+    if (now.url) next.url = now.url;
+  }
+  delete next.secretsRemoved;
+  if (secretsRemoved) next.secretsRemoved = secretsRemoved;
+  db.updateRecord(id, { properties: next, ...((endAt ?? undefined) === seen.endAt && now.endAt !== seen.endAt && { endAt: now.endAt ?? null }) });
+}
+
+/**
+ * The picture or the recording of a record, once. A file that the user has removed since does not come back, and a record that got
+ * only its text in an earlier import gets it now.
+ */
+async function bringFile(recordId: string, item: CaptureItem, { db, files, signal }: RepriseMigrationOptions, staging: Staging | undefined, report: RepriseMigrationReport): Promise<void> {
+  const from = item.meeting ? item.meeting.sound : item.picture;
+  if (!files || !staging || !from || db.getRecord(recordId)?.properties.repriseFile === from) return;
+  try {
+    const found = await copyRepriseFile(files, item.meeting ? "sound" : "picture", from, staging.part, signal);
+    if (!found) {
+      report.errors.push(`${item.source}: its file is missing in the folder of Reprise.`);
+      return;
+    }
+    const id = randomUUID(), extension = EXTENSIONS[found.type]!;
+    const name = id + extension;
+    await staging.announce(name);
+    db.transaction(() => {
+      // It can have been deleted, or changed, during the copy.
+      const record = db.getRecord(recordId);
+      if (!record) throw new Error("the record was deleted meanwhile.");
+      const relativePath = `uploads/${name}`;
+      db.listFile({
+        id, name: basename(from, extname(from)) + extension, mimeType: found.type, sizeBytes: found.bytes, relativePath,
+        kind: item.meeting ? "file" : "image", uploadedAt: new Date().toISOString(),
+      }, recordId);
+      db.updateRecord(recordId, { properties: { ...record.properties, repriseFile: from } });
+      staging.settle(name);
+    });
+    await staging.arrived();
+    const count = item.meeting ? "recordings" : "pictures";
+    report[count] = (report[count] ?? 0) + 1;
+    report.bytes = (report.bytes ?? 0) + found.bytes;
+  } catch (error) {
+    await staging.discard();
+    throw error;
+  }
+}
+
 /** Problems are collected in `report.errors`; one bad item does not stop the import. */
 export async function migrateRepriseExport(options: RepriseMigrationOptions): Promise<RepriseMigrationReport> {
   const report: RepriseMigrationReport = {
@@ -362,25 +513,43 @@ export async function migrateRepriseExport(options: RepriseMigrationOptions): Pr
     errors: [],
   };
 
+  let staging: Staging | undefined;
   try {
-    const format = await detectFormat(options.sourcePath);
+    const sourcePath = await repriseLibraryAt(options.sourcePath);
+    const format = await detectFormat(sourcePath);
     if (format === "unreadable") {
       report.errors.push(
-        "Not a readable SQLite database or JSONL file. If the database is encrypted, export it unencrypted first.",
+        "Not a readable SQLite database or JSONL file. If it is an encrypted library of Reprise, enter its recovery key.",
       );
       return report;
     }
     const items =
-      format === "sqlite" ? readSqlite(options.sourcePath, report) : readJsonl(options.sourcePath, report);
+      format === "sqlite" ? readSqlite(sourcePath, report) : readJsonl(sourcePath, report);
+    if (options.files) staging = await openStaging(options.db);
+    let rested = Date.now();
     for await (const item of items) {
-      try {
-        await importItem(item, options, report);
-      } catch (error) {
-        report.errors.push(`${item.source}: ${message(error)}`);
+      // The user goes on working meanwhile, and may want to stop it.
+      if (Date.now() - rested > 30) {
+        await setImmediate();
+        rested = Date.now();
       }
+      if (options.signal?.aborted) break;
+      try {
+        await importItem(item, options, report, staging);
+      } catch (error) {
+        if (options.signal?.aborted) break;
+        report.errors.push(`${item.source}: ${message(error)}`);
+        // Every other file would fail in the same way. What is there stays, and another import goes on from it.
+        if (error instanceof NoRoomError) break;
+      }
+      options.onProgress?.(report);
+      if (options.signal?.aborted) break;
     }
+    if (options.signal?.aborted) report.stopped = true;
   } catch (error) {
     report.errors.push(`Could not read the export: ${message(error)}`);
+  } finally {
+    await staging?.end();
   }
   return report;
 }

@@ -1,11 +1,18 @@
 import { createHash, randomUUID } from "node:crypto";
 import { lstat, mkdir, readFile, readdir, rename, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
+import { excerptAround, queryTerms, rankPages, type SearchablePage } from "./ranking.js";
+import { retrieve } from "./retrieval.js";
 import { assertExecutionAllowed } from "../security/provenanceGate.js";
 import type {
   ExecutionGateDecision, MemoryAdapter, MemoryAdapterStatus, MemoryApproval, MemoryExportEntry, MemoryLayer,
-  MemoryProposal, MemorySearchHit, MemorySystemKind, MemoryTimelineEntry, ProvenanceTag,
+  MemoryHitScores, MemoryProposal, MemorySearchHit, MemorySystemKind, MemoryTimelineEntry, ProvenanceTag,
 } from "../types.js";
+import { outlinedLinks, type MemoryPageOutline } from "./links.js";
+import { isDay, Newest } from "./newest.js";
+import { told } from "../texts.js";
+
+const READ_AT_ONCE = 32;
 
 export const folders = {
   xltm: "01-xltm", ltm: "02-ltm", mtm: "03-mtm", stm: "04-stm", daily: "05-daily",
@@ -29,13 +36,23 @@ type Snapshot = {
   parent: string;
 };
 
-const meta = ".solum-meta";
+/** Where Solum keeps proposals and revisions, apart from the pages. */
+export const meta = ".solum-meta";
 const stateFile = meta + "/state.json";
 const dayPattern = /\d{4}-\d{2}-\d{2}/;
 const queues = new Map<string, Promise<unknown>>();
 
-function hash(content: string | null) {
+/** Stands for the exact text of a page, or for no page. */
+export function pageHash(content: string | null) {
   return content === null ? "missing" : createHash("sha256").update(content).digest("hex");
+}
+const hash = pageHash;
+
+/** The page is not the one that its editor saw. `content` is what is there now. */
+export class StalePageError extends Error {
+  constructor(message: string, readonly content: string | null) {
+    super(message);
+  }
 }
 
 function missing(error: unknown) {
@@ -46,14 +63,14 @@ export function trustedWrite(tag: ProvenanceTag) {
   return tag === "user_direct" || tag === "approved_plan";
 }
 
-function validatePath(path: string) {
+export function validatePath(path: string) {
   if (path.split("/").some(part => !part || part === "." || part === ".." ||
       /[\\:\x00-\x1f]|[. ]$/.test(part))) {
     throw new Error("Invalid relative memory path");
   }
 }
 
-function titleOf(path: string, content: string) {
+export function titleOf(path: string, content: string) {
   return content.match(/^#[ \t]+(.+)$/m)?.[1].trim() || basename(path, ".md");
 }
 
@@ -126,6 +143,18 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
     }
   }
 
+  protected async remove(path: string) {
+    await rm(await this.local(path), { force: true });
+  }
+
+  protected async changedAt(path: string): Promise<Date> {
+    return (await stat(await this.local(path))).mtime;
+  }
+
+  protected async setChangedAt(path: string, date: Date) {
+    await utimes(await this.local(path), date, date);
+  }
+
   private async state(): Promise<State> {
     const data = await this.load(stateFile);
     if (data === null) throw new Error("Memory adapter is not initialized");
@@ -173,7 +202,8 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
   async read(path: string, lineStart?: number, lineEnd?: number) {
     this.checkPage(path);
     const revision = (await this.state()).revision;
-    const text = await readFile(await this.local(path), "utf8");
+    const text = await this.load(path);
+    if (text === null) throw Object.assign(new Error(`ENOENT: no such memory page, ${path}`), { code: "ENOENT" });
     const lines = text.split(/\r?\n/);
     if (lines.at(-1) === "") lines.pop();
     const content = lineStart === undefined && lineEnd === undefined ? text :
@@ -181,43 +211,37 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
     return { path, content, totalLines: lines.length, revision };
   }
 
-  async search(query: string, options: { limit?: number; layer?: MemoryLayer } = {}): Promise<MemorySearchHit[]> {
-    const tokens = [...new Set(query.toLowerCase().match(/[\p{L}\p{N}]+/gu))];
-    const hits: MemorySearchHit[] = [];
-    if (!tokens.length) return hits;
-    const score = (value: string) => {
-      const lower = value.toLowerCase();
-      return tokens.filter(token => lower.includes(token)).length;
-    };
-    for (const path of await this.pages()) {
-      const layer = this.checkPage(path);
-      if (options.layer && layer !== options.layer) continue;
-      const content = await this.load(path);
-      if (content === null) continue;
-      const title = titleOf(path, content);
-      const lines = content.split(/\r?\n/);
-      let best = 0, line = 0;
-      for (const [i, value] of lines.entries()) {
-        const weight = score(value);
-        if (weight > best) {
-          best = weight;
-          line = i;
-        }
+  async search(query: string, options: Parameters<MemoryAdapter["search"]>[1] = {}): Promise<MemorySearchHit[]> {
+    const { retrieval } = options;
+    const limit = Math.max(0, options.limit ?? 20);
+    // Asked before reading, because a memory can be large.
+    if (!limit || !queryTerms(query).length) return [];
+    const wanted = (path: string) => !options.layer || this.checkPage(path) === options.layer;
+    // Links lead across layers, and vectors are kept for all pages, so then the layer is applied at the end.
+    const paths = retrieval ? await this.pages() : (await this.pages()).filter(wanted);
+    const pages: (SearchablePage & { layer: MemoryLayer })[] = [];
+    for (let i = 0; i < paths.length; i += READ_AT_ONCE) {
+      const batch = paths.slice(i, i + READ_AT_ONCE);
+      for (const [j, content] of (await Promise.all(batch.map((path) => this.load(path)))).entries()) {
+        const path = batch[j]!;
+        if (content !== null) pages.push({ path, layer: this.checkPage(path), content, title: titleOf(path, content) });
       }
-      const weight = best * 4 + score(title) * 2 + score(path);
-      if (!weight) continue;
-      const value = lines[line].trim();
-      const start = Math.max(0, value.toLowerCase().search(new RegExp(tokens.join("|"), "u")) - 80);
-      hits.push({ path, title, layer, line: line + 1, excerpt: value.slice(start, start + 280),
-        score: weight, system: this.kind });
     }
-    return hits.sort((a, b) => b.score - a.score || a.path.localeCompare(b.path))
-      .slice(0, Math.max(0, options.limit ?? 20));
+    const found: { page: typeof pages[number]; score: number; line: number; at: number; passage?: string; scores?: MemoryHitScores }[] = retrieval
+      ? (await retrieve(query, pages, retrieval, options.layer ? Infinity : limit)).filter(({ page }) => wanted(page.path)).slice(0, limit)
+      : rankPages(query, pages, limit);
+    return found.map(({ page, score, line, at, passage, scores }) => {
+      const text = page.content.normalize("NFC").split(/\r?\n/)[line]!;
+      return { path: page.path, title: page.title, layer: page.layer, line: line + 1,
+        excerpt: passage?.trim() ?? excerptAround(text, at), score, ...(scores && { scores }), system: this.kind };
+    });
   }
 
   async timeline(options: Parameters<MemoryAdapter["timeline"]>[0] = {}): Promise<MemoryTimelineEntry[]> {
     const entries: MemoryTimelineEntry[] = [];
+    const newest = options.newest ? new Newest(Math.max(0, options.limit ?? Infinity)) : undefined;
     for (const path of await this.pages()) {
+      if (options.signal?.aborted) break;
       const text = await this.load(path);
       if (text === null) continue;
       const title = titleOf(path, text);
@@ -226,7 +250,10 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
         if (options.until && date > options.until.slice(0, 10)) return;
         if (options.subject && ![title, path, excerpt].join(" ").toLowerCase()
             .includes(options.subject.toLowerCase())) return;
-        entries.push({ date, title, path, layer: this.checkPage(path), excerpt: excerpt.slice(0, 280) });
+        if (!isDay(date)) return;
+        const entry = { date, title, path, layer: this.checkPage(path), excerpt: excerpt.slice(0, 280) };
+        if (newest) newest.add(entry);
+        else entries.push(entry);
       };
       const fileDate = basename(path).match(dayPattern)?.[0];
       if (fileDate) add(fileDate, text.trim());
@@ -235,6 +262,7 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
         if (date && (date !== fileDate || !line.startsWith("# "))) add(date, line.trim());
       }
     }
+    if (newest) return newest.list();
     return entries.sort((a, b) => a.date.localeCompare(b.date)).slice(0, Math.max(0, options.limit ?? entries.length));
   }
 
@@ -253,12 +281,18 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
     return this.exclusive(async () => {
       if (this.checkPage(input.path) !== input.layer) throw new Error("Path and memory layer do not match");
       const state = await this.state();
-      if (state.revision !== input.baseRevision) throw new Error("Stale baseRevision");
+      const { seen, ...rest } = input;
+      const before = await this.load(input.path);
+      if (seen === undefined) {
+        if (state.revision !== input.baseRevision) throw told(Error, "Stale baseRevision");
+      } else if (hash(before) !== seen) {
+        throw told(StalePageError, "This page was changed elsewhere while it was open here. Nothing was saved.", undefined, before);
+      }
       const proposal: MemoryProposal = {
-        ...input, mode: input.mode ?? "append", id: randomUUID(), system: this.kind,
+        ...rest, baseRevision: state.revision, mode: input.mode ?? "append", id: randomUUID(), system: this.kind,
         status: "pending", createdAt: new Date().toISOString(),
       };
-      state.baseHashes[proposal.id] = hash(await this.load(input.path));
+      state.baseHashes[proposal.id] = hash(before);
       state.proposals.push(proposal);
       if ((input.layer === "stm" || input.layer === "daily") && trustedWrite(input.provenance)) {
         await this.commit(state, proposal, input.authorModel, input.provenance);
@@ -297,7 +331,7 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
 
   private pending(state: State, proposalId: string) {
     const proposal = state.proposals.find(item => item.id === proposalId);
-    if (!proposal || proposal.status !== "pending") throw new Error("No pending proposal for this id");
+    if (!proposal || proposal.status !== "pending") throw told(Error, "No pending proposal for this id");
     return proposal;
   }
 
@@ -310,7 +344,7 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
     const { path, content } = proposal;
     if (this.checkPage(path) !== proposal.layer || this.kind !== proposal.system) throw new Error("Invalid proposal");
     const before = await this.load(path);
-    if (hash(before) !== state.baseHashes[proposal.id]) throw new Error("Page changed since proposal");
+    if (hash(before) !== state.baseHashes[proposal.id]) throw told(Error, "Page changed since proposal");
     const after = proposal.mode === "append" && before
       ? before + (before.endsWith("\n") ? "" : "\n") + content : content;
     const revisionId = randomUUID();
@@ -326,15 +360,20 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
 
   private async applyChange(state: State, path: string, before: string | null, after: string | null, action: string) {
     const write = async (value: string | null) => {
-      if (value === null) await rm(await this.local(path), { force: true });
+      if (value === null) await this.remove(path);
       else await this.save(path, value);
     };
-    await write(after);
     try {
+      // Inside, because a store of a plugin can report a failure after it has kept the page.
+      await write(after);
       await this.onChange([path], action);
       await this.save(stateFile, JSON.stringify(state));
     } catch (error) {
-      await write(before);
+      try {
+        await write(before);
+      } catch {
+        throw new Error(`${path} could not be changed, and putting back its earlier text failed too. Check the page. The reason was: ${(error as Error).message}`, { cause: error });
+      }
       throw error;
     }
   }
@@ -368,9 +407,42 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
       const content = await this.load(path);
       if (content === null) continue;
       entries.push({ path, content, title: titleOf(path, content), layer: this.checkPage(path),
-        updatedAt: (await stat(await this.local(path))).mtime.toISOString() });
+        updatedAt: (await this.changedAt(path)).toISOString() });
     }
     return entries;
+  }
+
+  /** What a page has while it is the same, or undefined where only its text can tell. */
+  protected async stampOf(path: string): Promise<string | undefined> {
+    const { mtimeNs, ctimeNs, size, ino } = await stat(await this.local(path), { bigint: true });
+    return [mtimeNs, ctimeNs, size, ino].join(":");
+  }
+
+  private outlined = new Map<string, { stamp?: string; outline: MemoryPageOutline }>();
+
+  /** Reads only the pages that have changed since the last time, because a memory can be large. */
+  async outlines(): Promise<MemoryPageOutline[]> {
+    const paths = await this.pages(), known = this.outlined, next: typeof known = new Map();
+    const outline = async (path: string) => {
+      try {
+        // Before the text, so that a change in between counts as one the next time.
+        const stamp = await this.stampOf(path), old = known.get(path);
+        if (stamp !== undefined && old?.stamp === stamp) return old;
+        const content = await this.load(path);
+        if (content === null) return undefined;
+        return { stamp, outline: { path, title: titleOf(path, content), layer: this.checkPage(path),
+          updatedAt: (await this.changedAt(path)).toISOString(), links: outlinedLinks(content) } };
+      } catch (error) {
+        if (missing(error)) return undefined;
+        throw error;
+      }
+    };
+    for (let i = 0; i < paths.length; i += READ_AT_ONCE) {
+      const batch = paths.slice(i, i + READ_AT_ONCE);
+      for (const [j, found] of (await Promise.all(batch.map(outline))).entries()) if (found) next.set(batch[j]!, found);
+    }
+    this.outlined = next;
+    return [...next.values()].map((found) => found.outline);
   }
 
   /** Only the dedicated Reprise importer pages are eligible for guarded replacement. */
@@ -421,10 +493,10 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
             existing = await this.load(path);
           }
           if (existing !== null) continue;
-          await this.save(path, entry.content);
           added.push(path);
+          await this.save(path, entry.content);
           const date = new Date(entry.updatedAt);
-          if (Number.isFinite(date.getTime())) await utimes(await this.local(path), date, date);
+          if (Number.isFinite(date.getTime())) await this.setChangedAt(path, date);
         }
         if (added.length) {
           state.revision = randomUUID();
@@ -433,7 +505,7 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
         }
         return { imported: added.length };
       } catch (error) {
-        for (const path of added) await rm(await this.local(path), { force: true });
+        for (const path of added) await this.remove(path);
         throw error;
       }
     });

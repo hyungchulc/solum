@@ -1,0 +1,207 @@
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import http from "node:http";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
+
+let workspaceDir: string;
+let ctx: SolumContext;
+let server: http.Server;
+let fixtureDay: string, dailyPath: string, wikiDailyPath: string;
+
+beforeEach(async () => {
+  // A new workspace seeds today's UTC journal automatically. Keep the test journal
+  // two UTC days in the past, including when a test crosses midnight.
+  fixtureDay = new Date(Date.now() - 2 * 86_400_000).toISOString().slice(0, 10);
+  dailyPath = `05-daily/${fixtureDay}.md`;
+  wikiDailyPath = `topics/${dailyPath}`;
+  workspaceDir = await mkdtemp(path.join(os.tmpdir(), "solum-pages-"));
+  ctx = await createSolumContext({ workspaceDir, port: 0 });
+  server = createSolumServer(ctx);
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+});
+
+afterEach(async () => {
+  server.closeAllConnections();
+  await new Promise((resolve) => server.close(resolve));
+  ctx.db.close();
+  await rm(workspaceDir, { recursive: true, force: true });
+});
+
+async function call(method: string, route: string, body?: unknown, headers: Record<string, string> = { "X-Solum-Request": "1" }) {
+  const response = await fetch(`http://127.0.0.1:${ctx.port}${route}`, {
+    method,
+    headers: { "Content-Type": "application/json", ...headers },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  return { status: response.status, data: await response.json() };
+}
+
+async function ok(method: string, route: string, body?: unknown) {
+  const { status, data } = await call(method, route, body);
+  expect(status, JSON.stringify(data)).toBe(200);
+  return data;
+}
+
+const get = (what: "pages" | "page", more: Record<string, string> = {}, headers?: Record<string, string>) =>
+  call("GET", `/api/memory/${what}?` + new URLSearchParams({ instance: ctx.memoryHub.instance(), ...more }), undefined, headers);
+const page = async (p: string) => {
+  const { status, data } = await get("page", { path: p });
+  expect(status, JSON.stringify(data)).toBe(200);
+  return data;
+};
+/** A new page, unless `more` says what was seen. */
+const save = (p: string, content: string, more: object = {}) =>
+  call("POST", "/api/memory/page", { instance: ctx.memoryHub.instance(), path: p, content, seen: null, ...more });
+const onDisk = (p: string) => path.join(ctx.memoryHub.rootDir, p);
+const pending = async () => (await ctx.memoryHub.listProposals()).filter(({ status }) => status === "pending");
+const approveAll = async () => { for (const { id } of await pending()) await ok("POST", "/api/memory/commit", { proposalId: id }); };
+
+describe("memory pages", () => {
+  it("lists pages by layer with the notes of single days", async () => {
+    expect((await save(dailyPath, `# ${fixtureDay}\n`)).data).toEqual({ saved: true, unchanged: false, path: dailyPath });
+    const { data } = await get("pages");
+    expect(data).toMatchObject({ listed: true, readOnly: false, instance: ctx.memoryHub.instance(), dailyFolder: "05-daily" });
+    expect(data.pages.map((p: { path: string }) => p.path)).toContain("01-xltm/index.md");
+    expect(data.dailyNotes.map((n: { date: string }) => n.date)).toContain(fixtureDay);
+    expect((await get("pages", {}, {})).status).toBe(403);
+    expect((await get("page", { path: "01-xltm/index.md" }, {})).status).toBe(403);
+  });
+
+  it("opens a page with resolved links and backlinks for wikilinks, aliases, Korean titles and relative links", async () => {
+    await save("03-mtm/여행 계획.md", "# 여행 계획\n\n본문\n");
+    await save("04-stm/today.md", "# Today\n\nSee [[여행 계획|여행]] and [[없는 곳]].\n");
+    await save("02-ltm/log.md", "# Log\n\n[trip](../03-mtm/여행 계획.md)\n");
+    await approveAll();
+    const target = await page("03-mtm/여행 계획.md");
+    expect(target).toMatchObject({ title: "여행 계획", layer: "mtm", backlinkCount: 2 });
+    expect(target.backlinks.map((b: { path: string; line: number }) => [b.path, b.line]).sort()).toEqual([["02-ltm/log.md", 3], ["04-stm/today.md", 3]]);
+    const { links } = await page("04-stm/today.md");
+    expect(links.map((l: { path: string | null; label: string }) => [l.label, l.path])).toEqual([["여행", "03-mtm/여행 계획.md"], ["없는 곳", null]]);
+    expect(links[1].suggestedPath).toBe("04-stm/없는 곳.md");
+    // Seen at once when another program changes the page, also to a text of the same length.
+    await writeFile(onDisk("04-stm/today.md"), "# Today\n\nSee [[여행 게획|여행]] and [[없는 곳]].\n");
+    expect((await page("03-mtm/여행 계획.md")).backlinkCount).toBe(1);
+    await rm(onDisk("02-ltm/log.md"));
+    expect((await page("03-mtm/여행 계획.md")).backlinkCount).toBe(0);
+  });
+
+  it("saves short-term pages directly and can take that back", async () => {
+    await save("04-stm/draft.md", "# Draft\n\nOne\n");
+    const { seen } = await page("04-stm/draft.md");
+    // Another page changes meanwhile. That is no reason to refuse.
+    await save("04-stm/other.md", "# Other\n");
+    expect((await save("04-stm/draft.md", "# Draft\n\nTwo\n", { seen })).data).toMatchObject({ saved: true, unchanged: false });
+    expect((await page("04-stm/draft.md")).content).toBe("# Draft\n\nTwo\n");
+    const revision = (await ctx.memoryHub.status()).currentRevision;
+    expect((await save("04-stm/draft.md", "# Draft\n\nTwo\n", { seen: (await page("04-stm/draft.md")).seen })).data).toMatchObject({ saved: true, unchanged: true });
+    expect((await ctx.memoryHub.status()).currentRevision).toBe(revision);
+    await ctx.memoryHub.rollback(revision, "test", "user_direct");
+    expect((await page("04-stm/draft.md")).content).toBe("# Draft\n\nOne\n");
+    // Written elsewhere since it was read: going back to what was read is a change, and needs a look first.
+    const read = (await page("04-stm/draft.md")).seen;
+    await writeFile(onDisk("04-stm/draft.md"), "# Draft\n\nElsewhere\n");
+    expect((await save("04-stm/draft.md", "# Draft\n\nOne\n", { seen: read })).status).toBe(409);
+    // Whoever wrote it: the page already is what the user wants.
+    expect((await save("04-stm/draft.md", "# Draft\n\nElsewhere\n", { seen: read })).data).toMatchObject({ saved: true, unchanged: true });
+  });
+
+  it("proposes a change of a layer that needs approval", async () => {
+    await save("02-ltm/rules.md", "# Rules\n\nOld\n");
+    await approveAll();
+    const { seen } = await page("02-ltm/rules.md");
+    expect((await save("02-ltm/rules.md", "# Rules\n\nNew\n", { seen })).data).toMatchObject({ saved: false });
+    expect((await page("02-ltm/rules.md")).content).toBe("# Rules\n\nOld\n");
+    const [proposal] = await pending();
+    expect(proposal).toMatchObject({ path: "02-ltm/rules.md", mode: "replace" });
+    expect(proposal).not.toHaveProperty("seen");
+    // Changed by another program before the approval: the approval was for the text that the user saw.
+    await writeFile(onDisk("02-ltm/rules.md"), "# Rules\n\nElsewhere\n");
+    expect((await call("POST", "/api/memory/commit", { proposalId: proposal!.id })).status).not.toBe(200);
+    expect((await page("02-ltm/rules.md")).content).toBe("# Rules\n\nElsewhere\n");
+  });
+
+  it("never writes over a text that the user has not seen", async () => {
+    await save("04-stm/a.md", "# A\n");
+    const { seen } = await page("04-stm/a.md");
+    // Another program changes the page, and Solum's own revision stays the same.
+    await writeFile(onDisk("04-stm/a.md"), "# Elsewhere\n");
+    const refused = await save("04-stm/a.md", "# Mine\n", { seen });
+    expect(refused).toMatchObject({ status: 409, data: { text: { key: "This page was changed elsewhere while it was open here. Nothing was saved." }, page: { content: "# Elsewhere\n" } } });
+    expect(await readFile(onDisk("04-stm/a.md"), "utf8")).toBe("# Elsewhere\n");
+    // What came back is what the user sees now.
+    expect((await save("04-stm/a.md", "# Mine\n", { seen: refused.data.page.seen })).status).toBe(200);
+
+    // A page that was there after all, and one that is gone.
+    expect((await save("04-stm/a.md", "# New\n")).data.page.content).toBe("# Mine\n");
+    const last = (await page("04-stm/a.md")).seen;
+    await rm(onDisk("04-stm/a.md"));
+    expect((await save("04-stm/a.md", "# Mine again\n", { seen: last }))).toMatchObject({ status: 409, data: { page: { content: null } } });
+    // Nothing left out counts as seen.
+    for (const missing of [{ seen: undefined }, { seen: "" }, { seen: "missing" }, { seen: 5 }, { instance: undefined }, { content: undefined }]) {
+      expect((await save("04-stm/a.md", "# X\n", missing)).status, JSON.stringify(missing)).toBe(400);
+    }
+    await expect(readFile(onDisk("04-stm/a.md"))).rejects.toThrow(/ENOENT/);
+  });
+
+  it("lets one of several new pages of the same name win", async () => {
+    await expect(readFile(onDisk(dailyPath))).rejects.toThrow(/ENOENT/);
+    const answers = await Promise.all(["# One\n", "# Two\n", "# Three\n"].map((content) => save(dailyPath, content)));
+    expect(answers.map(({ status }) => status).sort()).toEqual([200, 409, 409]);
+    const { content } = await page(dailyPath);
+    for (const { status, data } of answers) if (status === 409) expect(data.page.content).toBe(content);
+  });
+
+  it("writes only to the memory that was on the screen", async () => {
+    const forest = ctx.memoryHub.instance();
+    expect((await save(dailyPath, "# Forest\n")).status).toBe(200);
+    const { seen } = await page(dailyPath);
+    await ok("POST", "/api/memory/switch", { kind: "llm-wiki" });
+    const text = { key: "Another memory is in use now, or it was connected again. Nothing is shown from it yet." };
+    expect(await save(dailyPath, "# X\n", { instance: forest, seen })).toMatchObject({ status: 409, data: { text } });
+    expect((await save("topics/x.md", "# X\n", { instance: forest })).status).toBe(409);
+    expect((await get("page", { instance: forest, path: dailyPath })).status).toBe(409);
+    expect((await get("pages", { instance: forest })).status).toBe(409);
+    expect((await get("pages")).data.dailyFolder).toBe("topics/05-daily");
+    expect((await save(wikiDailyPath, "# Wiki\n")).data.saved).toBe(true);
+    expect((await page(wikiDailyPath)).layer).toBe("daily");
+    await ok("POST", "/api/memory/switch", { kind: "memory-forest" });
+
+    // A switch in the middle of a save. It goes to the memory it was meant for.
+    const { active } = ctx.memoryHub, status = active.status.bind(active);
+    active.status = async () => { ctx.memoryHub.switchSystem("llm-wiki"); return status(); };
+    expect((await save(dailyPath, "# Changed\n", { seen })).status).toBe(200);
+    active.status = status;
+    expect(await active.read(dailyPath)).toMatchObject({ content: "# Changed\n" });
+    expect(ctx.memoryHub.activeKind).toBe("llm-wiki");
+  });
+
+  it("tells a missing page from one that cannot be read, and refuses paths outside", async () => {
+    expect((await get("page", { path: "04-stm/missing.md" })).status).toBe(404);
+    // There, but no file.
+    await mkdir(onDisk("04-stm/folder.md"));
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    expect((await get("page", { path: "04-stm/folder.md" })).status).toBe(500);
+    const outlines = vi.spyOn(ctx.memoryHub.active as { outlines(): Promise<unknown> }, "outlines").mockRejectedValue(new Error("The disk does not answer."));
+    expect(await get("pages")).toMatchObject({ status: 400, data: { error: "The disk does not answer." } });
+    outlines.mockRestore();
+    vi.mocked(console.error).mockRestore();
+    for (const bad of ["../outside.md", "04-stm/../../outside.md", "/tmp/outside.md", ".solum-meta/state.md", "04-stm/x.txt", "elsewhere/x.md"]) {
+      expect((await save(bad, "x")).status, bad).toBe(400);
+      expect((await get("page", { path: bad })).status, bad).toBe(400);
+    }
+    expect((await save("04-stm/big.md", "x".repeat(1_000_001))).status).toBe(413);
+  });
+
+  it("reads again only the pages that have changed", async () => {
+    await page("01-xltm/index.md");
+    const load = vi.spyOn(ctx.memoryHub.active as unknown as { load(path: string): Promise<string | null> }, "load");
+    const read = () => load.mock.calls.map(([p]) => p).filter((p) => p.endsWith(".md"));
+    await get("pages");
+    expect(read()).toEqual([]);
+    await writeFile(onDisk("04-stm/new.md"), "# New\n");
+    expect((await get("pages")).data.pages.map((p: { path: string }) => p.path)).toContain("04-stm/new.md");
+    expect(read()).toEqual(["04-stm/new.md"]);
+  });
+});

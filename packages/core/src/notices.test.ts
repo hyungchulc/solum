@@ -1,0 +1,163 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { OneDb } from "./db/oneDb.js";
+import { MemoryHub } from "./memory/memoryHub.js";
+import { UsageLog } from "./models/usage.js";
+import { Notices } from "./notices.js";
+import { SchedulerEngine } from "./scheduler/scheduler.js";
+import { updateSettings } from "./settings/settings.js";
+import type { SchedulerRunRecord } from "./types.js";
+
+let dir: string, db: OneDb, hub: MemoryHub, notices: Notices;
+beforeEach(async () => {
+  dir = mkdtempSync(join(tmpdir(), "solum-notices-"));
+  db = new OneDb({ workspaceDir: dir });
+  hub = new MemoryHub(dir);
+  await Promise.all([hub.init(), new SchedulerEngine(db).init()]);
+  notices = new Notices(db, hub);
+});
+afterEach(() => {
+  db.close();
+  rmSync(dir, { recursive: true, force: true });
+});
+
+let runs = 0;
+function ran(job: string, status: "ok" | "error", metrics: SchedulerRunRecord["metrics"] = {}) {
+  const id = `r${++runs}`;
+  db.sqlite.prepare(
+    `INSERT INTO scheduler_runs (id, job_id, job_name, job_type, owner, started_at, finished_at, status, summary, metrics)
+     VALUES (?, ?, ?, ?, 'solum_daemon', '2030-01-01', '2030-01-01T00:00:00Z', ?, 'Why', ?)`,
+  ).run(id, job, job, job, status, JSON.stringify(metrics));
+  return id;
+}
+const list = async (now?: Date) => (await notices.list(now)).notices;
+const kinds = async () => (await list()).map(({ id, seen }) => [id, seen]);
+
+describe("jobs", () => {
+  it("are a notice once for each failed run, until they work again", async () => {
+    expect(await list()).toEqual([]);
+    const first = ran("nightly_maintenance", "error");
+    expect(await list()).toMatchObject([{ kind: "job_failed", seen: false, job: { id: "nightly_maintenance", type: "nightly_maintenance" }, summary: "Why" }]);
+    await notices.markSeen([`run:${first}`, "run:none"]);
+    expect(await kinds()).toEqual([[`run:${first}`, true]]);
+    expect(db.sqlite.prepare("SELECT COUNT(*) AS n FROM notices_seen").get()!.n).toBe(1);
+    // The next night fails too. The older failure is not listed twice.
+    const second = ran("nightly_maintenance", "error");
+    expect(await kinds()).toEqual([[`run:${second}`, false]]);
+    ran("nightly_maintenance", "ok");
+    expect(await kinds()).toEqual([]);
+  });
+
+  it("are none while they are off, or the scheduler is paused", async () => {
+    const id = `run:${ran("brief", "error")}`;
+    updateSettings(db, { scheduler: { enabled: false } });
+    expect(await kinds()).toEqual([]);
+    updateSettings(db, { scheduler: { enabled: true } });
+    expect(await kinds()).toEqual([[id, false]]);
+    db.sqlite.exec("UPDATE scheduler_jobs SET enabled = 0 WHERE id = 'brief'");
+    expect(await kinds()).toEqual([]);
+  });
+
+  it("are one when an eval scores below the user's mark, and had something to test", async () => {
+    ran("retrieval_eval", "ok", { cases: 12, top1Pct: 40 });
+    ran("answer_eval", "ok", { cases: 0, groundedPct: 0 });
+    expect(await kinds()).toEqual([]);
+    updateSettings(db, { scheduler: { evalAlertPct: 40 } });
+    expect(await kinds()).toEqual([]);
+    updateSettings(db, { scheduler: { evalAlertPct: 41 } });
+    expect(await list()).toMatchObject([{ kind: "eval_low", score: 40, mark: 41, job: { type: "retrieval_eval" } }]);
+  });
+});
+
+describe("memory proposals", () => {
+  const propose = async (path: string, provenance: "agent_service" | "user_direct") => hub.proposeWrite({
+    path, layer: "ltm", mode: "replace", content: "x", baseRevision: (await hub.status()).currentRevision, authorModel: "claude", provenance, evidenceRefs: [],
+  });
+
+  it("are a notice until they are decided, except the user's own", async () => {
+    const { id } = await propose("02-ltm/a.md", "agent_service");
+    await propose("02-ltm/b.md", "user_direct");
+    expect(await list()).toMatchObject([{ kind: "proposal", title: "02-ltm/a.md", author: "claude", seen: false }]);
+    await notices.markSeen((await list()).map((notice) => notice.id));
+    // While the folder is away, nothing is known about it. What was seen stays seen.
+    await hub.markUnavailable("memory-forest", "/gone");
+    expect(await notices.list()).toEqual({ notices: [], unchecked: ["memory-forest"] });
+    await hub.useFolder("memory-forest", join(dir, "memory-forest"));
+    expect((await list()).map(({ seen }) => seen)).toEqual([true]);
+    await hub.rejectWrite(id, "user_direct");
+    expect(await list()).toEqual([]);
+  });
+});
+
+describe("another memory", () => {
+  it("is looked at too, and named when it does not answer", async () => {
+    await hub.getAdapter("llm-wiki").proposeWrite({
+      path: "entities/a.md", layer: "wiki", mode: "replace", content: "x", baseRevision: (await hub.getAdapter("llm-wiki").status()).currentRevision,
+      authorModel: "claude", provenance: "agent_service", evidenceRefs: [],
+    });
+    expect(hub.activeKind).toBe("memory-forest");
+    expect(await notices.list()).toMatchObject({ notices: [{ kind: "proposal", system: "llm-wiki", title: "entities/a.md" }], unchecked: [] });
+    await hub.markUnavailable("llm-wiki", "/gone");
+    expect(await notices.list()).toEqual({ notices: [], unchecked: ["llm-wiki"] });
+  });
+});
+
+describe("the budget", () => {
+  const now = new Date(2030, 0, 10, 12);
+  const spend = (costUsd: number) => new UsageLog(db).record({
+    at: now.toISOString(), model: "claude", task: "chat", reason: "", status: "ok", inputTokens: 0, cachedInputTokens: 0, outputTokens: 0, usageSource: "measured", durationMs: 1, costUsd,
+  });
+
+  it("is a notice once at the warning mark and once at the limit, and again in the next period", async () => {
+    spend(8);
+    expect(await list(now)).toEqual([]);
+    updateSettings(db, { models: { monthlyBudgetUsd: 10 } });
+    const [warning] = await list(now);
+    expect(warning).toMatchObject({ kind: "budget", usedUp: false, spentUsd: 8, limitUsd: 10, at: now.toISOString() });
+    await notices.markSeen([warning!.id], now);
+    spend(1);
+    expect(await list(now)).toMatchObject([{ id: warning!.id, seen: true, spentUsd: 9 }]);
+    spend(1);
+    expect(await list(now)).toMatchObject([{ usedUp: true, seen: false }]);
+    expect(await list(new Date(2030, 1, 10))).toEqual([]);
+  });
+
+  it("forgets what was seen only when it is long over", async () => {
+    spend(10);
+    updateSettings(db, { models: { monthlyBudgetUsd: 10 } });
+    await notices.markSeen((await list(now)).map(({ id }) => id), now);
+    const left = () => db.sqlite.prepare("SELECT COUNT(*) AS n FROM notices_seen").get()!.n;
+    // It is over from the first look at which it is not there, however late that is.
+    await list(new Date(2031, 1, 10));
+    expect(left()).toBe(1);
+    await list(new Date(2031, 4, 1));
+    expect(left()).toBe(1);
+    await list(new Date(2031, 5, 10));
+    expect(left()).toBe(0);
+  });
+
+  it("does not take what it could not look at for over, also after Solum was closed for long", async () => {
+    const day = (n: number) => new Date(2030, 0, 1 + n);
+    const run = `run:${ran("brief", "error")}`;
+    await hub.proposeWrite({
+      path: "02-ltm/a.md", layer: "ltm", mode: "replace", content: "x", baseRevision: (await hub.status()).currentRevision, authorModel: "claude", provenance: "agent_service", evidenceRefs: [],
+    });
+    const ids = (await list(day(0))).map(({ id }) => id);
+    expect(ids).toHaveLength(2);
+    await notices.markSeen(ids, day(0));
+    // Closed for half a year. The first looks after that find the folder away and the scheduler paused, and so do those a year later.
+    await hub.markUnavailable("memory-forest", "/gone");
+    updateSettings(db, { scheduler: { enabled: false } });
+    for (const n of [180, 181, 600]) expect(await notices.list(day(n))).toEqual({ notices: [], unchecked: ["memory-forest"] });
+    await hub.useFolder("memory-forest", join(dir, "memory-forest"));
+    updateSettings(db, { scheduler: { enabled: true } });
+    expect((await list(day(601))).map(({ id, seen }) => [id, seen]).sort()).toEqual(ids.map((id) => [id, true]).sort());
+    // One that was away for a while and came back starts from nothing again.
+    db.sqlite.exec("UPDATE scheduler_jobs SET enabled = 0 WHERE id = 'brief'");
+    await list(day(800));
+    db.sqlite.exec("UPDATE scheduler_jobs SET enabled = 1 WHERE id = 'brief'");
+    expect((await list(day(801))).find(({ id }) => id === run)).toMatchObject({ seen: true });
+  });
+});

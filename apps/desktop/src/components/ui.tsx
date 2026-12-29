@@ -1,19 +1,29 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { Check, Copy, X } from 'lucide-react'
-import type { Bootstrap, RecordStatus } from '../api'
+import { Check, ChevronRight, Copy, Inbox, X } from 'lucide-react'
+import type { Bootstrap, OneDbRecord, RecordStatus, RecordType } from '../api'
+import { intlLocale, useI18n, type MessageKey, type SupportedLocale } from '../i18n'
+import { errorText } from '../i18n/said'
+import type { SolumText } from '../../../../packages/core/src/texts'
 
 export interface ViewProps {
   data: Bootstrap
   refresh: () => Promise<void>
+  inspector?: HTMLElement | null
+  openInspector?: () => void
 }
 
-export const statuses:Record<RecordStatus,string> = {inbox:'Inbox',todo:'To Do',in_progress:'In Progress',done:'Done',archived:'Archived'}
-export const colors = {inbox:'#d6d3d1',todo:'#abbebc',in_progress:'#73b59f',done:'#0f766e',archived:'#827e79'}
+export const statuses = {inbox:'Inbox',todo:'To Do',in_progress:'In Progress',done:'Done',archived:'Archived'} satisfies Record<RecordStatus,MessageKey>
+export const recordTypes = {task:'Task',event:'Event',project:'Project',note:'Note',artifact:'Artifact',capture:'Capture',dashboard:'Dashboard'} satisfies Record<RecordType,MessageKey>
+export const priorities = {low:'Low',medium:'Medium',high:'High'} satisfies Record<OneDbRecord['priority'],MessageKey>
+export const colors = {inbox:'var(--status-inbox)',todo:'var(--status-todo)',in_progress:'var(--status-progress)',done:'var(--status-done)',archived:'var(--status-archived)'}
 export const dateOf = (value:string) => new Date(value.length===10 ? value+'T00:00:00' : value)
 export const dayKey = (day:Date) => [day.getFullYear(),String(day.getMonth()+1).padStart(2,'0'),String(day.getDate()).padStart(2,'0')].join('-')
-export const shortDate = (value:string) => dateOf(value).toLocaleDateString('en-US',{month:'short',day:'numeric'})
-export const stamp = (value:string) => new Date(value).toLocaleString('en-US',{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'})
-export const errorMessage = (error:unknown) => error instanceof Error ? error.message : String(error)
+export const shortDate = (value:string,locale:SupportedLocale='en') => dateOf(value).toLocaleDateString(intlLocale(locale),{month:'short',day:'numeric'})
+/** With the year, and the time to the second when there is one. */
+export const longDate = (value:string,locale:SupportedLocale='en') => dateOf(value).toLocaleString(intlLocale(locale),{dateStyle:'medium',...(value.length>10&&{timeStyle:'medium'})})
+export const stamp = (value:string,locale:SupportedLocale='en') => new Date(value).toLocaleString(intlLocale(locale),{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'})
+/** For the user. `error.message` itself stays as solumd sent it, for code that goes by it. */
+export const errorMessage = (error:unknown) => error instanceof Error ? errorText(error.message,(error as {text?:SolumText}).text) : String(error)
 
 export function useAction(refresh?:ViewProps['refresh']) {
   const [busy,setBusy] = useState('')
@@ -39,16 +49,56 @@ export function useAction(refresh?:ViewProps['refresh']) {
   return {busy,run,error,clear:()=>setError('')}
 }
 
+export type StatusTone = 'success' | 'warning' | 'destructive' | 'info' | 'neutral'
+
+export function StatusDot({tone='neutral', label}:{tone?:StatusTone; label?:string}) {
+  return <span className={'status-dot status-'+tone} role={label?'img':undefined} aria-label={label} aria-hidden={label?undefined:true}/>
+}
+export function StatusPill({tone='neutral',children}:{tone?:StatusTone;children:ReactNode}) {
+  return <span className={'status-pill status-'+tone}><StatusDot tone={tone}/>{children}</span>
+}
+export function Disclosure({title,children,defaultOpen=false,onOpen}:{title:string;children:ReactNode;defaultOpen?:boolean;onOpen?:(open:boolean)=>void}) {
+  return <details className="disclosure" open={defaultOpen || undefined} onToggle={onOpen && (event=>onOpen(event.currentTarget.open))}>
+    <summary><ChevronRight/>{title}</summary><div className="disclosure-content">{children}</div>
+  </details>
+}
+export function EmptyState({icon=<Inbox/>,title,description,action,level=3}:{icon?:ReactNode;title:string;description:string;action?:ReactNode;level?:2|3}) {
+  const Heading = level === 2 ? 'h2' : 'h3'
+  return <div className="empty-state"><div className="icon-well">{icon}</div><Heading>{title}</Heading><p>{description}</p>{action}</div>
+}
+export function MetricWidget({label,value,hint,tone}:{label:string;value:ReactNode;hint?:string;tone?:StatusTone}) {
+  return <section className="metric-widget"><div className="metric-label">{label}{tone&&<StatusDot tone={tone}/>}</div>
+    <div className="metric-value">{value}</div>{hint&&<p className="metric-hint">{hint}</p>}
+  </section>
+}
+/** With `confirm`, the arrow keys only move the focus, for a choice that changes more than the view. Space or Enter picks it. */
+export function SegmentedControl<T extends string>({label,value,options,onChange,disabled=false,confirm=false}:{
+  label:string;value:T;options:readonly {value:T;label:ReactNode}[];onChange:(value:T)=>void;disabled?:boolean;confirm?:boolean
+}) {
+  return <div className="segments" role="radiogroup" aria-label={label}>
+    {options.map((option,index)=><button type="button" role="radio" key={option.value} aria-checked={value===option.value}
+      tabIndex={value===option.value?0:-1} disabled={disabled} onClick={()=>onChange(option.value)} onKeyDown={event=>{
+        let next=index
+        if(event.key==='ArrowRight'||event.key==='ArrowDown') next=(index+1)%options.length
+        else if(event.key==='ArrowLeft'||event.key==='ArrowUp') next=(index+options.length-1)%options.length
+        else if(event.key==='Home') next=0
+        else if(event.key==='End') next=options.length-1
+        else return
+        event.preventDefault()
+        if(!confirm) onChange(options[next].value)
+        ;(event.currentTarget.parentElement?.children[next] as HTMLButtonElement)?.focus()
+      }}>{option.label}</button>)}
+  </div>
+}
 export function Mark({width=24}:{width?:number}) {
-  return <svg aria-hidden="true" width={width} viewBox="0 0 36 64" fill="none">
-    <path d="M1 18Q1 16 3 15L35 0V16L1 34Z" fill="#82c9ba"/>
-    <path d="M1 17L34 31L34 47L2 34Q1 33 1 32Z" fill="#0f766e"/>
-    <path d="M1 17L18 24L1 33Z" fill="#32988b"/>
-    <path d="M34 31Q35 32 35 34V47L1 64V49Q1 48 3 47Z" fill="#42a693"/>
+  return <svg className="app-mark" aria-hidden="true" width={width} height={width} viewBox="0 0 32 32" fill="none">
+    <path d="M16 2 29 9.5 16 17 3 9.5 16 2Z" fill="currentColor"/>
+    <path d="m3 16 13 7.5L29 16M3 22.5 16 30l13-7.5" stroke="currentColor" strokeWidth="3" strokeLinejoin="round"/>
   </svg>
 }
 
 export function Modal({title,children,close,busy=false}:{title:string; children:ReactNode; close:()=>void; busy?:boolean}) {
+  const {t}=useI18n()
   const ref=useRef<HTMLDialogElement>(null)
   useEffect(()=>{
     const dialog=ref.current!
@@ -56,29 +106,33 @@ export function Modal({title,children,close,busy=false}:{title:string; children:
     return ()=>dialog.close()
   },[])
   return <dialog ref={ref} aria-label={title} onCancel={e=>{e.preventDefault(); if(!busy) close()}}>
-    <div className="flex items-center justify-between mb-5"><h2 className="display text-2xl">{title}</h2>
-    <button className="icon" disabled={busy} aria-label="Close" onClick={close}><X/></button></div>
+    <div className="flex items-center justify-between mb-5"><h2 className="sheet-title">{title}</h2>
+    <button className="icon" disabled={busy} aria-label={t('Close')} onClick={close}><X/></button></div>
     {children}
   </dialog>
 }
 
 export function Toggle({checked,onChange,label,disabled}:{checked:boolean; onChange:(next:boolean)=>void; label:string; disabled?:boolean}) {
   return <button type="button" role="switch" aria-checked={checked} aria-label={label} disabled={disabled}
-    onClick={()=>onChange(!checked)} className="w-9 h-5 shrink-0 rounded-full p-0.5 bg-stone-300 aria-checked:bg-teal-700 transition-colors">
-    <span className={'block h-4 w-4 rounded-full bg-white shadow-xs transition-transform '+(checked?'translate-x-4':'')}/>
+    onClick={()=>onChange(!checked)} className="toggle">
+    <span className="toggle-thumb"/>
   </button>
 }
 
 export function CopyText({text}:{text:string}) {
-  const [state,setState]=useState('')
-  return <div className="flex items-start gap-1 bg-stone-50 rounded-lg p-2 border">
+  const {t}=useI18n()
+  const [state,setState]=useState<MessageKey>()
+  return <div className="copy-text">
     <pre className="flex-1 min-w-0 whitespace-pre-wrap break-all text-xs p-1 select-all">{text}</pre>
-    <button className="icon" aria-label="Copy" title="Copy" onClick={async()=>{
+    <button className="icon" aria-label={t('Copy')} title={t('Copy')} onClick={async()=>{
       try {await navigator.clipboard.writeText(text);setState('Copied')}
       catch {setState('Select and copy manually')}
-      setTimeout(()=>setState(''),2000)
-    }}>{state==='Copied'?<Check className="text-teal-700"/>:state||<Copy/>}</button>
+      setTimeout(()=>setState(undefined),2000)
+    }}>{state==='Copied'?<Check className="text-accent"/>:state?t(state):<Copy/>}</button>
   </div>
 }
 
-export const memoryNames = {'memory-forest':'Memory Forest', 'llm-wiki':'LLM Wiki'}
+/** A memory plugin goes by its id. */
+export const memoryNames = new Proxy({'memory-forest':'Memory Forest', 'llm-wiki':'LLM Wiki'} as Record<Bootstrap['activeMemorySystem'],string>, {
+  get: (names,kind) => Reflect.get(names,kind) ?? String(kind).replace('custom:','')
+})

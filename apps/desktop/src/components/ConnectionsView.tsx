@@ -1,105 +1,118 @@
-import { useState } from 'react'
-import { ArrowUpFromLine, ExternalLink, Monitor, Plug, Send } from 'lucide-react'
-import { api, type Bootstrap, type RepriseMigrationReport } from '../api'
-import { CopyText, Toggle, useAction, type ViewProps } from './ui'
+import { useState, type FormEvent } from 'react'
+import { Monitor, Plug } from 'lucide-react'
+import { endpoint, type McpServerCheck } from '../api'
+import { useApi } from '../workspace'
+import { useI18n } from '../i18n'
+import { errorText, said } from '../i18n/said'
+import { NOTE_TEXTS } from '../../../../packages/core/src/texts'
+import { ChannelCard } from './ChannelCard'
+import { McpAnswer, McpServersSection } from './McpServers'
+import { RepriseImport } from './RepriseImport'
+import { CopyText, Disclosure, EmptyState, StatusPill, Toggle, errorMessage, stamp, useAction, type ViewProps } from './ui'
 
-function GrokConfig({config}:{config:Bootstrap['grokBotMcpConfig']}) {
-  const [bridge,setBridge] = useState(false)
-  const server = config.mcpServers.solum
-  const endpoint = new URL(server.url)
-  const localPort = endpoint.port
-  if (bridge) endpoint.port = '47822'
-  const url = endpoint.href
-  const client = bridge ? {mcpServers:{solum:{...server,url}}} : config
+function GrokConfig({data,refresh}:ViewProps) {
+  const {t,locale} = useI18n(), api = useApi()
+  const {busy,error,run} = useAction(refresh)
+  const config = data.grokBotMcpConfig, {command,seenAt} = data.grokBotBridge, bridge = data.settings.connections.tailscaleBridgeEnabled
 
   return <div className="space-y-3">
     <div className="flex items-center justify-between gap-2 border-t pt-3">
-      Tailscale SSH VM Bridge
-      <Toggle label="Tailscale SSH VM Bridge" checked={bridge} onChange={setBridge}/>
+      {t('Tailscale SSH VM Bridge')}
+      <Toggle label={t('Tailscale SSH VM Bridge')} checked={bridge} disabled={!!busy} onChange={on=>void run('bridge',()=>api.updateSettings({connections:{tailscaleBridgeEnabled:on}}))}/>
     </div>
+    {error && <p role="alert">{error}</p>}
     {bridge && <>
-      <p className="muted">Run this on the VM with your Solum host’s Tailscale SSH address. Keep the tunnel open while Grok Bot uses it.</p>
-      <CopyText text={'ssh -N -L 127.0.0.1:47822:127.0.0.1:'+localPort+' user@solum-host'}/>
+      <p className="muted">{t('Run this on the VM with your Solum host’s Tailscale SSH address. Keep the tunnel open while Grok Bot uses it.')}</p>
+      <CopyText text={command}/>
+      <p role="status">{seenAt ? t('An agent last asked through the bridge at {time}.',{time:stamp(seenAt,locale)}) : t('No agent has asked through the bridge since Solum started. Solum opens no tunnel itself, and sees the bridge only when it is used.')}</p>
     </>}
-    <p className="muted">{bridge?'Forwarded MCP URL on the VM':'Local MCP URL'}</p>
-    <CopyText text={url}/>
-    <details><summary className="mb-2 text-[13px] font-medium">MCP client configuration</summary>
-      <CopyText text={JSON.stringify(client,null,2)}/>
-    </details>
+    <p className="muted">{t(bridge?'Forwarded MCP URL on the VM':'Local MCP URL')}</p>
+    <CopyText text={config.mcpServers.solum.url}/>
+    <Disclosure title={t('MCP Connection Config')}>
+      <CopyText text={JSON.stringify(config,null,2)}/>
+    </Disclosure>
   </div>
 }
 
-export function ConnectionsView({data,refresh}:ViewProps) {
-  const {repriseStatus,agentServices,channels,grokBotMcpConfig} = data
-  const [path,setPath] = useState('')
-  const [report,setReport] = useState<RepriseMigrationReport>()
-  const {busy,error,run} = useAction(refresh)
-
-  function migrate(sample:boolean) {
-    void run(sample?'sample':'import',async()=>{
-      setReport(undefined)
-      const sampleJsonl = JSON.stringify({
-        app_name:'Notes', window_title:'Sample Reprise capture',
-        captured_at:new Date().toISOString(), ocr_text:'Project Orion · Review the launch checklist on Thursday.',
-      })
-      setReport(await api.importReprise(sample?{sampleJsonl}:{sourcePath:path.trim()}))
-    })
+function McpServerCheckCard({defaultUrl}:{defaultUrl:string}) {
+  const api = useApi()
+  const {t,locale} = useI18n()
+  const [url,setUrl] = useState('')
+  const [busy,setBusy] = useState(false)
+  const [check,setCheck] = useState<McpServerCheck>()
+  const [error,setError] = useState('')
+  async function submit(event:FormEvent) {
+    event.preventDefault()
+    const address = url.trim()
+    if (!address) return
+    setBusy(true); setError(''); setCheck(undefined)
+    try { setCheck((await api.checkMcp(address)).check) }
+    catch (failure) { setError(errorMessage(failure)) }
+    finally { setBusy(false) }
   }
+  const capabilities = check?.capabilities ? Object.keys(check.capabilities).filter(key=>check.capabilities![key]) : []
+  return <article className="card space-y-3">
+    <div className="flex items-center gap-2 flex-wrap">
+      <Plug className="text-accent"/><h3>{t('Check an MCP server')}</h3>
+      {check && <span className="ml-auto"><StatusPill tone={check.ok?'success':'destructive'}>{t(check.ok?'Connected':'Unreachable')}</StatusPill></span>}
+    </div>
+    <p className="muted">{t('Sends only the MCP handshake to the endpoint. No tool is called and nothing is stored.')}</p>
+    <form className="flex gap-2" onSubmit={submit}>
+      <input className="field" required aria-label={t('MCP server URL')} placeholder={defaultUrl} value={url} disabled={busy} onChange={e=>setUrl(e.target.value)}/>
+      <button className="btn" disabled={busy||!url.trim()}>{t(busy?'Checking…':'Check connection')}</button>
+    </form>
+    {error && <p role="alert">{error}</p>}
+    {check && (check.ok ? <div role="status" className="space-y-2">
+      <McpAnswer check={{...check,capabilities}}/>
+      <Disclosure title={t('Tools: {count}',{count:check.tools?.length??0})}>
+        {check.tools?.length ? <ul className="space-y-1">
+          {check.tools.map(tool=><li key={tool.name}><strong>{tool.name}</strong>{tool.description && <span className="muted"> — {tool.description}</span>}</li>)}
+        </ul> : <p className="muted">{t('The server lists no tools.')}</p>}
+        {check.toolsTruncated && <p className="muted">{t('The server lists more tools than are shown.')}</p>}
+      </Disclosure>
+    </div> : <p role="alert">{check.error ? errorText(check.error,check.errorText,locale) : t('Could not reach the server.')}</p>)}
+  </article>
+}
 
+export function ConnectionsView({data,refresh}:ViewProps) {
+  const {repriseStatus,agentServices,channels} = data
+  const {t,locale} = useI18n()
   return <>
-    <header className="topbar"><h1>Connections</h1></header>
     <div className="page">
-      <section className="card space-y-4">
-        <div className="flex gap-2 items-center flex-wrap">
-          <Monitor className="text-teal-700"/><h2>Reprise Absorption</h2>
-          <span className="ml-auto">Capture</span>
-          <Toggle checked={repriseStatus.enabled} label="Reprise capture" disabled={!!busy}
-            onChange={enabled=>run('capture',()=>api.capture(enabled))}/>
+      <section className="space-y-3">
+        <h2>{t('Installed Models')}</h2>
+        <div className="card divide-y">
+          {data.models.map(model=><article key={model.id} className="flex items-center gap-4 py-3 first:pt-0 last:pb-0">
+            <div className="icon-well !size-8 !mb-0"><Monitor/></div>
+            <div className="min-w-0 flex-1"><h3>{model.name}</h3><p className="muted mt-1">{said(model.note,NOTE_TEXTS,locale)}</p></div>
+            <StatusPill tone={model.available?'success':'neutral'}>{t(model.available?'Available':'Unavailable')}</StatusPill>
+          </article>)}
+          {!data.models.length&&<EmptyState icon={<Monitor/>} title={t('No models detected')} description={t('Open Setup to review your model configuration.')}/>}
         </div>
-        <p className="muted">{repriseStatus.note}</p>
-        <form className="flex gap-2" onSubmit={e=>{e.preventDefault(); migrate(false)}}>
-          <input className="field" required aria-label="Reprise export path" value={path} onChange={e=>setPath(e.target.value)}
-            placeholder="Absolute path to a Reprise SQLite or JSONL export"/>
-          <button className="btn primary" disabled={!!busy||!path.trim()}><ArrowUpFromLine/>{busy==='import'?'Importing…':'Import'}</button>
-        </form>
-        <div className="flex gap-3 flex-wrap items-center">
-          <button className="btn" disabled={!!busy} onClick={()=>migrate(true)}>{busy==='sample'?'Importing…':'Try Sample Reprise Migration'}</button>
-          <span className="muted">Adds a sample capture to One DB and active memory, subject to exclusions.</span>
-        </div>
-        {error && <p role="alert">{error}</p>}
-        {report && <div role="status" className="rounded-lg p-3 bg-stone-50">
-          {report.scanned} scanned · {report.imported} imported · {report.updated??0} updated · {report.filteredByExcludeApps} excluded · {report.indexedInMemory} indexed in memory
-          {report.errors.map((message,i)=><p role="alert" key={i}>{message}</p>)}
-        </div>}
       </section>
       <section className="space-y-3">
-        <h2>Agent Services</h2>
+        <h2>{t('Messaging Channels')}</h2>
         <div className="grid md:grid-cols-2 gap-4 items-start">
+          {channels.map(channel=><ChannelCard key={channel.id} channel={channel} data={data} refresh={refresh}/>)}
+        </div>
+      </section>
+      <McpServersSection/>
+      <section className="space-y-3">
+        <h2>{t('External Agents')}</h2>
+        <div className="grid md:grid-cols-2 gap-4 items-start">
+          <McpServerCheckCard defaultUrl={endpoint+'/mcp'}/>
           {agentServices.map(service=><article className="card space-y-3" key={service.id}>
             <div className="flex items-center gap-2 flex-wrap">
-              <Plug className="text-teal-700"/><h3>{service.name}</h3>
-              {service.id==='pickle' && service.provenanceRequired && <span className="chip good">Provenance-Gated</span>}
-              <span className={'chip ml-auto '+(service.connected?'good':'')}>{service.connected?'Connected':'Disconnected'}</span>
+              <Plug className="text-accent"/><h3>{service.name}</h3>
+              {service.id==='pickle' && service.provenanceRequired && <span className="chip good">{t('Provenance-Gated')}</span>}
+              <span className="ml-auto"><StatusPill tone={service.connected?'success':'neutral'}>{t(service.connected?'Connected':'Disconnected')}</StatusPill></span>
             </div>
-            <p>{service.description}</p>
-            {service.id==='grok-bot' ? <GrokConfig config={grokBotMcpConfig}/> : <p className="muted">{service.configHint}</p>}
+            <p>{said(service.description,NOTE_TEXTS,locale)}</p>
+            {service.id==='grok-bot' ? <GrokConfig data={data} refresh={refresh}/> : <p className="muted">{said(service.configHint,NOTE_TEXTS,locale)}</p>}
           </article>)}
         </div>
       </section>
-      <section className="space-y-3">
-        <h2>Channel Adapters</h2>
-        <div className="grid md:grid-cols-2 gap-4">
-          {channels.map(channel=><article className="card space-y-2" key={channel.id}>
-            <div className="flex items-center gap-2 flex-wrap">
-              <Send className="text-teal-700"/><h3>{channel.name}</h3>
-              <span className={'chip ml-auto '+(channel.enabled?'good':'')}>{channel.configured?channel.enabled?'Enabled':'Disabled':'Not configured'}</span>
-            </div>
-            <a className="inline-flex items-center gap-1 text-teal-800 hover:underline" href={channel.docsUrl} target="_blank" rel="noreferrer">{channel.protocol}<ExternalLink/></a>
-            <p>{channel.statusNote}</p>
-            <p className="muted">Required fields · {channel.requiredConfig.join(', ')}</p>
-          </article>)}
-        </div>
-      </section>
+      <RepriseImport status={repriseStatus} refresh={refresh}/>
     </div>
   </>
 }

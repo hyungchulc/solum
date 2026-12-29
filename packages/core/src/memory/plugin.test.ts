@@ -1,0 +1,325 @@
+import { execFile } from "node:child_process";
+import { mkdtempSync, rmSync } from "node:fs";
+import { mkdir, readdir, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { setSafeMode } from "../recovery/recovery.js";
+import { MemoryHub } from "./memoryHub.js";
+import { checkStore, openStore, readManifest, type MemoryStore } from "./plugin.js";
+
+const example = resolve(import.meta.dirname, "../../../../examples/memory-plugin");
+let dir: string;
+
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), "solum-plugin-"));
+});
+
+afterEach(() => {
+  rmSync(dir, { recursive: true, force: true });
+});
+
+async function plugin(main: string, manifest: object = { id: "mine", name: "Mine", main: "index.mjs" }) {
+  const folder = join(dir, "plugin");
+  await mkdir(folder, { recursive: true });
+  await writeFile(join(folder, "solum-memory.json"), JSON.stringify(manifest));
+  await writeFile(join(folder, "index.mjs"), main);
+  return folder;
+}
+
+const memory = (more = "") => `const pages = new Map();
+  export default () => ({ list: async () => [...pages.keys()], read: async (p) => pages.get(p) ?? null,
+    write: async (p, c) => { pages.set(p, c); }, remove: async (p) => { pages.delete(p); } ${more} });`;
+
+describe("memory plugins", () => {
+  it("does not start a plugin's code in safe mode, and starts it again once safe mode is off", async () => {
+    const ws = join(dir, "ws"), hub = new MemoryHub(ws);
+    await hub.init();
+    const folder = await plugin(memory());
+    setSafeMode(ws, true, new Date("2026-01-02T00:00:00Z"));
+    await expect(hub.usePlugin(folder)).rejects.toThrow("Safe mode is on, so memory plugins do not start.");
+    expect(hub.kinds).toEqual(["memory-forest", "llm-wiki"]);
+    expect(hub.pluginDir("custom:mine")).toBeUndefined();
+
+    setSafeMode(ws, false);
+    expect(await hub.usePlugin(folder)).toBe("custom:mine");
+    expect(hub.kinds).toContain("custom:mine");
+  });
+
+  it("stops calling a loaded plugin the moment safe mode is turned on, keeps it selected, and brings it back when off", async () => {
+    const ws = join(dir, "ws"), hub = new MemoryHub(ws);
+    await hub.init();
+    const calls = () => (globalThis as { __pluginCalls?: number }).__pluginCalls ?? 0;
+    const folder = await plugin(`globalThis.__pluginCalls = 0;
+      export default () => ({ list: async () => { globalThis.__pluginCalls++; return ["04 stm/a.md"]; },
+        read: async (p) => { globalThis.__pluginCalls++; return p === "04 stm/a.md" ? "# A" : null; },
+        write: async () => { globalThis.__pluginCalls++; }, remove: async () => { globalThis.__pluginCalls++; } });`);
+    const kind = await hub.usePlugin(folder);
+    await hub.switchSystem(kind);
+    expect(hub.activeKind).toBe(kind);
+    expect(hub.pluginsLoaded()).toEqual([kind]);
+    expect((await hub.status()).fileCount).toBe(1);
+    const before = calls();
+    expect(before).toBeGreaterThan(0);
+
+    // Safe mode turns on while the plugin is loaded and selected: none of its code runs any more.
+    setSafeMode(ws, true, new Date("2026-01-02T00:00:00Z"));
+    expect(await hub.status()).toMatchObject({ kind, unavailableDir: folder, fileCount: 0 });
+    expect(await hub.search("A")).toEqual([]);
+    await expect(hub.read("04 stm/a.md")).rejects.toThrow(/no such memory page/);
+    expect(calls()).toBe(before);
+    // Its registration and selection stay, so turning safe mode off brings the same plugin back without a new load.
+    expect(hub.activeKind).toBe(kind);
+    expect(hub.kinds).toContain(kind);
+    expect(hub.pluginDir(kind)).toBe(folder);
+
+    setSafeMode(ws, false);
+    expect((await hub.status()).fileCount).toBe(1);
+    expect((await hub.read("04 stm/a.md")).content).toBe("# A");
+    expect(calls()).toBeGreaterThan(before);
+    setSafeMode(ws, true);
+    await expect(hub.usePlugin(folder)).rejects.toThrow("Safe mode is on, so memory plugins do not start.");
+    setSafeMode(ws, false);
+    delete (globalThis as { __pluginCalls?: number }).__pluginCalls;
+  });
+
+  it("gates a plugin adapter that was taken before safe mode was turned on at each call", async () => {
+    const ws = join(dir, "ws"), hub = new MemoryHub(ws);
+    await hub.init();
+    const calls = () => (globalThis as { __pluginCalls?: number }).__pluginCalls ?? 0;
+    const folder = await plugin(`globalThis.__pluginCalls = 0;
+      export default () => ({ list: async () => { globalThis.__pluginCalls++; return ["04 stm/a.md"]; },
+        read: async (p) => { globalThis.__pluginCalls++; return p === "04 stm/a.md" ? "# A" : null; },
+        write: async () => { globalThis.__pluginCalls++; }, remove: async () => { globalThis.__pluginCalls++; } });`);
+    const kind = await hub.usePlugin(folder);
+    // A reference taken while safe mode is off.
+    const held = hub.getAdapter(kind);
+    expect(await held.search("A")).not.toEqual([]);
+    const before = calls();
+    setSafeMode(ws, true, new Date("2026-01-02T00:00:00Z"));
+    expect(await held.status()).toMatchObject({ kind, unavailableDir: folder, fileCount: 0 });
+    expect(await held.search("A")).toEqual([]);
+    expect(calls()).toBe(before);
+    setSafeMode(ws, false);
+    expect(await held.search("A")).not.toEqual([]);
+    expect(calls()).toBeGreaterThan(before);
+    delete (globalThis as { __pluginCalls?: number }).__pluginCalls;
+  });
+
+  it("gates a method reference taken before safe mode was turned on, because the target is chosen when it is called", async () => {
+    const ws = join(dir, "ws"), hub = new MemoryHub(ws);
+    await hub.init();
+    const calls = () => (globalThis as { __pluginCalls?: number }).__pluginCalls ?? 0;
+    const folder = await plugin(`globalThis.__pluginCalls = 0;
+      export default () => ({ list: async () => { globalThis.__pluginCalls++; return ["04 stm/a.md"]; },
+        read: async (p) => { globalThis.__pluginCalls++; return p === "04 stm/a.md" ? "# A" : null; },
+        write: async () => { globalThis.__pluginCalls++; }, remove: async () => { globalThis.__pluginCalls++; } });`);
+    const kind = await hub.usePlugin(folder);
+    const held = hub.getAdapter(kind);
+    // Method references taken while safe mode is off.
+    const read = held.read, search = held.search, status = held.status, rollback = held.rollback;
+    expect((await read("04 stm/a.md")).content).toBe("# A");
+    expect((await status()).fileCount).toBe(1);
+    const before = calls();
+    setSafeMode(ws, true, new Date("2026-01-02T00:00:00Z"));
+    await expect(read("04 stm/a.md")).rejects.toThrow(/no such memory page/);
+    expect(await search("A")).toEqual([]);
+    expect(await status()).toMatchObject({ kind, unavailableDir: folder, fileCount: 0 });
+    await expect(rollback("rev", "user", "user_direct")).rejects.toThrow(/cannot be reached/);
+    expect(calls()).toBe(before);
+    setSafeMode(ws, false);
+    expect((await read("04 stm/a.md")).content).toBe("# A");
+    expect(calls()).toBeGreaterThan(before);
+    delete (globalThis as { __pluginCalls?: number }).__pluginCalls;
+  });
+
+  it("keeps the loaded-plugin history when the plugin's code ran and the loader then failed", async () => {
+    const ws = join(dir, "ws"), hub = new MemoryHub(ws);
+    await hub.init();
+    (globalThis as { __pluginCalls?: number }).__pluginCalls = 0;
+    const folder = await plugin(`globalThis.__pluginCalls = (globalThis.__pluginCalls ?? 0) + 1;
+      export default () => { globalThis.__pluginCalls++; throw new Error("loader failed after the code began"); };`);
+    await expect(hub.usePlugin(folder)).rejects.toThrow("loader failed after the code began");
+    expect((globalThis as { __pluginCalls?: number }).__pluginCalls).toBe(2);
+    expect(hub.kinds).not.toContain("custom:mine");
+    // The module already ran (and may have started timers of its own), so the process still needs a restart.
+    expect(hub.pluginsLoaded()).toEqual(["custom:mine"]);
+    setSafeMode(ws, true, new Date("2026-01-02T00:00:00Z"));
+    expect(hub.pluginsLoaded()).toEqual(["custom:mine"]);
+    setSafeMode(ws, false);
+    delete (globalThis as { __pluginCalls?: number }).__pluginCalls;
+  });
+
+  it("does not start loading a plugin when safe mode is turned on while its manifest is being read", async () => {
+    const ws = join(dir, "ws"), hub = new MemoryHub(ws);
+    await hub.init();
+    (globalThis as { __pluginCalls?: number }).__pluginCalls = 0;
+    const folder = await plugin(`globalThis.__pluginCalls = (globalThis.__pluginCalls ?? 0) + 1;
+      export default () => { globalThis.__pluginCalls++; return { list: async () => [], read: async () => null, write: async () => {}, remove: async () => {} }; };`);
+    // The manifest read is awaited; safe mode is on before its answer comes back.
+    const loading = hub.usePlugin(folder);
+    setSafeMode(ws, true, new Date("2026-01-02T00:00:00Z"));
+    await expect(loading).rejects.toThrow("Safe mode is on, so memory plugins do not start.");
+    expect((globalThis as { __pluginCalls?: number }).__pluginCalls).toBe(0);
+    expect(hub.kinds).not.toContain("custom:mine");
+    expect(hub.pluginsLoaded()).toEqual([]);
+    setSafeMode(ws, false);
+    delete (globalThis as { __pluginCalls?: number }).__pluginCalls;
+  });
+
+  it("remembers a plugin that ran in this process after it is removed, so a restart is still known to be required", async () => {
+    const ws = join(dir, "ws"), hub = new MemoryHub(ws);
+    await hub.init();
+    const folder = await plugin(memory());
+    const kind = await hub.usePlugin(folder);
+    expect(hub.pluginsLoaded()).toEqual([kind]);
+    hub.removePlugin(kind);
+    expect(hub.kinds).not.toContain(kind);
+    expect(hub.pluginsLoaded()).toEqual([kind]);
+  });
+
+  it("runs the example like a built-in memory, with approvals, undo, search and migration", async () => {
+    const hub = new MemoryHub(join(dir, "ws"));
+    await hub.init();
+    const kind = await hub.usePlugin(example);
+    expect(kind).toBe("custom:one-file");
+    expect((await hub.migrate("memory-forest", kind, "user")).migrated).toBe(2);
+    expect(await hub.switchSystem(kind)).toMatchObject({ kind, name: "One file", fileCount: 2 });
+
+    const propose = async (content: string) => hub.proposeWrite({
+      path: "02-ltm/travel.md", layer: "ltm", content, mode: "replace", provenance: "tool_output",
+      baseRevision: (await hub.status()).currentRevision, authorModel: "test", evidenceRefs: [],
+    });
+    const { id } = await propose("# Travel\nThe heron flies");
+    await expect(hub.commitWrite(id, "agent", "tool_output")).rejects.toThrow("Denied");
+    const { revisionId } = await hub.commitWrite(id, "user", "user_direct");
+    expect((await hub.search("heron"))[0]).toMatchObject({ path: "02-ltm/travel.md", layer: "ltm", system: kind });
+
+    const again = new MemoryHub(join(dir, "ws"));
+    await again.init();
+    await again.usePlugin(example);
+    await again.switchSystem(kind);
+    expect((await again.read("02-ltm/travel.md")).content).toContain("heron");
+    await again.rollback(revisionId, "user", "user_direct");
+    await expect(again.read("02-ltm/travel.md")).rejects.toMatchObject({ code: "ENOENT" });
+    expect((await again.migrate(kind, "llm-wiki", "user")).migrated).toBe(2);
+  });
+
+  it("uses the plugin's own search, but never trusts what it returns", async () => {
+    const hub = new MemoryHub(join(dir, "ws"));
+    await hub.usePlugin(await plugin(memory(`, search: async () => [
+      { path: "../secret.md", score: 9 }, { path: "gone.md", score: 8 }, { path: "02-ltm/a.md", score: 7, line: 2 }, { path: "b.md", score: 6, excerpt: "Mine" }]`)));
+    await hub.switchSystem("custom:mine");
+    const entry = { title: "", updatedAt: "" };
+    await hub.importEntries([{ ...entry, path: "02-ltm/a.md", layer: "ltm", content: "# A\nSecond" }, { ...entry, path: "b.md", layer: "wiki", content: "B" }], "user");
+    expect(await hub.search("x")).toMatchObject([
+      { path: "02-ltm/a.md", title: "A", layer: "ltm", excerpt: "Second" }, { path: "b.md", layer: "wiki", excerpt: "Mine" },
+    ]);
+    expect(await hub.search("x", { layer: "wiki", limit: 1 })).toMatchObject([{ path: "b.md" }]);
+    await expect(hub.read("../secret.md")).rejects.toThrow("Invalid");
+  });
+
+  it("reports a plugin that stops working and writes nothing for one that cannot be loaded", async () => {
+    const hub = new MemoryHub(join(dir, "ws"));
+    const kind = await hub.usePlugin(await plugin(memory().replace("=> [...pages.keys()]", '=> { if (pages.has("off.md")) throw new Error("offline"); return [...pages.keys()]; }')));
+    await hub.switchSystem(kind);
+    await hub.active.importEntries([{ path: "off.md", layer: "wiki", content: "Off", title: "", updatedAt: "" }], "user").catch(() => {});
+    expect(await hub.status()).toMatchObject({ name: "Mine", problem: "offline" });
+    await expect(hub.exportEntries()).rejects.toThrow("offline");
+    await hub.markUnavailable(kind, "/gone");
+    expect(await hub.status()).toMatchObject({ unavailableDir: "/gone", fileCount: 0 });
+    await expect(hub.exportEntries()).rejects.toThrow("/gone");
+    expect(() => hub.removePlugin(kind)).toThrow("in use");
+    await hub.switchSystem("memory-forest").catch(() => {});
+    hub.removePlugin(kind);
+    expect(hub.kinds).toEqual(["memory-forest", "llm-wiki"]);
+  });
+
+  it("waits for a slow write, and takes back one that failed after storing", async () => {
+    const hub = new MemoryHub(join(dir, "ws"));
+    const kind = await hub.usePlugin(await plugin(memory()
+      .replace("pages.set(p, c);", `await new Promise((done) => setTimeout(done, 10_400)); pages.set(p, c); if (c === "fails") throw new Error("connection lost");`)
+      .replace("async (p) => pages.get(p) ?? null", `async (p) => p === "slow.md" ? new Promise(() => {}) : pages.get(p) ?? null`)));
+    await hub.switchSystem(kind);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const later = async <T>(work: Promise<T>) => {
+        let settled = false;
+        work.catch(() => {}).finally(() => { settled = true; });
+        while (!settled) {
+          await vi.advanceTimersByTimeAsync(1000);
+          await new Promise((done) => setImmediate(done));
+        }
+        return work;
+      };
+      const propose = async (content: string) => (await hub.proposeWrite({
+        path: "a.md", layer: "wiki", content, mode: "replace", provenance: "user_direct",
+        baseRevision: (await hub.status()).currentRevision, authorModel: "test", evidenceRefs: [],
+      })).id;
+      const { revisionId } = await later(hub.commitWrite(await propose("kept"), "user", "user_direct"));
+      expect(await hub.status()).toMatchObject({ currentRevision: revisionId, pendingProposals: 0, fileCount: 1 });
+
+      const id = await propose("fails");
+      await expect(later(hub.commitWrite(id, "user", "user_direct"))).rejects.toThrow("connection lost");
+      expect((await hub.read("a.md")).content).toBe("kept");
+      expect(await hub.status()).toMatchObject({ currentRevision: revisionId, pendingProposals: 1 });
+      const entry = { path: "new.md", layer: "wiki" as const, content: "fails", title: "", updatedAt: "" };
+      await expect(later(hub.importEntries([entry], "user"))).rejects.toThrow("connection lost");
+      expect((await hub.status()).fileCount).toBe(1);
+
+      await expect(later(hub.read("slow.md"))).rejects.toThrow("read() gave no answer for 10 seconds");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("loads a changed main file again", async () => {
+    const hub = new MemoryHub(join(dir, "ws"));
+    const folder = await plugin(memory(", updatedAt: async () => '2020-01-01'"));
+    await hub.usePlugin(folder);
+    await new Promise((done) => setTimeout(done, 20));
+    await plugin("export default 3");
+    await expect(hub.usePlugin(folder)).rejects.toThrow("export a function");
+  });
+
+  it("explains what is wrong with a plugin folder", async () => {
+    await expect(readManifest("plugin")).rejects.toThrow("absolute");
+    await expect(readManifest(dir)).rejects.toThrow("There is no solum-memory.json");
+    for (const [manifest, reason] of [
+      [{ id: "My Plugin", name: "x", main: "index.mjs" }, '"id"'], [{ id: "x", main: "index.mjs" }, '"name"'],
+      [{ id: "x", name: "x" }, '"main" is missing'], [{ id: "x", name: "x", main: "../other.mjs" }, "in the plugin's folder"],
+      [{ id: "x", name: "x", main: "none.mjs" }, "missing file"],
+    ] as const) await expect(readManifest(await plugin("", manifest)), reason).rejects.toThrow(reason);
+    const { mainPath } = await readManifest(await plugin("export default () => ({ list() {} })"));
+    await expect(openStore(mainPath, dir)).rejects.toThrow("no read()");
+  });
+});
+
+describe("checkStore", () => {
+  it("passes the example and finds what a careless store gets wrong", async () => {
+    const { mainPath } = await readManifest(example);
+    expect(await checkStore(() => openStore(mainPath, dir))).toEqual([]);
+
+    const pages = new Map<string, string>();
+    const careless: MemoryStore = {
+      list: async () => [...pages.keys()].map((path) => path.toUpperCase()),
+      read: async (path) => pages.get(path)!,
+      write: async (path, content) => { pages.set(path, content.trim()); },
+      remove: async (path) => { if (!pages.delete(path)) throw new Error("no such page"); },
+    };
+    const problems = (await checkStore(async () => careless)).join("\n");
+    for (const rule of ["return null", "do nothing for a page", "exactly what write()", "as it was written"]) expect(problems).toContain(rule);
+  });
+
+  it("runs from the command line without touching the plugin's folder", async () => {
+    const run = (folder: string) => new Promise<[number, string]>((done) => {
+      execFile(process.execPath, [resolve(import.meta.dirname, "../../dist/memory/checkPlugin.js"), folder], (error, out, err) =>
+        done([Number(error?.code ?? 0), out || err]));
+    });
+    const before = await readdir(example);
+    expect(await run(example)).toEqual([0, "One file works as a Solum memory.\n"]);
+    expect(await readdir(example)).toEqual(before);
+    expect(await run(await plugin(memory(", search: async () => []")))).toEqual([1, expect.stringContaining("search() must find")]);
+    expect(await run(dir)).toEqual([1, expect.stringContaining("There is no solum-memory.json")]);
+  });
+});

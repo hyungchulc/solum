@@ -1,0 +1,207 @@
+import { useMemo, useState } from 'react'
+import { Download, FileArchive, FolderOpen, Upload } from 'lucide-react'
+import { type Api, type ExportedNotes, type ImportOptions, type ImportPreview, type ImportResult, type NotesToImport, type OneDbRecord } from '../api'
+import { isImeEvent } from '../commandPalette'
+import { formatNumber, useI18n, type MessageKey } from '../i18n'
+import { inLocale } from '../i18n/said'
+import { useApi } from '../workspace'
+import { errorMessage, Modal, SegmentedControl } from './ui'
+import { encode } from './uploads'
+
+type Tab = 'import' | 'export'
+type Scope = 'shown' | 'all' | 'chosen' | 'none'
+type Note = ImportPreview['notes'][number]
+
+const formats: Record<ImportPreview['format'], MessageKey> = { obsidian: 'An Obsidian vault', notion: 'An export of Notion', markdown: 'A folder with Markdown notes', solum: 'An export of Solum' }
+const actions: Record<Note['action'], MessageKey> = { create: 'New', copy: 'Under another name', duplicate: 'Here already', conflict: 'Skipped' }
+const totals: Record<Note['action'], MessageKey> = { create: 'New: {count}', copy: 'Under another name: {count}', duplicate: 'Here already: {count}', conflict: 'Skipped: {count}' }
+const reasons: Record<NonNullable<Note['because']>, MessageKey> = {
+  source: 'It was imported before, and has changed since.', title: 'There is a record with this title.', page: 'There is another page at this place.', record: 'The record that it was exported from is still here.',
+}
+const leftOut: Record<ImportPreview['leftOut'][number]['reason'], MessageKey> = { outside: 'It leads out of the folder.', name: 'Not every system takes its name.', link: 'It is a link to somewhere else.', encoding: 'Its text is not in UTF-8.' }
+const attachments: Record<ExportedNotes['leftOut'][number]['reason'], MessageKey> = { missing: 'The file is missing.', folder: 'It is a folder. Its files are there one by one.' }
+
+/** As one request they become a third larger, and solumd takes 100 MB. */
+const MOST_BYTES = 70_000_000
+const MOST_SHOWN = 200
+
+const pathOf = (file: File) => file.webkitRelativePath || file.name
+/** Without what apps keep for themselves. One file of Obsidian stays, because it tells what the folder is. */
+function useful(files: File[]) {
+  const settings = files.find(file => pathOf(file).includes('/.obsidian/'))
+  return files.filter(file => file === settings || !pathOf(file).split('/').some(part => part.startsWith('.') || part === 'node_modules' || part === '__MACOSX'))
+}
+
+function save(base64: string, name: string) {
+  const url = URL.createObjectURL(new Blob([Uint8Array.from(atob(base64), char => char.charCodeAt(0))], { type: 'application/zip' }))
+  Object.assign(document.createElement('a'), { href: url, download: name }).click()
+  setTimeout(() => URL.revokeObjectURL(url), 60_000)
+}
+
+/** Notes of other apps come in, and records and memory pages go out, all on this computer. */
+export function NoteTransfer({ workspace, captures, records, shown, refresh, close }: { workspace: string; captures: number; records: OneDbRecord[]; shown: OneDbRecord[]; refresh: () => Promise<unknown>; close: () => void }) {
+  const { t } = useI18n()
+  const [tab, setTab] = useState<Tab>('import')
+  const [busy, setBusy] = useState<'preview' | 'import' | 'export'>()
+  const [error, setError] = useState('')
+  async function run(what: 'preview' | 'import' | 'export', action: () => Promise<unknown>) {
+    setBusy(what); setError('')
+    try { await action() } catch (e) { setError(errorMessage(e)) } finally { setBusy(undefined) }
+  }
+  const props = { workspace, busy, run }
+  return <Modal title={t('Import and export notes')} close={close} busy={busy === 'import' || busy === 'export'}>
+    <div className="space-y-4">
+      <SegmentedControl label={t('Import or export')} value={tab} disabled={!!busy} onChange={next => { setTab(next); setError('') }} options={[
+        { value: 'import', label: <><Upload />{t('Import')}</> }, { value: 'export', label: <><Download />{t('Export')}</> },
+      ]}/>
+      {error && <p role="alert">{error}</p>}
+      {/* Both stay, so that a look at the other one loses nothing. */}
+      <div hidden={tab !== 'import'} className="space-y-4"><Import {...props} refresh={refresh}/></div>
+      <div hidden={tab !== 'export'} className="space-y-4"><Export {...props} captures={captures} records={records} shown={shown}/></div>
+    </div>
+  </Modal>
+}
+
+interface Shared { workspace: string; busy?: string; run: (what: 'preview' | 'import' | 'export', action: () => Promise<unknown>) => Promise<void> }
+
+function Import({ workspace, busy, run, refresh }: Shared & { refresh: () => Promise<unknown> }) {
+  const { t, locale } = useI18n()
+  const api = useApi()
+  const count = (value: number) => ({ count: formatNumber(locale, value) })
+  const [path, setPath] = useState('')
+  const [options, setOptions] = useState<ImportOptions>({ destination: 'records', conflicts: 'skip' })
+  const [asked, setAsked] = useState<NotesToImport & { name: string }>()
+  const [preview, setPreview] = useState<ImportPreview>()
+  const [result, setResult] = useState<ImportResult>()
+
+  async function look(next: NotesToImport & { name: string }) {
+    setAsked(next); setPreview(undefined); setResult(undefined)
+    setPreview((await api.previewNotes(next)).preview)
+  }
+  const pick = (list: FileList | null) => {
+    const files = useful([...list ?? []])
+    if (files.length) void run('preview', async () => {
+      if (files.reduce((sum, file) => sum + file.size, 0) > MOST_BYTES) throw new Error(t('These files are too large to choose here. Give the path of the folder instead.'))
+      const chosen = []
+      for (const file of files) chosen.push({ path: pathOf(file), contentBase64: await encode(file) })
+      await look({ workspace, source: { files: chosen }, options, name: chosen.length === 1 ? files[0].name : pathOf(files[0]).split('/')[0] })
+    })
+  }
+  const change = (part: Partial<ImportOptions>) => {
+    const next = { ...options, ...part }
+    setOptions(next)
+    if (asked && !result) void run('preview', () => look({ ...asked, options: next }))
+  }
+  const bring = () => void run('import', async () => {
+    try {
+      setResult((await api.importNotes(asked!, preview!.receipt)).result)
+      setPreview(undefined)
+    } catch (e) {
+      // Something changed. The user decides again by what it is now.
+      if ((e as { status?: number }).status === 409) await look(asked!).catch(() => {})
+      throw e
+    }
+    await refresh()
+  })
+  const typed = path.trim(), writes = preview ? preview.counts.create + preview.counts.copy : 0
+
+  return <>
+    <p className="muted">{t('Bring in an Obsidian vault, a Markdown export of Notion or a folder with Markdown notes. You see first what would happen. Nothing that is here already is overwritten.')}</p>
+    <div className="flex flex-wrap gap-2">
+      <label className={'btn ' + (busy ? 'upload-disabled' : '')}><FolderOpen />{t('Choose a folder…')}<input className="sr-only" type="file" multiple disabled={!!busy} aria-label={t('Choose a folder…')}
+        {...{ webkitdirectory: '' }} onChange={e => { pick(e.target.files); e.target.value = '' }}/></label>
+      <label className={'btn ' + (busy ? 'upload-disabled' : '')}><FileArchive />{t('Choose a zip or notes…')}<input className="sr-only" type="file" multiple disabled={!!busy} aria-label={t('Choose a zip or notes…')}
+        accept=".zip,.md,.markdown,.csv" onChange={e => { pick(e.target.files); e.target.value = '' }}/></label>
+    </div>
+    <form className="flex flex-wrap gap-2" onSubmit={e => { e.preventDefault(); if (typed && !busy) void run('preview', () => look({ workspace, source: { path: typed }, options, name: typed })) }}>
+      <input className="field flex-1 min-w-48" aria-label={t('Folder or zip file on this computer')} placeholder={t('Or the whole path of a folder or zip file')} value={path} disabled={!!busy}
+        onChange={e => setPath(e.target.value)} onKeyDown={e => { if (e.key === 'Enter' && isImeEvent(e.nativeEvent)) e.preventDefault() }}/>
+      <button className="btn" disabled={!!busy || !typed}>{t('Show what would happen')}</button>
+    </form>
+    <div className="flex flex-wrap gap-4">
+      <label className="space-y-1">{t('Where they go')}
+        <select className="field" value={options.destination} disabled={!!busy} onChange={e => change({ destination: e.target.value as ImportOptions['destination'] })}>
+          <option value="records">{t('Records in One DB')}</option><option value="memory">{t('Pages in the memory in use')}</option></select></label>
+      <label className="space-y-1">{t('When something of the same name is here')}
+        <select className="field" value={options.conflicts} disabled={!!busy} onChange={e => change({ conflicts: e.target.value as ImportOptions['conflicts'] })}>
+          <option value="skip">{t('Skip the note')}</option><option value="copy">{t('Import it under another name')}</option></select></label>
+    </div>
+    {busy === 'preview' && <p role="status" className="muted">{t('Reading the notes…')}</p>}
+
+    {asked && preview && <section className="space-y-3" aria-label={t('What would happen')}>
+      <p className="break-words"><span className="font-medium">{asked.name}</span> <span className="muted">{t(formats[preview.format])}</span></p>
+      <p className="flex flex-wrap gap-2">{(Object.keys(totals) as Note['action'][]).map(action => <span key={action} className="chip">{t(totals[action], count(preview.counts[action]))}</span>)}</p>
+      {preview.readOnly && <p role="alert">{t('This memory is read-only in Solum.')}</p>}
+      {!!preview.others && <p>{t(preview.destination === 'records' ? 'This export also has memory pages: {count}. Import them into the memory in use.' : 'This export also has records: {count}. Import them into One DB.', count(preview.others))}</p>}
+      {!!preview.leftOut.length && <details><summary>{t('Left out: {count}', count(preview.leftOut.length))}</summary>
+        <ul className="muted max-h-40 overflow-y-auto break-all">{preview.leftOut.slice(0, MOST_SHOWN).map(file => <li key={file.path}>{file.path}: {t(leftOut[file.reason])}</li>)}</ul></details>}
+      {preview.notes.length ? <ul className="space-y-2 max-h-72 overflow-y-auto" aria-label={t('What would happen')}>{preview.notes.slice(0, MOST_SHOWN).map(note => <Planned key={note.source} note={note} memory={preview.destination === 'memory'}/>)}</ul> : <p>{t('No notes were found.')}</p>}
+      {preview.notes.length > MOST_SHOWN && <p className="muted">{t('The first {count} are shown.', count(MOST_SHOWN))}</p>}
+      <div className="actions"><button className="btn primary" disabled={!!busy || !writes || preview.readOnly} onClick={bring}>{t('Import {count}', count(writes))}</button></div>
+    </section>}
+
+    {result && <div role="status" className="space-y-2">
+      <p>{[(!!result.created || !result.proposed) && t('Imported: {count}.', count(result.created)), !!result.proposed && t('Waiting for you in Memory: {count}.', count(result.proposed))].filter(Boolean).join(' ')}</p>
+      {!!result.failed.length && <details open><summary>{t('Not imported: {count}', count(result.failed.length))}</summary>
+        <ul className="max-h-40 overflow-y-auto break-all">{result.failed.slice(0, MOST_SHOWN).map(({ source, reason }) => <li key={source}>{source}: {typeof reason === 'string' ? reason : inLocale(reason, locale)}</li>)}</ul></details>}
+    </div>}
+  </>
+}
+
+function Planned({ note, memory }: { note: Note; memory: boolean }) {
+  const { t, locale } = useI18n()
+  const count = (value: number) => ({ count: formatNumber(locale, value) })
+  const facts = [
+    note.source, note.tags.map(tag => '#' + tag).join(' '), !!note.links && t('Links to other notes: {count}', count(note.links)),
+    !!note.files && t(memory ? 'Files are not copied into a memory: {count}' : 'Files: {count}', count(note.files)),
+  ].filter(Boolean)
+  return <li className="card !p-3 space-y-1">
+    <div className="flex flex-wrap gap-2 items-baseline justify-between"><span className="font-medium break-words min-w-0">{note.title}{note.target !== note.title && <span className="muted"> → {note.target}</span>}</span><span className="chip">{t(actions[note.action])}</span></div>
+    <p className="muted break-words">{facts.join(' · ')}</p>
+    {note.because && note.action !== 'duplicate' && <p>{t(reasons[note.because])}</p>}
+    {!!note.missing.length && <p className="break-words">{t('Files that are not there: {names}', { names: note.missing.join(', ') })}</p>}
+    {!!note.unclear.length && <p className="break-words">{t('Several files have this name, so none is taken: {names}', { names: note.unclear.join(', ') })}</p>}
+  </li>
+}
+
+function Export({ workspace, busy, run, captures, records: all, shown: inView }: Shared & { captures: number; records: OneDbRecord[]; shown: OneDbRecord[] }) {
+  const { t, locale } = useI18n()
+  const api = useApi()
+  const count = (value: number) => ({ count: formatNumber(locale, value) })
+  const [scope, setScope] = useState<Scope>('shown')
+  const [chosen, setChosen] = useState<ReadonlySet<string>>(new Set())
+  const [memory, setMemory] = useState(false)
+  const [folder, setFolder] = useState('')
+  const [done, setDone] = useState<Awaited<ReturnType<Api['exportNotes']>>>()
+  const [records, shown] = useMemo(() => [all, inView].map(list => list.filter(({ type }) => type !== 'capture')), [all, inView])
+  const sorted = useMemo(() => [...records].sort((a, b) => a.title.localeCompare(b.title)), [records])
+  const scopes: [Scope, string][] = [['shown', t('What is shown now: {count}', count(shown.length))], ['all', t('All records: {count}', count(records.length))], ['chosen', t('Only chosen ones')], ['none', t('No records')]]
+  // One that was deleted since it was chosen is not asked for.
+  const wanted = scope === 'none' ? [] : scope === 'all' ? records : scope === 'shown' ? shown : records.filter(({ id }) => chosen.has(id))
+  const target = folder.trim()
+  const take = () => void run('export', async () => {
+    setDone(undefined)
+    const answer = await api.exportNotes(workspace, { records: !!wanted.length, ...(scope !== 'all' && wanted.length && { ids: wanted.map(({ id }) => id) }), memory, ...(target && { folder: target }) })
+    if (answer.zipBase64) save(answer.zipBase64, `solum-notes-${new Date().toLocaleDateString('sv')}.zip`)
+    setDone(answer)
+  })
+  const toggle = (id: string) => setChosen(now => { const next = new Set(now); if (!next.delete(id)) next.add(id); return next })
+
+  return <>
+    <p className="muted">{t('Records become Markdown notes with their fields at the top and their files beside them. Solum can import them again as they were.')}</p>
+    <fieldset className="space-y-2" disabled={!!busy}><legend className="font-medium mb-1">{t('Records to export')}</legend>
+      {scopes.map(([value, label]) => <label key={value} className="flex gap-2 items-center"><input type="radio" name="export-scope" checked={scope === value} onChange={() => setScope(value)}/>{label}</label>)}
+      {scope === 'chosen' && <div role="group" aria-label={t('Only chosen ones')} className="card !p-3 max-h-56 overflow-y-auto space-y-1">{sorted.map(({ id, title }) =>
+        <label key={id} className="flex gap-2 items-center"><input type="checkbox" checked={chosen.has(id)} onChange={() => toggle(id)}/><span className="break-words min-w-0">{title}</span></label>)}</div>}
+      <label className="flex gap-2 items-center"><input type="checkbox" checked={memory} onChange={e => setMemory(e.target.checked)}/>{t('Also the pages of the memory in use')}</label>
+    </fieldset>
+    {captures > 0 && <p className="muted">{t('Captures stay out: {count}. A backup has them.', count(captures))}</p>}
+    <label className="block space-y-1">{t('New folder on this computer')}<input className="field" placeholder={t('Whole path of a new folder, or empty for a zip file')} value={folder} disabled={!!busy} onChange={e => setFolder(e.target.value)}/></label>
+    <div className="actions"><button className="btn primary" disabled={!!busy || (!wanted.length && !memory)} onClick={take}><Download />{t(target ? 'Save into the folder' : 'Save a zip file')}</button></div>
+    {done && <div role="status" className="space-y-2">
+      <p>{t('Exported. Records: {records}. Memory pages: {pages}.', { records: formatNumber(locale, done.records), pages: formatNumber(locale, done.pages) })} {done.folder && <span className="muted break-all">{done.folder}</span>}</p>
+      {!!done.leftOut.length && <details open><summary>{t('Attachments that are not in it: {count}', count(done.leftOut.length))}</summary>
+        <ul className="muted max-h-40 overflow-y-auto break-words">{done.leftOut.slice(0, MOST_SHOWN).map((file, i) => <li key={i}>{file.record}, {file.name}: {t(attachments[file.reason])}</li>)}</ul></details>}
+    </div>}
+  </>
+}
