@@ -15,6 +15,7 @@ import type {
 } from "../types.js";
 import { DEFAULT_EXCLUSION_RULES } from "../security/ingestFilter.js";
 import { LINKS_SCHEMA } from "./recordLinks.js";
+import { MEETING_COMPLETION_SCHEMA } from "../meetings/meetingCompletion.js";
 import { RECORDINGS_SCHEMA } from "../meetings/recordings.js";
 import { NEWEST_CAPTURES, TIMELINE_SCHEMA } from "../timeline/captureWindow.js";
 import { noteBookmark, noteEdit, TRASH_SCHEMA } from "./recordTrash.js";
@@ -309,6 +310,7 @@ const restrictiveLegacyValue: Record<string, unknown> = {
   "connections.mcpServerEnabled": false, "connections.mcpHttpEnabled": false,
   "connections.tailscaleBridgeEnabled": false, "scheduler.enabled": false,
   "memory.autoIndexCaptures": false, "general.launchAtLogin": false,
+  "privacy.meetingAutoSummary": "off",
   "privacy.keepSentText": false, "privacy.skipSecureFields": true,
   "privacy.scrubCaptures": true, "privacy.flagSuspiciousDirectives": true,
   "privacy.gateStrictness": "strict", "models.routingMode": "manual",
@@ -654,7 +656,7 @@ export class OneDb {
       "PRAGMA busy_timeout = 5000; PRAGMA secure_delete = ON; PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON;",
     );
     migrateLegacySettingsTable(this.sqlite);
-    this.sqlite.exec(SCHEMA + TRASH_SCHEMA + LINKS_SCHEMA + TIMELINE_SCHEMA + RECORDINGS_SCHEMA + SCRUB_STATE_SCHEMA);
+    this.sqlite.exec(SCHEMA + TRASH_SCHEMA + LINKS_SCHEMA + TIMELINE_SCHEMA + RECORDINGS_SCHEMA + MEETING_COMPLETION_SCHEMA + SCRUB_STATE_SCHEMA);
     addColumn(this, "dashboards", "drawn_by_solum", "INTEGER");
     // A row written before the pending flag existed only stayed behind while a scrub was needed.
     addColumn(this, "scrub_state", "pending", "INTEGER NOT NULL DEFAULT 1");

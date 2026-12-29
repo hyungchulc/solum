@@ -315,6 +315,8 @@ function prepareDatabase(workspaceDir: string, before: string, state: RestoreSta
     closeRestoredInbox(sqlite);
     // Chats go to a forest only after a new yes.
     sqlite.prepare("DELETE FROM settings WHERE key = ?").run(FOREST_AGENT_KEY);
+    // Automatic meeting completion needs a fresh local opt-in after a restore.
+    sqlite.prepare("DELETE FROM settings WHERE key = ?").run("privacy.meetingAutoSummary");
     // The window that recorded has to begin anew. What this one has can be finished.
     if (sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'recordings'").get()) sqlite.prepare("UPDATE recordings SET lease = ?").run(randomUUID());
     for (const id of jobs) sqlite.prepare("UPDATE scheduler_jobs SET enabled = 0 WHERE id = ?").run(id);

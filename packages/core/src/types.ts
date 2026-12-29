@@ -478,6 +478,8 @@ export interface SolumSettings {
     evalAlertPct: number;
   };
   privacy: {
+    /** Automatic post-meeting summary is off unless the local-only method was chosen. */
+    meetingAutoSummary: "off" | "solum-local";
     gateStrictness: GateStrictness;
     /** Marks text from elsewhere that reads like orders to a model. It changes nothing about what is allowed. */
     flagSuspiciousDirectives: boolean;

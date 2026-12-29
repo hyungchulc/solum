@@ -38,6 +38,7 @@ export const DEFAULT_SOLUM_SETTINGS: SolumSettings = {
   },
   scheduler: { enabled: true, timeZone: "", evalAlertPct: 0 },
   privacy: {
+    meetingAutoSummary: "off",
     gateStrictness: "standard", flagSuspiciousDirectives: true,
     excludeApps: DEFAULT_EXCLUSION_RULES.excludeApps,
     excludeNotificationApps: DEFAULT_EXCLUSION_RULES.excludeNotifications.apps,
@@ -78,6 +79,7 @@ const CHOICES: Record<string, readonly string[]> = {
   "models.openaiAuthMode": ["codex-cli", "chatgpt-oauth"],
   "models.reasoningEffort": ["auto", "low", "medium", "high"],
   "models.whenOffline": ["tell", "wait", "local"],
+  "privacy.meetingAutoSummary": ["off","solum-local"],
   "privacy.gateStrictness": ["strict", "standard"],
 };
 
