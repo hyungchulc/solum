@@ -58,7 +58,10 @@ describe("the connector catalog (#521)", () => {
     expect(isCapabilityAvailable("google", "tasks", "read")).toBe(true);
     expect(isCapabilityAvailable("google", "tasks", "write")).toBe(false);
     expect(isCapabilityAvailable("google", "tasks", "send")).toBe(false);
-    for (const service of connectorDefinition("google")!.services.filter((entry) => !["gmail", "contacts", "calendar", "drive", "docs", "sheets", "slides", "tasks"].includes(entry.id))) {
+    expect(isCapabilityAvailable("google", "forms", "read")).toBe(true);
+    expect(isCapabilityAvailable("google", "forms", "write")).toBe(false);
+    expect(isCapabilityAvailable("google", "forms", "send")).toBe(false);
+    for (const service of connectorDefinition("google")!.services.filter((entry) => !["gmail", "contacts", "calendar", "drive", "docs", "sheets", "slides", "tasks", "forms"].includes(entry.id))) {
       expect(isCapabilityAvailable("google", service.id, "read"), service.id).toBe(false);
     }
     expect(isCapabilityAvailable("google", "nope", "read")).toBe(false);
@@ -112,6 +115,15 @@ describe("the connector catalog (#521)", () => {
     expect(scopeStringsFor("google", "tasks", "read", { advanced: true })).toEqual(["https://www.googleapis.com/auth/tasks.readonly"]);
     expect(scopesFor("google", "tasks", "read").every((entry) => !entry.advanced)).toBe(true);
     expect(scopeStringsFor("google", "tasks", "write")).toEqual(["https://www.googleapis.com/auth/tasks"]);
+    // Forms read asks only for the two least-privilege read scopes; the write scope forms.body stays listed and refused.
+    expect(scopeStringsFor("google", "forms", "read")).toEqual([
+      "https://www.googleapis.com/auth/forms.body.readonly", "https://www.googleapis.com/auth/forms.responses.readonly",
+    ]);
+    expect(scopeStringsFor("google", "forms", "read", { advanced: true })).toEqual([
+      "https://www.googleapis.com/auth/forms.body.readonly", "https://www.googleapis.com/auth/forms.responses.readonly",
+    ]);
+    expect(scopesFor("google", "forms", "read").every((entry) => !entry.advanced)).toBe(true);
+    expect(scopeStringsFor("google", "forms", "write")).toEqual(["https://www.googleapis.com/auth/forms.body"]);
     expect(connectorDefinition("google")?.identityScopes?.map((entry) => entry.scope)).toEqual(["openid", "email"]);
     expect(serviceScopeStrings("google", "gmail")).toEqual([
       "https://www.googleapis.com/auth/gmail.readonly", "https://www.googleapis.com/auth/gmail.compose", "https://www.googleapis.com/auth/gmail.send",

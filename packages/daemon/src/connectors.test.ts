@@ -199,6 +199,7 @@ describe("connector accounts API (#521)", () => {
     expect(google.services.find((service: { serviceId: string }) => service.serviceId === "slides")).toMatchObject({ state: "discovered", available: ["read"] });
     expect(google.services.find((service: { serviceId: string }) => service.serviceId === "tasks")).toMatchObject({ state: "discovered", available: ["read"] });
     expect(google.services.find((service: { serviceId: string }) => service.serviceId === "docs")).toMatchObject({ state: "discovered", available: ["read"] });
+    expect(google.services.find((service: { serviceId: string }) => service.serviceId === "forms")).toMatchObject({ state: "discovered", available: ["read"] });
     const slack = connectors.find((connector: { id: string }) => connector.id === "slack");
     expect(slack).toMatchObject({ status: "planned", services: [] });
     expect(slack.client).toBeUndefined();
@@ -342,6 +343,9 @@ describe("connector accounts API (#521)", () => {
     const tasksNotConnected = await call("POST", "/api/connectors/google/services/tasks/capabilities", { capability: "read", enabled: true });
     expect(tasksNotConnected.status).toBe(409);
     expect(tasksNotConnected.data.error).toContain("Connect Google Tasks first");
+    const formsNotConnected = await call("POST", "/api/connectors/google/services/forms/capabilities", { capability: "read", enabled: true });
+    expect(formsNotConnected.status).toBe(409);
+    expect(formsNotConnected.data.error).toContain("Connect Google Forms first");
     expect((await call("POST", "/api/connectors/google/services/chat/capabilities", { capability: "read", enabled: true })).status).toBe(400);
 
     await ok("PUT", "/api/connectors/google/client", { clientId: CLIENT_ID, clientSecret: CLIENT_SECRET });

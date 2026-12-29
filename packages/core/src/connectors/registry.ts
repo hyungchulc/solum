@@ -7,7 +7,8 @@
  * Google account is in `google.ts`, the Gmail read path in `gmail.ts`, the Contacts read path in `contacts.ts`,
  * the Google Calendar read path in `calendar.ts` (separate from the ICS/CalDAV calendar module of #143 in `src/calendar/`),
  * the Google Drive read path in `drive.ts`, the Google Docs read path in `docs.ts`, the Google Sheets read path in
- * `sheets.ts`, the Google Slides read path in `slides.ts` and the Google Tasks read path in `tasks.ts`.
+ * `sheets.ts`, the Google Slides read path in `slides.ts`, the Google Tasks read path in `tasks.ts` and the Google
+ * Forms read path in `forms.ts`.
  *
  * Scope strings are the providers' own (Google's authorization scopes, read 2026-12-29/30). A capability that is not
  * in `available` has its scopes listed for the consent text and the catalog, but it is refused: no screen may show a
@@ -102,7 +103,8 @@ const gscope = (name: string, purpose: string, sensitivity: ScopeSensitivity, ad
  * (`contacts.readonly`), Google Calendar read (`calendar.events.readonly` + `calendar.calendarlist.readonly`), Google
  * Drive read (`drive.file` only; `drive.readonly` and `drive.metadata.readonly` stay advanced and off), Google Docs
  * read (`documents.readonly` only), Google Sheets read (`spreadsheets.readonly` only), Google Slides read
- * (`presentations.readonly` only) and Google Tasks read (`tasks.readonly` only) are the built read paths. Calendar two-way sync stays in #143 and Tasks two-way
+ * (`presentations.readonly` only), Google Tasks read (`tasks.readonly` only) and Google Forms read
+ * (`forms.body.readonly` + `forms.responses.readonly` only) are the built read paths. Calendar two-way sync stays in #143 and Tasks two-way
  * sync in #144, using this same Google account. The broad Gmail scope `https://mail.google.com/` (permanent delete)
  * is never listed and never asked for.
  */
@@ -201,7 +203,7 @@ const GOOGLE_SERVICES: readonly ConnectorService[] = [
     note: "Meeting details only; recordings and transcripts sit in Drive.",
   },
   {
-    id: "forms", name: "Google Forms", available: [],
+    id: "forms", name: "Google Forms", available: ["read"],
     scopes: {
       read: [
         gscope("forms.body.readonly", "Read the questions of your forms.", "sensitive"),
@@ -209,7 +211,7 @@ const GOOGLE_SERVICES: readonly ConnectorService[] = [
       ],
       write: [gscope("forms.body", "Change your forms.", "sensitive")],
     },
-    note: "Later.",
+    note: "Reading a form's questions by its id with forms.body.readonly and a bounded page of its responses with forms.responses.readonly is built; the list and search come from Drive, and writing (forms.body) is listed and refused.",
   },
 ];
 
