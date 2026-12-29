@@ -7,7 +7,7 @@ These authoritative owner decisions supersede Phase 1 design drafts:
 | # | Decision | Impact on Solum |
 |---|---|---|
 | 1 | **Product name is `Solum`** | Repo `hyungchulc/solum`, packages `@solum/*`, app identifier `dev.solum.app`. |
-| 2 | **Public open-source product from day one** | No Mac-only build assumption, no hardcoded personal paths, MIT license, English README for outside users. |
+| 2 | **Public open-source product from day one** (public open-source and license parts superseded 2026-12-29, see below) | No Mac-only build assumption, no hardcoded personal paths, MIT license, English README for outside users. |
 | 3 | **Reprise absorbed into Solum** | No separate Reprise installation required. Solum provides direct migration from existing Reprise DBs/exports and a built-in capture module interface; search lives exclusively in Solum. |
 | 4 | **Pluggable memory with Memory Forest + LLM Wiki** | Default is automatic Memory Forest; Karpathy-style LLM Wiki is a built-in first-class adapter; clean `MemoryAdapter` interface allows plugging in additional systems. Supports connect existing, start new, and cross-adapter migration. |
 | 5 | **Nightly maintenance & evals built into Scheduler** | Unified scheduler includes first-class `nightly_maintenance`, `retrieval_eval`, and `answer_eval` job types with single-owner enforcement. |
@@ -17,6 +17,12 @@ These authoritative owner decisions supersede Phase 1 design drafts:
 | 9 | **Notion-like One DB + Live Dashboards + Clean UI** | Table, Calendar, Board, and agent-drawn live Dashboard views over one local SQLite DB, styled with Claude/ChatGPT/ORBIT minimalism. |
 | 10 | **Provenance Execution Gate** | Only `user_direct` or explicitly `approved_plan` can trigger outbound/mutating actions. Untrusted data (`web`, `mail`, `message`, `notification`, `ocr`, `file`, `tool_output`, `agent_service`) is blocked by code and covered by automated tests. |
 | 11 | **Pre-ingest Exclude App & Exclude Notifications** | Exclusion filters execute before storage or memory ingest. |
+
+## Later Owner Decision (2026-12-29 10:01 KST)
+
+| Decision | Impact on Solum |
+|---|---|
+| **Not open source for now; source stays private** | Supersedes the public open-source and license parts of decision 2; no Mac-only build assumption, no hardcoded personal paths and an English README still hold. Solum is distributed as a closed app under the proprietary license in `LICENSE`: free for individuals for personal, non-commercial use; use by or on behalf of a company or organization needs a separate license from the owner. The GitHub repository stays private. |
 
 ## Architecture Decision Records (ADRs)
 

@@ -39,6 +39,7 @@ export * from "./memory/retrieval.js";
 export * from "./memory/vectors.js";
 export * from "./memory/llmWiki.js";
 export * from "./memory/agentForest.js";
+export * from "./memory/forestAgent.js";
 export * from "./memory/memoryHub.js";
 export { isDay } from "./memory/newest.js";
 export * from "./scheduler/scheduler.js";
