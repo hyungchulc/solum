@@ -4,7 +4,7 @@ import { mkdir, readdir, rename } from "node:fs/promises";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { backupFolder, StaleBackupError, verifyFolder } from "../backup/backup.js";
-import { applyRestore, prepareRestore, withRestoreLease } from "../backup/restore.js";
+import { applyRestore, prepareRestore, restoreStatus, withRestoreLease } from "../backup/restore.js";
 import { readBackupFolder } from "./backupFolderPointer.js";
 import { checkDatabaseIntegrity, type DatabaseIntegrityResult } from "./integrity.js";
 import { canonicalWorkspaceFolder, readWorkspaceIdentity } from "./workspaceIdentity.js";
@@ -132,16 +132,27 @@ export function probeDatabase(dbPath: string, options: { busyTimeoutMs?: number 
   }
 }
 
-/**
- * Writes the journal as Solum's own file: a random temporary name created exclusively (a symbolic link or file placed there
- * by someone else makes the write fail rather than being written through), flushed, renamed over the name and the folder
- * flushed. A stop in the middle leaves the old journal or none.
- */
-function writeJournal(workspaceDir: string, journal: RecoveryJournal): void {
-  const path = journalPath(workspaceDir);
+/** The durable receipt of the owner's restore choice for a waiting recovery (next to the journal). */
+export const RECOVERY_CHOICE_FILE = ".recovery-choice.json";
+const CHOICE_VERSION = 1;
+
+interface RecoveryRestoreChoice {
+  version: 1;
+  at: string;
+  kind: "restore";
+  /** The id of the prepared restore the owner confirmed. */
+  restoreId: string;
+  backup: string;
+  digest: string;
+}
+
+const choicePath = (workspaceDir: string) => join(workspaceDir, RECOVERY_CHOICE_FILE);
+
+/** Writes a small owned file: random exclusive temporary name, flushed, renamed over the name, folder flushed. */
+function writeOwnFile(workspaceDir: string, path: string, text: string): void {
   const tmp = `${path}.${randomUUID()}.tmp`;
   try {
-    writeFileSync(tmp, JSON.stringify(journal, null, 2), { flag: "wx", mode: 0o600 });
+    writeFileSync(tmp, text, { flag: "wx", mode: 0o600 });
     const fd = openSync(tmp, "r+");
     try { fsyncSync(fd); } finally { closeSync(fd); }
     renameSync(tmp, path);
@@ -153,6 +164,34 @@ function writeJournal(workspaceDir: string, journal: RecoveryJournal): void {
     try { rmSync(tmp, { force: true }); } catch { /* nothing to clean */ }
     throw error;
   }
+}
+
+/**
+ * Writes the journal as Solum's own file through the exclusive random-temp path: a symbolic link or file placed at the
+ * temporary name by someone else makes the write fail rather than being written through. A stop in the middle leaves the
+ * old journal or none.
+ */
+function writeJournal(workspaceDir: string, journal: RecoveryJournal): void {
+  writeOwnFile(workspaceDir, journalPath(workspaceDir), JSON.stringify(journal, null, 2));
+}
+
+function readRestoreChoice(workspaceDir: string): RecoveryRestoreChoice | null {
+  const path = choicePath(workspaceDir);
+  try {
+    const info = lstatSync(path);
+    if (!info.isFile() || info.isSymbolicLink()) return null;
+    const parsed = JSON.parse(readFileSync(path, "utf8")) as Partial<RecoveryRestoreChoice>;
+    if (parsed?.version !== CHOICE_VERSION || parsed.kind !== "restore" || typeof parsed.at !== "string" || Number.isNaN(Date.parse(parsed.at))) return null;
+    if (typeof parsed.restoreId !== "string" || !parsed.restoreId || typeof parsed.backup !== "string" || !BACKUP_NAME.test(parsed.backup)) return null;
+    if (typeof parsed.digest !== "string" || !/^[0-9a-f]{64}$/.test(parsed.digest)) return null;
+    return parsed as RecoveryRestoreChoice;
+  } catch {
+    return null;
+  }
+}
+
+function removeRestoreChoice(workspaceDir: string): void {
+  try { rmSync(choicePath(workspaceDir), { force: true }); } catch { /* nothing to remove */ }
 }
 
 const isOwnedFile = (value: unknown): value is string => typeof value === "string" && (OWNED_FILES as readonly string[]).includes(value);
@@ -565,4 +604,42 @@ export function markRecoveryResolvedByRestore(workspaceDir: string, now = new Da
   } catch {
     // The restore itself succeeded; a journal that cannot be updated must not block the healthy restored database.
   }
+}
+
+/**
+ * Records durably that the owner confirmed a restore from a waiting recovery: the prepared restore's id, backup name and
+ * digest. Written when the restore is prepared (in the recovery-only server), so a stop after the exchange commits but
+ * before the journal is marked resolved still resolves on the next start.
+ */
+export function noteRecoveryRestoreChoice(workspaceDir: string, restore: { id: string; name: string; digest: string }, now = new Date()): void {
+  const choice: RecoveryRestoreChoice = {
+    version: CHOICE_VERSION, at: now.toISOString(), kind: "restore", restoreId: restore.id, backup: restore.name, digest: restore.digest,
+  };
+  writeOwnFile(workspaceDir, choicePath(workspaceDir), JSON.stringify(choice, null, 2));
+}
+
+/**
+ * Ends an awaiting-choice (or untrusted-journal) recovery from the durable restore receipt: the restore the owner chose
+ * must be the one that finished (same prepared-restore id, backup name and digest). An older or unrelated finished restore
+ * never resolves the waiting journal on its own. A receipt whose restore no longer exists (cancelled) is removed.
+ * Returns true when the journal was resolved by this call.
+ */
+export function resolveRecoveryAfterRestore(workspaceDir: string, now = new Date()): boolean {
+  const choice = readRestoreChoice(workspaceDir);
+  if (!choice) return false;
+  let status;
+  try {
+    status = restoreStatus(workspaceDir);
+  } catch {
+    return false;
+  }
+  if (!status) {
+    removeRestoreChoice(workspaceDir);
+    return false;
+  }
+  if (!status.done) return false;
+  if (status.id !== choice.restoreId || status.backup.name !== choice.backup || status.backup.digest !== choice.digest) return false;
+  markRecoveryResolvedByRestore(workspaceDir, now);
+  removeRestoreChoice(workspaceDir);
+  return true;
 }

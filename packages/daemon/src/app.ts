@@ -23,7 +23,7 @@ import { handleMcpRequest, mcpHttpStatus, mcpParseError } from "./mcp.js";
 import { diagnose } from "./doctor.js";
 import { applyExtension, chooseClis, requestOf, resolveServer, searchServers, takeServer, wordsFor } from "./extensions.js";
 import { problemReport } from "./problemReport.js";
-import { checkAndRecoverDatabase, markRecoveryResolvedByRestore, readBackupFolder, resolveRecoveryAsEmpty, waitingRecoveryChoice, type DatabaseIntegrityReport, type DatabaseRecovery } from "@solum/core";
+import { checkAndRecoverDatabase, noteRecoveryRestoreChoice, readBackupFolder, resolveRecoveryAfterRestore, resolveRecoveryAsEmpty, waitingRecoveryChoice, type DatabaseIntegrityReport, type DatabaseRecovery } from "@solum/core";
 import { HttpError, refuse } from "./refuse.js";
 import { InboxServer } from "./inboxServer.js";
 import { RepriseImport, type Migrate } from "./repriseImport.js";
@@ -125,11 +125,10 @@ export async function createSolumContext(
   if (options.finishRestore) {
     const restored = await applyRestore(workspaceDir);
     if (restored?.problem) console.error(`The backup was not restored: ${restored.problem}`);
-    else if (restored) {
-      console.log(`Restored ${restored.backup.name}. The workspace from before is in ${path.join(workspaceDir, restored.aside)}.`);
-      // The owner's restore resolves an awaiting-choice recovery of this workspace.
-      markRecoveryResolvedByRestore(workspaceDir);
-    }
+    else if (restored) console.log(`Restored ${restored.backup.name}. The workspace from before is in ${path.join(workspaceDir, restored.aside)}.`);
+    // The owner's confirmed restore resolves a waiting recovery through its durable receipt, also when the exchange had
+    // already finished before a stop (applyRestore returns null then) or the journal was untrusted.
+    resolveRecoveryAfterRestore(workspaceDir);
   }
   assertNoExchange(workspaceDir);
   if (!options.finishRestore) {
@@ -273,6 +272,12 @@ function recoveryOnlyContext(workspaceDir: string, port: number, databaseIntegri
       throw new Error("Solum is waiting for your recovery choice; inboxServer is not available.");
     },
   }) as unknown as InboxServer;
+  const mcpServers = new Proxy({}, {
+    get(_target, property) {
+      if (property === "close") return () => Promise.resolve();
+      throw new Error("Solum is waiting for your recovery choice; mcpServers is not available.");
+    },
+  }) as unknown as McpServers;
   const workspaceKey = createHash("sha256").update(JSON.stringify([workspaceDir, "recovery-only"])).digest("hex").slice(0, 32);
   return {
     workspaceDir, workspaceKey, db,
@@ -281,7 +286,7 @@ function recoveryOnlyContext(workspaceDir: string, port: number, databaseIntegri
     repriseImport, channels: unavailable("channels") as ChannelRuntime, toolRuns: new Map(), forest: unavailable("forest") as ForestAgent,
     inbox: unavailable("inbox") as AgentInbox, inboxServer,
     extensions: unavailable("extensions") as Extensions, serverSources: unavailable("serverSources") as ServerSources,
-    mcpServers: unavailable("mcpServers") as McpServers,
+    mcpServers,
     port, mcpEndpointUrl: endpointUrl(port), databaseIntegrity, databaseRecovery, followSettings: async () => {}, recoveryOnly: true,
   };
 }
@@ -516,7 +521,11 @@ async function restoreBackup({ ctx, body }: RouteCall) {
   if (!ctx.recoveryOnly) authorizeUserAction(ctx, "delete_record", `the workspace, to be replaced by ${name}`);
   const folder = ctx.recoveryOnly ? recoveryBackupFolder(ctx) : backupDir(ctx);
   if (!folder) throw new InputError("Choose a folder for backups first.");
-  return { restore: await prepareRestore(ctx.recoveryOnly ? { workspaceDir: ctx.workspaceDir } : ctx.db, folder, name, seen, optString(body, "passphrase")) };
+  const restore = await prepareRestore(ctx.recoveryOnly ? { workspaceDir: ctx.workspaceDir } : ctx.db, folder, name, seen, optString(body, "passphrase"));
+  // A confirmation from the waiting state is the owner's recovery choice: record it durably with the prepared restore so
+  // the resolution survives a stop between the exchange and the journal update.
+  if (ctx.recoveryOnly) noteRecoveryRestoreChoice(ctx.workspaceDir, { id: restore.id, name: restore.backup.name, digest: restore.backup.digest });
+  return { restore };
 }
 
 /** The owner's explicit choice to leave an awaiting-choice recovery: keep the damaged copy and start with an empty workspace on the next start. */

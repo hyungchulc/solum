@@ -1,9 +1,9 @@
 import { existsSync } from "node:fs";
-import { mkdtemp, readFile, readdir, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
-import { createBackup, encryptBackups, getSettings, OneDb, prepareRestore, updateSettings } from "@solum/core";
+import { applyRestore, createBackup, encryptBackups, getSettings, OneDb, prepareRestore, updateSettings } from "@solum/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
 
@@ -374,7 +374,7 @@ describe("startup database integrity and recovery (#240)", () => {
     // The existing restore flushes the old database out of WAL mode, which changes a few header bytes; the damaged page stays.
     expect(beforeRestore.length).toBe(damagedBytes.length);
     expect(beforeRestore.subarray(4096)).toEqual(damagedBytes.subarray(4096));
-    expect(getSettings(ctx.db).advanced.backupDir).toBe(await realpath(backups));
+    expect(await realpath(getSettings(ctx.db).advanced.backupDir!)).toBe(await realpath(backups));
   });
 
   it("does not run the startup check for solum-mcp style opens or when SOLUM_SKIP_DB_CHECK=1", async () => {
@@ -457,6 +457,11 @@ describe("startup database integrity and recovery (#240)", () => {
       expect(() => (ctx.scheduler as unknown as { init: unknown }).init).toThrow(/waiting for your recovery choice/);
       expect(() => (ctx.memoryHub as unknown as { init: unknown }).init).toThrow(/waiting for your recovery choice/);
       expect(ctx.db.close()).toBeUndefined();
+      // Daemon shutdown closes the managers: that is a harmless no-op in recovery-only mode while real work is refused.
+      await expect(Promise.resolve((ctx.mcpServers as unknown as { close: () => unknown }).close())).resolves.toBeUndefined();
+      await expect(Promise.resolve((ctx.inboxServer as unknown as { close: () => unknown }).close())).resolves.toBeUndefined();
+      await expect(Promise.resolve((ctx.repriseImport as unknown as { close: () => unknown }).close())).resolves.toBeUndefined();
+      expect(() => (ctx.mcpServers as unknown as { list: unknown }).list).toThrow(/waiting for your recovery choice/);
     } finally {
       await close();
     }
@@ -679,6 +684,62 @@ describe("startup database integrity and recovery (#240)", () => {
     expect(ctx.recoveryOnly).toBeUndefined();
     expect(ctx.databaseRecovery).toMatchObject({ outcome: "restored" });
     expect(ctx.db.getRecord("kept")).not.toBeNull();
+  });
+
+  it("resolves the waiting journal after a stop between a completed restore and recording its choice", async () => {
+    const initial = new OneDb({ workspaceDir });
+    add(initial, "kept");
+    const { name } = await makeBackup(initial, backups, new Date("2030-01-01T00:00:00Z"));
+    initial.close();
+    await corrupt(path.join(workspaceDir, "solum.db"));
+    await writeFile(path.join(workspaceDir, ".recovery-journal.json"), "{ not json");
+    const waiting = await start();
+    expect(waiting.recoveryOnly).toBe(true);
+    const { request, close } = await serve(waiting);
+    try {
+      const listed = await (await request("GET", "/api/backups")).json() as { workspace: string; folder: string; backups: { name: string; digest: string }[] };
+      const shown = listed.backups.find((backup) => backup.name === name)!;
+      const prepared = await request("POST", "/api/backups/restore", { name, workspace: listed.workspace, folder: listed.folder, digest: shown.digest, confirm: true });
+      expect(prepared.status).toBe(200);
+    } finally {
+      await close();
+    }
+    waiting.db.close();
+    opened = opened.filter((ctx) => ctx !== waiting);
+
+    // The exchange finishes (as applyRestore does at the start) and the process stops before the journal is marked resolved.
+    const applied = await applyRestore(workspaceDir);
+    expect(applied?.done).toBe(true);
+    expect(existsSync(path.join(workspaceDir, ".recovery-choice.json"))).toBe(true);
+    // The journal is still the untrusted marker: the resolution did not happen yet.
+    expect(await readFile(path.join(workspaceDir, ".recovery-journal.json"), "utf8")).toBe("{ not json");
+
+    // The next start finds applyRestore already done (null) and still resolves from the durable receipt.
+    const next = await start();
+    expect(next.recoveryOnly).toBeUndefined();
+    expect(next.databaseRecovery).toBeUndefined();
+    expect(next.db.getRecord("kept")).not.toBeNull();
+    expect(existsSync(path.join(workspaceDir, ".recovery-choice.json"))).toBe(false);
+  });
+
+  it("does not let an unrelated finished restore resolve a waiting recovery", async () => {
+    await damagedWorkspace();
+    const digest = "a".repeat(64);
+    await mkdir(path.join(workspaceDir, "restore"), { recursive: true });
+    await writeFile(path.join(workspaceDir, "restore", "state.json"), JSON.stringify({
+      backup: { name: "solum-backup-20300101-000000", createdAt: "2030-01-01T00:00:00.000Z", format: 1, workspaceId: "old", scheduled: false, bytes: 1, digest },
+      copy: "old-done-restore", aside: "before-restore-old", step: "done", finishedAt: "2030-01-01T00:00:00.000Z",
+    }));
+    await writeFile(path.join(workspaceDir, ".recovery-choice.json"), JSON.stringify({
+      version: 1, at: "2030-01-02T00:00:00.000Z", kind: "restore", restoreId: "chosen-restore-id", backup: "solum-backup-20300101-000000", digest,
+    }));
+
+    const ctx = await start();
+    expect(ctx.recoveryOnly).toBe(true);
+    expect(ctx.databaseRecovery).toMatchObject({ outcome: "awaiting-choice", reason: "backup-damaged" });
+    expect(existsSync(path.join(workspaceDir, "solum.db"))).toBe(false);
+    // The receipt for another (or no) restore neither resolves nor is trusted.
+    expect(existsSync(path.join(workspaceDir, ".recovery-choice.json"))).toBe(true);
   });
 
   it("skips a verified backup with a mismatched database identity and restores this workspace's own older backup", async () => {
