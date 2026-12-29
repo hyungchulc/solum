@@ -34,6 +34,7 @@ Command palette, in Korean and English:
 ### Chat and models
 
 - **Chat on Home.** Saved chats you can rename, pin, search and continue. Answers are shown as Markdown. Attach files or drop folders into a chat.
+- **Web lookup.** The chat option **Look it up on the web** lets Claude or Codex search for an answer. The answer cites its sources, and the links stay with the chat.
 - **Models through their CLIs.** Claude (`claude`), Codex (`codex`) and local Ollama models answer chat. **Auto** picks a model per task and records why. Reasoning effort is a setting, and Solum checks a CLI's sign-in before the first message. Grok, Gemini (`agy`) and Cursor CLIs are detected but not run yet.
 - **Live dashboards.** Ask in chat for a dashboard, and Solum builds widgets from live One DB queries.
 - **Rules.** Standing instructions for every model, for one model, or for a kind of message, with version history and a preview of what a model gets. Each answer can show which rules it used.
@@ -67,6 +68,7 @@ Command palette, in Korean and English:
 ### Meetings, captions and timeline
 
 - **Meetings.** Record a meeting from the microphone (the sound stays on this computer). A recording becomes a record in One DB with its sound. Add a transcript by pasting it or choosing a file (plain lines, `[00:12] Ana: Hello`, WebVTT or SRT), and rename speakers.
+- **Recording retention.** In **Settings → Advanced**, choose how many days to keep meeting sound. Only the sound is removed; the meeting and its transcript stay. Bookmarked meetings and meetings without a transcript keep their sound.
 - **Summaries.** Summarize a meeting into decisions, to-dos and points, on this computer by default or with a model you pick.
 - **Live captions.** Captions in the app from the microphone, or from a meeting recording that has a transcript, with translation when you ask for it.
 - **Meeting assistant.** In the captions view, ask for an answer to what was said last, or have Solum look for one after every pause. Answers can use your records and memory, and the web through Claude or Codex, and show their sources.
@@ -84,7 +86,7 @@ Solum does not record the screen itself yet (see [Status](#status)). The timelin
 ### Connections
 
 - **MCP server.** A JSON-RPC 2.0 endpoint (`POST http://127.0.0.1:47821/mcp`) and `solum-mcp` over stdio, so other agents can search and read memory, records, the timeline, meetings and usage, create records, and list or run jobs. Memory writes and most settings stay with you.
-- **Agent services.** Connections lists Grok Bot (with an optional Tailscale SSH VM bridge), Meta Muse, Pickle and a generic MCP/webhook agent. The *Check an MCP server* card does a read-only `initialize` + `tools/list` handshake with an HTTP MCP endpoint.
+- **Agent services.** Connections lists Grok Bot (with an optional Tailscale SSH VM bridge), Meta Muse, Pickle and a generic MCP/webhook agent. The *Check an MCP server* card does a read-only `initialize` + `tools/list` handshake with an HTTP MCP endpoint. The Tailscale bridge has one saved switch in **Connections**, which shows the bridge address and when an agent last connected.
 - **Your own tools in the chat.** Add MCP servers by address or command under **Connections → Tools for the chat**, and choose tool by tool whether a model may use it. Each call is shown with its exact input and waits for your yes, unless you allow a tool that says it changes nothing to go ahead. The model that chooses the calls sees what you wrote and what the tools said, never your notes, files or memory.
 - **Messaging channels.** Solum answers in one chat of yours on **iMessage**, through [BlueBubbles Server](https://bluebubbles.app) on a Mac, or on **Telegram**, through a bot of your own. Messages are treated as untrusted and can only be answered. See [docs/channels.md](docs/channels.md). Slack and WhatsApp are not there yet.
 
@@ -111,10 +113,7 @@ Solum does not record the screen itself yet (see [Status](#status)). The timelin
 
 - Optional encrypted local vault for the database and attachments ([#104](https://github.com/hyungchulc/solum/pull/104), [#16](https://github.com/hyungchulc/solum/issues/16))
 - Native global quick capture window ([#121](https://github.com/hyungchulc/solum/pull/121), [#65](https://github.com/hyungchulc/solum/issues/65))
-- Web lookup in chat, with sources ([#142](https://github.com/hyungchulc/solum/pull/142)), and MCP server tools in chat ([#151](https://github.com/hyungchulc/solum/pull/151), [#133](https://github.com/hyungchulc/solum/issues/133))
 - Connecting an external MCP agent service ([#146](https://github.com/hyungchulc/solum/pull/146), [#18](https://github.com/hyungchulc/solum/issues/18))
-- Retention for meeting recordings ([#152](https://github.com/hyungchulc/solum/pull/152), [#148](https://github.com/hyungchulc/solum/issues/148))
-- Tailscale bridge switch ([#155](https://github.com/hyungchulc/solum/pull/155), [#150](https://github.com/hyungchulc/solum/issues/150))
 - Native screen capture on macOS ([#29](https://github.com/hyungchulc/solum/pull/29), [#32](https://github.com/hyungchulc/solum/pull/32), [#11](https://github.com/hyungchulc/solum/issues/11)) and macOS packaging ([#145](https://github.com/hyungchulc/solum/pull/145), [#20](https://github.com/hyungchulc/solum/issues/20))
 
 **Partly done.** These work inside the app, but the parts that live outside it are missing: a window over other apps, a global shortcut that works while another app is in front, system audio, or automatic meeting detection.
