@@ -9,7 +9,7 @@ import { MemoryHub } from "../memory/memoryHub.js";
 import { SchedulerEngine } from "../scheduler/scheduler.js";
 import { updateSettings } from "../settings/settings.js";
 import { textOf } from "../texts.js";
-import { collect, decrypt, unlockWithIdentity } from "./age.js";
+import { collect, decrypt, newIdentity, recipientOf, unlockWithIdentity } from "./age.js";
 import { createBackup, hashFile, listBackups, removeOldBackups, verifyBackup, type BackupManifest } from "./backup.js";
 import { encryptBackups, ENCRYPTION_KEY, encryptionId, openKey, stopEncryptingBackups } from "./encryption.js";
 import { applyRestore, cancelRestore, clearBackupLeftovers, prepareRestore, restoreStatus } from "./restore.js";
@@ -321,6 +321,32 @@ describe("an encrypted backup", () => {
     stopEncryptingBackups(db, encryptionId(db)!);
     await expect(wanted).rejects.toThrow(/has changed/);
     expect(readdirSync(folder)).toHaveLength(1);
+  });
+
+  it("is never made in another way than the user saw, whenever the setting changes", async () => {
+    fill(); on();
+    const one = db.getSetting<object>(ENCRYPTION_KEY)!, ways: Record<string, object> = { off: { on: false }, one, other: { ...one, recipient: recipientOf(newIdentity()) } };
+    let made = 0;
+    for (const [from, to] of [["one", "off"], ["off", "one"], ["one", "other"]] as const) {
+      // At once, while the folder is looked at, while files are copied, and in the end after it was made.
+      for (const steps of [0, 1, 2, 3, 4, 5, 6, 8, 12, 16, 32, 64, 128, Infinity]) {
+        db.setSetting(ENCRYPTION_KEY, ways[from]);
+        const wish = createBackup(db, folder, { seen: encryptionId(db) }).catch((error: Error) => error);
+        if (steps === Infinity) await wish;
+        else for (let step = 0; step < steps; step++) await new Promise(setImmediate);
+        db.setSetting(ENCRYPTION_KEY, ways[to]);
+        const result = await wish, names = readdirSync(folder), now = `${from} to ${to} after ${steps}`;
+        if (result instanceof Error) {
+          expect([result.name, result.message, names], now).toEqual([expect.any(String), expect.stringMatching(/has changed/), []]);
+          continue;
+        }
+        made++;
+        expect([names, result.encrypted], now).toEqual([[result.name], from === "one" ? true : undefined]);
+        if (from === "one") expect([readable(folder), readFileSync(join(folder, result.name, "key.age")).toString("base64")], now).toEqual([[], (one as { locked: string }).locked]);
+        rmSync(join(folder, result.name), { recursive: true });
+      }
+    }
+    expect(made).toBeGreaterThanOrEqual(3);
   });
 
   it("leaves nothing readable in the workspace after a stop in the middle, and a restore that waits stays", async () => {

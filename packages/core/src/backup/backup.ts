@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
-import { constants, createReadStream } from "node:fs";
-import { chmod, copyFile, lstat, mkdir, open, readdir, readFile, realpath, rename, rm, stat, writeFile, type FileHandle } from "node:fs/promises";
+import { constants, createReadStream, renameSync } from "node:fs";
+import { chmod, copyFile, lstat, mkdir, open, readdir, readFile, realpath, rm, stat, writeFile, type FileHandle } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, sep } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { OneDb } from "../db/oneDb.js";
@@ -377,16 +377,15 @@ class OtherKeyError extends BackupError {}
  */
 export async function createBackup(db: OneDb, folder: string, { scheduled = false, now = new Date(), seen = undefined as string | null | undefined } = {}): Promise<NewBackup> {
   for (let attempt = 1; ; attempt++) {
-    if (seen !== undefined && encryptionId(db) !== seen) throw told(StaleBackupError, "The encryption of backups has changed since you looked at it. Nothing was done. Look at it again.");
     try {
-      return await makeBackup(db, folder, scheduled, now);
+      return await makeBackup(db, folder, scheduled, now, seen);
     } catch (error) {
       if (!(error instanceof OtherKeyError) || attempt === TRIES) throw error;
     }
   }
 }
 
-async function makeBackup(db: OneDb, folder: string, scheduled: boolean, now: Date): Promise<NewBackup> {
+async function makeBackup(db: OneDb, folder: string, scheduled: boolean, now: Date, seen: string | null | undefined): Promise<NewBackup> {
   const root = await backupFolder(db.workspaceDir, folder, !scheduled);
   const base = `solum-backup-${stamp(now)}`;
   let name = base;
@@ -394,7 +393,9 @@ async function makeBackup(db: OneDb, folder: string, scheduled: boolean, now: Da
   const target = join(root, `.${name}-${randomUUID().slice(0, 8)}.partial`), copy = join(db.workspaceDir, `${DATABASE_COPY}${randomUUID()}.db`);
   await mkdir(target, { mode: 0o700 });
   try {
+    // Everything until here has waited, so what the user saw is held against the very setting that decides. The next try does the same.
     const key = backupKey(db), of = encryptionId(db);
+    if (seen !== undefined && of !== seen) throw told(StaleBackupError, "The encryption of backups has changed since you looked at it. Nothing was done. Look at it again.");
     const to = key ? sealedShelf(target, copy, key) : plainShelf(target);
     // Right before each file, so that nothing more goes there without encryption once the user has turned it on.
     const same = () => { if (encryptionId(db) !== of) throw told(OtherKeyError, "The encryption of backups was changed while this one was made, so it was thrown away. Try again."); };
@@ -413,8 +414,9 @@ async function makeBackup(db: OneDb, folder: string, scheduled: boolean, now: Da
       leftOut.push(...links.map((path) => posix(relative(db.workspaceDir, path))));
     }
     const made = await shelf.finish({ createdAt: now.toISOString(), workspaceId: id, scheduled, counts, outside: outside(db), leftOut });
+    // Nothing can come between these two.
     same();
-    await rename(target, join(root, name));
+    renameSync(target, join(root, name));
     await flush(root, "r");
     return { ...made, name };
   } catch (error) {
