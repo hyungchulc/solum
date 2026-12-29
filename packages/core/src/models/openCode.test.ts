@@ -128,7 +128,15 @@ it("takes no garbage for an answer, and survives fields of another shape", async
   expect(await askModel(MODEL, request)).toEqual({ text: "Hi.", usage: { inputTokens: 0, cachedInputTokens: 0, outputTokens: 0 } });
 });
 
-const alive = (pid: number) => { try { return process.kill(pid, 0); } catch { return false; } };
+/** A process that has ended but was not reaped yet (a zombie) is not alive. */
+const alive = (pid: number) => {
+  try { process.kill(pid, 0); } catch { return false; }
+  try { return !/ Z /.test(readFileSync(`/proc/${pid}/stat`, "utf8")); } catch { return true; }
+};
+/** Whether a process with `needle` among its arguments or path runs. Reads /proc on Linux, and ps elsewhere. */
+const running = (needle: string) => existsSync("/proc")
+  ? readdirSync("/proc").some((name) => /^\d+$/.test(name) && (() => { try { return readFileSync(`/proc/${name}/cmdline`, "utf8").includes(needle); } catch { return false; } })())
+  : (spawnSync("/bin/ps", ["-eo", "args"], { encoding: "utf8" }).stdout ?? "").split("\n").some((line) => line.includes(needle));
 const until = async (what: () => boolean) => { for (let i = 0; i < 100 && !what(); i++) await sleep(50); return what(); };
 /** Has started a helper, which shares its output like a server of its own would, and writes into its folder when it is asked to stop. */
 const slowToStop = (then: string) => `
@@ -161,6 +169,33 @@ it("does not start one for a request that was stopped before", async () => {
   await expect(asked).rejects.toMatchObject({ kind: "stopped" });
   expect(called()).toBeUndefined();
   expect(check).not.toHaveBeenCalled();
+});
+
+it("never starts one when the final check stops the request", async () => {
+  install("opencode", print(text("Hello."), finish()));
+  // The check itself aborts, as a gate that refuses can do right before the request would go out.
+  const stop = new AbortController();
+  await expect(askModel(MODEL, request, { signal: stop.signal, check: () => stop.abort() })).rejects.toMatchObject({ kind: "stopped" });
+  expect(called()).toBeUndefined();
+  const already = new AbortController();
+  already.abort();
+  await expect(askModel(MODEL, request, { signal: already.signal })).rejects.toMatchObject({ kind: "stopped" });
+  expect(called()).toBeUndefined();
+});
+
+it("takes what a program has left behind with it after an answer too", async () => {
+  // The program starts a helper of its own, lets go of it and answers. The helper would write into the folder after it is gone.
+  install("opencode", `
+    const helper = require("node:child_process").spawn(process.execPath, ["-e", ${JSON.stringify("const fs=require('node:fs');process.on('SIGTERM',()=>{});setTimeout(()=>{try{fs.writeFileSync(" + JSON.stringify(join(dir, "late")) + ",'x')}catch{}},600);setTimeout(()=>process.exit(0),700)")}], { stdio: "ignore" });
+    helper.unref();
+    fs.writeFileSync(${JSON.stringify(join(dir, "helper"))}, String(helper.pid));
+    ${print(text("Hello."), finish())}`);
+  expect(await askModel(MODEL, request)).toMatchObject({ text: "Hello." });
+  const helper = Number(readFileSync(join(dir, "helper"), "utf8"));
+  expect(await until(() => !alive(helper))).toBe(true);
+  expect(existsSync(called().cwd)).toBe(false);
+  await sleep(800);
+  expect(existsSync(join(dir, "late"))).toBe(false);
 });
 
 it("stops one that hangs or never stops writing, and cleans up after it", async () => {
@@ -200,7 +235,7 @@ it("takes the program with it when Solum ends", async () => {
     setInterval(() => { if ((await import("node:fs")).existsSync(${JSON.stringify(join(dir, "opencode.json"))})) process.exit(0); }, 50);`.replace("setInterval(() =>", "setInterval(async () =>")]);
   expect(await new Promise((resolve) => solum.on("exit", resolve))).toBe(0);
   expect(called().input).toMatch(/Hi$/);
-  expect(await until(() => spawnSync("/bin/ps", ["-eo", "args"], { encoding: "utf8" }).stdout.split("\n").every((line) => !line.includes(join(dir, "opencode"))))).toBe(true);
+  expect(await until(() => !running(join(dir, "opencode")))).toBe(true);
 }, 20_000);
 
 it("offers each model whose terms are known, says which may learn, and starts nothing for that", async () => {
@@ -222,17 +257,18 @@ it("offers each model whose terms are known, says which may learn, and starts no
   expect(called()).toBeUndefined();
 });
 
-it("finds the programs that it does not ask, says why, and never starts them", async () => {
+it("finds the program that it does not ask, says why, and never starts it", async () => {
   for (const command of ["grok", "agy", "cursor-agent"]) install(command);
-  const models = (await detectAvailableModels({ includeOllama: false })).filter(({ id }) => ["grok", "agy", "cursor-agent"].includes(id));
-  expect(models.map(({ name, available }) => [name, available])).toEqual([["Grok", false], ["Antigravity", false], ["Cursor", false]]);
-  expect(new Set(models.map(({ note }) => note)).size).toBe(3);
+  const models = (await detectAvailableModels({ includeOllama: false })).filter(({ id }) => ["cursor-agent"].includes(id));
+  expect(models.map(({ name, available }) => [name, available])).toEqual([["Cursor", false]]);
   for (const { id, note } of models) {
     expect(note).toMatch(/^Installed, but Solum does not ask it yet: /);
     await expect(askModel(id, request)).rejects.toThrow("cannot run");
     expect(await checkSignIn(id)).toBeNull();
     expect(called(id)).toBeUndefined();
   }
+  // Grok and Gemini are asked through their own commands now, each with its own switches.
+  expect((await detectAvailableModels({ includeOllama: false })).filter(({ id }) => ["grok", "agy"].includes(id)).map(({ id, available }) => [id, available])).toEqual([["grok", true], ["agy", true]]);
 });
 
 const chat = { message: "Hi", contextSnippets: [], recordStats: { total: 0, tasks: 0, projects: 0, events: 0 } };

@@ -6,24 +6,30 @@ import path from "node:path";
 import { pipeline } from "node:stream/promises";
 import {
   Extensions, EXTENSION_TARGETS, OFFICIAL_PLACES, ServerSources, SourceError, type CliPlace,
+  GITHUB, SKILL_FOLDERS, Skills, SkillSources,
   applyRestore, assertNoExchange, cancelRestore, clearBackupLeftovers, CONNECTED_DIRS_KEY, createBackup, encryptBackups, encryptionId, listBackups, PLUGIN_DIRS_KEY, clearStaging, prepareRestore, restoreStatus, stopEncryptingBackups, verifyBackup,
   FOREST_CHOICES, superseded, AgentInbox, checkTunnels, INBOX_KINDS, publicAddress, ForestAgent, ForestError, McpError, McpServers, MCP_TOOL_MODES, ToolRun, type AssistantReply, type ToolStep, answerChat, answerChatFromWeb, answerFromRecords, CAPTION_LIMITS, CONTEXT_LINES, assertExecutionAllowed, AUTO_MODEL, budgetStatus, CaptureStorage, ChannelError, ChannelRuntime, checkMcpServer,
-  checkSignIn, Conversations,
+  ChatQueue, checkSignIn, chosenNow, Conversations,
   agentEndpoint, BRIDGE_PORT, bridgeCommand, detectAvailableModels, embedOnDevice, evaluateExecutionGate, generateGrokBotMcpConfig, getDefaultAgentServices,
   getDefaultChannelAdapters, getSettings, Harness, inEnglish, isDashboardRequest, LimitLog, isDay, isPluginKind, LANGUAGES, LOCAL_MODEL, mediaType, MemoryHub, migrateRepriseExport, MODEL_TASKS,
   ModelError, REPORT_PARTS, moveOldSettings, Notices, OneDb, readManifest, reasonOf, Recordings, RecordSearch, RecordTrash, RepriseCaptureController, resetSettings,
   resolveModels, SavedViews,
   summarizeMeeting, transcriptOf, SchedulerEngine, setPartOf, SETTINGS_SECTIONS, settingsToExclusionRules, stepCatalog, pageHash, StaleBackupError, StaleImportError, StalePageError, StaleRecordError, answerTurn, saidForTools, SENT_USES, SentLog, translateCaptions, TRUSTED_PROVENANCE_TAGS, UNTRUSTED_PROVENANCE_TAGS, workspaceKey,
-  textOf, updateSettings, UsageLog, validateSettingsPatch, VectorIndex, withText, type AnswerMessage, type AttachmentMeta, type ChatRequest, type EarlierMessage, type ExclusionRules, type Language, type SentFilter,
+  textOf, updateSettings, UsageLog, validateSettingsPatch, VectorIndex, withText, type AnswerMessage, type AttachmentMeta, type QueueCheck, type ChatRequest, type EarlierMessage, type ExclusionRules, type Language, type SentFilter,
   type ExecutionGateRequest,
   type McpGrants, type MemorySystemKind, type ModelProviderInfo, type ProtectedActionType, type ReportPart, type SettingsPatch, type SolumSettings, type SolumText,
   type UpdateRecordInput,
 } from "@solum/core";
 import { handleMcpRequest, mcpHttpStatus, mcpParseError } from "./mcp.js";
+import type { WorkspaceFilesystem } from "@solum/core";
 import { diagnose } from "./doctor.js";
+import { checkWorkspaceFilesystem, type WorkspaceFilesystemState } from "./workspaceFilesystemStatus.js";
 import { applyExtension, chooseClis, requestOf, resolveServer, searchServers, takeServer, wordsFor } from "./extensions.js";
+import { applySkill, lookAtSkill, skillRequestOf, takeSkill, wordsForSkill } from "./skills.js";
 import { problemReport } from "./problemReport.js";
 import { HttpError, refuse } from "./refuse.js";
+import { allowManagedHttp, type ManagedHttpVerifier } from "./managedLaunch.js";
+import { answerHere, queueBehind, sendQueued, unreachedChat, writtenFor } from "./offline.js";
 import { InboxServer } from "./inboxServer.js";
 import { RepriseImport, type Migrate } from "./repriseImport.js";
 import { bringChats, bringNotes, previewChatImport, previewNotes, takeNotes } from "./noteTransfer.js";
@@ -46,18 +52,25 @@ export interface SolumContext {
   repriseCapture: RepriseCaptureController;
   repriseImport: RepriseImport;
   channels: ChannelRuntime;
+  /** One for all requests, because it knows which sign-in waits. Close it before the database. */
+  mcpServers: McpServers;
   /** Questions that wait until the user has decided about a call of a tool, by the id of the call. */
   toolRuns: Map<string, WaitingChat>;
+  /** Chat messages that wait until the service of their model can be reached. */
+  chatQueue: ChatQueue;
   /** Solum as an agent of a Memory Forest, if the user has set that up. */
   forest: ForestAgent;
   /** What the user has installed for all CLIs at once. */
   extensions: Extensions;
   serverSources: ServerSources;
+  skills: Skills;
   /** Tasks for agents in the cloud, and the port on which those can ask for them. */
   inbox: AgentInbox;
   inboxServer: InboxServer;
   port: number;
   mcpEndpointUrl: string;
+  /** Whether the workspace is on a local, synced or network filesystem, and any warning about it (#242). */
+  workspaceFilesystem: WorkspaceFilesystemState;
   /** When an agent last asked through the bridge, since solumd started. */
   bridgeSeenAt?: string;
   /**
@@ -94,10 +107,9 @@ const endpointUrl = (port: number) => `http://127.0.0.1:${port}/mcp`;
 export async function createSolumContext(
   options: {
     workspaceDir?: string; port?: number;
-    /** Puts a restore in place that waits for a start. Only for solumd. */
-    finishRestore?: boolean;
-    /** Whose CLIs these are. */
-    cliPlace?: CliPlace;
+    /** Puts a restore in place that waits for a start. Only for solumd. */ finishRestore?: boolean;
+    /** Test seam: classifies the workspace folder instead of probing the real one. */ filesystem?: (path: string) => WorkspaceFilesystem;
+    /** Whose CLIs these are. */ cliPlace?: CliPlace;
   } = {},
 ): Promise<SolumContext> {
   const chosen = options.workspaceDir || process.env.SOLUM_WORKSPACE_DIR;
@@ -105,6 +117,8 @@ export async function createSolumContext(
   await mkdir(workspaceDir, { recursive: true, mode: 0o700 });
   // Earlier versions left it readable for other accounts. A folder that the user chose keeps its own rights.
   if (!chosen) await chmod(workspaceDir, 0o700);
+  // Refuse a network workspace before anything opens the database in WAL mode on it.
+  const workspaceFilesystem = checkWorkspaceFilesystem(workspaceDir, { classify: options.filesystem });
   const port = options.port ?? (Number(process.env.SOLUM_PORT) || DEFAULT_PORT);
   if (options.finishRestore) {
     const restored = await applyRestore(workspaceDir);
@@ -156,11 +170,13 @@ export async function createSolumContext(
     const channels = new ChannelRuntime(db, (message, signal) => answerMessage(ctx, message, signal));
     // A test that forgets to give a home must not meet the one of a person.
     const cliPlace = options.cliPlace ?? (process.env.VITEST ? { home: workspaceDir, env: {} } : { home: os.homedir(), env: process.env });
+    const extensions = new Extensions(db, cliPlace, () => ctx.mcpServers);
+    const skillSources = new SkillSources(cliPlace.home, { api: process.env.SOLUM_GITHUB_API || GITHUB.api, raw: process.env.SOLUM_GITHUB_RAW || GITHUB.raw });
     const inbox = new AgentInbox(db);
     const ctx: SolumContext = {
-      extensions: new Extensions(db, cliPlace, () => new McpServers(db)),
+      extensions, skills: new Skills(db, cliPlace, skillSources, () => extensions.choices()),
       serverSources: new ServerSources({ registry: process.env.SOLUM_MCP_REGISTRY || OFFICIAL_PLACES.registry, npm: process.env.SOLUM_NPM_REGISTRY || OFFICIAL_PLACES.npm }),
-      workspaceDir, workspaceKey: workspaceKey(db), db, memoryHub, vectors, scheduler, repriseCapture, repriseImport: new RepriseImport(db), channels, toolRuns: new Map(), forest, inbox, inboxServer: new InboxServer(inbox, () => ctx.port, () => getSettings(db).connections.mcpServerEnabled), port, mcpEndpointUrl: endpointUrl(port), followSettings,
+      workspaceDir, workspaceKey: workspaceKey(db), db, memoryHub, vectors, scheduler, repriseCapture, repriseImport: new RepriseImport(db), channels, mcpServers: new McpServers(db), toolRuns: new Map(), chatQueue: new ChatQueue(db, (queued, options) => sendQueued(chatPartsOf(ctx), queued, options)), forest, inbox, inboxServer: new InboxServer(inbox, () => ctx.port, () => getSettings(db).connections.mcpServerEnabled), port, mcpEndpointUrl: endpointUrl(port), workspaceFilesystem, followSettings,
     };
     // What came in last may have been left when solumd stopped.
     if (options.finishRestore) { forest.start(); bringToForest(ctx); }
@@ -242,6 +258,8 @@ interface RouteCall {
   signal: AbortSignal;
   /** The request has the header of `startsPrograms`. */
   asked: boolean;
+  /** What the user had said about waiting when the request came in, before anything was waited for. */
+  waiting: string;
 }
 
 type Handler = (call: RouteCall) => unknown;
@@ -436,6 +454,7 @@ async function bootstrap({ ctx }: RouteCall) {
   return {
     workspaceDir: ctx.workspaceDir,
     workspaceKey: ctx.workspaceKey,
+    workspaceFilesystem: ctx.workspaceFilesystem,
     models,
     ...ctx.db.recordsAtHand(),
     savedViews: new SavedViews(ctx.db).list(),
@@ -683,7 +702,7 @@ async function attachmentSnippets(ctx: SolumContext, items: AttachmentMeta[]): P
   }));
 }
 
-interface Question {
+export interface Question {
   message: string;
   /** What was said in the same chat before. */
   history?: EarlierMessage[];
@@ -697,18 +716,19 @@ interface Question {
   answered?: string[];
   usedFor?: "chat" | "channel";
   files?: Pick<AttachmentMeta, "name">[];
+  /** Why this model is asked, when the user did not pick it for this moment. */
+  because?: string;
 }
 
 /** The default can have changed since the user allowed a model to search or to use tools. */
 function chosenModel(ctx: SolumContext, modelId: string | undefined, ...allowed: (string | undefined)[]): string {
-  const { routingMode, defaultProvider } = getSettings(ctx.db).models;
-  const chosen = modelId || (routingMode === "auto" ? AUTO_MODEL : defaultProvider);
+  const chosen = chosenNow(ctx.db, modelId);
   if (allowed.some((id) => id && id !== chosen)) throw refuse(409, "Another model would do this now than the one you allowed it for, so nothing was sent. Check the model and try again.");
   return chosen;
 }
 
-/** Answers with what the workspace knows. Changes nothing in it. */
-async function answerQuestion(ctx: SolumContext, { message, history, attached = [], files = [], modelId, onDevice, web, findings, answered = [], usedFor }: Question, signal: AbortSignal) {
+/** Answers with what the workspace knows. Changes nothing in it. `check` gets every text of the user that goes along, right before that. */
+async function answerQuestion(ctx: SolumContext, { message, history, attached = [], files = [], modelId, onDevice, web, findings, answered = [], usedFor, because }: Question, signal: AbortSignal, check?: QueueCheck) {
   const chosen = chosenModel(ctx, modelId, web);
   const hits = await ctx.memoryHub.search(message, { limit: 5 });
   const contextSnippets = [...attached, ...hits.map((hit) => hit.excerpt).filter(Boolean)];
@@ -716,17 +736,19 @@ async function answerQuestion(ctx: SolumContext, { message, history, attached = 
     total: ctx.db.countRecords(), tasks: ctx.db.countRecords({ type: "task" }), projects: ctx.db.countRecords({ type: "project" }), events: ctx.db.countRecords({ type: "event" }),
   };
   const answer: Awaited<ReturnType<typeof answerChatFromWeb>> = await (web ? answerChatFromWeb : answerChat)(ctx.db, {
-    onDevice, message, history, contextSnippets, recordStats, findings, usedFor,
+    onDevice, message, history, contextSnippets, recordStats, findings, usedFor, because,
     about: [
       { kind: "files", names: files.map(({ name }) => name) }, { kind: "memory", names: hits.filter(({ excerpt }) => excerpt).map(({ title }) => title) },
       ...(findings ? [{ kind: "tool_answers" as const, names: answered }] : []),
     ],
     modelId: chosen,
-  }, { signal });
+  }, { signal, ...(check && { check: (to) => check([message, ...(history ?? []).map(({ text }) => text), ...contextSnippets], to) }) });
   return { ...answer, contextSnippets, recordStats };
 }
 
-interface ChatQuestion extends Question {
+export interface ChatQuestion extends Question {
+  /** Who that is when the question comes in, also when the user picked nobody. */
+  chosen: string;
   conversationId?: string;
   files: AttachmentMeta[];
   onDevice: boolean;
@@ -741,27 +763,48 @@ interface WaitingChat {
 }
 
 /** The user has let the model use the tools that were on then, in the window where they said so. */
-function allowedTools({ db }: SolumContext, body: Input, use: keyof McpGrants): McpServers {
-  const servers = new McpServers(db);
+function allowedTools({ mcpServers: servers }: SolumContext, body: Input, use: keyof McpGrants): McpServers {
   if (reqString(body, "toolsGrant") !== servers.grants()[use]) throw refuse(409, "Your tools have changed since you let a model use them here, so nothing was sent. Look at them and allow it again.");
   return servers;
 }
 
-async function chat({ ctx, body, signal }: RouteCall) {
+async function chat({ ctx, body, signal, waiting }: RouteCall) {
   const conversationId = optString(body, "conversationId"), onDevice = optBoolean(body, "onDevice") ?? false, tools = optString(body, "tools");
   const conversations = new Conversations(ctx.db);
   if (conversationId !== undefined) found(conversations.get(conversationId), "Chat");
   const files = attachmentsOf(ctx, optStrings(body, "attachmentIds") ?? []);
+  const modelId = optString(body, "modelId") || undefined;
   const question: ChatQuestion = {
-    message: reqString(body, "message"), modelId: optString(body, "modelId") || undefined, onDevice, web: optString(body, "web"), conversationId, files,
+    message: reqString(body, "message"), modelId, chosen: chosenNow(ctx.db, modelId), onDevice, web: optString(body, "web"), conversationId, files,
     history: conversationId === undefined ? [] : conversations.history(conversationId, onDevice),
     attached: await attachmentSnippets(ctx, files),
   };
+  const written = await writtenFor(ctx, question, waiting), behind = await queueBehind(ctx, question, written, tools);
+  if (behind) return behind;
+  try {
+    return await answerNow(ctx, question, tools, body, signal);
+  } catch (error) {
+    return await unreachedChat(chatPartsOf(ctx), question, written, tools, error, signal);
+  }
+}
+
+/** What sending later and asking another model need of this file. */
+const chatPartsOf = (ctx: SolumContext) => ({
+  ctx, answer: (question: Question, signal: AbortSignal, check?: QueueCheck) => answerQuestion(ctx, question, signal, check),
+  finish: (question: ChatQuestion, answer: Parameters<typeof finishChat>[2], take?: () => boolean) => finishChat(ctx, question, answer, [], take),
+  files: async (ids: string[]) => { const files = attachmentsOf(ctx, ids); return { files, attached: await attachmentSnippets(ctx, files) }; },
+});
+export type ChatParts = ReturnType<typeof chatPartsOf>;
+
+async function answerNow(ctx: SolumContext, question: ChatQuestion, tools: string | undefined, body: Input, signal: AbortSignal) {
   if (!tools || isDashboardRequest(question.message)) return finishChat(ctx, question, await answerQuestion(ctx, question, signal));
-  const { message, history } = question, modelId = chosenModel(ctx, question.modelId, tools, question.web);
+  const { message, history, onDevice } = question, modelId = chosenModel(ctx, question.modelId, tools, question.web);
   const run = new ToolRun(ctx.db, allowedTools(ctx, body, "chat"), { message, history, modelId, onDevice }, (target) => authorizeUserAction(ctx, "agent_service_call", target));
   const finish: WaitingChat["finish"] = async (run, signal) => {
-    const reply = await run.answer((findings) => answerQuestion(ctx, { ...question, findings, answered: run.answered() }, signal), signal);
+    const reply = await run.answer((findings) => {
+      const told = { ...question, findings, answered: run.answered() };
+      return answerQuestion(ctx, told, signal).catch((error: unknown) => answerHere(chatPartsOf(ctx), told, false, error, signal));
+    }, signal);
     return finishChat(ctx, question, { contextSnippets: [], ...reply }, run.steps);
   };
   return goOn(ctx, { run, finish }, undefined, signal);
@@ -820,11 +863,14 @@ function dropCall({ ctx, params }: RouteCall) {
   return { dropped: !!chat };
 }
 
-function finishChat(ctx: SolumContext, { message, modelId, onDevice, conversationId, files }: ChatQuestion, answer: Partial<Awaited<ReturnType<typeof answerQuestion>>> & AssistantReply & { contextSnippets: string[] }, steps: ToolStep[] = []) {
+function finishChat(ctx: SolumContext, { message, modelId, onDevice, conversationId, files }: ChatQuestion, answer: Partial<Awaited<ReturnType<typeof answerQuestion>>> & AssistantReply & { contextSnippets: string[] }, steps: ToolStep[] = [], take?: () => boolean) {
   const { reply, modelUsed, usage, routing, rules, web, generatedDashboard, contextSnippets } = answer, tools = steps.length ? steps : undefined;
   const conversation = new Conversations(ctx.db).add(conversationId, {
     message, reply, modelId, modelUsed, routing, rules, web, tools, onDevice, context: contextSnippets, files: files.map(({ id, name }) => ({ id, name })),
-  });
+  }, take);
+  if (conversation && !take) ctx.chatQueue.chatChanged(conversation.id, onDevice ? undefined : { modelId });
+  // An answer from a service is the best sign of a connection.
+  if (!onDevice && modelUsed !== LOCAL_MODEL && !modelUsed.startsWith("ollama/")) ctx.chatQueue.hint();
   if (!conversation) throw refuse(409, "This chat was deleted while Solum was answering.");
   bringToForest(ctx);
   if (!generatedDashboard) return { reply, modelUsed, usage, routing, rules, web, tools, contextSnippets, conversation };
@@ -872,6 +918,7 @@ async function changeSettings({ ctx, body }: RouteCall) {
   forgetVectors(ctx, settings);
   // What it holds and how long is the user's to say, and that counts at once.
   new SentLog(ctx.db).tidy();
+  ctx.chatQueue.settle();
   await ctx.followSettings();
   return { settings };
 }
@@ -885,6 +932,7 @@ async function restoreSettings({ ctx, body }: RouteCall) {
   const settings = resetSettings(ctx.db, optEnum(body, "section", SETTINGS_SECTIONS));
   forgetVectors(ctx, settings);
   new SentLog(ctx.db).tidy();
+  ctx.chatQueue.settle();
   await ctx.followSettings();
   return { settings };
 }
@@ -1314,11 +1362,11 @@ async function addMcpServer({ ctx, body, signal }: RouteCall) {
     secrets[key] = value;
   }
   authorizeUserAction(ctx, "settings_change", `add the MCP server ${name}: ${url ?? command}`);
-  return { server: await new McpServers(ctx.db).add({ name, url, command, secrets, keep: optBoolean(body, "keep") }, signal) };
+  return { server: await ctx.mcpServers.add({ name, url, command, secrets, keep: optBoolean(body, "keep") }, signal) };
 }
 
 function changeMcpServer({ ctx, params, body }: RouteCall) {
-  const servers = new McpServers(ctx.db), id = params[0]!, enabled = optBoolean(body, "enabled"), title = optString(body, "name"), mode = optEnum(body, "mode", MCP_TOOL_MODES);
+  const servers = ctx.mcpServers, id = params[0]!, enabled = optBoolean(body, "enabled"), title = optString(body, "name"), mode = optEnum(body, "mode", MCP_TOOL_MODES);
   const { name } = found(servers.get(id), "MCP server");
   if (enabled !== undefined) {
     authorizeUserAction(ctx, "settings_change", `switch the MCP server ${name} ${enabled ? "on" : "off"}`);
@@ -1334,8 +1382,22 @@ function changeMcpServer({ ctx, params, body }: RouteCall) {
   return { server: found(servers.allow(id, tool, mode), "MCP server") };
 }
 
+/** Asks the server and the service that it names, and answers with an address for the browser. The app shows where that leads and opens it. */
+async function signInMcpServer({ ctx, params, body, signal }: RouteCall) {
+  const id = params[0]!, { name } = found(ctx.mcpServers.get(id), "MCP server"), clientId = optString(body, "clientId"), clientSecret = optString(body, "clientSecret");
+  authorizeUserAction(ctx, "settings_change", `sign in at the MCP server ${name}`);
+  const signIn = found(await ctx.mcpServers.signIn(id, { clientId, clientSecret }, signal), "MCP server");
+  return { signIn, server: found(ctx.mcpServers.get(id), "MCP server") };
+}
+
+async function signOutMcpServer({ ctx, params }: RouteCall) {
+  const { name } = found(ctx.mcpServers.get(params[0]!), "MCP server");
+  authorizeUserAction(ctx, "settings_change", `sign out of the MCP server ${name}`);
+  return found(await ctx.mcpServers.signOut(params[0]!), "MCP server");
+}
+
 function removeMcpServer({ ctx, params }: RouteCall) {
-  const servers = new McpServers(ctx.db), { name } = found(servers.get(params[0]!), "MCP server");
+  const servers = ctx.mcpServers, { name } = found(servers.get(params[0]!), "MCP server");
   authorizeUserAction(ctx, "settings_change", `remove the MCP server ${name}`);
   return { removed: servers.remove(params[0]!) };
 }
@@ -1350,6 +1412,18 @@ async function releaseExtension({ ctx, params }: RouteCall) {
   const target = EXTENSION_TARGETS.find((id) => id === params[1]);
   if (!target || !(await ctx.extensions.release(params[0]!, target))) throw new HttpError(404, "Place not found.");
   return { state: await ctx.extensions.state() };
+}
+
+/** Writes into folders of other programs, so only the user can do it and it is audited. */
+async function carryOutSkill({ ctx, body }: RouteCall) {
+  authorizeUserAction(ctx, "settings_change", await wordsForSkill(ctx, skillRequestOf(body)));
+  return applySkill(ctx, body);
+}
+
+async function releaseSkill({ ctx, params }: RouteCall) {
+  const folder = SKILL_FOLDERS.find((id) => id === params[1]);
+  if (!folder || !ctx.skills.release(params[0]!, folder)) throw new HttpError(404, "Place not found.");
+  return { state: await ctx.skills.state() };
 }
 
 function inboxStatus({ inbox, inboxServer }: SolumContext) {
@@ -1396,7 +1470,7 @@ async function changeInboxDoor({ ctx, body }: RouteCall) {
 }
 
 const checkSetup = (ctx: SolumContext, signal: AbortSignal) => diagnose({
-  workspaceDir: ctx.workspaceDir, port: ctx.port, signal,
+  workspaceDir: ctx.workspaceDir, port: ctx.port, signal, filesystem: () => ctx.workspaceFilesystem,
   running: { activeKind: () => ctx.memoryHub.activeKind, backendReady: (kind) => ctx.memoryHub.kinds.includes(kind) && !ctx.memoryHub.unavailableDir(kind) },
 });
 
@@ -1407,11 +1481,14 @@ function reportParts(body: Input): ReportPart[] {
 }
 
 const ROUTES: Route[] = [
-  route("GET", "/api/mcp/servers", ({ ctx }) => { const servers = new McpServers(ctx.db); return { servers: servers.list(), grants: servers.grants() }; }),
+  route("GET", "/api/mcp/servers", ({ ctx }) => { const servers = ctx.mcpServers; return { servers: servers.list(), grants: servers.grants() }; }),
   route("POST", "/api/mcp/servers", startsPrograms(addMcpServer)),
-  route("POST", "/api/mcp/servers/:id/refresh", startsPrograms(async ({ ctx, params, signal }) => ({ server: found(await new McpServers(ctx.db).refresh(params[0]!, signal), "MCP server") }))),
+  route("POST", "/api/mcp/servers/:id/refresh", startsPrograms(async ({ ctx, params, signal }) => ({ server: found(await ctx.mcpServers.refresh(params[0]!, signal), "MCP server") }))),
   route("PATCH", "/api/mcp/servers/:id", changeMcpServer),
-  route("DELETE", "/api/mcp/servers/:id", removeMcpServer),
+  route("DELETE", "/api/mcp/servers/:id", startsPrograms(removeMcpServer)),
+  route("POST", "/api/mcp/servers/:id/sign-in", startsPrograms(signInMcpServer)),
+  route("DELETE", "/api/mcp/servers/:id/sign-in", ({ ctx, params }) => ({ server: found(ctx.mcpServers.cancelSignIn(params[0]!), "MCP server") })),
+  route("DELETE", "/api/mcp/servers/:id/account", startsPrograms(signOutMcpServer)),
   route("GET", "/api/extensions", async ({ ctx }) => ({ state: await ctx.extensions.state() })),
   route("PATCH", "/api/extensions", ({ ctx, body }) => chooseClis(ctx, body)),
   // These ask servers on the internet, so another website must not start them either.
@@ -1421,6 +1498,14 @@ const ROUTES: Route[] = [
   route("POST", "/api/extensions/apply", startsPrograms(carryOutExtension)),
   route("POST", "/api/extensions/take", startsPrograms(({ ctx, body }) => takeServer(ctx, body))),
   route("DELETE", "/api/extensions/:id/places/:target", releaseExtension),
+  route("GET", "/api/skills", async ({ ctx }) => ({ state: await ctx.skills.state() })),
+  route("POST", "/api/skills/find", startsPrograms(async ({ ctx, body, signal }) => ({ found: await ctx.skills.find(reqString(body, "text"), signal) }))),
+  route("POST", "/api/skills/look", startsPrograms(({ ctx, body, signal }) => lookAtSkill(ctx, body, signal))),
+  route("POST", "/api/skills/preview", startsPrograms(async ({ ctx, body }) => ({ preview: await ctx.skills.preview(skillRequestOf(body)) }))),
+  route("POST", "/api/skills/apply", startsPrograms(carryOutSkill)),
+  route("POST", "/api/skills/take", startsPrograms(({ ctx, body }) => takeSkill(ctx, body))),
+  route("POST", "/api/skills/:id/check", startsPrograms(async ({ ctx, params, signal }) => ({ skill: await ctx.skills.check(params[0]!, signal) ?? null }))),
+  route("DELETE", "/api/skills/:id/places/:folder", releaseSkill),
   route("GET", "/api/inbox", ({ ctx }) => inboxStatus(ctx)),
   route("PATCH", "/api/inbox", changeInboxDoor),
   route("GET", "/api/inbox/tunnels", startsPrograms(async ({ signal }) => ({ tunnels: await checkTunnels({ signal }) }))),
@@ -1501,10 +1586,20 @@ const ROUTES: Route[] = [
   route("POST", "/api/chat", chat),
   route("POST", "/api/chat/calls/:id", decideCall),
   route("DELETE", "/api/chat/calls/:id", dropCall),
+  route("DELETE", "/api/chat/queue/:id", ({ ctx, params }) => {
+    const taken = ctx.chatQueue.take(rowId(params[0], "The id"));
+    if (!taken) throw refuse(404, "This message does not wait any more.");
+    const files = taken.files.map(({ id }) => id);
+    return { ...taken, files: ctx.db.listAttachments().filter(({ id }) => files.includes(id)) };
+  }),
+  // The user has switched the chat to this computer.
+  route("POST", "/api/conversations/:id/hold", ({ ctx, params }) => { ctx.chatQueue.chatChanged(params[0]!); return { queue: ctx.chatQueue.of(params[0]!) }; }),
+  // The window sees a connection again. That is a hint and no proof.
+  route("POST", "/api/online", ({ ctx }) => { ctx.chatQueue.hint(); ctx.channels.hint(); return {}; }),
   route("GET", "/api/conversations", ({ ctx, query }) => ({ conversations: new Conversations(ctx.db).list(optString(query, "q")) })),
   route("GET", "/api/conversations/:id", ({ ctx, params }) => {
     const conversations = new Conversations(ctx.db);
-    return { conversation: found(conversations.get(params[0]!), "Chat"), turns: conversations.turns(params[0]!) };
+    return { conversation: found(conversations.get(params[0]!), "Chat"), turns: conversations.turns(params[0]!), queue: ctx.chatQueue.of(params[0]!) };
   }),
   route("PATCH", "/api/conversations/:id", ({ ctx, params, body }) => {
     const forest = optBoolean(body, "forest");
@@ -1631,6 +1726,13 @@ function isLocalHost(host: string | undefined): boolean {
   return host !== undefined && URL.canParse(url) && LOCAL_HOSTS.has(new URL(url).hostname);
 }
 
+/** The same local request boundary applies to managed startup and ordinary ready routes. */
+export function isTrustedLocalHttpRequest(req: http.IncomingMessage): boolean {
+  const { origin } = req.headers;
+  const foreign = origin === undefined ? fromOtherSite(req.headers["sec-fetch-site"]) : !isOwnOrigin(origin, req.headers.host!);
+  return isLocalHost(req.headers.host) && !foreign;
+}
+
 async function readBody(req: http.IncomingMessage): Promise<string> {
   const chunks: Buffer[] = [];
   let size = 0;
@@ -1713,8 +1815,7 @@ async function handleMcp(req: http.IncomingMessage, res: http.ServerResponse, ct
 async function handle(req: http.IncomingMessage, res: http.ServerResponse, ctx: SolumContext) {
   // REST calls carry the user's authority, so other websites and rebound DNS names must not reach them.
   const { origin } = req.headers;
-  const foreign = origin === undefined ? fromOtherSite(req.headers["sec-fetch-site"]) : !isOwnOrigin(origin, req.headers.host!);
-  if (!isLocalHost(req.headers.host) || foreign) {
+  if (!isTrustedLocalHttpRequest(req)) {
     throw new HttpError(403, "Only Solum and local programs may use this server.");
   }
   res.setHeader("Vary", "Origin");
@@ -1751,6 +1852,7 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, ctx: 
     throw refuse(409, "Solum has another workspace open now, or a backup was restored in this one. Nothing was done. Refresh to see it.");
   }
 
+  const waiting = ctx.chatQueue.consent();
   let params: string[];
   try {
     params = match.pattern.exec(url.pathname)!.slice(1).map(decodeURIComponent);
@@ -1773,11 +1875,13 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, ctx: 
   const gone = new AbortController();
   res.on("close", () => gone.abort());
   await ctx.followSettings();
-  await send(res, 200, await match.handler({ ctx, params, query, body, signal: gone.signal, asked: req.headers["x-solum-request"] === "1" }));
+  await send(res, 200, await match.handler({ ctx, params, query, body, signal: gone.signal, asked: req.headers["x-solum-request"] === "1", waiting }));
 }
 
-export function createSolumServer(ctx: SolumContext, server = http.createServer()): http.Server {
+export function createSolumServer(ctx: SolumContext, server = http.createServer(), managed?: ManagedHttpVerifier): http.Server {
+  if (process.env.SOLUM_MANAGED_LAUNCH !== undefined && !managed) throw new Error("Managed daemon HTTP authentication is not initialized.");
   server.on("request", (req, res) => {
+    if (!allowManagedHttp(req, res, managed)) return;
     handle(req, res, ctx).catch((error: unknown) => {
       if (res.headersSent || req.destroyed && !req.complete) {
         res.destroy();

@@ -8,16 +8,16 @@ import type { MessageKey } from './i18n'
 const basics = {
   models: { title: 'Connect a model', text: [
     'Solum Local answers without any setup. It quotes your notes, and nothing leaves this computer.',
-    'For Claude or Codex, install its command and sign in to it in a terminal. Then open Settings, Models, and press “Check sign-in”. Solum uses that sign-in and never reads its password or key. Models in Ollama show up by themselves while Ollama runs.',
+    'For Claude, Codex, Grok or Gemini, install its command and sign in to it in a terminal. Then open Settings, Models, and press “Check sign-in”. Solum uses that sign-in and never reads its password or key. Models in Ollama show up by themselves while Ollama runs.',
     'OpenCode has free models that need no account. For each one, Settings says whether what you send may be used to improve it, and Auto asks it only after you press “Let Auto ask it”. Do not send anything private to a model that may learn from it.',
     'Pick a model below the message for one chat, or a default provider in Settings, Models.',
   ] },
   data: { title: 'What leaves this computer', text: [
     'Solum keeps your records, chats, memory and recordings on this computer. It has no server of its own.',
-    'When you ask Claude, Codex or OpenCode, it gets your message, your rules, and the notes and records that fit. With “Only on this computer”, no model elsewhere is asked.',
+    'When you ask Claude, Codex, Grok, Gemini or OpenCode, it gets your message, rules, and matching notes and records. With “Only on this computer”, no model elsewhere is asked.',
     'These send something too, once you use them: looking it up on the web, search for extensions, tools of MCP servers, iMessage and Telegram, agents that read Solum or take tasks, and speech recognition that this computer cannot do itself.',
     '“What leaves your computer” in Usage lists what went to a model or a tool, and each task that an agent took.',
-    'Solum sends no problem reports. You save or copy one yourself.',
+    'Solum sends no problem reports. You make one, read it, and save or copy it.',
   ] },
 } as const satisfies Record<string, { title: MessageKey; text: readonly MessageKey[] }>
 
@@ -29,7 +29,7 @@ const views = {
   Meetings: 'Record a meeting from the microphone. The sound stays on this computer. Solum does not write the transcript itself yet, so paste one or choose a file. Then you can rename speakers, play the sound from a line and ask for a summary.',
   Scheduler: 'Jobs run by themselves at their time, while the background program of Solum runs. Switch a job off, change its schedule or run it now, and see how the last runs went. When a job fails, the bell at the top says so. The nightly job shows its steps and what each of them does, and you can put them in another order.',
   Rules: 'Rules are standing instructions that a model gets with every message. Write them for every model, for one model or for a kind of message. Every save is kept, so you can go back. “What a model gets” shows the exact text.',
-  Connections: 'See which models are installed. Let Solum answer in one chat of iMessage or Telegram. Under Extensions, install an MCP server once for all CLIs on this computer. Add MCP servers for the chat, and switch on the tools that a model may use there. Other agents reach Solum at the MCP address that is shown here. Leave tasks for Pickle or Muse in the inbox for agents, once you have connected them. A Reprise library is imported here too.',
+  Connections: 'See which models are installed. Let Solum answer in one chat of iMessage or Telegram. Under Extensions, install an MCP server or a skill once for all CLIs on this computer. Add MCP servers for the chat, sign in to the ones that ask for it, and switch on the tools that a model may use there. Other agents reach Solum at the MCP address that is shown here. Leave tasks for Pickle or Muse in the inbox for agents, once you have connected them. A Reprise library is imported here too.',
   Usage: 'The requests, the tokens and the cost that providers report, by model and day. Some models report no numbers, so the real spend can be higher. The budget and the limits are in Settings, Models. Claude also reports how much of each limit of your subscription is used, and when it resets. “What leaves your computer” lists each request to a model or a tool, each task picked up by an agent, and what was in it.',
   Security: 'Choose apps and notifications that Solum never stores. The audit log shows what the execution gate has allowed and blocked, and why. “Test Gate” checks a request without carrying it out.',
 } as const satisfies Record<Page, MessageKey>
@@ -37,13 +37,13 @@ const views = {
 const settings = {
   general: { title: 'General', text: 'Choose the language, the view that opens first and how notices show up. To change a shortcut, click it and press the new keys. Shortcuts work while Solum is in front.' },
   appearance: { title: 'Appearance', text: 'Theme, accent color and density change at once. Whether the sidebar and the inspector are open counts from the next start of Solum. “Reduce motion” leaves animations out.' },
-  models: { title: 'Models', text: '“Manual” always asks the default provider. “Auto” picks a model from your list for each message and says why. “Check sign-in” asks an installed command whether it is signed in. When the monthly budget is used up, Auto asks only models on this computer.' },
+  models: { title: 'Models', text: '“Manual” always asks the default provider. “Auto” picks a model from your list for each message and says why. “Check sign-in” asks an installed command whether it is signed in. When the monthly budget is used up, Auto asks only models on this computer. “When there is no connection” is about chat messages whose model cannot be reached: a model on this computer answers, the message waits and is sent later, or Solum only tells you. Another choice there keeps back the messages that still wait.' },
   memory: { title: 'Memory', text: 'Choose the memory in use and how its pages are found: by words, by meaning, by layer, or all combined. Finding by meaning needs an embedding model in Ollama on this computer.' },
   connections: { title: 'Connections', text: 'When the MCP server is off, no agent gets anything from Solum from its next request on. When only HTTP is off, agents that start the MCP program of Solum themselves still can. The capture switches record nothing in this version.' },
   scheduler: { title: 'Scheduler', text: 'Off pauses every job, and you can still run one yourself. The time zone decides when jobs run. With a score mark, the bell tells you when an evaluation ends below it.' },
   privacy: { title: 'Privacy & Security', text: 'With the strict gate, agents over MCP can only read and propose memory. What comes from an excluded app is not stored from then on, and what is stored already stays. Keys and passwords that Solum recognizes are taken out of captured text, but it cannot recognize all of them. Solum sends no diagnostics.' },
   usage: { title: 'Usage', text: 'Choose whether the sidebar shows the small indicator, when the budget warns you and on which day of the month it starts over. The budget itself is in Models.' },
-  advanced: { title: 'Advanced', text: 'Choose how long captures, the sound of meetings and the trash are kept. Make, check and restore backups, and remove old captures. “Check setup” looks for problems and changes nothing. Backups can be locked with a passphrase, which nobody can recover for you.' },
+  advanced: { title: 'Advanced', text: 'Choose how long captures, the sound of meetings and the trash are kept. Make, check and restore backups, and remove old captures. “Run setup again” opens the Setup Wizard. “Check setup” looks for problems and changes nothing. Backups can be locked with a passphrase, which nobody can recover for you.' },
 } as const satisfies Record<SettingsSection, { title: MessageKey; text: MessageKey }>
 
 export type HelpTopicId = `basics:${keyof typeof basics}` | `view:${Page}` | `settings:${SettingsSection}`

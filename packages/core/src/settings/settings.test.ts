@@ -137,3 +137,10 @@ describe("settings", () => {
     expect(settingPaths(defaults).filter(isAgentWritable)).toEqual(Object.keys(defaults.appearance).map((field) => `appearance.${field}`));
   });
 });
+
+it("old aliases only fill absent canonical fields, never overwrite explicit false or empty arrays",()=>{
+  updateSettings(db,{connections:{repriseCaptureEnabled:false},privacy:{excludeApps:[]},memory:{activeSystem:"memory-forest"}});
+  db.setSetting("reprise.enabled",true);db.setSetting("memory.active","llm-wiki");db.setSetting("security.exclusionRules",{excludeApps:["Diary"],excludeNotifications:{apps:["Synthetic"],keywords:["fixture"]}});
+  moveOldSettings(db);moveOldSettings(db);
+  expect(getSettings(db)).toMatchObject({connections:{repriseCaptureEnabled:false},memory:{activeSystem:"memory-forest"},privacy:{excludeApps:[],excludeNotificationApps:["Synthetic"],excludeNotificationKeywords:["fixture"]}});
+});
