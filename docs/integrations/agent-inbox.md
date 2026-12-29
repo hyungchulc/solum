@@ -46,7 +46,15 @@ Every request needs `Authorization: Bearer <token>`. A POST has a JSON body. Tim
 | `POST /v1/inbox/progress` | `{"claim", "text", "key"?}` | `{"leaseUntil", "replayed"}` |
 | `POST /v1/inbox/reply` | `{"claim", "text", "status": "done" \| "failed"}` | `{"task", "state", "replayed"}` |
 | `GET /v1/inbox/result?task=<id>` | | `{"task", "state", "reason"?, "attempts", "answer"?}`, without the text of the task |
-| `POST /mcp` | JSON-RPC | The same five as MCP tools: `inbox_count`, `inbox_claim`, `inbox_progress`, `inbox_reply`, `inbox_result` |
+| `POST /v1/memory/search` | `{"query", "limit"?, "layer"?}` | `{"hits"}`: Memory Forest pages the agent of the token may read, and only those |
+| `POST /v1/memory/read` | `{"path", "lineStart"?, "lineEnd"?}` | `{"path", "content", "totalLines", "revision"}` |
+| `POST /v1/memory/timeline` | `{"since"?, "until"?, "subject"?, "limit"?}` | `{"entries"}` within the grant |
+| `POST /mcp` | JSON-RPC | The same five as MCP tools: `inbox_count`, `inbox_claim`, `inbox_progress`, `inbox_reply`, `inbox_result` — and `memory_search`, `memory_read`, `memory_timeline` |
+
+The memory tools are the Memory Forest permission of #524: closed until you allow Memory Forest access for that inbox agent
+(the agent asks once, and the request appears in `GET /api/forest-grants`), with the same `all` / `folders` / `tags`
+scope as an agent over MCP. The agent is the inbox agent the token belongs to; an `agent` or `agentId` argument or a
+`clientInfo` in a request changes nothing. No tool here proposes or commits a change.
 
 `text` is what you wrote. `notice` is from Solum and always the same: a task is no permission to pay, send or delete, and with `attempt` above 1 the agent has to look at what is done already.
 
@@ -60,8 +68,8 @@ Every request needs `Authorization: Bearer <token>`. A POST has a JSON body. Tim
 | --- | --- |
 | 400 | The body is no JSON or no UTF-8, or something is missing in it |
 | 401 | No token, a wrong one, a revoked one. The same answer for every path |
-| 403 | The request comes from a browser (`Origin` or `Sec-Fetch-Site`), or you have switched off the MCP server in the settings, which shuts out every agent |
-| 404 | With a good token: no such path, claim or task for this agent |
+| 403 | The request comes from a browser (`Origin` or `Sec-Fetch-Site`), you have switched off the MCP server in the settings (which shuts out every agent), or a Memory Forest read was refused (no grant, switched off, revoked, expired, outside the scope, invalid path) |
+| 404 | With a good token: no such path, claim, task or memory page for this agent |
 | 409 | `claim_over`: stop, the task is not yours any more. `conflict`: this claim has another answer, or this key another note |
 | 413 | Too long |
 | 429 | Too many requests. Wait a minute |
@@ -82,7 +90,7 @@ Errors are `{"error": "…", "code": "…"}`. Over MCP a refused call has `isErr
 ## Safety
 
 - **The token** has 256 random bits. Solum keeps only its SHA-256 in One DB and shows it once. That is stricter than a copy in the keychain: there is no copy to read. When it is lost, make a new one. A new one, a revoke and a removal count from the next request on, also for a request that is on its way and a claim that is open.
-- **A tunnel reaches the inbox and nothing else.** It is a server of its own with only the paths above. The app, `/api` and the MCP server with your memory and records are on the other port.
+- **A tunnel reaches the inbox and nothing else.** It is a server of its own with only the paths above. The app, `/api` and the MCP server with your records are on the other port. Memory Forest is reachable here only through the three read tools, and only with the Memory Forest permission of that inbox agent (#524): revoked, switched off or expired, the next call is refused. The inbox token is the agent's identity there; revoking it or removing the agent revokes that permission too.
 - **What an agent writes** is data (`agent_service`). It is shown as text, marked when it reads like orders to an AI, and starts nothing. It goes into no record, no memory and no model by itself.
 - **What leaves your computer** is in the list under Usage: each time a task is given out, before it goes. It counts as arrived once the agent uses its claim. What an agent asks with `count` or `result` is not in the list, because that gives out no text of yours.
 - **Only you, in the app,** can connect an agent, make a token, leave a task or open the inbox. No tool of Solum's MCP server can. Each of these is in the audit log, without the token and the text.
