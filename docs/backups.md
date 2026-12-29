@@ -104,19 +104,23 @@ Settings, Advanced, Backups says which of these were left out, so you can turn t
 
 ### Settings after a restore
 
-A restore is no new yes. What you have switched off or narrowed since the backup stays so, and the list after the restore names each such setting. Everything else, such as the look, the language, shortcuts and the search, comes back as it was, warnings before a limit too. Setup and the question whether to share anonymous usage are about this computer, so their answers stay as they are here.
+A restore is no new yes. What you have switched off or narrowed since the backup stays so, and the list after the restore names each such setting. Everything else, such as the look, the language, shortcuts, how long a model thinks and the search, comes back as it was, warnings before a limit too. Setup and the question whether to share anonymous usage are about this computer, so their answers stay as they are here.
 
 | Setting | After a restore |
 | --- | --- |
 | Access for agents (MCP, also over HTTP), the bridge for Tailscale, capture, captures into memory, the exact words of what was sent, the scheduler, going on with the next model after a limit | On only if it is on in both |
 | Execution Gate, flags for suspicious directives, skipping password fields, removing keys and passwords from captures | Strict, or on, if it is in one of them |
 | Excluded apps, notification apps and keywords | Those of both |
-| Auto or one model | Auto only if both have it |
+| One model, Auto or Quota | One model if one of them has that, or else the choice of now |
 | What happens to a message when there is no connection | The choice that is in both, or else "Only tell me" |
 | The default model and the ones for a kind of task | The one of now, unless the backup had one that stays on this computer (Solum Local, or Ollama as a whole) |
-| The list for Auto | Models that are in both, in your order of now |
-| Budget and limits of tokens | The smaller one. 0 is no limit, so the other one counts |
-| Days until captures, sound, the trash and the list of what was sent are deleted | The longer time, and never if one of them says never |
+| The list for Auto and Quota | Models that are in both, in your order of now |
+| Lists for a kind of message | The same. When only the backup has one, what is left of it is what that kind could reach here. Solum Local if nothing is left |
+| The weakest and the strongest model for a kind of message | The weaker one |
+| The names of the models of a program, going by how hard a message is | As here, because neither is less |
+| What Quota keeps of a subscription | The larger part |
+| Budget and limits of tokens, for a month and for a day | The smaller one. 0 is no limit, so the other one counts |
+| Days until old pictures are made smaller, and until captures, sound, the trash and the list of what was sent are deleted | The longer time, and never if one of them says never |
 | Seconds between captures | The longer time |
 
 A value that cannot be read counts as the narrowest one, and a budget that cannot be read as one cent. What a newer or another version of Solum has stored among the settings, and this one does not know, does not come back.

@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { OneDb } from "../db/oneDb.js";
 import type { GateStrictness, MemorySystemKind, ModelRoutingMode, ReasoningEffort, SettingsPatch, TaskCategory } from "../types.js";
+import { CHOOSING_MODELS, EFFORTS } from "../settings/settings.js";
 import { MAX_RULES_LENGTH, EVERY_MODEL, TASK_SCOPES } from "../models/harness.js";
 import { canAsk } from "../models/providers.js";
 
@@ -20,8 +21,8 @@ const MAX_TEXT = 200;
 const MAX_LIST = 500;
 const MAX_HARNESS_SCOPES = 100;
 const MAX_TASKS: readonly TaskCategory[] = ["chat", "coding", "analysis", "quick_lookup", "local_private"];
-const ROUTING_MODES: readonly ModelRoutingMode[] = ["auto", "manual"];
-const EFFORTS: readonly ReasoningEffort[] = ["auto", "low", "medium", "high"];
+const ROUTING_MODES: readonly ModelRoutingMode[] = ["manual", ...CHOOSING_MODELS];
+const LEVELS: readonly ReasoningEffort[] = ["auto", ...EFFORTS];
 const RETRIEVAL_MODES = ["hybrid", "keyword", "vector", "hierarchy"] as const;
 const GATE_STRICTNESS: readonly GateStrictness[] = ["strict", "standard"];
 /** A harness scope is one safe word-like key: no leading punctuation, no whitespace, no prototype names. */
@@ -232,7 +233,7 @@ export function validateProfileOverrides(input: unknown): ProfileOverrides {
     const cleaned: ProfileModels = {};
     if (models.routingMode !== undefined) cleaned.routingMode = cleanEnum(models.routingMode, ROUTING_MODES, "models.routingMode");
     if (models.defaultProvider !== undefined) cleaned.defaultProvider = cleanText(models.defaultProvider, "models.defaultProvider");
-    if (models.reasoningEffort !== undefined) cleaned.reasoningEffort = cleanEnum(models.reasoningEffort, EFFORTS, "models.reasoningEffort");
+    if (models.reasoningEffort !== undefined) cleaned.reasoningEffort = cleanEnum(models.reasoningEffort, LEVELS, "models.reasoningEffort");
     if (models.monthlyBudgetUsd !== undefined) {
       const budget = models.monthlyBudgetUsd;
       if (typeof budget !== "number" || !Number.isFinite(budget) || budget < 0 || budget > 1_000_000) {

@@ -2,14 +2,15 @@ import { existsSync } from "node:fs";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import type { McpAccount } from "../adapters/mcpAccounts.js";
 import { MCP_TOOL_MODES, type McpToolChoice, type McpToolMode } from "../adapters/mcpServers.js";
+import { MODEL_TASKS } from "../models/routing.js";
 import { DEFAULT_PROFILE_ID } from "../profiles/projectProfiles.js";
-import { DEFAULT_SOLUM_SETTINGS, OLD_SETTINGS, validateSettingsPatch } from "../settings/settings.js";
-import type { SettingsPatch, SettingsSection, SolumSettings } from "../types.js";
+import { DEFAULT_RESERVE, DEFAULT_SOLUM_SETTINGS, MODEL_ROLES, OLD_SETTINGS, settingsIn, TIERS, validateSettingsPatch } from "../settings/settings.js";
+import type { ModelRole, RoleSettings, SettingsSection, SolumSettings, Tier } from "../types.js";
 
 /** Of what this workspace has now and what the backup has, the one that allows less. */
 interface Narrower<T> {
-  /** `chosen` says whether the value of now was ever saved here. The value of a workspace where nobody chose is the default. */
-  pick(now: T, backup: T, chosen: boolean): T;
+  /** `chosen` says whether the value of now was ever saved here. The value of a workspace where nobody chose is the default. `list` is the one for Auto here. */
+  pick(now: T, backup: T, chosen: boolean, list: string[]): T;
   /** What one that cannot be read counts as. */
   narrowest: T;
 }
@@ -18,8 +19,17 @@ type Decision<T> = "back" | "now" | Narrower<T>;
 
 const offWins: Narrower<boolean> = { pick: (now, backup) => now && backup, narrowest: false };
 const onWins: Narrower<boolean> = { pick: (now, backup) => now || backup, narrowest: true };
+const { privacy, models } = DEFAULT_SOLUM_SETTINGS;
+const idsOf = (...maps: object[]) => [...new Set(maps.flatMap(Object.keys))];
 /** An amount to spend. 0 is no limit. */
 const least = (a: number, b: number) => a && b ? Math.min(a, b) : a || b;
+/** Limits by model. */
+const leastEach: Narrower<Record<string, number>> = {
+  pick: (now, backup) => Object.fromEntries(idsOf(now, backup).map((id) => [id, least(now[id] ?? 0, backup[id] ?? 0)])),
+  narrowest: Object.fromEntries(models.providerPriority.map((id) => [id, 1])),
+};
+/** Two choices of which neither is less: the one that the user has here. Unlike "now", the user is told. */
+const ofNow = <T>(narrowest: T): Narrower<T> => ({ pick: (now) => now, narrowest });
 /** Days until something is deleted. 0 is never. */
 const keepsLonger: Narrower<number> = { pick: (a, b) => a && b && Math.max(a, b), narrowest: 0 };
 /** Nobody can say what was in a list that cannot be read, so at least what Solum starts with is excluded. */
@@ -32,7 +42,27 @@ const LOCAL = "solum-local";
  */
 const reach = (model: string) => model === LOCAL ? 0 : model === "ollama" ? 1 : 2;
 const narrowerModel = (now: string, backup: string) => reach(backup) < reach(now) ? backup : now;
-const { privacy, models } = DEFAULT_SOLUM_SETTINGS;
+
+const weaker = (a: Tier, b: Tier) => TIERS[Math.min(TIERS.indexOf(a), TIERS.indexOf(b))]!;
+type Roles = Record<ModelRole, RoleSettings>;
+/**
+ * No kind of message goes to a model that it could not go to here. Without a list of its own, a kind follows the one of its task, and
+ * that one the list for all. A list for nobody would do the same, so then it is Solum on this computer.
+ */
+function narrowerRoles(now: Roles, backup: Roles, list: string[]): Roles {
+  const ofTasks = MODEL_TASKS.map((task) => now[task].order).filter((order) => order.length);
+  const orderOf = (role: ModelRole, here: string[], then: string[]) => {
+    if (!then.length) return here;
+    // Nobody knows here what a summary or something to write will be about, so it is what is in the lists of all tasks.
+    const followed = role === "summary" || role === "writing" ? [list, ...ofTasks] : [list];
+    const both = here.length ? here.filter((id) => then.includes(id)) : then.filter((id) => followed.every((order) => order.includes(id)));
+    return both.length ? both : [LOCAL];
+  };
+  return Object.fromEntries(MODEL_ROLES.map((role) => {
+    const here = now[role], then = backup[role];
+    return [role, { effort: then.effort, min: weaker(here.min, then.min), max: weaker(here.max, then.max), order: orderOf(role, here.order, then.order) }];
+  })) as Roles;
+}
 
 /**
  * What a restore does with everything that is in the database, in one place. A restore is no new yes: what the user has switched off or
@@ -56,7 +86,8 @@ export const RESTORED: {
       captionSize: "back", captionColor: "back", captionBackdrop: "back", captionLines: "back", captionX: "back", captionY: "back", captionSpoken: "back", captionTarget: "back",
     },
     models: {
-      routingMode: { pick: (now, backup) => now === "auto" ? backup : now, narrowest: "manual" },
+      // One model, or Solum chooses. Auto and Quota choose from the same list.
+      routingMode: { pick: (now, backup) => backup === "manual" ? backup : now, narrowest: "manual" },
       defaultProvider: { pick: narrowerModel, narrowest: LOCAL },
       openaiAuthMode: "now",
       // How hard a model thinks, not which one. What that costs has its limits below.
@@ -72,10 +103,19 @@ export const RESTORED: {
       autoFallbackOnRateLimit: offWins,
       // To send later and to ask another model are two different things, and neither is less than the other.
       whenOffline: { pick: (now, backup) => now === backup ? now : "tell", narrowest: "tell" },
-      tokenLimits: {
-        pick: (now, backup) => Object.fromEntries([...new Set([...Object.keys(backup), ...Object.keys(now)])].map((id) => [id, least(now[id] ?? 0, backup[id] ?? 0)])),
-        narrowest: Object.fromEntries(models.providerPriority.map((id) => [id, 1])),
+      tokenLimits: leastEach, dailyTokenLimits: leastEach, tokenCapDay: { pick: least, narrowest: 1 }, tokenCapMonth: { pick: least, narrowest: 1 },
+      roles: {
+        pick: (now, backup, _, list) => narrowerRoles(now, backup, list),
+        narrowest: Object.fromEntries(MODEL_ROLES.map((role) => [role, { ...models.roles[role], max: "light", order: [LOCAL] }])) as Roles,
       },
+      // Another name is another model of the same program, and it can cost more.
+      tierModels: ofNow({}), autoDifficulty: ofNow(false),
+      reserves: {
+        pick: (now, backup) => Object.fromEntries(idsOf(now, backup).map((id) => [id, Math.max(now[id] ?? DEFAULT_RESERVE, backup[id] ?? DEFAULT_RESERVE)] as const).filter(([, share]) => share !== DEFAULT_RESERVE)),
+        narrowest: Object.fromEntries(models.providerPriority.map((id) => [id, 90])),
+      },
+      // Whose turn it is, among the same ones.
+      quotaTurns: "back",
       // A notice. It stops nothing and lets nothing through.
       limitWarnings: "back", limitWarningPct: "back",
     },
@@ -103,7 +143,7 @@ export const RESTORED: {
     },
     usage: { showCompactIndicator: "back", showEstimatedBadges: "back", quotaWarningThresholdPct: "back", resetDayOfMonth: "back" },
     advanced: {
-      dataRetentionDays: keepsLonger, soundRetentionDays: keepsLonger, trashRetentionDays: keepsLonger,
+      dataRetentionDays: keepsLonger, shrinkCapturePicturesDays: keepsLonger, soundRetentionDays: keepsLonger, trashRetentionDays: keepsLonger,
       // Older backups in that folder are deleted by the number.
       backupDir: "now", backupsKept: "now",
     },
@@ -150,7 +190,7 @@ export const RESTORED: {
     // What the programs have reported last about the limits of the user's accounts. A report from the time of the backup says nothing about now.
     model_limits: "now",
     // What the user has, and what was. Nothing in these lets Solum do anything.
-    records: "back", record_changes: "back", record_links: "back", bookmarks: "back", dashboards: "back", attachments: "back", deleted_files: "back", trash: "back", trash_links: "back",
+    records: "back", record_changes: "back", record_links: "back", bookmarks: "back", dashboards: "back", attachments: "back", picture_compaction: "back", picture_compaction_pending: "back", deleted_files: "back", trash: "back", trash_links: "back",
     saved_views: "back", saved_searches: "back", saved_search_hits: "back", search_docs: "back", search_index: "back", search_pending: "back", imported_notes: "back", conversation_turns: "back", answer_feedback: "back", harness_versions: "back",
     channel_messages: "back", channel_sent: "back", memory_vectors: "back", notices_seen: "back", native_capture_policy: "back", security_audit: "back", permission_audit: "back",
     sent_requests: "back", scheduler_runs: "back", scheduler_cursors: "back", scheduler_seen_memory: "back",
@@ -172,25 +212,19 @@ export const setText = (sqlite: DatabaseSync, key: string, text: string) => sqli
 
 /** The settings as they count in a database that nobody has open. `values` has only what can be read, `rows` what is stored. */
 function read(sqlite: DatabaseSync) {
-  const rows = new Map((has(sqlite, "settings") ? sqlite.prepare("SELECT key, value FROM settings").all() : []).map(({ key, value }) => [key as string, value as string]));
-  const values = new Map<string, unknown>(RULES.map(([path]) => [path, at(DEFAULT_SOLUM_SETTINGS, path)])), unreadable = new Set<string>(), chosen = new Set<string>(), moved = new Set<string>();
-  const take = (path: string, find: () => unknown) => {
-    chosen.add(path);
-    try {
-      const [section, field] = path.split(".") as [string, string];
-      const value = at(validateSettingsPatch({ [section]: { [field]: find() } }), path);
-      // A task that is not in it has no model of its own.
-      values.set(path, path === "models.taskOverrides" ? { ...models.taskOverrides, ...value as object } : value);
-      unreadable.delete(path);
-    } catch { unreadable.add(path); }
-  };
-  for (const [path] of RULES) if (rows.has(path)) take(path, () => JSON.parse(rows.get(path)!));
+  const known = has(sqlite, "settings"), { settings, unread } = known ? settingsIn(sqlite) : { settings: DEFAULT_SOLUM_SETTINGS, unread: [] };
+  const rows = new Map((known ? sqlite.prepare("SELECT key, value FROM settings").all() : []).map(({ key, value }) => [key as string, value as string]));
+  const values = new Map<string, unknown>(RULES.map(([path]) => [path, at(settings, path)])), unreadable = new Set(unread), chosen = new Set(rows.keys()), moved = new Set<string>();
   // The next start turns these into settings, where there is none above.
   for (const [key, { paths, convert }] of Object.entries(OLD_SETTINGS)) {
     if (!rows.has(key) || rows.get(key) === "null") continue;
     for (const path of paths.filter((path) => !rows.has(path))) {
       moved.add(path);
-      take(path, () => at(convert(JSON.parse(rows.get(key)!) as never) as SettingsPatch, path));
+      chosen.add(path);
+      try {
+        const [section, field] = path.split(".") as [string, string];
+        values.set(path, at(validateSettingsPatch({ [section]: { [field]: at(convert(JSON.parse(rows.get(key)!) as never), path) } }), path));
+      } catch { unreadable.add(path); }
     }
   }
   return { rows, values, unreadable, chosen, moved };
@@ -224,15 +258,15 @@ export function narrower(sqlite: DatabaseSync, before: string): NarrowerThanBack
 
 function narrowerSettings(sqlite: DatabaseSync, old: DatabaseSync, writes: (() => void)[]): string[] {
   const now = read(old), backup = read(sqlite), next = new Map<string, unknown>();
+  const readable = <T>(path: string) => (now.unreadable.has(path) ? {} : now.values.get(path)) as Record<string, T>, list = Object.values(readable<string>("models.providerPriority"));
   for (const [path, rule] of RULES) {
     if (typeof rule !== "object") continue;
     const of = ({ values, unreadable }: typeof now) => unreadable.has(path) ? rule.narrowest : values.get(path);
-    next.set(path, rule.pick(of(now), of(backup), now.chosen.has(path)));
+    next.set(path, rule.pick(of(now), of(backup), now.chosen.has(path), list));
   }
   // Without Auto, everything goes to one model. That can be one that Auto was never to ask here.
-  const readable = (path: string) => now.unreadable.has(path) ? {} : now.values.get(path) as Record<string, string>;
-  const auto = ["models.providerPriority", "models.taskOverrides"].flatMap((path) => Object.values(readable(path)));
-  if (now.values.get("models.routingMode") === "auto" && next.get("models.routingMode") === "manual" && !auto.includes(next.get("models.defaultProvider") as string)) next.set("models.defaultProvider", LOCAL);
+  const auto = [...list, ...Object.values(readable<string>("models.taskOverrides")), ...Object.values(readable<RoleSettings>("models.roles")).flatMap(({ order }) => order)];
+  if (now.values.get("models.routingMode") !== "manual" && next.get("models.routingMode") === "manual" && !auto.includes(next.get("models.defaultProvider") as string)) next.set("models.defaultProvider", LOCAL);
 
   const set = (key: string, text: string) => setText(sqlite, key, text);
   const remove = (key: string) => sqlite.prepare("DELETE FROM settings WHERE key = ?").run(key);

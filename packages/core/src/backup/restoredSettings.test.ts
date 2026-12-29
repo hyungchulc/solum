@@ -93,17 +93,22 @@ const CASES: [path: string, backup: unknown, now: unknown, after: unknown][] = [
   ["privacy.gateStrictness", "standard", "strict", "strict"], ["privacy.gateStrictness", "strict", "standard", "strict"],
   ...["excludeApps", "excludeNotificationApps", "excludeNotificationKeywords"].map((field) => [`privacy.${field}`, ["Old", "Both"], ["Both", "New"], ["Old", "Both", "New"]] as [string, unknown, unknown, unknown]),
   ["privacy.excludeApps", ["B", "A"], ["A", "B"], ["B", "A"]], ["privacy.excludeApps", [], ["New"], ["New"]], ["privacy.excludeApps", ["Old"], [], ["Old"]],
-  ["models.routingMode", "auto", "manual", "manual"], ["models.routingMode", "manual", "auto", "manual"], ["models.routingMode", "auto", "auto", "auto"],
+  ["models.routingMode", "auto", "manual", "manual"], ["models.routingMode", "manual", "auto", "manual"], ["models.routingMode", "auto", "auto", "auto"], ["models.routingMode", "auto_quota", "quota", "quota"], ["models.routingMode", "quota", "manual", "manual"],
   ["models.defaultProvider", "codex", "solum-local", "solum-local"], ["models.defaultProvider", "solum-local", "codex", "solum-local"], ["models.defaultProvider", "codex", "claude", "claude"],
   // By its name alone nobody knows where it runs.
   ["models.defaultProvider", "ollama/big-cloud", "claude", "claude"], ["models.defaultProvider", "ollama", "claude", "ollama"],
   ...[["wait", "wait", "wait"], ["local", "local", "local"], ["wait", "tell", "tell"], ["tell", "wait", "tell"], ["wait", "local", "tell"], ["local", "wait", "tell"]].map((all) => ["models.whenOffline", ...all] as [string, unknown, unknown, unknown]),
   ["models.providerPriority", ["codex", "claude", "ollama"], ["ollama", "claude"], ["ollama", "claude"]], ["models.providerPriority", ["ollama"], ["codex", "ollama"], ["ollama"]],
-  ["models.taskOverrides", { coding: "codex", chat: "ollama" }, { chat: "claude", analysis: "grok" }, { chat: "ollama", coding: "", analysis: "grok", quick_lookup: "", local_private: "" }],
+  ["models.taskOverrides", { coding: "codex", chat: "ollama" }, { chat: "claude", analysis: "grok" }, { chat: "ollama", coding: "", analysis: "grok", quick_lookup: "", summary: "", writing: "", local_private: "" }],
   ["models.monthlyBudgetUsd", 50, 5, 5], ["models.monthlyBudgetUsd", 5, 50, 5], ["models.monthlyBudgetUsd", 0, 5, 5], ["models.monthlyBudgetUsd", 5, 0, 5], ["models.monthlyBudgetUsd", 0, 0, 0],
   ["models.tokenLimits", { codex: 100, claude: 7 }, { codex: 10, grok: 3 }, { codex: 10, claude: 7, grok: 3 }],
+  ["models.dailyTokenLimits", { codex: 100 }, { codex: 10, grok: 3 }, { codex: 10, grok: 3 }], ...["models.tokenCapDay", "models.tokenCapMonth"].flatMap((path) => [[path, 9, 0, 9], [path, 9, 5, 5], [path, 5, 9, 5]] as [string, unknown, unknown, unknown][]),
+  // 10 percent is what Quota keeps of one that is not there.
+  ["models.reserves", { claude: 50, codex: 0 }, { claude: 20, grok: 5, agy: 30 }, { claude: 50, agy: 30 }],
+  ["models.tierModels", { claude: { top: "opus" } }, { claude: { top: "sonnet" }, codex: { light: "mini" } }, { claude: { top: "sonnet" }, codex: { light: "mini" } }], ["models.tierModels", { claude: { top: "opus" } }, {}, {}],
+  ["models.autoDifficulty", true, false, false], ["models.autoDifficulty", false, true, true], ["models.quotaTurns", true, false, true],
   ["connections.captureIntervalSec", 1, 60, 60], ["connections.captureIntervalSec", 60, 1, 60],
-  ...["advanced.dataRetentionDays", "advanced.soundRetentionDays", "advanced.trashRetentionDays", "privacy.sentRetentionDays"]
+  ...["advanced.dataRetentionDays", "advanced.shrinkCapturePicturesDays", "advanced.soundRetentionDays", "advanced.trashRetentionDays", "privacy.sentRetentionDays"]
     .flatMap((path) => [[path, 7, 0, 0], [path, 0, 7, 0], [path, 7, 90, 90], [path, 90, 7, 90]] as [string, unknown, unknown, unknown][]),
   ["advanced.backupsKept", 1, 9, 9], ["advanced.backupsKept", 9, 1, 1],
   ["appearance.theme", "dark", "light", "dark"], ["appearance.highContrast", true, false, true], ["appearance.textSize", "large", "default", "large"], ["general.language", "ko", "en", "ko"], ["memory.embeddingModel", "nomic", "", "nomic"],
@@ -124,8 +129,8 @@ describe("a restore", () => {
   });
 
   it("has a case for every setting of which the narrower one stays", () => {
-    // Nothing obeys this one yet, and it cannot be saved.
-    expect(NARROWED_SETTINGS.filter((path) => !CASES.some(([name]) => name === path))).toEqual(["general.launchAtLogin"]);
+    // Nothing obeys the first one yet, and it cannot be saved. The other one has a test of its own below.
+    expect(NARROWED_SETTINGS.filter((path) => !CASES.some(([name]) => name === path))).toEqual(["general.launchAtLogin", "models.roles"]);
   });
 
   it("counts a default as the choice when only the backup has saved one, and the other way round", async () => {
@@ -161,6 +166,35 @@ describe("a restore", () => {
     const { settingsKept } = await restored(auto(["ollama"]));
     expect(getSettings(db).models).toMatchObject({ routingMode: "manual", defaultProvider: "solum-local", providerPriority: ["ollama"] });
     expect(settingsKept).toEqual(["models.defaultProvider", "models.providerPriority"]);
+  });
+
+  it("lets no kind of message reach a model that it could not reach here", async () => {
+    const roles = (of: Record<string, object>, providerPriority = ["claude", "codex", "ollama"]) => updateSettings(db, { models: { providerPriority, roles: of } } as SettingsPatch);
+    roles({ chat: { order: ["codex", "claude"], min: "standard", effort: "high" }, coding: { order: ["grok", "codex"] }, analysis: { order: ["claude"] }, quick_lookup: { order: ["ollama"], max: "standard" }, writing: { order: ["codex", "ollama"] } });
+    const { settingsKept } = await restored(() => {
+      db.sqlite.exec("DELETE FROM settings");
+      roles({ chat: { order: ["claude", "ollama", "codex"], max: "standard" }, analysis: { order: ["codex"] }, local_private: { order: ["ollama"] } });
+    });
+    const next = getSettings(db).models.roles;
+    expect(Object.fromEntries(Object.entries(next).map(([role, { order }]) => [role, order]))).toEqual({
+      // Both have one. In the order of now, and nobody when none is in both.
+      chat: ["claude", "codex"], analysis: ["solum-local"],
+      // Only the backup has one. Here they went by the list for all, and writing by the ones of its task, too.
+      coding: ["codex"], quick_lookup: ["ollama"], writing: ["codex"],
+      summary: [], local_private: ["ollama"],
+    });
+    expect([next.chat, next.quick_lookup]).toMatchObject([{ effort: "high", min: "light", max: "standard" }, { min: "light", max: "standard" }]);
+    expect(settingsKept).toEqual(["models.roles"]);
+  });
+
+  it("counts roles and limits that cannot be read as the narrowest, whoever has them", async () => {
+    const damage = () => { for (const field of ["roles", "reserves", "dailyTokenLimits", "tokenCapDay", "tierModels", "autoDifficulty"]) raw(`models.${field}`, '"?"'); };
+    for (const where of ["backup", "now"]) {
+      db.sqlite.exec("DELETE FROM settings");
+      if (where === "backup") damage();
+      await restored(() => { db.sqlite.exec("DELETE FROM settings"); if (where === "now") damage(); });
+      expect(getSettings(db).models, where).toMatchObject({ roles: { chat: { max: "light", order: ["solum-local"] } }, reserves: { claude: 90 }, dailyTokenLimits: { claude: 1 }, tokenCapDay: 1, tierModels: {}, autoDifficulty: false });
+    }
   });
 
   it("lets no name from an older version bring anything back", async () => {

@@ -17,6 +17,8 @@ export const NARROWED_LABELS: Record<string,readonly [place:MessageKey,label:Mes
   'general.launchAtLogin':['General','Launch at login'],
   'models.routingMode':['Models','Routing mode'], 'models.defaultProvider':['Models','Default provider'], 'models.providerPriority':['Models','Provider priority'],
   'models.taskOverrides':['Models','Per-task overrides'], 'models.monthlyBudgetUsd':['Models','Monthly budget (USD)'], 'models.autoFallbackOnRateLimit':['Models','Auto-fallback on rate limit'], 'models.tokenLimits':['Models','Soft limits for Auto'], 'models.whenOffline':['Models','When there is no connection'],
+  'models.dailyTokenLimits':['Models','Soft limits for a day'], 'models.tokenCapDay':['Models','All models together, in tokens a day'], 'models.tokenCapMonth':['Models','All models together, in tokens a month'],
+  'models.roles':['Models','Roles'], 'models.autoDifficulty':['Models','Go by how hard a message is'], 'models.tierModels':['Models','Names of the models of a program'], 'models.reserves':['Models','Reserves for Quota'],
   'memory.autoIndexCaptures':['Memory','Auto-index captures'],
   'connections.mcpServerEnabled':['Connections','MCP server enabled'], 'connections.mcpHttpEnabled':['Connections','HTTP MCP transport enabled'], 'connections.repriseCaptureEnabled':['Connections','Reprise capture enabled'],
   'connections.captureIntervalSec':['Connections','Capture interval (sec)'], 'connections.tailscaleBridgeEnabled':['Connections','Tailscale SSH VM Bridge'],
@@ -25,7 +27,7 @@ export const NARROWED_LABELS: Record<string,readonly [place:MessageKey,label:Mes
   'privacy.excludeApps':['Privacy & Security','Excluded Apps'], 'privacy.excludeNotificationApps':['Privacy & Security','Excluded Notification Apps'], 'privacy.excludeNotificationKeywords':['Privacy & Security','Excluded Notification Keywords'],
   'privacy.skipSecureFields':['Privacy & Security','Skip capture while a password field is active'], 'privacy.scrubCaptures':['Privacy & Security','Remove keys and passwords from captured text'],
   'privacy.keepSentText':['Privacy & Security','Keep the exact words, too'], 'privacy.sentRetentionDays':['Privacy & Security','Keep the list for (days)'],
-  'advanced.dataRetentionDays':['Advanced','Keep captures for (days)'], 'advanced.soundRetentionDays':['Advanced','Keep the sound of meetings for (days)'], 'advanced.trashRetentionDays':['Advanced','Keep the trash for (days)'],
+  'advanced.dataRetentionDays':['Advanced','Keep captures for (days)'], 'advanced.shrinkCapturePicturesDays':['Advanced','Shrink old capture pictures (days)'], 'advanced.soundRetentionDays':['Advanced','Keep the sound of meetings for (days)'], 'advanced.trashRetentionDays':['Advanced','Keep the trash for (days)'],
 }
 
 /** Makes, checks and restores backups in the folder that the user has chosen. `folder` is the stored one, so a change is read again. */
