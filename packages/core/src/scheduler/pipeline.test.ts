@@ -12,7 +12,7 @@ import { EVERY_MODEL, Harness } from "../models/harness.js";
 import { SentLog } from "../models/sentLog.js";
 import { UsageLog } from "../models/usage.js";
 import { Notices } from "../notices.js";
-import { updateSettings } from "../settings/settings.js";
+import { getSettings, updateSettings } from "../settings/settings.js";
 import { lockJob } from "./jobLock.js";
 import { hasSteps, Pipelines, type PipelineView } from "./pipeline.js";
 import { SchedulerEngine } from "./scheduler.js";
@@ -371,5 +371,125 @@ describe("a restore", () => {
     expect(await engine.listRuns()).toMatchObject([{ status: "stopped", summary: expect.stringContaining("when the backup was made") }]);
     expect((await new Notices(db, hub).list()).notices).toEqual([]);
     expect(readdirSync(folder)).toHaveLength(1);
+  });
+
+  /** Backs up, changes the workspace, restores, and says which steps are off by that. */
+  async function restoreAfter(change: () => void): Promise<string[]> {
+    const folder = join(dir, "backups");
+    mkdirSync(folder, { recursive: true });
+    const { name } = await createBackup(db, folder);
+    change();
+    await prepareRestore(db, folder, name);
+    db.close();
+    const done = await applyRestore(workspace);
+    await open();
+    expect(done).toMatchObject({ done: true });
+    return done!.stepsOff ?? [];
+  }
+  const models = (patch: object) => { updateSettings(db, { models: patch }); };
+  const raw = (key: string, value: string) => db.sqlite.prepare("INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES (?, ?, '')").run(key, value);
+  const auto = () => mine({ modelId: "auto" });
+  const allows = { providerPriority: ["claude", "solum-local"], taskOverrides: { chat: "", coding: "", analysis: "", quick_lookup: "", local_private: "" } };
+
+  it.each<[string, { then?: object; steps?: () => unknown[]; change?: () => void; stays: boolean }]>([
+    ["nothing changed", { stays: true }],
+    ["the list only has another order now", { then: { providerPriority: ["claude", "grok"] }, change: () => models({ providerPriority: ["grok", "claude"] }), stays: true }],
+    ["the list has more now", { change: () => models({ providerPriority: ["claude", "codex"] }), stays: true }],
+    ["Claude was taken off the list", { change: () => models({ providerPriority: ["solum-local"] }), stays: false }],
+    ["Claude was the choice for short questions", { then: { providerPriority: ["solum-local"], taskOverrides: { quick_lookup: "claude" } }, change: () => models({ taskOverrides: { quick_lookup: "" } }), stays: false }],
+    ["Claude was the choice for another kind of message", { then: { taskOverrides: { coding: "claude" } }, change: () => models({ taskOverrides: { coding: "" } }), stays: true }],
+    ["the prompt was to stay on this computer since", { change: () => save(view().steps.map((item) => ({ ...item, prompt: { ...item.prompt!, onDevice: true } }))), stays: false }],
+    ["the step was switched off since", { change: () => save(view().steps.map((item) => ({ ...item, enabled: false }))), stays: false }],
+    ["the budget was made smaller", { then: { monthlyBudgetUsd: 20 }, change: () => models({ monthlyBudgetUsd: 5 }), stays: false }],
+    ["a budget was set", { change: () => models({ monthlyBudgetUsd: 5 }), stays: false }],
+    ["the budget was made bigger", { then: { monthlyBudgetUsd: 5 }, change: () => models({ monthlyBudgetUsd: 20 }), stays: true }],
+    ["Claude got a limit", { change: () => models({ tokenLimits: { claude: 1 } }), stays: false }],
+    ["another model got a limit", { change: () => models({ tokenLimits: { codex: 1 } }), stays: true }],
+    ["the list of now cannot be read", { change: () => raw("models.providerPriority", '"claude"'), stays: false }],
+    ["the choices of now are no JSON", { change: () => raw("models.taskOverrides", "{"), stays: false }],
+    ["the budget of now cannot be read", { change: () => raw("models.monthlyBudgetUsd", "-1"), stays: false }],
+    ["the steps of now cannot be read", { change: () => db.sqlite.exec("UPDATE scheduler_pipelines SET steps = '{'"), stays: false }],
+    ["a model picked by name is not in the list any more", { steps: () => [mine()], change: () => models({ providerPriority: ["solum-local"] }), stays: true }],
+    ["another model was picked by name since", { steps: () => [mine()], change: () => save(view().steps.map((item) => ({ ...item, prompt: { ...item.prompt!, modelId: "codex" } }))), stays: false }],
+    ["a budget was set for a model picked by name", { steps: () => [mine()], change: () => models({ monthlyBudgetUsd: 5 }), stays: false }],
+  ])("asks Claude only as far as this workspace allowed just before: %s", async (_, { then, steps = () => [auto()], change = () => {}, stays }) => {
+    installClaude();
+    models({ ...allows, ...then });
+    save(steps());
+    expect(await restoreAfter(change)).toEqual(stays ? [] : ["Morning words"]);
+    expect(view().steps).toMatchObject([{ enabled: stays, prompt: { prompt: "Write me one kind sentence." } }]);
+    const ran = await run();
+    expect(asked()).toHaveLength(stays ? 1 : 0);
+    expect(states(ran.id)).toEqual([["prompt", stays ? "ok" : "off"]]);
+    // A new yes is all that it needs.
+    if (stays) return;
+    models({ monthlyBudgetUsd: 0, tokenLimits: { claude: 0 }, providerPriority: ["claude"] });
+    save(view().steps.map((item) => ({ ...item, enabled: true })));
+    await run();
+    expect(asked()).toHaveLength(1);
+  });
+
+  it("counts a setting of the backup that cannot be read as more, because its default names every model", async () => {
+    installClaude(); models(allows); save([auto()]);
+    raw("models.providerPriority", "[1]");
+    expect(await restoreAfter(() => models({ providerPriority: ["claude", "codex", "grok", "agy", "cursor-agent", "ollama"] }))).toEqual(["Morning words"]);
+    await run();
+    expect(asked()).toEqual([]);
+  });
+
+  it("keeps a prompt for this computer on when only models elsewhere came back", async () => {
+    models({ providerPriority: ["claude", "ollama/small"] }); save([mine({ modelId: "auto", onDevice: true }), mine({ name: "Anywhere", modelId: "auto" })]);
+    expect(await restoreAfter(() => models({ providerPriority: ["ollama"] }))).toEqual(["Anywhere"]);
+    expect(await restoreAfter(() => models({ providerPriority: ["claude"] }))).toEqual(["Morning words"]);
+  });
+
+  it("leaves a step off that would remove what this workspace keeps, and keeps as many backups as now", async () => {
+    const old = () => db.createRecord({ id: "old", type: "capture", title: "old", provenance: "ocr", startAt: "2001-01-01T00:00:00Z" });
+    const days = (dataRetentionDays: number, soundRetentionDays: number, trashRetentionDays: number, backupsKept = 7) => updateSettings(db, { advanced: { dataRetentionDays, soundRetentionDays, trashRetentionDays, backupsKept } });
+    old(); days(30, 30, 30, 1);
+    expect(await restoreAfter(() => days(0, 30, 90, 50))).toEqual(["Remove old captures", "Empty the old trash"]);
+    expect(getSettings(db).advanced).toMatchObject({ dataRetentionDays: 30, backupsKept: 50 });
+    await run();
+    expect(db.getRecord("old")).not.toBeNull();
+    // A shorter time of now is no reason.
+    engine.resetPipeline(NIGHTLY, view().version);
+    expect(await restoreAfter(() => days(10, 10, 10))).toEqual([]);
+    expect(view().isDefault).toBe(true);
+  });
+
+  it("goes by each step alone, and takes no change that was made for the steps from before", async () => {
+    installClaude(); models(allows);
+    const { steps: [kept] } = save([auto()]);
+    // Nothing but a backup that somebody has changed has one step twice, or one under the id of another.
+    const odd = [kept, kept, { ...kept!, id: "old_trash", kind: "backup", prompt: undefined }, { id: "toString", kind: "toString", enabled: true, onFailure: "stop" }];
+    db.sqlite.prepare("UPDATE scheduler_pipelines SET steps = ?").run(JSON.stringify(odd));
+    let seen = 0;
+    const off = await restoreAfter(() => {
+      db.sqlite.prepare("UPDATE scheduler_pipelines SET steps = ?").run(JSON.stringify([kept, step("old_trash", { id: "old_trash" })]));
+      while (view().version < 9) save(view().steps);
+      seen = view().version;
+    });
+    expect(off).toEqual(["Morning words", "Workspace Backup", "toString"]);
+    expect(db.sqlite.prepare("SELECT steps FROM scheduler_pipelines").get()!.steps).toMatch(/^\[\{[^[]*"enabled":true.*"enabled":false.*"enabled":false.*"enabled":false/);
+    expect(view().version).toBeGreaterThan(seen);
+    expect(() => save([auto()], seen)).toThrow(/^Stale/);
+  });
+
+  it("starts with steps of a backup that cannot be read, runs none of them, and waits for a run in progress", async () => {
+    installClaude(); models(allows); save([auto()]);
+    const folder = join(dir, "backups");
+    mkdirSync(folder);
+    const { name } = await createBackup(db, folder);
+    models({ providerPriority: ["claude"] }); writeFileSync(join(bin, "hold"), "");
+    const running = run();
+    await vi.waitFor(() => expect(asked()).toHaveLength(1));
+    await prepareRestore(db, folder, name);
+    expect(await applyRestore(workspace)).toMatchObject({ done: false, problem: expect.stringContaining("Another program is using this workspace") });
+    rmSync(join(bin, "hold"));
+    expect((await running).status).toBe("ok");
+    db.sqlite.exec("UPDATE scheduler_pipelines SET steps = '[null]'");
+    expect(await restoreAfter(() => {})).toEqual([]);
+    await expect(run()).rejects.toThrow();
+    expect(asked()).toHaveLength(1);
   });
 });

@@ -114,3 +114,26 @@ it.each([["is killed", "SIGKILL", "interrupted"], ["is asked to end", "SIGTERM",
   expect((await call("GET", "/api/notices")).data.notices).toMatchObject([{ kind: "job_failed", id: `run:${runs[0].id}` }]);
   expect(asked()).toHaveLength(1);
 }, 40_000);
+
+it("asks nobody after a restore whom the user had taken off the list by then, and refuses an editor from before it", async () => {
+  const folder = join(dir, "backups"), models = (providerPriority: string[]) => call("PATCH", "/api/settings", { models: { providerPriority } });
+  mkdirSync(folder);
+  await call("PATCH", "/api/settings", { advanced: { backupDir: folder } });
+  await models(["claude", "solum-local"]);
+  const mine = step("prompt", { prompt: { name: "Words", prompt: "One kind sentence.", modelId: "auto" } });
+  await save(mine);
+  expect((await call("POST", "/api/backups", {})).status).toBe(200);
+  await models(["solum-local"]);
+  const { data: { workspaceKey } } = await call("GET", "/api/bootstrap"), { pipeline } = (await call("GET", `${NIGHTLY}/pipeline`)).data;
+  const { data: { workspace, backups: [{ name, digest }] } } = await call("GET", "/api/backups");
+  expect((await call("POST", "/api/backups/restore", { name, digest, workspace, folder, confirm: true })).status).toBe(200);
+  await end("SIGTERM"); await start();
+
+  expect((await call("GET", "/api/backups")).data.restore).toMatchObject({ done: true, stepsOff: ["Words"] });
+  expect((await call("GET", "/api/bootstrap")).data.settings.models.providerPriority).toEqual(["claude", "solum-local"]);
+  const body = JSON.stringify({ version: pipeline.version, steps: pipeline.steps }), put = (headers: Record<string, string>) => fetch(`${url}${NIGHTLY}/pipeline`, { method: "PUT", body, headers: { "Content-Type": "application/json", ...headers } });
+  // The app says which workspace it shows. A script need not, and is stopped by the version.
+  expect([(await put({ "X-Solum-Workspace": workspaceKey })).status, (await put({})).status]).toEqual([409, 409]);
+  expect((await call("POST", `${NIGHTLY}/run`)).data.run).toMatchObject({ status: "ok", steps: 1 });
+  expect(asked()).toEqual([]);
+}, 40_000);

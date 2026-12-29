@@ -76,7 +76,7 @@ it('restores only after it has said what that does, and can take it back',async(
   expect(screen.getByText(/did not have them: notes/)).toBeTruthy()
   expect(screen.getByText(/did not have them connected: \/elsewhere/)).toBeTruthy()
   expect(screen.getByText(/as they were before the restore: backup/)).toBeTruthy()
-  expect(screen.getByText(/did not have the same ones on: Remove old captures, My words\./)).toBeTruthy()
+  expect(screen.getByText(/did not have the same ones on, or they could do more now than its settings allowed: Remove old captures, My words\./)).toBeTruthy()
 })
 
 it('says what is wrong with a backup in the language of the app',async()=>{

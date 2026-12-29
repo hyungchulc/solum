@@ -2084,7 +2084,7 @@ export const en = {
   "Go back to the default": "Go back to the default",
   "Steps of the run from {date}": "Steps of the run from {date}",
   "Steps": "Steps",
-  "These steps of jobs are off, because this workspace did not have the same ones on: {names}. Look at them in the Scheduler before you turn them on.": "These steps of jobs are off, because this workspace did not have the same ones on: {names}. Look at them in the Scheduler before you turn them on.",
+  "These steps of jobs are off, because this workspace did not have the same ones on, or they could do more now than its settings allowed: {names}. Look at them in the Scheduler before you turn them on.": "These steps of jobs are off, because this workspace did not have the same ones on, or they could do more now than its settings allowed: {names}. Look at them in the Scheduler before you turn them on.",
   "Your prompt in a scheduled run": "Your prompt in a scheduled run",
   "View as table": "View as table",
 } as const

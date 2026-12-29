@@ -11,7 +11,7 @@ import {
 import { RECORDINGS_FOLDER } from "../meetings/recordings.js";
 import { GENERATION_KEY } from "../db/workspaceKey.js";
 import { FOREST_AGENT_KEY } from "../memory/forestAgent.js";
-import { pipelinesIn, restoredPipelines } from "../scheduler/pipeline.js";
+import { NO_PIPELINES, pipelinesIn, restoredPipelines } from "../scheduler/pipeline.js";
 
 /** Everything of a workspace that a backup replaces. Passwords of messengers and Solum's locks stay as they are. */
 const ITEMS = [DATABASE, `${DATABASE}-wal`, `${DATABASE}-shm`, "uploads", RECORDINGS_FOLDER, ...MEMORY_FOLDERS];
@@ -34,7 +34,7 @@ interface RestoreState {
   foldersLeftOut?: string[];
   /** The ids of jobs that the backup had on and this workspace had off. They are off. */
   jobsOff?: string[];
-  /** The same for the steps of a job, by the user's name for them or Solum's. */
+  /** The same for the steps of a job, also when its settings let one reach further than those of this workspace did. By the user's name for them or Solum's. */
   stepsOff?: string[];
   finishedAt?: string;
 }
@@ -49,7 +49,7 @@ export interface SeenBackup {
   digest: string;
 }
 
-const ACTIVE_MEMORY_KEY = "memory.activeSystem", BACKUP_DIR_KEY = "advanced.backupDir";
+const ACTIVE_MEMORY_KEY = "memory.activeSystem", BACKUP_KEYS = ["advanced.backupDir", "advanced.backupsKept"];
 const home = (workspaceDir: string) => join(workspaceDir, "restore");
 const stateFile = (workspaceDir: string) => join(home(workspaceDir), "state.json");
 
@@ -242,8 +242,9 @@ async function exchange(workspaceDir: string): Promise<RestoreStatus | null> {
 /**
  * Makes an old state safe to go on from. A connected chat would answer everything that came in since the backup, so messengers
  * are off until the user turns them on, which starts at the newest message. What reaches beyond the workspace is on only if this
- * workspace already had it on: plugins, which are programs, and memory folders, each from the same place, and jobs with their steps. So a backup
- * from elsewhere starts nothing and opens nothing by itself. The folder for backups stays the one of now.
+ * workspace already had it on: plugins, which are programs, and memory folders, each from the same place, and jobs with their steps, which
+ * may reach no further than before. So a backup from elsewhere starts nothing and opens nothing by itself. The folder for backups stays
+ * the one of now, and so does how many stay in it.
  */
 function prepareDatabase(workspaceDir: string, before: string, state: RestoreState): void {
   const setting = (sqlite: DatabaseSync, key: string) => {
@@ -252,11 +253,11 @@ function prepareDatabase(workspaceDir: string, before: string, state: RestoreSta
   };
   const dirs = (sqlite: DatabaseSync, key: string) => (setting(sqlite, key) ?? {}) as Record<string, string>;
   const jobsOn = (sqlite: DatabaseSync) => sqlite.prepare("SELECT id FROM scheduler_jobs WHERE enabled = 1").all().map((row) => row.id as string);
-  const now = { plugins: {} as Record<string, string>, folders: {} as Record<string, string>, jobs: [] as string[], pipelines: {} as ReturnType<typeof pipelinesIn>, backupDir: undefined as unknown };
+  const now = { plugins: {} as Record<string, string>, folders: {} as Record<string, string>, jobs: [] as string[], pipelines: NO_PIPELINES, backups: [] as (string | undefined)[] };
   if (existsSync(before)) {
     const old = new DatabaseSync(before, { readOnly: true });
     try {
-      Object.assign(now, { plugins: dirs(old, PLUGIN_DIRS_KEY), folders: dirs(old, CONNECTED_DIRS_KEY), jobs: jobsOn(old), pipelines: pipelinesIn(old), backupDir: setting(old, BACKUP_DIR_KEY) });
+      Object.assign(now, { plugins: dirs(old, PLUGIN_DIRS_KEY), folders: dirs(old, CONNECTED_DIRS_KEY), jobs: jobsOn(old), pipelines: pipelinesIn(old), backups: BACKUP_KEYS.map((key) => old.prepare("SELECT value FROM settings WHERE key = ?").get(key)?.value) });
     } finally {
       old.close();
     }
@@ -287,16 +288,19 @@ function prepareDatabase(workspaceDir: string, before: string, state: RestoreSta
     if (sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'recordings'").get()) sqlite.prepare("UPDATE recordings SET lease = ?").run(randomUUID());
     for (const id of jobs) sqlite.prepare("UPDATE scheduler_jobs SET enabled = 0 WHERE id = ?").run(id);
     pipelines.write();
-    const set = (key: string, value: unknown) => sqlite.prepare("INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at")
-      .run(key, JSON.stringify(value), new Date().toISOString());
-    if (plugins.out.length) set(PLUGIN_DIRS_KEY, plugins.kept);
-    if (folders.out.length) set(CONNECTED_DIRS_KEY, folders.kept);
-    if (now.backupDir === undefined) sqlite.prepare("DELETE FROM settings WHERE key = ?").run(BACKUP_DIR_KEY);
-    else set(BACKUP_DIR_KEY, now.backupDir);
+    const set = (key: string, value: string) => sqlite.prepare("INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at")
+      .run(key, value, new Date().toISOString());
+    if (plugins.out.length) set(PLUGIN_DIRS_KEY, JSON.stringify(plugins.kept));
+    if (folders.out.length) set(CONNECTED_DIRS_KEY, JSON.stringify(folders.kept));
+    for (const [index, key] of BACKUP_KEYS.entries()) {
+      const value = now.backups[index];
+      if (value === undefined) sqlite.prepare("DELETE FROM settings WHERE key = ?").run(key);
+      else set(key, value);
+    }
     const active = setting(sqlite, ACTIVE_MEMORY_KEY);
     // What an app still shows is of the workspace from before.
-    set(GENERATION_KEY, randomUUID());
-    if (plugins.out.some(([id]) => active === `custom:${id}`)) set(ACTIVE_MEMORY_KEY, "memory-forest");
+    set(GENERATION_KEY, JSON.stringify(randomUUID()));
+    if (plugins.out.some(([id]) => active === `custom:${id}`)) set(ACTIVE_MEMORY_KEY, JSON.stringify("memory-forest"));
     sqlite.exec("COMMIT");
   } finally {
     sqlite.close();

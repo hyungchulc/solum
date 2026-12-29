@@ -1,6 +1,9 @@
 import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import type { OneDb } from "../db/oneDb.js";
+import { classifyTask } from "../models/routing.js";
+import { AUTO_MODEL, LOCAL_MODEL } from "../models/modelRouter.js";
+import { DEFAULT_SOLUM_SETTINGS, settingsIn } from "../settings/settings.js";
 import { told, type RUN_TEXTS, type SolumText } from "../texts.js";
 import type { SchedulerJob, SchedulerRunRecord } from "../types.js";
 import { defaultSteps, readSteps, STEPS, stepWarnings, type PipelineStep, type PromptSettings, type StepKind } from "./steps.js";
@@ -234,26 +237,82 @@ export function runMetrics(steps: readonly { metrics?: SchedulerRunRecord["metri
 
 const has = (sqlite: DatabaseSync, table: string) => !!sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name = ?").get(table);
 
+/** The steps of each job, and the settings that decide how far they reach. Null for steps that cannot be read. */
+export interface PipelinesThen { jobs: Record<string, Pipeline | null>; reach: ReturnType<typeof settingsIn> }
+export const NO_PIPELINES: PipelinesThen = { jobs: {}, reach: { settings: DEFAULT_SOLUM_SETTINGS, unread: [] } };
+
 /** For a database that no engine has open. One from before there were steps did the same as the default. */
-export function pipelinesIn(sqlite: DatabaseSync): Record<string, Pipeline> {
+export function pipelinesIn(sqlite: DatabaseSync): PipelinesThen {
   const stored = has(sqlite, "scheduler_pipelines") ? sqlite.prepare("SELECT version, steps FROM scheduler_pipelines WHERE job_id = ?") : undefined;
-  return Object.fromEntries(sqlite.prepare("SELECT id FROM scheduler_jobs WHERE type = 'nightly_maintenance'").all().map(({ id }) => {
-    const row = stored?.get(id as string);
-    return [id, row ? { version: row.version as number, steps: JSON.parse(row.steps as string) as PipelineStep[] } : { version: 0, steps: defaultSteps() }];
-  }));
+  const read = (row?: Row): Pipeline | null => {
+    if (!row) return { version: 0, steps: defaultSteps() };
+    try {
+      const steps = JSON.parse(row.steps as string) as PipelineStep[];
+      return Array.isArray(steps) && steps.every((step) => typeof step?.kind === "string") ? { version: row.version as number, steps } : null;
+    } catch { return null; }
+  };
+  return {
+    jobs: Object.fromEntries(sqlite.prepare("SELECT id FROM scheduler_jobs WHERE type = 'nightly_maintenance'").all().map(({ id }) => [id, read(stored?.get(id as string))])),
+    reach: settingsIn(sqlite),
+  };
+}
+
+const DAYS = { old_captures: ["dataRetentionDays"], old_sound: ["soundRetentionDays"], old_trash: ["trashRetentionDays", "dataRetentionDays"] } as const;
+
+/**
+ * Whether a step could do more with the settings in `to` than with those in `from`: ask another model, spend more, or delete what
+ * is newer. A setting that cannot be read counts as more, because its default is nobody's choice.
+ */
+function reachesFurther({ kind, prompt }: PipelineStep, from: PipelinesThen["reach"], to: PipelinesThen["reach"]): boolean {
+  const unread = (...keys: string[]) => keys.some((key) => from.unread.includes(key) || to.unread.includes(key));
+  // 0 is no limit, and for a number of days it is never.
+  const above = (now: number, before: number) => before > 0 && (now === 0 || now > before);
+  if (Object.hasOwn(DAYS, kind)) {
+    return DAYS[kind as keyof typeof DAYS].some((field) => {
+      const before = from.settings.advanced[field], now = to.settings.advanced[field];
+      return unread(`advanced.${field}`) || now > 0 && (before === 0 || now < before);
+    });
+  }
+  // No other step asks a model that sends anything.
+  if (STEPS[kind]?.model !== "chosen") return false;
+  if (!prompt) return true;
+  if (!prompt.onDevice && (unread("models.monthlyBudgetUsd") || above(to.settings.models.monthlyBudgetUsd, from.settings.models.monthlyBudgetUsd))) return true;
+  // The user has picked that one model for this step, whatever the list of Auto says.
+  if (prompt.modelId !== AUTO_MODEL) return false;
+  if (unread("models.providerPriority", "models.taskOverrides", "models.tokenLimits")) return true;
+  const ofOllama = (id: string) => id === "ollama" || id.startsWith("ollama/");
+  const asks = ({ settings: { models } }: PipelinesThen["reach"]) => new Set([models.taskOverrides[prompt.onDevice ? "local_private" : classifyTask(prompt.prompt)], ...models.providerPriority]
+    // Solum Local sends nothing. A prompt that stays here can only go to Ollama.
+    .filter((id) => id && id !== LOCAL_MODEL && (!prompt.onDevice || ofOllama(id))));
+  const before = asks(from), now = asks(to);
+  // "ollama" stands for the models on this computer alone, so a model of Ollama by its name can be more than that.
+  if ([...now].some((id) => !before.has(id) && !(prompt.onDevice && before.has("ollama")))) return true;
+  return Object.entries(from.settings.models.tokenLimits).some(([id, limit]) => (now.has(id) || ofOllama(id) && now.has("ollama")) && above(to.settings.models.tokenLimits[id] ?? 0, limit));
 }
 
 /**
- * For a restore. A step is on only when this workspace had the same one on, with the same prompt for the same model. So nothing
- * is sent, deleted or copied because it was so once. `off` has the names of the others, and `write` belongs into the transaction.
+ * For a restore. A step is on only when this workspace had the same one on, with the same prompt for the same model, and when the
+ * settings that come back let it reach no further than those of this workspace did. So nothing is sent, deleted or copied because
+ * it was so once. `off` has the names of the others, and `write` belongs into the transaction.
  */
-export function restoredPipelines(sqlite: DatabaseSync, before: Record<string, Pipeline>): { off: string[]; write(): void } {
-  const off: string[] = [];
-  const all = Object.entries(pipelinesIn(sqlite)).map(([id, { version, steps }]) => [id, version + 1, JSON.stringify(steps.map((step) => {
-    if (!step.enabled || (before[id]?.steps ?? defaultSteps()).some((other) => other.enabled && other.id === step.id && same(other.prompt, step.prompt))) return step;
-    off.push(step.prompt?.name ?? STEPS[step.kind].title);
-    return { ...step, enabled: false };
-  }))] as const);
+export function restoredPipelines(sqlite: DatabaseSync, before: PipelinesThen): { off: string[]; write(): void } {
+  const off: string[] = [], { jobs, reach } = pipelinesIn(sqlite);
+  const all = Object.entries(jobs).flatMap(([id, pipeline]) => {
+    // It stays as it is, and no run can begin with it.
+    if (!pipeline) return [];
+    const was = before.jobs[id] === undefined ? { version: 0, steps: defaultSteps() } : before.jobs[id];
+    // Each one there lets only one be on.
+    const allowed = (was?.steps ?? []).filter(({ enabled }) => enabled);
+    const steps = pipeline.steps.map((step) => {
+      if (!step.enabled) return step;
+      const found = allowed.findIndex((other) => other.id === step.id && other.kind === step.kind && same(other.prompt, step.prompt));
+      if (found !== -1 && !reachesFurther(allowed.splice(found, 1)[0]!, before.reach, reach)) return step;
+      off.push(step.prompt?.name ?? STEPS[step.kind]?.title ?? step.kind);
+      return { ...step, enabled: false };
+    });
+    // Above both, so that a change that was made for the steps from before is stale.
+    return [[id, Math.max(pipeline.version, was?.version ?? 0) + 1, JSON.stringify(steps)] as const];
+  });
   return { off, write() {
     sqlite.exec(SCHEMA);
     for (const row of all) sqlite.prepare("INSERT OR REPLACE INTO scheduler_pipelines (job_id, version, steps) VALUES (?, ?, ?)").run(...row);

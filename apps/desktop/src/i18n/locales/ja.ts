@@ -2086,7 +2086,7 @@ export const ja = {
   "Go back to the default": "既定に戻す",
   "Steps of the run from {date}": "{date} の実行のステップ",
   "Steps": "ステップ",
-  "These steps of jobs are off, because this workspace did not have the same ones on: {names}. Look at them in the Scheduler before you turn them on.": "このワークスペースで同じものがオンになっていなかったため、ジョブの次のステップはオフにしました: {names}。オンにする前に「スケジューラ」で確認してください。",
+  "These steps of jobs are off, because this workspace did not have the same ones on, or they could do more now than its settings allowed: {names}. Look at them in the Scheduler before you turn them on.": "このワークスペースで同じものがオンになっていなかったか、このワークスペースの設定が許していた範囲を超えてしまうため、ジョブの次のステップはオフにしました: {names}。オンにする前に「スケジューラ」で確認してください。",
   "Your prompt in a scheduled run": "定期実行のあなたのプロンプト",
   "View as table": "表で見る",
 } satisfies Record<MessageKey, string>

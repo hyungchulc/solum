@@ -2086,7 +2086,7 @@ export const ko = {
   "Go back to the default": "기본값으로 되돌리기",
   "Steps of the run from {date}": "{date} 실행의 단계",
   "Steps": "단계",
-  "These steps of jobs are off, because this workspace did not have the same ones on: {names}. Look at them in the Scheduler before you turn them on.": "이 작업 공간에서 똑같이 켜져 있지 않던 작업 단계는 꺼 두었습니다: {names}. 스케줄러에서 확인한 다음 켜십시오.",
+  "These steps of jobs are off, because this workspace did not have the same ones on, or they could do more now than its settings allowed: {names}. Look at them in the Scheduler before you turn them on.": "이 작업 공간에서 똑같이 켜져 있지 않았거나, 이제 이 작업 공간의 설정이 허용하던 것보다 많은 일을 할 수 있는 작업 단계는 꺼 두었습니다: {names}. 스케줄러에서 확인한 다음 켜십시오.",
   "Your prompt in a scheduled run": "예약 실행의 내 프롬프트",
   "View as table": "표로 보기",
 } satisfies Record<MessageKey, string>
