@@ -3587,6 +3587,11 @@ export const ja = {
   "Devices that you have paired can come in on a port of their own. There is only what they are allowed.": "ペアリングしたデバイスは、専用のポートから接続できます。そこには許可した機能しかありません。",
   "No device is let in now. This one gets in again when you let devices in.": "今はデバイスの接続がオフです。接続を許可すると、このデバイスもまた接続できます。",
   "A paired device": "ペアリング済みのデバイス",
+  "This page is not saved as UTF-8 text, and a change by Solum would destroy what is in it. Nothing was changed. Save it as UTF-8 in another editor first: {path}": "このページは UTF-8 のテキストとして保存されていないため、Solum が変更すると内容が壊れます。何も変更していません。先に別のエディターで UTF-8 として保存してください: {path}",
+  "Solum began a new list of proposals for {memory}": "{memory} の提案の一覧を新しく作りました",
+  "The old one was damaged, such as by a power cut. Your pages are as they were. What waited for your approval there is not in the new list. The damaged file is still here: {file}": "前の一覧は、停電などで壊れていました。ページはそのままです。承認を待っていた提案は、新しい一覧にはありません。壊れたファイルはここに残っています: {file}",
+  "This page or folder of the memory cannot be read: {path}": "メモリのこのページまたはフォルダーを読み込めません: {path}",
+  "These cannot be read at the moment, so they are missing here and in the search: {paths}": "次の項目は現在読み込めないため、ここにも検索にも表示されません: {paths}",
   "Unfinished backups that Solum does not know are hidden in this folder: {names}. One without encryption holds everything readable. Delete them yourself when no other computer is making a backup here.": "このフォルダに、Solum が把握していない未完成のバックアップが隠れています: {names}。暗号化されていないものは、すべての内容がそのまま読めます。別のコンピュータがここにバックアップしていないときに、ご自身で削除してください。",
   "Solum was stopped while this backup was made, so it was thrown away.": "このバックアップの作成中に Solum が終了したため、破棄しました。",
 } satisfies Record<MessageKey, string>

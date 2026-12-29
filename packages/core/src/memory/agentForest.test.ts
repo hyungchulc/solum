@@ -180,6 +180,18 @@ describe("connecting an Agent Memory Forest", () => {
     expect(await hub.search("kiln")).toMatchObject([{ line: 6, excerpt: "The kiln is electric." }]);
   });
 
+  it("finds the line with a Korean word, whichever way the page and the question keep its letters", async () => {
+    await connect();
+    const text = "## 가마\n\n전기로 바꿨다.\n유약은 그대로다.\n", path = "03 mtm/가마.md";
+    for (const [kept, asked] of [["NFD", "NFC"], ["NFC", "NFD"]] as const) {
+      run.mockResolvedValue({ results: [{ path: path.normalize(kept), sections: [{ lines: [4, 8], text: text.normalize(kept) }] }] });
+      expect(await hub.search("유약".normalize(asked)), kept).toMatchObject([{ line: 7, excerpt: "유약은 그대로다.".normalize(kept) }]);
+      expect(run.mock.lastCall![0]).toContain("유약");
+      run.mockResolvedValue({ results: [{ path: path.normalize(kept), sections: [{ text: "- 2042-05-14 유약".normalize(kept), why: [] }] }] });
+      expect(await hub.timeline({ subject: "가마".normalize(asked) }), kept).toHaveLength(1);
+    }
+  });
+
   it("reads a page and a range of its lines", async () => {
     await connect();
     const path = "04 stm/studio/kiln/settings.md";

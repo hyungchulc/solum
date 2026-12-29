@@ -18,7 +18,7 @@ import {
   AppPluginError, AppPlugins, isSafeMode, PLUGIN_PERMISSIONS, StaleAppPluginError,
   textOf, updateSettings, UsageLog, validateSettingsPatch, VectorIndex, withText, type AnswerMessage, type AttachmentMeta, type QueueCheck, type ChatRequest, type EarlierMessage, type ExclusionRules, type Language, type SentFilter,
   type ExecutionGateRequest,
-  type McpGrants, type MemorySystemKind, type PlaceList, type ModelProviderInfo, type ProtectedActionType, type ReportPart, type SettingsPatch, type SolumSettings, type SolumText,
+  type McpGrants, type MemoryAdapterStatus, type MemorySystemKind, type PlaceList, type ModelProviderInfo, type ProtectedActionType, type ReportPart, type SettingsPatch, type SolumSettings, type SolumText,
   type UpdateRecordInput,
 } from "@solum/core";
 import { handleMcpRequest, mcpHttpStatus, mcpParseError } from "./mcp.js";
@@ -514,12 +514,15 @@ async function readMemories({ db, memoryHub, vectors }: SolumContext) {
   const statuses = await Promise.all(memoryHub.kinds.map(async (kind) => {
     // Both before the first wait, so that the id is of the connection that gives the status.
     const memory = memoryHub.getAdapter(kind), instance = memoryHub.instance(kind);
-    const status = { ...await memory.status(), instance };
+    // One that fails says so in its status. The user still needs the rest of the app, also to switch to another one.
+    const status = { ...await memory.status().catch((error: Error): MemoryAdapterStatus => {
+      console.error(error);
+      return { kind, rootDir: memory.rootDir, fileCount: 0, pendingProposals: 0, currentRevision: "", problem: error.message };
+    }), instance };
     return isPluginKind(kind) ? { ...status, pluginDir: storedPlugins(db)[kind.slice("custom:".length)] } : status;
   }));
-  // A failing plugin says so in its status. The user still needs the rest of the app to switch away from it.
   const proposals = await memoryHub.listProposals().then((all) => all.filter(({ status }) => status === "pending")).catch((error) => {
-    if (isPluginKind(memoryHub.activeKind)) return [];
+    if (statuses.some(({ kind, problem }) => kind === active && problem)) return [];
     throw error;
   });
   return { vectors: vectors.status(), active, statuses, proposals };

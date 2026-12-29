@@ -3585,6 +3585,11 @@ export const en = {
   "Devices that you have paired can come in on a port of their own. There is only what they are allowed.": "Devices that you have paired can come in on a port of their own. There is only what they are allowed.",
   "No device is let in now. This one gets in again when you let devices in.": "No device is let in now. This one gets in again when you let devices in.",
   "A paired device": "A paired device",
+  "This page is not saved as UTF-8 text, and a change by Solum would destroy what is in it. Nothing was changed. Save it as UTF-8 in another editor first: {path}": "This page is not saved as UTF-8 text, and a change by Solum would destroy what is in it. Nothing was changed. Save it as UTF-8 in another editor first: {path}",
+  "Solum began a new list of proposals for {memory}": "Solum began a new list of proposals for {memory}",
+  "The old one was damaged, such as by a power cut. Your pages are as they were. What waited for your approval there is not in the new list. The damaged file is still here: {file}": "The old one was damaged, such as by a power cut. Your pages are as they were. What waited for your approval there is not in the new list. The damaged file is still here: {file}",
+  "This page or folder of the memory cannot be read: {path}": "This page or folder of the memory cannot be read: {path}",
+  "These cannot be read at the moment, so they are missing here and in the search: {paths}": "These cannot be read at the moment, so they are missing here and in the search: {paths}",
   "Unfinished backups that Solum does not know are hidden in this folder: {names}. One without encryption holds everything readable. Delete them yourself when no other computer is making a backup here.": "Unfinished backups that Solum does not know are hidden in this folder: {names}. One without encryption holds everything readable. Delete them yourself when no other computer is making a backup here.",
   "Solum was stopped while this backup was made, so it was thrown away.": "Solum was stopped while this backup was made, so it was thrown away.",
 } as const

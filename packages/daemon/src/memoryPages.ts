@@ -36,7 +36,7 @@ export async function listPages(hub: MemoryHub, instance: string) {
   return {
     instance, readOnly: !!readOnly, listed: !!pages,
     pages: (pages ?? []).map(({ path, title, layer, updatedAt }) => ({ path, title, layer, updatedAt })).sort((a, b) => a.path.localeCompare(b.path)),
-    dailyNotes: dailyNotes(pages ?? []), dailyFolder: dailyFolder(memory.kind, pages ?? []),
+    unreadable: pages && memory.unreadable?.() || [], dailyNotes: dailyNotes(pages ?? []), dailyFolder: dailyFolder(memory.kind, pages ?? []),
   };
 }
 
