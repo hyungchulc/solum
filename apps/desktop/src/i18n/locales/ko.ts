@@ -380,7 +380,7 @@ export const ko = {
   "Type / at the start of a line for headings, lists, tables and links to records.": "줄 맨 앞에 /를 입력하면 제목, 목록, 표, 기록 링크를 넣을 수 있습니다.",
   "This record is not in One DB.": "이 기록은 One DB에 없습니다.",
   "Show as it looks": "보기",
-  "Edit notes": "노트 편집",
+  "Edit notes": "메모 편집",
   "Properties": "속성 목록",
   "Properties: {count}": "속성: {count}개",
   "Name of a new property": "새 속성 이름",
