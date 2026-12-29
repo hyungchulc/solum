@@ -18,6 +18,8 @@ struct Presentation {
     pending: AtomicU64,
     closing: AtomicU64,
     notified: AtomicU64,
+    mode: AtomicU64,
+    switch_to: AtomicU64,
 }
 impl Presentation {
     const fn new() -> Self {
@@ -27,9 +29,16 @@ impl Presentation {
             pending: AtomicU64::new(0),
             closing: AtomicU64::new(0),
             notified: AtomicU64::new(0),
+            mode: AtomicU64::new(0),
+            switch_to: AtomicU64::new(0),
         }
     }
     fn begin(&self) -> u64 {
+        self.begin_mode(Mode::Timeline)
+    }
+    fn begin_mode(&self, mode: Mode) -> u64 {
+        self.mode.store(mode as u64, Ordering::Release);
+        self.switch_to.store(0, Ordering::Release);
         let generation = self.next.fetch_add(1, Ordering::AcqRel) + 1;
         self.current.store(generation, Ordering::Release);
         self.pending.store(generation, Ordering::Release);
@@ -78,12 +87,37 @@ impl Presentation {
     fn notify_once(&self, g: u64, ticket: u64) -> bool {
         self.closing(g, ticket) && self.notified.swap(ticket, Ordering::AcqRel) != ticket
     }
+    fn mode(&self) -> Mode {
+        if self.mode.load(Ordering::Acquire) == Mode::QuickAsk as u64 {
+            Mode::QuickAsk
+        } else {
+            Mode::Timeline
+        }
+    }
+    fn switch(&self, mode: Mode) {
+        self.switch_to.store(mode as u64, Ordering::Release);
+    }
+    fn take_switch(&self) -> Option<Mode> {
+        match self.switch_to.swap(0, Ordering::AcqRel) {
+            1 => Some(Mode::Timeline),
+            2 => Some(Mode::QuickAsk),
+            _ => None,
+        }
+    }
     fn invalidate(&self) {
+        self.next.fetch_add(1, Ordering::AcqRel);
+        self.switch_to.store(0, Ordering::Release);
         self.current.store(0, Ordering::Release);
         self.pending.store(0, Ordering::Release);
         self.closing.store(0, Ordering::Release);
         self.notified.store(0, Ordering::Release);
     }
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u64)]
+enum Mode {
+    Timeline = 1,
+    QuickAsk = 2,
 }
 static PRESENTATION: Presentation = Presentation::new();
 fn generation(window: &WebviewWindow) -> Option<u64> {
@@ -98,6 +132,15 @@ fn generation(window: &WebviewWindow) -> Option<u64> {
 }
 pub fn owns(window: &WebviewWindow) -> bool {
     window.label() == LABEL && generation(window).is_some_and(|g| PRESENTATION.owns(g))
+}
+pub fn quick_ask_generation(window: &WebviewWindow) -> Option<u64> {
+    let g = generation(window)?;
+    (owns(window)
+        && PRESENTATION.mode() == Mode::QuickAsk
+        && !PRESENTATION.preparing(g)
+        && !closing(window)
+        && window.is_visible().unwrap_or(false))
+    .then_some(g)
 }
 pub fn preparing(window: &WebviewWindow) -> bool {
     window.label() == LABEL && generation(window).is_some_and(|g| PRESENTATION.preparing(g))
@@ -273,14 +316,25 @@ pub async fn expand_timeline_home(
     rx.recv().map_err(|_| "Timeline unavailable")?
 }
 pub fn show(app: &tauri::AppHandle) -> Result<(), String> {
+    show_mode(app, Mode::Timeline)
+}
+fn show_mode(app: &tauri::AppHandle, mode: Mode) -> Result<(), String> {
     if !crate::managed_daemon::timeline_ready(app) {
         return Err("Timeline unavailable".into());
     }
     if let Some(existing) = app.get_webview_window(LABEL) {
+        if PRESENTATION.mode() != mode {
+            if preparing(&existing) {
+                return replace_mode(app, mode);
+            }
+            PRESENTATION.switch(mode);
+            return request_close(app, false);
+        }
         if preparing(&existing) {
             return Ok(());
         }
         if generation(&existing).is_some_and(|g| PRESENTATION.resume(g)) {
+            let _ = PRESENTATION.take_switch();
             remember_previous();
             existing.show().map_err(|_| "Timeline unavailable")?;
         }
@@ -294,16 +348,21 @@ pub fn show(app: &tauri::AppHandle) -> Result<(), String> {
         .map_err(|_| "Timeline unavailable")?
         .or_else(|| app.primary_monitor().ok().flatten())
         .ok_or("Timeline unavailable")?;
-    let insets = safe_insets(
-        *monitor.position(),
-        *monitor.size(),
-        monitor.work_area().position,
-        monitor.work_area().size,
-        monitor.scale_factor(),
-    );
-    let opening = PRESENTATION.begin();
+    let insets = if mode == Mode::QuickAsk {
+        [0; 4]
+    } else {
+        safe_insets(
+            *monitor.position(),
+            *monitor.size(),
+            monitor.work_area().position,
+            monitor.work_area().size,
+            monitor.scale_factor(),
+        )
+    };
+    let opening = PRESENTATION.begin_mode(mode);
     let path = format!(
-        "index.html?timeline=window&top={}&right={}&bottom={}&left={}&global={}&generation={}",
+        "index.html?timeline=window&quickAsk={}&top={}&right={}&bottom={}&left={}&global={}&generation={}",
+        u8::from(mode==Mode::QuickAsk),
         insets[0],
         insets[1],
         insets[2],
@@ -323,7 +382,11 @@ pub fn show(app: &tauri::AppHandle) -> Result<(), String> {
     FOCUSED.with(|v| v.set(false));
     let result = (|| -> Result<(), String> {
         let window = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App(path.into()))
-            .title("Solum Timeline")
+            .title(if mode == Mode::QuickAsk {
+                "Solum Quick Ask"
+            } else {
+                "Solum Timeline"
+            })
             .decorations(false)
             .resizable(false)
             .always_on_top(true)
@@ -337,12 +400,19 @@ pub fn show(app: &tauri::AppHandle) -> Result<(), String> {
             .map_err(|_| "Timeline unavailable")?;
         let ready = (|| {
             overlay_spaces(&window)?;
+            let (position, size) = if mode == Mode::QuickAsk {
+                compact_geometry(
+                    monitor.work_area().position,
+                    monitor.work_area().size,
+                    monitor.scale_factor(),
+                )
+            } else {
+                (*monitor.position(), *monitor.size())
+            };
             window
-                .set_position(*monitor.position())
+                .set_position(position)
                 .map_err(|_| "Timeline unavailable")?;
-            window
-                .set_size(*monitor.size())
-                .map_err(|_| "Timeline unavailable")?;
+            window.set_size(size).map_err(|_| "Timeline unavailable")?;
             Ok::<(), String>(())
         })();
         if ready.is_err() {
@@ -368,6 +438,7 @@ pub fn show(app: &tauri::AppHandle) -> Result<(), String> {
     result
 }
 pub fn hide(app: &tauri::AppHandle, restore: bool) -> Result<(), String> {
+    crate::quick_ask_apps::clear();
     PRESENTATION.invalidate();
     FOCUSED.with(|v| v.set(false));
     crate::managed_daemon::cancel_timeline(app);
@@ -406,6 +477,7 @@ fn request_close(app: &tauri::AppHandle, restore: bool) -> Result<(), String> {
         return Ok(());
     }
     let ticket = PRESENTATION.start_close(g).ok_or("Timeline unavailable")?;
+    crate::quick_ask_apps::clear();
     FOCUSED.with(|v| v.set(false));
     if window.hide().is_err() {
         let _ = hide(app, restore);
@@ -451,7 +523,12 @@ pub async fn finish_timeline_close(
         }
         let result = if flushed {
             let _ = handle.emit_to("main", "solum:timeline-draft-synced", ());
-            hide(&handle, false)
+            let next = PRESENTATION.take_switch();
+            if let Some(mode) = next {
+                replace_mode(&handle, mode)
+            } else {
+                hide(&handle, false)
+            }
         } else {
             notify_unsynced(&handle, g, ticket);
             Ok(())
@@ -461,15 +538,66 @@ pub async fn finish_timeline_close(
     .map_err(|_| "Timeline unavailable")?;
     rx.recv().map_err(|_| "Timeline unavailable")?
 }
+// Tauri can retain a destroying window until its event loop removes the label.
+// Wait only for that old label, never reopen after a newer presentation/close.
+fn replace_mode(app: &tauri::AppHandle, mode: Mode) -> Result<(), String> {
+    hide(app, false)?;
+    if app.get_webview_window(LABEL).is_none() {
+        return show_mode(app, mode);
+    }
+    let fence = PRESENTATION.next.load(Ordering::Acquire);
+    let handle = app.clone();
+    tauri::async_runtime::spawn(async move {
+        for _ in 0..20 {
+            tokio::time::sleep(Duration::from_millis(25)).await;
+            if PRESENTATION.next.load(Ordering::Acquire) != fence {
+                return;
+            }
+            let target = handle.clone();
+            let (tx, rx) = std::sync::mpsc::channel();
+            if handle
+                .run_on_main_thread(move || {
+                    let done = if PRESENTATION.next.load(Ordering::Acquire) != fence {
+                        true
+                    } else if target.get_webview_window(LABEL).is_none() {
+                        let _ = show_mode(&target, mode);
+                        true
+                    } else {
+                        false
+                    };
+                    let _ = tx.send(done);
+                })
+                .is_err()
+            {
+                return;
+            }
+            if rx.recv().unwrap_or(true) {
+                return;
+            }
+        }
+    });
+    Ok(())
+}
+pub fn close_after_app_launch(app: &tauri::AppHandle, g: u64) {
+    if PRESENTATION.owns(g) && PRESENTATION.mode() == Mode::QuickAsk {
+        let _ = request_close(app, false);
+    }
+}
 pub fn toggle(app: &tauri::AppHandle) -> Result<(), String> {
+    toggle_mode(app, Mode::Timeline)
+}
+pub fn toggle_quick_ask(app: &tauri::AppHandle) -> Result<(), String> {
+    toggle_mode(app, Mode::QuickAsk)
+}
+fn toggle_mode(app: &tauri::AppHandle, mode: Mode) -> Result<(), String> {
     if let Some(window) = app.get_webview_window(LABEL) {
-        if closing(&window) {
-            show(app)
+        if PRESENTATION.mode() != mode || closing(&window) {
+            show_mode(app, mode)
         } else {
             request_close(app, true)
         }
     } else {
-        show(app)
+        show_mode(app, mode)
     }
 }
 #[tauri::command]
@@ -545,6 +673,46 @@ pub async fn close_timeline_overlay(
     .map_err(|_| "Timeline unavailable")?;
     rx.recv().map_err(|_| "Timeline unavailable")?
 }
+#[tauri::command]
+pub async fn open_quick_ask_overlay(
+    app: tauri::AppHandle,
+    window: WebviewWindow,
+) -> Result<(), String> {
+    if window.label() != "main" || !crate::managed_daemon::trusted_window(&window) {
+        return Err("Quick Ask unavailable".into());
+    }
+    let (tx, rx) = std::sync::mpsc::channel();
+    let handle = app.clone();
+    app.run_on_main_thread(move || {
+        let _ = tx.send(show_mode(&handle, Mode::QuickAsk));
+    })
+    .map_err(|_| "Quick Ask unavailable")?;
+    rx.recv().map_err(|_| "Quick Ask unavailable")?
+}
+
+fn compact_geometry(
+    pos: PhysicalPosition<i32>,
+    area: PhysicalSize<u32>,
+    scale: f64,
+) -> (PhysicalPosition<i32>, PhysicalSize<u32>) {
+    let scale = if scale.is_finite() {
+        scale.max(1.0)
+    } else {
+        1.0
+    };
+    let width = ((680.0 * scale) as u32).min(area.width);
+    let height = ((440.0 * scale) as u32).min(area.height);
+    let x = i64::from(pos.x) + i64::from(area.width.saturating_sub(width)) / 2;
+    let y = i64::from(pos.y) + i64::from(area.height.saturating_sub(height)) / 5;
+    (
+        (
+            x.clamp(i32::MIN as i64, i32::MAX as i64) as i32,
+            y.clamp(i32::MIN as i64, i32::MAX as i64) as i32,
+        )
+            .into(),
+        (width, height).into(),
+    )
+}
 pub fn on_event(window: &tauri::Window, event: &tauri::WindowEvent) {
     if window.label() != LABEL {
         return;
@@ -565,7 +733,10 @@ pub fn on_event(window: &tauri::Window, event: &tauri::WindowEvent) {
                 .get_webview_window(LABEL)
                 .is_some_and(|w| owns(&w))
             {
-                PRESENTATION.invalidate();
+                if PRESENTATION.current.load(Ordering::Acquire) != 0 {
+                    PRESENTATION.invalidate();
+                }
+                crate::quick_ask_apps::clear();
                 crate::managed_daemon::cancel_timeline(window.app_handle());
                 forget_previous(false);
             }
@@ -613,6 +784,29 @@ mod tests {
         assert!(state.notify_once(g, second));
         state.invalidate();
         assert!(!state.closing(g, second));
+    }
+    #[test]
+    fn compact_window_fits_selected_work_area_and_switch_waits_on_ticket() {
+        assert_eq!(
+            compact_geometry((-1920, 48).into(), (1840, 1000).into(), 2.0),
+            ((-1680, 72).into(), (1360, 880).into())
+        );
+        assert_eq!(
+            compact_geometry((0, 0).into(), (320, 280).into(), 1.0),
+            ((0, 0).into(), (320, 280).into())
+        );
+        let state = Presentation::new();
+        let old = state.begin_mode(Mode::Timeline);
+        assert!(state.show(old));
+        state.switch(Mode::QuickAsk);
+        let ticket = state.start_close(old).unwrap();
+        assert!(state.closing(old, ticket));
+        assert_eq!(state.mode(), Mode::Timeline);
+        assert_eq!(state.take_switch(), Some(Mode::QuickAsk));
+        state.invalidate();
+        let new = state.begin_mode(Mode::QuickAsk);
+        assert!(state.preparing(new));
+        assert!(!state.closing(old, ticket));
     }
     #[test]
     fn insets_have_display_local_scaled_coordinates() {

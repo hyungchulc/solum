@@ -18,6 +18,8 @@ mod native_shortcuts;
 mod native_timeline;
 #[cfg(target_os = "macos")]
 mod onboarding_window;
+#[cfg(target_os = "macos")]
+mod quick_ask_apps;
 #[cfg(desktop)]
 mod tray;
 use serde::Serialize;
@@ -175,12 +177,20 @@ pub fn run() {
             native_shortcuts::set_quick_capture_shortcut,
             #[cfg(desktop)]
             native_shortcuts::set_timeline_shortcut,
+            #[cfg(target_os = "macos")]
+            native_shortcuts::set_quick_ask_shortcut,
             #[cfg(desktop)]
             native_shortcuts::open_quick_capture,
             #[cfg(desktop)]
             native_shortcuts::hide_quick_capture,
             #[cfg(target_os = "macos")]
             native_timeline::open_timeline_overlay,
+            #[cfg(target_os = "macos")]
+            native_timeline::open_quick_ask_overlay,
+            #[cfg(target_os = "macos")]
+            quick_ask_apps::quick_ask_apps,
+            #[cfg(target_os = "macos")]
+            quick_ask_apps::launch_quick_ask_app,
             #[cfg(target_os = "macos")]
             native_timeline::close_timeline_overlay,
             #[cfg(target_os = "macos")]
