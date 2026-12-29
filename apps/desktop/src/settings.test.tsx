@@ -129,6 +129,14 @@ describe('Settings window integration',()=>{
     set('Soft limit for grok, in tokens a month','0');await saved();expect(stored.models.tokenLimits).toEqual({codex:200000})
     expect(limits()).toEqual([['Soft limit for Codex, in tokens a month','200000']])
   })
+  it('warns before a limit from 80% on, at another mark, or not at all',async()=>{
+    modal('models')
+    const mark=screen.getByRole('spinbutton',{name:'Warn at (%)'}) as HTMLInputElement, on=screen.getByRole('switch',{name:'Warn me before a limit'})
+    expect([mark.value,on.getAttribute('aria-checked')]).toEqual(['80','true'])
+    fireEvent.change(mark,{target:{value:'101'}});fireEvent.blur(mark);expect(api.updateSettings).not.toHaveBeenCalled()
+    fireEvent.change(mark,{target:{value:'60'}});fireEvent.blur(mark);await saved()
+    fireEvent.click(on);await saved();expect(stored.models).toMatchObject({limitWarnings:false,limitWarningPct:60})
+  })
   it('asks a command about its sign-in only when told to',async()=>{
     const signIn=vi.spyOn(api,'signIn').mockResolvedValue({signedIn:false,note:'Run "codex" in a terminal and sign in there.'})
     modal('models')
@@ -242,6 +250,11 @@ describe('Settings window integration',()=>{
     tab('Usage');const threshold=screen.getByRole('spinbutton',{name:'Budget warning at (%)'});fireEvent.change(threshold,{target:{value:'90'}});fireEvent.blur(threshold);await saved()
     tab('Advanced');const days=screen.getByRole('spinbutton',{name:'Keep captures for (days)'});fireEvent.change(days,{target:{value:'90'}});fireEvent.blur(days);await saved()
     expect(stored).toMatchObject({memory:{activeSystem:'custom:notes',retrievalMode:'keyword'},connections:{repriseCaptureEnabled:true,mcpServerEnabled:false},scheduler:{enabled:false},usage:{quotaWarningThresholdPct:90},advanced:{dataRetentionDays:90}})
+  })
+  it('only tells about a missing connection until the user chooses otherwise',async()=>{
+    modal('models');const choice=screen.getByRole('combobox',{name:'When there is no connection'}) as HTMLSelectElement
+    expect([choice.value,[...choice.options].map(option=>option.text)]).toEqual(['tell',['Use a model on this computer','Wait until there is a connection','Only tell me']])
+    fireEvent.change(choice,{target:{value:'wait'}});await saved();expect(stored.models.whenOffline).toBe('wait')
   })
   it('confirms section and full resets, and cancels without mutating settings',async()=>{
     stored.appearance.theme='dark';stored.general.language='en';modal('appearance')

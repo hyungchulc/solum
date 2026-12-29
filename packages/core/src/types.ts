@@ -445,11 +445,15 @@ export interface SolumSettings {
     routingMode: ModelRoutingMode; defaultProvider: string; openaiAuthMode: OpenAiAuthMode;
     reasoningEffort: ReasoningEffort; providerPriority: string[];
     taskOverrides: Record<TaskCategory, string>; monthlyBudgetUsd: number; autoFallbackOnRateLimit: boolean;
+    /** What becomes of a chat message when the service of its model is not reached: say so, send it later, or ask a model on this computer. */
+    whenOffline: "tell" | "wait" | "local";
     /**
      * Where Auto stops asking a model in a budget period, in tokens in and out by model id. It is Solum's own count of finished
      * requests and no hard cap. A model without one has no limit.
      */
     tokenLimits: Record<string, number>;
+    /** A notice when a program reports that this much of one of its limits is used, once for each window. */
+    limitWarnings: boolean; limitWarningPct: number;
   };
   memory: {
     activeSystem: MemorySystemKind; autoIndexCaptures: boolean;

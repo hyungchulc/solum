@@ -256,11 +256,15 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
           {field('models','reasoningEffort','Reasoning effort',options([['auto','Set by the provider'],['low','Low'],['medium','Medium'],['high','High']]))}
           {field('models','monthlyBudgetUsd','Monthly budget (USD)',undefined,'0 means no budget cap. Only the cost that a provider reports counts.')}
           {field('models','autoFallbackOnRateLimit','Auto-fallback on rate limit')}
+          {field('models','whenOffline','When there is no connection',options([['local','Use a model on this computer'],['wait','Wait until there is a connection'],['tell','Only tell me']]),'For a chat message whose model cannot be reached. Another choice here keeps back the messages that still wait.')}
           <div className="settings-list"><h4>{t('Provider priority')}</h4><p className="muted">{t('Highest priority first.')}</p><ol className="provider-priority">
             {settings.models.providerPriority.map((provider, index, order) => <li key={provider}><span>{index+1}. {providerOptions.find(option=>option.value===provider)?.label ?? data.models.find(model=>model.id===provider)?.name ?? provider}</span>{([-1, 1] as const).map(direction => <button key={direction} type="button" className="icon" disabled={index+direction < 0 || index+direction >= order.length} aria-label={t(direction === -1 ? 'Move {item} up' : 'Move {item} down', {item:provider})} onClick={() => {
               const next = [...order]; [next[index], next[index+direction]] = [next[index+direction], next[index]]; change('models','providerPriority',next)
             }}>{direction === -1 ? <ArrowUp/> : <ArrowDown/>}</button>)}</li>)}
           </ol></div>
+        </Group>
+        <Group title={t('Warnings before a limit')} hint={t('Once for each window, when a program reports with an answer that this much of its limit is used. Codex does not report that.')}>
+          {field('models','limitWarnings','Warn me before a limit')}{field('models','limitWarningPct','Warn at (%)')}
         </Group>
         <Group title={t('Soft limits for Auto')} hint={t('Tokens in and out in a budget period, as Solum counts them. This is not the quota of the provider and no hard cap: only finished requests count, so a large one or several at once can go past it. Auto then passes over the model until the period starts over. A model that you pick yourself is always asked. 0 means no limit.')}>
           {limited.map(({value:model,label}) => <Row key={model} id={`token-limit-${model}`} label={label}><ValueInput id={`token-limit-${model}`} label={t('Soft limit for {model}, in tokens a month',{model:label})} value={settings.models.tokenLimits[model]??0}

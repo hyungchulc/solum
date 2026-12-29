@@ -7,6 +7,9 @@
 /** Why a model was asked: `routing.reason`, and `reason` in the usage log. */
 export const PICK_TEXTS = [
   "Chosen by you.",
+  "Chosen by you. It waited until the service could be reached, as you chose in Settings.",
+  "Solum could not reach the service, so a model on this computer answered, as you chose in Settings.",
+  "Solum could not reach the service, so a model on this computer answered without the web and without your tools, as you chose in Settings.",
   "Your choice for messages that stay on this computer.",
   "Your choice for {task}.",
   "First available in your list for {task}.",
@@ -188,11 +191,36 @@ export const ERROR_TEXTS = [
   "It is not available.",
   "This month's budget of ${limit} is used up.",
   "Your limit for Auto of {limit} tokens a month for it is reached.",
-  "Its limit was used up a moment ago.",
+  "Its {window} limit is used up. It resets on {resetsAt}.",
+  "Its {window} limit is used up.",
+  "Its limit is used up. It resets on {resetsAt}.",
+  "Its limit is used up.",
+  // the windows of a limit, as models/limits.ts puts them in
+  "5-hour",
+  "weekly",
+  "weekly Opus",
+  "weekly Sonnet",
   "This message may only go to a model on this computer. Choose one of those.",
   "No model in your Auto list could answer. {reasons}",
   "Auto has no models to ask. Add some in Settings.",
+  // models/chatQueue.ts, and offline.ts of solumd
+  "The setting for messages without a connection has changed since, or a backup was restored. Solum does not send this by itself.",
+  "This chat went on with another model or only on this computer, so Solum does not send this by itself.",
+  "Another model would get this now than the one that you wrote it for, so Solum does not send it by itself.",
+  "This goes out with words that you exclude, so Solum does not send it by itself.",
+  "Your models or their limits have changed since you wrote this, and it could go to others or cost more now. Solum does not send it by itself.",
+  "{reason} It may have arrived, so Solum does not send it again by itself.",
+  "An earlier message of this chat was not sent, so Solum did not send this one either.",
+  "This was stopped while it was on its way, so it may have arrived. Solum does not send it again by itself.",
+  "A file of this message cannot be read any more, so Solum did not send it.",
+  "This message does not wait any more.",
+  "{reason} It does not wait for a connection, because it has words that you exclude.",
+  "{reason} It does not wait for a connection, because you decide about the calls of your tools while they are made.",
+  "{reason} There is no model on this computer that could answer instead.",
+  "{reason} No model on this computer could answer instead. {reasons}",
+  "An earlier message of this chat still waits for a connection. This one cannot wait behind it, because it may use your tools or has words that you exclude. Take the earlier one back first.",
   // models/providers.ts
+  "Solum could not reach the service of {name}. {reason}",
   "The {command} command was not found on PATH.",
   "It returned no answer.",
   "It stopped with exit code {code}.",
@@ -305,6 +333,7 @@ export const ERROR_TEXTS = [
   "The server does not offer prompts.",
   "The server does not support protocol version {version}.",
   "The server needs something that Solum cannot give.",
+  "The server wants a part of this input in a header too, and that part has a saved secret in it. So Solum did not send it.",
   "Enter the address of BlueBubbles Server, such as http://127.0.0.1:1234.",
   "Use an address on this computer, or one that starts with https.",
   "Enter the address alone, without a password or other parts.",
@@ -403,6 +432,37 @@ export const ERROR_TEXTS = [
   "Only a tool that says it changes nothing can be used without a question.",
   "This server was removed meanwhile.",
   "The saved secret is gone. Remove this server and add it again.",
+  "A client secret needs at least {count} characters.",
+  "This server wants you to sign in.",
+  "The sign-in at this server has ended. Sign in again under Connections.",
+  "You are signed out of this server. Sign in again under Connections.",
+  "Could not reach {host}.",
+  "Nobody came back from the sign-in in time.",
+  "Solum can sign in only at a server with https or on this computer, and only without an access token of your own.",
+  "Switch this server on before you sign in.",
+  "The answer to the sign-in did not come from {host}, so Solum did not use it.",
+  "The server did not accept the sign-in.",
+  "The server does not say where to sign in, so Solum cannot do it. If it takes an access token, remove it and add it again with the token.",
+  "The server named an address that Solum cannot use.",
+  "The server sends you to {host} now, and your client ID is for {other}. Enter one for {host}.",
+  "The server wants more rights for this: {scopes}. Sign in again under Connections to give them.",
+  "The sign-in was declined at {host}.",
+  "This server was signed out, signed in anew or removed meanwhile. Whether it did something is not known.",
+  "This server was signed out, signed in anew or removed meanwhile.",
+  "This sign-in was ended.",
+  "What the server says about signing in is for another address, so Solum does not use it.",
+  "Write the client ID as the service gave it to you. A client secret needs one.",
+  "{host} did not take Solum as a new app ({reason}). If you can get a client ID there, enter it here.",
+  "{host} does not offer the safe way to sign in that Solum needs (a code with PKCE).",
+  "{host} does not say how to sign in there.",
+  "{host} is on this computer or in a private network. Solum does not go there for a server that is somewhere else.",
+  "{host} lets no app register itself, and Solum is not known there. If you can get a client ID there, enter it here.",
+  "{host} refused the sign-in ({reason}).",
+  "{host} registered Solum in a way that it cannot use.",
+  "{host} says that it is another service, so Solum does not sign in there.",
+  "{host} sent no token that Solum can use.",
+  "{host} takes no client secret in a way that Solum knows.",
+  "{host} was named without https, so Solum does not go there.",
   "The program was stopped.",
   "The program {command} was not found.",
   "The program has ended with exit code {code}.",
@@ -550,10 +610,14 @@ export interface SolumText {
   params?: { [name: string]: string | number | SolumText | SolumText[] };
 }
 
+/** A param with this name is a moment, as ISO. Whoever shows it says it in the time of this computer. */
+export const MOMENT = "resetsAt";
+const moment = (iso: string) => Number.isNaN(Date.parse(iso)) ? iso : new Date(iso).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+
 export function inEnglish({ key, params = {} }: SolumText): string {
   const put = (value: string | number | SolumText | SolumText[]): string =>
     Array.isArray(value) ? value.map(inEnglish).join("\n") : typeof value === "object" ? inEnglish(value) : String(value);
-  return key.replace(/\{(\w+)\}/g, (hole, name: string) => Object.hasOwn(params, name) ? put(params[name]!) : hole);
+  return key.replace(/\{(\w+)\}/g, (hole, name: string) => !Object.hasOwn(params, name) ? hole : name === MOMENT ? moment(String(params[name])) : put(params[name]!));
 }
 
 const texts = new WeakMap<Error, SolumText>();

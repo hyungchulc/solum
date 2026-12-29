@@ -371,6 +371,8 @@
   .chat-thread-inner { max-width: 720px; margin: auto; padding: 24px 28px; }
   .chat-thread-inner > * + * { margin-top: 20px; }
   .message-user { background: var(--fill-active); border-radius: 14px; border-end-end-radius: 4px; margin-inline-start: auto; width: fit-content; max-width: 85%; padding: 11px 15px; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .message-queued > .message-user { opacity: .7; }
+  .queued-line { display: flex; gap: 8px; align-items: center; justify-content: flex-end; margin-block-start: 6px; font: var(--type-caption); color: var(--label-secondary); overflow-wrap: anywhere; }
   .message-assistant { padding: 4px 0; line-height: 1.65; }
   .markdown { overflow-wrap: anywhere; }
   .markdown > * + *, .markdown li > * + *, .markdown blockquote > * + * { margin-top: 10px; }
@@ -614,6 +616,11 @@
 progress::-webkit-progress-bar { background: var(--border-subtle); }
 progress::-webkit-progress-value { background: var(--accent); border-radius: 5px; }
 progress::-moz-progress-bar { background: var(--accent); border-radius: 5px; }
+.limit-window { margin-block-start: 16px; }
+.limit-window .usage-panel-heading { align-items: baseline; }
+.limit-window .limit-name { display: inline-block; }
+.limit-window .limit-name::first-letter { text-transform: uppercase; }
+.limit-window progress { block-size: 8px; border: 1px solid var(--label-tertiary); }
 .usage-cli { display: inline-block; margin-block-start: 8px; color: var(--label-tertiary); font: var(--type-caption); }
 .routing-feed { list-style: none; padding: 0; margin: 12px 0 0; }
 .routing-feed > li { padding-block: 16px; border-block-start: 1px solid var(--border-subtle); }

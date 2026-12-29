@@ -3,19 +3,19 @@ import { getSettings } from "../settings/settings.js";
 import type { ModelProviderInfo, TaskCategory } from "../types.js";
 import { Harness } from "./harness.js";
 import { AUTO_MODEL, generateAssistantReply, isDashboardRequest, LOCAL_MODEL, type AssistantReply, type AssistantRequest } from "./modelRouter.js";
-import { askModel, canAsk, detectAvailableModels, ModelError, placeOf, type CallOptions, type ModelAnswer, type ModelRequest } from "./providers.js";
+import { hitLimit, LimitLog, limitText, type HitLimit } from "./limits.js";
+import { askModel, canAsk, detectAvailableModels, ModelError, placeOf, type CallOptions, type Destination, type ModelAnswer, type ModelRequest } from "./providers.js";
 import { SentLog, type SentPart, type SentUse } from "./sentLog.js";
 import { budgetStatus, UsageLog, type ModelCall } from "./usage.js";
 import { inEnglish, reasonOf, told, type SolumText } from "../texts.js";
-
-/** How long Auto leaves a model alone after it said that its limit is used up. */
-const LIMIT_PAUSE_MS = 15 * 60_000;
 
 export interface ChatRequest extends Omit<AssistantRequest, "system" | "effort"> {
   /** Ask only models that run on this computer. */
   onDevice?: boolean;
   /** For the log of what was sent. A message from a connected chat is one of a channel. */
   usedFor?: "chat" | "channel";
+  /** See RoutedCall. */
+  because?: string;
   /** What stands behind `contextSnippets` and `findings`, by name. */
   about?: SentPart[];
 }
@@ -29,7 +29,7 @@ export interface Routing {
   /** Why the model that answered was picked. */
   reason: string;
   /** Models that were passed over or could not answer, in the order considered. */
-  skipped: { model: string; reason: string }[];
+  skipped: { model: string; reason: string; /** When it was at a limit: what its program said about that. */ limit?: HitLimit }[];
 }
 
 /** A guess from the words of the message. It only decides the order of models the user has already allowed. */
@@ -50,6 +50,19 @@ export const resolveModels = (names: string[], models: ModelProviderInfo[]) => [
   const local = models.filter((model) => model.kind === "local" && model.command === name).map((model) => model.id);
   return local.length ? local : [name];
 }))];
+
+/** Of the models in Ollama that run on this computer, the ones that the user has named first. Not Solum Local, which only quotes notes. */
+export async function modelsHere(db: OneDb): Promise<string[]> {
+  const models = await detectAvailableModels(), { models: { taskOverrides, providerPriority }, memory: { embeddingModel } } = getSettings(db);
+  const here = models.filter(({ kind, available, model }) => kind === "local" && available && ![embeddingModel, `${embeddingModel}:latest`].includes(model ?? "")).map(({ id }) => id);
+  return [...new Set([...resolveModels([taskOverrides.local_private, ...providerPriority], models).filter((id) => here.includes(id)), ...here])];
+}
+
+/** Who gets a message for which the user picked this model, or none. */
+export function chosenNow(db: OneDb, picked?: string): string {
+  const { routingMode, defaultProvider } = getSettings(db).models;
+  return picked || (routingMode === "auto" ? AUTO_MODEL : defaultProvider);
+}
 
 /** The user's choice for the task and the user's list, as they are now. */
 function listed(db: OneDb, task: ModelTask, onDevice: boolean, models: ModelProviderInfo[]) {
@@ -75,21 +88,64 @@ function candidates(db: OneDb, task: ModelTask, onDevice: boolean, models: Model
  * Why Auto must not ask a model now. Checked right before each attempt: while the model before it was at work, another request
  * can have used up the budget, and the user can have changed the settings.
  */
-function refusal(db: OneDb, id: string, task: ModelTask, onDevice: boolean, models: ModelProviderInfo[], now: Date): SolumText | undefined {
+function refusal(db: OneDb, id: string, task: ModelTask, onDevice: boolean, models: ModelProviderInfo[], now: Date): { reason: SolumText; limit?: HitLimit } | undefined {
   const { chosen, order } = listed(db, task, onDevice, models);
-  if (!chosen.includes(id) && !order.includes(id)) return { key: "It is no longer in your list." };
-  if (onDevice && !isOnDevice(id, models)) return { key: "It does not run on this computer." };
-  if (!models.some((model) => model.id === id && model.available)) return { key: "It is not available." };
+  if (!chosen.includes(id) && !order.includes(id)) return { reason: { key: "It is no longer in your list." } };
+  if (onDevice && !isOnDevice(id, models)) return { reason: { key: "It does not run on this computer." } };
+  if (!models.some((model) => model.id === id && model.available)) return { reason: { key: "It is not available." } };
   const budget = budgetStatus(db, now);
-  if (budget.usedUp && !isOnDevice(id, models)) return { key: "This month's budget of ${limit} is used up.", params: { limit: budget.limitUsd } };
+  if (budget.usedUp && !isOnDevice(id, models)) return { reason: { key: "This month's budget of ${limit} is used up.", params: { limit: budget.limitUsd } } };
   const limit = budget.models.find(({ model }) => model === id);
   if (limit?.usedUp) {
-    return { key: "Your limit for Auto of {limit} tokens a month for it is reached.", params: { limit: limit.limitTokens.toLocaleString("en-US") } };
+    return { reason: { key: "Your limit for Auto of {limit} tokens a month for it is reached.", params: { limit: limit.limitTokens.toLocaleString("en-US") } } };
   }
   const last = new UsageLog(db).lastOutcome(id);
-  if (getSettings(db).models.autoFallbackOnRateLimit && last?.status === "limit" && now.getTime() - Date.parse(last.at) < LIMIT_PAUSE_MS) {
-    return { key: "Its limit was used up a moment ago." };
+  // Only as long as the program itself said. Without a time, asking it is the only way to know. An answer in between ends it, too.
+  if (getSettings(db).models.autoFallbackOnRateLimit && last?.status === "limit" && last.limit?.resetsAt && last.limit.resetsAt > now.toISOString()) {
+    return { reason: limitText(last.limit), limit: last.limit };
   }
+}
+
+/** Who gets a message, and how far it may go. Kept with one that waits, since it is written for exactly these. */
+export interface Reach {
+  /** In the order in which they are asked. */
+  to: Destination[];
+  /** Whether Auto goes on to the next one after a used-up limit. */
+  fallback: boolean;
+  /** In dollars, and for each model in tokens. 0 is no limit. */
+  budget: number;
+  limits: number[];
+}
+
+/** As far as it depends on settings alone. */
+export function bounds(db: OneDb, to: Destination[], modelId: string): Omit<Reach, "to"> {
+  const { autoFallbackOnRateLimit, monthlyBudgetUsd, tokenLimits } = getSettings(db).models;
+  return { fallback: modelId === AUTO_MODEL && autoFallbackOnRateLimit, budget: monthlyBudgetUsd, limits: to.map(({ model }) => tokenLimits[model] ?? 0) };
+}
+
+/** Who would get this message for a service now. */
+export async function reachOf(db: OneDb, modelId: string, message: string, now = new Date()): Promise<Reach> {
+  let ids = [modelId];
+  if (modelId === AUTO_MODEL) {
+    const models = await detectAvailableModels(), task = classifyTask(message);
+    ids = candidates(db, task, false, models).map(({ id }) => id).filter((id) => !refusal(db, id, task, false, models, now));
+  }
+  const to = await Promise.all(ids.map(async (model) => ({ model, place: await placeOf(model) })));
+  return { to, ...bounds(db, to, modelId) };
+}
+
+export const sameDestination = (one: Destination, other: Destination) => one.model === other.model && JSON.stringify(one.place) === JSON.stringify(other.place);
+
+/** Whether it goes no further than it was written for: to some of the same, in the same order, and with no more to spend. */
+export function staysWithin(now: Reach, written: Reach): boolean {
+  let from = 0;
+  const at = now.to.map((to) => {
+    const found = written.to.findIndex((other, index) => index >= from && sameDestination(to, other));
+    from = found < 0 ? Infinity : found + 1;
+    return found;
+  });
+  const more = (one: number, other: number) => other > 0 && (one === 0 || one > other);
+  return !at.includes(-1) && (written.fallback || !now.fallback) && !more(now.budget, written.budget) && !at.some((found, index) => more(now.limits[index]!, written.limits[found]!));
 }
 
 /** Sends the request to the model of this attempt. It is written down right before that, and nothing goes to a model in another way. */
@@ -106,6 +162,8 @@ export interface RoutedCall {
   task: ModelTask;
   /** How much text goes in, to estimate the usage of a model that reports none. */
   textLength: number;
+  /** Why this model is asked, when the user did not pick it for this moment. Auto has reasons of its own. */
+  because?: string;
   /** Without the rules of the user, because the request can search the web and its words may leave this computer. */
   bare?: boolean;
   /** With the standing rules and the user's settings for that model. Nothing for a model that takes none. */
@@ -115,10 +173,10 @@ export interface RoutedCall {
 /** Makes one call with the chosen model, or with Auto's pick, and records it. With Auto, a model that cannot answer is followed by the next. */
 export async function runRouted(
   db: OneDb,
-  { usedFor, about, modelId: wanted, onDevice, task, textLength, bare, run }: RoutedCall,
+  { usedFor, about, modelId: wanted, onDevice, task, textLength, because, bare, run }: RoutedCall,
   { now = () => new Date() }: { now?: () => Date } = {},
 ): Promise<AssistantReply & { routing?: Routing }> {
-  const usage = new UsageLog(db), log = new SentLog(db, now);
+  const usage = new UsageLog(db), log = new SentLog(db, now), limits = new LimitLog(db);
   const harness = new Harness(db);
 
   const ask = async (modelId: string, reason: string) => {
@@ -128,16 +186,20 @@ export async function runRouted(
     const send: Send = async (request, options = {}) => {
       const place = await placeOf(modelId);
       let entry = "";
-      const answer = await askModel(modelId, request, { ...options, check: () => {
-        options.check?.();
+      // One that may wait is sent again by Solum, so the command does not do that itself.
+      const once = usedFor === "chat" && getSettings(db).models.whenOffline === "wait";
+      const answer = await askModel(modelId, request, { ...options, once, check: () => {
+        options.check?.({ model: modelId, place });
         const { system, prompt, web } = request;
         entry = log.begin({ usedFor, name: modelId, place, task, reason, parts: about, web, text: { system, prompt } });
         sent.set(entry, undefined);
       } }).catch((error: unknown) => {
         if (error instanceof ModelError && error.unsent) unsent.add(entry);
+        if (error instanceof ModelError && error.limits) limits.save(modelId, error.limits, { answered: false, now: now() });
         throw error;
       });
       sent.set(entry, answer.searched);
+      limits.save(modelId, answer.limits ?? [], { answered: true, now: now() });
       return answer;
     };
     const record = (call: Pick<ModelCall, "status"> & Partial<ModelCall>) => {
@@ -162,7 +224,9 @@ export async function runRouted(
       return reply.modelUsed === LOCAL_MODEL ? reply : { ...reply, ...rules };
     } catch (error) {
       if (error instanceof ModelError) {
-        record({ status: error.kind === "limit" || error.kind === "stopped" ? error.kind : "error", error: error.message, ...rules });
+        // This is about the whole attempt, and an earlier request of it may have arrived.
+        if ([...sent.keys()].some((entry) => !unsent.has(entry))) delete error.unsent;
+        record({ status: error.kind === "limit" || error.kind === "stopped" ? error.kind : "error", error: error.message, ...(error.kind === "limit" && { limit: hitLimit(error.limits) ?? {} }), ...rules });
       } else for (const entry of sent.keys()) log.end(entry, "error");
       throw error;
     }
@@ -172,20 +236,23 @@ export async function runRouted(
     if (onDevice && !isOnDevice(wanted, await detectAvailableModels())) {
       throw told(ModelError, "This message may only go to a model on this computer. Choose one of those.");
     }
-    return ask(wanted, "Chosen by you.");
+    const reply = await ask(wanted, because ?? "Chosen by you.");
+    return because ? { ...reply, routing: { task, reason: because, skipped: [] } } : reply;
   }
 
   const models = await detectAvailableModels();
   const skipped: Routing["skipped"] = [];
   const reasons: SolumText[] = [];
-  const skip = (model: string, reason: string | SolumText) => {
-    skipped.push({ model, reason: typeof reason === "string" ? reason : inEnglish(reason) });
+  // The message may go out again only when none of those that were asked can have it.
+  let offline = false, unsent = true;
+  const skip = (model: string, reason: string | SolumText, limit?: HitLimit) => {
+    skipped.push({ model, reason: typeof reason === "string" ? reason : inEnglish(reason), ...(limit && { limit }) });
     reasons.push({ key: "{name}: {reason}", params: { name: model, reason } });
   };
   for (const { id, reason } of candidates(db, task, onDevice === true, models)) {
     const refused = refusal(db, id, task, onDevice === true, models, now());
     if (refused) {
-      skip(id, refused);
+      skip(id, refused.reason, refused.limit);
       continue;
     }
     try {
@@ -194,10 +261,12 @@ export async function runRouted(
     } catch (error) {
       if (!(error instanceof ModelError) || error.kind === "stopped" || error.kind === "timeout") throw error;
       if (error.kind === "limit" && !getSettings(db).models.autoFallbackOnRateLimit) throw error;
-      skip(id, reasonOf(error));
+      offline ||= error.kind === "offline";
+      unsent &&= error.unsent === true;
+      skip(id, reasonOf(error), error.kind === "limit" ? hitLimit(error.limits) ?? {} : undefined);
     }
   }
-  throw reasons.length ? told(ModelError, "No model in your Auto list could answer. {reasons}", { reasons })
+  throw reasons.length ? Object.assign(told(ModelError, "No model in your Auto list could answer. {reasons}", { reasons }, offline ? "offline" : "failed"), unsent && { unsent })
     : told(ModelError, "Auto has no models to ask. Add some in Settings.");
 }
 
@@ -214,7 +283,7 @@ export async function answerChat(
   return runRouted(db, {
     usedFor, about: [{ kind: "message" }, { kind: "earlier", count: history.length }, ...about],
     modelId: request.modelId,
-    onDevice: request.onDevice,
+    onDevice: request.onDevice, because: request.because,
     task: classifyTask(request.message),
     textLength: request.message.length + request.contextSnippets.join("").length + (request.findings?.length ?? 0) + (request.history ?? []).reduce((sum, { text }) => sum + text.length, 0),
     run: (modelId, standing, send) => generateAssistantReply({ ...request, ...standing, modelId }, (asked) => send(asked, options)),
