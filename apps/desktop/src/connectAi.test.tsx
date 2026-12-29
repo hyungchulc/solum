@@ -6,7 +6,7 @@ import type { AiInstallState } from '../../../packages/core/src/onboarding/insta
 import { api, type Bootstrap, type OnboardingConnections } from './api'
 import { OnboardingModal } from './components/OnboardingModal'
 
-const installs = { claude: { product: 'Claude Code', maker: 'Anthropic', from: 'claude.ai' }, codex: { product: 'Codex', maker: 'OpenAI', from: 'chatgpt.com' } }
+const installs = { claude: { product: 'Claude Code', maker: 'Anthropic', page: 'https://example.com/claude', from: 'downloads.claude.ai' }, codex: { product: 'Codex', maker: 'OpenAI', page: 'https://example.com/codex' } }
 /** What this pretended computer has. */
 let has: Record<'claude' | 'codex', { installed: boolean; signedIn: boolean }>, now: AiInstallState | null
 const connections = (signInChecked: boolean): { connections: OnboardingConnections } => ({ connections: {
@@ -20,7 +20,7 @@ const data = () => ({
 const button = (name: string) => screen.getByRole('button', { name }) as HTMLButtonElement
 const claude = () => screen.getByRole('radio', { name: /^Claude/ }) as HTMLInputElement
 
-let install: MockInstance<typeof api.installAi>
+let install: MockInstance<typeof api.installAi>, signIn: MockInstance<typeof api.signInAi>
 function open() {
   const ui = () => <OnboardingModal data={data()} refresh={async () => { view.rerender(ui()) }} defaultModel="solum-local" firstRun close={() => {}} complete={() => {}}/>
   const view = render(ui())
@@ -33,6 +33,7 @@ beforeEach(() => {
   vi.spyOn(api, 'onboardingSignIn').mockImplementation(async () => connections(true))
   vi.spyOn(api, 'installState').mockImplementation(async () => ({ install: now && { ...now } }))
   install = vi.spyOn(api, 'installAi').mockImplementation(async id => { now = { id: id as 'claude', step: 'download' }; return { install: { ...now } } })
+  signIn = vi.spyOn(api, 'signInAi').mockImplementation(async id => { now = { id: id as 'claude', step: 'sign_in', installed: true }; return { install: { ...now } } })
 })
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.restoreAllMocks() })
 const goes = async (next: AiInstallState, text: string) => { now = next; await act(async () => { await vi.advanceTimersByTimeAsync(1100) }); expect(await screen.findByText(text)).toBeTruthy() }
@@ -40,19 +41,23 @@ const goes = async (next: AiInstallState, text: string) => { now = next; await a
 describe('Setup without an AI', () => {
   it('installs one after a press on its name, goes on to the sign-in, and chooses it', async () => {
     open()
-    expect(await screen.findByText(/From Anthropic, at claude\.ai\./)).toBeTruthy()
+    expect(await screen.findByText(/From Anthropic, at downloads\.claude\.ai\./)).toBeTruthy()
     // Nothing is fetched before that.
     expect(install).not.toHaveBeenCalled()
     fireEvent.click(button('Install Claude Code'))
-    expect(await screen.findByText('Getting the installer from Anthropic…')).toBeTruthy()
+    expect(await screen.findByText('Getting Claude Code from Anthropic…')).toBeTruthy()
     expect(install).toHaveBeenCalledExactlyOnceWith('claude')
-    expect(button('Install Codex').disabled).toBe(true)
+    // Solum cannot check that one, so its maker's page says how.
+    expect(screen.getByRole('link', { name: 'Get Codex' }).getAttribute('href')).toBe('https://example.com/codex')
+    expect(screen.queryByRole('button', { name: 'Install Codex' })).toBeNull()
     await goes({ id: 'claude', step: 'install' }, 'Installing Claude Code… This can take a few minutes.')
     // It goes on while another step is looked at, and Setup waits for it.
     fireEvent.click(button('Next'))
     expect(screen.getByText(/^Installing Claude Code/)).toBeTruthy(); expect(button('Finish setup').disabled).toBe(true)
     fireEvent.click(button('Back'))
-    await goes({ id: 'claude', step: 'sign_in', installed: true }, 'Finish the sign-in in your browser. Solum goes on by itself.')
+    expect(signIn).not.toHaveBeenCalled()
+    await goes({ id: 'claude', step: 'installed', installed: true }, 'Finish the sign-in in your browser. Solum goes on by itself.')
+    expect(signIn).toHaveBeenCalledExactlyOnceWith('claude')
     has.claude = { installed: true, signedIn: true }
     await goes({ id: 'claude', step: 'done', installed: true }, 'Claude Code is ready.')
     await waitFor(() => expect(claude().checked).toBe(true))
@@ -62,7 +67,7 @@ describe('Setup without an AI', () => {
 
   it('says why it did not work, and tries again', async () => {
     open(); await screen.findByRole('button', { name: 'Install Claude Code' })
-    fireEvent.click(button('Install Claude Code')); await screen.findByText('Getting the installer from Anthropic…')
+    fireEvent.click(button('Install Claude Code')); await screen.findByText('Getting Claude Code from Anthropic…')
     await goes({ id: 'claude', step: 'failed', problem: { key: '{maker} could not be reached. Check the connection and try again.', params: { maker: 'Anthropic' } } }, 'Anthropic could not be reached. Check the connection and try again.')
     fireEvent.click(button('Try again')); await waitFor(() => expect(install).toHaveBeenCalledTimes(2))
   })
@@ -78,7 +83,19 @@ describe('Setup without an AI', () => {
     has.codex.installed = true
     open()
     fireEvent.click(await screen.findByRole('button', { name: 'Sign in to Codex' }))
-    await waitFor(() => expect(install).toHaveBeenCalledExactlyOnceWith('codex'))
+    await waitFor(() => expect(signIn).toHaveBeenCalledExactlyOnceWith('codex')); expect(install).not.toHaveBeenCalled()
+    await goes({ id: 'codex', step: 'failed', installed: true }, 'Codex is not ready yet.')
+    fireEvent.click(button('Try again')); await waitFor(() => expect(signIn).toHaveBeenCalledTimes(2)); expect(install).not.toHaveBeenCalled()
+  })
+
+  it('opens no browser for an installation that ends when its window is gone', async () => {
+    const view = open(); await screen.findByRole('button', { name: 'Install Claude Code' })
+    fireEvent.click(button('Install Claude Code')); await screen.findByText('Getting Claude Code from Anthropic…')
+    view.unmount(); now = { id: 'claude', step: 'installed', installed: true }; has.claude = { installed: true, signedIn: false }
+    await act(async () => { await vi.advanceTimersByTimeAsync(3000) }); expect(signIn).not.toHaveBeenCalled()
+    // It waits for a press in the next one.
+    open(); await screen.findByRole('button', { name: 'Sign in to Claude Code' })
+    await act(async () => { await vi.advanceTimersByTimeAsync(3000) }); expect(signIn).not.toHaveBeenCalled()
   })
 
   it('goes on with one that was under way before', async () => {

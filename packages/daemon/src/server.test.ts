@@ -1711,12 +1711,14 @@ describe("settings", () => {
 });
 
 describe("models", () => {
-  it("installs an AI only for the app itself, and only one from its own list", async () => {
-    expect((await call("POST", "/api/onboarding/install", { id: "claude" })).status).toBe(403);
-    expect((await call("POST", "/api/onboarding/install/stop")).status).toBe(403);
-    for (const id of ["grok", "toString", "https://example.com/install.sh"]) {
-      expect((await call("POST", "/api/onboarding/install", { id }, { "X-Solum-Request": "1" })).status).toBe(400);
+  it("installs an AI and signs in only for the app itself, and only for one from its own list", async () => {
+    for (const route of ["/api/onboarding/install", "/api/onboarding/install/sign-in"]) {
+      expect((await call("POST", route, { id: "claude" })).status).toBe(403);
+      // The header alone is not enough: anything on this computer can send it. The app's own connection has to be the one that asks.
+      expect((await call("POST", route, { id: "claude" }, { "X-Solum-Request": "1", "X-Solum-Workspace": ctx.workspaceKey })).status).toBe(403);
+      for (const id of ["grok", "toString", "https://example.com/install.sh"]) expect((await call("POST", route, { id }, { "X-Solum-Request": "1" })).status).toBe(400);
     }
+    expect((await call("POST", "/api/onboarding/install/stop")).status).toBe(403);
     expect(await ok("GET", "/api/onboarding/install")).toEqual({ install: null });
   });
 

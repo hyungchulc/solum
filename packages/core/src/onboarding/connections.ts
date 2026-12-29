@@ -2,7 +2,7 @@ import { type InboxAgent, type InboxKind } from "../adapters/agentInbox.js";
 import { inboxSight } from "../adapters/agentServices.js";
 import { checkSignIn, detectAvailableModels, findExecutable, type SignInCheck } from "../models/providers.js";
 import type { CallOptions } from "../models/providers.js";
-import { canInstall, INSTALLERS } from "./install.js";
+import { canInstall, INSTALLERS, isInstallable, type Installer } from "./install.js";
 
 export interface OnboardingCli {
   id: string;
@@ -14,8 +14,8 @@ export interface OnboardingCli {
   /** Null when the command was not asked, or gave no clear answer. */
   signedIn: boolean | null;
   note: string;
-  /** Solum can fetch it here, and start its sign-in. `from` is the site that its installer comes from. */
-  install?: { product: string; maker: string; from: string };
+  /** Solum can start its sign-in. With `from`, it can also fetch it, from that site. Otherwise `page` says how to get it. */
+  install?: { product: string; maker: string; page: string; from?: string };
   compatibility?:import("../types.js").GrokCompatibility;
   compatibilityNote?:string;
 }
@@ -51,8 +51,8 @@ export interface OnboardingConnections {
 }
 
 const installFrom = (id: keyof typeof INSTALLERS) => {
-  const { product, maker, url } = INSTALLERS[id];
-  return { product, maker, from: new URL(url).hostname };
+  const { product, maker, page, release }: Installer = INSTALLERS[id];
+  return { product, maker, page, ...(release && canInstall(id) && { from: new URL(release.url).hostname }) };
 };
 
 type InboxSight = Pick<InboxAgent, "kind" | "token" | "lastSeenAt">&Partial<Pick<InboxAgent,"tokenMadeAt">>;
@@ -84,7 +84,7 @@ export async function detectOnboardingConnections({
     }
     return {
       id: model.id, name: model.name, command: model.command ?? model.id,
-      installed, runnable, signedIn, note, ...(canInstall(model.id) && { install: installFrom(model.id) }),...(compatibility&&{compatibility}),...(compatibilityNote&&{compatibilityNote}),
+      installed, runnable, signedIn, note, ...(isInstallable(model.id) && process.platform !== "win32" && { install: installFrom(model.id) }),...(compatibility&&{compatibility}),...(compatibilityNote&&{compatibilityNote}),
     };
   }));
   const ollamaModels = models.filter((model) => model.command === "ollama");
