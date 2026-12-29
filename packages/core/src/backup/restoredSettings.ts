@@ -153,6 +153,8 @@ export const RESTORED: {
     // The number of password fields that were met belongs to the captures that come back with it.
     // The count of the choices for messages without a connection says nothing by itself: each yes to waiting is bound to the generation too.
     "workspace.id": "back", "workspace.generation": "new", "chat.offlineChoices": "back", "search.indexVersion": "back", "capture.skippedSecureFields": "back",
+    // Which pages a pass in a forest has seen. The pass itself needs a new yes.
+    "memory.forestPassSeen": "back",
     // What was found out about the database of this workspace at its start.
     "database.recovery": "now",
     // `restore.ts` has the code of these. The one of now, but a workspace that never had an answer about encryption takes the one of a backup that the user has just opened.
@@ -174,6 +176,8 @@ export const RESTORED: {
     extensions: "narrower", extension_places: "narrower", skill_files: "narrower",
     // A step is on only if it was on here, and only if it can do no more, see `restoredPipelines`. A run in the middle of the backup is over. What each step did comes back.
     scheduler_jobs: "narrower", scheduler_pipelines: "narrower", scheduler_open_runs: "narrower", scheduler_run_steps: "back",
+    // Each is bound to the workspace before the restore, by its generation, so none holds.
+    task_admissions: "back",
     // The model of a chat, and whether it stays on this computer.
     conversations: "narrower",
     // They come back and stay in their chats, but none goes out by itself. The yes to waiting was for the workspace before the restore, see `ChatQueue.consent`.
