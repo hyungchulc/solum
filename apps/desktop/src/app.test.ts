@@ -745,6 +745,61 @@ describe('desktop workflow preservation', () => {
     expect(close).not.toHaveBeenCalled()
   })
 
+  it('leaves a new privacy choice alone when the opened wizard did not change it', async () => {
+    const opened=fixture()
+    opened.settings.privacy.telemetryAsked=true
+    opened.settings.privacy.telemetryShare=false
+    const fresh=structuredClone(opened)
+    fresh.settings.privacy.telemetryShare=true
+    const settings=vi.spyOn(api,'updateSettings').mockResolvedValue({settings:fresh.settings})
+    vi.spyOn(api,'bootstrap').mockResolvedValue(fresh)
+    vi.spyOn(api,'onboarding').mockResolvedValue({ connections: {
+      clis: [], ollama: {installed:false,running:false,modelCount:0,note:'Command unavailable on PATH.'},
+      agents:[], inboxOpen:false, signInChecked:false,
+    } })
+    const close=vi.fn()
+    render(h(OnboardingModal,{data:opened,refresh,defaultModel:'solum-local',close}))
+    for(let i=0;i<3;i++) fireEvent.click(screen.getByRole('button',{name:'Next'}))
+    fireEvent.click(screen.getByRole('button',{name:'Finish setup'}))
+    await waitFor(()=>expect(close).toHaveBeenCalledOnce())
+    expect(settings).toHaveBeenCalledExactlyOnceWith({general:{onboardingCompleted:true}})
+  })
+
+  it('rejects a changed privacy preference or stale folder identity before any write', async () => {
+    const opened=fixture()
+    opened.settings.privacy.telemetryAsked=true
+    opened.settings.privacy.telemetryShare=false
+    const fresh=structuredClone(opened)
+    fresh.settings.privacy.telemetryShare=true
+    const settings=vi.spyOn(api,'updateSettings').mockResolvedValue({settings:fresh.settings})
+    const connect=vi.spyOn(api,'connect').mockResolvedValue({} as never)
+    const boot=vi.spyOn(api,'bootstrap').mockResolvedValue(fresh)
+    vi.spyOn(api,'onboarding').mockResolvedValue({ connections: {
+      clis: [], ollama: {installed:false,running:false,modelCount:0,note:'Command unavailable on PATH.'},
+      agents:[], inboxOpen:false, signInChecked:false,
+    } })
+    const close=vi.fn()
+    const first=render(h(OnboardingModal,{data:opened,refresh,defaultModel:'solum-local',close}))
+    for(let i=0;i<3;i++) fireEvent.click(screen.getByRole('button',{name:'Next'}))
+    fireEvent.click(screen.getByRole('radio',{name:'Share anonymous usage & crash data'}))
+    fireEvent.click(screen.getByRole('button',{name:'Finish setup'}))
+    expect(await screen.findByRole('alert')).toHaveProperty('textContent','Privacy choice changed while Setup was open. Setup was not saved.')
+    first.unmount()
+    const changed=structuredClone(opened)
+    const active=changed.memoryStatuses.find(item=>item.kind===changed.activeMemorySystem)!
+    active.rootDir='/synthetic/changed-memory'
+    boot.mockResolvedValue(changed)
+    render(h(OnboardingModal,{data:opened,refresh,defaultModel:'solum-local',close}))
+    for(let i=0;i<2;i++) fireEvent.click(screen.getByRole('button',{name:'Next'}))
+    fireEvent.change(screen.getByLabelText('Connect an existing memory folder (optional)'),{target:{value:'/synthetic/new-folder'}})
+    fireEvent.click(screen.getByRole('button',{name:'Next'}))
+    fireEvent.click(screen.getByRole('button',{name:'Finish setup'}))
+    expect(await screen.findByRole('alert')).toHaveProperty('textContent','The memory system changed while Setup was open. Setup was not saved.')
+    expect(connect).not.toHaveBeenCalled()
+    expect(settings).not.toHaveBeenCalled()
+    expect(close).not.toHaveBeenCalled()
+  })
+
   it('ignores a detection result that arrives after Setup has closed', async () => {
     let finishLook: (value: { connections: { clis: never[]; ollama: { installed: false; running: false; modelCount: 0; note: string }; agents: never[]; inboxOpen: false; signInChecked: false } }) => void = () => {}
     vi.spyOn(api, 'onboarding').mockImplementation(() => new Promise(resolve => { finishLook = resolve }))

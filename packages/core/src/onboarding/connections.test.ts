@@ -82,19 +82,27 @@ describe("detectOnboardingConnections", () => {
       inboxAgents: [{ kind: "pickle", token: "active", lastSeenAt: "2026-12-29T00:00:00.000Z" }],
     });
     expect(seen.agents.find((agent) => agent.id === "pickle")).toMatchObject({ configured: true, connected: true });
+    const closed = await detectOnboardingConnections({ inboxOpen: false, inboxAgents: [{ kind: "pickle", token: "active", lastSeenAt: "2026-12-29T00:00:00.000Z" }] });
+    expect(closed.agents.find((agent) => agent.id === "pickle")).toMatchObject({ configured: true, connected: false, previouslySeen: true });
     expect(found.clis.every((cli) => !cli.installed)).toBe(true);
   });
 
   it("treats a running Ollama with no model as running", async () => {
     install("ollama", "process.exit(0);");
+    let calls = 0;
     const server: Server = createServer((_req, res) => {
+      calls++;
       res.setHeader("content-type", "application/json");
       res.end(JSON.stringify({ models: [] }));
     });
     await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
     vi.stubEnv("OLLAMA_HOST", `127.0.0.1:${(server.address() as AddressInfo).port}`);
     try {
-      const found = await detectOnboardingConnections({ inboxOpen: false });
+      const unchecked = await detectOnboardingConnections({ inboxOpen: false });
+      expect(unchecked.ollama).toMatchObject({ installed: true, running: false, modelCount: 0, note: "Installed. Running state has not been checked." });
+      expect(calls).toBe(0);
+      const found = await detectOnboardingConnections({ inboxOpen: false, checkSignIn: true });
+      expect(calls).toBe(1);
       expect(found.ollama).toMatchObject({
         installed: true, running: true, modelCount: 0, note: "Running, but no model is downloaded yet.",
       });

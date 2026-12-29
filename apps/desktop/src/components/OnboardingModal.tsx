@@ -22,6 +22,15 @@ const permissionState = {
 
 const sameRules = (left: ExclusionRules, right: ExclusionRules) => JSON.stringify(left) === JSON.stringify(right)
 
+const privacyChoice = (data: ViewProps['data']) => ({
+  asked: data.settings.privacy.telemetryAsked,
+  share: data.settings.privacy.telemetryShare,
+})
+const memoryIdentity = (data: ViewProps['data'], kind: ViewProps['data']['activeMemorySystem']) => {
+  const status = data.memoryStatuses.find(item=>item.kind===kind)
+  return status ? [status.kind,status.instance,status.rootDir,status.unavailableDir,status.pluginDir] : undefined
+}
+
 const chosenModel = (settings: ViewProps['data']['settings']) =>
   settings.models.routingMode === 'auto' ? 'auto' : settings.models.defaultProvider
 
@@ -41,7 +50,7 @@ export function OnboardingModal({data,refresh,defaultModel,close}:ViewProps & {
   const [share,setShare] = useState<boolean | undefined>(data.settings.privacy.telemetryAsked ? data.settings.privacy.telemetryShare : undefined)
   const {run,busy,error,clear} = useAction(refresh)
   const back = <button type="button" className="btn mr-auto" onClick={()=>{clear();setStep(step-1)}}>{t('Back')}</button>
-  const opened = useRef({ workspace: data.workspaceKey, model: defaultModel, savedModel: chosenModel(data.settings), memory: data.activeMemorySystem, rules: data.exclusionRules })
+  const opened = useRef({ memoryIdentities: new Map(data.memoryStatuses.map(item=>[item.kind,memoryIdentity(data,item.kind)])), workspace: data.workspaceKey, model: defaultModel, savedModel: chosenModel(data.settings), memory: data.activeMemorySystem, rules: data.exclusionRules, privacy: privacyChoice(data) })
   const alive = useRef(true)
   const pending = useRef<AbortController | undefined>(undefined)
 
@@ -73,15 +82,21 @@ export function OnboardingModal({data,refresh,defaultModel,close}:ViewProps & {
       const rulesEdited = !sameRules(rules, opened.current.rules)
       const modelEdited = model !== opened.current.model
       const memoryEdited = kind !== opened.current.memory
+      const folderEdited = folder.trim() !== ''
+      const privacyEdited = !opened.current.privacy.asked || share !== opened.current.privacy.share
+      if (privacyEdited && JSON.stringify(privacyChoice(fresh)) !== JSON.stringify(opened.current.privacy)) throw new Error(t('Privacy choice changed while Setup was open. Setup was not saved.'))
       if (rulesEdited && !sameRules(fresh.exclusionRules, opened.current.rules)) throw new Error('Exclusions changed while Setup was open. Setup was not saved.')
       if (modelEdited && chosenModel(fresh.settings) !== opened.current.savedModel) throw new Error('The default model changed while Setup was open. Setup was not saved.')
-      if (memoryEdited && fresh.activeMemorySystem !== opened.current.memory) throw new Error('The memory system changed while Setup was open. Setup was not saved.')
+      if ((memoryEdited || folderEdited) && (fresh.activeMemorySystem !== opened.current.memory
+        || JSON.stringify(memoryIdentity(fresh,opened.current.memory)) !== JSON.stringify(opened.current.memoryIdentities.get(opened.current.memory))
+        || JSON.stringify(memoryIdentity(fresh,kind)) !== JSON.stringify(opened.current.memoryIdentities.get(kind))))
+        throw new Error('The memory system changed while Setup was open. Setup was not saved.')
       if (folder.trim()) await api.connect(kind, folder.trim())
       else if (memoryEdited) await api.switchMemory(kind)
       if (rulesEdited) await api.saveRules(rules)
       await api.updateSettings({
         general: { onboardingCompleted: true },
-        privacy: { telemetryAsked: true, telemetryShare: share },
+        ...(privacyEdited ? { privacy: { telemetryAsked: true, telemetryShare: share } } : {}),
         ...(modelEdited ? { models: model === 'auto' ? { routingMode: 'auto' as const } : { routingMode: 'manual' as const, defaultProvider: model } } : {}),
       })
     })
@@ -121,7 +136,7 @@ export function OnboardingModal({data,refresh,defaultModel,close}:ViewProps & {
             <strong>{agent.name}</strong>
             <p className="muted">{t(agent.id==='grok-bot'?'Setup does not offer a Grok Bot connection, and it does not show the address of this Solum as one to use.':agent.id==='dots'?'Solum has no Dots connection yet, and it does not sign in to ChatGPT.':'An inbox place is not a connection until that agent has an active token and has been seen.')}</p>
           </div>
-          <StatusPill tone={agent.connected?'success':'neutral'}>{t(agent.connected?'Connected':agent.configured?'Configured, not seen':agent.available?'Not connected':'Not available yet')}</StatusPill>
+          <StatusPill tone={agent.connected?'success':'neutral'}>{t(agent.connected?'Connected':agent.previouslySeen?'Previously seen (inbox closed)':agent.configured?'Configured, not seen':agent.available?'Not connected':'Not available yet')}</StatusPill>
         </article>)}
       </div>}
       <fieldset className="space-y-2">

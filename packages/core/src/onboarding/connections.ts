@@ -30,6 +30,8 @@ export interface OnboardingAgent {
   configured: boolean;
   /** The agent has an active token and has been seen. */
   connected: boolean;
+  /** A valid observed agent is not reachable while the inbox is closed. */
+  previouslySeen?: boolean;
 }
 
 export interface OnboardingConnections {
@@ -55,7 +57,7 @@ export async function detectOnboardingConnections({
   /** Ask each installed runnable CLI whether it is signed in. Off unless the user asked. */
   checkSignIn?: boolean;
 } & CallOptions): Promise<OnboardingConnections> {
-  const models = await detectAvailableModels();
+  const models = await detectAvailableModels({ includeOllama: askSignIn });
   const clis = await Promise.all(models.filter((model) => model.kind === "cli").map(async (model): Promise<OnboardingCli> => {
     const installed = model.note !== "Command unavailable on PATH.";
     let signedIn: boolean | null = null;
@@ -76,20 +78,21 @@ export async function detectOnboardingConnections({
   const ollamaInstalled = (await findExecutable("ollama")) !== undefined;
   const ollamaEntry = models.find((model) => model.id === "ollama");
   // detectAvailableModels keeps id "ollama" only when the command is missing, not running, or running with no model.
-  const running = ollamaInstalled && ollamaEntry?.note !== "Installed but not running. Open Ollama to use its models.";
+  const running = askSignIn && ollamaInstalled && ollamaEntry?.note !== "Installed but not running. Open Ollama to use its models.";
   const ollama: OnboardingOllama = {
     installed: ollamaInstalled,
     running,
     modelCount: ollamaModels.filter((model) => model.available).length,
     note: !ollamaInstalled ? "Command unavailable on PATH."
-      : ollamaEntry?.note ?? "Runs on this computer.",
+      : !askSignIn ? "Installed. Running state has not been checked." : ollamaEntry?.note ?? "Runs on this computer.",
   };
   const known = inboxAgents.filter((agent) => (INBOX_KINDS as readonly string[]).includes(agent.kind));
   const sight = (kind: InboxKind) => {
     const rows = known.filter((agent) => agent.kind === kind);
     return {
       configured: rows.length > 0,
-      connected: rows.some((agent) => agent.token === "active" && !!agent.lastSeenAt),
+      connected: inboxOpen && rows.some((agent) => agent.token === "active" && !!agent.lastSeenAt),
+      previouslySeen: !inboxOpen && rows.some((agent) => agent.token === "active" && !!agent.lastSeenAt),
     };
   };
   return {
