@@ -34,7 +34,7 @@ export type SentUse = "chat" | "channel" | "web_search" | "tool_choice" | "tool"
 
 /** One thing that a request had in it. `names` are titles of pages and records, names of files, or addresses. */
 export interface SentPart {
-  kind: "message" | "earlier" | "files" | "memory" | "records" | "said" | "transcript" | "tool_list" | "tool_answers" | "web" | "input" | "task";
+  kind: "message" | "earlier" | "files" | "memory" | "records" | "said" | "transcript" | "tool_list" | "tool_answers" | "web" | "input" | "task" | "answer";
   count?: number;
   names?: string[];
 }

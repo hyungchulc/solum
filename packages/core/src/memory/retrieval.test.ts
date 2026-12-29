@@ -63,6 +63,11 @@ describe("retrieve", () => {
     }
   });
 
+  it("follows a link in a table", async () => {
+    const found = await retrieve("boat", [page("boat.md", "| a |\n| --- |\n| [[Rope\\|r]] [[Sail#Cloth\\|s]] |"), page("rope.md", "Hemp"), page("sail.md", "Linen")], options({ mode: "hierarchy" }), 5);
+    expect(found.map((hit) => hit.page.path)).toEqual(["boat.md", "rope.md", "sail.md"]);
+  });
+
   it("prefers words that stand together when it ranks again", async () => {
     const apart = page("apart.md", "red\n\n\n\nkite");
     const together = page("together.md", `a red kite\n${"filler ".repeat(3)}`);

@@ -83,7 +83,7 @@ export const variableFor = (server: string, header: string) =>
 
 /** The words of a command as `splitCommand` reads them. */
 export const joinCommand = (words: string[]) =>
-  words.map((word) => (/^[^\s"']+$/.test(word) ? word : /["$`\\]/.test(word) ? `'${word.replace(/'/g, `'"'"'`)}'` : `"${word}"`)).join(" ");
+  words.map((word) => (/^[^\s"']*[^\s"'\\]$/.test(word) ? word : /["$`\\]/.test(word) ? `'${word.replace(/'/g, `'"'"'`)}'` : `"${word}"`)).join(" ");
 
 const SECRET_IN_IT = "There seems to be a secret in this. Take it out and add it as a secret, because Solum shows the rest and writes it into the files of the CLIs.";
 
