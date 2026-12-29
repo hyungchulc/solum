@@ -41,7 +41,7 @@ These screenshots are from the current build on `main` (7e4890d, 2026-12-29), ta
 - **Five views.** Table, Board, Gallery, Calendar and Dashboard. Saved views keep filters, sorting and grouping, and can be pinned to the sidebar. Records can link to each other and carry their own properties.
 - **Notes.** A block menu (type `/`), checklists you can tick, and properties.
 - **Trash and history.** Deleted records go to the trash and can be restored. Earlier versions of a record can be viewed and restored.
-- **Import and export.** Import Markdown notes from an Obsidian vault, a Notion "Markdown & CSV" export, any folder of Markdown notes, or a Solum export, with a preview first. Export records and memory pages as Markdown in a zip file or folder. See [docs/notes-import-export.md](docs/notes-import-export.md).
+- **Import and export.** Import an Obsidian vault, an export of a Notion workspace (HTML, or Markdown and CSV), any folder of Markdown notes, or a Solum export, with a preview first. From Notion come the tree of pages, databases with their kinds of columns and relations, and files, and the preview names what does not. Import again later, and only what is new or has changed there comes; what you have changed in Solum stays. Export records and memory pages as Markdown in a zip file or folder. See [docs/notes-import-export.md](docs/notes-import-export.md).
 - **Quick capture.** Save a note or task from anywhere in the app with a shortcut (default `Cmd/Ctrl+Shift+C`). The shortcut works while Solum is in front.
 
 ### Search

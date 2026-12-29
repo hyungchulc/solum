@@ -247,6 +247,22 @@ const isHtml = (path: string) => /\.html?$/i.test(path);
 const notionIdIn = (target: string) => /(?:^|[^0-9a-f])([0-9a-f]{32})(?:\.(?:md|html?)|(?:_all)?\.csv)?(?:[?#].*)?$/i.exec(target)?.[1]!.toLowerCase();
 /** Notion leaves the brackets of a title in the address of a link, which would end there. */
 const withPlainTargets = (text: string) => text.replace(/\]\(([^()\s]*(?:\([^()\s]*\)[^()\s]*)+)\)/g, (_, target: string) => `](${target.replaceAll("(", "%28").replaceAll(")", "%29")})`);
+/** In Markdown, Notion writes its callouts as <aside>. */
+function withQuotes(draft: Draft): Draft {
+  const lines = draft.body.split(/\r?\n/), names: string[] = [];
+  let from = -1, found = false;
+  withoutCode(draft.body).forEach((line, i) => {
+    if (line.trim() === "<aside>") from = i;
+    else if (line.trim() === "</aside>" && from >= 0) {
+      const inner = lines.slice(from + 1, i), first = inner.findIndex((text) => text.trim()), last = inner.findLastIndex((text) => text.trim());
+      found = true;
+      if (first >= 0) names.push(inner[first]!.trim().slice(0, 80));
+      for (let j = from; j <= i; j++) lines[j] = j > from + first && j <= from + 1 + last && first >= 0 ? ("> " + lines[j]!).trimEnd() : "";
+      from = -1;
+    }
+  });
+  return found ? { ...draft, body: lines.join("\n").trim(), differences: [...draft.differences, { what: "callout", names }] } : draft;
+}
 const isNotionAddress = (target: string) => /^https:\/\/(?:[\w-]+\.)*notion\.(?:so|com|site)\//i.test(target);
 
 /** Reads all notes with the files they link to. Nothing is written. */
@@ -296,7 +312,7 @@ export async function readNotes(source: ImportSource): Promise<Bundle> {
     }
     if (isNotion && isTwice(path, nameOf(path).id)) continue;
     const { front, body } = isExport ? splitFront(text) : { front: undefined, body: "" };
-    drafts.push(front?.has("solum_id") ? recordOf(path, front, body) : noteOf(path, isNotion ? withPlainTargets(text) : text, origin));
+    drafts.push(front?.has("solum_id") ? recordOf(path, front, body) : isNotion ? withQuotes(noteOf(path, withPlainTargets(text), origin)) : noteOf(path, text, origin));
   }
   const notePath = finder([...contents.keys()].filter(isNote)), filePath = finder(files.map(({ path }) => path).filter((path) => !isNote(path)));
   const bySource = new Map(drafts.map((draft) => [draft.source, draft])), byIdentity = new Map<string, Draft>();
@@ -375,7 +391,10 @@ export async function readNotes(source: ImportSource): Promise<Bundle> {
     for (const path of draft.attached) look(decoded(path), false);
     if (draft.kind !== "row" && draft.recordId === undefined) mapLinks(draft.body, (link) => {
       const target = link.kind === "wiki" ? linkOf(link) : decoded(linkOf(link));
-      if (isNotion && link.kind === "markdown" && !link.embed && !draftAt(draft.base, linkOf(link)) && notionIdIn(target) && (isNotionAddress(target) || isMarkdown(target) || isHtml(target))) elsewhere.add(link.text || target);
+      if (isNotion && link.kind === "markdown" && !link.embed && notionIdIn(target)) {
+        // To a page or a database that is not here.
+        if (!draftAt(draft.base, linkOf(link)) && (isNotionAddress(target) || !leadsOut(target))) elsewhere.add(link.text || target);
+      }
       // [[v1.2]] is a note that nobody wrote yet, rather than a file.
       else if (!leadsOut(target) && !isMarkdown(target) && !noteAt(draft.base, link) && (link.embed || /\.[a-z][a-z\d]{0,7}$/i.test(target))) look(target, link.kind === "wiki");
       return undefined;

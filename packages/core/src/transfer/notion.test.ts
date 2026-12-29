@@ -107,6 +107,14 @@ describe("moving from an export of Notion in Markdown and CSV", () => {
     expect(planned(seen, "Notes").missing).toEqual(["Notes/gone.pdf"]);
     expect(told(seen, "Tasks")).toEqual({ view: [], guessed: expect.arrayContaining(["Kind: select", "Due: date"]) });
     expect(told(seen, "Plan (2026)")).toEqual({});
+    // Only one of the two tables of a database can be there, and the link is to the other one.
+    expect(planned(seen, "집")).toMatchObject({ links: 4, missing: [], differences: [] });
+  });
+
+  it("makes quotes of callouts, but not of those in code", async () => {
+    const { seen } = await bring({ [`집 ${HOME}.md`]: "# 집\n\n<aside>\n💡 Mind this\n\nand that\n\n</aside>\n\n```\n<aside>\nx\n</aside>\n```\n\n<aside>\n\n</aside>\n\n<aside>\nopen" });
+    expect(titled("집").body).toBe("> 💡 Mind this\n>\n> and that\n\n\n\n```\n<aside>\nx\n</aside>\n```\n\n\n\n\n\n<aside>\nopen");
+    expect(told(seen, "집")).toEqual({ callout: ["💡 Mind this"] });
   });
 
   it("writes nothing in the preview", async () => {
