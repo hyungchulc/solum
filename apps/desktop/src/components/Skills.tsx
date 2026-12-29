@@ -55,7 +55,7 @@ function AboutSkill({about,source}:{about:About; source:SkillSource}) {
     {about.hidden && <p className="warning rounded-lg p-3">{t('There are letters in it that cannot be seen. They are shown as ‹U+…› here.')}</p>}
     {about.loose && <p className="muted">{t('Its name or description has a colon without quotes. Some CLIs may not read it.')}</p>}
     {!!about.orders.length && <div className="warning rounded-lg p-3 space-y-1"><p>{t('Look closely at these places. A skill without such places is not safe for that reason.')}</p>
-      <ul className="list-disc pl-5 break-words">{about.orders.map(({file,words},index)=><li key={index}>{t('{file}: {words}',{file,words})}</li>)}</ul></div>}
+      <ul className="list-disc pl-5 break-words">{about.orders.map(({file,words},index)=><li key={index}>{t('{name}: {reason}',{name:file,reason:words})}</li>)}</ul></div>}
     <div className="space-y-1"><h4 id="skill-text">SKILL.md</h4><pre className="extension-diff" tabIndex={0} aria-labelledby="skill-text">{about.text}</pre></div>
     <div className="space-y-1"><h4>{t('{count} files, {size}',{count:about.files.length,size:formatBytes(locale,about.bytes)})}</h4>
       <ul className="divide-y">{about.files.map(({path,size,executable,program,text})=>{
@@ -148,7 +148,7 @@ function Installed({item,state,ask,changed}:{item:Item; state:SkillsState; ask:(
   const check = async () => (await api.checkSkill(id)).skill
   const missing = places.filter(({folder,state:now})=>now==='absent' && state.folders.find(one=>one.id===folder)?.chosen).map(({folder})=>folder)
   const odd = places.filter(({state:now,problem})=>['old','gone','changed','failed'].includes(now)||(problem&&now==='ok'))
-  const words = ({state:now,path,problem}:Place) => now==='gone'?t('The skill is not in {folder} any more.',{folder:path}):now==='changed'?t('Somebody else has changed {folder}.',{folder:path}):now==='old'?t('{folder} has an older one.',{folder:path}):t('{folder}: {problem}',{folder:path,problem:problem?said(problem):t('Failed')})
+  const words = ({state:now,path,problem}:Place) => now==='gone'?t('The skill is not in {folder} any more.',{folder:path}):now==='changed'?t('Somebody else has changed {folder}.',{folder:path}):now==='old'?t('{folder} has an older one.',{folder:path}):t('{name}: {reason}',{name:path,reason:problem?said(problem):t('Failed')})
   return <article className="card space-y-3" aria-label={name}>
     <div className="flex items-center gap-2 flex-wrap"><BookOpen className="text-accent"/><h3 className="break-all">{name}</h3></div>
     <p>{item.description}</p>
