@@ -50,7 +50,7 @@ git log main -p --no-merges | grep -E "^\+.*(/Users/[A-Za-z]|/home/[a-z]+/|gmail
 
 ## 2. Security audit
 
-See [`docs/security.md`](docs/security.md) for the full boundary description and known limits.
+See [`docs/security.md`](security.md) for the full boundary description and known limits.
 
 - [x] Provenance Execution Gate and pre-ingest exclusions audited and documented (#46); localhost Origin/Host checks and DB file modes hardened.
 - [x] MCP callers are always `agent_service`; provenance claims in arguments are ignored; commit/rollback/settings mutations denied and audited.

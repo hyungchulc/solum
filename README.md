@@ -33,13 +33,13 @@ Command palette, in Korean and English:
 
 ### Chat and models
 
-- **Chat on Home.** Saved chats you can rename, pin, search and continue. Answers are shown as Markdown. Attach files or drop folders into a chat.
+- **Chat on Home.** Saved chats you can rename, pin, search and continue. Answers are shown as Markdown. Attach files or drop folders into a chat. Unsent text stays as a draft for each workspace after the app closes, and is cleared when the message is sent.
 - **Bring your chats along.** Import chats from the data export of ChatGPT or Claude, with a preview first. They are marked as imported, and nothing comes in twice. See [docs/notes-import-export.md](docs/notes-import-export.md#chats-from-chatgpt-and-claude).
 - **Web lookup.** The chat option **Look it up on the web** lets Claude or Codex search for an answer. The answer cites its sources, and the links stay with the chat.
 - **Models through their CLIs.** Claude (`claude`), Codex (`codex`) and local Ollama models answer chat. **Auto** picks a model per task and records why. Reasoning effort is a setting, and Solum checks a CLI's sign-in before the first message. Grok, Gemini (`agy`) and Cursor CLIs are detected but not run yet.
 - **Live dashboards.** Ask in chat for a dashboard, and Solum builds widgets from live One DB queries.
 - **Rules.** Standing instructions for every model, for one model, or for a kind of message, with version history and a preview of what a model gets. Each answer can show which rules it used.
-- **Usage.** Tokens, reported cost and daily totals per model, budget and monthly per-model limits, and the log of routing decisions.
+- **Usage.** Tokens, reported cost and daily totals per model, budget and monthly per-model limits, and the log of routing decisions. The usage charts also open as a table.
 - **What leaves your computer.** A list, under Usage, of every request to a model and every call of your tools: when, where to, what was in it by name, and how much. It can be filtered, exported and deleted. The exact words are kept only if you switch that on.
 
 ### One DB
@@ -104,6 +104,7 @@ Solum does not record the screen itself yet (see [Status](#status)). The timelin
 - **Help.** A help button in every view and every Settings tab explains it in a few sentences, in the language of the app. `?` opens the list of all keyboard shortcuts, with those that you changed. A few tips on Home can be skipped and shown again.
 - **Report a problem.** Write what happened, choose what goes along, read the whole report, and save or copy it. Solum never sends it. See [Reporting a problem](#reporting-a-problem).
 - **Setup health.** `solum doctor` and Settings → Advanced → Setup health check the setup without changing anything.
+- **Offline notice.** When the computer has no network connection, a notice at the top of the content area says that local models, memory, records and notes keep working, and that network models and web search need a connection.
 
 ### Security
 
@@ -120,6 +121,9 @@ Solum does not record the screen itself yet (see [Status](#status)). The timelin
 - Optional encrypted local vault for the database and attachments ([#104](https://github.com/hyungchulc/solum/pull/104), [#16](https://github.com/hyungchulc/solum/issues/16))
 - Native global quick capture window ([#121](https://github.com/hyungchulc/solum/pull/121), [#65](https://github.com/hyungchulc/solum/issues/65))
 - Native screen capture on macOS ([#29](https://github.com/hyungchulc/solum/pull/29), [#32](https://github.com/hyungchulc/solum/pull/32), [#11](https://github.com/hyungchulc/solum/issues/11)) and macOS packaging ([#145](https://github.com/hyungchulc/solum/pull/145), [#20](https://github.com/hyungchulc/solum/issues/20))
+- MCP 2026-07-28 client and server support ([#217](https://github.com/hyungchulc/solum/pull/217), [#163](https://github.com/hyungchulc/solum/issues/163)) and MCP client sign-in with OAuth ([#207](https://github.com/hyungchulc/solum/pull/207), [#164](https://github.com/hyungchulc/solum/issues/164))
+- Optional passphrase-encrypted backups ([#208](https://github.com/hyungchulc/solum/pull/208), [#166](https://github.com/hyungchulc/solum/issues/166)) and public-benchmark answer diagnostics ([#209](https://github.com/hyungchulc/solum/pull/209), [#167](https://github.com/hyungchulc/solum/issues/167))
+- Refreshed README screenshots from current `main` ([#202](https://github.com/hyungchulc/solum/pull/202))
 
 **Partly done.** These work inside the app, but the parts that live outside it are missing: a window over other apps, a global shortcut that works while another app is in front, system audio, or automatic meeting detection.
 
@@ -128,6 +132,12 @@ Solum does not record the screen itself yet (see [Status](#status)). The timelin
 - Live translated captions overlay ([#14](https://github.com/hyungchulc/solum/issues/14))
 - Live meeting assistant overlay ([#15](https://github.com/hyungchulc/solum/issues/15))
 - Global quick capture ([#65](https://github.com/hyungchulc/solum/issues/65))
+
+Other open issues have a first slice on `main`:
+
+- Crash recovery ([#190](https://github.com/hyungchulc/solum/issues/190)): unsent chat drafts are kept for each workspace after the app closes.
+- Offline mode ([#191](https://github.com/hyungchulc/solum/issues/191)): a notice says what still works without a network connection and what needs one.
+- Accessibility pass ([#192](https://github.com/hyungchulc/solum/issues/192)): the usage charts open as a table.
 
 **Planned:**
 
