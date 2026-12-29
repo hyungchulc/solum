@@ -258,7 +258,7 @@ class PassedOver extends Error {
 }
 
 /** Sends the request to the model of this attempt. It is written down right before that, and nothing goes to a model in another way. */
-export type Send = (request: ModelRequest, options?: CallOptions) => Promise<ModelAnswer>;
+export type Send = (request: ModelRequest, options?: CallOptions & { /** With its entry in the log, right before it goes out. */ began?: (entry: string) => void }) => Promise<ModelAnswer>;
 
 export interface RoutedCall {
   /** For the log of what was sent. */
@@ -338,6 +338,7 @@ export async function runRouted(
         const { system, prompt, web } = request;
         entry = log.begin({ usedFor, name: modelId, place, task, reason, parts: about, web, text: { system, prompt } });
         sent.set(entry, undefined);
+        options.began?.(entry);
       } }).catch((error: unknown) => {
         if (error instanceof ModelError && error.unsent) unsent.add(entry);
         if (error instanceof ModelError && error.limits) limits.save(modelId, error.limits, { answered: false, now: now() });
@@ -370,7 +371,7 @@ export async function runRouted(
       if (error instanceof ModelError) {
         // This is about the whole attempt, and an earlier request of it may have arrived.
         if ([...sent.keys()].some((entry) => !unsent.has(entry))) delete error.unsent;
-        record({ status: error.kind === "limit" || error.kind === "stopped" ? error.kind : "error", error: error.message, ...(error.kind === "limit" && { limit: hitLimit(error.limits) ?? {} }), ...rules });
+        record({ status: error.kind === "limit" || error.kind === "stopped" ? error.kind : "error", error: error.message, ...(error.kind === "limit" && { limit: hitLimit(error.limits) ?? {} }), ...rules, ...(error.usage && { ...error.usage, usageSource: "measured" }) });
       } else for (const entry of sent.keys()) log.end(entry, "error");
       throw error;
     } finally {

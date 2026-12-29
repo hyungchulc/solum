@@ -146,7 +146,7 @@ export function MemoryView({data,refresh,page,openSearch}:ViewProps & {page?:{pa
           const stale = !!p.stale
           return <article key={p.id} className="mt-4 pt-4 border-t space-y-3">
             <h3 className="break-all">{p.path}</h3>
-            <p className="muted tabular-nums">{t(p.mode==='replace'?'Replaces the page':'Adds to the page')} · {p.provenance} · {p.authorModel} · {stamp(p.createdAt,locale)}</p>
+            <p className="muted tabular-nums">{t(p.mode==='replace'?'Replaces the page':'Adds to the page')} · {p.provenance} · {p.agent && p.agent+' · '}{p.authorModel} · {p.session && t('Session {id}',{id:p.session})+' · '}{stamp(p.createdAt,locale)}</p>
             <pre className="bg-canvas rounded-lg p-3 whitespace-pre-wrap max-h-64 overflow-auto text-xs">{p.content}</pre>
             {data.settings.privacy.flagSuspiciousDirectives && p.provenance!=='user_direct' && <DirectiveWarning text={p.content}/>}
             {!!p.evidenceRefs.length && <Disclosure title={t('Evidence ({count})',{count:p.evidenceRefs.length})}>{p.evidenceRefs.map(ref=><p key={ref}>{ref}</p>)}</Disclosure>}
