@@ -142,6 +142,7 @@ export const ko = {
   "Open inspector by default": "인스펙터 기본 표시",
   "Reduce motion": "동작 줄이기",
   "Increase contrast": "대비 높이기",
+  "System follows the Reduce Motion setting of this computer. On always leaves animations out, and Off keeps them.": "시스템은 이 컴퓨터의 ‘동작 줄이기’ 설정을 따릅니다. 켜짐은 항상 애니메이션을 생략하고, 꺼짐은 애니메이션을 그대로 둡니다.",
   "Routing mode": "라우팅 모드",
   "Manual": "수동",
   "CLI-First Execution Policy": "CLI 우선 실행 정책",

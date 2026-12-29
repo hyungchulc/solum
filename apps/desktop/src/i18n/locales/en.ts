@@ -140,6 +140,7 @@ export const en = {
   "Open inspector by default": "Open inspector by default",
   "Reduce motion": "Reduce motion",
   "Increase contrast": "Increase contrast",
+  "System follows the Reduce Motion setting of this computer. On always leaves animations out, and Off keeps them.": "System follows the Reduce Motion setting of this computer. On always leaves animations out, and Off keeps them.",
   "Routing mode": "Routing mode",
   "Manual": "Manual",
   "CLI-First Execution Policy": "CLI-First Execution Policy",
