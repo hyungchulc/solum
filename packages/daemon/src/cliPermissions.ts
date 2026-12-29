@@ -1,0 +1,201 @@
+import {
+  assertExecutionAllowed, bypassCapabilityFingerprint, cliPermissionMapping, CLI_BYPASS_AUDIT_LIMITS,
+  CLI_BYPASS_TERMS_VERSION, CLI_PERMISSION_CLIS, CliPermissionStore, isCliPermissionCli,
+  type BypassConsentRecord, type BypassInvalidationReason, type CliBypassAuditEntry, type CliPermissionCli,
+  type CliPermissionPreset, type OneDb,
+} from "@solum/core";
+import type { SolumContext } from "./app.js";
+import { HttpError } from "./refuse.js";
+import { InputError, optCount, optString, reqString, type Input } from "./validate.js";
+
+/**
+ * The daemon's part of the CLI permission presets (#525, Slice 4): the app lists each CLI's preset, its Bypass consent
+ * and the recent Bypass audit rows, chooses Manual or Auto, records the warning dialog's explicit Bypass consent,
+ * revokes Bypass, and reads the audit log. The store and every rule are `CliPermissionStore` (Slice 3), `resolveCliPermission`
+ * (Slice 1) and the capability probe (Slice 2); this module only reads and changes them for the user.
+ *
+ * Nothing here starts a CLI, changes `providers.ts`, the Settings UI or any EN/KO/JA text. Bypass is never chosen
+ * through the preset route: it needs the exact CLI version and Bypass-plan fingerprint the warning dialog showed, the
+ * current terms version and the user's explicit affirmative. Every change is audited as a `user_direct` `settings_change`
+ * with fixed words — no request body, prompt, token or secret is ever written to the audit log.
+ */
+
+const UI_ACTOR = "desktop_ui";
+const CONTROL_CHARS = /[\x00-\x1f\x7f]/;
+/** The version shape `parseCliVersion` reads from a CLI's `--version` (the probe's capture group). */
+const CLI_VERSION = /^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$/;
+/** How many recent Bypass audit rows `GET /api/cli-permissions` carries as its summary. */
+export const CLI_PERMISSION_AUDIT_SUMMARY = 5;
+
+interface CliCall {
+  ctx: SolumContext;
+  params: string[];
+  query: Input;
+  body: Input;
+}
+
+/** One store per workspace database. The store keeps no cache: every check reads the row as it is now. */
+const stores = new WeakMap<OneDb, CliPermissionStore>();
+export function cliPermissionsOf(db: OneDb): CliPermissionStore {
+  let store = stores.get(db);
+  if (!store) { store = new CliPermissionStore(db); stores.set(db, store); }
+  return store;
+}
+
+/** The stored Bypass consent of one CLI in the state it is in. Validity against the installed CLI is checked by `resolve`. */
+export type CliBypassConsentState = "missing" | "active" | "revoked" | BypassInvalidationReason;
+
+export interface CliPermissionEntry {
+  cli: CliPermissionCli;
+  /** The chosen preset: manual (default), auto, or bypass while a Bypass consent counts. */
+  preset: CliPermissionPreset;
+  /** When the preset was last chosen; null while nothing was chosen (Manual by default). */
+  updatedAt: string | null;
+  /** Whether this CLI documents a Bypass mode. OpenCode does not. */
+  bypassSupported: boolean;
+  /** Why Bypass is not available for this CLI (OpenCode only). */
+  bypassReason?: string;
+  /** The stored consent in whatever state it is; null when the user never consented. Holds no secret. */
+  consent: BypassConsentRecord | null;
+  consentStatus: CliBypassConsentState;
+  /** The current Bypass terms version the warning dialog must show. */
+  termsVersion: number;
+}
+
+export interface CliPermissionStatus {
+  clis: CliPermissionEntry[];
+  /** The Bypass audit log in one line: how many rows there are and the most recent ones, newest first. */
+  audit: { total: number; recent: CliBypassAuditEntry[] };
+}
+
+export interface CliBypassAuditAnswer {
+  entries: CliBypassAuditEntry[];
+  /** The limit that was applied after clamping to `CLI_BYPASS_AUDIT_LIMITS`. */
+  limit: number;
+}
+
+/** Every change here is the user's own, so it goes into the audit log before it is made. Fixed words only. */
+function authorize(ctx: SolumContext, target: string) {
+  assertExecutionAllowed(
+    { action: "settings_change", target, provenance: "user_direct", actor: UI_ACTOR },
+    (decision) => ctx.db.recordAudit({ ...decision, actor: UI_ACTOR }),
+  );
+}
+
+function cliOf(value: string): CliPermissionCli {
+  if (!isCliPermissionCli(value)) throw new InputError(`The CLI must be one of: ${CLI_PERMISSION_CLIS.join(", ")}.`);
+  return value;
+}
+
+/** A one-line field of the dialog: no control characters, trimmed, bounded like the store's own text. */
+function cleanField(value: string, field: string, max: number): string {
+  if (CONTROL_CHARS.test(value)) throw new InputError(`${field} must not contain control characters.`);
+  const text = value.trim();
+  if (text.length > max) throw new InputError(`${field} must be at most ${max} characters.`);
+  return text;
+}
+
+function consentState(record: BypassConsentRecord | undefined): CliBypassConsentState {
+  if (!record) return "missing";
+  if (record.revokedAt) return "revoked";
+  if (record.invalidatedAt) return record.invalidatedReason ?? "version_changed";
+  if (record.termsVersion !== CLI_BYPASS_TERMS_VERSION) return "terms_changed";
+  return "active";
+}
+
+/** Every CLI's preset, consent state and terms version, plus the Bypass audit summary. Starts nothing. */
+export function cliPermissionStatus(ctx: SolumContext): CliPermissionStatus {
+  const store = cliPermissionsOf(ctx.db);
+  const consents = new Map(store.listConsents().map((record) => [record.cli, record]));
+  const clis = store.listPresets().map(({ cli, preset, updatedAt }): CliPermissionEntry => {
+    const mapping = cliPermissionMapping(cli, "bypass"), consent = consents.get(cli);
+    return {
+      cli,
+      preset,
+      updatedAt,
+      bypassSupported: Boolean(mapping?.supported),
+      ...(mapping && !mapping.supported ? { bypassReason: mapping.reason } : {}),
+      consent: consent ?? null,
+      consentStatus: consentState(consent),
+      termsVersion: CLI_BYPASS_TERMS_VERSION,
+    };
+  });
+  const total = Number((ctx.db.sqlite.prepare("SELECT COUNT(*) AS count FROM cli_bypass_audit").get() as { count: number }).count);
+  return { clis, audit: { total, recent: store.listBypassAudit({ limit: CLI_PERMISSION_AUDIT_SUMMARY }) } };
+}
+
+/** The recent Bypass audit rows, newest first. `limit` is clamped to 1–500 (default 50); `cli` filters to one CLI. */
+export function cliBypassAudit({ ctx, query }: CliCall): CliBypassAuditAnswer {
+  const requested = optCount(query, "limit");
+  const limit = Math.min(CLI_BYPASS_AUDIT_LIMITS.max, Math.max(1, requested ?? CLI_BYPASS_AUDIT_LIMITS.default));
+  const wanted = optString(query, "cli");
+  const cli = wanted === undefined ? undefined : cliOf(wanted.trim());
+  const entries = cliPermissionsOf(ctx.db).listBypassAudit({ limit, ...(cli !== undefined && { cli }) });
+  return { entries, limit };
+}
+
+/**
+ * Chooses Manual or Auto for one CLI. Bypass is refused here with 400: it is chosen only by `acceptCliBypass`
+ * together with the warning dialog's explicit consent. Choosing another preset also revokes a stored consent, so
+ * Bypass is asked about again the next time.
+ */
+export function setCliPreset({ ctx, params, body }: CliCall) {
+  const cli = cliOf(params[0] ?? "");
+  const raw = body.preset;
+  if (raw === "bypass") {
+    throw new InputError("Bypass permissions are chosen only through the warning dialog's explicit consent: POST /api/cli-permissions/:cli/accept-bypass.");
+  }
+  if (raw !== "manual" && raw !== "auto") {
+    throw new InputError("preset must be \"manual\" or \"auto\". Bypass permissions are chosen only with accept-bypass.");
+  }
+  if (!cliPermissionMapping(cli, raw)?.supported) throw new InputError(`${cli} has no ${raw} permission mode.`);
+  authorize(ctx, `set the CLI permission preset of ${cli} to ${raw}`);
+  const preset = cliPermissionsOf(ctx.db).setPreset(cli, raw);
+  return { preset, ...cliPermissionStatus(ctx) };
+}
+
+/**
+ * Records the warning dialog's explicit Bypass consent for one CLI: the exact CLI version and Bypass-plan fingerprint
+ * the dialog showed, the current terms version and `affirmative: true`. OpenCode (no Bypass mode), a fingerprint that
+ * is not the plan of the given CLI version, stale terms and anything but an explicit true are refused with 400 and
+ * change nothing. On success Bypass is selected for that CLI in the same step.
+ */
+export function acceptCliBypass({ ctx, params, body }: CliCall) {
+  const cli = cliOf(params[0] ?? "");
+  const mapping = cliPermissionMapping(cli, "bypass");
+  if (!mapping?.supported) {
+    const why = mapping && !mapping.supported ? `: ${mapping.reason}` : "";
+    throw new InputError(`${cli} has no Bypass permissions mode${why}`);
+  }
+  if (body.affirmative !== true) {
+    throw new InputError("Bypass permissions need the warning dialog's explicit affirmative: affirmative must be true.");
+  }
+  const termsVersion = body.termsVersion;
+  if (typeof termsVersion !== "number" || !Number.isSafeInteger(termsVersion)) {
+    throw new InputError("termsVersion must be the whole-number terms version the warning dialog showed.");
+  }
+  if (termsVersion !== CLI_BYPASS_TERMS_VERSION) {
+    throw new InputError(`The Bypass terms have changed: the current terms version is ${CLI_BYPASS_TERMS_VERSION}. Show the warning dialog again.`);
+  }
+  const cliVersion = cleanField(reqString(body, "cliVersion"), "cliVersion", 80);
+  if (!CLI_VERSION.test(cliVersion)) throw new InputError("cliVersion must be the CLI version the capability probe read, such as 2.1.197.");
+  const capabilityFingerprint = cleanField(reqString(body, "capabilityFingerprint"), "capabilityFingerprint", 80);
+  if (capabilityFingerprint !== bypassCapabilityFingerprint(cli, cliVersion, mapping.args)) {
+    throw new InputError(`The capability fingerprint is not the Bypass plan of ${cli} ${cliVersion}. Show the warning dialog for the installed CLI again.`);
+  }
+  authorize(ctx, `give ${cli} ${cliVersion} Bypass permissions`);
+  const consent = cliPermissionsOf(ctx.db).acceptBypass({ cli, cliVersion, capabilityFingerprint, termsVersion, affirmative: true });
+  // Every rule was checked above; the store checks them again and must agree.
+  if (!consent) throw new HttpError(409, "The Bypass consent was not recorded. Show the warning dialog again.");
+  return { consent, ...cliPermissionStatus(ctx) };
+}
+
+/** Revokes the CLI's Bypass consent and puts it back on Manual at once. Revoking with nothing to revoke changes nothing. */
+export function revokeCliBypass({ ctx, params }: CliCall) {
+  const cli = cliOf(params[0] ?? "");
+  const store = cliPermissionsOf(ctx.db);
+  const consent = store.getConsent(cli), preset = store.getPreset(cli);
+  if ((!consent || consent.revokedAt) && preset !== "bypass") return { revoked: false, ...cliPermissionStatus(ctx) };
+  authorize(ctx, `revoke the Bypass permissions of ${cli}`);
+  return { revoked: store.revokeBypass(cli), ...cliPermissionStatus(ctx) };
+}

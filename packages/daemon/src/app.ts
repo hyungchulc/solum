@@ -49,6 +49,7 @@ import { listPermissions, notePermissions, permissionLog, takeBack } from "./per
 import { listPages, readPage, requireInstance, savePage } from "./memoryPages.js";
 import { declineForestRead, disableForestRead, enableForestRead, forestGrantStatus, grantForestRead, reopenForestRead, revokeAllForestReads, revokeForestRead } from "./forestGrants.js";
 import { connectionGrantsStatus, connectionToolsOf, disableConnectionGrant, enableConnectionGrant, grantConnection, revokeAllConnectionGrants, revokeConnectionGrant } from "./connectionGrants.js";
+import { acceptCliBypass, cliBypassAudit, cliPermissionStatus, revokeCliBypass, setCliPreset } from "./cliPermissions.js";
 import { timelineLines, timelineWindow } from "./timeline.js";
 import {
   asObject, InputError, MEMORY_LAYERS, optBoolean, optCount, optDate, optEnum, optString, optStrings,
@@ -2350,6 +2351,12 @@ const ROUTES: Route[] = [
   route("POST", "/api/connection-grants/:id/disable", disableConnectionGrant),
   route("POST", "/api/connection-grants/:id/enable", enableConnectionGrant),
   route("POST", "/api/connection-grants/:id/revoke", revokeConnectionGrant),
+  // CLI permission presets (#525, Slice 4): Manual/Auto, the warning dialog's Bypass consent, revoke and the audit log.
+  route("GET", "/api/cli-permissions", ({ ctx }) => cliPermissionStatus(ctx)),
+  route("GET", "/api/cli-permissions/audit", cliBypassAudit),
+  route("PUT", "/api/cli-permissions/:cli/preset", setCliPreset),
+  route("POST", "/api/cli-permissions/:cli/accept-bypass", acceptCliBypass),
+  route("POST", "/api/cli-permissions/:cli/revoke-bypass", revokeCliBypass),
 ];
 
 /**
