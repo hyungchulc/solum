@@ -2513,7 +2513,7 @@ export const ja = {
   "Prompt": "プロンプト",
   "Choose a model": "モデルを選んでください",
   "Each time it runs, a model on this computer gets this prompt and nothing else of yours.": "実行のたびに、このコンピュータのモデルがこのプロンプトだけを受け取ります。ほかの内容は受け取りません。",
-  "Each time it runs, Auto gives this prompt to a model of your list. It gets nothing else of yours.": "実行のたびに、自動選択がリストのモデルにこのプロンプトを渡します。ほかの内容は渡しません。",
+  "Each time it runs, {mode} gives this prompt to a model of your list. It gets nothing else of yours.": "実行のたびに、{mode} が選んだリストのモデルにこのプロンプトを渡します。ほかの内容は渡しません。",
   "Each time it runs, {model} gets this prompt and nothing else of yours.": "実行のたびに、{model} がこのプロンプトだけを受け取ります。ほかの内容は受け取りません。",
   "This step was removed somewhere else meanwhile. Copy what you want to keep, and add it as a new one.": "その間に別の場所でこのステップが削除されました。残したい内容をコピーして、新しいステップとして追加してください。",
   "This step was changed somewhere else meanwhile. When you save, yours takes the place of this:": "その間に別の場所でこのステップが変更されました。保存すると、次の内容があなたの内容に置き換わります。",

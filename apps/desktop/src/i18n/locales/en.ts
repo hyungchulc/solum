@@ -2511,7 +2511,7 @@ export const en = {
   "Prompt": "Prompt",
   "Choose a model": "Choose a model",
   "Each time it runs, a model on this computer gets this prompt and nothing else of yours.": "Each time it runs, a model on this computer gets this prompt and nothing else of yours.",
-  "Each time it runs, Auto gives this prompt to a model of your list. It gets nothing else of yours.": "Each time it runs, Auto gives this prompt to a model of your list. It gets nothing else of yours.",
+  "Each time it runs, {mode} gives this prompt to a model of your list. It gets nothing else of yours.": "Each time it runs, {mode} gives this prompt to a model of your list. It gets nothing else of yours.",
   "Each time it runs, {model} gets this prompt and nothing else of yours.": "Each time it runs, {model} gets this prompt and nothing else of yours.",
   "This step was removed somewhere else meanwhile. Copy what you want to keep, and add it as a new one.": "This step was removed somewhere else meanwhile. Copy what you want to keep, and add it as a new one.",
   "This step was changed somewhere else meanwhile. When you save, yours takes the place of this:": "This step was changed somewhere else meanwhile. When you save, yours takes the place of this:",

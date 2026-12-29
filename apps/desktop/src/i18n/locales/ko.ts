@@ -2513,7 +2513,7 @@ export const ko = {
   "Prompt": "프롬프트",
   "Choose a model": "모델을 고르십시오",
   "Each time it runs, a model on this computer gets this prompt and nothing else of yours.": "실행할 때마다 이 컴퓨터에 있는 모델이 이 프롬프트만 받습니다. 다른 내용은 받지 않습니다.",
-  "Each time it runs, Auto gives this prompt to a model of your list. It gets nothing else of yours.": "실행할 때마다 자동 선택이 목록에 있는 모델에 이 프롬프트를 보냅니다. 다른 내용은 보내지 않습니다.",
+  "Each time it runs, {mode} gives this prompt to a model of your list. It gets nothing else of yours.": "실행할 때마다 {mode} 방식으로 고른 모델에 이 프롬프트를 보냅니다. 다른 내용은 보내지 않습니다.",
   "Each time it runs, {model} gets this prompt and nothing else of yours.": "실행할 때마다 {model} 모델이 이 프롬프트만 받습니다. 다른 내용은 받지 않습니다.",
   "This step was removed somewhere else meanwhile. Copy what you want to keep, and add it as a new one.": "그사이 다른 곳에서 이 단계를 삭제했습니다. 남길 내용을 복사해서 새 단계로 추가하십시오.",
   "This step was changed somewhere else meanwhile. When you save, yours takes the place of this:": "그사이 다른 곳에서 이 단계를 바꾸었습니다. 저장하면 아래 내용이 지금 쓴 내용으로 바뀝니다.",

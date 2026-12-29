@@ -7,11 +7,11 @@ import { removeOldSound } from "../meetings/soundStorage.js";
 import { ForestAgent } from "../memory/forestAgent.js";
 import type { MemoryHub } from "../memory/memoryHub.js";
 import { trustedWrite } from "../memory/memoryForest.js";
-import { AUTO_MODEL, generateAssistantReply, LOCAL_MODEL } from "../models/modelRouter.js";
+import { generateAssistantReply, LOCAL_MODEL } from "../models/modelRouter.js";
 import { canAsk, ModelError, placeOf } from "../models/providers.js";
-import { classifyTask, runRouted } from "../models/routing.js";
+import { classifyTask, roleOf, runRouted } from "../models/routing.js";
 import { budgetStatus } from "../models/usage.js";
-import { getSettings } from "../settings/settings.js";
+import { getSettings, isChoosing } from "../settings/settings.js";
 import { told, type RUN_TEXTS, type SolumText, type STEP_TEXTS } from "../texts.js";
 import type { MemoryExportEntry, ProvenanceTag, SchedulerJob, SchedulerRunRecord } from "../types.js";
 
@@ -183,7 +183,7 @@ function readPrompt(value: unknown): PromptSettings {
   if (!prompt.trim()) throw told(TypeError, "Write a prompt first.");
   if (prompt.length > MAX_PROMPT_LENGTH) throw told(TypeError, "A prompt can be at most {count} characters long.", { count: MAX_PROMPT_LENGTH });
   if (modelId === LOCAL_MODEL) throw told(TypeError, "Solum Local cannot answer this. Choose another model.");
-  if (modelId !== AUTO_MODEL && !canAsk(modelId)) throw told(TypeError, "Solum cannot run the model \"{model}\".", { model: modelId });
+  if (!isChoosing(modelId) && !canAsk(modelId)) throw told(TypeError, "Solum cannot run the model \"{model}\".", { model: modelId });
   return { name: name.trim(), prompt, modelId, onDevice };
 }
 
@@ -398,7 +398,7 @@ Reply in the language of the prompt. You have no tools and see nothing of the wo
 async function ask({ db, prompt: settings, signal }: StepCall): Promise<StepResult> {
   const { prompt, modelId, onDevice } = settings!;
   const { reply, modelUsed } = await runRouted(db, {
-    usedFor: "scheduled_prompt", about: [{ kind: "message" }], modelId, onDevice, task: classifyTask(prompt), textLength: PROMPT_RULES.length + prompt.length, bare: true,
+    usedFor: "scheduled_prompt", about: [{ kind: "message" }], modelId, onDevice, task: classifyTask(prompt), role: roleOf(prompt, classifyTask(prompt)), paced: true, textLength: PROMPT_RULES.length + prompt.length, bare: true,
     run: async (id, _, send) => {
       // Auto can come to it, and goes on to the next then.
       if (id === LOCAL_MODEL) throw told(ModelError, "Solum Local cannot answer this. Choose another model.");
