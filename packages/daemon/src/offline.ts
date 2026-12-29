@@ -19,8 +19,8 @@ export async function writtenFor(ctx: SolumContext, { onDevice, chosen, message 
 /** `consent` is what the user had said about waiting when the message came in. Switched off and on again since, it is not for this one. */
 export interface WrittenFor { reach: Reach; consent: string }
 
-function queue({ db, chatQueue }: SolumContext, { message, modelId, chosen, web, conversationId, files, localSearchSession }: ChatQuestion, written: WrittenFor, tried: boolean) {
-  if(localSearchSession)throw new HttpError(409,"This local lookup cannot wait for a connection. Retry when the model is available.");
+function queue({ db, chatQueue }: SolumContext, { message, modelId, chosen, web, conversationId, files, localSearchSession, canonicalToken }: ChatQuestion, written: WrittenFor, tried: boolean) {
+  if(localSearchSession||canonicalToken)throw new HttpError(409,"This shared turn cannot wait for a connection. Retry when the model is available.");
   const added = chatQueue.add({ ...written, message, modelId, chosen, web: !!web, conversationId, files: files.map(({ id, name }) => ({ id, name })) }, { tried });
   if (!added && conversationId !== undefined && !new Conversations(db).get(conversationId)) throw refuse(409, "This chat was deleted while Solum was answering.");
   return added;

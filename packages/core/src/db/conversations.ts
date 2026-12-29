@@ -222,9 +222,10 @@ export class Conversations {
    * Without an id, this starts a conversation. Null when the user deleted it while the model was answering. `take` is for a message
    * that has waited: it takes it out of the queue in the same step, or says that it is not there any more, and then nothing is kept.
    */
-  add(id: string | undefined, { modelId, ...turn }: NewTurn, take?: () => boolean): Conversation | null {
+  add(id: string | undefined, { modelId, ...turn }: NewTurn, take?: () => boolean, admit?: () => boolean): Conversation | null {
     const at = this.now().toISOString();
     return this.db.transaction(() => {
+      if (admit && !admit()) return null;
       if (take && !take()) return null;
       const onDevice = turn.onDevice ? 1 : 0;
       // What the user has chosen in the chat while a message waited stays.

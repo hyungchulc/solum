@@ -8,7 +8,7 @@ import {
   Extensions, EXTENSION_TARGETS, OFFICIAL_PLACES, ServerSources, SourceError, type CliPlace,
   GITHUB, SKILL_FOLDERS, Skills, SkillSources,
   applyRestore, assertNoExchange, cancelRestore, clearBackupLeftovers, CONNECTED_DIRS_KEY, createBackup, encryptBackups, encryptionId, listBackups, PLUGIN_DIRS_KEY, clearStaging, prepareRestore, restoreStatus, stopEncryptingBackups, verifyBackup,
-  FOREST_CHOICES, superseded, AgentInbox, checkTunnels, INBOX_KINDS, publicAddress, ForestAgent, ForestError, McpError, McpServers, MCP_TOOL_MODES, ToolRun, type AssistantReply, type ToolStep, answerChat, answerChatFromWeb, answerFromRecords, CAPTION_LIMITS, CONTEXT_LINES, assertExecutionAllowed, AUTO_MODEL, budgetStatus, CaptureStorage, ChannelError, ChannelRuntime, checkMcpServer,
+  FOREST_CHOICES, superseded, AgentInbox, checkTunnels, INBOX_KINDS, publicAddress, ForestAgent, ForestError, McpError, McpServers, MCP_TOOL_MODES, ToolRun, type AssistantReply, type ToolStep, type ToolCall, answerChat, answerChatFromWeb, answerFromRecords, CAPTION_LIMITS, CONTEXT_LINES, assertExecutionAllowed, AUTO_MODEL, budgetStatus, CaptureStorage, ChannelError, ChannelRuntime, checkMcpServer,
   ChatQueue, checkSignIn, refreshQuotaStatus, chosenNow, Conversations, detectOnboardingConnections, LiveBoard, homePolicy, requireHomePolicy, snapshotChatMemory, ChatMemoryChanged, localContextIndices, checkedChatMemoryContext, type HomePolicy, told,
   agentEndpoint, BRIDGE_PORT, bridgeCommand, detectAvailableModels, embedOnDevice, evaluateExecutionGate, generateGrokBotMcpConfig, getDefaultAgentServices,
   getDefaultChannelAdapters, getSettings, Harness, inEnglish, isDashboardRequest, LimitLog, isDay, isPluginKind, LANGUAGES, LOCAL_MODEL, mediaType, MemoryHub, migrateRepriseExport, MODEL_TASKS,
@@ -44,6 +44,7 @@ import {
 import { changeSafeMode, clearRecoveryLog, readRecovery } from "./recoveryRoutes.js";
 import { liveActivity } from "./activity.js";
 import { createLocalSearch, getLocalSearch, rememberLocalSearch, requireSearchWorkspace, resolveComposerSearch, type VerifiedComposerSearch } from "./searchSession.js";
+import { homeConversation, existingHomeConversation } from "./homeConversation.js";
 
 export interface SolumContext {
   workspaceDir: string;
@@ -275,6 +276,8 @@ interface RouteCall {
   signal: AbortSignal;
   /** The request has the header of `startsPrograms`. */
   asked: boolean;
+  workspaceSeen?:string;
+  canonicalToken?:string;
   /** What the user had said about waiting when the request came in, before anything was waited for. */
   waiting: string;
   home: HomePolicy;
@@ -769,6 +772,8 @@ export interface Question {
   home?: HomePolicy;
   /** In-memory verified local lookup attachment; never persisted or automatically used as a model prompt. */
   localSearchSession?: VerifiedComposerSearch;
+  /** Only canonical shared assistant turns carry this durable admission claim. */
+  canonicalToken?:string;
 }
 
 /** The default can have changed since the user allowed a model to search or to use tools. */
@@ -879,7 +884,7 @@ async function chat(call: RouteCall) {
   }
 }
 
-async function answerChatRequest({ ctx, body, signal, waiting, home, asked }: RouteCall) {
+async function answerChatRequest({ ctx, body, signal, waiting, home, asked, canonicalToken }: RouteCall) {
   requireHomePolicy(ctx.db,home);
   const conversationId = optString(body, "conversationId"), onDevice = home.localOnly || (optBoolean(body, "onDevice") ?? false);
   const tools = onDevice ? undefined : optString(body, "tools");
@@ -891,7 +896,7 @@ async function answerChatRequest({ ctx, body, signal, waiting, home, asked }: Ro
   if(sessionId!==undefined&&!asked)throw new HttpError(403,"A local lookup attached to a chat requires an explicit app request.");
   const localSearchSession=sessionId===undefined?undefined:await resolveComposerSearch(ctx,sessionId,message,signal);
   const question: ChatQuestion = {
-    message, localSearchSession, modelId, chosen: chosenNow(ctx.db, modelId), onDevice, web: onDevice || !home.web ? undefined : optString(body, "web"), conversationId, files, home,
+    message, localSearchSession, canonicalToken, modelId, chosen: chosenNow(ctx.db, modelId), onDevice, web: onDevice || !home.web ? undefined : optString(body, "web"), conversationId, files, home,
     history: conversationId === undefined ? [] : conversations.history(conversationId, onDevice),
     attached: await attachmentSnippets(ctx, files),
   };
@@ -903,6 +908,88 @@ async function answerChatRequest({ ctx, body, signal, waiting, home, asked }: Ro
   } catch (error) {
     return await unreachedChat(chatPartsOf(ctx), question, written, tools, error, signal);
   }
+}
+
+/** Product Home and native overlay use the same admission and draft; the historical API stays compatible. */
+function canonicalOwner(call:RouteCall) {
+  if(call.workspaceSeen!==call.ctx.workspaceKey)throw new HttpError(409,"The shared conversation is for another workspace. Refresh it.");
+  return homeConversation(call.ctx);
+}
+function homeRevision(body:Input):number {
+  const revision=optCount(body,"expectedRevision");
+  if(revision===undefined)throw new InputError("expectedRevision is required.");
+  return revision;
+}
+function homeDraft(call:RouteCall) {
+  const owner=canonicalOwner(call),{body}=call;
+  return {draft:owner.store.saveDraft(optString(body,"value")??"",call.home.localOnly||(optBoolean(body,"onDevice")??false),optStrings(body,"attachmentIds")??[],homeRevision(body))};
+}
+function finishHomeAttempt(ctx:SolumContext,id:string,result:unknown) {
+  const owner=homeConversation(ctx);
+  if(owner.attempt?.id!==id)return result;
+  if(chatReplyKind(result)==="waiting"){
+    const waiting=(result as {waiting:ToolCall}).waiting;
+    if(owner.attempt.controller.signal.aborted){
+      dropCall({ctx,params:[waiting.id]} as RouteCall);owner.store.finish(id,false);owner.attempt=undefined;
+      throw new HttpError(409,"The shared turn was cancelled.");
+    }
+    owner.store.waiting(id,waiting.id);owner.attempt.waiting=waiting;
+  }else{
+    owner.store.finish(id,chatReplyKind(result)==="done");owner.attempt=undefined;
+  }
+  return result;
+}
+async function homeAsk(call:RouteCall) {
+  const owner=canonicalOwner(call),{ctx,body}=call;
+  // A lookup snapshot is not implicitly sent to a model. The shared assistant chooses its actual read tools.
+  if(body.localSearchSessionId!==undefined)throw new HttpError(409,"Use the shared assistant to ask about the query without an old lookup attachment.");
+  const message=reqString(body,"message"),modelId=optString(body,"modelId"),onDevice=call.home.localOnly||(optBoolean(body,"onDevice")??false),files=optStrings(body,"attachmentIds")??[];
+  if(body.conversationId!==undefined)throw new InputError("The shared conversation chooses its own identity.");
+  requireHomePolicy(ctx.db,call.home);
+  attachmentsOf(ctx,files); // Validate references before claiming a turn.
+  const claimed=owner.store.claim(message,onDevice,files,homeRevision(body),modelId,chosenNow(ctx.db,modelId));
+  const controller=new AbortController();
+  owner.attempt={id:claimed.id,controller};
+  try {
+    // The accepted explicit send outlives a response connection closing. Only the shared cancel action aborts it.
+    const result=await chat({...call,body:{...body,conversationId:claimed.conversationId},signal:controller.signal,canonicalToken:claimed.id});
+    return finishHomeAttempt(ctx,claimed.id,result);
+  }catch(error){
+    if(owner.attempt?.id===claimed.id){owner.store.finish(claimed.id,false);owner.attempt=undefined;}
+    throw error;
+  }
+}
+async function homeDecide(call:RouteCall) {
+  const owner=canonicalOwner(call),attempt=owner.attempt,id=call.params[0]!;
+  if(!attempt||attempt.waiting?.id!==id)throw new HttpError(409,"This shared tool question is no longer open.");
+  const waiting=attempt.waiting;
+  owner.store.resume(attempt.id,id);attempt.waiting=undefined;
+  try { return finishHomeAttempt(call.ctx,attempt.id,await decideCall({...call,signal:attempt.controller.signal})); }
+  catch(error){
+    if(owner.attempt?.id===attempt.id){
+      // A refused standing approval can leave the exact original question open; no new turn can slip in.
+      if(call.ctx.toolRuns.has(id)&&!attempt.controller.signal.aborted){owner.store.waiting(attempt.id,id);attempt.waiting=waiting;}
+      else {owner.store.finish(attempt.id,false);owner.attempt=undefined;}
+    }
+    throw error;
+  }
+}
+function homeDrop(call:RouteCall) {
+  const owner=canonicalOwner(call),attempt=owner.attempt;
+  if(!attempt||attempt.waiting?.id!==call.params[0])throw new HttpError(409,"This shared tool question is no longer open.");
+  owner.store.cancelling(attempt.id);attempt.controller.abort();
+  const result=dropCall(call);owner.store.finish(attempt.id,false);owner.attempt=undefined;return result;
+}
+function homeCancel(call:RouteCall) {
+  const owner=canonicalOwner(call),attempt=owner.attempt,id=reqString(call.body,"id");
+  if(!attempt||attempt.id!==id)throw new HttpError(409,"The shared turn is no longer active.");
+  if(attempt.waiting){homeDrop({...call,params:[attempt.waiting.id]});return {active:owner.state().active};}
+  owner.store.cancelling(attempt.id);attempt.controller.abort();return {active:owner.state().active};
+}
+function homeReset(call:RouteCall) {
+  const owner=canonicalOwner(call),confirm=optString(call.body,"confirmToken");
+  if(confirm===undefined)return owner.resetPreview();
+  owner.reset(confirm);return {cleared:true,state:owner.state()};
 }
 
 /** What sending later and asking another model need of this file. */
@@ -969,6 +1056,8 @@ function letGo({ toolRuns }: SolumContext, id: string): WaitingChat | undefined 
 /** The question is no longer open, so the chat must not stay waiting on the Dashboard. */
 function expireCall(ctx: SolumContext, id: string): void {
   letGo(ctx, id)?.run.close();
+  const owner=existingHomeConversation(ctx);
+  if(owner?.attempt?.waiting?.id===id){owner.store.finish(owner.attempt.id,false);owner.attempt=undefined;}
   const live = ctx.liveCalls.get(id);
   ctx.liveCalls.delete(id);
   if (live) ctx.live.end(live, "failed");
@@ -1016,11 +1105,12 @@ function dropCall({ ctx, params }: RouteCall) {
   return { dropped: !!chat };
 }
 
-function finishChat(ctx: SolumContext, { message, modelId, onDevice, conversationId, files }: ChatQuestion, answer: Partial<Awaited<ReturnType<typeof answerQuestion>>> & AssistantReply & { contextSnippets: string[] }, steps: ToolStep[] = [], take?: () => boolean) {
+function finishChat(ctx: SolumContext, { message, modelId, onDevice, conversationId, files, canonicalToken }: ChatQuestion, answer: Partial<Awaited<ReturnType<typeof answerQuestion>>> & AssistantReply & { contextSnippets: string[] }, steps: ToolStep[] = [], take?: () => boolean) {
+  if(canonicalToken&&!homeConversation(ctx).store.canCommit(canonicalToken))throw new HttpError(409,"The shared turn was cancelled. No answer was stored.");
   const { reply, modelUsed, usage, routing, rules, web, generatedDashboard, contextSnippets, memoryContext } = answer, tools = steps.length ? steps : undefined;
   const conversation = new Conversations(ctx.db).add(conversationId, {
     message, reply, modelId, modelUsed, routing, rules, web, tools, onDevice, context: contextSnippets, ...(memoryContext&&{memoryContext}), files: files.map(({ id, name }) => ({ id, name })),
-  }, take);
+  }, take, canonicalToken?()=>homeConversation(ctx).store.canCommit(canonicalToken):undefined);
   if (conversation && !take) ctx.chatQueue.chatChanged(conversation.id, onDevice ? undefined : { modelId });
   // An answer from a service is the best sign of a connection.
   if (!onDevice && modelUsed !== LOCAL_MODEL && !modelUsed.startsWith("ollama/")) ctx.chatQueue.hint();
@@ -1793,6 +1883,13 @@ const ROUTES: Route[] = [
   route("POST", "/api/upload", upload),
   route("GET", "/api/dashboards", ({ ctx }) => listDashboards(ctx)),
   route("POST", "/api/dashboards", createDashboard),
+  route("GET", "/api/home/conversation", startsPrograms(call=>canonicalOwner(call).state())),
+  route("PATCH", "/api/home/draft", startsPrograms(homeDraft)),
+  route("POST", "/api/home/ask", startsPrograms(homeAsk)),
+  route("POST", "/api/home/calls/:id", startsPrograms(homeDecide)),
+  route("DELETE", "/api/home/calls/:id", startsPrograms(homeDrop)),
+  route("POST", "/api/home/cancel", startsPrograms(homeCancel)),
+  route("POST", "/api/home/reset", startsPrograms(homeReset)),
   route("POST", "/api/chat", chat),
   route("POST", "/api/chat/calls/:id", decideCall),
   route("DELETE", "/api/chat/calls/:id", dropCall),
@@ -2109,7 +2206,7 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, ctx: 
   await ctx.followSettings();
   let answer: unknown;
   try {
-    answer = await match.handler({ ctx, params, query, body, signal: gone.signal, asked: req.headers["x-solum-request"] === "1", waiting, home });
+    answer = await match.handler({ ctx, params, query, body, signal: gone.signal, asked: req.headers["x-solum-request"] === "1", workspaceSeen:typeof seen==="string"?seen:undefined, waiting, home });
   } finally {
     // A look at a server can end what was allowed before, and that is not the user's doing.
     if (req.method !== "GET" && ALLOWS.test(url.pathname)) notePermissions(ctx, url.pathname.endsWith("/refresh") ? "solum" : "user");
