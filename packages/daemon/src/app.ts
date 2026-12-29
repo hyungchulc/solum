@@ -9,7 +9,7 @@ import {
   GITHUB, SKILL_FOLDERS, Skills, SkillSources,
   applyRestore, assertNoExchange, cancelRestore, clearBackupLeftovers, CONNECTED_DIRS_KEY, createBackup, encryptBackups, encryptionId, listBackups, PLUGIN_DIRS_KEY, clearStaging, prepareRestore, restoreStatus, stopEncryptingBackups, verifyBackup,
   FOREST_CHOICES, superseded, AgentInbox, checkTunnels, INBOX_KINDS, publicAddress, ForestAgent, ForestError, ForestPasses, McpError, McpServers, MCP_TOOL_MODES, ToolRun, type AssistantReply, type ToolStep, answerChat, answerChatFromWeb, answerFromRecords, CAPTION_LIMITS, CONTEXT_LINES, assertExecutionAllowed, AUTO_MODEL, budgetStatus, defaultModelOf, EFFORTS, quotaOrder, type Effort, CaptureStorage, ChannelError, ChannelRuntime, checkMcpServer,
-  ChatQueue, checkSignIn, chosenNow, Conversations, detectOnboardingConnections, LiveBoard,
+  ChatQueue, checkSignIn, refreshQuotaStatus, chosenNow, Conversations, detectOnboardingConnections, LiveBoard,
   agentEndpoint, BRIDGE_PORT, bridgeCommand, detectAvailableModels, embedOnDevice, evaluateExecutionGate, generateGrokBotMcpConfig, getDefaultAgentServices,
   getDefaultChannelAdapters, getSettings, Harness, inEnglish, isDashboardRequest, LimitLog, isDay, isPluginKind, LANGUAGES, LOCAL_MODEL, mediaType, MemoryHub, migrateRepriseExport, MODEL_TASKS,
   ModelError, REPORT_PARTS, moveOldSettings, findPlaces, planRemoval, thisComputer, Notices, OneDb, readManifest, reasonOf, Recordings, RecordSearch, RecordTrash, RepriseCaptureController, resetSettings,
@@ -540,6 +540,9 @@ const USAGE_DAYS = 30;
 const MAX_USAGE_DAYS = 3650;
 const MAX_USAGE_CALLS = 500;
 
+/** The last provider readings already captured locally; never asks a provider to report its quota. */
+const providerLimitSnapshot = (db: SolumContext['db']) => new LimitLog(db).list().map(({ knownAs: _, ...limit }) => limit);
+
 function usage({ ctx, query }: RouteCall) {
   const log = new UsageLog(ctx.db);
   const days = optCount(query, "days") || USAGE_DAYS;
@@ -549,7 +552,7 @@ function usage({ ctx, query }: RouteCall) {
   const since = new Date(today.getFullYear(), today.getMonth(), today.getDate() - days + 1);
   return {
     days, totals: log.totals(since, today), daily: log.daily(since, today), budget: budgetStatus(ctx.db, today),
-    calls: log.list(Math.min(optCount(query, "limit") ?? 50, MAX_USAGE_CALLS)), quota: quotaOrder(ctx.db, today), limits: new LimitLog(ctx.db).list().map(({ knownAs: _, ...limit }) => limit),
+    calls: log.list(Math.min(optCount(query, "limit") ?? 50, MAX_USAGE_CALLS)), quota: quotaOrder(ctx.db, today), limits: providerLimitSnapshot(ctx.db),
   };
 }
 
@@ -697,6 +700,8 @@ async function bootstrap({ ctx }: RouteCall) {
     repriseStatus: ctx.repriseCapture.status(),
     settings: getSettings(ctx.db),
     budget: budgetStatus(ctx.db),
+    limits: providerLimitSnapshot(ctx.db),
+    providerActivity: new UsageLog(ctx.db).providerActivity().filter(({ model }) => models.some(item => item.id === model && item.kind === "cli" && item.available)),
     databaseIntegrity: ctx.databaseIntegrity,
     ...(ctx.databaseRecovery && { databaseRecovery: ctx.databaseRecovery }),
     activity: liveActivity(ctx),
@@ -2014,6 +2019,7 @@ const ROUTES: Route[] = [
   route("POST", "/api/scheduler/:id/schedule", scheduleJob),
   route("POST", "/api/scheduler/:id/run", runJob),
   route("GET", "/api/usage", usage),
+  route("POST", "/api/usage/subscription-quotas", startsPrograms(({ signal }) => refreshQuotaStatus(signal))),
   route("POST", "/api/chats/preview", ({ ctx, body }) => previewChatImport(ctx, body)),
   route("POST", "/api/chats/import", ({ ctx, body }) => bringChats(ctx, body)),
   route("GET", "/api/permissions", ({ ctx }) => listPermissions(ctx)),
