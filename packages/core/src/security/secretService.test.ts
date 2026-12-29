@@ -323,6 +323,68 @@ describe("Linux Secret Service vault", () => {
     }
   });
 
+  it("keeps a same-name save that lands while a delete is confirming the item is gone", () => {
+    dir = mkdtempSync(join(tmpdir(), "solum-keyring-"));
+    const workspace = join(dir, "workspace"), fake = fakeSecretTool();
+    const account = keychainAccount(workspace, "credentials", "kept");
+    new SecretServiceVault(workspace, "credentials", fake.run).set("kept", "old");
+    let saved = false;
+    const run: SecretToolRun = (args, input) => {
+      // Clear already succeeded; while the confirming search reports the item absent, another context saves the same
+      // name again (journal written, then the new value stored).
+      if (args[0] === "search" && !saved) {
+        saved = true;
+        new SecretServiceVault(workspace, "credentials", fake.run).set("kept", "new");
+        return { status: 0, stdout: "", stderr: "" };
+      }
+      return fake.run(args, input);
+    };
+    new SecretServiceVault(workspace, "credentials", run).delete("kept");
+    expect(saved).toBe(true);
+    // The new item keeps its journal entry, so a later tidy can find and clean it.
+    expect(fake.items.get(account)).toBe("v1:new");
+    expect(journal(workspace)[account]?.createdAt).toBeTypeOf("number");
+    // And the next tidy sees it: it is fresh only while its recorded time is recent; unused old items are found.
+    new SecretServiceVault(workspace, "credentials", fake.run).tidy([], new Date(Date.now() + 60_000));
+    expect(fake.items.has(account)).toBe(false);
+    expect(journal(workspace)).toEqual({});
+  });
+
+  it("keeps a same-name save that lands while tidy is removing an old item", () => {
+    dir = mkdtempSync(join(tmpdir(), "solum-keyring-"));
+    const workspace = join(dir, "workspace"), fake = fakeSecretTool();
+    const account = keychainAccount(workspace, "credentials", "orphan");
+    let clock = Date.now() - 2 * 60 * 60 * 1000;
+    new SecretServiceVault(workspace, "credentials", fake.run, () => clock).set("orphan", "old");
+    clock = Date.now();
+    let saved = false;
+    const run: SecretToolRun = (args, input) => {
+      if (args[0] === "search" && !saved) {
+        saved = true;
+        new SecretServiceVault(workspace, "credentials", fake.run, () => clock).set("orphan", "new");
+        return { status: 0, stdout: "", stderr: "" };
+      }
+      return fake.run(args, input);
+    };
+    new SecretServiceVault(workspace, "credentials", run, () => clock).tidy([], new Date(clock - 60 * 60 * 1000));
+    expect(saved).toBe(true);
+    expect(fake.items.get(account)).toBe("v1:new");
+    expect(journal(workspace)[account]?.createdAt).toBeTypeOf("number");
+  });
+
+  it("breaks a same-account lock left by a process that is gone, and leaves no lock behind", () => {
+    dir = mkdtempSync(join(tmpdir(), "solum-keyring-"));
+    const workspace = join(dir, "workspace"), fake = fakeSecretTool();
+    const account = keychainAccount(workspace, "credentials", "kept"), vault = new SecretServiceVault(workspace, "credentials", fake.run);
+    mkdirSync(entryDir(workspace), { recursive: true });
+    writeFileSync(join(entryDir(workspace), `.lock-${account}`), JSON.stringify({ pid: 2147483647, at: Date.now(), token: "dead" }) + "\n", "utf8");
+    const start = Date.now();
+    vault.set("kept", "value");
+    expect(Date.now() - start).toBeLessThan(2_000);
+    expect(vault.get("kept")).toBe("value");
+    expect(readdirSync(entryDir(workspace)).filter((name) => name.startsWith(".lock-"))).toEqual([]);
+  });
+
   it("keeps an item in the index when removal fails and tries again next time", () => {
     dir = mkdtempSync(join(tmpdir(), "solum-keyring-"));
     const workspace = join(dir, "workspace"), fake = fakeSecretTool(), vault = new SecretServiceVault(workspace, "credentials", fake.run);

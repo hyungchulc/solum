@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { accessSync, chmodSync, constants, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { accessSync, chmodSync, closeSync, constants, existsSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { delimiter, join } from "node:path";
 import { keychainAccount, type SecretVault } from "./keychain.js";
 
@@ -103,8 +103,45 @@ function decodeSecret(stored: string): string {
   throw badItem();
 }
 
-/** One item this vault wrote: when. The keyring item itself is found by its service and account attributes. */
-interface KeyringItem { createdAt: number }
+/** One item this vault wrote: when, and the generation of that write. The keyring item is found by its service and account attributes. */
+interface KeyringItem { createdAt: number; generation?: string }
+
+/** Same index entry (and same write), not merely one with the same timestamp. */
+const sameEntry = (a: KeyringItem, b: KeyringItem) => a.createdAt === b.createdAt && a.generation === b.generation;
+
+const newGeneration = () => randomBytes(12).toString("hex");
+
+/** How long a same-account change waits for another Solum process holding its lock, and when an abandoned lock is stale. */
+const LOCK_WAIT_MS = 10_000;
+const LOCK_STALE_MS = 120_000;
+const sleepCell = new Int32Array(new SharedArrayBuffer(4));
+interface LockHolder { depth: number; token: string }
+/** Locks held by this process, by lock file path: a reentrant call from a runner hook shares the outer one. */
+const heldLocks = new Map<string, LockHolder>();
+
+const sleep = (ms: number) => { Atomics.wait(sleepCell, 0, 0, ms); };
+
+function pidAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code !== "ESRCH";
+  }
+}
+
+function readLock(lockPath: string): { pid?: number; at?: number; token?: string } | undefined {
+  try {
+    const value = JSON.parse(readFileSync(lockPath, "utf8")) as unknown;
+    if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;
+    const { pid, at, token } = value as Partial<{ pid: number; at: number; token: string }>;
+    return typeof pid === "number" || typeof at === "number" || typeof token === "string"
+      ? { ...(typeof pid === "number" && { pid }), ...(typeof at === "number" && { at }), ...(typeof token === "string" && { token }) }
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
 
 const safeFolder = (folder: string) => folder.replace(/[^A-Za-z0-9_.-]/g, "_");
 const indexDirOf = (workspaceDir: string, folder: string) => join(workspaceDir, ".solum-keyring", safeFolder(folder));
@@ -169,9 +206,11 @@ export class SecretServiceVault implements SecretVault {
     try {
       const value = JSON.parse(text) as unknown;
       if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;
-      const { createdAt } = value as Partial<KeyringItem>;
+      const { createdAt, generation } = value as Partial<KeyringItem>;
       if (typeof createdAt !== "number" || !Number.isFinite(createdAt)) return undefined;
-      return { createdAt };
+      // Entries written before generations were recorded have none; a damaged one still fails closed.
+      if (generation !== undefined && (typeof generation !== "string" || !/^[a-f0-9]{8,64}$/.test(generation))) return undefined;
+      return generation === undefined ? { createdAt } : { createdAt, generation };
     } catch {
       return undefined;
     }
@@ -206,6 +245,74 @@ export class SecretServiceVault implements SecretVault {
 
   private removeEntry(account: string) {
     rmSync(this.entryFile(account), { force: true });
+  }
+
+  /**
+   * One change of one item at a time, across Solum processes: a lock file beside the index (`.lock-<account>`) is
+   * created with O_EXCL, so a delete and a same-name save cannot interleave around the journal entry. Reentrant calls
+   * in this process (from a runner hook in tests) share the outer lock; the generation check in delete/tidy makes sure
+   * such a nested save's new journal entry is never removed by the outer call. A lock left by a process that is gone,
+   * or older than LOCK_STALE_MS, is broken; a lock still held past LOCK_WAIT_MS fails closed instead of waiting forever.
+   */
+  private withAccountLock<T>(account: string, work: () => T): T {
+    const directory = this.indexDir();
+    mkdirSync(directory, { recursive: true, mode: 0o700 });
+    const lockPath = join(directory, `.lock-${account}`);
+    const held = heldLocks.get(lockPath);
+    if (held) {
+      held.depth++;
+      try { return work(); } finally { held.depth--; }
+    }
+    const token = randomBytes(12).toString("hex");
+    const deadline = Date.now() + LOCK_WAIT_MS;
+    for (;;) {
+      try {
+        const fd = openSync(lockPath, "wx", 0o600);
+        try { writeFileSync(fd, JSON.stringify({ pid: process.pid, at: Date.now(), token }) + "\n"); } finally { closeSync(fd); }
+        break;
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+      }
+      const owner = readLock(lockPath);
+      let stale = false;
+      if (owner) {
+        if (typeof owner.pid === "number" && owner.pid !== process.pid && !pidAlive(owner.pid)) stale = true;
+        if (typeof owner.at === "number" && Date.now() - owner.at > LOCK_STALE_MS) stale = true;
+      } else {
+        try {
+          if (Date.now() - statSync(lockPath).mtimeMs > LOCK_STALE_MS) stale = true;
+        } catch {
+          // Released between the open and the read; try again straight away.
+          if (Date.now() >= deadline) throw new Error("The system keyring is busy with another Solum process.");
+          continue;
+        }
+      }
+      if (stale) {
+        // Move the stale lock aside atomically; if what was moved turns out to be a fresh lock another process just
+        // took (another breaker won the race), put it back instead of dropping it.
+        const aside = `${lockPath}.${randomBytes(4).toString("hex")}.stale`;
+        try {
+          renameSync(lockPath, aside);
+          const moved = readLock(aside);
+          if ((moved?.token ?? null) === (owner?.token ?? null)) rmSync(aside, { force: true });
+          else {
+            try { renameSync(aside, lockPath); } catch { rmSync(aside, { force: true }); }
+          }
+        } catch { /* Someone else released or broke it; retry. */ }
+        continue;
+      }
+      if (Date.now() >= deadline) throw new Error("The system keyring is busy with another Solum process.");
+      sleep(15);
+    }
+    heldLocks.set(lockPath, { depth: 1, token });
+    try {
+      return work();
+    } finally {
+      heldLocks.delete(lockPath);
+      try {
+        if (readLock(lockPath)?.token === token) rmSync(lockPath, { force: true });
+      } catch { /* An abandoned lock is broken by the next user. */ }
+    }
   }
 
   /**
@@ -280,12 +387,15 @@ export class SecretServiceVault implements SecretVault {
     const encoded = encodeSecret(value);
     // Checked before the index or the keyring is changed: a value secret-tool would cut short must not replace a good one.
     if (Buffer.byteLength(encoded, "utf8") > MAX_ENCODED) throw new Error("This password is too long to store in the system keyring.");
-    const existing = this.readEntry(account);
-    // Remember the item's name before saving it, so a crash before the database row is saved leaves it findable.
-    this.writeEntry(account, { createdAt: existing?.createdAt ?? this.now() });
-    const result = this.run(["store", `--label=Solum ${this.folder}: ${name}`, "service", SERVICE, "account", account], encoded);
-    if (result.status !== 0 || result.stderr.trim() !== "") throw saveError();
-    if (this.get(name) !== value) throw saveError();
+    this.withAccountLock(account, () => {
+      const existing = this.readEntry(account);
+      // Remember the item's name before saving it, so a crash before the database row is saved leaves it findable. Each
+      // save is a new generation, so a delete that read an earlier entry never removes this one's journal.
+      this.writeEntry(account, { createdAt: existing?.createdAt ?? this.now(), generation: newGeneration() });
+      const result = this.run(["store", `--label=Solum ${this.folder}: ${name}`, "service", SERVICE, "account", account], encoded);
+      if (result.status !== 0 || result.stderr.trim() !== "") throw saveError();
+      if (this.get(name) !== value) throw saveError();
+    });
   }
 
   /**
@@ -305,9 +415,16 @@ export class SecretServiceVault implements SecretVault {
   }
 
   delete(name: string): void {
-    const account = this.account(name), existing = this.readEntry(account);
-    this.clearStored(account);
-    if (existing) this.removeEntry(account);
+    const account = this.account(name);
+    this.withAccountLock(account, () => {
+      const existing = this.readEntry(account);
+      this.clearStored(account);
+      if (!existing) return;
+      const current = this.readEntry(account);
+      // Remove the index entry only if it is still the one this delete read: a same-name save that happened meanwhile
+      // (another process, or a reentrant call in this one) wrote a new generation, which must stay for tidy to find.
+      if (current && sameEntry(current, existing)) this.removeEntry(account);
+    });
   }
 
   /**
@@ -325,8 +442,14 @@ export class SecretServiceVault implements SecretVault {
     for (const { account, item } of listed) {
       if (!item || wanted.has(account) || !account.startsWith(this.scope + "-") || item.createdAt >= cutoff.getTime()) continue;
       try {
-        this.clearStored(account);
-        try { this.removeEntry(account); } catch { /* The next start sees the missing item and removes the file again. */ }
+        this.withAccountLock(account, () => {
+          const current = this.readEntry(account);
+          // Only the very entry that was listed (same generation), still old and unused, is removed.
+          if (!current || !sameEntry(current, item) || wanted.has(account) || current.createdAt >= cutoff.getTime()) return;
+          this.clearStored(account);
+          const after = this.readEntry(account);
+          if (after && sameEntry(after, current)) this.removeEntry(account);
+        });
       } catch {
         // Keyring locked or unreachable: keep the entry and try again next time.
       }
