@@ -106,6 +106,12 @@ describe("a 2026-07-28 server over HTTP", () => {
         plain: { type: "string" },
       } } },
       { name: "plain_tool" },
+      // Not annotations: a property literally named x-mcp-header, and instance values that hold that key.
+      { name: "literal_name", inputSchema: { type: "object", properties: { "x-mcp-header": { type: "string" } } } },
+      { name: "example_value", inputSchema: { type: "object", properties: { q: {
+        type: "string", examples: [{ "x-mcp-header": "Example" }], default: { "x-mcp-header": "Default" },
+        const: { "x-mcp-header": "Const" }, enum: [{ "x-mcp-header": "Enum" }],
+      } } } },
       // Invalid annotations: each tool definition must be left out of tools/list.
       { name: "in_items", inputSchema: { type: "object", properties: { list: { type: "array", items: { type: "string", "x-mcp-header": "InItems" } } } } },
       { name: "in_all_of", inputSchema: { type: "object", allOf: [{ properties: { a: { type: "string", "x-mcp-header": "InAllOf" } } }] } },
@@ -123,7 +129,7 @@ describe("a 2026-07-28 server over HTTP", () => {
       json(res, { jsonrpc: "2.0", id: body.id, result: { resultType: "complete", content: [{ type: "text", text: "ok" }] } });
     }, async (url) => {
       const session = await openMcp({ url: new URL(url) }, AbortSignal.timeout(5000));
-      expect(session.tools.map(({ name }) => name)).toEqual(["read", "plain_tool"]);
+      expect(session.tools.map(({ name }) => name)).toEqual(["read", "plain_tool", "literal_name", "example_value"]);
       await session.call("read", { region: "us-west1", count: 42, flag: true, nested: { at: "Hello, 世界" }, plain: "x" });
       await session.call("read", { region: null, count: 7, flag: false, nested: {} });
       await session.call("read", { region: "=?base64?literal?=", count: "12", nested: { at: " padded " } });

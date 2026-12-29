@@ -262,6 +262,21 @@ interface ParamHeader { name: string; path: string[]; type: "string" | "integer"
 const HEADER_NAME = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
 const PRIMITIVE_TYPES = new Set(["string", "integer", "boolean"]);
 
+/** The schema objects directly below one schema node: only the JSON Schema keywords whose values are schemas or maps of schemas. Instance values (examples, default, const, enum), property names and other keywords are not walked. */
+const SCHEMA_MAPS = ["properties", "patternProperties", "$defs", "definitions", "dependentSchemas", "dependencies"];
+const SCHEMA_ONE = ["items", "prefixItems", "additionalProperties", "unevaluatedProperties", "unevaluatedItems", "propertyNames", "contains", "allOf", "anyOf", "oneOf", "not", "if", "then", "else", "contentSchema"];
+function schemaChildrenOf(node: JsonObject): JsonObject[] {
+  const children: JsonObject[] = [];
+  const add = (value: unknown) => {
+    if (Array.isArray(value)) return void value.forEach(add);
+    const object = asObject(value);
+    if (object) children.push(object);
+  };
+  for (const key of SCHEMA_MAPS) for (const value of Object.values(asObject(node[key]) ?? {})) add(value);
+  for (const key of SCHEMA_ONE) add(node[key]);
+  return children;
+}
+
 /**
  * The `x-mcp-header` annotations of a tool schema, when the definition follows the 2026-07-28 rules: non-empty token
  * header names, unique without regard to case, on primitive-typed parameters (not number) reachable through a chain of
@@ -269,37 +284,34 @@ const PRIMITIVE_TYPES = new Set(["string", "integer", "boolean"]);
  * definition is invalid and must be left out of tools/list.
  */
 function paramHeadersOf(schema: unknown): ParamHeader[] | undefined {
-  if (typeof schema !== "object" || schema === null || Array.isArray(schema)) return [];
+  const root = asObject(schema);
+  if (!root) return [];
   const headers: ParamHeader[] = [], accepted = new Set<object>(), names = new Set<string>();
-  const walk = (node: unknown, path: string[]): boolean => {
-    if (typeof node !== "object" || node === null || Array.isArray(node)) return true;
-    const object = node as JsonObject;
-    if ("x-mcp-header" in object) {
-      const name = object["x-mcp-header"], type = object.type;
+  const collect = (node: JsonObject, path: string[]): boolean => {
+    if ("x-mcp-header" in node) {
+      const name = node["x-mcp-header"], type = node.type;
       if (typeof name !== "string" || !HEADER_NAME.test(name) || typeof type !== "string" || !PRIMITIVE_TYPES.has(type)) return false;
       if (!path.length || names.has(name.toLowerCase())) return false;
       names.add(name.toLowerCase());
-      accepted.add(object);
+      accepted.add(node);
       headers.push({ name, path: [...path], type: type as ParamHeader["type"] });
     }
-    const properties = object.properties;
-    if (typeof properties === "object" && properties !== null && !Array.isArray(properties)) {
-      for (const [key, child] of Object.entries(properties as JsonObject)) if (!walk(child, [...path, key])) return false;
+    for (const [key, child] of Object.entries(asObject(node.properties) ?? {})) {
+      const object = asObject(child);
+      if (object && !collect(object, [...path, key])) return false;
     }
     return true;
   };
-  if (!walk(schema, [])) return undefined;
-  // An annotation anywhere outside a chain of `properties` keys (items, oneOf/anyOf/allOf/not, if/then/else, $defs,
-  // a $ref target...) makes the tool definition invalid.
-  let misplaced = false;
-  const scan = (node: unknown): void => {
-    if (misplaced || typeof node !== "object" || node === null) return;
-    if (Array.isArray(node)) return void node.forEach(scan);
-    if ("x-mcp-header" in (node as JsonObject) && !accepted.has(node as object)) return void (misplaced = true);
-    for (const value of Object.values(node as JsonObject)) scan(value);
-  };
-  scan(schema);
-  return misplaced ? undefined : headers;
+  if (!collect(root, [])) return undefined;
+  // An annotation on a schema node outside a chain of `properties` keys (items, oneOf/anyOf/allOf/not, if/then/else,
+  // $defs, a $ref target...) makes the tool definition invalid. Only schema positions are looked at: a property named
+  // `x-mcp-header`, or an `examples`/`default`/`const`/`enum` value that happens to hold that key, is not an annotation.
+  const stack: JsonObject[] = [root];
+  for (let node = stack.pop(); node; node = stack.pop()) {
+    if ("x-mcp-header" in node && !accepted.has(node)) return undefined;
+    stack.push(...schemaChildrenOf(node));
+  }
+  return headers;
 }
 
 /** The `Mcp-Param-{Name}` headers of one call: the value at each annotated path, omitted when missing or null. */
