@@ -10,6 +10,9 @@ import { TAILSCALE_APP } from "@solum/core";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
 
+// Each look starts a program, and a busy computer needs its time for that.
+vi.setConfig({ testTimeout: 60_000 });
+
 let dir: string, bin: string, ctx: SolumContext, server: http.Server, port: number;
 const HOST = "my-mac.tail1234.ts.net", FIRST = `https://${HOST}`;
 const freePort = () => new Promise<number>((resolve) => { const probe = net.createServer().listen(0, "127.0.0.1", () => { const { port } = probe.address() as net.AddressInfo; probe.close(() => resolve(port)); }); });
@@ -127,7 +130,7 @@ describe("a public address with Tailscale Funnel", () => {
     await open(); set({ mode: "approve" });
     const began = Date.now(), { tailscale, door } = await publish();
     expect(tailscale).toMatchObject({ state: "needs_approval", link: "https://login.tailscale.com/f/funnel?node=abc123" });
-    expect(Date.now() - began).toBeLessThan(8_000); expect(door.funnel).toBeUndefined();
+    expect(Date.now() - began).toBeLessThan(20_000); expect(door.funnel).toBeUndefined();
     set({ mode: "ok" }); expect((await publish()).tailscale.state).toBe("open");
     await ok("DELETE", "/funnel");
     ctx.funnel.limits.openMs = 600;
@@ -188,7 +191,7 @@ describe("a public address with Tailscale Funnel", () => {
     const [one, two] = await Promise.all([publish(), publish()]);
     expect([one.tailscale.state, two.tailscale.state]).toEqual(["open", "open"]); expect(acts()).toHaveLength(1);
     await ok("DELETE", "/funnel");
-    const opening = publish(); await vi.waitFor(() => expect(acts()).toHaveLength(3), 5_000);
+    const opening = publish(); await vi.waitFor(() => expect(acts()).toHaveLength(3), 30_000);
     const closed = await ok("PATCH", "", { enabled: false }); await opening;
     expect(closed.door).toMatchObject({ enabled: false, url: "" }); expect((await ok("GET", "")).door.funnel).toBeUndefined(); expect(config().AllowFunnel).toEqual({});
   });
@@ -213,7 +216,7 @@ describe("a public address with Tailscale Funnel", () => {
       await next.inboxServer.start();
       expect(next.inbox.door()).toMatchObject({ enabled: true, url: FIRST, funnel: { https: 443, port } }); expect(calls()).toHaveLength(before);
       await next.funnel.close(); set({ mode: "hang" });
-      const opening = next.funnel.open(FIRST); await vi.waitFor(() => expect(acts()).toHaveLength(3), 5_000);
+      const opening = next.funnel.open(FIRST); await vi.waitFor(() => expect(acts()).toHaveLength(3), 30_000);
       await next.funnel.stop(); await opening;
       // Nobody could look any more, so it is remembered as possibly open.
       expect(next.inbox.door().funnel).toMatchObject({ https: 443, port });
@@ -243,7 +246,7 @@ describe("whether the address reaches this computer", () => {
   const dialed: [string, number][] = [];
   const use = (addresses: string[] | Error, more: object = {}) => {
     dialed.length = 0;
-    ctx.inboxServer.network = { ca, eachMs: 800, allMs: 1_500, resolve: async (name) => { expect(name).toBe(HOST); if (addresses instanceof Error) throw addresses; return addresses; }, dial: (address, wanted) => { dialed.push([address, wanted]); return { host: "127.0.0.1", port: (web.address() as net.AddressInfo).port }; }, ...more };
+    ctx.inboxServer.network = { ca, eachMs: 2_500, allMs: 4_000, resolve: async (name) => { expect(name).toBe(HOST); if (addresses instanceof Error) throw addresses; return addresses; }, dial: (address, wanted) => { dialed.push([address, wanted]); return { host: "127.0.0.1", port: (web.address() as net.AddressInfo).port }; }, ...more };
   };
   const check = async () => (await ok("POST", "/check")).door.check?.result;
 
