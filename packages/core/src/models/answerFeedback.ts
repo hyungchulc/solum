@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import type { OneDb } from "../db/oneDb.js";
 import { getSettings } from "../settings/settings.js";
 
@@ -19,6 +19,9 @@ CREATE TABLE IF NOT EXISTS answer_feedback (
   model TEXT NOT NULL,
   task TEXT,
   rules TEXT,
+  -- Hash of the answer as it was when rated (message, reply, model_used, routing, rules). A turn that changes
+  -- afterwards (an imported chat refreshed in place) no longer matches, so its old rating is not current.
+  answer_revision TEXT NOT NULL,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
@@ -131,6 +134,25 @@ function rulesOf(rules: unknown): number[] | undefined {
   }
 }
 
+/**
+ * The identity of an answer as it is written in its turn. An imported chat refreshed in place keeps its turn id
+ * but can change the reply or the model, so the hash changes with it and an older rating stops matching.
+ */
+function revisionOf(turn: { message: unknown; reply: unknown; model_used: unknown; routing: unknown; rules: unknown }): string {
+  return createHash("sha256")
+    .update(JSON.stringify([turn.message ?? null, turn.reply ?? null, turn.model_used ?? null, turn.routing ?? null, turn.rules ?? null]))
+    .digest("hex");
+}
+
+const SELECT = `SELECT f.*, t.message AS turn_message, t.reply AS turn_reply, t.model_used AS turn_model, t.routing AS turn_routing, t.rules AS turn_rules
+  FROM answer_feedback f LEFT JOIN conversation_turns t ON t.id = f.turn_id AND t.conversation_id = f.conversation_id`;
+
+/** A rating is current only while its answer is the one that was rated. A changed or missing turn invalidates it. */
+function isCurrent(row: Row): boolean {
+  if (typeof row.turn_reply !== "string" || typeof row.turn_message !== "string") return false;
+  return revisionOf({ message: row.turn_message, reply: row.turn_reply, model_used: row.turn_model, routing: row.turn_routing, rules: row.turn_rules }) === row.answer_revision;
+}
+
 function toFeedback(row: Row): AnswerFeedback {
   return {
     id: row.id as string, conversationId: row.conversation_id as string, turnId: row.turn_id as number,
@@ -173,39 +195,44 @@ export class AnswerFeedbackStore {
     return this.db.transaction(() => {
       // The answer must be a turn of this same chat, with a reply that was actually written. Checked in the
       // same step as the write, so a deleted chat or another chat's turn cannot be rated.
-      const turn = this.db.sqlite.prepare("SELECT model_used, reply, routing, rules FROM conversation_turns WHERE id = ? AND conversation_id = ?")
+      const turn = this.db.sqlite.prepare("SELECT message, model_used, reply, routing, rules FROM conversation_turns WHERE id = ? AND conversation_id = ?")
         .get(input.turnId, conversationId) as Row | undefined;
       if (!turn) throw new TypeError("The turn is not an answer of that chat.");
       if (typeof turn.reply !== "string" || !turn.reply.trim()) throw new TypeError("The turn has no answer to rate.");
       const model = typeof turn.model_used === "string" && turn.model_used.trim() ? turn.model_used.trim().slice(0, MAX_MODEL) : "unknown";
       const task = taskOf(turn.routing) ?? null;
       const rules = rulesOf(turn.rules);
-      this.db.sqlite.prepare(`INSERT INTO answer_feedback (id, conversation_id, turn_id, rating, reason, model, task, rules, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        ON CONFLICT (turn_id) DO UPDATE SET rating = excluded.rating, reason = excluded.reason, updated_at = excluded.updated_at`)
-        .run(randomUUID(), conversationId, input.turnId, input.rating, reason, model, task, rules ? JSON.stringify(rules) : null, at, at);
+      const revision = revisionOf({ message: turn.message, reply: turn.reply, model_used: turn.model_used, routing: turn.routing, rules: turn.rules });
+      // An explicit rating is about the answer as it is now: it refreshes the metadata and the revision as well.
+      this.db.sqlite.prepare(`INSERT INTO answer_feedback (id, conversation_id, turn_id, rating, reason, model, task, rules, answer_revision, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT (turn_id) DO UPDATE SET rating = excluded.rating, reason = excluded.reason, model = excluded.model, task = excluded.task, rules = excluded.rules, answer_revision = excluded.answer_revision, updated_at = excluded.updated_at`)
+        .run(randomUUID(), conversationId, input.turnId, input.rating, reason, model, task, rules ? JSON.stringify(rules) : null, revision, at, at);
       return this.get(conversationId, input.turnId)!;
     });
   }
 
+  /** Undefined when the rating is not there, or its answer has changed since it was rated. */
   get(conversationId: string, turnId: number): AnswerFeedback | undefined {
-    const row = this.db.sqlite.prepare("SELECT * FROM answer_feedback WHERE conversation_id = ? AND turn_id = ?").get(conversationId, turnId);
-    return row ? toFeedback(row) : undefined;
+    const row = this.db.sqlite.prepare(`${SELECT} WHERE f.conversation_id = ? AND f.turn_id = ?`).get(conversationId, turnId);
+    return row && isCurrent(row) ? toFeedback(row) : undefined;
   }
 
+  /** Undefined when the rating is not there, or its answer has changed since it was rated. */
   getById(id: string): AnswerFeedback | undefined {
-    const row = this.db.sqlite.prepare("SELECT * FROM answer_feedback WHERE id = ?").get(id);
-    return row ? toFeedback(row) : undefined;
+    const row = this.db.sqlite.prepare(`${SELECT} WHERE f.id = ?`).get(id);
+    return row && isCurrent(row) ? toFeedback(row) : undefined;
   }
 
-  /** Newest rating first. */
+  /** Newest rating first. Ratings whose answer has changed since are left out. */
   list(filter: FeedbackFilter = {}): AnswerFeedback[] {
     const parts: [string, string][] = [];
-    if (filter.conversationId !== undefined) parts.push(["conversation_id = ?", filter.conversationId]);
-    if (filter.rating !== undefined) parts.push(["rating = ?", filter.rating]);
-    if (filter.reason !== undefined) parts.push(["reason = ?", filter.reason]);
+    if (filter.conversationId !== undefined) parts.push(["f.conversation_id = ?", filter.conversationId]);
+    if (filter.rating !== undefined) parts.push(["f.rating = ?", filter.rating]);
+    if (filter.reason !== undefined) parts.push(["f.reason = ?", filter.reason]);
     const where = parts.length ? "WHERE " + parts.map(([clause]) => clause).join(" AND ") : "";
-    return this.db.sqlite.prepare(`SELECT * FROM answer_feedback ${where} ORDER BY updated_at DESC, rowid DESC`).all(...parts.map(([, value]) => value)).map(toFeedback);
+    return this.db.sqlite.prepare(`${SELECT} ${where} ORDER BY f.updated_at DESC, f.rowid DESC`).all(...parts.map(([, value]) => value))
+      .filter(isCurrent).map(toFeedback);
   }
 
   /** Removes the rating of one answer. */
@@ -220,21 +247,22 @@ export class AnswerFeedbackStore {
 
   /**
    * The chosen ratings as one JSON object per line, with OpenTelemetry GenAI attribute names, for a local
-   * observability tool. It returns a string and writes nothing itself. Only values recorded on the rating and
-   * its turn are written; token counts and traces are left out because no rating is linked to a usage or sent
-   * row for certain. The words of the question and the answer are included only when `privacy.keepSentText`
-   * is on: passing `keepSentText: false` leaves them out even then, and `true` never adds them while it is off.
+   * observability tool. It returns a string and writes nothing itself. A rating whose answer has changed
+   * since it was rated is skipped rather than exported against the new answer. Only values recorded on the
+   * rating and its turn are written; token counts and traces are left out because no rating is linked to a
+   * usage or sent row for certain. The words of the question and the answer are included only when
+   * `privacy.keepSentText` is on: passing `keepSentText: false` leaves them out even then, and `true` never
+   * adds them while it is off.
    */
   exportJsonl(ids: readonly string[], { keepSentText }: { keepSentText?: boolean } = {}): string {
     const words = getSettings(this.db).privacy.keepSentText === true && keepSentText !== false;
-    const select = this.db.sqlite.prepare(`SELECT f.*, t.message, t.reply
-      FROM answer_feedback f
-      LEFT JOIN conversation_turns t ON t.id = f.turn_id AND t.conversation_id = f.conversation_id
-      WHERE f.id = ?`);
+    const select = this.db.sqlite.prepare(`${SELECT} WHERE f.id = ?`);
     const lines: string[] = [];
     for (const id of ids) {
       const row = select.get(id) as Row | undefined;
-      if (!row) continue;
+      // A rating whose answer has changed since (an imported chat refreshed in place) is not exported: its old
+      // model and reason would otherwise be attached to text that was never rated.
+      if (!row || !isCurrent(row)) continue;
       const feedback = toFeedback(row);
       const attributes: Record<string, string | number | boolean | number[] | { role: string; content: string }[]> = {
         "gen_ai.operation.name": "chat",
@@ -245,8 +273,8 @@ export class AnswerFeedbackStore {
       if (feedback.reason !== undefined) attributes["solum.feedback.reason"] = feedback.reason;
       if (feedback.rules?.length) attributes["solum.rules.versions"] = [...feedback.rules];
       if (words) {
-        if (typeof row.message === "string") attributes["gen_ai.input.messages"] = [{ role: "user", content: row.message }];
-        if (typeof row.reply === "string") attributes["gen_ai.output.messages"] = [{ role: "assistant", content: row.reply }];
+        if (typeof row.turn_message === "string") attributes["gen_ai.input.messages"] = [{ role: "user", content: row.turn_message }];
+        if (typeof row.turn_reply === "string") attributes["gen_ai.output.messages"] = [{ role: "assistant", content: row.turn_reply }];
       }
       lines.push(JSON.stringify({ timestamp: feedback.updatedAt, attributes }));
     }

@@ -218,6 +218,53 @@ describe("answer feedback", () => {
     }
   });
 
+  it("invalidates a rating when an imported answer changes in place, and refreshes metadata on an explicit new rating", () => {
+    const chatId = "imported-chat-1";
+    const turn = (reply: string, modelUsed: string, context: string[] = []) => ({ message: "Imported question", reply, modelUsed, context, files: [], createdAt: "2026-12-01T00:00:00.000Z" });
+    conversations.bring(chatId, {
+      from: "claude", id: "theirs-1", title: "Imported chat", createdAt: "2026-12-01T00:00:00.000Z", updatedAt: "2026-12-01T00:00:00.000Z",
+      turns: [turn("OLD REPLY never rated", "claude-opus")],
+    });
+    const turnId = (db.sqlite.prepare("SELECT max(id) AS id FROM conversation_turns WHERE conversation_id = ?").get(chatId) as { id: number }).id;
+    const rating = store.rate({ conversationId: chatId, turnId, rating: "up" });
+    expect(rating).toMatchObject({ model: "claude-opus", rating: "up" });
+    updateSettings(db, { privacy: { keepSentText: true } });
+    expect(store.exportJsonl([rating.id])).toContain("OLD REPLY never rated");
+
+    // The other app's export changes the answer of the same imported turn: same chat and turn id, new reply and model.
+    conversations.bring(chatId, {
+      from: "claude", id: "theirs-1", title: "Imported chat", createdAt: "2026-12-01T00:00:00.000Z", updatedAt: "2026-12-02T00:00:00.000Z", here: 1,
+      turns: [turn("NEW REPLY was never rated", "claude-sonnet")],
+    });
+    expect(db.sqlite.prepare("SELECT reply, model_used FROM conversation_turns WHERE id = ?").get(turnId)).toEqual({ reply: "NEW REPLY was never rated", model_used: "claude-sonnet" });
+    // The old rating is no longer current: not shown, not listed and not exported against the new answer or old model.
+    expect(store.get(chatId, turnId)).toBeUndefined();
+    expect(store.getById(rating.id)).toBeUndefined();
+    expect(store.list()).toHaveLength(0);
+    expect(store.exportJsonl([rating.id])).toBe("");
+    expect(store.exportJsonl([rating.id])).not.toContain("NEW REPLY was never rated");
+    expect(store.exportJsonl([rating.id])).not.toContain("claude-opus");
+
+    // An explicit new rating is about the answer as it is now: metadata and revision refresh, words are the new reply.
+    const rerated = store.rate({ conversationId: chatId, turnId, rating: "down", reason: "wrong" });
+    expect(rerated.id).toBe(rating.id);
+    expect(rerated).toMatchObject({ model: "claude-sonnet", rating: "down", reason: "wrong" });
+    expect(store.get(chatId, turnId)).toEqual(rerated);
+    expect(store.list().map(({ id }) => id)).toEqual([rating.id]);
+    const out = store.exportJsonl([rating.id]);
+    expect(out).toContain("NEW REPLY was never rated");
+    expect(out).not.toContain("OLD REPLY never rated");
+    expect((JSON.parse(out) as { attributes: Record<string, unknown> }).attributes["gen_ai.request.model"]).toBe("claude-sonnet");
+    // An import that only refreshes context or attached names, with the same reply and model, leaves the rating current.
+    conversations.bring(chatId, {
+      from: "claude", id: "theirs-1", title: "Imported chat", createdAt: "2026-12-01T00:00:00.000Z", updatedAt: "2026-12-03T00:00:00.000Z", here: 1,
+      turns: [turn("NEW REPLY was never rated", "claude-sonnet", ["refreshed context"])],
+    });
+    expect(db.sqlite.prepare("SELECT context FROM conversation_turns WHERE id = ?").get(turnId)).toEqual({ context: JSON.stringify(["refreshed context"]) });
+    expect(store.get(chatId, turnId)).toEqual(rerated);
+    expect(store.exportJsonl([rating.id])).toContain("NEW REPLY was never rated");
+  });
+
   it("makes an answer_eval case from a rated answer that keeps its own copy and refuses text over the limit", () => {
     const { conversationId, turnId } = chat("SECRET QUESTION about the blue heron", "Wrong answer", "claude", { routing: routing("chat"), rules: [5] });
     const rating = store.rate({ conversationId, turnId, rating: "down", reason: "wrong" });
