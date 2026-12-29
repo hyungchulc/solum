@@ -158,3 +158,24 @@ platform/architecture-specific Node distribution and preserve its license,
 manage only its own daemon, fail safely if a port or workspace is occupied,
 and handle graceful shutdown. Issue #20 remains open through native integration,
 actual install, and signed/notarized build verification.
+
+### Native host ownership (macOS, inert)
+
+The Tauri shell now has a macOS-only `ManagedDaemonHost` state that begins
+empty. No process is launched by opening the app and no webview command can
+populate this state. A later trusted native launcher must select and verify
+its bundled executable, workspace, and authenticated endpoint before handing
+its own `OwnedChild` to this host. A startup receipt alone is not sufficient.
+The host accepts at most one child; it does not adopt a listener, discover a
+PID, or replace a running child. A rejected candidate's owned handle is
+cleaned up by its existing direct-child Drop semantics.
+
+At the final Tauri `RunEvent::Exit` (not a cancellable exit request or closing
+an auxiliary window), the host closes admission permanently, takes its own
+handle, and attempts graceful shutdown with a three-second grace and the
+library's direct-child force/reap fallback. No child means no signal or wait.
+An error logs only its sanitized shutdown enum, and the owner still attempts
+force cleanup on Drop. This does not provide a hard real-time guarantee,
+parent-death/crash supervision, a restart policy, or authentication. Existing
+externally started daemons remain untouched. No endpoint, workspace, app
+startup behavior, installer or release path changes. #20 remains open.

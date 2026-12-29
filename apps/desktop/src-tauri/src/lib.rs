@@ -1,6 +1,10 @@
+#[cfg(target_os = "macos")]
+mod managed_daemon;
 #[cfg(desktop)]
 mod native_shortcuts;
 use serde::Serialize;
+#[cfg(target_os = "macos")]
+use tauri::Manager;
 use tauri_plugin_notification::NotificationExt;
 
 const DAEMON_URL: &str = "http://127.0.0.1:47821";
@@ -92,6 +96,9 @@ pub fn run() {
         .manage(native_shortcuts::NativeShortcuts::default())
         .setup(|app| native_shortcuts::setup(app))
         .on_window_event(native_shortcuts::on_window_event);
+    // This state owns no process at startup. A future vetted launcher may admit one.
+    #[cfg(target_os = "macos")]
+    let builder = builder.manage(managed_daemon::ManagedDaemonHost::default());
     builder
         .invoke_handler(tauri::generate_handler![
             get_runtime_info,
@@ -106,6 +113,18 @@ pub fn run() {
             #[cfg(desktop)]
             native_shortcuts::hide_quick_capture
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application")
+        .run(|_app, _event| {
+            #[cfg(target_os = "macos")]
+            if matches!(_event, tauri::RunEvent::Exit) {
+                // ExitRequested may be cancelled; close admission only at final exit.
+                if let Some(host) = _app.try_state::<managed_daemon::ManagedDaemonHost>() {
+                    if let Some(Err(error)) = host.close() {
+                        // Sanitized enum; child logs, arguments and paths are never printed.
+                        eprintln!("Managed daemon shutdown did not complete: {error:?}");
+                    }
+                }
+            }
+        });
 }

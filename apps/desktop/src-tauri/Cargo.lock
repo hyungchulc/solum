@@ -2921,9 +2921,22 @@ dependencies = [
  "global-hotkey",
  "serde",
  "serde_json",
+ "sha2",
+ "solum-managed-launch",
  "tauri",
  "tauri-build",
  "tauri-plugin-notification",
+]
+
+[[package]]
+name = "solum-managed-launch"
+version = "0.1.0"
+dependencies = [
+ "getrandom 0.4.4",
+ "libc",
+ "serde",
+ "serde_json",
+ "sha2",
 ]
 
 [[package]]
