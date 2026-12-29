@@ -29,4 +29,4 @@ Full active-display acquisition with verified exclusion of unrelated app/notific
 
 ## Attribution
 
-The tile geometry and Vision recognizer, language hints and adapted synthetic fixtures originate from the user's [Reprise source](https://github.com/hyungchulc/reprise/tree/ac7fc332b4d579930fe757f8b393285ab9345fb6), MIT, copyright (c) 2026 hyungchulc. See the included LICENSE.
+The tile geometry and Vision recognizer, language hints and adapted synthetic fixtures originate from the user's [Reprise source](https://github.com/hyungchulc/reprise/tree/ac7fc332b4d579930fe757f8b393285ab9345fb6), by the same author. In Solum they are covered by the Solum License in the repository root.
