@@ -170,7 +170,7 @@ export function OnboardingModal({data,refresh,defaultModel,close}:ViewProps & {
       </div>
       <fieldset className="space-y-2">
         <legend className="mb-2">{t('Memory system')}</legend>
-        {data.memoryStatuses.map(({kind:id,name})=><label key={id} className="flex gap-3 items-center rounded-lg border p-3 cursor-pointer has-checked:border-accent">
+        {data.memoryStatuses.map(({kind:id,name})=><label key={id} className="flex gap-3 items-center rounded-lg border p-3 cursor-pointer memory-choice">
           <input type="radio" name="memory" className="accent-accent" checked={kind===id} onChange={()=>setKind(id)}/>
           <span>{name??memoryNames[id]}<span className="block muted">{t(id==='memory-forest'?'Organize notes automatically by memory layer.':id==='llm-wiki'?'Keep a wiki of linked Markdown pages.':'A memory plugin that you added.')}</span></span>
         </label>)}

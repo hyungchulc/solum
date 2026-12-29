@@ -219,7 +219,7 @@ export function OneDbView({data,refresh,savedId,setSavedId,intent,onIntentDone}:
       </tr></thead><tbody>{records.map(r=><tr key={r.id} {...uploads.dropProps(r.id)}>
         <td><div className="flex items-center gap-1"><BookmarkButton record={r} busy={!!busy} run={run}/><button className="text-left font-medium hover:text-accent min-w-40 break-words" onClick={()=>setEditing(r)}>{r.title}</button></div></td>
         <td><span className="chip">{t(recordTypes[r.type])}</span></td>
-        <td><button className="chip hover:ring-1 ring-accent" disabled={!!busy} title={t('Cycle status')} onClick={()=>move(r,columns[(columns.indexOf(r.status)+1)%columns.length])}>
+        <td><button className="chip" disabled={!!busy} title={t('Cycle status')} onClick={()=>move(r,columns[(columns.indexOf(r.status)+1)%columns.length])}>
           <span className="size-2 rounded-full" style={{background:colors[r.status]}}/>{t(statuses[r.status])}</button></td>
         <td>{t(priorities[r.priority])}</td><td className="whitespace-nowrap">{r.dueAt||r.startAt?shortDate((r.dueAt||r.startAt)!,locale):'—'}</td>
         <td className="muted">{r.tags.join(', ')||'—'}</td>

@@ -139,11 +139,12 @@ solum/
 All adapters implement `MemoryAdapter`:
 - `search(query, options)`
 - `read(path, lineStart?, lineEnd?)`
-- `timeline(options)`
-- `proposeWrite(input)` (requires `baseRevision`, `authorModel`, `provenance`, `evidenceRefs`)
+- `timeline(options)`: with `author`, only what that one wrote. `onAuthors` hears of all of them.
+- `proposeWrite(input)` (requires `baseRevision`, `authorModel`, `provenance`, `evidenceRefs`; an agent also gives `agent` and `session`)
 - `commitWrite(proposalId, actor, provenance, approval?)` (trusted STM/Daily writes commit on proposal; everything else waits for the owner). Passes through the Provenance Execution Gate with the proposal id as target, so `approved_plan` needs an approval for that exact proposal. A proposal goes stale when its own page changes, not when another page does.
 - `rejectWrite(proposalId, provenance)` (`user_direct` only)
 - `rollback(revisionId, actor)`
+- Entries of a search and of the timeline have `authors` (`memory/authors.ts`). For Solum's own pages they are worked out from the proposals and their revisions: whoever has brought a line that was not there before. An Agent Memory Forest has them in its pages, and only names of its agents count. An empty name is somebody unknown.
 - `exportEntries()` / `importEntries()` (enables lossless migration between Memory Forest, LLM Wiki, and future adapters)
 
 Implementations in v1:
@@ -195,6 +196,13 @@ A connected Agent Memory Forest and a plugin with its own `search` keep their ow
 - `POST /api/scheduler/:id/stop` ends a run after the step that is at work, or in the middle of a prompt. That is no failure.
 - Each step checks for itself, right before it works, that the memory is in reach and that Solum keeps it. Highlights are proposed only in the memory that the notes are from. A step that does the same as a job does not run at the same time as that job.
 - `GET /api/scheduler/:id/runs/:run` has the log of each step. The answer to a prompt is only there: no list of runs has it, and no agent gets it over MCP.
+
+### 3.5.3 Passes in a forest (`memory/forestPasses.ts`)
+- `forest_daily`, `forest_filing` and `forest_upkeep` are kinds of steps with `pass: { modelId, yes }`. `yes` is a hash that `GET /api/forest/passes` gives for what the app shows, and `yesTo` works it out again each time. `POST /api/forest/keeper/preview` and `/keeper` make Solum the one who keeps the forest, with `takeOver` for the agent that did until then.
+- `ForestPasses.pass` copies the forest under its lock (`forestCopy.ts`, `forestLock.ts`), takes `forest check` and a baseline of `forest lint`, lets the model work (`letWork`), compares, and puts the difference in place (`ForestUndo.put`). A pass whose input is the same as the last time asks nobody.
+- `ForestTools` in `forestTools.ts` has the tools, and `serveTools` offers them over MCP. `ModelRequest.tools` gives the server to the program of a model. For another program, add its `tools` in `CLI_PROVIDERS` after checking in its documentation that everything else can be switched off, with `stray` to see that it is.
+- `ForestUndo` writes a journal in `<workspace>/forest/undo` before the first change. `recover` takes it back: solumd calls it before it looks at the last run, and each pass before it begins. The end of the step is written down while the journal still stands, so a step never says "done" for pages that went back. What would be in no other place after that goes to `<workspace>/forest/kept`, and `GET /api/forest` names that folder.
+- The tests use stand-ins from `packages/core/fixtures`, which do with made-up files what `forest`, `claude` and `codex` do.
 
 ### 3.6 Reprise Absorption (`packages/core/src/reprise/`)
 - `migrateRepriseDatabase(sourcePath, oneDb, memoryHub, ingestFilter)`: Reads existing Reprise SQLite or JSONL capture exports, applies `excludeApps` filtering, tags provenance as `ocr`, and imports into One-DB + active memory search index.
