@@ -109,6 +109,8 @@ export interface Bootstrap {
   settings: SolumSettings
   budget: BudgetStatus
   databaseRights: DatabaseRights
+  /** Whether the workspace folder is on a local, synced or network filesystem (#242). Missing from older daemons. */
+  workspaceFilesystem?: {kind: 'local' | 'network' | 'synced' | 'unknown'; reason: string; warning?: string; override?: boolean}
   workspaceDir: string
   /** Goes back with every request. Another one after a restore, too. */
   workspaceKey: string

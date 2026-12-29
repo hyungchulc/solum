@@ -20,7 +20,9 @@ import {
   type UpdateRecordInput,
 } from "@solum/core";
 import { handleMcpRequest, mcpHttpStatus, mcpParseError } from "./mcp.js";
+import type { WorkspaceFilesystem } from "@solum/core";
 import { diagnose } from "./doctor.js";
+import { checkWorkspaceFilesystem, type WorkspaceFilesystemState } from "./workspaceFilesystemStatus.js";
 import { applyExtension, chooseClis, requestOf, resolveServer, searchServers, takeServer, wordsFor } from "./extensions.js";
 import { problemReport } from "./problemReport.js";
 import { HttpError, refuse } from "./refuse.js";
@@ -63,6 +65,8 @@ export interface SolumContext {
   inboxServer: InboxServer;
   port: number;
   mcpEndpointUrl: string;
+  /** Whether the workspace is on a local, synced or network filesystem, and any warning about it (#242). */
+  workspaceFilesystem: WorkspaceFilesystemState;
   /** When an agent last asked through the bridge, since solumd started. */
   bridgeSeenAt?: string;
   /**
@@ -99,10 +103,9 @@ const endpointUrl = (port: number) => `http://127.0.0.1:${port}/mcp`;
 export async function createSolumContext(
   options: {
     workspaceDir?: string; port?: number;
-    /** Puts a restore in place that waits for a start. Only for solumd. */
-    finishRestore?: boolean;
-    /** Whose CLIs these are. */
-    cliPlace?: CliPlace;
+    /** Puts a restore in place that waits for a start. Only for solumd. */ finishRestore?: boolean;
+    /** Test seam: classifies the workspace folder instead of probing the real one. */ filesystem?: (path: string) => WorkspaceFilesystem;
+    /** Whose CLIs these are. */ cliPlace?: CliPlace;
   } = {},
 ): Promise<SolumContext> {
   const chosen = options.workspaceDir || process.env.SOLUM_WORKSPACE_DIR;
@@ -110,6 +113,8 @@ export async function createSolumContext(
   await mkdir(workspaceDir, { recursive: true, mode: 0o700 });
   // Earlier versions left it readable for other accounts. A folder that the user chose keeps its own rights.
   if (!chosen) await chmod(workspaceDir, 0o700);
+  // Refuse a network workspace before anything opens the database in WAL mode on it.
+  const workspaceFilesystem = checkWorkspaceFilesystem(workspaceDir, { classify: options.filesystem });
   const port = options.port ?? (Number(process.env.SOLUM_PORT) || DEFAULT_PORT);
   if (options.finishRestore) {
     const restored = await applyRestore(workspaceDir);
@@ -165,7 +170,7 @@ export async function createSolumContext(
     const ctx: SolumContext = {
       extensions: new Extensions(db, cliPlace, () => ctx.mcpServers),
       serverSources: new ServerSources({ registry: process.env.SOLUM_MCP_REGISTRY || OFFICIAL_PLACES.registry, npm: process.env.SOLUM_NPM_REGISTRY || OFFICIAL_PLACES.npm }),
-      workspaceDir, workspaceKey: workspaceKey(db), db, memoryHub, vectors, scheduler, repriseCapture, repriseImport: new RepriseImport(db), channels, mcpServers: new McpServers(db), toolRuns: new Map(), chatQueue: new ChatQueue(db, (queued, options) => sendQueued(chatPartsOf(ctx), queued, options)), forest, inbox, inboxServer: new InboxServer(inbox, () => ctx.port, () => getSettings(db).connections.mcpServerEnabled), port, mcpEndpointUrl: endpointUrl(port), followSettings,
+      workspaceDir, workspaceKey: workspaceKey(db), db, memoryHub, vectors, scheduler, repriseCapture, repriseImport: new RepriseImport(db), channels, mcpServers: new McpServers(db), toolRuns: new Map(), chatQueue: new ChatQueue(db, (queued, options) => sendQueued(chatPartsOf(ctx), queued, options)), forest, inbox, inboxServer: new InboxServer(inbox, () => ctx.port, () => getSettings(db).connections.mcpServerEnabled), port, mcpEndpointUrl: endpointUrl(port), workspaceFilesystem, followSettings,
     };
     // What came in last may have been left when solumd stopped.
     if (options.finishRestore) { forest.start(); bringToForest(ctx); }
@@ -443,6 +448,7 @@ async function bootstrap({ ctx }: RouteCall) {
   return {
     workspaceDir: ctx.workspaceDir,
     workspaceKey: ctx.workspaceKey,
+    workspaceFilesystem: ctx.workspaceFilesystem,
     models,
     ...ctx.db.recordsAtHand(),
     savedViews: new SavedViews(ctx.db).list(),
@@ -1446,7 +1452,7 @@ async function changeInboxDoor({ ctx, body }: RouteCall) {
 }
 
 const checkSetup = (ctx: SolumContext, signal: AbortSignal) => diagnose({
-  workspaceDir: ctx.workspaceDir, port: ctx.port, signal,
+  workspaceDir: ctx.workspaceDir, port: ctx.port, signal, filesystem: () => ctx.workspaceFilesystem,
   running: { activeKind: () => ctx.memoryHub.activeKind, backendReady: (kind) => ctx.memoryHub.kinds.includes(kind) && !ctx.memoryHub.unavailableDir(kind) },
 });
 
