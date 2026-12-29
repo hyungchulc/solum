@@ -3,6 +3,7 @@ import type { AttachmentMeta, OneDbRecord } from "../types.js";
 import type { OneDb } from "./oneDb.js";
 import { bringLinksBack, keepLinks } from "./recordLinks.js";
 import { HAPPENED_MS } from "./recordSearch.js";
+import { holds } from "./searchIndex.js";
 import { told } from "../texts.js";
 
 const DAY_MS = 86_400_000;
@@ -159,8 +160,8 @@ export class RecordTrash {
     const { sqlite } = this.db;
     return this.db.transaction(() => {
       const { total, through } = sqlite.prepare("SELECT COUNT(*) AS total, COALESCE(MAX(id), 0) AS through FROM trash").get()!;
-      const pattern = `%${query.trim().replace(/[\\%_]/g, "\\$&")}%`;
-      const fits = ["title", "body", "tags"].map((name) => `json_extract(record, '$.${name}') LIKE ?1 ESCAPE '\\'`).join(" OR ");
+      const { pattern, where } = holds(query);
+      const fits = ["title", "body", "tags"].map((name) => where(`json_extract(record, '$.${name}')`, "?1")).join(" OR ");
       const { found } = sqlite.prepare(`SELECT COUNT(*) AS found FROM trash WHERE ${fits}`).get(pattern)!;
       const rows = sqlite.prepare(`SELECT id, record, attachments, deleted_at, deleted_by FROM trash WHERE (${fits}) AND id < ?2 ORDER BY id DESC LIMIT ?3`);
       const items = rows.all(pattern, before, limit).map((row) => {

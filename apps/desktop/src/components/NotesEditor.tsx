@@ -45,9 +45,9 @@ export function NotesEditor({value,change,records,own}:{value:string;change:(tex
     element.style.height=Math.max(96,element.scrollHeight+2)+'px'
   },[value])
 
-  const query=menu?.query.trim().toLowerCase()??''
+  const query=menu?.query.trim().normalize('NFC').toLowerCase()??''
   const items:{key:string;label:string;icon:LucideIcon;pick:()=>void}[]=!menu?[]:menu.linking
-    ?records.filter(({id,title})=>id!==own&&title.toLowerCase().includes(query)).slice(0,SHOWN)
+    ?records.filter(({id,title})=>id!==own&&title.normalize('NFC').toLowerCase().includes(query)).slice(0,SHOWN)
       .map(record=>({key:record.id,label:record.title,icon:Link2,pick:()=>apply(insertRecordLink(menu.from,field.current!.selectionStart,record))}))
     :blockKinds.filter(kind=>[t(blocks[kind].name),blocks[kind].name,blocks[kind].words].some(text=>text.toLowerCase().includes(query)||text.toLowerCase().replaceAll(' ','').includes(query)))
       .map(kind=>({key:kind,label:t(blocks[kind].name),icon:blocks[kind].icon,pick:()=>{

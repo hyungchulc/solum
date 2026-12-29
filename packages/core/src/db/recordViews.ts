@@ -119,10 +119,13 @@ function compare(a: string, b: string): number {
   return Number.isNaN(difference) ? a.localeCompare(b, undefined, { numeric: true }) : difference;
 }
 
+/** How texts are compared. The Finder keeps "한" and "é" in parts, and people type them as one letter. */
+const plain = (text: string) => text.normalize("NFC").toLowerCase();
+
 /** The records that a view shows, in its order. */
 export function applyView(records: readonly OneDbRecord[], view: RecordViewSpec, now = new Date()): OneDbRecord[] {
-  const text = view.text.trim().toLowerCase();
-  const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+  const text = plain(view.text.trim());
+  const same = (a: string, b: string) => plain(a.trim()) === plain(b.trim());
   const shown = records.filter((record) =>
     (!view.type || record.type === view.type) && (!view.status || record.status === view.status) && (!view.priority || record.priority === view.priority)
     && (!view.bookmarked || !!record.bookmarkedAt)
@@ -132,7 +135,7 @@ export function applyView(records: readonly OneDbRecord[], view: RecordViewSpec,
       return value.trim() ? same(own, value) : own !== "";
     })
     && isDue(record, view.due, now)
-    && [record.title, record.body, ...record.tags].join(" ").toLowerCase().includes(text));
+    && (!text || plain([record.title, record.body, ...record.tags].join(" ")).includes(text)));
   const { sort } = view;
   if (!sort) return shown;
   // Without a value, a record is last in both directions.

@@ -130,6 +130,15 @@ describe("views", () => {
     expect([property("cost"), property("cost", "12"), property("area", "seoul"), property("empty"), property("toString"), property("cost", "1")]).toEqual(["ab", "a", "a", "", "", ""]);
   });
 
+  it("finds Korean that was typed or came from the Finder, whichever way the letters are kept", () => {
+    add("a", { title: "보고서 " + "한글 파일.pdf".normalize("NFD"), tags: ["회의".normalize("NFD")], properties: { 팀: "디자인".normalize("NFD") } });
+    add("b", { title: "보고서 한글 파일.pdf", body: "café", tags: ["회의"], properties: { 팀: "디자인" } });
+    for (const form of ["NFC", "NFD"]) {
+      const typed = (text: string) => text.normalize(form);
+      expect([show({ text: typed("보고서 한글") }), show({ tags: [typed("회의")] }), show({ properties: [{ name: "팀", value: typed("디자인") }] }), show({ text: typed("CAFÉ") })]).toEqual([["b", "a"], ["b", "a"], ["b", "a"], ["b"]]);
+    }
+  });
+
   it("sorts, with what has no value last in both directions", () => {
     add("a", { properties: { n: -5 }, priority: "high", dueAt: "2030-02-01" });
     add("b", { properties: { n: 3 }, priority: "low", dueAt: "2030-01-31T23:00:00.000Z" });
