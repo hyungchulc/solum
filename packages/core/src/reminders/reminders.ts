@@ -92,7 +92,7 @@ export type ReminderSyncAction =
   | { kind: "import-local"; viewId: string; provider: ReminderProviderId; listId: string; externalId: string; fields: ReminderFields; revision?: string; remoteUpdatedAt: string }
   | { kind: "link-existing"; taskId: string; provider: ReminderProviderId; listId: string; externalId: string; revision?: string; remoteUpdatedAt: string; taskUpdatedAt: string }
   | { kind: "delete-remote"; taskId: string; provider: ReminderProviderId; listId: string; externalId: string; ifRevision?: string; requiresApproval: true }
-  | { kind: "conflict"; taskId?: string; viewId?: string; provider: ReminderProviderId; listId: string; externalId?: string; reason: "both-changed" | "remote-missing" | "token-differs"; local?: ReminderFields; remote?: ReminderFields }
+  | { kind: "conflict"; taskId?: string; viewId?: string; provider: ReminderProviderId; listId: string; externalId?: string; reason: "both-changed" | "remote-missing" | "token-differs" | "ambiguous-change"; local?: ReminderFields; remote?: ReminderFields }
   | { kind: "noop"; taskId: string; provider: ReminderProviderId; listId: string; externalId: string; revision?: string; remoteUpdatedAt: string; taskUpdatedAt: string };
 
 export interface ReminderSyncPlan {
@@ -146,7 +146,9 @@ export function changedFields(local: ReminderFields, remote: ReminderFields): (k
 
 const sameFields = (a: ReminderFields, b: ReminderFields) => changedFields(a, b).length === 0;
 
-const mappingKey = ({ provider, listId }: Pick<ReminderMapping, "provider" | "listId">) => `${provider}\u0000${listId}`;
+/** Ambiguity-free composite key: JSON tuple encoding, so a separator inside an id can never alias another pair. */
+const tupleKey = (...parts: string[]) => JSON.stringify(parts);
+const mappingKey = ({ provider, listId }: Pick<ReminderMapping, "provider" | "listId">) => tupleKey(provider, listId);
 
 function validate(input: ReminderSyncInput) {
   const mappings = new Map<string, ReminderMapping>(), mappedViews = new Set<string>();
@@ -177,7 +179,7 @@ function validate(input: ReminderSyncInput) {
     if (link.lastSyncedRemoteUpdatedAt !== undefined) iso(link.lastSyncedRemoteUpdatedAt, `link ${taskId}.lastSyncedRemoteUpdatedAt`);
     if (link.lastSyncedTaskUpdatedAt !== undefined) iso(link.lastSyncedTaskUpdatedAt, `link ${taskId}.lastSyncedTaskUpdatedAt`);
     if (links.has(taskId)) throw new TypeError(`Task ${taskId} is linked more than once.`);
-    const remoteKey = `${mappingKey(link)}\u0000${externalId}`;
+    const remoteKey = tupleKey(link.provider, link.listId, externalId);
     if (linkedRemote.has(remoteKey)) throw new TypeError(`Remote item ${link.provider}/${link.listId}/${externalId} is linked to more than one task.`);
     links.set(taskId, link); linkedRemote.add(remoteKey);
   }
@@ -190,7 +192,7 @@ function validate(input: ReminderSyncInput) {
     text(item.listId, "item.listId");
     iso(item.updatedAt, `item ${externalId}.updatedAt`);
     const itemFields = fieldsOf(item, `item ${externalId}`);
-    const key = `${mappingKey({ provider: item.provider, listId: item.listId })}\u0000${externalId}`;
+    const key = tupleKey(item.provider, item.listId, externalId);
     // Two items with one id in one list are ambiguous; importing either could duplicate the other.
     if (items.has(key)) throw new TypeError(`Remote item ${item.provider}/${item.listId}/${externalId} appears more than once.`);
     items.set(key, { ...item, ...itemFields });
@@ -215,20 +217,20 @@ export function planReminderSync(input: ReminderSyncInput): ReminderSyncPlan {
   const { mappings, tasks, links, items, linkedRemote } = validate(input);
   const actions: ReminderSyncAction[] = [];
   const inScope = (item: ReminderItem) => mappings.has(mappingKey(item));
-  const itemKey = (provider: ReminderProviderId, listId: string, externalId: string) => `${mappingKey({ provider, listId })}\u0000${externalId}`;
+  const itemKey = (provider: ReminderProviderId, listId: string, externalId: string) => tupleKey(provider, listId, externalId);
 
-  // Remote items in mapped lists, by list, for adoption and import.
-  const unlinkedByToken = new Map<string, ReminderItem>();
+  // Every token claim in a mapped list, linked or not: a stale link to an item whose token names another task must
+  // be a conflict, not an overwrite or a second create. Two items claiming one task are ambiguous input.
+  const tokenClaims = new Map<string, ReminderItem[]>();
   for (const item of items.values()) {
-    if (!inScope(item) || linkedRemote.has(itemKey(item.provider, item.listId, item.externalId))) continue;
-    if (item.clientToken !== undefined) {
-      const key = `${mappingKey(item)}\u0000${item.clientToken}`;
-      const existing = unlinkedByToken.get(key);
-      if (existing) throw new TypeError(`Two remote items claim the same task ${item.clientToken}: ${existing.externalId}, ${item.externalId}.`);
-      unlinkedByToken.set(key, item);
-    }
+    if (!inScope(item) || item.clientToken === undefined) continue;
+    const claims = tokenClaims.get(item.clientToken) ?? [];
+    claims.push(item); tokenClaims.set(item.clientToken, claims);
+    if (claims.length > 1) throw new TypeError(`Remote items claim the same task ${item.clientToken}: ${claims.map((entry) => entry.externalId).join(", ")}.`);
   }
   const adopted = new Set<string>(), imported = new Set<string>();
+  const tokenItemAt = (taskId: string, mappingFor: ReminderMapping) => (tokenClaims.get(taskId) ?? []).find((item) =>
+    mappingKey(item) === mappingKey(mappingFor) && !linkedRemote.has(itemKey(item.provider, item.listId, item.externalId)));
 
   for (const mapping of mappings.values()) {
     for (const task of tasks.values()) {
@@ -236,8 +238,8 @@ export function planReminderSync(input: ReminderSyncInput): ReminderSyncPlan {
       const link = links.get(task.id);
       const local = fieldsOf(task, `task ${task.id}`);
       if (!link) {
-        const tokenItem = unlinkedByToken.get(`${mappingKey(mapping)}\u0000${task.id}`);
-        if (tokenItem) {
+        const tokenItem = tokenItemAt(task.id, mapping);
+        if (tokenItem && tokenClaims.has(task.id)) {
           adopted.add(itemKey(tokenItem.provider, tokenItem.listId, tokenItem.externalId));
           const remote = fieldsOf(tokenItem, `item ${tokenItem.externalId}`);
           if (sameFields(local, remote)) {
@@ -246,6 +248,12 @@ export function planReminderSync(input: ReminderSyncInput): ReminderSyncPlan {
           } else {
             actions.push({ kind: "conflict", taskId: task.id, provider: mapping.provider, listId: mapping.listId, externalId: tokenItem.externalId, reason: "token-differs", local, remote });
           }
+          continue;
+        }
+        // A token claim in another list, or on an item already linked to another task: never create a second copy.
+        const elsewhere = tokenClaims.get(task.id)?.[0];
+        if (elsewhere) {
+          actions.push({ kind: "conflict", taskId: task.id, provider: elsewhere.provider, listId: elsewhere.listId, externalId: elsewhere.externalId, reason: "token-differs", local, remote: fieldsOf(elsewhere, `item ${elsewhere.externalId}`) });
           continue;
         }
         actions.push({ kind: "create-remote", viewId: mapping.viewId, provider: mapping.provider, listId: mapping.listId, taskId: task.id, draft: draftOf(local), clientToken: task.id });
@@ -262,14 +270,24 @@ export function planReminderSync(input: ReminderSyncInput): ReminderSyncPlan {
         continue;
       }
       const remoteFields = fieldsOf(remote, `item ${remote.externalId}`);
+      // The linked item says it belongs to another task: the link is stale or wrong. Nothing is overwritten or duplicated.
+      if (remote.clientToken !== undefined && remote.clientToken !== task.id) {
+        actions.push({ kind: "conflict", taskId: task.id, provider: link.provider, listId: link.listId, externalId: link.externalId, reason: "token-differs", local, remote: remoteFields });
+        continue;
+      }
       const localChanged = link.lastSyncedTaskUpdatedAt === undefined ? true : Date.parse(task.updatedAt) > Date.parse(link.lastSyncedTaskUpdatedAt);
       const remoteChanged = link.lastSyncedRevision !== undefined && remote.revision !== undefined
         ? remote.revision !== link.lastSyncedRevision
         : link.lastSyncedRemoteUpdatedAt === undefined ? true : Date.parse(remote.updatedAt) > Date.parse(link.lastSyncedRemoteUpdatedAt);
 
       if (!localChanged && !remoteChanged) {
-        actions.push({ kind: "noop", taskId: task.id, provider: link.provider, listId: link.listId, externalId: link.externalId,
-          ...(remote.revision !== undefined && { revision: remote.revision }), remoteUpdatedAt: remote.updatedAt, taskUpdatedAt: task.updatedAt });
+        if (sameFields(local, remoteFields)) {
+          actions.push({ kind: "noop", taskId: task.id, provider: link.provider, listId: link.listId, externalId: link.externalId,
+            ...(remote.revision !== undefined && { revision: remote.revision }), remoteUpdatedAt: remote.updatedAt, taskUpdatedAt: task.updatedAt });
+        } else {
+          // Neither marker proves a direction (same timestamp tick, a clock set back, or a revision the provider reused).
+          actions.push({ kind: "conflict", taskId: task.id, provider: link.provider, listId: link.listId, externalId: link.externalId, reason: "ambiguous-change", local, remote: remoteFields });
+        }
       } else if (localChanged && !remoteChanged) {
         if (sameFields(local, remoteFields)) {
           actions.push({ kind: "noop", taskId: task.id, provider: link.provider, listId: link.listId, externalId: link.externalId,

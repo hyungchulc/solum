@@ -117,6 +117,36 @@ describe("reminders two-way sync planner", () => {
     expect(() => plan({ items: [item({ provider: "unknown" as never })] })).toThrow(/provider/i);
   });
 
+  it("treats a stale link whose remote item names another task as a conflict, never overwriting or duplicating", () => {
+    const result = plan({
+      tasks: [task({ id: "task-1" }), task({ id: "task-2", title: "Other" })],
+      links: [link({ taskId: "task-1", externalId: "ext-1" })],
+      items: [item({ externalId: "ext-1", clientToken: "task-2", revision: "r2", updatedAt: T2, title: "Other" })],
+    });
+    expect(result.counts).toMatchObject({ conflict: 2, "update-remote": 0, "create-remote": 0, "import-local": 0 });
+    expect(result.actions).toEqual(expect.arrayContaining([
+      expect.objectContaining({ kind: "conflict", taskId: "task-1", externalId: "ext-1", reason: "token-differs" }),
+      expect.objectContaining({ kind: "conflict", taskId: "task-2", externalId: "ext-1", reason: "token-differs" }),
+    ]));
+  });
+
+  it("reports a conflict when fields differ without any proven direction (equal markers or clock set back)", () => {
+    const result = plan({ tasks: [task()], links: [link()], items: [item({ title: "Changed elsewhere" })] });
+    expect(result.actions).toMatchObject([{ kind: "conflict", taskId: "task-1", externalId: "ext-1", reason: "ambiguous-change" }]);
+    expect(result.counts).toMatchObject({ conflict: 1, noop: 0, "update-local": 0, "update-remote": 0 });
+  });
+
+  it("cannot be tricked by separator-like characters inside provider or list ids", () => {
+    const mappingNul: ReminderMapping = { viewId: "v1", provider: "caldav", listId: "list-1" };
+    const task1: ReminderTask = { id: "task-1", viewId: "v1", title: "Send the report", priority: "high", completed: false, updatedAt: T2 };
+    const linkOther: ReminderLink = { taskId: "task-1", provider: "caldav", listId: "list-1\u0000nested", externalId: "x", lastSyncedRevision: "r1", lastSyncedRemoteUpdatedAt: T1, lastSyncedTaskUpdatedAt: T1, lastSyncedAt: T1 };
+    const remote: ReminderItem = { provider: "caldav", listId: "list-1", externalId: "nested\u0000x", title: "Send the report", priority: "high", completed: false, updatedAt: T1, revision: "rm", clientToken: "other-task" };
+    const result = planReminderSync({ mappings: [mappingNul], tasks: [task1], links: [linkOther], items: [remote] });
+    // The alias link belongs to an unmapped list and must not touch the mapped remote item; the token owner is absent, so the item imports.
+    expect(result.actions).toMatchObject([{ kind: "import-local", viewId: "v1", provider: "caldav", listId: "list-1", externalId: "nested\u0000x" }]);
+    expect(result.counts).toMatchObject({ "import-local": 1, "update-remote": 0, conflict: 0 });
+  });
+
   it("compares and builds drafts without leaking local ids or touching unrelated fields", () => {
     expect(changedFields({ title: "a", priority: "none", completed: false }, { title: "a", priority: "none", completed: true })).toEqual(["completed"]);
     expect(reminderDraftOf(task({ notes: "", dueAt: "2026-12-30T09:00:00+01:00" } as never))).toEqual({
