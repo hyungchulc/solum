@@ -1,5 +1,6 @@
 import type { OneDb } from "./db/oneDb.js";
 import type { MemoryHub } from "./memory/memoryHub.js";
+import { LimitLog, type LimitReading } from "./models/limits.js";
 import { budgetStatus } from "./models/usage.js";
 import { getSettings } from "./settings/settings.js";
 import type { MemorySystemKind, SchedulerJob, SchedulerRunRecord } from "./types.js";
@@ -9,7 +10,7 @@ const SCHEMA = "CREATE TABLE IF NOT EXISTS notices_seen (id TEXT PRIMARY KEY, se
 const FORGET_AFTER_MS = 90 * 86_400_000;
 
 export type Notice = {
-  /** The same for as long as it is about the same run, proposal or budget. */
+  /** The same for as long as it is about the same run, proposal, budget or window of a limit. */
   id: string;
   at: string;
   seen: boolean;
@@ -18,6 +19,7 @@ export type Notice = {
   | { kind: "eval_low"; job: Pick<SchedulerJob, "id" | "type" | "name">; score: number; mark: number }
   | { kind: "proposal"; system: MemorySystemKind; title: string; author: string }
   | { kind: "budget"; usedUp: boolean; spentUsd: number; limitUsd: number }
+  | { kind: "limit"; model: string } & LimitReading
 );
 export interface NoticeList {
   /** Newest first. */
@@ -42,7 +44,7 @@ export class Notices {
   async list(now = new Date()): Promise<NoticeList> {
     const { found, unchecked } = await this.proposals();
     const { notices: jobs, held } = this.jobs();
-    const all: Fresh[] = [...jobs, ...found, ...this.budget(now)];
+    const all: Fresh[] = [...jobs, ...found, ...this.budget(now), ...this.limits(now)];
     const unknown = (id: string) => held.has(id) || unchecked.some((kind) => id.startsWith(`proposal:${kind}:`));
     const seen = this.keepSeen(new Set(all.map(({ id }) => id)), unknown, now);
     return { notices: all.map((notice) => ({ ...notice, seen: seen.has(notice.id) }) as Notice).sort((a, b) => b.at.localeCompare(a.at)), unchecked };
@@ -132,5 +134,14 @@ export class Notices {
     if (!warning && !usedUp) return [];
     const last = this.db.sqlite.prepare("SELECT MAX(at) AS at FROM model_usage WHERE cost_usd IS NOT NULL AND at >= ?").get(since)!.at;
     return [{ id: `budget:${since}:${limitUsd}:${usedUp ? "used" : "warning"}`, kind: "budget", at: (last as string | null) ?? since, usedUp, spentUsd, limitUsd }];
+  }
+
+  /** Once for each window of a limit. Without a reset time nobody can tell one window from the next, so there is no warning then. */
+  private limits(now: Date): Fresh[] {
+    const { limitWarnings, limitWarningPct } = getSettings(this.db).models;
+    if (!limitWarnings) return [];
+    return new LimitLog(this.db).list(now).flatMap(({ model, window, usedPct, reached, resetsAt, at, over, knownAs }): Fresh[] =>
+      over || !knownAs || !(reached || (usedPct ?? 0) >= limitWarningPct) ? []
+        : [{ id: `limit:${model}:${window ?? ""}:${knownAs}`, kind: "limit", at, model, window, usedPct, reached, resetsAt }]);
   }
 }
