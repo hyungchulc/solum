@@ -54,6 +54,18 @@ describe("MemoryForestAdapter", () => {
     expect(readFileSync(file("01-xltm/index.md"), "utf8")).toBe("# Mine\n");
   });
 
+  it("takes no title from a comment in a block of code", async () => {
+    await propose(forest, "04-stm/setup.md", "stm", "Run this:\n\n```sh\n# install it first\nnpm i\n```\n", { mode: "replace" });
+    await propose(forest, "04-stm/named.md", "stm", "~~~\n# not this\n~~~\n\n# The `solumd` server \n", { mode: "replace" });
+    const wiki = new LlmWikiAdapter(join(dir, "wiki"));
+    await wiki.init();
+    await propose(wiki, "topics/setup.md", "wiki", "```sh\n# install it first\n```\n", { mode: "replace" });
+    await wiki.commitWrite((await wiki.listProposals())[0]!.id, "owner", "user_direct");
+    const titles = Object.fromEntries((await forest.outlines()).map(({ path, title }) => [path, title]));
+    expect(titles).toMatchObject({ "04-stm/setup.md": "setup", "04-stm/named.md": "The `solumd` server" });
+    expect((await wiki.read("index.md")).content).toContain("[topics/setup](topics/setup.md)");
+  });
+
   it("requires initialization", async () => {
     await expect(new MemoryForestAdapter(join(dir, "new")).status()).rejects.toThrow("not initialized");
   });

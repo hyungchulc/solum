@@ -8,7 +8,7 @@ import type {
   ExecutionGateDecision, MemoryAdapter, MemoryAdapterStatus, MemoryApproval, MemoryExportEntry, MemoryLayer,
   MemoryHitScores, MemoryProposal, MemorySearchHit, MemorySystemKind, MemoryTimelineEntry, ProvenanceTag,
 } from "../types.js";
-import { outlinedLinks, type MemoryPageOutline } from "./links.js";
+import { outlinedLinks, withoutCode, type MemoryPageOutline } from "./links.js";
 import { authorOf, isBy, linesIn, NOBODY } from "./authors.js";
 import { isDay, Newest } from "./newest.js";
 import { told } from "../texts.js";
@@ -71,8 +71,14 @@ export function validatePath(path: string) {
   }
 }
 
+/** The first top heading of a page. A comment in a block of code begins the same way, and is none. */
+export function headingOf(content: string): string | undefined {
+  const line = withoutCode(content).findIndex((text) => /^#[ \t]+./.test(text));
+  return line < 0 ? undefined : content.split(/\r?\n/)[line]!.slice(1).trim() || undefined;
+}
+
 export function titleOf(path: string, content: string) {
-  return content.match(/^#[ \t]+(.+)$/m)?.[1].trim() || basename(path, ".md");
+  return headingOf(content) ?? basename(path, ".md");
 }
 
 export abstract class MarkdownAdapter implements MemoryAdapter {
