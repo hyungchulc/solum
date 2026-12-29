@@ -82,18 +82,32 @@ it("signs in for a tool of the chat, and no token gets to the app, the log, a ba
   expect(shown).toMatchObject({ account: { state: "in", issuer: origin }, check: { ok: true, server: { name: "[secret]" } }, tools: [{ name: "send", mode: "off" }] });
   await keep("PATCH", `/api/mcp/servers/${id}`, { tool: "send", digest: shown.tools[0].digest, mode: "ask" });
   const { grants } = (await call("GET", "/api/mcp/servers")).data;
-  const ask = (chat: string) => keep("POST", "/api/chat", { message: "Tell Kim", modelId: "claude", tools: "claude", toolsGrant: chat });
+  const headers={"X-Solum-Request":"1","X-Solum-Workspace":ctx.workspaceKey};
+  const ask = async (chat: string) => {
+    const current=await keep("GET","/api/home/conversation",undefined,headers);
+    expect(current.status).toBe(200);
+    const draft=await keep("PATCH","/api/home/draft",{value:"Tell Kim",onDevice:false,attachmentIds:[],modelId:"claude",expectedRevision:current.data.draft.revision},headers);
+    expect(draft.status).toBe(200);
+    return keep("POST","/api/home/ask",{message:"Tell Kim",onDevice:false,attachmentIds:[],modelId:"claude",tools:"claude",toolsGrant:chat,expectedRevision:draft.data.draft.revision},headers);
+  };
   const { waiting } = (await ask(grants.chat)).data;
-  expect((await keep("POST", `/api/chat/calls/${waiting.id}`, { approved: true })).data).toMatchObject({ reply: "All done: true", tools: [{ outcome: "answered", text: "Sent. [secret]" }] });
+  expect((await keep("POST", `/api/home/calls/${waiting.id}`, { approved: true },headers)).data).toMatchObject({ reply: "All done: true", tools: [{ outcome: "answered", text: "Sent. [secret]" }] });
   expect(calls).toEqual(["authorization_code", 'send {"to":"Kim"}']);
 
   // A yes that waits, and the one to the tools, end with the sign-in.
   const late = (await ask(grants.chat)).data.waiting, out = await keep("DELETE", `/api/mcp/servers/${id}/account`);
   expect(out).toMatchObject({ status: 200, data: { revoked: false, server: { account: { state: "out" }, tools: [{ mode: "ask" }] } } });
-  expect((await keep("POST", `/api/chat/calls/${late.id}`, { approved: true })).data.tools).toMatchObject([{ outcome: "unused" }]);
+  expect((await keep("POST", `/api/home/calls/${late.id}`, { approved: true },headers)).data.tools).toMatchObject([{ outcome: "unused" }]);
   expect((await ask(grants.chat)).status).toBe(409);
-  const again = (await call("GET", "/api/mcp/servers")).data.grants.chat, { waiting: next } = (await ask(again)).data;
-  expect((await keep("POST", `/api/chat/calls/${next.id}`, { approved: true })).data.tools).toMatchObject([{ outcome: "unused", text: expect.stringContaining("You are signed out") }]);
+  const again = (await call("GET", "/api/mcp/servers")).data.grants.chat;
+  const priorModelInput=readFileSync(join(dir,"seen"),"utf8");
+  const unavailable=await ask(again);
+  // The new Home policy excludes a signed-out service before even showing its tool
+  // to the model, rather than waiting for an unnecessary approval to fail.
+  expect(unavailable).toMatchObject({status:502,data:{error:expect.stringContaining("No tool is switched on")}});
+  expect(unavailable.data.waiting).toBeUndefined();
+  expect(ctx.toolRuns.size).toBe(0);
+  expect(readFileSync(join(dir,"seen"),"utf8")).toBe(priorModelInput);
   expect(calls).toHaveLength(2);
 
   for (const route of ["/api/bootstrap", "/api/security", "/api/settings", "/api/conversations", "/api/doctor", "/api/mcp/servers"]) await keep("GET", route);

@@ -114,7 +114,10 @@ describe("workspace filesystem status", () => {
     let ctx: SolumContext | undefined;
     try {
       ctx = await createSolumContext({ workspaceDir, port: 0 });
-      expect(ctx.workspaceFilesystem).toEqual({ kind: "local", reason: "local filesystem" });
+      // The structured macOS classifier now exposes the measured filesystem type;
+      // Linux may have no name for its recognized magic. Still require local, with
+      // neither warning nor network override.
+      expect(ctx.workspaceFilesystem).toEqual({ kind: "local", reason: expect.stringMatching(/^local filesystem(?: \([a-z0-9_+-]+\))?$/i) });
     } finally {
       ctx?.db.close();
     }
