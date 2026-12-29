@@ -6,7 +6,8 @@ import { KeychainVault, type SecretVault } from "./keychain.js";
 const UNUSED_MS = 60 * 60 * 1000;
 
 /**
- * The macOS login keychain is used by the app on macOS. Tests and development (NODE_ENV=test / VITEST) and
+ * The user's default keychain (usually the login keychain) is used by the app on macOS, chosen through
+ * `security default-keychain -d user` without changing it. Tests and development (NODE_ENV=test / VITEST) and
  * `SOLUM_CREDENTIALS=file` keep the private files, and other systems keep the files as before.
  */
 export function systemVault(workspaceDir: string, folder: string, platform: string = process.platform, env: NodeJS.ProcessEnv = process.env): SecretVault | undefined {
@@ -16,8 +17,8 @@ export function systemVault(workspaceDir: string, folder: string, platform: stri
 
 /**
  * Passwords and tokens for the services that the user connects. On macOS in the app they are generic-password items in
- * the login keychain; elsewhere (and in tests) each is a file of its own that only this account can read. They never go
- * into the settings or the database, and no request answers with one. A name is used once and never gets another value,
+ * the default keychain (usually the login keychain); elsewhere (and in tests) each is a file of its own that only this
+ * account can read. They never go into the settings or the database, and no request answers with one. A name is used once and never gets another value,
  * so what one process saves or removes cannot touch what another one uses. A password saved as a file before is moved
  * into the keychain on its first read.
  */
@@ -88,6 +89,7 @@ export class Credentials {
 
   /** Removes what Solum left behind when it stopped in the middle of a change. A new file may still be about to be used. */
   removeUnused(used: string[]) {
+    this.vault?.tidy?.(used, new Date(Date.now() - UNUSED_MS));
     if (!existsSync(this.dir)) return;
     for (const name of readdirSync(this.dir)) {
       const age = Date.now() - (statSync(join(this.dir, name), { throwIfNoEntry: false })?.mtimeMs ?? Date.now());
