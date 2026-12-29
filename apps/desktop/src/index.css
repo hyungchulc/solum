@@ -1004,3 +1004,20 @@ dialog.setup-dialog .setup-frame { height:100%; width:100%; }
 .task-receipt-workers li,.task-receipt-payload { border-block-start:1px solid var(--separator); padding-block:8px; min-width:0; }
 .task-receipt-approval { border-inline-start:2px solid var(--accent); padding-inline-start:10px; margin-block:8px; }
 .task-receipt-approval pre { margin-block:4px; }
+/* Subscription groups have different real window counts; never stretch short
+   providers to the tallest card or repeat long group names for each bar. */
+.subscription-quota-grid { align-items:start; grid-template-columns:repeat(auto-fit,minmax(min(232px,100%),1fr)); }
+.subscription-quota-card { padding:14px; min-inline-size:0; }
+.subscription-quota-card > .usage-panel-heading { gap:6px; margin-block-end:6px; }
+.subscription-quota-group { min-inline-size:0; }
+.subscription-quota-group + .subscription-quota-group { border-block-start:1px solid var(--separator); margin-block-start:8px; padding-block-start:8px; }
+.subscription-quota-card .subscription-quota-group-name { font:var(--type-headline); overflow-wrap:anywhere; margin:0 0 2px; }
+.subscription-quota-card .limit-window { margin-block-start:8px; }
+.subscription-quota-card .limit-window .usage-panel-heading { gap:2px 8px; }
+.subscription-quota-card .limit-window .usage-panel-heading strong { flex-shrink:0; font-variant-numeric:tabular-nums; }
+.subscription-quota-card .limit-window progress { margin-block:4px; block-size:6px; }
+.subscription-quota-card p { margin-block-start:3px; line-height:1.4; }
+.subscription-quota-card .subscription-quota-routing { margin-block-start:8px; border-block-start:1px solid var(--separator); padding-block-start:8px; }
+.compact-quota-group { display:grid; gap:3px; min-inline-size:0; }
+.compact-quota-group-name { font:var(--type-caption); font-weight:550; color:var(--label-primary); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-inline-size:0; }
+.compact-quota-line strong { white-space:nowrap; font-variant-numeric:tabular-nums; }

@@ -8,7 +8,7 @@ import { inLocale, whyText } from '../i18n/said'
 import { MODE_NAMES } from '../modelChoice'
 import { ago, hitText, windowName } from '../limits'
 import { compactQuotaState, quotaReadings } from './CompactUsage'
-import { LIMIT_NAMES } from '../../../../packages/core/src/models/limits'
+import { quotaGroups,quotaPercent } from '../quotaPresentation'
 import { dateOf, dayKey, MetricWidget, SegmentedControl, StatusPill, errorMessage, type StatusTone, type ViewProps } from './ui'
 import { BudgetGauge, ModelBreakdownBarChart, UsageTrendAreaChart } from './charts/EvilCharts'
 
@@ -46,15 +46,16 @@ function LimitWindow({ limit, name, now }: { limit: ModelLimit; name: string; no
   const label = limit.window ? windowName(locale, limit.window) : t('Limit')
   const quota = compactQuotaState(limit, now)
   const share = quota.kind === 'remaining' ? quota.percent : undefined
-  const state = share !== undefined ? t('{percent}% left', { percent: formatNumber(locale, share) })
+  const amount=share===undefined?undefined:quotaPercent(locale,share)
+  const state = amount ? amount.compact
     : quota.kind === 'reached' ? t('Limit reached') : quota.kind === 'reset' ? t('Started over since')
     : quota.kind === 'stale' ? t('Report is stale') : t('Not reported')
   return <div className="limit-window">
-    <div className="usage-panel-heading"><span className="limit-name">{label}</span><strong>{state}</strong></div>
-    {share !== undefined && <progress max={100} value={share} aria-label={`${name}, ${label}`} aria-valuetext={state}/>}
+    <div className="usage-panel-heading"><span className="limit-name">{label}</span><strong title={amount?.text}>{state}</strong></div>
+    {share !== undefined && <progress max={100} value={share} aria-label={`${name}, ${label}`} aria-valuetext={amount?.text??state}/>}
     <p>{quota.kind === 'reset' ? t('How much is used now comes with the next answer.')
       : limit.resetsAt && Number.isFinite(Date.parse(limit.resetsAt)) ? t('Resets {time}.', { time: formatMoment(locale, limit.resetsAt) }) : t('When it resets was not reported.')} {Number.isFinite(Date.parse(limit.at)) && t('Reported {ago}.', { ago: ago(locale, limit.at, now) })}</p>
-    {limit.room && share !== undefined && <p><strong>{t('Resets soon with {percent}% left.', { percent: formatNumber(locale, share) })}</strong></p>}
+    {limit.room && share !== undefined && <p><strong>{share>0&&share<1||share>99&&share<100?t('Resets soon with quota remaining.'):t('Resets soon with {percent}% left.', { percent: formatNumber(locale, Math.round(share)) })}</strong></p>}
   </div>
 }
 
@@ -63,7 +64,6 @@ function ProviderLimits({ limits, models, priority, showBadges, quota, live, bus
   const places=quota.filter(({ model }) => models.some(({ id,available })=>id===model&&available))
   const [,tick]=useState(0)
   const now=Date.now()
-  const order=Object.keys(LIMIT_NAMES)
   const ids = models.filter(model => model.kind === 'cli' && model.available).map(model => model.id)
   useEffect(()=>{if(!ids.length) return;const timer=setInterval(()=>tick(value=>value+1),30_000);return ()=>clearInterval(timer)},[ids.length])
   if (!ids.length) return null
@@ -71,23 +71,21 @@ function ProviderLimits({ limits, models, priority, showBadges, quota, live, bus
   const cards=ids.map(id=>{
     const status=live?.find(x=>x.model===id)
     const own=quotaReadings(limits.filter(limit=>limit.model===id),status)
-    const groups=[...new Set(own.map(limit=>limit.group??''))]
-    const windowRank=(window?:string)=>{const i=order.indexOf(window??'');return i<0?order.length:i}
-    return {id,status,own:[...own].sort((a,b)=>groups.indexOf(a.group??'')-groups.indexOf(b.group??'')||windowRank(a.window)-windowRank(b.window))}
+    return {id,status,own,groups:quotaGroups(own)}
   }).sort((a,b)=>Number(b.status?.signedIn===true)-Number(a.status?.signedIn===true)||Number(b.own.length>0)-Number(a.own.length>0)||rank(a.id)-rank(b.id))
   return <section aria-labelledby="provider-limits">
     <div className="usage-panel-heading"><h3 id="provider-limits">{t('Limits of your subscriptions')}</h3>
       <button type="button" className="btn" disabled={busy} onClick={refresh}><RefreshCw aria-hidden="true" className={busy?'animate-spin':''}/>{t('Refresh subscription quotas')}</button>
     </div>
     {error&&<p role="alert">{error}</p>}
-    <ul className="provider-quota-grid" aria-labelledby="provider-limits">{cards.map(({id,status,own}) => {
+    <ul className="provider-quota-grid subscription-quota-grid" aria-labelledby="provider-limits">{cards.map(({id,status,own,groups}) => {
       const name = models.find(model => model.id === id)?.name ?? id
       const measured=own.some(limit=>['remaining','reached'].includes(compactQuotaState(limit,now).kind))
-      return <li className="usage-panel provider-quota-card" key={id}>
+      return <li className="usage-panel provider-quota-card subscription-quota-card" key={id}>
         <div className="usage-panel-heading"><strong>{name}</strong><SourceBadge source="Measured" show={showBadges && measured}/></div>
-        {own.map(limit => <div key={(('group' in limit && limit.group) || '')+':'+(limit.window ?? '')}>{'group' in limit && typeof limit.group==='string' && <strong>{limit.group}</strong>}<LimitWindow limit={limit} name={name} now={now}/></div>)}
+        {groups.map(group=><div className="subscription-quota-group" key={group.name??''}>{group.name&&<h4 className="subscription-quota-group-name" title={group.name}>{group.name}</h4>}{group.windows.map(limit=><LimitWindow key={limit.window??''} limit={limit} name={group.name?`${name}, ${group.name}`:name} now={now}/>)}</div>)}
         {!own.length && <p>{t(status?.signedIn===false?'Not signed in':'No quota reported')}</p>}
-        {places.map(({ model, reserve, why }, place) => model === id && <p key="quota"><strong>{t('Number {place} for Quota now.', { place: place + 1 })}</strong> {inLocale(why, locale)} {t('Reserve: {reserve}%.', { reserve })}</p>)}
+        {places.map(({ model, reserve, why }, place) => model === id && <p className="subscription-quota-routing" key="quota"><strong>{t('Number {place} for Quota now.', { place: place + 1 })}</strong> {inLocale(why, locale)} {t('Reserve: {reserve}%.', { reserve })}</p>)}
       </li>
     })}</ul>
     <p className="usage-note">{t('These are reported values from answers or a requested quota check. Solum never buys or turns on paid extra use.')}</p>

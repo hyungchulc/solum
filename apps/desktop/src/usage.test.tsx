@@ -8,6 +8,8 @@ import App from './App'
 import { mockHome } from './homeTestFixture'
 import { dailyPoints, UsageView } from './components/UsageView'
 import { CompactUsage, compactQuotaState } from './components/CompactUsage'
+import { quotaGroups,quotaPercent } from './quotaPresentation'
+import type { QuotaRow } from '../../../packages/core/src/models/quotaStatus'
 import { HomeView } from './components/HomeView'
 import { BudgetGauge, ModelBreakdownBarChart, UsageTrendAreaChart } from './components/charts/EvilCharts'
 import { formatMoment, initializeI18n } from './i18n'
@@ -187,6 +189,35 @@ describe('limits that programs report',()=>{
     expect(list.getByText('No quota reported')).toBeTruthy()
   })
 
+  it('groups long provider buckets once and retains exact quota values for accessibility',async()=>{
+    const data=fixture(),now=at(0),name='Gemini long distinct model group',other='Other model group'
+    data.models.push({id:'agy',name:'Gemini',kind:'cli',available:true,note:''})
+    const readings:QuotaRow[]=[{...limit({model:'agy',window:'seven_day',usedPct:99.875,at:now}),group:name},
+      {...limit({model:'agy',window:'five_hour',usedPct:0.125,at:now}),group:name},
+      {...limit({model:'agy',window:'five_hour',usedPct:37.625,at:now}),group:other}]
+    const list=await show(readings,data)
+    expect(list.getAllByText(name)).toHaveLength(1);expect(list.getAllByText(other)).toHaveLength(1)
+    const [five,week,distinct]=list.getAllByRole('progressbar') as HTMLProgressElement[]
+    expect([five!.value,week!.value,distinct!.value]).toEqual([99.875,0.125,62.375])
+    expect(five!.getAttribute('aria-label')).toBe(`Gemini, ${name}, 5-hour limit`)
+    expect(week!.getAttribute('aria-valuetext')).toBe('0.125% left')
+    expect(five!.getAttribute('aria-valuetext')).toBe('99.875% left')
+    expect(list.getByText('<1% left')).toBeTruthy();expect(list.getByText('>99% left')).toBeTruthy();expect(list.getByText('62% left')).toBeTruthy()
+    expect(list.getAllByText('No quota reported')).toHaveLength(2)
+  })
+
+  it('uses exact edge values and localized compact captions without turning partial quota into zero or full',()=>{
+    expect(quotaPercent('en',0)).toEqual({text:'0% left',compact:'0% left'})
+    expect(quotaPercent('en',100)).toEqual({text:'100% left',compact:'100% left'})
+    expect(quotaPercent('en',0.000001)).toEqual({text:'0.000001% left',compact:'<1% left'})
+    expect(quotaPercent('en',99.999999)).toEqual({text:'99.999999% left',compact:'>99% left'})
+    expect(quotaPercent('ko',0.125)).toEqual({text:'0.125% 남음',compact:'1% 미만 남음'})
+    expect(quotaPercent('ko',99.875).compact).toBe('99% 초과 남음')
+    const row:QuotaRow={...limit({model:'agy',window:'seven_day'}),group:'A'}
+    const groups=quotaGroups([row,{...row,window:'five_hour'},{...row,group:'B'}])
+    expect(groups.map(item=>[item.name,item.windows.map(x=>x.window)])).toEqual([['A',['five_hour','seven_day']],['B',['seven_day']]])
+  })
+
   it('shows primary quotas without waiting for historical usage and never revives a failed checked account reading',async()=>{
     const data=fixture(), now=at(0)
     data.limits=[limit({usedPct:20,at:now}),limit({model:'codex',usedPct:30,at:now})]
@@ -343,6 +374,19 @@ describe('compact usage and chat routing',()=>{
     expect(container.querySelector('.compact-usage')?.textContent).toContain('Gemini Example')
     expect(container.querySelector('.compact-usage')?.textContent).toContain('No quota reported')
     expect(get).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps grouped footer names once, visually compact but accessible exact percentage',()=>{
+    const data=fixture(),now=new Date().toISOString();data.models.push({id:'agy',name:'Gemini',kind:'cli',available:true,note:''})
+    const group='Gemini extremely long distinct group name'
+    const {container}=render(<CompactUsage data={data} current={false} open={vi.fn()} live={[{model:'agy',at:now,signedIn:true,supported:true,readings:[
+      {model:'agy',group,window:'seven_day',at:now,usedPct:99.875,over:false,reached:false,room:false},
+      {model:'agy',group,window:'five_hour',at:now,usedPct:0.125,over:false,reached:false,room:false}
+    ]}]}/>)
+    expect(screen.getAllByText(group)).toHaveLength(1);expect(screen.getByText('<1% left')).toBeTruthy();expect(screen.getByText('>99% left')).toBeTruthy()
+    expect(screen.getByText('0.125% left').className).toBe('sr-only');expect(screen.getByText('99.875% left').className).toBe('sr-only')
+    const bars=[...container.querySelectorAll('progress')];expect(bars.map(bar=>bar.value)).toEqual([99.875,0.125])
+    expect(bars.every(bar=>bar.getAttribute('aria-hidden')==='true')).toBe(true)
   })
 
   it('bounds the compact preview by complete provider groups in the configured order',()=>{
