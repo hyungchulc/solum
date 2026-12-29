@@ -5,6 +5,7 @@ import { randomUUID } from "node:crypto";
 import { join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { OneDb } from "../db/oneDb.js";
+import { clearRestoredAsks } from "../security/agentAsks.js";
 import { refusalsIn, restorePermissions, type PermissionGrant } from "../security/permissions.js";
 import { textOf, told, type SolumText } from "../texts.js";
 import type { McpToolChoice } from "../adapters/mcpServers.js";
@@ -338,6 +339,7 @@ async function exchange(workspaceDir: string): Promise<RestoreStatus | null> {
 /**
  * Makes an old state safe to go on from. A connected chat would answer everything that came in since the backup, so messengers
  * are off until the user turns them on, which starts at the newest message. The inbox for agents is closed, and no token is good.
+ * No change of an agent waits any more.
  * No device of the user is paired.
  * App plugins are off until the user has looked at each of them again.
  * What reaches beyond the workspace is on only if this workspace already had it on: plugins, which are programs, and memory
@@ -400,6 +402,7 @@ function prepareDatabase(workspaceDir: string, before: string, state: RestoreSta
     if (sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'calendar_accounts'").get()) sqlite.exec("UPDATE calendar_accounts SET enabled = 0");
     restorePermissions(sqlite, now.refusals);
     closeRestoredInbox(sqlite);
+    clearRestoredAsks(sqlite);
     endRestoredDevices(sqlite);
     switchOffRestoredPlugins(sqlite);
     restoreRights(sqlite, now.rights);

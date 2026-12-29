@@ -4,3 +4,4 @@ export { BackupError, StaleBackupError, CONNECTED_DIRS_KEY, PLUGIN_DIRS_KEY, cre
 export type { BackupManifest, BackupSummary, NewBackup } from "./backup.js";
 export { encryptBackups, encryptionId, stopEncryptingBackups } from "./encryption.js";
 export * from "./restore.js";
+

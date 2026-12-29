@@ -5,3 +5,4 @@ export { clearStaging } from "./staging.js";
 export type { RepriseFiles } from "./repriseFiles.js";
 export * from "./repriseCapture.js";
 export * from "./nativeCaptureWriter.js";
+

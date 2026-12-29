@@ -41,6 +41,7 @@ import { workspaceKey } from "../db/workspaceKey.js";
 import { updateSettings } from "../settings/settings.js";
 import { Team } from "../team/team.js";
 import { exportAll, planExport, type ExportOptions, type ExportSummary } from "./exportAll.js";
+import { AgentAsks } from "../security/agentAsks.js";
 import { decided, EXPORTED, isInternal, LEFT_SETTINGS, LEFT_TABLES, OTHER_SETTINGS, SETTINGS_TABLE } from "./exportTables.js";
 import { previewImport } from "./importNotes.js";
 
@@ -77,7 +78,7 @@ async function everything() {
   new Skills(db, { home: workspace, env: {} }, new SkillSources(workspace), () => extensions.choices());
   return {
     chats: new Conversations(db), usage: new UsageLog(db), sent: new SentLog(db), rules: new Harness(db), views: new SavedViews(db), search: new RecordSearch(db), servers: new McpServers(db),
-    profiles: new ProjectProfileStore(db), permissions: new PermissionStore(db),
+    profiles: new ProjectProfileStore(db), permissions: new PermissionStore(db), asks: new AgentAsks(db),
   };
 }
 const turn = (message: string, reply: string, more = {}) => ({ message, reply, modelUsed: "claude", onDevice: false, context: [], files: [], ...more });

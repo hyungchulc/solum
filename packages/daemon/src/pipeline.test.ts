@@ -50,7 +50,7 @@ afterEach(async () => {
 });
 
 async function call(method: string, route: string, body?: unknown) {
-  const response = await fetch(url + route, { method, headers: { "Content-Type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
+  const response = await fetch(url + route, { method, headers: { "Content-Type": "application/json", "X-Solum-Request": "1" }, body: body === undefined ? undefined : JSON.stringify(body) });
   return { status: response.status, data: await response.json() as any };
 }
 const NIGHTLY = "/api/scheduler/nightly_maintenance";
@@ -113,6 +113,19 @@ it.each([["is killed", "SIGKILL", "interrupted"], ["is asked to end", "SIGTERM",
   expect((await call("GET", `${NIGHTLY}/pipeline`)).data.pipeline.running).toBeNull();
   expect((await call("GET", "/api/notices")).data.notices).toMatchObject([{ kind: "job_failed", id: `run:${runs[0].id}` }]);
   expect(asked()).toHaveLength(1);
+}, 40_000);
+
+it("does not start a job of an agent a second time when solumd is killed in the middle of it, and says that it is unclear", async () => {
+  await save(prompt); hold();
+  const wanted = async () => (await call("POST", "/mcp", { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "scheduler_run", arguments: { jobId: "nightly_maintenance", agent: "codex" } } })).data.result.structuredContent.status;
+  expect(await wanted()).toBe("waiting");
+  const { id, digest } = (await call("GET", "/api/agent-asks")).data.asks[0];
+  void call("POST", `/api/agent-asks/${id}`, { answer: "once", digest }).catch(() => {});
+  await vi.waitFor(() => expect(asked()).toHaveLength(1), { timeout: 5000 });
+  expect(await wanted()).toBe("doing");
+  await end("SIGKILL"); rmSync(join(bin, "hold")); await start();
+  expect([await wanted(), asked().length, (await call("GET", `${NIGHTLY}/runs`)).data.runs.length]).toEqual(["unclear", 1, 1]);
+  expect((await call("GET", "/api/agent-asks")).data).toMatchObject({ asks: [], unclear: [{ id, agent: "codex", job: { id: "nightly_maintenance" } }] });
 }, 40_000);
 
 it("asks nobody after a restore whom the user had taken off the list by then, and refuses an editor from before it", async () => {

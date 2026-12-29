@@ -6,3 +6,4 @@ export type { SecretRef, ServerSpec } from "./server.js";
 export * from "./skills.js";
 export { SKILL_FOLDERS, type SkillFolderId } from "./skillFolders.js";
 export { checkedSource, GITHUB, SkillSources, type SkillFinds, type SkillPlaces, type SkillSource } from "./skillSources.js";
+
