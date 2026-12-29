@@ -130,9 +130,10 @@ describe("iMessage", () => {
     expect(gone.status).toBe(502);
     expect(JSON.stringify(gone.data)).not.toContain("made-up");
     await listen(mac.server);
-    expect((await call("POST", "/api/channels/slack/chats", login())).status).toBe(404);
+    expect((await call("POST", "/api/channels/whatsapp/chats", login())).status).toBe(404);
     // Telegram has one address for everybody, so another one is not asked for or used.
     expect(await call("POST", "/api/channels/telegram/chats", login())).toMatchObject({ status: 400, data: { error: expect.stringContaining("not the token of a bot") } });
+    expect(await call("POST", "/api/channels/slack/chats", { password: "xoxb-made-up-bot-token" })).toMatchObject({ status: 400, data: { error: expect.stringContaining("app-level token"), text: { key: expect.any(String) } } });
     expect((await call("PATCH", "/api/channels/imessage", { enabled: true })).status).toBe(404);
   });
 
