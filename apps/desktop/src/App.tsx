@@ -23,6 +23,7 @@ import { isApplePlatform, pressed, shownKeys, type ShortcutId } from './shortcut
 import type { HelpPlace } from './help'
 import { QuickCapture, quickCaptures } from './components/QuickCapture'
 import { isNativeQuickCapture, nativeCapturePreference, nativeQuickCapture, nativeTimelinePreference, nativeTimeline, type NativeCaptureStatus } from './nativeQuickCapture'
+import { publishTrayLabels, trayLabels } from './nativeTray'
 import { Timeline } from './components/Timeline'
 import { MeetingsView } from './components/MeetingsView'
 import { Captions } from './components/Captions'
@@ -238,7 +239,11 @@ export default function App() {
     window.addEventListener('keydown',onKey)
     window.addEventListener('solum:quick-capture-fallback',nativeFallback)
     window.addEventListener('solum:native-timeline-toggle',nativeTimelineToggle)
-    return ()=>{window.removeEventListener('keydown',onKey);window.removeEventListener('solum:quick-capture-fallback',nativeFallback);window.removeEventListener('solum:native-timeline-toggle',nativeTimelineToggle)}
+    const trayTimeline=()=>showTimeline(true)
+    const trayRefresh=()=>{ void refresh() }
+    window.addEventListener('solum:tray-open-timeline',trayTimeline)
+    window.addEventListener('solum:tray-refresh',trayRefresh)
+    return ()=>{window.removeEventListener('keydown',onKey);window.removeEventListener('solum:quick-capture-fallback',nativeFallback);window.removeEventListener('solum:native-timeline-toggle',nativeTimelineToggle);window.removeEventListener('solum:tray-open-timeline',trayTimeline);window.removeEventListener('solum:tray-refresh',trayRefresh)}
   },[])
 
   const quickCaptureShortcut=data?.settings.general.quickCaptureShortcut
@@ -254,6 +259,10 @@ export default function App() {
       setNativeTimelineStatus(status)
     })
   },[timelineShortcut,nativeTimelineEnabled])
+  useEffect(()=>{
+    if(!isNativeQuickCapture())return
+    void publishTrayLabels(trayLabels(key=>t(key))).catch(()=>{})
+  },[locale])
   const openCapture = () => {
     const local=quickCaptures.get(workspace.current)
     // If a native-open failure left a local draft, finish it here before trying another webview.
