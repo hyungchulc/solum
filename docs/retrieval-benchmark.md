@@ -31,4 +31,40 @@ This writes one manual `benchmark_eval` row in the existing `scheduler_runs` tab
 - Each eligible question creates a new disposable directory and one dated Markdown page per session. The same built-in Memory Forest search implementation runs on those pages. The query is the original question. Repeated session IDs in LongMemEval are retained as separate dated occurrences, but count only once as recovered evidence. Session identifiers and gold answer/evidence labels are never included in page text or filenames. LoCoMo annotations map dialog IDs to their containing session, with duplicate evidence sessions counted once.
 - The fixed default is hybrid with Solum's default weighting and reranking, but no embedding callback. This measures the deterministic local keyword/hierarchy fallback, not semantic-vector performance. Keyword is also available. There is no model invocation, answer generation, network request, or use of the actual workspace. Temporary files are removed on normal completion and caught errors; forced termination can leave scratch data under the system temporary folder.
 - JSON output has a versioned schema, SHA-256 of the exact dataset bytes, evaluated and available question counts, explicit configuration, and per-category metrics. Hit@1/3/5 means at least one annotated evidence session was recovered, recall@5 is the mean fraction of annotated sessions retrieved, allEvidence@5 requires every evidence session to be retrieved, and MRR@5 is mean reciprocal rank of the first evidence session. Values are proportions, not percentages. Only questions with annotated evidence, excluding abstention questions, enter retrieval denominators. Abstention/unannotated counts are reported separately; their answer accuracy is **not** measured. Empty denominators are null. Search latency p50 excludes page construction and is not deterministic.
-- This is a retrieval-only prerequisite. Opt-in answer scoring, automatic scheduling, full-corpus evaluation, longer history browsing and apples-to-apples baselines are separate work. Do not present a synthetic smoke run, a small prefix (`--limit`), or an oracle run as the published benchmark result.
+- This is a retrieval-only prerequisite. Automatic scheduling, full-corpus evaluation, longer history browsing and apples-to-apples baselines are separate work. Do not present a synthetic smoke run, a small prefix (`--limit`), or an oracle run as the published benchmark result.
+
+## Paired offline answer diagnostic (LongMemEval only)
+
+This developer protocol prepares three requests per question: actual Memory Forest top-5 excerpts (same deterministic retrieval implementation as the runner), annotated evidence-session text only (derived from the same supplied corpus, not a separate download), and no context. Every request uses the same instructions, question and `question_date`, and the same serialized context character cap. Context follows original corpus occurrence order in both conditions; use the included dates, not array positions, to interpret chronology. The oracle is diagnostic, not a retrieval score. The request IDs are opaque fingerprints and the bundle orders them by ID. It does not expose the condition label, upstream question/session ID, `has_answer`, evidence annotation or gold answer (session text itself can naturally contain the answer).
+
+```sh
+pnpm build
+node packages/core/dist/benchmarks/runAnswerDiagnostic.js prepare /path/to/longmemeval_s_cleaned.json --limit=4 > requests.json
+# Manually prepare responses locally using the same fixed model/prompt/settings for every request.
+node packages/core/dist/benchmarks/runAnswerDiagnostic.js grade /path/to/longmemeval_s_cleaned.json responses.json --limit=4
+```
+
+Neither command invokes a model, reads personal workspace memory, or downloads data. The first prints only the diagnostic bundle (which **contains excerpts of the dataset**); do not send the underlying dataset, gold answers or evidence labels to the answering system. The caller must preserve the supplied instructions and question date, use the requested context as-is, and provide the same model/settings for all requests. The protocol records a caller-supplied model label, not independent proof of model identity. The second recomputes the deterministic requests and refuses missing/duplicate/unknown request fingerprints or a mismatched dataset byte hash/schema. Example response document (one response for every request; use the actual hash and IDs from the bundle):
+
+```json
+{
+  "schemaVersion": 1,
+  "datasetSha256": "<bundle hash>",
+  "model": "<fixed model and settings label>",
+  "responses": [
+    {"id":"<request ID>","answer":"example answer","abstained":false,"citations":["S000001"]},
+    {"id":"<another request ID>","answer":"","abstained":true,"citations":[]}
+  ]
+}
+```
+
+Both commands accept the same options: `--limit=N` (1–500, default 10), `--mode=keyword|hybrid` (default hybrid), `--max-context-chars=N` (128–100000, default 12000). The cap is the length of the serialized context array including date, source and escaping, **not** a model-token budget. The context can be truncated or omitted; the report counts affected questions. Retrieval excerpts need not contain every relevant fact even when the annotated source session ID is present.
+
+The aggregate report separates:
+
+- strict exact match after Unicode NFKC, whitespace and case normalization, with a string reference or explicitly supplied array of accepted aliases (not an official LLM judge or semantic paraphrase score);
+- explicit abstention correctness for `_abs` questions, retained even though retrieval scoring excludes them;
+- all annotated evidence **session IDs** present in the supplied context, all full evidence sessions present, all annotated sessions cited using only identifiers actually supplied, and unknown-citation counts. Session presence/citation coverage is not semantic verification that a specific claim is supported;
+- paired answerable counts for oracle-correct/retrieved-wrong, both wrong, and no-context correct. A correct no-context answer is not grounded, and an excerpt can miss crucial evidence from the correct session. Use these counts to choose between retrieval, context selection, and answer-generation improvements.
+
+The reference answers and evidence mapping remain local to the grading closure, not in the bundle. Output includes aggregate counts by category and condition (no answer text or per-case gold IDs). This initial protocol does not score LoCoMo answers, invoke providers, record results in Scheduler, or claim official benchmark accuracy.
