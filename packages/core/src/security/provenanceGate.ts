@@ -8,6 +8,7 @@ export const UNTRUSTED_PROVENANCE_TAGS: readonly ProvenanceTag[] = [
   "contacts",
   "calendar",
   "drive",
+  "tasks",
   "message",
   "notification",
   "ocr",
