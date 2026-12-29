@@ -25,6 +25,8 @@ const MADE_BY_AGE = [
   { bytes: 131_072, start: "YWdlLWVuY3J5cHRpb24ub3JnL3YxCi0+IFgyNTUxOSBCa2tjRDhlOUJjMEovQjdURytrQWpsamc0QmZLOTRwQWpIM0FmMTZ3dmxJCjRYbXE5RlFJRitVQW9yaFlRSDFySHJNczFZZUQ0NG1Zdk1NT2R5QW5McGMKLS0tIEZwWUVDVHlKMS9zZkJOSUdibGNZYVJiUXFqTDlvZFI0bUlPMEFzdGNVNWcKWs6odqB0fUjV5xVqsW+vrg==", sha256: "a5828b409b5aadb7e6c41338594945820c7650178cc02854447e9e9db02bf44c" },
   { bytes: 150_000, start: "YWdlLWVuY3J5cHRpb24ub3JnL3YxCi0+IFgyNTUxOSA4Q08vajhZWEdBMzdETXZ5RHN6ZTE0U0xROUpid2UvM2pyYWpFVG1SU0RvCmNGdXpNR0U4bUE3RndmRDZ5NGFtVXRJOE5RQkMvUm1TV2dMR3lnam1sdTQKLS0tIFl2S1lQWW1ZL2M4TU9ZVVlQY3ZCQWI0MzVuZGhCYlNscVBSa2VsOHhwT28K1/HoYi8lL4Ckou1cpn6OoA==", sha256: "bb1e90fa70f831e97955d8e5680d437ddfd89d07034827935a876aeceded7ff5" },
 ];
+/** Published: the vector `scrypt` of the tests for age that C2SP keeps (github.com/C2SP/CCTV), which the passphrase "password" opens. */
+const TESTKIT = "YWdlLWVuY3J5cHRpb24ub3JnL3YxCi0+IHNjcnlwdCByRjAvTndibFVISFRwZ1FnUnBlNUNRIDEwCmdVakV5bUZLTVZYUUVLZE1NSEwyNG9ZZXhqRTNUSUMwTzB6R1NxSjJhVVkKLS0tIElPWGlRWVN0a29UMW12WlcydEZPcVpkaFJWdmo1OGVnQUJ4L3NXZlpRYmMKGzXG5ofdANo6w3msn3QsIf0YWhuePe1znRSsappQEk24Ztg=";
 const counting = (length: number) => Buffer.from(Uint8Array.from({ length }, (_, i) => i % 251));
 const sha256 = (bytes: Buffer) => createHash("sha256").update(bytes).digest("hex");
 const open = (file: Buffer, unlock: Unlock) => collect(decrypt([file], unlock));
@@ -37,6 +39,10 @@ describe("a file of age", () => {
     expect(recipientOf(text.split("\n").find((line) => line.startsWith("AGE-"))!)).toBe(LOCKED_RECIPIENT);
     await expect(open(file, unlockWithPassphrase("foobaz"))).rejects.toThrow(WrongKeyError);
     await expect(open(file, unlockWithIdentity(SECRET))).rejects.toThrow(WrongKeyError);
+  });
+
+  it("from the tests of the format itself opens", async () => {
+    expect((await open(Buffer.from(TESTKIT, "base64"), unlockWithPassphrase("password"))).toString()).toBe("age");
   });
 
   it.each(MADE_BY_AGE)("made by age itself opens, and is made again to the last byte: $bytes bytes", async ({ bytes, start, sha256: hash }) => {

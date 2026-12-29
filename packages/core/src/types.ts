@@ -275,6 +275,7 @@ export type SchedulerJobType =
   | "nightly_maintenance"
   | "retrieval_eval"
   | "answer_eval"
+  | "benchmark_eval"
   | "backup"
   | "reprise_sync"
   | "custom";
@@ -460,6 +461,10 @@ export interface SolumSettings {
     /** Marks text from elsewhere that reads like orders to a model. It changes nothing about what is allowed. */
     flagSuspiciousDirectives: boolean;
     excludeApps: string[]; excludeNotificationApps: string[]; excludeNotificationKeywords: string[];
+    /** Keeps word for word what goes to models and tools, in the log of it. Off forgets what was kept. */
+    keepSentText: boolean;
+    /** How long that log goes back. 0 keeps it all. */
+    sentRetentionDays: number;
   };
   usage: {
     showCompactIndicator: boolean; showEstimatedBadges: boolean;

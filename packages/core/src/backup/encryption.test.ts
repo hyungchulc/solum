@@ -2,7 +2,7 @@ import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFi
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { OneDb } from "../db/oneDb.js";
 import { AUDIO, Recordings } from "../meetings/recordings.js";
 import { MemoryHub } from "../memory/memoryHub.js";
@@ -13,6 +13,9 @@ import { collect, decrypt, unlockWithIdentity } from "./age.js";
 import { createBackup, hashFile, listBackups, removeOldBackups, verifyBackup, type BackupManifest } from "./backup.js";
 import { encryptBackups, ENCRYPTION_KEY, encryptionId, openKey, stopEncryptingBackups } from "./encryption.js";
 import { applyRestore, cancelRestore, clearBackupLeftovers, prepareRestore, restoreStatus } from "./restore.js";
+
+// Every try with a passphrase takes most of a second of work, on purpose, and more when other tests run too.
+vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
 
 /** With Hangul, which can be typed in two ways, and a mark that is in everything that must not be readable. */
 const WORDS = "정확한 말 battery staple", SECRET = "CANARY-비밀";

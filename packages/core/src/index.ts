@@ -13,6 +13,7 @@ export { encryptBackups, encryptionId, stopEncryptingBackups } from "./backup/en
 export * from "./backup/restore.js";
 export * from "./db/recordLinks.js";
 export * from "./captions/answer.js";
+export * from "./models/sentLog.js";
 export * from "./captions/captions.js";
 export * from "./captions/translate.js";
 export * from "./captions/withheld.js";
