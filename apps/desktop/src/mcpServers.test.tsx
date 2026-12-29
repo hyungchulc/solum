@@ -10,7 +10,7 @@ import { WorkspaceApi } from './workspace'
 
 const tool = (name:string,extra:Partial<McpServerInfo['tools'][number]>={}) => ({name,digest:'d-'+name,mode:'off' as const,readOnly:false,inputSchema:{},...extra})
 const mail:McpServerInfo = {id:'mail',name:'Mail',command:['npx','-y','a b'],secrets:['KEY'],enabled:true,offs:0,check:{ok:true,latencyMs:12,protocolVersion:'2025-06-18',server:{name:'Mail server',version:'1.2.0'},capabilities:['tools'],toolsTruncated:false,checkedAt:'2026-12-01T00:00:00Z'},tools:[tool('find',{readOnly:true}),tool('send',{changed:true})]}
-const api = {mcpServers:vi.fn(),addMcpServer:vi.fn(),refreshMcpServer:vi.fn(),renameMcpServer:vi.fn(),switchMcpServer:vi.fn(),allowMcpTool:vi.fn(),removeMcpServer:vi.fn(),chat:vi.fn(),decideCall:vi.fn(),dropCall:vi.fn()}
+const api = {mcpServers:vi.fn(),addMcpServer:vi.fn(),refreshMcpServer:vi.fn(),renameMcpServer:vi.fn(),switchMcpServer:vi.fn(),allowMcpTool:vi.fn(),removeMcpServer:vi.fn(),signInMcpServer:vi.fn(),cancelMcpSignIn:vi.fn(),signOutMcpServer:vi.fn(),chat:vi.fn(),decideCall:vi.fn(),dropCall:vi.fn()}
 const click = (name:string|RegExp) => act(async()=>{ fireEvent.click(screen.getByRole('button',{name})) })
 
 const grants = {chat:'g1',meeting:'m1'}
@@ -77,6 +77,55 @@ it('allows a tool as it was shown, and offers no use without a question for one 
   api.removeMcpServer.mockResolvedValueOnce({removed:true})
   await click('Remove Mail'); expect(api.removeMcpServer).not.toHaveBeenCalled(); await click('Remove')
   expect(screen.queryByRole('article',{name:'Mail'})).toBeNull()
+})
+
+it('shows where a sign-in leads before the user goes there, and what became of it',async()=>{
+  vi.useFakeTimers({shouldAdvanceTime:true})
+  try {
+    const team:McpServerInfo = {...mail,id:'team',name:'Team',command:undefined,url:'https://mcp.example/x',secrets:[],tools:[],check:{ok:false,latencyMs:3,error:'This server wants you to sign in.',checkedAt:'2026-12-02T00:00:00Z'},account:{state:'needed'}}
+    const until = '2026-12-02T00:10:00Z', address = 'https://login.example/authorize?state=s', signIn = {address,host:'login.example',issuer:'https://id.example',scopes:['read','write'],until}
+    const now = (server:McpServerInfo) => api.mcpServers.mockResolvedValue({servers:[server],grants}), wait = () => act(async()=>{ await vi.advanceTimersByTimeAsync(2100) })
+    now(team); render(<WorkspaceApi value={api as unknown as Api}><McpServersSection/></WorkspaceApi>)
+    const card = within(await screen.findByRole('article',{name:'Team'}))
+    card.getByText('Sign-in needed'); expect(card.getAllByText('This server wants you to sign in.')).toHaveLength(1)
+    // Why it cannot, and the way out of that.
+    api.signInMcpServer.mockRejectedValueOnce(new Error('Not known there')); await click('Sign in')
+    expect([card.getByRole('alert').textContent,api.signInMcpServer.mock.calls]).toEqual(['Not known there',[['team',{}]]])
+    fireEvent.change(card.getByLabelText('Client ID'),{target:{value:' mine '}}); fireEvent.change(card.getByLabelText('Client secret (optional)'),{target:{value:'made-up'}})
+    const waiting = {...team,signingIn:{host:'login.example',until}}
+    api.signInMcpServer.mockResolvedValueOnce({signIn,server:waiting}); now(waiting); await click('Sign in')
+    expect(api.signInMcpServer).toHaveBeenLastCalledWith('team',{clientId:'mine',clientSecret:'made-up'})
+    card.getByText(/^You sign in at login\.example\./); card.getByText('It belongs to the service https://id.example.'); card.getByText('Solum asks there for these rights: read, write')
+    const link = card.getByRole('link',{name:'Go to login.example'})
+    expect(['href','target','rel'].map(name=>link.getAttribute(name))).toEqual([address,'_blank','noreferrer'])
+    // Another window has started one since.
+    now({...waiting,signingIn:{host:'login.example',until:'2026-12-02T00:11:00Z'}}); await wait()
+    expect(card.queryByRole('link')).toBeNull(); card.getByText(/^A sign-in that was started before still waits/)
+    now({...team,signInProblem:{error:'x',errorText:{key:'The sign-in was declined at {host}.',params:{host:'id.example'}}}}); await wait()
+    expect(card.getByRole('alert').textContent).toBe('The sign-in was declined at id.example.')
+    const calls = api.mcpServers.mock.calls.length; await wait(); expect(api.mcpServers.mock.calls).toHaveLength(calls)
+    expect((card.getByLabelText('Client secret (optional)') as HTMLInputElement).value).toBe('')
+
+    api.signInMcpServer.mockResolvedValueOnce({signIn,server:waiting}); await click('Sign in')
+    api.cancelMcpSignIn.mockResolvedValueOnce({server:team}); await click('Cancel'); expect(card.queryByRole('link')).toBeNull()
+    api.signInMcpServer.mockResolvedValueOnce({signIn,server:waiting}); await click('Sign in')
+    const account = {state:'in' as const,issuer:'https://id.example',since:'2026-12-02T00:01:00Z',scopes:['read']}, inside = {...team,check:mail.check,account}
+    now(inside); await wait()
+    card.getByText(/^Signed in at id\.example since /); card.getByText('Rights: read'); card.getByText('Answered'); expect(card.queryByRole('button',{name:/^Sign in/})).toBeNull()
+    api.signOutMcpServer.mockResolvedValueOnce({server:{...team,account:{state:'out',issuer:'https://id.example'}},revoked:false}); await click('Sign out')
+    card.getByText(/^Signed out\. The service has not confirmed/); card.getByRole('button',{name:'Sign in again'})
+  } finally { vi.useRealTimers() }
+})
+
+it('offers a sign-in for more rights, and none while the server is off',async()=>{
+  const team:McpServerInfo = {...mail,id:'team',name:'Team',account:{state:'in',issuer:'https://id.example',more:['write'],clientId:'mine'}}
+  api.mcpServers.mockResolvedValue({servers:[team],grants})
+  render(<WorkspaceApi value={api as unknown as Api}><McpServersSection/></WorkspaceApi>)
+  const card = within(await screen.findByRole('article',{name:'Team'}))
+  card.getByText('The server wants more rights: write'); expect((card.getByLabelText('Client ID') as HTMLInputElement).value).toBe('mine')
+  api.switchMcpServer.mockResolvedValueOnce({server:{...team,enabled:false}}); await act(async()=>{ fireEvent.click(card.getByRole('switch')) })
+  expect((card.getByRole('button',{name:'Sign in again'}) as HTMLButtonElement).disabled).toBe(true); card.getByText('Switch this server on before you sign in.')
+  expect((card.getByRole('button',{name:'Sign out'}) as HTMLButtonElement).disabled).toBe(false)
 })
 
 const data = {workspaceDir:'/w',models:[{id:'claude',name:'Claude',kind:'cli',available:true,note:''}],evaluatedDashboards:[],savedViews:[],records:[]} as unknown as Bootstrap

@@ -6,6 +6,7 @@ import { said, saidFirst } from '../i18n/said'
 import { LOCAL_TEXTS, PICK_TEXTS } from '../../../../packages/core/src/texts'
 import { type AttachmentMeta, type Conversation, type ConversationTurn, type EvaluatedDashboard, type ToolCall } from '../api'
 import { useApi } from '../workspace'
+import { insteadText } from '../limits'
 import { Disclosure, Mark, errorMessage, type ViewProps } from './ui'
 import { useUploads } from './uploads'
 import { ModelPicker, OnDeviceSwitch } from './ModelPicker'
@@ -25,7 +26,7 @@ const prompts = [
   {icon:CalendarDays,label:'Plan my week',message:'Plan my week around upcoming tasks and events'},
   {icon:Search,label:'Search memory',message:'Search memory for recent project notes'}
 ] as const satisfies readonly {icon:unknown;label:MessageKey;message:MessageKey}[]
-type Message = {text:string; model?:string; files?:string[]; context?:string[]; rationale?:string; rules?:number[]; web?:ConversationTurn['web']; tools?:ConversationTurn['tools']; onDevice?:boolean}
+type Message = {text:string; model?:string; files?:string[]; context?:string[]; routing?:ConversationTurn['routing']; rules?:number[]; web?:ConversationTurn['web']; tools?:ConversationTurn['tools']; onDevice?:boolean}
 
 /** What the command palette asked for: the chat with this id, or a new one. */
 export type ChatIntent = {id?:string}
@@ -109,7 +110,7 @@ export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,i
         if(decision==='always') mine.look()
       }
       setConversation(result.conversation)
-      setMessages(list=>[...list,{text:result.reply,model:result.modelUsed,context:result.contextSnippets,rationale:result.routing?.reason,rules:result.rules,web:result.web,tools:result.tools}])
+      setMessages(list=>[...list,{text:result.reply,model:result.modelUsed,context:result.contextSnippets,routing:result.routing,rules:result.rules,web:result.web,tools:result.tools}])
       if(result.evaluatedDashboard||result.generatedDashboard){
         setGenerated(result.evaluatedDashboard??undefined)
         setDashboardId(result.evaluatedDashboard?.dashboard.id??result.generatedDashboard?.id)
@@ -146,7 +147,7 @@ export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,i
     // One that was imported can lack the question or the answer.
     setMessages(result.turns.flatMap(turn=>[
       ...(turn.imported&&!turn.message&&!turn.files.length?[]:[{text:turn.message,files:turn.files.map(f=>f.name),onDevice:turn.onDevice}]),
-      ...(turn.imported&&!turn.reply&&!turn.context.length?[]:[{text:turn.reply,model:turn.modelUsed,context:turn.context,rationale:turn.routing?.reason,rules:turn.rules,web:turn.web,tools:turn.tools}])]))
+      ...(turn.imported&&!turn.reply&&!turn.context.length?[]:[{text:turn.reply,model:turn.modelUsed,context:turn.context,routing:turn.routing,rules:turn.rules,web:turn.web,tools:turn.tools}])]))
     // What waits in the field was written for this computer only, so opening a chat never loosens that.
     const keep=waiting.current
     setOnDevice(on=>result.conversation.onDevice||(on&&keep));selectModel(result.conversation.modelId??'')
@@ -162,6 +163,7 @@ export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,i
     // It is done once, when it arrives.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   },[intent])
+  const modelName=(id:string)=>data.models.find(o=>o.id===id)?.name??id
   const empty=!messages.length
   const alone=model==='solum-local'
   const withheld=!onDevice&&messages.some(m=>m.onDevice)
@@ -181,20 +183,22 @@ export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,i
           {messages.map((m,i)=>{
             // Solum Local quotes the user's notes under its first line.
             const text=m.model==='solum-local'?saidFirst(m.text,LOCAL_TEXTS,locale):m.text
+            const instead=m.model&&insteadText(locale,m.routing,m.model,modelName)
             return m.model?<article key={i} className="message-assistant">
-            <div className="flex items-center gap-2 font-medium mb-2"><Mark width={12}/>{data.models.find(o=>o.id===m.model)?.name??m.model}
+            <div className="flex items-center gap-2 font-medium mb-2"><Mark width={12}/>{modelName(m.model)}
               <span className="ms-auto"><CopyButton text={text} label={t('Copy answer')}/></span></div>
             <Markdown text={text}/>
             {m.web && <AnswerSources sources={m.web.pages.map(page=>({...page,kind:'page'}))} searched={m.web.searched}/>}
             {!!m.tools?.length && <ToolsUsed steps={m.tools}/>}
-            {m.rationale && <p className="routing-rationale"><span>{t('Routing rationale')}</span> {said(m.rationale,PICK_TEXTS,locale)}</p>}
+            {m.routing && <p className="routing-rationale"><span>{t('Routing rationale')}</span> {said(m.routing.reason,PICK_TEXTS,locale)}</p>}
+            {instead && <p className="routing-rationale">{instead}</p>}
             {!!m.rules?.length&&<RulesUsed ids={m.rules} models={data.models}/>}
             {!!m.context?.length&&<Disclosure title={t('Context ({count})',{count:m.context.length})}>
               {m.context.map((c,j)=><p key={j} className="mt-2 break-words">{c}</p>)}</Disclosure>}
           </article>:<div key={i} className="message-user">
             {m.text}{m.files?.map((f,j)=><div key={j} className="muted mt-1">{f}</div>)}
           </div>})}
-          {asking&&<AllowCall call={asking.call} model={data.models.find(o=>o.id===model)?.name??model} busy={false} decide={asking.decide}/>}
+          {asking&&<AllowCall call={asking.call} model={modelName(model)} busy={false} decide={asking.decide}/>}
           {(busy||opening)&&!asking&&<div className="muted flex gap-2 items-center"><LoaderCircle className="animate-spin"/>{t(opening?'Opening chat…':'Thinking…')}</div>}
         </div>
       </div>}
@@ -228,8 +232,8 @@ export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,i
           </div>
         </form>
         {!empty&&<p className="muted text-xs mt-2">{t(alone?'Solum Local looks only at your message, not at the chat before it.':withheld?'Earlier messages of this chat go along with yours, except the ones that you kept on this computer.':'Earlier messages of this chat go along with yours.')}</p>}
-        {web&&<p className="muted text-xs mt-2">{t('{model} searches the web with what you write in this chat. Your notes, files and earlier answers are not part of the search.',{model:data.models.find(o=>o.id===model)?.name??model})}</p>}
-        {tools&&<p className="muted text-xs mt-2">{t('{model} chooses tools from what you write in this chat. Your notes, files and earlier answers are not part of it, but what a tool answers is.',{model:data.models.find(o=>o.id===model)?.name??model})} <span className="break-words">{mine.names.join(' · ')}</span></p>}
+        {web&&<p className="muted text-xs mt-2">{t('{model} searches the web with what you write in this chat. Your notes, files and earlier answers are not part of the search.',{model:modelName(model)})}</p>}
+        {tools&&<p className="muted text-xs mt-2">{t('{model} chooses tools from what you write in this chat. Your notes, files and earlier answers are not part of it, but what a tool answers is.',{model:modelName(model)})} <span className="break-words">{mine.names.join(' · ')}</span></p>}
         {(error||uploads.error)&&<p role="alert">{error||uploads.error}</p>}
         {empty&&<div className="prompts">
           {prompts.map(({icon:Icon,label,message})=><button key={label} disabled={locked} title={t(message)} onClick={()=>send(t(message))}><Icon/>{t(label)}</button>)}

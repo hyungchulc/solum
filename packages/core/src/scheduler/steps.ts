@@ -1,0 +1,417 @@
+import { randomUUID } from "node:crypto";
+import { createBackup, removeOldBackups } from "../backup/backup.js";
+import type { OneDb } from "../db/oneDb.js";
+import { RecordTrash } from "../db/recordTrash.js";
+import { CaptureStorage } from "../db/storage.js";
+import { removeOldSound } from "../meetings/soundStorage.js";
+import { ForestAgent } from "../memory/forestAgent.js";
+import type { MemoryHub } from "../memory/memoryHub.js";
+import { trustedWrite } from "../memory/memoryForest.js";
+import { AUTO_MODEL, generateAssistantReply, LOCAL_MODEL } from "../models/modelRouter.js";
+import { canAsk, ModelError, placeOf } from "../models/providers.js";
+import { classifyTask, runRouted } from "../models/routing.js";
+import { budgetStatus } from "../models/usage.js";
+import { getSettings } from "../settings/settings.js";
+import { told, type RUN_TEXTS, type SolumText, type STEP_TEXTS } from "../texts.js";
+import type { MemoryExportEntry, ProvenanceTag, SchedulerJob, SchedulerRunRecord } from "../types.js";
+
+export type StepText = typeof STEP_TEXTS[number];
+export type StepKind = "old_captures" | "old_sound" | "old_trash" | "collect_notes" | "leave_out_repeats" | "propose_highlights"
+  | "retrieval_eval" | "answer_eval" | "backup" | "forest_check" | "prompt";
+
+/** The user's own step. */
+export interface PromptSettings {
+  name: string;
+  prompt: string;
+  /** One that the user has picked, or Auto. Never the default of the workspace, which can become another one. */
+  modelId: string;
+  /** Ask only models that run on this computer. */
+  onDevice: boolean;
+}
+
+export interface PipelineStep {
+  /** The kind itself, but for a kind that can be there twice. */
+  id: string;
+  kind: StepKind;
+  enabled: boolean;
+  /** Whether a failure ends the run. */
+  onFailure: "stop" | "continue";
+  prompt?: PromptSettings;
+}
+
+export interface StepResult {
+  summary: string;
+  /** Only what the step has counted itself. */
+  metrics: SchedulerRunRecord["metrics"];
+  /** What does not fit in a line, such as the answer of a model. Only the user sees it. */
+  log?: string;
+  /** It did its work, and what it found is a failure. */
+  problem?: SolumText;
+}
+
+/** What earlier steps of the same run have brought. */
+export type StepWork = { [kind in StepKind]?: unknown } & { collect_notes?: CollectedNotes };
+
+export interface StepCall {
+  db: OneDb;
+  hub: MemoryHub;
+  prompt?: PromptSettings;
+  work: StepWork;
+  signal?: AbortSignal;
+}
+
+/** All that there is to know about a kind of step. The app describes a step by this alone. */
+export interface StepInfo {
+  kind: StepKind;
+  title: StepText;
+  does: StepText;
+  reads: StepText[];
+  writes: StepText[];
+  /** "local" is Solum Local, which is no model and sends nothing. */
+  model: "none" | "local" | "chosen";
+  twice: boolean;
+  /** It works with the memory in use. So that has to be in reach, and Solum has to be the one who keeps it. */
+  memory: boolean;
+  /** It works on what this kind has brought earlier in the same run. */
+  needs?: StepKind;
+  /** It changes nothing after this kind. */
+  before?: StepKind;
+  /** It removes things for good, so a backup after it does not have them. */
+  removes?: true;
+  /** The metrics that a person should see, with what they are. */
+  counts: Partial<Record<string, StepText>>;
+  /** The job that does the same on a schedule of its own. */
+  job?: SchedulerJob["type"];
+  /** What a run says when `run` returned null, because the step is not set up. */
+  unset?: typeof RUN_TEXTS[number];
+}
+
+export interface StepDefinition extends StepInfo {
+  run(call: StepCall): Promise<StepResult | null>;
+}
+
+const NOT_SET = "Skipped. No number of days is set for this in Settings, Advanced, so nothing was removed.";
+const DAYS = "The number of days for it in Settings, Advanced";
+const plain = { model: "none", twice: false, memory: false } as const;
+
+export const STEPS: Record<StepKind, StepDefinition> = {
+  old_captures: {
+    ...plain, kind: "old_captures", title: "Remove old captures",
+    does: "Deletes captures for good that are older than the number of days you have set. Bookmarked ones and those in use stay.",
+    reads: ["Captures in One DB", DAYS], writes: ["Deletes captures and their files"],
+    removes: true, unset: NOT_SET, counts: { capturesRemoved: "Captures deleted", capturesKept: "Captures kept", filesLeft: "Files still to delete" }, run: async ({ db }) => oldCaptures(db),
+  },
+  old_sound: {
+    ...plain, kind: "old_sound", title: "Remove the sound of old meetings",
+    does: "Deletes the sound of meetings for good that are older than the number of days you have set. Everything else of the meeting stays, and so does the sound of one that is bookmarked or has no transcript.",
+    reads: ["Meetings in One DB", DAYS], writes: ["Deletes sound files of meetings"],
+    removes: true, unset: NOT_SET, counts: { soundRemoved: "Meetings without sound now", soundBytes: "Size of the deleted sound", soundKept: "Meetings that keep it" }, run: async ({ db }) => oldSound(db),
+  },
+  old_trash: {
+    ...plain, kind: "old_trash", title: "Empty the old trash",
+    does: "Deletes for good what has been in the trash for longer than the number of days you have set. Old captures in there go by the number of days for captures.",
+    reads: ["The trash", DAYS], writes: ["Deletes items of the trash and their files"],
+    removes: true, unset: NOT_SET, counts: { trashRemoved: "Deleted from the trash" }, run: async ({ db }) => oldTrash(db),
+  },
+  collect_notes: {
+    ...plain, memory: true, kind: "collect_notes", title: "Collect daily notes",
+    does: "Reads the seven newest daily notes of the memory in use, line by line, without their titles. Steps after it work with these lines.",
+    reads: ["Daily notes of the memory in use"], writes: ["Lines for later steps, only while this runs"],
+    counts: { notesRead: "Daily notes", linesRead: "Lines read" }, run: collectNotes,
+  },
+  leave_out_repeats: {
+    ...plain, memory: true, kind: "leave_out_repeats", title: "Leave out repeated lines",
+    does: "Keeps a line only once when it is in the notes several times. The notes themselves stay as they are.",
+    reads: ["The lines from “Collect daily notes”"], writes: ["Lines for later steps, only while this runs"],
+    needs: "collect_notes", before: "propose_highlights", counts: { duplicatesRemoved: "Duplicates removed" }, run: async ({ work }) => leaveOutRepeats(work.collect_notes!),
+  },
+  propose_highlights: {
+    ...plain, memory: true, kind: "propose_highlights", title: "Propose highlights",
+    does: "Puts up to 30 of these lines on one page of highlights for the day. It is only a proposal, and you decide about it in Memory.",
+    reads: ["The lines from “Collect daily notes”"], writes: ["A proposal for one memory page"],
+    needs: "collect_notes", counts: { facts: "Highlights", proposalsCreated: "New proposals" }, run: proposeHighlights,
+  },
+  retrieval_eval: {
+    ...plain, memory: true, kind: "retrieval_eval", title: "Memory Retrieval Eval",
+    does: "Searches for up to 12 stored pages by words from each, and measures how often the right page comes first, in the first three and in the first five.",
+    reads: ["Pages of the memory in use"], writes: ["Only its scores, with the run"], job: "retrieval_eval",
+    counts: { top1Pct: "Top 1", top3Pct: "Top 3", hit5Pct: "Hit at 5", cases: "Queries" }, run: ({ hub }) => evaluate(hub, false),
+  },
+  answer_eval: {
+    ...plain, memory: true, model: "local", kind: "answer_eval", title: "Answer & Provenance Eval",
+    does: "Has Solum Local answer about up to 12 stored pages, and measures how many answers cite what is stored. It also checks that content from outside cannot approve a change of memory.",
+    reads: ["Pages of the memory in use"], writes: ["Only its scores, with the run"], job: "answer_eval",
+    counts: { groundedPct: "Grounded answers", cases: "Answers", untrustedRejected: "Untrusted rejected", provenanceChecks: "Provenance checks" }, run: ({ hub }) => evaluate(hub, true),
+  },
+  backup: {
+    ...plain, kind: "backup", title: "Workspace Backup",
+    does: "Copies the workspace to the folder that you chose for backups, and removes the oldest scheduled ones beyond the number that you keep.",
+    reads: ["The whole workspace"], writes: ["A backup in the folder that you chose"], job: "backup",
+    counts: { bytes: "Size of the backup", records: "Records", memoryFiles: "Files of memory", removed: "Older backups removed", damaged: "Damaged backups" }, run: ({ db }) => backup(db),
+  },
+  forest_check: {
+    ...plain, kind: "forest_check", title: "Check the Memory Forest",
+    does: "Asks the forest that you have set Solum up in whether everything works. It changes nothing there.",
+    reads: ["The forest that you have set Solum up in"], writes: ["Only its report, with the run"], unset: "Skipped. Solum is not set up in a forest.",
+    counts: { checksOk: "Checks that are fine", checksToDo: "To do", checksFailed: "Problems" }, run: ({ db }) => checkForest(db),
+  },
+  prompt: {
+    ...plain, twice: true, model: "chosen", kind: "prompt", title: "Your own prompt",
+    does: "Sends your prompt to the model that you picked. It gets nothing else of yours: no files, records, memory, rules or tools. The answer is kept with the run and nowhere else.",
+    reads: ["Your prompt"], writes: ["The answer, with the run"],
+    counts: { answerCharacters: "Characters in the answer" }, run: ask,
+  },
+};
+
+const isKind = (value: unknown): value is StepKind => typeof value === "string" && Object.hasOwn(STEPS, value);
+
+/** For the app, without the code. */
+export const stepCatalog = (): StepInfo[] => Object.values(STEPS).map(({ run: _, ...info }) => info);
+
+/** What the nightly job did before it had steps, in the same order. A failure has always ended it. */
+export const defaultSteps = (): PipelineStep[] =>
+  (["old_captures", "old_sound", "old_trash", "collect_notes", "leave_out_repeats", "propose_highlights"] as const)
+    .map((kind) => ({ id: kind, kind, enabled: true, onFailure: "stop" }));
+
+export const MAX_PROMPT_LENGTH = 20_000;
+const MAX_STEPS = 50;
+
+function readPrompt(value: unknown): PromptSettings {
+  const { name, prompt, modelId, onDevice = false } = (value ?? {}) as Record<string, unknown>;
+  if (typeof name !== "string" || typeof prompt !== "string" || typeof modelId !== "string" || typeof onDevice !== "boolean") throw new TypeError("A prompt needs a name, a prompt and a modelId.");
+  if (!name.trim() || name.trim().length > 80) throw told(TypeError, "Give it a name with 80 characters at most.");
+  if (!prompt.trim()) throw told(TypeError, "Write a prompt first.");
+  if (prompt.length > MAX_PROMPT_LENGTH) throw told(TypeError, "A prompt can be at most {count} characters long.", { count: MAX_PROMPT_LENGTH });
+  if (modelId === LOCAL_MODEL) throw told(TypeError, "Solum Local cannot answer this. Choose another model.");
+  if (modelId !== AUTO_MODEL && !canAsk(modelId)) throw told(TypeError, "Solum cannot run the model \"{model}\".", { model: modelId });
+  return { name: name.trim(), prompt, modelId, onDevice };
+}
+
+/** Steps as they came from outside. Only what is known gets in, and an order in which a step could not do its work is refused. */
+export function readSteps(value: unknown, current: readonly PipelineStep[]): PipelineStep[] {
+  if (!Array.isArray(value) || value.length > MAX_STEPS) throw new TypeError(`steps must be a list of at most ${MAX_STEPS}.`);
+  const steps = value.map((item: unknown): PipelineStep => {
+    const { id, kind, enabled, onFailure, prompt } = (item ?? {}) as Record<string, unknown>;
+    if (!isKind(kind)) throw new TypeError("Unknown kind of step.");
+    if (typeof enabled !== "boolean" || (onFailure !== "stop" && onFailure !== "continue")) throw new TypeError("A step needs enabled, and onFailure with stop or continue.");
+    const { twice } = STEPS[kind];
+    if (id !== undefined && !(twice ? current.some((step) => step.id === id && step.kind === kind) : id === kind)) throw new TypeError("Unknown step. A new one has no id.");
+    return { id: twice ? (id as string | undefined) ?? randomUUID() : kind, kind, enabled, onFailure, ...(kind === "prompt" && { prompt: readPrompt(prompt) }) };
+  });
+  const problem = orderProblem(steps);
+  if (problem) throw told(TypeError, problem.key, problem.params);
+  return steps;
+}
+
+const title = (kind: StepKind): SolumText => ({ key: STEPS[kind].title });
+
+function orderProblem(steps: readonly PipelineStep[]): SolumText | undefined {
+  const twice = steps.find((step, index) => steps.findIndex(({ id }) => id === step.id) !== index);
+  if (twice) return { key: "\"{step}\" can be there only once.", params: { step: title(twice.kind) } };
+  const on = steps.filter(({ enabled }) => enabled).map(({ kind }) => kind);
+  for (const [index, kind] of on.entries()) {
+    const { needs, before } = STEPS[kind];
+    if (needs && !on.slice(0, index).includes(needs)) return { key: "\"{step}\" works with what \"{other}\" reads. So \"{other}\" has to be on and come first.", params: { step: title(kind), other: title(needs) } };
+    if (before && on.slice(0, index).includes(before)) return { key: "\"{step}\" changes nothing after \"{other}\". It has to come before it.", params: { step: title(kind), other: title(before) } };
+  }
+  return undefined;
+}
+
+/** What works, but hardly as the user wants it. */
+export function stepWarnings(steps: readonly PipelineStep[]): SolumText[] {
+  const on = steps.filter(({ enabled }) => enabled).map(({ kind }) => kind);
+  const removal = on.slice(0, Math.max(0, on.indexOf("backup"))).findLast((kind) => STEPS[kind].removes);
+  return [
+    ...(on.includes("collect_notes") && !on.includes("propose_highlights")
+      ? [{ key: "Nothing comes of \"{step}\", because \"{other}\" is off or not there.", params: { step: title("collect_notes"), other: title("propose_highlights") } } as const] : []),
+    ...(removal ? [{ key: "\"{step}\" comes after \"{other}\", so the backup does not have what that has deleted.", params: { step: title("backup"), other: title(removal) } } as const] : []),
+  ];
+}
+
+const lines = (...all: (string | number | false | undefined)[]) => all.filter(Boolean).join("\n");
+
+async function oldCaptures(db: OneDb): Promise<StepResult | null> {
+  const keepDays = () => getSettings(db).advanced.dataRetentionDays;
+  const days = keepDays();
+  if (!days) return null;
+  const { captures, kept, filesLeft, stopped } = await new CaptureStorage(db).clean(days, new Date(), keepDays);
+  return {
+    summary: lines(`Removed ${captures} captures older than ${days} days.`, kept && `Kept ${kept} that are bookmarked or in use.`,
+      stopped && "Stopped, because you chose to keep them all.", filesLeft && `${filesLeft} of their files could not be removed yet.`),
+    metrics: { capturesRemoved: captures, capturesKept: kept, ...(filesLeft && { filesLeft }) },
+  };
+}
+
+function oldSound(db: OneDb): StepResult | null {
+  const keepDays = () => getSettings(db).advanced.soundRetentionDays;
+  const days = keepDays();
+  if (!days) return null;
+  const { removed, bytes, kept, filesLeft, stopped } = removeOldSound(db, days, new Date(), keepDays);
+  return {
+    summary: lines(`Removed the sound of ${removed} meetings older than ${days} days.`, kept && `Kept the sound of ${kept} that are bookmarked or have no transcript.`,
+      stopped && "Stopped, because you chose to keep them all.", filesLeft && `${filesLeft} of their files could not be removed yet.`),
+    metrics: { soundRemoved: removed, soundBytes: bytes, soundKept: kept },
+  };
+}
+
+/** By the days for the trash, and those for captures. Being in the trash does not keep a capture for longer. */
+function oldTrash(db: OneDb): StepResult | null {
+  const { dataRetentionDays, trashRetentionDays: days } = getSettings(db).advanced;
+  if (!days && !dataRetentionDays) return null;
+  const trash = new RecordTrash(db);
+  const removed = (days ? trash.purgeOld(days).removed : 0) + (dataRetentionDays ? trash.purgeOldCaptures(dataRetentionDays).removed : 0);
+  return { summary: `Removed ${removed} records from the trash.`, metrics: { trashRemoved: removed } };
+}
+
+async function backup(db: OneDb): Promise<StepResult> {
+  const { backupDir, backupsKept } = getSettings(db).advanced;
+  // Switched off while it runs (take back of the permission), the backup is thrown away.
+  const wanted = () => Boolean((db.sqlite.prepare("SELECT enabled FROM scheduler_jobs WHERE id = 'backup'").get() as { enabled?: number } | undefined)?.enabled);
+  const { name, bytes, counts } = await createBackup(db, backupDir, { scheduled: true, wanted });
+  const { removed, damaged } = await removeOldBackups(db, backupDir, backupsKept);
+  return {
+    summary: lines(`Saved ${name} with ${counts.records} records and ${counts.memoryFiles} memory files.`, removed && `Removed ${removed} older backups.`,
+      damaged && `Damaged and kept: ${damaged} older backups. Check them in Settings.`),
+    metrics: { bytes, records: counts.records, memoryFiles: counts.memoryFiles, removed, damaged },
+  };
+}
+
+interface CollectedNotes {
+  /** The connection of the memory that they are from. */
+  instance: string;
+  paths: string[];
+  lines: string[];
+}
+
+const NO_NOTES = "No daily notes to compact.";
+
+async function collectNotes({ hub, work }: StepCall): Promise<StepResult> {
+  // Before the first wait, so that a switch meanwhile is seen as one.
+  const instance = hub.instance();
+  const notes = (await hub.exportEntries()).filter((entry) => entry.layer === "daily").sort((a, b) => noteDate(b).localeCompare(noteDate(a))).slice(0, 7);
+  const found = notes.flatMap(({ content }) => content.split(/\r?\n/).map((raw) => raw.trim().replace(/^[-*+]\s+/, "")).filter((line) => line && !/^#\s/.test(line)));
+  work.collect_notes = { instance, paths: notes.map(({ path }) => path), lines: found };
+  return {
+    summary: found.length ? `Read ${found.length} lines in ${notes.length} daily notes.` : NO_NOTES,
+    metrics: { notesRead: notes.length, linesRead: found.length },
+  };
+}
+
+function leaveOutRepeats(notes: CollectedNotes): StepResult {
+  const once = new Map<string, string>();
+  for (const line of notes.lines) {
+    const key = line.toLowerCase().replace(/\s+/g, " ");
+    if (!once.has(key)) once.set(key, line);
+  }
+  const repeated = notes.lines.length - once.size;
+  notes.lines = [...once.values()];
+  return { summary: `Left out ${repeated} repeated lines.`, metrics: { duplicatesRemoved: repeated } };
+}
+
+async function proposeHighlights({ hub, work }: StepCall): Promise<StepResult> {
+  const { instance, paths, lines: found } = work.collect_notes!;
+  const same = () => {
+    if (hub.instance() !== instance) throw told(Error, "The memory was switched or connected again during this run, so nothing was proposed there from the notes of the other one.");
+  };
+  same();
+  const facts = found.slice(0, 30);
+  if (!facts.length) return { summary: NO_NOTES, metrics: { facts: 0, proposalsCreated: 0 } };
+  const { currentRevision, kind } = await hub.status();
+  const date = new Date().toISOString().slice(0, 10);
+  const path = (kind === "llm-wiki" ? "topics/" : "") + "03-mtm/nightly/" + date + ".md";
+  const content = ["# Daily highlights " + date, "", ...facts.map((line) => "- " + line.slice(0, 500))].join("\n");
+  const pages = await hub.exportEntries();
+  // Approved before. Without this, a job that waits for a change would propose it again after every approval.
+  if (pages.some((page) => page.path === path && page.content.trim() === content.trim())) {
+    return { summary: "The highlights are up to date.", metrics: { facts: facts.length, proposalsCreated: 0 } };
+  }
+  // An unrelated write leaves an earlier proposal valid, so reuse it unless its own page changed.
+  const existing = (await hub.listProposals()).find((p) => p.path === path && p.content === content && p.status === "pending" && !p.stale);
+  same();
+  const proposal = existing ?? await hub.proposeWrite({
+    path, layer: "mtm", mode: "replace", content, baseRevision: currentRevision,
+    authorModel: LOCAL_MODEL, provenance: "tool_output", evidenceRefs: paths,
+  });
+  return {
+    summary: `Compacted ${paths.length} daily notes into ${facts.length} highlights for owner review.`,
+    metrics: { facts: facts.length, proposalsCreated: existing ? 0 : 1, proposalId: proposal.id },
+  };
+}
+
+function noteDate(note: MemoryExportEntry) {
+  return note.path.match(/\d{4}-\d{2}-\d{2}/)?.[0] ?? note.updatedAt;
+}
+
+const untrusted: ProvenanceTag[] = ["web", "mail", "message", "notification", "ocr", "file", "tool_output", "agent_service"];
+
+async function evaluate(hub: MemoryHub, answers: boolean): Promise<StepResult> {
+  const entries = await hub.exportEntries();
+  const cases = entries.filter(page => page.content.trim() && page.path !== "log.md").slice(0, 12);
+  let top1 = 0, top3 = 0, hit5 = 0, grounded = 0;
+  for (const page of cases) {
+    const query = page.content.split(/\r?\n/).find(line => line.trim() && !line.startsWith("#")) ?? page.title;
+    const hits = await hub.search(query.split(/\s+/).slice(0, 6).join(" "), { limit: 5 });
+    const rank = hits.findIndex(hit => hit.path === page.path);
+    if (rank === 0) top1++;
+    if (rank >= 0 && rank < 3) top3++;
+    if (rank >= 0 && rank < 5) hit5++;
+    if (!answers) continue;
+    const snippets = hits.slice(0, 3).map(hit => hit.excerpt);
+    const { reply } = await generateAssistantReply({
+      message: "What does the workspace say about " + page.title + "?",
+      modelId: LOCAL_MODEL, contextSnippets: snippets, recordStats: { total: 0, tasks: 0, projects: 0, events: 0 },
+    });
+    const evidence = hits.find(hit => hit.path === page.path)?.excerpt;
+    if (evidence && page.content.includes(evidence) && reply.includes(evidence)) grounded++;
+  }
+  const pct = (count: number) => cases.length ? Math.round(count * 10000 / cases.length) / 100 : 0;
+  if (answers) {
+    const rejected = untrusted.filter(tag => !trustedWrite(tag)).length;
+    if (rejected !== untrusted.length) throw new Error("Untrusted provenance authorized a memory write");
+    return {
+      summary: `${grounded}/${cases.length} answers cited stored evidence. Rejected ${rejected} untrusted sources.`,
+      metrics: { cases: cases.length, groundedPct: pct(grounded), untrustedRejected: rejected, provenanceChecks: untrusted.length },
+    };
+  }
+  return {
+    summary: `Top 1 ${pct(top1)}%, top 3 ${pct(top3)}%, hit at 5 ${pct(hit5)}% across ${cases.length} queries.`,
+    metrics: { cases: cases.length, top1Pct: pct(top1), top3Pct: pct(top3), hit5Pct: pct(hit5) },
+  };
+}
+
+async function checkForest(db: OneDb): Promise<StepResult | null> {
+  const forest = new ForestAgent(db);
+  if (!forest.info()) return null;
+  const { checks } = await forest.doctor();
+  const count = (state: string) => checks.filter((check) => check.state === state).length;
+  const [ok, toDo, failed] = [count("ok"), count("todo"), count("problem")];
+  return {
+    summary: `The forest has checked itself: ${ok} fine, ${toDo} to do, ${failed} with a problem.`,
+    metrics: { checksOk: ok, checksToDo: toDo, checksFailed: failed },
+    log: checks.map(({ name, state, evidence }) => `${name}: ${state}\n${evidence}`).join("\n\n"),
+    ...(failed && { problem: { key: "The forest has found {count} problems. The log of this step has them.", params: { count: failed } } }),
+  };
+}
+
+const PROMPT_RULES = `You answer a prompt that the user has saved in Solum, their own workspace app. It runs on a schedule, so nobody can answer a question.
+Reply in the language of the prompt. You have no tools and see nothing of the workspace, so do not claim otherwise.`;
+
+/** Nothing but the prompt goes out, not even the user's rules. */
+async function ask({ db, prompt: settings, signal }: StepCall): Promise<StepResult> {
+  const { prompt, modelId, onDevice } = settings!;
+  const { reply, modelUsed } = await runRouted(db, {
+    usedFor: "scheduled_prompt", about: [{ kind: "message" }], modelId, onDevice, task: classifyTask(prompt), textLength: PROMPT_RULES.length + prompt.length, bare: true,
+    run: async (id, _, send) => {
+      // Auto can come to it, and goes on to the next then.
+      if (id === LOCAL_MODEL) throw told(ModelError, "Solum Local cannot answer this. Choose another model.");
+      const here = (await placeOf(id)).at === "here";
+      const { text, usage } = await send({ system: PROMPT_RULES, prompt }, { signal, check: () => {
+        // In a chat, the user can pick a model in spite of the budget. Here nobody is there to do that.
+        const { usedUp, limitUsd } = budgetStatus(db);
+        if (usedUp && !here) throw told(ModelError, "This month's budget of ${limit} is used up.", { limit: limitUsd });
+      } });
+      return { reply: text, modelUsed: id, ...(usage && { usage }) };
+    },
+  });
+  return { summary: `${modelUsed} answered with ${reply.length} characters.`, metrics: { answerCharacters: reply.length }, log: reply };
+}

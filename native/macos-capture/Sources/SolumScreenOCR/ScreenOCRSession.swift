@@ -1,0 +1,155 @@
+import CoreGraphics
+import Foundation
+
+/// Metadata supplied by a future native capturer; do not derive it from OCR text.
+public struct CaptureApp: Equatable, Sendable {
+    public let name: String
+    public let bundleID: String
+    public init(name: String, bundleID: String) {
+        self.name = name
+        self.bundleID = bundleID
+    }
+}
+
+public struct ScreenCaptureContext: Equatable, Sendable {
+    public let activeApp: CaptureApp
+    public let windowTitle: String
+    public let windowIdentity: String
+    public let displayID: UInt32
+    /// Apps whose pixels may be included in the frame, after any OS capture exclusions.
+    public let visibleApps: [CaptureApp]
+    public let visibleNotificationApps: [CaptureApp]
+    public let visibleWindowTitles: [String]
+    /// A native caller must explicitly confirm it has identified the potential sources.
+    public let hasCompleteSourceInventory: Bool
+
+    public init(activeApp: CaptureApp, windowTitle: String, windowIdentity: String, displayID: UInt32,
+                visibleApps: [CaptureApp], visibleNotificationApps: [CaptureApp], visibleWindowTitles: [String],
+                hasCompleteSourceInventory: Bool) {
+        self.activeApp = activeApp
+        self.windowTitle = windowTitle
+        self.windowIdentity = windowIdentity
+        self.displayID = displayID
+        self.visibleApps = visibleApps
+        self.visibleNotificationApps = visibleNotificationApps
+        self.visibleWindowTitles = visibleWindowTitles
+        self.hasCompleteSourceInventory = hasCompleteSourceInventory
+    }
+}
+
+/// The host supplies its current rules. This library deliberately does not invent or persist defaults.
+public struct ScreenCapturePrivacy: Equatable, Sendable {
+    public let enabled: Bool
+    public let excludedApps: [String]
+    public let excludedTitles: [String]
+    public let excludedNotificationApps: [String]
+    public let excludedNotificationKeywords: [String]
+
+    public init(enabled: Bool, excludedApps: [String], excludedTitles: [String],
+                excludedNotificationApps: [String], excludedNotificationKeywords: [String]) {
+        self.enabled = enabled
+        self.excludedApps = excludedApps
+        self.excludedTitles = excludedTitles
+        self.excludedNotificationApps = excludedNotificationApps
+        self.excludedNotificationKeywords = excludedNotificationKeywords
+    }
+
+    private func matches(_ rules: [String], _ values: [String]) -> Bool {
+        for rule in rules {
+            let needle = rule.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            guard !needle.isEmpty else { continue }
+            for value in values {
+                let haystack = value.lowercased()
+                if needle.range(of: "^[a-z0-9]{1,4}$", options: .regularExpression) != nil {
+                    // Match short ASCII rules as whole words, as the daemon filter does.
+                    let escaped = NSRegularExpression.escapedPattern(for: needle)
+                    if haystack.range(of: "(?<!\\p{L})" + escaped + "(?!\\p{L})", options: .regularExpression) != nil { return true }
+                } else if haystack.contains(needle) { return true }
+            }
+        }
+        return false
+    }
+
+    /// The native acquisition layer must check before asking ScreenCaptureKit for pixels.
+    /// The OCR session rechecks the same boundary before it processes an in-memory frame.
+    public func preflight(_ context: ScreenCaptureContext) -> Bool {
+        guard enabled, context.hasCompleteSourceInventory,
+              !context.windowIdentity.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
+        let all = [context.activeApp] + context.visibleApps + context.visibleNotificationApps
+        guard all.allSatisfy({ !$0.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ||
+                               !$0.bundleID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) else { return false }
+        guard !all.contains(where: { matches(excludedApps, [$0.name, $0.bundleID]) }),
+              !matches(excludedTitles, [context.windowTitle] + context.visibleWindowTitles),
+              !context.visibleNotificationApps.contains(where: { matches(excludedNotificationApps, [$0.name, $0.bundleID]) }) else { return false }
+        return true
+    }
+
+    /// Conservative fallback: if the image's text contains a configured notification keyword,
+    /// reject the entire frame rather than emit/store possibly sensitive pixels or text.
+    public func permitsRecognizedText(_ text: String) -> Bool {
+        !matches(excludedNotificationKeywords, [text])
+    }
+}
+
+public struct ScreenOCRFrame: Sendable {
+    public let text: String
+    /// Nil means full OCR. Empty means unchanged tiles; otherwise these are re-read pixel regions.
+    public let changedAreas: [CGRect]?
+}
+
+public enum ScreenOCRResult: Sendable {
+    case accepted(ScreenOCRFrame)
+    case skipped
+}
+
+/// An on-device, in-memory OCR session. No capture, disk, network, or indexing side effects.
+/// The owner of the native capture loop controls permission, source inventory and persistence.
+public actor ScreenOCRSession {
+    private var recognizer = TextRecognizer()
+    private var previous: ScreenReading?
+    private var previousContext: ScreenCaptureContext?
+    private var previousPrivacy: ScreenCapturePrivacy?
+    private var previousBand: Int?
+    private var previousScaleLimit: Int?
+
+    public init() {}
+
+    public func reset() {
+        previous = nil
+        previousContext = nil
+        previousPrivacy = nil
+        previousBand = nil
+        previousScaleLimit = nil
+        recognizer = TextRecognizer()
+    }
+
+    public func process(_ image: CGImage, context: ScreenCaptureContext, privacy: ScreenCapturePrivacy,
+                        languages: [String] = ["en-US", "ko-KR"], ignoringTopRows: Int = 0,
+                        scaleLimit: Int = 2400) throws -> ScreenOCRResult {
+        guard privacy.preflight(context) else { reset(); return .skipped }
+        if previousContext != context || previousPrivacy != privacy || previous?.languages != languages ||
+            previousBand != ignoringTopRows || previousScaleLimit != scaleLimit { reset() }
+        let pixels = image.dataProvider?.data.map { $0 as Data } ?? Data()
+        do {
+            let reading = try recognizer.read(image, pixels: pixels, band: ignoringTopRows,
+                                              languages: languages, display: context.displayID,
+                                              previous: previous, scaleLimit: scaleLimit)
+            let text = ScreenText.text(reading.lines)
+            guard privacy.permitsRecognizedText(text) else { reset(); return .skipped }
+            previous = reading
+            previousContext = context
+            previousPrivacy = privacy
+            previousBand = ignoringTopRows
+            previousScaleLimit = scaleLimit
+            return .accepted(ScreenOCRFrame(text: text, changedAreas: reading.areas))
+        } catch {
+            reset()
+            throw error
+        }
+    }
+
+    /// Does not request permission, capture anything, or start a recording.
+    public nonisolated static func hasScreenRecordingPermission() -> Bool {
+        CGPreflightScreenCaptureAccess()
+    }
+}

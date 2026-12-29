@@ -5,14 +5,15 @@ import os from "node:os";
 import path from "node:path";
 import { pipeline } from "node:stream/promises";
 import {
+  Extensions, EXTENSION_TARGETS, OFFICIAL_PLACES, ServerSources, SourceError, type CliPlace,
   applyRestore, assertNoExchange, cancelRestore, clearBackupLeftovers, CONNECTED_DIRS_KEY, createBackup, encryptBackups, encryptionId, listBackups, PLUGIN_DIRS_KEY, clearStaging, prepareRestore, restoreStatus, stopEncryptingBackups, verifyBackup,
   FOREST_CHOICES, superseded, AgentInbox, checkTunnels, INBOX_KINDS, publicAddress, ForestAgent, ForestError, McpError, McpServers, MCP_TOOL_MODES, ToolRun, type AssistantReply, type ToolStep, answerChat, answerChatFromWeb, answerFromRecords, CAPTION_LIMITS, CONTEXT_LINES, assertExecutionAllowed, AUTO_MODEL, budgetStatus, CaptureStorage, ChannelError, ChannelRuntime, checkMcpServer,
   checkSignIn, Conversations,
   agentEndpoint, BRIDGE_PORT, bridgeCommand, detectAvailableModels, embedOnDevice, evaluateExecutionGate, generateGrokBotMcpConfig, getDefaultAgentServices,
-  getDefaultChannelAdapters, getSettings, Harness, inEnglish, isDashboardRequest, isDay, isPluginKind, LANGUAGES, LOCAL_MODEL, mediaType, MemoryHub, migrateRepriseExport, MODEL_TASKS,
+  getDefaultChannelAdapters, getSettings, Harness, inEnglish, isDashboardRequest, LimitLog, isDay, isPluginKind, LANGUAGES, LOCAL_MODEL, mediaType, MemoryHub, migrateRepriseExport, MODEL_TASKS,
   ModelError, REPORT_PARTS, moveOldSettings, Notices, OneDb, readManifest, reasonOf, Recordings, RecordSearch, RecordTrash, RepriseCaptureController, resetSettings,
   resolveModels, SavedViews,
-  summarizeMeeting, transcriptOf, SchedulerEngine, setPartOf, SETTINGS_SECTIONS, settingsToExclusionRules, pageHash, StaleBackupError, StaleImportError, StalePageError, StaleRecordError, answerTurn, saidForTools, SENT_USES, SentLog, translateCaptions, TRUSTED_PROVENANCE_TAGS, UNTRUSTED_PROVENANCE_TAGS, workspaceKey,
+  summarizeMeeting, transcriptOf, SchedulerEngine, setPartOf, SETTINGS_SECTIONS, settingsToExclusionRules, stepCatalog, pageHash, StaleBackupError, StaleImportError, StalePageError, StaleRecordError, answerTurn, saidForTools, SENT_USES, SentLog, translateCaptions, TRUSTED_PROVENANCE_TAGS, UNTRUSTED_PROVENANCE_TAGS, workspaceKey,
   textOf, updateSettings, UsageLog, validateSettingsPatch, VectorIndex, withText, type AnswerMessage, type AttachmentMeta, type ChatRequest, type EarlierMessage, type ExclusionRules, type Language, type SentFilter,
   type ExecutionGateRequest,
   type McpGrants, type MemorySystemKind, type ModelProviderInfo, type ProtectedActionType, type ReportPart, type SettingsPatch, type SolumSettings, type SolumText,
@@ -20,6 +21,7 @@ import {
 } from "@solum/core";
 import { handleMcpRequest, mcpHttpStatus, mcpParseError } from "./mcp.js";
 import { diagnose } from "./doctor.js";
+import { applyExtension, chooseClis, requestOf, resolveServer, searchServers, takeServer, wordsFor } from "./extensions.js";
 import { problemReport } from "./problemReport.js";
 import { HttpError, refuse } from "./refuse.js";
 import { InboxServer } from "./inboxServer.js";
@@ -45,10 +47,15 @@ export interface SolumContext {
   repriseCapture: RepriseCaptureController;
   repriseImport: RepriseImport;
   channels: ChannelRuntime;
+  /** One for all requests, because it knows which sign-in waits. Close it before the database. */
+  mcpServers: McpServers;
   /** Questions that wait until the user has decided about a call of a tool, by the id of the call. */
   toolRuns: Map<string, WaitingChat>;
   /** Solum as an agent of a Memory Forest, if the user has set that up. */
   forest: ForestAgent;
+  /** What the user has installed for all CLIs at once. */
+  extensions: Extensions;
+  serverSources: ServerSources;
   /** Tasks for agents in the cloud, and the port on which those can ask for them. */
   inbox: AgentInbox;
   inboxServer: InboxServer;
@@ -88,7 +95,13 @@ const APP_ORIGINS = new Set(["tauri://localhost", "http://tauri.localhost", "htt
 const endpointUrl = (port: number) => `http://127.0.0.1:${port}/mcp`;
 
 export async function createSolumContext(
-  options: { workspaceDir?: string; port?: number; /** Puts a restore in place that waits for a start. Only for solumd. */ finishRestore?: boolean } = {},
+  options: {
+    workspaceDir?: string; port?: number;
+    /** Puts a restore in place that waits for a start. Only for solumd. */
+    finishRestore?: boolean;
+    /** Whose CLIs these are. */
+    cliPlace?: CliPlace;
+  } = {},
 ): Promise<SolumContext> {
   const chosen = options.workspaceDir || process.env.SOLUM_WORKSPACE_DIR;
   const workspaceDir = path.resolve(chosen || path.join(os.homedir(), ".solum"));
@@ -144,9 +157,13 @@ export async function createSolumContext(
     const forest = new ForestAgent(db), followSettings = settingsFollower(db, memoryHub, repriseCapture, forest);
     await followSettings();
     const channels = new ChannelRuntime(db, (message, signal) => answerMessage(ctx, message, signal));
+    // A test that forgets to give a home must not meet the one of a person.
+    const cliPlace = options.cliPlace ?? (process.env.VITEST ? { home: workspaceDir, env: {} } : { home: os.homedir(), env: process.env });
     const inbox = new AgentInbox(db);
     const ctx: SolumContext = {
-      workspaceDir, workspaceKey: workspaceKey(db), db, memoryHub, vectors, scheduler, repriseCapture, repriseImport: new RepriseImport(db), channels, toolRuns: new Map(), forest, inbox, inboxServer: new InboxServer(inbox, () => ctx.port, () => getSettings(db).connections.mcpServerEnabled), port, mcpEndpointUrl: endpointUrl(port), followSettings,
+      extensions: new Extensions(db, cliPlace, () => ctx.mcpServers),
+      serverSources: new ServerSources({ registry: process.env.SOLUM_MCP_REGISTRY || OFFICIAL_PLACES.registry, npm: process.env.SOLUM_NPM_REGISTRY || OFFICIAL_PLACES.npm }),
+      workspaceDir, workspaceKey: workspaceKey(db), db, memoryHub, vectors, scheduler, repriseCapture, repriseImport: new RepriseImport(db), channels, mcpServers: new McpServers(db), toolRuns: new Map(), forest, inbox, inboxServer: new InboxServer(inbox, () => ctx.port, () => getSettings(db).connections.mcpServerEnabled), port, mcpEndpointUrl: endpointUrl(port), followSettings,
     };
     // What came in last may have been left when solumd stopped.
     if (options.finishRestore) { forest.start(); notePermissions(ctx, "solum"); bringToForest(ctx); }
@@ -338,7 +355,7 @@ function usage({ ctx, query }: RouteCall) {
   const since = new Date(today.getFullYear(), today.getMonth(), today.getDate() - days + 1);
   return {
     days, totals: log.totals(since, today), daily: log.daily(since, today), budget: budgetStatus(ctx.db, today),
-    calls: log.list(Math.min(optCount(query, "limit") ?? 50, MAX_USAGE_CALLS)),
+    calls: log.list(Math.min(optCount(query, "limit") ?? 50, MAX_USAGE_CALLS)), limits: new LimitLog(ctx.db).list().map(({ knownAs: _, ...limit }) => limit),
   };
 }
 
@@ -732,8 +749,7 @@ interface WaitingChat {
 }
 
 /** The user has let the model use the tools that were on then, in the window where they said so. */
-function allowedTools({ db }: SolumContext, body: Input, use: keyof McpGrants): McpServers {
-  const servers = new McpServers(db);
+function allowedTools({ mcpServers: servers }: SolumContext, body: Input, use: keyof McpGrants): McpServers {
   if (reqString(body, "toolsGrant") !== servers.grants()[use]) throw refuse(409, "Your tools have changed since you let a model use them here, so nothing was sent. Look at them and allow it again.");
   return servers;
 }
@@ -1141,6 +1157,20 @@ async function toggleJob({ ctx, params, body }: RouteCall) {
   return { job: await ctx.scheduler.toggleJob(params[0]!, optBoolean(body, "enabled")) };
 }
 
+/** The steps of a job, with what the app needs to describe each kind. */
+const pipelineOf = (ctx: SolumContext, id: string) => ({ pipeline: found(ctx.scheduler.pipeline(id), "Job with steps"), catalog: stepCatalog() });
+
+/** `version` is of the steps that the user has seen. Another window can have changed them since. */
+function changePipeline(change: (call: RouteCall, id: string, version: number) => void): Handler {
+  return (call) => {
+    const id = call.params[0]!, version = optCount(call.body, "version");
+    pipelineOf(call.ctx, id);
+    if (version === undefined) throw new InputError("version is required.");
+    change(call, id, version);
+    return pipelineOf(call.ctx, id);
+  };
+}
+
 function testGate({ ctx, body }: RouteCall) {
   const request: ExecutionGateRequest = {
     action: reqEnum(body, "action", PROTECTED_ACTIONS),
@@ -1297,11 +1327,11 @@ async function addMcpServer({ ctx, body, signal }: RouteCall) {
     secrets[key] = value;
   }
   authorizeUserAction(ctx, "settings_change", `add the MCP server ${name}: ${url ?? command}`);
-  return { server: await new McpServers(ctx.db).add({ name, url, command, secrets, keep: optBoolean(body, "keep") }, signal) };
+  return { server: await ctx.mcpServers.add({ name, url, command, secrets, keep: optBoolean(body, "keep") }, signal) };
 }
 
 function changeMcpServer({ ctx, params, body }: RouteCall) {
-  const servers = new McpServers(ctx.db), id = params[0]!, enabled = optBoolean(body, "enabled"), title = optString(body, "name"), mode = optEnum(body, "mode", MCP_TOOL_MODES);
+  const servers = ctx.mcpServers, id = params[0]!, enabled = optBoolean(body, "enabled"), title = optString(body, "name"), mode = optEnum(body, "mode", MCP_TOOL_MODES);
   const { name } = found(servers.get(id), "MCP server");
   if (enabled !== undefined) {
     authorizeUserAction(ctx, "settings_change", `switch the MCP server ${name} ${enabled ? "on" : "off"}`);
@@ -1317,10 +1347,36 @@ function changeMcpServer({ ctx, params, body }: RouteCall) {
   return { server: found(servers.allow(id, tool, mode), "MCP server") };
 }
 
+/** Asks the server and the service that it names, and answers with an address for the browser. The app shows where that leads and opens it. */
+async function signInMcpServer({ ctx, params, body, signal }: RouteCall) {
+  const id = params[0]!, { name } = found(ctx.mcpServers.get(id), "MCP server"), clientId = optString(body, "clientId"), clientSecret = optString(body, "clientSecret");
+  authorizeUserAction(ctx, "settings_change", `sign in at the MCP server ${name}`);
+  const signIn = found(await ctx.mcpServers.signIn(id, { clientId, clientSecret }, signal), "MCP server");
+  return { signIn, server: found(ctx.mcpServers.get(id), "MCP server") };
+}
+
+async function signOutMcpServer({ ctx, params }: RouteCall) {
+  const { name } = found(ctx.mcpServers.get(params[0]!), "MCP server");
+  authorizeUserAction(ctx, "settings_change", `sign out of the MCP server ${name}`);
+  return found(await ctx.mcpServers.signOut(params[0]!), "MCP server");
+}
+
 function removeMcpServer({ ctx, params }: RouteCall) {
-  const servers = new McpServers(ctx.db), { name } = found(servers.get(params[0]!), "MCP server");
+  const servers = ctx.mcpServers, { name } = found(servers.get(params[0]!), "MCP server");
   authorizeUserAction(ctx, "settings_change", `remove the MCP server ${name}`);
   return { removed: servers.remove(params[0]!) };
+}
+
+/** Writes into the settings of other programs, so only the user can do it and it is audited. */
+async function carryOutExtension({ ctx, body }: RouteCall) {
+  authorizeUserAction(ctx, "settings_change", await wordsFor(ctx, requestOf(body)));
+  return applyExtension(ctx, body);
+}
+
+async function releaseExtension({ ctx, params }: RouteCall) {
+  const target = EXTENSION_TARGETS.find((id) => id === params[1]);
+  if (!target || !(await ctx.extensions.release(params[0]!, target))) throw new HttpError(404, "Place not found.");
+  return { state: await ctx.extensions.state() };
 }
 
 function inboxStatus({ inbox, inboxServer }: SolumContext) {
@@ -1378,11 +1434,23 @@ function reportParts(body: Input): ReportPart[] {
 }
 
 const ROUTES: Route[] = [
-  route("GET", "/api/mcp/servers", ({ ctx }) => { const servers = new McpServers(ctx.db); return { servers: servers.list(), grants: servers.grants() }; }),
+  route("GET", "/api/mcp/servers", ({ ctx }) => { const servers = ctx.mcpServers; return { servers: servers.list(), grants: servers.grants() }; }),
   route("POST", "/api/mcp/servers", startsPrograms(addMcpServer)),
-  route("POST", "/api/mcp/servers/:id/refresh", startsPrograms(async ({ ctx, params, signal }) => ({ server: found(await new McpServers(ctx.db).refresh(params[0]!, signal), "MCP server") }))),
+  route("POST", "/api/mcp/servers/:id/refresh", startsPrograms(async ({ ctx, params, signal }) => ({ server: found(await ctx.mcpServers.refresh(params[0]!, signal), "MCP server") }))),
   route("PATCH", "/api/mcp/servers/:id", changeMcpServer),
-  route("DELETE", "/api/mcp/servers/:id", removeMcpServer),
+  route("DELETE", "/api/mcp/servers/:id", startsPrograms(removeMcpServer)),
+  route("POST", "/api/mcp/servers/:id/sign-in", startsPrograms(signInMcpServer)),
+  route("DELETE", "/api/mcp/servers/:id/sign-in", ({ ctx, params }) => ({ server: found(ctx.mcpServers.cancelSignIn(params[0]!), "MCP server") })),
+  route("DELETE", "/api/mcp/servers/:id/account", startsPrograms(signOutMcpServer)),
+  route("GET", "/api/extensions", async ({ ctx }) => ({ state: await ctx.extensions.state() })),
+  route("PATCH", "/api/extensions", ({ ctx, body }) => chooseClis(ctx, body)),
+  // These ask servers on the internet, so another website must not start them either.
+  route("GET", "/api/extensions/search", startsPrograms(({ ctx, query, signal }) => searchServers(ctx, query, signal))),
+  route("POST", "/api/extensions/resolve", startsPrograms(({ ctx, body, signal }) => resolveServer(ctx, body, signal))),
+  route("POST", "/api/extensions/preview", startsPrograms(async ({ ctx, body }) => ({ preview: await ctx.extensions.preview(requestOf(body)) }))),
+  route("POST", "/api/extensions/apply", startsPrograms(carryOutExtension)),
+  route("POST", "/api/extensions/take", startsPrograms(({ ctx, body }) => takeServer(ctx, body))),
+  route("DELETE", "/api/extensions/:id/places/:target", releaseExtension),
   route("GET", "/api/inbox", ({ ctx }) => inboxStatus(ctx)),
   route("PATCH", "/api/inbox", changeInboxDoor),
   route("GET", "/api/inbox/tunnels", startsPrograms(async ({ signal }) => ({ tunnels: await checkTunnels({ signal }) }))),
@@ -1519,6 +1587,15 @@ const ROUTES: Route[] = [
     found(await ctx.scheduler.getJob(params[0]!), "Job");
     return { runs: await ctx.scheduler.listRuns(optCount(query, "limit") ?? 100, params[0]!) };
   }),
+  route("GET", "/api/scheduler/:id/runs/:run", ({ ctx, params }) => ({ detail: found(ctx.scheduler.runDetail(params[0]!, params[1]!), "Run") })),
+  route("GET", "/api/scheduler/:id/pipeline", ({ ctx, params }) => pipelineOf(ctx, params[0]!)),
+  route("PUT", "/api/scheduler/:id/pipeline", changePipeline(({ ctx, body }, id, version) => ctx.scheduler.savePipeline(id, version, body.steps))),
+  route("POST", "/api/scheduler/:id/pipeline/reset", changePipeline(({ ctx }, id, version) => ctx.scheduler.resetPipeline(id, version))),
+  route("POST", "/api/scheduler/:id/stop", ({ ctx, params }) => {
+    pipelineOf(ctx, params[0]!);
+    ctx.scheduler.stopRun(params[0]!);
+    return { stopping: true };
+  }),
   route("POST", "/api/scheduler/:id/toggle", toggleJob),
   route("POST", "/api/scheduler/:id/schedule", scheduleJob),
   route("POST", "/api/scheduler/:id/run", runJob),
@@ -1610,7 +1687,7 @@ function errorStatus(error: unknown): number {
   if (error instanceof ModelError) return 502;
   if (error instanceof ChannelError) return error.refused ? 400 : 502;
   if (error instanceof InputError || error instanceof TypeError || error instanceof RangeError) return 400;
-  if (error instanceof McpError || error instanceof ForestError) return 502;
+  if (error instanceof McpError || error instanceof ForestError || error instanceof SourceError) return 502;
   if (!(error instanceof Error)) return 500;
   if ((error as NodeJS.ErrnoException).code === "ENOENT") return 404;
   if ("code" in error || error instanceof SyntaxError) return 500;
