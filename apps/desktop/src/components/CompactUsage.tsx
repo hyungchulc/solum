@@ -20,6 +20,14 @@ export function compactQuotaState(limit: ModelLimit, now: number): { kind: 'rema
   return { kind: 'remaining', percent: 100 - used }
 }
 
+/** A new explicit check that cannot verify its account or a supported quota must not revive an earlier account's numbers. */
+export function quotaReadings(stored: QuotaRow[], status?: QuotaStatus): QuotaRow[] {
+  if (!status) return stored
+  if (status.signedIn !== true) return []
+  if (status.readings.length) return status.readings
+  return status.supported ? [] : stored
+}
+
 /** Show only actual readings for installed providers, in the user's preference order. An installed CLI is not necessarily signed in. */
 const MAX_PREVIEW_LINES = 6;
 
@@ -30,7 +38,7 @@ function quotaProviders(data: Bootstrap, live?:QuotaStatus[]) {
   return data.models.filter(model => model.kind === 'cli' && model.available)
     .map(model => ({ model, status:live?.find(x=>x.model===model.id), activity: data.providerActivity?.find(item=>item.model===model.id && Number.isFinite(Date.parse(item.at))), windows: (data.limits ?? []).filter(limit => limit.model === model.id && (!limit.window || Object.hasOwn(LIMIT_NAMES, limit.window)))
       .sort((a,b) => windows.indexOf(a.window ?? '') - windows.indexOf(b.window ?? '')) }))
-    .map(item => ({ ...item, windows: item.status?.signedIn===false ? [] : item.status?.readings.length ? item.status.readings : item.windows as QuotaRow[] }))
+    .map(item => ({ ...item, windows: quotaReadings(item.windows as QuotaRow[], item.status) }))
     .filter(({ windows, activity, status }) => status?.signedIn!==false && (windows.length || activity || status?.signedIn===true))
     .sort((a,b) => rank(a.model.id) - rank(b.model.id))
 }

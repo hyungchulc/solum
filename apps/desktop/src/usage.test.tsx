@@ -165,19 +165,39 @@ describe('limits that programs report',()=>{
   const show=async(limits:ModelLimit[],data=fixture())=>{
     vi.mocked(api.usage).mockResolvedValue({...report(),limits})
     render(<UsageView data={data} refresh={vi.fn(async()=>{})} openModelSettings={vi.fn()}/>)
-    return within(await screen.findByRole('list',{name:'Limits of your subscriptions'}))
+    await screen.findByText('Reported spend')
+    return within(screen.getByRole('list',{name:'Limits of your subscriptions'}))
   }
 
-  it('says in words and to a screen reader how much is used, when it resets and how old that is',async()=>{
+  it('shows remaining quota before history with accessible bars and hides stale values',async()=>{
     const resetsAt=at(40*MINUTE), time=formatMoment('en',resetsAt)
-    const list=await show([limit({usedPct:29,resetsAt,room:true}),limit({window:'seven_day',usedPct:94,resetsAt:at(50*HOUR),at:at(-26*HOUR)})])
+    const list=await show([limit({usedPct:29,resetsAt,room:true}),limit({window:'seven_day',usedPct:94,resetsAt:at(50*HOUR),at:at(-30*MINUTE)}),limit({window:'seven_day_sonnet',usedPct:40,resetsAt:at(50*HOUR),at:at(-26*HOUR)})])
     const [five,week]=list.getAllByRole('progressbar') as HTMLProgressElement[]
-    expect([five!.getAttribute('aria-label'),five!.getAttribute('aria-valuetext'),five!.value]).toEqual(['Claude, 5-hour limit','29% used',29])
-    expect([week!.getAttribute('aria-label'),week!.getAttribute('aria-valuetext')]).toEqual(['Claude, weekly limit','94% used'])
-    expect(five!.closest('.limit-window')!.textContent).toBe(`5-hour limit29% usedResets ${time}. Reported 5 minutes ago.Resets soon with 71% left.`)
-    expect(week!.closest('.limit-window')!.textContent).toContain('Reported 1 day ago.')
+    expect([five!.getAttribute('aria-label'),five!.getAttribute('aria-valuetext'),five!.value]).toEqual(['Claude, 5-hour limit','71% left',71])
+    expect([week!.getAttribute('aria-label'),week!.getAttribute('aria-valuetext')]).toEqual(['Claude, weekly limit','6% left'])
+    expect(five!.closest('.limit-window')!.textContent).toBe(`5-hour limit71% leftResets ${time}. Reported 5 minutes ago.Resets soon with 71% left.`)
+    expect(week!.closest('.limit-window')!.textContent).toContain('Reported 30 minutes ago.')
+    expect(list.getByText('Report is stale')).toBeTruthy()
+    expect(list.queryByText('60% left')).toBeNull()
+    expect(screen.getByRole('heading',{name:'Limits of your subscriptions'}).compareDocumentPosition(screen.getByText('Reported spend')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(screen.getByRole('button',{name:'Refresh subscription quotas'}).compareDocumentPosition(screen.getByRole('heading',{name:'History'})) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     expect(list.getAllByText('Measured')).toHaveLength(1);expect(list.getAllByText(/^Resets soon/)).toHaveLength(1)
     expect(list.getByText('No quota reported')).toBeTruthy()
+  })
+
+  it('shows primary quotas without waiting for historical usage and never revives a failed checked account reading',async()=>{
+    const data=fixture(), now=at(0)
+    data.limits=[limit({usedPct:20,at:now}),limit({model:'codex',usedPct:30,at:now})]
+    vi.mocked(api.usage).mockImplementation(()=>new Promise(()=>{}))
+    render(<UsageView data={data} refresh={vi.fn(async()=>{})} openModelSettings={vi.fn()} live={[
+      {model:'claude',at:now,signedIn:false,supported:false,readings:[]},
+      {model:'codex',at:now,signedIn:true,supported:true,readings:[]}
+    ]}/>)
+    const quotas=within(screen.getByRole('list',{name:'Limits of your subscriptions'}))
+    expect(quotas.queryAllByRole('progressbar')).toHaveLength(0)
+    expect(quotas.getByText('Not signed in')).toBeTruthy();expect(quotas.getByText('No quota reported')).toBeTruthy()
+    expect(screen.getByRole('button',{name:'Refresh subscription quotas'})).toBeTruthy()
+    expect(screen.getByText('Loading usage…')).toBeTruthy()
   })
 
   it('shows no bar for what nobody reported or what has started over since',async()=>{

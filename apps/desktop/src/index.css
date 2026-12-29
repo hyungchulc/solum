@@ -654,6 +654,8 @@
 .chart-table .table-wrap { margin-block-start: 8px; }
 .usage-chart-tooltip { background: var(--bg-elevated); border: 1px solid var(--border-subtle); color: var(--label-primary); border-radius: 8px; box-shadow: var(--card-shadow); padding: 12px; font: var(--type-caption); min-inline-size: 140px; }
 .usage-chart-tooltip > div { display: flex; justify-content: space-between; gap: 20px; margin-block-start: 8px; color: var(--label-secondary); }
+#provider-limits { font: var(--type-title3); }
+[aria-labelledby="provider-limits"] > .usage-panel-heading { margin-block-end: 12px; }
 .provider-quota-grid { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(240px,100%),1fr)); gap: 12px; }
 .provider-quota-card .usage-panel-heading + .usage-panel-heading { margin-block-start: 20px; }
 .provider-quota-card h4 { font: var(--type-headline); }
