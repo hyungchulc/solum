@@ -21,7 +21,7 @@ export interface RecordViewSpec {
   /** A record must have all of them. */
   tags: string[];
   bookmarked: boolean;
-  /** "today" and "week" leave out what is overdue. A week is today and the six days after it. */
+  /** "today" and "week" leave out what is overdue, and not an event that has begun. A week is today and the six days after it. */
   due: (typeof VIEW_DUE)[number];
   /** Without a value, the record must have any value for it. */
   properties: { name: string; value: string }[];
@@ -88,8 +88,11 @@ function isDue(record: OneDbRecord, due: RecordViewSpec["due"], now: Date): bool
   if (due === "none") return !date;
   if (!date) return false;
   const { at, ends } = moment(date);
-  if (due === "overdue") return !!record.dueAt && isOpen(record) && ends < now.getTime();
-  return ends >= now.getTime() && at < dayStart(now, due === "today" ? 1 : 7);
+  const overdue = !!record.dueAt && isOpen(record) && ends < now.getTime();
+  if (due === "overdue") return overdue;
+  // An event can go on for hours or days. The moment when it ends is not a part of it.
+  const until = !record.dueAt && record.endAt ? Math.max(ends, moment(record.endAt).ends - 1) : ends;
+  return !overdue && until >= dayStart(now) && at < dayStart(now, due === "today" ? 1 : 7);
 }
 
 /** As text, the way it is compared and shown. Empty for a property that the record does not have. */
