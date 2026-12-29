@@ -262,6 +262,115 @@ CREATE INDEX IF NOT EXISTS idx_imported_notes_identity ON imported_notes(identit
 CREATE INDEX IF NOT EXISTS idx_imported_notes_source ON imported_notes(source);
 `;
 
+
+function nextBackupTableName(sqlite: DatabaseSync, base: string): string {
+  const exists = (name: string) =>
+    Boolean(sqlite.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(name));
+  if (!exists(base)) return base;
+  for (let i = 1; ; i++) {
+    const candidate = `${base}_${i}`;
+    if (!exists(candidate)) return candidate;
+  }
+}
+
+/**
+ * Forward-migrates legacy `settings` table layouts (such as the earlier
+ * `(section, value_json, updated_at)` schema) to `(key, value, updated_at)`
+ * while preserving the original table as a backup so no data is lost.
+ */
+export function migrateLegacySettingsTable(sqlite: DatabaseSync): void {
+  const tableExists = () =>
+    Boolean(sqlite.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'settings'").get());
+  if (!tableExists()) return;
+
+  const columnNames = (table: string) =>
+    new Set((sqlite.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[]).map((col) => col.name));
+
+  const initialCols = columnNames("settings");
+  if (initialCols.has("key") && initialCols.has("value")) return;
+
+  sqlite.exec("BEGIN IMMEDIATE");
+  try {
+    const cols = columnNames("settings");
+    if (cols.has("key") && cols.has("value")) {
+      sqlite.exec("COMMIT");
+      return;
+    }
+
+    const backupTable = nextBackupTableName(sqlite, "settings_legacy_backup");
+    sqlite.exec(`ALTER TABLE settings RENAME TO "${backupTable}"`);
+    sqlite.exec(`CREATE TABLE settings (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+)`);
+
+    const insert = sqlite.prepare(
+      "INSERT OR IGNORE INTO settings (key, value, updated_at) VALUES (?, ?, ?)",
+    );
+    const now = new Date().toISOString();
+
+    if (cols.has("section") && cols.has("value_json")) {
+      const selectSql = cols.has("updated_at")
+        ? `SELECT section, value_json, updated_at FROM "${backupTable}"`
+        : `SELECT section, value_json, '' AS updated_at FROM "${backupTable}"`;
+      const rows = sqlite.prepare(selectSql).all() as {
+        section: unknown;
+        value_json: unknown;
+        updated_at: unknown;
+      }[];
+      for (const row of rows) {
+        const section = typeof row.section === "string" ? row.section.trim() : String(row.section ?? "").trim();
+        if (!section) continue;
+        const updatedAt = typeof row.updated_at === "string" && row.updated_at ? row.updated_at : now;
+        const raw = typeof row.value_json === "string" ? row.value_json : JSON.stringify(row.value_json ?? null);
+        try {
+          const parsed: unknown = JSON.parse(raw);
+          if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+            for (const [field, value] of Object.entries(parsed as Record<string, unknown>)) {
+              if (!field || value === undefined) continue;
+              insert.run(`${section}.${field}`, JSON.stringify(value), updatedAt);
+            }
+            continue;
+          }
+        } catch {
+          // Preserve unparseable legacy payload under a legacy key instead of failing startup.
+        }
+        insert.run(`legacy.${section}`, raw, updatedAt);
+      }
+    }
+
+    // Earlier settings branches stored internal keys in `internal_preferences`.
+    const hasInternalPrefs = Boolean(
+      sqlite.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'internal_preferences'").get(),
+    );
+    if (hasInternalPrefs) {
+      const prefCols = columnNames("internal_preferences");
+      if (prefCols.has("key") && prefCols.has("value")) {
+        const prefSql = prefCols.has("updated_at")
+          ? "SELECT key, value, updated_at FROM internal_preferences"
+          : "SELECT key, value, '' AS updated_at FROM internal_preferences";
+        const prefs = sqlite.prepare(prefSql).all() as { key: unknown; value: unknown; updated_at: unknown }[];
+        for (const pref of prefs) {
+          if (typeof pref.key !== "string" || !pref.key) continue;
+          const updatedAt = typeof pref.updated_at === "string" && pref.updated_at ? pref.updated_at : now;
+          const value = typeof pref.value === "string" ? pref.value : JSON.stringify(pref.value ?? null);
+          insert.run(pref.key, value, updatedAt);
+        }
+      }
+    }
+
+    sqlite.exec("COMMIT");
+  } catch (error) {
+    try {
+      sqlite.exec("ROLLBACK");
+    } catch {
+      // Ignore rollback error if transaction already ended.
+    }
+    throw error;
+  }
+}
+
 /** For a table that earlier versions of Solum made without it. */
 export function addColumn({ sqlite }: OneDb, table: string, column: string, type: string) {
   const has = () => sqlite.prepare("SELECT 1 FROM pragma_table_info(?) WHERE name = ?").get(table, column);
@@ -415,6 +524,7 @@ export class OneDb {
       // The timeout comes first: switching to WAL needs a lock that another starting process may hold.
       "PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON;",
     );
+    migrateLegacySettingsTable(this.sqlite);
     this.sqlite.exec(SCHEMA + TRASH_SCHEMA + LINKS_SCHEMA + TIMELINE_SCHEMA + RECORDINGS_SCHEMA);
     addColumn(this, "dashboards", "drawn_by_solum", "INTEGER");
   }
