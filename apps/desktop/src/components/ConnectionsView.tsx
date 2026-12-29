@@ -8,6 +8,7 @@ import { errorText, said } from '../i18n/said'
 import { NOTE_TEXTS } from '../../../../packages/core/src/texts'
 import { AgentInbox } from './AgentInbox'
 import { PairedDevices } from './PairedDevices'
+import { AppPluginsSection } from './AppPlugins'
 import { ChannelCard } from './ChannelCard'
 import { ExtensionsSection } from './Extensions'
 import { McpAnswer, McpServersSection } from './McpServers'
@@ -123,6 +124,7 @@ export function ConnectionsView({data,refresh}:ViewProps) {
         <AgentInbox flag={data.settings.privacy.flagSuspiciousDirectives}/>
       </section>
       <PairedDevices/>
+      <AppPluginsSection refresh={refresh}/>
       <RepriseImport status={repriseStatus} refresh={refresh}/>
     </div>
   </>

@@ -32,6 +32,8 @@ import type { MemoryPageOutline } from '../../../packages/core/src/memory/links'
 import type { MemoryBacklink, ResolvedMemoryLink } from '../../../packages/core/src/memory/pages'
 import type { McpSignIn } from '../../../packages/core/src/adapters/mcpAccounts'
 import type { McpGrants, McpServerInfo, McpToolMode, NewMcpServer } from '../../../packages/core/src/adapters/mcpServers'
+import type { AppPluginInfo, AppPluginPreview } from '../../../packages/core/src/appPlugins/appPlugins'
+import type { PluginBlock, PluginField, PluginPermission, PluginView } from '../../../packages/core/src/appPlugins/sdk'
 import type { Permission, PermissionList, TakenBack } from '../../../packages/core/src/security/permissionCenter'
 import type { PermissionLogEntry } from '../../../packages/core/src/security/permissions'
 import type { SentEntry, SentFilter } from '../../../packages/core/src/models/sentLog'
@@ -78,6 +80,7 @@ export type * from '../../../packages/core/src/types'
 export type { Conversation, ConversationTurn, McpServerInfo, NewMcpServer, QueuedMessage, SentEntry, SentFilter, ToolCall, ToolStep }
 export type { LiveActivity } from '../../../packages/core/src/activity/liveActivity'
 export type { ForestAnswers, ForestPreview, KeeperPreview, PageChange, PassOffer, PassSettings }
+export type { AppPluginInfo, AppPluginPreview, PluginBlock, PluginField, PluginPermission, PluginView }
 export type { Permission, PermissionList, PermissionLogEntry }
 export type { PipelineStep, PromptSettings, RunDetail, StepInfo, StepRun, StepState }
 /** The steps of a job, and what there is to know about each kind. */
@@ -170,6 +173,8 @@ export interface Bootstrap {
   agentServices: AgentServiceInfo[]
   /** Which chats go to the forest that Solum is an agent of, if there is one. */
   forestTakes?: ForestAgentInfo['conversations']
+  /** Those that are on, with their commands and panels. */
+  appPlugins?: AppPluginInfo[]
   grokBotBridge: { command: string; /** When an agent last asked through it, since solumd started. */ seenAt?: string }
   grokBotMcpConfig: { mcpServers: { solum: { type: string; url: string } } }
   exclusionRules: ExclusionRules
@@ -408,6 +413,18 @@ export const api = {
   renameMcpServer: (key:string,name:string) => request<{server:McpServerInfo}>('mcp/servers/'+id(key),'PATCH',{name}),
   switchMcpServer: (key:string,enabled:boolean) => request<{server:McpServerInfo}>('mcp/servers/'+id(key),'PATCH',{enabled}),
   allowMcpTool: (key:string,{name,digest}:{name:string;digest:string},mode:McpToolMode) => request<{server:McpServerInfo}>('mcp/servers/'+id(key),'PATCH',{tool:name,digest,mode}),
+  appPlugins: () => request<{plugins:AppPluginInfo[]; safeMode:boolean}>('app-plugins'),
+  /** Reads the folder and runs nothing. */
+  previewAppPlugin: (dir:string) => post<{preview:AppPluginPreview}>('app-plugins/preview',{dir}),
+  /** Only as it was shown. solumd refuses when a file is another one by now. */
+  addAppPlugin: ({dir,digest}:AppPluginPreview) => request<{plugin:AppPluginInfo}>('app-plugins','POST',{dir,digest},undefined,ASKED),
+  switchAppPlugin: (key:string,enabled:boolean) => request<{plugin:AppPluginInfo}>('app-plugins/'+id(key),'PATCH',{enabled},undefined,ASKED),
+  allowAppPlugin: (key:string,permission:PluginPermission,allowed:boolean) => request<{plugin:AppPluginInfo}>('app-plugins/'+id(key),'PATCH',{permission,allowed},undefined,ASKED),
+  removeAppPlugin: (key:string) => request<{removed:boolean}>('app-plugins/'+id(key),'DELETE'),
+  runPluginCommand: (key:string,command:string) => request<{outcome:{message:string}|{panel:string}|null}>('app-plugins/'+id(key)+'/commands/'+id(command),'POST',{},undefined,ASKED),
+  /** With an action, what was pressed or sent in it. */
+  openPluginPanel: (key:string,panel:string,action?:{id:string; values:Record<string,string|number|boolean>}) =>
+    request<{view:PluginView}>('app-plugins/'+id(key)+'/panels/'+id(panel),'POST',action?{action:action.id,values:action.values}:{},undefined,ASKED),
   removeMcpServer: (key:string) => request<{removed:boolean}>('mcp/servers/'+id(key),'DELETE',undefined,undefined,ASKED),
   /** Gives the address to open. Whether it worked is in the server, once the browser is back at solumd. */
   signInMcpServer: (key:string,client:{clientId?:string; clientSecret?:string}) => request<{signIn:McpSignIn; server:McpServerInfo}>('mcp/servers/'+id(key)+'/sign-in','POST',client,undefined,ASKED),

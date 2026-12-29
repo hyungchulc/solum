@@ -415,3 +415,37 @@ it("does not send again what was answered when Solum was killed before it kept t
     expect([arrived, await queueOf(id)]).toEqual([["claude"], [["Once", "held", "This was stopped while it was on its way, so it may have arrived. Solum does not send it again by itself."]]]);
   });
 });
+
+it("server Home settings block stale web/tool flags and cloud dispatch, and retain ordinary local chat", async () => {
+  connection("on"); local = [{ name: "small", says: "Only here" }];
+  expect((await call("PATCH", "/api/settings", { privacy: { homeLocalOnly: true } })).status).toBe(200);
+  const denied = await say("Do not send fixture", { web: "claude", tools: "claude", toolsGrant: "old" });
+  expect(denied.status).toBe(502); expect([tried(), got()]).toEqual([0, []]);
+  const here = await say("Local fixture", { modelId: "ollama/small", web: "claude", tools: "claude", toolsGrant: "old" });
+  expect(here).toMatchObject({ status: 200, data: { reply: "Only here" } });
+  expect(tried()).toBe(0);
+  expect((await call("PATCH", "/api/settings", { privacy: { homeLocalOnly: false, homeWebSearch: false } })).status).toBe(200);
+  const ordinary = await say("No web fixture", { web: "claude" });
+  expect(ordinary).toMatchObject({ status: 200, data: { reply: "Answer" } });
+  expect(tried()).toBe(1);
+});
+
+it("refuses an HTTP chat whose Home privacy changed while the body was still arriving", async () => {
+  connection("on");
+  const payload = JSON.stringify({ message: "Delayed fixture", modelId: "claude" });
+  const done = new Promise<number>((resolve, reject) => {
+    const req = http.request({ host: "127.0.0.1", port: ctx.port, path: "/api/chat", method: "POST",
+      headers: { "Content-Type": "application/json", "Content-Length": Buffer.byteLength(payload) } }, res => {
+      res.resume(); res.on("end", () => resolve(res.statusCode!));
+    });
+    req.on("error", reject); req.write(payload.slice(0, 8));
+    setTimeout(async () => {
+      try {
+        await call("PATCH", "/api/settings", { privacy: { homeLocalOnly: true } });
+        await call("PATCH", "/api/settings", { privacy: { homeLocalOnly: false } });
+        req.end(payload.slice(8));
+      } catch (e) { reject(e); req.destroy(); }
+    }, 50);
+  });
+  expect(await done).toBe(502); expect(tried()).toBe(0);
+});
