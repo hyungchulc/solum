@@ -40,10 +40,13 @@ BEGIN UPDATE meeting_completion_policy SET generation=generation+1 WHERE lane=1;
 
 export type MeetingCompletionState = "waiting_transcript"|"transcribing"|"done"|"no_summary"|"cancelled"|"failed";
 export interface MeetingCompletionStatus { state:MeetingCompletionState; createdAt:string; finishedAt?:string }
-export interface MeetingTranscriptClaim {
-  claim:string; recordId:string; attachmentId:string; workspaceKey:string;
+export interface MeetingTranscriptSource {
+  recordId:string; attachmentId:string; workspaceKey:string;
   /** Exact sealed file in this workspace. Only a trusted native host receives this. */
-  relativePath:string; sourceDigest:string;
+  relativePath:string; sizeBytes:number;
+}
+export interface MeetingTranscriptClaim extends MeetingTranscriptSource {
+  claim:string; sourceDigest:string;
 }
 type Row = { record_id:string; attachment_id:string; workspace_key:string; generation:number; record_revision:string;
   file_identity:string; state:MeetingCompletionState; claim:string|null; claim_at:string|null; claim_expires_at:string|null; source_digest:string|null; created_at:string;
@@ -133,6 +136,17 @@ export class MeetingCompletion {
     });
   }
 
+  /** Current enrolled exact source, for a trusted native owner only, never HTTP/MCP. */
+  pendingSource(id:string):MeetingTranscriptSource|null {
+    return this.db.transaction(()=>{
+      const row=this.row(id);
+      if(!row||row.state!=="waiting_transcript")return null;
+      const valid=this.valid(row);
+      if(!valid){this.finish(id,"cancelled",new Date().toISOString());return null;}
+      return {recordId:id,attachmentId:row.attachment_id,workspaceKey:row.workspace_key,relativePath:valid.owned.attachment.relativePath,sizeBytes:valid.owned.attachment.sizeBytes};
+    });
+  }
+
   /** Only the trusted native transcription owner can call this, after independent local authorization and immutable copy verification. */
   async claim(id:string,sourceDigest:string,authorizedOnDevice:boolean,now=new Date(),signal?:AbortSignal):Promise<MeetingTranscriptClaim|null> {
     if(authorizedOnDevice!==true||typeof sourceDigest!=="string"||!hex64.test(sourceDigest)||signal?.aborted) return null;
@@ -169,7 +183,7 @@ export class MeetingCompletion {
       const claim=randomUUID();
       this.db.sqlite.prepare("UPDATE meeting_completion SET state='transcribing',claim=?,claim_at=?,claim_expires_at=?,source_digest=? WHERE record_id=?").run(claim,now.toISOString(),new Date(now.getTime()+CLAIM_MS).toISOString(),sourceDigest,id);
       return {claim,recordId:id,attachmentId:row.attachment_id,workspaceKey:row.workspace_key,
-        relativePath:data.owned.attachment.relativePath,sourceDigest};
+        relativePath:data.owned.attachment.relativePath,sizeBytes:data.owned.attachment.sizeBytes,sourceDigest};
     });
   }
 
@@ -181,7 +195,7 @@ export class MeetingCompletion {
       if(row.state!=="transcribing") return statusOf(row);
       if(this.expired(row,now)) return this.finish(row.record_id,"failed",now.toISOString());
       const data=this.valid(row);
-      if(!data||stillAuthorizedOnDevice!==true||claim.relativePath!==data.owned.attachment.relativePath) return this.finish(row.record_id,"cancelled",now.toISOString());
+      if(!data||stillAuthorizedOnDevice!==true||claim.relativePath!==data.owned.attachment.relativePath||claim.sizeBytes!==data.owned.attachment.sizeBytes) return this.finish(row.record_id,"cancelled",now.toISOString());
       const output=terminal as Record<string,unknown>|null;
       // #301 v1 success is one private terminal object; no partial output, timestamps, or speaker identity are implied.
       if(!output||typeof output!=="object"||Array.isArray(output)||output.version!==1||output.status!=="transcribed"||

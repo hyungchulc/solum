@@ -29,6 +29,7 @@ export * from "./meetings/recordings.js";
 export * from "./meetings/autoMeeting.js";
 export * from "./meetings/meetingCompletion.js";
 export * from "./meetings/nativeRecorder.js";
+export * from "./meetings/nativeSpeechCompletion.js";
 export * from "./meetings/soundStorage.js";
 export * from "./meetings/summary.js";
 export * from "./meetings/transcript.js";

@@ -126,10 +126,14 @@ export class Recordings {
   }
 
   /** A restored workspace or another owner's recording must not be finished by an old native callback. */
-  finishNative(lease: string, expectedWorkspace: string, now = new Date()): OneDbRecord | null {
+  finishNative(lease: string, expectedWorkspace: string, normalComplete: boolean, now = new Date()): {record:OneDbRecord|null;complete:boolean} {
     return this.db.transaction(() => {
       if (!this.nativeOwner(lease, expectedWorkspace)) throw new Error("Native recording ownership changed.");
-      return this.finish(now);
+      const row=this.mine(lease),record=this.finish(now,normalComplete===true);
+      // The exact owned attachment and byte count, never rounded missing ms or
+      // another uploaded audio attachment, establish full completion.
+      const sound=record?.attachments.find(a=>a.id===row.attachmentId);
+      return {record,complete:normalComplete===true&&row.bytes>0&&sound?.relativePath===recordingPaths(row.attachmentId).kept&&sound.sizeBytes===HEADER+row.bytes};
     });
   }
 

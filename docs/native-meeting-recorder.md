@@ -65,3 +65,32 @@ failed/cancelled driver; never actual microphone, system audio, private records
 or native permissions. Real signed macOS app capture (with test-call
 authorization), mixing, source isolation, visible state, permission revocation,
 sleep/wake, process exit and complete file/transcript QA remain open.
+
+### Combined internal completion lane
+
+The installation-owned `NativeMeetingCoordinator` joins the trusted native
+recorder and `NativeSpeechCompletion`. A normal acknowledged, stop-confirmed
+native lease with an exact nonempty sealed WAV enrolls a durable completion
+receipt in the same finalizer transaction. A separate, independently
+authorized native Speech owner must prepare an immutable copy, verify its
+digest and current authorization, claim the exact enrolled record, return
+the single #301 terminal result after actual child exit, and release only
+its owned copy. The original audio is retained. A denied authorization,
+missing/changed file, partial/interrupted recording, invalid terminal,
+workspace switch, safe mode, or stale receipt does not produce a false
+summary. A release failure leaves the native Speech owner blocked; the
+coordinator does not silently start another process.
+
+This is a trusted internal interface, not an installed host, public route,
+WebView command, or provider. The automatic recording and local transcription
+switches are still not advertised as functional before exact signed macOS
+helper TCC attribution, actual source-specific joined/ended evidence,
+visible Stop UI, native microphone/system audio isolation, on-device
+recognition and child teardown are verified. No authorization is requested
+by the coordinator. The current helper accepts at most 256 MiB and outputs
+plain final text, not speaker labels or timestamps; a larger sealed
+recording stays available for manual handling.
+
+Synthetic verification uses a real disposable WAV with invented PCM and
+fake authorized source/Speech owners only, not a real meeting, microphone,
+screen, Speech framework operation or provider.

@@ -4,6 +4,7 @@ import { workspaceKey } from "../db/workspaceKey.js";
 import type { OneDbRecord } from "../types.js";
 import { AutoMeetingPolicy, type AutoMeetingCommand, type AutoMeetingSnapshot } from "./autoMeeting.js";
 import { Recordings } from "./recordings.js";
+import { isSafeMode } from "../recovery/recovery.js";
 
 type Start = Extract<AutoMeetingCommand,{kind:"start"}>;
 type Binding = Start["binding"];
@@ -39,6 +40,7 @@ export class NativeMeetingRecorder {
   get status() { return {phase:this.owned?.phase??this.policy.phase,error:this.lastError,completed:this.lastComplete}; }
 
   private snapshot():AutoMeetingSnapshot {
+    if(isSafeMode(this.db.workspaceDir))throw new Error("Native meeting recording is unavailable in Safe Mode.");
     const raw=this.driver.snapshot(), expected=workspaceKey(this.db), now=performance.now();
     if(!Number.isFinite(raw.at)||raw.at<0||raw.at<this.lastAt) throw new Error("Stale native signal.");
     if(this.owned&&(raw.at-this.lastAt>15_000||now-this.receivedAt>15_000)) throw new Error("Native signal expired.");
@@ -143,8 +145,8 @@ export class NativeMeetingRecorder {
         const {lease,binding}=o.handle;
         // Only the exact owned lease, in the same workspace, can be finalized.
         if(this.recordings.nativeOwner(lease,binding.workspaceKey)) {
-          const record=this.recordings.finishNative(lease,binding.workspaceKey);
-          if(o.complete&&record?.attachments.some(a=>a.mimeType==="audio/wav"&&a.sizeBytes>44)&&!record.properties.missingRecordingMs) this.lastComplete=record;
+          const result=this.recordings.finishNative(lease,binding.workspaceKey,o.complete&&o.acknowledged&&!o.interrupted);
+          if(result.complete&&result.record) this.lastComplete=result.record;
         }
       } catch { this.lastError="Recording seal could not be confirmed.";return; }
       if(this.lastError==="Native recording stop not confirmed."||this.lastError==="Recording seal could not be confirmed.") this.lastError=undefined;
