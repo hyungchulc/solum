@@ -105,6 +105,20 @@ describe("reminders two-way sync planner", () => {
     expect(plan({ tasks: [], links: [link({ listId: "old-list" })], items: [item({ listId: "old-list" })] }).actions).toEqual([]);
   });
 
+  it("never proposes deleting an orphan's linked item when that item's token names another task", () => {
+    const result = plan({
+      tasks: [task({ id: "task-2", title: "Other" })],
+      links: [link({ taskId: "task-1", externalId: "ext-1" })],
+      items: [item({ externalId: "ext-1", clientToken: "task-2", revision: "r2", updatedAt: T2, title: "Other" })],
+    });
+    expect(result.counts).toMatchObject({ "delete-remote": 0, conflict: 2, "create-remote": 0, "import-local": 0 });
+    expect(result.actions).not.toContainEqual(expect.objectContaining({ kind: "delete-remote" }));
+    expect(result.actions).toEqual(expect.arrayContaining([
+      expect.objectContaining({ kind: "conflict", taskId: "task-1", externalId: "ext-1", reason: "token-differs" }),
+      expect.objectContaining({ kind: "conflict", taskId: "task-2", externalId: "ext-1", reason: "token-differs" }),
+    ]));
+  });
+
   it("rejects ambiguous or malformed snapshots instead of guessing", () => {
     expect(() => plan({ items: [item(), item()] })).toThrow(/appears more than once/);
     expect(() => plan({ tasks: [task()], links: [link()], items: [item({ dueAt: "2026-12-30 09:00" })] })).toThrow(/ISO 8601/);

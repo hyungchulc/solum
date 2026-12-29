@@ -320,6 +320,11 @@ export function planReminderSync(input: ReminderSyncInput): ReminderSyncPlan {
     if (!mapping) continue;
     const remote = items.get(itemKey(link.provider, link.listId, link.externalId));
     if (!remote) continue;
+    // Never propose deleting an item that says it belongs to another task, even with approval.
+    if (remote.clientToken !== undefined && remote.clientToken !== link.taskId) {
+      actions.push({ kind: "conflict", taskId: link.taskId, provider: link.provider, listId: link.listId, externalId: link.externalId, reason: "token-differs", remote: fieldsOf(remote, `item ${remote.externalId}`) });
+      continue;
+    }
     actions.push({ kind: "delete-remote", taskId: link.taskId, provider: link.provider, listId: link.listId, externalId: link.externalId,
       ...(remote.revision !== undefined && { ifRevision: remote.revision }), requiresApproval: true });
   }
