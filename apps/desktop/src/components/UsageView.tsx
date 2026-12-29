@@ -76,7 +76,7 @@ export function UsageView({ data, refresh, openModelSettings }: ViewProps & { op
 
   return <div className="usage-view">
     <header className="usage-toolbar"><div><h2>{t('Usage overview')}</h2><p>{t('Understand your usage and every routing choice.')}</p></div>
-      <div className="usage-actions"><button className="btn routing-mode-pill" onClick={openModelSettings} aria-label={t('Open model routing settings')}>{t(data.settings.models.routingMode === 'auto' ? 'Auto' : 'Manual')}<ArrowRight/></button>
+      <div className="usage-actions"><button className="btn routing-mode-pill" onClick={openModelSettings}>{t(data.settings.models.routingMode === 'auto' ? 'Auto' : 'Manual')}<ArrowRight/><span className="sr-only">{t('Open model routing settings')}</span></button>
         <button className="btn" disabled={busy} onClick={() => { void load(); void refresh() }}><RefreshCw className={busy ? 'animate-spin' : ''}/>{t('Refresh')}</button></div>
     </header>
     {error && <p role="alert">{t('Couldn’t load usage.')} {error}</p>}

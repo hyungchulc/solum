@@ -6,6 +6,7 @@ import { jobName } from '../i18n/jobLabels'
 import { errorText, said } from '../i18n/said'
 import { STEP_TEXTS } from '../../../../packages/core/src/texts'
 import { describeSchedule } from '../schedule'
+import { BackupEncryption } from './BackupEncryption'
 import { formatBytes } from './StoragePanel'
 import { errorMessage, stamp, Toggle, useAction } from './ui'
 
@@ -20,6 +21,9 @@ export function BackupPanel({folder,jobs,changed}:{folder:string;jobs:SchedulerJ
   /** With what was on the screen around it. */
   const [question,setAsking] = useState<{shown:Backups;backup:BackupSummary}>()
   const asking = question?.backup
+  /** Of the encrypted backup that is asked about, and gone with the question. */
+  const [passphrase,setPassphrase] = useState('')
+  const ask = (next?:typeof question) => { setPassphrase(''); setAsking(next) }
   const [done,setDone] = useState('')
   const {run,busy,error} = useAction()
   const count = (value:number) => formatNumber(locale,value)
@@ -27,21 +31,27 @@ export function BackupPanel({folder,jobs,changed}:{folder:string;jobs:SchedulerJ
   async function load() {
     try { setFound(await api.backups()); setFailure('') } catch (e) { setFound(undefined); setFailure(errorMessage(e)) }
   }
-  useEffect(()=>{ setAsking(undefined); setDone(''); void load() },[folder])
-  const act = async(key:string,action:()=>Promise<string>) => { setDone(''); setAsking(undefined); await run(key,async()=>setDone(await action())); await load() }
+  useEffect(()=>{ ask(); setDone(''); void load() },[folder])
+  const act = async(key:string,action:()=>Promise<string>) => { setDone(''); ask(); await run(key,async()=>setDone(await action())); await load() }
   const restore = found?.restore
-  const contents = ({counts,bytes}:BackupSummary) => t('Records: {records}. Memory files: {memory}. Attached files: {files}. Size: {size}.',
+  const contents = ({counts,bytes}:BackupSummary) => !counts ? t('Encrypted. Only its passphrase shows what is in it. Size: {size}.',{size:formatBytes(locale,bytes)}) : t('Records: {records}. Memory files: {memory}. Attached files: {files}. Size: {size}.',
     {records:count(counts.records),memory:count(counts.memoryFiles),files:count(counts.attachments),size:formatBytes(locale,bytes)})
 
   /** What was missing in the workspace when the backup was made. Without this, a gap would only show after the restore. */
-  const gaps = ({leftOut}:BackupSummary) => leftOut.length>0 && <details><summary>{t('Not complete. Left out, because the file was missing or is a link to somewhere else: {count}',{count:count(leftOut.length)})}</summary>
+  const gaps = ({leftOut,complete}:BackupSummary) => !leftOut ? !complete && <p>{t('Not complete. Only its passphrase shows what was missing when it was made.')}</p> : leftOut.length>0 && <details><summary>{t('Not complete. Left out, because the file was missing or is a link to somewhere else: {count}',{count:count(leftOut.length)})}</summary>
     <ul className="muted max-h-40 overflow-y-auto break-all">{leftOut.map(path=><li key={path}>{path}</li>)}</ul></details>
 
+  const outside = ({outside:dirs}:BackupSummary) => !!dirs?.length && <p>{t('These folders are elsewhere, so the backup does not have what is in them: {folders}.',{folders:dirs.map(item=>item.dir).join(', ')})}</p>
+  const checked = ({name,encrypted,complete,leftOut}:BackupSummary) => !encrypted ? t(leftOut?.length?'{name} is unchanged since it was made, but not complete.':'{name} is complete and unchanged.',{name})
+    : t('Every encrypted file of {name} is there and unchanged. Whether a passphrase opens it shows only when you restore it.',{name})+(complete?'':' '+t('It was not complete when it was made.'))
+
   return <div className="space-y-3 p-3">
-    <p className="muted">{t('A backup is a folder with your records, chats, files, settings and the memory in the workspace. Memory folders elsewhere and passwords of messengers are not in it. It is not encrypted.')}</p>
+    <p className="muted">{t('A backup is a folder with your records, chats, files, settings and the memory in the workspace. Memory folders elsewhere and passwords of messengers are not in it.')}</p>
     {(failure||error) && <p role="alert">{failure||error}</p>}
     {restore && !restore.done && <div role="group" aria-label={t('Restore')} className="card space-y-2">
-      <p>{t('The backup from {date} takes the place of this workspace when you restart Solum.',{date:stamp(restore.backup.createdAt,locale)})}</p>
+      <p>{t('The backup from {date} takes the place of this workspace when you restart Solum.',{date:stamp(restore.backup.createdAt,locale)})}{restore.backup.encrypted && ' '+contents(restore.backup)}</p>
+      {/* Until its passphrase was there, nobody could say this. */}
+      {restore.backup.encrypted && <>{gaps(restore.backup)}{outside(restore.backup)}</>}
       {restore.problem && <p role="alert">{t('The last try did not work, and nothing was changed.')} {errorText(restore.problem,restore.problemText,locale)}</p>}
       <div className="actions"><button type="button" className="btn" disabled={!!busy} onClick={()=>void act('cancel',async()=>{ await api.cancelRestore(restore.id); return t('The restore was cancelled.') })}>{t('Cancel the restore')}</button></div>
     </div>}
@@ -54,11 +64,12 @@ export function BackupPanel({folder,jobs,changed}:{folder:string;jobs:SchedulerJ
       {!!restore.stepsOff?.length && <p>{t('These steps of jobs are off, because this workspace did not have the same ones on, or they could do more now than its settings allowed: {names}. Look at them in the Scheduler before you turn them on.',{names:restore.stepsOff.map(name=>said(name,STEP_TEXTS,locale)).join(', ')})}</p>}
       <div className="actions"><button type="button" className="btn" disabled={!!busy} onClick={()=>void act('cancel',async()=>{ await api.cancelRestore(restore.id); return '' })}>{t('Got it')}</button></div>
     </div>}
+    {found && folder && <BackupEncryption found={found} busy={busy} act={act}/>}
     {!folder ? <p>{t('Choose a folder for backups above. Best on another disk.')}</p> : <>
       <div className="flex flex-wrap items-center gap-3">
         <button type="button" className="btn primary" disabled={!!busy||!found} onClick={()=>void act('create',async()=>{
-          const {backup} = await api.createBackup()
-          return t('Saved {name}.',{name:backup.name})+(backup.leftOut.length?' '+t('It is not complete. See below what was missing.'):'')
+          const {backup} = await api.createBackup(found!.encryption)
+          return t('Saved {name}.',{name:backup.name})+(backup.leftOut.length?' '+(backup.encrypted?t('It is not complete. Left out: {paths}.',{paths:backup.leftOut.join(', ')}):t('It is not complete. See below what was missing.')):'')
         })}>{t(busy==='create'?'Backing up…':'Back up now')}</button>
         {job && <label className="flex items-center gap-2"><Toggle label={t('Back up on a schedule')} checked={job.enabled} disabled={!!busy} onChange={enabled=>void run('job',async()=>{ await api.toggleJob(JOB,enabled); await changed() })}/>
           {t('Back up on a schedule')} <span className="muted">{describeSchedule(job.schedule,locale,t)}</span></label>}
@@ -68,17 +79,19 @@ export function BackupPanel({folder,jobs,changed}:{folder:string;jobs:SchedulerJ
       {found && (found.backups.length ? <ul className="space-y-2" aria-label={t('Backups')}>{found.backups.map(item=><li key={item.name} className="flex flex-wrap items-center gap-2">
         {'problem' in item ? <span className="flex-1 min-w-40">{item.name}<br/><span className="muted">{errorText(item.problem,item.text,locale)}</span></span> : <>
           <span className="flex-1 min-w-40">{stamp(item.createdAt,locale)} <span className="chip">{t(item.scheduled?'Scheduled':'Yours')}</span><br/><span className="muted">{contents(item)}</span>{gaps(item)}</span>
-          <button type="button" className="btn" disabled={!!busy} aria-label={t('Check {name}',{name:item.name})} onClick={()=>void act('verify',async()=>{ await api.verifyBackup(item.name); return t(item.leftOut.length?'{name} is unchanged since it was made, but not complete.':'{name} is complete and unchanged.',{name:item.name}) })}>{t('Check')}</button>
-          <button type="button" className="btn" disabled={!!busy} aria-label={t('Restore {name}',{name:item.name})} onClick={()=>{setDone('');setAsking({shown:found,backup:item})}}>{t('Restore…')}</button></>}
+          <button type="button" className="btn" disabled={!!busy} aria-label={t('Check {name}',{name:item.name})} onClick={()=>void act('verify',async()=>{ await api.verifyBackup(item.name); return checked(item) })}>{t('Check')}</button>
+          <button type="button" className="btn" disabled={!!busy} aria-label={t('Restore {name}',{name:item.name})} onClick={()=>{setDone('');ask({shown:found,backup:item})}}>{t('Restore…')}</button></>}
       </li>)}</ul> : <p className="muted">{t('There are no backups in this folder yet.')}</p>)}
     </>}
     {asking && <div role="group" aria-label={t('Restore this backup?')} className="card space-y-2">
       <p>{t('Everything in this workspace is replaced by the backup from {date}: records, chats, files, settings and the memory in the workspace.',{date:stamp(asking.createdAt,locale)})} {contents(asking)}</p>
       <p>{t('The workspace of now is set aside and not deleted. It happens when you restart Solum. Close agents that are connected to Solum first.')}</p>
       {gaps(asking)}
-      {!!asking.outside.length && <p>{t('These folders are elsewhere, so the backup does not have what is in them: {folders}.',{folders:asking.outside.map(item=>item.dir).join(', ')})}</p>}
-      <div className="actions"><button type="button" className="btn" disabled={!!busy} onClick={()=>setAsking(undefined)}>{t('Cancel')}</button>
-        <button type="button" className="btn danger" disabled={!!busy} onClick={()=>void act('restore',async()=>{ await api.restoreBackup(question!.shown,asking); return '' })}>{t('Restore at the next start')}</button></div>
+      {outside(asking)}
+      {asking.encrypted && <><label className="block">{t('Passphrase of this backup')}<input className="field" type="password" autoComplete="off" spellCheck={false} value={passphrase} disabled={!!busy} onChange={event=>setPassphrase(event.target.value)}/></label>
+        <p className="muted">{t('It is the one that was set when this backup was made. Solum puts a copy without encryption into your workspace, where nothing is encrypted, and does not keep the passphrase.')}</p></>}
+      <div className="actions"><button type="button" className="btn" disabled={!!busy} onClick={()=>ask()}>{t('Cancel')}</button>
+        <button type="button" className="btn danger" disabled={!!busy||(asking.encrypted&&!passphrase)} onClick={()=>void act('restore',async()=>{ await (asking.encrypted?api.restoreBackup(question!.shown,asking,passphrase):api.restoreBackup(question!.shown,asking)); return '' })}>{t('Restore at the next start')}</button></div>
     </div>}
   </div>
 }

@@ -299,3 +299,8 @@ mod tests {
         ));
     }
 }
+
+#[cfg(unix)]
+mod owned;
+#[cfg(unix)]
+pub use owned::{start_owned, OwnedChild, StartupError};

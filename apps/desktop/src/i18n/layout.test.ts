@@ -11,6 +11,20 @@ describe('locale layout preparation',()=>{
       expect(css).toMatch(new RegExp(':root:lang\\('+lang+'\\)[^{]*\\{[^}]*'+font))
     }
   })
+  it('scopes Korean word-based wrapping and Japanese strict breaks to their root languages',()=>{
+    const ruleBodies = (selector: string) => [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)]
+      .filter(([, head])=>head.trim().endsWith(selector))
+      .map(([, , body])=>body)
+    const korean = ruleBodies(':root:lang(ko)').join('\n')
+    const japanese = ruleBodies(':root:lang(ja)').join('\n')
+    expect(korean).toMatch(/word-break:\s*keep-all/)
+    expect(korean).toMatch(/overflow-wrap:\s*anywhere/)
+    expect(japanese).toMatch(/line-break:\s*strict/)
+    expect(japanese).not.toMatch(/word-break:\s*keep-all/)
+    // A global keep-all would also stop ordinary Chinese and Japanese character wrapping.
+    expect(css.match(/word-break:\s*keep-all/g)).toHaveLength(1)
+    expect(css.match(/line-break:\s*strict/g)).toHaveLength(1)
+  })
   it('uses logical borders, positioning and alignment for workspace panels',()=>{
     expect(css).toMatch(/\.sidebar\s*\{[^}]*border-inline-end:/)
     expect(css).toMatch(/\.inspector\s*\{[^}]*border-inline-start:/)

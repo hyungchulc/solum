@@ -78,7 +78,7 @@ solum/
 
 ### 3.3 One Database (`packages/core/src/db/oneDb.ts`)
 - Uses Node 24's built-in `node:sqlite` (`DatabaseSync`) in WAL mode—zero native C++ build friction across macOS, Linux, and Windows.
-- Tables: `records`, `attachments`, `record_changes`, `trash`, `dashboards`, `scheduler_jobs`, `scheduler_runs`, `security_audit`, `settings`.
+- Tables include `records`, `attachments`, `record_links`, `record_changes`, `trash`, `trash_links`, `saved_views`, `dashboards`, `conversations`, `conversation_turns`, `captures`, `recordings`, `transcripts`, `meeting_summaries`, `scheduler_jobs`, `scheduler_runs`, `model_usage`, `sent_requests`, `mcp_servers`, `channel_connections`, `memory_vectors`, `security_audit` and `settings`; the schema lives in `packages/core/src/db/`.
 - Declarative live dashboards store widget definitions (`kpi`, `status_bar`, `record_list`, `timeline`) evaluated dynamically against One-DB queries.
 
 ### 3.3.0 Record search (`packages/core/src/db/recordSearch.ts`)
@@ -176,7 +176,7 @@ A connected Agent Memory Forest and a plugin with its own `search` keep their ow
 ### 3.5.1 Notices (`packages/core/src/notices.ts`)
 - A failed job, an eval below the user's mark, a memory page that waits for approval, and the budget at its warning mark or limit. They are worked out from the last runs, the proposals and the budget each time, so nothing has to be written when something happens, one thing is one notice, and it goes away when it is over.
 - `notices_seen` holds only the ids that the user has seen. One is forgotten 90 days after Solum looked and it was not there. What could not be looked at, such as a memory that is away, is not over. While the scheduler is paused, jobs are no notice. The user's own proposals never are. Every memory is asked, also those that are not in use, and one that does not answer is named as not looked at.
-- The app asks once a minute and shows a bell with a count, and a small message for what came up while it is open. Notices of the operating system are not there yet.
+- The app asks once a minute and shows a bell with a count, and a small message for what came up while it is open. The installed Tauri desktop app can also show a generic operating-system notification when new notices arrive while Solum is open: it is off by default, enabled per device in Settings → General (never through the workspace database, backups or an agent's settings API), and the OS sees only a fixed message in the app's language from `apps/desktop/src-tauri/src/lib.rs`, never a notice's job, memory path, author, cost or summary. Browser-only mode has no system-notification switch.
 
 ### 3.5.2 Steps of the nightly run (`steps.ts`, `pipeline.ts`)
 - `STEPS` in `steps.ts` has one definition for each kind of step: its texts, what it reads and writes, whether it uses a model, whether it can be there twice, what it needs, which of its metrics a person sees, and its code. The app describes a step by nothing else (`catalog`). A new kind is one entry there, with its texts in `STEP_TEXTS` and the catalogs. The job for an eval or a backup runs the same code as the step.
