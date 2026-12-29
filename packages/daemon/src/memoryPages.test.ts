@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
@@ -200,6 +200,21 @@ describe("memory pages", () => {
       expect((await get("page", { path: bad })).status, bad).toBe(400);
     }
     expect((await save("04-stm/big.md", "x".repeat(1_000_001))).status).toBe(413);
+  });
+
+  it("starts with all pages after a power cut has emptied its own files", async () => {
+    await save("04-stm/kim.md", "# Kim\n\nkimchi\n");
+    for (const file of [".solum-meta/state.json", ...(await readdir(onDisk(".solum-meta/revisions"))).map((name) => ".solum-meta/revisions/" + name)]) await writeFile(onDisk(file), "");
+    server.closeAllConnections();
+    await new Promise((resolve) => server.close(resolve));
+    ctx.db.close();
+    ctx = await createSolumContext({ workspaceDir, port: 0 });
+    server = createSolumServer(ctx);
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    await ok("GET", "/api/bootstrap");
+    expect((await ok("GET", "/api/memory/search?q=kimchi")).hits).toMatchObject([{ path: "04-stm/kim.md" }]);
+    expect((await ok("GET", "/api/notices")).notices).toMatchObject([{ kind: "memory_list", system: "memory-forest" }]);
+    expect((await save("04-stm/lee.md", "# Lee\n")).data).toMatchObject({ saved: true });
   });
 
   it("reads again only the pages that have changed", async () => {

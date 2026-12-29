@@ -53,6 +53,8 @@ type Snapshot = {
 export const meta = ".solum-meta";
 const stateFile = meta + "/state.json";
 const textFile = (proposalId: string) => `${meta}/texts/${proposalId}.txt`;
+/** A state that could not be read, kept under the time at which Solum found that. */
+const damagedState = /^state-damaged-(\d{4}-\d\d-\d\dT\d\d)-(\d\d)-(\d\d\.\d{3}Z)\.json$/;
 const dayPattern = /\d{4}-\d{2}-\d{2}/;
 const queues = new Map<string, Promise<unknown>>();
 
@@ -71,6 +73,16 @@ export class StalePageError extends Error {
 
 function missing(error: unknown) {
   return (error as NodeJS.ErrnoException).code === "ENOENT";
+}
+
+/** Undefined when it is damaged. After a power cut, a file that was just written can be empty or end in the middle. */
+function parsed<T>(data: string): Partial<T> | undefined {
+  try {
+    const value: unknown = JSON.parse(data);
+    return typeof value === "object" && value !== null ? value : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 export function trustedWrite(tag: ProvenanceTag) {
@@ -256,10 +268,27 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
       for (const folder of [...this.directories, meta + "/revisions"]) {
         await mkdir(await this.local(folder), { recursive: true });
       }
-      if (await this.load(stateFile) === null) {
-        await this.save(stateFile, JSON.stringify({ revision: "0", proposals: [], baseHashes: {} }));
+      const data = await this.load(stateFile), state = data === null ? undefined : parsed<State>(data);
+      if (typeof state?.revision !== "string" || !Array.isArray(state.proposals)) {
+        // The pages are files of their own, so they must not wait for it. Another revision than any before, because nobody knows the last one.
+        if (data !== null) await this.setAside();
+        await this.save(stateFile, JSON.stringify({ revision: data === null ? "0" : randomUUID(), proposals: [], baseHashes: {} }));
       }
       await this.seed(await this.pages());
+    });
+  }
+
+  private async setAside() {
+    const name = `state-damaged-${new Date().toISOString().replaceAll(":", "-")}.json`;
+    await rename(await this.local(stateFile), await this.local(`${meta}/${name}`)).catch((error: unknown) => { if (!missing(error)) throw error; });
+  }
+
+  /** What waited for the user's yes in one of these is in no list any more. */
+  async damagedStates(): Promise<{ file: string; at: string }[]> {
+    const dir = await this.local(meta);
+    return (await readdir(dir)).flatMap((name) => {
+      const at = damagedState.exec(name);
+      return at ? [{ file: join(dir, name), at: `${at[1]}:${at[2]}:${at[3]}` }] : [];
     });
   }
 
@@ -316,9 +345,9 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
       for (const proposal of written) {
         if (proposal.path !== path) continue;
         // What was added is by its author. Of a whole page, only what is new in it.
-        const revision = proposal.mode === "append" ? "{}" : await this.load(`${meta}/revisions/${proposal.revisionId}.json`);
-        if (revision === null) continue;
-        const before = new Set(linesIn((JSON.parse(revision) as Partial<Snapshot>).before ?? ""));
+        const revision = proposal.mode === "append" ? {} : parsed<Snapshot>(await this.load(`${meta}/revisions/${proposal.revisionId}.json`) ?? "");
+        if (!revision) continue;
+        const before = new Set(linesIn(revision.before ?? ""));
         const text = proposal.content || ((await this.load(textFile(proposal.id))) ?? "");
         for (const line of linesIn(text)) if (!before.has(line) && !(proposal.mode === "append" && by.has(line))) by.set(line, authorOf(proposal));
       }
@@ -488,9 +517,8 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
     return this.changing(async () => {
       if (provenance !== "user_direct") throw new Error("Rollback requires user_direct provenance");
       if (!/^[\da-f-]{36}$/.test(revisionId)) throw new Error("Invalid revision id");
-      const data = await this.load(meta + "/revisions/" + revisionId + ".json");
-      if (!data) throw new Error("Unknown revision");
-      const snapshot: Snapshot = JSON.parse(data);
+      const snapshot = parsed<Snapshot>(await this.load(meta + "/revisions/" + revisionId + ".json") ?? "") as Snapshot | undefined;
+      if (!snapshot) throw new Error("Unknown revision");
       const state = await this.state();
       this.checkPage(snapshot.path);
       const before = await this.load(snapshot.path);

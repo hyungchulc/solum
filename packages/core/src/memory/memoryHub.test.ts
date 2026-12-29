@@ -205,6 +205,44 @@ describe("MemoryForestAdapter", () => {
     });
   });
 
+  it("keeps its pages in reach when its own list was damaged, and keeps the damaged file", async () => {
+    const state = file(".solum-meta/state.json");
+    writeFileSync(file("04-stm/kim.md"), "# Kim\n\nkimchi\n");
+    // Empty, cut off, and something else.
+    for (const [index, damaged] of ["", readFileSync(state, "utf8").slice(0, 20), "null", "[]"].entries()) {
+      await propose(forest, "02-ltm/rules.md", "ltm", "- waits\n");
+      const { currentRevision } = await forest.status();
+      writeFileSync(state, damaged);
+      await expect(forest.status()).rejects.toThrow();
+      const next = new MemoryForestAdapter(root);
+      await next.init();
+      expect(await next.status()).toMatchObject({ fileCount: 3, pendingProposals: 0 });
+      // What an agent knows from before must not fit by chance.
+      expect((await next.status()).currentRevision).not.toBe(currentRevision);
+      expect((await next.search("kimchi")).map(({ path }) => path)).toEqual(["04-stm/kim.md"]);
+      const kept = await next.damagedStates();
+      expect(kept).toHaveLength(index + 1);
+      expect(kept.map(({ file }) => readFileSync(file, "utf8"))).toContain(damaged);
+      expect(kept.every(({ at }) => Math.abs(Date.now() - Date.parse(at)) < 60_000)).toBe(true);
+      await new Promise((resolve) => setTimeout(resolve, 2));
+    }
+    // One that is fine stays, and so does what waits in it.
+    await propose(forest, "02-ltm/rules.md", "ltm", "- waits\n");
+    await new MemoryForestAdapter(root).init();
+    expect((await forest.status()).pendingProposals).toBe(1);
+    expect(await forest.damagedStates()).toHaveLength(4);
+  });
+
+  it("searches and shows the timeline when what a page was before is damaged", async () => {
+    const { revisionId } = await propose(forest, "04-stm/kim.md", "stm", "# Kim\n\n2026-12-20 kimchi\n", { mode: "replace" });
+    for (const damaged of ["", '{"path":"04-stm/ki']) {
+      writeFileSync(file(`.solum-meta/revisions/${revisionId}.json`), damaged);
+      expect(await forest.search("kimchi")).toMatchObject([{ path: "04-stm/kim.md", authors: [""] }]);
+      expect(await forest.timeline({ since: "2026-12-20", until: "2026-12-20" })).toMatchObject([{ path: "04-stm/kim.md" }]);
+      await expect(forest.rollback(revisionId!, "user", "user_direct")).rejects.toThrow("Unknown revision");
+    }
+  });
+
   it("requires initialization", async () => {
     await expect(new MemoryForestAdapter(join(dir, "new")).status()).rejects.toThrow("not initialized");
   });
