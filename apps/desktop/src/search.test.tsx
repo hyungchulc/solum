@@ -6,6 +6,7 @@ import { api, type Bootstrap, type MemoryAdapterStatus, type MemorySearchHit, ty
 import App from './App'
 import { SchedulerView } from './components/SchedulerView'
 import { SearchView } from './components/SearchView'
+import { HomeView } from './components/HomeView'
 import { initializeI18n } from './i18n'
 import { translate } from './i18n'
 import { describeSchedule, readSchedule, writeSchedule } from './schedule'
@@ -203,6 +204,16 @@ describe('Search',()=>{
     expect(screen.getByText('Keep your draft, or use the lookup query in chat.')).toBeTruthy()
     fireEvent.click(button('Add lookup query'))
     expect(composer.value).toBe('quarterly budget\nanother query')
+    expect(chat).not.toHaveBeenCalled()
+  })
+  it('does not insert the query into chat merely by expanding a Timeline lookup',async()=>{
+    const chat=vi.spyOn(api,'chat'),data=withMemory(),base={data,refresh,picked:'',defaultModel:'solum-local',selectModel:vi.fn(),visible:true}
+    const lookup={query:'local lookup fixture',workspaceKey:data.workspaceKey,requestId:1,sessionId:'fixture-session'}
+    const view=render(<HomeView {...base} searchIntent={lookup}/>)
+    const composer=screen.getByRole('textbox',{name:'Message Solum'}) as HTMLTextAreaElement
+    expect(composer.value).toBe('')
+    view.rerender(<HomeView {...base} searchIntent={{...lookup,requestId:2,continueInChat:true}}/>)
+    await waitFor(()=>expect(composer.value).toBe(lookup.query))
     expect(chat).not.toHaveBeenCalled()
   })
   it('restores the exact shared session without another lookup and keeps result selection',async()=>{
