@@ -274,6 +274,7 @@ function prepareDatabase(workspaceDir: string, before: string, state: RestoreSta
 
     sqlite.exec("BEGIN IMMEDIATE");
     if (sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'channel_connections'").get()) sqlite.exec("UPDATE channel_connections SET enabled = 0");
+    if (sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'mcp_servers'").get()) sqlite.exec("UPDATE mcp_servers SET enabled = 0");
     // The window that recorded has to begin anew. What this one has can be finished.
     if (sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'recordings'").get()) sqlite.prepare("UPDATE recordings SET lease = ?").run(randomUUID());
     for (const id of jobs) sqlite.prepare("UPDATE scheduler_jobs SET enabled = 0 WHERE id = ?").run(id);

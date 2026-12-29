@@ -12,8 +12,9 @@ const UNUSED_MS = 60 * 60 * 1000;
 export class Credentials {
   private readonly dir: string;
 
-  constructor(workspaceDir: string) {
-    this.dir = join(workspaceDir, "credentials");
+  /** Each folder has one owner, because `removeUnused` takes away what its caller does not know. */
+  constructor(workspaceDir: string, folder = "credentials") {
+    this.dir = join(workspaceDir, folder);
   }
 
   private path(name: string) {
