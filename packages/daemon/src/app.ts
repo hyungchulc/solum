@@ -567,8 +567,20 @@ const securityStatus = ({ db }: SolumContext) => ({
   audit: db.listAudit({ limit: 100 }),
 });
 
-async function listModels({ db }: SolumContext): Promise<ModelProviderInfo[]> {
-  const models = await detectAvailableModels();
+// Keep observations in-process and per-workspace. Passive inventory never
+// signs in, runs a model prompt or transfers records. A narrow Timeline read
+// does not start a fresh check on every context poll.
+const HOME_MODEL_CACHE_MS=30_000;
+const modelInventory=new WeakMap<SolumContext,{models:ModelProviderInfo[];checkedAt:number}>();
+const observingModels=new WeakMap<SolumContext,Promise<ModelProviderInfo[]>>();
+function observeModels(ctx:SolumContext):Promise<ModelProviderInfo[]>{
+  const pending=observingModels.get(ctx);if(pending)return pending;
+  const next=(async()=>{const models=await detectAvailableModels();modelInventory.set(ctx,{models,checkedAt:performance.now()});return models;})();
+  observingModels.set(ctx,next);
+  void next.finally(()=>{if(observingModels.get(ctx)===next)observingModels.delete(ctx);}).catch(()=>{});
+  return next;
+}
+function modelChoices(db:OneDb,models:ModelProviderInfo[]):ModelProviderInfo[] {
   const { providerPriority, taskOverrides, roles } = getSettings(db).models;
   const listed = resolveModels([...providerPriority, ...Object.values(taskOverrides).filter(Boolean), ...Object.values(roles).flatMap(({ order }) => order)], models);
   const names = models.filter((model) => model.available && listed.includes(model.id)).map((model) => model.name).join(", ");
@@ -579,6 +591,20 @@ async function listModels({ db }: SolumContext): Promise<ModelProviderInfo[]> {
     choosing("quota", "Quota", `Picks by what is left of your subscriptions and when that expires, and says why. It may ask ${names}.`),
     choosing("auto_quota", "Auto + Quota", `Auto picks how strong a model answers, and Quota picks whose. It may ask ${names}.`),
   ];
+}
+
+async function listModels(ctx:SolumContext):Promise<ModelProviderInfo[]>{
+  return modelChoices(ctx.db,await observeModels(ctx));
+}
+async function homeModelChoices(call:RouteCall){
+  const {ctx}=call;
+  if(call.workspaceSeen!==ctx.workspaceKey)throw new HttpError(409,"The shared conversation is for another workspace. Refresh it.");
+  if(Object.keys(call.query).length)throw new HttpError(400,"Model choices take no query parameters.");
+  const observed=modelInventory.get(ctx),age=observed?performance.now()-observed.checkedAt:Infinity;
+  const models=observed&&age>=0&&age<HOME_MODEL_CACHE_MS?observed.models:await observeModels(ctx);
+  // No paths, command, login/credential metadata, routing rules or account details.
+  return {workspaceKey:ctx.workspaceKey,defaultModel:defaultModelOf(getSettings(ctx.db).models),
+    models:modelChoices(ctx.db,models).map(({id,name,kind,available,efforts})=>({id,name,kind,available,note:"",...(efforts&&{efforts})}))};
 }
 
 const USAGE_DAYS = 30;
@@ -859,7 +885,7 @@ async function timelineImage({ ctx, params }: RouteCall) {
 
 function timelineContext({ctx}:RouteCall) {
   const settings=getSettings(ctx.db);
-  return {workspaceKey:ctx.workspaceKey, appearance:settings.appearance, language:settings.general.language, shortcut:settings.general.globalShortcut, identity:{assistantName:settings.general.assistantName,assistantIcon:settings.general.assistantIcon},homeLocalOnly:settings.privacy.homeLocalOnly};
+  return {workspaceKey:ctx.workspaceKey, appearance:settings.appearance, language:settings.general.language, shortcut:settings.general.globalShortcut, identity:{assistantName:settings.general.assistantName,assistantIcon:settings.general.assistantIcon},homeLocalOnly:settings.privacy.homeLocalOnly,defaultModel:defaultModelOf(settings.models)};
 }
 
 /** An answer that is a file. Its first bytes said that it is safe to give out as this type. */
@@ -1225,7 +1251,7 @@ async function homeDraft(call:RouteCall) {
     ...(body.modelId!==undefined&&{modelId:body.modelId===null?undefined:optString(body,"modelId")}),
     ...(body.effort!==undefined&&{effort:body.effort===null?undefined:optEnum(body,"effort",EFFORTS)}),
   };
-  if(selection?.modelId!==undefined){
+  if(selection?.modelId!==undefined&&selection.modelId!==owner.store.draft().modelId){
     const picked=(await listModels(call.ctx)).find(model=>model.id===selection.modelId);
     if(!picked)throw new InputError("Unknown model for the shared draft.");
     if(selection.modelId==="grok"&&!picked.available&&owner.store.draft().modelId!=="grok")throw refuse(409,picked.compatibility?GROK_COMPATIBILITY_NOTES[picked.compatibility]:"It is not available.");
@@ -2239,6 +2265,7 @@ const ROUTES: Route[] = [
   route("POST", "/api/upload", upload),
   route("GET", "/api/dashboards", ({ ctx }) => listDashboards(ctx)),
   route("POST", "/api/dashboards", createDashboard),
+  route("GET", "/api/home/models", startsPrograms(homeModelChoices)),
   route("GET", "/api/home/conversation", startsPrograms(call=>canonicalOwner(call).state())),
   route("PATCH", "/api/home/draft", startsPrograms(homeDraft)),
   route("POST", "/api/home/ask", startsPrograms(homeAsk)),

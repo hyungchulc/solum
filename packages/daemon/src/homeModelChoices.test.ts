@@ -1,0 +1,71 @@
+import {chmodSync,existsSync,mkdtempSync,rmSync,writeFileSync} from "node:fs";
+import http,{type Server} from "node:http";
+import {tmpdir} from "node:os";
+import {join} from "node:path";
+import {afterEach,expect,it,vi} from "vitest";
+import {updateSettings} from "@solum/core";
+import {createSolumContext,createSolumServer,type SolumContext} from "./app.js";
+let dir:string|undefined,ctx:SolumContext|undefined,server:Server|undefined,ollama:Server|undefined;
+afterEach(async()=>{
+ for(const peer of [server,ollama])if(peer){peer.closeAllConnections();await new Promise<void>(resolve=>peer.close(()=>resolve()));}
+ ctx?.db.close();vi.restoreAllMocks();vi.unstubAllEnvs();if(dir)rmSync(dir,{recursive:true,force:true});
+});
+it("returns only workspace-scoped passive model choices and avoids discovery on ordinary Timeline polls or draft typing",async()=>{
+ dir=mkdtempSync(join(tmpdir(),"solum-timeline-model-catalog-"));
+ vi.stubEnv("HOME",dir);vi.stubEnv("PATH",dir);vi.stubEnv("SOLUM_CREDENTIALS","file");
+ const invoked=join(dir,"invoked");
+ for(const name of ["claude","codex","agy","grok","ollama"]){
+   const file=join(dir,name);writeFileSync(file,`#!${process.execPath}
+require("node:fs").writeFileSync(${JSON.stringify(invoked)},"unexpected CLI invocation");process.exit(1);`);chmodSync(file,0o755);
+ }
+ let discoveries=0;
+ ollama=http.createServer((req,res)=>{
+   expect(req.url).toBe("/api/tags");discoveries++;
+   res.setHeader("Content-Type","application/json");res.end(JSON.stringify({models:[{name:"fixture-local"},{name:"fixture-cloud",remote_host:"synthetic.invalid"}]}));
+ });
+ await new Promise<void>(resolve=>ollama!.listen(0,"127.0.0.1",resolve));
+ vi.stubEnv("OLLAMA_HOST",`127.0.0.1:${(ollama.address() as {port:number}).port}`);
+ ctx=await createSolumContext({workspaceDir:join(dir,"workspace"),port:0,finishRestore:true});
+ server=createSolumServer(ctx);await new Promise<void>(resolve=>server!.listen(0,"127.0.0.1",resolve));
+ const address=server.address() as {port:number};
+ const call=async(method:string,path:string,body?:unknown,headers:Record<string,string>={"X-Solum-Request":"1","X-Solum-Workspace":ctx!.workspaceKey})=>{
+   const response=await fetch(`http://127.0.0.1:${address.port}${path}`,{method,headers:{"Content-Type":"application/json",...headers},body:body===undefined?undefined:JSON.stringify(body)});
+   return {status:response.status,data:await response.json()};
+ };
+ const initial=discoveries;
+ expect((await call("GET","/api/home/models",undefined,{})).status).toBe(403);
+ expect((await call("GET","/api/home/models",undefined,{"X-Solum-Request":"1"})).status).toBe(409);
+ expect((await call("GET","/api/home/models",undefined,{"X-Solum-Request":"1","X-Solum-Workspace":"other"})).status).toBe(409);
+ expect((await call("GET","/api/home/models?refresh=1")).status).toBe(400);
+ expect(discoveries).toBe(initial);
+ const snapshot=await call("GET","/api/home/models");expect(snapshot.status).toBe(200);
+ expect(Object.keys(snapshot.data).sort()).toEqual(["defaultModel","models","workspaceKey"]);
+ const entries=snapshot.data.models as Array<Record<string,unknown>>;
+ expect(entries.find(m=>m.id==="claude")).toMatchObject({name:"Claude",available:true,efforts:expect.arrayContaining(["low"])});
+ expect(entries.find(m=>m.id==="agy")).toMatchObject({name:"Gemini",available:true});
+ expect(entries.find(m=>m.id==="grok")).toMatchObject({available:false});
+ expect(entries.find(m=>m.id==="ollama/fixture-local")).toMatchObject({kind:"local",available:true});
+ expect(entries.find(m=>m.id==="ollama/fixture-cloud")).toMatchObject({kind:"api",available:true});
+ expect(entries.every(m=>Object.keys(m).every(k=>["id","name","kind","available","note","efforts"].includes(k))&&m.note==="")).toBe(true);
+ expect(JSON.stringify(snapshot.data)).not.toContain("synthetic.invalid");
+ expect(discoveries).toBe(initial+1);
+ for(let n=0;n<3;n++){expect((await call("GET","/api/timeline/context")).status).toBe(200);expect((await call("GET","/api/home/models")).status).toBe(200);}
+ expect(discoveries).toBe(initial+1);
+ updateSettings(ctx.db,{models:{routingMode:"manual",defaultProvider:"codex"}});
+ expect((await call("GET","/api/home/models")).data.defaultModel).toBe("codex");
+ expect((await call("GET","/api/timeline/context")).data.defaultModel).toBe("codex");
+ expect(discoveries).toBe(initial+1);
+ const state=(await call("GET","/api/home/conversation")).data;
+ const picked=await call("PATCH","/api/home/draft",{value:"draft",onDevice:false,modelId:"claude",attachmentIds:[],expectedRevision:state.draft.revision});
+ expect(picked.status).toBe(200);expect(discoveries).toBe(initial+2);
+ const edited=await call("PATCH","/api/home/draft",{value:"draft text only",onDevice:false,modelId:"claude",effort:"low",attachmentIds:[],expectedRevision:picked.data.draft.revision});
+ expect(edited.status).toBe(200);expect(discoveries).toBe(initial+2);
+ // A cache entry expires. No app/provider call is sent; a new passive check observes removal.
+ rmSync(join(dir,"claude"));
+ const realNow=performance.now.bind(performance);vi.spyOn(performance,"now").mockImplementation(()=>realNow()+31_000);
+ const refreshed=await call("GET","/api/home/models");
+ expect(refreshed.data.models.find((m:{id:string})=>m.id==="claude")).toMatchObject({available:false});
+ expect(discoveries).toBe(initial+3);
+ expect(existsSync(invoked)).toBe(false);
+ expect((await call("GET","/api/home/conversation")).data).toMatchObject({conversation:null,draft:{value:"draft text only",modelId:"claude",effort:"low"}});
+},20_000);

@@ -683,7 +683,7 @@ fn canonical_timeline_request(request: &NativeRequest) -> bool {
         .path
         .strip_prefix("/api/home/calls/")
         .filter(|id| transport::valid_request_id(id));
-    if request.path == "/api/home/conversation" {
+    if matches!(request.path.as_str(), "/api/home/conversation" | "/api/home/models") {
         return request.method == "GET" && request.body.is_none();
     }
     if call.is_some() && request.method == "DELETE" {
@@ -724,6 +724,8 @@ fn canonical_timeline_request(request: &NativeRequest) -> bool {
             .and_then(|v| v.as_str())
             .is_some_and(|s| !s.is_empty() && s.len() <= 256 && !s.chars().any(char::is_control))
     };
+    let effort = || fields.get("effort").and_then(|v| v.as_str())
+        .is_some_and(|value| matches!(value, "low" | "medium" | "high" | "xhigh" | "max"));
     let boolean = |key: &str| fields.get(key).is_some_and(|v| v.is_boolean());
     let optional = |key: &str, checked: bool| !fields.contains_key(key) || checked;
     match (request.method.as_str(), request.path.as_str()) {
@@ -736,18 +738,19 @@ fn canonical_timeline_request(request: &NativeRequest) -> bool {
                     "modelId",
                     fields.get("modelId").is_some_and(|v| v.is_null()) || model_id("modelId"),
                 )
+                && optional("effort", fields.get("effort").is_some_and(|v| v.is_null()) || effort())
                 && fields.keys().all(|k| {
                     matches!(
                         k.as_str(),
-                        "value" | "onDevice" | "attachmentIds" | "expectedRevision" | "modelId"
+                        "value" | "onDevice" | "attachmentIds" | "expectedRevision" | "modelId" | "effort"
                     )
                 })
         }
         ("POST", "/api/home/ask") => {
             revision() && text("message",64*1024) && fields["message"].as_str().is_some_and(|s|!s.trim().is_empty())
-            && ids("attachmentIds") && optional("onDevice",boolean("onDevice")) && optional("modelId",model_id("modelId"))
+            && ids("attachmentIds") && optional("onDevice",boolean("onDevice")) && optional("modelId",model_id("modelId")) && optional("effort",effort())
             // The compact composer offers no extra web/tool grant or arbitrary source ID.
-            && fields.keys().all(|k|matches!(k.as_str(),"message"|"attachmentIds"|"onDevice"|"modelId"|"expectedRevision"))
+            && fields.keys().all(|k|matches!(k.as_str(),"message"|"attachmentIds"|"onDevice"|"modelId"|"effort"|"expectedRevision"))
         }
         ("POST", "/api/home/cancel") => {
             fields.len() == 1
@@ -1625,6 +1628,16 @@ mod timeline_scope_tests {
         request.workspace = Some("fixture".into());
         request.path = "/api/home/conversation?other=1".into();
         assert!(!timeline_request(&request));
+        request.path = "/api/home/models".into();
+        assert!(timeline_request(&request));
+        request.path = "/api/home/models?refresh=1".into();
+        assert!(!timeline_request(&request));
+        request.path = "/api/home/models".into();
+        request.confirmed = None;
+        assert!(!timeline_request(&request));
+        request.confirmed = Some(true);
+        request.body = Some("{}".into());
+        assert!(!timeline_request(&request));
         request.method = "PATCH".into();
         request.path = "/api/home/draft".into();
         request.body = Some(
@@ -1639,11 +1652,20 @@ mod timeline_scope_tests {
             r#"{"value":"fixture","onDevice":true,"expectedRevision":0,"modelId":null}"#.into(),
         );
         assert!(timeline_request(&request));
+        for value in ["low", "medium", "high", "xhigh", "max"] {
+            request.body=Some(format!(r#"{{"value":"fixture","onDevice":true,"expectedRevision":0,"modelId":"auto","effort":"{value}"}}"#));
+            assert!(timeline_request(&request));
+        }
+        request.body=Some(r#"{"value":"fixture","onDevice":true,"expectedRevision":0,"modelId":null,"effort":null}"#.into());
+        assert!(timeline_request(&request));
         for bad in [
             r#"{"value":"fixture","onDevice":true,"expectedRevision":0,"modelId":5}"#,
             r#"{"value":"fixture","onDevice":true,"expectedRevision":0,"modelId":{"id":"auto"}}"#,
             r#"{"value":"fixture","onDevice":true,"expectedRevision":0,"modelId":""}"#,
             r#"{"value":"fixture","onDevice":true,"expectedRevision":0,"selection":{"modelId":"auto"}}"#,
+            r#"{"value":"fixture","onDevice":true,"expectedRevision":0,"effort":"ultra"}"#,
+            r#"{"value":"fixture","onDevice":true,"expectedRevision":0,"effort":1}"#,
+            r#"{"value":"fixture","onDevice":true,"expectedRevision":0,"effort":{}}"#,
         ] {
             request.body = Some(bad.into());
             assert!(!timeline_request(&request));
@@ -1660,6 +1682,10 @@ mod timeline_scope_tests {
                 .into(),
         );
         assert!(timeline_request(&request));
+        for invalid in ["null", "6", "\"ultra\"", "{}"]{
+            request.body=Some(format!(r#"{{"message":"fixture","onDevice":true,"attachmentIds":[],"expectedRevision":1,"effort":{invalid}}}"#));
+            assert!(!timeline_request(&request));
+        }
         request.body=Some(r#"{"message":"fixture","onDevice":true,"attachmentIds":[],"expectedRevision":1,"conversationId":"wrong"}"#.into());
         assert!(!timeline_request(&request));
         request.path = "/api/home/reset".into();

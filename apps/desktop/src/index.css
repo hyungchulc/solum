@@ -995,6 +995,7 @@ dialog.setup-dialog .setup-frame { height:100%; width:100%; }
 .timeline-conversation-compose { display:grid;gap:6px;flex:none; max-height:55%;overflow:auto;overscroll-behavior:none; padding:8px;border-top:1px solid var(--separator); }
 .timeline-conversation-compose textarea { width:100%; resize:vertical; min-height:44px;max-height:120px; }
 .timeline-conversation-compose .actions { display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:6px; }
+.timeline-conversation-compose .model-picker { width:auto;min-width:0;max-width:100%;flex:0 1 auto; }
 @media(max-width:760px) {
   .timeline-stage:has(.timeline-conversation) { grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr) minmax(0,1fr); }
 }

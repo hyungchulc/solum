@@ -10,20 +10,31 @@ const callbacks=vi.hoisted(()=>new Map<string,(event:{payload:number})=>void>())
 vi.mock('@tauri-apps/api/event',()=>({listen:vi.fn(async(name:string,handler:(event:{payload:number})=>void)=>{callbacks.set(name,handler);return()=>callbacks.delete(name)})}))
 type HomeSnapshot=Awaited<ReturnType<typeof api.homeConversation>>
 let home:HomeSnapshot
-const context=(workspaceKey:string)=>({workspaceKey,shortcut:'CommandOrControl+Shift+Space',language:'en' as const,homeLocalOnly:false,identity:{assistantName:'',assistantIcon:'solum' as const},appearance:DEFAULT_SOLUM_SETTINGS.appearance})
+const context=(workspaceKey:string)=>({workspaceKey,shortcut:'CommandOrControl+Shift+Space',language:'en' as const,homeLocalOnly:false,defaultModel:'auto',identity:{assistantName:'',assistantIcon:'solum' as const},appearance:DEFAULT_SOLUM_SETTINGS.appearance})
 beforeEach(()=>{
   HTMLDialogElement.prototype.showModal=function(){this.open=true}
   HTMLDialogElement.prototype.close=function(){this.open=false}
   window.matchMedia=vi.fn(()=>Object.assign(new EventTarget(),{matches:false})) as unknown as typeof window.matchMedia
   vi.spyOn(api,'timelineContext').mockResolvedValue(context('fixture'))
+  vi.spyOn(api,'homeModelChoices').mockResolvedValue({workspaceKey:'fixture',defaultModel:'auto',models:[
+    {id:'auto',name:'Auto',kind:'builtin',available:true,note:''},
+    {id:'fixture-model',name:'Fixture Model',kind:'cli',available:true,note:'',efforts:['low','high']},
+    {id:'claude',name:'Claude',kind:'cli',available:true,note:'',efforts:['low','medium']},
+    {id:'codex',name:'Codex',kind:'cli',available:true,note:'',efforts:['low','high']},
+    {id:'agy',name:'Gemini',kind:'cli',available:true,note:'',efforts:['low']},
+    {id:'grok',name:'Grok',kind:'cli',available:false,note:''},
+    {id:'solum-local',name:'Solum Local',kind:'builtin',available:true,note:''},
+    {id:'ollama/test',name:'Test (Ollama)',kind:'local',available:true,note:''},
+    {id:'ollama/cloud',name:'Cloud (Ollama)',kind:'api',available:true,note:''},
+  ]})
   vi.spyOn(api,'timeline').mockResolvedValue({frames:[],older:false,newer:false})
   vi.spyOn(nativeTimelineWindow,'close').mockResolvedValue()
   callbacks.clear()
   home={workspaceKey:'fixture',conversation:null,turns:[],queue:[],draft:{value:'',onDevice:false,attachmentIds:[],attachments:[],revision:0}}
   vi.spyOn(api,'homeConversation').mockImplementation(async()=>home)
-  vi.spyOn(api,'saveHomeDraft').mockImplementation(async(value,onDevice,attachmentIds,expectedRevision)=>{
+  vi.spyOn(api,'saveHomeDraft').mockImplementation(async(value,onDevice,attachmentIds,expectedRevision,selection)=>{
     if(expectedRevision!==home.draft.revision)throw new Error('stale')
-    home={...home,draft:{...home.draft,value,onDevice,attachmentIds,revision:expectedRevision+1}}
+    home={...home,draft:{...home.draft,value,onDevice,attachmentIds,...(selection&&Object.hasOwn(selection,'modelId')&&{modelId:selection.modelId}),...(selection&&Object.hasOwn(selection,'effort')&&{effort:selection.effort}),revision:expectedRevision+1}}
     return {draft:home.draft}
   })
   vi.spyOn(api,'askHome').mockResolvedValue({} as Awaited<ReturnType<typeof api.askHome>>)
@@ -97,6 +108,36 @@ describe('protected native timeline window',()=>{
     await waitFor(()=>expect(api.askHome).toHaveBeenCalledExactlyOnceWith({message:'invented question',modelId:'fixture-model',attachmentIds:[],onDevice:false,expectedRevision:1}))
     expect(nativeTimelineWindow.expandHome).not.toHaveBeenCalled()
   })
+  it('names historical models and changes the actual shared model and effort without sending',async()=>{
+    home={...home,turns:[
+      {message:'prior one',reply:'reply',modelUsed:'agy',onDevice:false,context:[],files:[],createdAt:'2030-01-01'},
+      {message:'prior two',reply:'reply',modelUsed:'codex',onDevice:false,context:[],files:[],createdAt:'2030-01-02'}
+    ],draft:{...home.draft,modelId:'claude',effort:'medium',value:'Shared unsent'}}
+    render(<NativeTimelineWindow/>)
+    const model=await screen.findByRole('combobox',{name:'Chat model'})
+    expect(screen.getByRole('log').textContent).toContain('Gemini')
+    expect(screen.getByRole('log').textContent).toContain('Codex')
+    expect((model as HTMLSelectElement).value).toBe('claude')
+    expect((screen.getByRole('option',{name:'Grok · Unavailable'}) as HTMLOptionElement).disabled).toBe(true)
+    fireEvent.change(model,{target:{value:'codex'}})
+    const effort=await screen.findByRole('combobox',{name:'Thinking'})
+    fireEvent.change(effort,{target:{value:'high'}})
+    await waitFor(()=>expect(home.draft).toMatchObject({value:'Shared unsent',modelId:'codex',effort:'high'}))
+    expect(api.askHome).not.toHaveBeenCalled()
+    expect(api.homeModelChoices).toHaveBeenCalledTimes(1)
+    fireEvent.click(screen.getByRole('button',{name:'Ask'}))
+    await waitFor(()=>expect(api.askHome).toHaveBeenCalledWith(expect.objectContaining({message:'Shared unsent',modelId:'codex',effort:'high'})))
+  })
+  it('never submits while model inventory is not available',async()=>{
+    vi.mocked(api.homeModelChoices).mockRejectedValue(new Error('fixture inventory unavailable'))
+    render(<NativeTimelineWindow/>)
+    const input=await screen.findByRole('textbox',{name:'Message Solum'})
+    await waitFor(()=>expect((input as HTMLTextAreaElement).disabled).toBe(false))
+    fireEvent.change(input,{target:{value:'Unsent'}})
+    await screen.findByText('fixture inventory unavailable')
+    expect((screen.getByRole('button',{name:'Ask'}) as HTMLButtonElement).disabled).toBe(true)
+    expect(api.askHome).not.toHaveBeenCalled()
+  })
   it('does not send when the accepted draft model changed after clicking Ask',async()=>{
     home={...home,draft:{...home.draft,modelId:'fixture-model'}}
     let finish!:(value:{draft:HomeSnapshot['draft']})=>void
@@ -122,6 +163,16 @@ describe('protected native timeline window',()=>{
     fireEvent.click(screen.getByRole('button',{name:'Ask'}))
     await waitFor(()=>expect(api.askHome).toHaveBeenCalledWith(expect.objectContaining({message:'newly shareable fixture',onDevice:false,modelId:'claude'})))
   })
+  it('shows and sends local-only Auto rather than a stale external shared selection',async()=>{
+    vi.mocked(api.timelineContext).mockResolvedValue({...context('fixture'),homeLocalOnly:true,defaultModel:'claude'})
+    home={...home,draft:{...home.draft,modelId:'claude',effort:'medium',value:'Privacy fixture'}}
+    render(<NativeTimelineWindow/>)
+    const model=await screen.findByRole('combobox',{name:'Chat model'})
+    expect((model as HTMLSelectElement).value).toBe('auto')
+    await waitFor(()=>expect((screen.getByRole('button',{name:'Ask'}) as HTMLButtonElement).disabled).toBe(false))
+    fireEvent.click(screen.getByRole('button',{name:'Ask'}))
+    await waitFor(()=>expect(api.askHome).toHaveBeenCalledWith(expect.objectContaining({message:'Privacy fixture',modelId:'auto',onDevice:true,effort:undefined})))
+  })
   it('inherits local-only workspace policy without a separate privacy switch',async()=>{
     vi.mocked(api.timelineContext).mockResolvedValue({...context('fixture'),homeLocalOnly:true})
     render(<NativeTimelineWindow/>)
@@ -129,6 +180,10 @@ describe('protected native timeline window',()=>{
     await waitFor(()=>expect((input as HTMLTextAreaElement).disabled).toBe(false))
     expect(screen.queryByRole('checkbox')).toBeNull()
     expect(screen.getByText('Only on this computer')).toBeTruthy()
+    const model=await screen.findByRole('combobox',{name:'Chat model'})
+    expect(model.textContent).not.toContain('Cloud (Ollama)')
+    expect(model.textContent).not.toContain('Claude')
+    expect(model.textContent).toContain('Test (Ollama)')
     fireEvent.change(input,{target:{value:'invented local question'}})
     fireEvent.click(screen.getByRole('button',{name:'Ask'}))
     await waitFor(()=>expect(api.askHome).toHaveBeenCalledWith(expect.objectContaining({message:'invented local question',onDevice:true})))

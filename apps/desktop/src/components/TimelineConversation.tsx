@@ -1,5 +1,9 @@
 import {useEffect,useRef,useState,type RefObject} from 'react'
 import {useApi} from '../workspace'
+import type {Bootstrap,Api} from '../api'
+import {isChoosing} from '../../../../packages/core/src/settings/settings'
+import {effortsFor,MODE_NAMES} from '../modelChoice'
+import {ModelPicker,EffortPicker} from './ModelPicker'
 import {pressed,timelineHomeKeys} from '../shortcuts'
 import {isImeEvent} from '../commandPalette'
 import {useCanonicalHome} from '../useCanonicalHome'
@@ -17,10 +21,39 @@ import {errorMessage} from './ui'
 /** Presentation only. Both Home and Timeline edit the same daemon-owned
  * revisioned draft and read the same conversation. No automatic submit,
  * local storage, conversation creation, or prompt handoff. */
-export function TimelineConversation({workspaceKey,onExpandHome,nativeOverlay,beforeClose,identity,policyLocalOnly=false}:{workspaceKey:string;onExpandHome:()=>void|Promise<void>;nativeOverlay:boolean;beforeClose:RefObject<(()=>Promise<boolean>)|undefined>;identity?:Identity;policyLocalOnly?:boolean}) {
+export function TimelineConversation({workspaceKey,onExpandHome,nativeOverlay,beforeClose,identity,policyLocalOnly=false,modelChoices,modelDefault}:{workspaceKey:string;onExpandHome:()=>void|Promise<void>;nativeOverlay:boolean;beforeClose:RefObject<(()=>Promise<boolean>)|undefined>;identity?:Identity;policyLocalOnly?:boolean;modelChoices?:Bootstrap["models"];modelDefault?:string}) {
   const api=useApi(),{t,locale}=useI18n(),canonical=useCanonicalHome(workspaceKey)
   const {snapshot,draft,ready,conflict,saving,error,editDraft,flush,refresh,retryLocal,useRemote}=canonical
   const localOnly=policyLocalOnly||draft.onDevice
+  const [inventory,setInventory]=useState<Awaited<ReturnType<Api['homeModelChoices']>>>()
+  const [modelError,setModelError]=useState('')
+  // The main window already has the inventory. The native Timeline obtains a
+  // narrow read-only catalog on its own slower schedule, never via bootstrap.
+  useEffect(()=>{
+    if(modelChoices!==undefined)return
+    const stop=new AbortController()
+    let timer:ReturnType<typeof setTimeout>|undefined
+    const read=async()=>{
+      try{
+        const next=await api.homeModelChoices(stop.signal)
+        if(stop.signal.aborted)return
+        if(next.workspaceKey!==workspaceKey){setInventory(undefined);return}
+        setInventory(next);setModelError('')
+      }catch(problem){if(!stop.signal.aborted){setInventory(undefined);setModelError(errorMessage(problem))}}
+      finally{if(!stop.signal.aborted)timer=setTimeout(()=>void read(),30_000)}
+    }
+    void read()
+    return()=>{stop.abort();clearTimeout(timer)}
+  },[api,workspaceKey,modelChoices===undefined])
+  const currentInventory=inventory?.workspaceKey===workspaceKey?inventory:undefined
+  const models=modelChoices??currentInventory?.models
+  const defaultModel=modelDefault??currentInventory?.defaultModel
+  const isLocal=(id:string)=>isChoosing(id)||id==='solum-local'||models?.some(item=>item.id===id&&item.kind==='local')===true
+  const requestedModel=draft.modelId??defaultModel
+  const model=requestedModel&&localOnly&&!isLocal(requestedModel)?'auto':requestedModel
+  const allowedModels=models?.filter(item=>!localOnly||isLocal(item.id))??[]
+  const available=!!model&&!!models?.some(item=>item.id===model&&item.available)&&(!localOnly||isLocal(model))
+  const friendly=(id:string)=>isChoosing(id)?t(MODE_NAMES[id]):models?.find(item=>item.id===id)?.name??({claude:'Claude',codex:'Codex',agy:'Gemini',grok:'Grok','cursor-agent':'Cursor',opencode:'OpenCode','solum-local':'Solum Local'} as Record<string,string>)[id]??(id.startsWith('ollama/')?id.slice(7)+' (Ollama)':id)
   const [pending,setPending]=useState(false),[sending,setSending]=useState(false),[failure,setFailure]=useState('')
   const operating=useRef(false),submitting=useRef(false),alive=useRef(true)
   useEffect(()=>{alive.current=true;return()=>{alive.current=false}},[])
@@ -65,13 +98,13 @@ export function TimelineConversation({workspaceKey,onExpandHome,nativeOverlay,be
     finally{if(alive.current){await refresh();setPending(false)}operating.current=false}
   }
   const send=async()=>{
-    if(submitting.current||!ready||conflict||(snapshot?.active&&snapshot.active.phase!=='interrupted')||snapshot?.queue.length||!draft.value.trim())return
-    const clicked={value:draft.value.trim(),modelId:draft.modelId,effort:draft.effort,attachmentIds:[...draft.attachmentIds],onDevice:localOnly}
+    if(submitting.current||!ready||!available||conflict||(snapshot?.active&&snapshot.active.phase!=='interrupted')||snapshot?.queue.length||!draft.value.trim())return
+    const clicked={value:draft.value.trim(),modelId:model!==requestedModel?model:draft.modelId,effort:model!==requestedModel?undefined:draft.effort,attachmentIds:[...draft.attachmentIds],onDevice:localOnly}
     submitting.current=true;setSending(true);setFailure('')
     try {
       // No per-window privacy switch. An already-private draft or the workspace
       // policy remains private; never lower privacy for this submission.
-      if(clicked.onDevice&&!draft.onDevice)editDraft({onDevice:true})
+      editDraft({value:clicked.value,modelId:clicked.modelId,effort:clicked.effort,onDevice:clicked.onDevice})
       const accepted=await flush()
       if(!accepted)return
       // A remote window may have edited the shared draft while our CAS was
@@ -93,12 +126,12 @@ export function TimelineConversation({workspaceKey,onExpandHome,nativeOverlay,be
       {!ready&&<p role="status">{t('Loading…')}</p>}
       {snapshot?.turns.map((turn,index)=><div key={turn.createdAt+':'+index} className="timeline-conversation-turn">
         <p className="message-user whitespace-pre-wrap">{turn.message}</p>
-        <article className="message-assistant"><p className="muted">{turn.modelUsed==='solum-local'?'Solum Local':turn.modelUsed}</p><Markdown text={turn.modelUsed==='solum-local'?saidFirst(turn.reply,LOCAL_TEXTS,locale):turn.reply}/>{turn.recordContext&&<RecordContextSources context={turn.recordContext}/>} {!!turn.tools?.length&&<><TaskReceiptList steps={turn.tools} onReviewHome={expand}/><ToolsUsed steps={turn.tools}/></>}</article>
+        <article className="message-assistant"><p className="muted">{friendly(turn.modelUsed)}</p><Markdown text={turn.modelUsed==='solum-local'?saidFirst(turn.reply,LOCAL_TEXTS,locale):turn.reply}/>{turn.recordContext&&<RecordContextSources context={turn.recordContext}/>} {!!turn.tools?.length&&<><TaskReceiptList steps={turn.tools} onReviewHome={expand}/><ToolsUsed steps={turn.tools}/></>}</article>
       </div>)}
       {snapshot?.queue.map(item=><p key={item.id} className="muted">{t('Waiting')}: {item.message}</p>)}
       {snapshot?.active&&<div><p className="message-user whitespace-pre-wrap">{snapshot.active.message}</p><p role="status">{t(snapshot.active.phase==='waiting'?'Waiting for your approval':snapshot.active.phase==='interrupted'?'Interrupted':snapshot.active.phase==='cancelling'?'Stopping…':'Running…')}</p>
         {!!snapshot.active.tools?.length&&<><TaskReceiptList steps={snapshot.active.tools.filter(step=>!step.taskProposal||!snapshot.turns.some(turn=>turn.tools?.some(previous=>previous.taskProposal?.runId===step.taskProposal?.runId)))} onReviewHome={expand}/><ToolsUsed steps={snapshot.active.tools}/></>}
-        {waiting&&<AllowCall call={waiting} model={snapshot.active.modelId??snapshot.conversation?.modelId??t('Home')} busy={pending} decide={decide}/>}
+        {waiting&&<AllowCall call={waiting} model={snapshot.active.modelId?friendly(snapshot.active.modelId):snapshot.conversation?.modelId?friendly(snapshot.conversation.modelId):t('Home')} busy={pending} decide={decide}/>}
         {!waiting&&snapshot.active.phase!=='interrupted'&&<button type="button" className="btn" disabled={pending||snapshot.active.phase==='cancelling'} onClick={()=>void action(()=>api.cancelHome(snapshot.active!.id))}>{t('Stop')}</button>}
       </div>}
     </div>
@@ -106,9 +139,14 @@ export function TimelineConversation({workspaceKey,onExpandHome,nativeOverlay,be
       {conflict&&<div role="alert"><p>{t('The draft changed in another window. Choose which version to keep.')}</p><button className="btn" type="button" disabled={saving} onClick={()=>void retryLocal()}>{t('Keep this draft')}</button><button className="btn" type="button" disabled={saving} onClick={()=>void useRemote()}>{t('Use shared draft')}</button></div>}
       {!!draft.attachmentIds.length&&<p className="muted">{t('Files: {count}',{count:draft.attachmentIds.length})} {draft.attachments.map(item=>item.name).join(' · ')}</p>}
       <textarea className="field" rows={3} maxLength={16000} aria-label={identity?.assistantName?t('Message {assistant}',{assistant:identity.assistantName}):t('Message Solum')} placeholder={identity?.assistantName?t('Ask {assistant} anything…',{assistant:identity.assistantName}):t('Ask Solum anything…')} disabled={!ready||pending||sending} value={draft.value} onChange={event=>editDraft({value:event.target.value,...(localOnly&&{onDevice:true})})}/>
-      <div className="actions"><span className="muted" title={t('Chat model')}>{t('Chat model')}: {draft.modelId==='auto'?t('Auto'):draft.modelId??t('Default model')}</span>{localOnly&&<span className="muted">{t('Only on this computer')}</span>}
-        <button type="submit" className="btn primary" disabled={!ready||pending||sending||conflict||!!(snapshot?.active&&snapshot.active.phase!=='interrupted')||!!snapshot?.queue.length||!draft.value.trim()}>{t('Ask')}</button>
+      <div className="actions">
+        {models&&defaultModel&&model?<><ModelPicker models={allowedModels} label={t('Chat model')} picked={model!==requestedModel?model:draft.modelId??''} defaultModel={localOnly&&!isLocal(defaultModel)?'auto':defaultModel} disabled={!ready||pending||sending||conflict} onChange={id=>editDraft(current=>({modelId:id||undefined,effort:current.effort&&effortsFor(allowedModels,id||(localOnly&&!isLocal(defaultModel)?'auto':defaultModel)).includes(current.effort)?current.effort:undefined,onDevice:current.onDevice||localOnly}))}/>
+        <EffortPicker models={allowedModels} modelId={model} picked={model!==requestedModel?'':draft.effort??''} disabled={!ready||pending||sending||conflict} onChange={effort=>editDraft({effort:effort||undefined})}/></>:<span className="muted" role="status">{t('Chat model')}: {model?friendly(model):t('Loading…')}</span>}
+        {localOnly&&<span className="muted">{t('Only on this computer')}</span>}
+        <button type="submit" className="btn primary" disabled={!ready||!available||pending||sending||conflict||!!(snapshot?.active&&snapshot.active.phase!=='interrupted')||!!snapshot?.queue.length||!draft.value.trim()}>{t('Ask')}</button>
       </div>
+      {models&&model&&!available&&<p className="muted" role="status">{t('Unavailable')}</p>}
+      {modelError&&<p role="alert">{modelError}</p>}
       {saving&&<span role="status" className="muted">{t('Saving…')}</span>}
       {(failure||error)&&<p role="alert">{failure||error}</p>}
     </form>
