@@ -1711,6 +1711,15 @@ describe("settings", () => {
 });
 
 describe("models", () => {
+  it("installs an AI only for the app itself, and only one from its own list", async () => {
+    expect((await call("POST", "/api/onboarding/install", { id: "claude" })).status).toBe(403);
+    expect((await call("POST", "/api/onboarding/install/stop")).status).toBe(403);
+    for (const id of ["grok", "toString", "https://example.com/install.sh"]) {
+      expect((await call("POST", "/api/onboarding/install", { id }, { "X-Solum-Request": "1" })).status).toBe(400);
+    }
+    expect(await ok("GET", "/api/onboarding/install")).toEqual({ install: null });
+  });
+
   it("lets only the model search the web that the user allowed", async () => {
     // The default is another one by now.
     const { status, data } = await call("POST", "/api/chat", { message: "Is it open?", web: "claude" });

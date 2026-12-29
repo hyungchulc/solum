@@ -236,6 +236,18 @@ export const NOTE_TEXTS = [
 
 /** Errors, and since they come with their keys too, the reasons in `why`. So none of them has to be recognized by its words. */
 export const ERROR_TEXTS = [
+  "Another AI is being installed. Wait until that is done, or stop it.",
+  "Solum cannot install this here. Use the page of its maker.",
+  "The installation stopped: {reason}",
+  "{product} took too long, so Solum stopped it. Try again.",
+  "There is not enough space on the disk for {product}.",
+  "The installer of {product} stopped: {reason}",
+  "The installer of {product} ended, but the program is not there. Try again.",
+  "{product} is installed, but nobody is signed in yet. Try again, and finish it in the browser.",
+  "{maker} could not be reached. Check the connection and try again.",
+  "{maker} did not send its installer ({reason}). Try again later, or use its page.",
+  "{product} does not have the signature of {maker}, so Solum does not start it.",
+  "{product} is installed, but does not start: {reason}",
   ...Object.values(GROK_COMPATIBILITY_NOTES),
   "Grok compatibility could not be verified. Solum did not send your request.",
   "This Grok CLI version does not advertise all required no-tools, no-memory and no-update controls. Solum did not send your request.",

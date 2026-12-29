@@ -10,6 +10,7 @@ import type { ExclusionRules } from '../../../../packages/core/src/types'
 import type { OnboardingConnections } from '../api'
 import { ExclusionEditor } from './SecurityView'
 import { Disclosure, Mark, memoryNames, StatusPill, errorMessage, useAction, type ViewProps } from './ui'
+import { ConnectAi } from './ConnectAi'
 import { AssistantIdentityFields, AssistantAvatar } from './AssistantIdentity'
 import { assistantIdentity, normalizeAssistantName } from '../../../../packages/core/src/settings/assistantIdentity'
 
@@ -92,6 +93,7 @@ export function OnboardingModal({data,refresh,defaultModel,close,firstRun=false,
   const pending = useRef<AbortController | undefined>(undefined)
   /** The person has picked one. Whatever the check finds after that changes nothing. */
   const picked = useRef(false)
+  const [installing,setInstalling] = useState(false)
   /** The AI to start with, once it is known who is signed in. Undefined when nobody is, or when the person has picked. */
   const suggested = useRef<Promise<string | undefined>>(Promise.resolve(undefined))
 
@@ -182,12 +184,18 @@ export function OnboardingModal({data,refresh,defaultModel,close,firstRun=false,
       <div className="setup-step-heading"><span className="muted">{t('{step} of {steps}',{step:step+1,steps:steps.length})}</span><h2 ref={heading} tabIndex={-1} aria-live="polite">{t(steps[step])}</h2></div>
     </header>
     <div ref={scroll} className="setup-scroll">
+    {/* Beside the steps, so that an installation goes on while another one is looked at. */}
+    {found&&<ConnectAi clis={found.clis} checked={found.signInChecked&&!detecting} shown={step===0} onBusy={setInstalling} ready={id=>{
+      // Whoever has just installed one wants that one.
+      picked.current=true
+      void look(true).then(()=>{if(alive.current)setModel(id)})
+    }}/>}
     {step===0 && <div className="space-y-4">
       <p className="muted">{t('Solum looks for official command-line tools on this computer. It asks each one whether it is signed in, and chooses that one for you. You can change it. It never reads a CLI token or signs in for you. A sign-in check does not prove that a model will answer.')}</p>
       <div className="setup-detection"><button type="button" className="btn" disabled={detecting} onClick={() => { suggested.current = look(true) }}>{t(detecting?'Looking…':'Check again')}</button>
         {detecting&&<span role="status" className="muted">{t('Looking…')}</span>}</div>
       {detectError&&<p role="alert">{detectError}</p>}
-      {found?.signInChecked&&!detecting&&!cards.some(card=>card.available&&card.id!=='solum-local'&&!isChoosing(card.id))&&<p role="status">{t('No AI on this computer is signed in yet. Sign in to one, then press “Check again”.')}</p>}
+      {found?.signInChecked&&!detecting&&!cards.some(card=>card.available&&card.id!=='solum-local'&&!isChoosing(card.id))&&<p role="status">{t('No AI on this computer is signed in yet. Connect one here, or sign in to one and press “Check again”.')}</p>}
       <fieldset className="setup-models"><legend>{t('Default model')}</legend>
         <p className="muted">{t('Choose a default language model. Solum Local is an offline fallback, not a language model.')}</p>
         <div className="setup-provider-grid">{shown.map(tile)}</div>
@@ -227,7 +235,7 @@ export function OnboardingModal({data,refresh,defaultModel,close,firstRun=false,
       <div className="setup-footer-actions">
         <button type="button" className="btn" disabled={step===0||!!busy} onClick={()=>{clear();setStep(step-1)}}><ArrowLeft/>{t('Back')}</button>
         {step<steps.length-1?<button type="button" className="btn primary" disabled={!!busy} onClick={()=>setStep(step+1)}>{t('Next')}<ArrowRight/></button>
-          :<button type="submit" form={formId} className="btn primary" disabled={identityName===undefined||!!busy}><Check/>{t(busy?'Saving…':'Finish setup')}</button>}
+          :<button type="submit" form={formId} className="btn primary" disabled={identityName===undefined||!!busy||installing}><Check/>{t(busy?'Saving…':'Finish setup')}</button>}
       </div>
     </footer>
   </SetupFrame>
