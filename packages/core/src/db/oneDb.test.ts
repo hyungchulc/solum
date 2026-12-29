@@ -556,7 +556,7 @@ it("does not let a timezone-less timestamp void a legacy protected exclusion", a
 it("rejects normalized impossible dates and honors a genuinely newer zoned leap-day choice", async () => {
   const { DatabaseSync } = await import("node:sqlite");
   const { getSettings, moveOldSettings } = await import("../settings/settings.js");
-  for (const [newTime, expected] of [["2027-02-30T00:00:00Z", ["Protected App"]], ["2028-02-29T02:00:00+01:00", []]] as const) {
+  for (const [newTime, expected] of [["2027-02-30T00:00:00Z", ["Protected App"]], ["2027-02-29T01:00:00Z", ["Protected App"]], ["2027-03-01T00:00:00+01:00", ["Protected App"]], ["2028-02-29T02:00:00+01:00", []]] as const) {
     const root = mkdtempSync(join(tmpdir(), "solum-legacy-exclusions-date-"));
     try {
       const raw = new DatabaseSync(join(root, "solum.db"));
