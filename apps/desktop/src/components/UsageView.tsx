@@ -147,7 +147,7 @@ export function UsageView({ data, refresh, openModelSettings, live, onQuotaStatu
     </header>
     <ProviderLimits limits={report?.limits??data.limits??[]} models={data.models} priority={data.settings.models.providerPriority} showBadges={showBadges} quota={data.settings.models.routingMode.includes("quota")&&report?.quota||[]} live={live}
       busy={quotaBusy} refresh={()=>void checkQuotas()} error={quotaError}/>
-    <div className="usage-panel-heading"><h3>{t('History')}</h3><button className="btn" disabled={busy} onClick={() => { void load(); void refresh() }}><RefreshCw className={busy ? 'animate-spin' : ''}/>{t('Refresh')}</button></div>
+    <div className="usage-panel-heading"><h3>{t('Usage history')}</h3><button className="btn" disabled={busy} onClick={() => { void load(); void refresh() }}><RefreshCw className={busy ? 'animate-spin' : ''}/>{t('Refresh')}</button></div>
     {error && <p role="alert">{t('Couldn’t load usage.')} {error}</p>}
     {!report && !error && <p role="status">{t('Loading usage…')}</p>}
     {report && <>

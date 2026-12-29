@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import axe from 'axe-core'
 import { api, type Bootstrap, type MemoryAdapterStatus, type MemoryPage, type MemoryPageList } from './api'
 import { MemoryPages, memoryDrafts } from './components/MemoryPages'
 import { MemoryView } from './components/MemoryView'
@@ -430,5 +431,73 @@ describe('memory navigation', () => {
     expect(screen.queryByRole('heading', {name:'여행 계획',level:3})).toBeNull()
     rerender(<MemoryView data={data} refresh={refresh} page={{path:trip,instance:active.instance}}/>)
     await screen.findByRole('heading', { name: '여행 계획', level: 3 })
+  })
+})
+
+describe('active memory structure',()=>{
+  const wiki:MemoryAdapterStatus={kind:'llm-wiki',rootDir:'/wiki',fileCount:1,pendingProposals:0,currentRevision:'w',instance:'wiki-1'}
+  const custom:MemoryAdapterStatus={kind:'custom:fixture',name:'Custom fixture',rootDir:'/custom',fileCount:0,pendingProposals:0,currentRevision:'c',instance:'custom-1'}
+  const dataOf=(active:Bootstrap['activeMemorySystem'])=>({workspaceDir:'/synthetic',settings:structuredClone(DEFAULT_SOLUM_SETTINGS),activeMemorySystem:active,memoryProposals:[],memoryStatuses:[memory(),wiki,custom]}) as unknown as Bootstrap
+  it('renders only the active Forest and makes actual layer and folder branches interactive',async()=>{
+    const nested='03-mtm/Projects/Research/example.md'
+    stored[nested]=page(nested,'Synthetic branch page','# Synthetic branch page')
+    list.pages.push({path:nested,title:'Synthetic branch page',layer:'mtm',updatedAt:''})
+    const setup=vi.fn(),forestRead=vi.spyOn(api,'forest')
+    render(<MemoryView data={dataOf('memory-forest')} refresh={refresh} openSettings={setup}/>)
+    const hierarchy=await screen.findByRole('region',{name:'Forest layer hierarchy'})
+    expect(within(hierarchy).getByRole('button',{name:'XLTM: 0 pages'})).toBeTruthy()
+    expect(within(hierarchy).getByRole('button',{name:'MTM: 2 pages'})).toBeTruthy()
+    expect(screen.queryByText('LLM Wiki')).toBeNull();expect(screen.queryByText('Custom fixture')).toBeNull();expect(screen.queryByText('Agent Memory Forest')).toBeNull()
+    expect(forestRead).not.toHaveBeenCalled()
+    fireEvent.click(within(hierarchy).getByRole('button',{name:'MTM: 2 pages'}))
+    expect(within(browser()).getByText('Projects')).toBeTruthy();expect(within(browser()).getByText('Research')).toBeTruthy()
+    expect(within(browser()).queryByRole('button',{name:'Today notes'})).toBeNull()
+    expect(within(browser()).queryByText('Recent daily notes')).toBeNull()
+    await pick('Synthetic branch page');await screen.findByRole('heading',{name:'Synthetic branch page',level:3})
+    fireEvent.click(within(hierarchy).getByRole('button',{name:'All layers'}))
+    await pick('여행 계획');await screen.findByRole('heading',{name:'여행 계획',level:3})
+    const connections=screen.getByRole('region',{name:'Page connections'})
+    expect(within(connections).getByText('Unresolved links: 1')).toBeTruthy()
+    expect(within(connections).getByRole('button',{name:'Open backlink page Today notes'})).toBeTruthy()
+    fireEvent.click(within(connections).getByRole('button',{name:'Open linked page Today notes'}))
+    await screen.findByRole('heading',{name:'Today notes',level:3})
+    expect(vi.mocked(api.memoryPage).mock.calls.every(([instance])=>instance==='one')).toBe(true)
+    fireEvent.click(screen.getByRole('button',{name:'Memory settings'}));expect(setup).toHaveBeenCalledOnce()
+  })
+  it('bounds actual backlink nodes, deduplicates paths and exposes accessible named graph controls',async()=>{
+    const original=stored[trip]!.backlinks[0]!
+    const extra=Array.from({length:7},(_,i)=>({path:`02-ltm/fixture-${i}.md`,title:`Fixture source ${i}`,layer:'ltm' as const,line:1,excerpt:'Synthetic link'}))
+    stored[trip]!.backlinks=[original,{...original,line:8},...extra];stored[trip]!.backlinkCount=9
+    const view=await openTrip()
+    const graph=screen.getByRole('region',{name:'Page connections'})
+    expect(within(graph).getAllByRole('button',{name:/^Open backlink page/})).toHaveLength(6)
+    expect(within(graph).getAllByRole('button',{name:'Open backlink page Today notes'})).toHaveLength(1)
+    expect(within(graph).getByRole('button',{name:'Open linked page Today notes'})).toBeTruthy()
+    expect(within(screen.getByRole('complementary',{name:'Backlinks'})).getAllByRole('button')).toHaveLength(9)
+    const originalCanvas=HTMLCanvasElement.prototype.getContext;HTMLCanvasElement.prototype.getContext=(()=>null) as never
+    try{const result=await axe.run(view.container,{runOnly:{type:'tag',values:['wcag2a','wcag2aa','wcag21a','wcag21aa','wcag22aa']},rules:{'color-contrast':{enabled:false}}});expect(result.violations.map(item=>item.id)).toEqual([])}
+    finally{HTMLCanvasElement.prototype.getContext=originalCanvas}
+  })
+  it('switching to Wiki or a custom system shows only its own reported folders, no Forest layer map',async()=>{
+    vi.mocked(api.memoryPages).mockImplementation(async instance=>instance===wiki.instance?{instance,readOnly:false,listed:true,pages:[{path:'topics/Research/Only wiki.md',title:'Only wiki page',layer:'wiki',updatedAt:''}],dailyNotes:[],dailyFolder:'topics'}:instance===custom.instance?{instance,readOnly:true,listed:false,pages:[],dailyNotes:[],dailyFolder:''}:{...structuredClone(list),instance})
+    const view=render(<MemoryView data={dataOf('memory-forest')} refresh={refresh}/>)
+    await screen.findByRole('region',{name:'Forest layer hierarchy'})
+    view.rerender(<MemoryView data={dataOf('llm-wiki')} refresh={refresh}/>)
+    const folders=await screen.findByRole('group',{name:'Pages by folder'});expect(await within(folders).findByRole('button',{name:'Only wiki page'})).toBeTruthy()
+    expect(screen.queryByRole('region',{name:'Forest layer hierarchy'})).toBeNull();expect(screen.queryByText('Memory Forest')).toBeNull()
+    expect(within(folders).getByText('Research')).toBeTruthy();expect(within(folders).queryByRole('button',{name:'여행 계획'})).toBeNull()
+    view.rerender(<MemoryView data={dataOf('custom:fixture')} refresh={refresh}/>)
+    await screen.findByText('This memory does not list its pages. Open a page from search.')
+    expect(screen.queryByText('Only wiki page')).toBeNull();expect(screen.queryByText('LLM Wiki')).toBeNull();expect(screen.queryByRole('region',{name:'Forest layer hierarchy'})).toBeNull()
+    expect(vi.mocked(api.memoryPages).mock.calls.map(([instance])=>instance)).toEqual(['one','wiki-1','custom-1'])
+  })
+  it('shows authors only from the real dated-entry receipt and opens that page',async()=>{
+    const data=dataOf('memory-forest'),now=new Date().toISOString()
+    vi.spyOn(api,'recentMemory').mockResolvedValue({system:'memory-forest',instance:'one',revision:'r1',readAt:now,changed:false,incomplete:false,truncated:false,authors:['fixture-agent'],entries:[{date:today,title:'Reported entry',path:trip,layer:'mtm',excerpt:'Synthetic dated receipt',authors:['fixture-agent']}]})
+    render(<MemoryView data={data} refresh={refresh}/>)
+    const disclosure=screen.getByText(/Timeline of the last/).closest('details')!;disclosure.open=true;fireEvent(disclosure,new Event('toggle'))
+    await screen.findByRole('button',{name:'Reported entry'});expect(screen.getAllByText('fixture-agent').length).toBeGreaterThan(0)
+    fireEvent.click(screen.getByRole('button',{name:'Reported entry'}));await screen.findByRole('heading',{name:'여행 계획',level:3})
+    expect(vi.mocked(api.memoryPage)).toHaveBeenCalledWith('one',trip)
   })
 })

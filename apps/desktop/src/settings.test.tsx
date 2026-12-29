@@ -347,6 +347,21 @@ describe('Settings window integration',()=>{
     fireEvent.click(skip);await saved()
     await waitFor(()=>expect(stored.privacy).toEqual({...DEFAULT_SOLUM_SETTINGS.privacy,scrubCaptures:false,skipSecureFields:false}))
   })
+  it('keeps engine registration and switching in Memory settings without running a plugin or external Forest',async()=>{
+    const add=vi.spyOn(api,'addMemoryPlugin'),forest=vi.spyOn(api,'forest')
+    modal('memory')
+    expect(screen.getByRole('combobox',{name:'Active memory system'})).toBeTruthy()
+    const disclosure=screen.getByText('Memory folders, plugins and migration').closest('details')!
+    disclosure.open=true;fireEvent(disclosure,new Event('toggle'))
+    expect(within(disclosure).getByRole('heading',{name:'LLM Wiki'})).toBeTruthy()
+    expect(within(disclosure).getByRole('heading',{name:'Add another memory'})).toBeTruthy()
+    expect(add).not.toHaveBeenCalled();expect(forest).not.toHaveBeenCalled()
+    const folder=within(disclosure).getByRole('textbox',{name:'Plugin folder'})
+    fireEvent.change(folder,{target:{value:'/synthetic/plugin'}})
+    fireEvent.click(within(disclosure).getByRole('button',{name:'Add',exact:true}))
+    expect(within(disclosure).getByRole('group',{name:'Run this plugin?'})).toBeTruthy();expect(add).not.toHaveBeenCalled()
+    fireEvent.click(within(disclosure).getByRole('button',{name:'Cancel'}));expect(add).not.toHaveBeenCalled()
+  })
   it('saves memory, connections, scheduler, usage, and advanced controls',async()=>{
     modal('memory');select('Active memory system','custom:notes');await saved();select('Search method','keyword');await saved()
     tab('Connections');fireEvent.click(screen.getByRole('switch',{name:'Reprise capture enabled'}));await saved()

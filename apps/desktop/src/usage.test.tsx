@@ -118,6 +118,7 @@ describe('Usage dashboard',()=>{
     view();await screen.findByText('최근 30일 토큰 수')
     for(const label of ['보고된 비용','모델별 사용량','최근 요청','한도 도달','실측']) expect(screen.getByText(label)).toBeTruthy()
     expect(screen.queryByText('Reported spend')).toBeNull()
+    expect(screen.getByRole('heading',{name:'사용 기록'})).toBeTruthy();expect(screen.queryByRole('heading',{name:'변경 내역'})).toBeNull()
   })
 
   it('gives every day a point, by the days of this computer',()=>{

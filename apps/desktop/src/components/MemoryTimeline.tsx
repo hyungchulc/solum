@@ -22,7 +22,7 @@ function useToday(): string {
  * What the pages of the memory date, newest day first. It goes through every page, so it is read when it is opened, when the
  * memory, its connection, its revision, the days or the date are others, and when the user asks. Never by a clock alone.
  */
-export function MemoryTimeline({memory,days,refresh}:{memory:MemoryAdapterStatus;days:number;refresh:()=>Promise<void>}) {
+export function MemoryTimeline({memory,days,refresh,openPage}:{memory:MemoryAdapterStatus;days:number;refresh:()=>Promise<void>;openPage?:(path:string)=>void}) {
   const api = useApi()
   const {t,locale} = useI18n()
   const {kind,instance='',currentRevision} = memory
@@ -68,7 +68,7 @@ export function MemoryTimeline({memory,days,refresh}:{memory:MemoryAdapterStatus
       {[...new Set(entries.map(({date})=>date))].map(date=><section key={date} className="space-y-2">
         <h3>{longDate(date,locale)}</h3>
         <ul className="divide-y">{entries.filter(entry=>entry.date===date).map((entry,index)=><li key={index} className="py-2 space-y-1">
-          <div className="flex items-center gap-2 flex-wrap"><strong>{entry.title}</strong><span className="chip">{t(layers[entry.layer])}</span><span className="chip">{authorNames(entry.authors,t)}</span><span className="muted break-all">{entry.path}</span></div>
+          <div className="flex items-center gap-2 flex-wrap">{openPage?<button type="button" className="memory-timeline-page" title={entry.path} onClick={()=>openPage(entry.path)}>{entry.title}</button>:<strong>{entry.title}</strong>}<span className="chip">{t(layers[entry.layer])}</span><span className="chip">{authorNames(entry.authors,t)}</span><span className="muted break-all">{entry.path}</span></div>
           <p className="line-clamp-3 break-words">{entry.excerpt}</p>
         </li>)}</ul>
       </section>)}
