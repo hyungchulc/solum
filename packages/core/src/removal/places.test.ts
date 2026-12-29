@@ -144,6 +144,17 @@ describe("the places of Solum", () => {
     expect(list.places[0]!.items).not.toContainEqual({ path: workspace, folder: true });
   });
 
+  it("list the files of other programs that an extension was added to, as the user's", async () => {
+    db.sqlite.exec("CREATE TABLE extension_places (extension_id TEXT NOT NULL, target TEXT NOT NULL, file TEXT NOT NULL, real TEXT, written TEXT NOT NULL, state TEXT NOT NULL, problem TEXT)");
+    const claude = join(home, ".claude.json"), codex = join(home, ".codex", "config.toml");
+    put(claude);
+    const add = db.sqlite.prepare("INSERT INTO extension_places VALUES ('e1', ?, ?, NULL, 'x', 'written', NULL)");
+    add.run("claude", claude); add.run("codex", codex); add.run("solum", join(workspace, "solum.db"));
+    const list = await look(), found = list.places.filter(({ kind }) => kind === "extension_file");
+    expect(found.map(({ path, owner, items, there }) => [path, owner, items, there])).toEqual([[claude, "yours", [], true], [codex, "yours", [], false]]);
+    for (const item of found) expect(() => planRemoval(list, list.digest, [item.id])).toThrow("not Solum's");
+  });
+
   it("only show temporary folders with a name of Solum, because nothing says who made them", async () => {
     const tmp = join(base, "tmp"), made = (name: string, ...files: string[]) => { for (const file of files) put(join(tmp, name, file)); chmodSync(join(tmp, name), 0o700); };
     // One of a run that was cut off, and one of the user's that looks just like it.
@@ -370,10 +381,16 @@ describe("what this list goes by", () => {
     const writes = /import \{[^}]*\b(?:writeFile|writeFileSync|appendFile|appendFileSync|copyFile|copyFileSync|cp|cpSync|createWriteStream|rename|renameSync|mkdir|mkdirSync|mkdtemp|mkdtempSync|symlink|symlinkSync|link|open|openSync)\b[^}]*\} from "node:fs(?:\/promises)?"/;
     expect(sources.filter((path) => writes.test(read(path)))).toEqual([
       // In the workspace, in folders that the user names, in connected memories, or in a temporary folder with a name of Solum.
-      "packages/core/src/backup/backup.ts", "packages/core/src/backup/restore.ts", "packages/core/src/benchmarks/answerAdapter.ts", "packages/core/src/benchmarks/retrievalBenchmark.ts", "packages/core/src/db/oneDb.ts", "packages/core/src/meetings/recordings.ts",
+      "packages/core/src/backup/backup.ts", "packages/core/src/backup/restore.ts", "packages/core/src/benchmarks/answerAdapter.ts", "packages/core/src/benchmarks/retrievalBenchmark.ts", "packages/core/src/db/oneDb.ts",
+      // Writes the copies in the workspace, and a CLI's own settings file, only after a preview the user saw.
+      "packages/core/src/extensions/configFile.ts", "packages/core/src/meetings/recordings.ts",
       "packages/core/src/memory/checkPlugin.ts", "packages/core/src/memory/forestAgent.ts", "packages/core/src/memory/memoryForest.ts", "packages/core/src/memory/memoryHub.ts", "packages/core/src/models/providers.ts",
+      // Writes the recovery log and safe mode file in the workspace.
+      "packages/core/src/recovery/recovery.ts",
       "packages/core/src/reprise/repriseFiles.ts", "packages/core/src/reprise/repriseMigration.ts", "packages/core/src/reprise/repriseVault.ts", "packages/core/src/reprise/staging.ts", "packages/core/src/scheduler/jobLock.ts",
-      "packages/core/src/scheduler/scheduler.ts", "packages/core/src/security/credentials.ts", "packages/core/src/security/keychain.ts", "packages/core/src/transfer/exportAll.ts", "packages/core/src/transfer/exportNotes.ts", "packages/core/src/transfer/exportOutput.ts",
+      "packages/core/src/scheduler/scheduler.ts", "packages/core/src/security/credentials.ts", "packages/core/src/security/keychain.ts",
+      // Writes the keyring index in the workspace; the secrets themselves stay in the system keyring.
+      "packages/core/src/security/secretService.ts", "packages/core/src/transfer/exportAll.ts", "packages/core/src/transfer/exportNotes.ts", "packages/core/src/transfer/exportOutput.ts",
       "packages/daemon/src/app.ts", "packages/daemon/src/daemonOwnership.ts",
     ]);
     // Every temporary folder has a name that `findPlaces` looks for.
@@ -382,10 +399,13 @@ describe("what this list goes by", () => {
     expect(sources.filter((path) => /import (?:\* as )?\w+ from "(?:node:)?fs|import\("(?:node:)?fs/.test(read(path)))).toEqual([]);
     expect(sources.filter((path) => /homedir\b/.test(read(path)))).toEqual(["packages/core/src/adapters/mcpSession.ts", "packages/core/src/removal/places.ts", "packages/daemon/src/app.ts", "packages/daemon/src/doctor.ts", "packages/daemon/src/server.ts"]);
     expect(sources.filter((path) => /\bspawn\w*\(|\bexec(?:File)?(?:Sync)?\(["'`a-z]/.test(read(path)) && /node:child_process/.test(read(path)))).toEqual([
-      "packages/core/src/adapters/mcpSession.ts", "packages/core/src/benchmarks/answerAdapter.ts", "packages/core/src/memory/agentForest.ts", "packages/core/src/memory/forestAgent.ts", "packages/core/src/models/providers.ts", "packages/core/src/security/keychain.ts",
+      "packages/core/src/adapters/mcpSession.ts", "packages/core/src/adapters/tunnels.ts", "packages/core/src/benchmarks/answerAdapter.ts", "packages/core/src/extensions/clis.ts", "packages/core/src/memory/agentForest.ts", "packages/core/src/memory/forestAgent.ts", "packages/core/src/models/providers.ts", "packages/core/src/security/keychain.ts", "packages/core/src/security/secretService.ts",
     ]);
     // The keychain has its own line in the list.
-    expect(sources.filter((path) => /\.claude\.json|claude_desktop_config|\.codex\b|\.mcp\.json|\bmcp add\b|LaunchAgents|crontab|keytar|add-generic-password/.test(read(path)))).toEqual(["packages/core/src/security/keychain.ts"]);
+    // clis.ts names the CLIs' own settings files for extensions; privacySummary.ts only has a text key called provider.codex.
+    expect(sources.filter((path) => /\.claude\.json|claude_desktop_config|\.codex\b|\.mcp\.json|\bmcp add\b|LaunchAgents|crontab|keytar|add-generic-password/.test(read(path)))).toEqual([
+      "packages/core/src/extensions/clis.ts", "packages/core/src/privacy/privacySummary.ts", "packages/core/src/security/keychain.ts",
+    ]);
   });
 
   it("holds for the shell of the app", () => {

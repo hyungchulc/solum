@@ -3,7 +3,8 @@ import { access, constants, mkdtemp, rm, stat, writeFile } from "node:fs/promise
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import type { ModelProviderInfo } from "../types.js";
-import { reasonOf, told } from "../texts.js";
+import { inEnglish, reasonOf, told, withText } from "../texts.js";
+import { afterAnswer, claudeLimits, codexLimits, hitLimit, limitText, type LimitReading } from "./limits.js";
 import type { SentPlace } from "./sentLog.js";
 
 export interface ModelRequest {
@@ -22,12 +23,16 @@ export interface ModelAnswer {
   usage?: { inputTokens: number; cachedInputTokens: number; outputTokens: number; costUsd?: number };
   /** What it has searched the web for. */
   searched?: string[];
+  /** What the program said about its limits on the way. */
+  limits?: LimitReading[];
 }
 
 /** A model that could not answer. The message is written for the user. */
 export class ModelError extends Error {
   /** It is certain that nobody got the request: the program never started, or nobody took the connection. */
   unsent?: true;
+  /** What the program said about its limits before it gave up. */
+  limits?: LimitReading[];
 
   constructor(message: string, readonly kind: "failed" | "limit" | "timeout" | "stopped" = "failed") {
     super(message);
@@ -55,6 +60,8 @@ interface CliProvider {
   web: { args(args: string[]): string[]; words(event: Json): (string | typeof OTHER_TOOL)[] };
   /** Throws a ModelError when the output reports a failure. Returns null when it holds no answer. */
   parse(stdout: string): ModelAnswer | null;
+  /** What the output says about limits. A form that is not known gives nothing. `began` is when the command was started. */
+  limits(events: Json[], began: Date, now: Date): LimitReading[];
 }
 
 const SYSTEM_FILE = "instructions.txt";
@@ -82,7 +89,8 @@ const CLI_PROVIDERS: Record<string, CliProvider> = {
     name: "Claude",
     systemFile: true,
     args: [
-      "-p", "--output-format", "json", "--system-prompt-file", SYSTEM_FILE,
+      // Only this output has the events about limits. It needs --verbose.
+      "-p", "--output-format", "stream-json", "--verbose", "--system-prompt-file", SYSTEM_FILE,
       "--tools", "", "--strict-mcp-config", "--setting-sources", "", "--disable-slash-commands",
       "--permission-mode", "dontAsk", "--no-session-persistence",
     ],
@@ -91,8 +99,7 @@ const CLI_PROVIDERS: Record<string, CliProvider> = {
     input: ({ prompt }) => prompt,
     web: {
       args: (args) => [
-        ...args.map((arg, index) => (args[index - 1] === "--tools" ? "WebSearch" : args[index - 1] === "--output-format" ? "stream-json" : arg)),
-        "--verbose", "--allowedTools", "WebSearch",
+        ...args.map((arg, index) => (args[index - 1] === "--tools" ? "WebSearch" : arg)), "--allowedTools", "WebSearch",
       ],
       words: ({ message }) => (!Array.isArray(message?.content) ? [] : message.content.flatMap((part: Json) =>
         ["text", "thinking", "redacted_thinking", "tool_result"].includes(part?.type) ? []
@@ -118,6 +125,7 @@ const CLI_PROVIDERS: Record<string, CliProvider> = {
         }),
       };
     },
+    limits: (events, _began, now) => claudeLimits(events, now),
   },
   codex: {
     name: "Codex",
@@ -158,13 +166,14 @@ const CLI_PROVIDERS: Record<string, CliProvider> = {
       if (failed) throw new ModelError(String(failed));
       return null;
     },
+    limits: codexLimits,
   },
 };
 
 /** Commands Solum can find but not run yet. */
 const UNSUPPORTED = { grok: "Grok", agy: "Gemini", "cursor-agent": "Cursor" };
 
-async function findExecutable(command: string): Promise<string | undefined> {
+export async function findExecutable(command: string): Promise<string | undefined> {
   const extensions = process.platform === "win32"
     ? (process.env.PATHEXT ?? ".EXE;.CMD;.BAT").split(";") : [""];
   for (const dir of (process.env.PATH ?? "").split(delimiter).filter(Boolean)) {
@@ -192,35 +201,52 @@ async function runCli(id: string, provider: CliProvider, request: ModelRequest, 
   const path = await findExecutable(id);
   if (!path) throw told(ModelError, "The {command} command was not found on PATH.", { command: id });
   const cwd = await mkdtemp(join(tmpdir(), "solum-model-"));
+  let limits: LimitReading[] | undefined, began = new Date(), stdout = "";
   try {
     if (provider.systemFile) await writeFile(join(cwd, SYSTEM_FILE), request.system);
     check();
-    const { code, stdout, stderr } = await new Promise<{ code: number | null; stdout: string; stderr: string }>((resolve, reject) => {
+    began = new Date();
+    const { code, stderr } = await new Promise<{ code: number | null; stderr: string }>((resolve, reject) => {
       // After "exec" or "-p", because the last argument of Codex stands for its input.
       const base = request.web ? provider.web.args(provider.args) : provider.args;
       const args = request.effort ? base.toSpliced(1, 0, ...provider.effort(request.effort)) : base;
       const child = spawn(path, args, {
         cwd, signal, stdio: "pipe", windowsHide: true, env: { ...provider.env, ...process.env },
       });
-      let stdout = "";
       let stderr = "";
       child.stdout.setEncoding("utf8").on("data", (chunk: string) => { stdout += chunk; });
       child.stderr.setEncoding("utf8").on("data", (chunk: string) => { stderr = (stderr + chunk).slice(-2000); });
       child.on("error", (error) => reject(child.pid === undefined ? Object.assign(error, { unsent: true }) : error));
-      child.on("close", (code) => resolve({ code, stdout, stderr }));
+      child.on("close", (code) => resolve({ code, stderr }));
       // A command that exits before reading its input closes the pipe. Its exit code says why.
       child.stdin.on("error", () => {});
       child.stdin.end(provider.input(request));
     });
-    const answer = provider.parse(stdout);
-    if (code === 0 && answer?.text.trim()) {
-      if (!request.web) return answer;
-      const used = eventsOf(stdout).flatMap(provider.web.words);
-      if (used.includes(OTHER_TOOL)) throw told(ModelError, "It used something else than a search of the web, so its answer was thrown away.");
-      return { ...answer, searched: [...new Set(used.filter((words) => typeof words === "string" && words.trim() !== "") as string[])] };
+    const events = eventsOf(stdout);
+    limits = provider.limits(events, began, new Date());
+    const hit = hitLimit(limits);
+    let answer: ModelAnswer | null = null;
+    try {
+      answer = provider.parse(stdout);
+    } catch (error) {
+      // What it reported about its limit counts, whatever its error says. Words that are about a limit too can say more, so they stay.
+      if (!hit || LIMIT_REPORT.test((error as Error).message)) throw error;
     }
+    if (code === 0 && answer?.text.trim()) {
+      const left = afterAnswer(limits), said = left.length ? { limits: left } : {};
+      if (!request.web) return { ...answer, ...said };
+      const used = events.flatMap(provider.web.words);
+      if (used.includes(OTHER_TOOL)) throw told(ModelError, "It used something else than a search of the web, so its answer was thrown away.");
+      return { ...answer, ...said, searched: [...new Set(used.filter((words) => typeof words === "string" && words.trim() !== "") as string[])] };
+    }
+    if (hit) throw withText(new ModelError(inEnglish(limitText(hit)), "limit"), limitText(hit));
     if (stderr.trim()) throw new ModelError(stderr.trim());
     throw code === 0 ? told(ModelError, "It returned no answer.") : told(ModelError, "It stopped with exit code {code}.", { code: String(code) });
+  } catch (error) {
+    // One that was stopped can have reported a limit before. That it was stopped stays the reason.
+    limits ??= provider.limits(eventsOf(stdout), began, new Date());
+    if (error instanceof Error && limits.length) (error as ModelError).limits = limits;
+    throw error;
   } finally {
     await rm(cwd, { recursive: true, force: true });
   }
@@ -296,10 +322,15 @@ export async function askModel(
   } catch (error) {
     // Not the fault of the model.
     if (refused) throw refused.error;
-    if (timeout.aborted) throw told(ModelError, "{name} did not answer within {seconds} seconds.", { name, seconds: Math.round(timeoutMs / 1000) }, "timeout");
-    if (signal?.aborted) throw told(ModelError, "{name} was stopped.", { name }, "stopped");
+    const { limits } = error as ModelError;
+    if (timeout.aborted) throw Object.assign(told(ModelError, "{name} did not answer within {seconds} seconds.", { name, seconds: Math.round(timeoutMs / 1000) }, "timeout"), limits && { limits });
+    if (signal?.aborted) throw Object.assign(told(ModelError, "{name} was stopped.", { name }, "stopped"), limits && { limits });
     if (error instanceof ModelError) {
-      throw told(ModelError, "{name}: {reason}", { name, reason: reasonOf(error) }, LIMIT_REPORT.test(error.message) ? "limit" : "failed");
+      const isLimit = error.kind === "limit" || LIMIT_REPORT.test(error.message), hit = isLimit ? hitLimit(limits) : undefined;
+      // With a time that is known, in the words of Solum. Those of the program can hold offers to buy more.
+      const failure = told(ModelError, "{name}: {reason}", { name, reason: hit?.resetsAt ? limitText(hit) : reasonOf(error) }, isLimit ? "limit" : "failed");
+      failure.limits = limits;
+      throw failure;
     }
     const failure = cli ? told(ModelError, "{name} could not start: {reason}", { name, reason: (error as Error).message }) : told(ModelError, "Ollama is not running. Open it and try again.");
     if (wasUnsent(error)) failure.unsent = true;

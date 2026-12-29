@@ -16,7 +16,7 @@ export const DEFAULT_SOLUM_SETTINGS: SolumSettings = {
     answerShortcut: "CommandOrControl+Shift+A", answerPauseMs: 2500, language: "system", noticePopups: true, showTips: true,
   },
   appearance: {
-    theme: "system", accent: "blue", density: "comfortable", sidebarDefaultOpen: true, inspectorDefaultOpen: true, reducedMotion: false, highContrast: false, textSize: "default",
+    theme: "system", accent: "blue", density: "comfortable", sidebarDefaultOpen: true, inspectorDefaultOpen: true, reducedMotion: "system", highContrast: false, textSize: "default",
     captionSize: 28, captionColor: "white", captionBackdrop: 75, captionLines: 2, captionX: 50, captionY: 90, captionSpoken: "", captionTarget: "",
   },
   models: {
@@ -24,7 +24,7 @@ export const DEFAULT_SOLUM_SETTINGS: SolumSettings = {
     routingMode: "manual", defaultProvider: "solum-local", openaiAuthMode: "codex-cli", reasoningEffort: "auto",
     providerPriority: ["codex", "claude", "grok", "agy", "cursor-agent", "ollama"],
     taskOverrides: { chat: "", coding: "", analysis: "", quick_lookup: "", local_private: "" },
-    monthlyBudgetUsd: 0, autoFallbackOnRateLimit: true, tokenLimits: {},
+    monthlyBudgetUsd: 0, autoFallbackOnRateLimit: true, tokenLimits: {}, limitWarnings: true, limitWarningPct: 80,
   },
   memory: {
     activeSystem: "memory-forest", autoIndexCaptures: true, defaultSearchLimit: 20, timelineWindowDays: 30,
@@ -66,6 +66,7 @@ const CHOICES: Record<string, readonly string[]> = {
   "appearance.theme": ["light", "dark", "system"],
   "appearance.accent": ["blue", "purple", "pink", "orange", "green", "graphite"],
   "appearance.density": ["compact", "comfortable", "spacious"],
+  "appearance.reducedMotion": ["system", "on", "off"],
   "appearance.textSize": ["default", "large", "larger"],
   "appearance.captionColor": ["white", "yellow", "black"],
   "appearance.captionSpoken": ["", ...CAPTION_LANGUAGES],
@@ -100,6 +101,7 @@ export const SETTING_RANGES: Record<string, readonly [min: number, max: number]>
   "appearance.captionY": [0, 100],
   /** Of each model. 0 takes the limit away. */
   "models.tokenLimits": [0, 1_000_000_000_000],
+  "models.limitWarningPct": [1, 100],
   "memory.defaultSearchLimit": [1, 1000],
   "memory.keywordWeight": [0, 100],
   "memory.vectorWeight": [0, 100],
@@ -216,20 +218,28 @@ export const settingPaths = (patch: SettingsPatch) =>
  * Reads the database every time, so a change applies at once, also in other processes on the workspace.
  * Only changed settings are stored, each in a row of its own, so better defaults still reach everyone else.
  */
-export function getSettings(db: Pick<OneDb, "sqlite">): SolumSettings {
+export const getSettings = (db: Pick<OneDb, "sqlite">): SolumSettings => settingsIn(db.sqlite).settings;
+
+/** Also for a database that no engine has open. `unread` names the stored ones that this version cannot read, which are at their defaults. */
+export function settingsIn(sqlite: OneDb["sqlite"]): { settings: SolumSettings; unread: string[] } {
+  const unread: string[] = [];
   const settings = structuredClone(DEFAULT_SOLUM_SETTINGS) as unknown as Record<string, Record<string, unknown>>;
-  for (const row of db.sqlite.prepare("SELECT key, value FROM settings").all()) {
+  for (const row of sqlite.prepare("SELECT key, value FROM settings").all()) {
     const [section, field] = (row.key as string).split(".") as [string, string];
     // The table also holds Solum's own notes, which are not settings.
     if (!Object.hasOwn(settings, section) || !Object.hasOwn(settings[section]!, field)) continue;
     try {
-      const value = parse(row.key as string, JSON.parse(row.value as string), settings[section]![field]);
+      let stored: unknown = JSON.parse(row.value as string);
+      // Versions before the three-way choice stored Reduce motion as true or false. false followed the system setting.
+      if (row.key === "appearance.reducedMotion" && typeof stored === "boolean") stored = stored ? "on" : "system";
+      const value = parse(row.key as string, stored, settings[section]![field]);
       settings[section]![field] = field === "taskOverrides" ? { ...settings[section]![field] as object, ...value as object } : value;
     } catch {
       // Another version of Solum may have stored a value this one does not know. The default stays.
+      unread.push(row.key as string);
     }
   }
-  return settings as unknown as SolumSettings;
+  return { settings: settings as unknown as SolumSettings, unread };
 }
 
 function store(db: OneDb, patch: SettingsPatch) {

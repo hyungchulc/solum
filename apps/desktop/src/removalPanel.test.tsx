@@ -60,7 +60,7 @@ it('shows what is Solumâ€™s to choose, nothing chosen yet, and what is the userâ
   expect(stays).toEqual([expect.stringMatching(/Backups of this workspace.*which stay: 2/), expect.stringMatching(/Your memory folder LLM Wiki.*\/me\/wiki.*not there now/)])
   // The language and the theme are of Solum, the other one is not.
   expect(screen.getByText(/^This browser: 2 settings.*delete the data of http:\/\/localhost/)).toBeTruthy()
-  expect(screen.getByText(/has changed no configuration of other programs/)).toBeTruthy()
+  expect(screen.getByText(/has changed no configuration of other programs except when you added or removed an extension/)).toBeTruthy()
   expect(screen.getByText(/its address http:\/\/127\.0\.0\.1:47821\/mcp/)).toBeTruthy()
   cleanup()
   Object.assign(window, { __TAURI_INTERNALS__: {} }); answers['GET removal'] = () => [200, list()]

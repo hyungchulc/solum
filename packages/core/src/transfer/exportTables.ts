@@ -50,6 +50,14 @@ function auditTarget(value: unknown): unknown {
   return added ? `${added} …` : scrubSecrets(value);
 }
 
+/** The sign-in state of a server. `file`, `next` and `asked` name the files that hold its tokens, so they stay behind. */
+function accountOf(value: unknown): unknown {
+  const stored = parsed(value) as Row | null;
+  if (!stored) return null;
+  const { state, issuer, since, scopes, more, clientId } = stored;
+  return { state, issuer: originOf(issuer), since: since ?? null, scopes: scopes ?? null, more: more ?? null, clientId: clientId ?? null };
+}
+
 /**
  * What an export of everything has, table by table. Nothing goes out because it is there: a table or a column that nobody has decided
  * about stays behind, the manifest names it, and a test fails.
@@ -87,8 +95,13 @@ export const EXPORTED: Record<string, Kept> = {
   project_profile_folders: { file: "project-profile-folders", plain: "folder profile_id created_at" },
   scheduler_jobs: { file: "jobs", plain: "id name type schedule owner description last_run_at last_status", flags: "enabled", scrubbed: "last_summary" },
   scheduler_runs: { file: "job-runs", plain: "id job_id job_name job_type owner started_at finished_at status", json: "metrics", scrubbed: "summary" },
+  // The steps that the user put in order for a job, with a prompt of their own when they added one.
+  scheduler_pipelines: { file: "job-steps", plain: "job_id version", json: "steps" },
+  scheduler_run_steps: {
+    file: "job-run-steps", plain: "run_id position job_id step_id state started_at finished_at", json: "step metrics", scrubbed: "summary problem log",
+  },
   model_usage: {
-    file: "usage", plain: "id at model task reason status input_tokens cached_input_tokens output_tokens usage_source cost_usd duration_ms", json: "rules", scrubbed: "error",
+    file: "usage", plain: "id at model task reason status input_tokens cached_input_tokens output_tokens usage_source cost_usd duration_ms", json: "rules hit_limit", scrubbed: "error",
   },
   sent_requests: { file: "what-left-this-computer", plain: "id at used_for name task reason characters status usage_id", json: "place parts searched text", flags: "web" },
   security_audit: { file: "audit-log", plain: "id reason provenance action actor checked_at", flags: "allowed", scrubbed: "summary", as: { target: ["target", auditTarget] } },
@@ -101,9 +114,19 @@ export const EXPORTED: Record<string, Kept> = {
       command: ["program", (value) => (parsed(value) as string[] | null)?.[0] ?? null],
       secrets: ["namesOfSecrets", parsed],
       tools: ["tools", (value) => (parsed(value) as Row[]).map(({ name, mode }) => ({ name, mode }))],
+      account: ["account", accountOf],
     },
     not: "id secret_file last_check offs",
   },
+  // A rating of an answer in a chat, and the fixed reason for a down vote. The hash that matches it to the answer stays.
+  answer_feedback: { file: "answer-feedback", plain: "id conversation_id turn_id rating reason model task created_at updated_at", json: "rules", not: "answer_revision" },
+  // Servers that the user installed for every CLI at once. `spec` holds the names of secrets, never a value of one.
+  extensions: { file: "extensions", plain: "id kind name title source added_at", json: "spec", flags: "leaving" },
+  // The inbox for agents in the cloud: the agents (never the hash of a token), the tasks the user left and what came back.
+  inbox_agents: { file: "inbox-agents", plain: "id kind name created_at token_made_at token_ended last_seen_at last_route", not: "token_hash" },
+  inbox_tasks: { file: "inbox-tasks", plain: "number id agent_id text created_at state reason finished_at claims claim_id lease_until", not: "post_key" },
+  inbox_claims: { file: "inbox-claims", plain: "id task_id agent_id at given sent_id answer answer_status answered_at late", not: "claim_key" },
+  inbox_notes: { file: "inbox-notes", plain: "number task_id claim_id at text", not: "note_key" },
 };
 
 /** The settings have rows of their own kinds, so `exportAll` goes through them by name. */
@@ -112,7 +135,11 @@ export const SETTINGS_TABLE = "settings";
 /** Rows of it that are no settings and go out in a form of their own. */
 export const OTHER_SETTINGS: ReadonlySet<string> = new Set([CONNECTED_DIRS_KEY, PLUGIN_DIRS_KEY, FOREST_AGENT_KEY]);
 /** Rows of it that stay behind on purpose: the locked key of backups, which nothing but a passphrase guards, and notes of Solum about itself. */
-export const LEFT_SETTINGS: ReadonlySet<string> = new Set([ENCRYPTION_KEY, GENERATION_KEY, "workspace.id", "search.indexVersion", SECURE_SKIPS_KEY]);
+export const LEFT_SETTINGS: ReadonlySet<string> = new Set([
+  ENCRYPTION_KEY, GENERATION_KEY, "workspace.id", "search.indexVersion", SECURE_SKIPS_KEY,
+  // Which CLIs extensions are written to, and the open door of the inbox for agents: state of Solum's own files and server, not a setting.
+  "extensions.choices", "agentInbox.door",
+]);
 
 /**
  * Tables that stay behind: what Solum makes again by itself, and notes about its own work. None has words of the user that are nowhere else.
@@ -120,7 +147,11 @@ export const LEFT_SETTINGS: ReadonlySet<string> = new Set([ENCRYPTION_KEY, GENER
  */
 export const LEFT_TABLES: ReadonlySet<string> = new Set([
   "search_docs", "search_index", "search_pending", "memory_vectors", "deleted_files", "channel_messages", "channel_sent", "notices_seen",
-  "scheduler_cursors", "scheduler_seen_memory", "native_capture_policy", "permission_grants", "permission_audit",
+  "scheduler_cursors", "scheduler_seen_memory", "scheduler_open_runs", "native_capture_policy", "permission_grants", "permission_audit",
+  // Where Solum has written extension entries in files of other programs: paths of this computer and what it wrote, which the export never carries.
+  "extension_places",
+  // What each program last reported about its limits; it comes again with the next answer.
+  "model_limits",
 ]);
 
 /** FTS5 and AUTOINCREMENT have tables of their own. */

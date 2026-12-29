@@ -18,7 +18,7 @@ import { told } from "../texts.js";
 export const APP_NAMES = ["dev.solum.app", "solum-desktop"] as const;
 
 export type PartKind = "database" | "files" | "memory" | "passwords" | "before_restore" | "upkeep";
-export type PlaceKind = "workspace" | "other_workspace" | "backups" | "unfinished_backups" | "app_data" | "temporary" | "memory_notes" | "memory" | "plugin" | "forest_agent" | "keychain" | "program";
+export type PlaceKind = "workspace" | "other_workspace" | "backups" | "unfinished_backups" | "app_data" | "temporary" | "memory_notes" | "memory" | "plugin" | "forest_agent" | "keychain" | "extension_file" | "program";
 
 /** A place where this Solum has something, found by looking. */
 export interface Place {
@@ -74,9 +74,9 @@ const PARTS: [PartKind, RegExp][] = [
   ["database", /^solum\.db(?:-wal|-shm|-journal)?$/],
   ["files", /^(?:uploads|recordings)$/],
   ["memory", /^(?:memory-forest|llm-wiki|memory-plugins)$/],
-  ["passwords", /^(?:credentials(?:-mcp)?|\.solum-keychain)$/],
+  ["passwords", /^(?:credentials(?:-mcp)?|\.solum-keychain|\.solum-keyring)$/],
   ["before_restore", /^(?:before-restore-[\d_-]+|restore)$/],
-  ["upkeep", /^(?:locks|forest|\.reprise-import|\.reprise-sample-[\da-f-]{36}\.jsonl|(?:daemon-ownership\.sqlite|restore\.lock)(?:-journal|-wal|-shm)?|scheduler\.json(?:\.imported)?)$/],
+  ["upkeep", /^(?:locks|forest|recovery|config-copies|\.reprise-import|\.reprise-sample-[\da-f-]{36}\.jsonl|(?:daemon-ownership\.sqlite|restore\.lock)(?:-journal|-wal|-shm)?|scheduler\.json(?:\.imported)?)$/],
 ];
 /** What Finder and Explorer leave in a folder that was opened. */
 const OF_THE_SYSTEM = /^(?:\.DS_Store|desktop\.ini|Thumbs\.db)$/i;
@@ -198,7 +198,8 @@ async function backupPlaces(db: OneDb, yours: Yours, id: string | undefined): Pr
 
 /**
  * Every place where this installation stores something. Each is one that Solum writes to and that is there now, or that the user has
- * connected. Nothing is changed. Solum writes no configuration of other programs, so none is here: see places.test.ts.
+ * connected. Nothing is changed. Files of other programs that extensions were added to are listed, as the user's: Solum only changes
+ * its own entry there, so none of them is ever moved: see places.test.ts.
  */
 export async function findPlaces(db: OneDb, computer = thisComputer()): Promise<PlaceList> {
   const places: Place[] = [], one = async (kind: PlaceKind, path: string, more: Partial<Place> = {}) => {
@@ -239,6 +240,10 @@ export async function findPlaces(db: OneDb, computer = thisComputer()): Promise<
   if (forest) places.push(place("forest_agent", forest.dir, "yours", { name: forest.name, there: await infoOf(forest.dir) !== undefined }));
   for (const [path, count] of keychains) places.push(place("keychain", path, "yours", { count, there: await infoOf(path) !== undefined }));
   if (computer.program) places.push(place("program", computer.program, "yours"));
+  // The settings files of other programs that an extension was added to. They are the user's and stay; Connections removes the entry.
+  const extPlaces = db.sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'extension_places'").get()
+    ? db.sqlite.prepare("SELECT DISTINCT file FROM extension_places WHERE target <> 'solum' ORDER BY file").all().map(({ file }) => file as string) : [];
+  for (const path of extPlaces) places.push(place("extension_file", path, "yours", { there: (await infoOf(path)) !== undefined }));
   const what = places.map(({ id, items, stays, unsure, others, there, count, encrypted }) => [id, items, stays, unsure, others, there, count, encrypted]);
   return { places, digest: createHash("sha256").update(JSON.stringify(what)).digest("hex"), platform: computer.platform };
 }

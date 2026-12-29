@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { McpServers } from "../adapters/mcpServers.js";
+import { AgentInbox } from "../adapters/agentInbox.js";
 import { Conversations } from "../db/conversations.js";
 import { OneDb } from "../db/oneDb.js";
 import { setPartOf } from "../db/recordLinks.js";
@@ -22,6 +23,9 @@ import { UsageLog } from "../models/usage.js";
 import { Notices } from "../notices.js";
 import { NativeCaptureWriter } from "../reprise/nativeCaptureWriter.js";
 import { SchedulerEngine } from "../scheduler/scheduler.js";
+import { Extensions } from "../extensions/extensions.js";
+import { AnswerFeedbackStore } from "../models/answerFeedback.js";
+import { LimitLog } from "../models/limits.js";
 import { createBackup } from "../backup/backup.js";
 import { encryptBackups } from "../backup/encryption.js";
 import { workspaceKey } from "../db/workspaceKey.js";
@@ -58,6 +62,8 @@ const put = (path: string, content: string) => { mkdirSync(join(path, ".."), { r
 async function everything() {
   await new SchedulerEngine(db).init();
   new Notices(db, hub); new VectorIndex(db, async () => []); new NativeCaptureWriter(db, () => true);
+  new AgentInbox(db); new AnswerFeedbackStore(db); new LimitLog(db);
+  new Extensions(db, { home: workspace, env: {} }, () => ({ list: () => [], add: async () => { throw new Error("not used"); }, remove: () => false }));
   return {
     chats: new Conversations(db), usage: new UsageLog(db), sent: new SentLog(db), rules: new Harness(db), views: new SavedViews(db), search: new RecordSearch(db), servers: new McpServers(db),
     profiles: new ProjectProfileStore(db), permissions: new PermissionStore(db),
@@ -80,7 +86,8 @@ describe("what somebody has decided about", () => {
     const sources = [join(import.meta.dirname, ".."), join(import.meta.dirname, "../../../daemon/src")]
       .flatMap((root) => files(root).filter((path) => path.endsWith(".ts") && !/\.test\.ts$|testVault/.test(path)).map((path) => readFileSync(join(root, path), "utf8")));
     const made = sources.flatMap((source) => [...source.matchAll(/CREATE (?:VIRTUAL )?TABLE (?:IF NOT EXISTS )?([a-z_]+)/g)].map((found) => found[1]!));
-    expect([...new Set(made)].sort()).toEqual(known.sort());
+    // solum_keyring_lock is in a lock database of its own beside a keyring index, never in One DB.
+    expect([...new Set(made)].filter((name) => name !== "solum_keyring_lock").sort()).toEqual(known.sort());
   });
 
   // A passphrase takes about a second, as in encryption.test.ts, and more when the computer is busy.
@@ -90,13 +97,14 @@ describe("what somebody has decided about", () => {
     await encryptBackups(db, "correct horse battery staple", null);
     workspaceKey(db);
     db.setSetting("memory.connectedDirs", {}); db.setSetting("memory.plugins", {}); db.setSetting("memory.forestAgent", null); db.setSetting("capture.skippedSecureFields", 2);
+    db.setSetting("extensions.choices", { sync: true, out: [] }); db.setSetting("agentInbox.door", { enabled: false, port: 47823, url: "" });
     updateSettings(db, { appearance: { theme: "dark" } });
     const rows = db.sqlite.prepare("SELECT key FROM settings").all().map(({ key }) => key as string).filter((key) => key !== "appearance.theme");
     expect(rows.sort()).toEqual([...OTHER_SETTINGS, ...LEFT_SETTINGS].sort());
     // Whoever adds another one, in any file, comes by here and decides about it in transfer/exportTables.ts.
     const src = join(import.meta.dirname, "../.."), roots = [join(src, "src"), join(src, "../daemon/src")];
     const stored = roots.flatMap((root) => files(root).filter((path) => path.endsWith(".ts") && !path.endsWith(".test.ts")).flatMap((path) => [...readFileSync(join(root, path), "utf8").matchAll(/\.setSetting\(([^,]+),/g)].map(([, key]) => key!)));
-    expect([...new Set(stored)].sort()).toEqual(['"workspace.id"', "ENCRYPTION_KEY", "FOREST_AGENT_KEY", "MEMORY_DIRS_KEY", "MEMORY_PLUGINS_KEY", "SECURE_SKIPS_KEY", "VERSION_KEY", "path"]);
+    expect([...new Set(stored)].sort()).toEqual(['"workspace.id"', "CHOICES_KEY", "DOOR_KEY", "ENCRYPTION_KEY", "FOREST_AGENT_KEY", "MEMORY_DIRS_KEY", "MEMORY_PLUGINS_KEY", "SECURE_SKIPS_KEY", "VERSION_KEY", "path"]);
   }, 30_000);
 
   // A passphrase takes about a second, as in encryption.test.ts, and more when the computer is busy.
@@ -248,8 +256,8 @@ describe("an export of everything", () => {
     const out = await run();
     for (const path of files(out.folder)) expect([path, /SECRET/.exec(readFileSync(join(out.folder, path), "latin1"))]).toEqual([path, null]);
     expect(json(out, "data/tool-servers.json")).toEqual([
-      { name: "Mail", enabled: true, server: "https://tools.example", program: null, namesOfSecrets: ["Authorization"], tools: [{ name: "find", mode: "ask" }] },
-      { name: "Files", enabled: true, server: null, program: "npx", namesOfSecrets: ["TOKEN"], tools: [{ name: "find", mode: "ask" }] },
+      { name: "Mail", enabled: true, server: "https://tools.example", program: null, namesOfSecrets: ["Authorization"], tools: [{ name: "find", mode: "ask" }], account: null },
+      { name: "Files", enabled: true, server: null, program: "npx", namesOfSecrets: ["TOKEN"], tools: [{ name: "find", mode: "ask" }], account: null },
     ]);
     expect(json(out, "data/messengers.json")).toEqual([{ channel: "imessage", since: 5, enabled: true, chat: { id: "chat", name: "Me" }, names: ["Me"], server: "https://bubbles.example" }]);
     expect(json(out, "data/audit-log.json").map(({ target }: any) => target)).toEqual(["add the MCP server Mail: …", "add the MCP server Files: …"]);
