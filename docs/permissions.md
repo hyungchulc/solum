@@ -259,3 +259,45 @@ Memory Forest grants and prompts, so the agent asks again. The log is that of th
   above (#524), and a proposed Memory Forest change needs that grant in `propose` mode.
 - It does not show the permissions a skill or marketplace item asks for before install; that comes with the
   marketplace work.
+
+## CLI permission presets (#525)
+
+The unified **Manual / Auto (approve for me) / Bypass permissions** choice per CLI is resolved by
+`packages/core/src/models/cliPermissions.ts` (the per-CLI flag mapping and the fail-closed rules, Slice 1),
+`cliCapabilityProbe.ts` (parses each CLI's own `--version` / `--help` output into verified capabilities, Slice 2)
+and stored in One DB by `cliPermissionStore.ts` (`CliPermissionStore`, Slice 3). The daemon serves them at
+`/api/cli-permissions` (`packages/daemon/src/cliPermissions.ts`, routes in `app.ts`, Slice 4); the Settings screen
+and the wiring into `providers.ts` / `askModel` come in following slices.
+
+- **Manual is the default.** A CLI with no stored choice is Manual, and an unknown or damaged preset normalizes to
+  Manual. Manual needs no probe, consent or attended path.
+- **Only a direct user chat carries Auto or Bypass.** Every other path (background, scheduler, messenger, external
+  agent — including an unknown one) resolves to the exact Manual arguments with `unattended_path`. A preset the CLI
+  does not document, or that the installed CLI cannot be verified to accept, stays Manual; OpenCode documents no
+  Bypass mode, so it has none.
+- **Bypass is never chosen through the preset route.** `PUT /api/cli-permissions/:cli/preset` accepts only `manual`
+  or `auto` (`bypass` is `400`). Bypass needs the warning dialog's explicit affirmative, the current terms version,
+  and the exact CLI version and Bypass-plan fingerprint (`bypassCapabilityFingerprint(cli, cliVersion, args)`) of
+  that CLI; the consent is bound to that CLI version and fingerprint. A changed CLI version, a changed Bypass plan
+  or changed terms invalidates the stored consent so the user is asked again — an invalidated consent never counts
+  again, even if the old version returns. OpenCode, a fingerprint that is not the plan of the given CLI version,
+  stale terms and anything but `affirmative: true` are refused with `400` and change nothing.
+- **Revoking returns to Manual at once.** `POST /api/cli-permissions/:cli/revoke-bypass` marks the consent revoked
+  and lowers the preset to Manual in one transaction; choosing Manual or Auto also revokes the Bypass consent.
+- **Stays on this device.** `cli_permission_presets`, `cli_bypass_consents` and `cli_bypass_audit` are in neither the
+  export nor sync (`LEFT_TABLES`, `NOT_SYNCED`). A restore deletes every consent and puts every CLI back to Manual
+  (`clearRestoredCliPermissions`); the audit log is kept as the record of what ran.
+- **Bypass audit log.** Every Bypass invocation has one whitelisted row — CLI, CLI version, resolved arguments,
+  cwd, path (`chat`), start/end, duration, outcome, exit code — written by `recordBypassAudit`; a prompt, message, note,
+  token or environment passed beside them is dropped, and anything key-shaped in `cwd` or an argument is masked.
+  `GET /api/cli-permissions/audit` lists the rows newest first (`limit` clamped to 1–500, default 50, optional `cli`
+  filter); `GET /api/cli-permissions` carries the total and the latest five as its summary.
+- **Daemon API** (`packages/daemon/src/cliPermissions.ts`). `GET /api/cli-permissions` lists each CLI's preset,
+  whether it has a Bypass mode (and why not), the stored consent and its state (`missing`, `active`, `revoked`,
+  `version_changed`, `capability_changed`, `terms_changed`), the current terms version, and the audit summary.
+  `PUT /api/cli-permissions/:cli/preset` with `{ preset: "manual" | "auto" }`. `POST
+  /api/cli-permissions/:cli/accept-bypass` with `{ cliVersion, capabilityFingerprint, termsVersion, affirmative:
+  true }`. `POST /api/cli-permissions/:cli/revoke-bypass` (an unknown CLI is `400`; revoking with nothing to revoke
+  answers `revoked: false`). Every change is a `settings_change` of the user (`provenance: user_direct`, actor
+  `desktop_ui`) with fixed words naming the CLI, the preset or the CLI version — never a request body, prompt, token
+  or secret — and a refused request writes nothing.

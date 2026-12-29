@@ -1,0 +1,315 @@
+import { mkdtemp, rm } from "node:fs/promises";
+import http from "node:http";
+import os from "node:os";
+import path from "node:path";
+import {
+  bypassCapabilityFingerprint, CLI_BYPASS_TERMS_VERSION, CLI_PERMISSION_CLIS, CLI_PERMISSION_MAP, CliPermissionStore,
+  type CliPermissionCli, type CliPresetMapping,
+} from "@solum/core";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
+
+let workspaceDir: string;
+let ctx: SolumContext;
+let server: http.Server;
+
+beforeEach(async () => {
+  workspaceDir = await mkdtemp(path.join(os.tmpdir(), "solum-cli-permissions-api-"));
+  ctx = await createSolumContext({ workspaceDir, port: 0 });
+  server = createSolumServer(ctx);
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+});
+
+afterEach(async () => {
+  server.closeAllConnections();
+  await new Promise((resolve) => server.close(resolve));
+  ctx.db.close();
+  await rm(workspaceDir, { recursive: true, force: true });
+});
+
+async function call(method: string, route: string, body?: unknown) {
+  const response = await fetch(`http://127.0.0.1:${ctx.port}${route}`, {
+    method,
+    headers: { "Content-Type": "application/json" },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const text = await response.text();
+  return { status: response.status, data: text ? JSON.parse(text) : undefined };
+}
+
+async function ok(method: string, route: string, body?: unknown) {
+  const { status, data } = await call(method, route, body);
+  expect(status, JSON.stringify(data)).toBe(200);
+  return data;
+}
+
+const store = () => new CliPermissionStore(ctx.db);
+const bypassArgs = (cli: CliPermissionCli): readonly string[] => {
+  const mapping = CLI_PERMISSION_MAP[cli].bypass;
+  if (!mapping.supported) throw new Error(`${cli} has no Bypass mapping`);
+  return (mapping as Extract<CliPresetMapping, { supported: true }>).args;
+};
+const fingerprint = (cli: CliPermissionCli, version: string) => bypassCapabilityFingerprint(cli, version, bypassArgs(cli));
+const opusCaps = (version: string) => ({ version, flags: ["--permission-mode"], accepts: ["bypassPermissions"] });
+const gptCaps = (version: string) => ({ version, flags: ["--dangerously-bypass-approvals-and-sandbox"], accepts: [] });
+
+const acceptBody = (cli: CliPermissionCli, version: string, more: Record<string, unknown> = {}) => ({
+  cliVersion: version,
+  capabilityFingerprint: fingerprint(cli, version),
+  termsVersion: CLI_BYPASS_TERMS_VERSION,
+  affirmative: true,
+  ...more,
+});
+
+const settingsChanges = () => ctx.db.listAudit({ limit: 200 }).filter(({ action }) => action === "settings_change");
+const auditRows = () => ctx.db.sqlite.prepare("SELECT * FROM cli_bypass_audit ORDER BY id DESC").all() as Record<string, unknown>[];
+const consentRows = () => ctx.db.sqlite.prepare("SELECT * FROM cli_bypass_consents").all() as Record<string, unknown>[];
+
+const entryOf = (status: { clis: { cli: string }[] }, cli: string) => status.clis.find((entry) => entry.cli === cli) as Record<string, unknown>;
+
+describe("CLI permission presets API (#525, Slice 4)", () => {
+  it("starts every CLI on Manual with no consent and an empty Bypass audit log", async () => {
+    const status = await ok("GET", "/api/cli-permissions");
+    expect(status.clis.map(({ cli }: { cli: string }) => cli)).toEqual([...CLI_PERMISSION_CLIS]);
+    for (const entry of status.clis) {
+      expect(entry).toMatchObject({
+        preset: "manual", updatedAt: null, consent: null, consentStatus: "missing", termsVersion: CLI_BYPASS_TERMS_VERSION,
+      });
+    }
+    expect(entryOf(status, "opencode")).toMatchObject({ bypassSupported: false, bypassReason: expect.stringContaining("OpenCode") });
+    for (const cli of ["claude", "codex", "grok", "agy"]) expect(entryOf(status, cli)).toMatchObject({ bypassSupported: true });
+    expect(entryOf(status, "claude").bypassReason).toBeUndefined();
+    expect(status.audit).toEqual({ total: 0, recent: [] });
+    expect(await ok("GET", "/api/cli-permissions/audit")).toEqual({ entries: [], limit: 50 });
+    for (const cli of CLI_PERMISSION_CLIS) expect(store().getPreset(cli)).toBe("manual");
+  });
+
+  it("sets Manual or Auto for one CLI, lists the choice, and refuses anything else with 400", async () => {
+    const auto = await ok("PUT", "/api/cli-permissions/claude/preset", { preset: "auto" });
+    expect(auto.preset).toBe("auto");
+    expect(entryOf(auto, "claude")).toMatchObject({ preset: "auto", updatedAt: expect.any(String), consentStatus: "missing" });
+    expect(entryOf(auto, "codex")).toMatchObject({ preset: "manual", updatedAt: null });
+    expect(store().getPreset("claude")).toBe("auto");
+    expect((await ok("GET", "/api/cli-permissions")).clis.find(({ cli }: { cli: string }) => cli === "claude").preset).toBe("auto");
+
+    const manual = await ok("PUT", "/api/cli-permissions/claude/preset", { preset: "manual" });
+    expect(manual.preset).toBe("manual");
+    expect(store().getPreset("claude")).toBe("manual");
+    expect(settingsChanges().map(({ target }) => target)).toEqual([
+      "set the CLI permission preset of claude to manual",
+      "set the CLI permission preset of claude to auto",
+    ]);
+
+    // Another CLI's choice is its own, and the preset route never touches the Bypass path.
+    await ok("PUT", "/api/cli-permissions/grok/preset", { preset: "auto" });
+    expect(store().getPreset("grok")).toBe("auto");
+    expect(store().getPreset("claude")).toBe("manual");
+
+    const invalid: unknown[] = [{}, { preset: null }, { preset: "yolo" }, { preset: "AUTO" }, { preset: "Bypass" }, { preset: 1 }, { preset: ["auto"] }];
+    for (const body of invalid) expect((await call("PUT", "/api/cli-permissions/codex/preset", body)).status, JSON.stringify(body)).toBe(400);
+    expect((await call("PUT", "/api/cli-permissions/nope/preset", { preset: "auto" })).status).toBe(400);
+    expect((await call("PUT", "/api/cli-permissions/%20/preset", { preset: "auto" })).status).toBe(400);
+    expect(store().getPreset("codex")).toBe("manual");
+    expect(settingsChanges()).toHaveLength(3);
+  });
+
+  it("refuses Bypass on the preset route with 400 and leaves no preset, consent or audit entry", async () => {
+    for (const preset of ["bypass", "Bypass", "BYPASS"]) {
+      const refused = await call("PUT", "/api/cli-permissions/claude/preset", { preset });
+      expect(refused.status).toBe(400);
+      expect(refused.data.error).toContain("accept-bypass");
+    }
+    expect(store().getPreset("claude")).toBe("manual");
+    expect(store().getConsent("claude")).toBeUndefined();
+    expect(settingsChanges()).toEqual([]);
+    expect(consentRows()).toEqual([]);
+  });
+
+  it("accepts Bypass with the warning dialog's exact version, plan fingerprint and terms, and resolves it on chat only", async () => {
+    const version = "2.1.197", fp = fingerprint("claude", version);
+    const accepted = await ok("POST", "/api/cli-permissions/claude/accept-bypass", acceptBody("claude", version));
+    expect(accepted.consent).toMatchObject({
+      cli: "claude", cliVersion: version, termsVersion: CLI_BYPASS_TERMS_VERSION, capabilityFingerprint: fp, acceptedAt: expect.any(String),
+    });
+    expect(accepted.consent.revokedAt).toBeUndefined();
+    expect(entryOf(accepted, "claude")).toMatchObject({
+      preset: "bypass", consentStatus: "active", consent: expect.objectContaining({ cliVersion: version, capabilityFingerprint: fp }),
+    });
+    expect(entryOf(accepted, "codex")).toMatchObject({ preset: "manual", consent: null, consentStatus: "missing" });
+    expect(store().getPreset("claude")).toBe("bypass");
+
+    // The stored consent lets Bypass run on the direct chat path for that CLI version and plan, and nowhere else.
+    const caps = opusCaps(version);
+    expect(store().resolve({ cli: "claude", path: "chat", capabilities: caps })).toMatchObject({
+      ok: true, requested: "bypass", effective: "bypass", downgraded: false, args: ["--permission-mode", "bypassPermissions"],
+    });
+    for (const unattended of ["background", "scheduler", "messenger", "external_agent", "unknown"]) {
+      expect(store().resolve({ cli: "claude", path: unattended, capabilities: caps })).toMatchObject({
+        ok: true, effective: "manual", downgraded: true, downgradeReason: "unattended_path", args: ["--permission-mode", "dontAsk", "--tools", ""],
+      });
+    }
+    // A newer installed CLI version no longer matches the stored consent and asks again.
+    expect(store().resolve({ cli: "claude", path: "chat", capabilities: opusCaps("2.1.198") })).toMatchObject({
+      ok: true, effective: "manual", downgraded: true, downgradeReason: "bypass_consent_required",
+    });
+    expect(entryOf(await ok("GET", "/api/cli-permissions"), "claude")).toMatchObject({ consentStatus: "version_changed" });
+
+    // Re-consent for the newer version replaces the record and Bypass runs again.
+    const renewed = await ok("POST", "/api/cli-permissions/claude/accept-bypass", acceptBody("claude", "2.1.198"));
+    expect(entryOf(renewed, "claude")).toMatchObject({ preset: "bypass", consentStatus: "active", consent: expect.objectContaining({ cliVersion: "2.1.198" }) });
+    expect(store().resolve({ cli: "claude", path: "chat", capabilities: opusCaps("2.1.198") })).toMatchObject({ ok: true, effective: "bypass" });
+  });
+
+  it("refuses accept-bypass for OpenCode, a wrong fingerprint or version, stale terms and anything but an explicit affirmative", async () => {
+    const version = "2.1.197", good = acceptBody("claude", version);
+    // OpenCode documents no Bypass mode, so no body can consent to it.
+    const opencode = await call("POST", "/api/cli-permissions/opencode/accept-bypass", {
+      cliVersion: "2.0.1", capabilityFingerprint: "0".repeat(16), termsVersion: CLI_BYPASS_TERMS_VERSION, affirmative: true,
+    });
+    expect(opencode.status).toBe(400);
+    expect(opencode.data.error).toContain("no Bypass permissions mode");
+
+    const cases: [string, unknown][] = [
+      ["wrong fingerprint", { ...good, capabilityFingerprint: "a".repeat(16) }],
+      ["fingerprint of another CLI", { ...good, capabilityFingerprint: fingerprint("codex", version) }],
+      ["fingerprint of another version (version mismatch)", { ...good, cliVersion: "2.1.198" }],
+      ["fingerprint from another version sent as this one", { ...good, capabilityFingerprint: fingerprint("claude", "2.1.198") }],
+      ["cliVersion is not a version", { ...good, cliVersion: "latest", capabilityFingerprint: fingerprint("claude", "latest") }],
+      ["future terms", { ...good, termsVersion: CLI_BYPASS_TERMS_VERSION + 1 }],
+      ["terms as text", { ...good, termsVersion: String(CLI_BYPASS_TERMS_VERSION) }],
+      ["terms missing", { cliVersion: good.cliVersion, capabilityFingerprint: good.capabilityFingerprint, affirmative: true }],
+      ["terms as a fraction", { ...good, termsVersion: 1.5 }],
+      ["affirmative false", { ...good, affirmative: false }],
+      ["affirmative as text", { ...good, affirmative: "true" }],
+      ["affirmative as 1", { ...good, affirmative: 1 }],
+      ["affirmative missing", { cliVersion: good.cliVersion, capabilityFingerprint: good.capabilityFingerprint, termsVersion: good.termsVersion }],
+      ["cliVersion missing", { ...good, cliVersion: undefined }],
+      ["cliVersion blank", { ...good, cliVersion: "   " }],
+      ["cliVersion with a control character", { ...good, cliVersion: "2.1.197\n2.1.198" }],
+      ["cliVersion too long", { ...good, cliVersion: "2.1.197-" + "9".repeat(80) }],
+      ["fingerprint missing", { ...good, capabilityFingerprint: undefined }],
+      ["fingerprint too long", { ...good, capabilityFingerprint: "a".repeat(81) }],
+      ["fingerprint with a control character", { ...good, capabilityFingerprint: "a".repeat(15) + "\t" }],
+    ];
+    for (const [label, body] of cases) {
+      const answer = await call("POST", "/api/cli-permissions/claude/accept-bypass", body);
+      expect(answer.status, label).toBe(400);
+    }
+    for (const cli of ["nope", "%20"]) {
+      expect((await call("POST", `/api/cli-permissions/${cli}/accept-bypass`, good)).status).toBe(400);
+    }
+
+    // Nothing was stored, no audit row was written, and every CLI is still Manual.
+    const status = await ok("GET", "/api/cli-permissions");
+    for (const entry of status.clis) expect(entry).toMatchObject({ preset: "manual", consent: null, consentStatus: "missing" });
+    expect(consentRows()).toEqual([]);
+    expect(auditRows()).toEqual([]);
+    expect(settingsChanges()).toEqual([]);
+  });
+
+  it("revokes Bypass at once back to Manual, leaves other CLIs alone, and changes nothing when there is nothing to revoke", async () => {
+    await ok("POST", "/api/cli-permissions/claude/accept-bypass", acceptBody("claude", "2.1.197"));
+    await ok("POST", "/api/cli-permissions/codex/accept-bypass", acceptBody("codex", "0.163.0"));
+
+    const revoked = await ok("POST", "/api/cli-permissions/claude/revoke-bypass");
+    expect(revoked.revoked).toBe(true);
+    expect(entryOf(revoked, "claude")).toMatchObject({ preset: "manual", consentStatus: "revoked", consent: expect.objectContaining({ revokedAt: expect.any(String) }) });
+    const revokedAt = (entryOf(revoked, "claude") as { consent: { revokedAt: string } }).consent.revokedAt;
+    expect(entryOf(revoked, "codex")).toMatchObject({ preset: "bypass", consentStatus: "active" });
+    expect(store().getPreset("claude")).toBe("manual");
+    expect(store().bypassConsentStatus("claude", opusCaps("2.1.197")).status).toBe("revoked");
+    expect(store().resolve({ cli: "claude", path: "chat", capabilities: opusCaps("2.1.197") })).toMatchObject({ ok: true, effective: "manual" });
+    expect(store().resolve({ cli: "codex", path: "chat", capabilities: gptCaps("0.163.0") })).toMatchObject({ ok: true, effective: "bypass" });
+
+    // Revoking again, or revoking a CLI that never consented, is not a change and is not audited.
+    const before = settingsChanges().length;
+    const again = await ok("POST", "/api/cli-permissions/claude/revoke-bypass");
+    expect(again.revoked).toBe(false);
+    expect((entryOf(again, "claude") as { consent: { revokedAt: string } }).consent.revokedAt).toBe(revokedAt);
+    const none = await ok("POST", "/api/cli-permissions/grok/revoke-bypass");
+    expect(none.revoked).toBe(false);
+    expect(entryOf(none, "grok")).toMatchObject({ preset: "manual", consent: null, consentStatus: "missing" });
+    expect(settingsChanges().length).toBe(before);
+    expect((await call("POST", "/api/cli-permissions/nope/revoke-bypass")).status).toBe(400);
+  });
+
+  it("lists the Bypass audit rows newest first, clamps the limit, filters by CLI and summarizes the latest five", async () => {
+    for (let index = 0; index < 6; index++) {
+      const cli: CliPermissionCli = index % 2 === 0 ? "claude" : "grok";
+      store().recordBypassAudit({
+        cli, cliVersion: cli === "claude" ? "2.1.197" : "1.0.116", args: bypassArgs(cli), cwd: `/Users/me/project-${index}`, path: "chat",
+        startedAt: `2026-12-30T01:0${index}:00.000Z`, endedAt: `2026-12-30T01:0${index}:01.000Z`, outcome: "answered", exitCode: 0,
+      });
+    }
+
+    const all = await ok("GET", "/api/cli-permissions/audit");
+    expect(all.limit).toBe(50);
+    expect(all.entries).toHaveLength(6);
+    expect(all.entries.map(({ cwd }: { cwd: string }) => cwd)).toEqual([5, 4, 3, 2, 1, 0].map((index) => `/Users/me/project-${index}`));
+    expect(all.entries[0]).toMatchObject({
+      kind: "cli_permission_bypass", cli: "grok", cliVersion: "1.0.116", preset: "bypass", path: "chat", outcome: "answered", exitCode: 0,
+      termsVersion: CLI_BYPASS_TERMS_VERSION, durationMs: 1000,
+    });
+
+    const two = await ok("GET", "/api/cli-permissions/audit?limit=2");
+    expect(two.limit).toBe(2);
+    expect(two.entries.map(({ cwd }: { cwd: string }) => cwd)).toEqual(["/Users/me/project-5", "/Users/me/project-4"]);
+
+    const clamped = await ok("GET", "/api/cli-permissions/audit?limit=999999");
+    expect(clamped.limit).toBe(500);
+    expect(clamped.entries).toHaveLength(6);
+    const zero = await ok("GET", "/api/cli-permissions/audit?limit=0");
+    expect(zero.limit).toBe(1);
+    expect(zero.entries).toHaveLength(1);
+    const one = await ok("GET", "/api/cli-permissions/audit?limit=1");
+    expect(one.entries).toHaveLength(1);
+
+    const grok = await ok("GET", "/api/cli-permissions/audit?cli=grok&limit=10");
+    expect(grok.entries).toHaveLength(3);
+    expect(grok.entries.every(({ cli }: { cli: string }) => cli === "grok")).toBe(true);
+    const noMatch = await ok("GET", "/api/cli-permissions/audit?cli=agy");
+    expect(noMatch.entries).toEqual([]);
+
+    for (const query of ["limit=-1", "limit=abc", "limit=1.5", "cli=nope"]) {
+      expect((await call("GET", `/api/cli-permissions/audit?${query}`)).status, query).toBe(400);
+    }
+
+    const status = await ok("GET", "/api/cli-permissions");
+    expect(status.audit.total).toBe(6);
+    expect(status.audit.recent).toHaveLength(5);
+    expect(status.audit.recent.map(({ cwd }: { cwd: string }) => cwd)).toEqual([5, 4, 3, 2, 1].map((index) => `/Users/me/project-${index}`));
+  });
+
+  it("records every change as the user's own settings_change with fixed words, and never a prompt, token or secret", async () => {
+    const prompt = "PRIVATE-PROMPT-TEXT", token = "sk-PRIVATE-TOKEN-0123456789";
+    await ok("PUT", "/api/cli-permissions/claude/preset", { preset: "auto", prompt, token });
+    await ok("POST", "/api/cli-permissions/claude/accept-bypass", acceptBody("claude", "2.1.197", { prompt, token, message: "private message", env: { KEY: "value" } }));
+    await ok("POST", "/api/cli-permissions/claude/revoke-bypass", { prompt, token });
+    await ok("POST", "/api/cli-permissions/codex/accept-bypass", acceptBody("codex", "0.163.0", { token }));
+
+    expect(settingsChanges().map(({ target }) => target)).toEqual(expect.arrayContaining([
+      "set the CLI permission preset of claude to auto",
+      "give claude 2.1.197 Bypass permissions",
+      "revoke the Bypass permissions of claude",
+      "give codex 0.163.0 Bypass permissions",
+    ]));
+    const entries = settingsChanges();
+    expect(entries.every(({ allowed, provenance, actor }) => allowed && provenance === "user_direct" && actor === "desktop_ui")).toBe(true);
+
+    // A Bypass audit row passed a prompt and a token beside its whitelisted fields; the store keeps neither and masks a key in an argument.
+    store().recordBypassAudit({
+      cli: "codex", cliVersion: "0.163.0", args: [...bypassArgs("codex"), `--api-key=${token}`], cwd: "/Users/me/project", path: "chat",
+      startedAt: "2026-12-30T01:00:00.000Z", endedAt: "2026-12-30T01:00:02.000Z", outcome: "answered", exitCode: 0,
+      prompt, token, notes: "private notes",
+    } as unknown as Parameters<CliPermissionStore["recordBypassAudit"]>[0]);
+
+    const listed = await ok("GET", "/api/cli-permissions/audit");
+    const status = await ok("GET", "/api/cli-permissions");
+    const everything = JSON.stringify([entries, consentRows(), auditRows(), listed, status]);
+    expect(everything).not.toContain(prompt);
+    expect(everything).not.toContain(token);
+    expect(everything).not.toContain("private message");
+    expect(everything).not.toContain("private notes");
+    expect(everything).toContain("--api-key=[redacted]");
+  });
+});
