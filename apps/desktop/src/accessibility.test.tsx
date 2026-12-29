@@ -19,7 +19,7 @@ const report: UsageReport = {
   calls: [{ id: '1', at: '2026-12-28T12:00:00Z', model: 'claude', task: 'chat', reason: 'First available in your list for chat.', status: 'ok', inputTokens: 1, cachedInputTokens: 0, outputTokens: 1, usageSource: 'measured', durationMs: 5 }],
 }
 const fixture = (): Bootstrap => ({
-  settings: structuredClone(DEFAULT_SOLUM_SETTINGS),
+  settings: { ...structuredClone(DEFAULT_SOLUM_SETTINGS), general: { ...DEFAULT_SOLUM_SETTINGS.general, onboardingCompleted: true } },
   budget: { limitUsd: 0, spentUsd: 0, callsWithoutCost: 0, since: '2026-12-01T00:00:00Z', resetsAt: '2027-01-01T00:00:00Z', warning: false, usedUp: false, models: [] },
   databaseRights: 'private', nextRuns: {}, schedulerTimeZone: 'UTC',
   workspaceDir: '/tmp/solum-test', workspaceKey: 'key',
@@ -65,6 +65,11 @@ beforeEach(() => {
   })
   vi.spyOn(api, 'mcpServers').mockResolvedValue({ servers: [], grants: { chat: 'c', meeting: 'm' } })
   vi.spyOn(api, 'profiles').mockResolvedValue({ profiles: [] })
+  vi.spyOn(api, 'permissions').mockResolvedValue({ recordedSince: '2026-12-01T00:00:00Z', permissions: [
+    { id: 'mcp:m', revision: 'r-mcp:m', kind: 'mcp-server', name: 'Mail', level: 'on', server: 'm', place: 'npx mail', toolsOff: 1, tracked: true },
+    { id: 'mcp:m:send', revision: 'r-mcp:m:send', kind: 'mcp-tool', name: 'Mail: send', tool: 'send', server: 'm', digest: 'd', level: 'free', readOnly: false, tracked: true },
+    { id: 'rule:1', revision: 'r-rule:1', kind: 'rule', name: 'Tidy', subject: 'skill', capability: 'read_files', place: '/notes', level: 'deny', since: '2026-12-02T00:00:00Z', tracked: false },
+  ] })
   vi.spyOn(api, 'memoryPages').mockImplementation(async instance => ({ instance, readOnly: false, listed: true, pages: [], dailyNotes: [], dailyFolder: '05-daily' }))
   vi.spyOn(api, 'repriseImport').mockResolvedValue(null)
   vi.spyOn(api, 'timeline').mockResolvedValue({ frames: [], older: false, newer: false })

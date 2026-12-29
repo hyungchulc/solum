@@ -3,7 +3,7 @@ import { McpServers } from "../adapters/mcpServers.js";
 import { Conversations } from "../db/conversations.js";
 import type { OneDb } from "../db/oneDb.js";
 import { AUTO_MODEL } from "../models/modelRouter.js";
-import { isOpen, resolveModels } from "../models/routing.js";
+import { asksOnlyHere, isOpen, resolveModels } from "../models/routing.js";
 import { reasonOf, told, type SolumText } from "../texts.js";
 import type { MemorySystemKind, ModelProviderInfo } from "../types.js";
 import { memoryUnder, profileInUse, settingsUnder, type MemoryInUse } from "./profileInUse.js";
@@ -67,11 +67,14 @@ export function profileViews(db: OneDb, place: ProfilePlace): ProfileView[] {
 
 /** A profile only narrows what is allowed here. This says where it asks for more, or for what is not there. */
 export function problemsOf(db: OneDb, values: ProfileOverrides, { models, memories }: ProfilePlace): SolumText[] {
-  const { models: { defaultProvider, taskOverrides = {} } = {}, allowedProviders = [], enabledMcpServers = [] } = values, found: SolumText[] = [];
+  const { models: { routingMode, defaultProvider, taskOverrides = {} } = {}, allowedProviders = [], enabledMcpServers = [] } = values, found: SolumText[] = [];
   const name = (id: string) => models.find((model) => model.id === id)?.name ?? id;
-  if (defaultProvider && !isOpen(db, defaultProvider, models)) found.push({ key: "{model} is not among your models in Settings, Models, so a chat that goes by the default of this profile is not sent.", params: { model: name(defaultProvider) } });
+  if (asksOnlyHere(db, models)) {
+    const asks = routingMode === "auto" ? !values.privacy?.onDeviceOnly && AUTO_MODEL : defaultProvider;
+    if (asks && !isOpen(db, asks, models)) found.push({ key: "Settings, Models asks no service by itself now, so this profile does not either. Choose Auto or a service as the default there, pick a model for each message, or keep the profile on this computer." });
+  } else if (defaultProvider && !isOpen(db, defaultProvider, models)) found.push({ key: "{model} is not among your models in Settings, Models, so a chat that goes by the default of this profile is not sent.", params: { model: name(defaultProvider) } });
   for (const id of new Set(resolveModels([...allowedProviders, ...Object.values(taskOverrides).filter(Boolean)], models))) {
-    if (!isOpen(db, id, models)) found.push({ key: "Auto does not ask {model} for this profile, because it is not among your models in Settings, Models.", params: { model: name(id) } });
+    if (!asksOnlyHere(db, models) && !isOpen(db, id, models)) found.push({ key: "Auto does not ask {model} for this profile, because it is not among your models in Settings, Models.", params: { model: name(id) } });
   }
   const kind = memoryUnder(values)?.kind;
   if (kind && !memories.includes(kind)) found.push({ key: "The memory {memory} is not connected here, so a chat with this profile is not sent.", params: { memory: kind.replace("custom:", "") } });

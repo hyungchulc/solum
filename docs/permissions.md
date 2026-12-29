@@ -1,11 +1,37 @@
 # Permissions center
 
-Issue #188. One place that remembers what an MCP server, skill, connector or agent may do, until when, and when it
-last did it. Everything in this document lives in One DB of the workspace; nothing is sent anywhere.
+Issue #188. One place that shows what an MCP server, skill, connector or agent may do, since when, and when it
+last did it, and takes it back. Everything in this document lives in One DB of the workspace; nothing is sent anywhere.
 
-This page covers the core model that exists today (`packages/core/src/security/permissions.ts`). The Settings screen,
-the daemon routes and the interception of MCP tool calls and agent actions that will call it are still to come, so
-until then nothing in the app asks through this store.
+There are two kinds of permission, one list and one log:
+
+- **Switches of features.** A tool of an MCP server, a connected chat, a memory folder, the default model and the
+  like have a switch in their own feature. The feature decides by that switch, and only that switch. See
+  [The screen](#the-screen).
+- **Rules** in the store of this page (`packages/core/src/security/permissions.ts`), for whoever has no switch of its
+  own. Nothing in the app asks this store yet, so nothing makes a rule either. The screen, the log, taking back and
+  a restore cover rules already.
+
+## The screen
+
+**Security → What you have allowed**, also from Settings → Privacy & Security, lists both kinds
+(`packages/daemon/src/permissions.ts`, `GET /api/permissions`). Each entry is read from its feature or from the store at
+that moment. There is no copy that could say something else, and nothing can be allowed there.
+
+- `POST /api/permissions/revoke` takes back the entries as the app has shown them, each with its `id` and its `revision`
+  (a digest of what the permission is now: its level, the tool's digest, the destination, the models and so on). A switch
+  is moved by the switch of its feature, a rule with `revoke`. When an entry has changed meanwhile — the default model is
+  another one now, a tool was described differently and allowed again, its level changed — it is **not** taken back: it is
+  named in `failed` with `It has changed since you saw it, so it was not taken back. Look at it again.`, and the answer carries
+  the new list. So what another window allowed meanwhile stays and shows up. The request needs `X-Solum-Request: 1`, because
+  going back to another memory can start the program that reads it.
+- One that fails keeps no other from being taken back. The answer names it with the reason, and also one that is still
+  there at the end, such as when another window allowed it again at the same moment.
+- **Take everything back** leaves refusals (`deny`) alone, because without one a request would be asked again. Each
+  refusal can be removed by itself.
+- What this means for something that is running is in [security](security.md#what-is-allowed-and-taking-it-back).
+- An address is shown without what follows a `?`, and in a command the value of an option or a variable that is
+  called like a key is `[redacted]`. A secret in another place, such as the path of an address, is not recognized.
 
 ## What a permission is
 
@@ -69,16 +95,48 @@ Outside actions (`send_messages`, `outside_action` — send, post, delete, pay) 
 person already made a standing rule for that exact action and target. A wildcard standing allow is rejected for them.
 
 `list()` returns every grant (newest first, optionally by subject and capability) with when it was granted, when it
-was last used and how many times, for the review screen and its Revoke buttons. `revoke(id)` removes one grant,
-`resetAll()` clears every subject's grants, and `listAudit(limit)` returns the audit log: `granted`, `denied`, `used`,
-`revoked` and `reset` entries, newest first.
+was last used and how many times, for the screen. `revoke(id)` removes one grant and `resetAll()` clears every
+subject's grants, refusals included. The screen does not use `resetAll()`, for the reason above.
+
+## The log
+
+`permission_audit` is the one log, for rules and for switches. `history()` reads it in pages for the app
+(`GET /api/permissions/log`), and `listAudit(limit)` returns the newest entries. Agents have no tool for it.
+
+| Event | Written when |
+|---|---|
+| `granted`, `revoked` | A rule was made or removed, or a switch is another than the last time that Solum looked. |
+| `used`, `denied` | A rule or a switch let something through or refused it, or the user refused a call. |
+| `reset` | `resetAll()` was called. |
+| `began`, `found` | Solum looked at the switches for the first time, and what was on already. Nobody knows since when. |
+
+An entry about a switch has no capability. Its `subject_kind` and `subject_id` are the id on the screen (`mcp:<server>:<tool>`,
+`agents-write`, ...), `target` is the name of the server, tool or messenger, and `mode` is what the switch was from then on:
+`off`, `ask`, `on` or `free`. It never has what was asked, sent or answered. Such an entry is only a record: `evaluate()` and
+`list()` do not read it, and no feature does.
+
+What looks like a key in a command is not written into the log. The rule itself keeps the whole command, because it has to
+match exactly. `granted`, `revoked`, `began` and `found` stay for good, because they say since when something is as it is. Of `used`
+and `denied`, the last 1,000 of each subject kind stay, and beyond that the last one of each subject and actor.
+
+## After a restore
+
+A yes counts only where it was given. `restorePermissions` removes every `once` and `always` rule of the backup and writes that
+down. Refusals of the backup stay, and those of this workspace are added. The log is that of the backup. For the switches, see
+[backups](backups.md).
 
 ## What this does not do
 
 - It does not replace the provenance gate (`packages/core/src/security/provenanceGate.ts`). Content from tools, web
   pages and messages is still untrusted data and cannot authorize an action; both checks apply.
-- It does not intercept anything by itself yet: an MCP tool call, skill, connector or agent has to call `evaluate()`
-  and then act on the answer. Wiring those call sites, the `/api/permissions` routes and the Settings screen are the
-  next slices of #188.
+- The store intercepts nothing by itself: a skill, connector or agent has to call `evaluate()` and then act on the
+  answer. No such call exists yet. Tools of MCP servers in the chat ask with a question of their own, which shows the
+  exact input and offers Allow once, Always allow this tool and Do not allow. That yes covers the tool, as its server
+  describes it now (its digest). For a tool that only reads and says that it does not reach outside, it covers any input.
+  **For a tool that changes something or reaches outside, it covers only the exact call that was shown — its input and the
+  tool's digest — under the same user message.** Another input, another recipient, or any other user message (also one that
+  says not to send) asks again. In a chat with a [project profile](profiles.md) that is so for every tool, and only under this profile. The number of exact calls a tool may run is shown as `exact`. The call then goes through
+  the execution gate as `approved_plan` bound to that call, never as `user_direct`.
+- Agents that connect to Solum over MCP get no question on first use. They have the three switches on the screen.
 - It does not show the permissions a skill or marketplace item asks for before install; that comes with the
   marketplace work.

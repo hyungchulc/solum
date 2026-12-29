@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, createEvent, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { useState } from 'react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { api, type Bootstrap, type OneDbRecord, type SavedView } from './api'
@@ -94,25 +94,49 @@ it('shows everything again when the open view was deleted elsewhere',()=>{
 it('moves a card by dragging or with the arrows, and leaves types and other drags alone',async()=>{
   const update=vi.spyOn(api,'update').mockResolvedValue({record:data.records[0]})
   show(); fireEvent.click(screen.getByRole('radio',{name:'Board'}))
-  const store=new Map<string,string>()
-  const dataTransfer={types:[] as string[],items:[],files:[],setData:(type:string,value:string)=>{store.set(type,value);dataTransfer.types.push(type)},getData:(type:string)=>store.get(type)??''}
   const column=(name:string)=>screen.getByRole('region',{name})
-  fireEvent.drop(column('Done'),{dataTransfer}); expect(update).not.toHaveBeenCalled()
-  const card=screen.getByRole('button',{name:'Title b'}).closest('article')!
-  fireEvent.dragStart(card,{dataTransfer})
-  const over=createEvent.dragOver(column('Done'),{dataTransfer}); fireEvent(column('Done'),over)
-  expect(over.defaultPrevented).toBe(true); expect(column('Done').dataset.dragging).toBe('true')
-  // Onto another card of that column, whose own drop zone takes files.
-  fireEvent.drop(screen.getByRole('button',{name:'Title a'}).closest('article')!,{dataTransfer})
+  const card=()=>screen.getByRole('button',{name:'Title b'}).closest('article')!
+  // Packaged macOS Tauri swallows HTML5 drag events, so cards move with the pointer.
+  expect(card().draggable).toBe(false)
+  const html5={types:['application/x-solum-record'],getData:()=>'b',setData(){},dropEffect:'',effectAllowed:''}
+  fireEvent.drop(column('Done'),{dataTransfer:html5}); expect(update).not.toHaveBeenCalled()
+  const over=(name:string)=>{document.elementFromPoint=()=>column(name)}
+  const drag=(from:HTMLElement,to:string)=>{
+    over(to)
+    fireEvent.pointerDown(from,{button:0,pointerId:1,clientX:10,clientY:10})
+    fireEvent.pointerMove(from,{pointerId:1,clientX:28,clientY:12})
+    expect(column(to).dataset.dragging).toBe('true')
+    fireEvent.pointerUp(from,{pointerId:1,clientX:28,clientY:12})
+  }
+  // A press that does not travel is a click, not a drop.
+  fireEvent.pointerDown(card(),{button:0,pointerId:1,clientX:10,clientY:10})
+  fireEvent.pointerUp(card(),{pointerId:1,clientX:11,clientY:10})
+  expect(update).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByRole('button',{name:'Title b'}))
+  expect(screen.getByLabelText('Title')).toBeTruthy()
+  fireEvent.click(screen.getByRole('button',{name:'Close'}))
+  drag(card(),'Done')
   await waitFor(()=>expect(update).toHaveBeenCalledExactlyOnceWith('b',{status:'done'}))
-  await waitFor(()=>expect(card.draggable).toBe(true))
-  fireEvent.click(within(card).getByRole('button',{name:'Move to In Progress'})); await waitFor(()=>expect(update).toHaveBeenLastCalledWith('b',{status:'in_progress'}))
+  fireEvent.click(within(card()).getByRole('button',{name:'Move to In Progress'})); await waitFor(()=>expect(update).toHaveBeenLastCalledWith('b',{status:'in_progress'}))
   fireEvent.click(button('Filters')); pick('Board columns','priority')
-  await waitFor(()=>expect(screen.getByRole('button',{name:'Title b'}).closest('article')!.draggable).toBe(true))
-  fireEvent.drop(column('High'),{dataTransfer}); await waitFor(()=>expect(update).toHaveBeenLastCalledWith('b',{priority:'high'}))
+  await waitFor(()=>expect(card().draggable).toBe(false))
+  drag(card(),'High'); await waitFor(()=>expect(update).toHaveBeenLastCalledWith('b',{priority:'high'}))
   pick('Board columns','type')
-  expect(screen.getByRole('button',{name:'Title b'}).closest('article')!.draggable).toBe(false)
+  expect(card().draggable).toBe(false)
   expect(screen.queryByRole('button',{name:/^Move to/})).toBeNull()
+  over('Task')
+  fireEvent.pointerDown(card(),{button:0,pointerId:1,clientX:10,clientY:10})
+  fireEvent.pointerMove(card(),{pointerId:1,clientX:28,clientY:12})
+  fireEvent.pointerUp(card(),{pointerId:1,clientX:28,clientY:12})
+  expect(update).toHaveBeenCalledTimes(3)
+})
+
+it('still attaches a file dropped onto a board card',async()=>{
+  const upload=vi.spyOn(api,'upload').mockResolvedValue({attachment:{id:'file-1',name:'notes.txt',kind:'file',mimeType:'text/plain',sizeBytes:5,relativePath:'files/notes.txt',uploadedAt:''}})
+  show(); fireEvent.click(screen.getByRole('radio',{name:'Board'}))
+  const file=new File(['hello'],'notes.txt',{type:'text/plain'})
+  fireEvent.drop(screen.getByRole('button',{name:'Title b'}).closest('article')!,{dataTransfer:{types:['Files'],items:[],files:[file]}})
+  await waitFor(()=>expect(upload).toHaveBeenCalledWith(expect.objectContaining({name:'notes.txt'}), 'b'))
 })
 
 it('shows the first picture of a record in the gallery',async()=>{

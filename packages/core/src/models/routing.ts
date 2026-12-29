@@ -79,12 +79,22 @@ function listed(db: OneDb, task: ModelTask, onDevice: boolean, models: ModelProv
 }
 
 /**
+ * Whether the settings ask no service by themselves: at the start, and after the user took that back. The list of Auto has names then,
+ * too, but the user has not said that any of them may be asked, so a profile does not go by it either.
+ */
+export function asksOnlyHere(db: OneDb, models: ModelProviderInfo[]): boolean {
+  const { routingMode, defaultProvider } = getSettings(db).models;
+  return routingMode !== "auto" && (defaultProvider === LOCAL_MODEL || isOnDevice(defaultProvider, models));
+}
+
+/**
  * Whether the settings let Solum ask this model without the user picking it for a message: on the list of Auto, for a kind of message,
  * or as the default. One that runs here needs none of that. A profile can prefer such a model, and no other.
  */
 export function isOpen(db: OneDb, id: string, models: ModelProviderInfo[]): boolean {
   const { providerPriority, taskOverrides, defaultProvider } = getSettings(db).models;
-  return id === AUTO_MODEL || id === LOCAL_MODEL || isOnDevice(id, models) || resolveModels([defaultProvider, ...providerPriority, ...Object.values(taskOverrides)].filter(Boolean), models).includes(id);
+  if (id === LOCAL_MODEL || isOnDevice(id, models)) return true;
+  return !asksOnlyHere(db, models) && (id === AUTO_MODEL || resolveModels([defaultProvider, ...providerPriority, ...Object.values(taskOverrides)].filter(Boolean), models).includes(id));
 }
 
 /** Refuses a model that the profile leaves out. Solum Local asks nobody, so it always may. */

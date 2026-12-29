@@ -24,7 +24,7 @@ const fixture = () => ({
 }) as unknown as Awaited<ReturnType<typeof api.bootstrap>>
 
 beforeEach(() => {
-  stored = structuredClone(DEFAULT_SOLUM_SETTINGS)
+  stored = structuredClone(DEFAULT_SOLUM_SETTINGS); stored.general.onboardingCompleted = true
   window.matchMedia = vi.fn(() => Object.assign(new EventTarget(), { matches: false })) as unknown as typeof window.matchMedia
   HTMLDialogElement.prototype.showModal = function () { this.open = true }
   HTMLDialogElement.prototype.close = function () { this.open = false }
@@ -226,7 +226,7 @@ describe('quick capture', () => {
 
   it('is over Settings, and Escape closes only it', async () => {
     await openApp()
-    fireEvent.click(screen.getByRole('button', { name: 'Settings' }))
+    fireEvent.click(screen.getByRole('button', { name: /^Settings/ }))
     pressCapture()
     fireEvent.keyDown(text(), { key: 'Escape' })
     expect(panel()).toBeNull()
@@ -293,7 +293,7 @@ describe('the shortcut of the timeline', () => {
 
   it('is not the one of quick capture', async () => {
     await openApp()
-    fireEvent.click(screen.getByRole('button', { name: 'Settings' }))
+    fireEvent.click(screen.getByRole('button', { name: /^Settings/ }))
     const recorder = screen.getByRole('button', { name: /^Timeline shortcut/ })
     fireEvent.click(recorder); fireEvent.keyDown(recorder, { key: 'C', code: 'KeyC', ctrlKey: true, shiftKey: true })
     expect((await screen.findByRole('alert')).textContent).toContain('This is the shortcut of quick capture.')
@@ -334,7 +334,7 @@ describe('the shortcut in Settings', () => {
 
   it('is the next keys that are pressed, and works at once', async () => {
     await openApp()
-    fireEvent.click(screen.getByRole('button', { name: 'Settings' }))
+    fireEvent.click(screen.getByRole('button', { name: /^Settings/ }))
     expect(recorder().textContent).toBe('Ctrl+Shift+C')
     // The shortcut of now does not open anything while a new one is asked for.
     record({ key: 'C', code: 'KeyC', ctrlKey: true, shiftKey: true })
@@ -397,7 +397,7 @@ describe('device-local native timeline', () => {
   const press = () => fireEvent.keyDown(window, { key: ' ', code: 'Space', ctrlKey: true, shiftKey: true })
   const nativeEvent = () => act(() => { window.dispatchEvent(new Event('solum:native-timeline-toggle')) })
   const timeline = () => screen.queryByRole('dialog', { name: 'Timeline' })
-  const settings = () => fireEvent.click(screen.getByRole('button', { name: 'Settings' }))
+  const settings = () => fireEvent.click(screen.getByRole('button', { name: /^Settings/ }))
   const setupTimeline = () => {
     vi.spyOn(api, 'timeline').mockResolvedValue({ frames: [], older: false, newer: false })
     vi.spyOn(api, 'timelineLines').mockResolvedValue({ lines: [] })

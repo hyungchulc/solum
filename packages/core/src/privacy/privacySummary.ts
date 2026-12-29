@@ -114,6 +114,16 @@ export const PRIVACY_SUMMARY_TEXTS = {
     ko: "Codex는 이 컴퓨터에 로그인된 계정으로 명령으로 실행됩니다. 고르면 메시지, 그 대화의 이전 메시지와 답변, 작업 공간 노트(메모리 발췌와 첨부 파일 발췌), 레코드에 대해 물을 때 그 레코드 발췌, 도구 사용을 허용했을 때 제공한 도구와 도구의 응답, 사용자의 상시 지침이 제공사로 갑니다. 웹 검색을 쓰면 검색 결과도 갑니다. 최근 30일 동안 {used}회 사용했습니다.",
     ja: "Codex はこのコンピューターでログイン済みのアカウントのコマンドとして動きます。選ぶと、メッセージ、そのチャットの以前のメッセージと回答、ワークスペースのノート(メモリの抜粋と添付ファイルの抜粋)、レコードについて尋ねるときはそのレコードの抜粋、ツールの使用を許したときは提示したツールとその回答、ユーザーの常設の指示が提供元に送られます。ウェブ検索を使うときは検索結果も送られます。過去 30 日間に {used} 回使いました。",
   },
+  "leaves.provider.grok": {
+    en: "Grok runs as a command with the account signed in on this computer. When you choose it, its provider gets your message, earlier messages and answers of that chat, workspace notes (memory excerpts and attached file excerpts), record excerpts when you ask about your records, the tools offered and what they answer when you let it use tools, and your standing rules. Used {used} times in the last 30 days.",
+    ko: "Grok은 이 컴퓨터에 로그인된 계정으로 명령으로 실행됩니다. 고르면 메시지, 그 대화의 이전 메시지와 답변, 작업 공간 노트(메모리 발췌와 첨부 파일 발췌), 레코드에 대해 물을 때 그 레코드 발췌, 도구 사용을 허용했을 때 제공한 도구와 도구의 응답, 사용자의 상시 지침이 제공사로 갑니다. 최근 30일 동안 {used}회 사용했습니다.",
+    ja: "Grok はこのコンピューターでログイン済みのアカウントのコマンドとして動きます。選ぶと、メッセージ、そのチャットの以前のメッセージと回答、ワークスペースのノート(メモリの抜粋と添付ファイルの抜粋)、レコードについて尋ねるときはそのレコードの抜粋、ツールの使用を許したときは提示したツールとその回答、ユーザーの常設の指示が提供元に送られます。過去 30 日間に {used} 回使いました。",
+  },
+  "leaves.provider.agy": {
+    en: "Gemini runs as the agy command with the account signed in on this computer. When you choose it, its provider gets your message, earlier messages and answers of that chat, workspace notes (memory excerpts and attached file excerpts), record excerpts when you ask about your records, the tools offered and what they answer when you let it use tools, and your standing rules. Used {used} times in the last 30 days.",
+    ko: "Gemini는 이 컴퓨터에 로그인된 계정으로 agy 명령으로 실행됩니다. 고르면 메시지, 그 대화의 이전 메시지와 답변, 작업 공간 노트(메모리 발췌와 첨부 파일 발췌), 레코드에 대해 물을 때 그 레코드 발췌, 도구 사용을 허용했을 때 제공한 도구와 도구의 응답, 사용자의 상시 지침이 제공사로 갑니다. 최근 30일 동안 {used}회 사용했습니다.",
+    ja: "Gemini はこのコンピューターでログイン済みのアカウントの agy コマンドとして動きます。選ぶと、メッセージ、そのチャットの以前のメッセージと回答、ワークスペースのノート(メモリの抜粋と添付ファイルの抜粋)、レコードについて尋ねるときはそのレコードの抜粋、ツールの使用を許したときは提示したツールとその回答、ユーザーの常設の指示が提供元に送られます。過去 30 日間に {used} 回使いました。",
+  },
   "leaves.ollama.local": {
     en: "Ollama runs models on this computer. Requests to them stay here.",
     ko: "Ollama는 이 컴퓨터에서 모델을 실행합니다. 그 모델로 보내는 요청은 이 컴퓨터에 머뭅니다.",
@@ -258,9 +268,9 @@ export const PRIVACY_SUMMARY_TEXTS = {
   },
 
   "never.telemetry": {
-    en: "Solum has no telemetry and sends no usage reports.",
-    ko: "Solum에는 텔레메트리가 없고 사용 기록을 보내지 않습니다.",
-    ja: "Solum にはテレメトリーがなく、利用レポートを送りません。",
+    en: "Solum sends no telemetry and no usage reports. Setup asks once, sharing stays off unless you opt in, that answer is a preference and does not authorize collection, and this version still sends nothing.",
+    ko: "Solum은 텔레메트리와 사용 기록을 보내지 않습니다. 첫 설정에서 한 번 묻고, 직접 허용하기 전에는 공유가 꺼져 있으며, 그 답은 선호일 뿐 수집을 허가하지 않고, 이 버전은 아직 아무것도 보내지 않습니다.",
+    ja: "Solum はテレメトリーも利用レポートも送りません。セットアップで一度尋ね、自分で許可するまで共有はオフで、その答えは好みであり収集を許可せず、このバージョンはまだ何も送りません。",
   },
   "never.crash-reports": { en: "Solum sends no crash reports.", ko: "Solum은 충돌 보고서를 보내지 않습니다.", ja: "Solum はクラッシュレポートを送りません。" },
   "leaves.request-list": {
@@ -345,7 +355,7 @@ export interface PrivacySummaryInput {
   messengers: readonly { id: string; enabled: boolean }[];
 }
 
-const PROVIDER_KEYS: Record<string, PrivacyTextKey> = { claude: "leaves.provider.claude", codex: "leaves.provider.codex" };
+const PROVIDER_KEYS: Record<string, PrivacyTextKey> = { claude: "leaves.provider.claude", codex: "leaves.provider.codex", grok: "leaves.provider.grok", agy: "leaves.provider.agy" };
 const MESSENGER_KEYS: Record<string, PrivacyTextKey> = {
   imessage: "leaves.messenger.imessage", telegram: "leaves.messenger.telegram", slack: "leaves.messenger.slack", whatsapp: "leaves.messenger.whatsapp",
 };

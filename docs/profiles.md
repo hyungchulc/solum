@@ -23,10 +23,10 @@ A profile only narrows what the user has allowed for the workspace. Whatever is 
 
 | Setting | In a chat with the profile |
 |---|---|
-| Routing mode, default provider, reasoning effort, choices for kinds of message | Take the place of those in Settings. Solum asks without being told only models that Settings has as default, on the list of Auto or for a kind of message, or that run here. A default that is none of these sends nothing. |
+| Routing mode, default provider, reasoning effort, choices for kinds of message | Take the place of those in Settings. Solum asks without being told only models that Settings has as default, on the list of Auto or for a kind of message, or that run here. A default that is none of these sends nothing. While Settings asks no service by itself (Manual, with a default on this computer: so it is at first, and after the user takes the models back under Security), a profile asks none by itself either, whatever is on the list of Auto. |
 | Models it may use | Auto asks these in this order, as far as they are on the user's own list. A model that is picked by hand and is not here is refused. Solum Local always may answer. |
 | Monthly budget | The lower one of this and the budget in Settings. Both count what the whole workspace has spent. |
-| MCP servers and tools | Only these are offered, and only while they are on under Connections. Whether a tool asks first stays as it is there. |
+| MCP servers and tools | Only these are offered, and only while they are on under Connections. Whether a tool asks first stays as it is there. **Always allow this tool…** in a chat with a profile covers only the exact call that was shown, under this message and this profile, also for a tool that changes nothing. |
 | Read a memory, which memory, a folder of it, search method | What the chat reads. The memory in use elsewhere stays the same. A memory or a folder that is not there is an error, never another one in its place. For a folder, the 100 best pages of the memory are looked through. |
 | Only on this computer | Is on, and nobody can switch it off in the chat. So no tool and no search of the web either. |
 | Search of the web | "Never" refuses it. Otherwise the user still allows it in the chat. |
@@ -38,7 +38,8 @@ Search and its answers, meetings, jobs, connected messengers and agents over MCP
 **No yes goes from one profile to another.** The mark of the tools that the user allows (`grants`) has the profile in it, and the
 switches for tools and the web go off when another profile is chosen or this one changes. The app sends the profile with its
 digest, which stands for all that it sets, also through the profiles that it is based on. solumd refuses the message when that is
-not the same any more, looks again right before each request to a model and each call of a tool, and then sends nothing more.
+not the same any more, looks again right before each request to a model and each call of a tool, and then sends nothing more. A call that is under way when the profile is changed or deleted ends at once, and
+the chat says that it may have done something.
 
 **The profile stays with the chat.** Each message keeps the ID, the name and the digest of its profile, and the chat the last one.
 An earlier chat opens with its own profile, and an answer says when that was changed or deleted since. When the user goes on under

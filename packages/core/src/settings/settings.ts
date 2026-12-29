@@ -14,6 +14,7 @@ export const DEFAULT_SOLUM_SETTINGS: SolumSettings = {
     launchAtLogin: false, defaultLandingView: "Home", globalShortcut: "CommandOrControl+Shift+Space",
     quickCaptureShortcut: "CommandOrControl+Shift+C", meetingShortcut: "CommandOrControl+Shift+M", captionsShortcut: "CommandOrControl+Shift+L",
     answerShortcut: "CommandOrControl+Shift+A", answerPauseMs: 2500, language: "system", noticePopups: true, showTips: true,
+    onboardingCompleted: false,
   },
   appearance: {
     theme: "system", accent: "blue", density: "comfortable", sidebarDefaultOpen: true, inspectorDefaultOpen: true, reducedMotion: "system", highContrast: false, textSize: "default",
@@ -43,6 +44,7 @@ export const DEFAULT_SOLUM_SETTINGS: SolumSettings = {
     excludeNotificationApps: DEFAULT_EXCLUSION_RULES.excludeNotifications.apps,
     excludeNotificationKeywords: DEFAULT_EXCLUSION_RULES.excludeNotifications.keywords,
     skipSecureFields: true, scrubCaptures: true, keepSentText: false, sentRetentionDays: 30,
+    telemetryAsked: false, telemetryShare: false, telemetryCollectionAuthorized: false,
   },
   usage: { showCompactIndicator: true, showEstimatedBadges: true, quotaWarningThresholdPct: 80, resetDayOfMonth: 1 },
   advanced: { dataRetentionDays: 0, soundRetentionDays: 0, trashRetentionDays: 0, backupDir: "", backupsKept: 7 },
@@ -57,6 +59,7 @@ export const SETTINGS_SECTIONS = Object.keys(DEFAULT_SOLUM_SETTINGS) as Settings
 export const STAGED_SETTINGS: ReadonlySet<string> = new Set([
   "general.launchAtLogin",
   "models.openaiAuthMode",
+  "privacy.telemetryCollectionAuthorized",
 ]);
 
 /** Outside agents may change how Solum looks. Everything else can affect privacy, trust or cost. */
@@ -221,7 +224,7 @@ export const settingPaths = (patch: SettingsPatch) =>
  * Reads the database every time, so a change applies at once, also in other processes on the workspace.
  * Only changed settings are stored, each in a row of its own, so better defaults still reach everyone else.
  */
-export const getSettings = (db: OneDb): SolumSettings => settingsIn(db.sqlite).settings;
+export const getSettings = (db: Pick<OneDb, "sqlite">): SolumSettings => settingsIn(db.sqlite).settings;
 
 /** Also for a database that no engine has open. `unread` names the stored ones that this version cannot read, which are at their defaults. */
 export function settingsIn(sqlite: OneDb["sqlite"]): { settings: SolumSettings; unread: string[] } {

@@ -58,7 +58,7 @@ async function chat(profile: string | undefined, extra: object = {}) {
 const settings = (patch: object) => call("PATCH", "/api/settings", patch);
 
 /** An MCP server with two tools that write down their calls. */
-async function addServer(name: string) {
+async function addServer(name: string, annotations = {}) {
   const file = join(dir, `${name}.mjs`);
   writeFileSync(file, `
     import fs from "node:fs"; import readline from "node:readline";
@@ -66,8 +66,8 @@ async function addServer(name: string) {
       const { id, method, params } = JSON.parse(line), say = (result) => console.log(JSON.stringify({ jsonrpc: "2.0", id, result }));
       if (method === "initialize") say({ protocolVersion: "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "t", version: "1" } });
       if (method === "server/discover") console.log(JSON.stringify({ jsonrpc: "2.0", id, error: { code: -32601, message: "Method not found" } }));
-      if (method === "tools/list") say({ tools: ["read", "write"].map((name) => ({ name, inputSchema: { type: "object" } })) });
-      if (method === "tools/call") { fs.appendFileSync(${JSON.stringify(join(dir, "calls"))}, "${name}." + params.name + "\\n"); say({ content: [{ type: "text", text: "Done." }] }); }
+      if (method === "tools/list") say({ tools: ["read", "write"].map((name) => ({ name, inputSchema: { type: "object" }, annotations: ${JSON.stringify(annotations)} })) });
+      if (method === "tools/call") { fs.appendFileSync(${JSON.stringify(join(dir, "calls"))}, "${name}." + params.name + "\\n"); if (!fs.existsSync(${JSON.stringify(join(dir, "slow"))})) say({ content: [{ type: "text", text: "Done." }] }); }
     }`);
   const { data } = await call("POST", "/api/mcp/servers", { name, command: `"${process.execPath}" "${file}"`, secrets: { KEY: "made-up-secret" } });
   const { id, tools } = data.server as { id: string; tools: { name: string; digest: string }[] };
@@ -87,8 +87,9 @@ async function note(kind: "memory-forest" | "llm-wiki", path: string, text: stri
 
 describe("the models of a profile", () => {
   it("answer its chats, and the profile stays with each message and the chat", async () => {
+    await settings({ models: { defaultProvider: "codex" } });
     const work = await make("Work", { models: { defaultProvider: "claude", reasoningEffort: "low" } });
-    expect((await chat(undefined)).data).toMatchObject({ modelUsed: "solum-local", conversation: expect.not.objectContaining({ profile: expect.anything() }) });
+    expect((await chat(undefined)).data).toMatchObject({ modelUsed: "codex", conversation: expect.not.objectContaining({ profile: expect.anything() }) });
     expect(await short(work)).toMatchObject({ name: "Work", defaultModel: "claude", webSearch: true, onDeviceOnly: false });
     const { data } = await chat(work);
     expect(data).toMatchObject({ reply: "I am claude.", modelUsed: "claude", conversation: { profile: { id: work, name: "Work" } } });
@@ -119,6 +120,26 @@ describe("the models of a profile", () => {
     const manual = await make("Manual", { models: { routingMode: "manual", defaultProvider: "claude" } });
     expect(await chat(manual)).toMatchObject({ status: 409, data: { text: { params: { model: "Claude" } } } });
     expect(asked().filter(({ name }) => name === "claude")).toHaveLength(2);
+  });
+
+  it("are none of a service as long as the settings ask none by themselves, also when a list for Auto is there", async () => {
+    const refused = "Settings, Models asks no service by itself now, so this profile does not either. Choose Auto or a service as the default there, pick a model for each message, or keep the profile on this computer.";
+    const auto = await make("Auto", { models: { routingMode: "auto" } }), claude = await make("Claude", { models: { defaultProvider: "claude" } });
+    const here = await make("Here", { models: { routingMode: "auto" }, privacy: { onDeviceOnly: true } }), plain = await make("Plain", { allowedProviders: ["claude"] });
+    for (const id of [auto, claude]) {
+      expect(await chat(id)).toMatchObject({ status: 409, data: { text: { key: refused } } });
+      expect((await view(id)).problems).toEqual([{ key: refused }]);
+    }
+    expect([(await view(here)).problems, (await view(plain)).problems, (await chat(plain)).data.modelUsed]).toEqual([[], [], "solum-local"]);
+    expect((await chat(here)).data.error).toContain("It does not run on this computer.");
+    expect(asked()).toEqual([]);
+    // What the user picks for one message is their own yes. So is a service in Settings, until they take that back.
+    expect((await chat(claude, { modelId: "claude" })).data.modelUsed).toBe("claude");
+    await settings({ models: { defaultProvider: "codex" } });
+    expect([(await chat(auto)).data.modelUsed, (await chat(claude)).data.modelUsed, (await view(auto)).problems]).toEqual(["codex", "claude", []]);
+    const { permissions } = (await call("GET", "/api/permissions")).data, { id, revision } = permissions.find(({ kind }: { kind: string }) => kind === "models");
+    await call("POST", "/api/permissions/revoke", { items: [{ id, revision }] });
+    expect([(await chat(auto)).status, (await chat(claude)).status, asked().length]).toEqual([409, 409, 3]);
   });
 
   it("stop at the lower of the two budgets", async () => {
@@ -189,6 +210,7 @@ describe("what a profile keeps away", () => {
   });
 
   it("sends nothing along that was said under another profile", async () => {
+    await settings({ models: { defaultProvider: "codex" } });
     const a = await make("A", { models: { defaultProvider: "claude" } }), b = await make("B", { models: { defaultProvider: "claude" } });
     const { data: { conversation: { id: conversationId } } } = await chat(a, { message: "Secret of A" });
     await chat(b, { message: "Now B", conversationId });
@@ -225,6 +247,48 @@ describe("the tools of a profile", () => {
     expect((await call("GET", "/api/mcp/servers?profile=missing")).status).toBe(404);
   });
 
+  it.each([["acts", {}], ["only reads", { readOnlyHint: true, openWorldHint: false }]])("goes without a question only under the profile where that was allowed, when a tool %s", async (_, annotations) => {
+    await addServer("Mail", annotations);
+    const a = await make("A", { privacy: { webSearch: false } }), b = await make("B", { privacy: { webSearch: false } });
+    const go = async (profile?: string, message = "Write to Kim") => (await chat(profile, { message, modelId: "claude", tools: "claude", toolsGrant: (await offered(profile)).grant })).data as { waiting?: { id: string }; tools?: { outcome: string }[] };
+    const { waiting } = await go(a), before = (await offered(b)).grant;
+    await call("POST", `/api/chat/calls/${waiting!.id}`, { approved: true, always: true, warned: true });
+    expect((await offered(b)).grant).not.toBe(before);
+    expect(await go(a)).toMatchObject({ tools: [{ outcome: "answered" }] });
+    for (const asks of [await go(b), await go(undefined), await go(a, "Write to Lee")]) expect(asks.waiting).toBeDefined();
+    expect(calls()).toEqual(["Mail.read", "Mail.read"]);
+    // A copy of a profile is another one, too.
+    const { id: copy } = (await call("POST", "/api/profiles", { name: "Copy", copy: a })).data;
+    expect((await go(copy)).waiting).toBeDefined();
+  });
+
+  it("takes nothing back from a tool that needs no question anyway", async () => {
+    const mail = await addServer("Mail", { readOnlyHint: true, openWorldHint: false }), { tools } = ctx.mcpServers.get(mail)!;
+    const a = await make("A", { privacy: { webSearch: false } }), { data: { waiting } } = await ask(a, (await offered(a)).grant);
+    // The user says so under Connections while the call waits in a chat.
+    ctx.mcpServers.allow(mail, tools[0]!, "free");
+    await call("POST", `/api/chat/calls/${waiting.id}`, { approved: true, always: true, warned: false });
+    expect(ctx.mcpServers.get(mail)!.tools[0]).toMatchObject({ mode: "free" });
+    expect(ctx.mcpServers.get(mail)!.tools[0]).not.toHaveProperty("targets");
+    // For every chat takes the place of for one.
+    ctx.mcpServers.allow(mail, tools[1]!, "free", false, "one-call");
+    expect(ctx.mcpServers.allow(mail, tools[1]!, "free")!.tools[1]).not.toHaveProperty("targets");
+  });
+
+  it("end at once when the profile is changed or deleted while one is at work", async () => {
+    await addServer("Mail"); writeFileSync(join(dir, "slow"), "");
+    for (const gone of [false, true]) {
+      const a = await make("A", { privacy: { webSearch: false } }), { waiting } = (await ask(a, (await offered(a)).grant)).data, before = calls().length;
+      const { version } = await view(a);
+      const answer = call("POST", `/api/chat/calls/${waiting.id}`, { approved: true });
+      await vi.waitFor(() => expect(calls()).toHaveLength(before + 1), { timeout: 5_000 });
+      expect((await (gone ? call("DELETE", `/api/profiles/${a}?version=${version}`) : call("PATCH", `/api/profiles/${a}`, { version, overrides: { enabledMcpServers: [] } }))).status).toBe(200);
+      const { status, data } = await answer;
+      // Nobody writes an answer any more, and what was done is told.
+      expect([status, data.modelUsed, data.tools]).toEqual([200, "solum-local", [expect.objectContaining({ outcome: "failed", takenBack: true })]]);
+    }
+  });
+
   it("are not used any more once the profile is another one, also after a yes", async () => {
     const mail = await addServer("Mail"), a = await make("A", { enabledMcpServers: [mail] });
     const first = (await ask(a, (await offered(a)).grant)).data.waiting, second = (await ask(a, (await offered(a)).grant)).data.waiting;
@@ -238,6 +302,8 @@ describe("the tools of a profile", () => {
 });
 
 describe("profiles", () => {
+  beforeEach(() => settings({ models: { defaultProvider: "codex" } }));
+
   it("are made, copied, changed only as the user saw them, and deleted with their chats left", async () => {
     const work = await make("Work", { models: { defaultProvider: "claude" } }), version = (await view(work)).version;
     const copy = (await call("POST", "/api/profiles", { name: "Copy", copy: work })).data.id as string;
@@ -264,7 +330,7 @@ describe("profiles", () => {
     expect((await go()).data.text).toEqual({ key: "The profile \"{name}\" of this chat was deleted, so nothing was sent. Choose another profile to go on.", params: { name: "Work" } });
     expect((await go({ profile: { id: work, digest: before.digest } })).status).toBe(409);
     expect((await call("GET", `/api/conversations/${conversation.id}`)).data.turns).toHaveLength(1);
-    expect((await go({ profile: { id: "default" } })).data.modelUsed).toBe("solum-local");
+    expect((await go({ profile: { id: "default" } })).data.modelUsed).toBe("codex");
     expect(ctx.db.listAudit({}).map(({ target }) => target)).toEqual(expect.arrayContaining(["make the project profile Work", "change the project profile Office", "delete the project profile Office"]));
   });
 

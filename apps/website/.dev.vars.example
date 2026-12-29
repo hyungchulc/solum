@@ -1,0 +1,4 @@
+# Copy to .dev.vars for `wrangler pages dev`. These are Cloudflare's public TEST keys,
+# which always pass. Never use them in production.
+TURNSTILE_SECRET=1x0000000000000000000000000000000AA
+RATE_LIMIT_SALT=local-dev-only

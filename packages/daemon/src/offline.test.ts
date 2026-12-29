@@ -416,7 +416,7 @@ it("does not send again what was answered when Solum was killed before it kept t
 });
 
 it("lets a message wait under its profile, and sends it only under exactly that one", async () => {
-  await choose("wait");
+  await choose("wait", { defaultProvider: "codex" });
   const id = (await call("POST", "/api/profiles", { name: "Work" })).data.id as string;
   const now = async () => (await call("GET", "/api/profiles")).data.profiles.find((profile: { id: string }) => profile.id === id);
   const change = async (overrides: object) => call("PATCH", `/api/profiles/${id}`, { version: (await now()).version, overrides });

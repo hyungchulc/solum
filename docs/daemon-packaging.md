@@ -145,10 +145,38 @@ startup wait. It must not claim a daemon based on a log message or a
 successful `/health` response alone. Failed launch, missing receipt, exited
 child or inconsistent metadata is not readiness; terminate only the child
 the launcher owns. This receipt attributes startup to that process, not
-to another listener. It is not a credential for HTTP/MCP requests, does
-not authenticate those requests, and does not supervise the child if the
-launcher later exits. The native lifecycle and authentication decisions
-remain separate work.
+to another listener. The receipt digest is public and is **not** an HTTP
+credential. Managed HTTP instead requires exactly one `X-Solum-Managed-Token`
+header on every main daemon data request (including health, bootstrap, MCP and
+media). Its lowercase hex value is SHA-256 of the ASCII bytes
+`solum-managed-http-v1` followed by one NUL byte and the exact 64 ASCII hex
+challenge characters (no LF). Both processes keep the derived credential
+only in private memory. Before sending any credential or body, the trusted
+native launcher must establish a fresh HTTP/1.1 TCP connection to the owned
+endpoint and send exactly one bodyless `GET /api/managed-proof` with
+`X-Solum-Managed-Nonce` (fresh 32 random bytes as lowercase ASCII hex).
+This is the only unauthenticated managed route. It returns status 204,
+no body, and `X-Solum-Managed-Proof`: lowercase hex HMAC-SHA256 keyed by
+the ASCII derived credential, over ASCII `solum-managed-proof-v1`, one NUL
+byte and the exact nonce characters. No workspace or readiness information
+is returned. The launcher verifies the proof in constant time and sends
+one authenticated data request **on that same TCP connection**, within
+five seconds, with no redirect, reconnect, retry or connection pool reuse.
+The daemon consumes the proof on the next request and closes the connection.
+Malformed or repeated proofs, duplicate raw Host/Origin and credentials,
+noncanonical Host or wrong port are refused. Proof computation is globally
+rate-limited (512 burst, 256/second) and socket state is weakly held. Never
+put the credential in a URL,
+webview JavaScript, local storage, logs or the receipt. An authenticated
+request still passes the existing Host/Origin checks and route-specific
+workspace and user-action guards. No anonymous media or preflight exception
+is provided: a future trusted native IPC/proxy must authenticate media too.
+Manual daemon and browser development launches retain their existing local
+HTTP workflow. The separate opt-in inbox listener retains its own scoped
+agent token protocol, not this app capability.
+
+The receipt does not supervise the child if the launcher later exits. Native
+lifecycle and authenticated IPC/proxy integration remain separate work.
 
 This is **not** a self-contained macOS app or distribution build. It does not
 bundle Node itself, add a Tauri resource mapping, start/stop a sidecar in the
@@ -158,6 +186,27 @@ platform/architecture-specific Node distribution and preserve its license,
 manage only its own daemon, fail safely if a port or workspace is occupied,
 and handle graceful shutdown. Issue #20 remains open through native integration,
 actual install, and signed/notarized build verification.
+
+### While the authenticated launcher is unfinished
+
+The packaged desktop does not auto-launch a daemon or adopt a loopback
+listener based on an HTTP health response. It cannot yet verify ownership
+of an endpoint or authenticate each request, so it shows a connection
+unavailable state, refuses daemon requests and excludes the loopback
+transport from its production CSP. It does not open the workspace, apply
+a restore, run a scheduler or stop an externally started daemon. The
+existing explicit Vite/browser development workflow remains same-origin.
+
+The macOS Tauri host is inert at startup and retains no child. A future
+trusted native launcher must independently establish executable/resource,
+workspace and authenticated endpoint trust before admitting its own
+`OwnedChild`; a startup receipt alone is not HTTP authentication.
+Final Tauri Exit closes admission and gracefully shuts down only its
+retained direct child (three-second grace and force/reap fallback). No
+global process search or unowned listener adoption. The owned child tests
+use a disposable test executable, not a live daemon. Issue #20 still
+requires authenticated request binding and signed/installed lifecycle QA
+before enabling packaged workspace requests.
 
 ### Local headless macOS bundle/DMG (no Finder automation)
 

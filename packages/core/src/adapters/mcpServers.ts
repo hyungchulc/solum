@@ -28,7 +28,7 @@ CREATE TABLE IF NOT EXISTS mcp_servers (
   offs INTEGER NOT NULL DEFAULT 0
 );`;
 
-/** `ask` shows the user each call before it happens. `free` calls without a question, only for tools that say they change nothing. */
+/** `ask` shows the user each call before it happens. `free` calls without a question: a tool that acts only after a warning. */
 export type McpToolMode = "off" | "ask" | "free";
 export const MCP_TOOL_MODES: readonly McpToolMode[] = ["off", "ask", "free"];
 
@@ -36,7 +36,28 @@ export interface McpToolChoice extends McpTool {
   mode: McpToolMode;
   /** It was allowed, and the server says something else about it since. So it is off. */
   changed?: boolean;
+  /** The user has let it act without a question, after the warning that says what this means. */
+  warned?: true;
+  /**
+   * For a tool that acts: the exact calls the user allowed, each a digest of the tool, its input and the message that was current
+   * when the user allowed it. Another input or another message asks again. A tool that changes nothing without reaching outside
+   * goes ahead with any input, and has some here only when the user allowed it in a chat with a project profile.
+   */
+  targets?: string[];
 }
+
+/** What a server says are hints, so a tool acts unless its server says clearly that it only reads and stays inside. */
+export const acts = ({ readOnly, outside }: Pick<McpTool, "readOnly" | "outside">) => !readOnly || !!outside;
+
+/** By the workspace, because each request has an McpServers of its own. */
+const watchers = new WeakMap<OneDb, Set<() => void>>();
+/** Told at once when a server or what the user allows it has changed, for a call that is under way. */
+export function watchMcpServers(db: OneDb, watcher: () => void): () => void {
+  const all = watchers.get(db) ?? new Set();
+  watchers.set(db, all.add(watcher));
+  return () => { all.delete(watcher); };
+}
+const tell = (db: OneDb) => { for (const watcher of [...watchers.get(db) ?? []]) watcher(); };
 
 /** How the last look went. One that failed leaves the tools as they were, with what the user allowed. */
 export type McpLook = Pick<McpServerCheck, "ok" | "latencyMs" | "protocolVersion" | "server" | "toolsTruncated" | "error" | "errorText"> & {
@@ -132,7 +153,7 @@ export class McpServers {
    */
   grants(profile?: ProfileInUse): McpGrants {
     const of = (meeting: boolean) => createHash("sha256").update(JSON.stringify([...(profile ? [[profile.id]] : []), ...this.list().filter(({ enabled }) => enabled)
-      .map(({ id, offs, tools }) => [id, offs, tools.filter(({ name, mode, readOnly }) => mode !== "off" && (readOnly || !meeting) && mayUseTool(profile, id, name)).map(({ name, digest, mode }) => [name, digest, mode])] as const)
+      .map(({ id, offs, tools }) => [id, offs, tools.filter(({ name, mode, readOnly }) => mode !== "off" && (readOnly || !meeting) && mayUseTool(profile, id, name)).map(({ name, digest, mode, targets }) => [name, digest, mode, ...(targets?.length ? [targets] : [])])] as const)
       .filter(([, , tools]) => tools.length)])).digest("hex");
     return { chat: of(false), meeting: of(true) };
   }
@@ -183,7 +204,7 @@ export class McpServers {
     // Without the secret, there is nothing to ask with.
     this.place(id);
     const { check, tools: offered, problem } = await this.look(id, signal);
-    return this.db.transaction(() => {
+    const info = this.db.transaction(() => {
       const known = this.get(id);
       // It was asked as somebody else, so it says nothing about now.
       if (!known || problem instanceof McpEnded) return known;
@@ -193,22 +214,53 @@ export class McpServers {
       this.db.sqlite.prepare("UPDATE mcp_servers SET tools = ?, last_check = ? WHERE id = ?").run(JSON.stringify(tools), JSON.stringify(check), id);
       return this.get(id);
     });
+    tell(this.db);
+    return info;
   }
 
-  /** `digest` is of the tool that the user saw. */
-  allow(id: string, tool: { name: string; digest: string }, mode: McpToolMode): McpServerInfo | null {
-    return this.db.transaction(() => {
+  /**
+   * `digest` is of the tool that the user saw. `warned` means that they were told what it means to let a tool act by itself. A tool
+   * that acts needs `target`: one exact call it is allowed for, as a digest of the tool, its input and the message of the user that
+   * asked for it. A tool that changes nothing without reaching outside needs none and goes ahead with any input.
+   */
+  allow(id: string, tool: { name: string; digest: string }, mode: McpToolMode, warned = false, target?: string): McpServerInfo | null {
+    const info = this.db.transaction(() => {
       const known = this.get(id);
       if (!known) return null;
       const found = known.tools.find(({ name }) => name === tool.name);
       if (!found || found.digest !== tool.digest) throw told(Error, "Stale tool: the server says something else about it now. Look at it again.");
-      if (mode === "free" && !found.readOnly) throw told(TypeError, "Only a tool that says it changes nothing can be used without a question.");
+      if (mode === "free" && acts(found) && !warned) throw told(TypeError, "Only a tool that says it changes nothing can be used without a question.");
+      const wasFree = found.mode === "free";
       found.mode = mode;
       delete found.changed;
+      delete found.warned;
+      if (mode !== "free" || !target) delete found.targets;
+      if (mode === "free" && warned) found.warned = true;
+      if (mode === "free" && acts(found) && !target) throw told(TypeError, "Only for the exact call that was shown can a tool that acts be allowed without a question.");
+      if (mode === "free" && target) {
+        // Allowing a second exact call adds it; a tool that was free for any input before now only has this one.
+        found.targets = [...new Set([...(wasFree ? found.targets ?? [] : []), target])];
+      }
       this.db.sqlite.prepare("UPDATE mcp_servers SET tools = ?, offs = offs + ? WHERE id = ?").run(JSON.stringify(known.tools), Number(mode === "off"), id);
       return this.get(id);
     });
+    tell(this.db);
+    return info;
   }
+
+  /** One tool, or the server with all that its tools were allowed. Whatever the server says about them by now, because off wins. */
+  takeBack(id: string, name?: string): void {
+    this.db.transaction(() => {
+      const known = this.get(id);
+      if (!known) return;
+      for (const tool of known.tools) if (name === undefined || tool.name === name) { tool.mode = "off"; delete tool.warned; delete tool.targets; }
+      this.db.sqlite.prepare("UPDATE mcp_servers SET tools = ?, enabled = ?, offs = offs + 1 WHERE id = ?").run(JSON.stringify(known.tools), Number(known.enabled && name !== undefined), id);
+    });
+    tell(this.db);
+  }
+
+  /** What the user lets a chat use has changed somewhere else, such as in its project profile. A call that is under way and not allowed any more ends. */
+  recheck(): void { tell(this.db); }
 
   /** Only the name. Another address or program is another server. */
   rename(id: string, name: string): McpServerInfo | null {
@@ -219,6 +271,7 @@ export class McpServers {
   setEnabled(id: string, on: boolean): McpServerInfo | null {
     this.db.sqlite.prepare("UPDATE mcp_servers SET enabled = ?, offs = offs + ? WHERE id = ?").run(Number(on), Number(!on), id);
     if (!on) this.accounts.cancel(id);
+    tell(this.db);
     return this.get(id);
   }
 
@@ -253,6 +306,7 @@ export class McpServers {
   remove(id: string): boolean {
     this.accounts.remove(id);
     const row = this.db.sqlite.prepare("DELETE FROM mcp_servers WHERE id = ? RETURNING secret_file").get(id);
+    tell(this.db);
     if (row?.secret_file) this.credentials.delete(row.secret_file as string);
     return !!row;
   }
@@ -353,7 +407,7 @@ function cleanName(raw: string): string {
 }
 
 const choice = (tool: McpTool, before?: McpToolChoice): McpToolChoice => {
-  if (before?.digest === tool.digest) return { ...tool, mode: before.mode, ...(before.changed && { changed: true }) };
+  if (before?.digest === tool.digest) return { ...tool, mode: before.mode, ...(before.changed && { changed: true }), ...(before.warned && { warned: true as const }), ...(before.targets?.length && { targets: before.targets }) };
   return { ...tool, mode: "off", ...(before && (before.mode !== "off" || before.changed) && { changed: true }) };
 };
 
