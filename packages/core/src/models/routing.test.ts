@@ -364,3 +364,28 @@ describe("local-only final dispatch", () => {
     expect(posts).toBe(1);
   });
 });
+
+describe("explicit named models and Fast",()=>{
+  const catalog=(fast=true)=>JSON.stringify({models:[{slug:"fixture-codex",visibility:"list",supported_reasoning_levels:[{effort:"low"},{effort:"high"}],service_tiers:fast?[{id:"priority"}]:[]}]});
+  it("uses exact model, actual Fast argument, explicit level, and keeps provider accounting",async()=>{
+    vi.stubEnv("CODEX_HOME",dir);writeFileSync(join(dir,"models_cache.json"),catalog());
+    install("codex", 'console.log(JSON.stringify({type:"item.completed",item:{type:"agent_message",text:JSON.stringify(process.argv.slice(2))}})); console.log(JSON.stringify({type:"turn.completed"}));');
+    const result=await chat({modelId:"codex/fixture-codex/fast",effort:"high"});
+    expect(result.modelUsed).toBe("codex/fixture-codex/fast");
+    expect(JSON.parse(result.reply)).toEqual(expect.arrayContaining(["--model","fixture-codex",'service_tier="fast"','model_reasoning_effort="high"']));
+    const standard=await chat({modelId:"codex/fixture-codex",effort:"low"});
+    expect(JSON.parse(standard.reply)).not.toContain('service_tier="fast"');
+    expect(new UsageLog(db).list().every(call=>call.model==="codex")).toBe(true);
+    await expect(chat({modelId:"codex/fixture-codex/fast",effort:"maximum" as never})).rejects.toMatchObject({unsent:true});
+    await expect(chat({modelId:"codex/fixture-codex",onDevice:true})).rejects.toThrow("only go to a model on this computer");
+    writeFileSync(join(dir,"models_cache.json"),catalog(false));
+    await expect(chat({modelId:"codex/fixture-codex/fast"})).rejects.toMatchObject({unsent:true});
+    await expect(chat({modelId:"codex/unknown"})).rejects.toMatchObject({unsent:true});
+  });
+  it("Claude aliases are explicit names, not arbitrary flags or extra provider recipients",async()=>{
+    install("claude",'console.log(JSON.stringify({type:"result",result:JSON.stringify(process.argv.slice(2))}));');
+    const result=await chat({modelId:"claude/sonnet",effort:"high"});
+    expect(result.modelUsed).toBe("claude/sonnet");
+    expect(JSON.parse(result.reply)).toEqual(expect.arrayContaining(["--model","sonnet","--effort","high"]));
+  });
+});

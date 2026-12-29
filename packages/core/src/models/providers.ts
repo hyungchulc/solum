@@ -6,6 +6,7 @@ import type { Effort, ModelProviderInfo, GrokCompatibility } from "../types.js";
 import { inEnglish, reasonOf, told, withText, GROK_COMPATIBILITY_NOTES, type SolumText } from "../texts.js";
 import { afterAnswer, claudeLimits, codexLimits, hitLimit, limitText, type LimitReading } from "./limits.js";
 import type { SentPlace } from "./sentLog.js";
+import { namedChoice, providerOfChoice, codexCatalog } from "./namedChoices.js";
 import { parseOllamaTags } from "./ollamaInventory.js";
 
 export interface ModelRequest {
@@ -16,6 +17,8 @@ export interface ModelRequest {
   effort?: Effort;
   /** The program's own name of the model. Missing leaves it to the program. */
   model?: string;
+  /** Explicit cost-bearing service tier, never inferred. */
+  serviceTier?: "fast";
   /** Lets the model search the web and use nothing else. What it searches for can hold any part of the request, so nothing private may be in it. */
   web?: boolean;
   /** Lets the model use the tools of one server that Solum runs for this request alone, and nothing else. Not together with `web`. */
@@ -525,7 +528,7 @@ async function runCli(id: string, provider: CliProvider, request: ModelRequest, 
     const { code, stderr } = await new Promise<{ code: number | null; stderr: string }>((resolve, reject) => {
       // After the first argument, because the last argument of Codex stands for its input. Each provider starts with one that takes no value.
       const base = tools ? provider.tools!.args(provider.args, tools) : request.web ? provider.web.args(provider.args) : provider.args;
-      const args = base.toSpliced(1, 0, ...(request.effort ? provider.effort(request.effort) : []), ...(request.model && provider.model ? provider.model(request.model) : []));
+      const args = base.toSpliced(1, 0, ...(request.effort ? provider.effort(request.effort) : []), ...(request.model && provider.model ? provider.model(request.model) : []), ...(request.serviceTier==="fast"?["-c",'service_tier="fast"']:[]));
       const child = spawn(executable, args, {
         cwd, ...(tools ? { detached: process.platform !== "win32" } : { signal }), stdio: "pipe", windowsHide: true,
         env: { ...provider.env, ...process.env, ...once?.env, ...provider.lockEnv, ...(tools && { ...provider.tools?.env, ...direct(process.env), [TOKEN]: tools.token }) },
@@ -667,7 +670,7 @@ const OLLAMA_PREFIX = "ollama/";
 
 /** Whether askModel knows how to run this model. It may still not be installed. "ollama" stands for all of its models. */
 export const canAsk = (modelId: string) =>
-  Object.hasOwn(CLI_PROVIDERS, modelId) || modelId === "ollama" || (modelId.startsWith(OLLAMA_PREFIX) && modelId.slice(OLLAMA_PREFIX.length).trim() !== "");
+  Object.hasOwn(CLI_PROVIDERS, providerOfChoice(modelId)) || modelId === "ollama" || (modelId.startsWith(OLLAMA_PREFIX) && modelId.slice(OLLAMA_PREFIX.length).trim() !== "");
 
 /** How long a model can be told to think. Empty for one that has no such choice. */
 export const effortsOf = (modelId: string): readonly Effort[] => Object.hasOwn(CLI_PROVIDERS, modelId) ? CLI_PROVIDERS[modelId]!.efforts ?? ["low", "medium", "high"] : [];
@@ -676,10 +679,10 @@ export const effortsOf = (modelId: string): readonly Effort[] => Object.hasOwn(C
 export const takesModel = (modelId: string) => Object.hasOwn(CLI_PROVIDERS, modelId) && !!CLI_PROVIDERS[modelId]!.model;
 
 /** Whether a model can search the web here. The same list is in the app, where it says who can be chosen. */
-export const canSearchWeb = (modelId: string) => modelId === "claude" || modelId === "codex";
+export const canSearchWeb = (modelId: string) => providerOfChoice(modelId) === "claude" || providerOfChoice(modelId) === "codex";
 
 /** Whether a model can work with a tool server of Solum: its program can be kept to that server and nothing else. */
-export const canUseTools = (modelId: string) => CLI_PROVIDERS[modelId]?.tools !== undefined;
+export const canUseTools = (modelId: string) => CLI_PROVIDERS[providerOfChoice(modelId)]?.tools !== undefined;
 
 /** Asks one model once. It never falls back to another, because each one sends the user's text somewhere else. */
 export async function askModel(
@@ -687,6 +690,16 @@ export async function askModel(
   request: ModelRequest,
   { signal, timeoutMs = 300_000, check: mayGo, once = false, localOnly = false }: AskOptions = {},
 ): Promise<ModelAnswer> {
+  const exact=namedChoice(modelId);
+  if(exact){
+    const row=exact.provider==="codex"?(await codexCatalog()).find(row=>row.model===exact.model&&row.serviceTier===exact.serviceTier):exact;
+    if(!row||request.model!==undefined&&request.model!==exact.model||request.serviceTier!==undefined&&request.serviceTier!==exact.serviceTier)
+      throw Object.assign(new ModelError("The selected model or Fast mode is no longer available. No request was sent."),{unsent:true as const});
+    if(row.efforts&&request.effort&&!row.efforts.includes(request.effort))
+      throw Object.assign(new ModelError("This model does not support the selected thinking level. No request was sent."),{unsent:true as const});
+    request={...request,model:exact.model,serviceTier:exact.serviceTier};
+    modelId=exact.provider;
+  }else if(request.serviceTier)throw Object.assign(new ModelError("Fast requires an explicit supported named model. No request was sent."),{unsent:true as const});
   const cli = Object.hasOwn(CLI_PROVIDERS, modelId) ? CLI_PROVIDERS[modelId]! : undefined;
   if (!cli && !modelId.startsWith(OLLAMA_PREFIX)) throw told(ModelError, "Solum cannot run the model \"{model}\".", { model: modelId });
   if (request.web && !canSearchWeb(modelId)) throw cannotSearch();
@@ -732,6 +745,7 @@ export async function askModel(
 
 /** Where a request to this model goes, as far as can be known from here. */
 export async function placeOf(modelId: string): Promise<SentPlace> {
+  modelId=providerOfChoice(modelId);
   if (Object.hasOwn(CLI_PROVIDERS, modelId)) return { at: "provider", name: CLI_PROVIDERS[modelId]!.name };
   if (ollamaElsewhere()) return { at: "host", name: ollamaUrl("/").hostname };
   try {

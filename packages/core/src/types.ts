@@ -339,7 +339,10 @@ export interface ModelProviderInfo {
   installed?: boolean;
   compatibility?: GrokCompatibility;
   command?: string;
+  /** Explicit named CLI choice, not an additional provider. */
+  provider?: string;
   model?: string;
+  serviceTier?: "fast";
   note: string;
   /** How long it can be told to think. Missing for one that has no such choice. */
   efforts?: readonly Effort[];

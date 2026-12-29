@@ -1,6 +1,7 @@
 import type { OneDb } from "../db/oneDb.js";
 import { DEFAULT_RESERVE, defaultModelOf, getSettings, isChoosing } from "../settings/settings.js";
 import type { Effort, ModelProviderInfo, ModelRole, ModelRoutingMode, TaskCategory } from "../types.js";
+import { namedChoice, namedModelRows, providerOfChoice } from "./namedChoices.js";
 import { attempts, byQuota, LEVEL_TEXTS, nearestEffort, needOf, TIER_TEXTS, within, type Attempt, type Need, type QuotaState, type Room } from "./choice.js";
 import { Harness } from "./harness.js";
 import { generateAssistantReply, isDashboardRequest, LOCAL_MODEL, type AssistantReply, type AssistantRequest } from "./modelRouter.js";
@@ -210,7 +211,7 @@ export interface Reach {
 /** As far as it depends on settings alone. */
 export function bounds(db: OneDb, to: Destination[], modelId: string): Omit<Reach, "to"> {
   const { autoFallbackOnRateLimit, monthlyBudgetUsd, tokenLimits } = getSettings(db).models;
-  return { fallback: isChoosing(modelId) && autoFallbackOnRateLimit, budget: monthlyBudgetUsd, limits: to.map(({ model }) => tokenLimits[model] ?? 0) };
+  return { fallback: isChoosing(modelId) && autoFallbackOnRateLimit, budget: monthlyBudgetUsd, limits: to.map(({ model }) => tokenLimits[providerOfChoice(model)] ?? 0) };
 }
 
 /** Who would get this message for a service now. */
@@ -309,7 +310,9 @@ export async function runRouted(
   /** How long it is to think, and what to say about that. Nothing when that is left to the provider. */
   const thinking = (modelId: string, models: ModelProviderInfo[]): { effort?: Effort; why: SolumText[] } => {
     const { effort } = listed(db, asked, models), wish = picked ?? (effort === "auto" ? need()?.effort : effort);
-    const found = wish && nearestEffort(wish, models.find(model=>model.id===modelId)?.efforts??effortsOf(modelId));
+    const exact=namedChoice(modelId), levels=models.find(model=>model.id===modelId)?.efforts??effortsOf(modelId);
+    if(exact&&picked&&!levels.includes(picked))throw Object.assign(new ModelError("This model does not support the selected thinking level. No request was sent."),{unsent:true as const});
+    const found = wish && nearestEffort(wish, levels);
     if (!found) return { why: [] };
     const level = LEVEL_TEXTS[found];
     return { effort: found, why: [found === wish ? { key: "Thinking: {level}.", params: { level } } : { key: "Thinking: {level}, because it has no level “{asked}”.", params: { level, asked: LEVEL_TEXTS[wish] } }] };
@@ -318,7 +321,8 @@ export async function runRouted(
   const skipped: Routing["skipped"] = [];
   const ask = async (modelId: string, name: string | undefined, because: SolumText[], models: ModelProviderInfo[] = [], refusedNow?: () => Refusal | undefined, localOnly = onDevice === true) => {
     // Without a name it is the program's own choice, which can be any of its models.
-    const asName = name ?? (Object.values(namesFor(db, modelId)).some(Boolean) ? null : undefined);
+    const accountingId=providerOfChoice(modelId);
+    const asName = name ?? (Object.values(namesFor(db, accountingId)).some(Boolean) ? null : undefined);
     const { effort, why: level } = thinking(modelId, models);
     // Requests without the rules of the user bring a level of their own.
     const why = [...because, ...(name ? [{ key: "Model: {model}." as const, params: { model: name } }] : []), ...(canAsk(modelId) && !bare ? level : [])], reason = why.map(inEnglish).join(" ");
@@ -333,7 +337,7 @@ export async function runRouted(
       // One that may wait is sent again by Solum, so the command does not do that itself.
       const once = certifiedUnsentOnly || usedFor === "agent_task" || (usedFor === "chat" && getSettings(db).models.whenOffline === "wait");
       // Durable agent tasks use one CLI invocation with retry disabled where the runner supports it.
-      const answer = await askModel(modelId, { ...request, ...(name && { model: name }) }, { ...options, once, localOnly, check: () => {
+      const answer = await askModel(modelId, { ...request, ...(namedChoice(modelId)&&{effort}), ...(name && { model: name }) }, { ...options, once, localOnly, check: () => {
         captureRoute?.({name:name??null,effort});
         options.check?.({ model: modelId, place });
         const refused = refusedNow?.();
@@ -344,16 +348,16 @@ export async function runRouted(
         options.began?.(entry);
       } }).catch((error: unknown) => {
         if (error instanceof ModelError && error.unsent) unsent.add(entry);
-        if (error instanceof ModelError && error.limits) limits.save(modelId, error.limits, { answered: false, now: now() });
+        if (error instanceof ModelError && error.limits) limits.save(accountingId, error.limits, { answered: false, now: now() });
         throw error;
       });
       sent.set(entry, answer.searched);
-      limits.save(modelId, answer.limits ?? [], { answered: true, name: asName, now: now() });
+      limits.save(accountingId, answer.limits ?? [], { answered: true, name: asName, now: now() });
       return answer;
     };
     const record = (call: Pick<ModelCall, "status"> & Partial<ModelCall>) => {
       const { id: usageId } = usage.record({
-        at: at.toISOString(), model: modelId, task, reason, why, mode, inputTokens: 0, cachedInputTokens: 0, outputTokens: 0, usageSource: "unknown",
+        at: at.toISOString(), model: accountingId, task, reason, why, mode, inputTokens: 0, cachedInputTokens: 0, outputTokens: 0, usageSource: "unknown",
         durationMs: Math.round(performance.now() - started), ...call,
       });
       for (const [entry, searched] of sent) log.end(entry, unsent.has(entry) ? "unsent" : call.status, { usageId, searched });
@@ -386,6 +390,12 @@ export async function runRouted(
 
   if (mode === "manual") {
     const models = await detectAvailableModels();
+    const exact=namedChoice(wanted);
+    if(exact){
+      const row=(await namedModelRows(models)).find(model=>model.id===wanted);
+      if(!row||pinnedName!==undefined&&pinnedName!==exact.model)throw Object.assign(new ModelError("The selected model or Fast mode is no longer available. No request was sent."),{unsent:true as const});
+      models.push(row);
+    }
     if(wanted==="grok"){
       const grok=models.find(model=>model.id===wanted);
       if(!grok?.available)throw Object.assign(told(ModelError,grok?.compatibility?GROK_COMPATIBILITY_NOTES[grok.compatibility]:"It is not available."),{unsent:true as const});
@@ -395,7 +405,7 @@ export async function runRouted(
     }
     // A model that runs here stays here. One that the user picks out there is asked there, as they chose.
     const localOnly = onDevice === true || isOnDevice(wanted, models);
-    const { routing, ...reply } = await ask(wanted, usedFor === "agent_task" && bare ? undefined : pinnedName===null?undefined:pinnedName??namesFor(db, wanted).standard, because ? [{ key: because as SolumText["key"] }] : [{ key: "Chosen by you." }], models, undefined, localOnly);
+    const { routing, ...reply } = await ask(wanted, exact?exact.model:usedFor === "agent_task" && bare ? undefined : pinnedName===null?undefined:pinnedName??namesFor(db, wanted).standard, because ? [{ key: because as SolumText["key"] }] : [{ key: "Chosen by you." }], models, undefined, localOnly);
     return reply.modelUsed === LOCAL_MODEL ? reply : { ...reply, routing };
   }
 

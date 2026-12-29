@@ -11,7 +11,7 @@ import {
   applyRestore, assertNoExchange, cancelRestore, clearBackupLeftovers, CONNECTED_DIRS_KEY, createBackup, encryptBackups, encryptionId, listBackups, PLUGIN_DIRS_KEY, clearStaging, prepareRestore, restoreStatus, stopEncryptingBackups, verifyBackup,
   FOREST_CHOICES, superseded, AgentInbox, checkTunnels, INBOX_KINDS, publicAddress, ForestAgent, ForestError, ForestPasses, McpError, McpServers, MCP_TOOL_MODES, ToolRun, type AssistantReply, type ToolStep, type ToolCall, answerChat, answerChatFromWeb, answerFromRecords, CAPTION_LIMITS, CONTEXT_LINES, assertExecutionAllowed, AUTO_MODEL, budgetStatus, defaultModelOf, EFFORTS, quotaOrder, type Effort, CaptureStorage, ChannelError, ChannelRuntime, checkMcpServer,
   ChatQueue, checkSignIn, refreshQuotaStatus, chosenNow, Conversations, detectOnboardingConnections, LiveBoard, homePolicy, requireHomePolicy, checkedChatMemoryContext, checkedChatRecordContext, prepareHomeContinuity, type ChatRecordContext, type ChatMemoryContext, type HomePolicy, told,
-  agentEndpoint, BRIDGE_PORT, bridgeCommand, canSearchWeb, cannotSearch, detectAvailableModels, embedOnDevice, evaluateExecutionGate, generateGrokBotMcpConfig, getDefaultAgentServices,
+  agentEndpoint, BRIDGE_PORT, bridgeCommand, canSearchWeb, cannotSearch, detectAvailableModels, namedModelRows, namedChoice, embedOnDevice, evaluateExecutionGate, generateGrokBotMcpConfig, getDefaultAgentServices,
   getDefaultChannelAdapters, getSettings, GROK_COMPATIBILITY_NOTES,Harness, inEnglish, isChoosing, isDashboardRequest, LimitLog, isDay, isPluginKind, LANGUAGES, LOCAL_MODEL, mediaType, MemoryHub, migrateRepriseExport, MODEL_TASKS,
   ModelError, MeetingCompletion, REPORT_PARTS, moveOldSettings, findPlaces, planRemoval, thisComputer, Notices, OneDb, readManifest, reasonOf, Recordings, RecordSearch, RecordTrash, RepriseCaptureController, resetSettings,
   resolveModels, SavedViews,
@@ -575,7 +575,7 @@ const modelInventory=new WeakMap<SolumContext,{models:ModelProviderInfo[];checke
 const observingModels=new WeakMap<SolumContext,Promise<ModelProviderInfo[]>>();
 function observeModels(ctx:SolumContext):Promise<ModelProviderInfo[]>{
   const pending=observingModels.get(ctx);if(pending)return pending;
-  const next=(async()=>{const models=await detectAvailableModels();modelInventory.set(ctx,{models,checkedAt:performance.now()});return models;})();
+  const next=(async()=>{const detected=await detectAvailableModels(),models=[...detected,...await namedModelRows(detected)];modelInventory.set(ctx,{models,checkedAt:performance.now()});return models;})();
   observingModels.set(ctx,next);
   void next.finally(()=>{if(observingModels.get(ctx)===next)observingModels.delete(ctx);}).catch(()=>{});
   return next;
@@ -604,7 +604,7 @@ async function homeModelChoices(call:RouteCall){
   const models=observed&&age>=0&&age<HOME_MODEL_CACHE_MS?observed.models:await observeModels(ctx);
   // No paths, command, login/credential metadata, routing rules or account details.
   return {workspaceKey:ctx.workspaceKey,defaultModel:defaultModelOf(getSettings(ctx.db).models),
-    models:modelChoices(ctx.db,models).map(({id,name,kind,available,efforts})=>({id,name,kind,available,note:"",...(efforts&&{efforts})}))};
+    models:modelChoices(ctx.db,models).map(({id,name,kind,available,efforts,provider,model,serviceTier})=>({id,name,kind,available,note:"",...(efforts&&{efforts}),...(provider&&{provider,model,serviceTier})}))};
 }
 
 const USAGE_DAYS = 30;
@@ -747,15 +747,16 @@ async function bootstrap({ ctx }: RouteCall) {
     };
   }
   const { dashboards, evaluated } = listDashboards(ctx);
-  const [models, memory, schedule] = await Promise.all([
+  const [homeModels, memory, schedule] = await Promise.all([
     listModels(ctx), memoryStatus(ctx), schedulerStatus(ctx),
   ]);
+  const models=homeModels.filter(model=>!model.provider);
   const agentUrl = agentEndpoint(ctx.mcpEndpointUrl, getSettings(ctx.db).connections.tailscaleBridgeEnabled);
   return {
     workspaceDir: ctx.workspaceDir,
     workspaceKey: ctx.workspaceKey,
     workspaceFilesystem: ctx.workspaceFilesystem,
-    models,
+    models,homeModels,
     ...ctx.db.recordsAtHand(),
     savedViews: new SavedViews(ctx.db).list(),
     dashboards,
@@ -1254,6 +1255,7 @@ async function homeDraft(call:RouteCall) {
   if(selection?.modelId!==undefined&&selection.modelId!==owner.store.draft().modelId){
     const picked=(await listModels(call.ctx)).find(model=>model.id===selection.modelId);
     if(!picked)throw new InputError("Unknown model for the shared draft.");
+    if(namedChoice(selection.modelId)&&!picked.available)throw new InputError("The selected model is unavailable.");
     if(selection.modelId==="grok"&&!picked.available&&owner.store.draft().modelId!=="grok")throw refuse(409,picked.compatibility?GROK_COMPATIBILITY_NOTES[picked.compatibility]:"It is not available.");
   }
   requireHomePolicy(call.ctx.db,call.home);
@@ -1281,7 +1283,11 @@ async function homeAsk(call:RouteCall) {
   const message=reqString(body,"message"),modelId=optString(body,"modelId"),effort=optEnum(body,"effort",EFFORTS),onDevice=call.home.localOnly||(optBoolean(body,"onDevice")??false),files=optStrings(body,"attachmentIds")??[];
   if(body.conversationId!==undefined)throw new InputError("The shared conversation chooses its own identity.");
   requireHomePolicy(ctx.db,call.home);
-  if(modelId!==undefined&&!(await listModels(ctx)).some(model=>model.id===modelId))throw new InputError("Unknown model for the shared draft.");
+  if(modelId!==undefined){
+    const picked=(await listModels(ctx)).find(model=>model.id===modelId);
+    if(!picked)throw new InputError("Unknown model for the shared draft.");
+    if(namedChoice(modelId)&&(!picked.available||onDevice||effort&&!picked.efforts?.includes(effort)))throw new InputError("The selected model, mode or thinking level is unavailable for this shared turn.");
+  }
   requireHomePolicy(ctx.db,call.home);
   attachmentsOf(ctx,files); // Validate references before claiming a turn.
   if(!owner.attempt&&ctx.live.current().some(item=>item.kind==="chat"))

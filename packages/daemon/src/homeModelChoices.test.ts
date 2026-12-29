@@ -12,6 +12,8 @@ afterEach(async()=>{
 });
 it("returns only workspace-scoped passive model choices and avoids discovery on ordinary Timeline polls or draft typing",async()=>{
  dir=mkdtempSync(join(tmpdir(),"solum-timeline-model-catalog-"));
+ vi.stubEnv("CODEX_HOME",dir);
+ writeFileSync(join(dir,"models_cache.json"),JSON.stringify({token:"fixture-private-envelope",models:[{slug:"fixture-codex",visibility:"list",supported_reasoning_levels:[{effort:"high"}],service_tiers:[{id:"priority"}]}]}));
  vi.stubEnv("HOME",dir);vi.stubEnv("PATH",dir);vi.stubEnv("SOLUM_CREDENTIALS","file");
  const invoked=join(dir,"invoked");
  for(const name of ["claude","codex","agy","grok","ollama"]){
@@ -46,7 +48,10 @@ require("node:fs").writeFileSync(${JSON.stringify(invoked)},"unexpected CLI invo
  expect(entries.find(m=>m.id==="grok")).toMatchObject({available:false});
  expect(entries.find(m=>m.id==="ollama/fixture-local")).toMatchObject({kind:"local",available:true});
  expect(entries.find(m=>m.id==="ollama/fixture-cloud")).toMatchObject({kind:"api",available:true});
- expect(entries.every(m=>Object.keys(m).every(k=>["id","name","kind","available","note","efforts"].includes(k))&&m.note==="")).toBe(true);
+ expect(entries.find(m=>m.id==="claude/sonnet")).toMatchObject({provider:"claude",model:"sonnet",available:true});
+ expect(entries.find(m=>m.id==="codex/fixture-codex/fast")).toMatchObject({provider:"codex",model:"fixture-codex",serviceTier:"fast",efforts:["high"],available:true});
+ expect(entries.every(m=>Object.keys(m).every(k=>["id","name","kind","available","note","efforts","provider","model","serviceTier"].includes(k))&&m.note==="")).toBe(true);
+ expect(JSON.stringify(snapshot.data)).not.toContain("fixture-private-envelope");
  expect(JSON.stringify(snapshot.data)).not.toContain("synthetic.invalid");
  expect(discoveries).toBe(initial+1);
  for(let n=0;n<3;n++){expect((await call("GET","/api/timeline/context")).status).toBe(200);expect((await call("GET","/api/home/models")).status).toBe(200);}
