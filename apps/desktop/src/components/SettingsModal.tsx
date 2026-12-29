@@ -222,7 +222,7 @@ export function SettingsModal({ data, initialTab = 'general', close, onSettings,
         <Group title={t('Layout')} hint={t('Saved for the next workspace launch.')}>
           {field('appearance','sidebarDefaultOpen','Open sidebar by default')}{field('appearance','inspectorDefaultOpen','Open inspector by default')}
         </Group>
-        <Group title={t('Preferences')}>{field('appearance','reducedMotion','Reduce motion')}</Group>
+        <Group title={t('Preferences')}>{field('appearance','reducedMotion','Reduce motion')}{field('appearance','highContrast','Increase contrast')}</Group>
       </>
       case 'models': return <>
         <div className="settings-notice"><Cpu/><div><h3>{t('CLI-First Execution Policy')}</h3><p>{t('Models use their official installed CLI and its existing login. Solum never reads CLI tokens or uses them to call provider APIs. Only OpenAI / GPT offers the ChatGPT login preference.')}</p></div></div>
