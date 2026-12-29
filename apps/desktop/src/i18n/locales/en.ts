@@ -1,4 +1,9 @@
 export const en = {
+  "You can add supported or custom connections after setup.": "You can add supported or custom connections after setup.",
+  "Registered memory systems appear here. You can add another system in Settings after setup.": "Registered memory systems appear here. You can add another system in Settings after setup.",
+  "Ollama models ({count})": "Ollama models ({count})",
+  "Setup completion could not be verified. Try again.": "Setup completion could not be verified. Try again.",
+  "The selected model is no longer available. Choose another.": "The selected model is no longer available. Choose another.",
   "Offline retrieval benchmark": "Offline retrieval benchmark",
   "Manual public-dataset retrieval runs. They do not test your memory, use embeddings, or score answers. Run the offline benchmark command to add a report here.": "Manual public-dataset retrieval runs. They do not test your memory, use embeddings, or score answers. Run the offline benchmark command to add a report here.",
   "No benchmark reports yet.": "No benchmark reports yet.",

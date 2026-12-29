@@ -8,6 +8,8 @@ mod managed_transport;
 mod native_shortcuts;
 #[cfg(desktop)]
 mod tray;
+#[cfg(target_os = "macos")]
+mod onboarding_window;
 use serde::Serialize;
 #[cfg(target_os = "macos")]
 use tauri::Manager;
@@ -144,7 +146,9 @@ pub fn run() {
             #[cfg(desktop)]
             native_shortcuts::hide_quick_capture,
             #[cfg(desktop)]
-            tray::set_tray_labels
+            tray::set_tray_labels,
+            #[cfg(target_os = "macos")]
+            onboarding_window::setup_window_mode
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
