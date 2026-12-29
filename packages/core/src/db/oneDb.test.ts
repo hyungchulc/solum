@@ -581,3 +581,14 @@ it("rejects normalized impossible dates and honors a genuinely newer zoned leap-
     } finally { rmSync(root, { recursive: true, force: true }); }
   }
 });
+
+it("takes back only the inner of two steps when that one fails, and both when the outer one does", () => {
+  const titles = () => db.listRecords().map(({ title }) => title).sort(), fail = () => { throw new Error("no"); };
+  db.transaction(() => {
+    add({ title: "outer" });
+    expect(() => db.transaction(() => { add({ title: "inner" }); fail(); })).toThrow("no");
+    db.transaction(() => add({ title: "second" }));
+  });
+  expect(() => db.transaction(() => { db.transaction(() => add({ title: "lost" })); fail(); })).toThrow("no");
+  expect(titles()).toEqual(["outer", "second"]);
+});
