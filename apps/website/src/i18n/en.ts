@@ -335,15 +335,17 @@ export const en = {
         "p": [
           "Solum keeps your notes, tasks, meetings, chats, and memory in a local workspace folder on your computer. The background service (solumd) listens only on your machine.",
           "Your memory is stored as plain Markdown files you can open, edit, or back up in any editor. You can also bring in Obsidian or Notion notes and exported ChatGPT or Claude chats.",
+          "The local database itself is not encrypted, so anyone who can read your files or an unencrypted backup can read it. Backups are encrypted once you set a passphrase.",
           "Searching your memory runs locally on your device and never leaves it."
         ]
       },
       {
         "h": "Screen context, AI tools, and what goes out",
         "p": [
-          "Quick write uses your OS Accessibility permission to read the context of the app you’re currently working in, combines it with relevant entries from your local memory, and drafts or acts right where your cursor is.",
+          "Quick write, voice mode, and sync across your own devices are planned for upcoming builds and are not in the current build.",
+          "Quick write is planned to use your OS Accessibility permission to read the context of the app you’re currently working in, combine it with relevant entries from your local memory, and draft or act right where your cursor is.",
           "Solum connects to the AI tools and accounts you already use — such as Claude Code, Codex, Antigravity, local Ollama models, and other compatible agents via Solum’s local MCP server. Each memory entry is tagged with the agent that wrote it.",
-          "Context is sent to a cloud AI provider only when you run a request through your own account there. Local models and offline search send nothing over the network. An in-app local log shows every outbound request — when it ran, which tool sent it, and what screen context or memory was included."
+          "Context is sent to a cloud AI provider only when you run a request through your own account there. A model that runs on your own computer sends nothing over the network; a model on another host or a cloud service receives the request it is asked to answer. An in-app local log lists every request Solum itself sends to a model or tool — when it ran, which tool sent it, and the names, counts and sizes of the context included (the exact text is kept only when you switch that on). What a connected agent reads from Solum over MCP, and replies delivered through iMessage or Telegram, are not in that log."
         ]
       },
       {
@@ -362,9 +364,9 @@ export const en = {
       {
         "h": "What this website stores",
         "p": [
-          "When you join the waitlist, we store your email address, selected platforms, signup time, page language, and basic referrer and country metadata so we know which platforms to prioritize and can notify you at launch.",
-          "When you send a company inquiry, we store your company, name, work email, team size, and message so we can reply.",
-          "We use Cloudflare Turnstile to block spam and a short-lived hashed IP rate limit. Fonts are self-hosted on this site, with no third-party analytics or tracking scripts. While headline versions are compared, a first-party cookie remembers only which version you saw (A or B), and views and waitlist sign-ups are counted per version as totals that identify no one.",
+          "When you join the waitlist, we store your email address, selected platforms, signup time, page language, referrer, source tag, and country metadata so we know which platforms to prioritize and can notify you at launch.",
+          "When you send a company inquiry, we store your company, name, work email, team size, message, and the same time, page language, referrer, source tag, and country metadata so we can reply.",
+          "We use Cloudflare Turnstile to block spam; Turnstile receives your IP address to run its check, and we keep a short-lived salted hash of your IP address for rate limiting. Fonts are self-hosted on this site, with no third-party analytics or tracking scripts. The language switcher sets a one-year solum_lang cookie that remembers English or Korean, and the appearance toggle stores your light or dark choice in this browser’s local storage. While headline versions are compared, a first-party cookie remembers which version you saw (A or B) for 180 days; page views are counted only as anonymous daily totals per version. When you join the waitlist, your sign-up record keeps the version you saw alongside your email so sign-ups can be counted per version.",
           "To inspect or delete anything you submitted, contact the owner on GitHub."
         ]
       }

@@ -63,6 +63,9 @@ class AttrSet {
 
 async function withExperiment(context: EventContext<MwEnv, string, Record<string, unknown>>, locale: AbLocale): Promise<Response> {
   const { request } = context;
+  // Only a GET shows a page to the visitor. A HEAD must not draw a variant or
+  // store the cookie: that would skip the exposure its later GET should count.
+  if (request.method !== "GET") return context.next();
   const url = new URL(request.url);
   const exp = HERO_EXPERIMENT;
   const a = assign(exp, { url, cookie: request.headers.get("cookie"), userAgent: request.headers.get("user-agent") });
@@ -87,7 +90,7 @@ async function withExperiment(context: EventContext<MwEnv, string, Record<string
       `${AB_COOKIE}=${cookieValue(exp, a.variant)}; Path=/; Max-Age=${AB_COOKIE_MAX_AGE}; SameSite=Lax; HttpOnly${secure}`,
     );
   }
-  if (a.fresh && request.method === "GET" && context.env?.DB) {
+  if (a.fresh && context.env?.DB) {
     const day = new Date().toISOString().slice(0, 10);
     const write = context.env.DB.prepare(EXPOSURE_UPSERT).bind(exp.id, a.variant, locale, day).run().catch(() => undefined);
     context.waitUntil(write);

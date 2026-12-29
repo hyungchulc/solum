@@ -37,16 +37,41 @@
   // Forms
   var turnstileLoading = null;
   function loadTurnstile() {
+    if (window.turnstile && typeof window.turnstile.render === "function") return Promise.resolve();
     if (turnstileLoading) return turnstileLoading;
-    turnstileLoading = new Promise(function (resolve) {
-      window.__solumTurnstileReady = resolve;
+    turnstileLoading = new Promise(function (resolve, reject) {
+      var settled = false;
+      var timer = setTimeout(function () { fail(); }, 10000);
+      function fail() {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        var err = new Error("turnstile script did not load");
+        err.solumTurnstile = true;
+        reject(err);
+      }
+      window.__solumTurnstileReady = function () {
+        if (settled) return;
+        if (window.turnstile && typeof window.turnstile.render === "function") {
+          settled = true;
+          clearTimeout(timer);
+          resolve();
+        } else {
+          fail();
+        }
+      };
       var s = document.createElement("script");
       s.src = "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit&onload=__solumTurnstileReady";
       s.async = true;
       s.defer = true;
+      s.onerror = fail;
       document.head.appendChild(s);
     });
-    return turnstileLoading;
+    // A failed load clears the cache so the next submit tries again; the preload
+    // rejection is also marked handled in case no submit follows.
+    var loading = turnstileLoading;
+    loading.catch(function () { if (turnstileLoading === loading) turnstileLoading = null; });
+    return loading;
   }
 
   function sourceTag() {
@@ -104,7 +129,7 @@
             "error-callback": function () { resolve(""); }
           });
         });
-      });
+      }).catch(function () { early = null; return ""; });
     }
 
     form.addEventListener("submit", function (ev) {
@@ -117,6 +142,7 @@
       });
       if (kind === "waitlist") {
         payload.platforms = data.getAll("platforms").filter(function (v) { return typeof v === "string"; });
+        payload.abShown = root.getAttribute("data-ab") || "";
       }
       payload.locale = document.documentElement.lang === "ko" ? "ko" : "en";
       payload.referrer = document.referrer || "";
@@ -171,7 +197,7 @@
           else if (r.res.status === 429 || err === "rate_limited") say(form.getAttribute("data-msg-limited"), "error");
           else say(form.getAttribute("data-msg-error"), "error");
         })
-        .catch(function () { say(form.getAttribute("data-msg-error"), "error"); })
+        .catch(function (err) { say(form.getAttribute(err && err.solumTurnstile ? "data-msg-verify" : "data-msg-error"), "error"); })
         .then(function () {
           if (button) { button.disabled = false; button.textContent = buttonText; }
           early = null;

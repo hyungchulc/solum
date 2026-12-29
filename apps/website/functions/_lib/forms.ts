@@ -35,36 +35,108 @@ export function json(body: Record<string, unknown>, status = 200, headers: Recor
   });
 }
 
-export async function readBody(request: Request): Promise<Record<string, unknown> | null> {
-  const length = Number(request.headers.get("content-length") || "0");
-  if (length > MAX_BODY_BYTES) return null;
-  const type = (request.headers.get("content-type") || "").toLowerCase();
+/** Reads at most `maxBytes` UTF-8 bytes of the request body; null when it is larger. */
+async function readLimitedBytes(request: Request, maxBytes: number): Promise<Uint8Array | null> {
+  const body = request.body;
+  if (!body) return new Uint8Array(0);
+  const reader = body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
   try {
-    if (type.includes("application/json")) {
-      const text = await request.text();
-      if (text.length > MAX_BODY_BYTES) return null;
-      const parsed = JSON.parse(text);
-      return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : null;
-    }
-    if (type.includes("application/x-www-form-urlencoded") || type.includes("multipart/form-data")) {
-      const form = await request.formData();
-      const out: Record<string, unknown> = {};
-      form.forEach((value, key) => {
-        if (typeof value !== "string") return;
-        if (key === "platforms") {
-          const prev = Array.isArray(out[key]) ? (out[key] as string[]) : [];
-          prev.push(value);
-          out[key] = prev;
-        } else {
-          out[key] = value;
-        }
-      });
-      return out;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value || value.byteLength === 0) continue;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => undefined);
+        return null;
+      }
+      chunks.push(value);
     }
   } catch {
     return null;
   }
-  return null;
+  const bytes = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return bytes;
+}
+
+export async function readBody(request: Request): Promise<Record<string, unknown> | null> {
+  const lengthHeader = request.headers.get("content-length");
+  if (lengthHeader !== null && lengthHeader.trim() !== "") {
+    const length = Number(lengthHeader);
+    if (!Number.isFinite(length) || length > MAX_BODY_BYTES) return null;
+  }
+  const type = (request.headers.get("content-type") || "").toLowerCase();
+  const isJson = type.includes("application/json");
+  const isUrlEncoded = type.includes("application/x-www-form-urlencoded");
+  const isMultipart = type.includes("multipart/form-data");
+  if (!isJson && !isUrlEncoded && !isMultipart) return null;
+  // Count actual UTF-8 bytes from the stream, so a missing Content-Length or
+  // multi-byte text cannot get past the limit advertised for this body.
+  const bytes = await readLimitedBytes(request, MAX_BODY_BYTES);
+  if (bytes === null) return null;
+  try {
+    if (isJson) {
+      const text = new TextDecoder("utf-8").decode(bytes);
+      const parsed = JSON.parse(text);
+      return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : null;
+    }
+    let form: FormData;
+    if (isUrlEncoded) {
+      form = new FormData();
+      const params = new URLSearchParams(new TextDecoder("utf-8").decode(bytes));
+      params.forEach((value, key) => form.append(key, value));
+    } else {
+      const contentType = request.headers.get("content-type") || "";
+      const bounded = new Request(request.url, { method: "POST", headers: { "content-type": contentType }, body: bytes });
+      form = await bounded.formData();
+    }
+    const out: Record<string, unknown> = {};
+    form.forEach((value, key) => {
+      if (typeof value !== "string") return;
+      if (key === "platforms") {
+        const prev = Array.isArray(out[key]) ? (out[key] as string[]) : [];
+        prev.push(value);
+        out[key] = prev;
+      } else {
+        out[key] = value;
+      }
+    });
+    return out;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * True when a browser says the request came from another site. Form-urlencoded
+ * posts skip CORS preflight, so only the browser's own Origin/Sec-Fetch-Site
+ * headers tell them apart from a request made by this site.
+ */
+export function crossOrigin(request: Request): boolean {
+  const origin = request.headers.get("origin");
+  if (origin !== null) {
+    if (origin === "null") return true;
+    try {
+      const from = new URL(origin);
+      const self = new URL(request.url);
+      if (from.protocol !== self.protocol || from.host !== self.host) return true;
+    } catch {
+      return true;
+    }
+  }
+  const site = request.headers.get("sec-fetch-site");
+  if (site !== null) {
+    const value = site.trim().toLowerCase();
+    if (value !== "same-origin" && value !== "none") return true;
+  }
+  return false;
 }
 
 export function str(value: unknown, max: number): string {
@@ -176,7 +248,7 @@ export async function verifyTurnstile(
   form.append("response", token);
   const ip = request.headers.get("cf-connecting-ip");
   if (ip) form.append("remoteip", ip);
-  let result: { success?: boolean; action?: string; hostname?: string };
+  let result: { success?: boolean; action?: string; hostname?: string } | null;
   try {
     const response = await fetch(SITEVERIFY_URL, {
       method: "POST",
@@ -184,18 +256,20 @@ export async function verifyTurnstile(
       signal: AbortSignal.timeout(8000),
     });
     if (!response.ok) return "failed";
-    result = await response.json();
+    result = (await response.json()) as { success?: boolean; action?: string; hostname?: string } | null;
   } catch {
     return "failed";
   }
-  if (!result.success) return "failed";
-  // Test keys answer without an action; real widgets echo the action we set.
-  if (result.action && result.action !== expectedAction) return "failed";
+  if (!result || typeof result !== "object" || !result.success) return "failed";
+  // A real widget echoes the action we set; a reply without it proves nothing.
+  if (typeof result.action !== "string" || result.action !== expectedAction) return "failed";
   const allowed = (env.TURNSTILE_HOSTNAMES || "")
     .split(",")
     .map((h) => h.trim().toLowerCase())
     .filter(Boolean);
-  if (allowed.length && result.hostname && !allowed.includes(result.hostname.toLowerCase())) return "failed";
+  if (allowed.length) {
+    if (typeof result.hostname !== "string" || !allowed.includes(result.hostname.toLowerCase())) return "failed";
+  }
   return "ok";
 }
 

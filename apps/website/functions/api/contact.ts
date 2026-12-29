@@ -2,6 +2,7 @@ import {
   cleanReferrer,
   cleanSource,
   countryOf,
+  crossOrigin,
   honeypotTripped,
   json,
   localeOf,
@@ -14,9 +15,11 @@ import {
   type Env,
 } from "../_lib/forms";
 
-const TEAM_SIZES = new Set(["1-9", "10-49", "50-199", "200-999", "1000+"]);
+// Must match the team size choices offered by the form (src/i18n/*.ts).
+const TEAM_SIZES = new Set(["1-10", "11-50", "51-200", "201-1000", "1000+"]);
 
 export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
+  if (crossOrigin(request)) return json({ ok: false, error: "cross_origin" }, 403);
   if (!env.DB) return json({ ok: false, error: "unavailable" }, 503);
   const body = await readBody(request);
   if (!body) return json({ ok: false, error: "bad_request" }, 400);

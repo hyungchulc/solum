@@ -14,7 +14,7 @@ Solum is proprietary software, not open source. It is free for individuals for p
 - Screen-aware and knows you: reads the current app's context via OS Accessibility and combines it with relevant entries from your local memory, so your AI agents carry out the work without you re-explaining.
 - Features include Quick write (drafts or acts right at your cursor), voice mode, a nightly memory tidy-up, and widgets.
 - Local-first shared memory: notes, tasks, meetings, chats, and memory are stored in a local workspace folder on the user's own computer. Claude Code, Codex, Antigravity, local Ollama models, and other compatible agents share one memory via Solum's local MCP server, with each entry tagged by the agent that wrote it.
-- Shared in plain sight: data stays on the device, and an in-app local log shows every outbound AI request, when it ran, which tool sent it, and what screen context or memory was included.
+- Shared in plain sight: data stays on the device, and an in-app local log lists every request Solum itself sends to a model or tool — when it ran, which tool sent it, and the names, counts and sizes of the context included (the exact text is kept only when switched on). What connected agents read from Solum over MCP is not in that log.
 - Platforms: macOS desktop beta ships first. Windows and Linux desktop builds, iOS and Android companion apps paired with your solumd, and end-to-end encrypted sync across your own devices are on the roadmap.
 - Waitlist: not released yet; visitors can leave their email and select the platforms they use (macOS, Windows, Linux, iOS, Android).
 - Telemetry: the current build sends no usage or crash reports; opt-in anonymous reports asked at onboarding are planned.

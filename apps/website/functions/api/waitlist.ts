@@ -2,6 +2,7 @@ import {
   cleanReferrer,
   cleanSource,
   countryOf,
+  crossOrigin,
   honeypotTripped,
   json,
   localeOf,
@@ -10,6 +11,7 @@ import {
   normalizePlatforms,
   rateLimited,
   readBody,
+  str,
   verifyTurnstile,
   type Env,
 } from "../_lib/forms";
@@ -17,6 +19,7 @@ import { HERO_EXPERIMENT } from "../_lib/ab.config";
 import { storedVariant } from "../_lib/ab";
 
 export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
+  if (crossOrigin(request)) return json({ ok: false, error: "cross_origin" }, 403);
   if (!env.DB) return json({ ok: false, error: "unavailable" }, 503);
   const body = await readBody(request);
   if (!body) return json({ ok: false, error: "bad_request" }, 400);
@@ -38,7 +41,11 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   if (turnstile !== "ok") return json({ ok: false, error: "verification_failed" }, 403);
 
   // The variant comes from the visitor's own assignment cookie, never from the form body.
-  const abVariant = storedVariant(request.headers.get("cookie"), HERO_EXPERIMENT);
+  const stored = storedVariant(request.headers.get("cookie"), HERO_EXPERIMENT);
+  // A ?v= preview can show a variant other than the stored one. The page reports
+  // what it displayed; attribute only when it matches the stored assignment.
+  const shown = str(body.abShown, 80);
+  const abVariant = stored !== null && (shown === "" || shown === `${HERO_EXPERIMENT.id}.${stored}`) ? stored : null;
 
   const result = await env.DB.prepare(
     `INSERT INTO waitlist (email, locale, referrer, source, country, platforms, ab_experiment, ab_variant) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
