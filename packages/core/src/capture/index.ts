@@ -1,4 +1,5 @@
 // What capture of @solum/core offers, one folder to one file so two domains do not touch the same export list.
 export * from "./annotation.js";
+export * from "./annotationPolicy.js";
 export * from "./quickCapture.js";
 
