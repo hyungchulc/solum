@@ -1,8 +1,9 @@
 import {
   detectAvailableModels, parseTaskExecutionTarget, planTaskRouting as buildTaskRoutingPlan, privateMode,
-  resolveRecordTaskRouting, taskRoutingEnvironmentOf, TaskRoutingStore,
+  resolveRecordTaskRouting, taskRoutingEnvironmentOf, taskRoutingEnvironmentSnapshot, taskRoutingSummaryOf, TaskRoutingStore,
   type OneDb, type OneDbRecord, type QuotaHeadroomSignal, type RecordStatus, type RecordTaskRoutingDecision,
-  type TaskRoutingAuditPage, type TaskRoutingAuditRecord, type TaskRoutingEnvironment, type TaskRoutingNeeds, type TaskRoutingPlan, type TaskRoutingPlanTask,
+  type TaskRoutingAuditPage, type TaskRoutingAuditRecord, type TaskRoutingEnvironment, type TaskRoutingEnvironmentSnapshot, type TaskRoutingNeeds,
+  type TaskRoutingPlan, type TaskRoutingPlanTask, type TaskRoutingSummary,
 } from "@solum/core";
 import type { SolumContext } from "./app.js";
 import { HttpError } from "./refuse.js";
@@ -235,4 +236,26 @@ export function listTaskRoutingAudit({ ctx, query }: TaskCall): TaskRoutingAudit
     ...(recordId !== undefined && { recordId }),
     ...(before !== undefined && { before }),
   });
+}
+
+/** The routing summary: task selector counts and kept audit decisions, with the workspace's own conditions now. */
+export interface TaskRoutingRouteSummary extends TaskRoutingSummary {
+  /** The conditions around tasks now, as a flat snapshot; quota headroom is `"unknown"` without a fresh signal. */
+  environment: TaskRoutingEnvironmentSnapshot;
+}
+
+/**
+ * `GET /api/tasks/routing/summary`: how many One DB tasks keep each selector (`delegate` / `auto` / `local` /
+ * `cloud`), how many have no selector (`unassigned`, routed as Auto) or an unreadable one (`invalid`), how many routing
+ * decisions were kept in the audit log in the last 24 hours and 7 days (in total and per resolved target), and the
+ * workspace's own routing conditions now. One instant is used for the conditions, the 24h/7d windows and
+ * `generatedAt`, so the snapshot and the counts describe the same moment; no caller "what if" applies, because this
+ * is what the workspace's sources prove. A read: it writes nothing, creates no table, and never carries a task title,
+ * body, path or token.
+ */
+export async function summarizeTaskRouting({ ctx }: TaskCall): Promise<TaskRoutingRouteSummary> {
+  const now = new Date();
+  const environment = taskRoutingEnvironmentOf(ctx.db, { models: await detectAvailableModels(), now });
+  const summary = taskRoutingSummaryOf(ctx.db, { now });
+  return { ...summary, environment: taskRoutingEnvironmentSnapshot(environment) };
 }

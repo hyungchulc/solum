@@ -12,7 +12,7 @@ import { DEFAULT_RESERVE, getSettings } from "../settings/settings.js";
 import type { ModelProviderInfo, SolumSettings } from "../types.js";
 import type { OneDb } from "./oneDb.js";
 import type { QuotaHeadroomSignal } from "./taskRouting.js";
-import type { TaskRoutingEnvironment } from "./taskRoutingStore.js";
+import { quotaHeadroomLabel, type TaskRoutingEnvironment } from "./taskRoutingStore.js";
 
 /** The agent inbox's door in One DB (`AgentInbox.door()`), which must be open for a cloud agent to take a task. */
 const INBOX_DOOR_KEY = "agentInbox.door";
@@ -103,6 +103,37 @@ export function taskRoutingEnvironmentFrom(readings: TaskRoutingReadings = {}): 
     localAvailable: readings.localExecutor === true,
     cloudAvailable: readings.cloudAgent === true,
     hasQuotaHeadroom: headroom,
+  };
+}
+
+/**
+ * The routing conditions as a flat, fixed-shape reading for a routing summary snapshot (#517, Slice 6). It speaks the
+ * same vocabulary as the `inputs` a recorded routing decision keeps (minus the per-task `requiresLocal`): both
+ * availability flags are always stated (`false` unless confirmed), and quota headroom is
+ * `"confirmed" | "exhausted" | "unknown"`, so a missing signal shows as `"unknown"` and never as headroom. `offline`,
+ * `privateOnly` and `localOnly` are `true` only when proven or switched on; `false` means not proven, not that the
+ * opposite was confirmed.
+ */
+export interface TaskRoutingEnvironmentSnapshot {
+  localAvailable: boolean;
+  cloudAvailable: boolean;
+  /** `"confirmed"` only for `true`; `"exhausted"` only for `false`; missing, `null` and `"unknown"` are `"unknown"`. */
+  hasQuotaHeadroom: "confirmed" | "exhausted" | "unknown";
+  offline: boolean;
+  privateOnly: boolean;
+  localOnly: boolean;
+}
+
+/** The snapshot of `TaskRoutingEnvironment`, with the resolver's own readings: a missing flag is not `true`. */
+export function taskRoutingEnvironmentSnapshot(environment: TaskRoutingEnvironment = {}): TaskRoutingEnvironmentSnapshot {
+  if (typeof environment !== "object" || environment === null) throw new TypeError("A routing environment is needed for a snapshot.");
+  return {
+    localAvailable: environment.localAvailable !== false,
+    cloudAvailable: environment.cloudAvailable !== false,
+    hasQuotaHeadroom: quotaHeadroomLabel(environment.hasQuotaHeadroom),
+    offline: environment.offline === true,
+    privateOnly: environment.privateOnly === true,
+    localOnly: environment.localOnly === true,
   };
 }
 

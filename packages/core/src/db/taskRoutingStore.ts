@@ -101,7 +101,8 @@ export interface RecordTaskRoutingDecision {
   inputs: TaskRoutingDecisionInputs;
 }
 
-function quotaHeadroomOf(value: QuotaHeadroomSignal): "confirmed" | "exhausted" | "unknown" {
+/** The label of a quota headroom signal: `"confirmed"` only for `true`, `"exhausted"` only for `false`, else `"unknown"`. */
+export function quotaHeadroomLabel(value: QuotaHeadroomSignal): "confirmed" | "exhausted" | "unknown" {
   return value === true ? "confirmed" : value === false ? "exhausted" : "unknown";
 }
 
@@ -113,7 +114,7 @@ function decisionInputsFor(needs: TaskRoutingNeeds, environment: TaskRoutingEnvi
     offline: needs.offline === true || environment.offline === true,
     localAvailable: environment.localAvailable !== false,
     cloudAvailable: environment.cloudAvailable !== false,
-    quotaHeadroom: quotaHeadroomOf(environment.hasQuotaHeadroom),
+    quotaHeadroom: quotaHeadroomLabel(environment.hasQuotaHeadroom),
   };
 }
 
@@ -578,4 +579,126 @@ export class TaskRoutingStore {
     });
     return { deleted };
   }
+}
+
+/** Counts of One DB tasks by the selector each keeps on its record. No title, body, path or credential. */
+export interface TaskSelectorCounts {
+  delegate: number;
+  auto: number;
+  local: number;
+  cloud: number;
+}
+
+/** How the workspace's One DB tasks are assigned: by stored selector, without one (routed as Auto), or unreadable. */
+export interface TaskRoutingSummaryTasks {
+  /** Every task record in One DB now. */
+  total: number;
+  /** Tasks whose stored selector names this target. `auto` includes Auto with an assignee. */
+  assigned: TaskSelectorCounts;
+  /** Tasks with no stored selector: they are routed as the default Auto. */
+  unassigned: number;
+  /** Tasks whose stored selector cannot be read (a corrupt value): counted as no target, never guessed. */
+  invalid: number;
+}
+
+/** The routing audit log as counts: all kept decisions, the last day and week, and each resolved target. */
+export interface TaskRoutingAuditSummary {
+  total: number;
+  /** Decisions kept in the last 24 hours up to `generatedAt` (the boundary itself included). */
+  last24h: number;
+  /** Decisions kept in the last 7 days up to `generatedAt` (the boundary itself included). */
+  last7d: number;
+  /** When the newest kept decision was made (UTC ISO 8601), or null when none is kept. */
+  lastDecidedAt: string | null;
+  /** Kept decisions by the target they resolved to (all time). */
+  byResolved: Record<ResolvedTaskExecutionTarget, number>;
+}
+
+/**
+ * The workspace's task routing summary (#517, Slice 6): task selector counts and routing audit counts at one instant.
+ * It reads only the `properties` column of task records and `task_routing_audit` — never a title, body, tag, path or
+ * credential — and creates no table: a read changes nothing.
+ */
+export interface TaskRoutingSummary {
+  /** The one instant the 24h/7d audit windows and every count are taken at, as UTC ISO 8601. */
+  generatedAt: string;
+  tasks: TaskRoutingSummaryTasks;
+  audit: TaskRoutingAuditSummary;
+}
+
+export interface TaskRoutingSummaryOptions {
+  /** Defaults to now. */
+  now?: string | Date;
+}
+
+/** Which bucket one stored task record belongs to: its selector target, unassigned (no selector) or invalid. */
+function taskSelectorBucket(propertiesText: unknown): TaskExecutionTarget | "unassigned" | "invalid" {
+  let properties: unknown = propertiesText;
+  if (typeof propertiesText === "string") {
+    try {
+      properties = JSON.parse(propertiesText);
+    } catch {
+      return "invalid";
+    }
+  }
+  if (typeof properties !== "object" || properties === null || Array.isArray(properties)) return "invalid";
+  const record = properties as Record<string, unknown>;
+  if (!Object.hasOwn(record, TASK_EXECUTION_TARGET_PROPERTY) || record[TASK_EXECUTION_TARGET_PROPERTY] === undefined) return "unassigned";
+  try {
+    return parseTaskExecutionTarget(record[TASK_EXECUTION_TARGET_PROPERTY]).target;
+  } catch {
+    return "invalid";
+  }
+}
+
+/**
+ * Summarizes task routing now: how many One DB tasks keep each selector (`delegate` / `auto` / `local` / `cloud`), how
+ * many have none (`unassigned`, routed as Auto) or an unreadable one (`invalid`), and how many routing decisions were
+ * kept in the audit log in the last 24 hours and 7 days, in total and per resolved target. `unassigned` and `invalid`
+ * are never guessed into a target. Only the `properties` column of task records is read, and the audit table only
+ * when it exists, so a read creates no table and never carries a title, body, path or credential. A bad `now` or a
+ * stored audit row it cannot read throws instead of being counted.
+ */
+export function taskRoutingSummaryOf(db: OneDb, options: TaskRoutingSummaryOptions = {}): TaskRoutingSummary {
+  const generatedAt = isoTime(options.now);
+  const nowMs = Date.parse(generatedAt);
+  const assigned: Record<TaskExecutionTarget, number> = { delegate: 0, auto: 0, local: 0, cloud: 0 };
+  let total = 0, unassigned = 0, invalid = 0;
+  const rows = db.sqlite.prepare("SELECT properties FROM records WHERE type = 'task'").all() as { properties: unknown }[];
+  for (const row of rows) {
+    total++;
+    const bucket = taskSelectorBucket(row.properties);
+    if (bucket === "unassigned") unassigned++;
+    else if (bucket === "invalid") invalid++;
+    else assigned[bucket]++;
+  }
+  const byResolved: Record<ResolvedTaskExecutionTarget, number> = { delegate: 0, local: 0, cloud: 0, manual_required: 0 };
+  const audit: TaskRoutingAuditSummary = { total: 0, last24h: 0, last7d: 0, lastDecidedAt: null, byResolved };
+  // Reading creates no table: a workspace that never kept a decision has an empty audit summary.
+  if (db.sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'task_routing_audit'").get()) {
+    const since24h = new Date(nowMs - DAY_MS).toISOString();
+    const since7d = new Date(nowMs - 7 * DAY_MS).toISOString();
+    const row = db.sqlite.prepare(
+      "SELECT COUNT(*) AS total, MAX(decided_at) AS last, COALESCE(SUM(decided_at >= ?), 0) AS last24h, COALESCE(SUM(decided_at >= ?), 0) AS last7d FROM task_routing_audit",
+    ).get(since24h, since7d) as { total: number; last: string | null; last24h: number; last7d: number };
+    let last: string | null = null;
+    if (typeof row.last === "string") {
+      if (row.last.trim() === "") throw new TypeError("A stored routing audit row has no time.");
+      if (Number.isNaN(Date.parse(row.last))) throw new TypeError("A stored routing audit row is not a valid date.");
+      last = isoTime(row.last);
+    }
+    audit.total = Number(row.total);
+    audit.last24h = Number(row.last24h);
+    audit.last7d = Number(row.last7d);
+    audit.lastDecidedAt = last;
+    const grouped = db.sqlite.prepare("SELECT resolved, COUNT(*) AS n FROM task_routing_audit GROUP BY resolved").all() as { resolved: unknown; n: number }[];
+    for (const group of grouped) {
+      const resolved = group.resolved;
+      if (typeof resolved !== "string" || !(RESOLVED_TASK_EXECUTION_TARGETS as readonly string[]).includes(resolved)) {
+        throw new TypeError("A stored routing audit row has an unknown resolved target.");
+      }
+      byResolved[resolved as ResolvedTaskExecutionTarget] = Number(group.n);
+    }
+  }
+  return { generatedAt, tasks: { total, assigned, unassigned, invalid }, audit };
 }

@@ -55,7 +55,7 @@ import { connectionGrantsStatus, connectionToolsOf, disableConnectionGrant, enab
 import { acceptCliBypass, cliBypassAudit, cliPermissionStatus, probeCliPermissions, pruneCliPermissionAudit, revokeCliBypass, setCliPreset } from "./cliPermissions.js";
 import { connectGoogleService, disconnectGoogle, listConnectors, saveGoogleClient, setGoogleServiceCapability } from "./connectors.js";
 import { forgetAllPickedDriveFiles, forgetPickedDriveFile, listPickedDriveFiles, pickDriveFile } from "./drivePicker.js";
-import { clearTaskRouting, listTaskRoutingAudit, planTaskRouting, readTaskRouting, setTaskRouting } from "./taskRouting.js";
+import { clearTaskRouting, listTaskRoutingAudit, planTaskRouting, readTaskRouting, setTaskRouting, summarizeTaskRouting } from "./taskRouting.js";
 import { getDashboardLayout, getSidebarLayout, putDashboardLayout, putSidebarLayout, resetDashboardLayout, resetSidebarLayout } from "./layoutRoutes.js";
 import { dashboardSummary } from "./dashboardSummary.js";
 import { timelineLines, timelineWindow } from "./timeline.js";
@@ -2127,6 +2127,7 @@ const ROUTES: Route[] = [
   route("POST", "/api/records/:id/revert", revertRecord),
   // One DB task execution target routing (#517): the selector on a task, its decision, a plan for waiting tasks and the audit log.
   route("GET", "/api/tasks/routing/audit", listTaskRoutingAudit),
+  route("GET", "/api/tasks/routing/summary", summarizeTaskRouting),
   route("POST", "/api/tasks/routing/plan", planTaskRouting),
   route("GET", "/api/tasks/:id/routing", readTaskRouting),
   route("PUT", "/api/tasks/:id/routing", setTaskRouting),
