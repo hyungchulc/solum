@@ -45,7 +45,12 @@ export async function unreachedChat(parts: ChatParts, question: ChatQuestion, wr
   const { ctx, finish } = parts;
   if (!unreached(error) || question.onDevice || signal.aborted) throw error;
   switch (choice(ctx)) {
-    case "local": return finish(question, await answerHere(parts, question, !!tools, error, signal));
+    // Canonical Home already tried only permitted Auto candidates at its own
+    // certified-unsent boundary. Never restart that turn on another route here.
+    case "local": {
+      if(question.canonicalToken)throw error;
+      return finish(question, await answerHere(parts, question, !!tools, error, signal));
+    }
     case "wait": {
       if (tools) throw told(ModelError, "{reason} It does not wait for a connection, because you decide about the calls of your tools while they are made.", { reason: reasonOf(error) });
       if (excluded(ctx, question)) throw told(ModelError, "{reason} It does not wait for a connection, because it has words that you exclude.", { reason: reasonOf(error) });
@@ -63,7 +68,7 @@ export async function unreachedChat(parts: ChatParts, question: ChatQuestion, wr
  * asked when one cannot answer.
  */
 export async function answerHere({ ctx, answer }: ChatParts, question: ChatQuestion, withoutTools: boolean, error: unknown, signal: AbortSignal) {
-  if (!unreached(error) || question.onDevice || signal.aborted || choice(ctx) !== "local") throw error;
+  if (question.canonicalToken || !unreached(error) || question.onDevice || signal.aborted || choice(ctx) !== "local") throw error;
   const reason = reasonOf(error), models = await modelsHere(ctx.db), reasons: SolumText[] = [];
   if (!models.length) throw told(ModelError, "{reason} There is no model on this computer that could answer instead.", { reason });
   // The user can switch it off meanwhile.

@@ -279,6 +279,8 @@ export interface RoutedCall {
   /** Trusted internal pin of a concrete provider model or its default, after the first actual turn route. */
   pinnedName?: string | null;
   captureRoute?: (route:{name:string|null;effort?:Effort})=>void;
+  /** Automatic retry may cross recipients only after the entire attempt is certified unsent. */
+  certifiedUnsentOnly?: boolean;
   /** Nobody waits for it, such as for a job of the scheduler. Quota gives it nothing of what it keeps. */
   paced?: boolean;
   /** How much text goes in, to estimate the usage of a model that reports none. */
@@ -294,7 +296,7 @@ export interface RoutedCall {
 /** Makes one call with the chosen model, or with Auto's pick, and records it. With Auto, a model that cannot answer is followed by the next. */
 export async function runRouted(
   db: OneDb,
-  { usedFor, about, modelId: wanted, onDevice, task, role = task, need: known, effort: picked, pinnedName, captureRoute, paced, textLength, because, bare, run }: RoutedCall,
+  { usedFor, about, modelId: wanted, onDevice, task, role = task, need: known, effort: picked, pinnedName, captureRoute, certifiedUnsentOnly, paced, textLength, because, bare, run }: RoutedCall,
   { now = () => new Date() }: { now?: () => Date } = {},
 ): Promise<AssistantReply & { routing?: Routing }> {
   const usage = new UsageLog(db), log = new SentLog(db, now), limits = new LimitLog(db);
@@ -329,7 +331,7 @@ export async function runRouted(
       const place = localOnly ? { at: "here" as const } : await placeOf(modelId);
       let entry = "";
       // One that may wait is sent again by Solum, so the command does not do that itself.
-      const once = usedFor === "agent_task" || (usedFor === "chat" && getSettings(db).models.whenOffline === "wait");
+      const once = certifiedUnsentOnly || usedFor === "agent_task" || (usedFor === "chat" && getSettings(db).models.whenOffline === "wait");
       // Durable agent tasks use one CLI invocation with retry disabled where the runner supports it.
       const answer = await askModel(modelId, { ...request, ...(name && { model: name }) }, { ...options, once, localOnly, check: () => {
         captureRoute?.({name:name??null,effort});
@@ -369,6 +371,8 @@ export async function runRouted(
       // Solum answers some messages itself, such as one that asks for a dashboard. The model got nothing then, so it had no rules either.
       return { ...reply, ...(reply.modelUsed !== LOCAL_MODEL && rules), routing: { task, mode, reason, why, skipped } };
     } catch (error) {
+      if (certifiedUnsentOnly && error instanceof PassedOver && [...sent.keys()].some(entry => !unsent.has(entry)))
+        error = told(ModelError, "Another model would receive the message. Nothing more was sent.", undefined, "stopped");
       if (error instanceof ModelError) {
         // This is about the whole attempt, and an earlier request of it may have arrived.
         if ([...sent.keys()].some((entry) => !unsent.has(entry))) delete error.unsent;
@@ -435,6 +439,7 @@ export async function runRouted(
       done.add(id);
       if (!(error instanceof ModelError) || error.kind === "stopped" || error.kind === "timeout") throw error;
       if (error.kind === "limit" && !getSettings(db).models.autoFallbackOnRateLimit) throw error;
+      if (certifiedUnsentOnly && error.unsent !== true) throw error;
       offline ||= error.kind === "offline";
       unsent &&= error.unsent === true;
       skip(id, reasonOf(error), error.kind === "limit" ? hitLimit(error.limits) ?? {} : undefined);

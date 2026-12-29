@@ -1066,7 +1066,11 @@ async function answerQuestion(ctx: SolumContext, { message, history:priorHistory
     requireCurrent();run?.guard(to);
     if(home&&!isChoosing(actualModel)&&to.model!==actualModel)throw told(ModelError,"Another model would receive the message. Nothing more was sent.",undefined,"stopped");
     check?.([message,...(history??[]).map(({text})=>text),...contextSnippets],to);
-  }})});
+  }})}).catch(error=>{
+    // A completed planner reply is prior dispatch evidence for the whole turn.
+    if(run?.pinnedName!==undefined&&error instanceof ModelError)delete error.unsent;
+    throw error;
+  });
   if(run?.routing&&answer.routing&&run.routing!==answer.routing&&run.routing.mode!=="manual"){
     const thinking=answer.routing.why?.filter(part=>part.key==="Thinking: {level}."||part.key==="Thinking: {level}, because it has no level “{asked}”.")??[];
     answer.routing={...run.routing,why:[...run.routing.why??[],...thinking],reason:[run.routing.reason,...thinking.map(inEnglish)].join(" ")};

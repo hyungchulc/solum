@@ -604,3 +604,86 @@ it("canonical privacy revocation during an accepted planner attempt prevents eve
   const home=(await call("GET","/api/home/conversation",undefined,headers)).data;
   expect(home).toMatchObject({active:{phase:"interrupted"},draft:{value:message},turns:[],queue:[]});
 });
+
+const canonicalHeaders=()=>({"X-Solum-Request":"1","X-Solum-Workspace":ctx.workspaceKey});
+const canonicalState=async()=>(await call("GET","/api/home/conversation",undefined,canonicalHeaders())).data;
+async function canonicalSend(message:string,modelId="auto",onDevice=false,effort?:string){
+  const {draft}=await canonicalState();
+  const saved=await call("PATCH","/api/home/draft",{value:message,modelId,onDevice,effort,attachmentIds:[],expectedRevision:draft.revision},canonicalHeaders());
+  expect(saved.status).toBe(200);
+  return call("POST","/api/home/ask",{message,modelId,onDevice,effort,attachmentIds:[],expectedRevision:saved.data.draft.revision},canonicalHeaders());
+}
+const autoSettings=()=>models({providerPriority:["claude","codex"],autoDifficulty:false,tierModels:{claude:{standard:"fixture-claude"},codex:{standard:"fixture-codex"}}});
+const fakeDirect=(name:string,reply:string,log:string)=>program(name,`const fs=require("node:fs");fs.appendFileSync(${JSON.stringify(log)},JSON.stringify({args:process.argv,input:fs.readFileSync(0,"utf8")})+"\\n");const text=${JSON.stringify(reply)};${name==="claude"?'console.log(JSON.stringify({type:"result",is_error:false,result:text}));':'console.log(JSON.stringify({type:"item.completed",item:{type:"agent_message",text}}));console.log(JSON.stringify({type:"turn.completed"}));'}`);
+it("canonical Auto advances only a certified-zero-send first provider, keeps the same chat, and never sends local-only history",async()=>{
+  await autoSettings();
+  const localTurn=await canonicalSend("LOCAL-PRIVATE-FIXTURE-AUTO", "solum-local",true);
+  expect(localTurn.status).toBe(200);
+  const id=localTurn.data.conversation.id, triedFirst=join(dir,"first"), second=join(dir,"second");
+  // A one-shot CLI certificate: exactly one refusal event, no usage, no dispatch evidence.
+  program("claude",`require("node:fs").appendFileSync(${JSON.stringify(triedFirst)},process.env.CLAUDE_CODE_MAX_RETRIES??"missing");console.log(JSON.stringify({type:"result",is_error:true,result:"API Error: Unable to connect to API (ENOTFOUND)"}));process.exitCode=1;`);
+  fakeDirect("codex",JSON.stringify({answer:"Second allowed candidate"}),second);
+  const answer=await canonicalSend("Auto external fixture","auto",false,"low");
+  expect(answer.status,answer.data.error).toBe(200);
+  expect(answer.data).toMatchObject({conversation:{id},modelUsed:"codex",reply:"Second allowed candidate",routing:{mode:"auto",skipped:[expect.objectContaining({model:"claude"})]}});
+  expect(readFileSync(triedFirst,"utf8")).toBe("0");
+  const dispatched=JSON.parse(readFileSync(second,"utf8"));
+  expect(dispatched.args).toContain("fixture-codex");
+  expect(dispatched.input).toContain("Auto external fixture");expect(dispatched.input).not.toContain("LOCAL-PRIVATE-FIXTURE-AUTO");
+  const state=await canonicalState();expect(state.conversation.id).toBe(id);expect(state.turns).toHaveLength(2);expect(state.active).toBeUndefined();expect(state.queue).toEqual([]);
+});
+
+it("canonical Auto never changes provider after uncertain first dispatch, even when offline-local is enabled",async()=>{
+  await autoSettings();await choose("local");
+  local=[{name:"fallback-local",says:"unexpected"}];
+  const first=join(dir,"uncertain-first"),second=join(dir,"uncertain-second");
+  program("claude",`const fs=require("node:fs");fs.writeFileSync(${JSON.stringify(first)},fs.readFileSync(0,"utf8"));console.log(JSON.stringify({type:"result",is_error:true,result:"API Error: Connection error."}));process.exitCode=1;`);
+  fakeDirect("codex",JSON.stringify({answer:"unexpected"}),second);
+  const answer=await canonicalSend("Potentially dispatched private fixture");
+  expect(answer.status).toBe(502);expect(existsSync(first)).toBe(true);expect(existsSync(second)).toBe(false);expect(asked).toEqual([]);
+  expect(await canonicalState()).toMatchObject({turns:[],queue:[],active:{phase:"interrupted"},draft:{value:"Potentially dispatched private fixture"}});
+});
+
+it("canonical Auto pins successful planning and selected record source even if later dispatch is certified unsent",async()=>{
+  await autoSettings();await choose("local");
+  local=[{name:"fallback-local",says:"unexpected"}];
+  const first=join(dir,"read-first"),second=join(dir,"read-second");
+  ctx.db.createRecord({type:"note",title:"Fixture pinreceipt",body:"PINNED-RECORD-SECRET pinreceipt",provenance:"user_direct"});
+  program("claude",`const fs=require("node:fs"),log=${JSON.stringify(first)};const prior=fs.existsSync(log)?fs.readFileSync(log,"utf8"):"";fs.appendFileSync(log,JSON.stringify({args:process.argv,input:fs.readFileSync(0,"utf8")})+"\\n");console.log(JSON.stringify(prior?{type:"result",is_error:true,result:"API Error: Unable to connect to API (ENOTFOUND)"}:{type:"result",is_error:false,result:JSON.stringify({tool:"search_records",query:"pinreceipt"})}));if(prior)process.exitCode=1;`);
+  fakeDirect("codex",JSON.stringify({answer:"unexpected"}),second);
+  const answer=await canonicalSend("Read the pinreceipt source","auto",false,"low");
+  expect(answer.status,answer.data.error).toBe(502);
+  const calls=readFileSync(first,"utf8").trim().split("\n").map(line=>JSON.parse(line));
+  expect(calls).toHaveLength(2);expect(calls[0].input).not.toContain("PINNED-RECORD-SECRET");expect(calls[1].input).toContain("PINNED-RECORD-SECRET");
+  for(const entry of calls)expect(entry.args).toContain("fixture-claude");
+  expect(existsSync(second)).toBe(false);expect(asked).toEqual([]);
+  expect(await canonicalState()).toMatchObject({turns:[],queue:[],active:{phase:"interrupted"},draft:{value:"Read the pinreceipt source"}});
+});
+
+it("canonical named selection never uses Auto or offline-local after a certified refusal",async()=>{
+  await autoSettings();await choose("local");local=[{name:"fallback-local",says:"unexpected"}];
+  const first=join(dir,"named-first"),second=join(dir,"named-second");
+  program("claude",`require("node:fs").writeFileSync(${JSON.stringify(first)},"attempt");console.log(JSON.stringify({type:"result",is_error:true,result:"API Error: Unable to connect to API (ENOTFOUND)"}));process.exitCode=1;`);
+  fakeDirect("codex",JSON.stringify({answer:"unexpected"}),second);
+  expect((await canonicalSend("Named offline fixture","claude")).status).toBe(502);
+  expect(existsSync(first)).toBe(true);expect(existsSync(second)).toBe(false);expect(asked).toEqual([]);
+});
+
+it("canonical Auto falls through a first process that never starts, but respects revoked candidate scope",async()=>{
+  await models({providerPriority:["codex","claude"],autoDifficulty:false});
+  writeFileSync(join(dir,"codex"),"#!/solum-candidate-not-installed/node\n");
+  const second=join(dir,"claude-after-no-start");
+  fakeDirect("claude",JSON.stringify({answer:"Allowed after no process"}),second);
+  expect(await canonicalSend("First binary cannot launch")).toMatchObject({status:200,data:{reply:"Allowed after no process",modelUsed:"claude"}});
+  const first=join(dir,"first-pending"),release=join(dir,"first-release"),blocked=join(dir,"second-blocked");
+  await autoSettings();
+  program("claude",`const fs=require("node:fs");fs.writeFileSync(${JSON.stringify(first)},"pending");const timer=setInterval(()=>{if(fs.existsSync(${JSON.stringify(release)})){clearInterval(timer);console.log(JSON.stringify({type:"result",is_error:true,result:"API Error: Unable to connect to API (ENOTFOUND)"}));process.exitCode=1;}},10);`);
+  fakeDirect("codex",JSON.stringify({answer:"unexpected"}),blocked);
+  const pending=canonicalSend("Revoke candidate while unsent");
+  await vi.waitFor(()=>expect(existsSync(first)).toBe(true),5000);
+  await models({providerPriority:["claude"]});
+  writeFileSync(release,"");
+  const result=await pending;expect(result.status).not.toBe(200);
+  expect(existsSync(blocked)).toBe(false);
+  expect(await canonicalState()).toMatchObject({turns:[expect.objectContaining({message:"First binary cannot launch"})],draft:{value:"Revoke candidate while unsent"},active:{phase:"interrupted"}});
+});
