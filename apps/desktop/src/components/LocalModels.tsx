@@ -56,7 +56,7 @@ function Model({ model, others, uses, busy, remove }: { model: LocalModel; other
       <p>{twin ? t('“{model}” will be deleted from Ollama. “{other}” is the same model under another name, so hardly any space becomes free.', { model: model.name, other: twin.name })
         : model.sizeBytes === null ? t('“{model}” will be deleted from Ollama. How much space that frees is not known.', { model: model.name })
           : t('“{model}” will be deleted from Ollama. That frees up to {size}, or less when other models share files with it.', { model: model.name, size: size(model.sizeBytes) })}
-      {model.loaded && ' ' + t('It is loaded now, so another program may be using it.')} {t('Other programs that use Ollama lose it too. To have it again, you have to download it.')}</p>
+      {model.loaded && ' ' + t('It is loaded now, so another program may be using it.')} {!twin && t('Other programs that use Ollama lose it too. To have it again, you have to download it.')}</p>
       <div><button ref={no} type="button" className="btn" disabled={busy} onClick={() => setAsked(false)}>{t('Cancel')}</button>
         <button type="button" className="btn danger" disabled={busy} onClick={() => void remove(model).then(done => { if (!done) setAsked(false) })}>{t('Remove for good')}</button></div>
     </div>}
@@ -76,6 +76,7 @@ function Download({ job, busy, act }: { job: ModelDownload; busy: boolean; act: 
   const rest = totalBytes === null ? null : totalBytes - (doneBytes ?? 0)
   const tooLarge = rest !== null && freeBytes !== null && rest > freeBytes
   const known = totalBytes !== null && doneBytes !== null
+  const over = state === 'stopped' || state === 'interrupted' || state === 'failed', some = over && !!doneBytes
   const share = known ? new Intl.NumberFormat(locale, { style: 'percent' }).format(Math.floor(doneBytes / totalBytes * 100) / 100) : ''
   const amount = known ? t('{done} of {total}', { done: size(doneBytes), total: size(totalBytes) }) : ''
   return <li ref={item} tabIndex={-1} className="local-model" aria-label={model}>
@@ -89,14 +90,15 @@ function Download({ job, busy, act }: { job: ModelDownload; busy: boolean; act: 
       <progress aria-label={t('Download of {model}', { model })} {...(known && step === 'downloading' && { value: doneBytes, max: totalBytes, 'aria-valuetext': `${share}, ${amount}` })}/>
       {known && step === 'downloading' && <span className="muted">{share} · {amount}</span>}
     </div>}
-    {state !== 'running' && state !== 'asks' && state !== 'done' && known && doneBytes > 0 && <p className="muted">{amount}</p>}
+    {some && amount && <p className="muted">{amount}</p>}
     {job.error !== undefined && <p role="alert">{errorText(job.error, job.errorText, locale)}</p>}
-    {(state === 'stopped' || state === 'interrupted' || state === 'failed') && <p className="muted">{t('Ollama keeps what has come, so “Go on” usually begins there. When Ollama itself was started anew, it may begin from the start.')}</p>}
+    {some && <p className="muted">{t('Ollama keeps what has come, so “Go on” usually begins there. When Ollama itself was started anew, it may begin from the start.')}</p>}
     <div className="local-model-actions">
-      {state === 'running' ? <button type="button" className="btn" disabled={busy} aria-label={t('Stop the download of {model}', { model })} onClick={() => press('stop')}>{t('Stop')}</button> : <>
-        {state === 'asks' && <button type="button" className="btn primary" disabled={busy || tooLarge} onClick={() => press('go')}>{rest === null ? t('Download') : t('Download {size}', { size: size(rest) })}</button>}
-        {(state === 'stopped' || state === 'interrupted' || state === 'failed') && <button type="button" className="btn" disabled={busy} aria-label={t('Go on with {model}', { model })} onClick={() => press('go')}>{t('Go on')}</button>}
-        <button type="button" className="btn" disabled={busy} aria-label={state === 'asks' ? undefined : t('Take {model} off this list', { model })} onClick={() => press(state === 'asks' ? 'stop' : 'forget')}>{t(state === 'asks' ? 'Cancel' : 'Take off this list')}</button>
+      {/* With keys, so that the focus never stays on a button that means something else now. */}
+      {state === 'running' ? <button key="stop" type="button" className="btn" disabled={busy} aria-label={t('Stop the download of {model}', { model })} onClick={() => press('stop')}>{t('Stop')}</button> : <>
+        {state === 'asks' && <button key="yes" type="button" className="btn primary" disabled={busy || tooLarge} onClick={() => press('go')}>{rest === null ? t('Download') : t('Download {size}', { size: size(rest) })}</button>}
+        {over && <button key="go" type="button" className="btn" disabled={busy} aria-label={some ? t('Go on with {model}', { model }) : undefined} onClick={() => press('go')}>{t(some ? 'Go on' : 'Try again')}</button>}
+        <button key={state === 'asks' ? 'no' : 'forget'} type="button" className="btn" disabled={busy} aria-label={state === 'asks' ? undefined : t('Take {model} off this list', { model })} onClick={() => press(state === 'asks' ? 'stop' : 'forget')}>{t(state === 'asks' ? 'Cancel' : 'Take off this list')}</button>
       </>}
     </div>
   </li>
