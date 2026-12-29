@@ -279,21 +279,21 @@ export interface RemovalYes {
 export async function removeOllamaModel(yes: RemovalYes, check: () => void, signal: AbortSignal): Promise<void> {
   const { answered, list } = await tags(signal);
   if (!list) throw answered ? notOllama() : notRunning();
-  if (ollamaElsewhere()) throw told(Error, "Ollama runs on another computer. Get and remove its models there.");
+  if (ollamaElsewhere()) throw told(Error, "Ollama runs on another computer. Get and delete its models there.");
   const model = list.models.find(({ name }) => name === yes.model);
-  if (!model || clip(model.digest) !== yes.digest || model.sizeBytes !== yes.sizeBytes) throw told(Error, "Stale list: this model has changed or is gone since you looked. Nothing was removed.");
-  if (model.location !== "this-computer") throw told(Error, "This model is not on this computer, so there is nothing to remove here.");
+  if (!model || clip(model.digest) !== yes.digest || model.sizeBytes !== yes.sizeBytes) throw told(Error, "Stale list: this model has changed or is gone since you looked. Nothing was deleted.");
+  if (model.location !== "this-computer") throw told(Error, "This model is not on this computer, so there is nothing to delete here.");
   check();
   let response: Response;
   try {
     response = await send("/api/delete", { method: "DELETE", body: named(model.name), signal: AbortSignal.timeout(60_000) });
   } catch {
-    throw told(ModelError, "Ollama did not say whether the model was removed. Look at the list again.");
+    throw told(ModelError, "Ollama did not say whether the model was deleted. Look at the list again.");
   }
   const { error } = await readJson(response).catch(() => undefined) ?? {};
   if (!response.ok) throw typeof error === "string" ? told(ModelError, "{name}: {reason}", { name: "Ollama", reason: cleaned(error) }) : notOllama();
   if (await hasOllamaModel((name) => name === model.name, AbortSignal.timeout(LOOK_MS)) !== false) {
-    throw told(ModelError, "Ollama did not say whether the model was removed. Look at the list again.");
+    throw told(ModelError, "Ollama did not say whether the model was deleted. Look at the list again.");
   }
 }
 

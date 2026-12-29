@@ -44,6 +44,7 @@ import type { ChatPreview, PlannedChat } from '../../../packages/core/src/transf
 export type { ChatPreview, PlannedChat, ExportedNotes, ImportOptions, ImportPreview, ImportResult, ImportSource }
 import type { BudgetStatus, ModelCall, ModelUsageTotal } from '../../../packages/core/src/models/usage'
 import type { Language } from '../../../packages/core/src/languages'
+import type { LocalModel, LocalModels, ModelDownload } from '../../../packages/core/src/models/localModels'
 import type { RepriseCaptureStatus } from '../../../packages/core/src/reprise/repriseCapture'
 import type { McpServerCheck } from '../../../packages/core/src/adapters/mcpClient'
 import type { SolumText } from '../../../packages/core/src/texts'
@@ -261,6 +262,15 @@ export const api = {
   sentText: (entry:string) => request<{text:Record<string,unknown>|null}>('sent/'+id(entry)+'/text'),
   exportSent: (format:'json'|'csv',filter:SentFilter) => request<{content:string}>('sent/export?'+sentQuery(filter,{format})),
   deleteSent: () => request<{removed:number}>('sent','DELETE'),
+  localModels: () => request<{local:LocalModels;downloads:ModelDownload[]}>('local-models'),
+  modelDownloads: async() => (await request<{downloads:ModelDownload[]}>('local-models/downloads')).downloads,
+  /** `host` is the other server that the user has allowed for this name. */
+  getModel: async(model:string,host?:string) => (await request<{download:ModelDownload}>('local-models/downloads','POST',{model,host},undefined,ASKED)).download,
+  goOnWithModel: async(which:string,bytes?:number|null) => (await request<{download:ModelDownload}>('local-models/downloads/'+id(which)+'/go-on','POST',{bytes},undefined,ASKED)).download,
+  stopModel: async(which:string) => (await request<{download:ModelDownload}>('local-models/downloads/'+id(which)+'/stop','POST',{},undefined,ASKED)).download,
+  forgetModel: async(which:string) => (await request<{downloads:ModelDownload[]}>('local-models/downloads/'+id(which),'DELETE',undefined,undefined,ASKED)).downloads,
+  /** With what the user has seen of it, so that nothing else is removed. */
+  removeModel: async({name,digest,sizeBytes}:LocalModel) => (await request<{local:LocalModels}>('local-models/remove','POST',{model:name,digest,sizeBytes},undefined,ASKED)).local,
   signIn: (model: string) => request<SignInCheck>('models/'+id(model)+'/sign-in','GET',undefined,undefined,ASKED),
   checkMcp: (endpoint: string) => post<{check: McpServerCheck}>('agents/check', {endpoint}),
   updateSettings: (patch: SettingsPatch) => request<{settings: SolumSettings}>('settings', 'PATCH', patch),

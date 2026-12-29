@@ -45,7 +45,7 @@ export class ModelDownloads {
   }
 
   async start({ name, host }: OllamaModelName): Promise<ModelDownload> {
-    if (ollamaElsewhere()) throw told(Error, "Ollama runs on another computer. Get and remove its models there.");
+    if (ollamaElsewhere()) throw told(Error, "Ollama runs on another computer. Get and delete its models there.");
     this.mayRun(name);
     const job: ModelDownload = {
       id: randomUUID(), model: name, host, state: "running", step: "looking", totalBytes: null, doneBytes: null, agreed: null, freeBytes: null,
