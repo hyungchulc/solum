@@ -15,6 +15,7 @@ import {
   serializeTaskRoutingAuditEntry,
   TASK_EXECUTION_TARGET_PROPERTY,
   TASK_ROUTING_AUDIT_LIMITS,
+  TASK_ROUTING_AUDIT_PRUNE_LIMITS,
   TaskRoutingStore,
   taskRoutingInputFor,
   withTaskExecutionTarget,
@@ -561,9 +562,13 @@ describe("keeping the routing audit log on One DB", () => {
     const columns = db.sqlite.prepare("SELECT name FROM pragma_table_info('task_routing_audit')").all().map(({ name }) => name as string);
     expect(columns.sort()).toEqual(["actor", "assignee", "decided_at", "defaulted", "detail", "id", "inputs", "reason", "record_id", "resolved", "selected"]);
     expect(TASK_ROUTING_AUDIT_LIMITS).toEqual({ default: 50, max: 200 });
+    expect(TASK_ROUTING_AUDIT_PRUNE_LIMITS).toEqual({
+      maxAgeDays: { default: 90, min: 1, max: 36_500 },
+      maxRows: { default: 10_000, min: 100, max: 1_000_000 },
+    });
     // A second store on the same database is fine and keeps what is there.
     new TaskRoutingStore(db);
-    expect(store.listAudit()).toEqual([]);
+    expect(store.listAudit()).toEqual({ entries: [] });
   });
 
   it("keeps a decision's fixed fields and never the task's title, body, tag or other property", () => {
@@ -602,19 +607,19 @@ describe("keeping the routing audit log on One DB", () => {
     addTask("t2", stored("local"));
     const first = store.recordAudit(store.resolve("t1")!, { at: "2026-12-30T03:00:00Z" });
     const second = store.recordAudit(store.resolve("t2")!, { at: "2026-12-30T03:01:00Z", actor: "desktop_ui" });
-    expect(store.listAudit()).toEqual([second, first]);
+    expect(store.listAudit()).toEqual({ entries: [second, first] });
     expect(second).toMatchObject({ id: 2, recordId: "t2", selected: { target: "local" }, defaulted: false, resolved: "local", reason: "explicit_local", actor: "desktop_ui" });
     expect(second.inputs).toEqual({ requiresLocal: false, localOnly: false, privateOnly: false, offline: false, localAvailable: true, cloudAvailable: true, quotaHeadroom: "unknown" });
     expect(second).not.toHaveProperty("assignee");
     expect(first).toMatchObject({ id: 1, recordId: "t1", selected: { target: "delegate", assignee: "Mina" }, resolved: "delegate", reason: "explicit_delegate", assignee: "Mina" });
     expect(first).not.toHaveProperty("actor");
-    expect(store.listAudit({ recordId: "t1" })).toEqual([first]);
-    expect(store.listAudit({ recordId: "nobody" })).toEqual([]);
+    expect(store.listAudit({ recordId: "t1" })).toEqual({ entries: [first] });
+    expect(store.listAudit({ recordId: "nobody" })).toEqual({ entries: [] });
 
     db.close();
     db = new OneDb({ workspaceDir: dir });
     store = new TaskRoutingStore(db);
-    expect(store.listAudit()).toEqual([second, first]);
+    expect(store.listAudit()).toEqual({ entries: [second, first] });
   });
 
   it("routes the stored record and keeps the decision, writing nothing when the route fails", () => {
@@ -628,24 +633,125 @@ describe("keeping the routing audit log on One DB", () => {
     expect(() => store.recordResolution("n1")).toThrow(/Only a task/);
     addTask("t2", { taskExecutionTarget: "bogus" });
     expect(() => store.recordResolution("t2")).toThrow(/Unknown/);
-    expect(store.listAudit()).toEqual([kept]);
+    expect(store.listAudit()).toEqual({ entries: [kept] });
   });
 
   it("bounds the listing to 1..200 and defaults to 50", () => {
     addTask("t1");
     for (let i = 0; i < 205; i++) store.recordAudit(store.resolve("t1")!, { at: new Date(Date.UTC(2026, 11, 30, 3, 0, 0) + i * 1000) });
     const latest = store.listAudit();
-    expect(latest).toHaveLength(50);
-    expect(latest[0]!.id).toBe(205);
-    expect(latest.at(-1)!.id).toBe(156);
-    expect(store.listAudit({ limit: 2 }).map(({ id }) => id)).toEqual([205, 204]);
-    expect(store.listAudit({ limit: 1000 })).toHaveLength(200);
-    expect(store.listAudit({ limit: 1000 })[0]!.id).toBe(205);
-    expect(store.listAudit({ limit: 0 }).map(({ id }) => id)).toEqual([205]);
-    expect(store.listAudit({ limit: 1.9 }).map(({ id }) => id)).toEqual([205]);
-    expect(store.listAudit({ limit: Number.NaN })).toHaveLength(50);
+    expect(latest.entries).toHaveLength(50);
+    expect(latest.entries[0]!.id).toBe(205);
+    expect(latest.entries.at(-1)!.id).toBe(156);
+    expect(latest.nextBefore).toBe(156);
+    expect(store.listAudit({ limit: 2 }).entries.map(({ id }) => id)).toEqual([205, 204]);
+    expect(store.listAudit({ limit: 1000 }).entries).toHaveLength(200);
+    expect(store.listAudit({ limit: 1000 }).entries[0]!.id).toBe(205);
+    expect(store.listAudit({ limit: 1000 }).nextBefore).toBe(6);
+    expect(store.listAudit({ limit: 0 }).entries.map(({ id }) => id)).toEqual([205]);
+    expect(store.listAudit({ limit: 1.9 }).entries.map(({ id }) => id)).toEqual([205]);
+    expect(store.listAudit({ limit: Number.NaN }).entries).toHaveLength(50);
     expect(() => store.listAudit({ recordId: "  " })).toThrow(/record id/);
     expect(() => store.listAudit({ recordId: 5 as never })).toThrow(/record id/);
+  });
+
+  it("pages by row id with nextBefore and refuses a bad cursor", () => {
+    addTask("t1");
+    addTask("t2", stored("local"));
+    for (let i = 0; i < 5; i++) {
+      store.recordAudit(store.resolve(i % 2 === 0 ? "t1" : "t2")!, { at: new Date(Date.UTC(2026, 11, 30, 3, 0, i)).toISOString() });
+    }
+    const first = store.listAudit({ limit: 2 });
+    expect(first.entries.map(({ id }) => id)).toEqual([5, 4]);
+    expect(first.nextBefore).toBe(4);
+    const second = store.listAudit({ limit: 2, before: first.nextBefore });
+    expect(second.entries.map(({ id }) => id)).toEqual([3, 2]);
+    expect(second.nextBefore).toBe(2);
+    const third = store.listAudit({ limit: 2, before: second.nextBefore });
+    expect(third.entries.map(({ id }) => id)).toEqual([1]);
+    expect(third).not.toHaveProperty("nextBefore");
+    // A cursor at or below the oldest row is a valid empty page; a cursor is exclusive.
+    expect(store.listAudit({ limit: 2, before: 1 })).toEqual({ entries: [] });
+    expect(store.listAudit({ before: 0 })).toEqual({ entries: [] });
+    // Every row is reached exactly once over the pages.
+    const seen = [...first.entries, ...second.entries, ...third.entries].map(({ id }) => id);
+    expect(seen).toEqual([5, 4, 3, 2, 1]);
+
+    // Narrowed to one task, the cursor continues through that task's rows only.
+    const t1First = store.listAudit({ recordId: "t1", limit: 2 });
+    expect(t1First.entries.map(({ id }) => id)).toEqual([5, 3]);
+    expect(t1First.nextBefore).toBe(3);
+    expect(store.listAudit({ recordId: "t1", limit: 2, before: 3 }).entries.map(({ id }) => id)).toEqual([1]);
+    expect(store.listAudit({ recordId: "t2", before: t1First.nextBefore }).entries.map(({ id }) => id)).toEqual([2]);
+
+    // A decision kept while paging gets a higher id and does not shift the older pages.
+    store.recordAudit(store.resolve("t1")!, { at: "2026-12-30T03:10:00.000Z" });
+    expect(store.listAudit({ limit: 2, before: first.nextBefore }).entries.map(({ id }) => id)).toEqual([3, 2]);
+
+    for (const bad of [-1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, Number.MAX_SAFE_INTEGER + 1, "3", null]) {
+      expect(() => store.listAudit({ before: bad as never })).toThrow(/before cursor/);
+    }
+  });
+
+  it("prunes old audit rows by age and row count within safe clamps, leaving records and their text alone", () => {
+    addTask("t1");
+    const now = new Date("2026-12-30T03:00:00.000Z");
+    const daysAgo = (days: number) => new Date(now.getTime() - days * 86_400_000).toISOString();
+    const addAt = (at: string) => store.recordAudit(store.resolve("t1")!, { at });
+
+    // Default age bound: 90 days. Rows strictly older than the cutoff go, the cutoff itself stays.
+    for (const days of [100, 95, 91, 90, 2, 0.5]) addAt(daysAgo(days));
+    expect(store.pruneAudit({ now })).toEqual({ deleted: 3 });
+    expect(store.listAudit().entries.map(({ id }) => id)).toEqual([6, 5, 4]);
+    expect(store.pruneAudit({ now })).toEqual({ deleted: 0 });
+
+    db.sqlite.prepare("DELETE FROM task_routing_audit").run();
+    // Lower age clamp: a call cannot delete decisions from the last day, whatever it asks.
+    addAt(daysAgo(2));
+    addAt(daysAgo(0.5));
+    expect(store.pruneAudit({ maxAgeDays: 0, now })).toEqual({ deleted: 1 });
+    expect(store.listAudit().entries.map(({ id }) => id)).toEqual([2]);
+    addAt(daysAgo(2));
+    expect(store.pruneAudit({ maxAgeDays: -10, now })).toEqual({ deleted: 1 });
+    expect(store.listAudit().entries.map(({ id }) => id)).toEqual([2]);
+
+    // Upper age clamp: 36,500 days, so a huge bound stops at about 100 years.
+    db.sqlite.prepare("DELETE FROM task_routing_audit").run();
+    addAt(daysAgo(50_000)); // older than the clamp -> deleted
+    addAt(daysAgo(10_000)); // inside the clamp -> kept
+    expect(store.pruneAudit({ maxAgeDays: 1_000_000, now })).toEqual({ deleted: 1 });
+    expect(store.listAudit().entries.map(({ id }) => id)).toEqual([2]);
+    // A bound that is not a finite number falls back to the default age.
+    db.sqlite.prepare("DELETE FROM task_routing_audit").run();
+    addAt(daysAgo(100));
+    expect(store.pruneAudit({ maxAgeDays: Number.NaN, now })).toEqual({ deleted: 1 });
+    expect(store.listAudit().entries).toEqual([]);
+
+    // Row-count clamp: at least the newest 100 rows are always kept.
+    db.sqlite.prepare("DELETE FROM task_routing_audit").run();
+    for (let i = 0; i < 150; i++) addAt(daysAgo(0));
+    expect(store.pruneAudit({ maxRows: 0, now })).toEqual({ deleted: 50 });
+    const kept = store.listAudit({ limit: 200 });
+    expect(kept.entries).toHaveLength(100);
+    expect(kept.entries[0]!.id).toBe(150);
+    expect(kept.entries.at(-1)!.id).toBe(51);
+    expect(store.pruneAudit({ maxRows: 1_000_000, now })).toEqual({ deleted: 0 });
+    expect(store.listAudit({ limit: 200 }).entries).toHaveLength(100);
+
+    // An explicit larger row limit prunes beyond it (101 rows kept of 150 -> 49 deleted).
+    db.sqlite.prepare("DELETE FROM task_routing_audit").run();
+    for (let i = 0; i < 150; i++) addAt(daysAgo(0));
+    expect(store.pruneAudit({ maxRows: 101, maxAgeDays: 36_500, now })).toEqual({ deleted: 49 });
+    expect(store.listAudit({ limit: 200 }).entries.at(-1)!.id).toBe(50);
+
+    // A bad clock deletes nothing; the task record and all its text stay as they were.
+    expect(() => store.pruneAudit({ now: "never" })).toThrow(/valid date/);
+    expect(store.listAudit({ limit: 200 }).entries).toHaveLength(101);
+    const record = db.getRecord("t1")!;
+    expect(record).toMatchObject({ title: SECRET_TITLE, body: SECRET_BODY });
+    expect(record.properties).toEqual({ project: "solum", secretProperty: SECRET_PROPERTY });
+    const stored = JSON.stringify(db.sqlite.prepare("SELECT * FROM task_routing_audit").all());
+    for (const secret of [SECRET_TITLE, SECRET_BODY, SECRET_PROPERTY, "secret-tag"]) expect(stored).not.toContain(secret);
   });
 
   it("refuses a bad decision, actor or time and writes nothing", () => {
@@ -656,7 +762,7 @@ describe("keeping the routing audit log on One DB", () => {
     expect(() => store.recordAudit(decision, { at: "never" })).toThrow(/valid date/);
     expect(() => store.recordAudit(decision, { actor: "   " })).toThrow(/actor/);
     expect(() => store.recordAudit(decision, { actor: "bad\u0000actor" })).toThrow(/control/);
-    expect(store.listAudit()).toEqual([]);
+    expect(store.listAudit()).toEqual({ entries: [] });
   });
 
   it("refuses a stored row it cannot read instead of guessing", () => {
@@ -669,7 +775,7 @@ describe("keeping the routing audit log on One DB", () => {
     update("inputs", '[]');
     expect(() => store.listAudit()).toThrow(/unreadable inputs/);
     update("inputs", "{}");
-    expect(store.listAudit()[0]!.inputs.quotaHeadroom).toBe("unknown");
+    expect(store.listAudit().entries[0]!.inputs.quotaHeadroom).toBe("unknown");
 
     update("selected", "bogus");
     expect(() => store.listAudit()).toThrow(/Unknown/);
@@ -682,6 +788,6 @@ describe("keeping the routing audit log on One DB", () => {
     update("decided_at", "never");
     expect(() => store.listAudit()).toThrow(/valid date/);
     update("decided_at", "2026-12-30T03:00:00.000Z");
-    expect(store.listAudit()).toHaveLength(1);
+    expect(store.listAudit().entries).toHaveLength(1);
   });
 });

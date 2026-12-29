@@ -334,6 +334,40 @@ describe("One DB task routing API", () => {
     expect((await ok("GET", "/api/tasks/routing/audit")).entries).toHaveLength(3);
   });
 
+  it("pages the audit log with before and nextBefore and refuses a bad cursor", async () => {
+    addTask("t1");
+    addTask("t2", { properties: stored("local") });
+    for (let i = 0; i < 5; i++) {
+      await ok("PUT", `/api/tasks/${i % 2 === 0 ? "t1" : "t2"}/routing`, i % 2 === 0 ? { target: "local" } : { target: "delegate", assignee: "Mina" });
+    }
+
+    const first = await ok("GET", "/api/tasks/routing/audit?limit=2");
+    expect(first.entries.map(({ id }: { id: number }) => id)).toEqual([5, 4]);
+    expect(first.nextBefore).toBe(4);
+    const second = await ok("GET", `/api/tasks/routing/audit?limit=2&before=${first.nextBefore}`);
+    expect(second.entries.map(({ id }: { id: number }) => id)).toEqual([3, 2]);
+    expect(second.nextBefore).toBe(2);
+    const last = await ok("GET", `/api/tasks/routing/audit?limit=2&before=${second.nextBefore}`);
+    expect(last.entries.map(({ id }: { id: number }) => id)).toEqual([1]);
+    expect(last).not.toHaveProperty("nextBefore");
+    expect(JSON.stringify([first, second, last])).not.toContain(SECRET_TITLE);
+
+    // The cursor combines with recordId, and a cursor at the oldest row is a valid empty page.
+    const t1First = await ok("GET", "/api/tasks/routing/audit?recordId=t1&limit=2");
+    expect(t1First.entries.map(({ id }: { id: number }) => id)).toEqual([5, 3]);
+    expect(t1First.nextBefore).toBe(3);
+    expect((await ok("GET", "/api/tasks/routing/audit?recordId=t1&limit=2&before=3")).entries.map(({ id }: { id: number }) => id)).toEqual([1]);
+    expect((await ok("GET", "/api/tasks/routing/audit?before=0")).entries).toEqual([]);
+
+    // A decision kept meanwhile gets a newer id and does not shift the older page.
+    await ok("PUT", "/api/tasks/t1/routing", { target: "auto" });
+    expect((await ok("GET", `/api/tasks/routing/audit?limit=2&before=${first.nextBefore}`)).entries.map(({ id }: { id: number }) => id)).toEqual([3, 2]);
+
+    for (const bad of ["abc", "-1", "1.5", "999999999999999999", "1e3", "3,4", "%20"]) {
+      expect((await call("GET", `/api/tasks/routing/audit?before=${bad}`)).status, bad).toBe(400);
+    }
+  });
+
   it("keeps every task on this computer under private mode's policy, whatever the caller asks", async () => {
     addTask("t1");
     connectAgent();

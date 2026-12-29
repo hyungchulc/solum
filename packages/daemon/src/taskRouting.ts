@@ -2,7 +2,7 @@ import {
   detectAvailableModels, parseTaskExecutionTarget, planTaskRouting as buildTaskRoutingPlan, privateMode,
   resolveRecordTaskRouting, taskRoutingEnvironmentOf, TaskRoutingStore,
   type OneDb, type OneDbRecord, type QuotaHeadroomSignal, type RecordStatus, type RecordTaskRoutingDecision,
-  type TaskRoutingAuditRecord, type TaskRoutingEnvironment, type TaskRoutingNeeds, type TaskRoutingPlan, type TaskRoutingPlanTask,
+  type TaskRoutingAuditPage, type TaskRoutingAuditRecord, type TaskRoutingEnvironment, type TaskRoutingNeeds, type TaskRoutingPlan, type TaskRoutingPlanTask,
 } from "@solum/core";
 import type { SolumContext } from "./app.js";
 import { HttpError } from "./refuse.js";
@@ -214,13 +214,25 @@ export async function planTaskRouting({ ctx, body }: TaskCall): Promise<{ plan: 
   return { plan, recorded };
 }
 
-/** The most recent kept routing decisions, newest first, bounded by the store (50 by default, 200 at most). */
-export function listTaskRoutingAudit({ ctx, query }: TaskCall): { entries: TaskRoutingAuditRecord[] } {
-  const limit = optCount(query, "limit"), recordId = optString(query, "recordId");
-  return {
-    entries: taskRoutingOf(ctx.db).listAudit({
-      ...(limit !== undefined && { limit }),
-      ...(recordId !== undefined && { recordId }),
-    }),
-  };
+/** A page cursor: the row id of the last entry of the page before, as whole digits. */
+function beforeOf(query: Input): number | undefined {
+  const raw = query.before;
+  if (raw === undefined || raw === null) return undefined;
+  if (typeof raw !== "string" || !/^\d{1,15}$/.test(raw)) throw new InputError("before must be a whole number.");
+  const value = Number(raw);
+  if (!Number.isSafeInteger(value)) throw new InputError("before must be a whole number.");
+  return value;
+}
+
+/**
+ * One page of the most recent kept routing decisions, newest first, bounded by the store (50 by default, 200 at most).
+ * `before` is the `nextBefore` of the page before; the response carries `nextBefore` when an older page exists.
+ */
+export function listTaskRoutingAudit({ ctx, query }: TaskCall): TaskRoutingAuditPage {
+  const limit = optCount(query, "limit"), recordId = optString(query, "recordId"), before = beforeOf(query);
+  return taskRoutingOf(ctx.db).listAudit({
+    ...(limit !== undefined && { limit }),
+    ...(recordId !== undefined && { recordId }),
+    ...(before !== undefined && { before }),
+  });
 }
