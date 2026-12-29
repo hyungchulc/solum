@@ -8,6 +8,7 @@ import { setImmediate } from "node:timers/promises";
 import type { OneDb } from "../db/oneDb.js";
 import { RecordTrash } from "../db/recordTrash.js";
 import { evaluateIngestFilter } from "../security/ingestFilter.js";
+import { scrubSecrets } from "../security/scrubSecrets.js";
 import { copyRepriseFile, NoRoomError, type RepriseFiles } from "./repriseFiles.js";
 import { meetingText } from "./repriseMeeting.js";
 import { repriseLibraryAt } from "./repriseVault.js";
@@ -315,8 +316,11 @@ async function importItem(
 ): Promise<void> {
   const { db, rules, onMemoryIndex } = options;
   const { meeting } = item;
-  const body = meeting ? meetingText({ ...meeting, text: item.transcript ?? "" }, options.language ?? "en")
+  const rawBody = meeting ? meetingText({ ...meeting, text: item.transcript ?? "" }, options.language ?? "en")
     : [item.ocrText, item.transcript].filter(Boolean).join("\n\n");
+  // Screen text is captured without the user typing it, so credential-shaped strings never reach storage or the index.
+  // A meeting is what was said, and keeps its text as it is.
+  const body = meeting ? rawBody : scrubSecrets(rawBody);
 
   const verdict = evaluateIngestFilter(
     { kind: "capture", appName: item.appName, bundleId: item.bundleId, title: item.windowTitle, body, site: item.url && (URL.canParse(item.url) ? new URL(item.url).host : item.url) },
@@ -337,7 +341,8 @@ async function importItem(
   }
 
   const id = recordIdFor(item);
-  const title = item.windowTitle ?? item.appName ?? "Imported capture";
+  const rawTitle = item.windowTitle ?? item.appName ?? "Imported capture";
+  const title = meeting ? rawTitle : scrubSecrets(rawTitle);
   const native = !!item.nativeMomentId;
   const incomingHash = sourceHash(title, body, item.capturedAt, item.appName, item.bundleId);
   const sourceProps = {

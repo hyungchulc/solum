@@ -37,6 +37,11 @@ This is about file modes on macOS and Linux. Access lists are not checked, and W
 - Memory paths cannot leave the memory folder, by `..` or by a symbolic link.
 - The database is not encrypted. Anyone who can read the user's files, or a backup of them, can read it. Encryption is open in #16.
 
+## Captured text
+
+- Screen text that comes in as a capture (a Reprise import or the native capture writer) has credential-shaped strings replaced by `[redacted]` before it is stored or put into the memory index: `Bearer`/`Basic` headers, tokens with a known prefix (OpenAI/Anthropic, Stripe, GitHub, Slack, AWS, Google, JWT), PEM private key blocks, a password in an address, and `?token=`/`password=`-like values. User-written records, chats and meeting transcripts are not changed.
+- This is a pattern-based safety net, not a proof that no secret is there: a password typed into an ordinary field, a secret in a picture, or one written in an unusual way is not recognised, and an excluded-app rule is still the main protection. Skipping capture while macOS Secure Input or a secure text field is active belongs with the native capture work (#165).
+
 ## Deleted and changed records
 
 - A deleted record goes to the trash with its text, history and files. They stay in the workspace until the user deletes them for good, or until the days in the settings have passed. An old capture in the trash also goes with the nightly cleanup of captures.

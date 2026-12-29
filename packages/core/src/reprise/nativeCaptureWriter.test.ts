@@ -70,6 +70,17 @@ describe("native OCR write boundary", () => {
     expect(readdirSync(dir)).not.toContain("uploads");
   });
 
+  it("scrubs credential-shaped strings from stored OCR text and titles, before indexing", async () => {
+    arm();
+    const source = { ...context, windowTitle: "Deploy with Bearer syntheticBearerToken0123456789" };
+    const result = commit(writer.begin(source)!, "Authorization: Bearer syntheticBearerToken0123456789\nkey sk-synthetic0123456789ABCDEF\npassword=syntheticPass123", source)!;
+    expect(result.title).toBe("Deploy with Bearer [redacted]");
+    expect(result.body).toBe("Authorization: Bearer [redacted]\nkey [redacted]\npassword=[redacted]");
+    expect(JSON.stringify(db.listRecords())).not.toMatch(/syntheticBearerToken|sk-synthetic|syntheticPass123/);
+    expect(await search.search("syntheticBearerToken0123456789")).toEqual([]);
+    expect(await search.search("syntheticPass123")).toEqual([]);
+  });
+
   it("rejects incomplete inventory, unidentified windows, excluded visible apps or notifications before a ticket", async () => {
     arm();
     for (const source of [
