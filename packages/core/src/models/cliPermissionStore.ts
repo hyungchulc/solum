@@ -1,6 +1,7 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { OneDb } from "../db/oneDb.js";
 import { withoutSecrets } from "../security/permissions.js";
+import { cliCapabilityFingerprint, normalizeProbeCapabilities, type CliProbeStatus } from "./cliPermissionProbe.js";
 import {
   acceptBypassTerms, buildCliBypassAuditRecord, bypassCapabilityFingerprint, checkBypassConsent,
   CLI_BYPASS_AUDIT_OUTCOMES, CLI_BYPASS_TERMS_VERSION, cliPermissionMapping, CLI_PERMISSION_CLIS, CLI_PERMISSION_PRESETS, DEFAULT_CLI_PERMISSION_PRESET,
@@ -11,7 +12,8 @@ import {
 } from "./cliPermissions.js";
 
 /**
- * CLI permission presets, Bypass consent and the Bypass audit log in One DB (#525, Slice 3 — storage only).
+ * CLI permission presets, Bypass consent, the Bypass audit log and the last verified probe in One DB (#525, Slice 3/5 —
+ * storage only).
  *
  * - `cli_permission_presets` holds the preset the user chose for one CLI: Manual, Auto or Bypass. A CLI without a row
  *   is Manual (fail-closed).
@@ -23,6 +25,9 @@ import {
  * - `cli_bypass_audit` is the structured log of every Bypass invocation: only the whitelisted fields of
  *   `buildCliBypassAuditRecord` are stored (CLI, version, args, cwd, path, times, outcome, exit code). No prompt,
  *   message, note or token is ever kept, and anything that looks like a key in `cwd` or an argument is masked.
+ * - `cli_permission_probes` holds the last verified capability probe of one CLI: its version and the fingerprint of
+ *   its flags and accepted values. Re-probing compares against this row: a changed version or capability set
+ *   invalidates a stored Auto preset or Bypass consent and lowers that CLI to Manual (Slice 5).
  *
  * Nothing here starts a CLI, changes `providers.ts`, the Settings UI or any text. A yes, a preset and the log belong
  * to this device: the three tables are never synced and stay out of an export, and a restore drops every consent and
@@ -64,10 +69,49 @@ CREATE TABLE IF NOT EXISTS cli_bypass_audit (
   outcome TEXT NOT NULL CHECK (outcome IN (${OUTCOME_SQL})),
   exit_code INTEGER,
   recorded_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS cli_permission_probes (
+  cli TEXT PRIMARY KEY,
+  cli_version TEXT NOT NULL,
+  capability_fingerprint TEXT NOT NULL,
+  probed_at TEXT NOT NULL
 );`;
 
 /** Why the store expired a stored consent by itself. Never chosen by the user: the user revokes. */
 export type BypassInvalidationReason = Extract<BypassConsentStatus, "version_changed" | "capability_changed" | "terms_changed">;
+
+/** Why a re-probe lowered a stored Auto preset or Bypass consent to Manual. */
+export type CliProbeInvalidationReason =
+  | "version_changed" | "capability_changed" | "terms_changed" | "capability_unverified" | "bypass_consent_required"
+  | "missing" | "probe_failed";
+
+/** The last probe of one CLI the store compared against. No raw output is kept, only the version and the fingerprint. */
+export interface CliProbeSnapshot {
+  cli: CliPermissionCli;
+  cliVersion: string;
+  capabilityFingerprint: string;
+  probedAt: string;
+}
+
+export interface CliProbeApplyInput {
+  cli: string;
+  /** What the probe measured: `ok` only when the CLI ran and its version was read. */
+  status: CliProbeStatus;
+  /** The parsed capabilities of the probe; ignored unless `status` is `ok` with a readable version. */
+  capabilities?: CliPermissionCapabilities | null;
+}
+
+/** The outcome of one re-probe for the API: what was measured and whether a stored Auto/Bypass choice fell to Manual. */
+export interface CliProbeApplyResult {
+  cli: CliPermissionCli;
+  status: CliProbeStatus;
+  version: string | null;
+  capabilities: { flags: string[]; accepts: string[] };
+  invalidated: boolean;
+  previousMode: CliPermissionPreset;
+  currentMode: CliPermissionPreset;
+  reason?: CliProbeInvalidationReason;
+}
 
 /** The stored Bypass consent of one CLI, in whatever state it is. */
 export interface BypassConsentRecord extends CliBypassConsent {
@@ -360,6 +404,101 @@ export class CliPermissionStore {
     return rows.map(auditFromRow);
   }
 
+  /**
+   * Applies one fresh capability probe of a CLI and compares it with what the store last saw.
+   *
+   * - A probe the store cannot read — the CLI is `missing`, the probe failed, or no version was parsed — verifies
+   *   nothing: a stored Auto preset or Bypass consent is lowered to Manual (fail-closed; the Bypass consent is
+   *   revoked in the same step), while a CLI already on Manual stays Manual. No snapshot is recorded.
+   * - A readable probe is compared with the last snapshot (`cli_permission_probes`) and, for Bypass, with the stored
+   *   consent's own CLI version and Bypass-plan fingerprint. A changed version or capability set expires the consent
+   *   (`version_changed` / `capability_changed`, never usable again) and lowers the preset to Manual. A probe that
+   *   no longer verifies the chosen preset also lowers it to Manual (`capability_unverified` / `bypass_consent_required`).
+   * - On every readable probe the snapshot is updated to the measured version and capability fingerprint.
+   *
+   * Returns what was measured and the preset before and after; `invalidated` is true only when the preset was lowered.
+   */
+  applyProbe(input: CliProbeApplyInput, now: Date = this.now()): CliProbeApplyResult {
+    const cli = cleanCli(input.cli);
+    const status: CliProbeStatus = input.status === "ok" || input.status === "missing" || input.status === "probe_failed"
+      ? input.status : "probe_failed";
+    const at = isoOf(now);
+    const before = this.getPreset(cli);
+    const capabilities = normalizeProbeCapabilities(input.capabilities);
+    const unreadable = status !== "ok" || capabilities.version === null;
+    if (unreadable) {
+      const shown: CliProbeStatus = status === "ok" ? "probe_failed" : status;
+      const empty = { flags: [] as string[], accepts: [] as string[] };
+      if (before === "manual") {
+        return { cli, status: shown, version: null, capabilities: empty, invalidated: false, previousMode: before, currentMode: before };
+      }
+      // Fail-closed: nothing about the installed CLI was verified, so Auto and Bypass cannot stay selected.
+      this.db.transaction(() => {
+        this.db.sqlite.prepare("UPDATE cli_permission_presets SET preset = 'manual', updated_at = ? WHERE cli = ?").run(at, cli);
+        this.db.sqlite.prepare("UPDATE cli_bypass_consents SET revoked_at = ? WHERE cli = ? AND revoked_at IS NULL").run(at, cli);
+      });
+      return {
+        cli, status: shown, version: null, capabilities: empty, invalidated: true, previousMode: before, currentMode: "manual",
+        reason: shown === "missing" ? "missing" : "probe_failed",
+      };
+    }
+
+    const version = capabilities.version;
+    const fingerprint = cliCapabilityFingerprint(cli, capabilities);
+    const previous = this.getProbeSnapshot(cli);
+    let invalidated = false, reason: CliProbeInvalidationReason | undefined;
+    if (before === "auto" || before === "bypass") {
+      if (previous && previous.cliVersion !== version) { invalidated = true; reason = "version_changed"; }
+      else if (previous && previous.capabilityFingerprint !== fingerprint) { invalidated = true; reason = "capability_changed"; }
+      else if (before === "bypass") {
+        // A stored consent carries its own CLI version and Bypass plan even before a snapshot was ever recorded.
+        const consent = this.getConsent(cli), mapping = cliPermissionMapping(cli, "bypass");
+        if (consent && !consent.revokedAt && !consent.invalidatedAt) {
+          if (consent.cliVersion !== version) { invalidated = true; reason = "version_changed"; }
+          else if (mapping?.supported && consent.capabilityFingerprint !== bypassCapabilityFingerprint(cli, version, mapping.args)) {
+            invalidated = true; reason = "capability_changed";
+          }
+        }
+      }
+      if (!invalidated) {
+        const resolved = this.resolve({ cli, path: "chat", capabilities, now });
+        if (resolved.ok && resolved.effective !== before) {
+          invalidated = true;
+          const consentStatus = resolved.downgradeReason === "bypass_consent_required" ? resolved.bypassConsent?.status : undefined;
+          reason = consentStatus === "version_changed" || consentStatus === "capability_changed" || consentStatus === "terms_changed"
+            ? consentStatus : resolved.downgradeReason === "capability_unverified" ? "capability_unverified" : "bypass_consent_required";
+        }
+      }
+    }
+    this.db.transaction(() => {
+      if (invalidated) {
+        const expired = reason === "version_changed" || reason === "capability_changed" || reason === "terms_changed";
+        if (before === "bypass" && expired) this.invalidateConsent(cli, reason as BypassInvalidationReason, now);
+        this.db.sqlite.prepare("UPDATE cli_permission_presets SET preset = 'manual', updated_at = ? WHERE cli = ?").run(at, cli);
+        if (before === "bypass" && !expired) {
+          this.db.sqlite.prepare("UPDATE cli_bypass_consents SET revoked_at = ? WHERE cli = ? AND revoked_at IS NULL").run(at, cli);
+        }
+      }
+      this.db.sqlite.prepare(`INSERT INTO cli_permission_probes (cli, cli_version, capability_fingerprint, probed_at) VALUES (?, ?, ?, ?)
+        ON CONFLICT(cli) DO UPDATE SET cli_version = excluded.cli_version, capability_fingerprint = excluded.capability_fingerprint,
+          probed_at = excluded.probed_at`).run(cli, version, fingerprint, at);
+    });
+    return {
+      cli, status: "ok", version, capabilities: { flags: capabilities.flags, accepts: capabilities.accepts },
+      invalidated, previousMode: before, currentMode: invalidated ? "manual" : before, ...(reason && { reason }),
+    };
+  }
+
+  /** The last probe snapshot of one CLI, or undefined when it was never probed. */
+  getProbeSnapshot(cli: string): CliProbeSnapshot | undefined {
+    const id = cleanCli(cli);
+    const row = this.db.sqlite.prepare("SELECT * FROM cli_permission_probes WHERE cli = ?").get(id) as Row | undefined;
+    return row ? {
+      cli: row.cli as CliPermissionCli, cliVersion: row.cli_version as string,
+      capabilityFingerprint: row.capability_fingerprint as string, probedAt: row.probed_at as string,
+    } : undefined;
+  }
+
   private invalidateConsent(cli: string, reason: BypassInvalidationReason, at: Date): void {
     this.db.sqlite.prepare("UPDATE cli_bypass_consents SET invalidated_at = ?, invalidated_reason = ? WHERE cli = ? AND invalidated_at IS NULL")
       .run(isoOf(at), reason, cli);
@@ -371,10 +510,12 @@ const hasTable = (sqlite: DatabaseSync, name: string) => !!sqlite.prepare("SELEC
 /**
  * In a database that a restore has put in place: a Bypass consent counts only where it was given, and the warning
  * dialog named a CLI version of that time. Every consent of the backup goes and every CLI goes back to Manual, so
- * the user chooses again and no backup brings Bypass back by itself. The Bypass audit log stays: it is the record of
- * what ran, not a permission.
+ * the user chooses again and no backup brings Bypass back by itself. The last probe snapshots go too, so the next
+ * probe measures the installed CLI fresh instead of comparing with another computer's. The Bypass audit log stays: it
+ * is the record of what ran, not a permission.
  */
 export function clearRestoredCliPermissions(sqlite: DatabaseSync): void {
   if (hasTable(sqlite, "cli_bypass_consents")) sqlite.exec("DELETE FROM cli_bypass_consents");
   if (hasTable(sqlite, "cli_permission_presets")) sqlite.exec("DELETE FROM cli_permission_presets");
+  if (hasTable(sqlite, "cli_permission_probes")) sqlite.exec("DELETE FROM cli_permission_probes");
 }

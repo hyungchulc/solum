@@ -265,8 +265,10 @@ Memory Forest grants and prompts, so the agent asks again. The log is that of th
 The unified **Manual / Auto (approve for me) / Bypass permissions** choice per CLI is resolved by
 `packages/core/src/models/cliPermissions.ts` (the per-CLI flag mapping and the fail-closed rules, Slice 1),
 `cliCapabilityProbe.ts` (parses each CLI's own `--version` / `--help` output into verified capabilities, Slice 2)
-and stored in One DB by `cliPermissionStore.ts` (`CliPermissionStore`, Slice 3). The daemon serves them at
-`/api/cli-permissions` (`packages/daemon/src/cliPermissions.ts`, routes in `app.ts`, Slice 4); the Settings screen
+and stored in One DB by `cliPermissionStore.ts` (`CliPermissionStore`, Slice 3). `cliPermissionProbe.ts` (Slice 5)
+runs the two probe commands with fixed constant arguments (`shell: false`, 3 s timeout per command, capped at 5 s)
+and fingerprints what it measured; `POST /api/cli-permissions/probe` re-probes and invalidates. The daemon serves them at
+`/api/cli-permissions` (`packages/daemon/src/cliPermissions.ts`, routes in `app.ts`, Slice 4/5); the Settings screen
 and the wiring into `providers.ts` / `askModel` come in following slices.
 
 - **Manual is the default.** A CLI with no stored choice is Manual, and an unknown or damaged preset normalizes to
@@ -284,9 +286,21 @@ and the wiring into `providers.ts` / `askModel` come in following slices.
   stale terms and anything but `affirmative: true` are refused with `400` and change nothing.
 - **Revoking returns to Manual at once.** `POST /api/cli-permissions/:cli/revoke-bypass` marks the consent revoked
   and lowers the preset to Manual in one transaction; choosing Manual or Auto also revokes the Bypass consent.
-- **Stays on this device.** `cli_permission_presets`, `cli_bypass_consents` and `cli_bypass_audit` are in neither the
-  export nor sync (`LEFT_TABLES`, `NOT_SYNCED`). A restore deletes every consent and puts every CLI back to Manual
-  (`clearRestoredCliPermissions`); the audit log is kept as the record of what ran.
+- **Stays on this device.** `cli_permission_presets`, `cli_bypass_consents`, `cli_bypass_audit` and
+  `cli_permission_probes` are in neither the export nor sync (`LEFT_TABLES`, `NOT_SYNCED`). A restore deletes every
+  consent and probe snapshot and puts every CLI back to Manual (`clearRestoredCliPermissions`); the audit log is kept
+  as the record of what ran.
+- **Re-probing the installed CLI (Slice 5).** `POST /api/cli-permissions/probe` (header `X-Solum-Request: 1`, as for
+  every route that starts programs) measures the installed CLI's `--version` and `--help` again — every CLI in
+  `CLI_PERMISSION_CLIS` or only the `{ agentId }` given (an unknown or malformed `agentId` is `400`) — and answers
+  `{ results: [{ agentId, status, version, capabilities, invalidated, previousMode, currentMode, reason? }] }`.
+  `cli_permission_probes` stores the last readable version and capability fingerprint of each CLI. A changed CLI
+  version or capability set invalidates a stored Auto preset or Bypass consent (the consent is marked
+  `version_changed` / `capability_changed` and never counts again) and lowers that CLI to Manual; so does a probe that
+  no longer verifies the chosen preset. A missing CLI, a timeout, a non-zero exit or unreadable output answers `200`
+  with `status: "missing"` or `"probe_failed"` and fails closed to Manual (never a 500 and never a silent upgrade).
+  Only the parsed version, flags and accepted values are returned: raw stdout/stderr, the child environment and any
+  token are never returned, logged or audited.
 - **Bypass audit log.** Every Bypass invocation has one whitelisted row — CLI, CLI version, resolved arguments,
   cwd, path (`chat`), start/end, duration, outcome, exit code — written by `recordBypassAudit`; a prompt, message, note,
   token or environment passed beside them is dropped, and anything key-shaped in `cwd` or an argument is masked.

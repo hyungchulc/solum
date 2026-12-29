@@ -18,6 +18,7 @@ import {
   AppPluginError, AppPlugins, isSafeMode, PLUGIN_PERMISSIONS, StaleAppPluginError,
   textOf, updateSettings, UsageLog, validateSettingsPatch, VectorIndex, withText, type AnswerMessage, type AttachmentMeta, type QueueCheck, type ChatRequest, type EarlierMessage, type ExclusionRules, type Language, type SentFilter,
   type ExecutionGateRequest,
+  type CliProbeRunner,
   type McpGrants, type MemoryAdapterStatus, type MemorySystemKind, type PlaceList, type ModelProviderInfo, type ProtectedActionType, type ReportPart, type SettingsPatch, type SolumSettings, type SolumText,
   type UpdateRecordInput,
 } from "@solum/core";
@@ -49,7 +50,7 @@ import { listPermissions, notePermissions, permissionLog, takeBack } from "./per
 import { listPages, readPage, requireInstance, savePage } from "./memoryPages.js";
 import { declineForestRead, disableForestRead, enableForestRead, forestGrantStatus, grantForestRead, reopenForestRead, revokeAllForestReads, revokeForestRead } from "./forestGrants.js";
 import { connectionGrantsStatus, connectionToolsOf, disableConnectionGrant, enableConnectionGrant, grantConnection, revokeAllConnectionGrants, revokeConnectionGrant, revokeConnectionsOfInboxAgent } from "./connectionGrants.js";
-import { acceptCliBypass, cliBypassAudit, cliPermissionStatus, revokeCliBypass, setCliPreset } from "./cliPermissions.js";
+import { acceptCliBypass, cliBypassAudit, cliPermissionStatus, probeCliPermissions, revokeCliBypass, setCliPreset } from "./cliPermissions.js";
 import { connectGoogleService, disconnectGoogle, listConnectors, saveGoogleClient, setGoogleServiceCapability } from "./connectors.js";
 import { clearTaskRouting, listTaskRoutingAudit, planTaskRouting, readTaskRouting, setTaskRouting } from "./taskRouting.js";
 import { getDashboardLayout, getSidebarLayout, putDashboardLayout, putSidebarLayout, resetDashboardLayout, resetSidebarLayout } from "./layoutRoutes.js";
@@ -99,6 +100,10 @@ export interface SolumContext {
   forest: ForestAgent;
   /** What the user has installed for all CLIs at once. */
   extensions: Extensions;
+  /** Whose CLIs these are: the home folder and environment the CLI programs are looked up and run with. */
+  cliPlace: CliPlace;
+  /** Test seam: re-probes one CLI instead of running the CLI's own `--version` / `--help`. */
+  cliProbe?: CliProbeRunner;
   serverSources: ServerSources;
   skills: Skills;
   /** Tasks for agents in the cloud, and the port on which those can ask for them. */
@@ -291,7 +296,7 @@ export async function createSolumContext(
     const skillSources = new SkillSources(cliPlace.home, { api: process.env.SOLUM_GITHUB_API || GITHUB.api, raw: process.env.SOLUM_GITHUB_RAW || GITHUB.raw });
     const inbox = new AgentInbox(db), skills = new Skills(db, cliPlace, skillSources, () => extensions.choices()), devices = new Devices(db);
     const ctx: SolumContext = {
-      extensions, skills, added: new AddedEntries(extensions, skills),
+      extensions, skills, cliPlace, added: new AddedEntries(extensions, skills),
       serverSources: new ServerSources({ registry: process.env.SOLUM_MCP_REGISTRY || OFFICIAL_PLACES.registry, npm: process.env.SOLUM_NPM_REGISTRY || OFFICIAL_PLACES.npm }),
       appPlugins: new AppPlugins(db),
       workspaceDir, workspaceKey: workspaceKey(db), db, memoryHub, vectors, scheduler, repriseCapture, repriseImport: new RepriseImport(db), dataExport: new DataExport(db), modelDownloads: new ModelDownloads(db), channels, mcpServers: new McpServers(db), mcpListeners: new McpListeners({ db, memoryHub, followSettings }), calendars: new Calendars(db, () => exclusionRules(db)), sync: new FolderSync(db, { rules: () => exclusionRules(db) }), toolRuns: new Map(), chatQueue: new ChatQueue(db, (queued, options) => sendQueued(chatPartsOf(ctx), queued, options)), live: new LiveBoard(), liveCalls: new Map(), forest, devices, deviceServer: new DeviceServer(devices, () => ctx.port), inbox, inboxServer: new InboxServer(inbox, () => ctx.port, () => getSettings(db).connections.mcpServerEnabled, connectionToolsOf(db)), port, mcpEndpointUrl: endpointUrl(port), workspaceFilesystem, databaseIntegrity: integrity, databaseRecovery: storedRecovery, followSettings,
@@ -387,6 +392,7 @@ function recoveryOnlyContext(workspaceDir: string, port: number, databaseIntegri
     repriseImport, channels: unavailable("channels") as ChannelRuntime, toolRuns: new Map(), forest: unavailable("forest") as ForestAgent,
     inbox: unavailable("inbox") as AgentInbox, inboxServer, devices: unavailable("devices") as Devices, deviceServer,
     extensions: unavailable("extensions") as Extensions, serverSources: unavailable("serverSources") as ServerSources,
+    cliPlace: unavailable("cliPlace") as CliPlace,
     mcpServers, calendars,
     mcpListeners: new McpListeners({ db, memoryHub: unavailable("memoryHub") as MemoryHub, followSettings: async () => {} }),
     dataExport,
@@ -2375,6 +2381,7 @@ const ROUTES: Route[] = [
   // CLI permission presets (#525, Slice 4): Manual/Auto, the warning dialog's Bypass consent, revoke and the audit log.
   route("GET", "/api/cli-permissions", ({ ctx }) => cliPermissionStatus(ctx)),
   route("GET", "/api/cli-permissions/audit", cliBypassAudit),
+  route("POST", "/api/cli-permissions/probe", startsPrograms(probeCliPermissions)),
   route("PUT", "/api/cli-permissions/:cli/preset", setCliPreset),
   route("POST", "/api/cli-permissions/:cli/accept-bypass", acceptCliBypass),
   route("POST", "/api/cli-permissions/:cli/revoke-bypass", revokeCliBypass),
