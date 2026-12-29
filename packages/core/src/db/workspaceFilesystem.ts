@@ -33,8 +33,9 @@ export interface WorkspaceFilesystemProbe {
   /** Windows only: type of the drive that holds the path ("remote" for a mapped network drive); the default asks Windows for it. */
   driveType?: (path: string) => "fixed" | "remote" | "removable" | "unknown" | undefined;
   /**
-   * macOS only: the filesystem type name for the path as the system reports it directly ("apfs", "hfs", "nfs", "smbfs").
-   * The default asks `stat -f %T`; when that gives nothing the mount table below is used.
+   * macOS only: the filesystem type name for the path when the system reports it structurally ("apfs", "hfs", "nfs",
+   * "smbfs"). The default asks `diskutil info -plist` for the volume's `FilesystemType`; when that gives nothing the
+   * mount table below is used. (Darwin's `stat -f %T` is a file-type suffix, not a filesystem type.)
    */
   fsTypeName?: (path: string) => string | undefined;
   /**
@@ -193,16 +194,18 @@ export interface MountEntry {
  * Reads the mount table of macOS (`/sbin/mount`): lines of "<source> on <mount-point> (<type>, <options>)" where the first
  * option is the filesystem type and local volumes carry "local". Also accepts the Linux /proc/mounts shape.
  *
- * The mount point is an absolute path and a path component cannot hold "/", so the separator is the last " on /"; a mount
- * point whose name contains " on " (such as "/Volumes/My on Drive") stays whole. The options are the final "(...)" with no
- * nested parentheses. Lines that match neither shape are skipped rather than guessed.
+ * The mount point is an absolute path. A separator is ` on /`; source names do not contain `/` after " on ", while a
+ * mount point can hold a directory whose name ends with "on " followed by another `/sub` (so `/Volumes/Research on /sub`
+ * is a whole mount point). Taking the first ` on /` keeps such a path whole; a mount point containing ` on ` without a
+ * following `/` (such as `/Volumes/My on Drive`) stays whole too. The options are the final "(...)" with no nested
+ * parentheses. Lines that match neither shape are skipped rather than guessed.
  */
 export function parseMountTable(text: string): MountEntry[] {
   const entries: MountEntry[] = [];
   for (const line of text.split(/\r?\n/)) {
     const trimmed = line.trim();
     if (!trimmed) continue;
-    const mac = /^(.*) on (\/.*) \(([^()]*)\)$/.exec(trimmed);
+    const mac = /^(.*?) on (\/.*) \(([^()]*)\)$/.exec(trimmed);
     if (mac) {
       const options = mac[3]!.split(",").map((option) => option.trim().toLowerCase()).filter(Boolean);
       entries.push({ mountPoint: mac[2]!.trim(), type: options[0] ?? "", options });
@@ -248,14 +251,23 @@ function darwinFilesystemFromMounts(mounts: string, path: string): WorkspaceFile
   return { kind: "unknown", reason: `unrecognized filesystem type "${type}"` };
 }
 
-/** `stat -f %T` prints the filesystem type name of a path directly (structured, no mount-name parsing). */
+/** `diskutil info -plist` names the filesystem type of the volume that holds a path (`FilesystemType`: apfs, hfs, exfat, …). */
 function darwinTypeFromSystem(path: string): string | undefined {
-  try {
-    const out = execFileSync("stat", ["-f", "%T", path], { encoding: "utf8", timeout: 2000 }).trim();
-    return /^[A-Za-z0-9_.+-]+$/.test(out) ? out : undefined;
-  } catch {
-    return undefined;
+  for (const binary of ["/usr/sbin/diskutil", "diskutil"]) {
+    let out: string;
+    try {
+      out = execFileSync(binary, ["info", "-plist", path], { encoding: "utf8", timeout: 4000 });
+    } catch (error) {
+      // Not installed at this path: try the other name. Any other failure (the volume cannot be asked, a timeout) means
+      // no structured answer, and the mount table is used.
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") continue;
+      return undefined;
+    }
+    const match = /<key>FilesystemType<\/key>\s*<string>([^<]+)<\/string>/i.exec(out);
+    const type = match?.[1]?.trim().toLowerCase();
+    return type && /^[a-z0-9_]+$/.test(type) ? type : undefined;
   }
+  return undefined;
 }
 
 function defaultDarwinMounts(): string | undefined {
@@ -304,8 +316,9 @@ export function workspaceFilesystem(path: string, probe: WorkspaceFilesystemProb
     const readType = probe.fsTypeName ?? (platform === "darwin" && onNativePlatform ? darwinTypeFromSystem : undefined);
     const readMounts = probe.mountTable ?? (platform === "darwin" && onNativePlatform ? defaultDarwinMounts : undefined);
     if (platform === "darwin" && !probe.statfs) {
-      // macOS statfs has no usable filesystem type: prefer the structured type name (`stat -f %T`), and use the native
-      // mount table when that gives nothing. Both are read once per call.
+      // macOS statfs has no usable filesystem type: prefer the structured type name (`diskutil info -plist`, cached per
+      // path), and use the native mount table (read once) too. Network evidence from either one wins over a local answer
+      // from the other, so a known network mount is never called local.
       let mounts: string | undefined;
       let mountsRead = false;
       const mountText = () => {
@@ -315,16 +328,24 @@ export function workspaceFilesystem(path: string, probe: WorkspaceFilesystemProb
         }
         return mounts;
       };
-      const evidence = (candidate: string): WorkspaceFilesystem | undefined => {
-        let typeName: string | undefined;
-        try { typeName = readType?.(candidate)?.trim(); } catch { typeName = undefined; }
-        if (typeName && /^[A-Za-z0-9_.+-]+$/.test(typeName)) {
-          const found = darwinFilesystemFromType(typeName);
-          if (found.kind !== "unknown") return found;
-          return (mountText() === undefined ? undefined : darwinFilesystemFromMounts(mountText()!, candidate)) ?? found;
+      const typeReadings = new Map<string, string | undefined>();
+      const typeOf = (candidate: string): string | undefined => {
+        if (!typeReadings.has(candidate)) {
+          let value: string | undefined;
+          try { value = readType?.(candidate)?.trim(); } catch { value = undefined; }
+          typeReadings.set(candidate, value && /^[A-Za-z0-9_.+-]+$/.test(value) ? value : undefined);
         }
+        return typeReadings.get(candidate);
+      };
+      const evidence = (candidate: string): WorkspaceFilesystem | undefined => {
+        const typeName = typeOf(candidate);
+        const fromType = typeName ? darwinFilesystemFromType(typeName) : undefined;
         const text = mountText();
-        return text === undefined ? undefined : darwinFilesystemFromMounts(text, candidate);
+        const fromMounts = text === undefined ? undefined : darwinFilesystemFromMounts(text, candidate);
+        if (fromType?.kind === "network") return fromType;
+        if (fromMounts?.kind === "network") return fromMounts;
+        if (fromType?.kind === "local") return fromType;
+        return fromMounts ?? fromType;
       };
       for (const candidate of candidates) {
         const found = evidence(candidate);
@@ -372,8 +393,11 @@ export function workspaceFilesystem(path: string, probe: WorkspaceFilesystemProb
       const synced = windowsSynced(candidate, home, env);
       if (synced) return synced;
     }
-    // A remote drive already returned network above (for the given path and the resolved one).
-    if (winDriveTypes?.some((value) => value === "fixed" || value === "removable")) return { kind: "local", reason: "local filesystem" };
+    // A remote drive already returned network above (for the given path and the resolved one). For local, only the
+    // canonical (resolved) path counts: an original path on a fixed drive does not make a resolved path on an unknown
+    // drive local.
+    const canonicalDrive = winDriveTypes?.[0];
+    if (canonicalDrive === "fixed" || canonicalDrive === "removable") return { kind: "local", reason: "local filesystem" };
   }
 
   if (unreadable || magic === undefined) return { kind: "unknown", reason: "filesystem type could not be read" };

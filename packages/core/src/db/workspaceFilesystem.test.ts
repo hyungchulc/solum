@@ -89,6 +89,8 @@ describe("workspaceFilesystem", () => {
       "/dev/disk5s1 on /Volumes/My on Drive (exfat, local, nodev)",
       "//me@nas/Share on NAS on /Volumes/Share on NAS (smbfs, nodev, nosuid)",
       "/dev/disk6s1 on /Volumes/Notes (work) (apfs, local, nodev)",
+      // A legal directory name ending with "on " followed by a subdirectory: the first " on /" is the separator.
+      "nas:/share on /Volumes/Research on /sub (nfs, nodev)",
     ].join("\n");
     expect(filesystemFromMountTable(mounts, "/Volumes/My Disk/solum")).toEqual({ type: "exfat", local: true });
     expect(filesystemFromMountTable(mounts, "/Users/me/Library/CloudStorage/OneDrive/solum")).toEqual({ type: "apfs", local: true });
@@ -97,6 +99,7 @@ describe("workspaceFilesystem", () => {
     expect(filesystemFromMountTable(mounts, "/Volumes/My on Drive/solum")).toEqual({ type: "exfat", local: true });
     expect(filesystemFromMountTable(mounts, "/Volumes/Share on NAS/solum")).toEqual({ type: "smbfs" });
     expect(filesystemFromMountTable(mounts, "/Volumes/Notes (work)/solum")).toEqual({ type: "apfs", local: true });
+    expect(filesystemFromMountTable(mounts, "/Volumes/Research on /sub/solum")).toEqual({ type: "nfs" });
 
     const mac = { platform: "darwin" as const, homedir: "/Users/me", realpath: (p: string) => p, mountTable: () => mounts };
     expect(workspaceFilesystem("/Users/me/notes/solum", mac)).toEqual({ kind: "local", reason: "local filesystem (apfs)" });
@@ -107,6 +110,11 @@ describe("workspaceFilesystem", () => {
     expect(workspaceFilesystem("/Volumes/My on Drive/solum", mac)).toEqual({ kind: "local", reason: "local filesystem (exfat)" });
     expect(workspaceFilesystem("/Volumes/Share on NAS/solum", mac)).toEqual({ kind: "network", reason: "SMBFS mount" });
     expect(workspaceFilesystem("/Volumes/Notes (work)/solum", mac)).toEqual({ kind: "local", reason: "local filesystem (apfs)" });
+    expect(workspaceFilesystem("/Volumes/Research on /sub/solum", mac)).toEqual({ kind: "network", reason: "NFS mount" });
+    // A known network mount wins over a conflicting local structured answer for the same path (and the other way round).
+    const conflict = ["/dev/disk3s1s1 on / (apfs, sealed, local, read-only, journaled)", "nas:/export on /Users/me/notes (nfs, nodev)"].join("\n");
+    expect(workspaceFilesystem("/Users/me/notes/solum", { ...mac, fsTypeName: () => "apfs", mountTable: () => conflict })).toEqual({ kind: "network", reason: "NFS mount" });
+    expect(workspaceFilesystem("/Volumes/notes/solum", { ...mac, fsTypeName: () => "smbfs", mountTable: () => "/dev/disk3s1s1 on / (apfs, local)" })).toEqual({ kind: "network", reason: "SMBFS mount" });
     // A Dropbox-named folder that is an SMB mount is network, not synced; one on the local APFS disk is synced.
     expect(workspaceFilesystem("/Volumes/notes/Dropbox/solum", mac)).toEqual({ kind: "network", reason: "SMBFS mount" });
     expect(workspaceFilesystem("/Users/me/Dropbox/solum", mac)).toEqual({ kind: "synced", reason: "Dropbox" });
@@ -160,6 +168,12 @@ describe("workspaceFilesystem", () => {
       ...win, realpath: () => "D:\\OneDrive - Acme\\solum",
       driveType: (p: string) => (p.toUpperCase().startsWith("D:") ? "remote" : "fixed"),
     })).toEqual({ kind: "network", reason: "mapped network drive" });
+    // A fixed original path does not make an unknown canonical drive local when the filesystem type is unknown too.
+    expect(workspaceFilesystem("C:\\Users\\me\\dev\\solum", {
+      ...win, realpath: () => "Z:\\shared\\solum",
+      driveType: (p: string) => (p.toUpperCase().startsWith("C:") ? "fixed" : undefined),
+      statfs: () => ({ type: 0 }),
+    }).kind).toBe("unknown");
   });
 
   it("finds database and sidecar files that are symbolic links without following them", () => {
