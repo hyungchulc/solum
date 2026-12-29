@@ -2187,6 +2187,7 @@ export const ja = {
   "Solum itself needs the secret {name}. Write it, or leave Solum out.": "Solum で使うには秘密の値 {name} が必要です。入力するか、Solum を外してください。",
   "Solum wrote it into {old} before. That file is not the one that {cli} uses now, so it stays as it is.": "以前は {old} に書きました。今 {cli} が使うファイルではないので、そのままにします。",
   "It is not there any more.": "もうそこにありません。",
+  "The path leads to another folder than the one that Solum wrote into, which stays as it is.": "このパスは、Solum が書き込んだフォルダとは別のフォルダにつながっています。前に書き込んだフォルダはそのまま残します。",
   "Somebody else has changed it there, so it stays.": "ほかで変更された項目なので、そのまま残します。",
   "It is there already.": "すでにあります。",
   "It is there already, and not from Solum.": "すでにあります。Solum が入れたものではありません。",

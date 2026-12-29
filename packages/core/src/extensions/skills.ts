@@ -6,7 +6,7 @@ import { told } from "../texts.js";
 import { CLI_IDS, CLIS, commandOf, type CliId, type CliPlace } from "./clis.js";
 import { EXTENSION_TABLES, note, saidOf, type ExtensionChoices, type Said } from "./extensions.js";
 import { aboutSkill, checkedPaths, differences, digestOf, isSkillName, readFront, SKILL_FILE, SKILL_LIMITS, textOfFile, visible, type FileDifference, type SkillAbout, type SkillFile } from "./skill.js";
-import { failed, folderPath, foldersFor, foldersOf, hasOwnGeminiHome, isSameFolder, keepSkill, lookAt, putSkill, readSkill, realOf, recoverSkill, SKILL_FOLDERS, skillsIn, standingKey, takesOne, type Owner, type SkillFolderId, type Standing } from "./skillFolders.js";
+import { failed, folderPath, foldersFor, foldersOf, hasOwnGeminiHome, isSameFolder, keepSkill, lookAt, putSkill, readSkill, realOf, recoverSkill, SKILL_FOLDERS, skillsIn, spotOf, standingKey, takesOne, type Owner, type SkillFolderId, type Standing } from "./skillFolders.js";
 import { checkedSource, type SkillFinds, type SkillSource, type SkillSources } from "./skillSources.js";
 
 // The skill itself is one of the extensions, and its folders are their places. This has its files, so that Solum can write them again.
@@ -84,8 +84,8 @@ const STOPPED = "Solum was stopped before this was done.";
 const LOOKED_AT = 4;
 
 interface Row { id: string; name: string; description: string; source: SkillSource; digest: string; addedAt: string; leaving: boolean }
-/** `written` has the digests of what Solum has put there. There are two while it is being replaced. */
-interface Known { file: string; written: string[]; state: "writing" | "written" | "failed" | "removing"; problem?: Said }
+/** `written` has the digests of what Solum has put there. There are two while it is being replaced. `here`: the path still leads to where that was. */
+interface Known { file: string; here: boolean; written: string[]; state: "writing" | "written" | "failed" | "removing"; problem?: Said }
 interface Looked { files: SkillFile[]; source: SkillSource }
 interface Step extends PlannedSkill { before: Standing; mine: boolean; files?: SkillFile[] }
 
@@ -183,8 +183,8 @@ export class Skills {
       if (request.action === "remove" && !request.folders) this.db.sqlite.prepare("UPDATE extensions SET leaving = 1 WHERE id = ?").run(made);
       for (const { folder, path, change, files, before, mine } of doing) {
         if (change === "remove") this.mark(made, folder, "removing");
-        else this.db.sqlite.prepare("INSERT OR REPLACE INTO extension_places (extension_id, target, file, written, state) VALUES (?, ?, ?, ?, 'writing')")
-          .run(made, folder, path, [digestOf(files!), ...(mine ? [before!.digest!] : [])].join(" "));
+        else this.db.sqlite.prepare("INSERT OR REPLACE INTO extension_places (extension_id, target, file, real, written, state) VALUES (?, ?, ?, ?, ?, 'writing')")
+          .run(made, folder, path, spotOf(path) ?? null, [digestOf(files!), ...(mine ? [before!.digest!] : [])].join(" "));
       }
       return made;
     });
@@ -192,7 +192,10 @@ export class Skills {
       let copy: string | undefined;
       try {
         copy = before && !mine ? this.owner(path).keep(before.files!) : undefined;
-        putSkill(path, files, before?.digest, this.owner(path, mine ? [before!.digest!] : []));
+        putSkill(path, files, before?.digest, this.owner(path, mine ? [before!.digest!] : []), () => {
+          // Only now is it known when the folder around it is new. A stop from here on has to find it.
+          if (files) this.db.sqlite.prepare("UPDATE extension_places SET real = ? WHERE extension_id = ? AND target = ?").run(spotOf(path) ?? null, id, folder);
+        });
         if (change === "remove") this.release(id, folder); else this.mark(id, folder, "written", undefined, digestOf(files!));
         return { folder, path, ok: true, ...(copy && { copy }) };
       } catch (error) {
@@ -227,7 +230,7 @@ export class Skills {
 
   private planFolder(folder: SkillFolderId, name: string, known: Known | undefined, files: SkillFile[] | undefined, over: boolean, here: CliId[]): Step {
     const root = folderPath(folder, this.place), now = join(root, name), path = files ? now : known?.file ?? now, before = lookAt(path);
-    const mine = known?.file === path && !!before?.digest && !before.problem && known.written.includes(before.digest);
+    const mine = known?.file === path && known.here && !!before?.digest && !before.problem && known.written.includes(before.digest);
     const step: Step = { folder, path, clis: this.readers(root, here), change: "none", notes: [], before, mine, ...(files && { files }) };
     const stop = (problem: Said, canAllow = false) => ({ ...step, problem, ...(canAllow && { canAllow: true as const }) });
     if (files && folder !== "agents" && isSameFolder(root, folderPath("agents", this.place))) return stop(note("It is the same folder as {folder}.", { folder: folderPath("agents", this.place) }));
@@ -238,7 +241,8 @@ export class Skills {
     if (mine) return { ...step, change: files ? "replace" : "remove" };
     const theirs = files ? { differences: differences(before.files!, files) } : {};
     if (over) return { ...step, ...theirs, change: files ? "replace" : "remove", notes: [...step.notes, note("What somebody else has made there goes away. Solum keeps a copy in the folder skill-copies of your workspace.")] };
-    if (!files) return { ...step, canAllow: true, notes: [note("Somebody else has changed it there, so it stays.")] };
+    if (known?.file === path && !known.here) step.notes.push(note("The path leads to another folder than the one that Solum wrote into, which stays as it is."));
+    if (!files) return { ...step, canAllow: true, notes: [...step.notes, note("Somebody else has changed it there, so it stays.")] };
     return { ...stop(note(known?.file === path ? "Somebody else has changed it there, so Solum does not write over it." : "There is another skill with this name, and not from Solum."), true), ...theirs };
   }
 
@@ -283,7 +287,7 @@ export class Skills {
   private show({ name, digest }: Row, folder: SkillFolderId, known?: Known): SkillPlace {
     const now = join(folderPath(folder, this.place), name), path = known?.file ?? now, there = lookAt(path), problem = there?.problem && { problem: saidOf(there.problem) };
     if (!known) return { folder, path, state: !there ? "absent" : there.digest === digest ? "theirs" : "taken", ...(there?.digest !== digest && problem) };
-    const mine = !!there?.digest && !there.problem && known.written.includes(there.digest);
+    const mine = known.here && !!there?.digest && !there.problem && known.written.includes(there.digest);
     if (known.state === "removing" && there) return { folder, path, state: mine ? "ok" : "changed", problem: known.problem ?? note(STOPPED) };
     if (mine && there.digest === digest) return { folder, path, state: "ok" };
     if (known.state === "failed" || known.state === "writing") return { folder, path, state: "failed", problem: known.problem ?? note(STOPPED) };
@@ -297,11 +301,12 @@ export class Skills {
   /** After a stop in the middle of a change: puts the folder from before back, and brings the list up to what is there. */
   private settle(): void {
     for (const row of this.rows()) for (const [folder, known] of this.known(row)) {
-      if (known.state !== "written") try { recoverSkill(known.file, this.owner(known.file, known.written), known.state === "removing"); } catch { /* The state of the folder says what is wrong. */ }
+      // The folder that the path leads to now has nothing of Solum in it.
+      if (known.state !== "written" && known.here) try { recoverSkill(known.file, this.owner(known.file, known.written), known.state === "removing"); } catch { /* The state of the folder says what is wrong. */ }
       const there = known.state === "written" ? undefined : lookAt(known.file);
       if (known.state === "removing" && !there) this.db.sqlite.prepare("DELETE FROM extension_places WHERE extension_id = ? AND target = ?").run(row.id, folder);
       if (known.state === "writing" || known.state === "failed") {
-        if (there?.digest === row.digest && !there.problem && known.written.includes(row.digest)) this.mark(row.id, folder, "written", undefined, row.digest);
+        if (known.here && there?.digest === row.digest && !there.problem && known.written.includes(row.digest)) this.mark(row.id, folder, "written", undefined, row.digest);
         else if (known.state === "writing") this.mark(row.id, folder, "failed", note(STOPPED));
       }
     }
@@ -348,7 +353,7 @@ export class Skills {
     const all = this.db.sqlite.prepare("SELECT * FROM extension_places WHERE extension_id = ?").all(id), isOurs = (file: string) => isSkillName(name) && basename(file) === name && basename(dirname(file)) === "skills";
     for (const { target, file } of all) if (!isOurs(file as string)) this.db.sqlite.prepare("DELETE FROM extension_places WHERE extension_id = ? AND target = ?").run(id, target as string);
     return new Map(all.filter(({ target, file }) => SKILL_FOLDERS.includes(target as SkillFolderId) && isOurs(file as string))
-      .map(({ target, file, written, state, problem }) => [target as SkillFolderId, { file: file as string, written: (written as string).split(" "), state: state as Known["state"], ...(problem ? { problem: JSON.parse(problem as string) as Said } : {}) }]));
+      .map(({ target, file, real, written, state, problem }) => [target as SkillFolderId, { file: file as string, here: !!real && spotOf(file as string) === real, written: (written as string).split(" "), state: state as Known["state"], ...(problem ? { problem: JSON.parse(problem as string) as Said } : {}) }]));
   }
 
   private mark(id: string, folder: SkillFolderId, state: Known["state"], problem?: Said, written?: string): void {
