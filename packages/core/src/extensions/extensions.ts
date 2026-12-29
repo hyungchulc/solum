@@ -372,16 +372,20 @@ export class Extensions {
       const entryNow = () => { const now = this.read(cli); return { file: now.file, entry: entryAt(now.root, tables[0]!, name) }; };
       step.run = async () => {
         // The places before this one can have taken a while.
-        if (programIdentity(program) !== identity) throw told(ConfigError, "The command {command} was changed at this moment, so Solum has not run it. Look at it again.", { command: cli.command });
+        // Each command can take a while, and the CLI can update itself meanwhile. Another program has no yes of the user, not even to put something back.
+        const run = (args: string[]) => {
+          if (programIdentity(program) !== identity) throw told(ConfigError, "The command {command} was changed at this moment, so Solum has not run it. Look at it again.", { command: cli.command });
+          return runCli(program, args, this.place);
+        };
         const last = entryNow();
         if (last.file.real !== file.real || canonical(last.entry) !== canonical(there)) throw told(ConfigError, "{file} was changed by something else at this moment, so Solum has not touched it. Look at it again.", { file: file.path });
         copy(last.file);
         try {
           // It refuses a name that is taken by then.
-          for (const args of commands) await runCli(program, args, this.place);
+          for (const args of commands) await run(args);
         } catch (error) {
           // Taken out, and nothing came in its place. A secret must not stand in a command, so then there is only the copy.
-          if (put && isTable(there) && entryNow().entry === undefined && !hasBareSecret(cli, name, there)) await runCli(program, commandLines(name, there, false)[0]!, this.place).catch(() => {});
+          if (put && isTable(there) && entryNow().entry === undefined && !hasBareSecret(cli, name, there)) await (async () => run(commandLines(name, there, false)[0]!))().catch(() => {});
           throw error;
         }
         const made = entryNow();
