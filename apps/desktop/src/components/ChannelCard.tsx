@@ -21,8 +21,8 @@ function SlackSteps() {
   return <>
     <p className="muted">{t('Needs a Slack app of your own, which you make once. It works in one workspace, and only for direct messages with it. Slack and the admins of the workspace may be able to read what you write there and what Solum answers.')}</p>
     <ol className="list-decimal pl-5 space-y-2">
-      <li><a className="inline-flex items-center gap-1 text-accent hover:underline" href="https://api.slack.com/apps" target="_blank" rel="noreferrer">{t('Open your apps in Slack')}<ExternalLink/></a>{' '}
-        {t('Choose Create New App, then From a manifest, and paste this:')}
+      <li><a className="inline-flex items-center gap-1 text-accent hover:underline" href="https://api.slack.com/apps" target="_blank" rel="noreferrer">{t('Open your apps in Slack')}<ExternalLink/></a>
+        <span className="block">{t('Choose Create New App, then From a manifest, and paste this:')}</span>
         <span className="flex items-center gap-2 flex-wrap my-1"><button type="button" className="btn" onClick={()=>void copy()}><Copy/>{t('Copy manifest')}</button><span role="status" className="muted">{note && t(note)}</span></span>
         <Disclosure title={t('Show manifest')}><pre className="text-xs overflow-auto max-h-56 select-all" tabIndex={0}>{MANIFEST}</pre></Disclosure></li>
       <li>{t('Under Basic Information, App-Level Tokens, generate a token with the scope connections:write.')}</li>

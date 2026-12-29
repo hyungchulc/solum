@@ -442,14 +442,17 @@ export class ChannelRuntime {
           }
           // The parts after the first look again by themselves.
           if (index) continue;
-          const same = await connector.people(chat.id, signal).then((people) => sameChat(people, chat.people), () => false);
-          const wanted = this.isCurrent(id, connection);
-          if (same && wanted) continue;
-          if (!wanted) {
+          try {
+            await this.requireSamePeople(connection, connector, mark, signal);
+          } catch (problem) {
             mark("failed");
             this.sent.end(entry, "unsent");
-            return;
+            throw problem;
           }
+          if (this.isCurrent(id, connection)) continue;
+          mark("failed");
+          this.sent.end(entry, "unsent");
+          return;
         }
         mark(refused && !index ? "failed" : "unsure");
         this.sent.end(entry, refused && !index ? "unsent" : "error");

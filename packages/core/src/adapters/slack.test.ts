@@ -325,7 +325,7 @@ describe("Slack", () => {
 
   it.each([
     ["switched off", async () => { await channels.setEnabled("slack", false); }, undefined],
-    ["shared with somebody else", () => { slack.chats[0]!.user = "U0OTHER"; }, "An answer was not sent"],
+    ["shared with somebody else", () => { slack.chats[0]!.user = "U0OTHER"; }, "people in this chat have changed"],
   ])("sends nothing after a pause when the chat was %s meanwhile", async (_, change, text) => {
     await connect();
     slack.answers["chat.postMessage"] = async () => { slack.answers = {}; await change(); return { status: 429, headers: { "Retry-After": "1" }, body: "" }; };
@@ -335,6 +335,7 @@ describe("Slack", () => {
     expect(slack.sent).toHaveLength(1);
     expect(state()).toEqual(["failed"]);
     if (text) expect(problem()).toContain(text);
+    expect(new SentLog(db).list().entries.map(({ status }) => status)).toEqual(["unsent"]);
   });
 
   it("does not send again after a long pause, and calls the method no more before its end", async () => {
