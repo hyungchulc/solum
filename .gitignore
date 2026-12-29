@@ -9,3 +9,5 @@ build/
 apps/desktop/src-tauri/target/
 *.log
 .DS_Store
+apps/desktop/src-tauri/.staged-resources/
+apps/desktop/src-tauri/tauri.local-bundle.generated.json
