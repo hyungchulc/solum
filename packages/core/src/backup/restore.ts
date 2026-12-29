@@ -17,6 +17,7 @@ import { RECORDINGS_FOLDER } from "../meetings/recordings.js";
 import { GENERATION_KEY } from "../db/workspaceKey.js";
 import { switchOffRestoredPlugins } from "../appPlugins/note.js";
 import { closeRestoredInbox } from "../adapters/agentInbox.js";
+import { MODEL_DOWNLOADS_KEY } from "../models/modelName.js";
 import { endRestoredDevices } from "../adapters/devices.js";
 import { FOREST_AGENT_KEY } from "../memory/forestAgent.js";
 import { NO_PIPELINES, pipelinesIn, restoredPipelines } from "../scheduler/pipeline.js";
@@ -401,6 +402,8 @@ function prepareDatabase(workspaceDir: string, before: string, state: RestoreSta
     switchOffRestoredPlugins(sqlite);
     // Chats go to a forest only after a new yes.
     sqlite.prepare("DELETE FROM settings WHERE key = ?").run(FOREST_AGENT_KEY);
+    // They tell of the Ollama that was there when the backup was made.
+    sqlite.prepare("DELETE FROM settings WHERE key = ?").run(MODEL_DOWNLOADS_KEY);
     // The window that recorded has to begin anew. What this one has can be finished.
     if (sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'recordings'").get()) sqlite.prepare("UPDATE recordings SET lease = ?").run(randomUUID());
     for (const id of jobs) sqlite.prepare("UPDATE scheduler_jobs SET enabled = 0 WHERE id = ?").run(id);

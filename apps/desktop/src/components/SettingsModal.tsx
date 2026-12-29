@@ -18,6 +18,7 @@ import type { HelpPlace } from '../help'
 import { PrivateModeTry } from './PrivateModeTry'
 import { ShortcutRecorder } from './ShortcutRecorder'
 import { isNativeQuickCapture, type NativeCaptureStatus } from '../nativeQuickCapture'
+import { LocalModels } from './LocalModels'
 import { StoragePanel } from './StoragePanel'
 import { DoctorPanel } from './DoctorPanel'
 import { isNativeNoticeAvailable, nativeNotices } from '../nativeNotices'
@@ -278,6 +279,7 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
         <Group title={t('Detected CLI providers')} hint={t('Installed does not mean signed in. Each CLI manages its own authentication.')}>
           {data.models.filter(model => model.kind === 'cli').map(model => <Row key={model.id} label={model.name} hint={model.available ? undefined : said(model.note, NOTE_TEXTS, locale)}>{model.available ? <SignIn model={model.id}/> : <StatusPill>{t('Unavailable')}</StatusPill>}</Row>)}
         </Group>
+        <LocalModels settings={settings} nameOf={id => data.models.find(model => model.id === id)?.name ?? id} save={save} changed={onData}/>
         <Group title={t('Models and budget')}>
           {field('models','defaultProvider','Default provider',providerOptions)}
           {field('models','reasoningEffort','Reasoning effort',levels,'How long a model thinks. It is apart from which model answers. “Automatic” leaves it to Auto where that goes by how hard a message is, and to the program everywhere else. A model that lacks a level uses the next lower one, and says so.')}
