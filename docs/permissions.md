@@ -379,3 +379,31 @@ own section to `{ available: false }` (with no error text) and the rest of the a
 behind the same local boundary as every `/api/...` route — own origin, matching `X-Solum-Workspace`, not while the
 workspace waits for a recovery choice — and it needs no `X-Solum-Request` header because it changes nothing, starts
 nothing and is not audited.
+
+## Workspace layout presets and reset (#518 sidebar, #519 dashboard)
+
+The workspace sidebar and landing dashboard layouts stay on this computer in `workspace_layouts` (not synced or
+exported) and are served at `/api/layouts/sidebar` and `/api/layouts/dashboard` (`packages/daemon/src/layoutRoutes.ts`,
+routes in `app.ts`): `GET` returns the stored layout restored safely with `usedDefault`, `repaired`, `ignored` and
+`updatedAt`; `PUT` validates it strictly and refuses with 400 a wrong shape or version or a layout that removes a
+protected sidebar page (Home, Connections, Security) or the dashboard's live-activity card — hiding either is kept
+and accepted; `DELETE` removes the stored row so the default applies again. Slice 3 adds:
+
+- `GET /api/layouts/presets` (`packages/core/src/settings/layoutPresets.ts`): read-only. Every built-in preset of
+  both kinds — `default`, `minimal` (sidebar: only Home, Connections and Security; dashboard: the live-activity card
+  alone, full width) and `focus` (sidebar: the workspace pages and Scheduler, Connections, Security with Rules and
+  Usage hidden in place; dashboard: live activity, today's calendar and notes with the other cards hidden in place) —
+  with its metadata (`id`, `kind`, `isDefault`) and layout, plus the schema of both kinds (version, limits, allowed
+  pages, target kinds and card kinds, protected pages, the live-activity anchor and the export format). It stores
+  nothing, changes nothing and is not audited, so it needs no `X-Solum-Request` header.
+- `POST /api/layouts/:kind/reset` with `{ presetId?: "default" | "minimal" | "focus" }` (missing or `default`
+  removes the stored row so the default applies again; `minimal` or `focus` stores that preset's validated layout)
+  returns `{ kind, presetId, layout, usedDefault, repaired, ignored, updatedAt }`. It needs the `X-Solum-Request: 1`
+  header (403 without it), goes through the `settings_change` gate as the user's own (`provenance: user_direct`,
+  actor `desktop_ui`), and is audited with the kind and preset id only (`workspace layout <kind> reset to
+  <presetId>`) — never the layout. An unknown kind, preset id or body field is 400 and changes nothing.
+- Version-safe export and import core (`exportLayout`, `serializeLayoutExport`, `validateLayoutImport(kind, raw)`,
+  no route yet): one document `{ format: "solum-layout", formatVersion: 1, kind, layout }` holding the canonical
+  layout. Import refuses with a TypeError an unknown key anywhere in the document or the layout, another format or
+  version, a document of the other kind, text over 1 MiB, and anything the strict readers or the protected-page /
+  live-activity invariants refuse.
