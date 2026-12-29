@@ -5,17 +5,20 @@ import { createNativeNoticeController } from './nativeNotices'
 function fixture(native = true) {
   const data = new Map<string,string>()
   const storage = {g: vi.fn((key:string)=>data.get(key)??null), s: vi.fn((key:string,value:string)=>{data.set(key,value)})}
-  let action: ((event:{actionId?:unknown})=>void)|undefined
-  const unregister = vi.fn(async()=>{})
+  const listeners: { action?: (event:{actionId?:unknown})=>void; unregister: ReturnType<typeof vi.fn> }[] = []
   const plugin = {
     isPermissionGranted:vi.fn(async()=>true),
     requestPermission:vi.fn(async()=> 'granted'),
     showGenericNotice:vi.fn(async(_locale:string)=>{}),
-    onAction:vi.fn(async(cb:(event:{actionId?:unknown})=>void)=>{ action=cb; return {unregister} }),
+    onAction:vi.fn(async(cb:(event:{actionId?:unknown})=>void)=>{
+      const entry = { action: cb, unregister: vi.fn(async()=>{}) }
+      listeners.push(entry)
+      return { unregister: entry.unregister }
+    }),
   }
   const controller = createNativeNoticeController({isNative:()=>native, storage:{getItem:storage.g,setItem:storage.s}, load:async()=>plugin})
-  const tap = (actionId='tap') => action?.({actionId})
-  return {data,storage,plugin,controller,unregister,tap}
+  const tap = (actionId='tap', at=listeners.length-1) => listeners[at]?.action?.({actionId})
+  return {data,storage,plugin,controller,listeners,tap}
 }
 describe('native notices opt-in',()=>{
   it('never requests permission or sends in a browser, even with persisted consent',async()=>{
@@ -81,7 +84,7 @@ describe('native notices opt-in',()=>{
     expect(plugin.showGenericNotice).not.toHaveBeenCalled()
   })
   it('registers its click listener before the first notification, and only an opted-in tap reaches the app',async()=>{
-    const {controller,plugin,unregister,tap}=fixture()
+    const {controller,plugin,listeners,tap}=fixture()
     const tapped=vi.fn()
     const stop=controller.onTap(tapped)
     await Promise.resolve()
@@ -100,9 +103,10 @@ describe('native notices opt-in',()=>{
     tap('other')
     expect(tapped).toHaveBeenCalledOnce()
     // Turning consent off removes the listener; a late tap does nothing.
+    const first=listeners[0]!
     await controller.setEnabled(false)
-    expect(unregister).toHaveBeenCalledOnce()
-    tap('tap')
+    expect(first.unregister).toHaveBeenCalledOnce()
+    tap('tap',0)
     expect(tapped).toHaveBeenCalledOnce()
     // Subscribing again after opting in registers a fresh listener.
     await controller.setEnabled(true)
@@ -134,5 +138,60 @@ describe('native notices opt-in',()=>{
     await controller.observe(false,'en')
     await controller.observe(true,'en')
     expect(plugin.showGenericNotice).toHaveBeenCalledOnce()
+  })
+  it('removes a registration that resolves after consent changed, and keeps exactly one fresh listener',async()=>{
+    const {controller,plugin,listeners,tap}=fixture()
+    const tapped=vi.fn()
+    controller.onTap(tapped)
+    // The first registration hangs, then consent is switched off and on again before it answers.
+    let resolveOld!: (value:{unregister:()=>Promise<void>})=>void
+    let oldAction: ((event:{actionId?:unknown})=>void)|undefined
+    plugin.onAction.mockImplementationOnce(cb=>{ oldAction=cb; return new Promise(resolve=>{ resolveOld=resolve }) })
+    const oldTap = (actionId='tap') => oldAction?.({actionId})
+    const enabling=controller.setEnabled(true)
+    await vi.waitFor(()=>expect(oldAction).toBeTypeOf('function'))
+    expect(plugin.onAction).toHaveBeenCalledTimes(1)
+    await controller.setEnabled(false)
+    expect(await controller.setEnabled(true)).toBe('enabled')
+    expect(plugin.onAction).toHaveBeenCalledTimes(2)
+    // A tap on the fresh listener works exactly once.
+    tap('tap',0)
+    expect(tapped).toHaveBeenCalledOnce()
+    // The old registration now answers: it belongs to a past consent generation and is removed on arrival.
+    const oldUnregister=vi.fn(async()=>{})
+    resolveOld({unregister:oldUnregister})
+    await enabling
+    expect(oldUnregister).toHaveBeenCalledOnce()
+    // Neither the old callback nor a stale entry can open the notices again.
+    oldTap()
+    expect(tapped).toHaveBeenCalledOnce()
+    tap('tap',0)
+    expect(tapped).toHaveBeenCalledTimes(2)
+    // A fresh disable removes only the fresh listener.
+    const fresh=listeners[0]!
+    await controller.setEnabled(false)
+    expect(fresh.unregister).toHaveBeenCalledOnce()
+    tap('tap',0); oldTap()
+    expect(tapped).toHaveBeenCalledTimes(2)
+  })
+  it('does not let a failing unregister leave a second live tap or block a new enable',async()=>{
+    const {controller,plugin,listeners,tap}=fixture()
+    const tapped=vi.fn()
+    controller.onTap(tapped)
+    await controller.setEnabled(true)
+    const first=listeners[0]!
+    first.unregister.mockRejectedValueOnce(new Error('Already gone'))
+    expect(await controller.setEnabled(false)).toBe('disabled')
+    expect(first.unregister).toHaveBeenCalledOnce()
+    // The old callback would still be delivered if the OS kept the listener; it must be inert after consent ended.
+    tap('tap',0)
+    expect(tapped).not.toHaveBeenCalled()
+    expect(await controller.setEnabled(true)).toBe('enabled')
+    expect(plugin.onAction).toHaveBeenCalledTimes(2)
+    tap('tap',1); tap('tap',0)
+    expect(tapped).toHaveBeenCalledOnce()
+    await controller.setEnabled(false)
+    tap('tap',1); tap('tap',0)
+    expect(tapped).toHaveBeenCalledOnce()
   })
 })
