@@ -19,7 +19,7 @@ const api = {
     bytes.forEach((byte, i) => { kept[offset + i] = byte })
     return { bytes: kept.length }
   }),
-  endRecording: vi.fn(async (_which: { lease: string }) => ({ record: kept.length ? record : null })),
+  endRecording: vi.fn(async (_which: { lease: string;completed?:boolean }) => ({ record: kept.length ? record : null })),
 }
 const seconds = (count: number, value = 0.5) => { for (let i = 0; i < count; i++) speak(new Float32Array(RATE).fill(value)) }
 const pass = (ms: number) => vi.advanceTimersByTimeAsync(ms)
@@ -58,6 +58,7 @@ describe('the recorder', () => {
     await pass(1)
     expect([recorder.get(), kept.length, ended.mock.calls]).toEqual([{ step: 'off', ms: 0, keptMs: 0, quiet: false, waiting: false, problem: undefined }, 4 * 32_000, [[record]]])
     expect(new Int16Array(new Uint8Array(kept).buffer)[5000]).toBe(0x4000)
+    expect(api.endRecording.mock.lastCall?.[0].completed).toBe(true)
   })
 
   it('waits for solumd, sends a lost piece again and leaves no gap', async () => {
@@ -112,6 +113,7 @@ describe('the recorder', () => {
     const three = await begin()
     seconds(1); unplug(); await pass(1)
     expect([three.recorder.get().step, (three.recorder.get().problem as Error).message, kept.length, three.ended.mock.calls]).toEqual(['off', expect.stringContaining('The microphone is gone.'), 32_000, [[record]]])
+    expect(api.endRecording.mock.lastCall?.[0].completed).toBe(false)
   })
 
   it('does not fill the memory when solumd stays away', async () => {

@@ -20,7 +20,7 @@ const enable=()=>updateSettings(db,{privacy:{meetingAutoSummary:"solum-local"}})
 const stopOwned=(owned=true)=>{
   const recordings=new Recordings(db),{record,lease}=recordings.start("Synthetic fixture");
   recordings.add(lease,0,new Uint8Array([0,0,0,0]));
-  const completed=owned?recordings.stop(lease):recordings.end(record.id);
+  const completed=owned?recordings.stop(lease,undefined,true):recordings.end(record.id);
   return completed!;
 };
 const digest=(path:string)=>createHash("sha256").update(readFileSync(join(dir,path))).digest("hex");

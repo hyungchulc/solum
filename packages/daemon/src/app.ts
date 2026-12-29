@@ -846,9 +846,14 @@ async function attachedSound({ ctx, params }: RouteCall) {
 }
 
 /** With the lease of the window that records, or for a record whose recording a user wants to end from another one. */
-function endRecording({ ctx, body }: RouteCall) {
+function endRecording({ ctx, body, asked }: RouteCall) {
   const recordings = new Recordings(ctx.db), lease = optString(body, "lease");
-  return { record: lease === undefined ? recordings.end(reqString(body, "recordId")) : recordings.stop(lease) };
+  const requestedComplete=optBoolean(body,"completed")===true, complete=requestedComplete&&asked;
+  // Only the exact owning window can attest a normal completed manual stop.
+  // Missing/false (older clients, interrupted or recovered recording) preserves
+  // accepted audio without enrolling a post-meeting transcript/summary.
+  if(requestedComplete&&lease===undefined)throw new InputError("A completed recording needs its owning lease.");
+  return { record: lease === undefined ? recordings.end(reqString(body, "recordId")) : recordings.stop(lease,undefined,complete) };
 }
 
 function rowId(value: string | undefined, name: string): number {

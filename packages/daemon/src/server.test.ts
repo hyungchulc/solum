@@ -1975,7 +1975,7 @@ it("owned automatic meeting completion exposes only status and one durable notic
   await ok("PATCH","/api/settings",{privacy:{meetingAutoSummary:"solum-local"}});
   const {record,lease}=await ok("POST","/api/recording",{title:"Synthetic completion"});
   await ok("POST","/api/recording/audio",{lease,offset:0,contentBase64:Buffer.from([0,0,0,0]).toString("base64")});
-  const ended=(await ok("POST","/api/recording/end",{lease})).record;
+  const ended=(await ok("POST","/api/recording/end",{lease,completed:true},ASKED)).record;
   const endpoint=`/api/records/${record.id}/auto-summary`;
   expect((await ok("GET",endpoint)).completion).toMatchObject({state:"waiting_transcript"});
   expect((await call("POST",endpoint,{text:"unverified fixture"})).status).toBe(405);
@@ -1990,6 +1990,17 @@ it("owned automatic meeting completion exposes only status and one durable notic
   expect(await ok("POST",endpoint+"/notice",{})).toEqual({claimed:true});
   expect(await ok("POST",endpoint+"/notice",{})).toEqual({claimed:false});
   expect((await ok("POST",endpoint+"/cancel",{})).completion.state).toBe("done");
+});
+
+it("does not enroll automatic meeting completion for interrupted or legacy manual stop",async()=>{
+  await ok("PATCH","/api/settings",{privacy:{meetingAutoSummary:"solum-local"}});
+  for(const flag of [undefined,false,true]){
+    const {record,lease}=await ok("POST","/api/recording",{title:"Synthetic partial"});
+    await ok("POST","/api/recording/audio",{lease,offset:0,contentBase64:Buffer.from([0,0,0,0]).toString("base64")});
+    const ended=(await ok("POST","/api/recording/end",{lease,...(flag!==undefined?{completed:flag}:{})})).record;
+    expect(ended.attachments).toHaveLength(1);
+    expect((await ok("GET",`/api/records/${record.id}/auto-summary`)).completion).toBeNull();
+  }
 });
 
 describe("notices", () => {

@@ -107,3 +107,38 @@ with a complete/partial result before finalization. A wrong/missing stop
 receipt blocks new recording; a partial result cannot enroll #360. Native
 hardware/permission, provider-specific actual joined/end evidence and
 trusted native transport wiring remain explicit acceptance gates.
+
+### Explicit manual source (independent of automatic meeting detection)
+
+A trusted native UI may issue the in-process `ManualMeetingAdmission` only
+after a deliberate Record action. Its exact request/workspace identity is
+single-use, expires after five seconds and is never an HTTP/model/renderer
+token. `NativeManualRecorder` owns the same One DB WAV lease, checks verified
+current manual consent, existing permission, visible Stop, active session,
+privacy and Safe Mode before acquisition/activation and each PCM write.
+No verified provider join/end is fabricated. Wrong or uncertain native stop
+blocks new starts and makes recovery partial; only the exact normal user Stop
+and confirmed native receipt enroll the local summary in the finalizer.
+An independently authorized `NativeSpeechOwner`, if installed, may then
+consume the sealed receipt. No owner is installed by this module.
+
+The existing browser/manual meeting UI now sends `completed:true` only for a
+deliberate Stop after every accepted byte is acknowledged, with the explicit
+app request header. Mic loss, storage/backpressure failure, abandoned start,
+interrupted or legacy requests without explicit completion preserve accepted
+WAV data but do not schedule #360. A missing explicit app confirmation cannot
+grant completion. The packaged app has microphone and on-device Speech
+purpose descriptions; that is not an OS grant or a signed-bundle hardware
+verification.
+
+The native Swift microphone remains a library, not an installed host. Before
+switching the packaged manual UI to it, the trusted native owner must link it
+or verify a signed isolated helper, keep exact one-shot admission and a
+visible Stop indicator in the native process, continuously write and
+acknowledge the matching authenticated daemon lease, and stop/reap it on
+workspace/navigation/shutdown, permission or policy withdrawal. Never expose
+generic renderer commands that open devices or accept arbitrary audio/path
+or a forged completion receipt. Native signed TCC attribution and physical
+start/stop/route switching must be verified on an authorized disposable Mac.
+The existing WebView manual recorder is still separate; WebView-level media
+permissions must not silently bypass the explicit user interaction.

@@ -210,8 +210,8 @@ export class Recordings {
   }
 
   /** Ends it, for who holds the lease. Null when nothing was recorded, and then there is no record either. */
-  stop(lease: string, now = new Date()): OneDbRecord | null {
-    return this.db.transaction(() => { this.mine(lease); return this.finish(now,true); });
+  stop(lease: string, now = new Date(), confirmedComplete = false): OneDbRecord | null {
+    return this.db.transaction(() => { this.mine(lease); return this.finish(now,confirmedComplete===true); });
   }
 
   /** Ends the recording of this record without its lease, because a user asked for it in another window, or the window is gone. */

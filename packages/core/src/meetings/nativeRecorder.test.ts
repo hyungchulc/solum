@@ -150,7 +150,7 @@ describe("trusted native recorder bridge, synthetic only",()=>{
   it("independent speech consent, immutable copy and terminal authorization gates never send on denial or revoke",async()=>{
     updateSettings(db,{privacy:{meetingAutoSummary:"solum-local"}});
     const own=()=>{const recordings=new Recordings(db),{lease}=recordings.start("Synthetic");
-      recordings.add(lease,0,pcm);return recordings.stop(lease)!;};
+      recordings.add(lease,0,pcm);return recordings.stop(lease,undefined,true)!;};
     const first=own();let allowed=false,prepared=0,recognized=0,releaseCount=0,mode:"revoke"|"wrong-digest"="revoke";
     const speech=new NativeSpeechCompletion(db,{
       authorized:()=>allowed,

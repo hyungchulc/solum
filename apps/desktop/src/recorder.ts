@@ -112,6 +112,8 @@ export function createRecorder(open: OpenMicrophone = openMicrophone, waitingByt
     record?: OneDbRecord
     /** solumd was asked to end it, and the answer was lost. */
     asked?: boolean
+    /** Explicit normal user Stop, never a microphone fault or abandoned startup. */
+    completed?:boolean
     unwatch: () => void
     ended?: (record: OneDbRecord | null) => void
   }
@@ -185,7 +187,7 @@ export function createRecorder(open: OpenMicrophone = openMicrophone, waitingByt
 
   async function over(mine: Run): Promise<OneDbRecord | null> {
     try {
-      return (await call(mine, signal => mine.api.endRecording({ lease: mine.lease }, signal))).record
+      return (await call(mine, signal => mine.api.endRecording({ lease: mine.lease, completed:mine.completed===true&&mine.made===mine.sent }, signal))).record
     } catch (error) {
       const { status } = error as { status?: number }
       // It was ended the last time, and only the answer was lost.
@@ -195,8 +197,9 @@ export function createRecorder(open: OpenMicrophone = openMicrophone, waitingByt
     }
   }
 
-  function end(problem?: unknown) {
+  function end(problem?: unknown, completed=false) {
     if (!run || state.step === 'ending') return
+    run.completed=completed&&problem===undefined
     closeMicrophone()
     set({ step: 'ending', quiet: false, problem })
     plan(0)
@@ -268,7 +271,7 @@ export function createRecorder(open: OpenMicrophone = openMicrophone, waitingByt
     pause() { if (state.step === 'recording') set({ step: 'paused', quiet: false }) },
     resume() { if (state.step === 'paused') { heardAt = Date.now(); set({ step: 'recording' }) } },
     /** Ends it when solumd has everything. While it starts, that is at once. */
-    stop: () => { if (state.step === 'starting') giveUpStarting(); else end() },
+    stop: () => { if (state.step === 'starting') giveUpStarting(); else end(undefined,true) },
     /** Ends it without what solumd does not have, when it does not answer. */
     leaveRest: () => { if (state.step === 'ending' && state.waiting) finish(null, state.problem ?? new RecorderProblem('solumd could not be reached for too long. What was recorded until then is kept.')) },
     seen: () => { if (state.problem && state.step === 'off') set({ problem: undefined, lostMs: undefined }) },

@@ -6,9 +6,10 @@ no automatic meeting, requests no OS grants, accesses no recording file,
 and has no WebView/HTTP/MCP entry point. It does not implement system audio.
 
 The installed host must first establish actual verified joined/end source
-evidence, current exact workspace and recording lease, affirmative device
-opt-in, known interactive/unlocked state, verified source exclusions, and
-a visible Stop indicator. No app name, browser URL/title, calendar event,
+evidence for automatic recording, **or** a single-use explicit user Record
+gesture for manual recording. Both require current exact workspace and
+recording lease, affirmative device consent, known interactive/unlocked
+state, verified source exclusions, and a visible Stop indicator. No app name, browser URL/title, calendar event,
 microphone activity, or frontmost-window heuristic proves joined/end.
 Reprise's native MeetingDetector explicitly emits **hints** for a Record or
 Dismiss prompt; its SystemAudioRecorder captures display-wide audio. Neither
