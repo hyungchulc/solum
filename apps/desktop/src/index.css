@@ -839,3 +839,5 @@ dialog.timeline { width: 100vw; max-width: none; height: 100dvh; max-height: non
 .usage-section-shell { display: flex; flex: 1; flex-direction: column; min-height: 0; min-width: 0; overflow: hidden; }
 .usage-section-tabs { flex: 0 0 auto; padding: 4px 0 12px; }
 .usage-section-content { flex: 1 1 auto; min-height: 0; min-width: 0; overflow: auto; overscroll-behavior: contain; padding-block-start: 4px; padding-block-end: 16px; }
+
+.home-lookup-content [data-selected="true"] { background: var(--fill-active); border-radius: var(--radius-control); }

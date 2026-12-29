@@ -53,7 +53,7 @@ export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,i
   const [pendingLookup,setPendingLookup]=useState<HomeSearchIntent>()
   const handledLookup=useRef(0)
   useEffect(()=>{
-    if (!searchIntent || searchIntent.workspaceKey!==draftKey || searchIntent.requestId===handledLookup.current) return
+    if (!searchIntent || !searchIntent.query.trim() || searchIntent.workspaceKey!==draftKey || searchIntent.requestId===handledLookup.current) return
     handledLookup.current=searchIntent.requestId
     setPendingLookup(undefined)
     if (!draft.trim()) setDraft(searchIntent.query)

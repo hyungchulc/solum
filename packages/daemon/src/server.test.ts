@@ -7,6 +7,7 @@ import { checkMcpServer, createBackup, getSettings, prepareRestore, updateSettin
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
 import { handleMcpRequest } from "./mcp.js";
+import {createLocalSearch,getLocalSearch} from "./searchSession.js";
 
 let workspaceDir: string;
 let ctx: SolumContext;
@@ -50,6 +51,56 @@ const rpc = (method: string, params?: unknown) => ok("POST", "/mcp", { jsonrpc: 
 const tool = (name: string, args: unknown = {}) => rpc("tools/call", { name, arguments: args });
 
 describe("server basics", () => {
+  it("shares exact bounded local search sessions without model calls or duplicate history; invalidates changed sources and workspace", async()=>{
+    const query="unique nightjar fixture";
+    const record=ctx.db.createRecord({type:"note",title:query,body:"Synthetic record text",provenance:"user_direct"});
+    const folder=path.join(ctx.memoryHub.rootDir,"02-ltm");
+    await mkdir(folder,{recursive:true});
+    const page=path.join(folder,"nightjar.md");
+    await writeFile(page,"# Nightjar\n\nunique nightjar fixture");
+    const route="/api/search/session", body={workspaceKey:ctx.workspaceKey,query};
+    expect((await call("POST",route,body)).status).toBe(403);
+    expect((await call("POST",route,{...body,workspaceKey:"wrong"},ASKED)).status).toBe(409);
+    expect((await call("POST",route,{...body,memoryInstance:"wrong"},ASKED)).status).toBe(409);
+    expect((await call("POST",route,body,{...ASKED,Origin:"https://untrusted.example"})).status).toBe(403);
+    const snapshot=await ok("POST",route,body,ASKED);
+    expect(snapshot.records.map((hit:{recordId:string})=>hit.recordId)).toContain(record.id);
+    expect(snapshot.memory.hits.map((hit:{path:string})=>hit.path)).toContain("02-ltm/nightjar.md");
+    expect((await ok("GET","/api/searches")).searches).toEqual([]);
+    const read=route+"/"+snapshot.sessionId+"?workspace="+encodeURIComponent(ctx.workspaceKey);
+    expect(await ok("GET",read,undefined,ASKED)).toEqual(snapshot);
+    expect(await ok("GET",read,undefined,ASKED)).toEqual(snapshot);
+    expect((await call("GET",route+"/"+snapshot.sessionId+"?workspace=wrong",undefined,ASKED)).status).toBe(409);
+    const remember=route+"/"+snapshot.sessionId+"/remember";
+    const saved=await ok("POST",remember,{workspaceKey:ctx.workspaceKey},ASKED);
+    expect(await ok("POST",remember,{workspaceKey:ctx.workspaceKey},ASKED)).toEqual(saved);
+    expect((await ok("GET","/api/searches")).searches).toHaveLength(1);
+    await writeFile(page,"# Changed\n\nNew unrelated text");
+    expect((await call("GET",read,undefined,ASKED)).status).toBe(409);
+    const second=await ok("POST",route,body,ASKED);
+    ctx.db.updateRecord(record.id,{body:"changed"});
+    expect((await call("GET",route+"/"+second.sessionId+"?workspace="+ctx.workspaceKey,undefined,ASKED)).status).toBe(409);
+  });
+
+  it("never searches a custom adapter automatically and bounds live local search session count",async()=>{
+    const base=ctx.memoryHub.active;
+    const custom=Object.create(base);
+    Object.defineProperty(custom,"kind",{value:"custom:fixture"});
+    const search=vi.fn(async()=>{throw new Error("must not run")});
+    Object.defineProperty(custom,"search",{value:search,configurable:true});
+    Object.defineProperty(custom,"status",{value:async()=>({...await base.status(),kind:"custom:fixture"}),configurable:true});
+    ctx.memoryHub.registerAdapter(custom);
+    await ctx.memoryHub.switchSystem("custom:fixture");
+    const route="/api/search/session", body={workspaceKey:ctx.workspaceKey,query:"synthetic"};
+    const signal=new AbortController().signal;
+    const first=await createLocalSearch(ctx,body.query,{},signal);
+    expect(first.memory).toMatchObject({system:"custom:fixture",skipped:true,hits:[]});
+    expect(search).not.toHaveBeenCalled();
+    for(let i=0;i<16;i++)await createLocalSearch(ctx,"synthetic "+i,{},signal);
+    await expect(getLocalSearch(ctx,first.sessionId,signal)).rejects.toMatchObject({status:409});
+    expect(search).not.toHaveBeenCalled();
+  });
+
   it("reports health and a full bootstrap snapshot", async () => {
     expect(await ok("GET", "/health")).toEqual({ ok: true, workspaceDir, version: "0.1.0" });
     const data = await ok("GET", "/api/bootstrap");

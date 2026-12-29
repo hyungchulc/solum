@@ -62,6 +62,8 @@ export default function App() {
   const [page,setPage] = useState<Page>('Home')
   const [lookupOpen,setLookupOpen] = useState(false)
   const [searchIntent,setSearchIntent] = useState<HomeSearchIntent>()
+  const [timelineSearch,setTimelineSearch] = useState<HomeSearchInput>()
+  const searchSession=useRef<HomeSearchInput|undefined>(undefined)
   const searchRequest = useRef(0)
   /** The saved view that is open in One DB. A click in the sidebar changes `start`, so that One DB starts again from what is saved. */
   const [oneDb,setOneDb] = useState<{view?:string;start:number}>({start:0})
@@ -142,7 +144,7 @@ export default function App() {
       if (request === latest.current) {
         showWorkspace(state.workspaceKey)
         setData(state)
-        if (workspace.current !== state.workspaceKey) { setLookupOpen(false); setSearchIntent(undefined); setPicked(''); setMemoryPage(undefined); setMeeting(undefined); setKept(''); setOneDbIntent(undefined); setChatIntent(undefined); setOneDb(({start})=>({start:start+1})) }
+        if (workspace.current !== state.workspaceKey) { setLookupOpen(false); setSearchIntent(undefined);setTimelineSearch(undefined);searchSession.current=undefined; setPicked(''); setMemoryPage(undefined); setMeeting(undefined); setKept(''); setOneDbIntent(undefined); setChatIntent(undefined); setOneDb(({start})=>({start:start+1})) }
         workspace.current = state.workspaceKey
         workspaceFolder.current = state.workspaceDir
         settingsRef.current = state.settings
@@ -406,9 +408,10 @@ export default function App() {
     const query=input.query.trim()
     showView('Home')
     setLookupOpen(true)
-    if (query) setSearchIntent({...input,query,workspaceKey:data.workspaceKey,requestId:++searchRequest.current})
+    if (query||input.sessionId) setSearchIntent({...input,query,workspaceKey:data.workspaceKey,requestId:++searchRequest.current})
     requestAnimationFrame(()=>document.querySelector<HTMLInputElement>('[data-record-search]')?.focus())
   }
+  const openTimelineFromHome=(input:HomeSearchInput)=>{setTimelineSearch(input);setLookupOpen(false);showTimeline(true)}
   const paletteActions: PaletteActions = {
     goToView: view => { openView(); if (view==='Search') { showView('Home',true);setLookupOpen(true) } else showView(view as Page,true) },
     openSettings: tab => setSettingsTab(tab),
@@ -509,7 +512,7 @@ export default function App() {
           {/* Nothing of one workspace stays on the screen of another, or of the same one after a restore. */}
           <Fragment key={data.workspaceKey}>
           <HomeView {...props} visible={page==='Home'} picked={picked} defaultModel={defaultModel} selectModel={setPicked} intent={chatIntent} onIntentDone={()=>setChatIntent(undefined)}
-            searchIntent={searchIntent} lookupOpen={lookupOpen} toggleLookup={()=>setLookupOpen(value=>!value)} lookup={<SearchView {...props} intent={searchIntent} onHandoff={handoffSearch} visible={page==='Home'&&lookupOpen} openMemory={(hit,instance)=>{
+            searchIntent={searchIntent} lookupOpen={lookupOpen} toggleLookup={()=>setLookupOpen(value=>!value)} lookup={<SearchView {...props} intent={searchIntent} onHandoff={handoffSearch} onSessionChange={input=>{searchSession.current=input}} onResolvedQuery={(query,requestId)=>setSearchIntent(previous=>previous?.requestId===requestId?{...previous,query}:previous)} onOpenTimeline={openTimelineFromHome} visible={page==='Home'&&lookupOpen} openMemory={(hit,instance)=>{
               const memory=data.memoryStatuses.find(status=>status.kind===data.activeMemorySystem)
               if (hit.system!==data.activeMemorySystem || memory?.instance!==instance || memory.unavailableDir || memory.problem) return
               showView('Memory',true);setMemoryPage({path:hit.path,instance})

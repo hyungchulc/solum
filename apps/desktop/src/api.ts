@@ -1,3 +1,5 @@
+import type { LocalSearchSnapshot } from '../../../packages/daemon/src/searchSession'
+export type { LocalSearchSnapshot } from '../../../packages/daemon/src/searchSession'
 import { initializeI18n, translate } from './i18n'
 import { packagedDaemonUnavailable } from './daemonConnection'
 import type {
@@ -435,6 +437,9 @@ export const api = {
   emptyTrash: (through:number) => request<PurgeResult>('trash?through='+through,'DELETE'),
   bookmark: (key:string,on:boolean) => request<{record:OneDbRecord}>('records/'+id(key)+'/bookmark',on?'PUT':'DELETE'),
   /** Runs on this computer only. Both keep the search in the history. */
+  createLocalSearch: (workspaceKey:string,query:string,filters:RecordSearchFilters,signal?:AbortSignal,memoryInstance?:string,includeMemory?:boolean) => request<LocalSearchSnapshot>('search/session','POST',{workspaceKey,query,...filters,memoryInstance,includeMemory},signal,ASKED),
+  localSearchSession: (workspaceKey:string,sessionId:string,signal?:AbortSignal) => request<LocalSearchSnapshot>('search/session/'+id(sessionId)+'?'+new URLSearchParams({workspace:workspaceKey}),'GET',undefined,signal,ASKED),
+  rememberLocalSearch: (workspaceKey:string,sessionId:string,signal?:AbortSignal) => request<{search:SavedSearch}>('search/session/'+id(sessionId)+'/remember','POST',{workspaceKey},signal,ASKED),
   searchRecords: (query:string,filters:RecordSearchFilters,signal?:AbortSignal,save=true) =>
     request<{hits:RecordSearchHit[]}>('search','POST',{...filters,query,save},signal),
   /** `announcedDefault` is the default that the user was told about. solumd sends nothing when it has changed since. */

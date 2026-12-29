@@ -42,6 +42,7 @@ import {
   parseWidgets, PRIORITIES, RECORD_STATUSES, RECORD_TYPES, reqEnum, reqString, searchFilters, WRITE_MODES, type Input,
 } from "./validate.js";
 import { changeSafeMode, clearRecoveryLog, readRecovery } from "./recoveryRoutes.js";
+import { createLocalSearch, getLocalSearch, rememberLocalSearch, requireSearchWorkspace } from "./searchSession.js";
 
 export interface SolumContext {
   workspaceDir: string;
@@ -1590,6 +1591,20 @@ const ROUTES: Route[] = [
   route("GET", "/api/storage", ({ ctx }) => new CaptureStorage(ctx.db).audit()),
   route("POST", "/api/storage/clean", cleanStorage),
   route("POST", "/api/search", searchRecords),
+  route("POST", "/api/search/session", startsPrograms(({ctx,body,signal})=>{
+    requireSearchWorkspace(ctx,body.workspaceKey);
+    const expected=optString(body,"memoryInstance");
+    if(expected&&expected!==ctx.memoryHub.instance())throw new HttpError(409,"The active memory changed. Search again.");
+    return createLocalSearch(ctx,reqString(body,"query"),searchFilters(body),signal,optBoolean(body,"includeMemory")??true);
+  })),
+  route("GET", "/api/search/session/:id", startsPrograms(({ctx,query,params,signal})=>{
+    requireSearchWorkspace(ctx,query.workspace);
+    return getLocalSearch(ctx,params[0]!,signal);
+  })),
+  route("POST", "/api/search/session/:id/remember", startsPrograms(({ctx,body,params,signal})=>{
+    requireSearchWorkspace(ctx,body.workspaceKey);
+    return rememberLocalSearch(ctx,params[0]!,signal);
+  })),
   route("POST", "/api/search/ask", askRecords),
   route("GET", "/api/timeline", ({ ctx, query }) => timelineWindow(ctx, query)),
   route("GET", "/api/timeline/lines", ({ ctx, query }) => timelineLines(ctx, query)),

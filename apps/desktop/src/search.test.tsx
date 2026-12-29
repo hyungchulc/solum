@@ -42,6 +42,17 @@ beforeEach(()=>{
   vi.spyOn(api,'searches').mockResolvedValue({searches:[saved]})
   vi.spyOn(api,'searchRecords').mockResolvedValue({hits:[hit('a','Budget')]})
   vi.spyOn(api,'search').mockResolvedValue([])
+  const sessions=new Map<string,Awaited<ReturnType<typeof api.createLocalSearch>>>()
+  vi.spyOn(api,'createLocalSearch').mockImplementation(async(workspaceKey,query,filters,signal,instance,includeMemory)=>{
+    const system=instance==='wiki'?'llm-wiki':instance?.startsWith('plugin')?'custom:notes':'memory-forest'
+    const [records,memory]=await Promise.allSettled([api.searchRecords(query,filters,signal),includeMemory ? api.search(query,signal!,instance):Promise.resolve([])])
+    const session={sessionId:'fixture-'+(sessions.size+1),workspaceKey,query,filters,createdAt:'2026-12-22T10:00:00Z',
+      records:records.status==='fulfilled'?records.value.hits:[],recordProblem:records.status==='rejected',
+      memory:{system:system as Bootstrap['activeMemorySystem'],instance,hits:memory.status==='fulfilled'?memory.value.filter(x=>x.system===system):[],skipped:!includeMemory,problem:memory.status==='rejected'}}
+    sessions.set(session.sessionId,session);return session
+  })
+  vi.spyOn(api,'localSearchSession').mockImplementation(async(_workspaceKey,id)=>sessions.get(id)!)
+  vi.spyOn(api,'rememberLocalSearch').mockResolvedValue({search:saved})
 })
 afterEach(()=>{cleanup();vi.restoreAllMocks()})
 
@@ -105,8 +116,8 @@ describe('Search',()=>{
   it('preserves partial record matches if memory fails, and stops ignored pending results',async()=>{
     vi.mocked(api.search).mockRejectedValueOnce(Object.assign(new Error('Memory moved'),{status:409}))
     await open({data:withMemory()});type('budget');fireEvent.click(button('Search'))
-    expect(await screen.findByText('Memory moved')).toBeTruthy()
-    expect(screen.getByText('…about Budget')).toBeTruthy();expect(refresh).toHaveBeenCalled()
+    expect(await screen.findByText('Local search could not read some memory pages.')).toBeTruthy()
+    expect(screen.getByText('…about Budget')).toBeTruthy()
     let finish:(hits:MemorySearchHit[])=>void=()=>{}
     vi.mocked(api.search).mockImplementationOnce(()=>new Promise(resolve=>{finish=resolve}))
     type('more');fireEvent.click(button('Search'));fireEvent.click(button('Stop'))
@@ -156,7 +167,7 @@ describe('Search',()=>{
     vi.mocked(api.search).mockResolvedValue([memoryHit()])
     await open({data,onHandoff});type('budget');fireEvent.click(button('Search'));await screen.findByText('About memory A')
     fireEvent.click(button('Continue in Home chat'))
-    expect(onHandoff).toHaveBeenCalledWith({query:'budget',filters:{},recordIds:['a'],memorySources:[{system:'memory-forest',instance:'forest-one',path:'02-ltm/a.md',line:4}]})
+    expect(onHandoff.mock.lastCall?.[0]).toMatchObject({query:'budget',filters:{},sessionId:'fixture-1',recordIds:['a'],memorySources:[{system:'memory-forest',instance:'forest-one',path:'02-ltm/a.md',line:4}]})
     expect(ask).not.toHaveBeenCalled()
   })
   it('reopens and forgets searches',async()=>{
@@ -194,6 +205,25 @@ describe('Search',()=>{
     expect(composer.value).toBe('quarterly budget\nanother query')
     expect(chat).not.toHaveBeenCalled()
   })
+  it('restores the exact shared session without another lookup and keeps result selection',async()=>{
+    const data=withMemory(),onHandoff=vi.fn()
+    vi.mocked(api.search).mockResolvedValue([memoryHit()])
+    const view=await open({data,onHandoff})
+    type('budget');fireEvent.click(button('Search'));await screen.findByText('About memory A')
+    fireEvent.focus(button('Budget'))
+    fireEvent.click(button('Continue in Home chat'))
+    const handoff=onHandoff.mock.lastCall![0]
+    expect(handoff.selected).toEqual({kind:'record',id:'a'})
+    expect(handoff.sessionId).toBe('fixture-1')
+    view.rerender(<SearchView data={data} refresh={refresh} visible={false}/>)
+    view.rerender(<SearchView data={data} refresh={refresh} visible intent={{...handoff,workspaceKey:data.workspaceKey,requestId:1,scrollTop:90}}/>)
+    await waitFor(()=>expect(api.localSearchSession).toHaveBeenCalledWith(data.workspaceKey,'fixture-1',expect.any(AbortSignal)))
+    expect(api.createLocalSearch).toHaveBeenCalledTimes(1)
+    expect(await screen.findByText('About memory A')).toBeTruthy()
+    expect(button('Budget').getAttribute('data-selected')).toBe('true')
+    expect(api.rememberLocalSearch).toHaveBeenCalledTimes(1)
+  })
+
   it('keeps the results while another view is open, and filters One DB by bookmark',async()=>{
     vi.spyOn(api,'bootstrap').mockImplementation(async()=>fixture())
     render(<App/>);await screen.findByRole('heading',{name:'Home'})
