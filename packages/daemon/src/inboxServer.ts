@@ -1,8 +1,10 @@
 import { isUtf8 } from "node:buffer";
+import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import http from "node:http";
 import type { Socket } from "node:net";
 import { AgentInbox, BRIDGE_PORT, INBOX_LIMITS, InboxRefusal, reasonOf, textOf, told, type InboxDoor, type InboxRoute, type SolumText } from "@solum/core";
 import { answerRpc, discover, initialize, INVALID_PARAMS, mcpHttpStatus, mcpParseError, METHOD_NOT_FOUND, RpcError, type McpOffer } from "./mcp.js";
+import { askFromOutside, type OutsideNetwork, type OutsideResult } from "./outsideCheck.js";
 import { asObject, InputError, optString, reqEnum, reqString, type Input } from "./validate.js";
 
 export const INBOX_SERVER_LIMITS = {
@@ -52,6 +54,8 @@ const ACTIONS: Action[] = [
   },
 ];
 
+const COUNT = "/v1/inbox/count";
+const sha256 = (text: string) => createHash("sha256").update(text).digest();
 const STATUS: Record<InboxRefusal["code"], number> = { invalid: 400, not_found: 404, claim_over: 409, conflict: 409, too_long: 413, too_many: 429 };
 
 class Refused extends Error {
@@ -80,6 +84,8 @@ export interface InboxDoorStatus extends InboxDoor {
   problem?: { error: string; text?: SolumText };
   /** Requests without a good token since solumd started. */
   refused: number;
+  /** Whether a request to the address of now came in here, when it was last tried. */
+  check?: { result: OutsideResult; at: string };
 }
 
 /**
@@ -95,6 +101,12 @@ export class InboxServer {
   private last: Promise<unknown> = Promise.resolve();
   private readonly strangers = new Brake(INBOX_SERVER_LIMITS.wrong);
   private readonly agents = new Map<string, Brake>();
+  /** The only value that the check of now sends, good once. */
+  private expected?: { hash: Buffer; came: boolean };
+  private checks: Promise<unknown> = Promise.resolve();
+  private checked?: { server: http.Server; url: string; result: OutsideResult; at: string };
+  /** For tests, which ask nobody outside. */
+  network: OutsideNetwork = {};
   /** The connections, oldest first, and whether a good token came through one. */
   private readonly connections = new Map<Socket, boolean>();
 
@@ -105,8 +117,31 @@ export class InboxServer {
   ) {}
 
   status(): InboxDoorStatus {
-    const text = textOf(this.problem);
-    return { ...this.inbox.door(), open: !!this.server, agentsOff: !this.allowed(), refused: this.refused, ...(this.problem && { problem: { error: this.problem.message, ...(text && { text }) } }) };
+    const text = textOf(this.problem), door = this.inbox.door(), { server, url, result, at } = this.checked ?? {};
+    return { ...door, ...(result && at && server === this.server && url === door.url && { check: { result, at } }), open: !!this.server, agentsOff: !this.allowed(), refused: this.refused, ...(this.problem && { problem: { error: this.problem.message, ...(text && { text }) } }) };
+  }
+
+  /** The port where it takes requests now. */
+  listening(): number | undefined {
+    const address = this.server?.address();
+    return address && typeof address === "object" ? address.port : undefined;
+  }
+
+  /** Goes to the public address as an agent would, with a value that only this request has, and sees whether it arrives here. */
+  check(): Promise<void> {
+    const work = async () => {
+      const { server } = this, { url } = this.inbox.door();
+      if (!server) throw told(Error, "The inbox is not open, so nothing can reach it.");
+      if (!url) throw told(TypeError, "First give the inbox a public address.");
+      const value = `solum_check_${randomBytes(32).toString("base64url")}`, expected = this.expected = { hash: sha256(value), came: false };
+      try {
+        const answer = await askFromOutside(`${url}${COUNT}`, value, this.network);
+        this.checked = { server, url, at: new Date().toISOString(), result: answer === "answered" && expected.came ? "reaches" : answer === "answered" ? "other" : answer };
+      } finally { this.expected = undefined; }
+    };
+    const next = this.checks.then(work);
+    this.checks = next.catch(() => {});
+    return next;
   }
 
   /** Only solumd calls this, when it starts. A problem is shown to the user and stops nothing else. */
@@ -117,13 +152,18 @@ export class InboxServer {
     });
   }
 
-  /** What the user wants from now on, all of it or nothing: when the port cannot be used, the address stays as it was too. */
-  change({ enabled, port, url }: Pick<InboxDoor, "enabled" | "port"> & Partial<InboxDoor>): Promise<void> {
-    if (!Number.isInteger(port) || port < 1024 || port > 65_535 || port === this.taken() || port === BRIDGE_PORT) throw told(TypeError, "Choose a port from 1024 to 65535 that Solum does not use for something else.");
+  /**
+   * What the user wants from now on, all of it or nothing: when the port cannot be used, the address stays as it was too. What is not
+   * given stays as it is when its turn comes, so a change of the port never opens what another window has closed meanwhile.
+   */
+  change(change: Partial<Pick<InboxDoor, "enabled" | "port" | "url">>): Promise<void> {
+    const { port: wanted } = change;
+    if (wanted !== undefined && (!Number.isInteger(wanted) || wanted < 1024 || wanted > 65_535 || wanted === this.taken() || wanted === BRIDGE_PORT)) throw told(TypeError, "Choose a port from 1024 to 65535 that Solum does not use for something else.");
     return this.oneByOne(async () => {
+      const { enabled, port } = { ...this.inbox.door(), ...change };
       if (enabled) await this.open(port);
       else this.shut();
-      this.inbox.setDoor({ enabled, port, ...(url !== undefined && { url }) });
+      this.inbox.setDoor(change);
       this.problem = undefined;
     });
   }
@@ -150,8 +190,8 @@ export class InboxServer {
   }
 
   private async open(port: number) {
-    const { headersMs, requestMs } = INBOX_SERVER_LIMITS, address = this.server?.address();
-    if (address && typeof address === "object" && address.port === port) return;
+    const { headersMs, requestMs } = INBOX_SERVER_LIMITS;
+    if (this.listening() === port) return;
     const server = http.createServer({ headersTimeout: headersMs, requestTimeout: requestMs, connectionsCheckingInterval: 1_000, maxHeaderSize: 16_384 });
     // So that a tunnel that keeps connections cannot mix a stranger with an agent. And what comes right behind the first request is not
     // carried out: its answer would never arrive, and a claim would be lost.
@@ -204,6 +244,8 @@ export class InboxServer {
     if (req.headers.origin !== undefined || req.headers["sec-fetch-site"] !== undefined) throw new Refused(403, "This address is not for browsers.");
     const token = /^Bearer +([\w-]{20,200})$/i.exec(req.headers.authorization ?? "")?.[1], agent = token && this.inbox.whose(token);
     if (!agent) {
+      // Its answer is the same as for a stranger. That it came is all that counts.
+      if (token && this.isCheck(req, token)) throw unknown();
       this.refused++;
       if (this.strangers.hit()) throw new Refused(429, "Too many requests without a good token.", { "Retry-After": "60" });
       throw unknown();
@@ -231,6 +273,12 @@ export class InboxServer {
       try { args = asObject(raw.trim() ? JSON.parse(raw) : {}, "The body"); } catch (error) { throw error instanceof InputError ? error : new InputError("The body is not valid JSON."); }
     }
     return { status: 200, body: found!.run(this.inbox, agent, args) };
+  }
+
+  private isCheck({ method, url }: http.IncomingMessage, token: string): boolean {
+    const { expected } = this;
+    if (!expected || !timingSafeEqual(sha256(token), expected.hash) || expected.came || method !== "GET" || url !== COUNT) return false;
+    return expected.came = true;
   }
 
   private async answerMcp(req: http.IncomingMessage, raw: string, agent: string) {

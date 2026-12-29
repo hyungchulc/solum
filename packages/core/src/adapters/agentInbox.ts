@@ -6,8 +6,7 @@ import { told } from "../texts.js";
 
 /**
  * The inbox for agents that live in the cloud and cannot reach this computer, such as Pickle and Muse. The user leaves a task here,
- * and the agent looks for it, claims it and leaves its answer. Nothing in here knows how a request came in, so another way in, such
- * as a shared sheet, can use the same states.
+ * and the agent looks for it, claims it and leaves its answer. Nothing in here knows how a request came in.
  *
  *   waiting -> claimed -> done | failed | cancelled
  *      ^---------'  when the lease of the claim runs out, up to `INBOX_LIMITS.claims` times
@@ -75,7 +74,7 @@ CREATE TABLE IF NOT EXISTS inbox_notes (
 CREATE INDEX IF NOT EXISTS idx_inbox_notes_task ON inbox_notes(task_id);`;
 
 /** Whether agents can come in from outside. It is no setting, so that nothing that changes settings can switch it. */
-const DOOR_KEY = "agentInbox.door";
+export const INBOX_DOOR_KEY = "agentInbox.door";
 export const INBOX_PORT = 47823;
 
 const MINUTE = 60_000, DAY = 86_400_000;
@@ -136,7 +135,7 @@ export interface InboxAgent {
   waiting: number;
   claimed: number;
 }
-export interface InboxDoor { enabled: boolean; port: number; /** The https address that the tunnel of the user has. */ url: string }
+export interface InboxDoor { enabled: boolean; port: number; /** The https address of the tunnel. */ url: string; /** What Solum opened with Tailscale: the public port, and the one on this computer that it leads to. */ funnel?: { https: number; port: number; address: string } }
 
 export interface ClaimedTask { id: string; claim: string; text: string; /** 1 for the first time. */ attempt: number; leaseUntil: string }
 
@@ -166,12 +165,12 @@ export class AgentInbox {
   // The user, in the app
 
   door(): InboxDoor {
-    return { enabled: false, port: INBOX_PORT, url: "", ...this.db.getSetting<Partial<InboxDoor>>(DOOR_KEY) };
+    return { enabled: false, port: INBOX_PORT, url: "", ...this.db.getSetting<Partial<InboxDoor>>(INBOX_DOOR_KEY) };
   }
 
   setDoor(change: Partial<InboxDoor>): InboxDoor {
     const door = { ...this.door(), ...change };
-    this.db.setSetting(DOOR_KEY, door);
+    this.db.setSetting(INBOX_DOOR_KEY, door);
     return door;
   }
 
@@ -424,10 +423,13 @@ export class AgentInbox {
 
 /**
  * In a database that a restore has put in place. A token of then could have been revoked since, and a task of then could have been done
- * since, so none of them is good any more, and nobody can come in until the user opens the inbox again.
+ * since, so none of them is good any more, and nobody can come in until the user opens the inbox again. `before` is the door of the
+ * workspace until then: what Solum opened with Tailscale is still open, and the user has to be able to see and close it.
  */
-export function closeRestoredInbox(sqlite: DatabaseSync, now = Date.now()): void {
-  sqlite.prepare("DELETE FROM settings WHERE key = ?").run(DOOR_KEY);
+export function closeRestoredInbox(sqlite: DatabaseSync, before?: unknown, now = Date.now()): void {
+  const { funnel, port } = (before ?? {}) as Partial<InboxDoor>;
+  sqlite.prepare("DELETE FROM settings WHERE key = ?").run(INBOX_DOOR_KEY);
+  if (funnel) sqlite.prepare("INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?)").run(INBOX_DOOR_KEY, JSON.stringify({ enabled: false, ...(port && { port }), funnel }), new Date(now).toISOString());
   if (!sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'inbox_agents'").get()) return;
   sqlite.exec("UPDATE inbox_agents SET token_hash = NULL, token_ended = 'restored' WHERE token_hash IS NOT NULL");
   sqlite.prepare("UPDATE inbox_tasks SET state = 'cancelled', reason = 'restored', finished_at = ?, lease_until = NULL WHERE state IN ('waiting', 'claimed')").run(now);

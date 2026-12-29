@@ -46,7 +46,7 @@ function shutdown() {
   shuttingDown = true;
   // Stop accepting/writing new work. Keep the lease until existing work is
   // drained and the database is closed; a crash releases it automatically.
-  const stopped = Promise.all([stopScheduler(), stopChannels(), ctx?.repriseImport.close(), ctx?.inboxServer.close()]);
+  const stopped = Promise.all([stopScheduler(), stopChannels(), ctx?.repriseImport.close(), ctx?.inboxServer.close(), ctx?.funnel.stop()]);
   const deadline = setTimeout(() => exitDaemon(1), 3000);
   deadline.unref();
   server.close(async () => {

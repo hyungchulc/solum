@@ -3,7 +3,7 @@ import http from "node:http";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
-import { INBOX_LIMITS, updateSettings } from "@solum/core";
+import { INBOX_LIMITS, TAILSCALE_APP, updateSettings } from "@solum/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
 import { INBOX_SERVER_LIMITS } from "./inboxServer.js";
@@ -29,7 +29,7 @@ afterEach(async () => {
 
 /** The app. */
 async function app(method: string, route: string, body?: unknown, headers: Record<string, string> = {}) {
-  const response = await fetch(`http://127.0.0.1:${ctx.port}/api/inbox${route}`, { method, headers: { "Content-Type": "application/json", ...headers }, ...(body !== undefined && { body: JSON.stringify(body) }) });
+  const response = await fetch(`http://127.0.0.1:${ctx.port}/api/inbox${route}`, { method, headers: { "Content-Type": "application/json", "X-Solum-Request": "1", ...headers }, ...(body !== undefined && { body: JSON.stringify(body) }) });
   return { status: response.status, data: await response.json() as any };
 }
 const ok = async (...args: Parameters<typeof app>) => { const { status, data } = await app(...args); expect(status, JSON.stringify(data)).toBe(200); return data; };
@@ -139,6 +139,20 @@ describe("the inbox for agents outside", () => {
     port = old;
     await expect(outside("GET", "/v1/inbox/count", { token })).rejects.toThrow(/ECONNREFUSED/);
     await new Promise((resolve) => taken.close(resolve));
+  });
+
+  it("takes changes one after the other, so that one of the port never opens what was closed before it", async () => {
+    await open();
+    const [first, last] = [await freePort(), await freePort()];
+    // Opening a port takes a moment, and the others come in meanwhile.
+    const { change } = ctx.inboxServer;
+    let free = () => {}, asked = 0;
+    const gate = new Promise<void>((resolve) => { free = resolve; });
+    void (ctx.inboxServer as unknown as { oneByOne(work: () => Promise<void>): Promise<void> }).oneByOne(() => gate);
+    ctx.inboxServer.change = (...given) => { if (++asked === 3) free(); return change.apply(ctx.inboxServer, given); };
+    await Promise.all([ok("PATCH", "", { port: first }), ok("PATCH", "", { enabled: false }), ok("PATCH", "", { port: last })]);
+    expect((await ok("GET", "")).door).toMatchObject({ enabled: false, open: false });
+    expect([first, last]).toContain(ctx.inbox.door().port);
   });
 
   it("gives nothing else of Solum away, with or without a token", async () => {
@@ -300,9 +314,9 @@ describe("the inbox for agents outside", () => {
     await mkdir(bin);
     await writeFile(path.join(bin, "tailscale"), `#!${process.execPath}\nrequire("node:fs").appendFileSync(${JSON.stringify(ran)}, process.argv.slice(2).join(" "));console.log('{"BackendState":"NeedsLogin"}')`);
     await chmod(path.join(bin, "tailscale"), 0o755);
-    vi.stubEnv("PATH", bin);
+    vi.stubEnv("PATH", bin); TAILSCALE_APP.path = path.join(bin, "none");
     await ok("GET", "");
-    expect((await app("GET", "/tunnels")).status).toBe(403);
+    for (const [method, route] of [["GET", "/tunnels"], ["GET", "/funnel"], ["POST", "/funnel"], ["DELETE", "/funnel"], ["PATCH", ""]] as const) expect((await app(method, route, method === "GET" ? undefined : {}, { "X-Solum-Request": "" })).status, method + route).toBe(403);
     await expect(readFile(ran)).rejects.toThrow();
     expect((await ok("GET", "/tunnels", undefined, { "X-Solum-Request": "1" })).tunnels).toEqual([{ program: "tailscale", state: "signed_out" }, { program: "cloudflared", state: "missing" }]);
     expect(await readFile(ran, "utf8")).toBe("status --json");

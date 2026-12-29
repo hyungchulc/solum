@@ -65,6 +65,7 @@ export * from "./adapters/agentServices.js";
 export * from "./adapters/agentInbox.js";
 export * from "./adapters/agentInboxSetup.js";
 export * from "./adapters/tunnels.js";
+export * from "./adapters/funnel.js";
 export * from "./adapters/mcpClient.js";
 export * from "./adapters/mcpServers.js";
 export * from "./adapters/mcpSession.js";

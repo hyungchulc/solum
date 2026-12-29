@@ -12,7 +12,7 @@ import { SentLog } from "../models/sentLog.js";
 import { updateSettings } from "../settings/settings.js";
 import { AgentInbox, INBOX_KINDS, INBOX_LIMITS, InboxRefusal, publicAddress } from "./agentInbox.js";
 import { checkScript, INBOX_SECRET, setupText, tunnelCommands } from "./agentInboxSetup.js";
-import { checkTunnels } from "./tunnels.js";
+import { checkTunnels, TAILSCALE_APP } from "./tunnels.js";
 
 let dir: string, db: OneDb, inbox: AgentInbox, clock: number;
 const LEASE = INBOX_LIMITS.leaseMs;
@@ -212,13 +212,22 @@ describe("a token", () => {
     const { id, token } = add(), done = post(id, "Done"), claim = inbox.claim(id)!.claim;
     inbox.reply(id, { claim, text: "Yes", status: "done" });
     const open = post(id, "Pay the rent");
-    inbox.setDoor({ enabled: true, port: 40_000, url: "https://old.example.com" });
+    const opened = (port: number) => ({ https: 443, port, address: "https://a.ts.net" });
+    inbox.setDoor({ enabled: true, port: 40_000, url: "https://old.example.com", funnel: opened(1) });
     const { name } = await createBackup(db, join(dir, "backups"));
-    await prepareRestore(db, join(dir, "backups"), name);
-    db.close();
-    await applyRestore(join(dir, "workspace"));
-    db = new OneDb({ workspaceDir: join(dir, "workspace") }); inbox = new AgentInbox(db, () => clock);
+    const restore = async () => {
+      await prepareRestore(db, join(dir, "backups"), name);
+      db.close();
+      await applyRestore(join(dir, "workspace"));
+      db = new OneDb({ workspaceDir: join(dir, "workspace") }); inbox = new AgentInbox(db, () => clock);
+    };
+    // What Tailscale has open now is no matter of the backup, and the user has to be able to close it.
+    inbox.setDoor({ port: 40_001, funnel: opened(40_001) });
+    await restore();
     expect(inbox.whose(token)).toBeNull();
+    expect(inbox.door()).toEqual({ enabled: false, port: 40_001, url: "", funnel: opened(40_001) });
+    inbox.setDoor({ funnel: undefined });
+    await restore();
     expect(inbox.door()).toEqual({ enabled: false, port: 47823, url: "" });
     expect(inbox.agents()).toMatchObject([{ id, token: "restored", waiting: 0 }]);
     expect(inbox.task(open.id)).toMatchObject({ state: "cancelled", reason: "restored" });
@@ -299,7 +308,7 @@ it("says whether the tunnel programs are there and signed in, and only asks them
   const bin = join(dir, "bin"), ran = join(dir, "ran");
   const install = (name: string, then: string) => { writeFileSync(join(bin, name), `#!${process.execPath}\nrequire("node:fs").appendFileSync(${JSON.stringify(ran)}, process.argv.slice(2).join(" ") + "\\n");${then}`); chmodSync(join(bin, name), 0o755); };
   mkdirSync(bin);
-  vi.stubEnv("PATH", bin);
+  vi.stubEnv("PATH", bin); TAILSCALE_APP.path = join(dir, "none");
   expect(await checkTunnels()).toEqual([{ program: "tailscale", state: "missing" }, { program: "cloudflared", state: "missing" }]);
   const says = (status: object) => `console.log(${JSON.stringify(JSON.stringify(status))})`;
   install("tailscale", says({ BackendState: "Running", Self: { DNSName: "my-mac.tail1234.ts.net." }, Peer: { x: { DNSName: "secret-host.ts.net." } } }));

@@ -6,7 +6,7 @@ import path from "node:path";
 import { pipeline } from "node:stream/promises";
 import {
   applyRestore, assertNoExchange, cancelRestore, clearBackupLeftovers, CONNECTED_DIRS_KEY, createBackup, encryptBackups, encryptionId, listBackups, PLUGIN_DIRS_KEY, clearStaging, prepareRestore, restoreStatus, stopEncryptingBackups, verifyBackup,
-  FOREST_CHOICES, superseded, AgentInbox, checkTunnels, INBOX_KINDS, publicAddress, ForestAgent, ForestError, McpError, McpServers, MCP_TOOL_MODES, ToolRun, type AssistantReply, type ToolStep, answerChat, answerChatFromWeb, answerFromRecords, CAPTION_LIMITS, CONTEXT_LINES, assertExecutionAllowed, AUTO_MODEL, budgetStatus, CaptureStorage, ChannelError, ChannelRuntime, checkMcpServer,
+  FOREST_CHOICES, superseded, AgentInbox, InboxFunnel, checkTunnels, INBOX_KINDS, publicAddress, ForestAgent, ForestError, McpError, McpServers, MCP_TOOL_MODES, ToolRun, type AssistantReply, type ToolStep, answerChat, answerChatFromWeb, answerFromRecords, CAPTION_LIMITS, CONTEXT_LINES, assertExecutionAllowed, AUTO_MODEL, budgetStatus, CaptureStorage, ChannelError, ChannelRuntime, checkMcpServer,
   checkSignIn, Conversations,
   agentEndpoint, BRIDGE_PORT, bridgeCommand, detectAvailableModels, embedOnDevice, evaluateExecutionGate, generateGrokBotMcpConfig, getDefaultAgentServices,
   getDefaultChannelAdapters, getSettings, Harness, inEnglish, isDashboardRequest, isDay, isPluginKind, LANGUAGES, LOCAL_MODEL, mediaType, MemoryHub, migrateRepriseExport, MODEL_TASKS,
@@ -51,6 +51,8 @@ export interface SolumContext {
   /** Tasks for agents in the cloud, and the port on which those can ask for them. */
   inbox: AgentInbox;
   inboxServer: InboxServer;
+  /** The public address that Solum opens for the inbox. */
+  funnel: InboxFunnel;
   port: number;
   mcpEndpointUrl: string;
   /** When an agent last asked through the bridge, since solumd started. */
@@ -143,9 +145,9 @@ export async function createSolumContext(
     const forest = new ForestAgent(db), followSettings = settingsFollower(db, memoryHub, repriseCapture, forest);
     await followSettings();
     const channels = new ChannelRuntime(db, (message, signal) => answerMessage(ctx, message, signal));
-    const inbox = new AgentInbox(db);
+    const inbox = new AgentInbox(db), inboxServer = new InboxServer(inbox, () => ctx.port, () => getSettings(db).connections.mcpServerEnabled);
     const ctx: SolumContext = {
-      workspaceDir, workspaceKey: workspaceKey(db), db, memoryHub, vectors, scheduler, repriseCapture, repriseImport: new RepriseImport(db), channels, toolRuns: new Map(), forest, inbox, inboxServer: new InboxServer(inbox, () => ctx.port, () => getSettings(db).connections.mcpServerEnabled), port, mcpEndpointUrl: endpointUrl(port), followSettings,
+      workspaceDir, workspaceKey: workspaceKey(db), db, memoryHub, vectors, scheduler, repriseCapture, repriseImport: new RepriseImport(db), channels, toolRuns: new Map(), forest, inbox, inboxServer, funnel: new InboxFunnel(inbox, () => inboxServer.listening()), port, mcpEndpointUrl: endpointUrl(port), followSettings,
     };
     // What came in last may have been left when solumd stopped.
     if (options.finishRestore) { forest.start(); bringToForest(ctx); }
@@ -1311,8 +1313,8 @@ function removeMcpServer({ ctx, params }: RouteCall) {
   return { removed: servers.remove(params[0]!) };
 }
 
-function inboxStatus({ inbox, inboxServer }: SolumContext) {
-  return { door: inboxServer.status(), agents: inbox.agents().map((agent) => ({ ...agent, ...inbox.tasks(agent.id) })) };
+function inboxStatus({ inbox, inboxServer, funnel }: SolumContext) {
+  return { door: inboxServer.status(), tailscale: funnel.status(), agents: inbox.agents().map((agent) => ({ ...agent, ...inbox.tasks(agent.id) })) };
 }
 
 /** Only the user can let an agent in, give it a task or open the inbox. Agents have no tool for any of it. The token is in no log. */
@@ -1342,15 +1344,32 @@ function cancelInboxTask({ ctx, params }: RouteCall) {
   return { cancelled: !!ctx.inbox.cancel(params[0]!), ...inboxStatus(ctx) };
 }
 
+/** Starts Tailscale when Solum has opened the public address, because that one closes or moves along. */
 async function changeInboxDoor({ ctx, body }: RouteCall) {
-  const enabled = optBoolean(body, "enabled"), port = optCount(body, "port"), given = optString(body, "url"), door = ctx.inbox.door();
+  const enabled = optBoolean(body, "enabled"), port = optCount(body, "port"), given = optString(body, "url");
   const url = given === undefined ? undefined : publicAddress(given);
   if (url !== undefined) authorizeUserAction(ctx, "settings_change", `use ${url || "no address"} for the inbox for agents`);
-  if (enabled !== undefined || port !== undefined) {
-    const next = { enabled: enabled ?? door.enabled, port: port ?? door.port, url };
-    authorizeUserAction(ctx, "settings_change", `${next.enabled ? "open" : "close"} the inbox for agents on port ${next.port}`);
-    await ctx.inboxServer.change(next);
+  if (enabled !== undefined) authorizeUserAction(ctx, "settings_change", `${enabled ? "open" : "close"} the inbox for agents`);
+  if (port !== undefined) authorizeUserAction(ctx, "settings_change", `use port ${port} for the inbox for agents`);
+  const change = { ...(enabled !== undefined && { enabled }), ...(port !== undefined && { port }) };
+  if (Object.keys(change).length) {
+    await ctx.inboxServer.change({ ...change, ...(url !== undefined && { url }) });
+    await ctx.funnel.follow();
   } else if (url !== undefined) ctx.inbox.setDoor({ url });
+  return inboxStatus(ctx);
+}
+
+/** The body has the address that the user was shown and said yes to. */
+async function openFunnel({ ctx, body }: RouteCall) {
+  const address = publicAddress(reqString(body, "address"));
+  authorizeUserAction(ctx, "settings_change", `open the public address ${address} to the inbox for agents with Tailscale Funnel`);
+  await ctx.funnel.open(address);
+  return inboxStatus(ctx);
+}
+
+async function closeFunnel({ ctx }: RouteCall) {
+  authorizeUserAction(ctx, "settings_change", `switch off the public address ${ctx.inbox.door().funnel?.address ?? ""} of the inbox for agents`);
+  await ctx.funnel.close();
   return inboxStatus(ctx);
 }
 
@@ -1372,7 +1391,11 @@ const ROUTES: Route[] = [
   route("PATCH", "/api/mcp/servers/:id", changeMcpServer),
   route("DELETE", "/api/mcp/servers/:id", removeMcpServer),
   route("GET", "/api/inbox", ({ ctx }) => inboxStatus(ctx)),
-  route("PATCH", "/api/inbox", changeInboxDoor),
+  route("PATCH", "/api/inbox", startsPrograms(changeInboxDoor)),
+  route("GET", "/api/inbox/funnel", startsPrograms(async ({ ctx }) => { await ctx.funnel.look(); return inboxStatus(ctx); })),
+  route("POST", "/api/inbox/funnel", startsPrograms(openFunnel)),
+  route("DELETE", "/api/inbox/funnel", startsPrograms(closeFunnel)),
+  route("POST", "/api/inbox/check", async ({ ctx }) => { await ctx.inboxServer.check(); return inboxStatus(ctx); }),
   route("GET", "/api/inbox/tunnels", startsPrograms(async ({ signal }) => ({ tunnels: await checkTunnels({ signal }) }))),
   route("POST", "/api/inbox/agents", addInboxAgent),
   route("POST", "/api/inbox/agents/:id/token", withInboxAgent("make a new inbox token for", (inbox, id) => ({ id, token: found(inbox.renew(id), "Agent").token }))),
