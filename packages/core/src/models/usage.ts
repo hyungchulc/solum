@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { addColumn, type OneDb } from "../db/oneDb.js";
 import { getSettings } from "../settings/settings.js";
+import type { HitLimit } from "./limits.js";
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS model_usage (
@@ -31,6 +32,8 @@ export interface ModelCall {
   /** "stopped" means the user stopped waiting. The provider may have counted the call all the same. */
   status: "ok" | "limit" | "error" | "stopped";
   error?: string;
+  /** For a call that ended at a limit: what the program said about it. */
+  limit?: HitLimit;
   inputTokens: number;
   cachedInputTokens: number;
   outputTokens: number;
@@ -64,11 +67,14 @@ type Row = Record<string, unknown>;
 
 const cost = (value: unknown) => (typeof value === "number" ? { costUsd: value } : {});
 
+const hit = (value: unknown) => (typeof value === "string" ? { limit: JSON.parse(value) as HitLimit } : {});
+
 /** Every call to a model, also one that failed or was stopped, kept in One DB. It holds no message text. */
 export class UsageLog {
   constructor(private readonly db: OneDb) {
     db.sqlite.exec(SCHEMA);
     addColumn(db, "model_usage", "rules", "TEXT");
+    addColumn(db, "model_usage", "hit_limit", "TEXT");
   }
 
   record(call: Omit<ModelCall, "id">): ModelCall {
@@ -76,12 +82,12 @@ export class UsageLog {
     this.db.sqlite
       .prepare(
         `INSERT INTO model_usage (id, at, model, task, reason, status, error, input_tokens, cached_input_tokens,
-           output_tokens, usage_source, cost_usd, duration_ms, rules) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           output_tokens, usage_source, cost_usd, duration_ms, rules, hit_limit) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         saved.id, saved.at, saved.model, saved.task, saved.reason, saved.status, saved.error ?? null, saved.inputTokens,
         saved.cachedInputTokens, saved.outputTokens, saved.usageSource, saved.costUsd ?? null, saved.durationMs,
-        saved.rules ? JSON.stringify(saved.rules) : null,
+        saved.rules ? JSON.stringify(saved.rules) : null, saved.limit ? JSON.stringify(saved.limit) : null,
       );
     return saved;
   }
@@ -96,6 +102,7 @@ export class UsageLog {
       reason: row.reason as string,
       status: row.status as ModelCall["status"],
       ...(row.error !== null && { error: row.error as string }),
+      ...hit(row.hit_limit),
       inputTokens: row.input_tokens as number,
       cachedInputTokens: row.cached_input_tokens as number,
       outputTokens: row.output_tokens as number,
@@ -141,10 +148,10 @@ export class UsageLog {
   }
 
   /** The last time a model answered or said that its limit is used up. */
-  lastOutcome(model: string): Pick<ModelCall, "at" | "status"> | undefined {
+  lastOutcome(model: string): Pick<ModelCall, "at" | "status" | "limit"> | undefined {
     const row = this.db.sqlite
-      .prepare("SELECT at, status FROM model_usage WHERE model = ? AND status IN ('ok', 'limit') ORDER BY rowid DESC LIMIT 1").get(model);
-    return row && { at: row.at as string, status: row.status as ModelCall["status"] };
+      .prepare("SELECT at, status, hit_limit FROM model_usage WHERE model = ? AND status IN ('ok', 'limit') ORDER BY rowid DESC LIMIT 1").get(model);
+    return row && { at: row.at as string, status: row.status as ModelCall["status"], ...hit(row.hit_limit) };
   }
 }
 
