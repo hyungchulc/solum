@@ -145,6 +145,18 @@ describe("what Codex reports", () => {
     expect(afterAnswer(codexLimits([{ type: "error", message: "You've hit your usage limit. Try again at 3:45 PM." }, { type: "turn.completed" }], noon, noon))).toEqual([]);
     expect(codexLimits([{ type: "turn.failed" }, { type: "error" }], noon, noon)).toEqual([]);
   });
+
+  it("keeps a limit of Codex that another failure follows or comes before", () => {
+    const limit = (time: string) => ({ type: "error", message: `You've hit your usage limit. Try again at ${time}.` });
+    const other = { type: "error", message: "stream disconnected" }, failed = { type: "turn.failed", error: { message: "Request failed." } };
+    const nine = [{ reached: true, resetsAt: new Date(2030, 0, 10, 21).toISOString() }], read = (...events: object[]) => codexLimits(events, noon, noon);
+    for (const events of [[limit("9:00 PM"), failed], [failed, limit("9:00 PM")], [limit("9:00 PM"), other, failed], [other, limit("9:00 PM"), other]]) expect(read(...events)).toMatchObject(nine);
+    expect(read(limit("3:00 PM"), other, limit("9:00 PM"), failed)).toMatchObject(nine);
+    expect(read({ type: "turn.failed", error: { message: "You've hit your usage limit. Try again at 9:00 PM." } }, other)).toMatchObject(nine);
+    expect(read({ type: "error", message: "You have hit your usage limit. Try again later." }, failed)).toEqual([{ reached: true }]);
+    // An answer can say those words too.
+    expect(read({ type: "item.completed", item: { type: "agent_message", text: limit("9:00 PM").message } }, failed)).toEqual([]);
+  });
 });
 
 describe("a time that Codex cannot have meant", () => {
@@ -319,6 +331,9 @@ describe("a limit that only the event tells", () => {
     updateSettings(db, { models: { providerPriority: ["codex", "claude"] } });
     counting("claude", [ok()]);
     counting("codex", [{ type: "error", message: "You've hit your usage limit. Try again later." }, ...codexOk], 1);
+    await expect(chat()).rejects.toMatchObject({ kind: "limit", limits: [{ reached: true }] });
+    expect(starts("claude")).toBe(0);
+    counting("codex", [{ type: "error", message: "You have hit your usage limit. Try again later." }, { type: "turn.failed", error: { message: "Request failed." } }], 1);
     await expect(chat()).rejects.toMatchObject({ kind: "limit", limits: [{ reached: true }] });
     expect(starts("claude")).toBe(0);
     counting("codex", [{ type: "error", message: "You've hit your usage limit. Try again later." }, ...codexOk]);

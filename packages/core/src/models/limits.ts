@@ -82,8 +82,10 @@ const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "
  * this computer, and without a date when that is still today.
  */
 export function codexLimits(events: Json[], began: Date, now: Date): LimitReading[] {
-  const message = String(events.findLast(({ type }) => type === "turn.failed")?.error?.message ?? events.findLast(({ type }) => type === "error")?.message);
-  if (!/\bhit your usage limit\b/i.test(message)) return [];
+  // What fails after it, like a turn that then ends with "Request failed.", takes nothing back. Only an answer does, see `afterAnswer`.
+  const message = events.map(({ type, message, error }) => String(type === "turn.failed" ? error?.message : type === "error" ? message : ""))
+    .findLast((text) => /\bhit your usage limit\b/i.test(text));
+  if (!message) return [];
   const [, month, day, year, hour, minute, half] = /\btry again at (?:([A-Z][a-z]{2}) (\d{1,2})(?:st|nd|rd|th), (\d{4}) )?(\d{1,2}):(\d{2}) (AM|PM)(?:\.|$)/i.exec(message) ?? [];
   const at = { reached: true };
   if (!hour || +hour < 1 || +hour > 12 || +minute! > 59 || (month && !MONTHS.includes(month))) return [at];
