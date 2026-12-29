@@ -392,6 +392,8 @@ describe("what this list goes by", () => {
     const writes = /import \{[^}]*\b(?:writeFile|writeFileSync|appendFile|appendFileSync|copyFile|copyFileSync|cp|cpSync|createWriteStream|rename|renameSync|mkdir|mkdirSync|mkdtemp|mkdtempSync|symlink|symlinkSync|link|open|openSync)\b[^}]*\} from "node:fs(?:\/promises)?"/;
     expect(sources.filter((path) => writes.test(read(path)))).toEqual([
       // In the workspace, in folders that the user names, in connected memories, or in a temporary folder with a name of Solum.
+      // The first two are of app plugins: one only reads their folder, the other copies one into a temporary folder.
+      "packages/core/src/appPlugins/folder.ts", "packages/core/src/appPlugins/process.ts",
       "packages/core/src/backup/backup.ts", "packages/core/src/backup/restore.ts", "packages/core/src/benchmarks/answerAdapter.ts", "packages/core/src/benchmarks/retrievalBenchmark.ts",
       // Writes the backup folder pointer beside the workspace so a damaged database can still find its backups (#240).
       "packages/core/src/db/backupFolderPointer.ts", "packages/core/src/db/oneDb.ts",
@@ -422,12 +424,12 @@ describe("what this list goes by", () => {
       "packages/daemon/src/app.ts", "packages/daemon/src/daemonOwnership.ts",
     ]);
     // Every temporary folder has a name that `findPlaces` looks for.
-    expect(sources.flatMap((path) => [...read(path).matchAll(/\bmkdtemp(?:Sync)?\((.*)\);/g)].map((found) => found[1]))).toEqual(["answer-adapter", "retrieval-eval", "memory-check", "model", "quota"].map((name) => `join(tmpdir(), "solum-${name}-")`));
+    expect(sources.flatMap((path) => [...read(path).matchAll(/\bmkdtemp(?:Sync)?\((.*)\);/g)].map((found) => found[1]))).toEqual(['join(realpathSync(tmpdir()), "solum-plugin-")', ...["answer-adapter", "retrieval-eval", "memory-check", "model", "quota"].map((name) => `join(tmpdir(), "solum-${name}-")`)]);
     // Nor in a way that the line above does not see.
     expect(sources.filter((path) => /import (?:\* as )?\w+ from "(?:node:)?fs|import\("(?:node:)?fs/.test(read(path)))).toEqual([]);
     expect(sources.filter((path) => /homedir\b/.test(read(path)))).toEqual(["packages/core/src/adapters/mcpSession.ts", "packages/core/src/db/workspaceFilesystem.ts", "packages/core/src/removal/places.ts", "packages/daemon/src/app.ts", "packages/daemon/src/doctor.ts", "packages/daemon/src/server.ts"]);
     expect(sources.filter((path) => /\bspawn\w*\(|\bexec(?:File)?(?:Sync)?\(["'`a-z]/.test(read(path)) && /node:child_process/.test(read(path)))).toEqual([
-      "packages/core/src/adapters/mcpSession.ts", "packages/core/src/adapters/tunnels.ts", "packages/core/src/benchmarks/answerAdapter.ts", "packages/core/src/db/workspaceFilesystem.ts", "packages/core/src/extensions/clis.ts", "packages/core/src/memory/agentForest.ts", "packages/core/src/memory/forestAgent.ts", "packages/core/src/memory/forestLock.ts", "packages/core/src/memory/forestPasses.ts", "packages/core/src/memory/forestTools.ts", "packages/core/src/models/providers.ts", "packages/core/src/models/quotaStatus.ts", "packages/core/src/security/keychain.ts", "packages/core/src/security/secretService.ts", "packages/core/src/timeline/pictureStorage.ts",
+      "packages/core/src/adapters/mcpSession.ts", "packages/core/src/adapters/tunnels.ts", "packages/core/src/appPlugins/process.ts", "packages/core/src/benchmarks/answerAdapter.ts", "packages/core/src/db/workspaceFilesystem.ts", "packages/core/src/extensions/clis.ts", "packages/core/src/memory/agentForest.ts", "packages/core/src/memory/forestAgent.ts", "packages/core/src/memory/forestLock.ts", "packages/core/src/memory/forestPasses.ts", "packages/core/src/memory/forestTools.ts", "packages/core/src/models/providers.ts", "packages/core/src/models/quotaStatus.ts", "packages/core/src/security/keychain.ts", "packages/core/src/security/secretService.ts", "packages/core/src/timeline/pictureStorage.ts",
     ]);
     // The keychain has its own line in the list.
     // clis.ts names the CLIs' own settings files for extensions; privacySummary.ts only has a text key called provider.codex;
