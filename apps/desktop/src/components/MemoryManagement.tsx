@@ -59,7 +59,7 @@ export function MemoryManagement({data,refresh}:ViewProps) {
   return <div className="space-y-3">
       <Disclosure title={t('Memory folders, plugins and migration')}>
         <div className="memory-management-grid">
-          {memoryStatuses.map(({kind,rootDir,fileCount,pendingProposals,readOnly,unavailableDir,pluginDir})=>{
+          {memoryStatuses.map(({kind,rootDir,fileCount,pendingProposals,readOnly,unavailableDir,problem,pluginDir})=>{
             const selected = kind===active, name = nameOf(kind)
             const Icon = kind==='memory-forest' ? Trees : isPlugin(kind) ? Plug : BookOpen
             return <article key={kind} className="card space-y-4 memory-system-card" data-active-memory={selected||undefined}>
@@ -68,7 +68,8 @@ export function MemoryManagement({data,refresh}:ViewProps) {
                 {selected ? <span className="ml-auto"><StatusPill tone="success">{t('Active')}</StatusPill></span> :
                   <button className="btn ml-auto py-1" disabled={!!busy} onClick={()=>void act(kind,async()=>{await api.switchMemory(kind)})}>{t('Switch')}</button>}
               </div>
-              {!unavailableDir && <p>{t('Pages: {pages} · Pending: {pending}',{pages:fileCount,pending:pendingProposals})}</p>}
+              {!unavailableDir&&!problem && <p>{t('Pages: {pages} · Pending: {pending}',{pages:fileCount,pending:pendingProposals})}</p>}
+              {(problem||unavailableDir)&&<p role="alert">{t('{name} is out of reach.',{name})} {problem??t('Its folder {folder} cannot be opened.',{folder:unavailableDir!})}</p>}
               <p className="muted font-mono break-all">{isPlugin(kind) ? pluginDir : unavailableDir??rootDir}</p>
               {isPlugin(kind) ? removing===kind ? <div role="group" aria-label={t('Remove {item}',{item:name})} className="space-y-2">
                 <p>{t('Solum forgets this plugin. Its pages stay where they are, and you can add it again.')}</p>

@@ -29,7 +29,11 @@ export function MemoryTimeline({memory,days,refresh,openPage}:{memory:MemoryAdap
   const [open,setOpen] = useState(false)
   const [asked,setAsked] = useState(0)
   /** Everybody while it is undefined. '' is what nobody is known to have written. */
-  const [author,setAuthor] = useState<string>()
+  const connection=JSON.stringify([kind,instance])
+  const [authorChoice,setAuthorChoice]=useState<{connection:string;author?:string}>()
+  const author=authorChoice?.connection===connection?authorChoice.author:undefined
+  const setAuthor=(author?:string)=>setAuthorChoice({connection,author})
+  useEffect(()=>setAuthorChoice(undefined),[connection])
   const today = useToday()
   const scope = JSON.stringify([kind,instance,currentRevision,days,today,asked,author])
   /** Belongs to one scope. Under another one, nothing of it is shown. */
@@ -53,7 +57,7 @@ export function MemoryTimeline({memory,days,refresh,openPage}:{memory:MemoryAdap
   const {found,error} = answer?.scope===scope ? answer : {}
   const count = part.scope===scope ? part.count : PART
   /** Those of the last answer stay while the next one is on its way. */
-  const authors = [...new Set([...answer?.found?.instance===instance ? answer.found.authors : [],...author===undefined ? [] : [author]])].sort()
+  const authors = [...new Set([...answer?.found?.instance===instance&&answer.found.system===kind ? answer.found.authors : [],...author===undefined ? [] : [author]])].sort()
   const entries = found?.entries.slice(0,count) ?? []
   return <Disclosure title={t('Timeline of the last {days} days',{days})} onOpen={setOpen}>
     {open && <div className="space-y-4">
@@ -74,7 +78,7 @@ export function MemoryTimeline({memory,days,refresh,openPage}:{memory:MemoryAdap
       </section>)}
       {found && found.entries.length>count ? <button className="btn" onClick={()=>setPart({scope,count:count+PART})}>{t('Show more')}</button>
         : found?.truncated && <p className="muted">{t(found.incomplete?'Only {count} are shown. There are more in these days.':'These are the newest {count}. There are older ones in these days.',{count:found.entries.length})}</p>}
-      <p className="muted">{t('How many days it goes back is in Settings, Memory.')} {t('Agents give their names themselves, and an Agent Memory Forest has them in its pages. Nobody checks that.')}</p>
+      <p className="muted">{t('How many days it goes back is in Settings, Memory.')} {t(kind==='memory-forest'?'Agents give their names themselves, and an Agent Memory Forest has them in its pages. Nobody checks that.':'Authors are reported by this memory. Attribution may be unknown or self-reported.')}</p>
     </div>}
   </Disclosure>
 }

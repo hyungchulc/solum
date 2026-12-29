@@ -50,7 +50,7 @@ export function MemoryView({data,refresh,page,openSearch,openSettings}:ViewProps
       {error && <p role="alert">{error}</p>}
       {message && <p className="text-accent" role="status">{t(message.key,message.params)}</p>}
       {reachable && current.instance && <MemoryPages key={JSON.stringify([data.workspaceDir,current.instance])} workspace={data.workspaceDir} memory={current} requested={requested?.instance===current.instance?requested.page:undefined} refresh={refresh}/>}
-      {reachable && current.instance && <MemoryTimeline key={current.instance} memory={current} refresh={refresh} days={data.settings.memory.timelineWindowDays} openPage={path=>request({path,instance:current.instance})}/>}
+      {reachable && current.instance && <MemoryTimeline memory={current} refresh={refresh} days={data.settings.memory.timelineWindowDays} openPage={path=>request({path,instance:current.instance})}/>}
       <section className="card">
         <h2>{t('Waiting for your approval')} <span className="chip">{pending.length}</span></h2>
         {!pending.length && <EmptyState icon={<Check/>} title={t('All caught up')} description={t('New memory proposals will appear here for your approval.')}/>}

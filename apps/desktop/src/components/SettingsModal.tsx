@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { BarChart3, CalendarClock, CircleHelp, Cpu, Palette, Plug, ShieldCheck, SlidersHorizontal, Trees, Wrench, X } from 'lucide-react'
-import { type Bootstrap, type SettingsPatch, type SettingsSection, type SignInCheck, type SolumSettings } from '../api'
+import { type Bootstrap, type MemorySystemKind, type SettingsPatch, type SettingsSection, type SignInCheck, type SolumSettings } from '../api'
 import { useApi } from '../workspace'
 import { SETTING_RANGES, SETTINGS_SECTIONS, STAGED_SETTINGS, isChoosing, mergeSettings } from '../../../../packages/core/src/settings/settings'
 import { accentColors, accentMetadata, initializeTheme, isCustomAccent } from '../theme'
@@ -46,6 +46,27 @@ export function syncSettingsPresentation(settings: SolumSettings) {
   initializeI18n().syncFromSettings(settings.general)
 }
 
+
+/** Changing the active memory affects the workspace; a native select's arrow
+ * keys must only choose a candidate, never persist the switch by themselves. */
+function ActiveMemoryChoice({value,statuses,disabled,save}:{value:MemorySystemKind;statuses:Bootstrap['memoryStatuses'];disabled:boolean;save:(kind:MemorySystemKind)=>Promise<boolean>}) {
+  const {t}=useI18n()
+  const identity=JSON.stringify(statuses.map(status=>[status.kind,status.instance,status.rootDir,status.pluginDir,status.problem,status.unavailableDir]))
+  const [choice,setChoice]=useState({value,identity,picked:value})
+  const picked=choice.value===value&&choice.identity===identity?choice.picked:value
+  const setPicked=(picked:MemorySystemKind)=>setChoice({value,identity,picked})
+  useEffect(()=>setChoice({value,identity,picked:value}),[value,identity])
+  const options=[...new Set([...statuses.map(status=>status.kind),value])]
+  const selected=statuses.find(status=>status.kind===picked)
+  return <Row label={t('Active memory system')} id="settings-memory-activeSystem">
+    <div className="flex flex-wrap items-center gap-2 min-w-0">
+      <select id="settings-memory-activeSystem" aria-label={t('Active memory system')} value={options.includes(picked)?picked:value} disabled={disabled} onChange={event=>setPicked(event.target.value as MemorySystemKind)}>
+        {options.map(kind=><option key={kind} value={kind}>{statuses.find(status=>status.kind===kind)?.name??memoryNames[kind]}</option>)}
+      </select>
+      <button type="button" className="btn" disabled={disabled||picked===value||!selected} onClick={()=>void save(picked).then(ok=>{if(!ok)setPicked(value)})}>{t('Switch memory system')}</button>
+    </div>
+  </Row>
+}
 function CustomAccent({value,disabled,onChange}:{value:SolumSettings['appearance']['accent'];disabled:boolean;onChange:(value:SolumSettings['appearance']['accent'])=>Promise<boolean>}) {
   const {t}=useI18n()
   const initial=()=>isCustomAccent(value)?value:accentMetadata[value].light
@@ -302,7 +323,7 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
       </>
       case 'memory': return <>
         <Group title={t('Memory')}>
-          {field('memory','activeSystem','Active memory system',[...new Set([...data.memoryStatuses.map(status=>status.kind),settings.memory.activeSystem])].map(kind=>({value:kind,label:data.memoryStatuses.find(status=>status.kind===kind)?.name??memoryNames[kind]})))}
+          <ActiveMemoryChoice value={settings.memory.activeSystem} statuses={data.memoryStatuses} disabled={busy} save={kind=>change('memory','activeSystem',kind)}/>
           {field('memory','autoIndexCaptures','Auto-index captures',undefined,'Off keeps imported captures as records only.')}
           {field('memory','timelineWindowDays','Timeline window (days)',undefined,'How far the timeline in Memory goes back.')}
         </Group>
