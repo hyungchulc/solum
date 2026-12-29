@@ -130,6 +130,18 @@ describe("views", () => {
     expect([property("cost"), property("cost", "12"), property("area", "seoul"), property("empty"), property("toString"), property("cost", "1")]).toEqual(["ab", "a", "a", "", "", ""]);
   });
 
+  it("shows what goes on today, also when it has begun or is over", () => {
+    const at = (day: number, hour: number) => new Date(2030, 0, day, hour).toISOString();
+    add("a", { type: "event", startAt: at(10, 11), endAt: at(10, 13) });
+    add("b", { type: "event", startAt: at(10, 9), endAt: at(10, 10) });
+    add("c", { type: "event", startAt: "2030-01-08", endAt: "2030-01-12" });
+    add("d", { type: "event", startAt: at(9, 9), endAt: at(9, 10) });
+    add("e", { dueAt: at(10, 9) });
+    add("f", { dueAt: at(10, 9), status: "done" });
+    const sorted = (due: RecordViewSpec["due"]) => show({ due }).sort().join("");
+    expect([sorted("today"), sorted("week"), sorted("overdue")]).toEqual(["abcf", "abcf", "e"]);
+  });
+
   it("sorts, with what has no value last in both directions", () => {
     add("a", { properties: { n: -5 }, priority: "high", dueAt: "2030-02-01" });
     add("b", { properties: { n: 3 }, priority: "low", dueAt: "2030-01-31T23:00:00.000Z" });
