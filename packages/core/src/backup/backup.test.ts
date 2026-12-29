@@ -5,6 +5,7 @@ import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { FOREST_AGENT_KEY } from "../memory/forestAgent.js";
 import { McpServers } from "../adapters/mcpServers.js";
+import { Calendars } from "../calendar/calendars.js";
 import { PermissionStore } from "../security/permissions.js";
 import { OneDb } from "../db/oneDb.js";
 import { RecordTrash } from "../db/recordTrash.js";
@@ -512,6 +513,9 @@ describe("a restore", () => {
 
   it("keeps off what the user has switched off here since, and lets no tool go on without a question", async () => {
     void new McpServers(db);
+    const calendars = () => new Calendars(db, () => ({ excludeApps: [], excludeNotifications: { apps: [], keywords: [] } })).list();
+    void calendars();
+    db.sqlite.exec("INSERT INTO calendar_accounts VALUES ('c', 'ics', 'Team', 'calendar.example', NULL, 'file', 1, '', NULL, 0, '2026-01-01', NULL)");
     const tools = [{ name: "send", mode: "free", warned: true }, { name: "find", mode: "free" }, { name: "read", mode: "ask" }, { name: "x", mode: "off" }];
     db.sqlite.prepare("INSERT INTO mcp_servers (id, name, secrets, enabled, tools, last_check) VALUES ('m', 'Mail', '[]', 1, ?, '{\"ok\":true}')").run(JSON.stringify(tools));
     updateSettings(db, { models: { defaultProvider: "claude", routingMode: "auto" }, connections: { repriseCaptureEnabled: true } });
@@ -524,6 +528,7 @@ describe("a restore", () => {
     expect([models.routingMode, models.defaultProvider, connections.mcpServerEnabled, connections.mcpHttpEnabled, connections.repriseCaptureEnabled, privacy.gateStrictness]).toEqual(["manual", "claude", false, true, false, "strict"]);
     expect(new McpServers(db).get("m")).toMatchObject({ enabled: false, tools: [{ name: "send", mode: "ask" }, { name: "find", mode: "ask" }, { mode: "ask" }, { mode: "off" }] });
     expect(new McpServers(db).get("m")!.tools[0]).not.toHaveProperty("warned");
+    expect(calendars()).toMatchObject([{ name: "Team", enabled: false }]);
   });
 
   it("brings back no rule that allows something, and keeps every refusal, of the backup and of now", async () => {

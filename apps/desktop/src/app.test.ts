@@ -386,6 +386,7 @@ beforeEach(() => {
   let savedSettings = structuredClone(DEFAULT_SOLUM_SETTINGS)
   vi.spyOn(api, 'updateSettings').mockImplementation(async patch => { savedSettings=mergeSettings(savedSettings,patch); return {settings:savedSettings} })
   vi.spyOn(api, 'repriseImport').mockResolvedValue(null)
+  vi.spyOn(api, 'calendars').mockResolvedValue({accounts:[]})
   vi.spyOn(api, 'mcpServers').mockResolvedValue({servers:[],grants:{chat:'c',meeting:'m'}})
   vi.spyOn(api, 'extensions').mockResolvedValue({ state: { clis: [], items: [], found: [], choices: { sync: true, out: [] } } })
   vi.spyOn(api, 'inbox').mockResolvedValue({door:{enabled:false,open:false,agentsOff:false,port:47823,url:'',refused:0},agents:[]})

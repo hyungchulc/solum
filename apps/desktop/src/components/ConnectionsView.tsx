@@ -7,6 +7,7 @@ import { useI18n } from '../i18n'
 import { errorText, said } from '../i18n/said'
 import { NOTE_TEXTS } from '../../../../packages/core/src/texts'
 import { AgentInbox } from './AgentInbox'
+import { CalendarAccounts } from './CalendarAccounts'
 import { ChannelCard } from './ChannelCard'
 import { ExtensionsSection } from './Extensions'
 import { McpAnswer, McpServersSection } from './McpServers'
@@ -102,6 +103,7 @@ export function ConnectionsView({data,refresh}:ViewProps) {
           {channels.map(channel=><ChannelCard key={channel.id} channel={channel} data={data} refresh={refresh}/>)}
         </div>
       </section>
+      <CalendarAccounts/>
       <RegisteredMemoryCatalog memoryStatuses={data.memoryStatuses} activeMemorySystem={data.activeMemorySystem}/>
       <ExtensionsSection chatChanged={()=>setChat(now=>now+1)}/>
       <McpServersSection key={chat}/>

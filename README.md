@@ -42,6 +42,7 @@ These screenshots are from the current build on `main` (7e4890d, 2026-12-29), ta
 - **One local store.** Tasks, events, notes, projects, captures, meetings and dashboards live in one SQLite (WAL) database through Node's built-in `node:sqlite`.
 - **Five views.** Table, Board, Gallery, Calendar and Dashboard. Saved views keep filters, sorting and grouping, and can be pinned to the sidebar. Records can link to each other and carry their own properties.
 - **Notes.** A block menu (type `/`), checklists you can tick, and properties.
+- **Your other calendars, read only.** Under **Connections → Calendars**, add a calendar by its `.ics` or `webcal:` address, or an account over CalDAV (iCloud, Fastmail, Nextcloud) with a password for apps, and choose which of its calendars Solum reads. Their events come into One DB and stay up to date, with repeating ones for a window of time. What you change here is not written back yet, and no real server has been tried yet. See [docs/calendar.md](docs/calendar.md).
 - **Trash and history.** Deleted records go to the trash and can be restored. Earlier versions of a record can be viewed and restored.
 - **Import and export.** Import Markdown notes from an Obsidian vault, a Notion "Markdown & CSV" export, any folder of Markdown notes, or a Solum export, with a preview first. Export records and memory pages as Markdown in a zip file or folder. See [docs/notes-import-export.md](docs/notes-import-export.md).
 - **Quick capture.** Save a note or task from anywhere in the app with a shortcut (default `Cmd/Ctrl+Shift+C`). The shortcut works while Solum is in front.
@@ -154,7 +155,7 @@ Other open issues have a first slice on `main`:
 - Handing work to external agent services over MCP ([#18](https://github.com/hyungchulc/solum/issues/18)). Their tools can already be used in the chat, and there is an inbox where Pickle and Muse can take tasks, not tried with a real account yet.
 - A Google Sheet as the inbox for agents, for people who want no public address ([#199](https://github.com/hyungchulc/solum/issues/199))
 - Update checks and automatic updates ([#134](https://github.com/hyungchulc/solum/issues/134))
-- Calendar sync with Apple, Google, CalDAV and ICS calendars ([#143](https://github.com/hyungchulc/solum/issues/143))
+- Writing events back to a calendar, and Apple Calendar and Google Calendar as such ([#143](https://github.com/hyungchulc/solum/issues/143))
 - Reminders sync with Apple Reminders, Google Tasks and Microsoft To Do ([#144](https://github.com/hyungchulc/solum/issues/144))
 - Windows and Linux desktop builds ([#156](https://github.com/hyungchulc/solum/issues/156))
 - Web app ([#157](https://github.com/hyungchulc/solum/issues/157))
