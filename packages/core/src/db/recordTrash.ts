@@ -249,7 +249,7 @@ export class RecordTrash {
       return count;
     });
     // The text of a purged record was in the trash row and its history. secure_delete overwrites the changed pages; the scrub
-    // also clears the old WAL frames, rebuilds the search index and compacts the file. If the database is busy it stays
+    // also clears the old WAL frames, cleans the search index and compacts the file. If the database is busy it stays
     // marked and is tried again later.
     const filesLeft = this.db.removeDeletedFiles({ scrub: false });
     // A busy database or a scrub mark left pending earlier is tried again here, also when this call removed nothing.

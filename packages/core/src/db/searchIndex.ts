@@ -10,7 +10,7 @@ export const VERSION_KEY = "search.indexVersion";
 // word, so SQLite must neither drop accents nor split at marks by itself.
 //
 // FTS5 keeps deleted rows as tombstones inside opaque segments and SQLite's secure_delete does not reach its shadow tables.
-// So a rebuild from the records that remain (resetSearchIndex, run by the scrub) is what actually removes the terms of a
+// So the scrub has FTS5 merge all segments into a new one (cleanSearchIndex), which is what actually removes the terms of a
 // deleted record from the index and its shadow tables.
 export const SEARCH_INDEX_SQL = `
 DROP TRIGGER IF EXISTS search_record_added;

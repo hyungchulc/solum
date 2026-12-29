@@ -741,7 +741,7 @@ export class OneDb {
     return result;
   }
 
-  /** The VACUUM, the WAL checkpoint and the search-index rebuild. Kept apart so a test can place a concurrent mark inside a scrub. */
+  /** The VACUUM, the WAL checkpoint and the cleaning of the search index. Kept apart so a test can place a concurrent mark inside a scrub. */
   private runScrub(): ScrubResult {
     return scrubDatabase(this.sqlite);
   }
