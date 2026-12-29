@@ -158,10 +158,38 @@ refused as before, and nobody is asked.
 - **In the log:** the yes or no of the user with the way in, the name and the kind of change, and each use. Never the content. A
   question that waits or runs out is not in it.
 
+## Per-agent Memory Forest read permission (#524)
+
+A cloud agent (Pickle, Muse, a named MCP client or a local CLI agent) reads Memory Forest pages only after the user said
+yes to that agent. The store and the enforcement helper are `packages/core/src/memory/forestGrants.ts`
+(`ForestReadGrants`); the MCP wiring and the screen come in following slices.
+
+- **Default is closed.** A missing, switched-off (`disable`), revoked (`revoke`) or expired (`expiresAt`) grant allows
+  nothing. `authorize` reads the database on every call — there is no cache — so a revoke refuses the very next read,
+  and `guardedRead` checks again after a read that was already waiting and discards its result when the grant ended
+  meanwhile.
+- **Scope** is `all`, a list of `folders` (relative to the Memory Forest) or a list of `tags`. A folder covers itself and
+  everything under it, never a sibling with the same text prefix. Paths and tags are compared in NFC and without case,
+  so Korean names written in NFD match the same name in NFC, and on macOS/Windows a different case cannot leave the
+  scope. Every path is checked before a grant is considered: no traversal (`.` / `..`, also percent-encoded), no
+  absolute path, backslash, wildcard, colon, trailing dot/space or `.solum-meta`, and only `.md` pages. An invalid path
+  or an empty/unknown tag list is refused, never widened.
+- **Mode** is `read-only` (default) or `propose`. `propose` also lets the agent propose a page change; it is never a
+  commit, and a read grant never turns into a write one.
+- **One-time prompt.** The agent asks first: `requestPrompt` records `asked` for that agent and returns `show: true`
+  once; a second call does not prompt again. `declinePrompt` records `declined`, keeps memory closed (revoking a grant
+  if one was there) and the agent is not prompted again. `reopenPrompt` lets the user reconsider, and an explicit
+  `grant` replaces the earlier scope and clears the prompt. An agent whose grant expired may be asked again; one that
+  the user switched off or revoked is not.
+- **Stays on this device.** `forest_read_grants` and `forest_read_prompts` are in neither the export nor sync
+  (`LEFT_TABLES`, `NOT_SYNCED`). A restore clears both (`clearRestoredForestGrants`), so the agent asks again. No page
+  content is written to these tables or to a refusal reason.
+
 ## After a restore
 
 A yes counts only where it was given. `restorePermissions` removes every `once` and `always` rule of the backup and writes that
-down. Refusals of the backup stay, and those of this workspace are added. The log is that of the backup. For the switches, see
+down. Refusals of the backup stay, and those of this workspace are added. `clearRestoredForestGrants` clears the per-agent
+Memory Forest grants and prompts, so the agent asks again. The log is that of the backup. For the switches, see
 [backups](backups.md).
 
 ## What this does not do
