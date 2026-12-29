@@ -396,6 +396,42 @@ describe("secure delete and scrub", () => {
     expect(db.sqlite.prepare("SELECT COUNT(*) AS n FROM search_index").get()).toEqual({ n: 0 });
   });
 
+  it("returns deferred busy instead of throwing when the final clear meets another writer after the scrub finished", () => {
+    const marker = "SYNTHETIC_FINAL_CAS_b7c2";
+    add("one", marker);
+    db.transaction(() => {
+      db.sqlite.prepare("DELETE FROM records WHERE id = ?").run("one");
+      db.markScrubNeeded();
+    });
+    db.sqlite.exec("PRAGMA busy_timeout = 50");
+    const other = new DatabaseSync(join(dir, "solum.db"));
+    other.exec("PRAGMA busy_timeout = 50");
+    const seam = db as unknown as { runScrub: () => ScrubResult };
+    const originalRun = seam.runScrub.bind(db);
+    let tookLock = false;
+    const spy = vi.spyOn(seam, "runScrub").mockImplementation(() => {
+      const result = originalRun();
+      // The scrub and checkpoint finished; before the pending flag is cleared, a real connection takes the write lock.
+      other.exec("BEGIN IMMEDIATE");
+      tookLock = true;
+      return result;
+    });
+    const result = db.flushScrub();
+    spy.mockRestore();
+    expect(tookLock).toBe(true);
+    expect(result).toEqual({ scrubbed: false, deferred: "busy" });
+    expect(pendingRow()).toEqual({ generation: 1 });
+    expect(db.hasPendingScrub).toBe(true);
+    other.exec("ROLLBACK");
+    other.close();
+
+    // The retry scrubs and clears the mark that stayed pending.
+    expect(db.flushScrub()).toMatchObject({ scrubbed: true });
+    expect(pendingRow()).toBeUndefined();
+    expect(db.hasPendingScrub).toBe(false);
+    expect(inRawBytes(marker)).toBe(false);
+  });
+
   it("retries a pending scrub when a later cleanup finds nothing new to delete", async () => {
     const marker = "SYNTHETIC_ZERO_CAPTURE_a5e0";
     const now = new Date("2030-02-01T00:00:00.000Z");

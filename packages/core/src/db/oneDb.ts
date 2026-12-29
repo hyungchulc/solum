@@ -17,7 +17,7 @@ import { LINKS_SCHEMA } from "./recordLinks.js";
 import { RECORDINGS_SCHEMA } from "../meetings/recordings.js";
 import { NEWEST_CAPTURES, TIMELINE_SCHEMA } from "../timeline/captureWindow.js";
 import { noteBookmark, noteEdit, TRASH_SCHEMA } from "./recordTrash.js";
-import { scrubDatabase, type ScrubResult } from "./scrub.js";
+import { isBusyError, scrubDatabase, type ScrubResult } from "./scrub.js";
 
 // One row, marked in the same transaction as a permanent delete. The generation grows with every mark and the row is
 // kept after a scrub with `pending = 0`, so a generation number is never reused: an older scrub that finishes late cannot
@@ -496,7 +496,15 @@ export class OneDb {
     if (generation === null) return { scrubbed: true };
     const result = this.runScrub();
     if (!result.scrubbed) return result;
-    const cleared = Number(this.sqlite.prepare("UPDATE scrub_state SET pending = 0 WHERE id = 1 AND generation = ? AND pending = 1").run(generation).changes);
+    let cleared: number;
+    try {
+      cleared = Number(this.sqlite.prepare("UPDATE scrub_state SET pending = 0 WHERE id = 1 AND generation = ? AND pending = 1").run(generation).changes);
+    } catch (error) {
+      // Another connection took the write lock between the finished scrub and this clear. The scrub is done, the mark
+      // stays pending and is retried later; this is a deferral, not an error for the caller after its delete committed.
+      if (isBusyError(error)) return { scrubbed: false, deferred: "busy" };
+      throw error;
+    }
     if (cleared === 0) return { ...result, deferred: "newer" };
     return result;
   }
