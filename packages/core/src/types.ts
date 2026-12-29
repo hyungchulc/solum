@@ -156,6 +156,11 @@ export interface MemorySearchHit {
   /** What each part of the search says, from 0 to 1. Only parts that were used are here. */
   scores?: MemoryHitScores;
   system: MemorySystemKind;
+  /**
+   * Who wrote it: agents by the name that they gave, or `THE_USER`. `NOBODY` stands for lines that nobody is known to have written.
+   * Missing when the memory cannot tell.
+   */
+  authors?: string[];
 }
 
 export interface MemoryHitScores {
@@ -174,6 +179,11 @@ export interface MemoryTimelineEntry {
   title: string;
   layer: MemoryLayer;
   excerpt: string;
+  /**
+   * Who wrote it: agents by the name that they gave, or `THE_USER`. `NOBODY` stands for lines that nobody is known to have written.
+   * Missing when the memory cannot tell.
+   */
+  authors?: string[];
 }
 
 export interface MemoryProposal {
@@ -185,6 +195,9 @@ export interface MemoryProposal {
   mode: "append" | "replace";
   baseRevision: string;
   authorModel: string;
+  /** What the agent calls itself, and its session. */
+  agent?: string;
+  session?: string;
   provenance: ProvenanceTag;
   evidenceRefs: string[];
   status: "pending" | "committed" | "rejected";
@@ -236,6 +249,8 @@ export interface MemoryAdapter {
   read(relPath: string, lineStart?: number, lineEnd?: number): Promise<{ path: string; content: string; totalLines: number; revision: string }>;
   /** Oldest first, and `limit` keeps the oldest. With `newest` it is the other way round. A call with an aborted `signal` ends early. */
   timeline(options?: { since?: string; until?: string; subject?: string; limit?: number; newest?: boolean; signal?: AbortSignal;
+    /** Only entries by this one. The authors in `onAuthors` are those of all entries that were looked at, before this. */
+    author?: string; onAuthors?: (authors: string[]) => void;
     /** Called when entries between the days asked for can be missing for another reason than `limit`. */
     onIncomplete?: () => void }): Promise<MemoryTimelineEntry[]>;
   proposeWrite(input: {
@@ -245,6 +260,8 @@ export interface MemoryAdapter {
     mode?: "append" | "replace";
     baseRevision: string;
     authorModel: string;
+    agent?: string;
+    session?: string;
     provenance: ProvenanceTag;
     evidenceRefs: string[];
     /**

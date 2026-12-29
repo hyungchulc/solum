@@ -1,94 +1,730 @@
-//! Native-only lifetime boundary for an already-vetted direct daemon child.
-//! This state is inert until a future authenticated launcher hands it a child.
-use solum_managed_launch::{OwnedChild, ShutdownError, ShutdownOutcome};
-use std::{sync::Mutex, time::Duration};
+//! Single native-only owner for the bundled daemon, its derived secret and requests.
+use crate::managed_transport::{self as transport, ApiRequest, Connection};
+use futures_util::future::{AbortHandle, AbortRegistration, Abortable};
+use serde::{Deserialize, Serialize};
+use solum_managed_launch::{
+    start_owned_authenticated_cancellable, ManagedHttpToken, OwnedChild, ShutdownError,
+    ShutdownOutcome,
+};
+use std::os::unix::fs::PermissionsExt;
+use std::{
+    collections::{HashMap, VecDeque},
+    fs,
+    net::TcpListener,
+    path::{Path, PathBuf},
+    process::Command,
+    sync::{
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+        Arc, Condvar, Mutex,
+    },
+    time::{Duration, Instant},
+};
+use tauri::{Manager, WebviewWindow};
 
 const EXIT_GRACE: Duration = Duration::from_secs(3);
+const STARTUP_TIMEOUT: Duration = Duration::from_secs(15);
+const MAX_REQUESTS: usize = 16;
+const MAX_CANCELLED: usize = 64;
+const MAX_MEDIA: usize = 4;
 
-#[derive(Default)]
+#[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+enum Reason {
+    NotBundled,
+    StartupFailed,
+    Exited,
+    Unsupported,
+}
+#[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+enum Status {
+    Starting,
+    Ready,
+    Unavailable,
+}
+#[derive(Serialize)]
+pub struct StatusReply {
+    state: Status,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reason: Option<Reason>,
+}
 struct Slot {
     closed: bool,
+    working: bool,
+    status: Status,
+    reason: Option<Reason>,
     child: Option<OwnedChild>,
+    connection: Option<Connection>,
+}
+impl Default for Slot {
+    fn default() -> Self {
+        Self {
+            closed: false,
+            working: false,
+            status: Status::Unavailable,
+            reason: Some(Reason::NotBundled),
+            child: None,
+            connection: None,
+        }
+    }
+}
+#[derive(Clone, Hash, PartialEq, Eq)]
+struct RequestKey {
+    window: String,
+    id: String,
+}
+#[derive(Default)]
+struct Active {
+    closed: bool,
+    live: HashMap<RequestKey, AbortHandle>,
+    early: VecDeque<(RequestKey, Instant)>,
+}
+#[derive(Default)]
+struct Requests {
+    active: Mutex<Active>,
+    media: AtomicUsize,
+}
+struct Lease {
+    owner: Arc<Requests>,
+    key: RequestKey,
+}
+impl Drop for Lease {
+    fn drop(&mut self) {
+        self.owner
+            .active
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .live
+            .remove(&self.key);
+    }
+}
+struct MediaLease(Arc<Requests>);
+impl Drop for MediaLease {
+    fn drop(&mut self) {
+        self.0.media.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+impl Requests {
+    fn begin(
+        self: &Arc<Self>,
+        key: RequestKey,
+    ) -> Result<(Lease, AbortRegistration), &'static str> {
+        let mut active = self.active.lock().unwrap_or_else(|e| e.into_inner());
+        active
+            .early
+            .retain(|(_, at)| at.elapsed() < Duration::from_secs(60));
+        if active.closed || active.early.iter().any(|(old, _)| old == &key) {
+            return Err("The native request was stopped.");
+        }
+        if active.live.len() >= MAX_REQUESTS || active.live.contains_key(&key) {
+            return Err("Too many native requests.");
+        }
+        let (handle, reg) = AbortHandle::new_pair();
+        active.live.insert(key.clone(), handle);
+        Ok((
+            Lease {
+                owner: self.clone(),
+                key,
+            },
+            reg,
+        ))
+    }
+    fn cancel(&self, key: RequestKey) {
+        let mut active = self.active.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(handle) = active.live.get(&key) {
+            handle.abort();
+            return;
+        }
+        if active.closed {
+            return;
+        }
+        active
+            .early
+            .retain(|(old, at)| old != &key && at.elapsed() < Duration::from_secs(60));
+        if active.early.len() >= MAX_CANCELLED {
+            active.early.pop_front();
+        }
+        active.early.push_back((key, Instant::now()));
+    }
+    fn close(&self) {
+        let mut active = self.active.lock().unwrap_or_else(|e| e.into_inner());
+        active.closed = true;
+        for handle in active.live.values() {
+            handle.abort();
+        }
+        active.early.clear();
+    }
+    fn media(self: &Arc<Self>) -> Result<MediaLease, &'static str> {
+        if self.active.lock().unwrap_or_else(|e| e.into_inner()).closed {
+            return Err("The native connection is closed.");
+        }
+        self.media
+            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| {
+                (n < MAX_MEDIA).then_some(n + 1)
+            })
+            .map_err(|_| "Too many media requests.")?;
+        Ok(MediaLease(self.clone()))
+    }
 }
 
 #[derive(Default)]
-pub(crate) struct ManagedDaemonHost(Mutex<Slot>);
-
-// Reserved for the future trusted native launcher, not a webview command.
-#[allow(dead_code)]
-#[derive(Debug, PartialEq, Eq)]
-pub(crate) enum AdmitError {
-    Closed,
-    Occupied,
+pub(crate) struct ManagedDaemonHost {
+    slot: Mutex<Slot>,
+    finished: Condvar,
+    cancelled: AtomicBool,
+    requests: Arc<Requests>,
 }
 
 impl ManagedDaemonHost {
-    /// Retain only a direct child created by the already-vetted native launcher.
-    /// A startup receipt alone is not HTTP authentication; the caller must
-    /// establish the command/resource/endpoint trust before handing it here.
-    /// A refused incoming child drops its own handle, not the retained child.
-    #[allow(dead_code)]
-    pub(crate) fn admit(&self, child: OwnedChild) -> Result<(), AdmitError> {
-        let mut slot = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        if slot.closed {
-            return Err(AdmitError::Closed);
+    fn beginning(&self) -> bool {
+        let mut slot = self.slot.lock().unwrap_or_else(|e| e.into_inner());
+        if slot.closed || slot.working || slot.child.is_some() {
+            return false;
         }
-        if slot.child.is_some() {
-            return Err(AdmitError::Occupied);
+        slot.working = true;
+        slot.status = Status::Starting;
+        slot.reason = None;
+        true
+    }
+    fn admit(&self, child: OwnedChild, connection: Connection) -> bool {
+        let mut slot = self.slot.lock().unwrap_or_else(|e| e.into_inner());
+        if slot.closed || slot.child.is_some() {
+            return false;
         }
         slot.child = Some(child);
-        Ok(())
+        slot.connection = Some(connection);
+        slot.status = Status::Ready;
+        slot.reason = None;
+        true
     }
-
-    /// Capability of the child this host already admitted. Absent while the host is inert.
-    pub(crate) fn http_token(&self) -> Option<[u8; 64]> {
-        let slot = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        slot.child.as_ref().map(|child| *child.http_token())
+    fn finished(&self, reason: Option<Reason>) {
+        let mut slot = self.slot.lock().unwrap_or_else(|e| e.into_inner());
+        slot.working = false;
+        if let Some(reason) = reason {
+            slot.status = Status::Unavailable;
+            slot.reason = Some(reason);
+        }
+        self.finished.notify_all();
     }
-
-    /// Final app exit, not a cancellable window-close or exit request. Admission
-    /// stays closed even if graceful shutdown fails. Taking ownership before
-    /// waiting keeps the lock free and makes repeated calls harmless.
+    fn connection(&self) -> Result<Connection, &'static str> {
+        let mut slot = self.slot.lock().unwrap_or_else(|e| e.into_inner());
+        if slot.closed || slot.status != Status::Ready {
+            return Err("The verified local daemon is unavailable.");
+        }
+        let live = slot
+            .child
+            .as_mut()
+            .is_some_and(|child| matches!(child.try_wait(), Ok(None)));
+        if !live {
+            slot.status = Status::Unavailable;
+            slot.reason = Some(Reason::Exited);
+            slot.connection = None;
+            let child = slot.child.take();
+            drop(slot);
+            drop(child);
+            return Err("The verified local daemon exited.");
+        }
+        slot.connection
+            .clone()
+            .ok_or("The verified local daemon is unavailable.")
+    }
+    /// Fixed native tray routes, using the same verified owned connection as IPC.
+    pub(crate) fn tray_request(&self, endpoint: transport::TrayRequest) -> Option<String> {
+        let connection = self.connection().ok()?;
+        let reply =
+            tauri::async_runtime::block_on(transport::tray_request(connection, endpoint)).ok()?;
+        if reply.status != 200 {
+            return None;
+        }
+        String::from_utf8(reply.body).ok()
+    }
+    fn status(&self) -> StatusReply {
+        let _ = self.connection();
+        let slot = self.slot.lock().unwrap_or_else(|e| e.into_inner());
+        StatusReply {
+            state: slot.status,
+            reason: slot.reason,
+        }
+    }
+    /// Final exit closes admission, cancels in-flight native HTTP and ends only
+    /// this child. A cancellable startup worker must finish dropping its child.
     pub(crate) fn close(&self) -> Option<Result<ShutdownOutcome, ShutdownError>> {
+        self.cancelled.store(true, Ordering::Release);
+        self.requests.close();
         let child = {
-            let mut slot = self.0.lock().unwrap_or_else(|e| e.into_inner());
+            let mut slot = self.slot.lock().unwrap_or_else(|e| e.into_inner());
             slot.closed = true;
+            slot.status = Status::Unavailable;
+            slot.reason = Some(Reason::Exited);
+            slot.connection = None;
+            let (mut slot, _) = self
+                .finished
+                .wait_timeout_while(
+                    slot,
+                    STARTUP_TIMEOUT + transport::STARTUP_HEALTH_TIMEOUT + EXIT_GRACE,
+                    |slot| slot.working,
+                )
+                .unwrap_or_else(|e| e.into_inner());
             slot.child.take()
         };
         child.map(|mut child| child.shutdown_gracefully(EXIT_GRACE))
-        // OwnedChild drops here, including on error, and attempts force cleanup.
     }
+}
+
+/// Only the fixed staged resources relative to the app's canonical resource
+/// directory. No alternate runtime/entry or workspace environmental override.
+fn resource_file(root: &Path, parts: &[&str]) -> Option<PathBuf> {
+    let root = root.canonicalize().ok()?;
+    let mut path = root.clone();
+    for (i, part) in parts.iter().enumerate() {
+        path.push(part);
+        let meta = fs::symlink_metadata(&path).ok()?;
+        if meta.file_type().is_symlink() {
+            return None;
+        }
+        if i + 1 == parts.len() {
+            if !meta.is_file() {
+                return None;
+            }
+        } else if !meta.is_dir() {
+            return None;
+        }
+    }
+    if path.canonicalize().ok()? != path || !path.starts_with(root) {
+        return None;
+    }
+    Some(path)
+}
+fn bundled_paths(root: &Path) -> Option<(PathBuf, PathBuf)> {
+    let node = resource_file(root, &["runtime", "bin", "node"])?;
+    if fs::metadata(&node).ok()?.permissions().mode() & 0o111 == 0 {
+        return None;
+    }
+    let entry = resource_file(root, &["daemon", "daemon", "dist", "server.js"])?;
+    Some((node, entry))
+}
+fn workspace(home: &Path) -> Option<PathBuf> {
+    let home = home.canonicalize().ok()?;
+    if !home.is_absolute() || !home.is_dir() {
+        return None;
+    }
+    let path = home.join(".solum");
+    match fs::symlink_metadata(&path) {
+        Ok(meta) if !meta.file_type().is_symlink() && meta.is_dir() => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        _ => return None,
+    }
+    Some(path)
+}
+// Finder launches do not inherit an interactive shell PATH. Use known install
+// locations without executing login startup scripts or accepting inherited PATH.
+fn managed_cli_path(home: &Path) -> Option<std::ffi::OsString> {
+    let mut path = vec![
+        PathBuf::from("/opt/homebrew/bin"),
+        PathBuf::from("/usr/local/bin"),
+        PathBuf::from("/usr/bin"),
+        PathBuf::from("/bin"),
+        PathBuf::from("/usr/sbin"),
+        PathBuf::from("/sbin"),
+    ];
+    path.push(home.join(".local/bin"));
+    path.push(home.join(".grok/bin"));
+    path.push(home.join(".cargo/bin"));
+    std::env::join_paths(path).ok()
+}
+
+fn valid_username(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 255
+        && name
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-' | b'.'))
+}
+
+/// Resolve the process's effective OS account, not inherited USER/LOGNAME.
+/// Only the non-secret account name is copied; do not inspect any auth files.
+fn effective_username() -> Option<String> {
+    let mut record = std::mem::MaybeUninit::<libc::passwd>::uninit();
+    let mut result = std::ptr::null_mut();
+    let mut buffer = [0u8; 16 * 1024];
+    // POSIX getpwuid_r writes the record and its strings into caller-owned storage.
+    let code = unsafe {
+        libc::getpwuid_r(
+            libc::geteuid(),
+            record.as_mut_ptr(),
+            buffer.as_mut_ptr().cast(),
+            buffer.len(),
+            &mut result,
+        )
+    };
+    if code != 0 || result != record.as_mut_ptr() {
+        return None;
+    }
+    let address = unsafe { record.assume_init() }.pw_name as usize;
+    let offset = address.checked_sub(buffer.as_ptr() as usize)?;
+    let tail = buffer.get(offset..)?;
+    let end = tail.iter().position(|byte| *byte == 0)?;
+    let name = std::str::from_utf8(&tail[..end]).ok()?;
+    valid_username(name).then(|| name.to_owned())
+}
+
+fn configure_daemon_env(
+    command: &mut Command,
+    home: &Path,
+    work: &Path,
+    port: u16,
+    username: Option<&str>,
+) -> Option<()> {
+    command
+        .env_clear()
+        .env("HOME", home)
+        .env("PATH", managed_cli_path(home)?)
+        .env("SOLUM_PORT", port.to_string())
+        .env("SOLUM_WORKSPACE_DIR", work)
+        .env("SOLUM_HOST", "127.0.0.1");
+    if let Some(name) = username.filter(|name| valid_username(name)) {
+        command.env("USER", name).env("LOGNAME", name);
+    }
+    Some(())
+}
+
+fn launch(
+    root: &Path,
+    home: &Path,
+    cancelled: &AtomicBool,
+) -> Result<(OwnedChild, u16, ManagedHttpToken), Reason> {
+    let (node, entry) = bundled_paths(root).ok_or(Reason::NotBundled)?;
+    let work = workspace(home).ok_or(Reason::StartupFailed)?;
+    // An ephemeral allocation is not a reservation after drop. A racing
+    // listener makes child bind/receipt fail; never adopt it. Each later
+    // connection also requires proof before sending credential/data.
+    let lease = TcpListener::bind(("127.0.0.1", 0)).map_err(|_| Reason::StartupFailed)?;
+    let port = lease
+        .local_addr()
+        .map_err(|_| Reason::StartupFailed)?
+        .port();
+    drop(lease);
+    if cancelled.load(Ordering::Acquire) {
+        return Err(Reason::StartupFailed);
+    }
+    let mut command = Command::new(node);
+    command.arg(&entry).current_dir(root);
+    let username = effective_username();
+    configure_daemon_env(&mut command, home, &work, port, username.as_deref())
+        .ok_or(Reason::StartupFailed)?;
+    let (child, token) =
+        start_owned_authenticated_cancellable(&mut command, port, STARTUP_TIMEOUT, cancelled)
+            .map_err(|_| Reason::StartupFailed)?;
+    Ok((child, port, token))
+}
+
+pub fn start_for_app(app: &tauri::App) {
+    if tauri::is_dev() {
+        return;
+    }
+    let host = app.state::<ManagedDaemonHost>();
+    if !host.beginning() {
+        return;
+    }
+    let root = app.path().resource_dir().ok();
+    let home = app.path().home_dir().ok();
+    let handle = app.handle().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let host = handle.state::<ManagedDaemonHost>();
+        let result = match (root, home) {
+            (Some(root), Some(home)) => launch(&root, &home, &host.cancelled),
+            _ => Err(Reason::NotBundled),
+        };
+        let reason = match result {
+            Ok((child, port, token)) => {
+                let connection = Connection {
+                    port,
+                    token: Arc::new(token),
+                };
+                if !host.cancelled.load(Ordering::Acquire)
+                    && tauri::async_runtime::block_on(transport::startup_health(connection.clone()))
+                        .is_ok()
+                    && !host.cancelled.load(Ordering::Acquire)
+                    && host.admit(child, connection)
+                {
+                    None
+                } else {
+                    Some(Reason::StartupFailed)
+                }
+            }
+            Err(reason) => Some(reason),
+        };
+        host.finished(reason);
+    });
+}
+
+fn trusted_window(window: &WebviewWindow) -> bool {
+    if !matches!(window.label(), "main" | "quick-capture") || tauri::is_dev() {
+        return false;
+    }
+    window.url().ok().is_some_and(|url| {
+        (url.scheme() == "tauri" && url.host_str() == Some("localhost"))
+            || (matches!(url.scheme(), "http" | "https")
+                && url.host_str() == Some("tauri.localhost")
+                && url.port().is_none())
+    })
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct NativeRequest {
+    request_id: String,
+    method: String,
+    path: String,
+    body: Option<String>,
+    workspace: Option<String>,
+    confirmed: Option<bool>,
+}
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NativeReply {
+    status: u16,
+    content_type: Option<String>,
+    body: String,
+}
+
+#[tauri::command]
+pub fn managed_daemon_status(
+    window: WebviewWindow,
+    host: tauri::State<'_, ManagedDaemonHost>,
+) -> StatusReply {
+    if !trusted_window(&window) {
+        return StatusReply {
+            state: Status::Unavailable,
+            reason: Some(Reason::Unsupported),
+        };
+    }
+    host.status()
+}
+#[tauri::command]
+pub async fn managed_daemon_request(
+    window: WebviewWindow,
+    host: tauri::State<'_, ManagedDaemonHost>,
+    request: NativeRequest,
+) -> Result<NativeReply, String> {
+    if !trusted_window(&window) || !transport::valid_request_id(&request.request_id) {
+        return Err("Invalid native caller or request.".into());
+    }
+    let key = RequestKey {
+        window: window.label().to_owned(),
+        id: request.request_id,
+    };
+    let (_lease, reg) = host.requests.begin(key).map_err(str::to_owned)?;
+    let connection = host.connection().map_err(str::to_owned)?;
+    let input = ApiRequest {
+        method: request.method,
+        path: request.path,
+        body: request.body,
+        workspace: request.workspace,
+        confirmed: request.confirmed.unwrap_or(false),
+    };
+    let reply = Abortable::new(transport::request(connection, input), reg)
+        .await
+        .map_err(|_| "The native request was stopped. Whether it finished is unknown.".to_owned())?
+        .map_err(|e| e.message().to_owned())?;
+    let body =
+        String::from_utf8(reply.body).map_err(|_| "Invalid daemon response text.".to_owned())?;
+    Ok(NativeReply {
+        status: reply.status,
+        content_type: reply.content_type,
+        body,
+    })
+}
+#[tauri::command]
+pub fn managed_daemon_cancel(
+    window: WebviewWindow,
+    host: tauri::State<'_, ManagedDaemonHost>,
+    request_id: String,
+) {
+    if trusted_window(&window) && transport::valid_request_id(&request_id) {
+        host.requests.cancel(RequestKey {
+            window: window.label().to_owned(),
+            id: request_id,
+        })
+    }
+}
+#[derive(Serialize)]
+pub struct MediaReady {
+    url: String,
+}
+#[tauri::command]
+pub async fn managed_daemon_media_ready(
+    window: WebviewWindow,
+    host: tauri::State<'_, ManagedDaemonHost>,
+    attachment: String,
+    workspace: String,
+) -> Result<MediaReady, String> {
+    if !trusted_window(&window) {
+        return Err("Invalid native caller.".into());
+    }
+    let _lease = host.requests.media().map_err(str::to_owned)?;
+    let connection = host.connection().map_err(str::to_owned)?;
+    let reply = transport::media(connection, &attachment, &workspace, Some("bytes=0-0"))
+        .await
+        .map_err(|e| e.message().to_owned())?;
+    if reply.status != 206 || !audio_type(reply.content_type.as_deref()) {
+        return Err("The recording is unavailable.".into());
+    }
+    Ok(MediaReady {
+        url: format!(
+            "solum-media://localhost/attachments/{attachment}/audio?workspace={workspace}"
+        ),
+    })
+}
+fn audio_type(value: Option<&str>) -> bool {
+    value.is_some_and(|kind| {
+        matches!(
+            kind,
+            "audio/wav"
+                | "audio/mpeg"
+                | "audio/ogg"
+                | "audio/flac"
+                | "audio/mp4"
+                | "audio/webm"
+                | "audio/aac"
+        )
+    })
+}
+fn parse_media_uri(uri: &tauri::http::Uri) -> Option<(String, String)> {
+    if uri.scheme_str() != Some("solum-media") || uri.authority()?.as_str() != "localhost" {
+        return None;
+    }
+    let path = uri
+        .path()
+        .strip_prefix("/attachments/")?
+        .strip_suffix("/audio")?;
+    if !transport::valid_attachment(path) {
+        return None;
+    }
+    let work = uri.query()?.strip_prefix("workspace=")?;
+    if !transport::valid_workspace(work) {
+        return None;
+    }
+    Some((path.to_owned(), work.to_owned()))
+}
+fn empty_response(status: u16) -> tauri::http::Response<Vec<u8>> {
+    tauri::http::Response::builder()
+        .status(status)
+        .header("Cache-Control", "no-store")
+        .body(Vec::new())
+        .unwrap()
+}
+pub fn media_protocol(
+    ctx: tauri::UriSchemeContext<'_, tauri::Wry>,
+    request: tauri::http::Request<Vec<u8>>,
+    responder: tauri::UriSchemeResponder,
+) {
+    let app = ctx.app_handle().clone();
+    let label = ctx.webview_label().to_owned();
+    if !app
+        .get_webview_window(&label)
+        .is_some_and(|w| trusted_window(&w))
+        || request.method() != tauri::http::Method::GET
+        || !request.body().is_empty()
+    {
+        responder.respond(empty_response(403));
+        return;
+    }
+    let Some((attachment, workspace)) = parse_media_uri(request.uri()) else {
+        responder.respond(empty_response(400));
+        return;
+    };
+    if request.headers().get_all("range").iter().count() > 1
+        || request
+            .headers()
+            .get("range")
+            .is_some_and(|value| value.to_str().is_err())
+    {
+        responder.respond(empty_response(416));
+        return;
+    }
+    let range = request
+        .headers()
+        .get("range")
+        .and_then(|h| h.to_str().ok())
+        .map(str::to_owned);
+    tauri::async_runtime::spawn(async move {
+        let host = app.state::<ManagedDaemonHost>();
+        let Ok(_lease) = host.requests.media() else {
+            responder.respond(empty_response(429));
+            return;
+        };
+        let Ok(connection) = host.connection() else {
+            responder.respond(empty_response(503));
+            return;
+        };
+        match transport::media(connection, &attachment, &workspace, range.as_deref()).await {
+            Ok(reply) if reply.status == 416 => {
+                let mut builder = tauri::http::Response::builder()
+                    .status(416)
+                    .header("Cache-Control", "no-store");
+                if let Some(range) = reply.content_range {
+                    builder = builder.header("Content-Range", range);
+                }
+                responder.respond(
+                    builder
+                        .body(Vec::new())
+                        .unwrap_or_else(|_| empty_response(416)),
+                );
+            }
+            Ok(reply)
+                if matches!(reply.status, 200 | 206)
+                    && audio_type(reply.content_type.as_deref()) =>
+            {
+                let mut builder = tauri::http::Response::builder()
+                    .status(reply.status)
+                    .header("Cache-Control", "no-store")
+                    .header("X-Content-Type-Options", "nosniff")
+                    .header("Content-Type", reply.content_type.unwrap())
+                    .header("Content-Length", reply.body.len().to_string());
+                if let Some(range) = reply.content_range {
+                    builder = builder.header("Content-Range", range);
+                }
+                if let Some(ranges) = reply.accept_ranges {
+                    builder = builder.header("Accept-Ranges", ranges);
+                }
+                responder.respond(
+                    builder
+                        .body(reply.body)
+                        .unwrap_or_else(|_| empty_response(502)),
+                );
+            }
+            Ok(reply) if matches!(reply.status, 403 | 404 | 409 | 415) => {
+                responder.respond(empty_response(reply.status))
+            }
+            _ => responder.respond(empty_response(502)),
+        }
+    });
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use sha2::{Digest, Sha256};
-    use solum_managed_launch::start_owned;
     use std::{
         io::{Read, Write},
-        process::Command,
         thread,
     };
 
-    const PORT: u16 = 43217;
-
     #[test]
-    #[ignore = "spawned only by the host lifecycle tests"]
+    #[ignore = "spawned by native lifecycle tests"]
     fn fake_child() {
         let mut frame = String::new();
         std::io::stdin().read_to_string(&mut frame).unwrap();
         let digest: String = Sha256::digest(frame.trim_end_matches('\n').as_bytes())
             .iter()
-            .map(|byte| format!("{byte:02x}"))
+            .map(|b| format!("{b:02x}"))
             .collect();
-        println!("\nSOLUM_MANAGED_READY {{\"version\":1,\"digest\":\"{digest}\",\"pid\":{},\"port\":{PORT}}}",std::process::id());
+        println!("\nSOLUM_MANAGED_READY {{\"version\":1,\"digest\":\"{digest}\",\"pid\":{},\"port\":43217}}",std::process::id());
         std::io::stdout().flush().unwrap();
-        // No listener, external process, workspace or user data.
         thread::sleep(Duration::from_secs(15));
     }
-
-    fn child() -> OwnedChild {
+    fn child() -> (OwnedChild, ManagedHttpToken) {
         let mut command = Command::new(std::env::current_exe().unwrap());
         command.env_clear().args([
             "--exact",
@@ -96,59 +732,211 @@ mod tests {
             "--ignored",
             "--nocapture",
         ]);
-        start_owned(&mut command, PORT, Duration::from_secs(4)).unwrap()
+        start_owned_authenticated_cancellable(
+            &mut command,
+            43217,
+            Duration::from_secs(4),
+            &AtomicBool::new(false),
+        )
+        .unwrap()
     }
-
     #[test]
-    fn inert_host_closes_without_launching_or_admitting_later() {
-        let host = ManagedDaemonHost::default();
-        assert!(host.close().is_none());
-        assert_eq!(host.admit(child()), Err(AdmitError::Closed));
-        assert!(host.close().is_none());
-    }
-
-    #[test]
-    fn keeps_one_owned_child_and_closes_only_that_slot_once() {
-        let host = ManagedDaemonHost::default();
-        let original = child();
-        let pid = original.id();
-        assert_eq!(host.admit(original), Ok(()));
-        assert_eq!(host.admit(child()), Err(AdmitError::Occupied));
-        {
-            let mut slot = host.0.lock().unwrap();
-            let kept = slot.child.as_mut().unwrap();
-            assert_eq!(kept.id(), pid);
-            assert!(kept.try_wait().unwrap().is_none());
+    fn daemon_env_adds_only_valid_effective_identity() {
+        use std::ffi::{OsStr, OsString};
+        let home = Path::new("/Users/fixture");
+        let work = home.join(".solum");
+        for identity in [Some("fixture-user"), None, Some("bad/name"), Some("a\nb")] {
+            let mut command = Command::new("/nonexistent-fixture");
+            configure_daemon_env(&mut command, home, &work, 12345, identity).unwrap();
+            let env: std::collections::BTreeMap<_, _> = command
+                .get_envs()
+                .filter_map(|(name, value)| value.map(|value| (name.to_owned(), value.to_owned())))
+                .collect();
+            assert_eq!(
+                env.get(OsStr::new("HOME")),
+                Some(&home.as_os_str().to_owned())
+            );
+            assert_eq!(
+                env.get(OsStr::new("SOLUM_WORKSPACE_DIR")),
+                Some(&work.as_os_str().to_owned())
+            );
+            assert_eq!(
+                env.get(OsStr::new("SOLUM_PORT")),
+                Some(&OsString::from("12345"))
+            );
+            assert_eq!(
+                env.get(OsStr::new("SOLUM_HOST")),
+                Some(&OsString::from("127.0.0.1"))
+            );
+            assert_eq!(env.get(OsStr::new("PATH")), managed_cli_path(home).as_ref());
+            if identity == Some("fixture-user") {
+                assert_eq!(
+                    env.get(OsStr::new("USER")),
+                    Some(&OsString::from("fixture-user"))
+                );
+                assert_eq!(
+                    env.get(OsStr::new("LOGNAME")),
+                    Some(&OsString::from("fixture-user"))
+                );
+                assert_eq!(env.len(), 7);
+            } else {
+                assert_eq!(env.len(), 5);
+            }
         }
+        assert!(!valid_username(""));
+        assert!(!valid_username(&"a".repeat(256)));
+    }
+
+    #[test]
+    fn managed_cli_path_includes_known_install_locations() {
+        let home = Path::new("/Users/test");
+        let path = managed_cli_path(home).unwrap();
+        let entries: Vec<_> = std::env::split_paths(&path).collect();
+        for expected in [
+            "/opt/homebrew/bin",
+            "/usr/local/bin",
+            "/Users/test/.local/bin",
+            "/Users/test/.grok/bin",
+            "/Users/test/.cargo/bin",
+        ] {
+            assert!(entries.contains(&PathBuf::from(expected)));
+        }
+        assert!(entries.iter().all(|entry| entry.is_absolute()));
+    }
+
+    #[test]
+    fn staged_resources_and_workspace_reject_symlinks() {
+        use std::os::unix::fs::{symlink, PermissionsExt};
+        let scratch = std::env::temp_dir().join(format!(
+            "solum-managed-fixture-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir(&scratch).unwrap();
+        struct Cleanup(PathBuf);
+        impl Drop for Cleanup {
+            fn drop(&mut self) {
+                let _ = fs::remove_dir_all(&self.0);
+            }
+        }
+        let _cleanup = Cleanup(scratch.clone());
+        let root = scratch.join("resources");
+        let home = scratch.join("home");
+        fs::create_dir_all(root.join("runtime/bin")).unwrap();
+        fs::create_dir_all(root.join("daemon/daemon/dist")).unwrap();
+        fs::create_dir(&home).unwrap();
+        let node = root.join("runtime/bin/node");
+        let entry = root.join("daemon/daemon/dist/server.js");
+        fs::write(&node, b"fixture only").unwrap();
+        fs::write(&entry, b"fixture only").unwrap();
+        assert!(bundled_paths(&root).is_none());
+        fs::set_permissions(&node, fs::Permissions::from_mode(0o700)).unwrap();
+        assert!(bundled_paths(&root).is_some());
+        fs::remove_file(&entry).unwrap();
+        symlink(&node, &entry).unwrap();
+        assert!(bundled_paths(&root).is_none());
+        assert_eq!(
+            workspace(&home),
+            Some(home.canonicalize().unwrap().join(".solum"))
+        );
+        symlink(&root, home.join(".solum")).unwrap();
+        assert!(workspace(&home).is_none());
+    }
+    #[test]
+    fn media_uri_is_narrow_and_not_a_proxy_url() {
+        fn parse(value: &str) -> Option<(String, String)> {
+            parse_media_uri(&value.parse().unwrap())
+        }
+        assert_eq!(
+            parse("solum-media://localhost/attachments/id_1/audio?workspace=work-2"),
+            Some(("id_1".into(), "work-2".into()))
+        );
+        for value in [
+            "solum-media://localhost:1/attachments/id/audio?workspace=work",
+            "solum-media://localhost/attachments/%2f/audio?workspace=work",
+            "solum-media://localhost/attachments/id/audio?workspace=work&extra=x",
+            "solum-media://other/attachments/id/audio?workspace=work",
+            "http://localhost/attachments/id/audio?workspace=work",
+        ] {
+            assert!(parse(value).is_none(), "{value}");
+        }
+    }
+    #[test]
+    fn inert_host_closes_and_rejects_late_own_child() {
+        let host = ManagedDaemonHost::default();
+        assert!(host.close().is_none());
+        let (candidate, token) = child();
+        assert!(!host.admit(
+            candidate,
+            Connection {
+                port: 43217,
+                token: Arc::new(token)
+            }
+        ));
+        assert!(host.close().is_none());
+    }
+    #[test]
+    fn only_retained_child_and_admission_close() {
+        let host = ManagedDaemonHost::default();
+        let (original, token) = child();
+        let pid = original.id();
+        assert!(host.admit(
+            original,
+            Connection {
+                port: 43217,
+                token: Arc::new(token)
+            }
+        ));
+        let (extra, token) = child();
+        assert!(!host.admit(
+            extra,
+            Connection {
+                port: 43217,
+                token: Arc::new(token)
+            }
+        ));
+        assert_eq!(host.slot.lock().unwrap().child.as_ref().unwrap().id(), pid);
         assert!(matches!(
             host.close(),
             Some(Ok(ShutdownOutcome::AfterTerm(_)))
         ));
+        assert!(host.connection().is_err());
         assert!(host.close().is_none());
-        assert_eq!(host.admit(child()), Err(AdmitError::Closed));
     }
-
     #[test]
-    fn final_exit_and_admission_cannot_leave_a_child_in_the_slot() {
-        use std::sync::Barrier;
-        let host = ManagedDaemonHost::default();
-        let candidate = child();
-        let gate = Barrier::new(2);
-        let (admission, closed) = thread::scope(|scope| {
-            let attempt = scope.spawn(|| {
-                gate.wait();
-                host.admit(candidate)
-            });
-            gate.wait();
-            let closed = host.close();
-            (attempt.join().unwrap(), closed)
-        });
-        match admission {
-            Ok(()) => assert!(matches!(closed, Some(Ok(ShutdownOutcome::AfterTerm(_))))),
-            Err(AdmitError::Closed) => assert!(closed.is_none()),
-            Err(AdmitError::Occupied) => panic!("there was no earlier child"),
-        }
-        assert!(host.close().is_none());
-        assert!(host.0.lock().unwrap().closed);
+    fn cancellation_is_window_bound_and_early_cancel_is_consumed() {
+        let requests = Arc::new(Requests::default());
+        let key = |window: &str| RequestKey {
+            window: window.into(),
+            id: "inert".into(),
+        };
+        requests.cancel(key("main"));
+        assert!(requests.begin(key("main")).is_err());
+        let (lease, reg) = requests.begin(key("quick-capture")).unwrap();
+        requests.cancel(key("main"));
+        let waiting = Abortable::new(std::future::pending::<()>(), reg);
+        assert!(!waiting.is_aborted());
+        requests.cancel(key("quick-capture"));
+        assert!(waiting.is_aborted());
+        drop(lease);
+        requests.close();
+        assert!(requests.begin(key("other")).is_err());
+    }
+    #[test]
+    fn cancelled_start_never_spawns() {
+        let mut command = Command::new("/nonexistent/fixture");
+        let result = start_owned_authenticated_cancellable(
+            &mut command,
+            43217,
+            Duration::from_secs(1),
+            &AtomicBool::new(true),
+        );
+        assert!(matches!(
+            result,
+            Err(solum_managed_launch::StartupError::Cancelled)
+        ));
     }
 }

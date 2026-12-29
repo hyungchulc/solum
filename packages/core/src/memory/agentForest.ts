@@ -5,6 +5,7 @@ import type {
   MemoryAdapter, MemoryAdapterStatus, MemoryLayer, MemorySearchHit, MemoryTimelineEntry,
 } from "../types.js";
 import { validatePath } from "./memoryForest.js";
+import { isBy, NOBODY } from "./authors.js";
 import { isDay, Newest } from "./newest.js";
 import { told } from "../texts.js";
 
@@ -52,9 +53,9 @@ export async function isAgentForest(rootDir: string): Promise<boolean> {
   return false;
 }
 
-export function runForest(args: string[], signal?: AbortSignal): Promise<unknown> {
+export function runForest(args: string[], signal?: AbortSignal, timeout = 60_000): Promise<unknown> {
   return new Promise((done, fail) => {
-    execFile("forest", args, { timeout: 60_000, maxBuffer: 64 * 1024 * 1024, windowsHide: true, signal }, (error, stdout) => {
+    execFile("forest", args, { timeout, maxBuffer: 64 * 1024 * 1024, windowsHide: true, signal }, (error, stdout) => {
       if ((error as NodeJS.ErrnoException | null)?.code === "ENOENT") {
         fail(told(ForestError, "This is an Agent Memory Forest. Install agent-memory-forest so that `forest` is on PATH."));
         return;
@@ -69,6 +70,14 @@ export function runForest(args: string[], signal?: AbortSignal): Promise<unknown
       }
     });
   });
+}
+
+/** Who wrote a line or a section, in the way that the contract of the forest has it: a tag on the line, and a mark before each block of a day. */
+const taggedIn = (text: string) => [...text.matchAll(/\bnoted by `?([a-z0-9][a-z0-9-]*)/gi)].map((match) => match[1]!.toLowerCase());
+const blockOf = (text: string) => /^<!-- block: ([a-z0-9][a-z0-9-]*) /m.exec(text)?.[1];
+function namedIn(line: string, section: string): string[] {
+  const block = blockOf(section), tagged = line === section && block ? [] : taggedIn(line);
+  return [...new Set(tagged.length ? tagged : block ? [block] : [])].sort();
 }
 
 const dayBefore = (day: string, days: number) => new Date(Date.parse(day + "T00:00:00Z") - days * 86_400_000).toISOString().slice(0, 10);
@@ -97,6 +106,9 @@ export class AgentForestAdapter implements MemoryAdapter {
   readonly rootDir: string;
   private readonly reader: () => string | undefined;
   private readonly run: ForestRunner;
+  private agents = new Set<string>();
+  /** Names in pages that were no agent when the forest was asked. */
+  private readonly strangers = new Set<string>();
 
   constructor(rootDir: string, options: AgentForestOptions = {}) {
     this.rootDir = resolve(rootDir);
@@ -113,11 +125,32 @@ export class AgentForestAdapter implements MemoryAdapter {
 
   /** Checks that the forest opens and knows the reader. */
   async init(): Promise<void> {
-    const { agents } = (await this.run(["agents", "--json", "--root", this.rootDir])) as { agents: { id: string }[] };
+    const agents = await this.listAgents();
     const reader = this.reader();
     if (reader !== undefined && !agents.some((agent) => agent.id === reader)) {
       const known = agents.map((agent) => agent.id).join(", ") || "none";
       throw new Error(`This forest has no agent "${reader}". Known agents: ${known}.`);
+    }
+  }
+
+  private async listAgents() {
+    const { agents } = (await this.run(["agents", "--json", "--root", this.rootDir])) as { agents: { id: string }[] };
+    this.agents = new Set(agents.map(({ id }) => id));
+    return agents;
+  }
+
+  /** Sets who wrote each entry. A page can name anybody, so only agents of this forest count. An unknown name can be one that has joined since. */
+  private async sign(entries: { authors?: string[] }[]) {
+    const isNew = (name: string) => !this.agents.has(name) && !this.strangers.has(name);
+    if (entries.some(({ authors }) => authors!.some(isNew))) {
+      try {
+        await this.listAgents();
+        for (const { authors } of entries) for (const name of authors!) if (isNew(name)) this.strangers.add(name);
+      } catch { /* What was found is shown all the same, by somebody unknown. */ }
+    }
+    for (const entry of entries) {
+      const known = entry.authors!.filter((name) => this.agents.has(name));
+      entry.authors = known.length ? known : [NOBODY];
     }
   }
 
@@ -161,9 +194,10 @@ export class AgentForestAdapter implements MemoryAdapter {
         path, layer, title: pageOf(path), line: best.lines?.[0] ?? 1,
         // The forest marks text that no longer holds. Without the mark it would read as current.
         excerpt: (best.status ? `[${best.status}] ` : "") + lines[at]!.trim().slice(0, 280),
-        score: results.length - rank, system: this.kind,
+        score: results.length - rank, system: this.kind, authors: namedIn(lines[at]!, best.text ?? ""),
       } });
     }
+    await this.sign(hits.map(({ hit }) => hit));
     return Promise.all(hits.slice(0, limit).map(async ({ hit, section, at }) =>
       ({ ...hit, line: await this.lineOf(hit.path, section, at) })));
   }
@@ -208,7 +242,7 @@ export class AgentForestAdapter implements MemoryAdapter {
     const since = options.since?.slice(0, 10) ?? "1000-01-01";
     const until = options.until?.slice(0, 10) ?? "9999-12-30";
     if (!options.newest) {
-      const { entries } = await this.dated(since, until, 100_000, options.subject, options.signal);
+      const { entries } = await this.dated(since, until, 100_000, options);
       return entries.sort((a, b) => a.date.localeCompare(b.date)).slice(0, Math.max(0, options.limit ?? Infinity));
     }
     return this.newest(since, until, options);
@@ -240,7 +274,7 @@ export class AgentForestAdapter implements MemoryAdapter {
       }
       let found;
       try {
-        found = await this.dated(from, to, MOST.pages, options.subject, signal);
+        found = await this.dated(from, to, MOST.pages, { ...options, signal });
       } catch (error) {
         if (options.signal?.aborted) break;
         if (!late.aborted) throw error;
@@ -259,27 +293,29 @@ export class AgentForestAdapter implements MemoryAdapter {
   }
 
   /** `full` when the forest gave as many pages as it was allowed to, so there can be more. */
-  private async dated(since: string, until: string, pages: number, about?: string, signal?: AbortSignal) {
+  private async dated(since: string, until: string, pages: number, { subject: about, author, onAuthors, signal }: NonNullable<Parameters<MemoryAdapter["timeline"]>[0]>) {
     const { results } = await this.ask(["timeline", "query"], `${since}..${until}`, ["--limit", String(pages)], signal);
     const subject = about?.toLowerCase();
     const entries: MemoryTimelineEntry[] = [];
     for (const { path, sections } of results) {
       const layer = layerOf(path);
       if (!layer) continue;
-      const add = (date: string, excerpt: string) => {
+      const add = (date: string, excerpt: string, authors: string[]) => {
         if (date < since || date > until || !isDay(date)) return;
         if (subject && !`${path} ${excerpt}`.toLowerCase().includes(subject)) return;
-        entries.push({ date, path, title: pageOf(path), layer, excerpt: excerpt.slice(0, 280) });
+        entries.push({ date, path, title: pageOf(path), layer, excerpt: excerpt.slice(0, 280), authors });
       };
       for (const { text = "", why = [] } of sections) {
         const dated = text.split(/\r?\n/).filter((line) => datedLine.test(line));
-        for (const line of dated) add(datedLine.exec(line)![1]!, line.trim());
+        for (const line of dated) add(datedLine.exec(line)![1]!, line.trim(), namedIn(line, text));
         if (dated.length) continue;
         const date = (anyDate.exec(text) ?? anyDate.exec(basename(path)) ?? anyDate.exec(why.join(" ")))?.[0];
-        if (date) add(date, text.replace(/^<!--.*?-->\s*/, "").trim());
+        if (date) add(date, text.replace(/^<!--.*?-->\s*/, "").trim(), namedIn(text, text));
       }
     }
-    return { entries, full: results.length >= pages };
+    await this.sign(entries);
+    for (const { authors } of entries) onAuthors?.(authors!);
+    return { entries: entries.filter(({ authors }) => isBy(authors!, author)), full: results.length >= pages };
   }
 
   async listProposals() { return []; }
