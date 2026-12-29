@@ -32,6 +32,13 @@ it('counts what is new behind the bell, and opens the view that it is about',asy
   fireEvent.click(button('Notices')); fireEvent.keyDown(document,{key:'Escape'}); expect(screen.queryByRole('region')).toBeNull()
 })
 
+it('says what is gone when the list of a memory was damaged, and where the old one is',async()=>{
+  vi.spyOn(api,'notices').mockResolvedValue({notices:[{id:'m',at,seen:false,kind:'memory_list',system:'memory-forest',file:'/w/state-damaged.json'}],unchecked:[]})
+  render(<NoticeCenter fresh={1} popups memory="llm-wiki" go={go}/>); await settle()
+  fireEvent.click(button('Notices, 1 new'))
+  expect(screen.getByRole('listitem').textContent).toMatch(/^Solum began a new list of proposals for Memory Forest.*What waited for your approval there is not in the new list.*\/w\/state-damaged\.json/)
+})
+
 it('announces only what comes up while the app is open, once',async()=>{
   const get=vi.spyOn(api,'notices').mockResolvedValue({notices:[failed('a')],unchecked:[]})
   const see=vi.spyOn(api,'seeNotices').mockResolvedValue({notices:[failed('a',true),{...proposal,seen:true}],unchecked:[]})
@@ -265,4 +272,23 @@ it('announces a completed local meeting only after winning its durable claim, ev
   expect(screen.getByRole('status').textContent).toBe('')
   fireEvent.click(button('Notices, 1 new'));fireEvent.click(button('Open Meetings'));await settle()
   expect(go).toHaveBeenCalledExactlyOnceWith('Meetings','fixture')
+})
+
+it('opens the notices list when the system notification is clicked',async()=>{
+  // The system notification is generic, so a click opens the list where the notice leads to its view.
+  let tap: (()=>void)|undefined
+  const off=vi.fn()
+  const subscribe=vi.spyOn(nativeNotices,'onTap').mockImplementation(handler=>{ tap=handler; return off })
+  vi.spyOn(api,'notices').mockResolvedValue({notices:[proposal],unchecked:[]})
+  const see=vi.spyOn(api,'seeNotices').mockResolvedValue({notices:[],unchecked:[]})
+  const {unmount}=render(<NoticeCenter fresh={1} popups memory="llm-wiki" go={go}/>); await settle()
+  expect(subscribe).toHaveBeenCalledOnce()
+  expect(screen.queryByRole('region',{name:'Notices'})).toBeNull()
+  await act(async()=>{ tap?.(); await Promise.resolve() })
+  const panel=within(screen.getByRole('region',{name:'Notices'}))
+  expect(panel.getByText('A memory page waits for your approval')).toBeTruthy()
+  // Nothing is marked seen by opening the list.
+  expect(see).not.toHaveBeenCalled()
+  unmount()
+  expect(off).toHaveBeenCalledOnce()
 })

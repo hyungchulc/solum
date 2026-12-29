@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync, renameSync } from "node:fs";
 import { join } from "node:path";
+import { StoppedBackupError } from "../backup/errors.js";
 import type { OneDb } from "../db/oneDb.js";
 import { ForestPasses } from "../memory/forestPasses.js";
 import type { MemoryHub } from "../memory/memoryHub.js";
@@ -123,11 +124,15 @@ function isValid(schedule: string) {
   }
 }
 
+/** A step or a job ended because it was told to, and not by a failure. */
+const isStop = (error: unknown) => error instanceof StoppedBackupError || error instanceof ModelError && error.kind === "stopped";
+const stoppedBy = (user: boolean): RunText => user ? "You stopped this run." : "Solum was stopped in the middle of this run.";
+
 const isScheduled = (job: SchedulerJob) => job.enabled && job.owner === "solum_daemon";
 
 export class SchedulerEngine {
   private readonly pipelines: Pipelines;
-  /** Runs with steps in this process, by their job. */
+  /** Runs in this process that can be stopped, by their job. */
   private readonly running = new Map<string, AbortController>();
   /** When each run in this process began. */
   private readonly startedAt = new Map<string, string>();
@@ -153,7 +158,7 @@ export class SchedulerEngine {
       for (const run of [...runs].reverse()) this.saveRun(run);
     });
     this.pipelines.init();
-    for (const job of (await this.listJobs()).filter(hasSteps)) this.settle(job.id);
+    for (const job of await this.listJobs()) this.settle(job.id);
     try {
       renameSync(this.legacyFile, this.legacyFile + ".imported");
     } catch (error) {
@@ -265,6 +270,21 @@ export class SchedulerEngine {
   /** Also while it runs, when `toggleJob` has to wait: a run writes nothing back that could switch it on again. */
   switchOff(id: string): void {
     this.db.sqlite.prepare("UPDATE scheduler_jobs SET enabled = 0 WHERE id = ?").run(id);
+  }
+
+  /** Whether backups are made without anybody asking: by the job for them, or by a step of the nightly run. */
+  backupsByThemselves(): { on: boolean; lastRunAt?: string } {
+    const job = this.find(backupJob.id), last = this.pipelines.lastOf("backup");
+    const at = [job?.lastRunAt, last].filter((time) => time !== undefined).sort().at(-1);
+    return { on: !!job?.enabled || this.pipelines.withStep("backup").some((id) => this.find(id)?.enabled), ...(at && { lastRunAt: at }) };
+  }
+
+  /** Both of them, together. One that is being made is thrown away. */
+  stopBackups(): void {
+    this.db.transaction(() => {
+      this.switchOff(backupJob.id);
+      this.pipelines.switchOff("backup");
+    });
   }
 
   /** A cron schedule or `ON_MEMORY_CHANGE`. The job waits for its next time, or for the next change. */
@@ -400,25 +420,30 @@ export class SchedulerEngine {
     if (!job) throw new Error("Unknown scheduler job: " + jobId);
     if (!isScheduled(job)) throw told(Error, "Job is disabled or has an external owner");
     if (hasSteps(job)) return this.runSteps(job, hub);
-    const startedAt = new Date().toISOString(), runId=randomUUID();
-    this.simpleRunIds.set(job.id,runId);
-    // Shown as running for as long as it is, but these jobs take no stop signal, so they are not put in `running`.
+    const startedAt = new Date().toISOString(), stop = new AbortController();
+    // The others are over in a moment and take no stop signal, so they are not put in `running`. A backup takes long, so it is also
+    // written down when it begins. One that is cut off is known at the next start then.
+    const takesLong = job.type === "backup", runId = takesLong ? this.pipelines.begin(job.id, startedAt, false).runId : randomUUID();
+    if (takesLong) this.running.set(job.id, stop);
+    this.simpleRunIds.set(job.id, runId);
     this.startedAt.set(job.id, startedAt);
+    if (this.halted) stop.abort("halt");
     let result: Result;
     let status: SchedulerRunRecord["status"] = "ok";
     try {
-      const { state, summary = "", metrics = {} } = job.type === "brief" ? await brief(hub) : await this.work(job.type, { db: this.db, hub, work: {} });
+      const { state, summary = "", metrics = {} } = job.type === "brief" ? await brief(hub) : await this.work(job.type, { db: this.db, hub, work: {}, isOn: () => !!this.find(job.id)?.enabled, signal: stop.signal });
       result = { summary, metrics };
       if (state === "error") status = "error";
     } catch (error) {
-      status = "error";
-      result = { summary: error instanceof Error ? error.message : String(error), metrics: {} };
+      const byUser = stop.signal.reason === "user";
+      status = byUser && isStop(error) ? "stopped" : "error";
+      result = { summary: isStop(error) ? stoppedBy(byUser) : error instanceof Error ? error.message : String(error), metrics: {} };
     } finally {
       this.running.delete(job.id);
       this.startedAt.delete(job.id);
       this.simpleRunIds.delete(job.id);
     }
-    return this.finish(job, { id:runId, startedAt, status, ...result });
+    return this.finish(job, { id: runId, startedAt, status, ...result });
   }
 
   /** Jobs that are running in this process or still open after a stop. */
@@ -488,7 +513,7 @@ export class SchedulerEngine {
       return await this.work(kind, { ...call, prompt, pass, signal });
     } catch (error) {
       const known = textOf(error);
-      if (signal.aborted && error instanceof ModelError && error.kind === "stopped") return signal.reason === "user" ? { state: "stopped" } : { state: "interrupted" };
+      if (signal.aborted && isStop(error)) return signal.reason === "user" ? { state: "stopped" } : { state: "interrupted" };
       return { state: "error", summary: error instanceof Error ? error.message : String(error), ...(known && { problem: known }) };
     } finally {
       unlock();
@@ -497,7 +522,7 @@ export class SchedulerEngine {
 
   private async runSteps(job: SchedulerJob, hub: MemoryHub): Promise<SchedulerRunRecord> {
     const startedAt = new Date().toISOString(), { runId, steps } = this.pipelines.begin(job.id, startedAt);
-    const stop = new AbortController(), call: StepCall = { db: this.db, hub, work: {} };
+    const stop = new AbortController(), call = { db: this.db, hub, work: {} };
     this.running.set(job.id, stop);
     this.startedAt.set(job.id, startedAt);
     if (this.halted) stop.abort("halt");
@@ -512,7 +537,8 @@ export class SchedulerEngine {
         else {
           this.pipelines.start(runId, position);
           const done: StepCall["done"] = ({ problem: _, ...result }) => this.pipelines.end(runId, position, { ...result, state: "ok" });
-          end = await this.runStep(step, { ...call, run: { runId, position }, done }, stop.signal);
+          const isOn = () => this.pipelines.read(job.id).steps.some(({ id, enabled }) => id === step.id && enabled);
+          end = await this.runStep(step, { ...call, run: { runId, position }, done, isOn }, stop.signal);
           failed = end.state === "error" && step.onFailure === "stop";
         }
         this.pipelines.end(runId, position, end);
@@ -530,7 +556,7 @@ export class SchedulerEngine {
       id: runId, startedAt, ...(steps.length && { steps: steps.length }), metrics: runMetrics(ends),
       status: errors.length || cut && !byUser ? "error" : cut ? "stopped" : "ok",
       summary: [...new Set([
-        ...errors, ...(cut ? [byUser ? "You stopped this run." : "Solum was stopped in the middle of this run.", `Finished steps: ${ends.filter(isDone).length} of ${ends.length}.`] : []), ...said,
+        ...errors, ...(cut ? [stoppedBy(byUser), `Finished steps: ${ends.filter(isDone).length} of ${ends.length}.`] : []), ...said,
       ])].join("\n") || ("Nothing had to be done." satisfies RunText),
     });
   }

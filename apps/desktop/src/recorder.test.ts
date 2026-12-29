@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { OneDbRecord } from '../../../packages/core/src/types'
 import { showWorkspace, WorkspaceGone, type Api } from './api'
-import { createConverter, createRecorder, RATE, RecorderProblem } from './recorder'
+import { createConverter, createRecorder, openMicrophone, RATE, RecorderProblem } from './recorder'
 
 const record = { id: 'm', title: 'Weekly' } as OneDbRecord
 let speak: (samples: Float32Array) => void, unplug: () => void
@@ -46,6 +46,34 @@ describe('the converter', () => {
   })
 })
 
+describe('the microphone', () => {
+  it('goes on by itself when the system has suspended the sound, and not after it was closed', async () => {
+    let context!: Context
+    class Context {
+      state = 'running'; sampleRate = RATE; onstatechange?: () => void
+      audioWorklet = { addModule: async () => {} }
+      constructor() { context = this }
+      createMediaStreamSource() { return { connect: () => {} } }
+      change(state: string) { this.state = state; this.onstatechange?.() }
+      resume = vi.fn(async () => { this.change('running') })
+      close = vi.fn(async () => { this.change('closed') })
+    }
+    vi.stubGlobal('AudioContext', Context)
+    vi.stubGlobal('AudioWorkletNode', class { port = {} })
+    vi.stubGlobal('navigator', { mediaDevices: { getUserMedia: async () => ({ getTracks: () => [{ stop: () => {} }] }) } })
+    try {
+      const microphone = await openMicrophone(() => {}, () => {}, new AbortController().signal)
+      context.resume.mockClear()
+      // While something else has the sound, it cannot. It is asked for again when that has let go.
+      context.resume.mockRejectedValueOnce(new Error('interrupted'))
+      context.change('interrupted'); await pass(0); expect(context.state).toBe('interrupted')
+      context.change('suspended'); await pass(0); expect(context.state).toBe('running')
+      microphone.close(); await pass(0)
+      expect([context.state, context.resume.mock.calls.length]).toEqual(['closed', 2])
+    } finally { vi.unstubAllGlobals() }
+  })
+})
+
 describe('the recorder', () => {
   it('sends what it has every two seconds, and ends when everything is kept', async () => {
     const { recorder, ended } = await begin()
@@ -86,6 +114,15 @@ describe('the recorder', () => {
     api.addRecording.mockClear(); await pass(40_000)
     expect([recorder.get().ms, ...api.addRecording.mock.calls.map(([, offset, content]) => [offset, content])]).toEqual([13_000, [13 * 32_000, ''], [13 * 32_000, '']])
     recorder.resume(); seconds(1); expect(recorder.get().ms).toBe(14_000)
+  })
+
+  it('says so when the microphone hands on nothing at all any more, as after sleep', async () => {
+    const { recorder } = await begin()
+    seconds(1); await pass(2000); expect(recorder.get()).toMatchObject({ step: 'recording', quiet: false })
+    await pass(12_000)
+    expect(recorder.get()).toMatchObject({ step: 'recording', quiet: true, ms: 1000 })
+    seconds(1); expect(recorder.get()).toMatchObject({ quiet: false, ms: 2000 })
+    recorder.pause(); await pass(20_000); expect(recorder.get()).toMatchObject({ step: 'paused', quiet: false })
   })
 
   it('makes nothing without a microphone, and closes it when solumd refuses', async () => {

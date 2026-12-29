@@ -2,7 +2,7 @@
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
-import { startChannels, startChatQueue, startScheduler } from "@solum/core";
+import { startCalendars, startChannels, startChatQueue, startScheduler } from "@solum/core";
 import { createSolumContext, createSolumServer, isTrustedLocalHttpRequest, type SolumContext } from "./app.js";
 import { afterManagedSetup,managedSetupReady } from "./managedSetup.js";
 import { acquireDaemonWorkspace } from "./daemonOwnership.js";
@@ -31,6 +31,7 @@ let stopScheduler = async () => {};
 let stopChannels = async () => {};
 let stopChatQueue = async () => {};
 let stopSetupWatch = async () => {};
+let stopCalendars = async () => {};
 let stopSync = async () => {};
 let stopping = false;
 let ready = false;
@@ -58,9 +59,11 @@ function shutdown() {
   clearTimeout(startupDeadline);
   shuttingDown = true;
   managed?.captureWriter?.close(); // revoke before any database shutdown
+  ctx?.closing?.abort();
+  ctx?.appPlugins.close();
   // Stop accepting/writing new work. Keep the lease until existing work is
   // drained and the database is closed; a crash releases it automatically.
-  const stopped = Promise.all([stopSetupWatch(), stopScheduler(), stopChannels(), stopChatQueue(), stopSync(), ctx?.repriseImport.close(), ctx?.dataExport.close(), ctx?.mcpServers.close(), ctx?.inboxServer.close(), ctx?.nativeCaptureRuntime?.close(),ctx?.nativeSpeech?.close(), ctx?.taskLifecycle?.close()]);
+  const stopped = Promise.all([stopSetupWatch(), stopScheduler(), stopChannels(), stopChatQueue(), stopSync(), stopCalendars(), ctx?.repriseImport.close(), ctx?.dataExport.close(), ctx?.mcpServers.close(), ctx?.modelDownloads.close(), ctx?.inboxServer.close(), ctx?.mcpListeners.close(), ctx?.deviceServer.close(), ctx?.nativeCaptureRuntime?.close(), ctx?.nativeSpeech?.close(), ctx?.taskLifecycle?.close()]);
   const deadline = setTimeout(() => exitDaemon(1), 3000);
   deadline.unref();
   server.close(async () => {
@@ -87,6 +90,7 @@ try {
   delete process.env.SOLUM_SPEECH_HELPER;
   const speechHelper=installedSpeechHelper(speechHint);
   // Expand known version-manager folders only for authenticated managed launch.
+  // The app gives a short PATH, without what a version manager such as nvm adds in a terminal. Models, tools and `forest` are searched there.
   if (managed) process.env.PATH = withProgramFolders(process.env.PATH, os.homedir());
   if (stopping) exitDaemon(1);
   await new Promise<void>((resolve, reject) => {
@@ -127,13 +131,16 @@ try {
         }
         stopScheduler=startScheduler(live.scheduler,async()=>{
           if(managed&&!managedSetupReady(live.db))return null;
+          await live.db.scrubbing;
           await live.followSettings();
           return live.memoryHub.unavailableDir()?null:live.memoryHub;
         });
         stopChannels=startChannels(live.channels,{mayRun:()=>!managed||managedSetupReady(live.db)});
+        stopCalendars=startCalendars(live.calendars);
         if(!managed)stopChatQueue=startChatQueue(live.chatQueue);
         // Device sync remains disabled in the grouped product; no background timer is installed.
         void live.inboxServer.start();
+        void live.deviceServer.start();
       };
       if(managed)stopSetupWatch=afterManagedSetup(()=>managedSetupReady(live.db),start);
       else await start();

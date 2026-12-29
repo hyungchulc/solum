@@ -37,6 +37,9 @@ beforeEach(() => {
   localStorage.clear(); act(()=>initializeI18n().syncFromSettings(stored.general))
   vi.spyOn(api,'bootstrap').mockImplementation(async()=>fixture())
   vi.spyOn(api,'updateSettings').mockImplementation(async patch=>{stored=mergeSettings(stored,patch);return {settings:structuredClone(stored)}})
+  // The Settings modal now shows the models of Ollama, which asks its own endpoint as soon as it is shown.
+  vi.spyOn(api,'localModels').mockResolvedValue({local:{state:'missing',address:'127.0.0.1:11434',elsewhere:false,commandFound:false,version:null,models:[],loadedKnown:false,listedBytes:null,freeBytes:null},downloads:[]})
+  vi.spyOn(api,'modelDownloads').mockResolvedValue([])
 })
 afterEach(()=>{cleanup();vi.restoreAllMocks();act(()=>initializeI18n().syncFromSettings(DEFAULT_SOLUM_SETTINGS.general))})
 const saved=()=>waitFor(()=>expect(document.querySelector('.settings-footer [role="status"]')?.textContent).toMatch(/Saved/))

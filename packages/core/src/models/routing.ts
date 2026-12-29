@@ -6,8 +6,9 @@ import { attempts, byQuota, LEVEL_TEXTS, nearestEffort, needOf, TIER_TEXTS, with
 import { Harness } from "./harness.js";
 import { generateAssistantReply, isDashboardRequest, LOCAL_MODEL, type AssistantReply, type AssistantRequest } from "./modelRouter.js";
 import { countsFor, hitLimit, LIMIT_NAMES, LimitLog, limitText, type HitLimit } from "./limits.js";
+import { privateMode, type PrivateCover } from "../privacy/privateMode.js";
 import { askModel, canAsk, checkSignIn, detectAvailableModels, effortsOf, ModelError, placeOf, takesModel, type CallOptions, type Destination, type ModelAnswer, type ModelRequest } from "./providers.js";
-import { SentLog, type SentPart, type SentUse } from "./sentLog.js";
+import { hiddenPart, SentLog, type SentPart, type SentUse } from "./sentLog.js";
 import { budgetStatus, countsForCap, UsageLog, type ModelCall } from "./usage.js";
 import { inEnglish, reasonOf, told, GROK_COMPATIBILITY_NOTES, type SolumText } from "../texts.js";
 
@@ -260,7 +261,7 @@ class PassedOver extends Error {
 }
 
 /** Sends the request to the model of this attempt. It is written down right before that, and nothing goes to a model in another way. */
-export type Send = (request: ModelRequest, options?: CallOptions & { /** With its entry in the log, right before it goes out. */ began?: (entry: string) => void }) => Promise<ModelAnswer>;
+export type Send = (request: ModelRequest, options?: CallOptions & { /** With its entry in the log, right before it goes out. */ began?: (entry: string, cover?: PrivateCover) => void }) => Promise<ModelAnswer>;
 
 export interface RoutedCall {
   /** For the log of what was sent. */
@@ -297,12 +298,14 @@ export interface RoutedCall {
 /** Makes one call with the chosen model, or with Auto's pick, and records it. With Auto, a model that cannot answer is followed by the next. */
 export async function runRouted(
   db: OneDb,
-  { usedFor, about, modelId: wanted, onDevice, task, role = task, need: known, effort: picked, pinnedName, captureRoute, certifiedUnsentOnly, paced, textLength, because, bare, run }: RoutedCall,
+  { usedFor, about, modelId: wanted, onDevice: onlyHere, task, role = task, need: known, effort: picked, pinnedName, captureRoute, certifiedUnsentOnly, paced, textLength, because, bare, run }: RoutedCall,
   { now = () => new Date() }: { now?: () => Date } = {},
 ): Promise<AssistantReply & { routing?: Routing }> {
   const usage = new UsageLog(db), log = new SentLog(db, now), limits = new LimitLog(db);
   const harness = new Harness(db), busy = busyOf(db);
   const mode: ModelRoutingMode = isChoosing(wanted) ? wanted : "manual";
+  // Private mode can keep every request here, as a message can ask for itself.
+  const onDevice = privateMode(db).localOnly || onlyHere;
   const asked: Asked = { task, role, onDevice, paced, quota: mode === "quota" || mode === "auto_quota" };
   // Quota alone never picks a weaker model because something looks easy.
   const need = () => !onDevice && mode !== "manual" && mode !== "quota" && getSettings(db).models.autoDifficulty ? known ?? needOf("", role) : undefined;
@@ -337,15 +340,19 @@ export async function runRouted(
       // One that may wait is sent again by Solum, so the command does not do that itself.
       const once = certifiedUnsentOnly || usedFor === "agent_task" || (usedFor === "chat" && getSettings(db).models.whenOffline === "wait");
       // Durable agent tasks use one CLI invocation with retry disabled where the runner supports it.
-      const answer = await askModel(modelId, { ...request, ...(namedChoice(modelId)&&{effort}), ...(name && { model: name }) }, { ...options, once, localOnly, check: () => {
+      // Only a place that askModel proves to be this computer gets the words as they are.
+      const secret = privateMode(db), cover = secret.on && !localOnly ? secret.cover() : undefined;
+      const { system, prompt } = cover ? cover.hideRequest(request.system, request.prompt, !!request.tools) : request;
+      const answer = await askModel(modelId, { ...request, system, prompt, ...(namedChoice(modelId)&&{effort}), ...(name && { model: name }) }, { ...options, once, localOnly, check: () => {
         captureRoute?.({name:name??null,effort});
         options.check?.({ model: modelId, place });
         const refused = refusedNow?.();
         if (refused) throw new PassedOver(refused);
-        const { system, prompt, web } = request;
-        entry = log.begin({ usedFor, name: modelId, place, task, reason, parts: about, web, text: { system, prompt } });
+        const latest = privateMode(db);
+        if (!localOnly && (latest.localOnly || latest.on && !cover)) throw told(ModelError, "Private mode was switched on or made stricter just now, so nothing was sent. Try it again.");
+        entry = log.begin({ usedFor, name: modelId, place, task, reason, parts: [...about, ...(cover ? [hiddenPart(cover)] : [])], web: request.web, text: { system, prompt } });
         sent.set(entry, undefined);
-        options.began?.(entry);
+        options.began?.(entry, cover);
       } }).catch((error: unknown) => {
         if (error instanceof ModelError && error.unsent) unsent.add(entry);
         if (error instanceof ModelError && error.limits) limits.save(accountingId, error.limits, { answered: false, now: now() });
@@ -353,7 +360,7 @@ export async function runRouted(
       });
       sent.set(entry, answer.searched);
       limits.save(accountingId, answer.limits ?? [], { answered: true, name: asName, now: now() });
-      return answer;
+      return cover ? { ...answer, text: cover.show(answer.text) } : answer;
     };
     const record = (call: Pick<ModelCall, "status"> & Partial<ModelCall>) => {
       const { id: usageId } = usage.record({
@@ -392,7 +399,8 @@ export async function runRouted(
     const models = await detectAvailableModels();
     const exact=namedChoice(wanted);
     if(exact){
-      if(onDevice)throw told(ModelError,"This message may only go to a model on this computer. Choose one of those.");
+      if(onDevice)throw onlyHere ? told(ModelError,"This message may only go to a model on this computer. Choose one of those.")
+        : told(ModelError,"Private mode lets only models on this computer answer. Choose one of those, or change it under Privacy & Security in the settings.");
       const row=(await namedModelRows(models,{includeAccountCatalogs:true})).find(model=>model.id===wanted);
       if(!row||pinnedName!==undefined&&pinnedName!==exact.model)throw Object.assign(told(ModelError,"The selected model or Fast mode is no longer available. No request was sent."),{unsent:true as const});
       models.push(row);
@@ -402,7 +410,8 @@ export async function runRouted(
       if(!grok?.available)throw Object.assign(told(ModelError,grok?.compatibility?GROK_COMPATIBILITY_NOTES[grok.compatibility]:"It is not available."),{unsent:true as const});
     }
     if (onDevice && !isOnDevice(wanted, models)) {
-      throw told(ModelError, "This message may only go to a model on this computer. Choose one of those.");
+      throw onlyHere ? told(ModelError, "This message may only go to a model on this computer. Choose one of those.")
+        : told(ModelError, "Private mode lets only models on this computer answer. Choose one of those, or change it under Privacy & Security in the settings.");
     }
     // A model that runs here stays here. One that the user picks out there is asked there, as they chose.
     const localOnly = onDevice === true || isOnDevice(wanted, models);

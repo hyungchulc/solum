@@ -1,6 +1,6 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -137,3 +137,32 @@ it("asks nobody after a restore whom the user had taken off the list by then, an
   expect((await call("POST", `${NIGHTLY}/run`)).data.run).toMatchObject({ status: "ok", steps: 1 });
   expect(asked()).toEqual([]);
 }, 40_000);
+
+it("leaves no half backup when solumd is quit or killed in the middle of one, and says that there is none", async () => {
+  const folder = join(dir, "backups"), pages = join(dir, "workspace", "memory-forest", "many"), job = "/api/scheduler/backup";
+  mkdirSync(folder); mkdirSync(pages, { recursive: true });
+  for (let i = 0; i < 3000; i++) writeFileSync(join(pages, `${i}.md`), `page ${i}`);
+  expect((await call("PATCH", "/api/settings", { advanced: { backupDir: folder } })).status).toBe(200);
+  expect((await call("POST", `${job}/toggle`, { enabled: true })).status).toBe(200);
+  const partial = () => readdirSync(folder).filter((name) => name.endsWith(".partial"));
+  const failed = async () => (await call("GET", "/api/notices")).data.notices.filter(({ kind, job }: any) => kind === "job_failed" && job.id === "backup").map(({ summary }: any) => summary);
+  const cut = async (signal: NodeJS.Signals) => {
+    const run = call("POST", `${job}/run`).catch(() => undefined);
+    await vi.waitFor(() => expect(partial().some((name) => existsSync(join(folder, name, "memory-forest")))).toBe(true), { timeout: 10_000, interval: 5 });
+    await end(signal);
+    await run;
+  };
+  await cut("SIGTERM");
+  expect(partial()).toEqual([]);
+  await start();
+  expect(await failed()).toEqual(["Solum was stopped in the middle of this run."]);
+  await cut("SIGKILL");
+  expect(partial()).toHaveLength(1);
+  // One of another computer stays, and is named.
+  const other = ".solum-backup-20300101-000000-0a1b2c3d.partial";
+  mkdirSync(join(folder, other));
+  await start();
+  expect(await failed()).toEqual(["Solum was stopped or could not go on in the middle of this run."]);
+  await vi.waitFor(() => expect(partial()).toEqual([other]), { timeout: 10_000 });
+  expect((await call("GET", "/api/backups")).data).toMatchObject({ backups: [], unfinished: [other] });
+}, 60_000);

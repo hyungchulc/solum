@@ -65,6 +65,12 @@ const write = (text: string) => {
 const press = (name: string) => fireEvent.click(screen.getByRole('button', { name }))
 
 describe('memory pages', () => {
+  it('names what cannot be read, so that a shorter list is not taken for all', async () => {
+    list.unreadable = ['04-stm/a.md', '04-stm/b', '04-stm/c.md', '04-stm/d.md', '04-stm/e.md', '04-stm/f.md']
+    await openTrip()
+    expect(within(browser()).getByRole('status').textContent).toBe('These cannot be read at the moment, so they are missing here and in the search: 04-stm/a.md, 04-stm/b, 04-stm/c.md, 04-stm/d.md, 04-stm/e.md, …')
+  })
+
   it('shows a page, keeps HTML as text, and follows links and backlinks', async () => {
     await openTrip()
     expect(document.querySelector('script')).toBeNull()

@@ -15,3 +15,5 @@ This is the flow from #218 for Claude Duet, GPT Dot and Aria.
 8. These requirements apply to every PR, including small and docs-only changes. No automated merges or releases are authorized by the observer.
 
 Mac-only checks that CI cannot cover still belong to the macOS job when native code changes. A draft stays ineligible for merge until it is marked ready.
+
+CI never builds or launches the packaged app. Changes to the desktop UI, the native shell or a provider's real CLI invocation also need the packaged-app evidence in [`packaged-verification.md`](packaged-verification.md); jsdom tests, mocked IPC and `cargo test` are not that check (#327).

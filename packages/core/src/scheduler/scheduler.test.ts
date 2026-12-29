@@ -197,6 +197,18 @@ describe("runJobNow", () => {
     expect(await hub.listProposals()).toHaveLength(1);
   });
 
+  it("names the page of highlights by the day of the schedule, and not by the one in London", async () => {
+    updateSettings(db, { scheduler: { timeZone: "Asia/Seoul" } });
+    // Half past two at night on the 30th in Seoul.
+    vi.useFakeTimers({ now: Date.UTC(2026, 11, 29, 17, 30), toFake: ["Date"] });
+    try {
+      await engine.runJobNow("nightly_maintenance", hub);
+    } finally {
+      vi.useRealTimers();
+    }
+    expect((await hub.listProposals()).map(({ path, content }) => [path, content.split("\n")[0]])).toEqual([["03-mtm/nightly/2026-12-30.md", "# Daily highlights 2026-12-30"]]);
+  });
+
   it("scores perfect retrieval for distinct pages", async () => {
     await addPages("ltm", {
       "02-ltm/a.md": "# Birds\n\nHeron nesting season\n",

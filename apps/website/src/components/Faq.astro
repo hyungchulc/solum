@@ -1,0 +1,36 @@
+---
+import Base from "../layouts/Base.astro";
+import { dict, localePath, type Locale } from "../i18n";
+import { breadcrumb, faqPage } from "../schema";
+
+interface Props { locale: Locale }
+const { locale } = Astro.props;
+const t = dict(locale);
+const title = t.meta.faqTitle;
+// A link starts with "/" when it is a page of this site, but the license text has only one language.
+const target = (href: string) => (href.startsWith("/") && href !== "/license.txt" ? localePath(locale, href) : href);
+---
+<Base locale={locale} path="/faq/" title={title} description={t.meta.faqDescription} jsonLd={[faqPage(locale), breadcrumb(locale, "/faq/", title)]}>
+  <article class="doc wrap">
+    <div class="doc-grid">
+      <p class="label">{t.faq.kicker}</p>
+      <div>
+        <h1>{title}</h1>
+        <p class="updated">{t.faq.updated}</p>
+      </div>
+    </div>
+    {t.faq.items.map((item) => (
+      <section class="doc-section" id={item.id}>
+        <h2>{item.q}</h2>
+        <div>
+          {item.a.map((p) => <p>{p}</p>)}
+          {item.links.length > 0 && (
+            <p class="doc-contact-links">
+              {item.links.map(([label, href]) => <a class="arrow-link" href={target(href)}>{label}<span aria-hidden="true">→</span></a>)}
+            </p>
+          )}
+        </div>
+      </section>
+    ))}
+  </article>
+</Base>

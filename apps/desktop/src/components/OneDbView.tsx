@@ -40,9 +40,14 @@ function Calendar({records,edit,drop}:{records:OneDbRecord[];edit:(record:OneDbR
   for(const r of records){
     const date=r.startAt||r.dueAt
     if(!date) continue
-    const key=dayKey(dateOf(date))
-    if(!byDate.has(key)) byDate.set(key,[])
-    byDate.get(key)!.push(r)
+    const start=dateOf(date),end=r.startAt&&r.endAt
+    // An event that ends at midnight is over on the day before. An end without a time is a whole day.
+    const last=end?dateOf(end).getTime()-(end.length>10?1:0):0
+    for(const day of [start,...dates.filter(day=>day>start&&day.getTime()<=last)]){
+      const key=dayKey(day)
+      if(!byDate.has(key)) byDate.set(key,[])
+      byDate.get(key)!.push(r)
+    }
   }
   return <div className="card overflow-x-auto">
     <div className="flex gap-2 items-center mb-4">

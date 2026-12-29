@@ -27,9 +27,11 @@ beforeEach(() => {
 })
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); showWorkspace(undefined) })
 const status = (sync: SyncStatus) => () => [200, { sync }] as [number, unknown]
+/** Finding wait out a loaded CI machine; the default second is too short for several parallel test files. */
+const FIND = { timeout: 5_000 }
 const button = (name: string | RegExp) => screen.getByRole<HTMLButtonElement>('button', { name })
 const type = (label: string | RegExp, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } })
-const show = async (sync: SyncStatus) => { answers['GET sync'] = status(sync); render(<WorkspaceApi value={apiOf('key')}><SyncPanel changed={changed}/></WorkspaceApi>); await screen.findByText(/Solum encrypts everything there/) }
+const show = async (sync: SyncStatus) => { answers['GET sync'] = status(sync); render(<WorkspaceApi value={apiOf('key')}><SyncPanel changed={changed}/></WorkspaceApi>); await screen.findByText(/Solum encrypts everything there/, undefined, FIND); if (!sync.on && sync.dir) await waitFor(() => expect((screen.getByLabelText('Sync folder') as HTMLInputElement).value).toBe(sync.dir), FIND) }
 
 it('says what does not come along, and asks for a passphrase twice before it begins a folder', async () => {
   await show(off)
@@ -38,7 +40,7 @@ it('says what does not come along, and asks for a passphrase twice before it beg
   answers['POST sync/look'] = () => [200, { there: 'new' }]
   type('Sync folder', ' /cloud ')
   fireEvent.click(button('Go on'))
-  const form = await screen.findByRole('group', { name: 'Begin a sync folder' })
+  const form = await screen.findByRole('group', { name: 'Begin a sync folder' }, FIND)
   expect(form.textContent).toContain('Nobody can recover this passphrase')
   type('Passphrase', 'short'); type('The same passphrase again', 'short')
   expect(button('Turn sync on').disabled).toBe(true)
@@ -47,32 +49,34 @@ it('says what does not come along, and asks for a passphrase twice before it beg
   type('The same passphrase again', PASSPHRASE)
   answers['POST sync'] = status(on)
   fireEvent.click(button('Turn sync on'))
-  expect(await screen.findByText(/^Last sync:/)).toBeTruthy()
+  expect(await screen.findByText(/^Last sync:/, undefined, FIND)).toBeTruthy()
   expect(asked.slice(1)).toEqual([
     { what: 'POST sync/look', body: { dir: '/cloud' }, header: '1' },
     { what: 'POST sync', body: { dir: '/cloud', passphrase: PASSPHRASE, name: 'My laptop', expects: 'new' }, header: '1' },
   ])
   expect(document.body.innerHTML).not.toContain(PASSPHRASE)
-})
+}, 15_000)
 
 it('joins with the passphrase from the other device, and says when it is wrong or when the key is not there yet', async () => {
   await show({ ...off, dir: '/cloud', stopped: 'restored' })
   expect(screen.getByText(/A backup was restored in this workspace/)).toBeTruthy()
   answers['POST sync/look'] = () => [200, { there: 'wait' }]
+  // The folder field is filled from the loaded status one effect later; a click while it is still empty does nothing.
+  await waitFor(() => expect(button('Go on').disabled).toBe(false))
   fireEvent.click(button('Go on'))
-  expect(await screen.findByText(/its key file has not arrived yet/)).toBeTruthy()
+  expect(await screen.findByText(/its key file has not arrived yet/, undefined, FIND)).toBeTruthy()
   fireEvent.click(button('Back'))
   answers['POST sync/look'] = () => [200, { there: 'join' }]
   fireEvent.click(button('Go on'))
-  await screen.findByRole('group', { name: 'Join the sync folder' })
+  await screen.findByRole('group', { name: 'Join the sync folder' }, FIND)
   expect(screen.queryByLabelText('The same passphrase again')).toBeNull()
   const key = 'This passphrase does not open the sync folder, or its key file is not whole yet. Nothing was changed.'
   answers['POST sync'] = () => [400, { error: key, text: { key } }]
   type('Passphrase', 'wrong')
   fireEvent.click(button('Turn sync on'))
-  expect((await screen.findByRole('alert')).textContent).toBe(key)
+  expect((await screen.findByRole('alert', undefined, FIND)).textContent).toBe(key)
   expect(changed).not.toHaveBeenCalled()
-})
+}, 15_000)
 
 it('shows both versions side by side, and sends the choice for exactly those', async () => {
   await show({ ...on, conflicts: [conflict()], conflictCount: 1 })
@@ -81,7 +85,7 @@ it('shows both versions side by side, and sends the choice for exactly those', a
   expect(side('Desktop')).toMatch(/Notesfrom there.*Due date/)
   answers['POST sync/conflicts/7'] = () => [409, { error: 'Stale choice: changed.' }]
   fireEvent.click(within(item).getByRole('button', { name: 'Take the one from Desktop' }))
-  expect((await screen.findByRole('alert')).textContent).toContain('Stale choice')
+  expect((await screen.findByRole('alert', undefined, FIND)).textContent).toContain('Stale choice')
   // What it is now was read again.
   await waitFor(() => expect(asked.at(-1)!.what).toBe('GET sync'))
   answers['POST sync/conflicts/7'] = status(on)

@@ -53,6 +53,14 @@ export const NOT_SYNCED: ReadonlySet<string> = new Set([
   // What is allowed or connected here. A yes counts only on the device where it was given.
   "permission_grants", "permission_audit", "native_capture_policy", "channel_connections", "channel_messages", "channel_sent", "mcp_servers",
   "extensions", "extension_places", "skill_files", "inbox_agents", "inbox_tasks", "inbox_claims", "inbox_notes", "task_admissions",
+  // App plugins run from a folder on this computer, and their yes counts only on this device. What each has kept for itself stays here too.
+  "app_plugins", "app_plugin_storage",
+  // The phones and other devices paired with this computer: the yes to each one counts only here, and its token never leaves this computer.
+  "devices",
+  // Calendars read from their servers on this computer, with the sign-in of this device and the marks of what was read.
+  "calendar_accounts", "calendars", "calendar_events", "calendar_files",
+  // Of a workspace that a company shares: who is in it, who may read what, and the log. These belong to the one database of the team, not to the devices of one person.
+  "team_people", "team_identities", "team_groups", "team_members", "team_sources", "team_entries", "team_made_from", "team_access", "team_log", "team_log_given", "team_checks",
   // What Solum makes again by itself.
   "search_docs", "search_index", "search_pending", "memory_vectors", "scrub_state",
   // Sync itself.

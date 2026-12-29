@@ -1,5 +1,5 @@
 import type { Language } from "../languages.js";
-import { readTranscript, SUMMARY_HEADINGS, TRANSCRIPT_HEADINGS, TRANSCRIPT_LIMITS, withSummary, withTranscript, type SpokenLine } from "../meetings/transcript.js";
+import { readTranscript, speakerName, SUMMARY_HEADINGS, TRANSCRIPT_HEADINGS, TRANSCRIPT_LIMITS, withSummary, withTranscript, type SpokenLine } from "../meetings/transcript.js";
 
 const PARTS = {
   en: { decisions: "Decisions", actionItems: "To do", keyPoints: "Main points" },
@@ -15,8 +15,7 @@ function parsed(json: string | undefined): unknown {
   }
 }
 
-/** Without what would end a name in the text of a transcript. */
-const nameOf = (speaker: unknown) => (typeof speaker === "string" ? speaker.replace(/[^\p{L}\p{N} ._'’()-]/gu, " ").replace(/\s+/g, " ").trim().slice(0, 40).trim() : "");
+const nameOf = (speaker: unknown) => (typeof speaker === "string" ? speakerName(speaker) : "");
 
 /** What was said, with the times and speakers where Reprise has them. */
 function linesOf(text: string, segments: string | undefined): SpokenLine[] {

@@ -509,7 +509,8 @@ async function runCli(id: string, provider: CliProvider, request: ModelRequest, 
   }
 }
 
-function ollamaUrl(path: string) {
+/** The one address of Ollama that Solum talks to. */
+export function ollamaUrl(path: string) {
   const host = process.env.OLLAMA_HOST || "127.0.0.1:11434";
   const url = new URL(host.includes("://") ? host : `http://${host}`);
   if (!url.port && !host.includes("://")) url.port = "11434";
@@ -521,7 +522,7 @@ function ollamaUrl(path: string) {
 }
 
 /** Snapshot a literal loopback destination. Never resolve a host or use credentials for a local-only request. */
-function localOllamaUrl(url: URL): URL | undefined {
+export function localOllamaUrl(url: URL): URL | undefined {
   if (url.username || url.password || !["http:", "https:"].includes(url.protocol)) return undefined;
   if (url.hostname === "localhost") url.hostname = "127.0.0.1";
   return /^(127(?:\.\d+){3}|\[::1\])$/.test(url.hostname) ? url : undefined;
@@ -687,7 +688,7 @@ export async function placeOf(modelId: string): Promise<SentPlace> {
   return { at: "unknown" };
 }
 
-function ollamaElsewhere(): string | undefined {
+export function ollamaElsewhere(): string | undefined {
   const { hostname } = ollamaUrl("/");
   return /^(localhost|127(\.\d+){3}|\[::1\])$/.test(hostname) ? undefined : `Runs on ${hostname}, not on this computer.`;
 }
