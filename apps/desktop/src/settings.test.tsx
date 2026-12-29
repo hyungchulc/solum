@@ -395,3 +395,10 @@ describe('extended appearance controller',()=>{
     controller.dispose()
   })
 })
+
+it('describes automatic meeting recording as unavailable without offering an enable control',()=>{
+  modal('privacy')
+  screen.getByText('Automatic meeting recording');screen.getByText('Unavailable in this build')
+  expect(screen.queryByRole('switch',{name:'Automatic meeting recording'})).toBeNull()
+  expect(screen.getByRole('combobox',{name:'Automatic summary after recording'})).toBeTruthy()
+})

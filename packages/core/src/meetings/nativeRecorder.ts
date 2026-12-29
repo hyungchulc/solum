@@ -3,6 +3,7 @@ import type { OneDb } from "../db/oneDb.js";
 import { workspaceKey } from "../db/workspaceKey.js";
 import type { OneDbRecord } from "../types.js";
 import { AutoMeetingPolicy, type AutoMeetingCommand, type AutoMeetingSnapshot } from "./autoMeeting.js";
+import { consentMatches, type NativeMeetingConsent } from "./nativeMeetingConsent.js";
 import { Recordings } from "./recordings.js";
 import { isSafeMode } from "../recovery/recovery.js";
 
@@ -23,7 +24,8 @@ export interface NativeMeetingStopReceipt { requestId:string; lease:string; comp
  * Stop receipt also binds exact request+lease and whether all accepted PCM was confirmed.
  */
 export interface NativeMeetingDriver {
-  snapshot(): Omit<AutoMeetingSnapshot,"recorder"|"workspaceKey"> & {workspaceKey:string};
+  readonly consent:NativeMeetingConsent;
+  snapshot(): Omit<AutoMeetingSnapshot,"recorder">;
   visibleStop(handle:NativeMeetingHandle):boolean;
   start(handle:NativeMeetingHandle, callbacks:{signal:AbortSignal;check:()=>boolean;pcm:(offset:number,bytes:Uint8Array)=>boolean}):Promise<void>;
   activate(handle:NativeMeetingHandle):Promise<void>;
@@ -44,14 +46,16 @@ export class NativeMeetingRecorder {
   get status() { return {phase:this.owned?.phase??this.policy.phase,error:this.lastError,completed:this.lastComplete}; }
 
   private snapshot():AutoMeetingSnapshot {
-    if(isSafeMode(this.db.workspaceDir))throw new Error("Native meeting recording is unavailable in Safe Mode.");
-    const raw=this.driver.snapshot(), expected=workspaceKey(this.db), now=performance.now();
+    if(isSafeMode(this.db.workspaceDir)){this.driver.consent.revoke();throw new Error("Native meeting recording is unavailable in Safe Mode.");}
+    const sample=this.driver.snapshot(), expected=workspaceKey(this.db), now=performance.now();
+    // Device opt-in alone is never authority to record this exact meeting.
+    const raw={...sample,optedIn:sample.optedIn===true&&consentMatches(sample,this.driver.consent.observe(sample))};
     if(!Number.isFinite(raw.at)||raw.at<0||raw.at<this.lastAt) throw new Error("Stale native signal.");
     if(this.owned&&(raw.at-this.lastAt>15_000||now-this.receivedAt>15_000)) throw new Error("Native signal expired.");
     if(raw.at>this.lastAt) { this.lastAt=raw.at;this.receivedAt=now; }
     if(now-this.receivedAt>15_000) throw new Error("Native signal expired.");
     // The host must supply its observed workspace identity. Do not substitute a new one after restore.
-    if(raw.workspaceKey!==expected) return {...raw,recorder:"unknown",interactiveSession:"unknown",sourcePrivacy:"unknown"};
+    if(raw.workspaceKey!==expected) {this.driver.consent.revoke();return {...raw,recorder:"unknown",interactiveSession:"unknown",sourcePrivacy:"unknown"};}
     const recorder=this.owned&&this.recordings.nativeOwner(this.owned.handle.lease,expected) ? "owned" : this.recordings.state() ? "other" : "idle";
     return {...raw,recorder};
   }
@@ -72,9 +76,10 @@ export class NativeMeetingRecorder {
     await this.run(this.policy.observe(sample));
   }
   /** Explicit user Stop may complete a recording. */
-  async stop():Promise<void> { await this.run(this.policy.userStop()); }
+  async stop():Promise<void> { this.driver.consent.revoke();await this.run(this.policy.userStop()); }
   /** Lock/sleep/revocation/driver fault is not a verified complete meeting. */
   async interrupt():Promise<void> {
+    this.driver.consent.revoke();
     if(this.owned) { this.owned.interrupted=true;this.owned.complete=false;this.owned.cancel.abort(); }
     await this.run(this.policy.userStop());
   }

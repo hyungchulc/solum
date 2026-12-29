@@ -43,6 +43,7 @@ export function MeetingsView({ data, refresh, visible, defaultModel, opened, ope
         <button className="btn primary" disabled={step !== 'off' || !!elsewhere?.alive}><Mic/>{t('Record a meeting')}</button>
       </div>
       <p className="muted">{t('Only the microphone is recorded, and it stays on this computer. Tell the others that you are recording them.')}</p>
+      <p className="muted"><strong>{t('Automatic meeting recording')}: {t('Unavailable in this build')}</strong><br/>{t('Solum does not yet have a verified meeting join/end source. No meeting starts recording automatically. Use Record a meeting for a call you have permission to record.')}</p>
       {elsewhere && <div className="flex flex-wrap items-center gap-2" role="status">
         <span>{t(elsewhere.alive ? 'Another window is recording “{title}”.' : 'The recording of “{title}” was interrupted. What was recorded until then is kept.', { title: elsewhere.title })} {clockOf(elsewhere.ms)}</span>
         <button type="button" className="btn" disabled={!!busy} onClick={() => void run('end', async () => { const { record } = await api.endRecording({ recordId: elsewhere.recordId }); if (record) open(record.id) })}>{t(elsewhere.alive ? 'End it here' : 'Finish it')}</button>

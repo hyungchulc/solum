@@ -54,3 +54,27 @@ real device backpressure and session expiry.
 in-memory AVAudioPCMBuffer values and mailbox chunks only; it never
 instantiates the native microphone driver, checks or grants OS permissions,
 opens a microphone, captures system audio, or reads any user files.
+
+### Provider evidence and per-call consent
+
+The current product has no verified join/end provider adapter. The Meetings
+page and Privacy settings explicitly say automatic recording is unavailable;
+no toggle, metadata scan, permission request or automatic device startup is
+exposed. Reprise's window metadata detector can suggest a Record/Dismiss
+prompt but cannot serve as a verified provider connection. A future supported
+provider must bind local trusted session evidence to an opaque, non-reused
+joined-session ID and actual app identity, provide authoritative end events and
+fresh availability, and stop on disconnect. Do not use accessibility titles,
+foreground app, calendar, browser URL, audio activity or disappearance as proof.
+
+The trusted native host must use `NativeMeetingConsent` to offer the exact
+verified session and requested microphone/system-audio scope, and accept only
+its current offer after a direct user confirmation. The ephemeral grant is
+bound to workspace, app, joined session and audio scope; revoke on source or
+privacy loss, lock, permission loss, expiry, cancellation or restart. No
+persisted consent, global device opt-in alone or context from a different call
+can start this recorder. `NativeMeetingRecorder` now independently checks the
+binding on every sample and permits a matching authoritative end only to seal
+the previous recording. No provider feed or actual native confirmation UI is
+installed by this change. Actual signed-app permission and provider acceptance
+are separate requirements.

@@ -330,6 +330,7 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
           {field('privacy','homeWebSearch','Allow automatic web search in Home',undefined,'Claude and Codex can look up what your message needs. No web search when Home chats stay on this computer.')}
         </Group>
         <Group title={t('Meeting automation')}>
+          <Row label={t('Automatic meeting recording')} hint={t('Solum does not yet have a verified meeting join/end source. No meeting starts recording automatically. Use Record a meeting for a call you have permission to record.')}><span className="muted">{t('Unavailable in this build')}</span></Row>
           {field('privacy','meetingAutoSummary','Automatic summary after recording',options([['off','Off'],['solum-local','Local sentence extraction']]),'Only for completed Solum recordings with a verified on-device transcript. No model receives the transcript. Native automatic transcription is not connected in this build yet.') }
         </Group>
         <Group title={t('Execution policy')} hint={t('Structural provenance always controls execution. External content and agents cannot gain execution authority by changing these preferences.')}>

@@ -228,3 +228,11 @@ describe('a summary', () => {
     await part().findByText('Nothing was found that stands out.')
   })
 })
+
+it('does not claim automatic recording or offer a switch without verified provider events', async () => {
+  await show([])
+  screen.getByText('Automatic meeting recording: Unavailable in this build')
+  expect(screen.queryByRole('switch')).toBeNull()
+  expect(start).not.toHaveBeenCalled()
+  fireEvent.click(button('Record a meeting'));expect(start).toHaveBeenCalledOnce()
+})

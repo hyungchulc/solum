@@ -12,12 +12,18 @@ import { setSafeMode } from "../recovery/recovery.js";
 import { summaryOf,transcriptOf } from "./transcript.js";
 import { Recordings } from "./recordings.js";
 import { NativeMeetingRecorder, type NativeMeetingDriver, type NativeMeetingHandle } from "./nativeRecorder.js";
+import { NativeMeetingConsent } from "./nativeMeetingConsent.js";
 import type { AutoMeetingSnapshot } from "./autoMeeting.js";
 
 let tmp:string,db:OneDb,raw:Omit<AutoMeetingSnapshot,"recorder">,visible:boolean,starts:NativeMeetingHandle[],stops:NativeMeetingHandle[],heldStart:Promise<void>|undefined,stopFails:boolean,partialStop:boolean,wrongStop:boolean,callbacks:Parameters<NativeMeetingDriver["start"]>[1]|undefined;
 const pcm=new Uint8Array([1,0,2,0,3,0,4,0]);
+let consent:NativeMeetingConsent, autoConfirmFixture:boolean;
 const driver:NativeMeetingDriver={
-  snapshot:()=>({...raw}),
+  get consent(){return consent;},
+  snapshot:()=>{
+    if(autoConfirmFixture){const offer=consent.offer(raw);if(offer)consent.accept(offer.id,raw);}
+    return {...raw};
+  },
   visibleStop:()=>visible,
   start:async(handle,cb)=>{ if(!cb.check()) throw Error("preflight");starts.push(handle);callbacks=cb;await heldStart; },
   activate:async()=>{},
@@ -26,12 +32,22 @@ const driver:NativeMeetingDriver={
 beforeEach(()=>{
   tmp=mkdtempSync(join(tmpdir(),"solum-native-recorder-"));db=new OneDb({workspaceDir:join(tmp,"workspace")});
   raw={at:0,workspaceKey:workspaceKey(db),optedIn:true,interactiveSession:"active",nativeRecorderReady:true,microphone:"allowed",includesSystemAudio:false,systemAudio:"unknown",sourcePrivacy:"clear",evidence:{kind:"joined",sessionId:"fixture",appId:"fixture.test"}};
+  consent=new NativeMeetingConsent(()=>raw.at);autoConfirmFixture=true;
   visible=true;starts=[];stops=[];heldStart=undefined;stopFails=false;partialStop=false;wrongStop=false;callbacks=undefined;
 });
 afterEach(()=>{db.close();rmSync(tmp,{recursive:true,force:true});});
 const begin=async (rec:NativeMeetingRecorder)=>{await rec.observe();raw.at=2_000;await rec.observe()};
 const advance=async(rec:NativeMeetingRecorder,patch:Partial<typeof raw>)=>{raw={...raw,...patch,at:raw.at+2_000};await rec.observe()};
 describe("trusted native recorder bridge, synthetic only",()=>{
+  it("device opt-in alone cannot open a recording, and withdrawing an exact session grant interrupts PCM",async()=>{
+    autoConfirmFixture=false;
+    const rec=new NativeMeetingRecorder(db,driver);await begin(rec);expect(starts).toEqual([]);
+    const offer=consent.offer(raw)!;expect(consent.accept(offer.id,raw)).toBe(true);
+    await advance(rec,{});await advance(rec,{});expect(starts).toHaveLength(1);
+    expect(callbacks!.pcm(0,pcm)).toBe(true);consent.revoke();
+    expect(callbacks!.pcm(pcm.length,pcm)).toBe(false);await rec.retryStop();expect(rec.status.completed).toBeUndefined();
+    await advance(rec,{evidence:{kind:"joined",sessionId:"next",appId:"fixture.test"}});await advance(rec,{});expect(starts).toHaveLength(1);
+  });
   it("seals real owned WAV only when a verified end occurs, with no late sample or duplicate finish",async()=>{
     const rec=new NativeMeetingRecorder(db,driver);await begin(rec);
     expect(rec.status.phase).toBe("recording");expect(starts).toHaveLength(1);
