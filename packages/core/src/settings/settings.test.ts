@@ -31,6 +31,18 @@ describe("settings", () => {
     expect(getSettings(db)).toEqual(defaults);
     expect(settingsToExclusionRules(getSettings(db))).toEqual(DEFAULT_EXCLUSION_RULES);
     expect(defaults.models).toMatchObject({ routingMode: "manual", defaultProvider: "solum-local" });
+    expect(defaults.general.onboardingCompleted).toBe(false);
+    expect(defaults.privacy).toMatchObject({ telemetryAsked: false, telemetryShare: false, telemetryCollectionAuthorized: false });
+  });
+
+  it("keeps telemetry off until the user opts in, and refuses a share that is not a switch", () => {
+    expect(updateSettings(db, { privacy: { telemetryAsked: true, telemetryShare: true } }).privacy).toMatchObject({
+      telemetryAsked: true, telemetryShare: true,
+    });
+    expect(() => updateSettings(db, { privacy: { telemetryShare: "yes" } })).toThrow(TypeError);
+    expect(getSettings(db).privacy.telemetryShare).toBe(true);
+    expect(() => updateSettings(db, { privacy: { telemetryCollectionAuthorized: true } })).toThrow();
+    expect(getSettings(db).privacy.telemetryCollectionAuthorized).toBe(false);
   });
 
   it("applies changes at once to another process on the workspace, and stores only those", () => {
@@ -120,4 +132,11 @@ describe("settings", () => {
   it("lets outside agents change only how Solum looks", () => {
     expect(settingPaths(defaults).filter(isAgentWritable)).toEqual(Object.keys(defaults.appearance).map((field) => `appearance.${field}`));
   });
+});
+
+it("old aliases only fill absent canonical fields, never overwrite explicit false or empty arrays",()=>{
+  updateSettings(db,{connections:{repriseCaptureEnabled:false},privacy:{excludeApps:[]},memory:{activeSystem:"memory-forest"}});
+  db.setSetting("reprise.enabled",true);db.setSetting("memory.active","llm-wiki");db.setSetting("security.exclusionRules",{excludeApps:["Diary"],excludeNotifications:{apps:["Synthetic"],keywords:["fixture"]}});
+  moveOldSettings(db);moveOldSettings(db);
+  expect(getSettings(db)).toMatchObject({connections:{repriseCaptureEnabled:false},memory:{activeSystem:"memory-forest"},privacy:{excludeApps:[],excludeNotificationApps:["Synthetic"],excludeNotificationKeywords:["fixture"]}});
 });

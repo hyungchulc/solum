@@ -4,7 +4,9 @@ import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { OneDb } from "../db/oneDb.js";
+import { refusalsIn, restorePermissions, type PermissionGrant } from "../security/permissions.js";
 import { textOf, told, type SolumText } from "../texts.js";
+import type { McpToolChoice } from "../adapters/mcpServers.js";
 import {
   backupFolder, backupPath, BackupError, cannotFlush, clearDatabaseCopy, CONNECTED_DIRS_KEY, copyPrivate, DATABASE, MEMORY_FOLDERS, openBackup, PLUGIN_DIRS_KEY, readManifest, StaleBackupError, summary, verifyFolder,
   type BackupSummary, type OpenedBackup,
@@ -59,6 +61,11 @@ export interface SeenBackup {
 }
 
 const ACTIVE_MEMORY_KEY = "memory.activeSystem", BACKUP_KEYS = ["advanced.backupDir", "advanced.backupsKept"];
+/** What lets somebody else in or something out, with the value that stops it. */
+const SWITCHED_OFF: readonly (readonly [key: string, off: unknown])[] = [
+  ["connections.mcpServerEnabled", false], ["connections.mcpHttpEnabled", false], ["connections.repriseCaptureEnabled", false], ["privacy.gateStrictness", "strict"],
+  ["models.routingMode", "manual"], ["models.defaultProvider", "solum-local"],
+];
 const home = (workspaceDir: string) => join(workspaceDir, "restore");
 const stateFile = (workspaceDir: string) => join(home(workspaceDir), "state.json");
 
@@ -276,6 +283,7 @@ async function exchange(workspaceDir: string): Promise<RestoreStatus | null> {
  * elsewhere starts nothing and opens nothing by itself. The folder for backups stays the one of now, and so do how many stay in
  * it and their encryption. Only a workspace that never had an answer to that last one takes that of an encrypted backup, if it is
  * locked with the very key that the user has just opened. Otherwise it would go on without encryption, and nobody would have said so.
+ * What the user has switched off or refused here themselves stays like that, and no tool goes on without a question.
  */
 function prepareDatabase(workspaceDir: string, before: string, state: RestoreState): void {
   const setting = (sqlite: DatabaseSync, key: string) => {
@@ -284,11 +292,11 @@ function prepareDatabase(workspaceDir: string, before: string, state: RestoreSta
   };
   const dirs = (sqlite: DatabaseSync, key: string) => (setting(sqlite, key) ?? {}) as Record<string, string>;
   const jobsOn = (sqlite: DatabaseSync) => sqlite.prepare("SELECT id FROM scheduler_jobs WHERE enabled = 1").all().map((row) => row.id as string);
-  const now = { plugins: {} as Record<string, string>, folders: {} as Record<string, string>, jobs: [] as string[], pipelines: NO_PIPELINES, backups: [] as (string | undefined)[], encryption: undefined as unknown };
+  const now = { plugins: {} as Record<string, string>, folders: {} as Record<string, string>, jobs: [] as string[], pipelines: NO_PIPELINES, backups: [] as (string | undefined)[], encryption: undefined as unknown, off: [] as typeof SWITCHED_OFF, refusals: [] as PermissionGrant[] };
   if (existsSync(before)) {
     const old = new DatabaseSync(before, { readOnly: true });
     try {
-      Object.assign(now, { plugins: dirs(old, PLUGIN_DIRS_KEY), folders: dirs(old, CONNECTED_DIRS_KEY), jobs: jobsOn(old), pipelines: pipelinesIn(old), backups: BACKUP_KEYS.map((key) => old.prepare("SELECT value FROM settings WHERE key = ?").get(key)?.value), encryption: setting(old, ENCRYPTION_KEY) });
+      Object.assign(now, { plugins: dirs(old, PLUGIN_DIRS_KEY), folders: dirs(old, CONNECTED_DIRS_KEY), jobs: jobsOn(old), pipelines: pipelinesIn(old), backups: BACKUP_KEYS.map((key) => old.prepare("SELECT value FROM settings WHERE key = ?").get(key)?.value), encryption: setting(old, ENCRYPTION_KEY), off: SWITCHED_OFF.filter(([key, off]) => setting(old, key) === off), refusals: refusalsIn(old) });
     } finally {
       old.close();
     }
@@ -312,7 +320,14 @@ function prepareDatabase(workspaceDir: string, before: string, state: RestoreSta
 
     sqlite.exec("BEGIN IMMEDIATE");
     if (sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'channel_connections'").get()) sqlite.exec("UPDATE channel_connections SET enabled = 0");
-    if (sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'mcp_servers'").get()) sqlite.exec("UPDATE mcp_servers SET enabled = 0");
+    if (sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'mcp_servers'").get()) {
+      const save = sqlite.prepare("UPDATE mcp_servers SET enabled = 0, tools = ? WHERE id = ?");
+      for (const { id, tools } of sqlite.prepare("SELECT id, tools FROM mcp_servers").all()) {
+        const all = JSON.parse(tools as string) as McpToolChoice[];
+        save.run(JSON.stringify(all.map(({ warned: _, ...tool }) => ({ ...tool, mode: tool.mode === "free" ? "ask" : tool.mode }))), id!);
+      }
+    }
+    restorePermissions(sqlite, now.refusals);
     closeRestoredInbox(sqlite);
     // Chats go to a forest only after a new yes.
     sqlite.prepare("DELETE FROM settings WHERE key = ?").run(FOREST_AGENT_KEY);
@@ -326,6 +341,7 @@ function prepareDatabase(workspaceDir: string, before: string, state: RestoreSta
       .run(key, value, new Date().toISOString());
     if (plugins.out.length) set(PLUGIN_DIRS_KEY, JSON.stringify(plugins.kept));
     if (folders.out.length) set(CONNECTED_DIRS_KEY, JSON.stringify(folders.kept));
+    for (const [key, off] of now.off) set(key, JSON.stringify(off));
     const from = setting(sqlite, ENCRYPTION_KEY), encryption = now.encryption ?? (isKey(from) && from.recipient === state.opened?.recipient ? from : undefined);
     const kept = [...BACKUP_KEYS.map((key, index) => [key, now.backups[index]] as const), [ENCRYPTION_KEY, encryption === undefined ? undefined : JSON.stringify(encryption)] as const];
     for (const [key, value] of kept) {

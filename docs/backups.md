@@ -2,6 +2,8 @@
 
 Settings, Advanced, Backups. Solum does not send a backup anywhere. Unless you [encrypt your backups](#encrypted-backups), treat them like the workspace itself: anyone who can open the folder can read them.
 
+Keep the workspace (`solum.db` and its `-wal`/`-shm` files) on a local disk. Sync folders such as iCloud Drive, Dropbox, OneDrive and Google Drive, and network filesystems such as SMB/NFS/FUSE, can copy or lock the database and its sidecar files out of step and corrupt SQLite; Solum warns for sync folders and refuses a network filesystem unless `SOLUM_ALLOW_NETWORK_WORKSPACE=1` is set (see [security](security.md)). Backups are the supported way to keep a copy somewhere else: choose a folder outside the workspace, including on another disk or cloud backup service, in Advanced, Backups.
+
 ## What is in a backup
 
 A backup is a folder named `solum-backup-` and its date, in the folder that you chose.
@@ -11,7 +13,7 @@ A backup is a folder named `solum-backup-` and its date, in the folder that you 
 | `solum.db`: records, trash, history, chats, rules, settings, job runs, usage, audit log | Passwords of connected messengers and secrets of MCP servers (`credentials*` files and the OS keychain / Secret Service items), secrets and sign-ins of MCP servers (`credentials-mcp/`) |
 | `uploads/`: the files that the database lists | Files in `uploads/` that nothing lists |
 | `memory-forest/`, `llm-wiki/`, `memory-plugins/`: memory in the workspace | Memory folders elsewhere and the code of plugins. `manifest.json` says where they are. Back them up on their own |
-| The list of extensions, in `solum.db` | Copies of the settings files of CLIs (`config-copies/`) |
+| The list of extensions with the files of the skills, in `solum.db` | Copies of the settings files of CLIs (`config-copies/`) and of skills that others had made (`skill-copies/`) |
 | `manifest.json`: format, date, counts, and the size and SHA-256 of every file | What Claude, Codex or Ollama keep. Solum never reads it |
 
 The database is copied with `VACUUM INTO`, so it is right even while Solum writes. The files are the ones that this copy lists. Memory folders are copied again when something changes in them meanwhile. A backup gets its name only when everything is in it. Solum asks the system to write it to the disk before that. Some network and removable drives do not support this or answer too early, so check a backup there before you rely on it.
@@ -80,6 +82,9 @@ After a crash in the middle, the next start goes on where it stopped. Until then
 Some things are changed on purpose:
 
 - **Messengers are off.** The backup would otherwise answer everything that arrived since it was made. Turning one on starts at the newest message. On another computer, connect it again, because its password is not in the backup.
+- **MCP servers are off.** A tool that you had allowed to go without a question asks again once its server is on.
+- **Rules about what may be done** that allow something are gone, and Solum asks again. Refusals stay, those of the backup and those of now. See [permissions](permissions.md).
+- **What you have switched off here stays off**, also when the backup has it on: access for agents, HTTP for them, capture, the strict gate, and a default model or Auto.
 - **Chat messages that wait for a connection** are not sent. They stay in their chats, and you can take them back and send them again.
 - **Steps of the nightly run are on only if this workspace had the same step on**, a prompt with the same words for the same model. The settings come back with the backup, so a step is also off when they let it do more than this workspace allowed just before: a prompt for Auto when its list or the choice for that kind of message names another model, or a limit of tokens is higher or gone, any prompt that may leave this computer when the budget is higher or gone, and a step that removes things when it would remove newer ones. Another order of the list is no reason. A setting that cannot be read is one. The Backups panel names the steps that are off.
 - **The inbox for agents is closed**, no agent has a good token, and tasks that were open in the backup are cancelled, because they can have been done since. Open the inbox again and make new tokens.
