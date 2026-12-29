@@ -18,4 +18,5 @@ export * from "./choice.js";
 export * from "./routing.js";
 export * from "./recordAnswers.js";
 export * from "./modelUpdates.js";
+export * from "./cliPermissions.js";
 
