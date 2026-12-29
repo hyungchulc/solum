@@ -462,7 +462,8 @@ export function summary(name: string, { files, ...rest }: StoredManifest): Backu
   return { name, bytes: files.reduce((sum, file) => sum + file.bytes, 0), ...rest };
 }
 
-const isPlain = (path: string) => /^[^\\:\0]+$/.test(path) && path.split("/").every((part) => part && part !== "." && part !== "..");
+/** A path that stays below the folder that it starts in. */
+const isPlain = (path: string) => !path.includes("\0") && path.split("/").every((part) => part && part !== "." && part !== "..");
 
 const badManifest = () => told(BackupError, "This backup is damaged: its manifest does not make sense.");
 
@@ -473,6 +474,9 @@ function requireManifest(manifest: Omit<BackupManifest, "counts" | "outside" | "
 }
 
 function requireContents(manifest: BackupManifest): void {
+  // Only on Windows can these two lead out of the folder. Elsewhere they are a part of a name: Finder writes a slash as a colon, as in "10:12 notes.md".
+  const odd = process.platform === "win32" && Array.isArray(manifest.files) ? manifest.files.find((file) => typeof file?.path === "string" && /[\\:]/.test(file.path)) : undefined;
+  if (odd) throw told(BackupError, "Windows cannot hold a file with this name, so this backup can be restored only on a Mac or on Linux: {path}", { path: odd.path });
   requireManifest(manifest, (path) => isPlain(path) && (path === DATABASE || [UPLOADS, RECORDINGS_FOLDER, ...MEMORY_FOLDERS].some((folder) => path.startsWith(`${folder}/`))), [DATABASE]);
   if (typeof manifest.counts !== "object" || !Array.isArray(manifest.outside) || !Array.isArray(manifest.leftOut)) throw badManifest();
 }
