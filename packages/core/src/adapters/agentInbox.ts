@@ -294,7 +294,10 @@ export class AgentInbox {
     return this.act(() => this.db.sqlite.prepare("SELECT COUNT(*) AS n FROM inbox_tasks WHERE agent_id = ? AND state = 'waiting'").get(agentId)!.n as number);
   }
 
-  /** The oldest one that waits. This is where the text leaves this computer, so it is written down first. */
+  /**
+   * The oldest one that waits. This is where the text leaves this computer, so it is written down first. `key` stands for the claim that
+   * is made. Without a task there is none, and the key stays free: an agent that always asks with the same one would never get a task.
+   */
   claim(agentId: string, { key }: { key?: string } = {}): ClaimedTask | null {
     checkKey(key);
     return this.act(() => {

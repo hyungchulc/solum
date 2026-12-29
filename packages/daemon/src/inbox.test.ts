@@ -124,11 +124,17 @@ describe("the inbox for agents outside", () => {
     await open();
     const { token } = await connect(), taken = net.createServer().listen(0, "127.0.0.1"); await new Promise((resolve) => taken.on("listening", resolve));
     expect((await app("PATCH", "", { port: (taken.address() as net.AddressInfo).port })).data.text.key).toBe("Another program uses port {port}. Choose another one.");
+    // All of a change or nothing of it, also when only one part is bad.
+    await ok("PATCH", "", { url: "https://mac.tail1.ts.net" });
+    for (const change of [{ port: (taken.address() as net.AddressInfo).port, url: "https://other.tail1.ts.net" }, { port: 80, url: "https://other.tail1.ts.net" }, { enabled: false, url: "http://no" }]) {
+      expect((await app("PATCH", "", change)).status, JSON.stringify(change)).toBeGreaterThanOrEqual(400);
+      expect((await ok("GET", "")).door).toMatchObject({ open: true, enabled: true, port, url: "https://mac.tail1.ts.net" });
+    }
     for (const bad of [ctx.port, 80, 47822, 70_000]) expect((await app("PATCH", "", { port: bad })).status, String(bad)).toBe(400);
     expect((await ok("GET", "")).door).toMatchObject({ open: true, port });
     expect((await outside("GET", "/v1/inbox/count", { token })).status).toBe(200);
     const old = port; port = await freePort();
-    await ok("PATCH", "", { port });
+    expect((await ok("PATCH", "", { port, url: "https://other.tail1.ts.net" })).door).toMatchObject({ open: true, port, url: "https://other.tail1.ts.net" });
     expect((await outside("GET", "/v1/inbox/count", { token })).status).toBe(200);
     port = old;
     await expect(outside("GET", "/v1/inbox/count", { token })).rejects.toThrow(/ECONNREFUSED/);

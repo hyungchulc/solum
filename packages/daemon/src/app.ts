@@ -1332,17 +1332,14 @@ function cancelInboxTask({ ctx, params }: RouteCall) {
 }
 
 async function changeInboxDoor({ ctx, body }: RouteCall) {
-  const enabled = optBoolean(body, "enabled"), port = optCount(body, "port"), url = optString(body, "url"), door = ctx.inbox.door();
-  if (url !== undefined) {
-    const address = publicAddress(url);
-    authorizeUserAction(ctx, "settings_change", `use ${address || "no address"} for the inbox for agents`);
-    ctx.inbox.setDoor({ url: address });
-  }
+  const enabled = optBoolean(body, "enabled"), port = optCount(body, "port"), given = optString(body, "url"), door = ctx.inbox.door();
+  const url = given === undefined ? undefined : publicAddress(given);
+  if (url !== undefined) authorizeUserAction(ctx, "settings_change", `use ${url || "no address"} for the inbox for agents`);
   if (enabled !== undefined || port !== undefined) {
-    const next = { enabled: enabled ?? door.enabled, port: port ?? door.port };
+    const next = { enabled: enabled ?? door.enabled, port: port ?? door.port, url };
     authorizeUserAction(ctx, "settings_change", `${next.enabled ? "open" : "close"} the inbox for agents on port ${next.port}`);
     await ctx.inboxServer.change(next);
-  }
+  } else if (url !== undefined) ctx.inbox.setDoor({ url });
   return inboxStatus(ctx);
 }
 

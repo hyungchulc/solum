@@ -50,7 +50,11 @@ Every request needs `Authorization: Bearer <token>`. A POST has a JSON body. Tim
 
 `text` is what you wrote. `notice` is from Solum and always the same: a task is no permission to pay, send or delete, and with `attempt` above 1 the agent has to look at what is done already.
 
-**Keys.** `key` is a value of the agent's choice for one request. The same request with the same key again changes nothing: a claim gives the same task again (5 times at most), and progress answers `"replayed": true` and adds no note and no time. Another note with the same key gets 409. A reply needs no key, because a claim has only one: the same reply again answers `"replayed": true`, and another one gets 409.
+**Keys.** `key` is a value of the agent's choice, for a request whose answer may get lost.
+
+- **Claim:** the key stands for the claim that is made. The same key again gives the same task again, 5 times at most. When nothing waits, no claim is made and nothing is given out, so the key is still free, and the same request takes a task that comes later. So an agent that always asks with one key gets its first task and is then told to use a new one.
+- **Progress:** the same note with the same key answers `"replayed": true` and adds no note and no time. Another note with that key gets 409.
+- **Reply:** needs no key, because a claim has only one. The same reply again answers `"replayed": true`, and another one gets 409.
 
 | Status | When |
 | --- | --- |

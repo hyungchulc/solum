@@ -29,7 +29,7 @@ const claim = text("The claim from inbox_claim.", 64);
 const ACTIONS: Action[] = [
   { route: ["GET", "/v1/inbox/count"], tool: "inbox_count", reads: true, description: "How many tasks wait for you.", properties: {}, run: (inbox, agent) => ({ count: inbox.count(agent) }) },
   {
-    route: ["POST", "/v1/inbox/claim"], tool: "inbox_claim", properties: { key },
+    route: ["POST", "/v1/inbox/claim"], tool: "inbox_claim", properties: { key: text("A new value for each task that you want. The same value again gives the same task again, in case its answer did not arrive. While task was null, no claim was made, and the value is still free.", INBOX_LIMITS.key) },
     description: "Take the oldest task that waits. It is yours for 10 minutes, and longer with inbox_progress. After that it is given out again. task is null when there is none.",
     run: (inbox, agent, args) => {
       const task = inbox.claim(agent, { key: optString(args, "key") });
@@ -117,13 +117,13 @@ export class InboxServer {
     });
   }
 
-  /** What the user wants from now on. When the port cannot be used, everything stays as it was. */
-  change({ enabled, port }: Pick<InboxDoor, "enabled" | "port">): Promise<void> {
+  /** What the user wants from now on, all of it or nothing: when the port cannot be used, the address stays as it was too. */
+  change({ enabled, port, url }: Pick<InboxDoor, "enabled" | "port"> & Partial<InboxDoor>): Promise<void> {
     if (!Number.isInteger(port) || port < 1024 || port > 65_535 || port === this.taken() || port === BRIDGE_PORT) throw told(TypeError, "Choose a port from 1024 to 65535 that Solum does not use for something else.");
     return this.oneByOne(async () => {
       if (enabled) await this.open(port);
       else this.shut();
-      this.inbox.setDoor({ enabled, port });
+      this.inbox.setDoor({ enabled, port, ...(url !== undefined && { url }) });
       this.problem = undefined;
     });
   }
