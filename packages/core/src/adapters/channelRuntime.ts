@@ -235,6 +235,7 @@ export class ChannelRuntime {
 
   /** Answers what is new in every connected chat. `byItself` is for the check that comes back again and again, and lets a messenger rest. */
   async run(signal: AbortSignal, { byItself = false }: { byItself?: boolean } = {}) {
+    await this.db.scrubbing;
     // Also for chats that are off. A pause stays, however long ago it began.
     this.db.sqlite.prepare("DELETE FROM channel_messages WHERE received_at < ? AND state <> 'halted'").run(new Date(this.now() - KEPT_DAYS * 86_400_000).toISOString());
     this.db.sqlite.prepare("DELETE FROM channel_sent WHERE began_at < ?").run(this.now() - TOO_OLD_MS);

@@ -163,7 +163,11 @@ export class ChatQueue {
   /** Whatever waits on a choice that is not the user's any more is held. Asked again before each one is sent, so this is for the eye. */
   settle(): void {
     const consent = this.consent();
-    this.db.sqlite.prepare("UPDATE chat_queue SET state = 'held', reason = ? WHERE state = 'waiting' AND consent <> ?").run(JSON.stringify({ key: HELD.consent }), consent);
+    const old = "state = 'waiting' AND consent <> ?";
+    // An UPDATE takes the lock for writing even when it finds nothing, and each look at the queue comes by here.
+    if (this.db.sqlite.prepare(`SELECT 1 FROM chat_queue WHERE ${old} LIMIT 1`).get(consent)) {
+      this.db.sqlite.prepare(`UPDATE chat_queue SET state = 'held', reason = ? WHERE ${old}`).run(JSON.stringify({ key: HELD.consent }), consent);
+    }
     if (this.current && !this.db.sqlite.prepare("SELECT 1 FROM chat_queue WHERE id = ? AND consent = ?").get(this.current.id, consent)) this.current.stop.abort(HELD.consent);
   }
 
@@ -174,6 +178,7 @@ export class ChatQueue {
 
   /** Sends what waits, in its order, when it is time for another try. */
   async run(signal: AbortSignal): Promise<void> {
+    await this.db.scrubbing;
     if (!this.db.sqlite.prepare("SELECT 1 FROM chat_queue WHERE state <> 'held' LIMIT 1").get()) return;
     // Another Solum on this workspace may be at it.
     const release = lockJob(this.db, "chat queue");

@@ -96,6 +96,7 @@ try {
     // A workspace that waits for the owner's recovery choice has no scheduler, channel, chat queue or inbox server to start.
     if (!ctx.recoveryOnly) {
       stopScheduler = startScheduler(ctx.scheduler, async () => {
+        await ctx!.db.scrubbing;
         await ctx!.followSettings();
         return ctx!.memoryHub.unavailableDir() ? null : ctx!.memoryHub;
       });

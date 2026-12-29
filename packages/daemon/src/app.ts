@@ -21,7 +21,7 @@ import {
   type UpdateRecordInput,
 } from "@solum/core";
 import { handleMcpRequest, mcpHttpStatus, mcpParseError } from "./mcp.js";
-import type { WorkspaceFilesystem } from "@solum/core";
+import { SCRUB_WAITS, type WorkspaceFilesystem } from "@solum/core";
 import { diagnose } from "./doctor.js";
 import { checkWorkspaceFilesystem, type WorkspaceFilesystemState } from "./workspaceFilesystemStatus.js";
 import { applyExtension, chooseClis, requestOf, resolveServer, searchServers, takeServer, wordsFor } from "./extensions.js";
@@ -190,7 +190,9 @@ export async function createSolumContext(
       }
     }
   }
-  const db = new OneDb({ workspaceDir });
+  // solumd knows when the app waits for something, so solum-mcp leaves a scrub to it for longer than solumd puts one off.
+  const patience = 2 * SCRUB_WAITS.mostMs;
+  const db = new OneDb({ workspaceDir, scrubLater: options.finishRestore ? SCRUB_WAITS : { quietMs: patience, mostMs: patience, againMs: patience } });
   try {
     // One that started just now.
     assertNoExchange(workspaceDir);
@@ -2149,6 +2151,9 @@ async function send(res: http.ServerResponse, status: number, body?: unknown) {
   res.end(JSON.stringify(body));
 }
 
+/** What the app shows. These only read, so they answer while the database is compacted. SQLite would hold them all up while one that writes waits. */
+const ONLY_READS = /^\/(health|api\/(bootstrap|activity|tray-status|settings|records|attachments|recording|timeline|dashboards|conversations|memory|usage|scheduler))(\/|$)/;
+
 async function handleMcp(req: http.IncomingMessage, res: http.ServerResponse, ctx: SolumContext) {
   if (req.method !== "POST") {
     res.setHeader("Allow", "POST");
@@ -2164,7 +2169,7 @@ async function handleMcp(req: http.IncomingMessage, res: http.ServerResponse, ct
   }
   // Only a tunnel to here has this port, so this shows that it works, also when agents are switched off.
   if (new URL(`http://${req.headers.host}`).port === String(BRIDGE_PORT) && BRIDGE_PORT !== ctx.port) ctx.bridgeSeenAt = new Date().toISOString();
-  const response = await handleMcpRequest(rpcBody, ctx, "http", req.headers);
+  const response = await ctx.db.writing(() => handleMcpRequest(rpcBody, ctx, "http", req.headers));
   send(res, response === undefined ? 202 : mcpHttpStatus(rpcBody, response, req.headers), response);
 }
 
@@ -2234,15 +2239,16 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, ctx: 
   const query = Object.fromEntries([...url.searchParams].filter(([, value]) => value !== ""));
   const gone = new AbortController();
   res.on("close", () => gone.abort());
-  if (!ctx.recoveryOnly) await ctx.followSettings();
-  let answer: unknown;
-  try {
-    answer = await match.handler({ ctx, params, query, body, signal: gone.signal, asked: req.headers["x-solum-request"] === "1", waiting });
-  } finally {
-    // A look at a server can end what was allowed before, and that is not the user's doing.
-    if (req.method !== "GET" && ALLOWS.test(url.pathname)) notePermissions(ctx, url.pathname.endsWith("/refresh") ? "solum" : "user");
-  }
-  await send(res, 200, answer);
+  const answer = async () => {
+    if (!ctx.recoveryOnly) await ctx.followSettings();
+    try {
+      return await match.handler({ ctx, params, query, body, signal: gone.signal, asked: req.headers["x-solum-request"] === "1", waiting });
+    } finally {
+      // A look at a server can end what was allowed before, and that is not the user's doing.
+      if (req.method !== "GET" && ALLOWS.test(url.pathname)) notePermissions(ctx, url.pathname.endsWith("/refresh") ? "solum" : "user");
+    }
+  };
+  await send(res, 200, await (ctx.recoveryOnly || req.method === "GET" && ONLY_READS.test(url.pathname) ? answer() : ctx.db.writing(answer)));
 }
 
 export function createSolumServer(ctx: SolumContext, server = http.createServer(), managed?: ManagedHttpVerifier): http.Server {
