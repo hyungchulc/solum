@@ -3,6 +3,7 @@ import { Copy, ExternalLink, Send } from 'lucide-react'
 import { type Bootstrap, type ChannelChat, type ChannelLogin } from '../api'
 import { useApi } from '../workspace'
 import { useI18n, type MessageKey } from '../i18n'
+import { defaultModelOf } from '../../../../packages/core/src/settings/settings'
 import { errorText } from '../i18n/said'
 import { SLACK_MANIFEST } from '../../../../packages/core/src/adapters/slackManifest'
 import { Disclosure, StatusPill, Toggle, stamp, useAction, type ViewProps } from './ui'
@@ -109,8 +110,7 @@ export function ChannelCard({channel,data,refresh}:{channel:Channel} & ViewProps
   const [leaving,setLeaving] = useState(false)
   const {busy,error,run} = useAction(refresh)
   const {chat} = channel
-  const {routingMode,defaultProvider} = data.settings.models
-  const asked = routingMode==='auto' ? 'auto' : defaultProvider
+  const asked = defaultModelOf(data.settings.models)
   const model = data.models.find(({id})=>id===asked)?.name ?? asked
   const enable = (on:boolean) => run('switch',()=>api.switchChannel(channel.id,on))
 

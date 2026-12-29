@@ -27,15 +27,17 @@ The domain is set to https://solum.sh. Every absolute URL (canonical, hreflang, 
 
 ## Local development
 
-Needs Node 22.13 or newer and pnpm 10. Run everything from `apps/website`.
+Needs Node 22.13 or newer and pnpm 10 or newer. The website is an independent workspace with its own frozen lockfile and the same 24-hour minimum-release-age/build-script approval policy as the desktop. When moving the importer to this workspace, all package/snapshot entries were retained exactly from the original shared lock; this conservatively preserves every pinned version, peer resolution and integrity. Unused entries can be removed later by pnpm during a normal policy-passing lockfile update, not by hand to avoid a policy check. Run everything from `apps/website`.
 
 ```sh
-pnpm install                 # from the repo root
 cd apps/website
+pnpm install --frozen-lockfile
 cp .dev.vars.example .dev.vars
 pnpm db:migrate:local
 PUBLIC_TURNSTILE_SITE_KEY=1x00000000000000000000AA pnpm pages:dev
 ```
+
+If the lockfile contains a package that is too recent under the supply-chain policy, stop and wait for the cutoff or resolve the dependency with the normal policy. No deployment or build is permitted from a failed install.
 
 Then open http://127.0.0.1:8788. `.dev.vars` holds Cloudflare's public Turnstile **test** keys, which always pass. Never use them in production.
 
