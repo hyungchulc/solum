@@ -37,7 +37,7 @@ describe("detectOnboardingConnections", () => {
   it("asks an installed CLI for its own sign-in status and never reads what it prints", async () => {
     install("claude", 'console.log("owner@example.com"); process.exit(0);');
     install("codex", "process.exit(1);");
-    install("grok", 'console.log(JSON.stringify({ isAuthenticated: true, userEmail: "owner@example.com" }));');
+    install("grok", 'if (process.argv.includes("--help")) console.log("Usage: grok\\n\\nCommands:\\n  whoami  Show the signed-in account\\n\\nOptions:\\n  -h"); else console.log(JSON.stringify({ isAuthenticated: true, userEmail: "owner@example.com" }));');
     install("agy", 'process.exit(process.argv.slice(2).join(" ") === "login --status" ? 0 : 7);');
     install("opencode", "process.exit(0);");
     const found = await detectOnboardingConnections({ inboxOpen: false, checkSignIn: true });
