@@ -6,8 +6,10 @@ import { DatabaseSync } from "node:sqlite";
 import type { OneDb } from "../db/oneDb.js";
 import { textOf, told, type SolumText } from "../texts.js";
 import {
-  backupFolder, backupPath, BackupError, cannotFlush, CONNECTED_DIRS_KEY, copyPrivate, DATABASE, MEMORY_FOLDERS, PLUGIN_DIRS_KEY, StaleBackupError, summary, verifyFolder, type BackupSummary,
+  backupFolder, backupPath, BackupError, cannotFlush, clearDatabaseCopy, CONNECTED_DIRS_KEY, copyPrivate, DATABASE, MEMORY_FOLDERS, openBackup, PLUGIN_DIRS_KEY, readManifest, StaleBackupError, summary, verifyFolder,
+  type BackupSummary, type OpenedBackup,
 } from "./backup.js";
+import { ENCRYPTION_KEY, isKey } from "./encryption.js";
 import { RECORDINGS_FOLDER } from "../meetings/recordings.js";
 import { GENERATION_KEY } from "../db/workspaceKey.js";
 import { closeRestoredInbox } from "../adapters/agentInbox.js";
@@ -21,6 +23,11 @@ interface RestoreState {
   backup: BackupSummary;
   /** The folder in `restore` with the copy. */
   copy: string;
+  /**
+   * Of an encrypted backup: the digest of the copy, which is a plain backup, and the public key that it was locked to. The start that
+   * puts it in place needs no passphrase then, and nothing that could open the backup is kept for it.
+   */
+  opened?: { digest: string; recipient: string };
   /** Where the workspace of before goes. */
   aside: string;
   /** How far the exchange is. A start after a crash goes on from here. */
@@ -37,7 +44,7 @@ interface RestoreState {
   finishedAt?: string;
 }
 /** `id` stands for this one restore. */
-export type RestoreStatus = Omit<RestoreState, "step" | "copy"> & { id: string; done: boolean };
+export type RestoreStatus = Omit<RestoreState, "step" | "copy" | "opened"> & { id: string; done: boolean };
 
 /** What was on the screen when the user decided to restore. */
 export interface SeenBackup {
@@ -88,7 +95,7 @@ function writeState(workspaceDir: string, state: RestoreState): void {
 export function restoreStatus(workspaceDir: string): RestoreStatus | null {
   const state = readState(workspaceDir);
   if (!state) return null;
-  const { step, copy, ...rest } = state;
+  const { step, copy, opened: _, ...rest } = state;
   return { ...rest, id: copy, done: step === "done" };
 }
 
@@ -119,9 +126,10 @@ const busy = () => told(BackupError, "Another restore is being prepared or cance
 /**
  * Checks a backup and copies it into the workspace. Nothing is replaced yet: the database is in use now, so that happens when
  * solumd starts the next time. Until then, `cancelRestore` takes it back. One that was prepared before stays until this one is
- * ready, also when this one fails. With `seen`, only exactly that backup is restored, and only in that workspace.
+ * ready, also when this one fails. With `seen`, only exactly that backup is restored, and only in that workspace. An encrypted one
+ * is decrypted here, so its passphrase is needed now and never again.
  */
-export async function prepareRestore(db: OneDb, folder: string, name: string, seen?: SeenBackup): Promise<RestoreStatus> {
+export async function prepareRestore(db: OneDb, folder: string, name: string, seen?: SeenBackup, passphrase?: string): Promise<RestoreStatus> {
   const { workspaceDir } = db;
   // Before anything else, so that nobody can be told that there is nothing to cancel while this one is on its way.
   return alone(workspaceDir, busy, async () => {
@@ -129,19 +137,29 @@ export async function prepareRestore(db: OneDb, folder: string, name: string, se
     const stale = () => told(StaleBackupError, "This backup, its folder or the workspace has changed since you looked at it. Nothing was prepared. Look at it again.");
     if (seen && (seen.workspace !== workspaceDir || seen.folder !== folder)) throw stale();
     const from = backupPath(await backupFolder(workspaceDir, folder), name);
+    const shown = await readManifest(from);
+    if (seen && seen.digest !== shown.digest) throw stale();
+    let opened: OpenedBackup | undefined;
+    if (shown.encrypted) {
+      if (!passphrase) throw told(BackupError, "This backup is encrypted. Enter the passphrase that was set when it was made.");
+      opened = await openBackup(from, shown.digest, passphrase);
+    }
     const manifest = await verifyFolder(from);
-    if (seen && seen.digest !== manifest.digest) throw stale();
+    if (shown.digest !== manifest.digest) throw stale();
     const copy = `ready-${randomUUID()}`, dir = join(home(workspaceDir), copy);
     await removeLeftovers(workspaceDir);
     await mkdir(dir, { recursive: true, mode: 0o700 });
     try {
-      for (const path of [...manifest.files.map((file) => file.path), "manifest.json"]) await copyPrivate(join(from, path), join(dir, path));
+      let digest = manifest.digest;
+      if (opened) digest = await opened.unpack(dir);
+      else for (const path of [...manifest.files.map((file) => file.path), "manifest.json"]) await copyPrivate(join(from, path), join(dir, path));
       // What is used later is the copy, so the copy is what has to be right.
-      if ((await verifyFolder(dir)).digest !== manifest.digest) throw stale();
+      if ((await verifyFolder(dir)).digest !== digest) throw stale();
       const base = `before-restore-${new Date().toISOString().slice(0, 19).replace(/[-:]/g, "").replace("T", "-")}`;
       let aside = base;
       for (let n = 2; there(join(workspaceDir, aside)); n++) aside = `${base}_${n}`;
-      writeState(workspaceDir, { backup: summary(name, manifest), copy, aside, step: "ready" });
+      const backup = summary(name, manifest), { counts, outside, leftOut } = opened?.contents ?? backup;
+      writeState(workspaceDir, { backup: { ...backup, counts, outside, leftOut }, copy, ...(opened && { opened: { digest, recipient: opened.recipient } }), aside, step: "ready" });
     } catch (error) {
       await rm(dir, { recursive: true, force: true });
       throw error;
@@ -156,6 +174,15 @@ async function removeLeftovers(workspaceDir: string): Promise<void> {
   const copy = readState(workspaceDir)?.copy;
   const names = await readdir(home(workspaceDir)).catch((error: NodeJS.ErrnoException) => { if (error.code !== "ENOENT") throw error; return []; });
   for (const name of names) if (name !== "state.json" && name !== copy) await rm(join(home(workspaceDir), name), { recursive: true, force: true });
+}
+
+/**
+ * For the start: what a stop in the middle of a backup or of preparing a restore left in the workspace, which is not encrypted.
+ * A restore that waits stays. Nothing may be making a backup.
+ */
+export async function clearBackupLeftovers(workspaceDir: string): Promise<void> {
+  await clearDatabaseCopy(workspaceDir);
+  if (there(home(workspaceDir))) await alone(workspaceDir, busy, () => removeLeftovers(workspaceDir));
 }
 
 /** Forgets a restore that waits, or the note about the last one. With an id, only that one. */
@@ -203,7 +230,7 @@ async function exchange(workspaceDir: string): Promise<RestoreStatus | null> {
 
   if (state.step === "ready" || state.step === "setting_aside") {
     try {
-      if ((await verifyFolder(ready)).digest !== state.backup.digest) throw told(BackupError, "This backup is damaged: its manifest does not make sense.");
+      if ((await verifyFolder(ready)).digest !== (state.opened ?? state.backup).digest) throw told(BackupError, "This backup is damaged: its manifest does not make sense.");
       delete state.problem;
       delete state.problemText;
       state.step = "setting_aside";
@@ -242,7 +269,9 @@ async function exchange(workspaceDir: string): Promise<RestoreStatus | null> {
  * are off until the user turns them on, which starts at the newest message. The inbox for agents is closed, and no token is good.
  * What reaches beyond the workspace is on only if this workspace already had it on: plugins, which are programs, and memory
  * folders, each from the same place, and jobs. So a backup from elsewhere starts nothing and opens nothing by itself. The folder
- * for backups stays the one of now.
+ * for backups stays the one of now, and so does their encryption. Only a workspace that never had an answer to that takes the one
+ * of an encrypted backup, if that is locked with the very key that the user has just opened. Otherwise it would go on without
+ * encryption, and nobody would have said so.
  */
 function prepareDatabase(workspaceDir: string, before: string, state: RestoreState): void {
   const setting = (sqlite: DatabaseSync, key: string) => {
@@ -251,11 +280,11 @@ function prepareDatabase(workspaceDir: string, before: string, state: RestoreSta
   };
   const dirs = (sqlite: DatabaseSync, key: string) => (setting(sqlite, key) ?? {}) as Record<string, string>;
   const jobsOn = (sqlite: DatabaseSync) => sqlite.prepare("SELECT id FROM scheduler_jobs WHERE enabled = 1").all().map((row) => row.id as string);
-  const now = { plugins: {} as Record<string, string>, folders: {} as Record<string, string>, jobs: [] as string[], backupDir: undefined as unknown };
+  const now = { plugins: {} as Record<string, string>, folders: {} as Record<string, string>, jobs: [] as string[], backupDir: undefined as unknown, encryption: undefined as unknown };
   if (existsSync(before)) {
     const old = new DatabaseSync(before, { readOnly: true });
     try {
-      Object.assign(now, { plugins: dirs(old, PLUGIN_DIRS_KEY), folders: dirs(old, CONNECTED_DIRS_KEY), jobs: jobsOn(old), backupDir: setting(old, BACKUP_DIR_KEY) });
+      Object.assign(now, { plugins: dirs(old, PLUGIN_DIRS_KEY), folders: dirs(old, CONNECTED_DIRS_KEY), jobs: jobsOn(old), backupDir: setting(old, BACKUP_DIR_KEY), encryption: setting(old, ENCRYPTION_KEY) });
     } finally {
       old.close();
     }
@@ -288,8 +317,11 @@ function prepareDatabase(workspaceDir: string, before: string, state: RestoreSta
       .run(key, JSON.stringify(value), new Date().toISOString());
     if (plugins.out.length) set(PLUGIN_DIRS_KEY, plugins.kept);
     if (folders.out.length) set(CONNECTED_DIRS_KEY, folders.kept);
-    if (now.backupDir === undefined) sqlite.prepare("DELETE FROM settings WHERE key = ?").run(BACKUP_DIR_KEY);
-    else set(BACKUP_DIR_KEY, now.backupDir);
+    const from = setting(sqlite, ENCRYPTION_KEY), encryption = now.encryption ?? (isKey(from) && from.recipient === state.opened?.recipient ? from : undefined);
+    for (const [key, value] of [[BACKUP_DIR_KEY, now.backupDir], [ENCRYPTION_KEY, encryption]] as const) {
+      if (value === undefined) sqlite.prepare("DELETE FROM settings WHERE key = ?").run(key);
+      else set(key, value);
+    }
     const active = setting(sqlite, ACTIVE_MEMORY_KEY);
     // What an app still shows is of the workspace from before.
     set(GENERATION_KEY, randomUUID());
