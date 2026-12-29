@@ -313,6 +313,12 @@ function recoveryOnlyContext(workspaceDir: string, port: number, databaseIntegri
       throw new Error("Solum is waiting for your recovery choice; dataExport is not available.");
     },
   }) as unknown as DataExport;
+  const modelDownloads = new Proxy({}, {
+    get(_target, property) {
+      if (property === "close") return () => Promise.resolve();
+      throw new Error("Solum is waiting for your recovery choice; modelDownloads is not available.");
+    },
+  }) as unknown as ModelDownloads;
   // The request pipeline reads the pending consent question for every request: no question is waiting here.
   const chatQueue = new Proxy({}, {
     get(_target, property) {
@@ -331,6 +337,7 @@ function recoveryOnlyContext(workspaceDir: string, port: number, databaseIntegri
     extensions: unavailable("extensions") as Extensions, serverSources: unavailable("serverSources") as ServerSources,
     mcpServers,
     dataExport,
+    modelDownloads,
     places: async () => { throw new Error("Solum is waiting for your recovery choice; places is not available."); },
     live: new LiveBoard(), liveCalls: new Map(),
     chatQueue,
