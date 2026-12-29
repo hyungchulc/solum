@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { OneDb } from "./oneDb.js";
 import { setPartOf } from "./recordLinks.js";
 import { RecordTrash } from "./recordTrash.js";
@@ -155,6 +155,17 @@ describe("views", () => {
     expect(by("dueAt", -1).slice(2).split("").sort().join("")).toBe("cd");
     expect(by("status").at(-1)).toBe("c");
     expect(show({})).toEqual(["d", "c", "b", "a"]);
+  });
+
+  it("sorts texts without setting up the order of the language again for every comparison", () => {
+    for (const title of ["회의 10", "회의 9", "가계부", "Zebra"]) add(title);
+    const each = vi.spyOn(String.prototype, "localeCompare");
+    const sorted = show({ sort: { field: "title", direction: 1 } });
+    // With options it looks the language up each time, which took seconds for a large workspace, on every key typed in the search.
+    expect(each.mock.calls.filter(([, , options]) => options)).toEqual([]);
+    each.mockRestore();
+    expect(sorted.filter((title) => title.startsWith("회의"))).toEqual(["회의 9", "회의 10"]);
+    expect(sorted.indexOf("가계부")).toBeLessThan(sorted.indexOf("회의 9"));
   });
 
   it("keeps a view with a name, also after a restart", () => {
