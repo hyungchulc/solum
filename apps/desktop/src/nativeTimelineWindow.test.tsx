@@ -10,7 +10,7 @@ const callbacks=vi.hoisted(()=>new Map<string,(event:{payload:number})=>void>())
 vi.mock('@tauri-apps/api/event',()=>({listen:vi.fn(async(name:string,handler:(event:{payload:number})=>void)=>{callbacks.set(name,handler);return()=>callbacks.delete(name)})}))
 type HomeSnapshot=Awaited<ReturnType<typeof api.homeConversation>>
 let home:HomeSnapshot
-const context=(workspaceKey:string)=>({workspaceKey,shortcut:'CommandOrControl+Shift+Space',language:'en' as const,appearance:DEFAULT_SOLUM_SETTINGS.appearance})
+const context=(workspaceKey:string)=>({workspaceKey,shortcut:'CommandOrControl+Shift+Space',language:'en' as const,identity:{assistantName:'',assistantIcon:'solum' as const},appearance:DEFAULT_SOLUM_SETTINGS.appearance})
 beforeEach(()=>{
   HTMLDialogElement.prototype.showModal=function(){this.open=true}
   HTMLDialogElement.prototype.close=function(){this.open=false}
@@ -81,13 +81,14 @@ describe('protected native timeline window',()=>{
     expect(home.draft.value).toBe('invented unflushed draft')
     expect(api.askHome).not.toHaveBeenCalled()
   })
-  it('only sends a canonical turn on explicit Ask with the accepted draft revision',async()=>{
+  it('only sends a canonical turn on explicit Ask with the accepted draft revision and shared model',async()=>{
+    home={...home,draft:{...home.draft,modelId:'fixture-model'}}
     render(<NativeTimelineWindow/>)
     const input=await screen.findByRole('textbox',{name:'Message Solum'})
     await waitFor(()=>expect((input as HTMLTextAreaElement).disabled).toBe(false))
     fireEvent.change(input,{target:{value:'invented question'}})
     fireEvent.click(screen.getByRole('button',{name:'Ask'}))
-    await waitFor(()=>expect(api.askHome).toHaveBeenCalledExactlyOnceWith({message:'invented question',attachmentIds:[],onDevice:false,expectedRevision:1}))
+    await waitFor(()=>expect(api.askHome).toHaveBeenCalledExactlyOnceWith({message:'invented question',modelId:'fixture-model',attachmentIds:[],onDevice:false,expectedRevision:1}))
     expect(nativeTimelineWindow.expandHome).not.toHaveBeenCalled()
   })
   it('restricts monitor inset values to finite nonnegative display padding',()=>{
