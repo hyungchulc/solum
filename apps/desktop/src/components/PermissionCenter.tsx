@@ -16,11 +16,11 @@ type Kind = Item['kind']
 
 const TITLES: Partial<Record<Kind, MessageKey>> = {
   agents: 'Read the workspace and propose', 'agents-write': 'Add records and start jobs', 'agents-http': 'Connect at the MCP address', inbox: 'Take the tasks of the inbox', models: 'Models that get your messages by default',
-  capture: 'Capture of the screen', backup: 'Scheduled backups', notices: 'System notifications', speech: 'Speech recognition',
+  capture: 'Capture of the screen', backup: 'Scheduled backups', sync: 'Sync between your devices', notices: 'System notifications', speech: 'Speech recognition',
 }
 const AREAS: readonly (readonly [MessageKey, readonly Kind[]])[] = [
   ['Tools of MCP servers', ['mcp-server']], ['Other agents over MCP', ['agents', 'agents-write', 'agents-http']], ['Agents in the cloud', ['inbox', 'inbox-agent']], ['Messengers', ['channel']], ['Memory outside the workspace', ['folder', 'plugin', 'forest']],
-  ['Models', ['models']], ['This computer', ['capture', 'speech', 'notices', 'backup']], ['Rules that you have set', ['rule']],
+  ['Models', ['models']], ['This computer', ['capture', 'speech', 'notices', 'backup', 'sync']], ['Rules that you have set', ['rule']],
 ]
 const CHATS = {
   all: 'It gets every chat, but those kept to this computer, and Solum reads the forest as its agent.', asked: 'It gets the chats that you have marked, and Solum reads the forest as its agent.', none: 'It gets no chats. Solum reads the forest as its agent.',
@@ -35,7 +35,7 @@ const AFTER: Partial<Record<Kind, MessageKey>> = {
   'mcp-server': 'It is switched off, and so is each of its tools. A call that is under way is stopped.', 'mcp-tool': 'The tool is off. A call that is under way is stopped.',
   folder: 'Solum uses its own folder in the workspace again. Nothing in this folder is changed.', plugin: 'If it is the memory in use, Memory Forest takes its place. Its pages stay. What its code has started itself ends when Solum starts again.',
   forest: 'It gets no more chats. What it has stays there.', models: 'Solum Local answers unless you choose another model. It sends nothing.', channel: 'Solum reads and answers nothing there until you switch it on again.',
-  'agents-write': 'The execution gate is strict from then on.', backup: 'One that is being made is thrown away.', speech: 'It stops listening now.',
+  'agents-write': 'The execution gate is strict from then on.', backup: 'One that is being made is thrown away.', sync: 'What is on this device stays, and its files stay in the folder.', speech: 'It stops listening now.',
   rule: 'Solum asks again the next time.', inbox: 'The inbox is closed at once. A task that an agent has already got stays with it.', 'inbox-agent': 'Its token is worth nothing from then on, and its open tasks are cancelled.',
 }
 
@@ -67,6 +67,7 @@ function useTexts(data: ViewProps['data']) {
       case 'models': return [t(item.auto ? 'Auto may give your message, with the notes and records that fit, to: {models}' : 'Without another choice in the chat, your message goes there, with the notes and records that fit: {models}', { models: (item.models ?? []).map(model).join(', ') }), t('It also writes the answers in connected messengers.')]
       case 'capture': return [t('Solum may capture the screen. This version captures nothing yet.')]
       case 'backup': return [t(item.encrypted ? 'A copy of the whole workspace goes to this folder by itself, encrypted.' : 'A copy of the whole workspace goes to this folder by itself, without encryption.')]
+      case 'sync': return [t('Your records and chats go to this folder by themselves, encrypted, and those of your other devices come from there.')]
       case 'rule': return [`${t(WHO[item.subject!])} · ${t(MAY[item.capability!])}`, ...(item.place === '*' ? [t('Without a limit')] : [])]
       case 'notices': return [t('On this device, Solum may show a general message of the system. It says nothing about the content.')]
       case 'speech': return [t(speech.get().local ? 'It is listening now, and the sound stays on this computer.' : 'It is listening now, and the maker of the speech recognition may get the sound.')]

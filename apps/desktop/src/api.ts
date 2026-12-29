@@ -1,3 +1,4 @@
+import type { QuotaStatus } from '../../../packages/core/src/models/quotaStatus'
 import { initializeI18n, translate } from './i18n'
 import { packagedDaemonUnavailable, usesManagedDaemon, managedRequest, managedMediaAddress, managedDaemonGeneration, requireManagedGeneration, type ManagedMethod } from './daemonConnection'
 import type {
@@ -18,6 +19,7 @@ import type { LinePlace, TimelineLines, TimelineWindow } from '../../../packages
 import type { RecordAnswer } from '../../../packages/core/src/models/recordAnswers'
 import type { SavedView } from '../../../packages/core/src/db/savedViews'
 import type { DoctorReport } from '../../../packages/core/src/doctorReport'
+import type { PrivacySummary } from '../../../packages/core/src/privacy/privacySummary'
 import type { ReportPart } from '../../../packages/core/src/problemReport'
 import type { CleanupPlan, CleanupResult, StorageAudit } from '../../../packages/core/src/db/storage'
 import type { BackupSummary, NewBackup } from '../../../packages/core/src/backup/backup'
@@ -56,6 +58,8 @@ import type { ImportSource } from '../../../packages/core/src/transfer/notes'
 import type { ExportedNotes } from '../../../packages/core/src/transfer/exportNotes'
 import type { ElsewhereMemory, ExportPlan, ExportState, LeftOut } from '../../../packages/core/src/transfer/exportAll'
 import type { Place, PlaceKind, PlaceList, RemovalStep } from '../../../packages/core/src/removal/places'
+import type { SyncChoice, SyncConflict, SyncStart, SyncStatus } from '../../../packages/core/src/sync/folderSync'
+export type { SyncChoice, SyncConflict, SyncStatus }
 import type { ChatPreview, PlannedChat } from '../../../packages/core/src/transfer/chats'
 export type { Place, PlaceKind, RemovalStep }
 /** `mcp` is the address that the user may have given to other programs. */
@@ -129,6 +133,10 @@ export interface UsageReport {
 export interface Bootstrap {
   settings: SolumSettings
   budget: BudgetStatus
+  /** Last provider quota reports, optionally absent on older daemons. No provider is asked for this snapshot. */
+  limits?: ModelLimit[]
+  /** Last locally recorded successful answer or limit response, not a live sign-in status. */
+  providerActivity?: {model: string; at: string}[]
   databaseRights: DatabaseRights
   /** Whether the workspace folder is on a local, synced or network filesystem (#242). Missing from older daemons. */
   workspaceFilesystem?: {kind: 'local' | 'network' | 'synced' | 'unknown'; reason: string; warning?: string; override?: boolean}
@@ -316,6 +324,14 @@ export const api = {
   backups: () => request<Backups>('backups'),
   /** Only as the user saw it: encrypted with the passphrase that was set then, or without encryption. */
   createBackup: (encryption?:string) => post<{backup:NewBackup}>('backups',{encryption:encryption??''}),
+  sync: () => request<{sync:SyncStatus}>('sync'),
+  lookAtSync: (dir:string) => request<{there:'new'|'join'|'wait'}>('sync/look','POST',{dir},undefined,ASKED),
+  startSync: (wanted:SyncStart) => request<{sync:SyncStatus}>('sync','POST',wanted,undefined,ASKED),
+  syncNow: () => request<{sync:SyncStatus}>('sync/now','POST',{},undefined,ASKED),
+  stopSync: (remove:boolean) => request<{sync:SyncStatus}>('sync','DELETE',{remove},undefined,ASKED),
+  forgetSyncDevice: (device:string) => request<{sync:SyncStatus}>('sync/devices/'+id(device),'DELETE',undefined,undefined,ASKED),
+  /** Only for the two versions that were shown. */
+  settleSync: (conflict:number,keep:SyncChoice,seen:string) => post<{sync:SyncStatus}>('sync/conflicts/'+conflict,{keep,seen}),
   /** From now on, for new backups. `seen` is what `Backups` said before. */
   encryptBackups: (passphrase:string,seen?:string) => request<{encryption:string}>('backups/encryption','PUT',{passphrase,seen}),
   stopEncryptingBackups: (seen:string) => request<{encryption:null}>('backups/encryption/'+id(seen),'DELETE'),
@@ -325,11 +341,14 @@ export const api = {
   /** Also forgets the note about the last one. */
   cancelRestore: (restore:string) => request<{restore:null}>('backups/restore/'+id(restore),'DELETE'),
   doctor: (signal?:AbortSignal) => request<{report:DoctorReport}>('doctor','GET',undefined,signal,ASKED),
+  /** What is on this computer and what can leave it, in counts and switches. It looks for the commands of models. */
+  privacyOverview: (signal?:AbortSignal) => request<{summary:PrivacySummary}>('privacy-overview','GET',undefined,signal,ASKED),
   /** A text with these parts, made for the user to read. Nothing of it is kept or sent. It starts programs, as `doctor` does. */
   problemReport: (description:string,parts:readonly ReportPart[],signal?:AbortSignal) => request<{report:string}>('problem-report','POST',{description,parts},signal,ASKED),
   notices: () => request<NoticeList>('notices'),
   seeNotices: (ids:string[]) => post<NoticeList>('notices/seen',{ids}),
   usage: (signal?: AbortSignal) => request<UsageReport>('usage', 'GET', undefined, signal),
+  subscriptionQuotas: (signal?:AbortSignal) => request<QuotaStatus[]>('usage/subscription-quotas','POST',{},signal,ASKED),
   sent: (filter:SentFilter,before?:number) => request<{entries:SentEntry[];next?:number;names:string[]}>('sent?'+sentQuery(filter,before!==undefined&&{before:String(before)})),
   sentText: (entry:string) => request<{text:Record<string,unknown>|null}>('sent/'+id(entry)+'/text'),
   exportSent: (format:'json'|'csv',filter:SentFilter) => request<{content:string}>('sent/export?'+sentQuery(filter,{format})),

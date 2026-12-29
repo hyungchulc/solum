@@ -19,6 +19,7 @@ const kinds: Record<PlaceKind,MessageKey> = {
   forest_agent:'Solum is an agent of this forest, with the name {name}. What it has brought there stays.',
   keychain:'Passwords of messengers and tool servers in this keychain: {count}. Disconnecting them in Connections deletes them. What is left is in Keychain Access under com.solum.credentials, after you have quit Solum.',
   extension_file:'A file of another program that Solum has added an extension to. Your own settings in it stay. To take Solum\'s entry out, remove the extension in Connections.',
+  sync:'The files of this device in the sync folder. Your other devices read them there. Better turn sync off in Settings first, which can remove them.',
   program:'The program that runs now. Remove the app, or the folder that you have installed it from, in the way that you have put it there.',
 }
 const parts: Record<NonNullable<Place['parts']>[number]['kind'],MessageKey> = {
