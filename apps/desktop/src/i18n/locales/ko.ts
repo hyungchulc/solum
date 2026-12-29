@@ -1464,7 +1464,7 @@ export const ko = {
   "Meeting automation": "회의 자동화",
   "Automatic summary after recording": "녹음 후 자동 요약",
   "Local sentence extraction": "로컬 문장 추출",
-  "Only for completed Solum recordings with a verified on-device transcript. No model receives the transcript. This does not enable recording or transcription.": "완료된 Solum 녹음에 검증된 온디바이스 전사가 있을 때만 실행합니다. 어떤 모델에도 전사를 보내지 않습니다. 녹음 또는 전사는 활성화하지 않습니다.",
+  "Only for completed Solum recordings with a verified on-device transcript. No model receives the transcript. Native automatic transcription is not connected in this build yet.": "완료된 Solum 녹음에 검증된 온디바이스 전사가 있을 때만 실행합니다. 어떤 모델에도 전사를 보내지 않습니다. 이 빌드에는 네이티브 자동 전사가 아직 연결되어 있지 않습니다.",
   "Automatic summary waits for a verified local transcript.": "검증된 로컬 전사를 기다리는 중입니다.",
   "Waiting for the local transcription result.": "로컬 전사 결과를 기다리는 중입니다.",
   "A local automatic summary was saved.": "로컬 자동 요약을 저장했습니다.",
