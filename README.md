@@ -1,6 +1,6 @@
 # Solum
 
-**Solum** is a local-first, open-source **Agent OS** desktop workspace. It keeps your notes, tasks, projects, chats, memory, meetings and screen history in one local database, and lets AI models work with them. Models run through their official command-line tools (Claude Code, Codex) or a local Ollama, each with its own existing login. Other agents, such as Claude Code, Codex or Grok Bot, can reach the same workspace over MCP.
+**Solum** is a local-first **Agent OS** desktop workspace. It keeps your notes, tasks, projects, chats, memory, meetings and screen history in one local database, and lets AI models work with them. Models run through their official command-line tools (Claude Code, Codex) or a local Ollama, each with its own existing login. Other agents, such as Claude Code, Codex or Grok Bot, can reach the same workspace over MCP.
 
 Solum is built with Tauri and Node, not as a Mac-only app. Today it is developed and run on macOS, in the native Tauri window or in a browser during development. Windows and Linux builds, a web app, mobile apps and multi-user use are planned (see [Status](#status)).
 
@@ -285,4 +285,4 @@ pnpm test
 
 ## License
 
-MIT
+Solum is proprietary software, not open source. The app is free for individuals for personal, non-commercial use. Use by or on behalf of a company or organization requires a separate license from the owner; companies and organizations should contact the owner on GitHub at [@hyungchulc](https://github.com/hyungchulc). See [LICENSE](LICENSE).
