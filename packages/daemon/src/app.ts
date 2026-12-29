@@ -13,7 +13,7 @@ import {
   getDefaultChannelAdapters, getSettings, Harness, inEnglish, isDashboardRequest, isDay, isPluginKind, LANGUAGES, LOCAL_MODEL, mediaType, MemoryHub, migrateRepriseExport, MODEL_TASKS,
   ModelError, REPORT_PARTS, moveOldSettings, Notices, OneDb, readManifest, reasonOf, Recordings, RecordSearch, RecordTrash, RepriseCaptureController, resetSettings,
   resolveModels, SavedViews,
-  summarizeMeeting, transcriptOf, SchedulerEngine, setPartOf, SETTINGS_SECTIONS, settingsToExclusionRules, pageHash, StaleBackupError, StaleImportError, StalePageError, StaleRecordError, answerTurn, saidForTools, SENT_USES, SentLog, translateCaptions, TRUSTED_PROVENANCE_TAGS, UNTRUSTED_PROVENANCE_TAGS, workspaceKey,
+  summarizeMeeting, transcriptOf, SchedulerEngine, setPartOf, SETTINGS_SECTIONS, settingsToExclusionRules, stepCatalog, pageHash, StaleBackupError, StaleImportError, StalePageError, StaleRecordError, answerTurn, saidForTools, SENT_USES, SentLog, translateCaptions, TRUSTED_PROVENANCE_TAGS, UNTRUSTED_PROVENANCE_TAGS, workspaceKey,
   textOf, updateSettings, UsageLog, validateSettingsPatch, VectorIndex, withText, type AnswerMessage, type AttachmentMeta, type ChatRequest, type EarlierMessage, type ExclusionRules, type Language, type SentFilter,
   type ExecutionGateRequest,
   type McpGrants, type MemorySystemKind, type ModelProviderInfo, type ProtectedActionType, type ReportPart, type SettingsPatch, type SolumSettings, type SolumText,
@@ -1144,6 +1144,20 @@ async function toggleJob({ ctx, params, body }: RouteCall) {
   return { job: await ctx.scheduler.toggleJob(params[0]!, optBoolean(body, "enabled")) };
 }
 
+/** The steps of a job, with what the app needs to describe each kind. */
+const pipelineOf = (ctx: SolumContext, id: string) => ({ pipeline: found(ctx.scheduler.pipeline(id), "Job with steps"), catalog: stepCatalog() });
+
+/** `version` is of the steps that the user has seen. Another window can have changed them since. */
+function changePipeline(change: (call: RouteCall, id: string, version: number) => void): Handler {
+  return (call) => {
+    const id = call.params[0]!, version = optCount(call.body, "version");
+    pipelineOf(call.ctx, id);
+    if (version === undefined) throw new InputError("version is required.");
+    change(call, id, version);
+    return pipelineOf(call.ctx, id);
+  };
+}
+
 function testGate({ ctx, body }: RouteCall) {
   const request: ExecutionGateRequest = {
     action: reqEnum(body, "action", PROTECTED_ACTIONS),
@@ -1542,6 +1556,15 @@ const ROUTES: Route[] = [
   route("GET", "/api/scheduler/:id/runs", async ({ ctx, params, query }) => {
     found(await ctx.scheduler.getJob(params[0]!), "Job");
     return { runs: await ctx.scheduler.listRuns(optCount(query, "limit") ?? 100, params[0]!) };
+  }),
+  route("GET", "/api/scheduler/:id/runs/:run", ({ ctx, params }) => ({ detail: found(ctx.scheduler.runDetail(params[0]!, params[1]!), "Run") })),
+  route("GET", "/api/scheduler/:id/pipeline", ({ ctx, params }) => pipelineOf(ctx, params[0]!)),
+  route("PUT", "/api/scheduler/:id/pipeline", changePipeline(({ ctx, body }, id, version) => ctx.scheduler.savePipeline(id, version, body.steps))),
+  route("POST", "/api/scheduler/:id/pipeline/reset", changePipeline(({ ctx }, id, version) => ctx.scheduler.resetPipeline(id, version))),
+  route("POST", "/api/scheduler/:id/stop", ({ ctx, params }) => {
+    pipelineOf(ctx, params[0]!);
+    ctx.scheduler.stopRun(params[0]!);
+    return { stopping: true };
   }),
   route("POST", "/api/scheduler/:id/toggle", toggleJob),
   route("POST", "/api/scheduler/:id/schedule", scheduleJob),
