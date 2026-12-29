@@ -720,3 +720,4 @@ dialog.timeline { width: 100vw; max-width: none; height: 100dvh; max-height: non
 .captions-choice .field { width: auto; }
 .captions-answers { display: grid; gap: 6px; padding: 8px 12px; border-top: 1px solid var(--separator); max-height: 40vh; overflow: auto; }
 .captions-answers p { margin: 0; }
+.captions-sources { margin: 0; padding: 0; list-style: none; font-size: 0.8rem; }

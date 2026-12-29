@@ -1446,8 +1446,11 @@ describe("MCP", () => {
     const { result } = await rpc("tools/list");
     expect(result.tools.map((t: { name: string }) => t.name)).toEqual([
       "memory_search", "memory_read", "memory_timeline", "memory_propose_write", "memory_commit_write",
-      "memory_rollback", "db_query", "db_search", "db_create_record", "settings_get", "settings_update", "scheduler_list",
+      "memory_rollback", "db_query", "db_search", "db_get_record", "timeline_window", "timeline_lines", "meeting_read", "usage_status", "db_create_record", "settings_get", "settings_update", "scheduler_list",
       "scheduler_run",
+    ]);
+    expect(result.tools.filter((t: { annotations: { readOnlyHint: boolean } }) => !t.annotations.readOnlyHint).map((t: { name: string }) => t.name)).toEqual([
+      "memory_propose_write", "memory_commit_write", "memory_rollback", "db_create_record", "settings_update", "scheduler_run",
     ]);
     const search = await tool("memory_search", { query: "enduring principles" });
     expect(search.result.isError).toBe(false);
@@ -1457,6 +1460,44 @@ describe("MCP", () => {
     expect((await tool("db_query", { type: "task" })).result.structuredContent.records.length).toBeGreaterThan(0);
     expect((await tool("scheduler_list")).result.structuredContent.jobs).toHaveLength(5);
     expect((await tool("scheduler_run", { jobId: "brief" })).result.structuredContent.run.status).toBe("ok");
+  });
+
+  it("opens what an agent has found: records, the timeline, meetings and the usage, a part at a time", async () => {
+    const read = async (name: string, args: unknown = {}) => (await tool(name, args)).result.structuredContent, wrong = async (name: string, args: unknown) => (await tool(name, args)).error?.code;
+    const at = (minute: number) => new Date(Date.UTC(2026, 0, 2, 9, minute)).toISOString(), before = JSON.stringify(ctx.db.listRecords({ limit: 1000 }).map(({ id, updatedAt }) => [id, updatedAt]));
+    const lines = Array.from({ length: 600 }, (_, index) => `- [${String(Math.floor(index / 60)).padStart(2, "0")}:${String(index % 60).padStart(2, "0")}] Ana: Line ${index}`).join("\n");
+    const talk = ctx.db.createRecord({ id: "talk", type: "event", title: "Heron talk", startAt: at(0), body: `Mine\n\n## Summary\n\nWe ship.\n\n## Transcript\n\n${lines}\n`, tags: ["x"], provenance: "user_direct", properties: { kind: "meeting" } });
+    ctx.db.addAttachment({ name: "talk.wav", mimeType: "audio/wav", bytes: Buffer.from("SOUND"), recordId: "talk" });
+    ctx.db.createRecord({ id: "shot", type: "capture", title: "Window", body: "On the screen", startAt: at(1), provenance: "ocr" });
+
+    const [hit] = (await read("db_search", { query: "Heron talk" })).hits;
+    const { records, missing } = await read("db_get_record", { ids: [hit.recordId, "gone", hit.recordId] });
+    expect([records, missing]).toEqual([[expect.objectContaining({ id: "talk", body: talk.body, tags: ["x"], attachments: [expect.objectContaining({ name: "talk.wav" })] })], ["gone"]]);
+    expect([await wrong("db_get_record", { ids: [] }), await wrong("db_get_record", { ids: Array.from({ length: 21 }, (_, i) => String(i)) }), await wrong("db_get_record", {})]).toEqual([-32602, -32602, -32602]);
+
+    // The same as the app gets.
+    expect(await read("timeline_window", { around: at(1) })).toEqual(await ok("GET", `/api/timeline?around=${at(1)}`));
+    expect((await read("timeline_window", { around: at(1) })).frames).toContainEqual(expect.objectContaining({ id: "shot", text: "On the screen" }));
+    const said = await read("timeline_lines", { at: at(1) });
+    expect(said).toEqual(await ok("GET", `/api/timeline/lines?at=${at(1)}`));
+    expect(said.lines.length).toBeLessThan(600);
+    expect([await wrong("timeline_lines", {}), await wrong("timeline_window", { around: "yesterday" })]).toEqual([-32602, -32602]);
+
+    expect((await read("meeting_read")).meetings).toContainEqual({ id: "talk", title: "Heron talk", startAt: at(0), lines: 600, hasSummary: true });
+    const meeting = await read("meeting_read", { id: "talk" });
+    expect(meeting).toMatchObject({ title: "Heron talk", summary: "We ship.", total: 600, from: 0 });
+    expect([meeting.lines.length, meeting.lines[61]]).toEqual([500, { ms: 61_000, speaker: "Ana", text: "Line 61" }]);
+    expect((await read("meeting_read", { id: "talk", from: 598, limit: 9999 })).lines.map(({ text }: { text: string }) => text)).toEqual(["Line 598", "Line 599"]);
+    expect(JSON.stringify(meeting)).not.toMatch(/SOUND|uploads|Mine/);
+    expect(await wrong("meeting_read", { id: "shot" })).toBe(-32602);
+
+    expect((await call("POST", "/api/chat", { message: "SECRET WORDS", modelId: "not-installed" })).status).toBe(502);
+    const { budget, calls } = await read("usage_status", { calls: 5 });
+    expect(budget).toEqual((await ok("GET", "/api/usage")).budget);
+    expect([calls[0].model, calls[0].status, JSON.stringify(calls).includes("SECRET"), "error" in calls[0]]).toEqual(["not-installed", "error", false, false]);
+    expect((await read("usage_status")).calls).toEqual([]);
+    // None of it has changed anything.
+    expect(JSON.stringify(ctx.db.listRecords({ limit: 1000 }).filter(({ id }) => !["talk", "shot"].includes(id)).map(({ id, updatedAt }) => [id, updatedAt]))).toBe(before);
   });
 
   it("lets agents in only while the user allows it", async () => {

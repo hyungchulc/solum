@@ -156,7 +156,7 @@ async function find(search: RecordSearch, { queries, filters }: SearchPlan): Pro
 }
 
 /** More of the record than its excerpt shows, around the same place. */
-function passage(db: OneDb, { recordId, excerpt }: RecordSource): string {
+export function passage(db: OneDb, { recordId, excerpt }: Pick<RecordSearchHit, "recordId" | "excerpt">): string {
   const body = (db.getRecord(recordId)?.body ?? "").normalize("NFC");
   if (body.length <= PASSAGE) return body;
   const at = Math.max(0, body.indexOf(excerpt) - (PASSAGE - excerpt.length) / 2);
@@ -164,7 +164,7 @@ function passage(db: OneDb, { recordId, excerpt }: RecordSource): string {
 }
 
 /** Marks the sources that the answer names. A number that stands for no source stays visible as [?], because the statement has nothing behind it. */
-function cite(reply: string, sources: RecordSource[]): Required<Pick<RecordAnswer, "support">> & { answer: string } {
+export function cite(reply: string, sources: { number: number; cited: boolean }[]): Required<Pick<RecordAnswer, "support">> & { answer: string } {
   let invented = false;
   const answer = reply.replace(/\[(\d+(?:\s*,\s*\d+)*)\]/g, (_, list: string) => list.split(",").map((item) => {
     const source = sources[Number(item) - 1];

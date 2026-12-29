@@ -15,3 +15,10 @@ export interface CaptionContext {
   after?: string;
 }
 export const CONTEXT_LINES = 2;
+
+/** Something that an answer in a meeting may rest on. */
+export type TurnSource = { number: number; /** The answer names it. */ cited: boolean; title: string; at?: string } & (
+  | { kind: "record"; id: string } | { kind: "memory"; path: string } | { kind: "page"; url: string });
+
+/** The models that can search the web here, as the app offers them. solumd decides again. */
+export const WEB_MODELS: readonly string[] = ["claude", "codex"];
