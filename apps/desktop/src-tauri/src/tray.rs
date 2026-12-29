@@ -1,0 +1,797 @@
+//! Menu bar and notification-area icon. The menu shows live state and the
+//! quick actions. Closing the main window hides it while this icon stays.
+use serde::Deserialize;
+use serde_json::Value;
+use std::{
+    io::{Read, Write},
+    net::{SocketAddr, TcpStream},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Mutex,
+    },
+    thread,
+    time::Duration,
+};
+use tauri::{
+    image::Image,
+    menu::{Menu, MenuItem, PredefinedMenuItem},
+    tray::TrayIconBuilder,
+    Manager,
+};
+
+const TRAY: &str = "solum";
+const STATUS: &str = "tray-status";
+const OPEN: &str = "tray-open";
+const TIMELINE: &str = "tray-timeline";
+const CAPTURE: &str = "tray-capture";
+const QUIT: &str = "tray-quit";
+const POLL: Duration = Duration::from_secs(2);
+const HTTP_TIMEOUT: Duration = Duration::from_millis(800);
+const DAEMON: &str = "127.0.0.1:47821";
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TrayLabels {
+    pub status_idle: String,
+    pub status_recording: String,
+    pub status_agents: String,
+    pub status_paused: String,
+    pub open: String,
+    pub timeline: String,
+    pub pause: String,
+    pub resume: String,
+    pub quit: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LiveState {
+    Idle,
+    Recording,
+    Agents,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Snapshot {
+    pub live: LiveState,
+    pub capture_enabled: bool,
+    pub reachable: bool,
+}
+
+impl Snapshot {
+    fn unknown() -> Self {
+        Self {
+            live: LiveState::Idle,
+            capture_enabled: false,
+            reachable: false,
+        }
+    }
+}
+
+pub struct TrayHost {
+    active: AtomicBool,
+    stop: AtomicBool,
+    labels: Mutex<TrayLabels>,
+    snapshot: Mutex<Snapshot>,
+    shown_live: Mutex<Option<LiveState>>,
+}
+
+impl Default for TrayHost {
+    fn default() -> Self {
+        Self {
+            active: AtomicBool::new(false),
+            stop: AtomicBool::new(false),
+            labels: Mutex::new(TrayLabels::fallback(&system_locale())),
+            snapshot: Mutex::new(Snapshot::unknown()),
+            shown_live: Mutex::new(None),
+        }
+    }
+}
+
+/// The menu bar icon is decoded and replaced only when the live state changes.
+pub fn icon_changed(shown: Option<LiveState>, next: LiveState) -> bool {
+    shown != Some(next)
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TrayLabelInput {
+    status_idle: String,
+    status_recording: String,
+    status_agents: String,
+    status_paused: String,
+    open: String,
+    timeline: String,
+    pause: String,
+    resume: String,
+    quit: String,
+}
+
+pub fn keeps_running(app: &tauri::AppHandle) -> bool {
+    app.try_state::<TrayHost>()
+        .is_some_and(|host| host.active.load(Ordering::SeqCst))
+}
+
+pub fn show_main(app: &tauri::AppHandle) {
+    if let Some(main) = app.get_webview_window("main") {
+        let _ = main.unminimize();
+        let _ = main.show();
+        let _ = main.set_focus();
+    }
+}
+
+impl TrayLabels {
+    fn fallback(locale: &str) -> Self {
+        let text = |en: &'static str, ko: &'static str, ja: &'static str| match locale {
+            "ko" => ko,
+            "ja" => ja,
+            _ => en,
+        };
+        Self {
+            status_idle: text("Idle", "대기 중", "待機中").into(),
+            status_recording: text("Recording", "녹음 중", "録音中").into(),
+            status_agents: text("Running agents", "에이전트 실행 중", "エージェント実行中").into(),
+            status_paused: text("Capture paused", "캡처 일시 정지됨", "キャプチャ一時停止中")
+                .into(),
+            open: text("Open Solum", "Solum 열기", "Solum を開く").into(),
+            timeline: text("Open Timeline", "타임라인 열기", "タイムラインを開く").into(),
+            pause: text("Pause capture", "캡처 일시 정지", "キャプチャを一時停止").into(),
+            resume: text("Resume capture", "캡처 재개", "キャプチャを再開").into(),
+            quit: text("Quit Solum", "Solum 종료", "Solum を終了").into(),
+        }
+    }
+
+    fn from_input(input: TrayLabelInput) -> Option<Self> {
+        let labels = Self {
+            status_idle: input.status_idle,
+            status_recording: input.status_recording,
+            status_agents: input.status_agents,
+            status_paused: input.status_paused,
+            open: input.open,
+            timeline: input.timeline,
+            pause: input.pause,
+            resume: input.resume,
+            quit: input.quit,
+        };
+        let fields = [
+            &labels.status_idle,
+            &labels.status_recording,
+            &labels.status_agents,
+            &labels.status_paused,
+            &labels.open,
+            &labels.timeline,
+            &labels.pause,
+            &labels.resume,
+            &labels.quit,
+        ];
+        fields
+            .iter()
+            .all(|value| !value.trim().is_empty() && value.len() <= 80)
+            .then_some(labels)
+    }
+
+    fn status_text(&self, snapshot: &Snapshot) -> String {
+        match snapshot.live {
+            LiveState::Recording => self.status_recording.clone(),
+            LiveState::Agents => self.status_agents.clone(),
+            LiveState::Idle if snapshot.reachable && !snapshot.capture_enabled => {
+                self.status_paused.clone()
+            }
+            LiveState::Idle => self.status_idle.clone(),
+        }
+    }
+
+    fn capture_text(&self, snapshot: &Snapshot) -> &str {
+        if snapshot.capture_enabled {
+            &self.pause
+        } else {
+            &self.resume
+        }
+    }
+}
+
+pub fn live_state(recording: bool, agents: bool) -> LiveState {
+    if recording {
+        LiveState::Recording
+    } else if agents {
+        LiveState::Agents
+    } else {
+        LiveState::Idle
+    }
+}
+
+pub fn recording_active(body: &str) -> bool {
+    let Ok(value) = serde_json::from_str::<Value>(body) else {
+        return false;
+    };
+    value
+        .get("recording")
+        .and_then(|recording| recording.get("alive"))
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+}
+
+pub fn agents_running(body: &str) -> bool {
+    let Ok(value) = serde_json::from_str::<Value>(body) else {
+        return false;
+    };
+    value
+        .get("agents")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|agent| agent.get("tasks").and_then(Value::as_array))
+        .flatten()
+        .any(|task| task.get("state").and_then(Value::as_str) == Some("claimed"))
+}
+
+pub fn capture_enabled(body: &str) -> Option<bool> {
+    let value = serde_json::from_str::<Value>(body).ok()?;
+    value
+        .pointer("/settings/connections/repriseCaptureEnabled")
+        .and_then(Value::as_bool)
+}
+
+pub fn http_body(response: &str) -> Option<String> {
+    let (head, body) = response.split_once("\r\n\r\n")?;
+    let status = head.lines().next()?;
+    if !(status.starts_with("HTTP/1.1 200") || status.starts_with("HTTP/1.0 200")) {
+        return None;
+    }
+    let chunked = head.lines().any(|line| {
+        line.to_ascii_lowercase().starts_with("transfer-encoding:")
+            && line.to_ascii_lowercase().contains("chunked")
+    });
+    if chunked {
+        decode_chunked(body)
+    } else {
+        Some(body.to_string())
+    }
+}
+
+fn decode_chunked(body: &str) -> Option<String> {
+    let mut rest = body.as_bytes();
+    let mut out = Vec::new();
+    loop {
+        let split = rest.windows(2).position(|pair| pair == b"\r\n")?;
+        let size =
+            usize::from_str_radix(std::str::from_utf8(&rest[..split]).ok()?.trim(), 16).ok()?;
+        rest = &rest[split + 2..];
+        if size == 0 {
+            return String::from_utf8(out).ok();
+        }
+        if rest.len() < size + 2 || &rest[size..size + 2] != b"\r\n" {
+            return None;
+        }
+        out.extend_from_slice(&rest[..size]);
+        rest = &rest[size + 2..];
+    }
+}
+
+fn system_locale() -> String {
+    let raw = std::env::var("LC_ALL")
+        .or_else(|_| std::env::var("LC_MESSAGES"))
+        .or_else(|_| std::env::var("LANG"))
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    if raw.starts_with("ko") {
+        "ko".into()
+    } else if raw.starts_with("ja") {
+        "ja".into()
+    } else {
+        "en".into()
+    }
+}
+
+fn daemon_request(
+    app: &tauri::AppHandle,
+    method: &str,
+    path: &str,
+    body: Option<&str>,
+) -> Option<String> {
+    #[cfg(target_os = "macos")]
+    if let Some(token) = app
+        .try_state::<crate::managed_daemon::ManagedDaemonHost>()
+        .and_then(|host| host.http_token())
+    {
+        return managed_request(&token, method, path, body);
+    }
+    // Packaged release builds must not adopt an unverified loopback service (#20, #330).
+    // Debug/dev builds may use the separately started development daemon.
+    #[cfg(debug_assertions)]
+    {
+        let _ = app;
+        return plain_request(method, path, body);
+    }
+    #[cfg(not(debug_assertions))]
+    {
+        let _ = (app, method, path, body);
+        None
+    }
+}
+
+fn plain_request(method: &str, path: &str, body: Option<&str>) -> Option<String> {
+    let mut stream = connect()?;
+    let payload = body.unwrap_or("");
+    let request = format!(
+        "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:47821\r\nConnection: close\r\nX-Solum-Request: 1\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{payload}",
+        payload.len()
+    );
+    stream.write_all(request.as_bytes()).ok()?;
+    let mut response = String::new();
+    stream.read_to_string(&mut response).ok()?;
+    http_body(&response)
+}
+
+fn connect() -> Option<TcpStream> {
+    let addr: SocketAddr = DAEMON.parse().ok()?;
+    let stream = TcpStream::connect_timeout(&addr, HTTP_TIMEOUT).ok()?;
+    let _ = stream.set_read_timeout(Some(HTTP_TIMEOUT));
+    let _ = stream.set_write_timeout(Some(HTTP_TIMEOUT));
+    Some(stream)
+}
+
+#[cfg(target_os = "macos")]
+fn managed_request(
+    token: &[u8; 64],
+    method: &str,
+    path: &str,
+    body: Option<&str>,
+) -> Option<String> {
+    let mut stream = connect()?;
+    let nonce = solum_managed_launch::fresh_nonce().ok()?;
+    let proof_request = format!(
+        "GET /api/managed-proof HTTP/1.1\r\nHost: 127.0.0.1:47821\r\nX-Solum-Managed-Nonce: {}\r\n\r\n",
+        std::str::from_utf8(&nonce).ok()?
+    );
+    stream.write_all(proof_request.as_bytes()).ok()?;
+    let proof = read_headers(&mut stream)?;
+    if !proof.starts_with("HTTP/1.1 204") {
+        return None;
+    }
+    let expected = solum_managed_launch::http_proof(token, &nonce);
+    let got = header_value(&proof, "x-solum-managed-proof")?;
+    if got.as_bytes() != expected {
+        return None;
+    }
+    let payload = body.unwrap_or("");
+    let request = format!(
+        "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:47821\r\nConnection: close\r\nX-Solum-Managed-Token: {}\r\nX-Solum-Request: 1\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{payload}",
+        std::str::from_utf8(token).ok()?,
+        payload.len()
+    );
+    stream.write_all(request.as_bytes()).ok()?;
+    let mut response = String::new();
+    stream.read_to_string(&mut response).ok()?;
+    http_body(&response)
+}
+
+#[cfg(target_os = "macos")]
+fn read_headers(stream: &mut TcpStream) -> Option<String> {
+    let mut buf = Vec::new();
+    let mut byte = [0u8; 1];
+    while buf.len() < 4096 {
+        stream.read_exact(&mut byte).ok()?;
+        buf.push(byte[0]);
+        if buf.ends_with(b"\r\n\r\n") {
+            return String::from_utf8(buf).ok();
+        }
+    }
+    None
+}
+
+#[cfg(target_os = "macos")]
+fn header_value<'a>(headers: &'a str, name: &str) -> Option<&'a str> {
+    headers.lines().find_map(|line| {
+        let (key, value) = line.split_once(':')?;
+        key.eq_ignore_ascii_case(name).then_some(value.trim())
+    })
+}
+
+fn read_snapshot(app: &tauri::AppHandle) -> Snapshot {
+    let recording = daemon_request(app, "GET", "/api/recording", None)
+        .as_deref()
+        .is_some_and(recording_active);
+    let agents = daemon_request(app, "GET", "/api/inbox", None)
+        .as_deref()
+        .is_some_and(agents_running);
+    let capture = daemon_request(app, "GET", "/api/settings", None)
+        .as_deref()
+        .and_then(capture_enabled);
+    Snapshot {
+        live: live_state(recording, agents),
+        capture_enabled: capture.unwrap_or(false),
+        reachable: capture.is_some(),
+    }
+}
+
+fn icon_bytes(live: LiveState) -> &'static [u8] {
+    #[cfg(target_os = "macos")]
+    {
+        match live {
+            LiveState::Recording => include_bytes!("../icons/tray-template-recording@2x.png"),
+            LiveState::Agents => include_bytes!("../icons/tray-template-agents@2x.png"),
+            LiveState::Idle => include_bytes!("../icons/tray-template@2x.png"),
+        }
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let _ = live;
+        include_bytes!("../icons/tray-windows.png")
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        let _ = live;
+        include_bytes!("../icons/32x32.png")
+    }
+}
+
+fn load_icon(live: LiveState) -> Result<Image<'static>, String> {
+    Image::from_bytes(icon_bytes(live)).map_err(|error| error.to_string())
+}
+
+struct TrayMenu {
+    status: MenuItem<tauri::Wry>,
+    open: MenuItem<tauri::Wry>,
+    timeline: MenuItem<tauri::Wry>,
+    capture: MenuItem<tauri::Wry>,
+    quit: MenuItem<tauri::Wry>,
+}
+
+fn build_menu(
+    app: &tauri::AppHandle,
+    labels: &TrayLabels,
+    snapshot: &Snapshot,
+) -> Result<(Menu<tauri::Wry>, TrayMenu), String> {
+    let status = MenuItem::with_id(
+        app,
+        STATUS,
+        labels.status_text(snapshot),
+        false,
+        None::<&str>,
+    )
+    .map_err(|error| error.to_string())?;
+    let open = MenuItem::with_id(app, OPEN, &labels.open, true, None::<&str>)
+        .map_err(|error| error.to_string())?;
+    let timeline = MenuItem::with_id(app, TIMELINE, &labels.timeline, true, None::<&str>)
+        .map_err(|error| error.to_string())?;
+    let capture = MenuItem::with_id(
+        app,
+        CAPTURE,
+        labels.capture_text(snapshot),
+        snapshot.reachable,
+        None::<&str>,
+    )
+    .map_err(|error| error.to_string())?;
+    let quit = MenuItem::with_id(app, QUIT, &labels.quit, true, None::<&str>)
+        .map_err(|error| error.to_string())?;
+    let separator = PredefinedMenuItem::separator(app).map_err(|error| error.to_string())?;
+    let menu = Menu::with_items(
+        app,
+        &[
+            &status, &separator, &open, &timeline, &capture, &separator, &quit,
+        ],
+    )
+    .map_err(|error| error.to_string())?;
+    Ok((
+        menu,
+        TrayMenu {
+            status,
+            open,
+            timeline,
+            capture,
+            quit,
+        },
+    ))
+}
+
+fn apply_menu(menu: &TrayMenu, labels: &TrayLabels, snapshot: &Snapshot) {
+    let _ = menu.status.set_text(labels.status_text(snapshot));
+    let _ = menu.open.set_text(&labels.open);
+    let _ = menu.timeline.set_text(&labels.timeline);
+    let _ = menu.capture.set_text(labels.capture_text(snapshot));
+    let _ = menu.capture.set_enabled(snapshot.reachable);
+    let _ = menu.quit.set_text(&labels.quit);
+}
+
+/// Apply an already-read snapshot. Callers must not do daemon I/O here.
+fn apply_tray(app: &tauri::AppHandle, snapshot: Snapshot) {
+    let Some(host) = app.try_state::<TrayHost>() else {
+        return;
+    };
+    let labels = host
+        .labels
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clone();
+    *host
+        .snapshot
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner()) = snapshot.clone();
+    if let Some(tray) = app.tray_by_id(TRAY) {
+        let _ = tray.set_tooltip(Some(format!("Solum — {}", labels.status_text(&snapshot))));
+        let mut shown = host
+            .shown_live
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if icon_changed(*shown, snapshot.live) {
+            if let Ok(icon) = load_icon(snapshot.live) {
+                let _ = tray.set_icon(Some(icon));
+                #[cfg(target_os = "macos")]
+                let _ = tray.set_icon_as_template(true);
+                *shown = Some(snapshot.live);
+            }
+        }
+    }
+    if let Some(menu) = app.try_state::<Mutex<TrayMenu>>() {
+        let menu = menu.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        apply_menu(&menu, &labels, &snapshot);
+    }
+}
+
+/// Read daemon state on the calling thread, then update the tray on the UI thread.
+fn publish_snapshot(app: &tauri::AppHandle) {
+    let snapshot = read_snapshot(app);
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || apply_tray(&handle, snapshot));
+}
+
+fn toggle_capture(app: &tauri::AppHandle) {
+    let enabled = app
+        .try_state::<TrayHost>()
+        .and_then(|host| {
+            host.snapshot
+                .lock()
+                .ok()
+                .map(|snapshot| snapshot.capture_enabled)
+        })
+        .unwrap_or(false);
+    let body = if enabled {
+        "{\"enabled\":false}"
+    } else {
+        "{\"enabled\":true}"
+    };
+    let _ = daemon_request(app, "POST", "/api/reprise/toggle", Some(body));
+    let refresh = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        if let Some(main) = refresh.get_webview_window("main") {
+            let _ = main.eval("window.dispatchEvent(new Event('solum:tray-refresh'))");
+        }
+    });
+    publish_snapshot(app);
+}
+
+fn handle_menu(app: &tauri::AppHandle, id: &str) {
+    match id {
+        OPEN => show_main(app),
+        TIMELINE => {
+            show_main(app);
+            if let Some(main) = app.get_webview_window("main") {
+                let _ = main.eval("window.dispatchEvent(new Event('solum:tray-open-timeline'))");
+            }
+        }
+        CAPTURE => {
+            let handle = app.clone();
+            thread::spawn(move || toggle_capture(&handle));
+        }
+        QUIT => app.exit(0),
+        _ => {}
+    }
+}
+
+pub fn setup(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
+    let handle = app.handle().clone();
+    let host = TrayHost::default();
+    let labels = host
+        .labels
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clone();
+    let snapshot = Snapshot::unknown();
+    let (menu, items) = build_menu(&handle, &labels, &snapshot)?;
+    let icon = load_icon(LiveState::Idle)?;
+    let builder = TrayIconBuilder::with_id(TRAY)
+        .menu(&menu)
+        .tooltip("Solum")
+        .show_menu_on_left_click(true)
+        .icon(icon)
+        .on_menu_event(|app, event| handle_menu(app, event.id().as_ref()));
+    #[cfg(target_os = "macos")]
+    let builder = builder
+        .icon_as_template(true)
+        .autosave_name("dev.solum.app.tray");
+    builder.build(app)?;
+    *host
+        .shown_live
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(LiveState::Idle);
+    host.active.store(true, Ordering::SeqCst);
+    app.manage(host);
+    app.manage(Mutex::new(items));
+
+    let poll = handle.clone();
+    thread::spawn(move || loop {
+        let stop = poll
+            .try_state::<TrayHost>()
+            .is_none_or(|host| host.stop.load(Ordering::SeqCst));
+        if stop {
+            break;
+        }
+        // Daemon reads stay on this thread. The UI thread only paints the result.
+        let snapshot = read_snapshot(&poll);
+        let target = poll.clone();
+        let _ = poll.run_on_main_thread(move || apply_tray(&target, snapshot));
+        thread::sleep(POLL);
+    });
+    Ok(())
+}
+
+pub fn shutdown(app: &tauri::AppHandle) {
+    if let Some(host) = app.try_state::<TrayHost>() {
+        host.stop.store(true, Ordering::SeqCst);
+        host.active.store(false, Ordering::SeqCst);
+    }
+}
+
+#[tauri::command]
+pub fn set_tray_labels(
+    app: tauri::AppHandle,
+    window: tauri::WebviewWindow,
+    labels: TrayLabelInput,
+) -> Result<(), String> {
+    if window.label() != "main" {
+        return Err("Tray labels belong to the main window".into());
+    }
+    let Some(next) = TrayLabels::from_input(labels) else {
+        return Err("Tray labels were empty or too long".into());
+    };
+    let Some(host) = app.try_state::<TrayHost>() else {
+        return Ok(());
+    };
+    *host
+        .labels
+        .lock()
+        .map_err(|_| "Tray labels are unavailable".to_string())? = next;
+    let handle = app.clone();
+    thread::spawn(move || {
+        let stopped = handle
+            .try_state::<TrayHost>()
+            .is_none_or(|host| host.stop.load(Ordering::SeqCst));
+        if !stopped {
+            publish_snapshot(&handle);
+        }
+    });
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn recording_wins_over_running_agents() {
+        assert_eq!(live_state(true, true), LiveState::Recording);
+        assert_eq!(live_state(false, true), LiveState::Agents);
+        assert_eq!(live_state(false, false), LiveState::Idle);
+    }
+
+    #[test]
+    fn reads_live_state_from_daemon_json() {
+        assert!(recording_active(
+            r#"{"recording":{"recordId":"m1","alive":true}}"#
+        ));
+        assert!(!recording_active(r#"{"recording":{"alive":false}}"#));
+        assert!(!recording_active(r#"{"recording":null}"#));
+        assert!(agents_running(
+            r#"{"agents":[{"tasks":[{"state":"waiting"},{"state":"claimed"}]}]}"#
+        ));
+        assert!(!agents_running(
+            r#"{"agents":[{"tasks":[{"state":"done"}]}]}"#
+        ));
+        assert_eq!(
+            capture_enabled(r#"{"settings":{"connections":{"repriseCaptureEnabled":true}}}"#),
+            Some(true)
+        );
+        assert_eq!(capture_enabled("{}"), None);
+    }
+
+    #[test]
+    fn status_and_capture_labels_follow_the_snapshot() {
+        let labels = TrayLabels::fallback("en");
+        let paused = Snapshot {
+            live: LiveState::Idle,
+            capture_enabled: false,
+            reachable: true,
+        };
+        assert_eq!(labels.status_text(&paused), "Capture paused");
+        assert_eq!(labels.capture_text(&paused), "Resume capture");
+        let recording = Snapshot {
+            live: LiveState::Recording,
+            capture_enabled: true,
+            reachable: true,
+        };
+        assert_eq!(labels.status_text(&recording), "Recording");
+        assert_eq!(labels.capture_text(&recording), "Pause capture");
+        let agents = Snapshot {
+            live: LiveState::Agents,
+            capture_enabled: true,
+            reachable: true,
+        };
+        assert_eq!(labels.status_text(&agents), "Running agents");
+    }
+
+    #[test]
+    fn fallback_labels_are_localized() {
+        assert_eq!(TrayLabels::fallback("ko").open, "Solum 열기");
+        assert_eq!(TrayLabels::fallback("ja").quit, "Solum を終了");
+        assert_eq!(TrayLabels::fallback("fr").timeline, "Open Timeline");
+        assert_eq!(TrayLabels::fallback("en").pause, "Pause capture");
+    }
+
+    #[test]
+    fn rejects_blank_or_oversized_labels() {
+        let blank = TrayLabelInput {
+            status_idle: "Idle".into(),
+            status_recording: "Recording".into(),
+            status_agents: "Running agents".into(),
+            status_paused: " ".into(),
+            open: "Open Solum".into(),
+            timeline: "Open Timeline".into(),
+            pause: "Pause capture".into(),
+            resume: "Resume capture".into(),
+            quit: "Quit Solum".into(),
+        };
+        assert!(TrayLabels::from_input(blank).is_none());
+    }
+
+    #[test]
+    fn http_body_keeps_only_a_successful_response() {
+        let ok = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n{\"recording\":null}";
+        assert_eq!(http_body(ok).as_deref(), Some("{\"recording\":null}"));
+        assert_eq!(
+            http_body("HTTP/1.1 403 Forbidden\r\n\r\n{\"error\":\"no\"}"),
+            None
+        );
+        let chunked = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\n{\"ok\"\r\n1\r\n}\r\n0\r\n\r\n";
+        assert_eq!(http_body(chunked).as_deref(), Some("{\"ok\"}"));
+    }
+
+    #[test]
+    fn template_icons_are_png_with_visible_marks() {
+        for bytes in [
+            include_bytes!("../icons/tray-template.png").as_slice(),
+            include_bytes!("../icons/tray-template-recording.png").as_slice(),
+            include_bytes!("../icons/tray-template-agents.png").as_slice(),
+            include_bytes!("../icons/tray-windows.png").as_slice(),
+            include_bytes!("../icons/32x32.png").as_slice(),
+        ] {
+            assert!(bytes.starts_with(b"\x89PNG\r\n\x1a\n"));
+            assert!(bytes.len() > 80);
+        }
+    }
+
+    #[test]
+    fn icon_is_replaced_only_when_live_state_changes() {
+        assert!(icon_changed(None, LiveState::Idle));
+        assert!(!icon_changed(Some(LiveState::Idle), LiveState::Idle));
+        assert!(icon_changed(Some(LiveState::Idle), LiveState::Recording));
+        assert!(icon_changed(Some(LiveState::Recording), LiveState::Agents));
+        assert!(!icon_changed(Some(LiveState::Agents), LiveState::Agents));
+    }
+
+    #[test]
+    fn tray_icon_bytes_follow_the_platform() {
+        let idle = icon_bytes(LiveState::Idle);
+        assert!(idle.starts_with(b"\x89PNG\r\n\x1a\n"));
+        #[cfg(target_os = "macos")]
+        assert_eq!(
+            idle,
+            include_bytes!("../icons/tray-template@2x.png").as_slice()
+        );
+        #[cfg(target_os = "windows")]
+        assert_eq!(idle, include_bytes!("../icons/tray-windows.png").as_slice());
+        #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+        {
+            assert_eq!(idle, include_bytes!("../icons/32x32.png").as_slice());
+            assert_ne!(idle, include_bytes!("../icons/tray-windows.png").as_slice());
+        }
+    }
+}

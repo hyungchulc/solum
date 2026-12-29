@@ -1,0 +1,35 @@
+/** Menu bar and tray labels come from the catalogs. The native shell only shows them. */
+import type { MessageKey } from './i18n'
+import { isNativeQuickCapture } from './nativeQuickCapture'
+
+export interface TrayLabels {
+  statusIdle: string
+  statusRecording: string
+  statusAgents: string
+  statusPaused: string
+  open: string
+  timeline: string
+  pause: string
+  resume: string
+  quit: string
+}
+
+export function trayLabels(t: (key: MessageKey) => string): TrayLabels {
+  return {
+    statusIdle: t('Idle'),
+    statusRecording: t('Recording'),
+    statusAgents: t('Running agents'),
+    statusPaused: t('Capture paused'),
+    open: t('Open Solum'),
+    timeline: t('Open Timeline'),
+    pause: t('Pause capture'),
+    resume: t('Resume capture'),
+    quit: t('Quit Solum'),
+  }
+}
+
+export async function publishTrayLabels(labels: TrayLabels) {
+  if (!isNativeQuickCapture()) return
+  const { invoke } = await import('@tauri-apps/api/core')
+  await invoke('set_tray_labels', { labels })
+}
