@@ -2040,7 +2040,7 @@ export const ko = {
   "Show less": "접기",
   "Solum forgets {name}, its tasks and all answers. The token stops working at once. The scheduled task or connector in the other app stays there until you delete it.": "Solum에서 {name}, 맡긴 작업, 모든 답이 지워집니다. 토큰은 바로 쓸 수 없게 됩니다. 상대 앱에 만든 예약 작업이나 커넥터는 직접 지울 때까지 남아 있습니다.",
   "Solum opens no tunnel. You run one of these in a terminal, with an account of your own. It has to go to port {port}, never to the port of the app.": "Solum은 터널을 열지 않습니다. 아래 방법 중 하나를 내 계정으로 터미널에서 직접 실행하세요. 터널은 반드시 {port} 포트로 이어져야 하고, 앱의 포트로 이어지면 안 됩니다.",
-  "Solum then takes requests on a second port of this computer. Only this inbox is there. Your notes, chats, memory and the app are not.": "그러면 Solum이 이 컴퓨터의 다른 포트에서 요청을 받습니다. 그 포트에는 이 작업함만 있습니다. 노트, 채팅, 메모리, 앱 화면은 없습니다.",
+  "Solum then takes requests on a second port of this computer. Only this inbox is there. Your notes, chats, memory and the app are not.": "그러면 Solum이 이 컴퓨터의 다른 포트에서 요청을 받습니다. 그 포트에는 이 작업함만 있습니다. 메모, 채팅, 메모리, 앱 화면은 없습니다.",
   "Take {address}": "{address} 사용",
   "Taken back when a backup was restored, because it can have been done since then.": "백업을 복원할 때 취소했습니다. 백업한 뒤에 이미 끝낸 작업일 수 있기 때문입니다.",
   "Task for {name}": "{name}에게 맡길 작업",
