@@ -1,9 +1,12 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { OneDb } from "../db/oneDb.js";
 import { Credentials } from "../security/credentials.js";
-import { textOf, told, withText } from "../texts.js";
+import { textOf, told } from "../texts.js";
+import { canSignIn, McpAccounts, McpSignInNeeded, type McpSignIn, type McpSignInState } from "./mcpAccounts.js";
 import { parseMcpEndpoint, type McpServerCheck } from "./mcpClient.js";
-import { openMcp, secretParts, SHORTEST_SECRET, type McpPlace, type McpSession, type McpTool } from "./mcpSession.js";
+import type { McpChallenge } from "./mcpOauth.js";
+import { isHere, McpError } from "./mcpReach.js";
+import { McpRefused, openMcp, secretParts, SHORTEST_SECRET, toMcpError, type McpPlace, type McpSession, type McpTool } from "./mcpSession.js";
 
 const TABLE = `
 CREATE TABLE IF NOT EXISTS mcp_servers (
@@ -20,11 +23,11 @@ CREATE TABLE IF NOT EXISTS mcp_servers (
   tools TEXT NOT NULL,
   -- How the last look went. It says nothing about what is allowed.
   last_check TEXT NOT NULL,
-  -- How often the user has switched it or one of its tools off.
+  -- How often the user has switched it or one of its tools off, or signed in or out.
   offs INTEGER NOT NULL DEFAULT 0
 );`;
 
-/** `ask` shows the user each call before it happens. `free` calls without a question, only for tools that say they change nothing. */
+/** `ask` shows the user each call before it happens. `free` calls without a question: a tool that acts only after a warning. */
 export type McpToolMode = "off" | "ask" | "free";
 export const MCP_TOOL_MODES: readonly McpToolMode[] = ["off", "ask", "free"];
 
@@ -32,7 +35,28 @@ export interface McpToolChoice extends McpTool {
   mode: McpToolMode;
   /** It was allowed, and the server says something else about it since. So it is off. */
   changed?: boolean;
+  /** The user has let it act without a question, after the warning that says what this means. */
+  warned?: true;
+  /**
+   * For a tool that acts: the exact calls the user allowed, each a digest of the tool, its input and the message that was current
+   * when the user allowed it. Another input or another message asks again. A tool that changes nothing without reaching outside
+   * has none here and goes ahead with any input.
+   */
+  targets?: string[];
 }
+
+/** What a server says are hints, so a tool acts unless its server says clearly that it only reads and stays inside. */
+export const acts = ({ readOnly, outside }: Pick<McpTool, "readOnly" | "outside">) => !readOnly || !!outside;
+
+/** By the workspace, because each request has an McpServers of its own. */
+const watchers = new WeakMap<OneDb, Set<() => void>>();
+/** Told at once when a server or what the user allows it has changed, for a call that is under way. */
+export function watchMcpServers(db: OneDb, watcher: () => void): () => void {
+  const all = watchers.get(db) ?? new Set();
+  watchers.set(db, all.add(watcher));
+  return () => { all.delete(watcher); };
+}
+const tell = (db: OneDb) => { for (const watcher of [...watchers.get(db) ?? []]) watcher(); };
 
 /** How the last look went. One that failed leaves the tools as they were, with what the user allowed. */
 export type McpLook = Pick<McpServerCheck, "ok" | "latencyMs" | "protocolVersion" | "server" | "toolsTruncated" | "error" | "errorText"> & {
@@ -43,7 +67,7 @@ export type McpLook = Pick<McpServerCheck, "ok" | "latencyMs" | "protocolVersion
   checkedAt: string;
 };
 
-export interface McpServerInfo {
+export interface McpServerInfo extends McpSignInState {
   id: string;
   name: string;
   url?: string;
@@ -53,7 +77,7 @@ export interface McpServerInfo {
   enabled: boolean;
   tools: McpToolChoice[];
   check: McpLook;
-  /** How often the user has switched it or one of its tools off. A yes to a call from before the last time does not count any more. */
+  /** How often the user has switched it or one of its tools off, or signed in or out. A yes to a call from before the last time does not count any more. */
   offs: number;
 }
 
@@ -70,12 +94,8 @@ export interface NewMcpServer {
   keep?: boolean;
 }
 
-/** A server that did not do its part. The message is for the user. */
-export class McpError extends Error {}
-
 /** Long enough for a program that is downloaded when it starts, like with npx. */
 const START_MS = 90_000;
-const isHere = ({ hostname }: URL) => /^(localhost|127(\.\d+){3}|\[::1\])$/.test(hostname);
 
 /** The words of a command. Quotes keep words together, and nothing is expanded. */
 export function splitCommand(text: string): string[] {
@@ -96,17 +116,33 @@ export function splitCommand(text: string): string[] {
   return words;
 }
 
-/** The MCP servers that the user has added. Only the user can add one, because a program runs with all the user's rights. */
+/** What a sign-in has ended, before it had an answer. */
+class McpEnded extends McpError {}
+
+/**
+ * The MCP servers that the user has added. Only the user can add one, because a program runs with all the user's rights.
+ * solumd has one of these, because it knows which sign-in waits, which token is on its way and what uses a server now.
+ */
 export class McpServers {
   private readonly credentials: Credentials;
+  private readonly accounts: McpAccounts;
+  /** Ends what uses a server now. */
+  private readonly running = new Map<string, Set<() => void>>();
 
-  constructor(private readonly db: OneDb, private readonly now: () => Date = () => new Date()) {
+  constructor(private readonly db: OneDb, private readonly now: () => Date = () => new Date(), /** For tests. */ signInMs?: number) {
     db.sqlite.exec(TABLE);
     this.credentials = new Credentials(db.workspaceDir, "credentials-mcp");
+    this.accounts = new McpAccounts(db, this.credentials, {
+      probe: (id, signal) => this.challenge(id, signal), end: (id) => { for (const end of [...this.running.get(id) ?? []]) end(); }, look: (id, signal) => this.refresh(id, signal),
+    }, signInMs);
   }
 
   list(): McpServerInfo[] {
-    return this.db.sqlite.prepare("SELECT * FROM mcp_servers ORDER BY name COLLATE NOCASE, id").all().map(toInfo);
+    return this.db.sqlite.prepare("SELECT * FROM mcp_servers ORDER BY name COLLATE NOCASE, id").all().map((row) => this.info(row));
+  }
+
+  private info(row: Record<string, unknown>): McpServerInfo {
+    return { ...toInfo(row), ...this.accounts.state(row.id as string) };
   }
 
   /**
@@ -115,17 +151,17 @@ export class McpServers {
    */
   grants(): McpGrants {
     const of = (meeting: boolean) => createHash("sha256").update(JSON.stringify(this.list().filter(({ enabled }) => enabled)
-      .map(({ id, offs, tools }) => [id, offs, tools.filter(({ mode, readOnly }) => mode !== "off" && (readOnly || !meeting)).map(({ name, digest, mode }) => [name, digest, mode])] as const)
+      .map(({ id, offs, tools }) => [id, offs, tools.filter(({ mode, readOnly }) => mode !== "off" && (readOnly || !meeting)).map(({ name, digest, mode, targets }) => [name, digest, mode, ...(targets?.length ? [targets] : [])])] as const)
       .filter(([, , tools]) => tools.length))).digest("hex");
     return { chat: of(false), meeting: of(true) };
   }
 
   get(id: string): McpServerInfo | null {
     const row = this.db.sqlite.prepare("SELECT * FROM mcp_servers WHERE id = ?").get(id);
-    return row ? toInfo(row) : null;
+    return row ? this.info(row) : null;
   }
 
-  /** Starts or asks it once. When that fails it saves only what it should `keep`. Every tool is off at first. */
+  /** Starts or asks it once. When that fails it saves only what it should `keep`, or what only waits for a sign-in. Every tool is off at first. */
   async add({ name, url: address, command: line, secrets: given = {}, keep }: NewMcpServer, signal?: AbortSignal): Promise<McpServerInfo> {
     // A header goes without the space around it, so it is kept like that too. A program gets exactly what was written.
     const secrets = address === undefined ? given : Object.fromEntries(Object.entries(given).map(([key, value]) => [key, value.trim()]));
@@ -141,12 +177,13 @@ export class McpServers {
     const names = Object.keys(secrets);
     if (url && names.length && url.protocol !== "https:" && !isHere(url)) throw told(TypeError, "A secret goes only to an address with https, or to this computer.");
     this.assertNew(url?.href ?? null, command ? JSON.stringify(command) : null, secrets);
-    const { check, tools, problem } = await this.look(url ? { url, headers: secrets } : { command: command!, env: secrets }, signal);
-    if (problem && !keep) throw problem;
+    const { check, tools, problem } = await this.look(url ? { url, headers: secrets, ...(canSignIn(url, names) && { auth: this.accounts.auth(!names.length) }) } : { command: command!, env: secrets }, signal);
+    const wanted = problem instanceof McpSignInNeeded;
+    if (problem && !keep && !wanted) throw problem;
     this.assertNew(url?.href ?? null, command ? JSON.stringify(command) : null, secrets);
     const id = randomUUID(), file = names.length ? randomUUID() : null;
     // Also what a stop in the middle of this has left behind.
-    this.credentials.removeUnused(this.db.sqlite.prepare("SELECT secret_file FROM mcp_servers").all().map((row) => row.secret_file as string));
+    this.credentials.removeUnused([...this.db.sqlite.prepare("SELECT secret_file FROM mcp_servers").all().map((row) => row.secret_file as string), ...this.accounts.files()]);
     if (file) this.credentials.add(file, JSON.stringify(secrets));
     try {
       this.db.sqlite.prepare("INSERT INTO mcp_servers (id, name, url, command, secrets, secret_file, enabled, tools, last_check) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?)")
@@ -155,35 +192,69 @@ export class McpServers {
       if (file) this.credentials.delete(file);
       throw error;
     }
+    if (wanted) this.accounts.write(id, { state: "needed" });
     return this.get(id)!;
   }
 
   /** Looks again at what it offers. What has changed is off until the user has seen it. A look that fails is an answer too. */
   async refresh(id: string, signal?: AbortSignal): Promise<McpServerInfo | null> {
     if (!this.get(id)) return null;
-    const { check, tools: offered, problem } = await this.look(this.place(id), signal);
-    return this.db.transaction(() => {
+    // Without the secret, there is nothing to ask with.
+    this.place(id);
+    const { check, tools: offered, problem } = await this.look(id, signal);
+    const info = this.db.transaction(() => {
       const known = this.get(id);
-      if (!known) return null;
+      // It was asked as somebody else, so it says nothing about now.
+      if (!known || problem instanceof McpEnded) return known;
+      // It wants none any more, and there never was one.
+      if (!problem && known.account?.state === "needed" && !known.account.issuer) this.accounts.write(id, null);
       const tools = problem ? known.tools : offered.map((tool) => choice(tool, known.tools.find(({ name }) => name === tool.name)));
       this.db.sqlite.prepare("UPDATE mcp_servers SET tools = ?, last_check = ? WHERE id = ?").run(JSON.stringify(tools), JSON.stringify(check), id);
       return this.get(id);
     });
+    tell(this.db);
+    return info;
   }
 
-  /** `digest` is of the tool that the user saw. */
-  allow(id: string, tool: { name: string; digest: string }, mode: McpToolMode): McpServerInfo | null {
-    return this.db.transaction(() => {
+  /**
+   * `digest` is of the tool that the user saw. `warned` means that they were told what it means to let a tool act by itself. A tool
+   * that acts needs `target`: one exact call it is allowed for, as a digest of the tool, its input and the message of the user that
+   * asked for it. A tool that changes nothing without reaching outside needs none and goes ahead with any input.
+   */
+  allow(id: string, tool: { name: string; digest: string }, mode: McpToolMode, warned = false, target?: string): McpServerInfo | null {
+    const info = this.db.transaction(() => {
       const known = this.get(id);
       if (!known) return null;
       const found = known.tools.find(({ name }) => name === tool.name);
       if (!found || found.digest !== tool.digest) throw told(Error, "Stale tool: the server says something else about it now. Look at it again.");
-      if (mode === "free" && !found.readOnly) throw told(TypeError, "Only a tool that says it changes nothing can be used without a question.");
+      if (mode === "free" && acts(found) && !warned) throw told(TypeError, "Only a tool that says it changes nothing can be used without a question.");
+      const wasFree = found.mode === "free";
       found.mode = mode;
       delete found.changed;
+      delete found.warned;
+      if (mode !== "free") delete found.targets;
+      if (mode === "free" && warned) found.warned = true;
+      if (mode === "free" && acts(found) && !target) throw told(TypeError, "Only for the exact call that was shown can a tool that acts be allowed without a question.");
+      if (mode === "free" && target) {
+        // Allowing a second exact call adds it; a tool that was free for any input before now only has this one.
+        found.targets = [...new Set([...(wasFree ? found.targets ?? [] : []), target])];
+      }
       this.db.sqlite.prepare("UPDATE mcp_servers SET tools = ?, offs = offs + ? WHERE id = ?").run(JSON.stringify(known.tools), Number(mode === "off"), id);
       return this.get(id);
     });
+    tell(this.db);
+    return info;
+  }
+
+  /** One tool, or the server with all that its tools were allowed. Whatever the server says about them by now, because off wins. */
+  takeBack(id: string, name?: string): void {
+    this.db.transaction(() => {
+      const known = this.get(id);
+      if (!known) return;
+      for (const tool of known.tools) if (name === undefined || tool.name === name) { tool.mode = "off"; delete tool.warned; delete tool.targets; }
+      this.db.sqlite.prepare("UPDATE mcp_servers SET tools = ?, enabled = ?, offs = offs + 1 WHERE id = ?").run(JSON.stringify(known.tools), Number(known.enabled && name !== undefined), id);
+    });
+    tell(this.db);
   }
 
   /** Only the name. Another address or program is another server. */
@@ -194,18 +265,84 @@ export class McpServers {
 
   setEnabled(id: string, on: boolean): McpServerInfo | null {
     this.db.sqlite.prepare("UPDATE mcp_servers SET enabled = ?, offs = offs + ? WHERE id = ?").run(Number(on), Number(!on), id);
+    if (!on) this.accounts.cancel(id);
+    tell(this.db);
     return this.get(id);
   }
 
+  /** Gives an address for the browser of the user. What comes of it is in `account`, `signingIn` and `signInProblem`. */
+  async signIn(id: string, given: { clientId?: string; clientSecret?: string } = {}, signal?: AbortSignal): Promise<McpSignIn | null> {
+    const known = this.get(id);
+    if (!known) return null;
+    const url = known.url === undefined ? undefined : new URL(known.url);
+    if (!url || !canSignIn(url, known.secrets)) throw told(TypeError, "Solum can sign in only at a server with https or on this computer, and only without an access token of your own.");
+    if (!known.enabled) throw told(TypeError, "Switch this server on before you sign in.");
+    return this.accounts.start(id, url, given, signal);
+  }
+
+  /** Ends a sign-in that waits, or takes away why the last one did not work. */
+  cancelSignIn(id: string): McpServerInfo | null {
+    this.accounts.cancel(id);
+    return this.get(id);
+  }
+
+  /** Forgets the tokens and ends what uses them. `revoked` is false when the service has not said that they are worth nothing now. */
+  async signOut(id: string): Promise<{ server: McpServerInfo; revoked: boolean } | null> {
+    if (!this.get(id)) return null;
+    const { revoked } = await this.accounts.signOut(id), server = this.get(id);
+    return server && { server, revoked };
+  }
+
+  /** Before the database is closed. */
+  close(): Promise<void> {
+    return this.accounts.close();
+  }
+
   remove(id: string): boolean {
+    this.accounts.remove(id);
     const row = this.db.sqlite.prepare("DELETE FROM mcp_servers WHERE id = ? RETURNING secret_file").get(id);
+    tell(this.db);
     if (row?.secret_file) this.credentials.delete(row.secret_file as string);
     return !!row;
   }
 
   /** For a task of the user. Close it in the end. */
-  open(id: string, signal?: AbortSignal): Promise<McpSession> {
-    return this.start(this.place(id), signal);
+  async open(id: string, signal?: AbortSignal): Promise<McpSession> {
+    const ended = new AbortController(), both = (other?: AbortSignal) => (other ? AbortSignal.any([other, ended.signal]) : ended.signal);
+    let session: McpSession | undefined;
+    const over = () => {
+      this.running.get(id)?.delete(end);
+      session?.close();
+    }, end = () => {
+      // While there still is a token for it.
+      over();
+      ended.abort(told(Error, "This server was signed out, signed in anew or removed meanwhile. Whether it did something is not known."));
+    };
+    const users = this.running.get(id) ?? new Set();
+    this.running.set(id, users.add(end));
+    try {
+      session = await this.start(this.place(id), both(signal));
+      ended.signal.throwIfAborted();
+      const { call } = session;
+      return { ...session, call: (name, input, during = signal, check) => call(name, input, both(during), check), close: over };
+    } catch (error) {
+      over();
+      signal?.throwIfAborted();
+      throw ended.signal.aborted ? told(McpEnded, "This server was signed out, signed in anew or removed meanwhile.") : error;
+    }
+  }
+
+  /** Asks without a token, for what the server says about signing in. Nothing when it lets everybody in or does not say it. */
+  private async challenge(id: string, signal: AbortSignal): Promise<McpChallenge | undefined> {
+    const { auth: _, ...place } = this.place(id) as Extract<McpPlace, { url: URL }>, late = AbortSignal.timeout(START_MS);
+    try {
+      (await openMcp(place, AbortSignal.any([signal, late]))).close();
+    } catch (error) {
+      signal.throwIfAborted();
+      if (late.aborted || error instanceof TypeError) throw told(McpError, "Could not reach the server.");
+      if (error instanceof McpRefused) return error.challenge;
+    }
+    return undefined;
   }
 
   /** The same place with another secret is another server, like two accounts of one service. */
@@ -221,10 +358,10 @@ export class McpServers {
   }
 
   /** Asks what it is and which tools it has, and calls none. Throws only when it was called off. */
-  private async look(place: McpPlace, signal?: AbortSignal): Promise<{ check: McpLook; tools: McpTool[]; problem?: McpError }> {
+  private async look(place: McpPlace | string, signal?: AbortSignal): Promise<{ check: McpLook; tools: McpTool[]; problem?: McpError }> {
     const began = performance.now(), took = () => ({ latencyMs: Math.round(performance.now() - began), checkedAt: this.now().toISOString() });
     try {
-      const session = await this.start(place, signal), at = took();
+      const session = await (typeof place === "string" ? this.open(place, signal) : this.start(place, signal)), at = took();
       session.close();
       const { protocolVersion, server, capabilities, toolsTruncated, toolsWithheld, tools } = session;
       return { check: { ok: true, ...at, protocolVersion, server, capabilities: Object.keys(capabilities).filter((name) => capabilities[name]), toolsTruncated, ...(toolsWithheld && { toolsWithheld }) }, tools };
@@ -241,7 +378,8 @@ export class McpServers {
     const kept = row.secret_file ? this.credentials.get(row.secret_file as string) : "{}";
     if (kept === undefined) throw told(McpError, "The saved secret is gone. Remove this server and add it again.");
     const secrets = JSON.parse(kept) as Record<string, string>;
-    return row.url ? { url: new URL(row.url as string), headers: secrets } : { command: JSON.parse(row.command as string) as string[], env: secrets };
+    const url = row.url ? new URL(row.url as string) : undefined;
+    return url ? { url, headers: secrets, ...(canSignIn(url, Object.keys(secrets)) && { auth: this.accounts.auth(!Object.keys(secrets).length, id) }) } : { command: JSON.parse(row.command as string) as string[], env: secrets };
   }
 
   private async start(place: McpPlace, signal?: AbortSignal): Promise<McpSession> {
@@ -252,8 +390,7 @@ export class McpServers {
       signal?.throwIfAborted();
       if (late.aborted) throw told(McpError, "The server did not answer within {seconds}s.", { seconds: START_MS / 1000 });
       if (error instanceof TypeError && "url" in place) throw told(McpError, "Could not reach the server.");
-      const text = textOf(error), problem = new McpError((error as Error).message);
-      throw text ? withText(problem, text) : problem;
+      throw toMcpError(error);
     }
   }
 }
@@ -265,7 +402,7 @@ function cleanName(raw: string): string {
 }
 
 const choice = (tool: McpTool, before?: McpToolChoice): McpToolChoice => {
-  if (before?.digest === tool.digest) return { ...tool, mode: before.mode, ...(before.changed && { changed: true }) };
+  if (before?.digest === tool.digest) return { ...tool, mode: before.mode, ...(before.changed && { changed: true }), ...(before.warned && { warned: true as const }), ...(before.targets?.length && { targets: before.targets }) };
   return { ...tool, mode: "off", ...(before && (before.mode !== "off" || before.changed) && { changed: true }) };
 };
 

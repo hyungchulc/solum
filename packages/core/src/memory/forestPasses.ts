@@ -227,13 +227,25 @@ export class ForestPasses {
 
     let release = await this.lock(real);
     let before: Snapshot;
+    // Pages whose text the owner keeps back from a model: an excluded word, or something that looks like a secret. They stay as they are.
+    const keptPages = new Set<string>();
     try {
       goOn();
       await copyForest(real, copy, () => { if (signal?.aborted) goOn(); });
       before = await snapshot(copy);
+      for (const path of before.keys()) if (isPage(path) && this.withheld(readFileSync(join(copy, path), "utf8"))) keptPages.add(path);
     } finally {
       await release();
     }
+    /** Whatever a command of the forest or the model has changed: no page that is kept back is written, and no new word that is kept out. */
+    const keptAsTheyWere = (now: Snapshot) => {
+      const wrong = changesBetween(before, now).find(({ path, after }) => {
+        if (!isPage(path)) return false;
+        if (keptPages.has(path)) return true;
+        return after !== null && this.withheld(readFileSync(join(copy, path), "utf8"));
+      });
+      if (wrong) throw told(ForestError, "The pass has changed a page that has words the owner keeps out, or something that looks like a secret, so nothing was put into the forest: {path}", { path: wrong.path });
+    };
     const seen = seenOf(await snapshot(copy, { all: true }));
     if (seen && this.db.getSetting<Record<string, string>>(SEEN_KEY)?.[pass] === seen) return { summary: NOTHING_NEW, metrics: {} };
 
@@ -249,6 +261,7 @@ export class ForestPasses {
     goOn();
     const own = await snapshot(copy, { all: true });
     await checkChanges(copy, start, books, own, mayWriteIn[pass]);
+    keptAsTheyWere(own);
     if (!changesBetween(start, own).some(({ path }) => isPage(path) || path.startsWith(".forest/"))) {
       this.remember(pass, seenOf(own));
       return { summary: NOTHING_CHANGED, metrics: { ...(keptBack.length && { keptBack: keptBack.length }) }, log: log() };
@@ -259,6 +272,7 @@ export class ForestPasses {
     const after = await snapshot(copy, { all: true });
     // The lists that the forest itself brings up to the pages can be on any page, so what the pass may write is about what came before that.
     await checkChanges(copy, start, books, after, isPage);
+    keptAsTheyWere(after);
 
     // By what was checked, and not by what the copy is now. `put` compares each file with it once more.
     const changes = changesBetween(before, writable(after)), pages = await this.pagesOf(real, copy, changes);
@@ -296,7 +310,7 @@ export class ForestPasses {
     let why: { error: unknown } | undefined, entry: string | undefined;
     const tools = new ForestTools({
       root: copy, pass, agent: id, baseline, check: goOn,
-      withheld: (text) => hasExcludedWords(this.db, text) || scrubSecrets(text) !== text,
+      withheld: (text) => this.withheld(text),
       going: (about, text) => { if (entry) log.more(entry, about, text); },
       stop: (error) => { why ??= { error }; cut.abort(); },
     });
@@ -349,6 +363,11 @@ export class ForestPasses {
       path, change: before === null ? "added" as const : after === null ? "removed" as const : "changed" as const,
       diff: shortened(this.masked(lineDiff(await text(real, path, before), await text(copy, path, after)))),
     })));
+  }
+
+  /** Whether text must not go to a model or into the forest: words that the user excludes, and what looks like a secret. */
+  private withheld(text: string): boolean {
+    return hasExcludedWords(this.db, text) || scrubSecrets(text) !== text;
   }
 
   private masked(text: string): string {

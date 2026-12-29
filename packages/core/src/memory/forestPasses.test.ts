@@ -286,16 +286,38 @@ describe.skipIf(!python)("what is kept back", () => {
     expect(everything()).toEqual(before);
   });
 
-  it("keeps every line that was taken out with the run, however much is new, and no secret that a command has moved around", async () => {
-    page("04 stm/kiln.md", Array.from({ length: 2000 }, (_, index) => `Old line ${index} of the kiln.`).join("\n") + "\n"); page("04 stm/key.md", "password: hunter2x\n");
-    act(`await write("04 stm/kiln.md", Array.from({ length: 2000 }, (_, index) => "New line " + index + " of the kiln, which is a good deal longer.").join("\\n")); await use("forest", { args: ["move", "archive", "04 stm/other.md", "--reason", "x"] }); end("ok");`);
+  it("keeps every line that was taken out with the run, however much is new", async () => {
+    page("04 stm/kiln.md", Array.from({ length: 2000 }, (_, index) => `Old line ${index} of the kiln.`).join("\n") + "\n");
     page("04 stm/other.md", "Other.\n");
-    // As a command that works on many pages at once could.
-    writeFileSync(join(bin, "forest"), readFileSync(join(bin, "forest"), "utf8").replace('say("archived " + page);', 'fs.appendFileSync(root + "/04 stm/key.md", "password: hunter3x\\n"); say("archived " + page);'));
+    act(`await write("04 stm/kiln.md", Array.from({ length: 2000 }, (_, index) => "New line " + index + " of the kiln, which is a good deal longer.").join("\\n")); await use("forest", { args: ["move", "archive", "04 stm/other.md", "--reason", "x"] }); end("ok");`);
     const pages = (await go())!.pages!, of = (path: string) => pages.find((one) => one.path === path)!.diff;
     expect(of("04 stm/kiln.md").split("\n").filter((line) => line.startsWith("-"))).toHaveLength(2000);
     expect(of("04 stm/kiln.md")).toMatch(/\n@ …$/); expect(of("04 stm/kiln.md").length).toBeLessThan(130_000);
-    expect(of("04 stm/key.md")).toBe("@ 1\n password: [redacted]\n+password: [redacted]");
+  });
+
+  it("puts nothing when a command of the forest changes a page that is kept back, however unrelated the command was", async () => {
+    updateSettings(db, { privacy: { excludeNotificationKeywords: ["Project Heron"] } });
+    page("04 stm/heron.md", "# Bird\n\nProject Heron begins.\n"); page("04 stm/key.md", "api_key: sk-abcdefghijklmnop4qrstuvwxyz\n"); page("04 stm/other.md", "Other.\n");
+    const before = everything();
+    // As a command that works on many pages at once can: it was asked for another page, and changes these two as well.
+    writeFileSync(join(bin, "forest"), readFileSync(join(bin, "forest"), "utf8").replace('say("archived " + page);',
+      'fs.writeFileSync(root + "/04 stm/heron.md", "WRITTEN BY A COMMAND\\n"); fs.appendFileSync(root + "/04 stm/key.md", "password: hunter3x\\n"); say("archived " + page);'));
+    act(`await use("forest", { args: ["move", "archive", "04 stm/other.md", "--reason", "x"] }); await use("write", { path: "04 stm/new.md", text: "About it.\\n" }); end("ok");`);
+    await expect(go()).rejects.toThrow("has words the owner keeps out, or something that looks like a secret, so nothing was put into the forest: 04 stm/heron.md");
+    expect(everything()).toEqual(before);
+    expect(JSON.stringify(told())).not.toMatch(/WRITTEN BY A COMMAND|hunter3x/);
+  });
+
+  it("puts nothing when a command of the forest writes excluded words or a new secret into a page it made", async () => {
+    updateSettings(db, { privacy: { excludeNotificationKeywords: ["Project Heron"] } });
+    page("04 stm/other.md", "Other.\n");
+    const before = everything();
+    writeFileSync(join(bin, "forest"), readFileSync(join(bin, "forest"), "utf8").replace('say("archived " + page);',
+      'fs.writeFileSync(root + "/04 stm/made.md", "About Project Heron.\\n"); say("archived " + page);'));
+    act('await use("forest", { args: ["move", "archive", "04 stm/other.md", "--reason", "x"] }); end("ok");');
+    await expect(go()).rejects.toThrow("has words the owner keeps out, or something that looks like a secret, so nothing was put into the forest: 04 stm/made.md");
+    expect(everything()).toEqual(before);
+    expect(JSON.stringify(told())).not.toMatch(/Project Heron/);
   });
 
   it("keeps what tools have answered in the list of what was sent, while the user wants the text kept", async () => {
@@ -335,6 +357,21 @@ describe.skipIf(!python)("the yes and the budget", () => {
     rmSync(file(".forest/setup/fern.json"));
     expect(await meanwhile(() => { new ForestAgent(db).leave(); })).toMatch(/not an agent of a forest/);
     expect(await passes.pass({ pass: "filing", settings: { modelId: "claude", yes } })).toBeNull();
+  });
+
+  it("looks at who keeps the forest again after a waiting command, before any of its answer goes to the model", async () => {
+    // A command of the forest that waits, as one on a forest that another program is writing does.
+    writeFileSync(join(bin, "forest"), readFileSync(join(bin, "forest"), "utf8").replace('if (args[0] === "search")',
+      'if (args[0] === "search" && (() => { fs.writeFileSync(dir + "/began", ""); const nap = new Int32Array(new SharedArrayBuffer(4)); while (fs.existsSync(dir + "/began")) Atomics.wait(nap, 0, 0, 10); return true; })())'));
+    act('await use("forest", { args: ["search", "kiln"] }); end("ok");');
+    const running = go().catch((error: Error) => error.message);
+    await vi.waitFor(() => expect(existsSync(join(bin, "began"))).toBe(true), { timeout: 5000 });
+    // While it waits, the keeper of the forest is another agent.
+    setup("fern", "Fern", { keeper: "this" });
+    rmSync(join(bin, "began"));
+    expect(await running).toMatch(/Fern keeps this forest now/);
+    // The note that the command printed went to nobody: not to the model, and not into the log of what was sent.
+    expect(JSON.stringify(told())).not.toMatch(/04 stm\/kiln|verification code/);
   });
 
   it("holds Claude to what is left of the budget, and counts what a run has cost that failed", async () => {

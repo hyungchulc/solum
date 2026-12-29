@@ -1,0 +1,111 @@
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import test from 'node:test';
+import { buildMacLocal, buildHdiutilArgs, bundleOverlayConfig, dmgArchLabel, macTargetForArch, nodeArchiveUrl, parseArgs, resolveTauriCommand } from './build-mac-local.mjs';
+
+test('architecture and pinned archive', () => {
+  assert.equal(macTargetForArch('arm64'), 'darwin-arm64'); assert.equal(macTargetForArch('x64'), 'darwin-x64');
+  assert.equal(dmgArchLabel('arm64'), 'aarch64'); assert.equal(dmgArchLabel('x64'), 'x64');
+  assert.throws(() => macTargetForArch('ia32')); assert.throws(() => dmgArchLabel('ia32'));
+  assert.match(nodeArchiveUrl('darwin-arm64'), /^https:\/\/nodejs\.org\/dist\/v24\.\d+\.\d+\/node-v24\.\d+\.\d+-darwin-arm64\.tar\.gz$/);
+  assert.throws(() => nodeArchiveUrl('linux-x64'));
+});
+test('overlay and headless hdiutil args do not overwrite', () => {
+  assert.deepEqual(bundleOverlayConfig('.unique'), { bundle: { resources: { '.unique/runtime': 'runtime', '.unique/daemon': 'daemon' } } });
+  assert.deepEqual(buildHdiutilArgs({ stagingDir: '/tmp/stage', dmgPath: '/tmp/image.dmg' }), ['create', '-volname', 'Solum', '-srcfolder', '/tmp/stage', '-format', 'UDZO', '/tmp/image.dmg']);
+  assert.throws(() => buildHdiutilArgs({ stagingDir: '', dmgPath: '/tmp/image.dmg' }));
+});
+test('requires an installed Tauri CLI; no implicit dlx', () => {
+  assert.deepEqual(resolveTauriCommand({ localBin: '/local/tauri', hasCargoTauri: true }), { bin: '/local/tauri', args: [] });
+  assert.deepEqual(resolveTauriCommand({ hasCargoTauri: true }), { bin: 'cargo', args: ['tauri'] });
+  assert.throws(() => resolveTauriCommand(), /no automatic download/);
+  assert.equal(parseArgs(['--output', '/tmp/out.dmg', '--node-archive', '/tmp/node.tar.gz', '--skip-build', '--tauri-cli-version', '2.99.0'], {}).tauriVersion, '2.99.0');
+  assert.throws(() => parseArgs(['--output', '--skip-build'], {}));
+  assert.throws(() => parseArgs(['--unknown'], {}));
+});
+
+function fixture(t, variant = '') {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'solum-release-fixture-')));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const tauri = join(root, 'apps/desktop/src-tauri'), desktop = dirname(tauri), app = join(tauri, 'target/release/bundle/macos/Solum.app'), resources = join(app, 'Contents/Resources');
+  const output = join(root, 'result.dmg'), archive = join(root, 'archive'), cli = join(desktop, 'node_modules/.bin/tauri'), commands = [];
+  const put = (path, content = 'x', mode = 0o600) => { mkdirSync(dirname(path), { recursive: true }); writeFileSync(path, content, { mode }); chmodSync(path, mode); };
+  put(join(tauri, 'tauri.conf.json'), JSON.stringify({ version: '0.1.0' })); put(archive); put(cli);
+  const legacy = join(tauri, '.staged-resources/keep'); put(legacy, 'prior staging');
+  const overlay = join(tauri, 'tauri.local-bundle.generated.json'); put(overlay, 'prior overlay');
+  const sentinel = join(root, 'sentinel'); put(sentinel, 'untouched');
+  const run = (bin, args) => {
+    commands.push([bin, ...args]);
+    if (bin === cli && args[0] === '--version') return variant === 'cli-version' ? 'tauri-cli 2.98.0\n' : 'tauri-cli 2.99.0\n';
+    if (bin === process.execPath && args[0].endsWith('stage-node.mjs')) {
+      if (variant === 'stage-error') throw Error('fake invalid archive');
+      if (variant === 'stage-replaced') { const original = dirname(args[3]); renameSync(original, join(root, 'saved-owned-stage')); put(join(original, 'other-owner'), 'not ours'); throw Error('fake staging replacement'); }
+      const staged = args[3]; put(join(staged, 'bin/node'), 'synthetic runtime', 0o755); put(join(staged, 'runtime.json'), '{}'); put(join(staged, 'LICENSE'), 'synthetic license'); return;
+    }
+    if (bin === process.execPath && args[0].endsWith('stage-daemon.mjs')) { put(join(args[1], 'daemon/dist/server.js'), 'synthetic daemon'); put(join(args[1], 'LICENSE'), 'license'); return; }
+    if (bin === cli && args[0] === 'build') {
+      const config = JSON.parse(readFileSync(args.at(-1), 'utf8'));
+      mkdirSync(resources, { recursive: true });
+      for (const [source, dest] of Object.entries(config.bundle.resources)) cpSync(join(tauri, source), join(resources, dest), { recursive: true });
+      if (variant === 'bad-bytes') put(join(resources, 'daemon/daemon/dist/server.js'), 'wrong');
+      if (variant === 'bad-link') { rmSync(join(resources, 'runtime/bin/node')); symlinkSync(sentinel, join(resources, 'runtime/bin/node')); }
+      if (variant === 'bad-mode') chmodSync(join(resources, 'runtime/bin/node'), 0o600);
+      if (variant === 'extra-file') put(join(resources, 'daemon/extra'), 'not staged');
+      return;
+    }
+    if (bin === 'ditto') { cpSync(args[0], args[1], { recursive: true }); if (variant === 'bad-copy') put(join(args[1], 'Contents/Resources/daemon/daemon/dist/server.js'), 'wrong'); return; }
+    if (bin === 'hdiutil' && args[0] === 'create') {
+      assert.ok(!args.includes('-ov')); assert.notEqual(args.at(-1), output);
+      put(args.at(-1), variant === 'image-failure' ? 'partial' : 'synthetic image');
+      if (variant === 'image-failure') throw Error('fake hdiutil failure');
+      if (variant === 'output-race') put(output, 'other writer');
+      return;
+    }
+    if (bin === 'hdiutil' && args[0] === 'verify') { if (variant === 'verify-failure') throw Error('fake verify failure'); return; }
+    throw Error('Unexpected command in fake build: ' + bin);
+  };
+  const build = () => buildMacLocal({ argv: ['--skip-build', '--node-archive', archive, '--output', output, '--tauri-cli-version', '2.99.0'], env: {}, repoDir: root, platform: 'darwin', arch: 'arm64', run });
+  const preserved = () => {
+    assert.equal(readFileSync(legacy, 'utf8'), 'prior staging'); assert.equal(readFileSync(overlay, 'utf8'), 'prior overlay');
+    assert.equal(readFileSync(sentinel, 'utf8'), 'untouched'); assert.equal(statSync(sentinel).mode & 0o777, 0o600);
+    assert.deepEqual(readdirSync(tauri).filter(name => name.startsWith('.solum-local-')), []);
+    assert.deepEqual(readdirSync(root).filter(name => name.startsWith('.solum-dmg-')), []);
+  };
+  return { root, tauri, output, build, preserved, commands, put };
+}
+
+test('fake success: verifies staged resources, stages image privately, publishes without overwrite', async t => {
+  const f = fixture(t), receipt = await f.build();
+  assert.equal(readFileSync(f.output, 'utf8'), 'synthetic image'); assert.equal(receipt.dmgPath, f.output); assert.equal(receipt.sizeBytes, 15); assert.match(receipt.sha256, /^[a-f0-9]{64}$/);
+  assert.ok(f.commands.some(([bin, op]) => bin === 'hdiutil' && op === 'verify'));
+  f.preserved();
+});
+for (const [variant, pattern] of [ ['stage-error', /fake invalid archive/], ['cli-version', /version mismatch/], ['bad-bytes', /does not match/], ['bad-link', /canonical regular/], ['bad-mode', /missing or invalid/], ['extra-file', /manifest does not match/], ['bad-copy', /does not match/], ['image-failure', /fake hdiutil failure/], ['verify-failure', /fake verify failure/], ['output-race', /EEXIST/] ]) {
+  test(`fake failure: ${variant} preserves existing work and never publishes a partial image`, async t => {
+    const f = fixture(t, variant); await assert.rejects(f.build(), pattern);
+    if (variant === 'output-race') assert.equal(readFileSync(f.output, 'utf8'), 'other writer'); else assert.equal(existsSync(f.output), false);
+    f.preserved();
+  });
+}
+test('existing output (including dangling link) and pre-existing build lock refuse before commands', async t => {
+  const f = fixture(t); f.put(f.output, 'existing'); await assert.rejects(f.build(), /already exists/); assert.equal(readFileSync(f.output, 'utf8'), 'existing');
+  rmSync(f.output); symlinkSync(join(f.root, 'missing'), f.output); await assert.rejects(f.build(), /already exists/); rmSync(f.output);
+  const lock = join(f.tauri, '.solum-local-build.lock'); f.put(join(lock, 'owner'), 'prior owner'); await assert.rejects(f.build(), /stale lock/);
+  assert.equal(readFileSync(join(lock, 'owner'), 'utf8'), 'prior owner'); assert.equal(f.commands.length, 0);
+});
+test('cleanup does not remove a replaced staging directory', async t => {
+  const f = fixture(t, 'stage-replaced'); await assert.rejects(f.build(), /fake staging replacement/);
+  const paths = readdirSync(f.tauri).filter(name => name.startsWith('.solum-local-stage-'));
+  assert.equal(paths.length, 1); assert.equal(readFileSync(join(f.tauri, paths[0], 'other-owner'), 'utf8'), 'not ours');
+  assert.equal(existsSync(join(f.tauri, '.solum-local-build.lock')), false); assert.equal(existsSync(f.output), false);
+});
+test('entry guard follows an invocation alias instead of silently succeeding', t => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'solum-entry-alias-'))); t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const alias = join(dir, 'alias.mjs'); symlinkSync(fileURLToPath(new URL('./build-mac-local.mjs', import.meta.url)), alias);
+  const result = spawnSync(process.execPath, [alias, '--unknown'], { encoding: 'utf8' });
+  assert.equal(result.status, 1); assert.match(result.stderr, /Unknown argument|must be run on macOS/);
+});

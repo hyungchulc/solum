@@ -113,11 +113,14 @@ export class ForestTools {
   private async one(name: string, input: Record<string, unknown>): Promise<{ text: string; failed: boolean }> {
     let answer: { about: string; text: string; failed?: boolean };
     try {
-      if (this.closed) throw new Refused("This pass is over.");
+      if (this.closed || this.over.signal.aborted) throw new Refused("This pass is over.");
       if (++this.calls > MAX_CALLS) throw told(ForestError, "The pass did not come to an end after {count} calls.", { count: MAX_CALLS });
       this.options.check();
       answer = await this.run(name, input);
-      if (this.closed) throw new Refused("This pass is over.");
+      // The command may have waited. Who keeps the forest, the yes and the budget are looked at again right here, after the wait and
+      // before any of the answer is given to the model: when the pass is no longer the one it was, nothing of it goes out.
+      if (this.closed || this.over.signal.aborted) throw new Refused("This pass is over.");
+      this.options.check();
     } catch (error) {
       if (!(error instanceof Refused)) this.options.stop(error);
       answer = { about: name, text: say(error), failed: true };

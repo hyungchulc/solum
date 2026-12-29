@@ -1,10 +1,10 @@
 import { useEffect, useId, useState } from 'react'
 import { Wrench } from 'lucide-react'
-import { type McpServerInfo, type NewMcpServer } from '../api'
+import { type McpServerInfo, type McpSignIn, type NewMcpServer } from '../api'
 import { errorText } from '../i18n/said'
 import { useApi } from '../workspace'
 import { useI18n } from '../i18n'
-import { Disclosure, StatusPill, Toggle, errorMessage, stamp, useAction } from './ui'
+import { CopyText, Disclosure, StatusPill, Toggle, errorMessage, stamp, useAction } from './ui'
 
 type Tool = McpServerInfo['tools'][number]
 
@@ -63,6 +63,7 @@ function AddServer({added}:{added:(server:McpServerInfo)=>void}) {
       {program ? <textarea className="field" rows={2} spellCheck={false} autoComplete="off" value={secret} disabled={!!busy} onChange={e=>setSecret(e.target.value)}/>
         : <input className="field" type="password" autoComplete="off" value={secret} disabled={!!busy} onChange={e=>setSecret(e.target.value)}/>}</label>
     <p className={program?'warning rounded-lg p-3':'muted'}>{t(program?'Solum starts this program with all your rights, now and whenever one of its tools is used. Add only a program that you trust.':'Solum asks this address which tools it has. Nothing about your workspace is sent.')}</p>
+    {!program && <p className="muted">{t('Leave the token empty if you sign in at this server in the browser. Solum offers that when the server asks for it.')}</p>}
     <p className="muted">{t(program?'Put no secret into the command. Solum shows and keeps it as it is.':'Put no secret into the address. Solum shows and keeps it as it is.')}</p>
     {!program && isOpen(place) && <OpenWarning/>}
     <div className="actions"><button type="button" className="btn" disabled={!!busy} onClick={()=>{ setSecret('');setSilent(undefined);setOpen(false) }}>{t('Cancel')}</button>
@@ -73,29 +74,89 @@ function AddServer({added}:{added:(server:McpServerInfo)=>void}) {
   </form>
 }
 
+/** How often the app looks whether the browser has come back to solumd. */
+const LOOK_MS = 2000
+
+/** The sign-in at a server. Solum opens nothing itself: the user sees where it leads and goes there. */
+function SignIn({server,changed}:{server:McpServerInfo; changed:(server:McpServerInfo)=>void}) {
+  const api = useApi(), {t,locale} = useI18n(), {account,signingIn,signInProblem} = server, key = server.id
+  const [made,setMade] = useState<McpSignIn>(), [client,setClient] = useState<string>(), [secret,setSecret] = useState(''), [unsure,setUnsure] = useState(false)
+  const {busy,error,run} = useAction(), waits = !!signingIn
+  // Another window can have started one since, and then this address is worth nothing any more.
+  const ready = made?.until===signingIn?.until ? made : undefined
+  useEffect(()=>{
+    if (!waits) return
+    let here = true
+    const timer = setInterval(()=>void api.mcpServers().then(({servers})=>{ const now = servers.find(({id})=>id===key); if (here && now) changed(now) },()=>{}),LOOK_MS)
+    return ()=>{ here = false;clearInterval(timer) }
+  // `changed` is another function on every render, and does the same.
+  },[api,key,waits]) // eslint-disable-line react-hooks/exhaustive-deps
+  if (!account) return null
+  const own = client ?? account.clientId ?? '', wants = account.state!=='in' || !!account.more
+  const start = () => run('start',async()=>{
+    setUnsure(false)
+    const {signIn,server:now} = await api.signInMcpServer(key,own.trim()?{clientId:own.trim(),...(secret.trim()&&{clientSecret:secret.trim()})}:{})
+    setSecret('');setMade(signIn);changed(now)
+  })
+  const cancel = () => run('cancel',async()=>changed((await api.cancelMcpSignIn(key)).server))
+  const signOut = () => run('out',async()=>{ const {server:now,revoked} = await api.signOutMcpServer(key);changed(now);setUnsure(!revoked) })
+  const host = (address:string) => URL.canParse(address) ? new URL(address).host : address
+  return <div role="group" aria-label={t('Sign in')} className="space-y-2">
+    {account.state==='in' && account.issuer && <p>{t('Signed in at {host} since {time}',{host:host(account.issuer),time:account.since?stamp(account.since,locale):'?'})}</p>}
+    {account.state==='in' && !!account.scopes?.length && <p className="muted break-words">{t('Rights: {scopes}',{scopes:account.scopes.join(', ')})}</p>}
+    {account.more && <p className="warning rounded-lg p-3 break-words">{t('The server wants more rights: {scopes}',{scopes:account.more.join(', ')})}</p>}
+    {account.state!=='in' && <p className="warning rounded-lg p-3">{t(account.state==='out'?'You are signed out of this server. Sign in again under Connections.':account.issuer?'The sign-in at this server has ended. Sign in again under Connections.':'This server wants you to sign in.')}</p>}
+    {unsure && account.state==='out' && <p role="status" className="muted">{t('Signed out. The service has not confirmed that the access has ended, so end it there too if that matters.')}</p>}
+    {signingIn ? <div className="space-y-2">
+      {ready ? <>
+        <p>{t('You sign in at {host}. This server has named that address, and Solum cannot check who is behind it. Go there only if you know it.',{host:ready.host})}</p>
+        {host(ready.issuer)!==ready.host && <p className="muted break-all">{t('It belongs to the service {issuer}.',{issuer:ready.issuer})}</p>}
+        {!!ready.scopes.length && <p className="muted break-words">{t('Solum asks there for these rights: {scopes}',{scopes:ready.scopes.join(', ')})}</p>}
+        <p><a className="btn primary" href={ready.address} target="_blank" rel="noreferrer">{t('Go to {host}',{host:ready.host})}</a></p>
+        <Disclosure title={t('Or copy the address into your browser')}><CopyText text={ready.address}/></Disclosure>
+        <p role="status" className="muted">{t('Solum waits until {time} for you to come back.',{time:stamp(ready.until,locale)})}</p>
+      </> : !busy && <p role="status" className="muted">{t('A sign-in that was started before still waits. Start it again if you have lost the page.')}</p>}
+    </div> : signInProblem && <p role="alert">{errorText(signInProblem.error,signInProblem.errorText,locale)}</p>}
+    {wants && !ready && <Disclosure title={t('I have a client ID of my own')} defaultOpen={!!account.clientId}>
+      <p className="muted">{t('Some services let in only apps that you have registered there. Register {address} there as the address to come back to, with any port, and enter what you get.',{address:'http://127.0.0.1/callback'})}</p>
+      <label className="block space-y-1"><span>{t('Client ID')}</span><input className="field" spellCheck={false} autoComplete="off" value={own} disabled={!!busy} onChange={e=>setClient(e.target.value)}/></label>
+      <label className="block space-y-1"><span>{t('Client secret (optional)')}</span><input className="field" type="password" autoComplete="off" value={secret} disabled={!!busy} onChange={e=>setSecret(e.target.value)}/></label>
+    </Disclosure>}
+    {!server.enabled && wants && <p className="muted">{t('Switch this server on before you sign in.')}</p>}
+    <div className="actions">
+      {signingIn && <button className="btn" disabled={!!busy} onClick={()=>void cancel()}>{t('Cancel')}</button>}
+      {wants && !ready && <button className="btn" disabled={!!busy||!server.enabled} onClick={()=>void start()}>{t(busy==='start'?'Looking…':account.issuer?'Sign in again':'Sign in')}</button>}
+      {account.state==='in' && <button className="btn" disabled={!!busy} onClick={()=>void signOut()}>{t('Sign out')}</button>}
+    </div>
+    {error && <p role="alert">{error}</p>}
+  </div>
+}
+
 function ServerCard({server,changed,removed}:{server:McpServerInfo; changed:(server:McpServerInfo)=>void; removed:()=>void}) {
   const api = useApi(), {t,locale} = useI18n()
   const [leaving,setLeaving] = useState(false), [title,setTitle] = useState<string>()
-  const {check} = server
+  const {check} = server, signInFirst = !check.ok && !!server.account && server.account.state!=='in'
   const {busy,error,run} = useAction()
   const allow = (tool:Tool,mode:Tool['mode']) => run('tool',async()=>changed((await api.allowMcpTool(server.id,tool,mode)).server))
   return <article className="card space-y-3" aria-label={server.name}>
     <div className="flex items-center gap-2 flex-wrap"><Wrench className="text-accent"/><h3>{server.name}</h3>
-      <StatusPill tone={check.ok?'success':'destructive'}>{t(check.ok?'Answered':'Did not answer')}</StatusPill>
+      <StatusPill tone={signInFirst?'warning':check.ok?'success':'destructive'}>{t(signInFirst?'Sign-in needed':check.ok?'Answered':'Did not answer')}</StatusPill>
       <span className="ml-auto"><Toggle label={t('Use {name} in the chat',{name:server.name})} checked={server.enabled} disabled={!!busy} onChange={on=>void run('switch',async()=>changed((await api.switchMcpServer(server.id,on)).server))}/></span></div>
     <p className="muted break-all"><code>{server.url ?? server.command?.map(word=>/\s|^$/.test(word)?JSON.stringify(word):word).join(' ')}</code>{!!server.secrets.length && ' · '+server.secrets.join(', ')}</p>
     {isOpen(server.url) && <OpenWarning/>}
-    {check.ok ? <McpAnswer check={check}/> : <div role="status" className="warning rounded-lg p-3 space-y-1"><p>{check.error ? errorText(check.error,check.errorText,locale) : t('Could not reach the server.')}</p>
+    <SignIn server={server} changed={changed}/>
+    {check.ok ? <McpAnswer check={check}/> : !signInFirst && <div role="status" className="warning rounded-lg p-3 space-y-1"><p>{check.error ? errorText(check.error,check.errorText,locale) : t('Could not reach the server.')}</p>
       {!!server.tools.length && <p>{t('These are the tools from before, with what you allowed.')}</p>}</div>}
     <Disclosure title={t('Tools: {count}',{count:server.tools.length})}>
       {server.tools.length ? <ul className="divide-y">{server.tools.map(tool=><li key={tool.name} className="py-2 space-y-1">
         <div className="flex items-center gap-2 flex-wrap"><strong className="break-all">{tool.name}</strong>
           <select className="field ml-auto !w-auto" aria-label={t('Use of {tool}',{tool:tool.name})} value={tool.mode} disabled={!!busy} onChange={e=>void allow(tool,e.target.value as Tool['mode'])}>
             <option value="off">{t('Off')}</option><option value="ask">{t('Ask before each call')}</option>
-            {tool.readOnly && <option value="free">{t('Use without asking')}</option>}
+            {(tool.readOnly&&!tool.outside||tool.mode==='free') && <option value="free">{t('Use without asking')}</option>}
           </select></div>
         {tool.description && <p className="muted break-words">{tool.description}</p>}
         {tool.readOnly && <p className="muted text-xs">{t('The server says that it changes nothing. Solum cannot check that.')}</p>}
+        {tool.outside && <p className="muted text-xs">{t('The server says that it reaches outside or can destroy something.')}</p>}
         {tool.changed && <p className="warning rounded-lg p-2">{t('The server says something else about this tool now, so it is off. Read it before you allow it again.')}</p>}
       </li>)}</ul> : <p className="muted">{t(check.ok?'The server lists no tools.':'Solum has not seen its tools yet.')}</p>}
       {check.toolsTruncated && <p className="muted">{t('The server lists more tools than are shown.')}</p>}

@@ -1,0 +1,36 @@
+---
+import { Picture } from "astro:assets";
+import type { ImageMetadata } from "astro";
+
+interface Props {
+  name: string;
+  locale: "en" | "ko";
+  alt: string;
+  caption?: string;
+  eager?: boolean;
+  class?: string;
+}
+const { name, locale, alt, caption, eager = false, class: cls } = Astro.props;
+
+// Real screenshots of the current app (synthetic sample workspace), from
+// screenshots/current in the repo. English pages show the light appearance,
+// Korean pages the dark one, and the theme toggle swaps them to match.
+const shots = import.meta.glob<{ default: ImageMetadata }>("../assets/shots/*.png", { eager: true });
+// Korean pages show Korean app screenshots whose English labels were replaced
+// with the Korean names, so a Korean page never shows "Memory Forest" labels.
+const light = shots[`../assets/shots/${name}-${locale === "ko" ? "ko-light" : "en-light"}.png`].default;
+const dark = shots[`../assets/shots/${name}-${locale === "ko" ? "ko-dark" : "en-light"}.png`].default;
+const first = "light";
+const mobileLight = shots['../assets/shots/' + name + '-' + (locale === 'ko' ? 'ko-light' : 'en-light') + '-mobile.png']?.default;
+const mobileDark = shots['../assets/shots/' + name + '-' + (locale === 'ko' ? 'ko-dark' : 'en-light') + '-mobile.png']?.default;
+const sizes = "(max-width: 1240px) 100vw, 1200px";
+---
+<figure class:list={["shot-figure", cls]} data-first={first} data-locale={locale} data-mobile={mobileLight && mobileDark ? "" : undefined}>
+  <div class="shot">
+    <Picture src={light} formats={["avif", "webp"]} widths={[640, 960, 1440]} sizes={sizes} alt={alt} loading={eager ? "eager" : "lazy"} decoding="async" class="only-light" pictureAttributes={{ class: "only-light" }} />
+    <Picture src={dark} formats={["avif", "webp"]} widths={[640, 960, 1440]} sizes={sizes} alt={alt} loading={eager ? "eager" : "lazy"} decoding="async" class="only-dark" pictureAttributes={{ class: "only-dark" }} />
+    {mobileLight && <Picture src={mobileLight} formats={["avif", "webp"]} widths={[480, 890]} sizes="100vw" alt={alt} loading={eager ? "eager" : "lazy"} decoding="async" class="only-light shot-mobile" pictureAttributes={{ class: "only-light shot-mobile" }} />}
+    {mobileDark && <Picture src={mobileDark} formats={["avif", "webp"]} widths={[480, 890]} sizes="100vw" alt={alt} loading={eager ? "eager" : "lazy"} decoding="async" class="only-dark shot-mobile" pictureAttributes={{ class: "only-dark shot-mobile" }} />}
+  </div>
+  {caption && <figcaption>{caption}</figcaption>}
+</figure>

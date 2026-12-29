@@ -12,10 +12,16 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-tauri = { version = "2", features = [] }
+tauri = { version = "2", features = ["tray-icon", "image-png"] }
 tauri-plugin-notification = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
 [target.'cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))'.dependencies]
 global-hotkey = "=0.7.0"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+solum-managed-launch = { path = "../../../native/managed-launch" }
+
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+sha2 = "=0.11.3"
