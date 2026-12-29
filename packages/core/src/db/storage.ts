@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { lstat, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { setImmediate } from "node:timers/promises";
+import { auditSound, type SoundAudit } from "../meetings/soundStorage.js";
 import type { OneDb } from "./oneDb.js";
 import { HAPPENED, HAPPENED_MS } from "./recordSearch.js";
 import { told } from "../texts.js";
@@ -37,6 +38,8 @@ export interface StorageAudit extends CaptureAmount {
   months: (CaptureAmount & { month: string })[];
   /** What the workspace folder takes on disk, by the files and folders in it. Largest first. Folders it only links to do not count. */
   disk: { name: string; bytes: number }[];
+  /** Recordings of meetings. */
+  sound: SoundAudit;
   /** Deleted records of any type, with their text, history and files. */
   trash: { records: number; bytes: number };
   /** What records were like before each change. */
@@ -101,6 +104,7 @@ export class CaptureStorage {
       months: grouped(`strftime('%Y-%m', ${HAPPENED}, CASE length(${HAPPENED}) WHEN 10 THEN '+0 days' ELSE 'localtime' END)`, "name DESC")
         .map((row) => ({ month: String(row.name ?? ""), ...amount(row) })),
       disk: disk.sort((a, b) => b.bytes - a.bytes),
+      sound: auditSound(this.db),
       trash: { records: trash.records as number, bytes: trash.bytes as number },
       historyBytes: history.bytes as number,
     };
