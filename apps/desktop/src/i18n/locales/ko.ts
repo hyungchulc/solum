@@ -1034,6 +1034,7 @@ export const ko = {
   "Your choice for {task}.": "{task}에 쓰도록 선택한 모델입니다.",
   "First available in your list for {task}.": "목록에서 {task}에 쓸 수 있는 첫 모델입니다.",
   "The others in your list come first for this kind of task.": "이런 작업은 목록의 다른 모델이 먼저 맡습니다.",
+  "It may learn from what is sent to it, and you have not agreed to that for this model.": "보낸 내용을 학습에 쓸 수 있는 모델인데, 이 모델에 대해 동의하지 않았습니다.",
   "It is no longer in your list.": "더 이상 목록에 없습니다.",
   "It does not run on this computer.": "이 컴퓨터에서 실행되는 모델이 아닙니다.",
   "It is not available.": "사용할 수 없습니다.",

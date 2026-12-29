@@ -5,6 +5,7 @@ import { zoneOffset } from "../scheduler/cron.js";
 import { DEFAULT_EXCLUSION_RULES } from "../security/ingestFilter.js";
 import type { Effort, ExclusionRules, ModelRole, RoleSettings, SettingsPatch, SettingsSection, SolumSettings, Tier } from "../types.js";
 import { isTakenShortcut, isValidShortcut, normalizeShortcut, shortcutsClash } from "../shortcuts/shortcuts.js";
+import { OPENCODE_LEARNS, OPENCODE_TERMS_VERSION } from "../models/openCodeTerms.js";
 import { told } from "../texts.js";
 import { normalizeAccent } from "./accent.js";
 
@@ -46,6 +47,8 @@ export const DEFAULT_SOLUM_SETTINGS: SolumSettings = {
     autoDifficulty: false, tierModels: {}, reserves: {}, quotaTurns: false,
     monthlyBudgetUsd: 0, autoFallbackOnRateLimit: true, tokenLimits: {}, dailyTokenLimits: {}, tokenCapDay: 0, tokenCapMonth: 0,
     limitWarnings: true, limitWarningPct: 80,
+    // Empty until the user agrees to a model whose terms say that it may learn from what is sent to it.
+    learnsConsent: {},
     // Nothing goes to another model or out at another time before the user says so.
     whenOffline: "tell",
   },
@@ -186,6 +189,14 @@ function parse(path: string, value: unknown, fallback: unknown): unknown {
   }
   // Any model can have one, also one that is not installed now.
   if (path === "models.tierModels") return parseTierModels(path, value);
+  // Model id to the version of its terms that the user agreed to. An empty version takes the yes back.
+  if (path === "models.learnsConsent") {
+    return Object.fromEntries(entries(value, path).map(([id, version]) => {
+      if (!id.trim() || id.length > 200) throw new TypeError(`${path} must name models.`);
+      if (typeof version !== "string" || !/^[\w.:-]{0,40}$/.test(version)) throw new TypeError(`${path} must hold a version.`);
+      return [id, version];
+    }));
+  }
   if (BY_MODEL.has(path)) {
     const [min, max] = SETTING_RANGES[path]!;
     return Object.fromEntries(entries(value, path).map(([model, tokens]) => {
@@ -273,6 +284,7 @@ export function mergeSettings(current: SolumSettings, patch: SettingsPatch): Sol
   next.models.tokenLimits = byModel("tokenLimits", 0);
   next.models.dailyTokenLimits = byModel("dailyTokenLimits", 0);
   next.models.reserves = byModel("reserves", DEFAULT_RESERVE);
+  next.models.learnsConsent = Object.fromEntries(Object.entries({ ...models.learnsConsent, ...changed.learnsConsent }).filter(([, version]) => version));
   next.models.tierModels = Object.fromEntries([...new Set([...Object.keys(models.tierModels), ...Object.keys(changed.tierModels ?? {})])].flatMap((id) => {
     const names = Object.entries({ ...models.tierModels[id], ...changed.tierModels?.[id] }).filter(([, name]) => name);
     return names.length ? [[id, Object.fromEntries(names)]] : [];
@@ -352,6 +364,33 @@ export function resetSettings(db: OneDb, section?: SettingsSection): SolumSettin
 /** Programs that the list of Auto once held from the start, although Solum could not run them. */
 const NEVER_ASKED = ["grok", "agy", "cursor-agent"];
 const LIST_CLEARED = "auto.listCleared";
+const LEARNS_CLEARED = "models.learnsCleared";
+
+/**
+ * A model whose terms say that what is sent to it may learn from it is not asked because an older version left it in a list or a
+ * choice. Auto and Quota need a yes for the current version of the terms, for that model alone, and nothing of that existed before.
+ */
+function clearLearnsChoices(db: OneDb): void {
+  const learns = new Set<string>(OPENCODE_LEARNS), without = (list: unknown) => Array.isArray(list) ? list.filter((name) => !learns.has(name)) : list;
+  const object = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);
+  const list = db.getSetting("models.providerPriority");
+  if (Array.isArray(list)) db.setSetting("models.providerPriority", without(list));
+  const provider = db.getSetting("models.defaultProvider");
+  if (typeof provider === "string" && learns.has(provider)) db.setSetting("models.defaultProvider", DEFAULT_SOLUM_SETTINGS.models.defaultProvider);
+  const overrides = db.getSetting("models.taskOverrides");
+  if (object(overrides)) db.setSetting("models.taskOverrides", Object.fromEntries(Object.entries(overrides).map(([role, model]) => [role, typeof model === "string" && learns.has(model) ? "" : model])));
+  const roles = db.getSetting("models.roles");
+  if (object(roles)) db.setSetting("models.roles", Object.fromEntries(Object.entries(roles).map(([role, value]) => [role, object(value) && Array.isArray(value.order) ? { ...value, order: without(value.order) } : value])));
+  const tiers = db.getSetting("models.tierModels");
+  if (object(tiers)) {
+    const short = new Set(OPENCODE_LEARNS.map((id) => id.replace(/^opencode\//, "")));
+    db.setSetting("models.tierModels", Object.fromEntries(Object.entries(tiers).filter(([id]) => !learns.has(id)).map(([id, of]) => [id,
+      object(of) ? Object.fromEntries(Object.entries(of).filter(([, name]) => !(typeof name === "string" && short.has(name.trim())))) : of])));
+  }
+  // A yes to another version of the terms than the one that is read now does not count.
+  const consent = db.getSetting("models.learnsConsent");
+  if (object(consent)) db.setSetting("models.learnsConsent", Object.fromEntries(Object.entries(consent).filter(([, version]) => version === OPENCODE_TERMS_VERSION)));
+}
 
 /** Moves the choices that versions before the settings schema stored under names of their own. */
 export function moveOldSettings(db: OneDb): void {
@@ -387,6 +426,10 @@ export function moveOldSettings(db: OneDb): void {
       // Write outside validation catch: a failed database write rolls back the whole migration transaction.
       if (checked) store(db, checked);
       db.sqlite.prepare("DELETE FROM settings WHERE key = ?").run(key);
+    }
+    if (!db.getSetting(LEARNS_CLEARED)) {
+      clearLearnsChoices(db);
+      db.setSetting(LEARNS_CLEARED, true);
     }
     // Nobody has chosen them, so a version that can run one must not find it on a list and start it. Once, because that will be a choice.
     if (db.getSetting(LIST_CLEARED)) return;

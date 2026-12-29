@@ -165,6 +165,8 @@ export const LEFT_SETTINGS: ReadonlySet<string> = new Set([
   "auto.listCleared",
   // Which pages each pass of a Memory Forest has last seen: a note of Solum about its own work, made again with the next pass.
   "memory.forestPassSeen",
+  // That the one-time cleanup of models whose terms say they may learn has been done: a note of Solum about its own work.
+  "models.learnsCleared",
 ]);
 
 /**

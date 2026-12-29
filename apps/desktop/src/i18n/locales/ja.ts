@@ -1000,6 +1000,7 @@ export const ja = {
   "Your choice for {task}.": "{task}用に選んだモデルです。",
   "First available in your list for {task}.": "{task}に使えるモデルのうち、リストの最初のものです。",
   "The others in your list come first for this kind of task.": "この種類の作業では、リストのほかのモデルを優先します。",
+  "It may learn from what is sent to it, and you have not agreed to that for this model.": "送った内容が学習に使われる場合があるモデルですが、このモデルには同意していません。",
   "It is no longer in your list.": "リストから外れています。",
   "It does not run on this computer.": "このコンピュータで動くモデルではありません。",
   "It is not available.": "利用できません。",

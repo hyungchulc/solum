@@ -114,7 +114,7 @@ describe("what somebody has decided about", () => {
     // Whoever adds another one, in any file, comes by here and decides about it in transfer/exportTables.ts.
     const src = join(import.meta.dirname, "../.."), roots = [join(src, "src"), join(src, "../daemon/src")];
     const stored = roots.flatMap((root) => files(root).filter((path) => path.endsWith(".ts") && !path.endsWith(".test.ts")).flatMap((path) => [...readFileSync(join(root, path), "utf8").matchAll(/\.setSetting\(([^,]+),/g)].map(([, key]) => key!)));
-    expect([...new Set(stored)].sort()).toEqual(['"advanced.backupDir"', '"database.recovery"', '"models.providerPriority"', '"workspace.id"', "CHOICES_KEY", "DOOR_KEY", "ENCRYPTION_KEY", "FOREST_AGENT_KEY", "LIST_CLEARED", "MEMORY_DIRS_KEY", "MEMORY_PLUGINS_KEY", "SECURE_SKIPS_KEY", "SEEN_KEY", "SYNC_KEY", "path"]);
+    expect([...new Set(stored)].sort()).toEqual(['"advanced.backupDir"', '"database.recovery"', '"models.defaultProvider"',  '"models.learnsConsent"', '"models.providerPriority"', '"models.roles"', '"models.taskOverrides"', '"models.tierModels"', '"workspace.id"', "CHOICES_KEY", "DOOR_KEY", "ENCRYPTION_KEY", "FOREST_AGENT_KEY", "LEARNS_CLEARED", "LIST_CLEARED", "MEMORY_DIRS_KEY", "MEMORY_PLUGINS_KEY", "SECURE_SKIPS_KEY", "SEEN_KEY", "SYNC_KEY", "path"]);
   }, 30_000);
 
   // A passphrase takes about a second, as in encryption.test.ts, and more when the computer is busy.

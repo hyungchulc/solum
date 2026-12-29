@@ -9,6 +9,7 @@ import { askModel, canAsk, checkSignIn, detectAvailableModels, effortsOf, ModelE
 import { SentLog, type SentPart, type SentUse } from "./sentLog.js";
 import { budgetStatus, countsForCap, UsageLog, type ModelCall } from "./usage.js";
 import { inEnglish, reasonOf, told, type SolumText } from "../texts.js";
+import { OPENCODE_TERMS_VERSION } from "./openCodeTerms.js";
 
 export interface ChatRequest extends Omit<AssistantRequest, "system"> {
   /** Ask only models that run on this computer. */
@@ -170,6 +171,10 @@ function refusal(db: OneDb, { id, model, tier, out }: Attempt, asked: Asked, mod
   if (!chosen.includes(id) && !order.includes(id)) return { reason: { key: "It is no longer in your list." } };
   if (asked.onDevice && !here) return { reason: { key: "It does not run on this computer." } };
   if (!models.some((one) => one.id === id && one.available)) return { reason: { key: "It is not available." } };
+  // A model whose terms say that what is sent to it may learn from it needs a yes to the current version of the terms, for it alone.
+  if (models.find((one) => one.id === id)?.learns && settings.learnsConsent[id] !== OPENCODE_TERMS_VERSION) {
+    return { reason: { key: "It may learn from what is sent to it, and you have not agreed to that for this model." } };
+  }
   if (out) return { reason: { key: "Its models are weaker or stronger than you allow for this kind of message." } };
   const over = overLimit(db, id, here, now);
   if (over) return { reason: over };

@@ -1032,6 +1032,7 @@ export const en = {
   "Your choice for {task}.": "Your choice for {task}.",
   "First available in your list for {task}.": "First available in your list for {task}.",
   "The others in your list come first for this kind of task.": "The others in your list come first for this kind of task.",
+  "It may learn from what is sent to it, and you have not agreed to that for this model.": "It may learn from what is sent to it, and you have not agreed to that for this model.",
   "It is no longer in your list.": "It is no longer in your list.",
   "It does not run on this computer.": "It does not run on this computer.",
   "It is not available.": "It is not available.",

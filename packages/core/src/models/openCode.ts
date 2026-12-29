@@ -1,26 +1,6 @@
 import { join } from "node:path";
 
-/**
- * The free models of OpenCode, which need no account, with what OpenCode itself says about their use of a request. Read on
- * 2026-12-29, see docs/research/cli-programs.md. Only these are offered: one that is new there can have any terms. Left out are the two
- * Nemotron models, because their terms forbid personal data, and Jev, which writes no text.
- */
-export const OPENCODE_MODELS = {
-  "deepseek-v4.1-flash-free": { name: "DeepSeek V4.1 Flash", terms: "not_kept" },
-  "hy4-flash-free": { name: "Hy4.1 Flash", terms: "not_kept" },
-  "mimo-v2.6-flash-free": { name: "MiMo V2.6 Flash", terms: "not_kept" },
-  "muse-ember-1.1-free": { name: "Muse Ember 1.1", terms: "kept" },
-  "big-pickle": { name: "Big Pickle", terms: "learns" },
-  "tidepool-alpha-free": { name: "Tidepool Alpha", terms: "learns" },
-  "iceman-free": { name: "Iceman", terms: "learns" },
-  "flint-v1.1-free": { name: "Flint 1.1", terms: "learns" },
-} as const;
-
-export const OPENCODE_NOTES = {
-  not_kept: "Free through OpenCode 2, without an account. It receives your message and matching notes. OpenCode says that the provider keeps nothing of them and does not train on them.",
-  kept: "Free through OpenCode 2, without an account. It receives your message and matching notes. OpenCode says that they are kept for 30 days and not used for training.",
-  learns: "Free through OpenCode 2, without an account. It receives your message and matching notes. OpenCode says that they may be used to improve the model.",
-} as const;
+export { OPENCODE_LEARNS, OPENCODE_MODELS, OPENCODE_NOTES, OPENCODE_TERMS_VERSION } from "./openCodeTerms.js";
 
 const DENY_ALL = [{ action: "*", resource: "*", effect: "deny" }];
 
@@ -46,11 +26,13 @@ export const OPENCODE_CONFIG = JSON.stringify({
 
 /**
  * Takes the place of every OPENCODE_ variable of the user, so that no account, server or configuration of theirs is used. Those of
- * OTEL_ go too, because OpenCode would send its logs and traces there. The database with the sessions is in memory, and logs, state and
- * temporary files go away with the folder of the run. The cache stays, because it holds only the list of models and helper programs.
+ * OTEL_ go too, because OpenCode would send its logs and traces there. The home folder and every cache, config, state and temporary
+ * folder are inside the folder of the run, so the user's own files are not read or written. The database with the sessions is in
+ * memory. The other variables of the user are not passed at all (see `sealed` in providers.ts): no API key, token, proxy or SSH agent.
  */
 export const openCodeEnv = (cwd: string): Record<string, string> => ({
   OPENCODE_CONFIG_DIR: join(cwd, "config"), OPENCODE_DISABLE_PROJECT_CONFIG: "1", OPENCODE_DISABLE_CLAUDE_CODE: "1", OPENCODE_DB: ":memory:",
-  XDG_CONFIG_HOME: join(cwd, "config"), XDG_DATA_HOME: join(cwd, "data"), XDG_STATE_HOME: join(cwd, "state"),
+  HOME: join(cwd, "home"), USERPROFILE: join(cwd, "home"), APPDATA: join(cwd, "config"), LOCALAPPDATA: join(cwd, "data"),
+  XDG_CONFIG_HOME: join(cwd, "config"), XDG_DATA_HOME: join(cwd, "data"), XDG_STATE_HOME: join(cwd, "state"), XDG_CACHE_HOME: join(cwd, "cache"),
   TMPDIR: cwd, TMP: cwd, TEMP: cwd,
 });

@@ -5,8 +5,8 @@ import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { OneDb } from "../db/oneDb.js";
-import { getSettings, updateSettings } from "../settings/settings.js";
-import { OPENCODE_MODELS } from "./openCode.js";
+import { getSettings, moveOldSettings, updateSettings } from "../settings/settings.js";
+import { OPENCODE_MODELS, OPENCODE_TERMS_VERSION } from "./openCode.js";
 import { askModel, canAsk, canSearchWeb, checkSignIn, detectAvailableModels, placeOf } from "./providers.js";
 import { Harness } from "./harness.js";
 import { answerChat } from "./routing.js";
@@ -59,9 +59,10 @@ it("asks a free model of OpenCode with exactly these arguments, the message only
   expect(args).toEqual(["run", "--model", MODEL, "--standalone", "--format", "json", "--title", "Solum", "--agent", "solum"]);
   expect(input).toBe(`Be brief.\n\n${request.prompt}`);
   expect([mode, files]).toEqual([0o700, ["config", "config/opencode.json"]]);
-  expect(Object.fromEntries(Object.entries(env).filter(([name]) => /^(opencode_|otel_|xdg_(data|state|config)_home|tmp|temp|kept)/i.test(name)))).toEqual({
-    KEPT: "yes", OPENCODE_CONFIG_DIR: join(cwd, "config"), OPENCODE_DISABLE_PROJECT_CONFIG: "1", OPENCODE_DISABLE_CLAUDE_CODE: "1", OPENCODE_DB: ":memory:",
-    XDG_CONFIG_HOME: join(cwd, "config"), XDG_DATA_HOME: join(cwd, "data"), XDG_STATE_HOME: join(cwd, "state"),
+  expect(Object.fromEntries(Object.entries(env).filter(([name]) => /^(opencode_|otel_|xdg_(data|state|config|cache)_home|tmp|temp|kept|home|userprofile|appdata|localappdata)/i.test(name)))).toEqual({
+    OPENCODE_CONFIG_DIR: join(cwd, "config"), OPENCODE_DISABLE_PROJECT_CONFIG: "1", OPENCODE_DISABLE_CLAUDE_CODE: "1", OPENCODE_DB: ":memory:",
+    HOME: join(cwd, "home"), USERPROFILE: join(cwd, "home"), APPDATA: join(cwd, "config"), LOCALAPPDATA: join(cwd, "data"),
+    XDG_CONFIG_HOME: join(cwd, "config"), XDG_DATA_HOME: join(cwd, "data"), XDG_STATE_HOME: join(cwd, "state"), XDG_CACHE_HOME: join(cwd, "cache"),
     TMPDIR: cwd, TMP: cwd, TEMP: cwd,
   });
   const deny = [{ action: "*", resource: "*", effect: "deny" }];
@@ -77,6 +78,25 @@ it("asks a free model of OpenCode with exactly these arguments, the message only
   // OpenCode would fill in what stands in braces there.
   expect(config).not.toMatch(/\{(file|env):|Heron|Be brief/);
   expect(existsSync(cwd)).toBe(false);
+});
+
+it("does not give OpenCode the home, cache, API keys, tokens, proxies or SSH agent of the user", async () => {
+  const sensitive = {
+    HOME: "/home/me", USERPROFILE: "/home/me", XDG_CACHE_HOME: "/home/me/.cache",
+    OPENAI_API_KEY: "sk-openai", ANTHROPIC_API_KEY: "sk-ant", GEMINI_API_KEY: "gm", GITHUB_TOKEN: "ghp_x", GH_TOKEN: "ghp_y",
+    AWS_ACCESS_KEY_ID: "AKIA", AWS_SECRET_ACCESS_KEY: "secret", GOOGLE_APPLICATION_CREDENTIALS: "/home/me/gcp.json",
+    SSH_AUTH_SOCK: "/tmp/ssh.sock", SSH_AGENT_PID: "1", HTTP_PROXY: "http://proxy.local:3128", HTTPS_PROXY: "http://proxy.local:3128",
+    ALL_PROXY: "socks5://proxy.local:1080", NO_PROXY: "example.com", NODE_OPTIONS: "--require=/home/me/hook.js", KEPT: "yes",
+  };
+  for (const [name, value] of Object.entries(sensitive)) vi.stubEnv(name, value);
+  install("opencode", print(text("Hello."), finish()));
+  await askModel(MODEL, request);
+  const { env, cwd } = called();
+  expect(env.HOME).toBe(join(cwd, "home"));
+  expect(env.USERPROFILE).toBe(join(cwd, "home"));
+  expect(env.XDG_CACHE_HOME).toBe(join(cwd, "cache"));
+  expect(env.PATH).toBe(dir);
+  for (const name of Object.keys(sensitive).filter((name) => !["HOME", "USERPROFILE", "XDG_CACHE_HOME"].includes(name))) expect(env[name], name).toBeUndefined();
 });
 
 it("throws an answer away when a tool ran or may have run, and not for one that the model only made up", async () => {
@@ -196,6 +216,26 @@ it("takes what a program has left behind with it after an answer too", async () 
   expect(existsSync(called().cwd)).toBe(false);
   await sleep(800);
   expect(existsSync(join(dir, "late"))).toBe(false);
+});
+
+it("cannot reach a helper that made a session of its own after an answer, as the docs say, while its folder is removed", async () => {
+  // The documented boundary: a helper in its own session or group is out of reach. It can go on after the answer and after the folder is gone.
+  const escapedCode = `setTimeout(() => require("node:fs").writeFileSync(${JSON.stringify(join(dir, "escaped-late"))}, "x"), 400); setInterval(() => {}, 1000)`;
+  install("opencode", `
+    const helper = require("node:child_process").spawn(process.execPath, ["-e", ${JSON.stringify(escapedCode)}], { stdio: "ignore", detached: true });
+    helper.unref();
+    fs.writeFileSync(${JSON.stringify(join(dir, "escaped"))}, String(helper.pid));
+    ${print(text("Hello."), finish())}`);
+  const stop = new AbortController(), answer = await askModel(MODEL, request, { signal: stop.signal });
+  expect(answer).toMatchObject({ text: "Hello." });
+  const helper = Number(readFileSync(join(dir, "escaped"), "utf8"));
+  try {
+    expect(existsSync(called().cwd)).toBe(false);
+    expect(await until(() => existsSync(join(dir, "escaped-late")))).toBe(true);
+    expect(alive(helper)).toBe(true);
+  } finally {
+    try { process.kill(helper, "SIGKILL"); } catch { /* It ended by itself. */ }
+  }
 });
 
 it("writes no more of the request to one that was stopped, also when it goes on reading", async () => {
@@ -321,7 +361,7 @@ it("finds the program that it does not ask, says why, and never starts it", asyn
 
 const chat = { message: "Hi", contextSnippets: [], recordStats: { total: 0, tasks: 0, projects: 0, events: 0 } };
 
-it("lets Auto ask it only once the user has put it on the list, and never for a message that stays here", async () => {
+it("lets Auto ask a model that may learn only after a yes to the current terms for it, and never for a message that stays here", async () => {
   for (const command of ["opencode", "grok", "agy", "cursor-agent"]) install(command, print(text("Hello."), finish()));
   await expect(answerChat(db, { ...chat, modelId: "auto" })).rejects.toThrow("No model in your Auto list");
   expect(called()).toBeUndefined();
@@ -329,10 +369,46 @@ it("lets Auto ask it only once the user has put it on the list, and never for a 
   await expect(answerChat(db, { ...chat, modelId: "auto", onDevice: true })).rejects.toThrow("does not run on this computer");
   await expect(answerChat(db, { ...chat, modelId: MODEL, onDevice: true })).rejects.toThrow("only go to a model on this computer");
   expect(called()).toBeUndefined();
-  expect(await answerChat(db, { ...chat, modelId: "auto" })).toMatchObject({ reply: "Hello.", modelUsed: "opencode/big-pickle" });
+  // Nothing agreed to: Auto passes the model that may learn over, and asks the next one that may answer.
+  expect(await answerChat(db, { ...chat, modelId: "auto" })).toMatchObject({
+    reply: "Hello.", modelUsed: MODEL,
+    routing: { skipped: expect.arrayContaining([expect.objectContaining({ model: "opencode/big-pickle", reason: "It may learn from what is sent to it, and you have not agreed to that for this model." })]) },
+  });
   for (const command of ["grok", "agy", "cursor-agent"]) expect(called(command)).toBeUndefined();
-  expect(new SentLog(db).list({})).toMatchObject({ entries: [{ name: "opencode/big-pickle", place: { at: "provider", name: "OpenCode" }, status: "ok" }] });
-  expect(new UsageLog(db).list()[0]).toMatchObject({ model: "opencode/big-pickle", usageSource: "measured", inputTokens: 93, outputTokens: 7 });
+  expect(new SentLog(db).list({})).toMatchObject({ entries: [{ name: MODEL, place: { at: "provider", name: "OpenCode" }, status: "ok" }] });
+  expect(new UsageLog(db).list()[0]).toMatchObject({ model: MODEL, usageSource: "measured", inputTokens: 93, outputTokens: 7 });
+  // A yes to an older version of the terms does not count.
+  updateSettings(db, { models: { learnsConsent: { "opencode/big-pickle": "2025-01-01" } } });
+  expect((await answerChat(db, { ...chat, modelId: "auto" })).modelUsed).toBe(MODEL);
+  // A yes to the current version of the terms, for this exact model, lets Auto ask it.
+  updateSettings(db, { models: { learnsConsent: { "opencode/big-pickle": OPENCODE_TERMS_VERSION } } });
+  expect(await answerChat(db, { ...chat, modelId: "auto" })).toMatchObject({ reply: "Hello.", modelUsed: "opencode/big-pickle" });
+});
+
+it("removes a stored choice of a model that may learn when there is no yes to the current terms, keeps the rest, and runs once", async () => {
+  db.setSetting("models.providerPriority", ["claude", "opencode/big-pickle", "opencode/tidepool-alpha-free", MODEL]);
+  db.setSetting("models.defaultProvider", "opencode/iceman-free");
+  db.setSetting("models.taskOverrides", { chat: "opencode/big-pickle", coding: "claude", summary: "" });
+  db.setSetting("models.roles", {
+    chat: { effort: "", min: "light", max: "top", order: ["codex", "opencode/flint-v1.1-free"] },
+    coding: { effort: "", min: "light", max: "top", order: ["claude"] },
+  });
+  db.setSetting("models.tierModels", { "opencode/big-pickle": { standard: "big-pickle" }, opencode: { standard: "big-pickle", top: "deepseek-v4.1-flash-free" }, codex: { standard: "gpt-5" } });
+  db.setSetting("models.learnsConsent", { "opencode/big-pickle": "2025-01-01", [MODEL]: OPENCODE_TERMS_VERSION });
+  moveOldSettings(db);
+  expect(db.getSetting("models.providerPriority")).toEqual(["claude", MODEL]);
+  expect(db.getSetting("models.defaultProvider")).toBe("solum-local");
+  expect(db.getSetting("models.taskOverrides")).toMatchObject({ chat: "", coding: "claude", summary: "" });
+  expect(db.getSetting("models.roles")).toMatchObject({
+    chat: { order: ["codex"] }, coding: { order: ["claude"] },
+  });
+  expect(db.getSetting("models.tierModels")).toEqual({ opencode: { top: "deepseek-v4.1-flash-free" }, codex: { standard: "gpt-5" } });
+  expect(db.getSetting("models.learnsConsent")).toEqual({ [MODEL]: OPENCODE_TERMS_VERSION });
+  expect(db.getSetting("models.learnsCleared")).toBe(true);
+  // Once: a choice that the user makes afterwards with the current yes stays.
+  updateSettings(db, { models: { providerPriority: ["claude", "opencode/big-pickle"], learnsConsent: { "opencode/big-pickle": OPENCODE_TERMS_VERSION } } });
+  moveOldSettings(db);
+  expect(db.getSetting("models.providerPriority")).toEqual(["claude", "opencode/big-pickle"]);
 });
 
 it("follows the user's rules for all models of OpenCode, and those for one of them after that", async () => {

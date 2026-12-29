@@ -114,8 +114,11 @@ interface CliProvider {
   input(request: ModelRequest): string;
   /** Used where the user has not set the variable. */
   env?: Record<string, string>;
-  /** Variables of the user that the program must not see, and what it gets instead, whatever the user has set. */
-  sealed?: { drop: RegExp; env(cwd: string): Record<string, string> };
+  /**
+   * Variables of the user that the program must not see, and what it gets instead, whatever the user has set. With `keep`, only
+   * those variables of the whole environment are passed on, so no HOME, cache, API key, proxy or SSH agent reaches it.
+   */
+  sealed?: { drop: RegExp; keep?: readonly string[]; env(cwd: string): Record<string, string> };
   /** Wins over the environment of this process, for a limit that the user's own setting must not lift. */
   lockEnv?: Record<string, string>;
   /**
@@ -181,6 +184,12 @@ const CLAUDE_REFUSED = /^(API Error: )?(Unable to connect to API|Connection refu
 
 // Notes and captures in a prompt can hold text written by others. Each command therefore runs without tools, without
 // the user's own agent setup and in an empty folder, so that text can shape an answer but cannot act.
+/** What a sealed program still gets of its environment: only what it needs to start on each system. Nothing of the user's accounts. */
+const SEALED_KEEP = [
+  "PATH", "Path", "LANG", "LC_ALL", "LC_CTYPE", "TZ", "TERM",
+  "SystemRoot", "SYSTEMROOT", "windir", "WINDIR", "ComSpec", "COMSPEC", "PATHEXT", "Pathext", "OS", "PROCESSOR_ARCHITECTURE", "NUMBER_OF_PROCESSORS",
+] as const;
+
 const CLI_PROVIDERS: Record<string, CliProvider> = {
   claude: {
     name: "Claude",
@@ -392,7 +401,7 @@ const CLI_PROVIDERS: Record<string, CliProvider> = {
     effort: () => [],
     model: (model) => ["--model", `opencode/${model}`],
     input: ({ system, prompt }) => `${system}\n\n${prompt}`,
-    sealed: { drop: /^(OPENCODE|OTEL)_/i, env: openCodeEnv },
+    sealed: { drop: /^(OPENCODE|OTEL)_/i, keep: SEALED_KEEP, env: openCodeEnv },
     parse(stdout) {
       const events = eventsOf(stdout), parts = (type: string) => events.flatMap((event) => (event.type === type && event.part ? [event.part as Json] : []));
       if (parts("tool_use").length !== events.filter(({ type }) => type === "tool_use").length || !parts("tool_use").every(madeUp)) {
@@ -540,7 +549,14 @@ const MAX_OUTPUT = 20_000_000;
 function environment({ env, sealed, lockEnv }: CliProvider, cwd: string, onceEnv?: Record<string, string>, extraEnv?: Record<string, string>): NodeJS.ProcessEnv {
   const all = { ...env, ...process.env, ...onceEnv, ...lockEnv, ...extraEnv };
   if (!sealed) return all;
-  return { ...Object.fromEntries(Object.entries(all).filter(([name]) => !sealed.drop.test(name))), ...sealed.env(cwd) };
+  // With `keep`, nothing of the user's is passed on: no HOME, cache, API key, token, proxy or SSH agent.
+  const base = sealed.keep ? Object.fromEntries(Object.entries(all).filter(([name]) => sealed.keep!.includes(name))) : all;
+  return {
+    ...Object.fromEntries(Object.entries(base).filter(([name]) => !sealed.drop.test(name))),
+    // Solum's own additions for this request, such as the token of its tools server, are not a setting of the user.
+    ...(sealed.keep ? extraEnv : {}),
+    ...sealed.env(cwd),
+  };
 }
 
 /** How long a stopped program has to end by itself. OpenCode gives its own server three seconds of them. */
@@ -559,7 +575,10 @@ interface Run {
   read(chunk: string): void;
 }
 
-/** Runs a program to its end. Also when it was stopped, nothing of it writes into its folder any more once this returns. */
+/**
+ * Runs a program to its end. Also when it was stopped, nothing of it writes into its folder any more once this returns. What has left
+ * the process group (a group or session of its own), or runs on Windows, is out of reach and can go on.
+ */
 function runProgram(path: string, args: string[], { cwd, env, input, signal, read }: Run): Promise<{ code: number | null; stderr: string }> {
   return new Promise((resolve, reject) => {
     // One that was stopped before it starts sends nothing at all.

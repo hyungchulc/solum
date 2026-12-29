@@ -261,6 +261,7 @@ export const ERROR_TEXTS = [
   "Maximum",
   // models/routing.ts
   "It is no longer in your list.",
+  "It may learn from what is sent to it, and you have not agreed to that for this model.",
   "It does not run on this computer.",
   "It is not available.",
   "This month's budget of ${limit} is used up.",
