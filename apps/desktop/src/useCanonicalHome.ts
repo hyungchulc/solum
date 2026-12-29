@@ -5,11 +5,11 @@ import { useApi } from './workspace'
 export type HomeSnapshot = Awaited<ReturnType<Api['homeConversation']>>
 export type SharedHomeDraft = HomeSnapshot['draft']
 type LegacyDraft = {value:string;onDevice:boolean;consume?:()=>void}
-type DraftEdit = Partial<Pick<SharedHomeDraft,'value'|'onDevice'|'attachmentIds'|'modelId'>>
+type DraftEdit = Partial<Pick<SharedHomeDraft,'value'|'onDevice'|'attachmentIds'|'modelId'|'effort'>>
 const emptyDraft = (legacy?:LegacyDraft):SharedHomeDraft => ({
   value:legacy?.value??'',onDevice:legacy?.onDevice??false,attachmentIds:[],attachments:[],revision:0,
 })
-const same = (a:SharedHomeDraft,b:SharedHomeDraft) => a.value===b.value&&a.onDevice===b.onDevice&&a.modelId===b.modelId&&JSON.stringify(a.attachmentIds)===JSON.stringify(b.attachmentIds)
+const same = (a:SharedHomeDraft,b:SharedHomeDraft) => a.value===b.value&&a.onDevice===b.onDevice&&a.modelId===b.modelId&&a.effort===b.effort&&JSON.stringify(a.attachmentIds)===JSON.stringify(b.attachmentIds)
 const message = (failure:unknown)=>failure instanceof Error?failure.message:String(failure)
 
 /** One server-owned draft, with non-destructive optimistic edits. A stale
@@ -56,7 +56,7 @@ export function useCanonicalHome(workspaceKey:string,enabled=true,legacy?:Legacy
             // draft, but require a choice when both windows have words.
             dirty.current=true
             if(next.draft.value.trim()||next.draft.attachmentIds.length)markConflict(true)
-            publish({...own.current,revision:base.current,modelId:next.draft.modelId})
+            publish({...own.current,revision:base.current,modelId:next.draft.modelId,effort:next.draft.effort})
           }else {dirty.current=false;publish(next.draft);consumeLegacy()}
         }else if(!saveInFlight.current){
           if(dirty.current){
@@ -82,7 +82,7 @@ export function useCanonicalHome(workspaceKey:string,enabled=true,legacy?:Legacy
       setSaving(true);setError('')
       const run=async()=>{
         try{
-          const {draft:accepted}=await api.saveHomeDraft(sent.value,sent.onDevice,sent.attachmentIds,expected,{modelId:sent.modelId})
+          const {draft:accepted}=await api.saveHomeDraft(sent.value,sent.onDevice,sent.attachmentIds,expected,{modelId:sent.modelId,effort:sent.effort})
           if(!alive.current||epoch.current!==at)return
           if(remote.current&&remote.current.revision>accepted.revision){
             markConflict(true);return

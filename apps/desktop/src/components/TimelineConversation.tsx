@@ -59,8 +59,8 @@ export function TimelineConversation({workspaceKey,onExpandHome,nativeOverlay,be
     finally{if(alive.current){await refresh();setPending(false)}operating.current=false}
   }
   const send=async()=>{
-    if(submitting.current||!ready||conflict||snapshot?.active||snapshot?.queue.length||!draft.value.trim())return
-    const clicked={value:draft.value.trim(),modelId:draft.modelId,attachmentIds:[...draft.attachmentIds],onDevice:localOnly}
+    if(submitting.current||!ready||conflict||(snapshot?.active&&snapshot.active.phase!=='interrupted')||snapshot?.queue.length||!draft.value.trim())return
+    const clicked={value:draft.value.trim(),modelId:draft.modelId,effort:draft.effort,attachmentIds:[...draft.attachmentIds],onDevice:localOnly}
     submitting.current=true;setSending(true);setFailure('')
     try {
       // No per-window privacy switch. An already-private draft or the workspace
@@ -70,9 +70,9 @@ export function TimelineConversation({workspaceKey,onExpandHome,nativeOverlay,be
       if(!accepted)return
       // A remote window may have edited the shared draft while our CAS was
       // in flight. Never submit a model/message/files different from the click.
-      if(accepted.value.trim()!==clicked.value||accepted.modelId!==clicked.modelId||JSON.stringify(accepted.attachmentIds)!==JSON.stringify(clicked.attachmentIds)){setFailure(t('The shared draft changed. Review it before sending.'));return}
+      if(accepted.value.trim()!==clicked.value||accepted.modelId!==clicked.modelId||accepted.effort!==clicked.effort||JSON.stringify(accepted.attachmentIds)!==JSON.stringify(clicked.attachmentIds)){setFailure(t('The shared draft changed. Review it before sending.'));return}
       if(accepted.onDevice!==clicked.onDevice){setFailure(t('Home chat privacy settings changed. Nothing more was sent. Check Settings and try again.'));return}
-      await api.askHome({message:accepted.value,modelId:accepted.modelId,attachmentIds:accepted.attachmentIds,onDevice:accepted.onDevice,expectedRevision:accepted.revision})
+      await api.askHome({message:accepted.value,modelId:accepted.modelId,effort:accepted.effort,attachmentIds:accepted.attachmentIds,onDevice:accepted.onDevice,expectedRevision:accepted.revision})
     }catch(problem){if(alive.current)setFailure(errorMessage(problem))}
     finally{if(alive.current){await refresh();if(alive.current)setSending(false)}submitting.current=false}
   }
@@ -101,7 +101,7 @@ export function TimelineConversation({workspaceKey,onExpandHome,nativeOverlay,be
       {!!draft.attachmentIds.length&&<p className="muted">{t('Files: {count}',{count:draft.attachmentIds.length})} {draft.attachments.map(item=>item.name).join(' · ')}</p>}
       <textarea className="field" rows={3} maxLength={16000} aria-label={identity?.assistantName?t('Message {assistant}',{assistant:identity.assistantName}):t('Message Solum')} placeholder={identity?.assistantName?t('Ask {assistant} anything…',{assistant:identity.assistantName}):t('Ask Solum anything…')} disabled={!ready||pending||sending} value={draft.value} onChange={event=>editDraft({value:event.target.value,...(localOnly&&{onDevice:true})})}/>
       <div className="actions"><span className="muted" title={t('Chat model')}>{t('Chat model')}: {draft.modelId==='auto'?t('Auto'):draft.modelId??t('Default model')}</span>{localOnly&&<span className="muted">{t('Only on this computer')}</span>}
-        <button type="submit" className="btn primary" disabled={!ready||pending||sending||conflict||!!snapshot?.active||!!snapshot?.queue.length||!draft.value.trim()}>{t('Ask')}</button>
+        <button type="submit" className="btn primary" disabled={!ready||pending||sending||conflict||!!(snapshot?.active&&snapshot.active.phase!=='interrupted')||!!snapshot?.queue.length||!draft.value.trim()}>{t('Ask')}</button>
       </div>
       {saving&&<span role="status" className="muted">{t('Saving…')}</span>}
       {(failure||error)&&<p role="alert">{failure||error}</p>}

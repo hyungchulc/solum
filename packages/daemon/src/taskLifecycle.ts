@@ -162,6 +162,13 @@ export class TaskLifecycle {
         if(limit&&(!Number.isSafeInteger(old)||old+limit.usedTokens+amount>limit.limitTokens))
           throw new HttpError(409,"Task requires sufficient configured provider token budget.");
       }
+      // #303 also adds daily per-provider and aggregate day/month limits. All Task workers use subscription CLIs.
+      for(const cap of budget.caps??[]){
+        const since=cap.period==="day"?new Date(now.getFullYear(),now.getMonth(),now.getDate()).toISOString():budget.since;
+        const old=Number(this.db.sqlite.prepare("SELECT COALESCE(SUM(t.reserved_tokens),0) AS total FROM task_api_tokens t JOIN task_api_starts s ON s.run_id=t.run_id WHERE (? IS NULL OR t.model=?) AND s.started_at>=?").get(cap.model??null,cap.model??null,since)!.total);
+        const amount=cap.model?tokens.get(cap.model)??0:[...tokens.values()].reduce((sum,n)=>sum+n,0);
+        if(amount&&(!Number.isSafeInteger(old)||old+cap.usedTokens+amount>cap.limitTokens))throw new HttpError(409,"Task requires sufficient configured daily or aggregate token budget.");
+      }
       this.db.sqlite.prepare("INSERT INTO task_api_starts VALUES(?,?,'running',?,?)").run(runId,current.workspace,reserved,now.toISOString());
       for(const [model,amount] of tokens)this.db.sqlite.prepare("INSERT INTO task_api_tokens VALUES(?,?,?)").run(runId,model,amount);
     });

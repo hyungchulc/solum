@@ -5,9 +5,8 @@ import { Conversations, type Conversation, type ConversationTurn } from "../db/c
 import type { OneDb } from "../db/oneDb.js";
 import { GENERATION_KEY, keyOf, workspaceKey } from "../db/workspaceKey.js";
 import { lockJob } from "../scheduler/jobLock.js";
-import { getSettings } from "../settings/settings.js";
+import { getSettings, isChoosing } from "../settings/settings.js";
 import { reasonOf, textOf, told, type SolumText } from "../texts.js";
-import { AUTO_MODEL } from "./modelRouter.js";
 import { ModelError, nobodyGot, type CallOptions, type Destination } from "./providers.js";
 import { bounds, chosenNow, reachOf, sameDestination, staysWithin, type Reach } from "./routing.js";
 import { HOME_LOCAL, HOME_CHANGES, installHomePolicy } from "./homePolicy.js";
@@ -284,9 +283,11 @@ export class ChatQueue {
 
   /** The user is not there to see what it costs. Auto looks at this itself, and may ask a model on this computer then. */
   private checkBudget(chosen: string) {
-    if (chosen === AUTO_MODEL) return;
-    const { limitUsd, usedUp, models } = budgetStatus(this.db, new Date(this.now())), limit = models.find(({ model }) => model === chosen);
+    if (isChoosing(chosen)) return;
+    const { limitUsd, usedUp, models, caps } = budgetStatus(this.db, new Date(this.now())), limit = models.find(({ model }) => model === chosen);
     if (usedUp) throw stopped("This month's budget of ${limit} is used up.", { limit: limitUsd });
+    const cap=caps?.find(cap=>cap.usedUp&&(!cap.model||cap.model===chosen));
+    if(cap)throw stopped(cap.model?"Your limit for Auto of {limit} tokens a day for it is reached.":cap.period==="day"?"Your limit for Auto of {limit} tokens a day for all models is reached.":"Your limit for Auto of {limit} tokens a month for all models is reached.",{limit:cap.limitTokens.toLocaleString("en-US")});
     if (limit?.usedUp) throw stopped("Your limit for Auto of {limit} tokens a month for it is reached.", { limit: limit.limitTokens.toLocaleString("en-US") });
   }
 }

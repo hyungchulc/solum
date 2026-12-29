@@ -1,5 +1,5 @@
 import { createHash,randomUUID } from "node:crypto";
-import { Conversations,type AttachmentMeta,type QueuedMessage,type ToolCall,type ToolStep,type OneDb,type HomeConversationState,type HomeDraft,type HomeActive } from "@solum/core";
+import { Conversations,type AttachmentMeta,type QueuedMessage,type ToolCall,type ToolStep,type OneDb,type HomeConversationState,type HomeDraft,type HomeActive,type Effort } from "@solum/core";
 import type { SolumContext } from "./app.js";
 import { HttpError } from "./refuse.js";
 
@@ -11,9 +11,9 @@ CREATE TABLE IF NOT EXISTS home_conversation (
  draft TEXT NOT NULL DEFAULT '',
  draft_private INTEGER NOT NULL DEFAULT 0,
  draft_files TEXT NOT NULL DEFAULT '[]',
- draft_model TEXT,
+ draft_model TEXT, draft_effort TEXT,
  revision INTEGER NOT NULL DEFAULT 0,
- active_id TEXT, active_message TEXT, active_private INTEGER, active_files TEXT, active_model TEXT,
+ active_id TEXT, active_message TEXT, active_private INTEGER, active_files TEXT, active_model TEXT, active_effort TEXT,
  active_phase TEXT, active_started TEXT, active_call TEXT,
  active_owner INTEGER, active_workspace TEXT, active_clear_revision INTEGER, active_turn_count INTEGER
 );
@@ -23,7 +23,7 @@ type Row=Record<string,unknown>;
 const conflict=(reason:string)=>new HttpError(409,reason);
 const list=(raw:unknown):string[]=>JSON.parse(typeof raw==="string"?raw:"[]") as string[];
 const activeBusy=(row:Row)=>typeof row.active_id==="string"&&row.active_phase!=="interrupted";
-const clearActive="active_id=NULL,active_message=NULL,active_private=NULL,active_files=NULL,active_model=NULL,active_phase=NULL,active_started=NULL,active_call=NULL,active_owner=NULL,active_workspace=NULL,active_clear_revision=NULL,active_turn_count=NULL";
+const clearActive="active_id=NULL,active_message=NULL,active_private=NULL,active_files=NULL,active_model=NULL,active_effort=NULL,active_phase=NULL,active_started=NULL,active_call=NULL,active_owner=NULL,active_workspace=NULL,active_clear_revision=NULL,active_turn_count=NULL";
 function alive(pid:unknown) {
  if(typeof pid!=="number"||pid<=0)return false;
  try{process.kill(pid,0);return true}catch(error){return (error as NodeJS.ErrnoException).code!=="ESRCH";}
@@ -32,7 +32,9 @@ export class HomeConversationStore {
  private readonly conversations:Conversations;
  constructor(private readonly db:OneDb,readonly workspaceKey:string){
   this.conversations=new Conversations(db);db.sqlite.exec(SCHEMA);
-  this.db.transaction(()=>{if(!db.sqlite.prepare("PRAGMA table_info(home_conversation)").all().some(x=>x.name==="draft_model"))db.sqlite.exec("ALTER TABLE home_conversation ADD COLUMN draft_model TEXT");});
+  this.db.transaction(()=>{const columns=db.sqlite.prepare("PRAGMA table_info(home_conversation)").all();
+   for(const column of ["draft_model","draft_effort","active_effort"])if(!columns.some(x=>x.name===column))db.sqlite.exec("ALTER TABLE home_conversation ADD COLUMN "+column+" TEXT");
+  });
   this.db.transaction(()=>{
    const row=this.row();
    // Adopt at most one former ordinary conversation, never import/copy or silently delete old chats.
@@ -52,7 +54,7 @@ export class HomeConversationStore {
  private row():Row{return this.db.sqlite.prepare("SELECT * FROM home_conversation WHERE singleton=1").get()!}
  private turnCount(id:string|null):number{return id?Number(this.db.sqlite.prepare("SELECT count(*) AS n FROM conversation_turns WHERE conversation_id=?").get(id)!.n):0}
  private rawDraft(row=this.row()):Omit<HomeDraft,"attachments">{
-  return {value:String(row.draft),onDevice:row.draft_private===1,attachmentIds:list(row.draft_files),revision:Number(row.revision),...(typeof row.draft_model==="string"&&{modelId:row.draft_model})};
+  return {value:String(row.draft),onDevice:row.draft_private===1,attachmentIds:list(row.draft_files),revision:Number(row.revision),...(typeof row.draft_model==="string"&&{modelId:row.draft_model}),...(typeof row.draft_effort==="string"&&{effort:row.draft_effort as Effort})};
  }
  draft(row=this.row()):HomeDraft{
   const raw=this.rawDraft(row),byId=new Map((raw.attachmentIds.length?this.db.listAttachments():[]).map(item=>[item.id,item]));
@@ -61,28 +63,28 @@ export class HomeConversationStore {
  state(queue:(id:string)=>QueuedMessage[],waiting?:ToolCall,tools?:ToolStep[]):HomeConversationState{
   const row=this.row(), id=row.conversation_id as string|null,conversation=id?this.conversations.get(id):null;
   const active=typeof row.active_id==="string"?{id:row.active_id,message:String(row.active_message),onDevice:row.active_private===1,
-   phase:row.active_phase as HomeActive["phase"],startedAt:String(row.active_started),...(typeof row.active_model==="string"&&{modelId:row.active_model}),...(waiting&&waiting.id===row.active_call&&{waiting}),...(tools?.length&&{tools})}:undefined;
+   phase:row.active_phase as HomeActive["phase"],startedAt:String(row.active_started),...(typeof row.active_model==="string"&&{modelId:row.active_model}),...(typeof row.active_effort==="string"&&{effort:row.active_effort as Effort}),...(waiting&&waiting.id===row.active_call&&{waiting}),...(tools?.length&&{tools})}:undefined;
   return{workspaceKey:this.workspaceKey,conversation,turns:conversation?this.conversations.turns(conversation.id):[],queue:conversation?queue(conversation.id):[],draft:this.draft(row),active};
  }
- saveDraft(value:string,onDevice:boolean,files:string[],expected:number,selection?:{modelId?:string}):HomeDraft{
+ saveDraft(value:string,onDevice:boolean,files:string[],expected:number,selection?:{modelId?:string;effort?:Effort}):HomeDraft{
   if(value.length>200_000||files.length>100||new Set(files).size!==files.length)throw new HttpError(400,"The home draft is too large or invalid.");
   const known=new Set((files.length?this.db.listAttachments():[]).map(x=>x.id));
   if(files.some(id=>!known.has(id)))throw conflict("A draft attachment is no longer available.");
   return this.db.transaction(()=>{
    const row=this.row();if(row.revision!==expected)throw conflict("Another window changed the draft. Refresh it.");
-   const old=this.rawDraft(row),modelId=selection===undefined?old.modelId:selection.modelId;
+   const old=this.rawDraft(row),modelId=selection&&(Object.hasOwn(selection,"modelId")||!Object.hasOwn(selection,"effort"))?selection.modelId:old.modelId,effort=selection&&Object.hasOwn(selection,"effort")?selection.effort:old.effort;
    // Selecting another provider must not silently publish a draft that was marked local-only.
    if(old.onDevice && (old.value.trim()||old.attachmentIds.length) && (value.trim()||files.length))onDevice=true;
-   if(old.value===value&&old.onDevice===onDevice&&old.modelId===modelId&&JSON.stringify(old.attachmentIds)===JSON.stringify(files))return this.draft(row);
-   this.db.sqlite.prepare("UPDATE home_conversation SET draft=?,draft_private=?,draft_files=?,draft_model=?,revision=revision+1 WHERE singleton=1").run(value,Number(onDevice),JSON.stringify(files),modelId??null);
+   if(old.value===value&&old.onDevice===onDevice&&old.modelId===modelId&&old.effort===effort&&JSON.stringify(old.attachmentIds)===JSON.stringify(files))return this.draft(row);
+   this.db.sqlite.prepare("UPDATE home_conversation SET draft=?,draft_private=?,draft_files=?,draft_model=?,draft_effort=?,revision=revision+1 WHERE singleton=1").run(value,Number(onDevice),JSON.stringify(files),modelId??null,effort??null);
    return this.draft();
   });
  }
- claim(message:string,onDevice:boolean,files:string[],expected:number,modelId?:string,chosen?:string):{id:string;conversationId:string}{
+ claim(message:string,onDevice:boolean,files:string[],expected:number,modelId?:string,chosen?:string,effort?:Effort):{id:string;conversationId:string}{
   return this.db.transaction(()=>{
    const row=this.row(),draft=this.rawDraft(row);
    if(activeBusy(row))throw conflict("The shared conversation already has an active turn.");
-   if(draft.revision!==expected||draft.value.trim()!==message.trim()||!message.trim()||draft.onDevice!==onDevice||draft.modelId!==modelId||
+   if(draft.revision!==expected||draft.value.trim()!==message.trim()||!message.trim()||draft.onDevice!==onDevice||draft.modelId!==modelId||draft.effort!==effort||
      JSON.stringify(draft.attachmentIds)!==JSON.stringify(files))throw conflict("The shared draft changed. Refresh it before sending.");
    let conversationId=row.conversation_id as string|null;
    if(conversationId && Number(this.db.sqlite.prepare("SELECT count(*) AS n FROM chat_queue WHERE conversation_id=?").get(conversationId)!.n)>0)
@@ -91,9 +93,9 @@ export class HomeConversationStore {
    if(!conversationId)throw conflict("The shared conversation is unavailable.");
    const id=randomUUID();
    this.db.sqlite.prepare(`UPDATE home_conversation SET conversation_id=?,draft='',draft_private=0,draft_files='[]',revision=revision+1,
-    active_id=?,active_message=?,active_private=?,active_files=?,active_model=?,active_phase='running',active_started=?,active_call=NULL,
+    active_id=?,active_message=?,active_private=?,active_files=?,active_model=?,active_effort=?,active_phase='running',active_started=?,active_call=NULL,
     active_owner=?,active_workspace=?,active_clear_revision=?,active_turn_count=? WHERE singleton=1`)
-    .run(conversationId,id,message,Number(onDevice),JSON.stringify(files),chosen??modelId??null,new Date().toISOString(),process.pid,this.workspaceKey,expected+1,this.turnCount(conversationId));
+    .run(conversationId,id,message,Number(onDevice),JSON.stringify(files),chosen??modelId??null,effort??null,new Date().toISOString(),process.pid,this.workspaceKey,expected+1,this.turnCount(conversationId));
    return{id,conversationId};
   });
  }
@@ -142,7 +144,7 @@ export class HomeConversationStore {
    if(this.resetPreview().digest!==expectedDigest)throw conflict("Chat history changed. Review the clear count again.");
    // Only chat tables cascade. Attachments, records, captures, memory and other workspace data are untouched.
    this.db.sqlite.exec("DELETE FROM chat_queue; DELETE FROM conversation_turns; DELETE FROM conversations;");
-   this.db.sqlite.exec("UPDATE home_conversation SET initialized=1,conversation_id=NULL,draft='',draft_private=0,draft_files='[]',draft_model=NULL,revision=revision+1,"+clearActive+" WHERE singleton=1");
+   this.db.sqlite.exec("UPDATE home_conversation SET initialized=1,conversation_id=NULL,draft='',draft_private=0,draft_files='[]',draft_model=NULL,draft_effort=NULL,revision=revision+1,"+clearActive+" WHERE singleton=1");
    this.db.markScrubNeeded();
   });
  }
