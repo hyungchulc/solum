@@ -6,7 +6,7 @@
  * build can use (`read`, `write` or `send`) and what a cloud agent may share. Nothing here reaches a provider; the
  * Google account is in `google.ts`, the Gmail read path in `gmail.ts`, the Contacts read path in `contacts.ts`,
  * the Google Calendar read path in `calendar.ts` (separate from the ICS/CalDAV calendar module of #143 in `src/calendar/`),
- * the Google Drive read path in `drive.ts` and the Google Tasks read path in `tasks.ts`.
+ * the Google Drive read path in `drive.ts`, the Google Docs read path in `docs.ts` and the Google Tasks read path in `tasks.ts`.
  *
  * Scope strings are the providers' own (Google's authorization scopes, read 2026-12-29/30). A capability that is not
  * in `available` has its scopes listed for the consent text and the catalog, but it is refused: no screen may show a
@@ -99,8 +99,8 @@ const gscope = (name: string, purpose: string, sensitivity: ScopeSensitivity, ad
 /**
  * One Google account, then a row per service and per capability. Gmail read (`gmail.readonly`), Contacts read
  * (`contacts.readonly`), Google Calendar read (`calendar.events.readonly` + `calendar.calendarlist.readonly`), Google
- * Drive read (`drive.file` only; `drive.readonly` and `drive.metadata.readonly` stay advanced and off) and Google
- * Tasks read (`tasks.readonly` only) are the built read paths. Calendar two-way sync stays in #143 and Tasks two-way
+ * Drive read (`drive.file` only; `drive.readonly` and `drive.metadata.readonly` stay advanced and off), Google Docs
+ * read (`documents.readonly` only) and Google Tasks read (`tasks.readonly` only) are the built read paths. Calendar two-way sync stays in #143 and Tasks two-way
  * sync in #144, using this same Google account. The broad Gmail scope `https://mail.google.com/` (permanent delete)
  * is never listed and never asked for.
  */
@@ -138,12 +138,12 @@ const GOOGLE_SERVICES: readonly ConnectorService[] = [
     note: "Reading with drive.file only (files you open with Solum's picker, or that Solum creates) is built; drive.readonly and drive.metadata.readonly stay advanced and off, and writing, deleting and sharing are not yet.",
   },
   {
-    id: "docs", name: "Google Docs", available: [],
+    id: "docs", name: "Google Docs", available: ["read"],
     scopes: {
       read: [gscope("documents.readonly", "Read your documents.", "sensitive")],
       write: [gscope("documents", "Change your documents.", "sensitive")],
     },
-    note: "Reads a document by its id; the list and search come from Drive.",
+    note: "Reading a document's text and heading outline by its id with documents.readonly is built; the list and search come from Drive, and writing (documents) is listed and refused.",
   },
   {
     id: "sheets", name: "Google Sheets", available: [],
