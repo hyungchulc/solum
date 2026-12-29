@@ -71,6 +71,7 @@ pub struct TrayHost {
     stop: AtomicBool,
     labels: Mutex<TrayLabels>,
     snapshot: Mutex<Snapshot>,
+    shown_live: Mutex<Option<LiveState>>,
 }
 
 impl Default for TrayHost {
@@ -80,8 +81,14 @@ impl Default for TrayHost {
             stop: AtomicBool::new(false),
             labels: Mutex::new(TrayLabels::fallback(&system_locale())),
             snapshot: Mutex::new(Snapshot::unknown()),
+            shown_live: Mutex::new(None),
         }
     }
+}
+
+/// The menu bar icon is decoded and replaced only when the live state changes.
+pub fn icon_changed(shown: Option<LiveState>, next: LiveState) -> bool {
+    shown != Some(next)
 }
 
 #[derive(Deserialize)]
@@ -122,7 +129,8 @@ impl TrayLabels {
             status_idle: text("Idle", "대기 중", "待機中").into(),
             status_recording: text("Recording", "녹음 중", "録音中").into(),
             status_agents: text("Running agents", "에이전트 실행 중", "エージェント実行中").into(),
-            status_paused: text("Capture paused", "캡처 일시 정지됨", "キャプチャ一時停止中").into(),
+            status_paused: text("Capture paused", "캡처 일시 정지됨", "キャプチャ一時停止中")
+                .into(),
             open: text("Open Solum", "Solum 열기", "Solum を開く").into(),
             timeline: text("Open Timeline", "타임라인 열기", "タイムラインを開く").into(),
             pause: text("Pause capture", "캡처 일시 정지", "キャプチャを一時停止").into(),
@@ -229,8 +237,7 @@ pub fn http_body(response: &str) -> Option<String> {
         return None;
     }
     let chunked = head.lines().any(|line| {
-        line.to_ascii_lowercase()
-            .starts_with("transfer-encoding:")
+        line.to_ascii_lowercase().starts_with("transfer-encoding:")
             && line.to_ascii_lowercase().contains("chunked")
     });
     if chunked {
@@ -245,7 +252,8 @@ fn decode_chunked(body: &str) -> Option<String> {
     let mut out = Vec::new();
     loop {
         let split = rest.windows(2).position(|pair| pair == b"\r\n")?;
-        let size = usize::from_str_radix(std::str::from_utf8(&rest[..split]).ok()?.trim(), 16).ok()?;
+        let size =
+            usize::from_str_radix(std::str::from_utf8(&rest[..split]).ok()?.trim(), 16).ok()?;
         rest = &rest[split + 2..];
         if size == 0 {
             return String::from_utf8(out).ok();
@@ -322,7 +330,12 @@ fn connect() -> Option<TcpStream> {
 }
 
 #[cfg(target_os = "macos")]
-fn managed_request(token: &[u8; 64], method: &str, path: &str, body: Option<&str>) -> Option<String> {
+fn managed_request(
+    token: &[u8; 64],
+    method: &str,
+    path: &str,
+    body: Option<&str>,
+) -> Option<String> {
     let mut stream = connect()?;
     let nonce = solum_managed_launch::fresh_nonce().ok()?;
     let proof_request = format!(
@@ -399,10 +412,15 @@ fn icon_bytes(live: LiveState) -> &'static [u8] {
             LiveState::Idle => include_bytes!("../icons/tray-template@2x.png"),
         }
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "windows")]
     {
         let _ = live;
         include_bytes!("../icons/tray-windows.png")
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        let _ = live;
+        include_bytes!("../icons/32x32.png")
     }
 }
 
@@ -423,8 +441,14 @@ fn build_menu(
     labels: &TrayLabels,
     snapshot: &Snapshot,
 ) -> Result<(Menu<tauri::Wry>, TrayMenu), String> {
-    let status = MenuItem::with_id(app, STATUS, labels.status_text(snapshot), false, None::<&str>)
-        .map_err(|error| error.to_string())?;
+    let status = MenuItem::with_id(
+        app,
+        STATUS,
+        labels.status_text(snapshot),
+        false,
+        None::<&str>,
+    )
+    .map_err(|error| error.to_string())?;
     let open = MenuItem::with_id(app, OPEN, &labels.open, true, None::<&str>)
         .map_err(|error| error.to_string())?;
     let timeline = MenuItem::with_id(app, TIMELINE, &labels.timeline, true, None::<&str>)
@@ -442,7 +466,9 @@ fn build_menu(
     let separator = PredefinedMenuItem::separator(app).map_err(|error| error.to_string())?;
     let menu = Menu::with_items(
         app,
-        &[&status, &separator, &open, &timeline, &capture, &separator, &quit],
+        &[
+            &status, &separator, &open, &timeline, &capture, &separator, &quit,
+        ],
     )
     .map_err(|error| error.to_string())?;
     Ok((
@@ -466,11 +492,11 @@ fn apply_menu(menu: &TrayMenu, labels: &TrayLabels, snapshot: &Snapshot) {
     let _ = menu.quit.set_text(&labels.quit);
 }
 
-fn refresh_tray(app: &tauri::AppHandle) {
+/// Apply an already-read snapshot. Callers must not do daemon I/O here.
+fn apply_tray(app: &tauri::AppHandle, snapshot: Snapshot) {
     let Some(host) = app.try_state::<TrayHost>() else {
         return;
     };
-    let snapshot = read_snapshot(app);
     let labels = host
         .labels
         .lock()
@@ -482,16 +508,30 @@ fn refresh_tray(app: &tauri::AppHandle) {
         .unwrap_or_else(|poisoned| poisoned.into_inner()) = snapshot.clone();
     if let Some(tray) = app.tray_by_id(TRAY) {
         let _ = tray.set_tooltip(Some(format!("Solum — {}", labels.status_text(&snapshot))));
-        if let Ok(icon) = load_icon(snapshot.live) {
-            let _ = tray.set_icon(Some(icon));
-            #[cfg(target_os = "macos")]
-            let _ = tray.set_icon_as_template(true);
+        let mut shown = host
+            .shown_live
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if icon_changed(*shown, snapshot.live) {
+            if let Ok(icon) = load_icon(snapshot.live) {
+                let _ = tray.set_icon(Some(icon));
+                #[cfg(target_os = "macos")]
+                let _ = tray.set_icon_as_template(true);
+                *shown = Some(snapshot.live);
+            }
         }
     }
     if let Some(menu) = app.try_state::<Mutex<TrayMenu>>() {
         let menu = menu.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         apply_menu(&menu, &labels, &snapshot);
     }
+}
+
+/// Read daemon state on the calling thread, then update the tray on the UI thread.
+fn publish_snapshot(app: &tauri::AppHandle) {
+    let snapshot = read_snapshot(app);
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || apply_tray(&handle, snapshot));
 }
 
 fn toggle_capture(app: &tauri::AppHandle) {
@@ -510,10 +550,13 @@ fn toggle_capture(app: &tauri::AppHandle) {
         "{\"enabled\":true}"
     };
     let _ = daemon_request(app, "POST", "/api/reprise/toggle", Some(body));
-    if let Some(main) = app.get_webview_window("main") {
-        let _ = main.eval("window.dispatchEvent(new Event('solum:tray-refresh'))");
-    }
-    refresh_tray(app);
+    let refresh = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        if let Some(main) = refresh.get_webview_window("main") {
+            let _ = main.eval("window.dispatchEvent(new Event('solum:tray-refresh'))");
+        }
+    });
+    publish_snapshot(app);
 }
 
 fn handle_menu(app: &tauri::AppHandle, id: &str) {
@@ -525,7 +568,10 @@ fn handle_menu(app: &tauri::AppHandle, id: &str) {
                 let _ = main.eval("window.dispatchEvent(new Event('solum:tray-open-timeline'))");
             }
         }
-        CAPTURE => toggle_capture(app),
+        CAPTURE => {
+            let handle = app.clone();
+            thread::spawn(move || toggle_capture(&handle));
+        }
         QUIT => app.exit(0),
         _ => {}
     }
@@ -553,6 +599,10 @@ pub fn setup(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         .icon_as_template(true)
         .autosave_name("dev.solum.app.tray");
     builder.build(app)?;
+    *host
+        .shown_live
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(LiveState::Idle);
     host.active.store(true, Ordering::SeqCst);
     app.manage(host);
     app.manage(Mutex::new(items));
@@ -565,8 +615,10 @@ pub fn setup(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         if stop {
             break;
         }
+        // Daemon reads stay on this thread. The UI thread only paints the result.
+        let snapshot = read_snapshot(&poll);
         let target = poll.clone();
-        let _ = poll.run_on_main_thread(move || refresh_tray(&target));
+        let _ = poll.run_on_main_thread(move || apply_tray(&target, snapshot));
         thread::sleep(POLL);
     });
     Ok(())
@@ -599,8 +651,15 @@ pub fn set_tray_labels(
         .lock()
         .map_err(|_| "Tray labels are unavailable".to_string())? = next;
     let handle = app.clone();
-    app.run_on_main_thread(move || refresh_tray(&handle))
-        .map_err(|error| error.to_string())
+    thread::spawn(move || {
+        let stopped = handle
+            .try_state::<TrayHost>()
+            .is_none_or(|host| host.stop.load(Ordering::SeqCst));
+        if !stopped {
+            publish_snapshot(&handle);
+        }
+    });
+    Ok(())
 }
 
 #[cfg(test)]
@@ -702,9 +761,37 @@ mod tests {
             include_bytes!("../icons/tray-template-recording.png").as_slice(),
             include_bytes!("../icons/tray-template-agents.png").as_slice(),
             include_bytes!("../icons/tray-windows.png").as_slice(),
+            include_bytes!("../icons/32x32.png").as_slice(),
         ] {
             assert!(bytes.starts_with(b"\x89PNG\r\n\x1a\n"));
             assert!(bytes.len() > 80);
+        }
+    }
+
+    #[test]
+    fn icon_is_replaced_only_when_live_state_changes() {
+        assert!(icon_changed(None, LiveState::Idle));
+        assert!(!icon_changed(Some(LiveState::Idle), LiveState::Idle));
+        assert!(icon_changed(Some(LiveState::Idle), LiveState::Recording));
+        assert!(icon_changed(Some(LiveState::Recording), LiveState::Agents));
+        assert!(!icon_changed(Some(LiveState::Agents), LiveState::Agents));
+    }
+
+    #[test]
+    fn tray_icon_bytes_follow_the_platform() {
+        let idle = icon_bytes(LiveState::Idle);
+        assert!(idle.starts_with(b"\x89PNG\r\n\x1a\n"));
+        #[cfg(target_os = "macos")]
+        assert_eq!(
+            idle,
+            include_bytes!("../icons/tray-template@2x.png").as_slice()
+        );
+        #[cfg(target_os = "windows")]
+        assert_eq!(idle, include_bytes!("../icons/tray-windows.png").as_slice());
+        #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+        {
+            assert_eq!(idle, include_bytes!("../icons/32x32.png").as_slice());
+            assert_ne!(idle, include_bytes!("../icons/tray-windows.png").as_slice());
         }
     }
 }
