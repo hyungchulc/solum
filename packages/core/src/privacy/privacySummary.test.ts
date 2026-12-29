@@ -435,7 +435,7 @@ describe("privacy at a glance", () => {
     expect(md).toContain("- **Local** — One DB database: 12 MB");
     expect(md).toContain("(setting: privacy.sentRetentionDays)");
     expect(md).toContain("The list of what was sent: entries older than 30 days are removed");
-    expect(md).toContain("Solum has no telemetry and sends no usage reports.");
+    expect(md).toContain("Solum sends no telemetry and no usage reports.");
     // The Korean and Japanese files say the same thing in those languages.
     expect(privacySummaryMarkdown(summary, "ko")).toContain("# 한눈에 보는 프라이버시");
     expect(privacySummaryMarkdown(summary, "ja")).toContain("# プライバシー概要");

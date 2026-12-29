@@ -1,10 +1,13 @@
 import { closeSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, renameSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
 import { mkdir, readdir, rm } from "node:fs/promises";
+import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { OneDb } from "../db/oneDb.js";
+import { refusalsIn, restorePermissions, type PermissionGrant } from "../security/permissions.js";
 import { textOf, told, type SolumText } from "../texts.js";
+import type { McpToolChoice } from "../adapters/mcpServers.js";
 import {
   backupFolder, backupPath, BackupError, cannotFlush, clearDatabaseCopy, CONNECTED_DIRS_KEY, copyPrivate, DATABASE, MEMORY_FOLDERS, openBackup, PLUGIN_DIRS_KEY, readManifest, StaleBackupError, summary, verifyFolder,
   type BackupSummary, type OpenedBackup,
@@ -44,6 +47,13 @@ interface RestoreState {
   jobsOff?: string[];
   /** The same for the steps of a job, also when its settings let one reach further than those of this workspace did. By the user's name for them or Solum's. */
   stepsOff?: string[];
+  /**
+   * Set only when the owner confirmed this restore from a waiting database recovery. It is written in the same atomic
+   * state publication as the ready restore (so a stop between preparing and resolving still resolves) and carries the
+   * restore's own id, backup name and manifest digest plus the fingerprint of the recovery journal it answers. An older
+   * or unrelated finished restore has no matching confirmation and never resolves a waiting journal by itself.
+   */
+  recoveryConfirmation?: { id: string; backup: string; digest: string; journal: string; at: string };
   finishedAt?: string;
 }
 /** `id` stands for this one restore. */
@@ -58,6 +68,11 @@ export interface SeenBackup {
 }
 
 const ACTIVE_MEMORY_KEY = "memory.activeSystem", BACKUP_KEYS = ["advanced.backupDir", "advanced.backupsKept"];
+/** What lets somebody else in or something out, with the value that stops it. */
+const SWITCHED_OFF: readonly (readonly [key: string, off: unknown])[] = [
+  ["connections.mcpServerEnabled", false], ["connections.mcpHttpEnabled", false], ["connections.repriseCaptureEnabled", false], ["privacy.gateStrictness", "strict"],
+  ["models.routingMode", "manual"], ["models.defaultProvider", "solum-local"],
+];
 const home = (workspaceDir: string) => join(workspaceDir, "restore");
 const stateFile = (workspaceDir: string) => join(home(workspaceDir), "state.json");
 
@@ -65,7 +80,9 @@ function readState(workspaceDir: string): RestoreState | null {
   try {
     return JSON.parse(readFileSync(stateFile(workspaceDir), "utf8")) as RestoreState;
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+    const code = (error as NodeJS.ErrnoException).code;
+    // Nothing prepared: the folder is not there (yet), or a file of that name is in the way and there is no state.json in it.
+    if (code === "ENOENT" || code === "ENOTDIR") return null;
     throw error;
   }
 }
@@ -86,12 +103,20 @@ function flush(path: string, flags: "r" | "r+"): void {
   }
 }
 
-/** In one step, so a crash leaves the old state or the new one. */
+/** In one step, so a crash leaves the old state or the new one. A random temporary name created exclusively, so a link
+ * placed at a predictable name is never written through. */
 function writeState(workspaceDir: string, state: RestoreState): void {
-  writeFileSync(`${stateFile(workspaceDir)}.new`, JSON.stringify(state, null, 2), { mode: 0o600 });
-  flush(`${stateFile(workspaceDir)}.new`, "r+");
-  renameSync(`${stateFile(workspaceDir)}.new`, stateFile(workspaceDir));
-  flush(home(workspaceDir), "r");
+  const path = stateFile(workspaceDir);
+  const tmp = `${path}.${randomUUID()}.new`;
+  try {
+    writeFileSync(tmp, JSON.stringify(state, null, 2), { flag: "wx", mode: 0o600 });
+    flush(tmp, "r+");
+    renameSync(tmp, path);
+    flush(home(workspaceDir), "r");
+  } catch (error) {
+    try { rmSync(tmp, { force: true }); } catch { /* nothing to clean */ }
+    throw error;
+  }
 }
 
 /** A restore that waits for the next start, or the last one that was done. */
@@ -110,8 +135,17 @@ export function assertNoExchange(workspaceDir: string): void {
   if (step === "setting_aside" || step === "moving_in") throw started();
 }
 
-/** Only one program, and one request in it, works on the restore of a workspace. The lock goes away with whoever has it. */
+/** The workspaces whose restore lease this call chain already holds (work nested inside `withRestoreLease`). */
+const leasesHeld = new AsyncLocalStorage<ReadonlySet<string>>();
+
+/**
+ * Only one program, and one request in it, works on the restore of a workspace. The lock goes away with whoever has it.
+ * Work nested inside a `withRestoreLease` of this same call chain (a startup recovery that prepares and applies a restore
+ * under its lease) runs under that lease instead of taking the lock again; another concurrent request does not.
+ */
 async function alone<T>(workspaceDir: string, busy: () => Error, work: () => Promise<T>): Promise<T> {
+  const key = resolve(workspaceDir);
+  if (leasesHeld.getStore()?.has(key)) return work();
   const lock = new DatabaseSync(join(workspaceDir, "restore.lock"));
   try {
     try {
@@ -119,10 +153,20 @@ async function alone<T>(workspaceDir: string, busy: () => Error, work: () => Pro
     } catch {
       throw busy();
     }
-    return await work();
+    const held = new Set(leasesHeld.getStore() ?? []);
+    held.add(key);
+    return await leasesHeld.run(held, work);
   } finally {
     lock.close();
   }
+}
+
+/**
+ * Holds the workspace's restore lease while `work` runs: the same exclusive lock that preparing, applying and cancelling a
+ * restore take. Another program that holds it makes this call throw `busy()`, before anything is changed.
+ */
+export async function withRestoreLease<T>(workspaceDir: string, busy: () => Error, work: () => Promise<T>): Promise<T> {
+  return alone(workspaceDir, busy, work);
 }
 const busy = () => told(BackupError, "Another restore is being prepared or cancelled. Try again in a moment.");
 
@@ -130,9 +174,10 @@ const busy = () => told(BackupError, "Another restore is being prepared or cance
  * Checks a backup and copies it into the workspace. Nothing is replaced yet: the database is in use now, so that happens when
  * solumd starts the next time. Until then, `cancelRestore` takes it back. One that was prepared before stays until this one is
  * ready, also when this one fails. With `seen`, only exactly that backup is restored, and only in that workspace. An encrypted one
- * is decrypted here, so its passphrase is needed now and never again.
+ * is decrypted here, so its passphrase is needed now and never again. With `confirmRecovery`, the state publication that makes
+ * the restore ready also records the owner's recovery confirmation (restore id, backup, digest, journal fingerprint).
  */
-export async function prepareRestore(db: OneDb, folder: string, name: string, seen?: SeenBackup, passphrase?: string): Promise<RestoreStatus> {
+export async function prepareRestore(db: Pick<OneDb, "workspaceDir">, folder: string, name: string, seen?: SeenBackup, passphrase?: string, options: { confirmRecovery?: { journal: string } } = {}): Promise<RestoreStatus> {
   const { workspaceDir } = db;
   // Before anything else, so that nobody can be told that there is nothing to cancel while this one is on its way.
   return alone(workspaceDir, busy, async () => {
@@ -162,7 +207,12 @@ export async function prepareRestore(db: OneDb, folder: string, name: string, se
       let aside = base;
       for (let n = 2; there(join(workspaceDir, aside)); n++) aside = `${base}_${n}`;
       const backup = summary(name, manifest), { counts, outside, leftOut } = opened?.contents ?? backup;
-      writeState(workspaceDir, { backup: { ...backup, counts, outside, leftOut }, copy, ...(opened && { opened: { digest, recipient: opened.recipient } }), aside, step: "ready" });
+      writeState(workspaceDir, {
+        backup: { ...backup, counts, outside, leftOut }, copy, ...(opened && { opened: { digest, recipient: opened.recipient } }), aside, step: "ready",
+        ...(options.confirmRecovery && {
+          recoveryConfirmation: { id: copy, backup: name, digest: manifest.digest, journal: options.confirmRecovery.journal, at: new Date().toISOString() },
+        }),
+      });
     } catch (error) {
       await rm(dir, { recursive: true, force: true });
       throw error;
@@ -199,6 +249,13 @@ export async function cancelRestore(workspaceDir: string, id?: string): Promise<
   });
 }
 
+/** SQLITE_CORRUPT (11) and SQLITE_NOTADB (26), also with extended error codes. */
+function isDamaged(error: unknown): boolean {
+  const failure = error as { errcode?: number; message?: string } | null;
+  const code = typeof failure?.errcode === "number" ? failure.errcode & 0xff : undefined;
+  return code === 11 || code === 26 || /malformed|not a database|corrupt/i.test(failure?.message ?? "");
+}
+
 /** Fails when any other program has the database open. Also writes everything into its main file. */
 function closeDatabase(path: string): void {
   if (!existsSync(path)) return;
@@ -208,8 +265,12 @@ function closeDatabase(path: string): void {
     const mode = Object.values(sqlite.prepare("PRAGMA journal_mode = DELETE").get()!)[0];
     if (mode !== "delete") throw new Error("database is locked");
   } catch (error) {
-    if (!/locked|busy/i.test((error as Error).message)) throw error;
-    throw told(BackupError, "Another program is using this workspace, such as an agent that is connected through solum-mcp. Close it and restart Solum.");
+    if (/locked|busy/i.test((error as Error).message)) {
+      throw told(BackupError, "Another program is using this workspace, such as an agent that is connected through solum-mcp. Close it and restart Solum.");
+    }
+    // A damaged database cannot be open in a working program; the restore is meant to move it aside and replace it.
+    if (isDamaged(error)) return;
+    throw error;
   } finally {
     sqlite.close();
   }
@@ -275,6 +336,7 @@ async function exchange(workspaceDir: string): Promise<RestoreStatus | null> {
  * elsewhere starts nothing and opens nothing by itself. The folder for backups stays the one of now, and so do how many stay in
  * it and their encryption. Only a workspace that never had an answer to that last one takes that of an encrypted backup, if it is
  * locked with the very key that the user has just opened. Otherwise it would go on without encryption, and nobody would have said so.
+ * What the user has switched off or refused here themselves stays like that, and no tool goes on without a question.
  */
 function prepareDatabase(workspaceDir: string, before: string, state: RestoreState): void {
   const setting = (sqlite: DatabaseSync, key: string) => {
@@ -283,11 +345,15 @@ function prepareDatabase(workspaceDir: string, before: string, state: RestoreSta
   };
   const dirs = (sqlite: DatabaseSync, key: string) => (setting(sqlite, key) ?? {}) as Record<string, string>;
   const jobsOn = (sqlite: DatabaseSync) => sqlite.prepare("SELECT id FROM scheduler_jobs WHERE enabled = 1").all().map((row) => row.id as string);
-  const now = { plugins: {} as Record<string, string>, folders: {} as Record<string, string>, jobs: [] as string[], pipelines: NO_PIPELINES, backups: [] as (string | undefined)[], encryption: undefined as unknown };
+  const now = { plugins: {} as Record<string, string>, folders: {} as Record<string, string>, jobs: [] as string[], pipelines: NO_PIPELINES, backups: [] as (string | undefined)[], encryption: undefined as unknown, off: [] as typeof SWITCHED_OFF, refusals: [] as PermissionGrant[] };
   if (existsSync(before)) {
     const old = new DatabaseSync(before, { readOnly: true });
     try {
-      Object.assign(now, { plugins: dirs(old, PLUGIN_DIRS_KEY), folders: dirs(old, CONNECTED_DIRS_KEY), jobs: jobsOn(old), pipelines: pipelinesIn(old), backups: BACKUP_KEYS.map((key) => old.prepare("SELECT value FROM settings WHERE key = ?").get(key)?.value), encryption: setting(old, ENCRYPTION_KEY) });
+      Object.assign(now, { plugins: dirs(old, PLUGIN_DIRS_KEY), folders: dirs(old, CONNECTED_DIRS_KEY), jobs: jobsOn(old), pipelines: pipelinesIn(old), backups: BACKUP_KEYS.map((key) => old.prepare("SELECT value FROM settings WHERE key = ?").get(key)?.value), encryption: setting(old, ENCRYPTION_KEY), off: SWITCHED_OFF.filter(([key, off]) => setting(old, key) === off), refusals: refusalsIn(old) });
+    } catch (error) {
+      // A damaged workspace from before cannot say which settings it had. The restore goes on with defaults (and the
+      // backup folder remembered beside the workspace).
+      if (!isDamaged(error)) throw error;
     } finally {
       old.close();
     }
@@ -311,7 +377,14 @@ function prepareDatabase(workspaceDir: string, before: string, state: RestoreSta
 
     sqlite.exec("BEGIN IMMEDIATE");
     if (sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'channel_connections'").get()) sqlite.exec("UPDATE channel_connections SET enabled = 0");
-    if (sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'mcp_servers'").get()) sqlite.exec("UPDATE mcp_servers SET enabled = 0");
+    if (sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'mcp_servers'").get()) {
+      const save = sqlite.prepare("UPDATE mcp_servers SET enabled = 0, tools = ? WHERE id = ?");
+      for (const { id, tools } of sqlite.prepare("SELECT id, tools FROM mcp_servers").all()) {
+        const all = JSON.parse(tools as string) as McpToolChoice[];
+        save.run(JSON.stringify(all.map(({ warned: _, ...tool }) => ({ ...tool, mode: tool.mode === "free" ? "ask" : tool.mode }))), id!);
+      }
+    }
+    restorePermissions(sqlite, now.refusals);
     closeRestoredInbox(sqlite);
     // Chats go to a forest only after a new yes.
     sqlite.prepare("DELETE FROM settings WHERE key = ?").run(FOREST_AGENT_KEY);
@@ -323,6 +396,7 @@ function prepareDatabase(workspaceDir: string, before: string, state: RestoreSta
       .run(key, value, new Date().toISOString());
     if (plugins.out.length) set(PLUGIN_DIRS_KEY, JSON.stringify(plugins.kept));
     if (folders.out.length) set(CONNECTED_DIRS_KEY, JSON.stringify(folders.kept));
+    for (const [key, off] of now.off) set(key, JSON.stringify(off));
     const from = setting(sqlite, ENCRYPTION_KEY), encryption = now.encryption ?? (isKey(from) && from.recipient === state.opened?.recipient ? from : undefined);
     const kept = [...BACKUP_KEYS.map((key, index) => [key, now.backups[index]] as const), [ENCRYPTION_KEY, encryption === undefined ? undefined : JSON.stringify(encryption)] as const];
     for (const [key, value] of kept) {

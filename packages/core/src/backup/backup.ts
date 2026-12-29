@@ -4,6 +4,7 @@ import { chmod, copyFile, lstat, mkdir, open, readdir, readFile, realpath, rm, s
 import { dirname, isAbsolute, join, relative, sep } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { OneDb } from "../db/oneDb.js";
+import { rememberBackupFolder } from "../db/backupFolderPointer.js";
 import { recordingPaths, RECORDINGS_FOLDER, wavHeader } from "../meetings/recordings.js";
 import { textOf, told, type SolumText } from "../texts.js";
 import type { MemorySystemKind } from "../types.js";
@@ -303,6 +304,8 @@ export async function backupFolder(workspaceDir: string, folder: string, make = 
   const inside = relative(workspace, real);
   // A backup in the workspace goes away with it, and would be part of the next one.
   if (!inside || (!inside.startsWith("..") && !isAbsolute(inside))) throw told(BackupError, "The folder for backups must be outside the workspace.");
+  // Keep the resolved path beside the workspace so a damaged database can still find its backups (#240).
+  rememberBackupFolder(workspaceDir, real);
   return real;
 }
 
@@ -368,7 +371,7 @@ async function copySteady(from: string, name: string, shelf: Shelf): Promise<str
   }
 }
 
-const stamp = (now: Date) => {
+export const stamp = (now: Date) => {
   const two = (value: number) => String(value).padStart(2, "0");
   return `${now.getFullYear()}${two(now.getMonth() + 1)}${two(now.getDate())}-${two(now.getHours())}${two(now.getMinutes())}${two(now.getSeconds())}`;
 };
@@ -379,19 +382,19 @@ class OtherKeyError extends BackupError {}
 /**
  * Makes a backup in a folder of the user's. It gets its name only when it is complete, so one that was interrupted is never
  * taken for a backup. Passwords of connected messengers stay out of it. With `seen`, it is encrypted as the user saw it, or not
- * made: a wish to back up is no yes to a plain backup, or to another passphrase.
+ * made: a wish to back up is no yes to a plain backup, or to another passphrase. When it is not `wanted` any more, it is thrown away.
  */
-export async function createBackup(db: OneDb, folder: string, { scheduled = false, now = new Date(), seen = undefined as string | null | undefined } = {}): Promise<NewBackup> {
+export async function createBackup(db: OneDb, folder: string, { scheduled = false, now = new Date(), seen = undefined as string | null | undefined, wanted = (): boolean => true } = {}): Promise<NewBackup> {
   for (let attempt = 1; ; attempt++) {
     try {
-      return await makeBackup(db, folder, scheduled, now, seen);
+      return await makeBackup(db, folder, scheduled, now, seen, wanted);
     } catch (error) {
       if (!(error instanceof OtherKeyError) || attempt === TRIES) throw error;
     }
   }
 }
 
-async function makeBackup(db: OneDb, folder: string, scheduled: boolean, now: Date, seen: string | null | undefined): Promise<NewBackup> {
+async function makeBackup(db: OneDb, folder: string, scheduled: boolean, now: Date, seen: string | null | undefined, wanted: () => boolean): Promise<NewBackup> {
   const root = await backupFolder(db.workspaceDir, folder, !scheduled);
   const base = `solum-backup-${stamp(now)}`;
   let name = base;
@@ -404,7 +407,10 @@ async function makeBackup(db: OneDb, folder: string, scheduled: boolean, now: Da
     if (seen !== undefined && of !== seen) throw told(StaleBackupError, "The encryption of backups has changed since you looked at it. Nothing was done. Look at it again.");
     const to = key ? sealedShelf(target, copy, key) : plainShelf(target);
     // Right before each file, so that nothing more goes there without encryption once the user has turned it on.
-    const same = () => { if (encryptionId(db) !== of) throw told(OtherKeyError, "The encryption of backups was changed while this one was made, so it was thrown away. Try again."); };
+    const same = () => {
+      if (!wanted()) throw told(BackupError, "The job was switched off while this backup was made, so it was thrown away.");
+      if (encryptionId(db) !== of) throw told(OtherKeyError, "The encryption of backups was changed while this one was made, so it was thrown away. Try again.");
+    };
     const shelf: Shelf = { ...to, put: async (path, source) => { same(); await to.put(path, source); } };
     const id = workspaceId(db);
     const { counts, missing } = await copyDatabase(db, shelf, same);
@@ -614,12 +620,12 @@ export async function verifyFolder(dir: string): Promise<StoredManifest> {
   return manifest;
 }
 
-export async function verifyBackup(db: OneDb, folder: string, name: string): Promise<BackupSummary> {
+export async function verifyBackup(db: Pick<OneDb, "workspaceDir">, folder: string, name: string): Promise<BackupSummary> {
   return summary(name, await verifyFolder(backupPath(await backupFolder(db.workspaceDir, folder), name)));
 }
 
 /** Newest first. One whose manifest cannot be read is listed with what is wrong. */
-export async function listBackups(db: OneDb, folder: string): Promise<(BackupSummary | { name: string; problem: string; text?: SolumText })[]> {
+export async function listBackups(db: Pick<OneDb, "workspaceDir">, folder: string): Promise<(BackupSummary | { name: string; problem: string; text?: SolumText })[]> {
   const root = await backupFolder(db.workspaceDir, folder);
   const names = (await readdir(root, { withFileTypes: true })).filter((entry) => entry.isDirectory() && NAME.test(entry.name)).map((entry) => entry.name);
   return Promise.all(names.sort().reverse().map(async (name) => {
