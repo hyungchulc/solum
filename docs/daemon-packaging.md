@@ -191,8 +191,14 @@ and user CLI install locations, including ~/.local/bin and ~/.grok/bin;
 it does not execute login shell startup scripts. solumd adds, after these, the
 folders in the home folder where nvm (its default version), fnm, asdf, mise,
 nodenv, pyenv, Volta, npm, pnpm, Bun and Deno put programs, when they are
-there (`packages/daemon/src/programFolders.ts`). It looks once, at its start. A
-program that is somewhere else needs a link in ~/.local/bin. See
+there (`packages/daemon/src/programFolders.ts`). It looks once, at its start.
+For nvm, the first recognized install root is used; an explicit system, unavailable, invalid or cyclic
+default never silently selects a newer Node. An absent/empty default or the aliases
+node/stable select the latest installed version. Alias files are bounded regular
+files, not linked files, linked alias directories or devices; new program folders must resolve within the home
+folder. The fnm default directory may link to another directory inside home. A
+program that is somewhere else needs an explicit existing CLI install path, such
+as a link in ~/.local/bin. See
 [native transport](native-authenticated-transport.md) and
 [frontend transport](managed-frontend.md) for the protocol and limitations.
 Actual installed lifecycle, migration, provider, media, CSP and release

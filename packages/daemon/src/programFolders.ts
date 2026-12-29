@@ -1,46 +1,150 @@
-import { readdirSync, readFileSync, statSync } from "node:fs";
-import { delimiter, join } from "node:path";
+import { type Stats, closeSync, constants, fstatSync, lstatSync, openSync, opendirSync, readSync, realpathSync, statSync } from "node:fs";
+import { basename, delimiter, dirname, isAbsolute, join, parse, relative, sep } from "node:path";
 
-/**
- * Where installers and version managers put programs in the home folder of a user, by their documentation. A terminal gets these
- * from the start-up files of its shell. An app that is opened from the Dock does not, and Solum runs no such file to find out.
- */
+/** Known installer/version-manager locations, without running login shell startup files. */
 const FOLDERS = [
-  // fnm keeps the version that counts everywhere behind this link. The place has changed over time.
   "Library/Application Support/fnm/aliases/default/bin", ".local/share/fnm/aliases/default/bin", ".fnm/aliases/default/bin",
   ".asdf/shims", ".asdf/bin", ".local/share/mise/shims", ".nodenv/shims", ".pyenv/shims", ".volta/bin",
   ".npm-global/bin", "Library/pnpm", "Library/pnpm/bin", ".bun/bin", ".deno/bin", ".claude/local", ".opencode/bin",
 ];
 const NVM = [".nvm", ".config/nvm"];
-const VERSION = /^v(\d+)\.(\d+)\.(\d+)$/;
+const VERSION = /^v(\d{1,6})\.(\d{1,6})\.(\d{1,6})$/;
+const PREFIX = /^v?\d{1,6}(?:\.\d{1,6}){0,2}$/;
+const ALIAS = /^[\w*-][\w.*-]*(?:\/[\w*-][\w.*-]*)?$/;
+const MAX_ALIAS_BYTES = 4096, MAX_VERSIONS = 2048, MAX_ALIASES = 5;
 
-const isFolder = (path: string) => { try { return statSync(path).isDirectory(); } catch { return false; } };
-const wordIn = (path: string) => { try { return readFileSync(path, "utf8").trim(); } catch { return undefined; } };
+/** A canonical directory inside the given root, not an arbitrary mounted/linked directory. */
+function within(root: string, path: string): boolean {
+  const part = relative(root, path);
+  return !isAbsolute(part) && part !== ".." && !part.startsWith(".." + sep);
+}
+function directory(root: string, path: string): string | undefined {
+  if (!isAbsolute(path) || path.includes(delimiter)) return undefined;
+  try {
+    const real = realpathSync(path);
+    return within(root, real) && !real.includes(delimiter) && statSync(real).isDirectory() ? real : undefined;
+  } catch { return undefined; }
+}
+
+type AliasRead = { kind: "value"; text: string } | { kind: "absent" } | { kind: "unsafe" };
+const absent = (error: unknown) => (error as NodeJS.ErrnoException)?.code === "ENOENT";
+const same = (a: Stats, b: Stats) => a.dev === b.dev && a.ino === b.ino && a.size === b.size && a.nlink === b.nlink &&
+  a.mtimeMs === b.mtimeMs && a.ctimeMs === b.ctimeMs;
+
+/** Read only a tiny ordinary alias file. A missing default is different from an unsafe or unresolved default.
+ * No symlink file, FIFO, device or unbounded read; O_NONBLOCK closes the stat/open FIFO race.
+ * This is local install discovery; same-user concurrent parent-directory replacement is not a security boundary.
+ */
+function readAlias(root: string, name: string): AliasRead {
+  if (!ALIAS.test(name)) return { kind: "unsafe" };
+  const requested = join(root, "alias", name);
+  let fd: number | undefined, sawFile = false;
+  try {
+    let parent: string;
+    try { parent = realpathSync(dirname(requested)); } catch (error) {
+      if (!absent(error)) return { kind: "unsafe" };
+      // A broken directory symlink is not an absent default.
+      try { lstatSync(dirname(requested)); return { kind: "unsafe" }; }
+      catch (missing) { return { kind: absent(missing) ? "absent" : "unsafe" }; }
+    }
+    if (parent !== dirname(requested) || !within(root, parent) || !statSync(parent).isDirectory()) return { kind: "unsafe" };
+    const path = join(parent, basename(requested));
+    const before = lstatSync(path);
+    sawFile = true;
+    if (!before.isFile() || before.nlink !== 1 || before.size > MAX_ALIAS_BYTES ||
+        typeof constants.O_NOFOLLOW !== "number" || typeof constants.O_NONBLOCK !== "number") return { kind: "unsafe" };
+    fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    const opened = fstatSync(fd);
+    if (!opened.isFile() || opened.nlink !== 1 || opened.size > MAX_ALIAS_BYTES || !same(before, opened)) return { kind: "unsafe" };
+    const bytes = Buffer.alloc(MAX_ALIAS_BYTES + 1);
+    let count = 0;
+    while (count < bytes.length) {
+      const n = readSync(fd, bytes, count, bytes.length - count, null);
+      if (!n) break;
+      count += n;
+    }
+    if (count > MAX_ALIAS_BYTES || count !== opened.size || !same(opened, fstatSync(fd)) ||
+        !same(opened, lstatSync(path)) || realpathSync(dirname(requested)) !== parent) return { kind: "unsafe" };
+    return { kind: "value", text: bytes.subarray(0, count).toString("utf8").trim() };
+  } catch (error) { return { kind: !sawFile && absent(error) ? "absent" : "unsafe" }; }
+  finally { if (fd !== undefined) { try { closeSync(fd); } catch { /* Owned descriptor. */ } } }
+}
+
 const inOrder = (one: string, other: string) => {
   const [a, b] = [one, other].map((version) => VERSION.exec(version)!.slice(1).map(Number)) as [number[], number[]];
   return a[0]! - b[0]! || a[1]! - b[1]! || a[2]! - b[2]!;
 };
 
-/** The version of Node that a new terminal gets from nvm: the one its default names, or the newest when that says nothing. */
-function nvmFolder(root: string): string | undefined {
-  let versions: string[];
-  try { versions = readdirSync(join(root, "versions", "node")).filter((name) => VERSION.test(name)).sort(inOrder); } catch { return undefined; }
-  let wanted = "default";
-  // A default can name another alias, such as "lts/*", and that one the next. One that names itself has no end.
-  for (let steps = 0; steps < 5 && /^[\w*-][\w.*-]*(\/[\w*-][\w.*-]*)?$/.test(wanted); steps++) {
-    const next = wordIn(join(root, "alias", wanted));
-    if (!next) break;
-    wanted = next;
-  }
-  // "22" stands for each 22.x.y, and never for 2 or 220.
-  const start = `v${wanted.replace(/^v/, "")}`, version = versions.findLast((name) => name === start || name.startsWith(start + ".")) ?? versions.at(-1);
-  return version && join(root, "versions", "node", version, "bin");
+function installed(root: string): { name: string; bin: string }[] | undefined {
+  const folder = directory(root, join(root, "versions", "node"));
+  if (!folder || folder === root) return undefined;
+  try {
+    const dir = opendirSync(folder);
+    const candidates: { name: string; bin: string }[] = [];
+    try {
+      for (let count = 0; ; count++) {
+        const entry = dir.readSync();
+        if (!entry) break;
+        if (count >= MAX_VERSIONS) return undefined;
+        if (!VERSION.test(entry.name)) continue;
+        const bin = join(folder, entry.name, "bin");
+        const actual = directory(root, bin);
+        if (actual && actual !== root) candidates.push({ name: entry.name, bin });
+      }
+    } finally { dir.closeSync(); }
+    return candidates.sort((a, b) => inOrder(a.name, b.name));
+  } catch { return undefined; }
 }
 
-/** `path` with those of these folders that are there. They come last, so what was found before is still the one that is found. */
+/** Use the user's explicit default; only an absent/empty default or explicit node/stable means newest.
+ * A system, unavailable, invalid, or cyclic explicit selection grants no nvm PATH entry.
+ */
+function nvmFolder(root: string): string | undefined {
+  let wanted = "default";
+  const seen = new Set<string>();
+  for (let steps = 0; steps < MAX_ALIASES; steps++) {
+    if (wanted === "system") return undefined;
+    if (wanted === "node" || wanted === "stable" || PREFIX.test(wanted)) break;
+    if (!ALIAS.test(wanted) || seen.has(wanted)) return undefined;
+    seen.add(wanted);
+    const next = readAlias(root, wanted);
+    if (next.kind === "unsafe") return undefined;
+    if (next.kind === "absent" || !next.text) {
+      if (wanted !== "default") return undefined;
+      wanted = "node";
+      break;
+    }
+    wanted = next.text;
+  }
+  if (wanted !== "node" && wanted !== "stable" && !PREFIX.test(wanted)) return undefined;
+  const versions = installed(root);
+  if (!versions?.length) return undefined;
+  if (wanted === "node" || wanted === "stable") return versions.at(-1)?.bin;
+  const start = `v${wanted.replace(/^v/, "")}`;
+  return versions.findLast((version) => version.name === start || version.name.startsWith(start + "."))?.bin;
+}
+
+/** Preserve the native PATH order. Add existing absolute directories whose real target is inside home.
+ * Version-manager links inside home (including fnm's default) remain supported; outside locations
+ * require an explicit existing CLI install path rather than automatic discovery.
+ */
 export function withProgramFolders(path: string | undefined, home: string): string {
   const known = (path ?? "").split(delimiter).filter(Boolean);
-  const more = [...NVM.map((root) => nvmFolder(join(home, root))), ...FOLDERS.map((folder) => join(home, folder))]
-    .filter((folder): folder is string => folder !== undefined && !folder.includes(delimiter) && !known.includes(folder) && isFolder(folder));
+  if (!isAbsolute(home) || home.includes(delimiter)) return known.join(delimiter);
+  let realHome: string;
+  try { realHome = realpathSync(home); } catch { return known.join(delimiter); }
+  if (realHome === parse(realHome).root || realHome.includes(delimiter) || !directory(realHome, realHome)) return known.join(delimiter);
+  const seen = new Set(known);
+  const canonical = new Set(known.map((folder) => directory(realHome, folder)).filter((folder): folder is string => folder !== undefined));
+  const more: string[] = [];
+  // Use the first recognized nvm root; do not override an explicit default
+  // from it by silently picking a second installation.
+  const nvm = NVM.map((folder) => directory(realHome, join(realHome, folder))).find((folder) => folder && folder !== realHome);
+  for (const folder of [nvm && nvmFolder(nvm), ...FOLDERS.map((folder) => join(realHome, folder))]) {
+    if (!folder || seen.has(folder)) continue;
+    const actual = directory(realHome, folder);
+    if (!actual || actual === realHome || canonical.has(actual)) continue;
+    seen.add(folder); canonical.add(actual); more.push(folder);
+  }
   return [...known, ...more].join(delimiter);
 }
