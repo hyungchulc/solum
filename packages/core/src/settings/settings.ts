@@ -1,0 +1,289 @@
+import { CAPTION_LANGUAGES } from "../captions/captions.js";
+import type { OneDb } from "../db/oneDb.js";
+import { LANGUAGES } from "../languages.js";
+import { zoneOffset } from "../scheduler/cron.js";
+import { DEFAULT_EXCLUSION_RULES } from "../security/ingestFilter.js";
+import type { ExclusionRules, SettingsPatch, SettingsSection, SolumSettings } from "../types.js";
+import { isTakenShortcut, isValidShortcut, normalizeShortcut, shortcutsClash } from "../shortcuts/shortcuts.js";
+import { told } from "../texts.js";
+
+// The desktop app imports this file too, so nothing here may need Node at run time.
+
+export const DEFAULT_SOLUM_SETTINGS: SolumSettings = {
+  general: {
+    launchAtLogin: false, defaultLandingView: "Home", globalShortcut: "CommandOrControl+Shift+Space",
+    quickCaptureShortcut: "CommandOrControl+Shift+C", meetingShortcut: "CommandOrControl+Shift+M", captionsShortcut: "CommandOrControl+Shift+L",
+    answerShortcut: "CommandOrControl+Shift+A", answerPauseMs: 2500, language: "system", noticePopups: true, showTips: true,
+  },
+  appearance: {
+    theme: "system", accent: "blue", density: "comfortable", sidebarDefaultOpen: true, inspectorDefaultOpen: true, reducedMotion: "system", highContrast: false, textSize: "default",
+    captionSize: 28, captionColor: "white", captionBackdrop: 75, captionLines: 2, captionX: 50, captionY: 90, captionSpoken: "", captionTarget: "",
+  },
+  models: {
+    // Messages and notes leave this computer only once the user picks a model or turns Auto on.
+    routingMode: "manual", defaultProvider: "solum-local", openaiAuthMode: "codex-cli", reasoningEffort: "auto",
+    providerPriority: ["codex", "claude", "grok", "agy", "cursor-agent", "ollama"],
+    taskOverrides: { chat: "", coding: "", analysis: "", quick_lookup: "", local_private: "" },
+    monthlyBudgetUsd: 0, autoFallbackOnRateLimit: true, tokenLimits: {},
+  },
+  memory: {
+    activeSystem: "memory-forest", autoIndexCaptures: true, defaultSearchLimit: 20, timelineWindowDays: 30,
+    retrievalMode: "hybrid", keywordWeight: 60, vectorWeight: 40, hierarchyWeight: 20, rerank: true, embeddingModel: "",
+  },
+  connections: {
+    mcpServerEnabled: true, mcpHttpEnabled: true, repriseCaptureEnabled: false, captureIntervalSec: 10,
+    tailscaleBridgeEnabled: false,
+  },
+  scheduler: { enabled: true, timeZone: "", evalAlertPct: 0 },
+  privacy: {
+    gateStrictness: "standard", flagSuspiciousDirectives: true,
+    excludeApps: DEFAULT_EXCLUSION_RULES.excludeApps,
+    excludeNotificationApps: DEFAULT_EXCLUSION_RULES.excludeNotifications.apps,
+    excludeNotificationKeywords: DEFAULT_EXCLUSION_RULES.excludeNotifications.keywords,
+    skipSecureFields: true, scrubCaptures: true, keepSentText: false, sentRetentionDays: 30,
+  },
+  usage: { showCompactIndicator: true, showEstimatedBadges: true, quotaWarningThresholdPct: 80, resetDayOfMonth: 1 },
+  advanced: { dataRetentionDays: 0, soundRetentionDays: 0, trashRetentionDays: 0, backupDir: "", backupsKept: 7 },
+};
+
+export const SETTINGS_SECTIONS = Object.keys(DEFAULT_SOLUM_SETTINGS) as SettingsSection[];
+
+/**
+ * Settings that nothing obeys yet. Saving one is refused, so that no switch looks as if it worked.
+ * The change that makes a setting work takes it off this list.
+ */
+export const STAGED_SETTINGS: ReadonlySet<string> = new Set([
+  "general.launchAtLogin",
+  "models.openaiAuthMode",
+]);
+
+/** Outside agents may change how Solum looks. Everything else can affect privacy, trust or cost. */
+export const isAgentWritable = (path: string) => path.startsWith("appearance.");
+
+const CHOICES: Record<string, readonly string[]> = {
+  "general.defaultLandingView": ["Home", "One DB", "Memory", "Scheduler", "Connections", "Security"],
+  "general.language": ["system", ...LANGUAGES],
+  "appearance.theme": ["light", "dark", "system"],
+  "appearance.accent": ["blue", "purple", "pink", "orange", "green", "graphite"],
+  "appearance.density": ["compact", "comfortable", "spacious"],
+  "appearance.reducedMotion": ["system", "on", "off"],
+  "appearance.textSize": ["default", "large", "larger"],
+  "appearance.captionColor": ["white", "yellow", "black"],
+  "appearance.captionSpoken": ["", ...CAPTION_LANGUAGES],
+  "appearance.captionTarget": ["", ...CAPTION_LANGUAGES],
+  "models.routingMode": ["auto", "manual"],
+  "memory.retrievalMode": ["hybrid", "keyword", "vector", "hierarchy"],
+  "models.openaiAuthMode": ["codex-cli", "chatgpt-oauth"],
+  "models.reasoningEffort": ["auto", "low", "medium", "high"],
+  "privacy.gateStrictness": ["strict", "standard"],
+};
+
+/** Whether the value is one from a fixed list, so that it says nothing but which one the user picked. */
+export const isChoice = (path: string, value: unknown) => typeof value === "string" && !!CHOICES[path]?.includes(value);
+
+/** What each shortcut of the app is for. No two of them can be the same keys. */
+const SHORTCUTS = {
+  "general.globalShortcut": { name: "globalShortcut", taken: "This is the shortcut of the timeline. Choose another one." },
+  "general.quickCaptureShortcut": { name: "quickCaptureShortcut", taken: "This is the shortcut of quick capture. Choose another one." },
+  "general.meetingShortcut": { name: "meetingShortcut", taken: "This is the shortcut of recording a meeting. Choose another one." },
+  "general.captionsShortcut": { name: "captionsShortcut", taken: "This is the shortcut of the captions. Choose another one." },
+  "general.answerShortcut": { name: "answerShortcut", taken: "This is the shortcut of the answers in a meeting. Choose another one." },
+} as const;
+
+/** Inclusive. All are whole numbers except the budget. */
+export const SETTING_RANGES: Record<string, readonly [min: number, max: number]> = {
+  "models.monthlyBudgetUsd": [0, 1_000_000],
+  "general.answerPauseMs": [500, 15_000],
+  "appearance.captionSize": [12, 96],
+  "appearance.captionBackdrop": [0, 100],
+  "appearance.captionLines": [1, 6],
+  "appearance.captionX": [0, 100],
+  "appearance.captionY": [0, 100],
+  /** Of each model. 0 takes the limit away. */
+  "models.tokenLimits": [0, 1_000_000_000_000],
+  "memory.defaultSearchLimit": [1, 1000],
+  "memory.keywordWeight": [0, 100],
+  "memory.vectorWeight": [0, 100],
+  "memory.hierarchyWeight": [0, 100],
+  "memory.timelineWindowDays": [1, 3650],
+  "connections.captureIntervalSec": [1, 86_400],
+  "usage.quotaWarningThresholdPct": [1, 100],
+  "usage.resetDayOfMonth": [1, 31],
+  "scheduler.evalAlertPct": [0, 100],
+  "advanced.dataRetentionDays": [0, 36_500],
+  "privacy.sentRetentionDays": [0, 36_500],
+  "advanced.soundRetentionDays": [0, 36_500],
+  "advanced.trashRetentionDays": [0, 36_500],
+  "advanced.backupsKept": [1, 1000],
+};
+
+function entries(value: unknown, path: string): [string, unknown][] {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) throw new TypeError(`${path} must be an object.`);
+  return Object.entries(value);
+}
+
+/** Returns the value to store, or throws. The default shows which kind of value belongs there. */
+function parse(path: string, value: unknown, fallback: unknown): unknown {
+  if (Array.isArray(fallback)) {
+    if (!Array.isArray(value) || value.some((item) => typeof item !== "string")) throw new TypeError(`${path} must be a list of strings.`);
+    return [...new Set(value.map((item: string) => item.trim()).filter(Boolean))];
+  }
+  // Any model can have one, also one that is not installed now.
+  if (path === "models.tokenLimits") {
+    const [min, max] = SETTING_RANGES[path]!;
+    return Object.fromEntries(entries(value, path).map(([model, tokens]) => {
+      if (!model.trim() || model.length > 200) throw new TypeError(`${path} must name models.`);
+      if (!Number.isInteger(tokens) || (tokens as number) < min || (tokens as number) > max) throw new TypeError(`${path} must hold whole numbers from ${min} to ${max}.`);
+      return [model, tokens];
+    }));
+  }
+  if (typeof fallback === "object") {
+    return Object.fromEntries(entries(value, path).map(([key, item]) => {
+      if (!Object.hasOwn(fallback!, key)) throw new TypeError(`Unknown setting: ${path}.${key}.`);
+      return [key, parse(`${path}.${key}`, item, (fallback as Record<string, unknown>)[key])];
+    }));
+  }
+  if (typeof value !== typeof fallback) throw new TypeError(`${path} must be a ${typeof fallback}.`);
+  if (typeof value === "string") {
+    const allowed = CHOICES[path];
+    if (allowed && !allowed.includes(value)) throw new TypeError(`${path} must be one of: ${allowed.join(", ")}.`);
+    if (path === "memory.activeSystem" && !/^(memory-forest|llm-wiki|custom:[a-z0-9-]+)$/.test(value)) {
+      throw new TypeError(`${path} must be memory-forest, llm-wiki or custom: and the id of a memory plugin.`);
+    }
+    if (path === "scheduler.timeZone" && value.trim()) {
+      try {
+        zoneOffset(value.trim());
+      } catch {
+        throw told(TypeError, "{setting} must be a time zone such as Asia/Seoul, or empty for this computer's.", { setting: path });
+      }
+    }
+    // An empty text is only an answer where the default is empty too.
+    if (fallback && !value.trim()) throw told(TypeError, "{setting} must not be empty.", { setting: path });
+    if (Object.hasOwn(SHORTCUTS, path)) {
+      if (!isValidShortcut(value)) throw told(TypeError, "{setting} must be a shortcut with Command, Control or Alt, such as CommandOrControl+Shift+C.", { setting: path });
+      if (isTakenShortcut(value)) throw told(TypeError, "Solum or your other apps already use this shortcut. Choose another one.");
+      return normalizeShortcut(value)!;
+    }
+    return value.trim();
+  }
+  if (typeof value === "number") {
+    const [min, max] = SETTING_RANGES[path]!;
+    const whole = path !== "models.monthlyBudgetUsd";
+    if (!(value >= min && value <= max) || (whole && !Number.isInteger(value))) {
+      throw whole ? told(TypeError, "{setting} must be a whole number from {min} to {max}.", { setting: path, min, max })
+        : new TypeError(`${path} must be a number from ${min} to ${max}.`);
+    }
+  }
+  return value;
+}
+
+/** Checks every value and refuses unknown names, so a credential can never be stored as a setting. */
+export function validateSettingsPatch(raw: unknown): SettingsPatch {
+  return Object.fromEntries(entries(raw, "Settings").map(([section, fields]) => {
+    if (!Object.hasOwn(DEFAULT_SOLUM_SETTINGS, section)) throw new TypeError(`Unknown setting: ${section}.`);
+    return [section, parse(section, fields, DEFAULT_SOLUM_SETTINGS[section as SettingsSection])];
+  }));
+}
+
+/** Lists are replaced, everything else is merged. */
+export function mergeSettings(current: SolumSettings, patch: SettingsPatch): SolumSettings {
+  const valid = validateSettingsPatch(patch);
+  const next = structuredClone(current);
+  for (const section of SETTINGS_SECTIONS) Object.assign(next[section], valid[section]);
+  for (const { name } of Object.values(SHORTCUTS)) {
+    if (!valid.general?.[name]) continue;
+    const other = Object.values(SHORTCUTS).find((item) => item.name !== name && shortcutsClash(next.general[name], next.general[item.name]));
+    if (other) throw told(TypeError, other.taken);
+  }
+  next.models.taskOverrides = { ...current.models.taskOverrides, ...valid.models?.taskOverrides };
+  next.models.tokenLimits = Object.fromEntries(
+    Object.entries({ ...current.models.tokenLimits, ...valid.models?.tokenLimits as Record<string, number> | undefined }).filter(([, tokens]) => tokens > 0),
+  );
+  return next;
+}
+
+export function settingsToExclusionRules({ privacy }: SolumSettings): ExclusionRules {
+  return {
+    excludeApps: privacy.excludeApps,
+    excludeNotifications: { apps: privacy.excludeNotificationApps, keywords: privacy.excludeNotificationKeywords },
+  };
+}
+
+/** The names in a patch, such as "appearance.theme". */
+export const settingPaths = (patch: SettingsPatch) =>
+  Object.entries(patch).flatMap(([section, fields]) => Object.keys(fields).map((field) => `${section}.${field}`));
+
+/**
+ * Reads the database every time, so a change applies at once, also in other processes on the workspace.
+ * Only changed settings are stored, each in a row of its own, so better defaults still reach everyone else.
+ */
+export function getSettings(db: OneDb): SolumSettings {
+  const settings = structuredClone(DEFAULT_SOLUM_SETTINGS) as unknown as Record<string, Record<string, unknown>>;
+  for (const row of db.sqlite.prepare("SELECT key, value FROM settings").all()) {
+    const [section, field] = (row.key as string).split(".") as [string, string];
+    // The table also holds Solum's own notes, which are not settings.
+    if (!Object.hasOwn(settings, section) || !Object.hasOwn(settings[section]!, field)) continue;
+    try {
+      let stored: unknown = JSON.parse(row.value as string);
+      // Versions before the three-way choice stored Reduce motion as true or false. false followed the system setting.
+      if (row.key === "appearance.reducedMotion" && typeof stored === "boolean") stored = stored ? "on" : "system";
+      const value = parse(row.key as string, stored, settings[section]![field]);
+      settings[section]![field] = field === "taskOverrides" ? { ...settings[section]![field] as object, ...value as object } : value;
+    } catch {
+      // Another version of Solum may have stored a value this one does not know. The default stays.
+    }
+  }
+  return settings as unknown as SolumSettings;
+}
+
+function store(db: OneDb, patch: SettingsPatch) {
+  const next = mergeSettings(getSettings(db), patch) as unknown as Record<string, Record<string, unknown>>;
+  for (const path of settingPaths(patch)) {
+    const [section, field] = path.split(".") as [string, string];
+    db.setSetting(path, next[section]![field]);
+  }
+}
+
+/** Applies every change or, when one of them is refused, none. */
+export function updateSettings(db: OneDb, raw: unknown): SolumSettings {
+  const patch = validateSettingsPatch(raw);
+  const staged = settingPaths(patch).find((path) => STAGED_SETTINGS.has(path));
+  if (staged) throw new TypeError(`${staged} cannot be changed yet, because nothing in this version uses it.`);
+  db.transaction(() => store(db, patch));
+  return getSettings(db);
+}
+
+/** Puts one section, or everything, back to the defaults. */
+export function resetSettings(db: OneDb, section?: SettingsSection): SolumSettings {
+  const sections = section ? [section] : SETTINGS_SECTIONS;
+  const remove = db.sqlite.prepare("DELETE FROM settings WHERE key = ?");
+  db.transaction(() => {
+    for (const path of sections.flatMap((name) => settingPaths({ [name]: DEFAULT_SOLUM_SETTINGS[name] }))) remove.run(path);
+  });
+  return getSettings(db);
+}
+
+/** Moves the choices that versions before the settings schema stored under names of their own. */
+export function moveOldSettings(db: OneDb): void {
+  const old: Record<string, (value: never) => SettingsPatch> = {
+    "security.exclusionRules": (rules: ExclusionRules) => ({ privacy: {
+      excludeApps: rules.excludeApps,
+      excludeNotificationApps: rules.excludeNotifications.apps,
+      excludeNotificationKeywords: rules.excludeNotifications.keywords,
+    } }),
+    "memory.active": (activeSystem: SolumSettings["memory"]["activeSystem"]) => ({ memory: { activeSystem } }),
+    "reprise.enabled": (repriseCaptureEnabled: boolean) => ({ connections: { repriseCaptureEnabled } }),
+  };
+  db.transaction(() => {
+    for (const [key, convert] of Object.entries(old)) {
+      const value = db.getSetting(key);
+      if (value === null) continue;
+      try {
+        store(db, convert(value as never));
+      } catch (error) {
+        console.error(`Kept the default, because the old setting ${key} is damaged: ${(error as Error).message}`);
+      }
+      db.sqlite.prepare("DELETE FROM settings WHERE key = ?").run(key);
+    }
+  });
+}

@@ -1,4 +1,7 @@
+#[cfg(desktop)]
+mod native_shortcuts;
 use serde::Serialize;
+use tauri_plugin_notification::NotificationExt;
 
 const DAEMON_URL: &str = "http://127.0.0.1:47821";
 
@@ -37,12 +40,69 @@ fn default_workspace_dir() -> String {
         .into_owned()
 }
 
+// Generic OS text is fixed in the native boundary. Webview callers cannot pass a notice body,
+// path, author, usage amount, or summary, even accidentally.
+fn generic_notice_body(locale: &str) -> &'static str {
+    match locale {
+        "ko" => "새 알림이 있습니다. Solum에서 확인하세요.",
+        "ja" => "新しいお知らせがあります。Solum で確認してください。",
+        _ => "New notices are available. Open Solum to review them.",
+    }
+}
+
+#[tauri::command]
+fn show_generic_notice(app: tauri::AppHandle, locale: String) -> Result<(), String> {
+    app.notification()
+        .builder()
+        .title("Solum")
+        .body(generic_notice_body(&locale))
+        .show()
+        .map_err(|_| "System notification could not be shown".to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::generic_notice_body;
+    #[test]
+    fn generic_notice_body_is_fixed_and_localized() {
+        assert_eq!(
+            generic_notice_body("ko"),
+            "새 알림이 있습니다. Solum에서 확인하세요."
+        );
+        assert_eq!(
+            generic_notice_body("ja"),
+            "新しいお知らせがあります。Solum で確認してください。"
+        );
+        assert_eq!(
+            generic_notice_body("en"),
+            "New notices are available. Open Solum to review them."
+        );
+        assert_eq!(
+            generic_notice_body("secret-page-name"),
+            generic_notice_body("en")
+        );
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let builder = tauri::Builder::default().plugin(tauri_plugin_notification::init());
+    #[cfg(desktop)]
+    let builder = builder
+        .manage(native_shortcuts::NativeShortcuts::default())
+        .setup(|app| native_shortcuts::setup(app))
+        .on_window_event(native_shortcuts::on_window_event);
+    builder
         .invoke_handler(tauri::generate_handler![
             get_runtime_info,
-            default_workspace_dir
+            default_workspace_dir,
+            show_generic_notice,
+            #[cfg(desktop)]
+            native_shortcuts::set_quick_capture_shortcut,
+            #[cfg(desktop)]
+            native_shortcuts::open_quick_capture,
+            #[cfg(desktop)]
+            native_shortcuts::hide_quick_capture
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

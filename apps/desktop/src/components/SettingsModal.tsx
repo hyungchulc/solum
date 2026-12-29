@@ -1,0 +1,360 @@
+import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { ArrowDown, ArrowUp, BarChart3, CalendarClock, CircleHelp, Cpu, Palette, Plug, ShieldCheck, SlidersHorizontal, Trees, Wrench, X } from 'lucide-react'
+import { type Bootstrap, type SettingsPatch, type SettingsSection, type SignInCheck, type SolumSettings, type TaskCategory } from '../api'
+import { useApi } from '../workspace'
+import { SETTING_RANGES, SETTINGS_SECTIONS, STAGED_SETTINGS, mergeSettings } from '../../../../packages/core/src/settings/settings'
+import { accentColors, initializeTheme } from '../theme'
+import { initializeI18n, LOCALES, SUPPORTED_LOCALES, useI18n, type MessageKey } from '../i18n'
+import { said } from '../i18n/said'
+import { NOTE_TEXTS } from '../../../../packages/core/src/texts'
+import { BackupPanel } from './BackupPanel'
+import type { HelpPlace } from '../help'
+import { ShortcutRecorder } from './ShortcutRecorder'
+import { isNativeQuickCapture, type NativeCaptureStatus } from '../nativeQuickCapture'
+import { StoragePanel } from './StoragePanel'
+import { DoctorPanel } from './DoctorPanel'
+import { isNativeNoticeAvailable, nativeNotices } from '../nativeNotices'
+import { SegmentedControl, StatusPill, errorMessage, memoryNames } from './ui'
+
+export const settingsTabs = [
+  { id: 'general', title: 'General', description: 'Make Solum feel at home.', icon: SlidersHorizontal },
+  { id: 'appearance', title: 'Appearance', description: 'A workspace that feels right for you.', icon: Palette },
+  { id: 'models', title: 'Models', description: 'Choose how your models work together.', icon: Cpu },
+  { id: 'memory', title: 'Memory', description: 'Keep your knowledge organized.', icon: Trees },
+  { id: 'connections', title: 'Connections', description: 'Manage the services around your workspace.', icon: Plug },
+  { id: 'scheduler', title: 'Scheduler', description: 'Keep your routines running on time.', icon: CalendarClock },
+  { id: 'privacy', title: 'Privacy & Security', description: 'Control what enters your workspace.', icon: ShieldCheck },
+  { id: 'usage', title: 'Usage', description: 'Stay aware of your model usage.', icon: BarChart3 },
+  { id: 'advanced', title: 'Advanced', description: 'Fine-tune your local workspace.', icon: Wrench },
+] as const
+
+export function settingsTabFromUrl(search = window.location.search): SettingsSection | undefined {
+  const value = new URLSearchParams(search).get('settings')
+  return SETTINGS_SECTIONS.includes(value as SettingsSection) ? value as SettingsSection : undefined
+}
+export function syncSettingsPresentation(settings: SolumSettings) {
+  initializeTheme().syncFromSettings(settings.appearance)
+  initializeI18n().syncFromSettings(settings.general)
+}
+
+function Group({ title, children, hint }: { title: string; children: ReactNode; hint?: string }) {
+  return <section className="settings-group"><h3>{title}</h3><div className="settings-group-body">{children}</div>{hint && <p className="settings-hint">{hint}</p>}</section>
+}
+function Row({ label, children, hint, id }: { label: string; children: ReactNode; hint?: string; id?: string }) {
+  return <div className="settings-row"><div className="settings-label"><label htmlFor={id}>{label}</label>{hint && <p>{hint}</p>}</div><div className="settings-control">{children}</div></div>
+}
+function ValueInput({ value, label, id, onChange, min, max, disabled }: { value: string | number; label: string; id: string; onChange: (value: string | number) => Promise<boolean>; min?: number; max?: number; disabled?: boolean }) {
+  const [draft, setDraft] = useState(String(value))
+  useEffect(() => setDraft(String(value)), [value])
+  return <input id={id} aria-label={label} type={typeof value === 'number' ? 'number' : 'text'} value={draft} disabled={disabled} min={min} max={max} step={id.endsWith('monthlyBudgetUsd') ? '0.01' : 1}
+    onChange={event => setDraft(event.target.value)} onBlur={event => {
+      if (!event.currentTarget.checkValidity() || (typeof value === 'number' && !draft.trim())) { setDraft(String(value)); return }
+      const next = typeof value === 'number' ? Number(draft) : draft
+      if (next !== value) void onChange(next).then(saved => { if (!saved) setDraft(String(value)) })
+    }} onKeyDown={event => { if (event.key === 'Enter') event.currentTarget.blur() }}/>
+}
+function PillList({ label, items, onChange }: { label: string; items: string[]; onChange: (items: string[]) => void }) {
+  const { t } = useI18n()
+  const [entry, setEntry] = useState('')
+  const add = () => { const value = entry.trim(); if (value && !items.includes(value)) onChange([...items, value]); setEntry('') }
+  return <div className="settings-list"><h4>{label}</h4><ul className="pill-list" aria-label={label}>
+    {items.map(item => <li key={item}><span>{item}</span><button type="button" className="icon" aria-label={t('Remove {item}', { item })} onClick={() => onChange(items.filter(value => value !== item))}><X/></button></li>)}
+  </ul>{!items.length && <p className="muted">{t('No entries')}</p>}
+    <div className="settings-list-add"><input aria-label={`${label}: ${t('New entry')}`} maxLength={256} value={entry} onChange={event => setEntry(event.target.value)}
+      onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); add() } }}/><button type="button" className="btn" disabled={!entry.trim()} onClick={add}>{t('Add')}</button></div>
+  </div>
+}
+
+/** Asks the command itself, and only when the user wants to know. */
+function SignIn({ model }: { model: string }) {
+  const api = useApi()
+  const { t, locale } = useI18n()
+  const [busy, setBusy] = useState(false)
+  const [result, setResult] = useState<SignInCheck>()
+  const [error, setError] = useState('')
+  return <>
+    {result && <StatusPill tone={result.signedIn ? 'success' : 'warning'}>{t(result.signedIn ? 'Signed in' : result.signedIn === false ? 'Not signed in' : 'Unknown')}</StatusPill>}
+    {(error || (result && !result.signedIn)) && <span className="muted">{error || (result && said(result.note, NOTE_TEXTS, locale))}</span>}
+    <button type="button" className="btn" disabled={busy} onClick={async () => {
+      setBusy(true); setError('')
+      try { setResult(await api.signIn(model)) } catch (failure) { setError(errorMessage(failure)) } finally { setBusy(false) }
+    }}>{t(busy ? 'Checking…' : 'Check sign-in')}</button>
+  </>
+}
+function NativeNoticeSetting() {
+  const {t}=useI18n()
+  const [enabled,setEnabled]=useState(()=>nativeNotices.enabled())
+  const [busy,setBusy]=useState(false)
+  const [error,setError]=useState<MessageKey>()
+  if(!isNativeNoticeAvailable()) return null
+  const label=t('System notifications on this device')
+  return <Row label={label} id="native-notices" hint={t('Off by default. Only a generic message is shown, while Solum is open. Your operating system may block delivery.')}>
+    <button id="native-notices" type="button" role="switch" className="mac-switch" aria-label={label} aria-checked={enabled} disabled={busy} onClick={async()=>{
+      setBusy(true);setError(undefined)
+      const result=await nativeNotices.setEnabled(!enabled)
+      setEnabled(nativeNotices.enabled())
+      if(result==='denied') setError('Notification permission was not granted. Check system settings.')
+      if(result==='unavailable') setError('System notifications could not be enabled or saved. They are off for this session.')
+      setBusy(false)
+    }}><span/></button>
+    {error&&<span role="alert" className="muted">{t(error)}</span>}
+  </Row>
+}
+type Option = { value: string; label: string }
+
+export function SettingsModal({ data, nativeCaptureStatus='inactive', nativeCaptureEnabled=false, nativeCapturePreferenceFailed=false, onNativeCaptureEnabled, initialTab = 'general', close, onSettings, onData = async () => {}, openSent, help = () => {} }: {
+  data: Bootstrap; initialTab?: SettingsSection; nativeCaptureStatus?: NativeCaptureStatus; nativeCaptureEnabled?:boolean; nativeCapturePreferenceFailed?:boolean; onNativeCaptureEnabled?:(value:boolean)=>void; close: () => void; onSettings: (settings: SolumSettings) => void
+  /** Shows the log of what was sent. */
+  openSent?: () => void
+  /** Records were removed. */
+  onData?: () => Promise<void>
+  help?: (place: HelpPlace) => void
+}) {
+  const api = useApi()
+  const { t, locale } = useI18n()
+  const [tab, setTab] = useState<SettingsSection>(initialTab)
+  const [settings, setSettings] = useState(data.settings)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [reset, setReset] = useState<SettingsSection | 'all'>()
+  const lock = useRef(false)
+  const dialog = useRef<HTMLDialogElement>(null)
+  const current = settingsTabs.find(item => item.id === tab)!
+  useEffect(() => {
+    const element = dialog.current!, previous = document.activeElement as HTMLElement | null
+    element.showModal()
+    element.querySelector<HTMLButtonElement>('[role="tab"][aria-selected="true"]')?.focus()
+    return () => { element.close(); previous?.focus() }
+  }, [])
+  useEffect(() => { setSettings(data.settings) }, [data.settings])
+
+  async function save(patch: SettingsPatch) {
+    if (lock.current) return false
+    lock.current = true; setBusy(true); setError('')
+    const previous = settings
+    try {
+      // Throws for a value that solumd would refuse too, such as an unknown time zone.
+      const optimistic = mergeSettings(previous, patch)
+      setSettings(optimistic); syncSettingsPresentation(optimistic)
+      const result = await api.updateSettings(patch)
+      setSettings(result.settings); syncSettingsPresentation(result.settings); onSettings(result.settings)
+      return true
+    } catch (failure) {
+      setSettings(previous); syncSettingsPresentation(previous); setError(errorMessage(failure))
+      return false
+    } finally { lock.current = false; setBusy(false) }
+  }
+  function change<K extends SettingsSection, F extends keyof SolumSettings[K]>(section: K, key: F, value: SolumSettings[K][F]) {
+    return save({ [section]: { [key]: value } } as SettingsPatch)
+  }
+  async function confirmReset() {
+    if (!reset || lock.current) return
+    lock.current = true; setBusy(true); setError('')
+    try {
+      const result = await api.resetSettings(reset === 'all' ? undefined : reset)
+      setSettings(result.settings); syncSettingsPresentation(result.settings); onSettings(result.settings); setReset(undefined)
+    } catch (failure) { setError(errorMessage(failure)) }
+    finally { lock.current = false; setBusy(false) }
+  }
+  const options = (values: readonly [string, MessageKey][]): Option[] => values.map(([value, label]) => ({ value, label: t(label) }))
+  function field<K extends SettingsSection, F extends keyof SolumSettings[K]>(section: K, key: F, label: MessageKey, choices?: Option[], hint?: MessageKey) {
+    const value = settings[section][key], id = `settings-${section}-${String(key)}`
+    const update = (next: unknown) => change(section, key, next as SolumSettings[K][F])
+    const path = `${section}.${String(key)}`, range = SETTING_RANGES[path]
+    // solumd refuses these, because nothing obeys them yet.
+    const staged = STAGED_SETTINGS.has(path)
+    return <Row key={id} label={t(label)} id={id} hint={staged ? t('Not available yet.') : hint && t(hint)}>
+      {typeof value === 'boolean' ? <button id={id} disabled={staged} type="button" role="switch" className="mac-switch" aria-label={t(label)} aria-checked={value} onClick={() => update(!value)}><span/></button>
+        : choices ? <select id={id} disabled={staged} aria-label={t(label)} value={String(value)} onChange={event => update(event.target.value)}>{choices.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}</select>
+          : <ValueInput id={id} disabled={staged} label={t(label)} value={value as string | number} min={range?.[0]} max={range?.[1]} onChange={update}/>}
+    </Row>
+  }
+  // What Solum can ask now, and what is already chosen. Auto is the routing mode and not a model of its own.
+  const providerOptions = [...new Set([...data.models.filter(model => model.available && model.id !== 'auto').map(model => model.id), settings.models.defaultProvider, ...Object.values(settings.models.taskOverrides).filter(Boolean)])]
+    .map(id => ({ value: id, label: data.models.find(model => model.id === id)?.name ?? id }))
+  // Models on this computer cost nothing. One that has a limit is shown wherever it is, so that it can be taken away.
+  const limited = [...new Set([...data.models.filter(model => model.available && model.kind === 'cli').map(model => model.id), ...Object.keys(settings.models.tokenLimits)])]
+    .map(id => ({ value: id, label: data.models.find(model => model.id === id)?.name ?? id }))
+  const overrides: [TaskCategory, MessageKey][] = [['chat', 'Chat'], ['coding', 'Coding'], ['analysis', 'Analysis'], ['quick_lookup', 'Quick Lookup'], ['local_private', 'Local & Private']]
+  const pane = () => {
+    switch (tab) {
+      case 'general': return <>
+        <Group title={t('Preferences')}>
+          {field('general', 'language', 'Language', [{ value: 'system', label: t('System language') }, ...SUPPORTED_LOCALES.map(code => ({ value: code, label: LOCALES[code].name }))], 'Uses the first supported system language; otherwise English.')}
+          {field('general', 'defaultLandingView', 'Default landing view', options(['Home', 'One DB', 'Memory', 'Scheduler', 'Connections', 'Security'].map(value => [value, value as MessageKey])), 'Saved for the next workspace launch.')}
+          {field('general', 'noticePopups', 'Show new notices as they come', undefined, 'The bell at the top counts them either way.')}
+          <NativeNoticeSetting/>
+          {field('general', 'showTips', 'Show tips on Home')}
+        </Group>
+        <Group title={t('Startup')} >
+          {field('general', 'launchAtLogin', 'Launch at login')}
+        </Group>
+        <Group title={t('Shortcuts')}>
+          <Row label={t('Timeline shortcut')} id="settings-general-globalShortcut" hint={t('Opens and closes the timeline of what was captured, while Solum is in front.')}>
+            <ShortcutRecorder id="settings-general-globalShortcut" label={t('Timeline shortcut')} value={settings.general.globalShortcut} disabled={busy}
+              onSave={shortcut => change('general', 'globalShortcut', shortcut)}/>
+          </Row>
+          <Row label={t('Quick capture shortcut')} id="settings-general-quickCaptureShortcut" hint={t(nativeCaptureStatus==='active'?'Opens quick capture from any app.':nativeCaptureStatus==='checking'?'Checking whether the global shortcut is available…':'Opens a small window for a note or a task, while Solum is in front.')}>
+            <ShortcutRecorder id="settings-general-quickCaptureShortcut" label={t('Quick capture shortcut')} value={settings.general.quickCaptureShortcut} disabled={busy}
+              onSave={shortcut => change('general', 'quickCaptureShortcut', shortcut)}/>
+          </Row>
+          {isNativeQuickCapture()&&onNativeCaptureEnabled&&<Row label={t('Global quick capture on this device')} id="native-quick-capture" hint={t('Off by default. Enabling this shortcut can override shortcuts in other apps, including Command+Shift+C in Finder.')}>
+            <button id="native-quick-capture" type="button" role="switch" className="mac-switch" aria-label={t('Global quick capture on this device')} aria-checked={nativeCaptureEnabled} disabled={nativeCaptureStatus==='checking'} onClick={()=>onNativeCaptureEnabled(!nativeCaptureEnabled)}><span/></button>
+            {nativeCapturePreferenceFailed&&<span role="alert" className="muted">{t('The device preference could not be saved. Global quick capture is off for this session.')}</span>}
+            {nativeCaptureStatus==='release_failed'&&<span role="alert" className="muted">{t('The previous shortcut could not be released. Quit Solum to release it.')}</span>}
+            {nativeCaptureStatus==='fallback'&&nativeCaptureEnabled&&<span role="status" className="muted">{t('The global shortcut is unavailable. The shortcut still works in Solum.')}</span>}
+          </Row>}
+          <Row label={t('Meeting shortcut')} id="settings-general-meetingShortcut" hint={t('Starts and ends the recording of a meeting, while Solum is in front.')}>
+            <ShortcutRecorder id="settings-general-meetingShortcut" label={t('Meeting shortcut')} value={settings.general.meetingShortcut} disabled={busy}
+              onSave={shortcut => change('general', 'meetingShortcut', shortcut)}/>
+          </Row>
+          <Row label={t('Captions shortcut')} id="settings-general-captionsShortcut" hint={t('Shows and hides the live captions, while Solum is in front.')}>
+            <ShortcutRecorder id="settings-general-captionsShortcut" label={t('Captions shortcut')} value={settings.general.captionsShortcut} disabled={busy}
+              onSave={shortcut => change('general', 'captionsShortcut', shortcut)}/>
+          </Row>
+          <Row label={t('Answer shortcut')} id="settings-general-answerShortcut" hint={t('Opens the live captions and looks for an answer to what was said last, while Solum is in front.')}>
+            <ShortcutRecorder id="settings-general-answerShortcut" label={t('Answer shortcut')} value={settings.general.answerShortcut} disabled={busy}
+              onSave={shortcut => change('general', 'answerShortcut', shortcut)}/>
+          </Row>
+        </Group>
+      </>
+      case 'appearance': return <>
+        <Group title={t('Display')}>
+          <Row label={t('Theme')}><SegmentedControl label={t('Theme')} value={settings.appearance.theme} options={options([['system','System'],['light','Light'],['dark','Dark']])} onChange={value => change('appearance','theme', value as SolumSettings['appearance']['theme'])}/></Row>
+          <Row label={t('Accent color')}><div className="accent-picker" role="group" aria-label={t('Accent color')}>
+            {accentColors.map(accent => <button type="button" key={accent} className="accent-swatch" data-accent={accent} title={t((accent[0].toUpperCase()+accent.slice(1)) as MessageKey)} aria-label={t((accent[0].toUpperCase()+accent.slice(1)) as MessageKey)} aria-pressed={settings.appearance.accent === accent} onClick={() => change('appearance','accent',accent)}/>)}</div></Row>
+          {field('appearance','density','Interface density',options([['compact','Compact'],['comfortable','Comfortable'],['spacious','Spacious']]))}
+          {field('appearance','textSize','Text size',options([['default','Default'],['large','Large'],['larger','Extra large']]))}
+        </Group>
+        <Group title={t('Layout')} hint={t('Saved for the next workspace launch.')}>
+          {field('appearance','sidebarDefaultOpen','Open sidebar by default')}{field('appearance','inspectorDefaultOpen','Open inspector by default')}
+        </Group>
+        <Group title={t('Preferences')}>
+          <Row label={t('Reduce motion')} hint={t('System follows the Reduce Motion setting of this computer. On always leaves animations out, and Off keeps them.')}>
+            <SegmentedControl label={t('Reduce motion')} value={settings.appearance.reducedMotion} options={options([['system','System'],['on','On'],['off','Off']])} onChange={value => change('appearance','reducedMotion', value as SolumSettings['appearance']['reducedMotion'])}/>
+          </Row>
+          {field('appearance','highContrast','Increase contrast')}
+        </Group>
+      </>
+      case 'models': return <>
+        <div className="settings-notice"><Cpu/><div><h3>{t('CLI-First Execution Policy')}</h3><p>{t('Models use their official installed CLI and its existing login. Solum never reads CLI tokens or uses them to call provider APIs. Only OpenAI / GPT offers the ChatGPT login preference.')}</p></div></div>
+        <Group title={t('Execution')} hint={t('Auto asks the models in your list and says why. Manual always asks the default model. You can still pick another in the chat.')}>
+          <Row label={t('Routing mode')}><SegmentedControl label={t('Routing mode')} value={settings.models.routingMode} options={options([['auto','Auto'],['manual','Manual']])} onChange={value => change('models','routingMode',value as 'auto' | 'manual')}/></Row>
+          {field('models','openaiAuthMode','OpenAI / GPT auth mode',options([['codex-cli','Codex CLI (Default)'],['chatgpt-oauth','ChatGPT Login']]))}
+        </Group>
+        <Group title={t('Detected CLI providers')} hint={t('Installed does not mean signed in. Each CLI manages its own authentication.')}>
+          {data.models.filter(model => model.kind === 'cli').map(model => <Row key={model.id} label={model.name} hint={model.available ? undefined : said(model.note, NOTE_TEXTS, locale)}>{model.available ? <SignIn model={model.id}/> : <StatusPill>{t('Unavailable')}</StatusPill>}</Row>)}
+        </Group>
+        <Group title={t('Models and budget')}>
+          {field('models','defaultProvider','Default provider',providerOptions)}
+          {field('models','reasoningEffort','Reasoning effort',options([['auto','Set by the provider'],['low','Low'],['medium','Medium'],['high','High']]))}
+          {field('models','monthlyBudgetUsd','Monthly budget (USD)',undefined,'0 means no budget cap. Only the cost that a provider reports counts.')}
+          {field('models','autoFallbackOnRateLimit','Auto-fallback on rate limit')}
+          <div className="settings-list"><h4>{t('Provider priority')}</h4><p className="muted">{t('Highest priority first.')}</p><ol className="provider-priority">
+            {settings.models.providerPriority.map((provider, index, order) => <li key={provider}><span>{index+1}. {providerOptions.find(option=>option.value===provider)?.label ?? data.models.find(model=>model.id===provider)?.name ?? provider}</span>{([-1, 1] as const).map(direction => <button key={direction} type="button" className="icon" disabled={index+direction < 0 || index+direction >= order.length} aria-label={t(direction === -1 ? 'Move {item} up' : 'Move {item} down', {item:provider})} onClick={() => {
+              const next = [...order]; [next[index], next[index+direction]] = [next[index+direction], next[index]]; change('models','providerPriority',next)
+            }}>{direction === -1 ? <ArrowUp/> : <ArrowDown/>}</button>)}</li>)}
+          </ol></div>
+        </Group>
+        <Group title={t('Soft limits for Auto')} hint={t('Tokens in and out in a budget period, as Solum counts them. This is not the quota of the provider and no hard cap: only finished requests count, so a large one or several at once can go past it. Auto then passes over the model until the period starts over. A model that you pick yourself is always asked. 0 means no limit.')}>
+          {limited.map(({value:model,label}) => <Row key={model} id={`token-limit-${model}`} label={label}><ValueInput id={`token-limit-${model}`} label={t('Soft limit for {model}, in tokens a month',{model:label})} value={settings.models.tokenLimits[model]??0}
+            min={SETTING_RANGES['models.tokenLimits'][0]} max={SETTING_RANGES['models.tokenLimits'][1]} onChange={tokens=>change('models','tokenLimits',{[model]:tokens as number})}/></Row>)}
+          {!limited.length && <p className="muted">{t('No model outside this computer is installed.')}</p>}
+        </Group>
+        <Group title={t('Per-task overrides')}>{overrides.map(([category,label]) => <Row key={category} id={`override-${category}`} label={t(label)}><select id={`override-${category}`} value={settings.models.taskOverrides[category]} onChange={event => change('models','taskOverrides',{...settings.models.taskOverrides,[category]:event.target.value})}>
+          <option value="">{t('Use default')}</option>{providerOptions.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}</select></Row>)}</Group>
+      </>
+      case 'memory': return <>
+        <Group title={t('Memory')}>
+          {field('memory','activeSystem','Active memory system',[...new Set([...data.memoryStatuses.map(status=>status.kind),settings.memory.activeSystem])].map(kind=>({value:kind,label:memoryNames[kind]})))}
+          {field('memory','autoIndexCaptures','Auto-index captures',undefined,'Off keeps imported captures as records only.')}
+          {field('memory','timelineWindowDays','Timeline window (days)',undefined,'How far the timeline in Memory goes back.')}
+        </Group>
+        <Group title={t('Search')} hint={t('A weight of 0 leaves that signal out.')}>
+          {field('memory','retrievalMode','Search method',options([['hybrid','Combined'],['keyword','Words'],['vector','Meaning'],['hierarchy','Memory layers']]))}
+          {field('memory','embeddingModel','Embedding model in Ollama',undefined,'Finds pages by meaning, on this computer. Empty turns it off.')}
+          {field('memory','keywordWeight','Weight of words')}{field('memory','vectorWeight','Weight of meaning')}{field('memory','hierarchyWeight','Weight of memory layers')}
+          {field('memory','rerank','Rank the best hits again')}{field('memory','defaultSearchLimit','Default search limit')}
+        </Group>
+      </>
+      case 'connections': return <>
+        <Group title={t('Services')}>
+          {field('connections','mcpServerEnabled','MCP server enabled',undefined,'Off shuts out every agent from its next request on.')}{field('connections','mcpHttpEnabled','HTTP MCP transport enabled')}
+          {field('connections','repriseCaptureEnabled','Reprise capture enabled',undefined,'Native capture is staged; nothing is recorded in this build.')}
+          {field('connections','captureIntervalSec','Capture interval (sec)')}
+        </Group>
+      </>
+      case 'scheduler': return <Group title={t('Automation policy')} hint={t('Each job has its own switch in the Scheduler view.')}>
+        {field('scheduler','enabled','Unified scheduler enabled',undefined,'Off pauses every job. You can still run one yourself.')}
+        {field('scheduler','timeZone','Time zone',undefined,'Such as Asia/Seoul. Empty uses the zone of this computer.')}
+        {field('scheduler','evalAlertPct','Tell me when an evaluation scores below (%)',undefined,'By top 1 for retrieval and grounded answers for answers. 0 turns it off.')}
+      </Group>
+      case 'privacy': return <>
+        <Group title={t('Execution policy')} hint={t('Structural provenance always controls execution. External content and agents cannot gain execution authority by changing these preferences.')}>
+          {field('privacy','gateStrictness','Execution Gate strictness',options([['standard','Standard'],['strict','Strict']]),'For agents that are connected through MCP. Standard is how it has worked so far. Strict lets them read, and propose changes to memory. They cannot add records, run jobs or change how Solum looks. It does not hold back other programs on this computer.')}
+          {field('privacy','flagSuspiciousDirectives','Flag suspicious directives',undefined,'Marks text from elsewhere that reads like orders to an AI. It is never followed either way.')}
+        </Group>
+        <Group title={t('What leaves your computer')} hint={t('Solum writes down every request to a model and every call of your tools: when, where to, and what was in it by name. The list stays on this computer.')}>
+          {field('privacy','sentRetentionDays','Keep the list for (days)',undefined,'0 keeps it until you delete it.')}
+          {field('privacy','keepSentText','Keep the exact words, too',undefined,'From now on. It is a second copy of your messages, notes and files in this workspace and its backups, and it stays when you delete the original. Switching it off deletes the words that were kept here, not those in backups.')}
+          {openSent && <Row label={t('The list')}><button type="button" className="btn" onClick={openSent}>{t('Open the list')}</button></Row>}
+        </Group>
+        <Group title={t('Captured text')} hint={t('For what Solum takes from the screen, and for captures from Reprise. Your own notes and chats and the transcripts of meetings are never changed.')}>
+          {field('privacy','scrubCaptures','Remove keys and passwords from captured text',undefined,'Before it is stored. Known kinds of keys, and what stands behind a label such as “password:”, become [redacted]. Not everything can be recognized: a password without a label stays, and so does one in a picture. A change here counts for new captures, and for those that another import of the same Reprise library finds again.')}
+          {field('privacy','skipSecureFields','Skip capture while a password field is active',undefined,'The whole capture is left out, and only how often that happened is counted. It only works where an app tells the system that it is a password field. Solum does not record the screen in this build, so this counts from when it does.')}
+        </Group>
+        <Group title={t('Capture exclusions')} hint={t('Exclusions apply before ingestion and take effect immediately.')}>
+          {([['excludeApps','Excluded Apps'],['excludeNotificationApps','Excluded Notification Apps'],['excludeNotificationKeywords','Excluded Notification Keywords']] as const).map(([key,label]) => <PillList key={key} label={t(label)} items={settings.privacy[key]} onChange={value => change('privacy',key,value)}/>)}
+        </Group>
+        <Group title={t('Problem reports')} hint={t('Solum never sends diagnostics. A report is made only when you ask for it, and you see all of it before you save or copy it.')}>
+          <Row label={t('Report a problem')}><button type="button" className="btn" aria-haspopup="dialog" onClick={() => help('report')}>{t('Report a problem')}</button></Row>
+        </Group>
+      </>
+      case 'usage': return <Group title={t('Usage preferences')} hint={t('Every request to a model is counted. Its text is not stored there.')}>
+        {field('usage','showCompactIndicator','Show compact usage indicator')}{field('usage','showEstimatedBadges','Show Measured vs Estimated badges')}
+        {field('usage','quotaWarningThresholdPct','Budget warning at (%)')}{field('usage','resetDayOfMonth','Reset day of month')}
+      </Group>
+      case 'advanced': return <>
+        <Group title={t('Local daemon')}>
+          {field('advanced','dataRetentionDays','Keep captures for (days)',undefined,'Older ones are deleted every night, except bookmarked ones and those in use. 0 keeps them all.')}
+          {field('advanced','soundRetentionDays','Keep the sound of meetings for (days)',undefined,'Older sound is deleted every night, for good. The meeting, its transcript and its summary stay. Bookmarked meetings and those without a transcript keep their sound. 0 keeps it all.')}
+          {field('advanced','trashRetentionDays','Keep the trash for (days)',undefined,'Records that have been in the trash for longer are removed for good every night. 0 keeps them all. Captures in the trash also go when they are older than captures are kept.')}
+        </Group>
+        <Group title={t('Backups')}>
+          {field('advanced','backupDir','Folder for backups',undefined,'A whole path, outside the workspace. Solum does not send backups anywhere.')}
+          {field('advanced','backupsKept','Scheduled backups to keep',undefined,'Older scheduled ones of this workspace are deleted. The ones you make yourself stay.')}
+          <BackupPanel folder={data.settings.advanced.backupDir} jobs={data.jobs} changed={onData}/>
+        </Group>
+        <Group title={t('Setup health')}><DoctorPanel/></Group>
+        <Group title={t('Storage of captures')}><StoragePanel removed={onData}/></Group>
+        <Group title={t('Restore defaults')}><Row label={t('Reset all settings')}><button type="button" className="btn danger" onClick={() => setReset('all')}>{t('Reset all settings')}</button></Row></Group>
+      </>
+    }
+  }
+  return <dialog ref={dialog} className="settings-window settings-backdrop" aria-label={t('Settings')} onCancel={event => { event.preventDefault(); if (!busy) close() }}>
+    <aside className="settings-sidebar"><h2>{t('Settings')}</h2><div role="tablist" aria-label={t('Settings')} aria-orientation="vertical">
+      {settingsTabs.map(({id,title,icon:Icon},index) => <button type="button" key={id} role="tab" id={`settings-tab-${id}`} aria-controls={`settings-pane-${id}`} aria-selected={tab===id} tabIndex={tab===id?0:-1} onClick={() => { setTab(id); setReset(undefined) }} onKeyDown={event => {
+        let next = index
+        if (event.key==='ArrowDown' || event.key==='ArrowRight') next=(index+1)%settingsTabs.length
+        else if (event.key==='ArrowUp' || event.key==='ArrowLeft') next=(index+settingsTabs.length-1)%settingsTabs.length
+        else if (event.key==='Home') next=0
+        else if (event.key==='End') next=settingsTabs.length-1
+        else return
+        event.preventDefault(); setTab(settingsTabs[next].id); setReset(undefined)
+        document.getElementById(`settings-tab-${settingsTabs[next].id}`)?.focus()
+      }}><Icon/><span>{t(title)}</span></button>)}
+    </div><p>{t('Changes save automatically.')}</p></aside>
+    <div className="settings-content"><div className="settings-header"><div><h2>{t(current.title)}</h2><p>{t(current.description)}</p></div><div className="flex gap-2">
+      <button type="button" className="icon" aria-label={t('Help: {topic}', { topic: t(current.title) })} title={t('Help: {topic}', { topic: t(current.title) })} aria-haspopup="dialog" onClick={() => help(`settings:${tab}`)}><CircleHelp/></button>
+      <button type="button" className="icon" aria-label={t('Close')} disabled={busy} onClick={close}><X/></button></div></div>
+      <div className="settings-pane" role="tabpanel" id={`settings-pane-${tab}`} aria-labelledby={`settings-tab-${tab}`} tabIndex={0} key={tab}>
+        <fieldset disabled={busy} className="settings-fields">{pane()}</fieldset>
+        {reset && <section className="settings-confirm" role="alertdialog" aria-label={reset==='all' ? t('Reset all settings to defaults?') : t('Reset {section}?',{section:t(settingsTabs.find(item=>item.id===reset)!.title)})}>
+          <h3>{reset==='all' ? t('Reset all settings to defaults?') : t('Reset {section}?',{section:t(settingsTabs.find(item=>item.id===reset)!.title)})}</h3><p>{t('Your saved preferences will be replaced with defaults. This cannot be undone.')}</p>
+          <div><button className="btn" disabled={busy} onClick={() => setReset(undefined)}>{t('Cancel')}</button><button className="btn danger" disabled={busy} onClick={confirmReset}>{t('Reset')}</button></div>
+        </section>}
+      </div>
+      <footer className="settings-footer"><div role={error?'alert':'status'}>{error ? `${t('Settings could not be saved.')} ${error}` : t(busy?'Saving…':'Saved')}</div><button type="button" className="btn" disabled={busy} onClick={() => setReset(tab)}>{t('Reset current tab')}</button></footer>
+    </div>
+  </dialog>
+}

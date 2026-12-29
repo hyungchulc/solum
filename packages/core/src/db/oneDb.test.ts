@@ -1,11 +1,11 @@
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { DEFAULT_EXCLUSION_RULES } from "../security/ingestFilter.js";
 import { assertExecutionAllowed } from "../security/provenanceGate.js";
 import type { DashboardWidgetSpec } from "../types.js";
 import { OneDb, type CreateRecordInput } from "./oneDb.js";
+import { setPartOf } from "./recordLinks.js";
 
 let dir: string;
 let db: OneDb;
@@ -44,6 +44,18 @@ describe("schema", () => {
   });
 });
 
+describe("rights", () => {
+  it.skipIf(process.platform === "win32")("keeps a new and an older database from other accounts", () => {
+    const rights = () => readdirSync(dir).filter((name) => name.startsWith("solum.db")).map((name) => [name, statSync(join(dir, name)).mode & 0o777]);
+    const all = [["solum.db", 0o600], ["solum.db-shm", 0o600], ["solum.db-wal", 0o600]];
+    expect(rights()).toEqual(all);
+    for (const [name] of all) chmodSync(join(dir, name as string), 0o644);
+    const again = new OneDb({ workspaceDir: dir });
+    expect(rights()).toEqual(all);
+    again.close();
+  });
+});
+
 describe("records", () => {
   it("creates with defaults and persists across reopen", () => {
     const record = add({ tags: ["a"], properties: { nested: { n: 1 } }, dueAt: "2030-01-01" });
@@ -68,6 +80,22 @@ describe("records", () => {
     expect(db.deleteRecord(id)).toBe(true);
     expect(db.getRecord(id)).toBeNull();
     expect(db.deleteRecord(id)).toBe(false);
+  });
+
+  it("has at hand every record, but of the captures the newest and those with a star, a status or a link", () => {
+    const add = (id: string, minute: number, type: "capture" | "note" = "capture") =>
+      db.createRecord({ id, type, title: id, startAt: new Date(Date.UTC(2026, 11, 1, 9, minute)).toISOString(), provenance: "ocr" });
+    for (const [i, id] of ["plain", "star", "part", "whole", "todo", "archived", "new", "newest"].entries()) add(id, i);
+    add("note", 0, "note");
+    db.setBookmark("star", true);
+    setPartOf(db, "part", "whole", true);
+    db.updateRecord("todo", { status: "todo" });
+    db.updateRecord("archived", { status: "archived" });
+    const { records, captures } = db.recordsAtHand(2);
+    expect(records.map(({ id }) => id).sort()).toEqual(["new", "newest", "note", "part", "star", "todo", "whole"]);
+    expect(captures).toEqual({ total: 8, listed: 6 });
+    expect(records.find(({ id }) => id === "part")).toEqual(db.getRecord("part"));
+    expect([db.countRecords(), db.countRecords({ captures: false }), db.countRecords({ ids: ["star", "note", "gone"] })]).toEqual([9, 1, 2]);
   });
 
   it("filters by type, status, tag and search", () => {
@@ -213,17 +241,6 @@ describe("audit and settings", () => {
     db.setSetting("k", { a: [1] });
     db.setSetting("k", { a: [2] });
     expect(db.getSetting("k")).toEqual({ a: [2] });
-  });
-
-  it("returns default exclusion rules by copy, then stored ones", () => {
-    db.getExclusionRules().excludeApps.length = 0;
-    expect(db.getExclusionRules()).toEqual(DEFAULT_EXCLUSION_RULES);
-    db.setExclusionRules({ excludeApps: [" Notes ", "", "Notes"], excludeNotifications: { apps: [], keywords: ["x"] } });
-    expect(db.getExclusionRules()).toEqual({
-      excludeApps: ["Notes"],
-      excludeNotifications: { apps: [], keywords: ["x"] },
-    });
-    expect(() => db.setExclusionRules({} as never)).toThrow(TypeError);
   });
 });
 

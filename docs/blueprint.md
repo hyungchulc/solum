@@ -9,7 +9,7 @@ Status: Authoritative v2
 flowchart TB
   subgraph UI["Solum Desktop Shell (Tauri v2 + React/Vite/Tailwind)"]
     Chat["Home Chat + Drag & Drop + Live Dashboard"]
-    OneDBView["One DB (Table / Calendar / Board / Dashboard)"]
+    OneDBView["One DB (Table / Board / Gallery / Calendar / Dashboard)"]
     MemUI["Memory Hub (Forest / LLM Wiki / Migrate)"]
     SchedUI["Unified Scheduler & Evals"]
     ConnUI["Connections (Channels / Grok Bot / Muse / Pickle / Reprise)"]
@@ -78,8 +78,55 @@ solum/
 
 ### 3.3 One Database (`packages/core/src/db/oneDb.ts`)
 - Uses Node 24's built-in `node:sqlite` (`DatabaseSync`) in WAL mode—zero native C++ build friction across macOS, Linux, and Windows.
-- Tables: `records`, `attachments`, `dashboards`, `scheduler_jobs`, `scheduler_runs`, `security_audit`, `settings`.
+- Tables include `records`, `attachments`, `record_links`, `record_changes`, `trash`, `trash_links`, `saved_views`, `dashboards`, `conversations`, `conversation_turns`, `captures`, `recordings`, `transcripts`, `meeting_summaries`, `scheduler_jobs`, `scheduler_runs`, `model_usage`, `sent_requests`, `mcp_servers`, `channel_connections`, `memory_vectors`, `security_audit` and `settings`; the schema lives in `packages/core/src/db/`.
 - Declarative live dashboards store widget definitions (`kpi`, `status_bar`, `record_list`, `timeline`) evaluated dynamically against One-DB queries.
+
+### 3.3.0 Record search (`packages/core/src/db/recordSearch.ts`)
+- A full-text index in the same database ranks records by BM25. Korean, Chinese and Japanese are split the same way as in memory search, so 회의 finds 회의는.
+- Triggers note every change, and the next search indexes it. Deleting a record takes it out of the index at once.
+- The search history stores which records were found, not their text. Opening a saved search does not search again.
+- `POST /api/search/ask` (`packages/core/src/models/recordAnswers.ts`) answers a question from records: the chosen model plans the search before it sees any record, Solum searches, and the model answers with a number for each source.
+
+### 3.3.0 Captures and storage (`packages/core/src/db/storage.ts`)
+- `GET /api/storage` says what captures take, by app and month, and what the workspace takes on disk.
+- Captures are kept forever unless the user sets `advanced.dataRetentionDays`. Then the nightly job removes older ones, and an import leaves out what is already too old. `POST /api/storage/clean` does it once, and without `confirm` only says what it would remove. That plan has a `receipt`: with `before`, `receipt` and `confirm`, exactly the captures of the plan are removed, or none when they have changed. With `olderThanDays` and `confirm`, it goes by the age alone at that moment.
+- A bookmarked capture is never removed by age, and neither is one with a status other than inbox or archived. Each batch checks that in the same step as it removes, so a bookmark set meanwhile counts.
+- Removing a capture takes its files, its index entries and its saved search hits with it, and the space goes back to the disk. A file that cannot be removed is remembered and tried again. The page that an import made for it in memory stays, because pages follow the memory's own rules.
+
+### 3.3.0 Notes (`apps/desktop/src/components/NotesEditor.tsx`, `markdown/editing.ts`)
+- The notes of a record are Markdown in `body`, exactly as typed. There is no second format, so search, export and agents read the same text.
+- A record opens with its notes as they look, shown by the same component as answers in the chat. HTML stays text. Ticking a box changes that one line and is saved at once, unless the notes have changes that are not saved yet.
+- The form saves only the fields that were changed in it, and tells solumd what they were (`seen` in `PATCH /api/records/:id`). When one is something else by now, nothing is saved, and the user sees what is stored and chooses. The check and the write are one transaction.
+- `/` at the start of a line opens the menu of blocks. A menu, a shortcut or Enter in a list never acts while an input method makes a syllable.
+- A link to a record is `[title](solum://record/<id>)`. Outside of notes it stays text.
+- `properties` that are text, numbers, dates or yes and no have fields. Other values are shown and kept. Those of a capture cannot be changed, because imports find their captures by them.
+
+### 3.3.0 Links and views (`packages/core/src/db/recordLinks.ts`, `recordViews.ts`)
+- A record can be part of others, such as a task of a project. `record_links` holds this, and `partOf` of a record names them. It has one direction and no kinds, and a link that would close a circle is refused, over any number of records. A restore from the trash leaves out a link that would close one now. The other record shows its parts with a count, the share that is done and the next due date. These are computed from the records each time and are not stored.
+- The share that is done leaves out archived records, as on a dashboard. A record in the trash is not counted.
+- `saved_views` keeps how One DB shows records under a name: layout, filters, order and board columns. `recordViews.ts` checks and applies a view, in the app too, so a view means the same everywhere. A view that cannot be read, such as one of a newer version, is left out and not shown without some of its filters.
+- `GET /api/attachments/:id/image` gives a picture for the gallery, by what the file starts with: PNG, JPEG, GIF or WebP, up to 15 MB. An SVG is refused, because it can hold scripts. The gallery asks for two at a time, only near the screen, and keeps a small copy while it is open.
+
+### 3.3.0 Trash and history (`packages/core/src/db/recordTrash.ts`)
+- Deleting a record moves it, with its attachments, bookmark and history, into one row of `trash`. It is no longer in `records`, so no list, search, dashboard or cleanup has to leave it out. Its files stay until it is removed for good.
+- Removing for good, one record or all of the trash, asks in the app first and is audited as `delete_record`. "Empty Trash" removes only what the list held when the user saw it.
+- `advanced.trashRetentionDays` empties old trash every night. It is 0 at first, which keeps everything. Captures in the trash follow `dataRetentionDays` as well, by when they were taken, with the same rule as in One DB: one that was bookmarked or in use when it was deleted is left to `trashRetentionDays`.
+- What a deleted record was part of, and what was part of it, waits in `trash_links`. When both records are in the trash, the link comes back with the later one.
+- `record_changes` keeps what the changed fields were before each change by the user, 200 per record. Going back to an earlier version is a change too. What an import does to its own captures is not noted, because that would keep every reading of a screen.
+
+### 3.3.1 Settings (`packages/core/src/settings/settings.ts`)
+- Every setting has a type, a default and a check in one place. Each changed setting is a row of the `settings` table, named like `appearance.theme`. Reads go to the database, so a change applies at once in every process on the workspace.
+- `STAGED_SETTINGS` names the settings that nothing obeys yet. The daemon refuses to save them, and the UI should show them as not available. The change that makes a setting work takes it off the list.
+- A message goes to a model outside Solum only after the user picks that model or turns Auto on.
+- Auto stops asking a model when the monthly budget (in reported dollars) or the soft limit of that model (in tokens) is reached, until the reset day in Settings. Both are checked before each attempt, from what Solum has recorded. They are no hard cap and not the provider's quota: a request counts once it has finished, so a large one or several at once can go past them. What a provider does not report is estimated or missing, and a model that the user picks is always asked.
+- Outside agents (MCP) may change appearance only. Changes to privacy, trust or model settings are denied and audited.
+
+### 3.3.2 System harness (`packages/core/src/models/harness.ts`)
+- Every call to a model that writes answers starts with Solum's own rules, then the user's rules for every model, then the user's rules for that model. Among the user's rules the later ones win. None of them changes Solum's own, such as that notes are data. Solum Local does not write answers, so no rules apply to it.
+- Rules can also be for a kind of message, such as `task:coding`. They come after the rules for the model, and `task:local_private` comes last. The kind is what the router takes a message for.
+- An answer and its row in `model_usage` name the versions of the user's rules that the model got. Those are the user's rules only: Solum's own text can change with a release and has no version here. An answer that Solum wrote itself names none. A question about records makes two calls, one that plans the search and one that answers. Each has its own row, and the answer names the rules of the second.
+- Each save is a version. Going back saves the old text as a new version. The preview is the exact text the model gets.
+- Rules are the user's own. No MCP tool can change them.
 
 ### 3.4 Pluggable Memory Contract (`packages/core/src/memory/`)
 All adapters implement `MemoryAdapter`:
@@ -96,14 +143,40 @@ Implementations in v1:
 1. **MemoryForestAdapter** (default): Hierarchical markdown (`01-xltm`, `02-ltm`, `03-mtm`, `04-stm`, `05-daily`) managed automatically behind the UI.
 2. **AgentForestAdapter** (connect existing): A forest kept by the `agent-memory-forest` package (`01 xltm`, `02 ltm`, ...). Read-only, through its `forest` command, so its reader scopes, masking and retractions still apply. Without a `reader` only shared trees are visible.
 3. **LlmWikiAdapter**: Karpathy-style markdown wiki (`index.md`, `entities/`, `topics/`, `log.md`) with automatic cross-link index updates.
+4. **PluginAdapter**: Runs a user's [memory plugin](memory-plugins.md), which only stores pages. Its kind is `custom:` and the plugin's id.
+
+### 3.4.1 Memory search (`packages/core/src/memory/retrieval.ts`)
+The `memory` settings choose how the active memory is searched, for chat, the Memory view and agents alike.
+- **Keyword** ranks pages by the words of the query (BM25).
+- **Vector** compares pages with the query by meaning. It needs an embedding model in Ollama on this computer, named in `embeddingModel`. One that runs anywhere else is refused, because it would get every page. For Korean and English together, `bge-m3` is a good choice.
+- **Hierarchy** finds pages by their names, folders and headings, then follows the links on them, two steps far.
+- **Hybrid** (default) adds the three up by their weights. Without an embedding model, it uses the other two.
+- `rerank` looks at the best pages once more and prefers those with the words of the query close together. It uses no model.
+- Each hit says in `scores` what every part gave it, from 0 to 1.
+- A hit cites what counted most for it: the line that matches the words, or the whole passage that is similar in meaning (up to 600 characters).
+- How similar two texts are depends on the model, so a page counts by how far it is above the typical page. Vector alone therefore always finds the closest pages, also for a question that the memory does not answer.
+
+Vectors are stored in One DB, under a hash of the page. They are made on the first search and when a page changes. A search waits two seconds for new ones at most. Vectors of a changed or deleted page go away with the next search, and all of them when `embeddingModel` is emptied. If Ollama does not answer, the words decide alone, and the memory status says why.
+
+A connected Agent Memory Forest and a plugin with its own `search` keep their own way of searching.
 
 ### 3.5 Unified Scheduler, Nightly Maintenance & Evals (`packages/core/src/scheduler/`)
 - Enforces **one executor owner per job** (`solum_daemon | external_mcp | disabled`) and detects schedule overlaps.
+- Jobs, runs and claims live in One DB. `solumd` checks for due jobs; the stdio MCP process never starts one by itself.
+- Schedules are five-field cron in the zone of `scheduler.timeZone`, or the machine's when that is empty. `scheduler.enabled` pauses every job. After a pause or a change of zone, nothing is caught up.
+- `GET /api/scheduler/:id/runs` is the history of one job, with the scores of the evals.
+- Each time slot is claimed in SQLite before its run, so it never runs twice. A crash in the middle of a run loses that slot.
+- After sleep or downtime, only the latest missed time of each job runs. A job that was just added, enabled, rescheduled or handed to Solum waits for its next time.
 - Built-in job handlers:
   - `nightly_maintenance`: Summarizes recent daily notes into MTM/LTM proposals, deduplicates stale records, records maintenance metrics.
   - `retrieval_eval`: Runs structured retrieval test cases against the active `MemoryHub` and computes Top-1, Top-3, and Hit@5 accuracy.
-  - `answer_eval`: Checks groundedness and provenance-gate compliance on benchmark prompts.
+  - `answer_eval`: Checks whether an answer cites stored evidence, and that untrusted sources cannot write. Solum Local puts these answers together, so no model and none of the user's rules are tested.
   - `brief`: Generates daily status digest from One DB + Memory.
+
+### 3.5.1 Notices (`packages/core/src/notices.ts`)
+- A failed job, an eval below the user's mark, a memory page that waits for approval, and the budget at its warning mark or limit. They are worked out from the last runs, the proposals and the budget each time, so nothing has to be written when something happens, one thing is one notice, and it goes away when it is over.
+- `notices_seen` holds only the ids that the user has seen. One is forgotten 90 days after Solum looked and it was not there. What could not be looked at, such as a memory that is away, is not over. While the scheduler is paused, jobs are no notice. The user's own proposals never are. Every memory is asked, also those that are not in use, and one that does not answer is named as not looked at.
+- The app asks once a minute and shows a bell with a count, and a small message for what came up while it is open. The installed Tauri desktop app can also show a generic operating-system notification when new notices arrive while Solum is open: it is off by default, enabled per device in Settings → General (never through the workspace database, backups or an agent's settings API), and the OS sees only a fixed message in the app's language from `apps/desktop/src-tauri/src/lib.rs`, never a notice's job, memory path, author, cost or summary. Browser-only mode has no system-notification switch.
 
 ### 3.6 Reprise Absorption (`packages/core/src/reprise/`)
 - `migrateRepriseDatabase(sourcePath, oneDb, memoryHub, ingestFilter)`: Reads existing Reprise SQLite or JSONL capture exports, applies `excludeApps` filtering, tags provenance as `ocr`, and imports into One-DB + active memory search index.
@@ -115,7 +188,7 @@ Implementations in v1:
 - All mutating MCP calls pass through the Provenance Execution Gate.
 
 ### 3.8 External Agent Services & Channels (`packages/core/src/adapters/`)
-- Channels: `TelegramAdapter`, `SlackAdapter`, `WhatsAppAdapter`, `iMessageAdapter` (public API configs + clean adapter contract).
+- Channels: `ChannelRuntime` answers in one confirmed chat of a messenger. `BlueBubbles` (iMessage) and `Telegram` are its `ChannelConnector`s; see `docs/channels.md`.
 - Agent Services:
   - `GrokBotAdapter`: Auto-generates MCP server connection config for Grok Bot + optional Tailscale SSH VM bridge config.
   - `MetaMuseAdapter`: Personal AI agent bridge interface.

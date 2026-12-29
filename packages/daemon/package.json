@@ -1,11 +1,13 @@
 {
   "name": "@solum/daemon",
   "version": "0.1.0",
+  "private": true,
   "type": "module",
   "main": "./dist/index.js",
   "bin": {
     "solumd": "./dist/server.js",
-    "solum-mcp": "./dist/mcpStdio.js"
+    "solum-mcp": "./dist/mcpStdio.js",
+    "solum": "./dist/solum.js"
   },
   "scripts": {
     "dev": "tsx watch src/server.ts",

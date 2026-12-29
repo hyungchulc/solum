@@ -1,0 +1,125 @@
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { ArrowRight, RefreshCw } from 'lucide-react'
+import { type ModelCall, type ModelUsageTotal, type UsageReport } from '../api'
+import { useApi } from '../workspace'
+import { intlLocale, formatCurrency, formatDate, formatNumber, useI18n, type MessageKey } from '../i18n'
+import { said } from '../i18n/said'
+import { PICK_TEXTS } from '../../../../packages/core/src/texts'
+import { dateOf, dayKey, MetricWidget, SegmentedControl, StatusPill, errorMessage, type StatusTone, type ViewProps } from './ui'
+import { BudgetGauge, ModelBreakdownBarChart, UsageTrendAreaChart } from './charts/EvilCharts'
+
+const taskNames: Record<string, MessageKey> = { chat: 'Chat', coding: 'Coding', analysis: 'Analysis', quick_lookup: 'Quick Lookup' }
+const outcomes: Record<ModelCall['status'], { label: MessageKey; tone: StatusTone }> = {
+  ok: { label: 'Answered', tone: 'success' }, limit: { label: 'Limit reached', tone: 'warning' },
+  error: { label: 'Failed', tone: 'destructive' }, stopped: { label: 'Stopped', tone: 'neutral' },
+}
+
+type Source = 'Measured' | 'Estimated' | 'Incomplete'
+/** The weakest source wins, so a total is never shown as better than its worst part. */
+const sourceOf = (totals: Pick<ModelUsageTotal, 'estimatedCalls' | 'unknownCalls'>[]): Source =>
+  totals.some(total => total.unknownCalls) ? 'Incomplete' : totals.some(total => total.estimatedCalls) ? 'Estimated' : 'Measured'
+
+const sum = (totals: ModelUsageTotal[], value: (total: ModelUsageTotal) => number) => totals.reduce((all, total) => all + value(total), 0)
+const tokensOf = (total: ModelUsageTotal) => total.inputTokens + total.outputTokens
+
+/** One point for each day, also for the days without a request. */
+export function dailyPoints({ days, daily }: Pick<UsageReport, 'days' | 'daily'>, today = new Date()) {
+  return Array.from({ length: days }, (_, index) => {
+    const date = dayKey(new Date(today.getFullYear(), today.getMonth(), today.getDate() - days + 1 + index))
+    const models = daily.filter(day => day.date === date)
+    return { date, tokens: sum(models, tokensOf), requests: sum(models, total => total.calls) }
+  })
+}
+
+function SourceBadge({ source, show }: { source: Source; show: boolean }) {
+  const { t } = useI18n()
+  return show ? <span className="usage-provenance">{t(source)}</span> : null
+}
+
+export function UsageView({ data, refresh, openModelSettings }: ViewProps & { openModelSettings: () => void }) {
+  const api = useApi()
+  const { t, locale } = useI18n()
+  const [report, setReport] = useState<UsageReport>()
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [metric, setMetric] = useState<'tokens' | 'requests'>('tokens')
+  const pending = useRef<AbortController | undefined>(undefined)
+  const load = useCallback(async () => {
+    pending.current?.abort()
+    const controller = new AbortController()
+    pending.current = controller
+    setBusy(true); setError('')
+    try {
+      const result = await api.usage(controller.signal)
+      if (!controller.signal.aborted) setReport(result)
+    } catch (failure) {
+      if (!controller.signal.aborted) setError(errorMessage(failure))
+    } finally { if (!controller.signal.aborted) setBusy(false) }
+  }, [])
+  // The settings hold the budget, its reset day and the warning mark.
+  useEffect(() => { void load(); return () => pending.current?.abort() }, [load, data.settings])
+
+  const showBadges = data.settings.usage.showEstimatedBadges
+  const modelName = (id: string) => data.models.find(model => model.id === id)?.name ?? id
+  const number = (value: number) => formatNumber(locale, value)
+  const money = (value: number) => formatCurrency(locale, value)
+  const kpis = ({ days, totals, budget }: UsageReport) => [
+    { label: t('Requests in {days} days', { days }), value: number(sum(totals, total => total.calls)) },
+    { label: t('Tokens in {days} days', { days }), value: number(sum(totals, tokensOf)), source: sourceOf(totals) },
+    {
+      label: t('Reported spend'), source: budget.callsWithoutCost ? 'Incomplete' as const : 'Measured' as const,
+      value: <span className="usage-spend">{money(budget.spentUsd)}{budget.limitUsd > 0 && <BudgetGauge percent={budget.spentUsd / budget.limitUsd * 100} label={t('Budget used')} warning={budget.warning}/>}</span>,
+      hint: budget.limitUsd > 0 ? t('of {budget} budget', { budget: money(budget.limitUsd) }) : t('No budget cap'),
+    },
+    { label: t('Failed requests in {days} days', { days }), value: number(sum(totals, total => total.failures)) },
+  ]
+
+  return <div className="usage-view">
+    <header className="usage-toolbar"><div><h2>{t('Usage overview')}</h2><p>{t('Understand your usage and every routing choice.')}</p></div>
+      <div className="usage-actions"><button className="btn routing-mode-pill" onClick={openModelSettings}>{t(data.settings.models.routingMode === 'auto' ? 'Auto' : 'Manual')}<ArrowRight/><span className="sr-only">{t('Open model routing settings')}</span></button>
+        <button className="btn" disabled={busy} onClick={() => { void load(); void refresh() }}><RefreshCw className={busy ? 'animate-spin' : ''}/>{t('Refresh')}</button></div>
+    </header>
+    {error && <p role="alert">{t('Couldn’t load usage.')} {error}</p>}
+    {!report && !error && <p role="status">{t('Loading usage…')}</p>}
+    {report && <>
+      <div className="usage-kpis">{kpis(report).map(({ label, value, hint, source }) => <div className="usage-kpi" key={label}>
+        <MetricWidget label={label} value={value} hint={hint}/>
+        {source && <SourceBadge source={source} show={showBadges}/>}
+      </div>)}</div>
+      <div className="usage-note">
+        <p>{t('Budget period: {from} to {to}', { from: formatDate(locale, report.budget.since), to: formatDate(locale, report.budget.resetsAt) })}</p>
+        {report.budget.callsWithoutCost > 0 && <p>{t('{count} requests reported no cost, so the real spend can be higher. Models on this computer are free.', { count: number(report.budget.callsWithoutCost) })}</p>}
+        {sum(report.totals, total => total.unknownCalls) > 0 && <p>{t('{count} requests reported no usage and are missing from the tokens.', { count: number(sum(report.totals, total => total.unknownCalls)) })}</p>}
+      </div>
+      {(report.budget.warning || report.budget.usedUp) && <p className="usage-warning" role="status">
+        {t(report.budget.usedUp ? 'The budget is used up. Auto now asks only models on this computer.' : 'You reached your warning mark for this budget.')}</p>}
+      <div className="usage-charts">
+        <section className="usage-panel"><div className="usage-panel-heading"><h3>{t('Daily usage over time')}</h3><SegmentedControl label={t('Usage metric')} value={metric} onChange={setMetric} options={[{ value: 'tokens', label: t('Tokens') }, { value: 'requests', label: t('Requests') }]}/></div><UsageTrendAreaChart data={dailyPoints(report)} metric={metric}/></section>
+        <section className="usage-panel"><div className="usage-panel-heading"><h3>{t('Usage by model')}</h3><span className="usage-note">{t('Input tokens')} / {t('Output tokens')}</span></div><ModelBreakdownBarChart totals={report.totals.map(total => ({ ...total, name: modelName(total.model) }))}/></section>
+      </div>
+      <section aria-label={t('Models')}><h3 className="usage-section-title">{t('Models')}</h3>
+        {!!report.budget.models.length && <ul className="provider-quota-grid" aria-label={t('Soft limits for Auto')}>{report.budget.models.map(limit => <li className="usage-panel provider-quota-card" key={limit.model}>
+          <div className="usage-panel-heading"><strong>{modelName(limit.model)}</strong><SourceBadge source="Measured" show={showBadges && !limit.incomplete}/></div>
+          <div className="flex items-center gap-3"><BudgetGauge percent={limit.usedTokens / limit.limitTokens * 100} label={t('Limit of {model} used', { model: modelName(limit.model) })}/>
+            <p>{t('{used} of {limit} tokens. Starts over on {date}.', { used: number(limit.usedTokens), limit: number(limit.limitTokens), date: formatDate(locale, report.budget.resetsAt) })}{limit.incomplete && <><br/>{t('Incomplete: some requests reported no tokens, so they are estimated or missing.')}</>}{limit.usedUp && <><br/>{t('Limit reached. Auto passes over it.')}</>}</p></div>
+        </li>)}</ul>}
+        {!report.totals.length && <p className="usage-note">{t('No requests yet.')}</p>}
+        <div className="provider-quota-grid">{report.totals.map(total => <article className="usage-panel provider-quota-card" key={total.model}>
+          <div className="usage-panel-heading"><h4>{modelName(total.model)}</h4><SourceBadge source={sourceOf([total])} show={showBadges}/></div>
+          <div className="usage-panel-heading"><strong>{t('{count} tokens', { count: number(tokensOf(total)) })}</strong></div>
+          <p>{t('{count} requests · {failed} failed', { count: number(total.calls), failed: number(total.failures) })}</p>
+          <p>{total.costUsd === undefined ? t('No cost reported') : t('{cost} reported', { cost: money(total.costUsd) })}</p>
+        </article>)}</div>
+        <p className="usage-note">{t('The installed commands do not report a remaining quota, so none is shown.')}</p>
+      </section>
+      <section className="usage-panel" aria-label={t('Recent requests')}><h3>{t('Recent requests')}</h3>
+        {!report.calls.length ? <p className="usage-note">{t('Routing decisions appear after your next message.')}</p> : <ol className="routing-feed">{report.calls.map(call => <li key={call.id}>
+          <div className="routing-feed-header"><span className="usage-provenance">{taskNames[call.task] ? t(taskNames[call.task]) : call.task}</span><strong>{modelName(call.model)}</strong>
+            <StatusPill tone={outcomes[call.status].tone}>{t(outcomes[call.status].label)}</StatusPill>
+            <time dateTime={call.at}>{dateOf(call.at).toLocaleString(intlLocale(locale))}</time></div>
+          <p>{said(call.reason,PICK_TEXTS,locale)}</p>{call.error && <p>{call.error}</p>}
+        </li>)}</ol>}
+      </section>
+    </>}
+  </div>
+}

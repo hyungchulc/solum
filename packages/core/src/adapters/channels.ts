@@ -1,34 +1,58 @@
 import type { ChannelAdapterInfo } from "../types.js";
 
-export interface ChannelAdapterConfig {
-  id: ChannelAdapterInfo["id"];
-  enabled: boolean;
-  config: Record<string, string>;
+export interface ChannelChat {
+  id: string;
+  name: string;
+  /** The addresses of everyone in it but Solum itself. */
+  people: string[];
 }
 
+export interface ChannelMessage {
+  id: string;
+  sender: string;
+  text: string;
+  /** In milliseconds. */
+  sentAt: number;
+}
+
+/** What a messenger has to offer. Everything else is the same for all of them. */
+export interface ChannelConnector {
+  /** Where the service of the user is. Empty for one that is the same for everybody. */
+  readonly url: string;
+  /** The service gives each message to one reader only, so nobody else may look while a chat is connected. */
+  readonly oneReader?: boolean;
+  /** In a chat of the user with themselves, everything that is sent there comes back as received. */
+  readonly echoes?: boolean;
+  chats(): Promise<ChannelChat[]>;
+  /** Who can read the chat at this moment. Empty when it is gone. */
+  people(chatId: string, signal?: AbortSignal): Promise<string[]>;
+  /** The place after the newest message. */
+  start(): Promise<string>;
+  /**
+   * New messages of other people that can be read as text, and the place to go on from. `since` is in milliseconds. Leaves out
+   * every message that the service does not show to come from its sender.
+   */
+  receive(chatId: string, cursor: string, since: number, signal?: AbortSignal): Promise<{ messages: ChannelMessage[]; cursor: string }>;
+  /** For a service with a longest message. Each part is sent by itself, and only while the user still wants that. */
+  parts?(text: string): string[];
+  send(chatId: string, text: string, signal?: AbortSignal): Promise<void>;
+}
+
+/** Its message is for the user, and never holds a password. */
+export class ChannelError extends Error {
+  /** `refused` means that the service did nothing. */
+  constructor(message: string, readonly refused = false) {
+    super(message);
+  }
+}
+
+/** The messengers that Solum knows. What is connected comes from ChannelRuntime. */
 export function getDefaultChannelAdapters(): ChannelAdapterInfo[] {
-  const defaults = { configured: false, enabled: false };
+  const state = { available: false, configured: false, enabled: false };
   return [
-    {
-      ...defaults, id: "telegram", name: "Telegram", protocol: "Telegram Bot API",
-      docsUrl: "https://core.telegram.org/bots/api", requiredConfig: ["botToken", "chatId"],
-      statusNote: "Configure a bot token and destination chat.",
-    },
-    {
-      ...defaults, id: "slack", name: "Slack", protocol: "Slack Web API / Socket Mode",
-      docsUrl: "https://docs.slack.dev/apis/", requiredConfig: ["botToken", "channelId"],
-      statusNote: "Socket Mode also requires an app-level token.",
-    },
-    {
-      ...defaults, id: "whatsapp", name: "WhatsApp", protocol: "WhatsApp Cloud API",
-      docsUrl: "https://developers.facebook.com/docs/whatsapp/cloud-api/",
-      requiredConfig: ["accessToken", "phoneNumberId"],
-      statusNote: "Connect a WhatsApp Business phone number.",
-    },
-    {
-      ...defaults, id: "imessage", name: "iMessage", protocol: "Local macOS bridge",
-      docsUrl: "https://support.apple.com/guide/messages/welcome/mac", requiredConfig: ["bridgeUrl"],
-      statusNote: "Requires a separately configured local bridge with Messages access.",
-    },
+    { ...state, id: "imessage", name: "iMessage", protocol: "BlueBubbles Server", docsUrl: "https://bluebubbles.app/install" },
+    { ...state, id: "telegram", name: "Telegram", protocol: "Telegram Bot API", docsUrl: "https://core.telegram.org/bots/api" },
+    { ...state, id: "slack", name: "Slack", protocol: "Slack Web API / Socket Mode", docsUrl: "https://docs.slack.dev/apis/" },
+    { ...state, id: "whatsapp", name: "WhatsApp", protocol: "WhatsApp Cloud API", docsUrl: "https://developers.facebook.com/docs/whatsapp/cloud-api/" },
   ];
 }

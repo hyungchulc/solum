@@ -1,12 +1,10 @@
 import { randomUUID } from "node:crypto";
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, existsSync, mkdirSync, openSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, extname, join, resolve } from "node:path";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
-import { DEFAULT_EXCLUSION_RULES } from "../security/ingestFilter.js";
 import type {
   AttachmentMeta,
   DashboardWidgetSpec,
-  ExclusionRules,
   ExecutionGateDecision,
   LiveDashboardSpec,
   OneDbRecord,
@@ -15,6 +13,10 @@ import type {
   RecordStatus,
   RecordType,
 } from "../types.js";
+import { LINKS_SCHEMA } from "./recordLinks.js";
+import { RECORDINGS_SCHEMA } from "../meetings/recordings.js";
+import { NEWEST_CAPTURES, TIMELINE_SCHEMA } from "../timeline/captureWindow.js";
+import { noteBookmark, noteEdit, TRASH_SCHEMA } from "./recordTrash.js";
 
 export interface OneDbOptions {
   /** Holds the database and the uploads directory. Created when missing. */
@@ -58,6 +60,11 @@ export interface ListRecordsFilter {
   status?: RecordStatus;
   tag?: string;
   search?: string;
+  bookmarked?: boolean;
+  /** Only these. */
+  ids?: string[];
+  /** False leaves the captures out, of which there can be very many. */
+  captures?: false;
   limit?: number;
 }
 
@@ -71,6 +78,7 @@ export interface AddAttachmentInput {
 
 export interface CreateDashboardInput {
   id?: string;
+  drawnBySolum?: true;
   title: string;
   description?: string;
   prompt?: string;
@@ -105,7 +113,27 @@ type Row = Record<string, unknown>;
 
 const STATUSES: readonly RecordStatus[] = ["inbox", "todo", "in_progress", "done", "archived"];
 const UPLOADS_DIR = "uploads";
-const EXCLUSION_RULES_KEY = "security.exclusionRules";
+
+/**
+ * Whether the file modes keep other accounts on the computer from reading the database. "unknown" on Windows, which has no such
+ * modes. Access lists are not looked at.
+ */
+export type DatabaseRights = "private" | "shared" | "unknown";
+
+/** Notes and screen text are in the database. SQLite gives new side files the same mode. */
+function restrict(dbPath: string): DatabaseRights {
+  closeSync(openSync(dbPath, "a", 0o600));
+  if (process.platform === "win32") return "unknown";
+  const modes = [dbPath, dbPath + "-wal", dbPath + "-shm"].filter((path) => existsSync(path)).map((path) => {
+    try {
+      chmodSync(path, 0o600);
+    } catch {
+      // Some drives refuse it, or accept it without effect. Either way, the mode that the file has now is what counts.
+    }
+    return statSync(path, { throwIfNoEntry: false })?.mode ?? 0;
+  });
+  return modes.some((mode) => mode & 0o077) ? "shared" : "private";
+}
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS records (
@@ -137,6 +165,15 @@ CREATE TABLE IF NOT EXISTS attachments (
   uploaded_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_attachments_record ON attachments(record_id);
+-- Files whose attachment is gone. Noted in the same step, so none is forgotten when removing one fails or Solum stops.
+CREATE TABLE IF NOT EXISTS deleted_files (relative_path TEXT PRIMARY KEY) WITHOUT ROWID;
+CREATE TRIGGER IF NOT EXISTS attachment_deleted AFTER DELETE ON attachments BEGIN
+  INSERT OR IGNORE INTO deleted_files VALUES (old.relative_path);
+END;
+CREATE TABLE IF NOT EXISTS bookmarks (
+  record_id TEXT PRIMARY KEY REFERENCES records(id) ON DELETE CASCADE,
+  created_at TEXT NOT NULL
+) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS dashboards (
   id TEXT PRIMARY KEY,
   title TEXT NOT NULL,
@@ -182,17 +219,65 @@ CREATE TABLE IF NOT EXISTS security_audit (
   summary TEXT,
   checked_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS channel_connections (
+  channel TEXT PRIMARY KEY,
+  id TEXT NOT NULL,
+  consent TEXT NOT NULL,
+  enabled INTEGER NOT NULL,
+  since INTEGER NOT NULL,
+  cursor TEXT NOT NULL,
+  url TEXT NOT NULL,
+  chat TEXT NOT NULL,
+  names TEXT NOT NULL
+);
+-- Which messages of a connected chat were answered. Holds none of their text.
+CREATE TABLE IF NOT EXISTS channel_messages (
+  channel TEXT NOT NULL,
+  message_id TEXT NOT NULL,
+  received_at TEXT NOT NULL,
+  state TEXT NOT NULL,
+  PRIMARY KEY (channel, message_id)
+);
+-- What Solum has sent, only as a digest, to know it again when it comes back. ended_at is null while it is on its way.
+CREATE TABLE IF NOT EXISTS channel_sent (
+  id INTEGER PRIMARY KEY,
+  channel TEXT NOT NULL,
+  digest TEXT NOT NULL,
+  began_at INTEGER NOT NULL,
+  ended_at INTEGER
+);
 CREATE TABLE IF NOT EXISTS settings (
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
+-- Which note of a folder became which record, so that the next import of the same notes knows them. It goes with the record.
+CREATE TABLE IF NOT EXISTS imported_notes (
+  record_id TEXT PRIMARY KEY REFERENCES records(id) ON DELETE CASCADE,
+  identity TEXT NOT NULL,
+  source TEXT NOT NULL,
+  hash TEXT NOT NULL
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS idx_imported_notes_identity ON imported_notes(identity);
+CREATE INDEX IF NOT EXISTS idx_imported_notes_source ON imported_notes(source);
 `;
+
+/** For a table that earlier versions of Solum made without it. */
+export function addColumn({ sqlite }: OneDb, table: string, column: string, type: string) {
+  const has = () => sqlite.prepare("SELECT 1 FROM pragma_table_info(?) WHERE name = ?").get(table, column);
+  if (has()) return;
+  try {
+    sqlite.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`);
+  } catch (error) {
+    // Another process on the workspace can have added it in between.
+    if (!has()) throw error;
+  }
+}
 
 const DATE_ONLY = /^(\d{4})-(\d{2})-(\d{2})$/;
 
 /** Date-only values are local calendar days; `new Date()` would read them as UTC. */
-function toMillis(value: string, endOfDay = false): number {
+export function toMillis(value: string, endOfDay = false): number {
   const day = DATE_ONLY.exec(value);
   if (!day) return Date.parse(value);
   return new Date(Number(day[1]), Number(day[2]) - 1, Number(day[3]) + (endOfDay ? 1 : 0)).getTime();
@@ -219,6 +304,9 @@ function diskName(name: string): string {
   return (stem || "file") + ext;
 }
 
+/** A widget without a limit lists this many. Its total says how many there are. */
+const MOST_LISTED = 200;
+
 function buildWhere(filter: ListRecordsFilter): { where: string; params: SQLInputValue[] } {
   const clauses: string[] = [];
   const params: SQLInputValue[] = [];
@@ -234,6 +322,13 @@ function buildWhere(filter: ListRecordsFilter): { where: string; params: SQLInpu
     clauses.push("EXISTS (SELECT 1 FROM json_each(records.tags) WHERE lower(value) = lower(?))");
     params.push(filter.tag);
   }
+  if (filter.bookmarked !== undefined) clauses.push(`${filter.bookmarked ? "" : "NOT "}EXISTS (SELECT 1 FROM bookmarks WHERE record_id = records.id)`);
+  if (filter.ids) {
+    clauses.push("id IN (SELECT value FROM json_each(?))");
+    params.push(JSON.stringify(filter.ids));
+  }
+  // In this form SQLite takes the index over the type, and does not read the captures.
+  if (filter.captures === false) clauses.push("(type < 'capture' OR type > 'capture')");
   const search = filter.search?.trim();
   if (search) {
     const pattern = `%${search.replace(/[\\%_]/g, "\\$&")}%`;
@@ -244,6 +339,30 @@ function buildWhere(filter: ListRecordsFilter): { where: string; params: SQLInpu
     params.push(pattern, pattern, pattern);
   }
   return { where: clauses.length ? `WHERE ${clauses.join(" AND ")}` : "", params };
+}
+
+/** The columns of the fields that are given, as they are stored. */
+/** `record` is what was stored when the change was refused, so the user can look at exactly that. */
+export class StaleRecordError extends Error {
+  constructor(readonly record: OneDbRecord) {
+    super("Stale record: it was changed elsewhere since it was opened. Nothing was saved.");
+  }
+}
+
+function columnsOf(patch: UpdateRecordInput): [string, SQLInputValue][] {
+  const columns: [string, SQLInputValue | undefined][] = [
+    ["type", patch.type],
+    ["title", patch.title],
+    ["body", patch.body],
+    ["status", patch.status],
+    ["priority", patch.priority],
+    ["due_at", patch.dueAt],
+    ["start_at", patch.startAt],
+    ["end_at", patch.endAt],
+    ["tags", patch.tags && JSON.stringify(patch.tags)],
+    ["properties", patch.properties && JSON.stringify(patch.properties)],
+  ];
+  return columns.filter((entry): entry is [string, SQLInputValue] => entry[1] !== undefined);
 }
 
 function limitParam(limit: number | undefined): number {
@@ -266,6 +385,7 @@ function toAttachment(row: Row): AttachmentMeta {
 function toDashboard(row: Row): LiveDashboardSpec {
   return {
     id: row.id as string,
+    ...(row.drawn_by_solum === 1 && { drawnBySolum: true as const }),
     title: row.title as string,
     description: row.description as string,
     ...(row.prompt !== null && { prompt: row.prompt as string }),
@@ -275,26 +395,28 @@ function toDashboard(row: Row): LiveDashboardSpec {
   };
 }
 
-function isStringArray(value: unknown): value is string[] {
-  return Array.isArray(value) && value.every((v) => typeof v === "string");
-}
-
 export class OneDb {
   readonly workspaceDir: string;
   readonly dbPath: string;
   /** Raw handle for modules that own their tables, such as the scheduler. */
   readonly sqlite: DatabaseSync;
+  readonly rights: DatabaseRights = "private";
 
   constructor(options: OneDbOptions) {
     this.workspaceDir = resolve(options.workspaceDir);
     this.dbPath = options.dbPath ?? join(this.workspaceDir, "solum.db");
-    mkdirSync(this.workspaceDir, { recursive: true });
-    if (this.dbPath !== ":memory:") mkdirSync(dirname(this.dbPath), { recursive: true });
+    mkdirSync(this.workspaceDir, { recursive: true, mode: 0o700 });
+    if (this.dbPath !== ":memory:") {
+      mkdirSync(dirname(this.dbPath), { recursive: true, mode: 0o700 });
+      this.rights = restrict(this.dbPath);
+    }
     this.sqlite = new DatabaseSync(this.dbPath);
     this.sqlite.exec(
-      "PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;",
+      // The timeout comes first: switching to WAL needs a lock that another starting process may hold.
+      "PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON;",
     );
-    this.sqlite.exec(SCHEMA);
+    this.sqlite.exec(SCHEMA + TRASH_SCHEMA + LINKS_SCHEMA + TIMELINE_SCHEMA + RECORDINGS_SCHEMA);
+    addColumn(this, "dashboards", "drawn_by_solum", "INTEGER");
   }
 
   close(): void {
@@ -345,36 +467,98 @@ export class OneDb {
     return this.hydrate(rows);
   }
 
-  updateRecord(id: string, patch: UpdateRecordInput): OneDbRecord | null {
-    const columns: [string, SQLInputValue | undefined][] = [
-      ["type", patch.type],
-      ["title", patch.title],
-      ["body", patch.body],
-      ["status", patch.status],
-      ["priority", patch.priority],
-      ["due_at", patch.dueAt],
-      ["start_at", patch.startAt],
-      ["end_at", patch.endAt],
-      ["tags", patch.tags && JSON.stringify(patch.tags)],
-      ["properties", patch.properties && JSON.stringify(patch.properties)],
-      ["updated_at", new Date().toISOString()],
-    ];
-    const set = columns.filter((entry): entry is [string, SQLInputValue] => entry[1] !== undefined);
-    this.sqlite
-      .prepare(`UPDATE records SET ${set.map(([name]) => `${name} = ?`).join(", ")} WHERE id = ?`)
-      .run(...set.map(([, value]) => value), id);
+  countRecords(filter: ListRecordsFilter = {}): number {
+    const { where, params } = buildWhere(filter);
+    return this.sqlite.prepare(`SELECT COUNT(*) AS n FROM records ${where}`).get(...params)!.n as number;
+  }
+
+  /**
+   * What the app holds all the time: every record, but of the captures only the newest ones and those that somebody has done something
+   * with. The screen is captured every few seconds, and all of them would be read and sent with each refresh.
+   */
+  recordsAtHand(newest = 300): { records: OneDbRecord[]; captures: { total: number; listed: number } } {
+    const rows = this.sqlite.prepare(
+      `SELECT * FROM records WHERE rowid IN (
+         SELECT rowid FROM records WHERE type < 'capture' OR type > 'capture'
+         UNION ALL ${NEWEST_CAPTURES}
+         UNION ALL SELECT rowid FROM records WHERE type = 'capture' AND status IN ('todo', 'in_progress', 'done')
+         UNION ALL SELECT r.rowid FROM bookmarks JOIN records r ON r.id = record_id
+         UNION ALL SELECT r.rowid FROM record_links JOIN records r ON r.id = part_id OR r.id = whole_id
+       ) ORDER BY updated_at DESC, rowid DESC`,
+    ).all(newest, Math.ceil(newest / 3));
+    return {
+      records: this.hydrate(rows),
+      captures: { total: this.countRecords({ type: "capture" }), listed: rows.filter(({ type }) => type === "capture").length },
+    };
+  }
+
+  /**
+   * Changes a record only when these fields still are what the caller has seen. Otherwise it fails, and nothing is written.
+   * `seen` has every field of the patch, and can have more. A field without it could be overwritten unseen, so that fails too.
+   * For a form that was open while something else could change the record.
+   */
+  updateRecordIf(id: string, seen: UpdateRecordInput, patch: UpdateRecordInput, actor: string): OneDbRecord | null {
+    return this.transaction(() => {
+      const row = this.sqlite.prepare("SELECT * FROM records WHERE id = ?").get(id);
+      if (!row) return null;
+      const set = columnsOf(patch), was = new Map(columnsOf(seen));
+      if (set.some(([name]) => !was.has(name))) throw new Error("seen must hold what each changed field was.");
+      if ([...was].some(([name, value]) => row[name] !== value)) throw new StaleRecordError(this.getRecord(id)!);
+      noteEdit(this.sqlite, id, actor, set);
+      this.write(id, set);
+      return this.getRecord(id);
+    });
+  }
+
+  private write(id: string, set: [string, SQLInputValue][]): void {
+    const all: [string, SQLInputValue][] = [...set, ["updated_at", new Date().toISOString()]];
+    this.sqlite.prepare(`UPDATE records SET ${all.map(([name]) => `${name} = ?`).join(", ")} WHERE id = ?`).run(...all.map(([, value]) => value), id);
+  }
+
+  /** With an `actor`, the history of the record keeps what it was like before. Solum's own upkeep, such as an import that goes on, names none. */
+  updateRecord(id: string, patch: UpdateRecordInput, actor?: string): OneDbRecord | null {
+    const set = columnsOf(patch);
+    if (actor === undefined) this.write(id, set);
+    else {
+      this.transaction(() => {
+        noteEdit(this.sqlite, id, actor, set);
+        this.write(id, set);
+      });
+    }
     return this.getRecord(id);
   }
 
-  /** Also deletes the record's attachments, including their files. */
-  deleteRecord(id: string): boolean {
-    const attachments = this.listAttachments(id);
-    const deleted = this.sqlite.prepare("DELETE FROM records WHERE id = ?").run(id).changes > 0;
-    if (deleted) {
-      for (const attachment of attachments) {
-        rmSync(join(this.workspaceDir, attachment.relativePath), { force: true });
+  /** A bookmark keeps a capture from being removed when it gets old. Returns null when there is no such record. */
+  setBookmark(id: string, bookmarked: boolean, actor = "solum"): OneDbRecord | null {
+    this.transaction(() => {
+      const { changes } = bookmarked
+        ? this.sqlite.prepare("INSERT OR IGNORE INTO bookmarks SELECT id, ? FROM records WHERE id = ?").run(new Date().toISOString(), id)
+        : this.sqlite.prepare("DELETE FROM bookmarks WHERE record_id = ?").run(id);
+      if (changes) noteBookmark(this.sqlite, id, actor, bookmarked);
+    });
+    return this.getRecord(id);
+  }
+
+  /** Removes the files of deleted attachments, also those that an earlier try could not remove. Returns how many are left. */
+  removeDeletedFiles(): number {
+    const done = this.sqlite.prepare("DELETE FROM deleted_files WHERE relative_path = ?");
+    let left = 0;
+    for (const { relative_path: path } of this.sqlite.prepare("SELECT relative_path FROM deleted_files").all() as { relative_path: string }[]) {
+      try {
+        rmSync(join(this.workspaceDir, path), { force: true });
+        done.run(path);
+      } catch (error) {
+        left++;
+        console.error(`The file ${path} of a deleted record could not be removed yet: ${(error as Error).message}`);
       }
     }
+    return left;
+  }
+
+  /** For good, with its attachments and their files. `RecordTrash.put` is what a user's delete does. */
+  deleteRecord(id: string): boolean {
+    const deleted = this.sqlite.prepare("DELETE FROM records WHERE id = ?").run(id).changes > 0;
+    if (deleted) this.removeDeletedFiles();
     return deleted;
   }
 
@@ -384,6 +568,18 @@ export class OneDb {
     if (input.recordId !== undefined && !this.getRecord(input.recordId)) {
       throw new Error(`Record not found: ${input.recordId}`);
     }
+    const meta = this.storeFile(input);
+    try {
+      this.transaction(() => this.listFile(meta, input.recordId));
+    } catch (error) {
+      this.dropFile(meta);
+      throw error;
+    }
+    return meta;
+  }
+
+  /** Puts a file into the workspace. Until `listFile`, nothing knows of it. */
+  storeFile(input: Omit<AddAttachmentInput, "recordId">): AttachmentMeta {
     const id = randomUUID();
     const name = baseName(input.name) || "file";
     const mimeType = input.mimeType || "application/octet-stream";
@@ -402,33 +598,27 @@ export class OneDb {
     mkdirSync(dirname(absolutePath), { recursive: true });
     try {
       writeFileSync(absolutePath, input.bytes, { flag: "wx", mode: 0o600 });
-      this.transaction(() => {
-        this.sqlite
-          .prepare(
-            `INSERT INTO attachments (id, record_id, name, mime_type, size_bytes, relative_path, kind, uploaded_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-          )
-          .run(
-            id,
-            input.recordId ?? null,
-            name,
-            mimeType,
-            meta.sizeBytes,
-            meta.relativePath,
-            meta.kind,
-            meta.uploadedAt,
-          );
-        if (input.recordId !== undefined) {
-          this.sqlite
-            .prepare("UPDATE records SET updated_at = ? WHERE id = ?")
-            .run(meta.uploadedAt, input.recordId);
-        }
-      });
     } catch (error) {
-      rmSync(absolutePath, { force: true });
+      this.dropFile(meta);
       throw error;
     }
     return meta;
+  }
+
+  /** For a file that did not get listed. */
+  dropFile({ relativePath }: AttachmentMeta): void {
+    rmSync(join(this.workspaceDir, relativePath), { force: true });
+  }
+
+  /** Makes a stored file an attachment. The caller holds the transaction. */
+  listFile({ id, name, mimeType, sizeBytes, relativePath, kind, uploadedAt }: AttachmentMeta, recordId?: string): void {
+    this.sqlite
+      .prepare(
+        `INSERT INTO attachments (id, record_id, name, mime_type, size_bytes, relative_path, kind, uploaded_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(id, recordId ?? null, name, mimeType, sizeBytes, relativePath, kind, uploadedAt);
+    if (recordId !== undefined) this.sqlite.prepare("UPDATE records SET updated_at = ? WHERE id = ?").run(uploadedAt, recordId);
   }
 
   listAttachments(recordId?: string): AttachmentMeta[] {
@@ -446,10 +636,10 @@ export class OneDb {
     const id = input.id ?? randomUUID();
     this.sqlite
       .prepare(
-        `INSERT INTO dashboards (id, title, description, prompt, widgets, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO dashboards (id, title, description, prompt, widgets, created_at, updated_at, drawn_by_solum)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
       )
-      .run(id, input.title, input.description ?? "", input.prompt ?? null, JSON.stringify(input.widgets), now, now);
+      .run(id, input.title, input.description ?? "", input.prompt ?? null, JSON.stringify(input.widgets), now, now, input.drawnBySolum ? 1 : 0);
     return this.getDashboard(id)!;
   }
 
@@ -533,32 +723,6 @@ export class OneDb {
          ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
       )
       .run(key, JSON.stringify(value ?? null), new Date().toISOString());
-  }
-
-  getExclusionRules(): ExclusionRules {
-    const stored = this.getSetting<ExclusionRules>(EXCLUSION_RULES_KEY);
-    return stored ?? structuredClone(DEFAULT_EXCLUSION_RULES);
-  }
-
-  setExclusionRules(rules: ExclusionRules): ExclusionRules {
-    // Reject bad shapes here: rules that fail to load later would silently stop filtering.
-    if (
-      !isStringArray(rules?.excludeApps) ||
-      !isStringArray(rules.excludeNotifications?.apps) ||
-      !isStringArray(rules.excludeNotifications.keywords)
-    ) {
-      throw new TypeError("Invalid exclusion rules: expected lists of strings.");
-    }
-    const clean = (list: string[]) => [...new Set(list.map((item) => item.trim()).filter(Boolean))];
-    const next: ExclusionRules = {
-      excludeApps: clean(rules.excludeApps),
-      excludeNotifications: {
-        apps: clean(rules.excludeNotifications.apps),
-        keywords: clean(rules.excludeNotifications.keywords),
-      },
-    };
-    this.setSetting(EXCLUSION_RULES_KEY, next);
-    return next;
   }
 
   // Demo data
@@ -709,11 +873,13 @@ export class OneDb {
 
   // Internals
 
-  private transaction(work: () => void): void {
+  /** Takes the write lock first, so what `work` reads cannot change under it in another process. */
+  transaction<T>(work: () => T): T {
     this.sqlite.exec("BEGIN IMMEDIATE");
     try {
-      work();
+      const result = work();
       this.sqlite.exec("COMMIT");
+      return result;
     } catch (error) {
       this.sqlite.exec("ROLLBACK");
       throw error;
@@ -722,10 +888,17 @@ export class OneDb {
 
   private hydrate(rows: Row[]): OneDbRecord[] {
     if (rows.length === 0) return [];
+    const ids = JSON.stringify(rows.map((row) => row.id));
+    const bookmarks = new Map(this.sqlite
+      .prepare("SELECT record_id, created_at FROM bookmarks WHERE record_id IN (SELECT value FROM json_each(?))")
+      .all(ids).map((row) => [row.record_id as string, row.created_at as string]));
+    const partOf = new Map<string, string[]>();
+    const links = this.sqlite.prepare("SELECT part_id, whole_id FROM record_links WHERE part_id IN (SELECT value FROM json_each(?)) ORDER BY created_at, whole_id");
+    for (const row of links.all(ids)) partOf.set(row.part_id as string, [...(partOf.get(row.part_id as string) ?? []), row.whole_id as string]);
     const byRecord = new Map<string, AttachmentMeta[]>();
     const attachmentRows = this.sqlite
       .prepare("SELECT * FROM attachments WHERE record_id IN (SELECT value FROM json_each(?)) ORDER BY rowid")
-      .all(JSON.stringify(rows.map((row) => row.id)));
+      .all(ids);
     for (const row of attachmentRows) {
       const key = row.record_id as string;
       byRecord.set(key, [...(byRecord.get(key) ?? []), toAttachment(row)]);
@@ -740,6 +913,8 @@ export class OneDb {
       ...(row.due_at !== null && { dueAt: row.due_at as string }),
       ...(row.start_at !== null && { startAt: row.start_at as string }),
       ...(row.end_at !== null && { endAt: row.end_at as string }),
+      ...(bookmarks.has(row.id as string) && { bookmarkedAt: bookmarks.get(row.id as string)! }),
+      ...(partOf.has(row.id as string) && { partOf: partOf.get(row.id as string)! }),
       tags: JSON.parse(row.tags as string) as string[],
       properties: JSON.parse(row.properties as string) as Record<string, unknown>,
       provenance: row.provenance as ProvenanceTag,
@@ -798,7 +973,7 @@ export class OneDb {
           }),
         };
       case "record_list":
-        return { ...base, kind: "record_list", total, records: this.listRecords(widget.query) };
+        return { ...base, kind: "record_list", total, records: this.listRecords({ ...widget.query, limit: widget.query.limit ?? MOST_LISTED }) };
       case "timeline":
         return { ...base, kind: "timeline", total, items: this.timelineItems(widget.query, now) };
     }

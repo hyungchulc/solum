@@ -1,9 +1,14 @@
-import { readdir } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import { mkdir, readdir } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import type { MemoryAdapter, MemorySystemKind } from "../types.js";
-import { AgentForestAdapter, isAgentForest, type AgentForestOptions } from "./agentForest.js";
+import type { MemoryAdapter, MemoryLayer, MemorySystemKind } from "../types.js";
+import { AgentForestAdapter, isAgentForest, superseded, type AgentForestOptions } from "./agentForest.js";
 import { folders, MemoryForestAdapter, type MemoryAudit } from "./memoryForest.js";
 import { LlmWikiAdapter } from "./llmWiki.js";
+import type { RetrievalOptions } from "./retrieval.js";
+import { openStore, PluginAdapter, readManifest, type MemoryStore } from "./plugin.js";
+import { isSafeMode } from "../recovery/recovery.js";
+import { told } from "../texts.js";
 
 function builtIn(kind: MemorySystemKind, rootDir: string, onAudit?: MemoryAudit): MemoryAdapter {
   switch (kind) {
@@ -13,22 +18,102 @@ function builtIn(kind: MemorySystemKind, rootDir: string, onAudit?: MemoryAudit)
   }
 }
 
+const unreachable = (dir: string) =>
+  told(Error, "The connected memory folder cannot be reached: {folder}. Make it available again or connect another one.", { folder: dir });
+
+/**
+ * Stands in for a connected folder that cannot be reached. Reading falls back to the folder in the workspace. Everything
+ * that writes or copies is refused, because it would end up in the wrong place or pass the wrong notes on.
+ */
+function whileAway(adapter: MemoryAdapter, dir: string): MemoryAdapter {
+  const refuse = async (): Promise<never> => { throw unreachable(dir); };
+  const changed: Partial<MemoryAdapter> = {
+    proposeWrite: refuse, commitWrite: refuse, rejectWrite: refuse, rollback: refuse, exportEntries: refuse, importEntries: refuse,
+    upsertImportedCapture: refuse,
+    status: async () => ({ ...(await adapter.status()), unavailableDir: dir }),
+  };
+  return new Proxy(adapter, {
+    get(target, key) {
+      if (Object.hasOwn(changed, key)) return changed[key as keyof MemoryAdapter];
+      const value: unknown = Reflect.get(target, key);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+}
+
+export const isPluginKind = (kind: MemorySystemKind) => kind.startsWith("custom:");
+const pluginId = (kind: MemorySystemKind) => kind.slice("custom:".length);
+
+/** For a plugin that cannot be loaded. */
+const nothing: MemoryStore = { list: async () => [], read: async () => null, write: async () => {}, remove: async () => {} };
+
 export class MemoryHub {
   private readonly adapters = new Map<MemorySystemKind, MemoryAdapter>();
+  private readonly away = new Map<MemorySystemKind, string>();
+  private readonly plugins = new Map<MemorySystemKind, string>();
+  private readonly instances = new Map<MemorySystemKind, string>();
+  /** Stands in for a loaded plugin while safe mode is on, so none of its code runs. The real adapter stays registered. */
+  private readonly gated = new Map<MemorySystemKind, MemoryAdapter>();
+  /** Plugins whose code ran in this process, kept for the life of the process: removing one does not stop its timers. */
+  private readonly loaded = new Set<MemorySystemKind>();
   private selected: MemorySystemKind;
+  private count = 0;
+  /** How to search one system. Asked before each search. Without it, a search goes by words alone. */
+  retrieval?: (kind: MemorySystemKind) => RetrievalOptions & { limit: number };
 
   constructor(
-    workspaceDir: string,
+    private readonly workspaceDir: string,
     activeKind: MemorySystemKind = "memory-forest",
     private readonly onAudit?: MemoryAudit,
   ) {
     this.selected = activeKind;
-    this.registerAdapter(builtIn("memory-forest", join(workspaceDir, "memory-forest"), onAudit));
-    this.registerAdapter(builtIn("llm-wiki", join(workspaceDir, "llm-wiki"), onAudit));
+    this.registerAdapter(this.builtIn("memory-forest"));
+    this.registerAdapter(this.builtIn("llm-wiki"));
+  }
+
+  private builtIn(kind: MemorySystemKind) {
+    return builtIn(kind, join(this.workspaceDir, kind), this.onAudit);
   }
 
   registerAdapter(adapter: MemoryAdapter) {
-    this.adapters.set(adapter.kind, adapter);
+    const kind = adapter.kind;
+    // A plugin stays behind a gate that is checked at every call, so an adapter that a caller took before safe mode
+    // was turned on still cannot run the plugin's code.
+    this.adapters.set(kind, isPluginKind(kind) ? this.gatedPlugin(kind, adapter) : adapter);
+    this.instances.set(kind, randomUUID());
+    this.away.delete(kind);
+    this.gated.delete(kind);
+    this.count++;
+  }
+
+  /** The stand-in for a plugin while safe mode is on: an empty store that reports the plugin's folder as unavailable. */
+  private safeModeAdapter(kind: MemorySystemKind) {
+    let gated = this.gated.get(kind);
+    if (!gated) {
+      const dir = this.plugins.get(kind) ?? this.away.get(kind) ?? kind;
+      gated = whileAway(this.pluginAdapter(kind, pluginId(kind), nothing), dir);
+      this.gated.set(kind, gated);
+    }
+    return gated;
+  }
+
+  /** A plugin's adapter whose every call goes to the stand-in while safe mode is on, and to the plugin otherwise. */
+  private gatedPlugin(kind: MemorySystemKind, adapter: MemoryAdapter): MemoryAdapter {
+    const live = () => (isSafeMode(this.workspaceDir) ? this.safeModeAdapter(kind) : adapter);
+    return new Proxy(adapter, {
+      get: (target, key) => {
+        const current: unknown = Reflect.get(live(), key);
+        if (typeof current !== "function") return current;
+        // A method taken before safe mode was turned on (`const read = held.read`) gets this wrapper, not a method
+        // already bound to the plugin: the target (plugin or stand-in) is chosen when it is called.
+        return (...args: unknown[]) => {
+          const chosen = live();
+          const value: unknown = Reflect.get(chosen, key);
+          if (typeof value !== "function") throw new TypeError(`${String(key)} is not a function`);
+          return value.apply(chosen, args);
+        };
+      },
+    });
   }
 
   async init() {
@@ -42,39 +127,123 @@ export class MemoryHub {
   getAdapter(kind: MemorySystemKind) {
     const adapter = this.adapters.get(kind);
     if (!adapter) throw new Error("Unknown memory system: " + kind);
+    // A plugin's adapter (see gatedPlugin) checks safe mode at every call; its registration and the selection stay,
+    // so leaving safe mode brings the same plugin back without loading it again.
     return adapter;
   }
+
+  /** Stands for one connection of a memory. After any new one it is another, also for the same folder. */
+  instance(kind: MemorySystemKind = this.activeKind) { return this.instances.get(kind)!; }
+
+  /** Goes up with every connection, switch and removal, so that equal numbers mean nothing has changed in between. */
+  get changes() { return this.count; }
+
+  /** The built-in systems, then the plugins. */
+  get kinds() { return [...this.adapters.keys()]; }
 
   switchSystem(kind: MemorySystemKind) {
     const adapter = this.getAdapter(kind);
     this.selected = kind;
+    this.count++;
     return adapter.status();
   }
 
-  /** Rejects before writing anything when the folder does not hold the chosen memory system. */
-  async connectExisting(kind: MemorySystemKind, dirPath: string, options: AgentForestOptions = {}) {
+  /** The connected folder of a system, while it cannot be reached. */
+  unavailableDir(kind: MemorySystemKind = this.activeKind) { return this.away.get(kind); }
+
+  /** For work that would make no sense on the folder in the workspace. */
+  requireReachable() {
+    const dir = this.unavailableDir();
+    if (dir) throw unreachable(dir);
+  }
+
+  /** For a connected folder that cannot be reached, until useFolder succeeds. */
+  async markUnavailable(kind: MemorySystemKind, dirPath: string) {
+    const adapter = isPluginKind(kind) ? this.pluginAdapter(kind, pluginId(kind), nothing) : this.builtIn(kind);
+    await adapter.init();
+    this.registerAdapter(whileAway(adapter, dirPath));
+    this.away.set(kind, dirPath);
+  }
+
+  private pluginAdapter(kind: MemorySystemKind, name: string, store: MemoryStore) {
+    return new PluginAdapter(kind, name, this.pluginState(kind), store, this.onAudit);
+  }
+
+  private pluginState(kind: MemorySystemKind) { return join(this.workspaceDir, "memory-plugins", pluginId(kind)); }
+
+  /** The folder that a plugin was loaded from. */
+  pluginDir(kind: MemorySystemKind) { return this.plugins.get(kind); }
+
+  /** Plugins whose code ran in this process (they may have timers of their own that gating cannot stop), removed or not. */
+  pluginsLoaded(): MemorySystemKind[] { return [...this.loaded]; }
+
+  /** Runs the plugin's code. Loading the same folder again picks up a changed main file. Does not switch to it. */
+  async usePlugin(pluginDir: string): Promise<MemorySystemKind> {
+    // Safe mode: no plugin's code runs. Its pages and settings stay as they are; leaving safe mode loads it again.
+    if (isSafeMode(this.workspaceDir)) throw new Error("Safe mode is on, so memory plugins do not start.");
+    const { id, name, mainPath } = await readManifest(pluginDir);
+    // Checked again after the awaited read: safe mode can be turned on while the manifest is being read.
+    if (isSafeMode(this.workspaceDir)) throw new Error("Safe mode is on, so memory plugins do not start.");
+    const kind = `custom:${id}` as const;
+    const dataDir = join(this.pluginState(kind), "data");
+    await mkdir(dataDir, { recursive: true });
+    if (isSafeMode(this.workspaceDir)) throw new Error("Safe mode is on, so memory plugins do not start.");
+    // Recorded before the loader runs: importing and calling the plugin's main file can run its code (and start its
+    // own timers) even when the load then fails, and those timers stay until a restart.
+    this.loaded.add(kind);
+    const store = await openStore(mainPath, dataDir);
+    if (isSafeMode(this.workspaceDir)) throw new Error("Safe mode is on, so memory plugins do not start.");
+    const adapter = this.pluginAdapter(kind, name, store);
+    await adapter.init();
+    this.plugins.set(kind, pluginDir);
+    this.registerAdapter(adapter);
+    return kind;
+  }
+
+  /** Its pages, proposals and revisions stay on disk. */
+  removePlugin(kind: MemorySystemKind) {
+    if (!isPluginKind(kind)) throw new Error("Only a memory plugin can be removed");
+    if (kind === this.activeKind) throw told(Error, "This memory is in use. Switch to another one first");
+    this.adapters.delete(kind);
+    this.away.delete(kind);
+    this.gated.delete(kind);
+    this.plugins.delete(kind);
+    this.instances.delete(kind);
+    this.count++;
+  }
+
+  /**
+   * Uses a folder for one system without switching to it. Rejects before writing anything when the folder does not hold that system.
+   * Opening one takes time, so `newest` says whether the user still wants this one then.
+   */
+  async useFolder(kind: MemorySystemKind, dirPath: string, options: AgentForestOptions = {}, newest = () => true) {
     const adapter = await this.openExisting(kind, resolve(dirPath), options);
     await adapter.init();
+    if (!newest()) throw superseded();
     this.registerAdapter(adapter);
+  }
+
+  async connectExisting(kind: MemorySystemKind, dirPath: string, options: AgentForestOptions = {}, newest?: () => boolean) {
+    await this.useFolder(kind, dirPath, options, newest);
     return this.switchSystem(kind);
   }
 
   private async openExisting(kind: MemorySystemKind, rootDir: string, options: AgentForestOptions) {
     const names = await readdir(rootDir);
     if (await isAgentForest(rootDir)) {
-      if (kind !== "memory-forest") throw new Error("This folder is an Agent Memory Forest. Connect it as Memory Forest.");
+      if (kind !== "memory-forest") throw told(Error, "This folder is an Agent Memory Forest. Connect it as Memory Forest.");
       return new AgentForestAdapter(rootDir, options);
     }
     const expected: string[] = kind === "llm-wiki" ? ["index.md", "entities", "topics"] : Object.values(folders);
     // Initializing adds folders and pages, which must not happen in an unrelated folder.
     if (names.some((name) => name !== ".DS_Store") && !names.some((name) => expected.includes(name))) {
-      throw new Error("This folder holds other files and no " + kind + " pages: " + rootDir);
+      throw told(Error, "This folder holds other files and no {kind} pages: {folder}", { kind, folder: rootDir });
     }
     return builtIn(kind, rootDir, this.onAudit);
   }
 
   async migrate(fromKind: MemorySystemKind, toKind: MemorySystemKind, actor: string) {
-    if (fromKind === toKind) throw new Error("Choose a different destination memory system");
+    if (fromKind === toKind) throw told(Error, "Choose a different destination memory system");
     const source = this.getAdapter(fromKind);
     const destination = this.getAdapter(toKind);
     const { imported } = await destination.importEntries(await source.exportEntries(), actor);
@@ -82,7 +251,13 @@ export class MemoryHub {
   }
 
   status() { return this.active.status(); }
-  search(...args: Parameters<MemoryAdapter["search"]>) { return this.active.search(...args); }
+  /** Searches the way the user chose. */
+  search(query: string, options: { limit?: number; layer?: MemoryLayer } = {}) {
+    const { limit, ...retrieval } = this.retrieval?.(this.activeKind) ?? {};
+    return this.active.search(query, {
+      ...options, limit: options.limit ?? limit, ...("mode" in retrieval && { retrieval: retrieval as RetrievalOptions }),
+    });
+  }
   read(...args: Parameters<MemoryAdapter["read"]>) { return this.active.read(...args); }
   timeline(...args: Parameters<MemoryAdapter["timeline"]>) { return this.active.timeline(...args); }
   proposeWrite(...args: Parameters<MemoryAdapter["proposeWrite"]>) { return this.active.proposeWrite(...args); }

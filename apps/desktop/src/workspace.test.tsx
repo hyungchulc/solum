@@ -1,0 +1,91 @@
+// @vitest-environment jsdom
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { afterEach, expect, it, vi } from 'vitest'
+import { api, apiOf, showWorkspace, WorkspaceGone, type Api } from './api'
+import { useUploads } from './components/uploads'
+import { WorkspaceApi } from './workspace'
+
+afterEach(() => { cleanup(); showWorkspace(undefined); vi.unstubAllGlobals(); vi.restoreAllMocks() })
+
+const sends = (answer: (url: string) => Response | Promise<Response> = () => new Response('{}')) => {
+  const send = vi.fn(async (url: string, _init: RequestInit) => answer(url))
+  vi.stubGlobal('fetch', send)
+  return send
+}
+
+it('sends the workspace of the caller with every request, and only asks which one is open without it', async () => {
+  const send = sends(), headers = () => send.mock.lastCall![1].headers
+  await expect(api.usage()).rejects.toThrow('This request is for no workspace.')
+  showWorkspace('one')
+  await expect(api.usage()).rejects.toThrow('This request is for no workspace.')
+  expect(send).not.toHaveBeenCalled()
+  await api.bootstrap()
+  expect(headers()).toBeUndefined()
+  const one = apiOf('one')
+  await one.usage()
+  expect(headers()).toEqual({ 'X-Solum-Workspace': 'one' })
+  await one.updateSettings({})
+  expect(headers()).toEqual({ 'Content-Type': 'application/json', 'X-Solum-Workspace': 'one' })
+  await one.doctor()
+  expect(headers()).toEqual({ 'X-Solum-Request': '1', 'X-Solum-Workspace': 'one' })
+  // Two at the same time do not get into each other's way.
+  showWorkspace('two')
+  const [late, now] = await Promise.allSettled([one.usage(), apiOf('two').usage()])
+  expect([late.status, now.status, headers()]).toEqual(['rejected', 'fulfilled', { 'X-Solum-Workspace': 'two' }])
+})
+
+it('sends the request guard when adding or reloading a memory plugin', async () => {
+  const send = sends()
+  showWorkspace('one')
+  const one = apiOf('one')
+  await one.addMemoryPlugin('/synthetic/plugin')
+  await one.addMemoryPlugin('/synthetic/plugin', 'custom:fixture')
+  expect(send.mock.calls).toEqual([
+    ['/api/memory/plugins', expect.objectContaining({ method: 'POST', headers: {
+      'Content-Type': 'application/json', 'X-Solum-Workspace': 'one', 'X-Solum-Request': '1',
+    }, body: JSON.stringify({ dirPath: '/synthetic/plugin' }) })],
+    ['/api/memory/plugins', expect.objectContaining({ method: 'POST', headers: {
+      'Content-Type': 'application/json', 'X-Solum-Workspace': 'one', 'X-Solum-Request': '1',
+    }, body: JSON.stringify({ dirPath: '/synthetic/plugin', reload: 'custom:fixture' }) })],
+  ])
+})
+
+it('gives nobody an answer or an error of the workspace from before, and tells whether it was done', async () => {
+  let answer!: (response: Response) => void
+  sends(() => new Promise<Response>(resolve => { answer = resolve }))
+  const late = async (ask: (one: Api) => Promise<unknown>, response: Response) => {
+    showWorkspace('one')
+    const asked = ask(apiOf('one')).catch(error => error)
+    showWorkspace('two')
+    answer(response)
+    return await asked as WorkspaceGone
+  }
+  const saved = await late(one => one.updateSettings({}), new Response('{"settings":{}}'))
+  expect([saved, saved.done, saved.status]).toEqual([expect.any(WorkspaceGone), true, 409])
+  const refused = await late(one => one.update('a', {}), new Response('{"error":"x","record":{"title":"Of one"}}', { status: 409 }))
+  expect([refused.done, 'record' in refused, refused.message]).toEqual([false, false, 'Solum shows another workspace by now. Nothing was done.'])
+  expect((await late(one => one.usage(), new Response('{}'))).done).toBe(false)
+})
+
+it('never puts files into the workspace that is shown when they have been read', async () => {
+  const send = sends(() => new Response('{"attachment":{"id":"x"}}')), reads: (() => void)[] = []
+  vi.stubGlobal('FileReader', class { result = 'data:;base64,eA=='; onload?: () => void; readAsDataURL() { reads.push(() => this.onload!()) } })
+  const uploaded = vi.fn()
+  function Drop() {
+    const { add, error } = useUploads(uploaded)
+    return <><button onClick={() => void add(['a', 'b', 'c'].map(name => new File(['x'], name)))}>Add</button>{error && <p role="alert">{error}</p>}</>
+  }
+  const shows = (key: string) => { showWorkspace(key); return <WorkspaceApi value={apiOf(key)}><Drop key={key}/></WorkspaceApi> }
+  const { rerender } = render(shows('one'))
+  fireEvent.click(screen.getByRole('button'))
+  await waitFor(() => expect(reads).toHaveLength(1))
+  await act(async () => reads[0]())
+  await waitFor(() => expect(reads).toHaveLength(2))
+  rerender(shows('two'))
+  await act(async () => reads[1]())
+  expect([send.mock.calls.map(([, init]) => init.headers), uploaded.mock.calls.length, reads.length]).toEqual([[{ 'Content-Type': 'application/json', 'X-Solum-Workspace': 'one' }], 1, 2])
+  expect(screen.queryByRole('alert')).toBeNull()
+  fireEvent.click(screen.getByRole('button'))
+  await act(async () => reads[2]())
+  expect(send.mock.lastCall![1].headers).toMatchObject({ 'X-Solum-Workspace': 'two' })
+})

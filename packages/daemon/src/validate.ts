@@ -98,3 +98,10 @@ export function parseWidgets(value: unknown): DashboardWidgetSpec[] {
     };
   });
 }
+
+export const searchFilters = (input: Input) => ({
+  type: optEnum(input, "type", RECORD_TYPES),
+  app: optString(input, "app"),
+  since: optDate(input, "since"),
+  until: optDate(input, "until"),
+});

@@ -1,0 +1,133 @@
+# Solum Design System (Apple HIG for macOS)
+
+Solum is a native macOS-first Agent OS workspace. Its visual language follows **Apple Human Interface Guidelines (macOS)** — prioritizing content over chrome, calm visual hierarchy, semantic system colors, translucent window materials, and progressive disclosure so users never see raw plumbing unless they open it.
+
+---
+
+## 1. Core Principles
+
+1. **Content over chrome:** Keep toolbars thin, sidebars calm, and cards crisp. Remove decorative borders, gradients, and debug clutter.
+2. **Glanceable widgets over dense lists:** Favor macOS-style summary widgets (large tabular metric + concise label + semantic status dot) over iOS inset-grouped hairline tables.
+3. **Progressive disclosure:** Hide internal logs, raw provenance metadata, MCP JSON payloads, and low-level diagnostics inside collapsible `Disclosure` groups by default. Two things always stay in view: what the user approves (the whole path, whether it overwrites, and where it came from), and what went wrong (a failed job, an overlap, a folder that is away).
+4. **Adaptive & semantic:** Never hardcode light-only or dark-only hex colors in components. Every surface, label, separator, and accent resolves through semantic CSS custom properties that adapt seamlessly between **Light** and **Dark** appearances and user-selected macOS accent colors.
+5. **Respectful motion:** Short, crisp transitions (`150ms–200ms cubic-bezier(0.2, 0.8, 0.2, 1)`), disabled automatically when `prefers-reduced-motion: reduce` is active.
+
+---
+
+## 2. Window & 3-Pane Layout (macOS)
+
+Solum uses the canonical macOS 3-pane workspace geometry on an **8pt spacing grid** (`4, 8, 12, 16, 24, 32px`):
+
+```
++-------------------+--------------------------------------+----------------------+
+|  Vibrant Sidebar  |  Unified Toolbar (48px, translucent) |  Optional Inspector  |
+|  (224px, toggle)  +--------------------------------------+  (292px, toggle)     |
+|                   |                                      |                      |
+|  [Traffic Lights] |  Content Canvas                      |  Contextual details  |
+|  Workspace        |  (8pt grid, max-w-6xl, calm cards)   |  for selected item   |
+|  Automation       |                                      |  or live dashboard   |
+|  Footer: Theme &  |                                      |                      |
+|  Accent + Status  |                                      |                      |
++-------------------+--------------------------------------+----------------------+
+```
+
+- **Tauri macOS Window:** Uses `titleBarStyle: "Overlay"` and `hiddenTitle: true` so macOS traffic lights sit cleanly inside the top of the vibrant sidebar, with `data-tauri-drag-region` on the sidebar header and unified toolbar.
+- **Sidebar (`--sidebar-width: 224px`):** Translucent source-list material (`--surface-sidebar`, `backdrop-filter: blur(24px) saturate(180%)`), collapsible via toolbar button or `⌘⌥S`. Grouped sections with `10.5px` uppercase tertiary headers and `29px` source-list rows.
+- **Keyboard shortcuts** are rows in `apps/desktop/src/shortcuts.ts`. A handler asks `pressed(event, id)`, and tooltips, the command palette and the list in Help show `shownKeys(id)`, so a new shortcut starts with a row there.
+- **Help** says what each view and each tab of Settings does in `apps/desktop/src/help.ts`. A change of what one does changes its topic too.
+- **Unified Toolbar (`--toolbar-height: 48px`):** Translucent header material (`--surface-toolbar`), hairline bottom separator. Leading: sidebar toggle + view title + concise count/subtitle. Trailing: contextual segmented control or search, primary action button, inspector toggle (`⌘⌥I`).
+- **Inspector (`--inspector-width: 292px`):** Collapsible right-hand inspector pane showing contextual properties, live generated dashboards, or metadata without cluttering the main canvas.
+- **Layout tokens** live in `apps/desktop/src/index.css`: `--sidebar-width`, `--inspector-width`, `--toolbar-height`, `--radius-control` (`7px`) and `--radius-card` (`11px`).
+
+---
+
+## 3. Typography (Bundled Inter Variable + Pretendard Variable)
+
+To guarantee crisp, consistent typography across native macOS Tauri WebKit and headless Linux verification (never falling back to coarse system fonts), Solum bundles two SIL OFL variable fonts in `apps/desktop/src/assets/fonts/` and loads them via `@font-face`:
+
+- **Inter Variable** (`InterVariable.woff2`, `OFL-Inter.txt`): Latin text, UI labels, and optical tabular numerals (`font-feature-settings: "cv02", "cv03", "cv04", "cv11"`, `font-optical-sizing: auto`).
+- **Pretendard Variable** (`PretendardVariable.woff2`, `OFL-Pretendard.txt`): Korean (Hangul) typography with optical weight matching Inter.
+- **Per-language fallbacks:** `:root:lang(ko)`, `:root:lang(ja)`, `:root:lang(zh)`, `:root:lang(zh-Hant)` and the `:root:lang(es)`, `:lang(fr)`, `:lang(de)`, `:lang(sv)` rules in `apps/desktop/src/index.css` switch to regional system fonts when they are installed (see [docs/i18n.md](i18n.md)).
+
+Line breaking follows the root document language: Korean wraps at word boundaries (`keep-all`) with emergency breaks for overlong tokens, Japanese uses strict line-break rules, and other languages retain their defaults.
+
+```css
+--font-sans: "Inter Variable", "Pretendard Variable", -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", system-ui, sans-serif;
+--font-mono: "SF Mono", ui-monospace, Menlo, Monaco, Consolas, monospace;
+```
+
+| Token | Size / Line Height | Weight | Tracking | Usage |
+| --- | --- | --- | --- | --- |
+| `largeTitle` | `28px / 34px` | 600 (Semibold) | `-0.032em` | Hero welcome heading, primary display |
+| `title1` | `21px / 27px` | 600 (Semibold) | `-0.026em` | Primary view headings |
+| `title2` | `16px / 22px` | 600 (Semibold) | `-0.020em` | Section & modal titles |
+| `title3` | `14px / 20px` | 600 (Semibold) | `-0.015em` | Toolbar title, card headers |
+| `headline` | `13px / 18px` | 500 (Medium) | `-0.006em` | Row titles, sidebar items, labels |
+| `body` | `13.5px / 20px` | 400 (Regular) | `-0.008em` | Default macOS body copy & controls |
+| `callout` | `12.5px / 17px` | 400 (Regular) | `-0.004em` | Secondary descriptions, helper text |
+| `subheadline` | `11px / 15px` | 500 (Medium) | `0.02em` | Sidebar section labels, table headers |
+| `caption` | `11.5px / 15px` | 400 (Regular) | `0` | Timestamps, muted metadata |
+
+These values are the `--type-*` custom properties in `apps/desktop/src/index.css`, and the tracking column is the `letter-spacing` that file applies.
+
+All numbers, KPIs, scores, and timestamps use `font-variant-numeric: tabular-nums`.
+
+---
+
+## 4. Semantic Color & Vibrancy Tokens
+
+All of these are defined as CSS custom properties in `apps/desktop/src/index.css` (light in `:root, [data-theme="light"]`, dark in `[data-theme="dark"]`).
+
+### Light Appearance
+- `--bg-canvas`: `#FAF9F6`
+- `--bg-elevated`: `#FFFFFF`
+- `--surface-sidebar`: `rgba(243, 242, 237, 0.90)`
+- `--surface-toolbar`: `rgba(250, 249, 246, 0.86)`
+- `--surface-inspector`: `rgba(247, 246, 242, 0.92)`
+- `--label-primary`: `#1A1918`
+- `--label-secondary`: `rgba(26, 25, 24, 0.62)`
+- `--label-tertiary`: `rgba(26, 25, 24, 0.42)`
+- `--separator`: `rgba(26, 25, 24, 0.08)`
+- `--fill-subtle`: `rgba(26, 25, 24, 0.045)`
+- `--fill-active`: `rgba(26, 25, 24, 0.075)`
+
+### Dark Appearance
+- `--bg-canvas`: `#18181A`
+- `--bg-elevated`: `#202023`
+- `--surface-sidebar`: `rgba(19, 19, 20, 0.92)`
+- `--surface-toolbar`: `rgba(24, 24, 26, 0.86)`
+- `--surface-inspector`: `rgba(21, 21, 23, 0.94)`
+- `--label-primary`: `#EDEDEF`
+- `--label-secondary`: `rgba(237, 237, 239, 0.60)`
+- `--label-tertiary`: `rgba(237, 237, 239, 0.38)`
+- `--separator`: `rgba(255, 255, 255, 0.08)`
+- `--fill-subtle`: `rgba(255, 255, 255, 0.05)`
+- `--fill-active`: `rgba(255, 255, 255, 0.09)`
+
+### Configurable Accent Colors
+The `data-accent` attribute on the root selects one of 6 accents. Each has a light value (in `:root` and `[data-accent=…]`) and a dark value (in `[data-theme="dark"][data-accent=…]`), plus an `--accent-contrast` text color:
+- **Blue** (default): `#2563EB` (Light) / `#4D8BFF` (Dark)
+- **Purple**: `#7C3AED` / `#A78BFA`
+- **Pink**: `#D93860` / `#F47296`
+- **Orange**: `#C96A2B` / `#E08A4B`
+- **Green**: `#1F8A4C` / `#4ADE80`
+- **Graphite**: `#1A1918` / `#EDEDEF`
+
+### Semantic Status Colors
+- **Success / Ready** (`--success`): `#1F8A4C` (Light) / `#34C759` (Dark)
+- **Warning / Pending** (`--warning`): `#C47A12` / `#E5A024`
+- **Destructive / Blocked** (`--destructive`): `#C93B3B` / `#E5534B`
+- **Info / Active:** Current accent color
+
+---
+
+## 5. Components & Iconography
+
+- **Icons:** `lucide-react` line icons (`16px`, `stroke-width: 1.75`) matching SF Symbols optical weight. No emoji in UI chrome.
+- **Controls:**
+  - **Primary button:** `28–32px` height, `rounded-[7px]`, accent fill with crisp contrast and focus ring.
+  - **Secondary button:** Elevated surface with hairline border and subtle hover fill.
+  - **Segmented control:** macOS-style pill track (`--fill-subtle`) with elevated active segment and subtle shadow.
+  - **Disclosure:** Collapsible macOS disclosure triangle + label hiding technical details (raw logs, provenance metadata, MCP JSON config).
+  - **Empty states:** Centered tinted icon well, calm headline, one-line guidance, single primary CTA.
+  - **Glanceable Metric Widget:** Rounded `11px` (`--radius-card`) elevated card with `caption` label, `largeTitle` tabular figure, and optional status dot.

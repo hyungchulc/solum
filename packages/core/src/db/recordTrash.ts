@@ -1,0 +1,265 @@
+import type { DatabaseSync, SQLInputValue } from "node:sqlite";
+import type { AttachmentMeta, OneDbRecord } from "../types.js";
+import type { OneDb } from "./oneDb.js";
+import { bringLinksBack, keepLinks } from "./recordLinks.js";
+import { HAPPENED_MS } from "./recordSearch.js";
+import { told } from "../texts.js";
+
+const DAY_MS = 86_400_000;
+/** An older change of the same record is forgotten. */
+const CHANGES_KEPT = 200;
+
+/** Which column holds which field. */
+const COLUMNS = {
+  type: "type", title: "title", body: "body", status: "status", priority: "priority", dueAt: "due_at", startAt: "start_at",
+  endAt: "end_at", tags: "tags", properties: "properties",
+} as const;
+export type RecordField = keyof typeof COLUMNS;
+const FIELDS = Object.keys(COLUMNS) as RecordField[];
+
+export type RecordAction = "edit" | "revert" | "bookmark" | "unbookmark" | "trash" | "restore";
+
+/**
+ * `trash` holds everything of a deleted record in one row, so no list, search, dashboard or cleanup has to leave it out.
+ * A record can come back under the same id, such as after another import, so a row has its own id.
+ */
+export const TRASH_SCHEMA = `
+CREATE TABLE IF NOT EXISTS record_changes (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  record_id TEXT NOT NULL REFERENCES records(id) ON DELETE CASCADE,
+  at TEXT NOT NULL,
+  actor TEXT NOT NULL,
+  action TEXT NOT NULL,
+  -- The changed columns, as they were before.
+  before TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_record_changes_record ON record_changes(record_id, id);
+CREATE TABLE IF NOT EXISTS trash (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  record TEXT NOT NULL,
+  attachments TEXT NOT NULL,
+  changes TEXT NOT NULL,
+  bookmarked_at TEXT,
+  deleted_at TEXT NOT NULL,
+  deleted_by TEXT NOT NULL
+);
+`;
+
+type Row = Record<string, SQLInputValue>;
+
+export interface RecordChange {
+  id: number;
+  at: string;
+  /** Who did it, as in the audit log. */
+  actor: string;
+  action: RecordAction;
+  /** The fields it changed, as they were before. Null stands for no date. */
+  before: Partial<Record<RecordField, unknown>>;
+}
+
+export interface TrashItem {
+  id: number;
+  recordId: string;
+  record: Pick<OneDbRecord, "title" | "type" | "body" | "tags" | "createdAt">;
+  attachments: Pick<AttachmentMeta, "name" | "sizeBytes">[];
+  deletedAt: string;
+  deletedBy: string;
+}
+
+export interface TrashList {
+  /** Newest first. */
+  items: TrashItem[];
+  /** How many fit the search, on every page. */
+  found: number;
+  total: number;
+  /** Everything in the trash now has an id up to this. `purge` takes it, so nothing that comes in later goes with it. */
+  through: number;
+}
+
+export interface PurgeResult {
+  removed: number;
+  /** Files that could not be removed yet. A later cleanup tries them again. */
+  filesLeft: number;
+}
+
+function limitOf(days: number, now: Date): number {
+  // Zero would mean everything, and stands for "never" in the settings.
+  if (!Number.isInteger(days) || days < 1) throw new TypeError("The number of days must be a whole number of at least 1.");
+  return now.getTime() - days * DAY_MS;
+}
+
+function note(sqlite: DatabaseSync, recordId: string, actor: string, action: RecordAction, before: Row = {}): void {
+  sqlite.prepare("INSERT INTO record_changes (record_id, at, actor, action, before) VALUES (?, ?, ?, ?, ?)")
+    .run(recordId, new Date().toISOString(), actor, action, JSON.stringify(before));
+  sqlite.prepare(
+    "DELETE FROM record_changes WHERE record_id = ?1 AND id <= (SELECT id FROM record_changes WHERE record_id = ?1 ORDER BY id DESC LIMIT 1 OFFSET ?2)",
+  ).run(recordId, CHANGES_KEPT);
+}
+
+function insert(sqlite: DatabaseSync, table: string, row: Row): void {
+  const names = Object.keys(row);
+  sqlite.prepare(`INSERT INTO ${table} (${names.join(", ")}) VALUES (${names.map(() => "?").join(", ")})`).run(...Object.values(row));
+}
+
+/** The caller holds the transaction. Notes nothing when the values are the ones that the record already has. */
+export function noteEdit(sqlite: DatabaseSync, recordId: string, actor: string, next: readonly (readonly [string, SQLInputValue])[], action: "edit" | "revert" = "edit"): boolean {
+  const row = sqlite.prepare("SELECT * FROM records WHERE id = ?").get(recordId) as Row | undefined;
+  if (!row) return false;
+  const before = Object.fromEntries(next.filter(([name, value]) => name !== "updated_at" && row[name] !== value).map(([name]) => [name, row[name]!]));
+  if (Object.keys(before).length === 0) return false;
+  note(sqlite, recordId, actor, action, before);
+  return true;
+}
+
+export function noteBookmark(sqlite: DatabaseSync, recordId: string, actor: string, on: boolean): void {
+  note(sqlite, recordId, actor, on ? "bookmark" : "unbookmark");
+}
+
+/** Deleted records that can come back, and what a record was like before each change. */
+export class RecordTrash {
+  constructor(private readonly db: OneDb) {}
+
+  /** Takes a record out of One DB, with its attachments, bookmark, links and history. Its files stay until it is purged. */
+  put(recordId: string, actor: string): boolean {
+    const { sqlite } = this.db;
+    return this.db.transaction(() => {
+      const record = sqlite.prepare("SELECT * FROM records WHERE id = ?").get(recordId);
+      if (!record) return false;
+      if (sqlite.prepare("SELECT 1 FROM recordings WHERE record_id = ?").get(recordId)) throw told(Error, "Stale choice: this meeting is being recorded. End the recording first.");
+      note(sqlite, recordId, actor, "trash");
+      const attachments = sqlite.prepare("SELECT * FROM attachments WHERE record_id = ? ORDER BY rowid").all(recordId);
+      const changes = sqlite.prepare("SELECT * FROM record_changes WHERE record_id = ? ORDER BY id").all(recordId);
+      const bookmark = sqlite.prepare("SELECT created_at FROM bookmarks WHERE record_id = ?").get(recordId);
+      const { lastInsertRowid } = sqlite.prepare("INSERT INTO trash (record, attachments, changes, bookmarked_at, deleted_at, deleted_by) VALUES (?, ?, ?, ?, ?, ?)").run(
+        JSON.stringify(record), JSON.stringify(attachments), JSON.stringify(changes),
+        (bookmark?.created_at as string | undefined) ?? null, new Date().toISOString(), actor,
+      );
+      keepLinks(sqlite, lastInsertRowid, recordId);
+      sqlite.prepare("DELETE FROM records WHERE id = ?").run(recordId);
+      // Removing the attachments has noted their files for removal. These stay.
+      const keep = sqlite.prepare("DELETE FROM deleted_files WHERE relative_path = ?");
+      for (const { relative_path: path } of attachments) keep.run(path as string);
+      return true;
+    });
+  }
+
+  /** Pages go by id, so what comes in or goes out meanwhile does not shift them. `before` is the last id of the page before. */
+  list({ query = "", before = Number.MAX_SAFE_INTEGER, limit = 100 }: { query?: string; before?: number; limit?: number } = {}): TrashList {
+    const { sqlite } = this.db;
+    return this.db.transaction(() => {
+      const { total, through } = sqlite.prepare("SELECT COUNT(*) AS total, COALESCE(MAX(id), 0) AS through FROM trash").get()!;
+      const pattern = `%${query.trim().replace(/[\\%_]/g, "\\$&")}%`;
+      const fits = ["title", "body", "tags"].map((name) => `json_extract(record, '$.${name}') LIKE ?1 ESCAPE '\\'`).join(" OR ");
+      const { found } = sqlite.prepare(`SELECT COUNT(*) AS found FROM trash WHERE ${fits}`).get(pattern)!;
+      const rows = sqlite.prepare(`SELECT id, record, attachments, deleted_at, deleted_by FROM trash WHERE (${fits}) AND id < ?2 ORDER BY id DESC LIMIT ?3`);
+      const items = rows.all(pattern, before, limit).map((row) => {
+        const record = JSON.parse(row.record as string) as Record<string, string>;
+        return {
+          id: row.id as number,
+          recordId: record.id!,
+          record: {
+            title: record.title!, type: record.type as OneDbRecord["type"], body: record.body!,
+            tags: JSON.parse(record.tags!) as string[], createdAt: record.created_at!,
+          },
+          attachments: (JSON.parse(row.attachments as string) as Row[]).map((file) => ({ name: file.name as string, sizeBytes: file.size_bytes as number })),
+          deletedAt: row.deleted_at as string,
+          deletedBy: row.deleted_by as string,
+        };
+      });
+      return { items, found: found as number, total: total as number, through: through as number };
+    });
+  }
+
+  /** Null when it is not in the trash any more. */
+  restore(id: number, actor: string): OneDbRecord | null {
+    const { sqlite } = this.db;
+    return this.db.transaction(() => {
+      const row = sqlite.prepare("SELECT * FROM trash WHERE id = ?").get(id);
+      if (!row) return null;
+      const record = JSON.parse(row.record as string) as Row;
+      const recordId = record.id as string;
+      if (this.db.getRecord(recordId)) throw told(Error, "Stale item: this record is in One DB again, such as after another import. Nothing was restored.");
+      insert(sqlite, "records", record);
+      for (const table of ["attachments", "changes"] as const) {
+        for (const item of JSON.parse(row[table] as string) as Row[]) insert(sqlite, table === "changes" ? "record_changes" : table, item);
+      }
+      if (row.bookmarked_at !== null) insert(sqlite, "bookmarks", { record_id: recordId, created_at: row.bookmarked_at! });
+      bringLinksBack(sqlite, id, recordId);
+      note(sqlite, recordId, actor, "restore");
+      sqlite.prepare("DELETE FROM trash WHERE id = ?").run(id);
+      return this.db.getRecord(recordId);
+    });
+  }
+
+  /** Removes one record in the trash for good, with its files. */
+  purge(id: number): PurgeResult {
+    return this.remove("id = ?", id);
+  }
+
+  /** Removes everything that was in the trash when `list` answered with this `through`. */
+  empty(through: number): PurgeResult {
+    return this.remove("id <= ?", through);
+  }
+
+  /** Removes what has been in the trash for longer than this. */
+  purgeOld(days: number, now = new Date()): PurgeResult {
+    return this.remove("deleted_at < ?", new Date(limitOf(days, now)).toISOString());
+  }
+
+  /**
+   * Removes the captures in the trash that the cleanup of captures would remove, by when they were taken and not by when they
+   * were deleted. One that was bookmarked or in use would have stayed there too, so only `purgeOld` ends its time.
+   */
+  purgeOldCaptures(days: number, now = new Date()): PurgeResult {
+    const column = (name: string) => `json_extract(record, '$.${name}') AS ${name}`;
+    return this.remove(
+      `id IN (SELECT r.id FROM (SELECT id, bookmarked_at, ${["type", "status", "start_at", "due_at", "created_at"].map(column).join(", ")} FROM trash) r
+         WHERE r.type = 'capture' AND r.status IN ('inbox', 'archived') AND r.bookmarked_at IS NULL AND ${HAPPENED_MS} < ?)`,
+      limitOf(days, now),
+    );
+  }
+
+  private remove(where: string, value: SQLInputValue): PurgeResult {
+    const { sqlite } = this.db;
+    const removed = this.db.transaction(() => {
+      sqlite.prepare(
+        `INSERT OR IGNORE INTO deleted_files SELECT json_extract(a.value, '$.relative_path')
+         FROM (SELECT attachments FROM trash WHERE ${where}) t, json_each(t.attachments) a`,
+      ).run(value);
+      return Number(sqlite.prepare(`DELETE FROM trash WHERE ${where}`).run(value).changes);
+    });
+    return { removed, filesLeft: this.db.removeDeletedFiles() };
+  }
+
+  /** Newest first. */
+  history(recordId: string): RecordChange[] {
+    return this.db.sqlite.prepare("SELECT * FROM record_changes WHERE record_id = ? ORDER BY id DESC").all(recordId).map((row) => {
+      const before = JSON.parse(row.before as string) as Row;
+      return {
+        id: row.id as number,
+        at: row.at as string,
+        actor: row.actor as string,
+        action: row.action as RecordAction,
+        before: Object.fromEntries(FIELDS.filter((field) => COLUMNS[field] in before).map((field) => {
+          const value = before[COLUMNS[field]]!;
+          return [field, field === "tags" || field === "properties" ? JSON.parse(value as string) : value];
+        })),
+      };
+    });
+  }
+
+  /** Gives a record the fields it had before this change. That is a change of its own. Null when there is no such change. */
+  revert(recordId: string, changeId: number, actor: string): OneDbRecord | null {
+    const { sqlite } = this.db;
+    return this.db.transaction(() => {
+      const rows = sqlite.prepare("SELECT id, before FROM record_changes WHERE record_id = ? AND id >= ? ORDER BY id DESC").all(recordId, changeId);
+      if (rows.at(-1)?.id !== changeId) return null;
+      const next = Object.entries(Object.assign({}, ...rows.map((row) => JSON.parse(row.before as string) as Row)) as Row);
+      if (noteEdit(sqlite, recordId, actor, next, "revert")) {
+        sqlite.prepare(`UPDATE records SET ${next.map(([name]) => `${name} = ?`).join(", ")}, updated_at = ? WHERE id = ?`)
+          .run(...next.map(([, value]) => value), new Date().toISOString(), recordId);
+      }
+      return this.db.getRecord(recordId);
+    });
+  }
+}

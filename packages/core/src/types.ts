@@ -1,3 +1,9 @@
+import type { CaptionLanguage } from "./captions/captions.js";
+import type { RetrievalOptions } from "./memory/retrieval.js";
+import type { Language } from "./languages.js";
+import type { SolumText } from "./texts.js";
+import type { MemoryPageOutline } from "./memory/links.js";
+
 // Shared contracts for @solum/core, @solum/daemon, and @solum/desktop.
 
 export type ProvenanceTag =
@@ -20,7 +26,10 @@ export type ProtectedActionType =
   | "delete_record"
   | "memory_commit_upper"
   | "vm_command"
-  | "agent_service_call";
+  | "agent_service_call"
+  | "settings_change"
+  | "create_record"
+  | "run_job";
 
 export interface ExecutionGateRequest {
   action: ProtectedActionType;
@@ -54,6 +63,8 @@ export interface IngestCandidate {
   kind: "capture" | "notification" | "file" | "message";
   appName?: string;
   bundleId?: string;
+  /** The host of the page that a capture shows. */
+  site?: string;
   title?: string;
   body?: string;
 }
@@ -94,6 +105,10 @@ export interface OneDbRecord {
   dueAt?: string;
   startAt?: string;
   endAt?: string;
+  /** Set while the record is bookmarked. */
+  bookmarkedAt?: string;
+  /** Ids of the records it is part of, such as the project of a task. Left out when there are none. */
+  partOf?: string[];
   tags: string[];
   properties: Record<string, unknown>;
   provenance: ProvenanceTag;
@@ -117,6 +132,8 @@ export interface DashboardWidgetSpec {
 
 export interface LiveDashboardSpec {
   id: string;
+  /** Solum chose the titles itself. Nothing from outside can set this. */
+  drawnBySolum?: true;
   title: string;
   description: string;
   prompt?: string;
@@ -125,7 +142,8 @@ export interface LiveDashboardSpec {
   updatedAt: string;
 }
 
-export type MemorySystemKind = "memory-forest" | "llm-wiki";
+/** `custom:` is followed by the id of a memory plugin. */
+export type MemorySystemKind = "memory-forest" | "llm-wiki" | `custom:${string}`;
 export type MemoryLayer = "xltm" | "ltm" | "mtm" | "stm" | "daily" | "wiki";
 
 export interface MemorySearchHit {
@@ -135,7 +153,19 @@ export interface MemorySearchHit {
   line: number;
   excerpt: string;
   score: number;
+  /** What each part of the search says, from 0 to 1. Only parts that were used are here. */
+  scores?: MemoryHitScores;
   system: MemorySystemKind;
+}
+
+export interface MemoryHitScores {
+  keyword?: number;
+  /** Similar in meaning. */
+  vector?: number;
+  /** By names, folders, headings and links. */
+  hierarchy?: number;
+  /** How close together the words of the query are. */
+  rerank?: number;
 }
 
 export interface MemoryTimelineEntry {
@@ -178,12 +208,22 @@ export interface MemoryExportEntry {
 
 export interface MemoryAdapterStatus {
   kind: MemorySystemKind;
+  /** Set for a memory plugin. */
+  name?: string;
   rootDir: string;
   fileCount: number;
   pendingProposals: number;
   currentRevision: string;
   /** Set when Solum only reads this memory, and something else maintains it. */
   readOnly?: boolean;
+  /** The folder the user connected, while it cannot be reached. `rootDir` is the built-in one until it is back. */
+  unavailableDir?: string;
+  /** Set by solumd. Another one after each connection, reload, loss of the folder and start of solumd, also for the same folder. */
+  instance?: string;
+  /** Set for a memory plugin by solumd: the folder its code is loaded from. */
+  pluginDir?: string;
+  /** Why a memory plugin gives no answers at the moment. */
+  problem?: string;
 }
 
 export interface MemoryAdapter {
@@ -191,9 +231,13 @@ export interface MemoryAdapter {
   readonly rootDir: string;
   init(): Promise<void>;
   status(): Promise<MemoryAdapterStatus>;
-  search(query: string, options?: { limit?: number; layer?: MemoryLayer }): Promise<MemorySearchHit[]>;
+  /** An adapter with a search of its own may ignore `retrieval`. */
+  search(query: string, options?: { limit?: number; layer?: MemoryLayer; retrieval?: RetrievalOptions }): Promise<MemorySearchHit[]>;
   read(relPath: string, lineStart?: number, lineEnd?: number): Promise<{ path: string; content: string; totalLines: number; revision: string }>;
-  timeline(options?: { since?: string; until?: string; subject?: string; limit?: number }): Promise<MemoryTimelineEntry[]>;
+  /** Oldest first, and `limit` keeps the oldest. With `newest` it is the other way round. A call with an aborted `signal` ends early. */
+  timeline(options?: { since?: string; until?: string; subject?: string; limit?: number; newest?: boolean; signal?: AbortSignal;
+    /** Called when entries between the days asked for can be missing for another reason than `limit`. */
+    onIncomplete?: () => void }): Promise<MemoryTimelineEntry[]>;
   proposeWrite(input: {
     path: string;
     layer: MemoryLayer;
@@ -203,7 +247,14 @@ export interface MemoryAdapter {
     authorModel: string;
     provenance: ProvenanceTag;
     evidenceRefs: string[];
+    /**
+     * `pageHash` of the page as its editor saw it, also when there was none. It takes the place of `baseRevision`: other pages
+     * may have changed since, but this one may not, whoever changed it. Otherwise it rejects with a StalePageError.
+     */
+    seen?: string;
   }): Promise<MemoryProposal>;
+  /** All pages without their texts. Missing when the memory does not give out its list. */
+  outlines?(): Promise<MemoryPageOutline[]>;
   commitWrite(
     proposalId: string,
     actor: string,
@@ -224,6 +275,8 @@ export type SchedulerJobType =
   | "nightly_maintenance"
   | "retrieval_eval"
   | "answer_eval"
+  | "benchmark_eval"
+  | "backup"
   | "reprise_sync"
   | "custom";
 
@@ -269,17 +322,25 @@ export interface ChannelAdapterInfo {
   id: "telegram" | "slack" | "whatsapp" | "imessage";
   name: string;
   protocol: string;
+  /** Whether this version of Solum can use it. */
+  available: boolean;
   configured: boolean;
   enabled: boolean;
+  /** The one chat that Solum answers in. */
+  chat?: { name: string; people: string[]; names: string[] };
+  /** Why the last check or answer failed. */
+  problem?: string;
+  /** For the app, to show the problem in its language. */
+  problemText?: SolumText;
+  /** When Solum last read the chat without a problem. */
+  checkedAt?: string;
   docsUrl: string;
-  requiredConfig: string[];
-  statusNote: string;
 }
 
 export interface AgentServiceInfo {
-  id: "grok-bot" | "meta-muse" | "pickle" | "generic-mcp";
+  id: "grok-bot" | "generic-mcp";
   name: string;
-  kind: "mcp-client" | "webhook" | "phone-agent" | "generic";
+  kind: "mcp-client" | "generic";
   connected: boolean;
   enabled: boolean;
   provenanceRequired: boolean;
@@ -293,6 +354,153 @@ export interface RepriseMigrationReport {
   imported: number;
   updated?: number;
   filteredByExcludeApps: number;
+  /** Older than the user keeps captures. */
+  tooOld?: number;
+  /** Keys and passwords that were taken out of the captures that came over. */
+  secretsRemoved?: number;
   indexedInMemory: number;
+  /** How many there are to look at, when the file says so. */
+  total?: number;
+  pictures?: number;
+  recordings?: number;
+  /** Pictures that Reprise has put into a movie, which Solum cannot take out yet. */
+  inMovies?: number;
+  /** Of the pictures and recordings. */
+  bytes?: number;
+  /** The user stopped it. Another import goes on from there. */
+  stopped?: true;
   errors: string[];
 }
+
+/** An import of a library that solumd does while the user goes on working. */
+export interface RepriseImportState {
+  id: string;
+  running: boolean;
+  /** The first makes a copy that Solum can read, and the last makes what came over ready for the search. */
+  step: "opening" | "reading" | "finishing";
+  withFiles: boolean;
+  /** With only the first of its problems. */
+  report: RepriseMigrationReport;
+  /** How many problems there are. */
+  problems: number;
+  /** Why it ended early. */
+  error?: string;
+  errorText?: SolumText;
+}
+
+export type ThemePreference = "light" | "dark" | "system";
+export type AccentPreference = "blue" | "purple" | "pink" | "orange" | "green" | "graphite";
+export type DensityMode = "compact" | "comfortable" | "spacious";
+/** How large text is drawn in the app. */
+export type TextSize = "default" | "large" | "larger";
+/** "system" follows the computer's Reduce Motion setting, "on" always leaves animations out, "off" keeps them. */
+export type ReducedMotionPreference = "system" | "on" | "off";
+export type LanguagePreference = "system" | Language;
+export type ModelRoutingMode = "auto" | "manual";
+export type OpenAiAuthMode = "codex-cli" | "chatgpt-oauth";
+/** "auto" leaves it to the provider. */
+export type ReasoningEffort = "auto" | "low" | "medium" | "high";
+export type TaskCategory = "chat" | "coding" | "analysis" | "quick_lookup" | "local_private";
+/** With "strict", agents can only read and propose memory. */
+export type GateStrictness = "strict" | "standard";
+export type SettingsSection = "general" | "appearance" | "models" | "memory" | "connections" | "scheduler" | "privacy" | "usage" | "advanced";
+
+export interface SolumSettings {
+  general: {
+    launchAtLogin: boolean;
+    defaultLandingView: "Home" | "One DB" | "Memory" | "Scheduler" | "Connections" | "Security";
+    globalShortcut: string;
+    quickCaptureShortcut: string;
+    meetingShortcut: string;
+    captionsShortcut: string;
+    answerShortcut: string;
+    /** How long nobody speaks before the captions look for an answer by themselves, while the user has that on. */
+    answerPauseMs: number;
+    language: LanguagePreference;
+    /** A small message in the app when something new needs the user. The bell counts them either way. */
+    noticePopups: boolean;
+    /** A few tips for the start, at the top of Home. Off once the user is done with them. */
+    showTips: boolean;
+  };
+  appearance: {
+    theme: ThemePreference; accent: AccentPreference; density: DensityMode;
+    sidebarDefaultOpen: boolean; inspectorDefaultOpen: boolean;
+    /** Follow the system Reduce Motion setting, always reduce motion, or keep animations. */
+    reducedMotion: ReducedMotionPreference;
+    /** Stronger secondary and tertiary text, separators and focus ring. */
+    highContrast: boolean;
+    /** Scales all text of the app: Default, Large (115%) or Larger (130%). */
+    textSize: TextSize;
+    /** Live captions. The size is in pixels, the backdrop in percent, and the place in percent of the room that is left around them. */
+    captionSize: number; captionColor: "white" | "yellow" | "black"; captionBackdrop: number; captionLines: number; captionX: number; captionY: number;
+    /** What is spoken. Empty for the language of the app. */
+    captionSpoken: "" | CaptionLanguage;
+    /** What captions are translated to when the user asks for it. */
+    captionTarget: "" | CaptionLanguage;
+  };
+  models: {
+    routingMode: ModelRoutingMode; defaultProvider: string; openaiAuthMode: OpenAiAuthMode;
+    reasoningEffort: ReasoningEffort; providerPriority: string[];
+    taskOverrides: Record<TaskCategory, string>; monthlyBudgetUsd: number; autoFallbackOnRateLimit: boolean;
+    /**
+     * Where Auto stops asking a model in a budget period, in tokens in and out by model id. It is Solum's own count of finished
+     * requests and no hard cap. A model without one has no limit.
+     */
+    tokenLimits: Record<string, number>;
+  };
+  memory: {
+    activeSystem: MemorySystemKind; autoIndexCaptures: boolean;
+    defaultSearchLimit: number; timelineWindowDays: number;
+    retrievalMode: "hybrid" | "keyword" | "vector" | "hierarchy";
+    keywordWeight: number; vectorWeight: number; hierarchyWeight: number; rerank: boolean;
+    /** An embedding model in Ollama on this computer. Empty means that pages are not compared by meaning. */
+    embeddingModel: string;
+  };
+  connections: {
+    mcpServerEnabled: boolean; mcpHttpEnabled: boolean; repriseCaptureEnabled: boolean;
+    captureIntervalSec: number;
+    /** The address for Grok Bot is the one on a VM that a tunnel leads from. The tunnel itself is the user's. */
+    tailscaleBridgeEnabled: boolean;
+  };
+  scheduler: {
+    /** Off pauses every job. Each one can still be run by hand. */
+    enabled: boolean;
+    /** Such as Asia/Seoul. Empty means the zone of this computer. */
+    timeZone: string;
+    /** A memory eval with a lower score than this is a notice. 0 means none is. */
+    evalAlertPct: number;
+  };
+  privacy: {
+    gateStrictness: GateStrictness;
+    /** Marks text from elsewhere that reads like orders to a model. It changes nothing about what is allowed. */
+    flagSuspiciousDirectives: boolean;
+    excludeApps: string[]; excludeNotificationApps: string[]; excludeNotificationKeywords: string[];
+    /** Leaves out a capture that was taken while a password field was active. */
+    skipSecureFields: boolean;
+    /** Takes what looks like a key or a password out of the text of a capture before it is stored. */
+    scrubCaptures: boolean;
+    /** Keeps word for word what goes to models and tools, in the log of it. Off forgets what was kept. */
+    keepSentText: boolean;
+    /** How long that log goes back. 0 keeps it all. */
+    sentRetentionDays: number;
+  };
+  usage: {
+    showCompactIndicator: boolean; showEstimatedBadges: boolean;
+    quotaWarningThresholdPct: number; resetDayOfMonth: number;
+  };
+  advanced: {
+    /** Captures older than this are removed every night. 0 keeps them all. */
+    dataRetentionDays: number;
+    /** The sound of meetings older than this is removed every night, and their text stays. 0 keeps it all. */
+    soundRetentionDays: number;
+    /** Records that have been in the trash for longer are removed for good every night. 0 keeps them all. */
+    trashRetentionDays: number;
+    /** Where backups go. Empty until the user has chosen a folder. */
+    backupDir: string;
+    /** How many of the backups that the scheduler makes stay. */
+    backupsKept: number;
+  };
+}
+
+type DeepPartial<T> = T extends unknown[] ? T : T extends object ? { [K in keyof T]?: DeepPartial<T[K]> } : T;
+export type SettingsPatch = DeepPartial<SolumSettings>;
