@@ -361,6 +361,19 @@ export function emptyModelUpdateState(): ModelUpdateState {
   return { version: MODEL_UPDATES_SCHEMA, decisions: {}, mutedProviders: [] };
 }
 
+/**
+ * Drops one model from the snapshot. A suggestion that was announced already sits in the snapshot that the check
+ * returned, so a snooze drops it here: while the snooze lasts the decision keeps it quiet, and once the snooze ends the
+ * next check can announce it again. Nothing else in the snapshot changes.
+ */
+export function forgetSeenModel(snapshot: ModelCatalogSnapshot, provider: string, modelId: string): ModelCatalogSnapshot {
+  const next = cloneSnapshot(snapshot);
+  const id = modelId.trim();
+  const entry = next.providers[provider.trim()];
+  if (entry && id) delete entry.models[id];
+  return next;
+}
+
 function withDecision(state: ModelUpdateState, provider: string, modelId: string, decision: ModelDecision): ModelUpdateState {
   return {
     version: MODEL_UPDATES_SCHEMA,

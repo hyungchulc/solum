@@ -1,0 +1,285 @@
+import { existsSync } from "node:fs";
+import { mkdtemp, mkdir, readFile, rm } from "node:fs/promises";
+import http from "node:http";
+import os from "node:os";
+import path from "node:path";
+import { getSettings, modelFingerprint, readModelUpdatesFile, type ModelUpdateSuggestion } from "@solum/core";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
+
+interface Tag { name: string; digest: string; context: number }
+
+let workspaceDir: string, binDir: string, savedPath: string | undefined, savedHost: string | undefined;
+let ctx: SolumContext, server: http.Server;
+let ollama: http.Server, ollamaPort: number, ollamaHits = 0, tags: Tag[] = [];
+const bodyOf = (suggestion: ModelUpdateSuggestion) => ({ provider: suggestion.provider, modelId: suggestion.modelId, fingerprint: suggestion.fingerprint });
+
+function sendJson(res: http.ServerResponse, value: unknown) {
+  res.setHeader("Content-Type", "application/json");
+  res.end(JSON.stringify(value));
+}
+
+/** A tiny Ollama that lists whatever tags the test puts in `tags`, with a context length per model. */
+function startOllama(): Promise<http.Server> {
+  const fake = http.createServer((req, res) => {
+    ollamaHits++;
+    const { pathname } = new URL(req.url ?? "/", "http://127.0.0.1");
+    if (pathname === "/api/tags") {
+      return sendJson(res, { models: tags.map((tag) => ({ name: tag.name, model: tag.name, size: 1000, digest: tag.digest, details: { family: "llama", parameter_size: "8B", quantization_level: "Q4_K_M" }, modified_at: "2026-12-29T00:00:00.000Z" })) });
+    }
+    if (pathname === "/api/version") return sendJson(res, { version: "0.9.0" });
+    if (pathname === "/api/ps") return sendJson(res, { models: [] });
+    if (pathname === "/api/show") {
+      let raw = "";
+      req.on("data", (chunk) => { raw += chunk; });
+      req.on("end", () => {
+        const asked = JSON.parse(raw || "{}") as { model?: string; name?: string };
+        const tag = tags.find((one) => one.name === (asked.model ?? asked.name));
+        sendJson(res, { model_info: { "general.architecture": "llama", "llama.context_length": tag?.context ?? 4096 }, capabilities: ["completion"] });
+      });
+      return;
+    }
+    res.statusCode = 404;
+    res.end();
+  });
+  return new Promise((resolve) => fake.listen(0, "127.0.0.1", () => resolve(fake)));
+}
+
+beforeEach(async () => {
+  workspaceDir = await mkdtemp(path.join(os.tmpdir(), "solum-model-updates-"));
+  binDir = path.join(workspaceDir, "empty-bin");
+  await mkdir(binDir);
+  savedPath = process.env.PATH;
+  savedHost = process.env.OLLAMA_HOST;
+  // No CLI program is found during the check, whatever the machine has on PATH.
+  process.env.PATH = binDir;
+  tags = [{ name: "qwen3:32b", digest: "sha256:qwen3-a", context: 8192 }];
+  ollamaHits = 0;
+  ollama = await startOllama();
+  ollamaPort = (ollama.address() as { port: number }).port;
+  process.env.OLLAMA_HOST = `127.0.0.1:${ollamaPort}`;
+  ctx = await createSolumContext({ workspaceDir, port: 0 });
+  server = createSolumServer(ctx);
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+});
+
+afterEach(async () => {
+  server.closeAllConnections();
+  await new Promise((resolve) => server.close(resolve));
+  ollama.closeAllConnections();
+  await new Promise((resolve) => ollama.close(resolve));
+  ctx.db.close();
+  process.env.PATH = savedPath;
+  if (savedHost === undefined) delete process.env.OLLAMA_HOST;
+  else process.env.OLLAMA_HOST = savedHost;
+  await rm(workspaceDir, { recursive: true, force: true });
+});
+
+async function call(method: string, route: string, body?: unknown, workspace: string | null = ctx.workspaceKey) {
+  const response = await fetch(`http://127.0.0.1:${ctx.port}${route}`, {
+    method,
+    headers: {
+      "Content-Type": "application/json",
+      ...(workspace !== null && { "X-Solum-Workspace": workspace }),
+      ...(method !== "GET" && { "X-Solum-Request": "1" }),
+    },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const text = await response.text();
+  return { status: response.status, data: text ? JSON.parse(text) : undefined };
+}
+
+const storeFile = () => path.join(workspaceDir, "model-updates.json");
+const suggestions = async () => {
+  const answer = await call("GET", "/api/models/suggestions");
+  expect(answer.status).toBe(200);
+  return answer.data as { suggestions: ModelUpdateSuggestion[]; baseline: boolean; enabled: boolean; stored: boolean; mutedProviders: string[] };
+};
+
+describe("new model detection daemon API (#527 Slice 2)", () => {
+  it("records a baseline first, then announces a new Ollama tag once and never switches anything", async () => {
+    expect(existsSync(storeFile())).toBe(false);
+    const first = await suggestions();
+    expect(first).toMatchObject({ suggestions: [], baseline: true, enabled: true, stored: true, mutedProviders: [] });
+    expect(existsSync(storeFile())).toBe(true);
+    expect(ctx.db.getSetting("models.defaultProvider")).toBeNull();
+
+    tags.push({ name: "qwen4:72b", digest: "sha256:qwen4-a", context: 262144 });
+    const second = await suggestions();
+    expect(second.baseline).toBe(false);
+    expect(second.suggestions).toHaveLength(1);
+    expect(second.suggestions[0]).toMatchObject({
+      provider: "ollama", providerName: "Ollama", providerKind: "local", modelId: "ollama/qwen4:72b",
+      autoSwitched: false, requiresConsent: false, consent: null,
+      facts: { name: "qwen4:72b", version: "sha256:qwen4-a", contextLength: 262144, learns: false, fast: null, efforts: [] },
+      options: { reasoning: false, fast: false },
+    });
+    // Nothing was switched: the default and the routing are what they were.
+    expect(getSettings(ctx.db).models).toMatchObject({ routingMode: "manual", defaultProvider: "solum-local" });
+    expect(readModelUpdatesFile(storeFile()).snapshot.providers.ollama!.models["ollama/qwen4:72b"]).toBeDefined();
+
+    // Unchanged catalog: no notice again.
+    expect((await suggestions()).suggestions).toEqual([]);
+  });
+
+  it("ignores a model before it is announced and stays quiet, until a new version or capability appears", async () => {
+    await suggestions();
+    const fingerprint = modelFingerprint("ollama", { id: "ollama/gemma4:9b", name: "gemma4:9b", version: "sha256:gemma4-a", contextLength: 131072, learns: false });
+    tags.push({ name: "gemma4:9b", digest: "sha256:gemma4-a", context: 131072 });
+    const ignored = await call("POST", "/api/models/suggestions/ignore", { provider: "ollama", modelId: "ollama/gemma4:9b", fingerprint });
+    expect(ignored.status).toBe(200);
+    expect(ignored.data.state.decisions.ollama["ollama/gemma4:9b"]).toMatchObject({ status: "ignored", fingerprint });
+    // Recorded silently: no notice, and the snapshot now holds it.
+    const quiet = await suggestions();
+    expect(quiet.suggestions).toEqual([]);
+    expect(readModelUpdatesFile(storeFile()).snapshot.providers.ollama!.models["ollama/gemma4:9b"]!.fingerprint).toBe(fingerprint);
+
+    // A new capability version of the same model is news again.
+    tags[1]!.context = 262144;
+    const bumped = await suggestions();
+    expect(bumped.suggestions.map((s) => s.modelId)).toEqual(["ollama/gemma4:9b"]);
+    expect(bumped.suggestions[0]!.fingerprint).not.toBe(fingerprint);
+
+    // Dismissing the bumped version works the same way, and clear takes the decision back.
+    const dismissed = await call("POST", "/api/models/suggestions/dismiss", bodyOf(bumped.suggestions[0]!));
+    expect(dismissed.status).toBe(200);
+    expect(dismissed.data.state.decisions.ollama["ollama/gemma4:9b"]!.status).toBe("dismissed");
+    const cleared = await call("POST", "/api/models/suggestions/clear", { provider: "ollama", modelId: "ollama/gemma4:9b" });
+    expect(cleared.status).toBe(200);
+    expect(cleared.data.state.decisions.ollama?.["ollama/gemma4:9b"]).toBeUndefined();
+  });
+
+  it("snoozes a suggestion: quiet while it lasts, announced again once it ends or the decision is cleared", async () => {
+    await suggestions();
+    tags.push({ name: "qwen4:72b", digest: "sha256:qwen4-a", context: 262144 });
+    const [found] = (await suggestions()).suggestions;
+    expect(found).toBeDefined();
+
+    // A snooze that has already ended brings it back on the next check.
+    const ended = await call("POST", "/api/models/suggestions/snooze", { ...bodyOf(found!), until: "2020-01-01T00:00:00.000Z" });
+    expect(ended.status).toBe(200);
+    expect(ended.data.state.decisions.ollama["ollama/qwen4:72b"]).toMatchObject({ status: "snoozed", snoozedUntil: "2020-01-01T00:00:00.000Z" });
+    expect(readModelUpdatesFile(storeFile()).snapshot.providers.ollama!.models["ollama/qwen4:72b"]).toBeUndefined();
+    const again = await suggestions();
+    expect(again.suggestions.map((s) => s.modelId)).toEqual(["ollama/qwen4:72b"]);
+
+    // A snooze into the future keeps it quiet, and default lasts a week.
+    const future = await call("POST", "/api/models/suggestions/snooze", { ...bodyOf(found!), until: "2099-01-01T00:00:00.000Z" });
+    expect(future.status).toBe(200);
+    expect((await suggestions()).suggestions).toEqual([]);
+    const standard = await call("POST", "/api/models/suggestions/snooze", bodyOf(found!));
+    const until = Date.parse(standard.data.state.decisions.ollama["ollama/qwen4:72b"].snoozedUntil);
+    expect(until - Date.now()).toBeGreaterThan(6 * 86_400_000);
+    expect((await suggestions()).suggestions).toEqual([]);
+
+    // Clearing the snooze asks about it again.
+    expect((await call("POST", "/api/models/suggestions/clear", { provider: found!.provider, modelId: found!.modelId })).status).toBe(200);
+    expect((await suggestions()).suggestions.map((s) => s.modelId)).toEqual(["ollama/qwen4:72b"]);
+  });
+
+  it("mutes a provider and unmutes it: muted models are recorded silently and stay quiet after unmuting", async () => {
+    await suggestions();
+    const muted = await call("POST", "/api/models/providers/ollama/mute");
+    expect(muted.status).toBe(200);
+    expect(muted.data.state.mutedProviders).toEqual(["ollama"]);
+    tags.push({ name: "qwen4:72b", digest: "sha256:qwen4-a", context: 262144 });
+    const silent = await suggestions();
+    expect(silent.suggestions).toEqual([]);
+    expect(silent.mutedProviders).toEqual(["ollama"]);
+    expect(readModelUpdatesFile(storeFile()).snapshot.providers.ollama!.models["ollama/qwen4:72b"]).toBeDefined();
+
+    const unmuted = await call("DELETE", "/api/models/providers/ollama/mute");
+    expect(unmuted.status).toBe(200);
+    expect(unmuted.data.state.mutedProviders).toEqual([]);
+    tags.push({ name: "qwen5:32b", digest: "sha256:qwen5-a", context: 131072 });
+    expect((await suggestions()).suggestions.map((s) => s.modelId)).toEqual(["ollama/qwen5:32b"]);
+  });
+
+  it("stops checking when \"Tell me about new models\" is off, and checks again when it is back on", async () => {
+    expect((await call("PATCH", "/api/settings", { models: { newModelNotices: false } })).status).toBe(200);
+    const off = await suggestions();
+    expect(off).toMatchObject({ suggestions: [], enabled: false });
+    expect(existsSync(storeFile())).toBe(false);
+    // Nothing was read from Ollama while detection was off (the settings save itself may have refreshed models).
+    const hits = ollamaHits;
+    tags.push({ name: "qwen4:72b", digest: "sha256:qwen4-a", context: 262144 });
+    expect((await suggestions()).enabled).toBe(false);
+    expect(ollamaHits).toBe(hits);
+
+    expect((await call("PATCH", "/api/settings", { models: { newModelNotices: true } })).status).toBe(200);
+    const back = await suggestions();
+    expect(back).toMatchObject({ baseline: true, enabled: true });
+    expect(back.suggestions).toEqual([]);
+    tags.push({ name: "qwen5:32b", digest: "sha256:qwen5-a", context: 131072 });
+    expect((await suggestions()).suggestions.map((s) => s.modelId)).toEqual(["ollama/qwen5:32b"]);
+  });
+
+  it("records nothing for a call without the workspace key, and refuses decisions from another workspace", async () => {
+    const anonymous = await call("GET", "/api/models/suggestions", undefined, null);
+    expect(anonymous.status).toBe(200);
+    expect(anonymous.data).toMatchObject({ suggestions: [], baseline: true, stored: false });
+    expect(existsSync(storeFile())).toBe(false);
+
+    // Establish the baseline with the key, then the anonymous call sees the new model but cannot silence it.
+    await suggestions();
+    tags.push({ name: "qwen4:72b", digest: "sha256:qwen4-a", context: 262144 });
+    const peek = await call("GET", "/api/models/suggestions", undefined, null);
+    expect(peek.data).toMatchObject({ stored: false, baseline: false });
+    expect(peek.data.suggestions.map((s: ModelUpdateSuggestion) => s.modelId)).toEqual(["ollama/qwen4:72b"]);
+    expect((await call("GET", "/api/models/suggestions", undefined, null)).data.suggestions).toHaveLength(1);
+    // The client of this workspace gets the notice, and then it is quiet.
+    expect((await suggestions()).suggestions.map((s) => s.modelId)).toEqual(["ollama/qwen4:72b"]);
+    expect((await suggestions()).suggestions).toEqual([]);
+
+    tags.push({ name: "qwen5:32b", digest: "sha256:qwen5-a", context: 131072 });
+    const [next] = (await suggestions()).suggestions;
+    expect(next).toBeDefined();
+    expect((await call("POST", "/api/models/suggestions/snooze", bodyOf(next!), null)).status).toBe(409);
+    expect((await call("POST", "/api/models/suggestions/snooze", bodyOf(next!), "another-workspace")).status).toBe(409);
+    expect((await call("POST", "/api/models/providers/ollama/mute", undefined, null)).status).toBe(409);
+  });
+
+  it("rejects malformed decisions", async () => {
+    const base = { provider: "ollama", modelId: "ollama/x:1b", fingerprint: "0123456789abcdef" };
+    for (const [route, body] of [
+      ["/api/models/suggestions/ignore", { ...base, provider: "" }],
+      ["/api/models/suggestions/dismiss", { ...base, modelId: " " }],
+      ["/api/models/suggestions/ignore", { ...base, fingerprint: "not-a-fingerprint" }],
+      ["/api/models/suggestions/snooze", { ...base, until: "not a date" }],
+      ["/api/models/suggestions/clear", { ...base, modelId: "" }],
+    ] as const) {
+      expect((await call("POST", route, body)).status, `${route} ${JSON.stringify(body)}`).toBe(400);
+    }
+    expect(existsSync(storeFile())).toBe(false);
+  });
+
+  it("with a local-only Home, still checks the Ollama on this computer and never calls another computer's Ollama", async () => {
+    expect((await call("PATCH", "/api/settings", { privacy: { homeLocalOnly: true } })).status).toBe(200);
+    const base = await suggestions();
+    expect(base).toMatchObject({ enabled: true, baseline: true, suggestions: [] });
+    tags.push({ name: "qwen4:72b", digest: "sha256:qwen4-a", context: 262144 });
+    const found = await suggestions();
+    expect(found.suggestions.map((s) => s.modelId)).toEqual(["ollama/qwen4:72b"]);
+    expect(found.suggestions[0]).toMatchObject({ provider: "ollama", providerKind: "local" });
+
+    // An Ollama at another computer (TEST-NET-1, which nothing answers) is not asked at all: the check ends at once
+    // instead of waiting for the connect timeout of its tags.
+    process.env.OLLAMA_HOST = "192.0.2.1:11434";
+    const started = Date.now();
+    const remote = await suggestions();
+    expect(remote).toMatchObject({ enabled: true, suggestions: [] });
+    expect(Date.now() - started).toBeLessThan(1500);
+  });
+});
+
+describe("new model detection recorded on disk", () => {
+  it("writes the store where the workspace cleanup expects it", async () => {
+    tags.push({ name: "qwen4:72b", digest: "sha256:qwen4-a", context: 262144 });
+    const answer = await call("GET", "/api/models/suggestions");
+    expect(answer.status).toBe(200);
+    const raw = JSON.parse(await readFile(path.join(workspaceDir, "model-updates.json"), "utf8"));
+    expect(raw.snapshot.version).toBe(1);
+    expect(raw.state.version).toBe(1);
+    expect(Object.keys(raw.snapshot.providers)).toEqual(["ollama"]);
+  });
+});

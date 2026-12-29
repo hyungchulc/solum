@@ -527,6 +527,8 @@ export interface SolumSettings {
     tokenCapDay: number; tokenCapMonth: number;
     /** A notice when a program reports that this much of one of its limits is used, once for each window. */
     limitWarnings: boolean; limitWarningPct: number;
+    /** Settings → Models ("Tell me about new models"): check configured providers for newly available models and ask before switching. Off, nothing is checked or announced. */
+    newModelNotices: boolean;
     /**
      * A yes to a model whose terms say that it may learn from what is sent to it, by model id, for the exact version of those
      * terms. Auto and Quota ask such a model only while its version stands here.
