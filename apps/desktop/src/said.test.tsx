@@ -55,8 +55,8 @@ it('translates the notes about models, with their names as they are',async()=>{
   HTMLDialogElement.prototype.showModal ??= () => {}; HTMLDialogElement.prototype.close ??= () => {}
   const model = (id:string,note:string,available=true) => ({id,name:id,kind:'cli',available,note})
   const show = (models:unknown[]) => {
-    render(<OnboardingModal data={{models,memoryStatuses:[],activeMemorySystem:'memory-forest',exclusionRules:{excludeApps:[],excludeNotifications:{apps:[],keywords:[]}}} as unknown as Bootstrap} refresh={async()=>{}} defaultModel="auto" close={()=>{}}/>)
-    fireEvent.click(screen.getByRole('button',{name:'다음',hidden:true}))
+    vi.spyOn(api,'onboarding').mockResolvedValue({connections:{clis:[],ollama:{installed:false,running:false,modelCount:0,note:'Command unavailable on PATH.'},agents:[],inboxOpen:false,mcpUrl:'http://127.0.0.1:47821/mcp'}})
+    render(<OnboardingModal data={{models,memoryStatuses:[],activeMemorySystem:'memory-forest',settings:{privacy:{telemetryAsked:false,telemetryShare:false}},exclusionRules:{excludeApps:[],excludeNotifications:{apps:[],keywords:[]}}} as unknown as Bootstrap} refresh={async()=>{}} defaultModel="auto" close={()=>{}}/>)
   }
   show([model('auto','Picks for each message and says why. It may ask Claude, Runs on this computer. (Ollama).'),
     model('claude','Runs through the claude command, with the account signed in there. It receives your message and matching notes.'),

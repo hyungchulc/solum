@@ -330,7 +330,7 @@ describe('HIG design contracts', () => {
 
 const record: OneDbRecord = { id: 'task-1', type: 'task', title: 'Plan the launch', body: 'Review the checklist', status: 'todo', priority: 'medium', tags: ['launch'], properties: {}, provenance: 'user_direct', attachments: [], createdAt: '2026-12-01T10:00:00Z', updatedAt: '2026-12-01T10:00:00Z' }
 const fixture = (): Bootstrap => ({
-  settings: structuredClone(DEFAULT_SOLUM_SETTINGS),
+  settings: { ...structuredClone(DEFAULT_SOLUM_SETTINGS), general: { ...DEFAULT_SOLUM_SETTINGS.general, onboardingCompleted: true } },
   budget: { limitUsd: 0, spentUsd: 0, callsWithoutCost: 0, since: '2026-12-01T00:00:00Z', resetsAt: '2027-01-01T00:00:00Z', warning: false, usedUp: false,models:[] },
   databaseRights: 'private', nextRuns: {}, schedulerTimeZone: 'UTC',
   workspaceDir: '/tmp/solum-test', workspaceKey: 'key', models: [{ id: 'solum-local', name: 'Solum Local', kind: 'builtin', available: true, note: 'Local model' }],
@@ -662,20 +662,53 @@ describe('desktop workflow preservation', () => {
     await waitFor(() => expect(save).toHaveBeenCalledWith(expect.objectContaining({ excludeApps: ['Diary', 'Journal'] })))
   })
 
-  it('completes all onboarding steps and saves the chosen default model and exclusions', async () => {
+  it('completes all onboarding steps and saves the chosen default model, exclusions and telemetry choice', async () => {
     const save = vi.spyOn(api, 'saveRules').mockResolvedValue({ exclusionRules: fixture().exclusionRules })
     const settings = vi.spyOn(api, 'updateSettings').mockResolvedValue({ settings: fixture().settings })
+    vi.spyOn(api, 'onboarding').mockResolvedValue({ connections: {
+      clis: [{ id: 'claude', name: 'Claude', command: 'claude', installed: true, runnable: true, signedIn: false, note: 'Claude is not signed in. Run "claude" in a terminal and sign in there.' }],
+      ollama: { installed: false, running: false, modelCount: 0, note: 'Command unavailable on PATH.' },
+      agents: [{ id: 'grok-bot', name: 'Grok Bot', available: true, connected: false }, { id: 'dots', name: 'Dots', available: false, connected: false }],
+      inboxOpen: false, mcpUrl: 'http://127.0.0.1:47821/mcp',
+    } })
     const close = vi.fn()
     render(h(OnboardingModal, { data: fixture(), refresh, defaultModel: 'other', close }))
     expect(screen.getByRole('dialog', { name: 'Setup Wizard' })).toBeTruthy()
-    fireEvent.click(screen.getByRole('button', { name: 'Next' }))
-    expect(screen.getByText('Detected Models')).toBeTruthy()
+    expect(await screen.findByText('Claude')).toBeTruthy()
+    expect(screen.getByText('Not signed in')).toBeTruthy()
     fireEvent.click(screen.getByRole('radio', { name: /Solum Local/ }))
     fireEvent.click(screen.getByRole('button', { name: 'Next' }))
+    expect(screen.getByText('Permissions')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }))
+    expect(screen.getByText('Memory system')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }))
+    expect(screen.getByRole('button', { name: 'Finish setup' })).toHaveProperty('disabled', true)
+    fireEvent.click(screen.getByRole('radio', { name: 'Don’t share' }))
     fireEvent.click(screen.getByRole('button', { name: 'Finish setup' }))
     await waitFor(() => expect(close).toHaveBeenCalledOnce())
     expect(save).toHaveBeenCalledWith(fixture().exclusionRules)
-    expect(settings).toHaveBeenCalledExactlyOnceWith({ models: { routingMode: 'manual', defaultProvider: 'solum-local' } })
+    expect(settings).toHaveBeenCalledExactlyOnceWith({
+      general: { onboardingCompleted: true },
+      privacy: { telemetryAsked: true, telemetryShare: false },
+      models: { routingMode: 'manual', defaultProvider: 'solum-local' },
+    })
+  })
+
+  it('opens Setup on a first run, and not again after it was finished', async () => {
+    const fresh = fixture()
+    fresh.settings.general.onboardingCompleted = false
+    vi.spyOn(api, 'bootstrap').mockResolvedValue(fresh)
+    vi.spyOn(api, 'onboarding').mockResolvedValue({ connections: {
+      clis: [], ollama: { installed: false, running: false, modelCount: 0, note: 'Command unavailable on PATH.' },
+      agents: [], inboxOpen: false, mcpUrl: 'http://127.0.0.1:47821/mcp',
+    } })
+    const { unmount } = render(h(App))
+    expect(await screen.findByRole('dialog', { name: 'Setup Wizard' })).toBeTruthy()
+    unmount()
+    vi.spyOn(api, 'bootstrap').mockResolvedValue(fixture())
+    render(h(App))
+    await screen.findByRole('heading', { name: 'Home' })
+    expect(screen.queryByRole('dialog', { name: 'Setup Wizard' })).toBeNull()
   })
 })
 

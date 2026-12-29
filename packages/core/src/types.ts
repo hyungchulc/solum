@@ -424,6 +424,8 @@ export interface SolumSettings {
     noticePopups: boolean;
     /** A few tips for the start, at the top of Home. Off once the user is done with them. */
     showTips: boolean;
+    /** False until the user finishes the first-run Setup. A new workspace opens Setup by itself until then. */
+    onboardingCompleted: boolean;
   };
   appearance: {
     theme: ThemePreference; accent: AccentPreference; density: DensityMode;
@@ -490,6 +492,10 @@ export interface SolumSettings {
     keepSentText: boolean;
     /** How long that log goes back. 0 keeps it all. */
     sentRetentionDays: number;
+    /** The user answered the telemetry question. Until then, sharing stays off and nothing is sent. */
+    telemetryAsked: boolean;
+    /** Share anonymous usage. Off unless the user opts in. This version still sends nothing. */
+    telemetryShare: boolean;
   };
   usage: {
     showCompactIndicator: boolean; showEstimatedBadges: boolean;

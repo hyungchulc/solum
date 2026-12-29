@@ -94,6 +94,7 @@ Solum does not record the screen itself yet (see [Status](#status)). The timelin
 
 ### Settings, language and data
 
+- **First launch.** A new workspace opens Setup by itself. It looks for Claude, Codex, Grok, Gemini (`agy`), OpenCode and Ollama, asks an installed Claude or Codex whether it is signed in with that command’s own status, and shows how Grok Bot, Pickle, Muse and Dots can connect. Each CLI keeps its own login. Solum never reads a CLI token. Setup also shows Screen Recording, Microphone, Speech Recognition and Accessibility, lets you pick one memory system, and asks once whether to share anonymous usage. Sharing stays off unless you opt in, and this version still sends nothing. After you finish, Setup stays closed until you open it again or reset settings.
 - **Settings** window with General, Appearance, Models, Memory, Connections, Scheduler, Privacy & Security, Usage and Advanced.
 - **Languages.** English, Korean and Japanese, picked in Settings or from the system language.
 - **Command palette** (`Cmd/Ctrl+K`) to go to any view, record or memory page and run commands.

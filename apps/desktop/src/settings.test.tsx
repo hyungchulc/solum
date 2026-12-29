@@ -27,7 +27,7 @@ function fixture(): Bootstrap {
   }
 }
 beforeEach(() => {
-  stored=structuredClone(DEFAULT_SOLUM_SETTINGS)
+  stored=structuredClone(DEFAULT_SOLUM_SETTINGS); stored.general.onboardingCompleted = true
   window.matchMedia=vi.fn(()=>Object.assign(new EventTarget(),{matches:false})) as unknown as typeof window.matchMedia
   HTMLDialogElement.prototype.showModal=function(){this.open=true}
   HTMLDialogElement.prototype.close=function(){this.open=false}

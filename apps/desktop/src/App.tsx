@@ -62,6 +62,8 @@ export default function App() {
   /** The saved view that is open in One DB. A click in the sidebar changes `start`, so that One DB starts again from what is saved. */
   const [oneDb,setOneDb] = useState<{view?:string;start:number}>({start:0})
   const [setup,setSetup] = useState(false)
+  /** The workspace whose first-run Setup was already offered in this window. */
+  const offeredSetup = useRef('')
   const [data,setData] = useState<Bootstrap>()
   const [error,setError] = useState('')
   /** What went wrong with a command after the palette was closed. */
@@ -148,6 +150,10 @@ export default function App() {
           setPage(state.settings.general.defaultLandingView)
           setSidebarOpen(state.settings.appearance.sidebarDefaultOpen && !over('sidebar'))
           setInspectorOpen(state.settings.appearance.inspectorDefaultOpen && !over('inspector'))
+        }
+        if (offeredSetup.current !== state.workspaceKey) {
+          offeredSetup.current = state.workspaceKey
+          setSetup(!state.settings.general.onboardingCompleted)
         }
       }
     } catch (e) {
