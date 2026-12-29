@@ -24,16 +24,35 @@ export function useMyTools(use:'chat'|'meeting',shown:boolean) {
   return {grant:mine?.grant,names:mine?.names??[],look}
 }
 
+/** `always` also lets this tool go without a question from now on, as it is described here. */
+export type Decision = boolean|'always'
+/** What a server says are hints, so a tool acts unless its server says clearly that it only reads and stays inside. */
+export const toolActs = ({readOnly,outside}:Pick<ToolCall,'readOnly'|'outside'>) => !readOnly||!!outside
+/** For solumd. It takes such a tool only from a window that has shown the warning, as below. */
+export const alwaysOf = (call:ToolCall,decision:Decision) => decision==='always'?[{warned:toolActs(call)}] as const:[] as const
+
 /** The user decides about exactly what is here. */
-export function AllowCall({call,model,busy,decide}:{call:ToolCall; model:string; busy:boolean; decide:(approved:boolean)=>void}) {
-  const {t} = useI18n()
+export function AllowCall({call,model,busy,decide}:{call:ToolCall; model:string; busy:boolean; decide:(decision:Decision)=>void}) {
+  const {t} = useI18n(), acts = toolActs(call), warning = useRef<HTMLHeadingElement>(null), first = useRef<HTMLButtonElement>(null)
+  /** Of this call only. The next one can be of another tool. */
+  const [thinking,setThinking] = useState<string>(), sure = thinking===call.id
+  useEffect(()=>{ if (sure) warning.current?.focus() },[sure])
+  const back = () => { setThinking(undefined);requestAnimationFrame(()=>first.current?.focus()) }
   return <div role="group" aria-label={t('Allow this call?')} className="warning rounded-lg p-3 space-y-2">
     <p>{t('{model} wants to use {tool} of {server}. It gets exactly this:',{model,tool:call.tool,server:call.server.name})}</p>
     <pre className="whitespace-pre-wrap break-all max-h-64 overflow-auto">{shown(call.input)}</pre>
     {call.description && <p className="muted break-words">{call.description}</p>}
-    <p>{t(call.readOnly?'The server says that it changes nothing. Solum cannot check that.':'It may change something. This cannot be undone by Solum.')}</p>
-    <div className="actions"><button type="button" className="btn" disabled={busy} onClick={()=>decide(false)}>{t('Do not allow')}</button>
-      <button type="button" className="btn primary" disabled={busy} onClick={()=>decide(true)}>{t('Allow once')}</button></div>
+    <p>{t(call.readOnly?'The server says that it changes nothing. Solum cannot check that.':'It may change something. This cannot be undone by Solum.')}{call.readOnly&&call.outside&&' '+t('It also says that the tool reaches outside.')}</p>
+    {sure ? <div role="group" aria-labelledby={'always-'+call.id} className="space-y-2" onKeyDown={event=>{ if (event.key==='Escape') { event.stopPropagation();back() } }}>
+      <h4 id={'always-'+call.id} ref={warning} tabIndex={-1}>{t('Always allow {tool} of {server}?',{tool:call.tool,server:call.server.name})}</h4>
+      <p>{t(acts?'Solum then uses it without showing you the call first, also with another input. It can send, change or delete something, and nobody can take that back. Solum still asks once a tool has answered, because what it says can mislead the model, and always in a meeting.'
+        :'Solum then uses it without showing you the call first, also with another input. What it gets goes to its server. Solum still asks once a tool of another server has answered.')}</p>
+      <p className="muted">{t('This is only for this tool of this server as it is described now. When the server says something else about it, it is off. You can take it back in Security. Your tools have changed by this, so “Use my tools” switches itself off after this answer.')}</p>
+      <div className="actions"><button type="button" className="btn" disabled={busy} onClick={back}>{t('Back')}</button>
+        <button type="button" className={acts?'btn danger':'btn primary'} disabled={busy} onClick={()=>decide('always')}>{t('Allow it always')}</button></div>
+    </div> : <div className="actions"><button type="button" className="btn" disabled={busy} onClick={()=>decide(false)}>{t('Do not allow')}</button>
+      <button ref={first} type="button" className="btn" disabled={busy} onClick={()=>setThinking(call.id)}>{t('Always allow this tool…')}</button>
+      <button type="button" className="btn primary" disabled={busy} onClick={()=>decide(true)}>{t('Allow once')}</button></div>}
   </div>
 }
 
@@ -45,6 +64,7 @@ export function ToolsUsed({steps}:{steps:ToolStep[]}) {
     {steps.map((step,index)=><div key={index} className="mt-2 space-y-1"><p><strong>{step.server}: {step.tool}</strong> · {t(OUTCOMES[step.outcome])}</p>
       <pre className="whitespace-pre-wrap break-all max-h-40 overflow-auto">{shown(step.input)}</pre>
       {step.text && <pre className="muted whitespace-pre-wrap break-words max-h-40 overflow-auto">{step.text}</pre>}
+      {step.takenBack && <p className="muted">{t('You took the permission back while it ran, so Solum stopped it.')}</p>}
       {step.withheld && <p className="muted">{t('This has words that you have excluded, so no model got it.')}</p>}</div>)}
   </Disclosure>
 }

@@ -1,0 +1,229 @@
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { ShieldOff } from 'lucide-react'
+import type { Permission, PermissionList, PermissionLogEntry } from '../api'
+import { formatNumber, intlLocale, useI18n, type MessageKey } from '../i18n'
+import { errorText } from '../i18n/said'
+import { nativeNotices } from '../nativeNotices'
+import { speech } from '../speech'
+import { useApi } from '../workspace'
+import { Disclosure, StatusPill, errorMessage, useAction, type ViewProps } from './ui'
+
+/** Of this window and this computer. solumd knows nothing of them, so they are switched off here. */
+type Own = { id: 'own:notices' | 'own:speech'; kind: 'notices' | 'speech'; name: ''; tracked: false; off: () => unknown }
+type Item = Omit<Permission, 'level' | 'tracked'> & Pick<Permission, 'level' | 'tracked'> | Own
+type Kind = Item['kind']
+
+const TITLES: Partial<Record<Kind, MessageKey>> = {
+  agents: 'Read the workspace and propose', 'agents-write': 'Add records and start jobs', 'agents-http': 'Connect at the MCP address', models: 'Models that get your messages by default',
+  capture: 'Capture of the screen', backup: 'Scheduled backups', notices: 'System notifications', speech: 'Speech recognition',
+}
+const AREAS: readonly (readonly [MessageKey, readonly Kind[]])[] = [
+  ['Tools of MCP servers', ['mcp-server']], ['Other agents over MCP', ['agents', 'agents-write', 'agents-http']], ['Messengers', ['channel']], ['Memory outside the workspace', ['folder', 'plugin', 'forest']],
+  ['Models', ['models']], ['This computer', ['capture', 'speech', 'notices', 'backup']],
+]
+const CHATS = {
+  all: 'It gets every chat, but those kept to this computer, and Solum reads the forest as its agent.', asked: 'It gets the chats that you have marked, and Solum reads the forest as its agent.', none: 'It gets no chats. Solum reads the forest as its agent.',
+} as const satisfies Record<NonNullable<Permission['chats']>, MessageKey>
+/** What becomes of it, where that is more than being off. */
+const AFTER: Partial<Record<Kind, MessageKey>> = {
+  'mcp-server': 'It is switched off, and so is each of its tools. A call that is under way is stopped.', 'mcp-tool': 'The tool is off. A call that is under way is stopped.',
+  folder: 'Solum uses its own folder in the workspace again. Nothing in this folder is changed.', plugin: 'If it is the memory in use, Memory Forest takes its place. Its pages stay. What its code has started itself ends when Solum starts again.',
+  forest: 'It gets no more chats. What it has stays there.', models: 'Solum Local answers unless you choose another model. It sends nothing.', channel: 'Solum reads and answers nothing there until you switch it on again.',
+  'agents-write': 'The execution gate is strict from then on.', backup: 'One that is being made is thrown away.', speech: 'It stops listening now.',
+}
+
+/** Where one would not expect what follows from a single press. */
+const TOLD: readonly Kind[] = ['folder', 'plugin', 'forest', 'models', 'agents-write']
+
+function useTexts(data: ViewProps['data']) {
+  const { t, locale } = useI18n(), model = (id: string) => data.models.find(known => known.id === id)?.name ?? id
+  const title = (item: Pick<Item, 'kind' | 'name'>) => TITLES[item.kind] ? t(TITLES[item.kind]!) : item.name
+  function what(item: Item): string[] {
+    switch (item.kind) {
+      case 'mcp-server': return [t(item.level === 'off' ? 'Switched off. What its tools may do counts again when you switch it on.' : item.place && /^https?:/.test(item.place) ? 'This address gets what its tools are given.' : 'Solum starts this program with all your rights when one of its tools is used.'),
+        ...(item.secrets ? [t('It gets these secrets of yours: {names}', { names: item.secrets.join(', ') })] : [])]
+      case 'mcp-tool': return [t(!item.readOnly ? 'It may change something.' : item.outside ? 'The server says that it changes nothing, but reaches outside.' : 'The server says that it changes nothing. Solum cannot check that.')]
+      case 'agents': return [t('An agent that is connected over MCP can read memory, records, the timeline, meetings, usage and settings, and propose changes to memory. Those wait for your yes.')]
+      case 'agents-write': return [t('Such an agent can also add records, start a job of Solum and change how Solum looks.')]
+      case 'agents-http': return [t('Every program on this computer can connect there, and another computer through a tunnel. Without it, only agents that start solum-mcp themselves can.')]
+      case 'channel': return [t('Solum reads the chat “{chat}” and answers there. An answer can hold your notes.', { chat: item.place ?? '' }), ...(item.people?.length ? [t('In it: {people}', { people: item.people.join(', ') })] : [])]
+      case 'folder': return [t('Solum reads the pages in this folder, and writes there what you approve.')]
+      case 'plugin': return [t('This code runs in Solum with all your rights, and has the pages of its memory.')]
+      case 'forest': return [t(CHATS[item.chats ?? 'none'])]
+      case 'models': return [t(item.auto ? 'Auto may give your message, with the notes and records that fit, to: {models}' : 'Without another choice in the chat, your message goes there, with the notes and records that fit: {models}', { models: (item.models ?? []).map(model).join(', ') }), t('It also writes the answers in connected messengers.')]
+      case 'capture': return [t('Solum may record the screen. This version records nothing yet.')]
+      case 'backup': return [t(item.encrypted ? 'A copy of the whole workspace goes to this folder by itself, encrypted.' : 'A copy of the whole workspace goes to this folder by itself, without encryption.')]
+      case 'notices': return [t('On this device, Solum may show a general message of the system. It says nothing about the content.')]
+      case 'speech': return [t(speech.get().local ? 'It is listening now, and the sound stays on this computer.' : 'It is listening now, and the maker of the speech recognition may get the sound.')]
+    }
+  }
+  // With the year, because this can be long ago.
+  return { t, locale, title, what, time: (at: string) => new Date(at).toLocaleString(intlLocale(locale), { dateStyle: 'medium', timeStyle: 'short' }) }
+}
+type Texts = ReturnType<typeof useTexts>
+
+const LEVELS = { free: 'Runs by itself', ask: 'Asks each time', on: 'Allowed', off: 'Switched off' } as const satisfies Record<Permission['level'], MessageKey>
+
+function When({ item, recordedSince, texts: { t, time } }: { item: Item; recordedSince: string; texts: Texts }) {
+  if (!('level' in item)) return null
+  return <p className="muted text-xs">{[
+    !item.since ? t('Since when is not known') : item.before ? t('Already so on {time}, when this record began', { time: time(item.since) }) : t('Since {time}', { time: time(item.since) }),
+    item.lastUsed ? t('Last recorded use: {time}', { time: time(item.lastUsed) }) : item.tracked ? t('No use recorded since {time}', { time: time(recordedSince) }) : t('Solum does not write down when it is used'),
+  ].join(' · ')}</p>
+}
+
+interface RowProps { item: Item; recordedSince: string; texts: Texts; busy: boolean; takeBack: (item: Item) => void; askAgain: (tool: Permission) => void }
+function Row({ item, recordedSince, texts, busy, takeBack, askAgain }: RowProps) {
+  const { t, title, what } = texts, name = item.kind === 'mcp-tool' ? item.tool! : title(item)
+  return <div className="flex flex-wrap items-start gap-3">
+    <div className="min-w-0 flex-1 basis-64 space-y-1">
+      <div className="flex flex-wrap items-center gap-2"><strong className="break-all">{name}</strong>
+        {'level' in item && <StatusPill tone={item.level === 'free' ? 'warning' : item.level === 'off' ? 'neutral' : 'success'}>{t(LEVELS[item.level])}</StatusPill>}
+        {'away' in item && item.away && <StatusPill tone="neutral">{t('Did not answer')}</StatusPill>}</div>
+      {what(item).map(line => <p key={line} className="break-words">{line}</p>)}
+      {'place' in item && item.place && item.kind !== 'channel' && <p className="muted break-all"><code>{item.place}</code></p>}
+      {'description' in item && item.description && <p className="muted break-words">{t('In the words of the server: {text}', { text: item.description.length > 300 ? item.description.slice(0, 300) + '…' : item.description })}</p>}
+      {TOLD.includes(item.kind) && <p className="muted break-words">{t('When you take it back: {what}', { what: t(AFTER[item.kind]!) })}</p>}
+      <When item={item} recordedSince={recordedSince} texts={texts}/>
+    </div>
+    <div className="actions">
+      {item.kind === 'mcp-tool' && item.level === 'free' && <button type="button" className="btn" disabled={busy} aria-label={t('Ask each time again: {name}', { name: item.name })} onClick={() => askAgain(item)}>{t('Ask each time')}</button>}
+      <button type="button" className="btn" disabled={busy} aria-label={t('Take back: {name}', { name: item.name || name })} title={AFTER[item.kind] && t(AFTER[item.kind]!)} onClick={() => takeBack(item)}>{t('Take back')}</button>
+    </div>
+  </div>
+}
+
+const BY = { user: 'You', model: 'A model that uses your tools', mcp_http: 'An agent at the MCP address', mcp_stdio: 'An agent through solum-mcp', solum: 'Solum itself' } as const satisfies Record<PermissionLogEntry['by'], MessageKey>
+function eventOf({ event, level }: PermissionLogEntry): MessageKey {
+  if (event === 'use') return 'Used'
+  if (event === 'deny') return 'Refused'
+  if (event === 'revoke') return level === 'ask' ? 'Asks each time again' : 'Taken back'
+  return level === 'free' ? 'Allowed without a question' : level === 'ask' ? 'Allowed, asks each time' : 'Allowed'
+}
+
+/** Read when the user opens it, and again when something was changed here. */
+function History({ changes, texts: { t, title, time } }: { changes: number; texts: Texts }) {
+  const api = useApi(), [open, setOpen] = useState(false), [entries, setEntries] = useState<PermissionLogEntry[]>(), [next, setNext] = useState<number>(), [error, setError] = useState(''), newest = useRef(0)
+  const load = (before?: number) => {
+    const mine = ++newest.current
+    api.permissionLog(before).then(page => {
+      if (mine !== newest.current) return
+      setEntries(now => before === undefined ? page.entries : [...now ?? [], ...page.entries]); setNext(page.next); setError('')
+    }, failure => { if (mine === newest.current) setError(errorMessage(failure)) })
+  }
+  useEffect(() => { if (open) load(); return () => { newest.current++ } }, [api, open, changes])
+  const about = ({ subject, name }: PermissionLogEntry) => {
+    const kind = subject.split(':', 1)[0]!, known = Object.hasOwn(TITLES, kind) ? title({ kind: kind as Kind, name: '' }) : ''
+    return [known, name].filter(Boolean).join(': ')
+  }
+  return <Disclosure title={t('What was allowed, refused, taken back and used')} onOpen={setOpen}>
+    <p className="muted">{t('By name and without contents. The last 1,000 of each kind stay for each area. Agents cannot read this.')}</p>
+    {error && <p role="alert">{error}</p>}
+    {entries && !entries.length && <p className="muted">{t('Nothing here.')}</p>}
+    <ol className="divide-y">{entries?.map(entry => <li key={entry.number} className="py-2 flex flex-wrap gap-x-3 gap-y-1">
+      <time className="muted" dateTime={entry.at}>{time(entry.at)}</time><strong>{t(eventOf(entry))}</strong><span className="break-all">{about(entry)}</span><span className="muted">{t(BY[entry.by])}</span></li>)}</ol>
+    {next !== undefined && <button type="button" className="btn" onClick={() => load(next)}>{t('Show more')}</button>}
+  </Disclosure>
+}
+
+const LOOK_MS = 10_000, MANY = 8
+
+/** Everything that may act or reach beyond the workspace, read from the features themselves, with their own switches. */
+export function PermissionCenter({ data, refresh }: Pick<ViewProps, 'data' | 'refresh'>) {
+  const api = useApi(), texts = useTexts(data), { t, locale, title } = texts
+  const [found, setFound] = useState<PermissionList>(), [problem, setProblem] = useState(''), [words, setWords] = useState(''), [done, setDone] = useState(''), [failed, setFailed] = useState<string[]>([])
+  /** Exactly what the user is asked about. What is allowed meanwhile is not in it. */
+  const [asking, setAsking] = useState<Item[]>()
+  const { run, busy, error } = useAction(), [changes, setChanges] = useState(0), newest = useRef(0), status = useRef<HTMLParagraphElement>(null), question = useRef<HTMLHeadingElement>(null), all = useRef<HTMLButtonElement>(null)
+  const heard = useSyncExternalStore(speech.watch, speech.get), [notices, setNotices] = useState(() => nativeNotices.enabled())
+
+  const look = useCallback(() => {
+    const mine = ++newest.current
+    setNotices(nativeNotices.enabled())
+    return api.permissions().then(list => { if (mine === newest.current) { setFound(list); setProblem('') } }, failure => { if (mine === newest.current) setProblem(errorMessage(failure)) })
+  }, [api])
+  useEffect(() => {
+    void look()
+    // Another window or an agent can change it at any time.
+    const again = () => { if (!document.hidden) void look() }, timer = setInterval(again, LOOK_MS)
+    window.addEventListener('focus', again)
+    return () => { newest.current++; clearInterval(timer); window.removeEventListener('focus', again) }
+  }, [look, data])
+  useEffect(() => { if (asking) question.current?.focus() }, [asking])
+
+  const own: Own[] = [
+    ...(heard.step !== 'off' ? [{ id: 'own:speech', kind: 'speech', name: '', tracked: false, off: () => speech.stop() } as const] : []),
+    ...(notices ? [{ id: 'own:notices', kind: 'notices', name: '', tracked: false, off: () => nativeNotices.setEnabled(false) } as const] : []),
+  ]
+  const items: Item[] = [...found?.permissions ?? [], ...own], toolsOf = (server: string) => items.filter((item): item is Permission => item.kind === 'mcp-tool' && item.server === server)
+  const query = words.trim().toLocaleLowerCase(locale)
+  const fits = (item: Item): boolean => !query || [title(item), 'place' in item ? item.place : '', 'description' in item ? item.description : '', ...('people' in item ? item.people ?? [] : [])].some(text => text?.toLocaleLowerCase(locale).includes(query))
+  const nameOf = (item: Item) => item.name || title(item)
+
+  /** The focus goes to what became of it, because its button is gone. */
+  const tell = (text: string) => { setDone(text); setChanges(count => count + 1); requestAnimationFrame(() => status.current?.focus()) }
+  const takeBack = (wanted: Item[]) => run('off', async () => {
+    setDone(''); setFailed([])
+    const ids = wanted.filter(item => !('off' in item)).map(({ id }) => id), problems: string[] = []
+    // First what is of this window, which no answer of solumd can keep from it.
+    for (const item of wanted) if ('off' in item) await item.off()
+    setNotices(nativeNotices.enabled())
+    if (ids.length) {
+      const result = await api.takeBack(ids)
+      newest.current++
+      setFound(result); setProblem('')
+      for (const { id, error, text } of result.failed) problems.push(`${nameOf(wanted.find(item => item.id === id)!)}: ${errorText(error, text, locale)}`)
+      setFailed(problems)
+    }
+    setAsking(undefined)
+    tell(t('Taken back: {count}', { count: formatNumber(locale, wanted.length - problems.length) }) + (wanted.length === 1 && !problems.length ? ` (${nameOf(wanted[0]!)})` : ''))
+    void refresh()
+  })
+  const askAgain = (tool: Permission) => run('ask', async () => {
+    setDone(''); setFailed([])
+    await api.allowMcpTool(tool.server!, { name: tool.tool!, digest: tool.digest! }, 'ask')
+    await look()
+    tell(t('{name} asks each time again.', { name: tool.name }))
+  })
+  const close = () => { setAsking(undefined); requestAnimationFrame(() => all.current?.focus()) }
+  const row = (item: Item) => <Row item={item} recordedSince={found!.recordedSince} texts={texts} busy={!!busy} takeBack={item => void takeBack([item])} askAgain={tool => void askAgain(tool)}/>
+
+  return <section className="card space-y-4" aria-labelledby="permission-center">
+    <div className="flex flex-wrap items-center gap-3"><h2 id="permission-center" className="flex items-center gap-2 flex-1 basis-64"><ShieldOff className="text-accent"/>{t('What you have allowed')}</h2>
+      <button ref={all} type="button" className="btn danger" disabled={!!busy || !found || !items.length || !!asking} onClick={() => setAsking(items.filter(({ kind }) => kind !== 'mcp-tool'))}>{t('Take everything back')}</button></div>
+    <p className="muted">{t('Everything that may act or reach beyond this workspace, as each feature has it now. Taking something back counts at once. To allow more, go to the feature itself.')}</p>
+    <p ref={status} role="status" tabIndex={-1} className={done ? '' : 'sr-only'}>{done}</p>
+    {(problem || error) && <p role="alert">{problem || error}</p>}
+    {failed.length > 0 && <div role="alert" className="warning rounded-lg p-3"><p>{t('This could not be taken back:')}</p><ul>{failed.map(line => <li key={line} className="break-words">{line}</li>)}</ul></div>}
+    {asking && <div role="group" aria-labelledby="take-everything-back" className="warning rounded-lg p-3 space-y-3" onKeyDown={event => { if (event.key === 'Escape' && !busy) { event.stopPropagation(); close() } }}>
+      <h3 id="take-everything-back" ref={question} tabIndex={-1}>{t('Take all of this back?')}</h3>
+      <ul className="list-disc ps-5 space-y-1">{asking.map(item => <li key={item.id} className="break-words"><strong>{nameOf(item)}</strong>
+        {item.kind === 'mcp-server' && !!toolsOf(item.server!).length && ` (${t('allowed tools: {count}', { count: formatNumber(locale, toolsOf(item.server!).length) })})`}{AFTER[item.kind] && `. ${t(AFTER[item.kind]!)}`}</li>)}</ul>
+      <p>{t('Your records, chats and pages stay. What was sent already cannot be called back, and what you allow while this is open stays.')}</p>
+      <div className="actions"><button type="button" className="btn" disabled={!!busy} onClick={close}>{t('Cancel')}</button>
+        <button type="button" className="btn danger" disabled={!!busy} onClick={() => void takeBack(asking)}>{t(busy ? 'Taking back…' : 'Take all of it back')}</button></div>
+    </div>}
+    {items.length > MANY && <input type="search" className="field" aria-label={t('Find a permission')} placeholder={t('Find a permission')} value={words} onChange={event => setWords(event.target.value)}/>}
+    {!found && !problem && <p className="muted">{t('Loading…')}</p>}
+    {found && !items.length && <p>{t('Nothing may act or reach beyond this workspace by itself now.')}</p>}
+    {found && AREAS.map(([area, kinds]) => {
+      const shown = items.filter(item => kinds.includes(item.kind) && (fits(item) || item.kind === 'mcp-server' && toolsOf(item.server!).some(fits)))
+      return shown.length ? <section key={area} className="space-y-2"><h3>{t(area)}</h3><ul className="divide-y">{shown.map(item => {
+        const tools = item.kind === 'mcp-server' ? toolsOf(item.server!) : [], fitting = fits(item) ? tools : tools.filter(fits)
+        return <li key={item.id} className="py-3 space-y-2">{row(item)}
+          {item.kind === 'mcp-server' && <>
+            {!!fitting.length && <Disclosure key={String(!!query)} defaultOpen={!!query} title={t('Allowed tools of {name}: {count}', { name: item.name, count: formatNumber(locale, tools.length) })}>
+              <ul className="divide-y">{fitting.map(tool => <li key={tool.id} className="py-3">{row(tool)}</li>)}</ul></Disclosure>}
+            <p className="muted text-xs">{t('Tools that are off: {count}', { count: formatNumber(locale, item.toolsOff ?? 0) })}</p></>}
+        </li>
+      })}</ul></section> : null
+    })}
+    {found && query && !items.some(fits) && <p role="status">{t('Nothing here.')}</p>}
+    <section className="space-y-1"><h3>{t('What has no standing permission')}</h3><ul className="list-disc ps-5 space-y-1 muted">
+      <li>{t('Search of the web: only in a chat or a meeting where you switch it on, and only until that ends.')} {found && (found.webSearchedAt ? t('Last recorded use: {time}', { time: texts.time(found.webSearchedAt) }) : t('No search is in the list of what was sent.'))}</li>
+      <li>{t('Use of your tools: the same, and each call asks unless a tool runs by itself.')}</li>
+      <li>{t('Speech recognition: only while you let it listen. It asks first when the sound could leave this computer.')}</li>
+      <li>{t('The other jobs of the scheduler send nothing.')}</li></ul></section>
+    <History changes={changes} texts={texts}/>
+  </section>
+}

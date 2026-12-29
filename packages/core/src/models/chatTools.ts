@@ -1,9 +1,10 @@
 import { randomUUID } from "node:crypto";
 import { basename } from "node:path";
-import { McpError, type McpServerInfo, type McpServers, type McpToolChoice, type McpToolMode } from "../adapters/mcpServers.js";
+import { acts, McpError, watchMcpServers, type McpServerInfo, type McpServers, type McpToolChoice } from "../adapters/mcpServers.js";
 import type { McpSession } from "../adapters/mcpSession.js";
 import type { EarlierMessage } from "../db/conversations.js";
 import type { OneDb } from "../db/oneDb.js";
+import { PermissionLog } from "../security/permissionLog.js";
 import { told } from "../texts.js";
 import type { ChatWeb } from "./chatSources.js";
 import { LOCAL_MODEL, type AssistantReply } from "./modelRouter.js";
@@ -19,8 +20,13 @@ export interface ToolCall {
   description?: string;
   /** The server says that it changes nothing. */
   readOnly: boolean;
+  /** The server says itself that it reaches outside or can destroy something. */
+  outside?: true;
   input: Record<string, unknown>;
 }
+
+/** Of one tool, for the record of permissions. */
+export const toolPermission = (server: string, tool: string) => `mcp:${server}:${tool}`;
 
 /** What the chat says when its tools did something and then nobody could write the answer. */
 const UNTOLD = "Tools were used, but no answer could be written. What they did is listed here.";
@@ -36,6 +42,8 @@ export interface ToolStep {
   text: string;
   /** It has words that the user excludes from meetings, so no model got its input and its text. */
   withheld?: true;
+  /** The user took the permission back while it ran, so Solum stopped it. */
+  takenBack?: true;
 }
 
 /** What was said in a meeting, as JSON, and what else may go out with it. See saidForTools. */
@@ -79,7 +87,8 @@ type Offered = { name: string; server: McpServerInfo; tool: McpToolChoice };
  * Lets a model use the tools that the user has switched on, one call at a time. It gets only what the user wrote in this chat, the
  * tools and what they answered. Records, memory, files, the rules of the user and earlier answers stay out, because whatever it knows
  * could end up in a call. A call happens without a question only when the user allowed that for the tool and nothing from another
- * server has come in before, so one server cannot make it hand over what another one said.
+ * server has come in before, so one server cannot make it hand over what another one said. A tool that acts does so only before any
+ * tool has said something, and never in a meeting: the wish could be of whoever wrote what a tool has read, or of anybody there.
  * What was said in a meeting is no wish of the user, so there only tools take part whose server says that they change nothing.
  */
 export class ToolRun {
@@ -91,6 +100,9 @@ export class ToolRun {
   private readonly offered: Offered[];
   /** What tools have said and got, as far as the model has it from the last request. A call can carry it on. */
   private shown: unknown[] = [];
+  /** The call that is under way, and what ends it. */
+  private running: { offered: Offered; stop: AbortController } | undefined;
+  private readonly unwatch: () => void = () => {};
 
   constructor(
     private readonly db: OneDb,
@@ -104,8 +116,28 @@ export class ToolRun {
     if (question.modelId === LOCAL_MODEL) throw told(ModelError, "Solum Local cannot use tools. Choose another model.");
     this.offered = servers.list().filter(({ enabled }) => enabled)
       .flatMap((server, index) => server.tools.filter(({ mode, readOnly }) => mode !== "off" && (readOnly || !question.said)).map((tool) => ({ name: `s${index + 1}.${tool.name}`, server, tool })));
-    if (this.offered.length) return;
+    if (this.offered.length) { this.unwatch = watchMcpServers(db, () => this.takeBack()); return; }
     throw question.said ? told(ModelError, "No tool that changes nothing is switched on. Choose one under Connections.") : told(ModelError, "No tool is switched on. Choose some under Connections.");
+  }
+
+  /** From now on, the tool of the call that waits needs no question. Not when it was switched off meanwhile: that wins. */
+  allowAlways(id: string, warned: boolean): void {
+    const { call, offered } = this.waiting ?? {};
+    if (call?.id === id && offered && this.now(offered)) this.servers.allow(offered.server.id, offered.tool, "free", warned);
+  }
+
+  /** What the user takes back ends at once: a call that is under way, and a program that waits for the next one. */
+  private takeBack(): void {
+    if (this.running && !this.now(this.running.offered)) this.running.stop.abort();
+    for (const [id, session] of this.sessions) {
+      if (this.offered.some((offered) => offered.server.id === id && this.now(offered))) continue;
+      session.close();
+      this.sessions.delete(id);
+    }
+  }
+
+  private note(event: "use" | "deny", { server, tool }: Offered): void {
+    new PermissionLog(this.db).add({ event, subject: toolPermission(server.id, tool.name), name: `${server.name}: ${tool.name}`, by: event === "use" ? "model" : "user" });
   }
 
   /** Goes on until a call needs the user or nothing is left to call. `answer` is what the user said to the call that waited. */
@@ -115,7 +147,10 @@ export class ToolRun {
       if (!waiting || waiting.call.id !== answer?.id) throw told(Error, "Stale question: this call does not wait for an answer any more.");
       this.waiting = undefined;
       if (answer.approved) await this.call(waiting.offered, waiting.call.input, true, options.signal);
-      else this.steps.push({ server: waiting.offered.server.name, tool: waiting.offered.tool.name, input: waiting.call.input, outcome: "declined", text: "" });
+      else {
+        this.steps.push({ server: waiting.offered.server.name, tool: waiting.offered.tool.name, input: waiting.call.input, outcome: "declined", text: "" });
+        this.note("deny", waiting.offered);
+      }
     }
     while (this.steps.length < MAX_STEPS) {
       let plan;
@@ -129,7 +164,7 @@ export class ToolRun {
       if (!plan) break;
       const { offered, input } = plan, { server, tool } = offered;
       if (await this.call(offered, input, false, options.signal)) continue;
-      const call = { id: randomUUID(), server: { id: server.id, name: server.name }, tool: tool.name, description: tool.description, readOnly: tool.readOnly, input };
+      const call = { id: randomUUID(), server: { id: server.id, name: server.name }, tool: tool.name, description: tool.description, readOnly: tool.readOnly, ...(tool.outside && { outside: tool.outside }), input };
       this.waiting = { call, offered };
       return call;
     }
@@ -158,6 +193,7 @@ Say what was done and what was not, only as it stands here. "failed" means that 
   }
 
   close() {
+    this.unwatch();
     for (const session of this.sessions.values()) session.close();
     this.sessions.clear();
     this.waiting = undefined;
@@ -231,10 +267,10 @@ Say what was done and what was not, only as it stands here. "failed" means that 
   }
 
   /** The tool as the user allows it at this moment, when it is still the one that was offered. Off and on again is no new yes for this run. */
-  private now({ server, tool }: Offered): { mode: McpToolMode; readOnly: boolean } | undefined {
+  private now({ server, tool }: Offered): Pick<McpToolChoice, "mode" | "readOnly" | "outside" | "warned"> | undefined {
     const now = this.servers.get(server.id), choice = now?.tools.find(({ name }) => name === tool.name);
     if (!now?.enabled || now.offs !== server.offs || !choice || choice.mode === "off" || choice.digest !== tool.digest) return undefined;
-    return { mode: choice.mode, readOnly: choice.readOnly };
+    return choice;
   }
 
   /**
@@ -242,40 +278,52 @@ Say what was done and what was not, only as it stands here. "failed" means that 
    * sent, so it is asked again after everything that takes time. Never twice. An McpError means that it was not made.
    */
   private async make(offered: Offered, input: Record<string, unknown>, approved: boolean, signal?: AbortSignal): Promise<boolean> {
-    const { server, tool } = offered;
+    const { server, tool } = offered, stop = new AbortController(), during = signal ? AbortSignal.any([signal, stop.signal]) : stop.signal;
+    const gone = () => told(McpError, "The tool {tool} was switched off or has changed meanwhile, so it was not used.", { tool: tool.name });
     const allowed = () => {
       this.question.said?.check(this.shown);
       if (this.question.said?.excluded(input)) throw told(McpError, "What the tool {tool} should get has words that you have excluded, so it was not used.", { tool: tool.name });
       const now = this.now(offered);
-      if (!now) throw told(McpError, "The tool {tool} was switched off or has changed meanwhile, so it was not used.", { tool: tool.name });
-      return approved || (now.mode === "free" && now.readOnly && [...this.heard].every((id) => id === server.id));
+      if (!now) throw gone();
+      return approved || (now.mode === "free" && (acts({ ...now, ...(tool.outside && { outside: tool.outside }) }) ? !this.question.said && !!now.warned && !this.heard.size : [...this.heard].every((id) => id === server.id)));
     };
     if (!allowed()) return false;
-    let session = this.sessions.get(server.id);
-    if (!session) {
-      session = await this.servers.open(server.id, signal);
-      this.sessions.set(server.id, session);
-    }
-    // The server can say something else about it than when the user allowed it.
-    if (session.tools.find(({ name }) => name === tool.name)?.digest !== tool.digest) {
-      throw told(McpError, "The server says something else about the tool {tool} than when you allowed it, so it was not used. Look at it again under Connections.", { tool: tool.name });
-    }
-    signal?.throwIfAborted();
-    if (!allowed()) return false;
-    // Nothing from here to the call may wait.
-    this.authorize(`${server.name}: ${tool.name}`);
-    const log = new SentLog(this.db), entry = log.begin({ usedFor: "tool", name: `${server.name}: ${tool.name}`, place: placeOfServer(server), parts: [{ kind: "input" }], text: { input } });
-    this.heard.add(server.id);
-    const late = AbortSignal.timeout(CALL_MS), step = { server: server.name, tool: tool.name, input };
+    this.running = { offered, stop };
     try {
-      const { text, failed } = await session.call(tool.name, input, signal ? AbortSignal.any([signal, late]) : late);
-      this.steps.push({ ...step, outcome: failed ? "failed" : "answered", text });
-      log.end(entry, failed ? "error" : "ok");
-    } catch (error) {
-      log.end(entry, signal?.aborted ? "stopped" : "error");
+      let session = this.sessions.get(server.id);
+      if (!session) {
+        session = await this.servers.open(server.id, during).catch((error: unknown) => { throw stop.signal.aborted && !signal?.aborted ? gone() : error; });
+        this.sessions.set(server.id, session);
+      }
+      // The server can say something else about it than when the user allowed it.
+      const live = session.tools.find(({ name }) => name === tool.name);
+      if (live?.digest !== tool.digest) {
+        throw told(McpError, "The server says something else about the tool {tool} than when you allowed it, so it was not used. Look at it again under Connections.", { tool: tool.name });
+      }
+      // A workspace from before Solum kept this. Then the user has not been warned either.
+      if (live.outside) tool.outside = live.outside;
       signal?.throwIfAborted();
-      this.steps.push({ ...step, outcome: "failed", text: late.aborted ? "No answer in time." : (error as Error).message });
+      if (!allowed()) return false;
+      // Nothing from here to the call may wait.
+      this.authorize(`${server.name}: ${tool.name}`);
+      const log = new SentLog(this.db), entry = log.begin({ usedFor: "tool", name: `${server.name}: ${tool.name}`, place: placeOfServer(server), parts: [{ kind: "input" }], text: { input } });
+      this.note("use", offered);
+      this.heard.add(server.id);
+      const late = AbortSignal.timeout(CALL_MS), step = { server: server.name, tool: tool.name, input };
+      try {
+        const { text, failed } = await session.call(tool.name, input, AbortSignal.any([during, late]));
+        this.steps.push({ ...step, outcome: failed ? "failed" : "answered", text });
+        log.end(entry, failed ? "error" : "ok");
+      } catch (error) {
+        log.end(entry, during.aborted ? "stopped" : "error");
+        signal?.throwIfAborted();
+        this.steps.push(stop.signal.aborted ? { ...step, outcome: "failed", text: "", takenBack: true } : { ...step, outcome: "failed", text: late.aborted ? "No answer in time." : (error as Error).message });
+      }
+      return true;
+    } finally {
+      this.running = undefined;
+      // A program would go on with the call, also when another one of its tools is still allowed.
+      if (stop.signal.aborted) { this.sessions.get(server.id)?.close(); this.sessions.delete(server.id); }
     }
-    return true;
   }
 }

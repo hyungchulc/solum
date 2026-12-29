@@ -241,6 +241,11 @@ export class SchedulerEngine {
     });
   }
 
+  /** Also while it runs, when `toggleJob` has to wait: a run writes nothing back that could switch it on again. */
+  switchOff(id: string): void {
+    this.db.sqlite.prepare("UPDATE scheduler_jobs SET enabled = 0 WHERE id = ?").run(id);
+  }
+
   /** A cron schedule or `ON_MEMORY_CHANGE`. The job waits for its next time, or for the next change. */
   async setSchedule(id: string, schedule: string) {
     checkSchedule(schedule);
@@ -386,9 +391,9 @@ export class SchedulerEngine {
     return removed ? { summary: `Removed ${removed} records from the trash.`, metrics: { trashRemoved: removed } } : null;
   }
 
-  private async backup(): Promise<Result> {
+  private async backup(jobId: string): Promise<Result> {
     const { backupDir, backupsKept } = getSettings(this.db).advanced;
-    const { name, bytes, counts } = await createBackup(this.db, backupDir, { scheduled: true });
+    const { name, bytes, counts } = await createBackup(this.db, backupDir, { scheduled: true, wanted: () => !!this.find(jobId)?.enabled });
     const { removed, damaged } = await removeOldBackups(this.db, backupDir, backupsKept);
     return {
       summary: [
@@ -413,7 +418,7 @@ export class SchedulerEngine {
       const removed = cleanups.length
         ? { summary: cleanups.map(({ summary }) => summary).join("\n"), metrics: Object.assign({}, ...cleanups.map(({ metrics }) => metrics)) as Result["metrics"] }
         : null;
-      result = await (job.type === "backup" ? this.backup() : execute(job, hub)).catch((error: Error) => {
+      result = await (job.type === "backup" ? this.backup(job.id) : execute(job, hub)).catch((error: Error) => {
         if (removed) error.message += `\n${removed.summary}`;
         throw error;
       });

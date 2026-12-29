@@ -1,5 +1,5 @@
 import {
-  assertExecutionAllowed, budgetStatus, checkReaderPath, getSettings, isAgentWritable, RecordSearch, SETTINGS_SECTIONS, settingPaths, summaryOf, transcriptOf, updateSettings, UsageLog, validateSettingsPatch,
+  assertExecutionAllowed, budgetStatus, checkReaderPath, getSettings, isAgentWritable, PermissionLog, RecordSearch, SETTINGS_SECTIONS, settingPaths, summaryOf, transcriptOf, updateSettings, UsageLog, validateSettingsPatch,
   type ProtectedActionType,
 } from "@solum/core";
 import type { SolumContext } from "./app.js";
@@ -341,6 +341,12 @@ function modernResult(method: string, result: unknown) {
   };
 }
 
+/** What an agent used or was refused, by the name of the tool. Never what it asked or got. */
+function note({ db }: SolumContext, event: "use" | "deny", method: string, tool: unknown, transport: McpTransport) {
+  const known = typeof tool === "string" && Object.hasOwn(TOOLS, tool) ? tool : undefined;
+  new PermissionLog(db).add({ event, subject: known && TOOLS[known]!.writes && known !== "memory_propose_write" ? "agents-write" : "agents", name: known ?? method, by: `mcp_${transport}` });
+}
+
 async function callTool(params: Input, ctx: SolumContext, transport: McpTransport) {
   const name = params.name;
   if (typeof name !== "string" || !Object.hasOwn(TOOLS, name)) {
@@ -352,6 +358,7 @@ async function callTool(params: Input, ctx: SolumContext, transport: McpTranspor
     // The settings pass can wait on connected folders; the user may have switched agents off meanwhile.
     assertSwitchedOn(ctx, transport);
     const output = await TOOLS[name]!.run(args, ctx, `mcp_${transport}`);
+    note(ctx, "use", "tools/call", name, transport);
     assertSwitchedOn(ctx, transport);
     return { content: [{ type: "text", text: JSON.stringify(output, null, 2) }], structuredContent: output, isError: false };
   } catch (error) {
@@ -501,6 +508,17 @@ function getPrompt(params: Input) {
 }
 
 async function dispatch(method: string, params: Input, ctx: SolumContext, transport: McpTransport) {
+  try {
+    const answer = await answerTo(method, params, ctx, transport);
+    if (method === "resources/list" || method === "resources/read") note(ctx, "use", method, undefined, transport);
+    return answer;
+  } catch (error) {
+    if (error instanceof RpcError && error.code === EXECUTION_DENIED && /^(tools\/call|resources\/(list|read))$/.test(method)) note(ctx, "deny", method, params.name, transport);
+    throw error;
+  }
+}
+
+async function answerTo(method: string, params: Input, ctx: SolumContext, transport: McpTransport) {
   assertSwitchedOn(ctx, transport);
   switch (method) {
     case "server/discover":

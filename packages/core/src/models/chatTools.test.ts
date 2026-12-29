@@ -242,3 +242,19 @@ it("in a meeting keeps back what a tool said and what a model wants to send when
   expect(calls).toEqual([]); expect(asked().at(-1)).not.toContain("secret");
   expect(wants.steps).toEqual([{ server: "Mail", tool: "find", input: { q: "secret" }, outcome: "unused", text: expect.stringContaining("has words that you have excluded"), withheld: true }]);
 });
+
+it("lets a tool that acts go by itself only when it was allowed after the warning, before any answer of a tool, and never for what was said in a room", async () => {
+  const send = { ...tool("send", "free", false), warned: true as const }, web = { ...tool("web", "free"), outside: true as const, warned: true as const };
+  list[0]!.tools = [send, tool("find", "free"), web];
+  plans(use("s1.send", { to: "Kim" }), use("s1.send", { to: "Bo" }));
+  const first = run(), second = await first.next();
+  expect([calls, second!.input]).toEqual([['mail.send {"to":"Kim"}'], { to: "Bo" }]); first.close();
+  // What a server has said may be what asks for it.
+  calls.length = 0; plans(use("s1.find"), use("s1.send", { to: "Kim" }));
+  expect([(await run().next())!.tool, calls]).toEqual(["send", ["mail.find {}"]]);
+  delete (send as { warned?: true }).warned; calls.length = 0; plans(use("s1.send", { to: "Kim" }));
+  expect([(await run().next())!.tool, calls]).toEqual(["send", []]);
+  plans(use("s1.web"));
+  const said = { lines: "[]", check: () => {}, excluded: () => false }, meeting = new ToolRun(db, servers, { said, modelId: "claude" }, authorize);
+  expect([await meeting.next(), calls]).toMatchObject([{ tool: "web", outside: true }, []]);
+});

@@ -46,6 +46,8 @@ export interface McpTool {
   inputSchema: JsonObject;
   /** The server says so. Nobody has checked it. */
   readOnly: boolean;
+  /** The server says itself that it deals with the world outside, or can destroy something. Also a tool that reads can. */
+  outside?: true;
   /** Changes with everything that the server says about the tool. */
   digest: string;
 }
@@ -543,9 +545,10 @@ function toTool(item: unknown): McpTool {
   if (tool.description !== undefined && typeof tool.description !== "string") throw told(Error, INVALID_TOOLS);
   const description = tool.description?.trim().slice(0, MAX_TOOL_DESCRIPTION);
   const digest = createHash("sha256").update(JSON.stringify([tool.name, tool.description, tool.inputSchema, tool.outputSchema, tool.annotations])).digest("hex");
+  const hints = asObject(tool.annotations);
   return {
     name: tool.name, ...(description && { description }), inputSchema: asObject(tool.inputSchema) ?? { type: "object" },
-    readOnly: asObject(tool.annotations)?.readOnlyHint === true, digest,
+    readOnly: hints?.readOnlyHint === true, ...((hints?.openWorldHint === true || hints?.destructiveHint === true) && { outside: true as const }), digest,
   };
 }
 

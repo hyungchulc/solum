@@ -26,6 +26,8 @@ import type { HarnessVersion } from '../../../packages/core/src/models/harness'
 import type { MemoryPageOutline } from '../../../packages/core/src/memory/links'
 import type { MemoryBacklink, ResolvedMemoryLink } from '../../../packages/core/src/memory/pages'
 import type { McpGrants, McpServerInfo, McpToolMode, NewMcpServer } from '../../../packages/core/src/adapters/mcpServers'
+import type { Permission, PermissionList, TakenBack } from '../../../packages/core/src/security/permissions'
+import type { PermissionLogEntry } from '../../../packages/core/src/security/permissionLog'
 import type { SentEntry, SentFilter } from '../../../packages/core/src/models/sentLog'
 import type { ForestAgent, ForestAgentInfo, ForestAnswers, ForestPreview } from '../../../packages/core/src/memory/forestAgent'
 import type { ToolCall, ToolStep } from '../../../packages/core/src/models/chatTools'
@@ -49,6 +51,7 @@ import type { SolumText } from '../../../packages/core/src/texts'
 export type * from '../../../packages/core/src/types'
 export type { Conversation, ConversationTurn, McpServerInfo, NewMcpServer, SentEntry, SentFilter, ToolCall, ToolStep }
 export type { ForestAnswers, ForestPreview }
+export type { Permission, PermissionList, PermissionLogEntry }
 export type ForestReport = Awaited<ReturnType<ForestAgent['doctor']>>
 /** `version` is null while the forest program is not installed. */
 export interface ForestStatus {version:string|null; agent?:ForestAgentInfo; waiting?:number; problem?:{error:string; text?:SolumText}}
@@ -261,8 +264,13 @@ export const api = {
   /** Without a conversation, solumd starts one. Otherwise its earlier messages go along. */
   chat: (message:string,modelId:string|undefined,attachmentIds:string[],onDevice=false,conversationId?:string,/** The models that may search the web for it, and use the tools of the user. */ web?:string,tools?:string,/** The tools that were on when the user said so. */ toolsGrant?:string) =>
     post<Reply|Waiting>('chat',{message,modelId,attachmentIds,onDevice,conversationId,web,tools,toolsGrant}),
-  decideCall: (call:string,approved:boolean) => post<Reply|Waiting>('chat/calls/'+id(call),{approved}),
-  decideTurnCall: (call:string,approved:boolean,signal?:AbortSignal) => request<TurnReply|Waiting>('chat/calls/'+id(call),'POST',{approved},signal),
+  /** With `always`, the tool of this call needs no question from now on. `warned` says that the user has read what that means for one that acts. */
+  decideCall: (call:string,approved:boolean,always?:{warned:boolean}) => post<Reply|Waiting>('chat/calls/'+id(call),{approved,...(always&&{always:true,...always})}),
+  decideTurnCall: (call:string,approved:boolean,signal?:AbortSignal,always?:{warned:boolean}) => request<TurnReply|Waiting>('chat/calls/'+id(call),'POST',{approved,...(always&&{always:true,...always})},signal),
+  permissions: () => request<PermissionList>('permissions'),
+  permissionLog: (before?:number) => request<{entries:PermissionLogEntry[]; next?:number}>('permissions/log'+(before===undefined?'':'?before='+before)),
+  /** Exactly these. One that could not be taken back is in `failed`, and does not keep the others from it. */
+  takeBack: (ids:string[]) => post<TakenBack>('permissions/revoke',{ids}),
   dropCall: (call:string) => request<{dropped:boolean}>('chat/calls/'+id(call),'DELETE'),
   mcpServers: () => request<{servers:McpServerInfo[]; grants:McpGrants}>('mcp/servers'),
   addMcpServer: (server:NewMcpServer) => request<{server:McpServerInfo}>('mcp/servers','POST',server,undefined,ASKED),

@@ -122,6 +122,18 @@ describe("jobs", () => {
     rmSync(folder, { recursive: true, force: true });
   });
 
+  it("can be switched off while the backup runs, which throws away what was copied", async () => {
+    const folder = mkdtempSync(join(tmpdir(), "solum-backups-"));
+    updateSettings(db, { advanced: { backupDir: folder } });
+    await engine.toggleJob("backup", true);
+    const running = engine.runJobNow("backup", hub);
+    await expect(engine.toggleJob("backup", false)).rejects.toThrow("already running");
+    engine.switchOff("backup");
+    expect(await running).toMatchObject({ status: "error", summary: "The job was switched off while this backup was made, so it was thrown away." });
+    expect([readdirSync(folder), (await engine.getJob("backup"))!.enabled]).toEqual([[], false]);
+    rmSync(folder, { recursive: true, force: true });
+  });
+
   it("detects enabled jobs that share a schedule", async () => {
     expect(await engine.detectOverlaps()).toEqual([]);
     await engine.registerJob(job({ schedule: "0 8 * * *" }));

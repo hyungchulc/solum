@@ -10,7 +10,7 @@ import {
   checkSignIn, Conversations,
   agentEndpoint, BRIDGE_PORT, bridgeCommand, detectAvailableModels, embedOnDevice, evaluateExecutionGate, generateGrokBotMcpConfig, getDefaultAgentServices,
   getDefaultChannelAdapters, getSettings, Harness, inEnglish, isDashboardRequest, isDay, isPluginKind, LANGUAGES, LOCAL_MODEL, mediaType, MemoryHub, migrateRepriseExport, MODEL_TASKS,
-  ModelError, REPORT_PARTS, moveOldSettings, Notices, OneDb, readManifest, reasonOf, Recordings, RecordSearch, RecordTrash, RepriseCaptureController, resetSettings,
+  ModelError, PermissionLog, REPORT_PARTS, moveOldSettings, Notices, OneDb, readManifest, reasonOf, Recordings, RecordSearch, RecordTrash, RepriseCaptureController, resetSettings,
   resolveModels, SavedViews,
   summarizeMeeting, transcriptOf, SchedulerEngine, setPartOf, SETTINGS_SECTIONS, settingsToExclusionRules, pageHash, StaleBackupError, StaleImportError, StalePageError, StaleRecordError, answerTurn, saidForTools, SENT_USES, SentLog, translateCaptions, TRUSTED_PROVENANCE_TAGS, UNTRUSTED_PROVENANCE_TAGS, workspaceKey,
   textOf, updateSettings, UsageLog, validateSettingsPatch, VectorIndex, withText, type AnswerMessage, type AttachmentMeta, type ChatRequest, type EarlierMessage, type ExclusionRules, type Language, type SentFilter,
@@ -24,6 +24,7 @@ import { problemReport } from "./problemReport.js";
 import { HttpError, refuse } from "./refuse.js";
 import { RepriseImport, type Migrate } from "./repriseImport.js";
 import { bringChats, bringNotes, previewChatImport, previewNotes, takeNotes } from "./noteTransfer.js";
+import { listPermissions, notePermissions, takeBack } from "./permissions.js";
 import { listPages, readPage, requireInstance, savePage } from "./memoryPages.js";
 import { timelineLines, timelineWindow } from "./timeline.js";
 import {
@@ -141,7 +142,7 @@ export async function createSolumContext(
       workspaceDir, workspaceKey: workspaceKey(db), db, memoryHub, vectors, scheduler, repriseCapture, repriseImport: new RepriseImport(db), channels, toolRuns: new Map(), forest, port, mcpEndpointUrl: endpointUrl(port), followSettings,
     };
     // What came in last may have been left when solumd stopped.
-    if (options.finishRestore) { forest.start(); bringToForest(ctx); }
+    if (options.finishRestore) { forest.start(); notePermissions(ctx, "solum"); bringToForest(ctx); }
     return ctx;
   } catch (error) {
     db.close();
@@ -152,12 +153,17 @@ export async function createSolumContext(
 const exclusionRules = (db: OneDb) => settingsToExclusionRules(getSettings(db));
 
 function settingsFollower(db: OneDb, hub: MemoryHub, capture: RepriseCaptureController, forest: ForestAgent): () => Promise<void> {
-  const failedPlugins = new Map<MemorySystemKind, number>();
+  const failedPlugins = new Map<MemorySystemKind, number>(), connected = new Set<MemorySystemKind>();
   const follow = async () => {
     const stored = db.getSetting<Partial<Record<MemorySystemKind, string>>>(MEMORY_DIRS_KEY) ?? {};
     for (const kind of FOLDER_KINDS) {
       const dir = stored[kind];
-      if (!dir) continue;
+      if (!dir) {
+        // Taken back, perhaps by another process on the workspace.
+        if (connected.delete(kind) && (hub.unavailableDir(kind) ?? hub.getAdapter(kind).rootDir) !== path.join(db.workspaceDir, kind)) await hub.leaveFolder(kind);
+        continue;
+      }
+      connected.add(kind);
       const away = hub.unavailableDir(kind);
       // Checked on every call, because a drive can go away and come back at any time.
       try {
@@ -776,7 +782,13 @@ function letGo({ toolRuns }: SolumContext, id: string): WaitingChat | undefined 
 async function decideCall({ ctx, params, body, signal }: RouteCall) {
   const approved = optBoolean(body, "approved");
   if (approved === undefined) throw new InputError("approved must be true or false.");
-  const id = params[0]!, chat = letGo(ctx, id);
+  const id = params[0]!;
+  // First, so that a refused one leaves the question open. It is bound to the tool as it was shown.
+  if (approved && optBoolean(body, "always")) {
+    ctx.toolRuns.get(id)?.run.allowAlways(id, optBoolean(body, "warned") ?? false);
+    notePermissions(ctx, "user");
+  }
+  const chat = letGo(ctx, id);
   if (!chat) throw refuse(409, "This question is no longer open, so nothing was done. Ask again.");
   return goOn(ctx, chat, { id, approved }, signal);
 }
@@ -1299,6 +1311,9 @@ const ROUTES: Route[] = [
   route("POST", "/api/mcp/servers/:id/refresh", startsPrograms(async ({ ctx, params, signal }) => ({ server: found(await new McpServers(ctx.db).refresh(params[0]!, signal), "MCP server") }))),
   route("PATCH", "/api/mcp/servers/:id", changeMcpServer),
   route("DELETE", "/api/mcp/servers/:id", removeMcpServer),
+  route("GET", "/api/permissions", ({ ctx }) => listPermissions(ctx)),
+  route("GET", "/api/permissions/log", ({ ctx, query }) => new PermissionLog(ctx.db).list({ before: query.before === undefined ? undefined : rowId(optString(query, "before"), "before"), limit: Math.min(optCount(query, "limit") || 50, 200) })),
+  route("POST", "/api/permissions/revoke", ({ ctx, body }) => takeBack(ctx, body)),
   route("GET", "/health", ({ ctx }) => ({ ok: true, workspaceDir: ctx.workspaceDir, version: VERSION })),
   route("GET", "/api/bootstrap", bootstrap),
   route("GET", "/api/records", ({ ctx, query }) => ({
@@ -1485,6 +1500,9 @@ function isLocalHost(host: string | undefined): boolean {
   return host !== undefined && URL.canParse(url) && LOCAL_HOSTS.has(new URL(url).hostname);
 }
 
+/** Where the user allows something or takes it back. */
+const ALLOWS = /^\/api\/(settings|mcp|channels|memory|forest|scheduler|reprise)(\/|$)/;
+
 async function readBody(req: http.IncomingMessage): Promise<string> {
   const chunks: Buffer[] = [];
   let size = 0;
@@ -1627,7 +1645,14 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, ctx: 
   const gone = new AbortController();
   res.on("close", () => gone.abort());
   await ctx.followSettings();
-  await send(res, 200, await match.handler({ ctx, params, query, body, signal: gone.signal, asked: req.headers["x-solum-request"] === "1" }));
+  let answer: unknown;
+  try {
+    answer = await match.handler({ ctx, params, query, body, signal: gone.signal, asked: req.headers["x-solum-request"] === "1" });
+  } finally {
+    // A look at a server can end what was allowed before, and that is not the user's doing.
+    if (req.method !== "GET" && ALLOWS.test(url.pathname)) notePermissions(ctx, url.pathname.endsWith("/refresh") ? "solum" : "user");
+  }
+  await send(res, 200, answer);
 }
 
 export function createSolumServer(ctx: SolumContext, server = http.createServer()): http.Server {

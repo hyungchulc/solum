@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { OneDb } from "../db/oneDb.js";
-import { McpServers, splitCommand } from "./mcpServers.js";
+import { McpServers, watchMcpServers, splitCommand } from "./mcpServers.js";
 
 let dir: string, db: OneDb, servers: McpServers, script: string;
 beforeEach(() => {
@@ -101,6 +101,24 @@ describe("programs", () => {
     servers.setEnabled(id, false); servers.setEnabled(id, true);
     expect(servers.allow(id, first!, "off")!.offs).toBe(2);
     expect(servers.allow(id, first!, "free")!.offs).toBe(2);
+  });
+
+  it("lets a tool act without a question only after a warning, and takes back whatever it is by now", async () => {
+    tools(look, change, { name: "web", inputSchema: { type: "object" }, annotations: { readOnlyHint: true, openWorldHint: true } });
+    const { id, tools: [first, second, web] } = await servers.add({ name: "Notes", command: program() }), told: string[] = [];
+    const unwatch = watchMcpServers(db, () => told.push(servers.get(id)!.tools.map(({ mode }) => mode).join()));
+    expect(() => servers.allow(id, web!, "free")).toThrow("changes nothing");
+    expect(servers.allow(id, second!, "free", true)!.tools[1]).toMatchObject({ mode: "free", warned: true });
+    await servers.refresh(id);
+    expect(servers.get(id)!.tools[1]).toMatchObject({ mode: "free", warned: true });
+    // The next yes to it needs the warning again.
+    expect(servers.allow(id, second!, "ask")!.tools[1]).not.toHaveProperty("warned");
+    servers.allow(id, first!, "free"); servers.allow(id, web!, "ask");
+    servers.takeBack(id, "look"); expect(servers.get(id)).toMatchObject({ enabled: true, offs: 1 });
+    servers.takeBack(id); expect(servers.get(id)).toMatchObject({ enabled: false, offs: 2, tools: [{ mode: "off" }, { mode: "off" }, { mode: "off" }] });
+    servers.takeBack("missing");
+    expect(told).toEqual(["off,free,off", "off,free,off", "off,ask,off", "free,ask,off", "free,ask,ask", "off,ask,ask", "off,off,off", "off,off,off"]);
+    unwatch(); servers.setEnabled(id, true); expect(told).toHaveLength(8);
   });
 
   it("keeps the tools and what was allowed when a look fails, and still allows nothing by looking", async () => {

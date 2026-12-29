@@ -296,6 +296,7 @@ export const ERROR_TEXTS = [
   "A secret goes only to an address with https, or to this computer.",
   "Stale tool: the server says something else about it now. Look at it again.",
   "Only a tool that says it changes nothing can be used without a question.",
+  "The job was switched off while this backup was made, so it was thrown away.",
   "This server was removed meanwhile.",
   "The saved secret is gone. Remove this server and add it again.",
   "The program was stopped.",
