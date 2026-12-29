@@ -66,6 +66,31 @@ describe("MemoryForestAdapter", () => {
     expect((await wiki.read("index.md")).content).toContain("[topics/setup](topics/setup.md)");
   });
 
+  it("keeps the texts of earlier saves apart, so that saving a page often stays quick", async () => {
+    const state = () => readFileSync(file(".solum-meta/state.json"), "utf8");
+    const day = "05-daily/2030-01-01.md", save = (i: number) => propose(forest, day, "daily", `# Day\n\n- 2030-01-01 line ${i} ${"x".repeat(10_000)}\n`, { mode: "replace" });
+    for (let i = 0; i < 20; i++) await save(i);
+    const waiting = await propose(forest, "02-ltm/a.md", "ltm", "# Waits\n"), refused = await propose(forest, "02-ltm/b.md", "ltm", "# Not this\n");
+    await forest.rejectWrite(refused.id, "user_direct");
+    expect(state().length).toBeLessThan(20_000);
+    expect((await forest.listProposals()).find(({ id }) => id === waiting.id)!.content).toBe("# Waits\n");
+    // What an earlier version of Solum has kept is read as it is, and moved with the next save.
+    const old = JSON.parse(state()) as { proposals: { id: string; content: string; authorModel: string }[] };
+    old.proposals[19]!.content = readFileSync(file(day), "utf8");
+    old.proposals[19]!.authorModel = "earlier";
+    rmSync(file(".solum-meta/texts"), { recursive: true });
+    writeFileSync(file(".solum-meta/state.json"), JSON.stringify(old));
+    const by = async () => (await forest.timeline({ author: "earlier" })).map(({ excerpt }) => excerpt.slice(0, 20));
+    const before = await by();
+    expect(before.at(-1)).toMatch(/line 19/);
+    await propose(forest, "04-stm/x.md", "stm", "x");
+    expect(state().length).toBeLessThan(20_000);
+    expect(await by()).toEqual(before);
+    // Undo goes by the revisions.
+    await forest.rollback((await forest.listProposals())[19]!.revisionId!, "owner", "user_direct");
+    expect(readFileSync(file(day), "utf8")).toContain("line 18");
+  });
+
   it("requires initialization", async () => {
     await expect(new MemoryForestAdapter(join(dir, "new")).status()).rejects.toThrow("not initialized");
   });

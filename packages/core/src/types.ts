@@ -191,6 +191,7 @@ export interface MemoryProposal {
   system: MemorySystemKind;
   path: string;
   layer: MemoryLayer;
+  /** Empty in listProposals once it is committed or rejected. */
   content: string;
   mode: "append" | "replace";
   baseRevision: string;
