@@ -3,6 +3,7 @@ import { ENCRYPTION_KEY } from "../backup/encryption.js";
 import { SECURE_SKIPS_KEY } from "../reprise/nativeCaptureWriter.js";
 import { GENERATION_KEY } from "../db/workspaceKey.js";
 import { FOREST_AGENT_KEY } from "../memory/forestAgent.js";
+import { MODEL_DOWNLOADS_KEY } from "../models/modelName.js";
 import { SYNC_KEY } from "../sync/folderSync.js";
 import { scrubSecrets } from "../security/scrubSecrets.js";
 
@@ -159,6 +160,8 @@ export const LEFT_SETTINGS: ReadonlySet<string> = new Set([
   ENCRYPTION_KEY, GENERATION_KEY, "workspace.id", "search.indexVersion", SECURE_SKIPS_KEY,
   // Which CLIs extensions are written to, and the open doors for agents and for devices: state of Solum's own files and server, not a setting.
   "extensions.choices", "agentInbox.door", "devices.door",
+  // Models that Ollama is getting for Solum right now, or was when it was stopped.
+  MODEL_DOWNLOADS_KEY,
   // Where the sync folder is, and how far this device is with it.
   SYNC_KEY,
   // What the last startup database recovery did, shown once as a notice: Solum's own work, not a setting of the user.
