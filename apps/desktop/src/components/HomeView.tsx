@@ -10,6 +10,7 @@ import { insteadText } from '../limits'
 import { Disclosure, Mark, errorMessage, type ViewProps } from './ui'
 import { useUploads } from './uploads'
 import { EffortPicker, ModelPicker } from './ModelPicker'
+import { useLearnChoice } from './LearnConsent'
 import { effortsFor, MODE_NAMES } from '../modelChoice'
 import { DashboardPicker } from './Dashboard'
 import { emptyLiveActivity, LiveActivity } from './LiveActivity'
@@ -43,6 +44,8 @@ export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,i
 }) {
   const api = useApi()
   const { t, locale } = useI18n()
+  // Picking a model whose terms say that what is sent to it may learn asks first.
+  const learn = useLearnChoice(data, refresh)
   const [messages,setMessages]=useState<Message[]>([])
   const [conversation,setConversation]=useState<Conversation>()
   /** What was written in this chat and is not sent yet. */
@@ -301,7 +304,7 @@ export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,i
               void uploads.add(Array.from(e.target.files??[]));e.target.value=''
             }}/>
             <button type="button" className="btn !px-2" disabled={busy||!!uploads.pending} title={t('Attach files or drop a folder')} aria-label={t('Attach files')} onClick={()=>fileInput.current?.click()}><Paperclip/></button>
-            <ModelPicker models={onDevice?data.models.filter(item=>isLocal(item.id)):data.models} label={t('Chat model')} picked={model!==requestedModel?model:picked} defaultModel={onDevice&&!isLocal(defaultModel)?'auto':defaultModel} disabled={busy||!!opening} onChange={selectModel}/>
+            <ModelPicker models={onDevice?data.models.filter(item=>isLocal(item.id)):data.models} label={t('Chat model')} picked={model!==requestedModel?model:picked} defaultModel={onDevice&&!isLocal(defaultModel)?'auto':defaultModel} disabled={busy||!!opening} onChange={selectModel} learn={learn}/>
             <EffortPicker models={data.models} modelId={model} picked={effort} disabled={busy||!!opening} onChange={setEffort}/>
             <button className="send" disabled={locked||!draft.trim()} aria-label={t('Send message')}><ArrowUp/></button>
           </div>

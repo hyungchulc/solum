@@ -404,6 +404,8 @@ export const api = {
   /** Without a conversation, solumd starts one. Otherwise its earlier messages go along. */
   chat: (message:string,modelId:string|undefined,attachmentIds:string[],onDevice=false,conversationId?:string,/** The models that may search the web for it, and use the tools of the user. */ web?:string,tools?:string,/** The tools that were on when the user said so. */ toolsGrant?:string,effort?:Effort) =>
     post<Reply|Waiting|Queued>('chat',{message,modelId,attachmentIds,onDevice,conversationId,web,tools,toolsGrant,effort}),
+  /** A "Use once" for a model whose terms say that what is sent to it may learn: the next request to it may go out without a stored yes. Kept in memory of solumd only. */
+  allowLearnOnce: (modelId:string) => post<{allowed:boolean}>('models/learn-once',{modelId}),
   /** With `always`, the tool of this call needs no question from now on. `warned` says that the user has read what that means for one that acts. */
   decideCall: (call:string,approved:boolean,always?:{warned:boolean}) => post<Reply|Waiting>('chat/calls/'+id(call),{approved,...(always&&{always:true,...always})}),
   decideTurnCall: (call:string,approved:boolean,signal?:AbortSignal,always?:{warned:boolean}) => request<TurnReply|Waiting>('chat/calls/'+id(call),'POST',{approved,...(always&&{always:true,...always})},signal),

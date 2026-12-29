@@ -10,6 +10,7 @@ import { pressed } from '../shortcuts'
 import { speech } from '../speech'
 import { useApi } from '../workspace'
 import { ModelPicker, OnDeviceSwitch } from './ModelPicker'
+import { useLearnChoice } from './LearnConsent'
 import { AnswerButton, TurnAnswers, useTurnHelp } from './TurnHelp'
 import { errorMessage } from './ui'
 
@@ -33,6 +34,7 @@ export function Captions({ data, defaultModel, asked, save, savePause, close, op
 }) {
   const { t, locale } = useI18n()
   const api = useApi()
+  const learn = useLearnChoice(data)
   const heard = useSyncExternalStore(speech.watch, speech.get), playing = useSyncExternalStore(nowPlaying.watch, nowPlaying.get)
   const [look, setLook] = useState(data.settings.appearance), saving = useRef(0)
   const [options, setOptions] = useState(true)
@@ -140,7 +142,7 @@ export function Captions({ data, defaultModel, asked, save, savePause, close, op
           <button className="btn primary" disabled={local === undefined || !local && !elsewhere} onClick={() => { setElsewhere(false); speech.start(data.workspaceKey, spoken, local === true) }}><Mic/>{t('Listen')}</button>
         </fieldset> : <p className="muted">{t('This app cannot recognize speech here.')} {t('Captions also follow the recording of a meeting that has a transcript.')}</p>)}
       <fieldset><legend>{t('Model')}</legend>
-        <ModelPicker models={data.models} label={t('Model for translations and answers')} picked={picked} defaultModel={defaultModel} disabled={false} onChange={setPicked}/>
+        <ModelPicker models={data.models} label={t('Model for translations and answers')} picked={picked} defaultModel={defaultModel} disabled={false} onChange={setPicked} learn={learn}/>
         <OnDeviceSwitch checked={onDevice} disabled={false} onChange={setOnDevice}/>
         <p className="muted">{stays ? t('Only a model on this computer gets what is said.')
           : isChoosing(modelId) ? t('{mode} gives every caption while it translates, and what was said last for every answer, to the models that it picks. That can be many requests, and more than one model can get them.', { mode: t(MODE_NAMES[modelId]) })

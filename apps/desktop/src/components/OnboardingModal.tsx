@@ -11,6 +11,8 @@ import type { OnboardingConnections } from '../api'
 import { readDevicePermissions, type DevicePermission } from '../devicePermissions'
 import { ExclusionEditor } from './SecurityView'
 import { Disclosure, Mark, memoryNames, StatusPill, errorMessage, useAction, type ViewProps } from './ui'
+import { LearnConsentDialog, needsLearnConsent, type LearnAnswer } from './LearnConsent'
+import { OPENCODE_TERMS_VERSION } from '../../../../packages/core/src/models/openCodeTerms'
 
 const steps = ['Models and agents','Permissions','Workspace & Memory','Privacy'] as const satisfies readonly MessageKey[]
 
@@ -79,6 +81,9 @@ export function OnboardingModal({data,refresh,defaultModel,close,firstRun=false,
   const [step,setStep] = useState(0)
   const [kind,setKind] = useState(data.activeMemorySystem)
   const [model,setModel] = useState(defaultModel)
+  /** A pick of a model whose terms say that what is sent to it may learn, waiting for its answer. */
+  const [asking,setAsking] = useState<ViewProps['data']['models'][number]>()
+  const [askError,setAskError] = useState('')
   const [folder,setFolder] = useState('')
   const [found,setFound] = useState<OnboardingConnections>()
   const [detecting,setDetecting] = useState(false)
@@ -158,14 +163,29 @@ export function OnboardingModal({data,refresh,defaultModel,close,firstRun=false,
   const cards = modelCards(data.models, found)
   const ollama=cards.filter(card=>card.id.startsWith('ollama/'))
   const shown=ollama.length>1?cards.filter(card=>!card.id.startsWith('ollama/')):cards
+  /** Picking a model whose terms say that what is sent to it may learn asks first, unless a yes to the current terms is on record. */
+  const pickModel=(id:string)=>{
+    if(!needsLearnConsent(data.models,data.settings?.models?.learnsConsent,id)){setModel(id);return}
+    setAskError('');setAsking(data.models.find(item=>item.id===id)!)
+  }
+  const answerModel=async(how:LearnAnswer)=>{
+    const picking=asking!
+    if(how==='cancel'){setAsking(undefined);return}
+    try{
+      if(how==='once')await api.allowLearnOnce(picking.id)
+      else{await api.updateSettings({models:{learnsConsent:{[picking.id]:OPENCODE_TERMS_VERSION}}});await refresh()}
+      setAsking(undefined);setModel(picking.id)
+    }catch(failure){setAskError(errorMessage(failure))}
+  }
   const tile=(card:ModelCard)=><label key={card.id} className="setup-provider" data-selected={model===card.id} data-disabled={!card.available}>
-    <input className="sr-only" type="radio" name="model" checked={model===card.id} disabled={!card.available} onChange={()=>setModel(card.id)}/>
+    <input className="sr-only" type="radio" name="model" checked={model===card.id} disabled={!card.available} onChange={()=>pickModel(card.id)}/>
     <span className="setup-provider-mark" aria-hidden="true"><ProviderMark id={card.id}/></span>
     <span className="setup-provider-content"><strong>{card.name}</strong><StatusPill tone={card.tone}>{t(card.status)}</StatusPill>
       <span className="setup-provider-note muted" title={said(card.note,NOTE_TEXTS,locale)}>{said(card.note,NOTE_TEXTS,locale)}</span></span>
     {model===card.id&&<Check className="setup-provider-check" aria-hidden="true"/>}
   </label>
   return <SetupFrame firstRun={firstRun} close={close} busy={!!busy}>
+    {asking&&<LearnConsentDialog model={asking} error={askError||undefined} onChoose={how=>void answerModel(how)}/>}
     <header className="setup-header">
       <div className="setup-brand"><Mark width={30}/><div><h1>{t('Setup Wizard')}</h1><p className="muted">{t('A workspace that feels like yours.')}</p></div></div>
       {!firstRun&&<button className="icon" disabled={!!busy} aria-label={t('Close')} onClick={close}><X/></button>}

@@ -7,7 +7,7 @@ import { pipeline } from "node:stream/promises";
 import {
   Extensions, EXTENSION_TARGETS, OFFICIAL_PLACES, ServerSources, SourceError, type CliPlace,
   AddedEntries, GITHUB, SKILL_FOLDERS, Skills, SkillSources,
-  applyRestore, assertNoExchange, cancelRestore, clearBackupLeftovers, CONNECTED_DIRS_KEY, createBackup, encryptBackups, encryptionId, listBackups, PLUGIN_DIRS_KEY, clearStaging, prepareRestore, restoreStatus, stopEncryptingBackups, verifyBackup,
+  applyRestore, assertNoExchange, cancelRestore, clearBackupLeftovers, CONNECTED_DIRS_KEY, createBackup, encryptBackups, encryptionId, listBackups, PLUGIN_DIRS_KEY, clearStaging, prepareRestore, restoreStatus, stopEncryptingBackups, verifyBackup, allowLearnOnce,
   FOREST_CHOICES, superseded, endOpenAsks, AgentInbox, checkTunnels, INBOX_KINDS, publicAddress, deviceAddress, Devices, ForestAgent, ForestError, ForestPasses, calendarHost, Calendars, McpError, McpServers, MCP_TOOL_MODES, ToolRun, type AssistantReply, type ToolStep, answerChat, answerChatFromWeb, answerFromRecords, CAPTION_LIMITS, CONTEXT_LINES, assertExecutionAllowed, AUTO_MODEL, budgetStatus, defaultModelOf, EFFORTS, quotaOrder, type Effort, CaptureStorage, ChannelError, ChannelRuntime, checkMcpServer,
   ChatQueue, checkSignIn, refreshQuotaStatus, chosenNow, Conversations, detectOnboardingConnections, LiveBoard, homePolicy, requireHomePolicy, type HomePolicy,
   agentEndpoint, BRIDGE_PORT, bridgeCommand, detectAvailableModels, embedOnDevice, evaluateExecutionGate, generateGrokBotMcpConfig, getDefaultAgentServices,
@@ -2147,6 +2147,13 @@ const ROUTES: Route[] = [
   route("GET", "/api/dashboards", ({ ctx }) => listDashboards(ctx)),
   route("POST", "/api/dashboards", createDashboard),
   route("POST", "/api/chat", chat),
+  // A "Use once" for a model whose terms say that what is sent to it may learn from it. Kept in memory only, for the next request.
+  route("POST", "/api/models/learn-once", ({ ctx, body }) => {
+    const modelId = reqString(body, "modelId");
+    if (!modelId.trim() || modelId.length > 200) throw new InputError("modelId must name a model.");
+    allowLearnOnce(ctx.db, modelId);
+    return { allowed: true };
+  }),
   route("POST", "/api/chat/calls/:id", decideCall),
   route("DELETE", "/api/chat/calls/:id", dropCall),
   route("DELETE", "/api/chat/queue/:id", ({ ctx, params }) => {

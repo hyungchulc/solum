@@ -5,6 +5,7 @@ import { DEFAULT_SOLUM_SETTINGS, mergeSettings, STAGED_SETTINGS } from '../../..
 import type { SettingsSection, SolumSettings } from '../../../packages/core/src/types'
 import { api, apiOf, showWorkspace, type Bootstrap } from './api'
 import App from './App'
+import { ModelPicker } from './components/ModelPicker'
 import { SettingsModal, settingsTabFromUrl, settingsTabs } from './components/SettingsModal'
 import { createThemeController, initializeTheme } from './theme'
 import { initializeI18n } from './i18n'
@@ -35,6 +36,7 @@ beforeEach(() => {
   act(()=>{ initializeTheme().syncFromSettings(stored.appearance); initializeI18n().syncFromSettings(stored.general) })
   vi.spyOn(api,'bootstrap').mockImplementation(async()=>fixture())
   vi.spyOn(api,'updateSettings').mockImplementation(async patch=>{stored=mergeSettings(stored,patch);return {settings:structuredClone(stored)}})
+  vi.spyOn(api,'allowLearnOnce').mockImplementation(async()=>({allowed:true}))
   vi.spyOn(api,'resetSettings').mockImplementation(async section=>{
     stored=mergeSettings(stored,section ? {[section]:DEFAULT_SOLUM_SETTINGS[section]} : DEFAULT_SOLUM_SETTINGS)
     return {settings:structuredClone(stored)}
@@ -192,6 +194,34 @@ describe('Settings window integration',()=>{
     fireEvent.click(screen.getByRole('button',{name:'Move Claude up'}));await saved()
     expect(stored.models).toMatchObject({routingMode:'auto',defaultProvider:'codex',taskOverrides:{coding:'ollama/small'}})
     expect(stored.models.providerPriority[0]).toBe('claude')
+  })
+  it('lets Auto ask a new program only after you add it, says what it does with a message, and takes it off again',async()=>{
+    const learns='Free through OpenCode 2, without an account. It receives your message and matching notes. OpenCode says that they may be used to improve the model.'
+    const pickle={id:'opencode/big-pickle',name:'Big Pickle (OpenCode)',kind:'cli' as const,command:'opencode',model:'big-pickle',available:true,learns:true,note:learns}
+    const data=fixture();render(<SettingsModal data={{...data,models:[...data.models,pickle]}} initialTab="models" close={vi.fn()} onSettings={vi.fn()}/>)
+    expect(stored.models.providerPriority).toEqual(['codex','claude','ollama'])
+    // With the program, and before it can be added to Auto.
+    expect(screen.getAllByText(learns)).toHaveLength(1)
+    expect(screen.getAllByRole('button',{name:'Check sign-in'})).toHaveLength(1)
+    // And wherever else it can be chosen.
+    for (const name of ['Default provider','Chat']) expect(within(screen.getByRole('combobox',{name})).getByRole('option',{name:'Big Pickle (OpenCode) · May learn from what you send'})).toBeTruthy()
+    // Auto asks nothing new before the user adds it by name, and adding says what the model may learn.
+    expect((screen.getByRole('combobox',{name:'Add a model to Provider priority'}) as HTMLSelectElement).querySelector('option[value="opencode/big-pickle"]')!.textContent).toBe('Big Pickle (OpenCode) · May learn from what you send')
+    expect(stored.models.providerPriority).toEqual(['codex','claude','ollama'])
+    select('Add a model to Provider priority','opencode/big-pickle')
+    // A model whose terms say that what is sent to it may learn asks first, for that model alone.
+    const question=await screen.findByRole('dialog',{name:'Big Pickle (OpenCode) may learn from what you send'})
+    fireEvent.click(within(question).getByRole('button',{name:'Don’t ask again for this model'}))
+    await waitFor(()=>expect(stored.models.providerPriority).toEqual(['codex','claude','ollama','opencode/big-pickle']))
+    expect(stored.models.learnsConsent).toEqual({'opencode/big-pickle':'2026-12-29'})
+    expect(screen.getByText('4. Big Pickle (OpenCode) · May learn from what you send')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button',{name:/^Remove Big Pickle \(OpenCode\)/}));await saved()
+    expect(stored.models.providerPriority).toEqual(['codex','claude','ollama'])
+  })
+  it('says at every picker which model may learn from a message, also when it is the default',()=>{
+    const pickle={id:'opencode/big-pickle',name:'Big Pickle (OpenCode)',kind:'cli' as const,command:'opencode',available:true,learns:true,note:''}
+    render(<ModelPicker models={[pickle]} label="Model" picked="" defaultModel={pickle.id} disabled={false} onChange={vi.fn()}/>)
+    expect(screen.getAllByRole('option').map(option=>option.textContent)).toEqual(['Workspace default: Big Pickle (OpenCode) · May learn from what you send','Big Pickle (OpenCode) · May learn from what you send'])
   })
   it('sets a monthly limit of tokens for one model, and shows one of a model that is gone until it is taken away',async()=>{
     stored.models.tokenLimits={grok:500};modal('models')

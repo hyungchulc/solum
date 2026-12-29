@@ -353,6 +353,8 @@ export interface ModelProviderInfo {
   command?: string;
   model?: string;
   note: string;
+  /** By the words of its provider, what is sent to it may be used to improve it. */
+  learns?: boolean;
   /** How long it can be told to think. Missing for one that has no such choice. */
   efforts?: readonly Effort[];
   /** Whether Solum can tell the program which of its models to use. */
@@ -525,6 +527,11 @@ export interface SolumSettings {
     tokenCapDay: number; tokenCapMonth: number;
     /** A notice when a program reports that this much of one of its limits is used, once for each window. */
     limitWarnings: boolean; limitWarningPct: number;
+    /**
+     * A yes to a model whose terms say that it may learn from what is sent to it, by model id, for the exact version of those
+     * terms. Auto and Quota ask such a model only while its version stands here.
+     */
+    learnsConsent: Record<string, string>;
   };
   memory: {
     activeSystem: MemorySystemKind; autoIndexCaptures: boolean;

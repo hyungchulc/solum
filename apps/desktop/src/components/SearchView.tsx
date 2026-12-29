@@ -9,6 +9,7 @@ import { whyText } from '../i18n/said'
 import { BookmarkButton } from './BookmarkButton'
 import { RulesUsed } from './RulesUsed'
 import { ModelPicker, OnDeviceSwitch } from './ModelPicker'
+import { useLearnChoice } from './LearnConsent'
 import { RecordForm, types } from './RecordForm'
 import { dateOf, EmptyState, errorMessage, recordTypes, useAction, type ViewProps } from './ui'
 
@@ -20,6 +21,8 @@ const chosen = (filters:typeof none) => Object.fromEntries(Object.entries(filter
 export function SearchView({data,refresh,visible,defaultModel}:ViewProps & {visible:boolean; defaultModel:string}) {
   const api = useApi()
   const {t,locale} = useI18n()
+  // Picking a model whose terms say that what is sent to it may learn asks first.
+  const learn = useLearnChoice(data, refresh)
   const [query,setQuery] = useState('')
   const [filters,setFilters] = useState(none)
   const [picked,setPicked] = useState('')
@@ -124,7 +127,7 @@ export function SearchView({data,refresh,visible,defaultModel}:ViewProps & {visi
         <label>{t('To')}<input className="field" type="date" value={filters.until.slice(0,10)} onChange={e=>setFilters({...filters,until:e.target.value})}/></label>
       </fieldset>
       <div className="flex flex-wrap items-center gap-3">
-        <ModelPicker models={data.models} label={t('Model for answers')} picked={picked} defaultModel={defaultModel} disabled={!!busy} onChange={setPicked}/>
+        <ModelPicker models={data.models} label={t('Model for answers')} picked={picked} defaultModel={defaultModel} disabled={!!busy} onChange={setPicked} learn={learn}/>
         <OnDeviceSwitch checked={onDevice} disabled={!!busy} onChange={setOnDevice}/>
       </div>
       <p className="muted">{t('Searching never leaves this computer.')} {destination}</p>
