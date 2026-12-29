@@ -9,6 +9,7 @@ import type {
   MemoryHitScores, MemoryProposal, MemorySearchHit, MemorySystemKind, MemoryTimelineEntry, ProvenanceTag,
 } from "../types.js";
 import { outlinedLinks, type MemoryPageOutline } from "./links.js";
+import { authorOf, isBy, linesIn, NOBODY } from "./authors.js";
 import { isDay, Newest } from "./newest.js";
 import { told } from "../texts.js";
 
@@ -230,28 +231,53 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
     const found: { page: typeof pages[number]; score: number; line: number; at: number; passage?: string; scores?: MemoryHitScores }[] = retrieval
       ? (await retrieve(query, pages, retrieval, options.layer ? Infinity : limit)).filter(({ page }) => wanted(page.path)).slice(0, limit)
       : rankPages(query, pages, limit);
-    return found.map(({ page, score, line, at, passage, scores }) => {
+    const authors = await this.authors();
+    return Promise.all(found.map(async ({ page, score, line, at, passage, scores }) => {
       const text = page.content.normalize("NFC").split(/\r?\n/)[line]!;
       return { path: page.path, title: page.title, layer: page.layer, line: line + 1,
-        excerpt: passage?.trim() ?? excerptAround(text, at), score, ...(scores && { scores }), system: this.kind };
-    });
+        excerpt: passage?.trim() ?? excerptAround(text, at), score, ...(scores && { scores }), system: this.kind, authors: (await authors(page.path))(text) };
+    }));
+  }
+
+  /**
+   * Who wrote a text of a page, line by line: whoever has brought a line that was not there before. A line that came in another
+   * way, such as with another editor or an import, has nobody.
+   */
+  private async authors(): Promise<(path: string) => Promise<(text: string) => string[]>> {
+    const written = (await this.state()).proposals.filter(({ status, revisionId }) => status === "committed" && revisionId)
+      .sort((a, b) => a.committedAt!.localeCompare(b.committedAt!));
+    return async (path) => {
+      const by = new Map<string, string>();
+      for (const proposal of written) {
+        if (proposal.path !== path) continue;
+        // What was added is by its author. Of a whole page, only what is new in it.
+        const revision = proposal.mode === "append" ? "{}" : await this.load(`${meta}/revisions/${proposal.revisionId}.json`);
+        if (revision === null) continue;
+        const before = new Set(linesIn((JSON.parse(revision) as Partial<Snapshot>).before ?? ""));
+        for (const line of linesIn(proposal.content)) if (!before.has(line) && !(proposal.mode === "append" && by.has(line))) by.set(line, authorOf(proposal));
+      }
+      return (text) => [...new Set(linesIn(text).map((line) => by.get(line) ?? NOBODY))].sort();
+    };
   }
 
   async timeline(options: Parameters<MemoryAdapter["timeline"]>[0] = {}): Promise<MemoryTimelineEntry[]> {
     const entries: MemoryTimelineEntry[] = [];
     const newest = options.newest ? new Newest(Math.max(0, options.limit ?? Infinity)) : undefined;
+    const authors = await this.authors();
     for (const path of await this.pages()) {
       if (options.signal?.aborted) break;
       const text = await this.load(path);
       if (text === null) continue;
-      const title = titleOf(path, text);
+      const title = titleOf(path, text), by = await authors(path);
       const add = (date: string, excerpt: string) => {
         if (options.since && date < options.since.slice(0, 10)) return;
         if (options.until && date > options.until.slice(0, 10)) return;
         if (options.subject && ![title, path, excerpt].join(" ").toLowerCase()
             .includes(options.subject.toLowerCase())) return;
         if (!isDay(date)) return;
-        const entry = { date, title, path, layer: this.checkPage(path), excerpt: excerpt.slice(0, 280) };
+        const entry = { date, title, path, layer: this.checkPage(path), excerpt: excerpt.slice(0, 280), authors: by(excerpt) };
+        options.onAuthors?.(entry.authors);
+        if (!isBy(entry.authors, options.author)) return;
         if (newest) newest.add(entry);
         else entries.push(entry);
       };

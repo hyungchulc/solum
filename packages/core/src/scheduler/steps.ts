@@ -6,10 +6,12 @@ import { CaptureStorage } from "../db/storage.js";
 import { removeOldSound } from "../meetings/soundStorage.js";
 import { CapturePictures } from "../timeline/pictureStorage.js";
 import { ForestAgent } from "../memory/forestAgent.js";
+import { ForestPasses, type PageChange, type PassSettings } from "../memory/forestPasses.js";
+import type { ForestPass } from "../memory/forestTools.js";
 import type { MemoryHub } from "../memory/memoryHub.js";
 import { trustedWrite } from "../memory/memoryForest.js";
-import { generateAssistantReply, LOCAL_MODEL } from "../models/modelRouter.js";
-import { canAsk, ModelError, placeOf } from "../models/providers.js";
+import { AUTO_MODEL, generateAssistantReply, LOCAL_MODEL } from "../models/modelRouter.js";
+import { canAsk, canUseTools, ModelError, placeOf } from "../models/providers.js";
 import { classifyTask, roleOf, runRouted } from "../models/routing.js";
 import { budgetStatus } from "../models/usage.js";
 import { getSettings, isChoosing } from "../settings/settings.js";
@@ -18,7 +20,7 @@ import type { MemoryExportEntry, ProvenanceTag, SchedulerJob, SchedulerRunRecord
 
 export type StepText = typeof STEP_TEXTS[number];
 export type StepKind = "old_captures" | "old_pictures" | "old_sound" | "old_trash" | "collect_notes" | "leave_out_repeats" | "propose_highlights"
-  | "retrieval_eval" | "answer_eval" | "backup" | "forest_check" | "prompt";
+  | "retrieval_eval" | "answer_eval" | "backup" | "forest_check" | "forest_daily" | "forest_filing" | "forest_upkeep" | "prompt";
 
 /** The user's own step. */
 export interface PromptSettings {
@@ -38,6 +40,8 @@ export interface PipelineStep {
   /** Whether a failure ends the run. */
   onFailure: "stop" | "continue";
   prompt?: PromptSettings;
+  /** Of a pass in the Memory Forest. */
+  pass?: PassSettings;
 }
 
 export interface StepResult {
@@ -46,6 +50,8 @@ export interface StepResult {
   metrics: SchedulerRunRecord["metrics"];
   /** What does not fit in a line, such as the answer of a model. Only the user sees it. */
   log?: string;
+  /** What became of the pages of a forest. Only the user sees it. */
+  pages?: PageChange[];
   /** It did its work, and what it found is a failure. */
   problem?: SolumText;
 }
@@ -57,8 +63,12 @@ export interface StepCall {
   db: OneDb;
   hub: MemoryHub;
   prompt?: PromptSettings;
+  pass?: PassSettings;
   work: StepWork;
   signal?: AbortSignal;
+  /** The step in its run, and what writes its end down before `run` returns. */
+  run?: { runId: string; position: number };
+  done?: (result: StepResult) => void;
 }
 
 /** All that there is to know about a kind of step. The app describes a step by this alone. */
@@ -71,6 +81,8 @@ export interface StepInfo {
   /** "local" is Solum Local, which is no model and sends nothing. */
   model: "none" | "local" | "chosen";
   twice: boolean;
+  /** Which pass of the routine of a forest it is. It needs a yes of its own. */
+  pass?: ForestPass;
   /** It works with the memory in use. So that has to be in reach, and Solum has to be the one who keeps it. */
   memory: boolean;
   /** It works on what this kind has brought earlier in the same run. */
@@ -95,6 +107,12 @@ const NOT_SET = "Skipped. No number of days is set for this in Settings, Advance
 const NOT_SET_PICTURES = "Skipped. Old capture pictures are only made smaller on a Mac and only when a number of days is set for them.";
 const DAYS = "The number of days for it in Settings, Advanced";
 const plain = { model: "none", twice: false, memory: false } as const;
+/** `memory` is about the memory in use. These go by the forest that Solum is an agent of, and check for themselves who keeps it. */
+const forestPass = (pass: ForestPass) => ({
+  ...plain, model: "chosen", pass, reads: ["The raw turns of every agent and the pages of the forest. They go to the model."], unset: "Skipped. Solum is not set up in a forest.",
+  counts: { pagesAdded: "Pages added", pagesChanged: "Pages changed", pagesRemoved: "Pages taken out", keptBack: "Kept back from the model" },
+  run: async ({ db, pass: settings, signal, run, done }: StepCall) => new ForestPasses(db).pass({ pass, settings: settings!, signal, run, done }),
+}) satisfies Partial<StepDefinition>;
 
 export const STEPS: Record<StepKind, StepDefinition> = {
   old_captures: {
@@ -163,6 +181,21 @@ export const STEPS: Record<StepKind, StepDefinition> = {
     reads: ["The forest that you have set Solum up in"], writes: ["Only its report, with the run"], unset: "Skipped. Solum is not set up in a forest.",
     counts: { checksOk: "Checks that are fine", checksToDo: "To do", checksFailed: "Problems" }, run: ({ db }) => checkForest(db),
   },
+  forest_daily: {
+    ...forestPass("daily"), kind: "forest_daily", title: "Write the daily record of the forest", before: "forest_filing",
+    does: "Has the model write what was said and done into the page of its day in your Memory Forest. It works on a copy, which takes the place of the pages only when the forest finds nothing worse than before.",
+    writes: ["Pages of days in the forest"],
+  },
+  forest_filing: {
+    ...forestPass("filing"), kind: "forest_filing", title: "File the daily record of the forest",
+    does: "Has the model put what the pages of the days say into the pages about each subject in your Memory Forest. It works on a copy, which takes the place of the pages only when the forest finds nothing worse than before.",
+    writes: ["Pages about subjects in the forest"],
+  },
+  forest_upkeep: {
+    ...forestPass("upkeep"), kind: "forest_upkeep", title: "Tidy the forest",
+    does: "Has the model work through what the forest lists as due: pages that are too long, twice there or out of date. It works on a copy, which takes the place of the pages only when the forest finds nothing worse than before.",
+    writes: ["Pages about subjects in the forest"],
+  },
   prompt: {
     ...plain, twice: true, model: "chosen", kind: "prompt", title: "Your own prompt",
     does: "Sends your prompt to the model that you picked. It gets nothing else of yours: no files, records, memory, rules or tools. The answer is kept with the run and nowhere else.",
@@ -195,16 +228,23 @@ function readPrompt(value: unknown): PromptSettings {
   return { name: name.trim(), prompt, modelId, onDevice };
 }
 
+function readPass(value: unknown): PassSettings {
+  const { modelId, yes } = (value ?? {}) as Record<string, unknown>;
+  if (typeof yes !== "string" || !/^[0-9a-f]{64}$/.test(yes)) throw told(TypeError, "Say yes to what a pass does before you add it.");
+  if (typeof modelId !== "string" || !canUseTools(modelId)) throw told(TypeError, "Solum cannot run the model \"{model}\".", { model: String(modelId) });
+  return { modelId, yes };
+}
+
 /** Steps as they came from outside. Only what is known gets in, and an order in which a step could not do its work is refused. */
 export function readSteps(value: unknown, current: readonly PipelineStep[]): PipelineStep[] {
   if (!Array.isArray(value) || value.length > MAX_STEPS) throw new TypeError(`steps must be a list of at most ${MAX_STEPS}.`);
   const steps = value.map((item: unknown): PipelineStep => {
-    const { id, kind, enabled, onFailure, prompt } = (item ?? {}) as Record<string, unknown>;
+    const { id, kind, enabled, onFailure, prompt, pass } = (item ?? {}) as Record<string, unknown>;
     if (!isKind(kind)) throw new TypeError("Unknown kind of step.");
     if (typeof enabled !== "boolean" || (onFailure !== "stop" && onFailure !== "continue")) throw new TypeError("A step needs enabled, and onFailure with stop or continue.");
-    const { twice } = STEPS[kind];
+    const { twice, pass: isPass } = STEPS[kind];
     if (id !== undefined && !(twice ? current.some((step) => step.id === id && step.kind === kind) : id === kind)) throw new TypeError("Unknown step. A new one has no id.");
-    return { id: twice ? (id as string | undefined) ?? randomUUID() : kind, kind, enabled, onFailure, ...(kind === "prompt" && { prompt: readPrompt(prompt) }) };
+    return { id: twice ? (id as string | undefined) ?? randomUUID() : kind, kind, enabled, onFailure, ...(kind === "prompt" && { prompt: readPrompt(prompt) }), ...(isPass && { pass: readPass(pass) }) };
   });
   const problem = orderProblem(steps);
   if (problem) throw told(TypeError, problem.key, problem.params);

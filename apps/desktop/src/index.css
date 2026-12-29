@@ -875,6 +875,9 @@ dialog.timeline { width: 100vw; max-width: none; height: 100dvh; max-height: non
 .pipeline-facts .field { width: auto; max-width: 100%; margin-block-start: 2px; }
 .pipeline-text { max-height: 320px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; padding: 8px 10px; border-radius: var(--radius-control); background: var(--fill-subtle); font: var(--type-callout); }
 .pipeline-text.line-clamp-3 { padding-block: 0; border-block: 8px solid transparent; background-clip: border-box; }
+.diff-line[data-mark="+"] { color: var(--success); }
+.diff-line[data-mark="-"] { color: var(--destructive); }
+.diff-line[data-mark="@"] { color: var(--label-secondary); }
 .pipeline-list { margin-block-start: 6px; padding-inline-start: 18px; list-style: disc; }
 
 /* Home lookup is an optional inline section, not a separate page or chat mode. */

@@ -8,7 +8,7 @@ import {
   Extensions, EXTENSION_TARGETS, OFFICIAL_PLACES, ServerSources, SourceError, type CliPlace,
   GITHUB, SKILL_FOLDERS, Skills, SkillSources,
   applyRestore, assertNoExchange, cancelRestore, clearBackupLeftovers, CONNECTED_DIRS_KEY, createBackup, encryptBackups, encryptionId, listBackups, PLUGIN_DIRS_KEY, clearStaging, prepareRestore, restoreStatus, stopEncryptingBackups, verifyBackup,
-  FOREST_CHOICES, superseded, AgentInbox, checkTunnels, INBOX_KINDS, publicAddress, ForestAgent, ForestError, McpError, McpServers, MCP_TOOL_MODES, ToolRun, type AssistantReply, type ToolStep, answerChat, answerChatFromWeb, answerFromRecords, CAPTION_LIMITS, CONTEXT_LINES, assertExecutionAllowed, AUTO_MODEL, budgetStatus, defaultModelOf, EFFORTS, quotaOrder, type Effort, CaptureStorage, ChannelError, ChannelRuntime, checkMcpServer,
+  FOREST_CHOICES, superseded, AgentInbox, checkTunnels, INBOX_KINDS, publicAddress, ForestAgent, ForestError, ForestPasses, McpError, McpServers, MCP_TOOL_MODES, ToolRun, type AssistantReply, type ToolStep, answerChat, answerChatFromWeb, answerFromRecords, CAPTION_LIMITS, CONTEXT_LINES, assertExecutionAllowed, AUTO_MODEL, budgetStatus, defaultModelOf, EFFORTS, quotaOrder, type Effort, CaptureStorage, ChannelError, ChannelRuntime, checkMcpServer,
   ChatQueue, checkSignIn, chosenNow, Conversations, detectOnboardingConnections, LiveBoard,
   agentEndpoint, BRIDGE_PORT, bridgeCommand, detectAvailableModels, embedOnDevice, evaluateExecutionGate, generateGrokBotMcpConfig, getDefaultAgentServices,
   getDefaultChannelAdapters, getSettings, Harness, inEnglish, isDashboardRequest, LimitLog, isDay, isPluginKind, LANGUAGES, LOCAL_MODEL, mediaType, MemoryHub, migrateRepriseExport, MODEL_TASKS,
@@ -229,6 +229,8 @@ export async function createSolumContext(
     const memoryHub = new MemoryHub(workspaceDir);
     await memoryHub.init();
     const scheduler = new SchedulerEngine(db);
+    // Before anybody reads how far the last run came. What cannot go back now is tried again before the next pass, and the page says so.
+    if (options.finishRestore) await new ForestPasses(db, undefined, { lockSeconds: 2 }).recover().catch((error: Error) => console.error(error.message));
     await scheduler.init();
     const repriseCapture = new RepriseCaptureController({ getRules: () => exclusionRules(db), skipSecureFields: () => getSettings(db).privacy.skipSecureFields });
     const vectors = new VectorIndex(db, embedOnDevice, (model) => getSettings(db).memory.embeddingModel === model);
@@ -1356,9 +1358,9 @@ function bringToForest({ forest }: SolumContext) {
   if (forest.info()) void forest.bring().catch(() => {});
 }
 
-async function forestStatus({ forest }: SolumContext) {
-  const agent = forest.info(), { problem } = forest, text = textOf(problem);
-  return { version: await forest.version(), ...(agent && { agent, waiting: forest.waiting() }), ...(problem && { problem: { error: problem.message, ...(text && { text }) } }) };
+async function forestStatus({ db, forest }: SolumContext) {
+  const agent = forest.info(), { problem } = forest, text = textOf(problem), passes = new ForestPasses(db), keeper = passes.keeper(), { unfinished, kept } = passes;
+  return { version: await forest.version(), ...(agent && { agent, waiting: forest.waiting() }), ...(keeper && { keeper }), ...(unfinished && { unfinished }), ...(kept && { kept }), ...(problem && { problem: { error: problem.message, ...(text && { text }) } }) };
 }
 
 function forestAnswers(body: Input) {
@@ -1377,11 +1379,22 @@ async function setUpForest({ ctx, body }: RouteCall) {
   return forestStatus(ctx);
 }
 
+/** `takeOver` is the yes to taking it over from the agent that keeps it now, by its ID. */
+async function keepForest({ ctx, body }: RouteCall) {
+  const { dir } = found(ctx.forest.info() ?? null, "Forest"), takeOver = optString(body, "takeOver");
+  authorizeUserAction(ctx, "settings_change", `let Solum keep the Memory Forest in ${dir}${takeOver ? `, in place of ${takeOver}` : ""}`);
+  await ctx.forest.keep(reqString(body, "digest"), takeOver);
+  return forestStatus(ctx);
+}
+
 /** Solum reads the forest from then on as one that it does not know, so only what everybody may see. */
-function leaveForest({ ctx }: RouteCall) {
+async function leaveForest({ ctx }: RouteCall) {
   const { dir } = found(ctx.forest.info() ?? null, "Forest");
   authorizeUserAction(ctx, "settings_change", `bring no more chats to the Memory Forest in ${dir}`);
   ctx.forest.leave();
+  // A pass that was cut off in it goes back now. When the forest is gone, what would have gone back stays in the workspace.
+  const passes = new ForestPasses(ctx.db);
+  if (passes.unfinished) await passes.recover().catch(() => passes.giveUp());
   // What the app shows was read as its agent.
   if (!ctx.memoryHub.unavailableDir("memory-forest")) ctx.memoryHub.registerAdapter(ctx.memoryHub.getAdapter("memory-forest"));
   return forestStatus(ctx);
@@ -1411,7 +1424,7 @@ const RECENT = { usual: 200, most: 500, days: 3650 };
 /**
  * What the memory in use dates between two days, newest first. `instance` stands for the connection that the user looks at. The
  * answer is from that one only: not from another one after a switch, and not from the folder that stands in for one that is away.
- * It is no snapshot. `changed` says that Solum wrote to the memory meanwhile, `incomplete` that some of these days can be missing.
+ * `author` leaves out what others wrote, and is empty for what nobody is known to have written. It is no snapshot. `changed` says that Solum wrote to the memory meanwhile, `incomplete` that some of these days can be missing.
  */
 async function recentMemory({ ctx, query, signal }: RouteCall) {
   const { memoryHub } = ctx;
@@ -1429,12 +1442,13 @@ async function recentMemory({ ctx, query, signal }: RouteCall) {
   const limit = Math.min(optCount(query, "limit") || RECENT.usual, RECENT.most);
   let incomplete = false;
   const before = (await memory.status()).currentRevision;
-  const entries = await memory.timeline({ since, until, newest: true, limit: limit + 1, signal, onIncomplete: () => { incomplete = true; } });
+  const author = optString(query, "author"), authors = new Set<string>();
+  const entries = await memory.timeline({ since, until, author, onAuthors: (found) => { for (const name of found) authors.add(name); }, newest: true, limit: limit + 1, signal, onIncomplete: () => { incomplete = true; } });
   const { currentRevision: revision } = await memory.status();
   check();
   return {
     system: memory.kind, instance, revision, readAt: new Date().toISOString(), changed: revision !== before, incomplete,
-    truncated: entries.length > limit, entries: entries.slice(0, limit),
+    truncated: entries.length > limit, entries: entries.slice(0, limit), authors: [...authors].sort(),
   };
 }
 
@@ -1960,6 +1974,10 @@ const ROUTES: Route[] = [
   route("GET", "/api/forest", startsPrograms(({ ctx }) => forestStatus(ctx))),
   route("POST", "/api/forest/preview", startsPrograms(async ({ ctx, body }) => ({ preview: await ctx.forest.preview(forestAnswers(body)) }))),
   route("POST", "/api/forest/setup", startsPrograms(setUpForest)),
+  // It looks which programs are there, and starts none.
+  route("GET", "/api/forest/passes", async ({ ctx }) => ({ offer: await new ForestPasses(ctx.db).offer() })),
+  route("POST", "/api/forest/keeper/preview", startsPrograms(async ({ ctx }) => ({ preview: await ctx.forest.previewKeeper() }))),
+  route("POST", "/api/forest/keeper", startsPrograms(keepForest)),
   route("POST", "/api/forest/doctor", startsPrograms(async ({ ctx, body }) => ({ report: await ctx.forest.doctor(optBoolean(body, "phrase")) }))),
   route("POST", "/api/forest/bring", startsPrograms(async ({ ctx }) => ({ brought: await ctx.forest.bring() }))),
   route("DELETE", "/api/forest", startsPrograms(leaveForest)),
