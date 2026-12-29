@@ -323,6 +323,61 @@ fn managed_cli_path(home: &Path) -> Option<std::ffi::OsString> {
     std::env::join_paths(path).ok()
 }
 
+fn valid_username(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 255
+        && name
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-' | b'.'))
+}
+
+/// Resolve the process's effective OS account, not inherited USER/LOGNAME.
+/// Only the non-secret account name is copied; do not inspect any auth files.
+fn effective_username() -> Option<String> {
+    let mut record = std::mem::MaybeUninit::<libc::passwd>::uninit();
+    let mut result = std::ptr::null_mut();
+    let mut buffer = [0u8; 16 * 1024];
+    // POSIX getpwuid_r writes the record and its strings into caller-owned storage.
+    let code = unsafe {
+        libc::getpwuid_r(
+            libc::geteuid(),
+            record.as_mut_ptr(),
+            buffer.as_mut_ptr().cast(),
+            buffer.len(),
+            &mut result,
+        )
+    };
+    if code != 0 || result != record.as_mut_ptr() {
+        return None;
+    }
+    let address = unsafe { record.assume_init() }.pw_name as usize;
+    let offset = address.checked_sub(buffer.as_ptr() as usize)?;
+    let tail = buffer.get(offset..)?;
+    let end = tail.iter().position(|byte| *byte == 0)?;
+    let name = std::str::from_utf8(&tail[..end]).ok()?;
+    valid_username(name).then(|| name.to_owned())
+}
+
+fn configure_daemon_env(
+    command: &mut Command,
+    home: &Path,
+    work: &Path,
+    port: u16,
+    username: Option<&str>,
+) -> Option<()> {
+    command
+        .env_clear()
+        .env("HOME", home)
+        .env("PATH", managed_cli_path(home)?)
+        .env("SOLUM_PORT", port.to_string())
+        .env("SOLUM_WORKSPACE_DIR", work)
+        .env("SOLUM_HOST", "127.0.0.1");
+    if let Some(name) = username.filter(|name| valid_username(name)) {
+        command.env("USER", name).env("LOGNAME", name);
+    }
+    Some(())
+}
+
 fn launch(
     root: &Path,
     home: &Path,
@@ -343,16 +398,10 @@ fn launch(
         return Err(Reason::StartupFailed);
     }
     let mut command = Command::new(node);
-    let path = managed_cli_path(home).ok_or(Reason::StartupFailed)?;
-    command
-        .arg(&entry)
-        .current_dir(root)
-        .env_clear()
-        .env("HOME", home)
-        .env("PATH", path)
-        .env("SOLUM_PORT", port.to_string())
-        .env("SOLUM_WORKSPACE_DIR", &work)
-        .env("SOLUM_HOST", "127.0.0.1");
+    command.arg(&entry).current_dir(root);
+    let username = effective_username();
+    configure_daemon_env(&mut command, home, &work, port, username.as_deref())
+        .ok_or(Reason::StartupFailed)?;
     let (child, token) =
         start_owned_authenticated_cancellable(&mut command, port, STARTUP_TIMEOUT, cancelled)
             .map_err(|_| Reason::StartupFailed)?;
@@ -681,6 +730,53 @@ mod tests {
         )
         .unwrap()
     }
+    #[test]
+    fn daemon_env_adds_only_valid_effective_identity() {
+        use std::ffi::{OsStr, OsString};
+        let home = Path::new("/Users/fixture");
+        let work = home.join(".solum");
+        for identity in [Some("fixture-user"), None, Some("bad/name"), Some("a\nb")] {
+            let mut command = Command::new("/nonexistent-fixture");
+            configure_daemon_env(&mut command, home, &work, 12345, identity).unwrap();
+            let env: std::collections::BTreeMap<_, _> = command
+                .get_envs()
+                .filter_map(|(name, value)| value.map(|value| (name.to_owned(), value.to_owned())))
+                .collect();
+            assert_eq!(
+                env.get(OsStr::new("HOME")),
+                Some(&home.as_os_str().to_owned())
+            );
+            assert_eq!(
+                env.get(OsStr::new("SOLUM_WORKSPACE_DIR")),
+                Some(&work.as_os_str().to_owned())
+            );
+            assert_eq!(
+                env.get(OsStr::new("SOLUM_PORT")),
+                Some(&OsString::from("12345"))
+            );
+            assert_eq!(
+                env.get(OsStr::new("SOLUM_HOST")),
+                Some(&OsString::from("127.0.0.1"))
+            );
+            assert_eq!(env.get(OsStr::new("PATH")), managed_cli_path(home).as_ref());
+            if identity == Some("fixture-user") {
+                assert_eq!(
+                    env.get(OsStr::new("USER")),
+                    Some(&OsString::from("fixture-user"))
+                );
+                assert_eq!(
+                    env.get(OsStr::new("LOGNAME")),
+                    Some(&OsString::from("fixture-user"))
+                );
+                assert_eq!(env.len(), 7);
+            } else {
+                assert_eq!(env.len(), 5);
+            }
+        }
+        assert!(!valid_username(""));
+        assert!(!valid_username(&"a".repeat(256)));
+    }
+
     #[test]
     fn managed_cli_path_includes_known_install_locations() {
         let home = Path::new("/Users/test");
