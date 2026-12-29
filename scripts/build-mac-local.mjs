@@ -29,6 +29,33 @@ export function nodeArchiveUrl(target) {
 export function bundleOverlayConfig(stagedRelDir) {
   return { bundle: { resources: { [`${stagedRelDir}/runtime`]: 'runtime', [`${stagedRelDir}/daemon`]: 'daemon', [`${stagedRelDir}/speech`]: 'speech' } } };
 }
+/**
+ * Pure preflight for the future signed capture bundle. It deliberately does
+ * not search Keychain, sign, build, stage or launch anything. Rust checks the
+ * certificate requirements independently; this plan cannot grant capture.
+ * No identity display name or runtime-selected path is accepted.
+ */
+export function captureSigningPlan(env = process.env) {
+  const release = env.SOLUM_CAPTURE_SIGNING_TEAM_ID;
+  const local = env.SOLUM_CAPTURE_LOCAL_DEVELOPMENT_TEAM_ID;
+  if (release === undefined && local === undefined) return null;
+  if ((release !== undefined && local !== undefined) ||
+      (release ?? local ?? '').length !== 10 ||
+      !/^[A-Z0-9]{10}$/.test(release ?? local ?? ''))
+    throw new Error('Select exactly one valid compile-time capture signing profile.');
+  return {
+    profile: release !== undefined ? 'developer-id' : 'local-development',
+    helperProduct: 'solum-native-capture',
+    packageSource: 'native/macos-capture',
+    // Nested binaries before the enclosing app; not resource-only copying.
+    code: [
+      { path: 'Contents/Resources/runtime/bin/node', identifier: 'dev.solum.app.capture-runtime' },
+      { path: 'Contents/Helpers/solum-native-capture', identifier: 'dev.solum.app.capture-helper' },
+      { path: '.', identifier: 'dev.solum.app' },
+    ],
+    state: 'blocked-until-helper-parent-grant',
+  };
+}
 export function resolveTauriCommand({ localBin, hasCargoTauri = false } = {}) {
   if (localBin) return { bin: localBin, args: [] };
   if (hasCargoTauri) return { bin: 'cargo', args: ['tauri'] };
@@ -154,6 +181,10 @@ function verifyCli(command, version, run, cwd) {
 /** The command seam is for synthetic tests; production uses the real local tools. */
 export async function buildMacLocal({ argv = process.argv.slice(2), env = process.env, repoDir = repo, platform = process.platform, arch = process.arch, run = execFileSync } = {}) {
   if (platform !== 'darwin') throw new Error('release:mac:local must be run on macOS (darwin).');
+  // Until the helper verifies its own parent/grant, the opt-in signed
+  // capture profile must fail before creating files or invoking build/sign
+  // tools. The ordinary no-capture local build remains unchanged.
+  if (captureSigningPlan(env)) throw new Error('Capture signing selected, but helper parent/grant and nested signing are not yet wired; no capture bundle was built.');
   const opts = parseArgs(argv, env), target = macTargetForArch(arch), archLabel = dmgArchLabel(arch);
   const tauriDir = join(await realpath(repoDir), 'apps', 'desktop', 'src-tauri'), desktop = dirname(tauriDir);
   await canonicalDir(tauriDir);

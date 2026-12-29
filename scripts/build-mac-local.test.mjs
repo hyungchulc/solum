@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
-import { buildMacLocal, buildHdiutilArgs, bundleOverlayConfig, dmgArchLabel, macTargetForArch, nodeArchiveUrl, parseArgs, resolveTauriCommand, verifySpeechMachO } from './build-mac-local.mjs';
+import { buildMacLocal, buildHdiutilArgs, bundleOverlayConfig, captureSigningPlan, dmgArchLabel, macTargetForArch, nodeArchiveUrl, parseArgs, resolveTauriCommand, verifySpeechMachO } from './build-mac-local.mjs';
 
 test('architecture and pinned archive', () => {
   assert.equal(macTargetForArch('arm64'), 'darwin-arm64'); assert.equal(macTargetForArch('x64'), 'darwin-x64');
@@ -97,7 +97,7 @@ function fixture(t, variant = '') {
     if (bin === 'hdiutil' && args[0] === 'verify') { if (variant === 'verify-failure') throw Error('fake verify failure'); return; }
     throw Error('Unexpected command in fake build: ' + bin);
   };
-  const build = (skipBuild = true) => buildMacLocal({ argv: [...(skipBuild ? ['--skip-build'] : []), '--node-archive', archive, '--output', output, '--tauri-cli-version', '2.99.0'], env: {}, repoDir: root, platform: 'darwin', arch: 'arm64', run });
+  const build = (skipBuild = true, env = {}) => buildMacLocal({ argv: [...(skipBuild ? ['--skip-build'] : []), '--node-archive', archive, '--output', output, '--tauri-cli-version', '2.99.0'], env, repoDir: root, platform: 'darwin', arch: 'arm64', run });
   const preserved = () => {
     assert.equal(readFileSync(legacy, 'utf8'), 'prior staging'); assert.equal(readFileSync(overlay, 'utf8'), 'prior overlay');
     assert.equal(readFileSync(sentinel, 'utf8'), 'untouched'); assert.equal(statSync(sentinel).mode & 0o777, 0o600);
@@ -106,6 +106,37 @@ function fixture(t, variant = '') {
   };
   return { root, tauri, output, build, preserved, commands, put };
 }
+
+test('capture signing plan is exact, local/production mutually exclusive and requires explicit pin', () => {
+  const local = { SOLUM_CAPTURE_LOCAL_DEVELOPMENT_TEAM_ID: 'ABCDE12345' };
+  const release = { SOLUM_CAPTURE_SIGNING_TEAM_ID: 'ABCDE12345' };
+  assert.equal(captureSigningPlan({}), null);
+  assert.equal(captureSigningPlan(local).profile, 'local-development');
+  assert.equal(captureSigningPlan(release).profile, 'developer-id');
+  assert.deepEqual(captureSigningPlan(local).code, [
+    { path: 'Contents/Resources/runtime/bin/node', identifier: 'dev.solum.app.capture-runtime' },
+    { path: 'Contents/Helpers/solum-native-capture', identifier: 'dev.solum.app.capture-helper' },
+    { path: '.', identifier: 'dev.solum.app' },
+  ]);
+  assert.equal(captureSigningPlan(local).helperProduct, 'solum-native-capture');
+  assert.equal(captureSigningPlan(local).state, 'blocked-until-helper-parent-grant');
+  assert.equal(JSON.stringify(captureSigningPlan(local)).includes('ABCDE12345'), false);
+  assert.throws(() => captureSigningPlan({ ...local, ...release }), /exactly one/);
+  for (const value of ['', 'adhoc', 'AAAAA1234"', 'AAAAA1234\n', 'aaaaa12345'])
+    assert.throws(() => captureSigningPlan({ SOLUM_CAPTURE_LOCAL_DEVELOPMENT_TEAM_ID: value }), /exactly one/);
+});
+test('capture signing profiles cannot accidentally ship the unauthenticated helper', async t => {
+  const f = fixture(t);
+  for (const env of [
+    { SOLUM_CAPTURE_LOCAL_DEVELOPMENT_TEAM_ID: 'ABCDE12345' },
+    { SOLUM_CAPTURE_SIGNING_TEAM_ID: 'ABCDE12345' },
+  ]) {
+    await assert.rejects(f.build(true, env), /helper parent\/grant and nested signing are not yet wired/);
+    assert.deepEqual(f.commands, []);
+    assert.equal(existsSync(f.output), false);
+    f.preserved();
+  }
+});
 
 test('fake success: verifies staged resources, stages image privately, publishes without overwrite', async t => {
   const f = fixture(t), receipt = await f.build();

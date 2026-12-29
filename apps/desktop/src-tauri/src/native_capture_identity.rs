@@ -12,9 +12,10 @@ use std::{
     ptr,
 };
 
-// Release configuration must explicitly pin the app owner's Developer ID
-// Team at compile time. A runtime environment variable is never authority.
+// Production and explicitly local-development build profiles are mutually
+// exclusive compile-time pins. Runtime environment is never authority.
 const PINNED_TEAM: Option<&str> = option_env!("SOLUM_CAPTURE_SIGNING_TEAM_ID");
+const LOCAL_TEAM: Option<&str> = option_env!("SOLUM_CAPTURE_LOCAL_DEVELOPMENT_TEAM_ID");
 const HOST_ID: &str = "dev.solum.app";
 const RUNTIME_ID: &str = "dev.solum.app.capture-runtime";
 const HELPER_ID: &str = "dev.solum.app.capture-helper";
@@ -27,11 +28,13 @@ pub enum CaptureHostIdentity {
     VerificationInProgress,
     UnsupportedCaller,
     NoReleasePin,
+    SigningProfileInvalid,
     PackagePathInvalid,
     HelperNotStaged,
     SignatureRejected,
     ChildIdentityRejected,
     IdentityVerifiedNotArmed,
+    LocalDevelopmentIdentityVerifiedNotArmed,
 }
 
 fn valid_team(team: &str) -> bool {
@@ -40,13 +43,36 @@ fn valid_team(team: &str) -> bool {
             .bytes()
             .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit())
 }
-fn requirement(id: &str, team: &str) -> Option<String> {
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+enum Profile {
+    DeveloperId,
+    LocalDevelopment,
+}
+fn profile<'a>(
+    release: Option<&'a str>,
+    local: Option<&'a str>,
+) -> Result<(Profile, &'a str), CaptureHostIdentity> {
+    use CaptureHostIdentity as State;
+    match (release, local) {
+        (Some(team), None) if valid_team(team) => Ok((Profile::DeveloperId, team)),
+        (None, Some(team)) if valid_team(team) => Ok((Profile::LocalDevelopment, team)),
+        (None, None) => Err(State::NoReleasePin),
+        _ => Err(State::SigningProfileInvalid),
+    }
+}
+fn requirement(id: &str, team: &str, profile: Profile) -> Option<String> {
     if !valid_team(team) || !matches!(id, HOST_ID | RUNTIME_ID | HELPER_ID) {
         return None;
     }
-    // Developer ID Application, not ad-hoc, local test certificate or merely
-    // a valid signature from an arbitrary developer.
-    Some(format!("anchor apple generic and identifier \"{id}\" and certificate leaf[subject.OU] = \"{team}\" and certificate leaf[field.1.2.840.113635.100.6.1.13] exists"))
+    // Apple TN3127 and WWDR CPS §4.11.23. Require the actual issuer
+    // extension and leaf class, not an ambiguous identity display name.
+    // Local requires unified Apple Development (both iOS and macOS OIDs);
+    // no ad-hoc, legacy-only Mac Development, distribution or fallback.
+    let class = match profile {
+        Profile::DeveloperId => "certificate 1[field.1.2.840.113635.100.6.2.6] exists and certificate leaf[field.1.2.840.113635.100.6.1.13] exists",
+        Profile::LocalDevelopment => "certificate 1[field.1.2.840.113635.100.6.2.1] exists and certificate leaf[field.1.2.840.113635.100.6.1.2] exists and certificate leaf[field.1.2.840.113635.100.6.1.12] exists and !certificate leaf[field.1.2.840.113635.100.6.1.13] exists",
+    };
+    Some(format!("anchor apple generic and identifier \"{id}\" and certificate leaf[subject.OU] = \"{team}\" and {class}"))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -199,8 +225,8 @@ impl Drop for Cf {
         unsafe { CFRelease(self.0) }
     }
 }
-fn create_requirement(id: &str, team: &str) -> Option<Cf> {
-    let text = requirement(id, team)?;
+fn create_requirement(id: &str, team: &str, profile: Profile) -> Option<Cf> {
+    let text = requirement(id, team, profile)?;
     unsafe {
         let value = Cf::new(CFStringCreateWithBytes(
             ptr::null(),
@@ -216,8 +242,8 @@ fn create_requirement(id: &str, team: &str) -> Option<Cf> {
         Cf::new(out)
     }
 }
-fn static_verify(path: &Path, directory: bool, id: &str, team: &str) -> bool {
-    let Some(req) = create_requirement(id, team) else {
+fn static_verify(path: &Path, directory: bool, id: &str, team: &str, profile: Profile) -> bool {
+    let Some(req) = create_requirement(id, team, profile) else {
         return false;
     };
     let bytes = path.as_os_str().as_bytes();
@@ -243,8 +269,8 @@ fn static_verify(path: &Path, directory: bool, id: &str, team: &str) -> bool {
         SecStaticCodeCheckValidity(code.0, STATIC_FLAGS, req.0) == 0
     }
 }
-fn verify_current(team: &str) -> bool {
-    let Some(req) = create_requirement(HOST_ID, team) else {
+fn verify_current(team: &str, profile: Profile) -> bool {
+    let Some(req) = create_requirement(HOST_ID, team, profile) else {
         return false;
     };
     unsafe {
@@ -258,14 +284,14 @@ fn verify_current(team: &str) -> bool {
         SecCodeCheckValidity(code.0, NO_NETWORK, req.0) == 0
     }
 }
-fn verify_guest(pid: u32, team: &str) -> bool {
+fn verify_guest(pid: u32, team: &str, profile: Profile) -> bool {
     let Ok(pid) = i32::try_from(pid) else {
         return false;
     };
     if pid <= 0 {
         return false;
     }
-    let Some(req) = create_requirement(RUNTIME_ID, team) else {
+    let Some(req) = create_requirement(RUNTIME_ID, team, profile) else {
         return false;
     };
     unsafe {
@@ -303,8 +329,9 @@ fn verify_guest(pid: u32, team: &str) -> bool {
 /// the nested runtime/helper. Check canonical file identities again.
 pub fn inspect_owned_package(resources: &Path, pid: u32) -> CaptureHostIdentity {
     use CaptureHostIdentity as State;
-    let Some(team) = PINNED_TEAM.filter(|team| valid_team(team)) else {
-        return State::NoReleasePin;
+    let (profile, team) = match profile(PINNED_TEAM, LOCAL_TEAM) {
+        Ok(value) => value,
+        Err(state) => return state,
     };
     let Ok(executable) = std::env::current_exe() else {
         return State::PackagePathInvalid;
@@ -313,21 +340,24 @@ pub fn inspect_owned_package(resources: &Path, pid: u32) -> CaptureHostIdentity 
         Ok(package) => package,
         Err(state) => return state,
     };
-    if !verify_current(team)
-        || !static_verify(&package.app, true, HOST_ID, team)
-        || !static_verify(&package.node, false, RUNTIME_ID, team)
-        || !static_verify(&package.helper, false, HELPER_ID, team)
+    if !verify_current(team, profile)
+        || !static_verify(&package.app, true, HOST_ID, team, profile)
+        || !static_verify(&package.node, false, RUNTIME_ID, team, profile)
+        || !static_verify(&package.helper, false, HELPER_ID, team, profile)
         || !package.unchanged()
     {
         return State::SignatureRejected;
     }
-    if !verify_guest(pid, team) || !package.unchanged() {
+    if !verify_guest(pid, team, profile) || !package.unchanged() {
         return State::ChildIdentityRejected;
     }
     // A future native-only grant must repeat these checks at every admission
     // boundary, verify actual helper/parent audit identity and TCC attribution.
     // This diagnostic deliberately cannot instantiate a NativeCaptureAuthority.
-    State::IdentityVerifiedNotArmed
+    match profile {
+        Profile::DeveloperId => State::IdentityVerifiedNotArmed,
+        Profile::LocalDevelopment => State::LocalDevelopmentIdentityVerifiedNotArmed,
+    }
 }
 
 #[cfg(test)]
@@ -345,10 +375,10 @@ mod tests {
             "AAAAA123456",
         ] {
             assert!(!valid_team(bad));
-            assert!(requirement(HOST_ID, bad).is_none());
+            assert!(requirement(HOST_ID, bad, Profile::DeveloperId).is_none());
         }
-        assert!(requirement("other.helper", "ABCDE12345").is_none());
-        assert!(requirement(HELPER_ID, "ABCDE12345")
+        assert!(requirement("other.helper", "ABCDE12345", Profile::DeveloperId).is_none());
+        assert!(requirement(HELPER_ID, "ABCDE12345", Profile::DeveloperId)
             .unwrap()
             .contains("certificate leaf[subject.OU]"));
     }
@@ -357,9 +387,51 @@ mod tests {
         // No live app, user configuration or TCC operations. This is only
         // the generated Rust test executable and a deliberately fictitious
         // release pin. Signature validation is explicitly no-network.
-        assert!(create_requirement(HELPER_ID, "ABCDE12345").is_some());
+        assert!(create_requirement(HELPER_ID, "ABCDE12345", Profile::DeveloperId).is_some());
         let fixture = std::env::current_exe().unwrap().canonicalize().unwrap();
-        assert!(!static_verify(&fixture, false, HELPER_ID, "ABCDE12345"));
+        assert!(!static_verify(
+            &fixture,
+            false,
+            HELPER_ID,
+            "ABCDE12345",
+            Profile::DeveloperId
+        ));
+    }
+    #[test]
+    fn local_profile_is_explicit_distinct_and_compiles_without_real_key() {
+        let team = "ABCDE12345";
+        assert_eq!(profile(None, None), Err(CaptureHostIdentity::NoReleasePin));
+        assert_eq!(
+            profile(Some(team), Some(team)),
+            Err(CaptureHostIdentity::SigningProfileInvalid)
+        );
+        assert_eq!(
+            profile(None, Some("invalid")),
+            Err(CaptureHostIdentity::SigningProfileInvalid)
+        );
+        assert_eq!(profile(Some(team), None), Ok((Profile::DeveloperId, team)));
+        assert_eq!(
+            profile(None, Some(team)),
+            Ok((Profile::LocalDevelopment, team))
+        );
+        for id in [HOST_ID, RUNTIME_ID, HELPER_ID] {
+            let local = requirement(id, team, Profile::LocalDevelopment).unwrap();
+            let release = requirement(id, team, Profile::DeveloperId).unwrap();
+            assert!(local.contains("1.2.840.113635.100.6.1.12"));
+            assert!(local.contains("1.2.840.113635.100.6.1.2]"));
+            assert!(release.contains("1.2.840.113635.100.6.2.6"));
+            assert!(!release.contains("1.2.840.113635.100.6.1.12"));
+            assert!(create_requirement(id, team, Profile::LocalDevelopment).is_some());
+            assert!(create_requirement(id, team, Profile::DeveloperId).is_some());
+            let fixture = std::env::current_exe().unwrap().canonicalize().unwrap();
+            assert!(!static_verify(
+                &fixture,
+                false,
+                id,
+                team,
+                Profile::LocalDevelopment
+            ));
+        }
     }
     #[test]
     fn capture_candidate_binds_fixed_nested_files_to_same_app_and_rejects_replacement() {
