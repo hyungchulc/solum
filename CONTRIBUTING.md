@@ -70,6 +70,10 @@ pnpm --filter @solum/core build
 node packages/core/dist/memory/checkPlugin.js /path/to/your/plugin
 ```
 
+## Adding an app plugin
+
+See [`docs/plugins.md`](docs/plugins.md) and `examples/app-plugin`. The contract is `packages/core/src/appPlugins/sdk.ts`, and `appPlugins.test.ts` runs the sample. A change that breaks a plugin of the version before raises `PLUGIN_API_VERSION`.
+
 ## Reporting security issues
 
 Do not open a public issue with exploit details. Use the repository's private security reporting channel or contact the owner, and include the affected boundary from `docs/security.md`.
