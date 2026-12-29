@@ -57,8 +57,8 @@ export function HelpWindow({ general, workspace, place, go, close, showTips }: {
       {groups.map(group => <div key={group} role="group" aria-label={t(group)}><h3>{t(group)}</h3>
         {helpTopics.filter(item => item.group === group).map(({ id, title }) => link(id, t(title), <CircleHelp/>))}</div>)}
     </nav></aside>
-    <div className="settings-content"><header className="settings-header"><div><h2 id="help-title">{title}</h2>{topic && <p>{t(topic.group)}</p>}</div>
-      <button type="button" className="icon" aria-label={t('Close')} onClick={close}><X/></button></header>
+    <div className="settings-content"><div className="settings-header"><div><h2 id="help-title">{title}</h2>{topic && <p>{t(topic.group)}</p>}</div>
+      <button type="button" className="icon" aria-label={t('Close')} onClick={close}><X/></button></div>
       <div ref={pane} className="settings-pane" role="region" aria-labelledby="help-title" tabIndex={0} key={place}>
         {topic ? <div className="space-y-3 help-text">{topic.text.map(text => <p key={text}>{t(text)}</p>)}</div>
           : place === 'shortcuts' ? <ShortcutList general={general}/> : <ReportProblem key={workspace} workspace={workspace}/>}

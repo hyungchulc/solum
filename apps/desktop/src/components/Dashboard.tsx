@@ -44,7 +44,7 @@ export function Dashboard({board,records,onRecordSelect}:{board:EvaluatedDashboa
             <div className="flex h-2 overflow-hidden rounded-full my-4" role="img" aria-label={segments.map(s=>t(statuses[s.status])+': '+s.percent+'%').join(', ')}>
               {segments.map(s=><span key={s.status} title={t(statuses[s.status])+' · '+s.percent+'%'} style={{flex:s.count,backgroundColor:colors[s.status]}}/>)}
             </div>
-            {segments.map(s=><div key={s.status} className="flex items-center gap-2.5 mt-2 text-[13px]">
+            {segments.map(s=><div key={s.status} className="flex items-center gap-2.5 mt-2" style={{fontSize:'calc(13px * var(--text-scale))'}}>
               <span className="size-2.5 rounded-[3px]" style={{background:colors[s.status]}}/>{t(statuses[s.status])}<span className="ml-auto tabular-nums">{s.count}</span>
             </div>)}
           </>}
@@ -60,8 +60,8 @@ export function Dashboard({board,records,onRecordSelect}:{board:EvaluatedDashboa
             const record=records.find(r=>r.id===item.recordId)
             const end=record?.endAt
             return <div key={item.recordId} className="flex gap-3 items-center py-2.5 first:pt-0" title={shortDate(item.at,locale)}>
-              <div className="rounded-lg w-11 py-1 text-center bg-accent-soft shrink-0 text-[11px] font-medium">
-                {at.toLocaleDateString(intlLocale(locale),{weekday:'short'})}<div className="text-base font-semibold leading-5">{at.getDate()}</div>
+              <div className="rounded-lg w-11 py-1 text-center bg-accent-soft shrink-0 font-medium" style={{fontSize:'calc(11px * var(--text-scale))'}}>
+                {at.toLocaleDateString(intlLocale(locale),{weekday:'short'})}<div className="text-base font-semibold">{at.getDate()}</div>
               </div>
               <div className="min-w-0">{onRecordSelect&&record?<button className="font-medium text-left break-words hover:text-accent" onClick={()=>onRecordSelect(record)}>{item.title}</button>:<div className="font-medium break-words">{item.title}</div>}
                 <div className="muted">{item.at.length===10?shortDate(item.at,locale):time(at)+(end?' – '+time(dateOf(end)):'')}</div>

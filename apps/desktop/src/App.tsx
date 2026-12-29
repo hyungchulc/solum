@@ -266,7 +266,7 @@ export default function App() {
     const version=++appearanceVersion.current
     const previous=settingsRef.current ?? data.settings
     const here=apiOf(data.workspaceKey)
-    const optimistic={...previous,appearance:{...previous.appearance,theme:theme.mode,accent:theme.accent,density:theme.density,reducedMotion:theme.reducedMotion,...patch}}
+    const optimistic={...previous,appearance:{...previous.appearance,theme:theme.mode,accent:theme.accent,density:theme.density,reducedMotion:theme.reducedMotion,textSize:theme.textSize,...patch}}
     syncSettingsPresentation(optimistic)
     appearanceSave.current=appearanceSave.current.then(async()=>{
       try {
@@ -358,6 +358,7 @@ export default function App() {
   const props = {data,refresh,inspector,openInspector}
   const current = navigation.find(item=>item.label===page)!
   return <WorkspaceApi value={here}><div className="workspace-window" data-macos-overlay={macOverlay}>
+    <a className="skip-link" href="#main-content" onClick={event => { event.preventDefault(); document.getElementById('main-content')?.focus() }}>{t('Skip to main content')}</a>
     <aside id="workspace-sidebar" className={'sidebar '+(macOverlay?'pt-9':'')} hidden={!sidebarOpen} aria-label={t('Sidebar')}>
       <div className="brand" data-tauri-drag-region><Mark width={25}/><span data-tauri-drag-region>Solum</span></div>
       <nav aria-label={t('Workspace navigation')}>
@@ -371,10 +372,11 @@ export default function App() {
         </div>)}
       </nav>
       <footer className="sidebar-footer">
-        {data.settings.usage.showCompactIndicator && <button className={'compact-usage status-'+usageTone} aria-label={t('Open usage dashboard')} onClick={()=>setPage('Usage')}>
+        {data.settings.usage.showCompactIndicator && <button className={'compact-usage status-'+usageTone} onClick={()=>setPage('Usage')}>
           <span><BarChart3/>{t(routingMode==='auto'?'Auto':'Manual')}<strong>{budgetPct===undefined?formatCurrency(locale,budget.spentUsd):budgetPct+'%'}</strong></span>
-          {budgetPct!==undefined && <progress aria-label={t('Budget used')} value={Math.min(100,budgetPct)} max={100}/>}
+          {budgetPct!==undefined && <progress aria-hidden="true" value={Math.min(100,budgetPct)} max={100}/>}
           <small>{t(budgetPct===undefined?'Reported spend':'Budget used')}{data.settings.usage.showEstimatedBadges && budget.callsWithoutCost>0 && <> · {t('Incomplete')}</>}</small>
+          <span className="sr-only">{t('Open usage dashboard')}</span>
         </button>}
         <button className="source-row settings-entry" aria-keyshortcuts="Meta+," onClick={()=>setSettingsTab('general')}><Settings2/><span>{t('Settings')}</span><kbd>{shownKeys('settings',general)[0]}</kbd></button>
         <SegmentedControl label={t('Appearance')} value={theme.mode} onChange={value=>void saveAppearance({theme:value})}
@@ -394,9 +396,9 @@ export default function App() {
         <button className="icon" title={t('Toggle sidebar')+shown('sidebar')} aria-label={t('Toggle sidebar')} aria-keyshortcuts="Meta+Alt+S" aria-controls="workspace-sidebar" aria-expanded={sidebarOpen} onClick={()=>setSidebarOpen(value=>!value)}><PanelLeft/></button>
         <div className="toolbar-heading" data-tauri-drag-region><h1 data-tauri-drag-region>{t(page)}</h1><span data-tauri-drag-region>{t(current.subtitle)}</span></div>
         <div className="toolbar-actions">
-          <button className="command-palette-trigger" aria-label={t('Open command palette')} aria-keyshortcuts={isApplePlatform()?'Meta+K':'Control+K'} aria-haspopup="dialog"
+          <button className="command-palette-trigger" aria-keyshortcuts={isApplePlatform()?'Meta+K':'Control+K'} aria-haspopup="dialog"
             title={t('Open command palette')} onClick={()=>openPalette('commands')}>
-            <Search/><span>{t('Search')}</span><kbd>{shownKeys('palette',general)[0]}</kbd></button>
+            <Search/><span>{t('Search')}</span><kbd>{shownKeys('palette',general)[0]}</kbd><span className="sr-only">{t('Open command palette')}</span></button>
           <RecordingBar/>
           <button className="icon" aria-label={t('Quick capture')} aria-haspopup="dialog" title={t('Quick capture')+shown('quickCapture')} onClick={openCapture}><SquarePen/></button>
           <button className="icon" aria-label={t('Timeline')} aria-haspopup="dialog" title={t('Timeline')+shown('timeline')} onClick={()=>showTimeline(true)}><History/></button>
@@ -410,7 +412,7 @@ export default function App() {
         </div>
       </header>
       <div className="workspace-body">
-        <main className="content-canvas" aria-label={t(page)}>
+        <main id="main-content" tabIndex={-1} className="content-canvas" aria-label={t(page)}>
           <OfflineNotice/>
           <RecordingProblem/>
           {page==='Home' && general.showTips && <Tips general={general} done={()=>{ void showTips(false);helpButton.current?.focus() }}/>}
