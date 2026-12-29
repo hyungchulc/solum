@@ -100,6 +100,8 @@ pub fn run() {
             #[cfg(desktop)]
             native_shortcuts::set_quick_capture_shortcut,
             #[cfg(desktop)]
+            native_shortcuts::set_timeline_shortcut,
+            #[cfg(desktop)]
             native_shortcuts::open_quick_capture,
             #[cfg(desktop)]
             native_shortcuts::hide_quick_capture

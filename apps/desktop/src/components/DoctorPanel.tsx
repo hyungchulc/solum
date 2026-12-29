@@ -5,7 +5,7 @@ import { useI18n, type MessageKey } from '../i18n'
 import { StatusPill } from './ui'
 
 const labels:Record<string,MessageKey>={node:'Node.js',workspace:'Workspace','workspace.permissions':'Workspace permissions',database:'Database','database.permissions':'Database permissions',port:'Daemon port',memory:'Memory','memory.runtime':'Memory adapter','memory.active':'Memory adapter',scheduler:'Scheduler',embedding:'Embedding model',config:'Stored settings'}
-const cliNames:Record<string,string>={codex:'Codex',claude:'Claude',grok:'Grok',agy:'Gemini','cursor-agent':'Cursor'}
+export const cliNames:Record<string,string>={codex:'Codex',claude:'Claude',grok:'Grok',agy:'Gemini','cursor-agent':'Cursor'}
 export function DoctorPanel() {
   const api=useApi()
   const {t}=useI18n()

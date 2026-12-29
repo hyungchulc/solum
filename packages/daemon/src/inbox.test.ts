@@ -316,7 +316,7 @@ describe("the inbox for agents outside", () => {
     await chmod(path.join(bin, "tailscale"), 0o755);
     vi.stubEnv("PATH", bin); TAILSCALE_APP.path = path.join(bin, "none");
     await ok("GET", "");
-    for (const [method, route] of [["GET", "/tunnels"], ["GET", "/funnel"], ["POST", "/funnel"], ["DELETE", "/funnel"], ["PATCH", ""]] as const) expect((await app(method, route, method === "GET" ? undefined : {}, { "X-Solum-Request": "" })).status, method + route).toBe(403);
+    for (const [method, route] of [["GET", "/tunnels"], ["GET", "/funnel"], ["POST", "/funnel"], ["DELETE", "/funnel"], ["POST", "/check"], ["PATCH", ""]] as const) expect((await app(method, route, method === "GET" ? undefined : {}, { "X-Solum-Request": "" })).status, method + route).toBe(403);
     await expect(readFile(ran)).rejects.toThrow();
     expect((await ok("GET", "/tunnels", undefined, { "X-Solum-Request": "1" })).tunnels).toEqual([{ program: "tailscale", state: "signed_out" }, { program: "cloudflared", state: "missing" }]);
     expect(await readFile(ran, "utf8")).toBe("status --json");
