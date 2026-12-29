@@ -42,6 +42,7 @@ git log main -p --no-merges | grep -E "^\+.*(/Users/[A-Za-z]|/home/[a-z]+/|gmail
 - [ ] Verify packaged runtime notices and the owner-approved app license, including all actual third-party components. Keep upstream notices intact; do not put the private repository or source archives in the download channel.
 - [ ] Install the exact release candidate in a clean supported environment with disposable data: first launch, daemon ownership/startup/shutdown, upgrade, existing workspace preservation, permissions, and failure recovery. Record what is actually tested on macOS; unverified OS/architectures remain unverified.
 - [ ] Verify the separate public distribution channel (#173): exact artifact hashes and sizes, signing/notarization, update feed URLs and version, no private or expiring credential-bearing URLs, no private repository/source paths or private build logs. Test updater/install and a failure/recovery path using disposable data.
+- [ ] In the installed app, with the Web Inspector open, open Home/chat, One DB, Memory, Scheduler, Security, Settings, quick capture, a meeting recording (playback), the gallery and a chart: the console shows no CSP violations, pictures and charts render, and requests reach the daemon on `127.0.0.1` (#243).
 - [ ] Verify public website/materials (#174), download links, screenshots, changelog, privacy/what-leaves-the-computer statements, license and company contact guidance against the exact shipped build. No personal email, private links, or user content in public assets.
 ### Screenshots and fixtures
 
@@ -57,7 +58,7 @@ See [`docs/security.md`](docs/security.md) for the full boundary description and
 - [ ] Known limits to decide before public release (from `docs/security.md`):
   - same-user programs are trusted (the REST API has no password) — the per-launch secret belongs with the packaged app (#20);
   - memory plugins are code — only the user can add one, and the UI warns before running it;
-  - the Tauri window has no content security policy (`csp: null` in `tauri.conf.json`) — needs a check in the packaged app (#20);
+  - the Tauri window's content security policy (`app.security.csp` in `tauri.conf.json`, guarded by `apps/desktop/src/csp.test.ts`) is set but has not been checked in the packaged app (#20) — see the checkbox below;
   - **the local vault/database is not encrypted (#16)** — anyone who can read the user's files or a backup can read the database; optional encryption (SQLCipher + AES-GCM) is open in #16;
   - **file modes only** — Solum relies on POSIX modes (700/600) and does not check access lists (ACLs); Windows has no such modes, and some drives (e.g. external drives without file modes) cannot take them.
 
