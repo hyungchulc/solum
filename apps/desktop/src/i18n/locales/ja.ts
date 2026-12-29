@@ -1986,7 +1986,7 @@ export const ja = {
   "Just tell me": "知らせるだけ",
   "Use a local model": "ローカルモデルを使う",
   "Queue until online": "オンラインになるまで待機",
-  "For chat messages that need a connection. Local models, memory, records and notes keep working.": "接続が必要なチャットメッセージに適用されます。ローカルモデル、メモリ、記録、ノートは引き続き動きます。",
+  "For chat messages that need a connection. Local models, memory, records and notes keep working.": "接続が必要なチャットメッセージに適用されます。ローカルモデル、メモリ、レコード、ノートは引き続き動きます。",
   "You’re offline, and {model} needs a connection. Switch to an on-device model, or choose what happens offline in Settings > Models.": "オフラインのため、{model} には接続が必要です。このコンピュータで動くモデルに切り替えるか、設定 > モデルでオフライン時の動作を選んでください。",
   "You’re offline, and no on-device model is available to answer instead. Switch to an on-device model, or choose what happens offline in Settings > Models.": "オフラインで、代わりに答えるこのコンピュータのモデルがありません。このコンピュータで動くモデルに切り替えるか、設定 > モデルでオフライン時の動作を選んでください。",
   "You’re offline, so {model} could not answer. Wait for the connection or switch to an on-device model.": "オフラインのため {model} は答えられませんでした。接続を待つか、このコンピュータで動くモデルに切り替えてください。",
