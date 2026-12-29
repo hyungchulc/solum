@@ -133,6 +133,27 @@ it("lets nothing wait for a yes that was taken back while the message was first 
   expect([(await call("GET", "/api/conversations")).data.conversations, ctx.db.sqlite.prepare("SELECT count(*) AS n FROM chat_queue").get()!.n]).toEqual([[], 0]);
 });
 
+it("goes by what was chosen when the message came in, also when Solum was busy with a folder or a plugin before it looked at it", async () => {
+  const { followSettings } = ctx, started = join(dir, "started");
+  program("claude", `const fs = require("node:fs"); fs.readFileSync(0); fs.writeFileSync(${JSON.stringify(started)}, "");
+    console.log(JSON.stringify({ type: "result", is_error: true, result: "API Error: Unable to connect to API (ENOTFOUND)" }));`);
+  for (const [before, ...then] of [["wait", "tell", "wait"], ["wait", "local", "wait"], ["tell", "wait"], ["local", "wait"], ["wait", "tell"]] as const) {
+    await choose(before!);
+    let go!: () => void;
+    const held = new Promise<void>((resolve) => { go = resolve; }), busy = vi.fn(async () => { await held; await followSettings(); });
+    ctx.followSettings = busy;
+    const answer = say("Mine");
+    await vi.waitFor(() => expect(busy).toHaveBeenCalled());
+    ctx.followSettings = followSettings;
+    for (const choice of then) await choose(choice);
+    expect(existsSync(started)).toBe(false);
+    go();
+    expect(await answer).toMatchObject({ status: 502, data: { error: REACH } });
+    rmSync(started);
+  }
+  expect(ctx.db.sqlite.prepare("SELECT count(*) AS n FROM chat_queue").get()!.n).toBe(0);
+});
+
 it("sends nothing that the user took back, kept here or switched off, and gives back what was written", async () => {
   await choose("wait");
   const { data: { attachment } } = await call("POST", "/api/upload", { name: "a.txt", mimeType: "text/plain", contentBase64: Buffer.from("notes").toString("base64") });

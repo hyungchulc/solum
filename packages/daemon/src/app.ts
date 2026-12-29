@@ -224,6 +224,8 @@ interface RouteCall {
   signal: AbortSignal;
   /** The request has the header of `startsPrograms`. */
   asked: boolean;
+  /** What the user had said about waiting when the request came in, before anything was waited for. */
+  waiting: string;
 }
 
 type Handler = (call: RouteCall) => unknown;
@@ -732,9 +734,9 @@ function allowedTools({ db }: SolumContext, body: Input, use: keyof McpGrants): 
   return servers;
 }
 
-async function chat({ ctx, body, signal }: RouteCall) {
+async function chat({ ctx, body, signal, waiting }: RouteCall) {
   const conversationId = optString(body, "conversationId"), onDevice = optBoolean(body, "onDevice") ?? false, tools = optString(body, "tools");
-  const conversations = new Conversations(ctx.db), consent = ctx.chatQueue.consent();
+  const conversations = new Conversations(ctx.db);
   if (conversationId !== undefined) found(conversations.get(conversationId), "Chat");
   const files = attachmentsOf(ctx, optStrings(body, "attachmentIds") ?? []);
   const modelId = optString(body, "modelId") || undefined;
@@ -743,7 +745,7 @@ async function chat({ ctx, body, signal }: RouteCall) {
     history: conversationId === undefined ? [] : conversations.history(conversationId, onDevice),
     attached: await attachmentSnippets(ctx, files),
   };
-  const written = await writtenFor(ctx, question, consent), behind = await queueBehind(ctx, question, written, tools);
+  const written = await writtenFor(ctx, question, waiting), behind = await queueBehind(ctx, question, written, tools);
   if (behind) return behind;
   try {
     return await answerNow(ctx, question, tools, body, signal);
@@ -1672,6 +1674,7 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, ctx: 
     throw refuse(409, "Solum has another workspace open now, or a backup was restored in this one. Nothing was done. Refresh to see it.");
   }
 
+  const waiting = ctx.chatQueue.consent();
   let params: string[];
   try {
     params = match.pattern.exec(url.pathname)!.slice(1).map(decodeURIComponent);
@@ -1694,7 +1697,7 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, ctx: 
   const gone = new AbortController();
   res.on("close", () => gone.abort());
   await ctx.followSettings();
-  await send(res, 200, await match.handler({ ctx, params, query, body, signal: gone.signal, asked: req.headers["x-solum-request"] === "1" }));
+  await send(res, 200, await match.handler({ ctx, params, query, body, signal: gone.signal, asked: req.headers["x-solum-request"] === "1", waiting }));
 }
 
 export function createSolumServer(ctx: SolumContext, server = http.createServer()): http.Server {
