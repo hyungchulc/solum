@@ -338,6 +338,7 @@ export const ja = {
   "Timeline draft is not synced. Reopen Timeline within 30 seconds to recover it.": "タイムラインの下書きが同期されませんでした。復元するには30秒以内にタイムラインを開き直してください。",
   "Timeline draft could not be synced before the window expired. Check the shared draft.": "ウィンドウの期限切れまでにタイムラインの下書きを同期できませんでした。共有下書きを確認してください。",
   "Reopen Timeline": "タイムラインを開き直す",
+  "The shared draft changed. Review it before sending.": "共有の下書きが変更されました。送信前に確認してください。",
   "Review old chat history": "過去のチャット履歴を確認",
   "Clear chat history": "チャット履歴を消去",
   "Clear {conversations} chats, {turns} turns, {queued} queued messages and the unsent draft? Records, memory, captures and stored attachments are kept.": "{conversations} 件のチャット、{turns} ターン、{queued} 件の待機中メッセージ、未送信の下書きを消去しますか？レコード、メモリ、キャプチャ、保存済みの添付ファイルは保持されます。",

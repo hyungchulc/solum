@@ -336,6 +336,7 @@ export const en = {
   "Timeline draft is not synced. Reopen Timeline within 30 seconds to recover it.": "Timeline draft is not synced. Reopen Timeline within 30 seconds to recover it.",
   "Timeline draft could not be synced before the window expired. Check the shared draft.": "Timeline draft could not be synced before the window expired. Check the shared draft.",
   "Reopen Timeline": "Reopen Timeline",
+  "The shared draft changed. Review it before sending.": "The shared draft changed. Review it before sending.",
   "Review old chat history": "Review old chat history",
   "Clear chat history": "Clear chat history",
   "Clear {conversations} chats, {turns} turns, {queued} queued messages and the unsent draft? Records, memory, captures and stored attachments are kept.": "Clear {conversations} chats, {turns} turns, {queued} queued messages and the unsent draft? Records, memory, captures and stored attachments are kept.",

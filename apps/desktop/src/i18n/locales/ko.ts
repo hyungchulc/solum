@@ -338,6 +338,7 @@ export const ko = {
   "Timeline draft is not synced. Reopen Timeline within 30 seconds to recover it.": "타임라인 초안이 동기화되지 않았습니다. 복구하려면 30초 이내에 타임라인을 다시 열어 주세요.",
   "Timeline draft could not be synced before the window expired. Check the shared draft.": "창이 만료되기 전에 타임라인 초안을 동기화하지 못했습니다. 공유 초안을 확인하세요.",
   "Reopen Timeline": "타임라인 다시 열기",
+  "The shared draft changed. Review it before sending.": "공유 초안이 변경되었습니다. 전송 전에 확인하세요.",
   "Review old chat history": "이전 대화 기록 검토",
   "Clear chat history": "대화 기록 지우기",
   "Clear {conversations} chats, {turns} turns, {queued} queued messages and the unsent draft? Records, memory, captures and stored attachments are kept.": "대화 {conversations}개, 메시지 교환 {turns}개, 대기 메시지 {queued}개와 전송하지 않은 초안을 지울까요? 기록, 메모리, 캡처 및 보관된 첨부 파일은 유지됩니다.",
