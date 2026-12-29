@@ -128,7 +128,7 @@ test('a plugin timer cannot hold the daemon open after SIGTERM, including on res
   const first=start(workspace,home,await port());
   try {
     await first.ready();
-    const added=await fetch(first.url+'/api/memory/plugins',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({dirPath:plugin})});
+    const added=await fetch(first.url+'/api/memory/plugins',{method:'POST',headers:{'Content-Type':'application/json','X-Solum-Request':'1'},body:JSON.stringify({dirPath:plugin})});
     assert.ok(added.ok,await added.clone().text());
     assert.deepEqual(await first.stop(),[0,null]);
   }finally{await first.stop()}

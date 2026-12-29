@@ -59,7 +59,7 @@ See [`docs/security.md`](docs/security.md) for the full boundary description and
   - same-user programs are trusted (the REST API has no password) — the per-launch secret belongs with the packaged app (#20);
   - memory plugins are code — only the user can add one, and the UI warns before running it;
   - the Tauri window's content security policy (`app.security.csp` in `tauri.conf.json`, guarded by `apps/desktop/src/csp.test.ts`) is set but has not been checked in the packaged app (#20) — see the checkbox below;
-  - **the local vault/database is not encrypted (#16)** — anyone who can read the user's files or a backup can read the database; optional encryption (SQLCipher + AES-GCM) is open in #16;
+  - **the local vault/database is not encrypted (#16)** — anyone who can read the user's files or a backup without encryption can read the database; optional encryption (SQLCipher + AES-GCM) is open in #16;
   - **file modes only** — Solum relies on POSIX modes (700/600) and does not check access lists (ACLs); Windows has no such modes, and some drives (e.g. external drives without file modes) cannot take them.
 
 ## 3. Documentation and developer essentials

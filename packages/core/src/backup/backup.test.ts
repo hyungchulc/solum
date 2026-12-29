@@ -80,8 +80,8 @@ describe("a backup", () => {
     await work;
     for (const { name } of made) {
       const { counts, leftOut } = await verifyBackup(db, folder, name);
-      expect(counts.records).toBeGreaterThan(28);
-      expect(leftOut.length + counts.attachments).toBeGreaterThan(28);
+      expect(counts!.records).toBeGreaterThan(28);
+      expect(leftOut!.length + counts!.attachments).toBeGreaterThan(28);
     }
   });
 
