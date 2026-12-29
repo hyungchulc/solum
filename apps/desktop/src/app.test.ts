@@ -266,7 +266,8 @@ describe('HIG design contracts', () => {
     expect(css).toContain(':focus-visible { outline: var(--focus-width) solid var(--focus-ring); outline-offset: 2px; }');
     expect(css).toContain('.field:focus { border-color: var(--focus-ring); outline: var(--focus-width) solid var(--focus-ring); outline-offset: -1px; }');
     expect(css).not.toContain('.composer:focus-within');
-    for (const selector of ['.composer:has(textarea:focus)', '.command-palette-input:has(input:focus)', '.quick-capture-text:focus']) {
+    expect(css).not.toContain('.command-palette-input:has(input:focus)');
+    for (const selector of ['.composer:has(textarea:focus)', '.command-palette-input input:focus-visible', '.quick-capture-text:focus']) {
       expect(css).toContain(selector + ' {');
     }
     expect(css).toContain('input[type="radio"], input[type="checkbox"] { accent-color: var(--accent); }');
