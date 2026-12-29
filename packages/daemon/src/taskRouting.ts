@@ -1,5 +1,6 @@
 import {
-  parseTaskExecutionTarget, planTaskRouting as buildTaskRoutingPlan, privateMode, resolveRecordTaskRouting, TaskRoutingStore,
+  detectAvailableModels, parseTaskExecutionTarget, planTaskRouting as buildTaskRoutingPlan, privateMode,
+  resolveRecordTaskRouting, taskRoutingEnvironmentOf, TaskRoutingStore,
   type OneDb, type OneDbRecord, type QuotaHeadroomSignal, type RecordStatus, type RecordTaskRoutingDecision,
   type TaskRoutingAuditRecord, type TaskRoutingEnvironment, type TaskRoutingNeeds, type TaskRoutingPlan, type TaskRoutingPlanTask,
 } from "@solum/core";
@@ -13,11 +14,16 @@ import { asObject, InputError, optBoolean, optCount, optString, optStrings, type
  * the routing audit log. The decision itself is the pure core of `taskRouting.ts` and `taskRoutingStore.ts`; this
  * module only reads and changes it for the user.
  *
- * The daemon knows one condition by itself — private mode's "only models on this computer" policy keeps every task on
- * this computer too (`localOnly`). Cloud quota headroom is never assumed: it is `unknown` unless the caller names it,
- * so Auto withholds cloud unless headroom is confirmed. A selector change (`PUT` / `DELETE`) and a plan with
- * `record: true` keep their decision in `task_routing_audit` as the desktop UI; a plain plan and every read keep
- * nothing. An audit entry holds fixed codes, ids and the fixed explanation only — never a title, body or credential.
+ * The conditions around the tasks are the workspace's own, read by the core adapter `taskRoutingEnvironmentOf` (#517,
+ * Slice 4): private mode (`privateOnly`, and `localOnly` with "only models on this computer"), the last limit reports
+ * of the model programs (`LimitLog`), the user's budget and caps, the agent inbox (`cloudAvailable`), the models
+ * detected on this computer (`localAvailable`), and whether this computer has a network address at all (`offline`).
+ * Nothing is assumed: a condition or need the caller names in the query or body is a "what if" on top of those,
+ * while a workspace policy that is on — private mode — cannot be switched off by the caller. Cloud quota headroom is
+ * never optimistically `true`: without a fresh limit report that leaves room it stays `"unknown"`, so Auto withholds
+ * cloud unless headroom is confirmed. A selector change (`PUT` / `DELETE`) and a plan with `record: true` keep their
+ * decision in `task_routing_audit` as the desktop UI; a plain plan and every read keep nothing. An audit entry holds
+ * fixed codes, ids and the fixed explanation only — never a title, body or credential.
  */
 
 const UI_ACTOR = "desktop_ui";
@@ -104,11 +110,19 @@ function needsFrom(input: Input, options: { strict?: boolean; prefix?: string } 
 }
 
 /**
- * The conditions the caller asked about, with the workspace policy on top: with private mode set to "only models on
- * this computer", no task goes to a cloud agent, whatever the caller asks. A caller cannot turn that off.
+ * The conditions around the tasks now: the workspace's own readings (private mode, the limit reports, the agent
+ * inbox, the models detected on this computer, the network addresses), with what the caller asked in the query or
+ * body on top for a "what if" question. The workspace policy still wins: with private mode on, no task goes to a
+ * cloud agent, and with "only models on this computer" none leaves this computer, whatever the caller asks.
  */
-function routingEnvironment(ctx: SolumContext, asked: TaskRoutingEnvironment): TaskRoutingEnvironment {
-  return privateMode(ctx.db).localOnly ? { ...asked, localOnly: true } : asked;
+async function routingEnvironment(ctx: SolumContext, asked: TaskRoutingEnvironment): Promise<TaskRoutingEnvironment> {
+  const models = await detectAvailableModels();
+  const real = taskRoutingEnvironmentOf(ctx.db, { models });
+  const merged: TaskRoutingEnvironment = { ...real, ...asked };
+  const mode = privateMode(ctx.db);
+  if (mode.on) merged.privateOnly = true;
+  if (mode.localOnly) merged.localOnly = true;
+  return merged;
 }
 
 /** The task record with this id, or 404 when there is none and 400 when it is not a task. */
@@ -123,10 +137,10 @@ function taskOf(ctx: SolumContext, id: string): OneDbRecord {
  * The task's selector (Auto when none is stored, `defaulted: true`) and how it routes now. Any condition or need may be
  * asked in the query as `true` / `false` (and `hasQuotaHeadroom=unknown`), for example `?offline=true&requiresLocal=true`.
  */
-export function readTaskRouting({ ctx, params, query }: TaskCall): { routing: RecordTaskRoutingDecision } {
+export async function readTaskRouting({ ctx, params, query }: TaskCall): Promise<{ routing: RecordTaskRoutingDecision }> {
   const id = params[0]!;
   taskOf(ctx, id);
-  const environment = routingEnvironment(ctx, environmentFrom(query));
+  const environment = await routingEnvironment(ctx, environmentFrom(query));
   const routing = taskRoutingOf(ctx.db).resolve(id, environment, needsFrom(query));
   if (!routing) throw new HttpError(404, "Task not found.");
   return { routing };
@@ -137,29 +151,31 @@ export function readTaskRouting({ ctx, params, query }: TaskCall): { routing: Re
  * The body is the selector itself; anything else in it is refused. The selector is kept on the record as the desktop
  * UI's change, and the decision it makes now is kept in the routing audit log.
  */
-export function setTaskRouting({ ctx, params, body }: TaskCall): { routing: RecordTaskRoutingDecision; audit: TaskRoutingAuditRecord } {
+export async function setTaskRouting({ ctx, params, body }: TaskCall): Promise<{ routing: RecordTaskRoutingDecision; audit: TaskRoutingAuditRecord }> {
   const id = params[0]!;
   taskOf(ctx, id);
   const spec = parseTaskExecutionTarget(body);
   const store = taskRoutingOf(ctx.db);
+  const environment = await routingEnvironment(ctx, {});
   return ctx.db.transaction(() => {
     const updated = store.set(id, spec, { actor: UI_ACTOR });
     if (!updated) throw new HttpError(404, "Task not found.");
-    const routing = resolveRecordTaskRouting(updated, routingEnvironment(ctx, {}));
+    const routing = resolveRecordTaskRouting(updated, environment);
     const audit = store.recordAudit(routing, { actor: UI_ACTOR });
     return { routing, audit };
   });
 }
 
 /** Clears the task's selector so it routes as Auto again, and keeps that decision in the routing audit log. */
-export function clearTaskRouting({ ctx, params }: TaskCall): { routing: RecordTaskRoutingDecision; audit: TaskRoutingAuditRecord } {
+export async function clearTaskRouting({ ctx, params }: TaskCall): Promise<{ routing: RecordTaskRoutingDecision; audit: TaskRoutingAuditRecord }> {
   const id = params[0]!;
   taskOf(ctx, id);
   const store = taskRoutingOf(ctx.db);
+  const environment = await routingEnvironment(ctx, {});
   return ctx.db.transaction(() => {
     const updated = store.clear(id, { actor: UI_ACTOR });
     if (!updated) throw new HttpError(404, "Task not found.");
-    const routing = resolveRecordTaskRouting(updated, routingEnvironment(ctx, {}));
+    const routing = resolveRecordTaskRouting(updated, environment);
     const audit = store.recordAudit(routing, { actor: UI_ACTOR });
     return { routing, audit };
   });
@@ -171,9 +187,9 @@ export function clearTaskRouting({ ctx, params }: TaskCall): { routing: RecordTa
  * conditions and `needs` maps a task id to what that task needs (`requiresLocal`, `localOnly`, `privateOnly`,
  * `offline`). With `record: true` every decision is kept in the routing audit log; otherwise nothing is written.
  */
-export function planTaskRouting({ ctx, body }: TaskCall): { plan: TaskRoutingPlan; recorded: number } {
+export async function planTaskRouting({ ctx, body }: TaskCall): Promise<{ plan: TaskRoutingPlan; recorded: number }> {
   const ids = optStrings(body, "ids");
-  const environment = routingEnvironment(ctx, body.environment === undefined
+  const environment = await routingEnvironment(ctx, body.environment === undefined
     ? {} : environmentFrom(asObject(body.environment, "environment"), { strict: true, prefix: "environment." }));
   const needsBody = body.needs === undefined ? {} : asObject(body.needs, "needs");
   const records = ids === undefined
