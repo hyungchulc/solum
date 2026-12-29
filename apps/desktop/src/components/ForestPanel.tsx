@@ -125,6 +125,7 @@ function Forest({refresh}:{refresh:()=>Promise<void>|void}) {
   return <div className="space-y-4">
     <p className="muted">{t('A Memory Forest is a folder of plain pages that all your agents share. Its own program, forest, decides where each thing belongs, and Solum changes nothing there that you have not allowed.')}</p>
     {status.unfinished && <p className="warning rounded-lg p-3">{t('A pass was cut off while its pages were put into the forest, and they could not go back yet: {folder}. Solum tries that again when it starts and before the next pass.',{folder:status.unfinished})}</p>}
+    {status.kept && <p className="warning rounded-lg p-3 break-words">{t('Somebody else has changed pages while Solum put a pass into the forest or took it back. What is in no page of it any more is in this folder: {folder}. Look through it, take what you need, and delete it when you are done.',{folder:status.kept})}</p>}
     {!status.version ? <><p>{t('Solum does not find the forest program. Install it in a terminal, then start Solum again.')}</p><CopyText text={INSTALL}/></>
       : status.agent && !editing ? <Agent key={status.agent.dir} status={status} change={change} edit={()=>setEditing(true)}/>
       : <Setup from={status.agent} done={change} cancel={editing?()=>setEditing(false):undefined}/>}

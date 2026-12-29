@@ -58,8 +58,8 @@ export interface PipelineReply {pipeline:PipelineView; catalog:StepInfo[]}
 /** solumd gives a new one its id. */
 export type NewStep = Omit<PipelineStep,'id'>&{id?:string}
 export type ForestReport = Awaited<ReturnType<ForestAgent['doctor']>>
-/** `version` is null while the forest program is not installed. `unfinished` is the forest in which a pass was cut off whose pages could not go back yet. */
-export interface ForestStatus {version:string|null; agent?:ForestAgentInfo; waiting?:number; keeper?:PassOffer['keeper']; unfinished?:string; problem?:{error:string; text?:SolumText}}
+/** `version` is null while the forest program is not installed. `unfinished` is the forest in which a pass was cut off whose pages could not go back yet, and `kept` the folder with what would have been lost otherwise. */
+export interface ForestStatus {version:string|null; agent?:ForestAgentInfo; waiting?:number; keeper?:PassOffer['keeper']; unfinished?:string; kept?:string; problem?:{error:string; text?:SolumText}}
 export type { ChannelChat, ChannelLogin, CleanupPlan, CleanupResult, HarnessVersion, StorageAudit }
 export type { BackupSummary, Notice, NoticeList, SavedView, DoctorReport, RestoreStatus }
 export type { RecordAnswer, RecordChange, RecordField, TrashItem, TrashList, RecordSearchFilters, RecordSearchHit, SavedSearch }

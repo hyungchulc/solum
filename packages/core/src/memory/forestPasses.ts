@@ -14,9 +14,9 @@ import { scrubSecrets } from "../security/scrubSecrets.js";
 import { textOf, told, type RUN_TEXTS, type SolumText } from "../texts.js";
 import { ForestError, runForest, type ForestRunner } from "./agentForest.js";
 import { ForestAgent, type ForestAgentInfo } from "./forestAgent.js";
-import { booksOf, changesBetween, checkChanges, copyForest, ForestUndo, isPage, LANES, snapshot, sweepCopies, type FileChange, type Snapshot } from "./forestCopy.js";
+import { booksOf, changesBetween, checkChanges, copyForest, ForestUndo, isPage, LANES, snapshot, sweepCopies, writable, type FileChange, type Snapshot, type TakenBack } from "./forestCopy.js";
 import { lockForest } from "./forestLock.js";
-import { ForestTools, mayWriteIn, PASSES, serveTools, TOOLS_NAME, type ForestPass } from "./forestTools.js";
+import { ForestTools, KEPT_BACK, mayWriteIn, PASSES, serveTools, TOOLS_NAME, type ForestPass } from "./forestTools.js";
 import { lineDiff } from "./lineDiff.js";
 
 /** What the user has allowed: one pass of the routine, with one model, in one forest. */
@@ -144,12 +144,14 @@ export class ForestPasses {
 
   /** What Solum has left in the middle of putting a pass into a forest. */
   get unfinished(): string | undefined { return this.undo.standing()?.real; }
+  /** The folder of the workspace with what had to go somewhere when pages were put into a forest or taken back. Undefined when there is nothing. */
+  get kept(): string | undefined { return this.undo.keptIn(); }
 
   /**
    * Puts back what a pass has left behind that was cut off, and forgets its copy. Nothing happens when another program works on one.
    * The step of the run says "done" when it was cut off after that, so it is set right.
    */
-  async recover(): Promise<{ left: string[] } | undefined> {
+  async recover(): Promise<TakenBack | undefined> {
     const unlock = lockJob(this.db, LOCK);
     if (!unlock) return undefined;
     try {
@@ -166,17 +168,18 @@ export class ForestPasses {
     const release = await this.lock(standing.real);
     try {
       const done = this.undo.takeBack();
-      if (done?.run) this.takenBack(done.run);
-      return done && { left: done.left };
+      if (done?.run) this.takenBack(done.run, done);
+      return done;
     } finally {
       await release();
     }
   }
 
-  private takenBack({ runId, position }: NonNullable<PassCall["run"]>) {
+  private takenBack({ runId, position }: NonNullable<PassCall["run"]>, { left, kept }: TakenBack) {
     if (!this.db.sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'scheduler_run_steps'").get()) return;
-    this.db.sqlite.prepare("UPDATE scheduler_run_steps SET state = 'interrupted', summary = ?, metrics = '{}', pages = NULL WHERE run_id = ? AND position = ?")
-      .run("Solum was stopped while it put the pages into the forest. All of them are as they were before." satisfies PassText, runId, position);
+    this.db.sqlite.prepare("UPDATE scheduler_run_steps SET state = 'interrupted', summary = ?, metrics = '{}', pages = NULL, log = ? WHERE run_id = ? AND position = ?")
+      .run(left.length || kept.length ? `Solum was stopped while it put the pages into the forest. Somebody else has changed some of them since: ${left.length}. Those stayed, and the others are as they were before. The log says which.` : "Solum was stopped while it put the pages into the forest. All of them are as they were before." satisfies PassText,
+        [...left, ...kept.map(({ path, file }) => `${path}: ${file}`)].join("\n") || null, runId, position);
   }
 
   private async lock(real: string) {
@@ -241,12 +244,14 @@ export class ForestPasses {
     const start = await snapshot(copy, { all: true }), books = await booksOf(copy);
 
     const { said, keptBack } = await this.letWork({ pass, settings, goOn, signal, copy, baseline, id, name });
+    // Whatever it says or a command has moved around: no secret gets into the run.
+    const log = (worse?: string[]) => this.masked(logOf(said, keptBack, worse));
     goOn();
     const own = await snapshot(copy, { all: true });
     await checkChanges(copy, start, books, own, mayWriteIn[pass]);
     if (!changesBetween(start, own).some(({ path }) => isPage(path) || path.startsWith(".forest/"))) {
       this.remember(pass, seenOf(own));
-      return { summary: NOTHING_CHANGED, metrics: { ...(keptBack.length && { keptBack: keptBack.length }) }, log: logOf(said, keptBack) };
+      return { summary: NOTHING_CHANGED, metrics: { ...(keptBack.length && { keptBack: keptBack.length }) }, log: log() };
     }
     const worse = (await problems()).filter((problem) => !badBefore.includes(problem));
     const lint = (await ask("lint", `--against=${baseline}`)) as { must_fix: Problem[] };
@@ -255,16 +260,17 @@ export class ForestPasses {
     // The lists that the forest itself brings up to the pages can be on any page, so what the pass may write is about what came before that.
     await checkChanges(copy, start, books, after, isPage);
 
-    const changes = changesBetween(before, await snapshot(copy)), pages = await this.pagesOf(real, copy, changes);
+    // By what was checked, and not by what the copy is now. `put` compares each file with it once more.
+    const changes = changesBetween(before, writable(after)), pages = await this.pagesOf(real, copy, changes);
     if (worse.length) {
       return {
-        summary: "", metrics: {}, log: logOf(said, keptBack, worse), pages: [],
+        summary: "", metrics: {}, log: log(worse), pages: [],
         problem: { key: "The pass has made something in the forest worse, so nothing of it was put there. The log says what: {count}", params: { count: worse.length } },
       };
     }
     const tally = (change: PageChange["change"]) => pages.filter((page) => page.change === change).length;
     const result: PassResult = {
-      summary: `Added ${tally("added")} pages, changed ${tally("changed")} and took out ${tally("removed")}.`, pages, log: logOf(said, keptBack),
+      summary: `Added ${tally("added")} pages, changed ${tally("changed")} and took out ${tally("removed")}.`, pages, log: log(),
       metrics: { pagesAdded: tally("added"), pagesChanged: tally("changed"), pagesRemoved: tally("removed"), ...(keptBack.length && { keptBack: keptBack.length }) },
     };
     release = await this.lock(real);
@@ -341,8 +347,13 @@ export class ForestPasses {
     const text = (root: string, path: string, there: string | null) => (there === null ? "" : readFile(join(root, path), "utf8"));
     return Promise.all(changes.filter(({ path }) => isPage(path)).map(async ({ path, before, after }) => ({
       path, change: before === null ? "added" as const : after === null ? "removed" as const : "changed" as const,
-      diff: shortened(lineDiff(await text(real, path, before), await text(copy, path, after))),
+      diff: shortened(this.masked(lineDiff(await text(real, path, before), await text(copy, path, after)))),
     })));
+  }
+
+  private masked(text: string): string {
+    const lines = text.split("\n").map((line) => (hasExcludedWords(this.db, line) ? (/^[-+ ]/.exec(line)?.[0] ?? "") + KEPT_BACK : line));
+    return scrubSecrets(lines.join("\n"));
   }
 }
 
@@ -350,7 +361,12 @@ type PassText = typeof RUN_TEXTS[number];
 const NOTHING_NEW: PassText = "Nothing is new there since the last time, so no model was asked.";
 const NOTHING_CHANGED: PassText = "The model found nothing to change in the forest.";
 
-const shortened = (diff: string) => (diff.length > MOST_DIFF ? diff.slice(0, MOST_DIFF) + "\n@ …" : diff);
+/** What was taken out of a page stands nowhere else, so that is never left out. What is new is in the page. */
+function shortened(diff: string): string {
+  if (diff.length <= MOST_DIFF) return diff;
+  let size = 0;
+  return diff.split("\n").filter((line) => (size += line.length + 1) <= MOST_DIFF || line.startsWith("-")).join("\n") + "\n@ …";
+}
 
 const logOf = (said: string, keptBack: string[], worse: string[] = []) =>
   [...(worse.length ? [`New in forest check and forest lint:\n${worse.join("\n")}`] : []), said, ...(keptBack.length ? [`Kept back from the model, whole or in part:\n${keptBack.join("\n")}`] : [])].join("\n\n");

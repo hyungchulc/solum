@@ -2225,4 +2225,6 @@ export const ko = {
   "The whole capture is left out, and only how often that happened is counted. It only works where an app tells the system that it is a password field. Solum does not record the screen in this build, so this counts from when it does.": "캡처 전체를 버리고, 그런 일이 몇 번 있었는지만 셉니다. 앱이 비밀번호 입력란이라고 시스템에 알리는 곳에서만 동작합니다. 이 빌드의 Solum은 화면을 기록하지 않으므로, 화면을 기록하게 되면 그때부터 적용됩니다.",
   "Keys and passwords removed": "지운 키와 비밀번호",
   "Keys and passwords that were taken out before this was stored: {count}. Which ones is written nowhere.": "저장하기 전에 지운 키와 비밀번호: {count}개. 무엇이었는지는 어디에도 남기지 않습니다.",
+  "Somebody else has changed pages while Solum put a pass into the forest or took it back. What is in no page of it any more is in this folder: {folder}. Look through it, take what you need, and delete it when you are done.": "Solum이 작업 결과를 포레스트에 넣거나 되돌리는 동안 다른 쪽에서 페이지를 바꾸었습니다. 이제 어느 페이지에도 없는 내용은 이 폴더에 있습니다: {folder}. 살펴보고 필요한 것을 옮긴 뒤 폴더를 지우십시오.",
+  "Solum was stopped while it put the pages into the forest. Somebody else has changed some of them since: {count}. Those stayed, and the others are as they were before. The log says which.": "페이지를 포레스트에 넣는 도중에 Solum이 중단되었습니다. 그 뒤 다른 쪽에서 바꾼 페이지가 있습니다: {count}개. 이 페이지는 그대로 두었고, 나머지는 이전 상태로 돌려놓았습니다. 어느 페이지인지는 로그에 있습니다.",
 } satisfies Record<MessageKey, string>

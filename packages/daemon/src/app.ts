@@ -1001,8 +1001,8 @@ function bringToForest({ forest }: SolumContext) {
 }
 
 async function forestStatus({ db, forest }: SolumContext) {
-  const agent = forest.info(), { problem } = forest, text = textOf(problem), passes = new ForestPasses(db), keeper = passes.keeper(), { unfinished } = passes;
-  return { version: await forest.version(), ...(agent && { agent, waiting: forest.waiting() }), ...(keeper && { keeper }), ...(unfinished && { unfinished }), ...(problem && { problem: { error: problem.message, ...(text && { text }) } }) };
+  const agent = forest.info(), { problem } = forest, text = textOf(problem), passes = new ForestPasses(db), keeper = passes.keeper(), { unfinished, kept } = passes;
+  return { version: await forest.version(), ...(agent && { agent, waiting: forest.waiting() }), ...(keeper && { keeper }), ...(unfinished && { unfinished }), ...(kept && { kept }), ...(problem && { problem: { error: problem.message, ...(text && { text }) } }) };
 }
 
 function forestAnswers(body: Input) {

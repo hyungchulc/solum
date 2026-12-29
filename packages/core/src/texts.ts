@@ -41,6 +41,7 @@ export const RUN_TEXTS = [
   "The model found nothing to change in the forest.",
   "Added {added} pages, changed {changed} and took out {removed}.",
   "Solum was stopped while it put the pages into the forest. All of them are as they were before.",
+  "Solum was stopped while it put the pages into the forest. Somebody else has changed some of them since: {count}. Those stayed, and the others are as they were before. The log says which.",
   "Nothing had to be done.",
   "Skipped. No number of days is set for this in Settings, Advanced, so nothing was removed.",
   "Skipped. Solum is not set up in a forest.",

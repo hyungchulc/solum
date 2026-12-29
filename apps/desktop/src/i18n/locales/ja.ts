@@ -2225,4 +2225,6 @@ export const ja = {
   "The whole capture is left out, and only how often that happened is counted. It only works where an app tells the system that it is a password field. Solum does not record the screen in this build, so this counts from when it does.": "キャプチャ全体を捨て、その回数だけを数えます。アプリがパスワード欄だとシステムに知らせている場所でだけ働きます。このビルドの Solum は画面をキャプチャしないため、キャプチャするようになった時点から適用されます。",
   "Keys and passwords removed": "取り除いたキーとパスワード",
   "Keys and passwords that were taken out before this was stored: {count}. Which ones is written nowhere.": "保存する前に取り除いたキーとパスワード: {count} 件。何だったかはどこにも残しません。",
+  "Somebody else has changed pages while Solum put a pass into the forest or took it back. What is in no page of it any more is in this folder: {folder}. Look through it, take what you need, and delete it when you are done.": "Solum が作業の結果をフォレストに反映または取り消している間に、ほかの誰かがページを変更しました。どのページにも残っていない内容は、次のフォルダにあります: {folder}。確認して必要なものを取り出し、終わったら削除してください。",
+  "Solum was stopped while it put the pages into the forest. Somebody else has changed some of them since: {count}. Those stayed, and the others are as they were before. The log says which.": "ページをフォレストに反映している途中で Solum が停止しました。その後、ほかの誰かが変更したページがあります: {count} 件。それらはそのまま残し、ほかのページは以前の状態に戻しました。どのページかはログにあります。",
 } satisfies Record<MessageKey, string>

@@ -9,7 +9,7 @@ import { SentLog } from "../models/sentLog.js";
 import { UsageLog } from "../models/usage.js";
 import { updateSettings } from "../settings/settings.js";
 import { FOREST_AGENT_KEY, ForestAgent } from "./forestAgent.js";
-import { ForestUndo } from "./forestCopy.js";
+import { changesBetween, ForestUndo, snapshot } from "./forestCopy.js";
 import { lockForest } from "./forestLock.js";
 import { ForestPasses, yesTo, type PassCall } from "./forestPasses.js";
 import { runForest } from "./agentForest.js";
@@ -145,7 +145,7 @@ describe.skipIf(!python)("the tools", () => {
 
   it("give a long page in parts, and end a pass that does not come to an end", async () => {
     const long = Array.from({ length: 3000 }, (_, index) => `Line ${index + 1} of it.`).join("\n"), stop = vi.fn();
-    page("04 stm/long.md", long);
+    page("04 stm/long.md", long); for (let at = 0; at < 200; at++) page(`04 stm/many/${"a".repeat(110)}-${String(at).padStart(3, "0")}.md`, "x");
     const tools = new ForestTools({ root, pass: "filing", agent: "solum", baseline: "", withheld: () => false, going() {}, check() {}, stop });
     let text = "", from: string | undefined = "1";
     while (from) {
@@ -155,7 +155,12 @@ describe.skipIf(!python)("the tools", () => {
       expect(answer.length).toBeLessThan(20_200);
     }
     expect(text).toBe(long);
-    for (let at = 0; at < 500; at++) await tools.call("list", {});
+    const first = (await tools.call("list", { folder: "04 stm/many" })).text, more = /\[cut\. Ask again with from: (\d+)\]$/.exec(first)![1];
+    expect((await tools.call("list", { folder: "04 stm/many", from: Number(more) })).text).toMatch(/a-199\.md$/);
+    // A name that no drive takes is its mistake, and not the end of the pass.
+    for (const path of [`04 stm/${"x".repeat(300)}.md`, `04 stm/${"x/".repeat(500)}y.md`, "04 stm/a\u2028b.md", "04 stm/\u0085.md"]) expect(await tools.call("write", { path, text: "x" })).toMatchObject({ failed: true, text: expect.stringMatching(/^This is not a page/) });
+    expect(stop).not.toHaveBeenCalled();
+    for (let at = 0; at < 500; at++) await tools.call("list", { folder: "05 daily" });
     expect(stop.mock.calls[0]![0]).toMatchObject({ message: "The pass did not come to an end after 500 calls." });
   });
 });
@@ -249,9 +254,9 @@ describe.skipIf(!python)("a model that does what it should not", { timeout: 20_0
 
   it("only adds to the page of a day", async () => {
     act(`await write("05 daily/2026-12-28.md", "Other words."); await write("04 stm/kiln.md", "x"); await use("forest", { args: ["move", "archive", "04 stm/kiln.md", "--reason", "x"] });
-      await write("05 daily/2026-12-28.md", "The kiln was painted.\\n\\nIt was red.\\n"); end("ok");`);
+      await write("05 daily/2026-12-28.md", "The kiln was painted. Or was it?"); await write("05 daily/2026-12-28.md", "The kiln was painted.\\n\\nIt was red.\\n"); end("ok");`);
     await go("daily");
-    expect(told().map(({ isError }) => isError)).toEqual([true, true, true, false]);
+    expect(told().map(({ isError }) => isError)).toEqual([true, true, true, true, false]);
     expect(readFileSync(file("05 daily/2026-12-28.md"), "utf8")).toBe("The kiln was painted.\n\nIt was red.\n");
   });
 });
@@ -259,7 +264,7 @@ describe.skipIf(!python)("a model that does what it should not", { timeout: 20_0
 describe.skipIf(!python)("what is kept back", () => {
   it("gives the model no page and no turn with excluded words or a secret, and takes none from it", async () => {
     updateSettings(db, { privacy: { excludeNotificationKeywords: ["verification code", "Project Heron"] } });
-    page("04 stm/heron.md", "# Bird\n\nProject Heron begins.\n"); page("04 stm/key.md", "api_key: sk-abcdefghijklmnopqrstuvwxyz\n");
+    page("04 stm/heron.md", "# Bird\n\nProject Heron begins.\n"); page("04 stm/key.md", "api_key: sk-abcdefghijklmnop4qrstuvwxyz\n");
     act(`await use("read", { path: "04 stm/heron.md" }); await use("read", { path: "04 stm/key.md" }); await write("04 stm/heron.md", "new"); await use("edit", { path: "04 stm/heron.md", old: "# Bird", new: "x" });
       await use("read", { path: "06 istm/solum/2026-12-28.jsonl" }); await write("04 stm/new.md", "About Project Heron"); await write("04 stm/new.md", "[kept back by Solum]"); end("ok");`);
     const { metrics, log } = (await go())!;
@@ -268,6 +273,29 @@ describe.skipIf(!python)("what is kept back", () => {
     expect(JSON.stringify(told())).not.toMatch(/begins|sk-abc|123456/);
     expect([metrics.keptBack, log]).toEqual([3, expect.stringMatching(/04 stm\/heron\.md\n04 stm\/key\.md\n06 istm/)]);
     expect(readFileSync(file("04 stm/heron.md"), "utf8")).toContain("Project Heron begins");
+  });
+
+  it("lets no command take out what is kept back, or write words that are", async () => {
+    updateSettings(db, { privacy: { excludeNotificationKeywords: ["Project Heron"] } });
+    page("04 stm/heron.md", "# Bird\n\nProject Heron begins.\n");
+    const before = everything();
+    const args = [["move", "archive", "04 stm/heron.md", "--reason", "x"], ["archive", "put", "04 stm/./heron", "--reason=x"], ["move", "archive", "04 stm/kiln.md", "--reason", "Project Heron"], ["move", "rename", "kiln", "--name", "api_key: sk-abcdefghijklmnop4qrstuvwxyz"], ["move archive", "--lock-token"]];
+    act(`for (const args of ${JSON.stringify(args)}) await use("forest", { args }); await write("04 stm/Project Heron.md", "x"); end("The key is sk-abcdefghijklmnop4qrstuvwxyz.");`);
+    expect(await go()).toMatchObject({ summary: "The model found nothing to change in the forest.", log: expect.stringMatching(/^The key is \[redacted\]\./) });
+    expect(told().map(({ text, isError }) => [isError, text.split(" ").slice(0, 3).join(" ")])).toEqual([[true, "The owner keeps"], [true, "The owner keeps"], [true, "This has words"], [true, "This has words"], [true, "This command is"], [true, "This has words"]]);
+    expect(everything()).toEqual(before);
+  });
+
+  it("keeps every line that was taken out with the run, however much is new, and no secret that a command has moved around", async () => {
+    page("04 stm/kiln.md", Array.from({ length: 2000 }, (_, index) => `Old line ${index} of the kiln.`).join("\n") + "\n"); page("04 stm/key.md", "password: hunter2x\n");
+    act(`await write("04 stm/kiln.md", Array.from({ length: 2000 }, (_, index) => "New line " + index + " of the kiln, which is a good deal longer.").join("\\n")); await use("forest", { args: ["move", "archive", "04 stm/other.md", "--reason", "x"] }); end("ok");`);
+    page("04 stm/other.md", "Other.\n");
+    // As a command that works on many pages at once could.
+    writeFileSync(join(bin, "forest"), readFileSync(join(bin, "forest"), "utf8").replace('say("archived " + page);', 'fs.appendFileSync(root + "/04 stm/key.md", "password: hunter3x\\n"); say("archived " + page);'));
+    const pages = (await go())!.pages!, of = (path: string) => pages.find((one) => one.path === path)!.diff;
+    expect(of("04 stm/kiln.md").split("\n").filter((line) => line.startsWith("-"))).toHaveLength(2000);
+    expect(of("04 stm/kiln.md")).toMatch(/\n@ …$/); expect(of("04 stm/kiln.md").length).toBeLessThan(130_000);
+    expect(of("04 stm/key.md")).toBe("@ 1\n password: [redacted]\n+password: [redacted]");
   });
 
   it("keeps what tools have answered in the list of what was sent, while the user wants the text kept", async () => {
@@ -418,7 +446,7 @@ describe.skipIf(!python)("a stop in the middle", () => {
     await expect(passes.recover()).rejects.toThrow("is not there to put its pages back");
     rmSync(root, { recursive: true }); renameSync(root + " away", root);
     expect(passes.giveUp()).toBeUndefined();
-    expect(await passes.recover()).toEqual({ left: ["04 stm/bowl.md"] });
+    expect(await passes.recover()).toEqual({ left: ["04 stm/bowl.md"], kept: [] }); expect(passes.kept).toBeUndefined();
     expect([readFileSync(file("04 stm/bowl.md"), "utf8"), readFileSync(file("04 stm/kiln.md"), "utf8")]).toEqual(["MINE", "# Kiln\n\nIt is blue.\n"]);
   }, 30_000);
 
@@ -429,6 +457,7 @@ describe.skipIf(!python)("a stop in the middle", () => {
     rmSync(root, { recursive: true });
     const folder = passes.giveUp()!;
     expect([passes.unfinished, readFileSync(join(folder, "before/0"), "utf8")]).toEqual([undefined, "# Kiln\n\nIt is blue.\n"]);
+    expect([folder.startsWith(passes.kept!), passes.kept]).toEqual([true, join(dir, "workspace/forest/kept")]);
   }, 30_000);
 
   it("keeps what an editor writes into the old file while the new one is put in place", async () => {
@@ -446,6 +475,47 @@ describe.skipIf(!python)("a stop in the middle", () => {
     const said = execFileSync(process.execPath, ["--no-warnings", script], { encoding: "utf8" });
     expect(said).toMatch("Somebody else wrote into 04 stm/kiln.md at the very moment");
     expect([readFileSync(file("04 stm/kiln.md"), "utf8"), readFileSync(/What they wrote is in (.*)\.$/m.exec(said)![1]!, "utf8"), passes.unfinished]).toEqual(["# Kiln\n\nIt is blue.\n", "# Kiln\n\nIt is blue.\nMY EDIT", undefined]);
+  });
+
+  /** Puts two changed pages, a new one and one that goes in place, lets `meanwhile` work before the end is written down, and takes all of it back. */
+  async function backAfter(meanwhile: (aside: string) => void) {
+    page("04 stm/old/last.md", "LAST\n");
+    const copy = join(dir, "copy"), undo = new ForestUndo(join(dir, "workspace"));
+    cpSync(root, copy, { recursive: true });
+    writeFileSync(join(copy, "04 stm/kiln.md"), "NEW KILN\n"); mkdirSync(join(copy, "04 stm/new")); writeFileSync(join(copy, "04 stm/new/bowl.md"), "NEW\n"); rmSync(join(copy, "04 stm/old"), { recursive: true });
+    const changes = changesBetween(await snapshot(root), await snapshot(copy));
+    expect(changes.map(({ path }) => path)).toEqual(["04 stm/kiln.md", "04 stm/new/bowl.md", "04 stm/old/last.md"]);
+    let error: Error | undefined;
+    try { undo.put(root, copy, changes, undefined, () => { meanwhile(file(`.forest/${readdirSync(file(".forest")).find((name) => name.startsWith("solum-aside"))!}`)); throw new Error("cut off"); }); } catch (thrown) { error = thrown as Error; }
+    expect(undo.standing()).toBeUndefined();
+    const kept = Object.fromEntries((undo.keptIn() ? readdirSync(undo.keptIn()!) : []).map((name) => [name.replace(/^\w+-\d+-/, ""), readFileSync(join(undo.keptIn()!, name), "utf8")]));
+    return { error: error!.message, kept };
+  }
+
+  it("keeps the page from before the pass when somebody has written over the new one, and what was written into the old one", async () => {
+    const { error, kept } = await backAfter((aside) => { writeFileSync(file("04 stm/kiln.md"), "THEIR NEW PAGE\n"); writeFileSync(join(aside, "2"), "LAST\nAND MORE\n"); });
+    expect(error).toMatch(/^Somebody else wrote into 04 stm\/old\/last\.md at the very moment/);
+    expect(kept).toEqual({ "before 04 stm - kiln.md": "# Kiln\n\nIt is blue.\n", "theirs 04 stm - old - last.md": "LAST\nAND MORE\n" });
+    expect([readFileSync(file("04 stm/kiln.md"), "utf8"), readFileSync(file("04 stm/old/last.md"), "utf8"), existsSync(file("04 stm/new"))]).toEqual(["THEIR NEW PAGE\n", "LAST\n", false]);
+    expect(readdirSync(file(".forest")).filter((name) => name.startsWith("solum"))).toEqual([]);
+  });
+
+  it("follows no link and does not get stuck when a folder is something else by now", async () => {
+    const outside = join(dir, "outside");
+    const { error, kept } = await backAfter(() => { renameSync(file("04 stm"), outside); symlinkSync(outside, file("04 stm")); });
+    expect([error, kept]).toEqual(["cut off", { "before 04 stm - kiln.md": "# Kiln\n\nIt is blue.\n", "before 04 stm - old - last.md": "LAST\n" }]);
+    expect([readFileSync(join(outside, "kiln.md"), "utf8"), readdirSync(outside).sort()]).toEqual(["NEW KILN\n", ["kiln.md", "new"]]);
+    // Nothing goes through it on the way in either.
+    const undo = new ForestUndo(join(dir, "workspace"));
+    expect(() => undo.put(root, join(dir, "copy"), [{ path: "04 stm/x.md", before: null, after: "x" }], undefined, () => {})).toThrow("There is a link in the forest, and Solum does not follow links there: 04 stm/x.md");
+    await expect(go()).rejects.toThrow("There is a link in the forest");
+    renameSync(file(".forest"), join(dir, "state")); symlinkSync(join(dir, "state"), file(".forest"));
+    await expect(snapshot(root)).rejects.toThrow("does not follow links there: .forest");
+  });
+
+  it("leaves a file that stands where a folder was", async () => {
+    const { kept } = await backAfter(() => { writeFileSync(file("04 stm/old"), "A FILE"); });
+    expect([readFileSync(file("04 stm/old"), "utf8"), kept, readFileSync(file("04 stm/kiln.md"), "utf8")]).toEqual(["A FILE", { "before 04 stm - old - last.md": "LAST\n" }, "# Kiln\n\nIt is blue.\n"]);
   });
 
   it("loses no edit that is saved at the very moment when the pages are put in place", () => {

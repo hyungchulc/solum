@@ -3,7 +3,7 @@ import { randomBytes, timingSafeEqual } from "node:crypto";
 import { lstatSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
-import { dirname, join } from "node:path";
+import { dirname, join, posix } from "node:path";
 import { told } from "../texts.js";
 import { ForestError } from "./agentForest.js";
 import { isPage, LANES, LAYERS } from "./forestCopy.js";
@@ -40,7 +40,9 @@ export const mayWriteIn: Record<ForestPass, (path: string) => boolean> = {
 };
 
 const MAX_ANSWER = 20_000, MAX_PAGE = 300_000, MAX_CALLS = 500, MAX_BODY = 1_000_000;
-const KEPT_BACK = "[kept back by Solum]";
+/** Every drive takes these, also below the folder of the forest. */
+const MAX_NAME = 200, MAX_PATH = 700;
+export const KEPT_BACK = "[kept back by Solum]";
 export const TOOLS_NAME = "solum_forest";
 const text = (description: string) => ({ type: "string", description }), number = (description: string) => ({ type: "integer", minimum: 1, description });
 const PATH = text("From the top of the forest, such as 04 stm/studio/kiln-two/repairs.md");
@@ -50,7 +52,7 @@ const tool = (name: string, description: string, properties: Record<string, obje
 const TOOLS = [
   tool("forest", "Runs one command of the forest, without a shell: args [\"lint\"] is `forest lint`. Leave out --root and --as, Solum adds them. Long answers are cut: ask again with `from`.",
     { args: { type: "array", items: { type: "string" }, minItems: 1, description: "Such as [\"registry\", \"show\", \"Kiln Two\"]" }, from: number("The character of the answer to begin with. Only for commands that change nothing.") }, ["args"], false),
-  tool("list", "Lists the files and folders in a folder of the forest.", { folder: text("Without it, the top of the forest") }, [], true),
+  tool("list", "Lists the files and folders in a folder of the forest.", { folder: text("Without it, the top of the forest"), from: number("The character of the answer to begin with") }, [], true),
   tool("read", "Reads a page, or the raw turns of a day, as it is in the file.", { path: PATH, from: number("The first line"), lines: number("How many lines") }, ["path"], true),
   tool("write", "Writes a whole page, a new one or one that is there.", { path: PATH, text: text("Everything that stands in the page") }, ["path", "text"], false),
   tool("edit", "Replaces one part of a page. The part has to be in the page exactly once.", { path: PATH, old: text("The part, exactly as it is"), new: text("What comes in its place") }, ["path", "old", "new"], false),
@@ -142,7 +144,7 @@ export class ForestTools {
     };
     switch (name) {
       case "forest": return this.forest(input.args, count("from"));
-      case "list": return this.list(input.folder === undefined ? "" : given("folder"));
+      case "list": return this.list(input.folder === undefined ? "" : given("folder"), count("from"));
       case "read": return this.read(given("path"), count("from"), count("lines"));
       case "write": return this.write(given("path"), given("text"));
       case "edit": return this.edit(given("path"), given("old"), given("new"));
@@ -153,7 +155,7 @@ export class ForestTools {
   /** The place in the copy. Nothing in there is a link, and none of the tools makes one. It is looked at all the same. */
   private place(path: string): string {
     const parts = path.split("/");
-    if (/[\\\0-\x1f]/.test(path) || parts.some((part) => !part || part.startsWith(".")) || ![...LAYERS, LANES].includes(parts[0] as never)) {
+    if (/[\\\p{Cc}\u2028\u2029]/u.test(path) || parts.some((part) => Buffer.byteLength(part) > MAX_NAME) || Buffer.byteLength(path) > MAX_PATH || parts.some((part) => !part || part.startsWith(".")) || ![...LAYERS, LANES].includes(parts[0] as never)) {
       throw new Refused(`This is not a page of the forest: ${JSON.stringify(path).slice(0, 200)}. The folders are ${[...LAYERS, LANES].join(", ")}.`);
     }
     for (let depth = 1; depth <= parts.length; depth++) {
@@ -163,9 +165,9 @@ export class ForestTools {
     return join(this.options.root, ...parts);
   }
 
-  private list(folder: string) {
+  private list(folder: string, from = 1) {
     const names = folder === "" ? [...LAYERS, LANES].map((name) => `${name}/`) : this.entries(folder);
-    return { about: folder || "forest", text: this.cut(this.without(names.join("\n") || "Nothing is in there.", folder), 1) };
+    return { about: folder || "forest", text: this.cut(this.without(names.join("\n") || "Nothing is in there.", folder), from) };
   }
 
   private entries(folder: string) {
@@ -176,6 +178,10 @@ export class ForestTools {
 
   private content(path: string): string {
     try { return readFileSync(this.place(path), "utf8"); } catch (error) { throw error instanceof Refused ? error : new Refused("There is no such page."); }
+  }
+
+  private isPageThere(path: string) {
+    try { return lstatSync(this.place(path)).isFile(); } catch { return false; }
   }
 
   /** A page is given whole or not at all, because a model that does not see a line would write the page without it. */
@@ -206,8 +212,8 @@ export class ForestTools {
     if (!content.trim()) throw new Refused("A page cannot be empty. To take one out, use the forest command that keeps a copy.");
     if (Buffer.byteLength(content) > MAX_PAGE) throw new Refused("This is too long for a page.");
     if (/\0|\ufffd/.test(content) && !(before !== undefined && /\0|\ufffd/.test(before))) throw new Refused("There are broken characters in this text.");
-    if (withheld(content)) throw new Refused("This has words that the owner keeps out, or something that looks like a secret. Write it without that.");
-    if (pass === "daily" && before !== undefined && !content.startsWith(before.trimEnd())) throw new Refused("What stands in the page of a day stays as it is. Add your block after it.");
+    if (withheld(content) || withheld(path)) throw new Refused("This has words that the owner keeps out, or something that looks like a secret. Write it without that.");
+    if (pass === "daily" && before?.trim() && !(content.trimEnd() + "\n").startsWith(before.trimEnd() + "\n")) throw new Refused("What stands in the page of a day stays as it is. Add your block after it.");
     if (content.includes(KEPT_BACK)) throw new Refused(`Do not write ${KEPT_BACK} into a page. Say nothing about what was kept back.`);
     const target = this.place(path);
     mkdirSync(dirname(join(root, path)), { recursive: true, mode: 0o700 });
@@ -232,7 +238,9 @@ export class ForestTools {
     const { root, agent, baseline, pass } = this.options, { command, args } = readCommand(given as string[], pass);
     const readOnly = Object.hasOwn(reads, command);
     if (from > 1 && !readOnly) throw new Refused("Only the answer of a command that changes nothing can be asked for again.");
-    // Paths of pages are answered with what is in them.
+    // They are written into the books of the forest and into pages, as `write` would.
+    if (!readOnly && this.options.withheld(args.join("\n"))) throw new Refused("This has words that the owner keeps out, or something that looks like a secret. Say it without that.");
+    if (Object.hasOwn(writes, command)) for (const arg of args) for (const path of [arg, `${arg}.md`].map(posix.normalize)) if (isPage(path) && this.isPageThere(path)) this.page(path);
     const all = [...args, ...(command === "lint" ? [`--against=${baseline}`] : []), ...(AS_AGENT.includes(command) ? [`--as=${agent}`] : []), ...(command === "guide" ? [] : [`--root=${root}`])];
     const { code, output } = await runCommand(all, this.over.signal);
     // The guide has the words of the package, and none of the user.
@@ -265,7 +273,8 @@ function readCommand(given: string[], pass: ForestPass): { command: string; args
     else if (!/^--(root|as)=/.test(given[at]!)) args.push(given[at]!);
   }
   const known: Record<string, Options> = { ...reads, ...settles, ...(pass !== "daily" && writes) };
-  const command = [args.slice(0, 2).join(" "), args[0] ?? ""].find((name) => Object.hasOwn(known, name));
+  // Each word is an argument of its own, so that nothing behind it goes unseen. The longer name comes first.
+  const command = Object.keys(known).sort((a, b) => b.length - a.length).find((name) => name.split(" ").every((word, at) => args[at] === word));
   if (!command) throw new Refused(`This command is not one of this pass. There are: ${Object.keys(known).join(", ")}.`);
   const options = known[command]!, words = command.split(" ").length;
   let open: "value" | "values" | undefined;

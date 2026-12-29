@@ -35,7 +35,7 @@ async function* filesIn(root: string, path: string, folder: (path: string) => un
   const info = await lstat(join(root, path)).catch((error: NodeJS.ErrnoException) => { if (error.code === "ENOENT") return undefined; throw error; });
   if (!info || isJunk("/" + path)) return;
   // What it leads to can be outside of the forest.
-  if (info.isSymbolicLink()) throw told(ForestError, "There is a link in the forest, and Solum does not follow links there: {path}", { path });
+  if (info.isSymbolicLink()) throw linked(path);
   if (info.isFile()) yield path;
   else if (info.isDirectory()) {
     await folder(path);
@@ -43,8 +43,21 @@ async function* filesIn(root: string, path: string, folder: (path: string) => un
   }
 }
 
+const linked = (path: string) => told(ForestError, "There is a link in the forest, and Solum does not follow links there: {path}", { path });
+
+/** Whether a folder on the way to it is a link by now, so that it would be somewhere else. */
+function throughLink(root: string, path: string): boolean {
+  const parts = path.split("/");
+  for (let depth = 1; depth < parts.length; depth++) {
+    const info = lstatSync(join(root, ...parts.slice(0, depth)), { throwIfNoEntry: false });
+    if (!info?.isDirectory()) return !!info?.isSymbolicLink();
+  }
+  return false;
+}
+
 /** Copies what a pass works with. The caller holds the lock of the forest, so no command of it is in the middle of something. */
 export async function copyForest(from: string, to: string, check: () => void): Promise<void> {
+  if (throughLink(from, REGISTRY)) throw linked(STATE);
   for (const part of COPIED) {
     // Also the empty ones, because the forest looks at them.
     const folder = (path: string) => mkdir(join(to, path), { recursive: true, mode: 0o700 });
@@ -61,12 +74,16 @@ export async function copyForest(from: string, to: string, check: () => void): P
 /** With `all`, also what is only read. */
 export async function snapshot(root: string, { all = false } = {}): Promise<Snapshot> {
   const found: Snapshot = new Map();
+  if (throughLink(root, REGISTRY)) throw linked(STATE);
   for (const part of COPIED) {
     if (!all && ONLY_READ.includes(part)) continue;
     for await (const path of filesIn(root, part)) found.set(path, sha256(await readFile(join(root, path))));
   }
   return found;
 }
+
+/** The same without what is only read. */
+export const writable = (all: Snapshot): Snapshot => new Map([...all].filter(([path]) => !ONLY_READ.some((part) => under(path, part))));
 
 export function changesBetween(before: Snapshot, after: Snapshot): FileChange[] {
   return [...new Set([...before.keys(), ...after.keys()])].sort().map((path) => ({ path, before: before.get(path) ?? null, after: after.get(path) ?? null }))
@@ -116,6 +133,15 @@ interface Journal {
   made: string[];
   /** Folders that go with the last page in them, as in the copy. The forest finds fault with an empty one. */
   gone: string[];
+}
+
+/** What had to go somewhere: `theirs` is what somebody else wrote, and otherwise it is the page from before the pass. */
+export interface KeptAside { path: string; file: string; theirs: boolean }
+export interface TakenBack {
+  run?: Journal["run"];
+  /** Pages that somebody else has changed since, and that stay like that. */
+  left: string[];
+  kept: KeptAside[];
 }
 
 const ASIDE = "solum-aside-";
@@ -179,6 +205,7 @@ export class ForestUndo {
     const made: string[] = [], gone: string[] = [];
     const files = changes.map((change, index) => {
       const { path, before, after } = change;
+      if (throughLink(real, path)) throw linked(path);
       if (hashOf(join(real, path)) !== before) throw meddled(path);
       for (const [side, root, hash] of [["before", real, before], ["after", copy, after]] as const) {
         if (hash === null) continue;
@@ -202,21 +229,21 @@ export class ForestUndo {
         const target = join(real, path), old = join(aside, String(index));
         if (before !== null) {
           moveAside(target, old, path);
-          if (hashOf(old) !== before) { if (!giveBack(old, target)) throw this.keepTheirs(old, path); throw meddled(path); }
+          if (hashOf(old) !== before) { giveBack(old, target); throw meddled(path); }
         }
         if (after !== null) try { place(target, readFileSync(join(this.dir, "after", String(index))), mode); } catch (error) { throw (error as NodeJS.ErrnoException).code === "EEXIST" ? meddled(path) : error; }
       }
       // Something that had the old file open can have written into it since.
       for (const [index, { path, before, after }] of files.entries()) {
-        if (before !== null && hashOf(join(aside, String(index))) !== before) throw this.keepTheirs(join(aside, String(index)), path);
+        if (before !== null && hashOf(join(aside, String(index))) !== before) throw meddled(path);
         if (hashOf(join(real, path)) !== after) throw meddled(path);
       }
       for (const folder of [...journal.gone].reverse()) removeEmpty(join(real, folder));
       for (const folder of new Set(files.map(({ path }) => dirname(path)))) if (existsSync(join(real, folder))) sync(join(real, folder));
       done();
     } catch (error) {
-      this.takeBack();
-      throw error;
+      const theirs = this.takeBack()!.kept.find((one) => one.theirs);
+      throw theirs ? told(ForestError, "Somebody else wrote into {path} at the very moment when the pass was put there, so nothing of it was. What they wrote is in {file}.", { path: theirs.path, file: theirs.file }) : error;
     }
     this.end();
   }
@@ -240,46 +267,65 @@ export class ForestUndo {
     rmSync(this.dir, { recursive: true, force: true });
   }
 
-  /** What somebody wrote into a page in the very moment in which it was changed. It is in no other place, so it is kept in the workspace. */
-  private keepTheirs(from: string, path: string) {
-    const folder = join(dirname(this.dir), "edits"), file = join(folder, `${Date.now()} ${path.replaceAll("/", " - ").slice(-60)}`);
-    mkdirSync(folder, { recursive: true, mode: 0o700 });
-    writeFileSync(file, readFileSync(from), { mode: 0o600 });
-    return told(ForestError, "Somebody else wrote into {path} at the very moment when the pass was put there, so nothing of it was. What they wrote is in {file}.", { path, file });
-  }
+  /** Where everything stays that had to go somewhere. Nobody but the user empties it. */
+  private get kept() { return join(dirname(this.dir), "kept"); }
+
+  keptIn(): string | undefined { return existsSync(this.kept) ? this.kept : undefined; }
 
   /**
    * Puts everything back as it was before a pass, but for what somebody else has changed since. It can stop anywhere and begin
-   * again. The caller holds the lock of the forest. Undefined when nothing stands. `left` are the pages that stay as somebody else has made them.
+   * again. The caller holds the lock of the forest. Undefined when nothing stands. Whatever would be in no other place after that
+   * is kept in the workspace.
    */
-  takeBack(): { run?: Journal["run"]; left: string[] } | undefined {
+  takeBack(): TakenBack | undefined {
     if (!this.standing()) return undefined;
     const { id, real, ino, files, made, gone, run } = this.read();
     if (!this.isHere({ real, ino })) throw told(ForestError, "A pass was cut off in the middle, and the forest is not there to put its pages back: {folder}", { folder: real });
-    const aside = join(real, STATE, ASIDE + id), left: string[] = [];
-    for (const folder of [aside, ...gone.map((path) => join(real, path))]) mkdirSync(folder, { recursive: true, mode: 0o700 });
+    const aside = join(real, STATE, ASIDE + id), left: string[] = [], kept: KeptAside[] = [];
+    const keep = (path: string, index: number, bytes: Buffer, theirs: boolean) => {
+      const file = join(this.kept, `${id}-${index}-${theirs ? "theirs" : "before"} ${path.replaceAll("/", " - ").slice(-60)}`);
+      mkdirSync(this.kept, { recursive: true, mode: 0o700 });
+      writeFileSync(file, bytes, { mode: 0o600, flush: true });
+      kept.push({ path, file, theirs });
+    };
+    mkdirSync(aside, { recursive: true, mode: 0o700 });
     for (const [index, { path, before, after, mode }] of [...files.entries()].reverse()) {
-      const target = join(real, path), saved = (side: string) => readFileSync(join(this.dir, side, String(index)));
+      const target = join(real, path), old = join(aside, String(index)), ours = join(aside, `back-${index}`), saved = (side: string) => readFileSync(join(this.dir, side, String(index)));
+      // The end of Solum can have cut it off while it was written.
+      const isOurs = (file: string, now: string) => now === after || (after !== null && now !== "not a file" && isBeginning(file, saved("after")));
+      const lost = (file: string, isKnown: (now: string) => boolean) => {
+        const now = hashOf(file);
+        if (now !== null && now !== "not a file" && !isKnown(now) && now !== hashOf(target)) keep(path, index, readFileSync(file), true);
+      };
+      const leave = () => {
+        left.push(path);
+        // The pass had taken it away, so nobody else has it.
+        if (before !== null && hashOf(old) === before) keep(path, index, saved("before"), false);
+      };
+      // Something that had a file open can have written into it after it was moved aside.
+      lost(old, (now) => now === before);
+      lost(ours, (now) => isOurs(ours, now));
+      if (throughLink(real, path)) { leave(); continue; }
       const now = hashOf(target);
       if (now === before) continue;
       if (now !== null) {
-        // The end of Solum can have cut it off while it was written.
-        if (now !== after && !(after !== null && now !== "not a file" && isBeginning(target, saved("after")))) { left.push(path); continue; }
-        const ours = join(aside, `back-${index}`);
+        if (!isOurs(target, now)) { leave(); continue; }
         rmSync(ours, { force: true });
         moveAside(target, ours, path);
-        if (hashOf(ours) !== now) { if (!giveBack(ours, target)) this.keepTheirs(ours, path); left.push(path); continue; }
+        if (hashOf(ours) !== now) { giveBack(ours, target); lost(ours, (then) => isOurs(ours, then)); leave(); continue; }
       }
       if (before === null) continue;
-      mkdirSync(dirname(target), { recursive: true, mode: 0o700 });
-      try { place(target, saved("before"), mode); } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-        if (hashOf(target) !== before) left.push(path);
+      try {
+        mkdirSync(dirname(target), { recursive: true, mode: 0o700 });
+        place(target, saved("before"), mode);
+      } catch (error) {
+        if (!["EEXIST", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code!)) throw error;
+        if (hashOf(target) !== before) leave();
       }
     }
-    for (const folder of [...made].reverse()) removeEmpty(join(real, folder));
+    for (const folder of [...made].reverse()) if (!throughLink(real, folder)) removeEmpty(join(real, folder));
     this.end();
-    return { ...(run && { run }), left };
+    return { ...(run && { run }), left, kept };
   }
 
   private isHere({ real, ino }: Pick<Journal, "real" | "ino">) {
@@ -289,7 +335,8 @@ export class ForestUndo {
   /** Gives up on a forest that is not there any more, and keeps what would have gone back in a folder. Returns that folder. */
   setAside(): string | undefined {
     if (!this.standing() || this.isHere(this.read())) return undefined;
-    const folder = join(dirname(this.dir), `not-put-back-${Date.now()}`);
+    const folder = join(this.kept, `not-put-back-${Date.now()}`);
+    mkdirSync(this.kept, { recursive: true, mode: 0o700 });
     renameSync(this.dir, folder);
     renameSync(join(folder, "journal.json"), join(folder, "files.json"));
     return folder;
