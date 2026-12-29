@@ -40,13 +40,19 @@ describe("memory plugins", () => {
     expect(await mark()).toBeNull();
     read.mockClear();
     await writeFile(page, "One");
-    const one = await mark();
-    expect(await mark(one)).toBe(one);
-    expect(read).toHaveBeenCalledOnce();
-    await writeFile(page, "Two!");
-    expect((await mark(one))!.hash).not.toBe(one!.hash);
-    await writeFile(page, "One");
-    expect((await mark(one))!.hash).toBe(one!.hash);
+    // A file that changed just now has no stamp to be trusted by yet; once it has settled, the same mark comes back.
+    const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 10_000);
+    try {
+      const one = await mark();
+      expect(await mark(one)).toBe(one);
+      expect(read).toHaveBeenCalledOnce();
+      await writeFile(page, "Two!");
+      expect((await mark(one))!.hash).not.toBe(one!.hash);
+      await writeFile(page, "One");
+      expect((await mark(one))!.hash).toBe(one!.hash);
+    } finally {
+      clock.mockRestore();
+    }
     for (const path of ["../x.md", "nowhere/x.md", ".solum-meta/state.json"]) await expect(hub.active.markOf!(path)).rejects.toThrow();
 
     // A plugin has no file to look at, so its text is read each time.
