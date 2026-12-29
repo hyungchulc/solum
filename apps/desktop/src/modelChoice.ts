@@ -26,6 +26,12 @@ export function effortsFor(models: Bootstrap['models'], id: string): readonly Ef
   return EFFORTS.filter(level => has.has(level))
 }
 
+/** For a setting that holds for several models: every level that one of them has, and the one that is set. All of them while no program is installed. */
+export function effortsToSet(models: Bootstrap['models'], picked: string, set: string): readonly Effort[] {
+  const own = effortsFor(models, picked || 'auto'), has = own.length ? own : EFFORTS
+  return EFFORTS.filter(level => has.includes(level) || level === set)
+}
+
 export const modelName = (models: Bootstrap['models'], id: string) => models.find(model => model.id === id)?.name ?? id
 
 type T = (key: MessageKey, params?: Record<string, string | number>) => string

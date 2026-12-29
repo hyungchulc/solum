@@ -1,9 +1,9 @@
 import { useId, useState, type ReactNode } from 'react'
 import { ArrowDown, ArrowUp, X } from 'lucide-react'
 import type { Bootstrap, Effort, SettingsPatch, SolumSettings, Tier } from '../api'
-import { DEFAULT_RESERVE, EFFORTS, isChoosing, SETTING_RANGES, TIERS } from '../../../../packages/core/src/settings/settings'
+import { DEFAULT_RESERVE, isChoosing, SETTING_RANGES, TIERS } from '../../../../packages/core/src/settings/settings'
 import { PRESETS, presetChanges, presetOf, startAuto, type Preset } from '../../../../packages/core/src/settings/presets'
-import { changeText, EFFORT_NAMES, MODE_NAMES, modelName, PRESET_HINTS, PRESET_NAMES, ROLES, TIER_NAMES } from '../modelChoice'
+import { changeText, EFFORT_NAMES, effortsToSet, MODE_NAMES, modelName, PRESET_HINTS, PRESET_NAMES, ROLES, TIER_NAMES } from '../modelChoice'
 import { useI18n } from '../i18n'
 import { Disclosure, SegmentedControl } from './ui'
 import { Group, Row, ValueInput } from './settingsParts'
@@ -80,16 +80,16 @@ export function Roles({ models, settings, save, options }: Props & { options: { 
     {ROLES.map(([role, name]) => {
       const { effort, min, max, order } = settings.roles[role], picked = settings.taskOverrides[role]
       const change = (values: Partial<Models['roles'][typeof role]>) => void save({ roles: { [role]: values } })
-      const efforts = models.find(({ id }) => id === picked)?.efforts ?? EFFORTS, label = role === 'chat' ? t('Main model') : t(name)
+      const label = role === 'chat' ? t('Main model') : t(name)
       const summary = [effort && (effort === 'auto' ? t('Set by the provider') : t(EFFORT_NAMES[effort])), (min !== 'light' || max !== 'top') && (min === max ? t(TIER_NAMES[min]) : t('{from} to {to}', { from: t(TIER_NAMES[min]), to: t(TIER_NAMES[max]) })), order.length > 0 && t('own order')].filter(Boolean).join(', ')
       return <div className="settings-role" key={role}>
         <Row id={`override-${role}`} label={t(name)} hint={role === 'chat' ? t('The main model, for conversation.') : undefined}><select id={`override-${role}`} value={picked} onChange={event => void save({ taskOverrides: { [role]: event.target.value } })}>
           <option value="">{t('Use default')}</option>{options.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}</select></Row>
         <Disclosure title={t('More for {role}', { role: label }) + (summary && `: ${summary}`)} onOpen={shown => setOpen(all => shown ? [...all, role] : all.filter(other => other !== role))}>{open.includes(role) && <>
-          {select(`role-${role}-effort`, t('Thinking for {role}', { role: label }), effort, <>
+          {/* Models in Ollama have neither levels nor strengths. */}
+          {role !== 'local_private' && <>{select(`role-${role}-effort`, t('Thinking for {role}', { role: label }), effort, <>
             <option value="">{t('Same as in general')}</option><option value="auto">{t('Set by the provider')}</option>
-            {EFFORTS.filter(level => efforts.includes(level) || level === effort).map(level => <option key={level} value={level}>{t(EFFORT_NAMES[level])}</option>)}</>, value => change({ effort: value as Effort }))}
-          {role !== 'local_private' && <>
+            {effortsToSet(models, picked, effort).map(level => <option key={level} value={level}>{t(EFFORT_NAMES[level])}</option>)}</>, value => change({ effort: value as Effort }))}
             {select(`role-${role}-min`, t('Weakest for {role}', { role: label }), min, TIERS.map(tier => <option key={tier} value={tier} disabled={TIERS.indexOf(tier) > TIERS.indexOf(max)}>{t(TIER_NAMES[tier])}</option>), value => change({ min: value as Tier }))}
             {select(`role-${role}-max`, t('Strongest for {role}', { role: label }), max, TIERS.map(tier => <option key={tier} value={tier} disabled={TIERS.indexOf(tier) < TIERS.indexOf(min)}>{t(TIER_NAMES[tier])}</option>), value => change({ max: value as Tier }))}
           </>}
