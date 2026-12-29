@@ -413,6 +413,8 @@ export interface SolumSettings {
     language: LanguagePreference;
     /** A small message in the app when something new needs the user. The bell counts them either way. */
     noticePopups: boolean;
+    /** A few tips for the start, at the top of Home. Off once the user is done with them. */
+    showTips: boolean;
   };
   appearance: {
     theme: ThemePreference; accent: AccentPreference; density: DensityMode;

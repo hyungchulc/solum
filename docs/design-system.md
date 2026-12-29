@@ -33,6 +33,8 @@ Solum uses the canonical macOS 3-pane workspace geometry on an **8pt spacing gri
 
 - **Tauri macOS Window:** Uses `titleBarStyle: "Overlay"` and `hiddenTitle: true` so macOS traffic lights sit cleanly inside the top of the vibrant sidebar, with `data-tauri-drag-region` on the sidebar header and unified toolbar.
 - **Sidebar (`232px`):** Translucent source-list material (`--surface-sidebar`, `backdrop-filter: blur(24px) saturate(180%)`), collapsible via toolbar button or `⌘⌥S`. Grouped sections with `11px` medium tertiary headers and `32px` source-list rows.
+- **Keyboard shortcuts** are rows in `apps/desktop/src/shortcuts.ts`. A handler asks `pressed(event, id)`, and tooltips, the command palette and the list in Help show `shownKeys(id)`, so a new shortcut starts with a row there.
+- **Help** says what each view and each tab of Settings does in `apps/desktop/src/help.ts`. A change of what one does changes its topic too.
 - **Unified Toolbar (`52px`):** Translucent header material (`--surface-toolbar`), hairline bottom separator. Leading: sidebar toggle + view title + concise count/subtitle. Trailing: contextual segmented control or search, primary action button, inspector toggle (`⌘⌥I`).
 - **Inspector (`296px`):** Collapsible right-hand inspector pane showing contextual properties, live generated dashboards, or metadata without cluttering the main canvas.
 
