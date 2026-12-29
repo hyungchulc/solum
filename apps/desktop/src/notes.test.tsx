@@ -113,6 +113,13 @@ describe('the field',()=>{
     expect([linkedRecord('solum://record/a%2Fb'),linkedRecord('solum://record/%'),linkedRecord('https://a')]).toEqual(['a/b',undefined,undefined])
     expect(insertRecordLink(0,0,{id:'a b',title:'x\ny'}).text).toBe('[x y](solum://record/a%20b)')
   })
+  it('changes what is marked in a note with the line ends of Windows, and not the text beside it',()=>{
+    render(<Field start={'- one\r\n- two\r\n- three'}/>)
+    const from=field().value.indexOf('two'); field().setSelectionRange(from,from+3)
+    fireEvent.keyDown(field(),{key:'b',metaKey:true}); expect(field().value).toBe('- one\n- **two**\n- three')
+    cleanup(); render(<Field start={'- one\r\n- two\r\n- three'}/>); field().setSelectionRange(field().value.length,field().value.length)
+    fireEvent.keyDown(field(),{key:'Enter'}); expect(field().value).toBe('- one\n- two\n- three\n- ')
+  })
   it('knows the shortcuts',()=>{
     render(<Field start="word"/>); field().setSelectionRange(0,4)
     fireEvent.keyDown(field(),{key:'b',metaKey:true}); expect(field().value).toBe('**word**')
