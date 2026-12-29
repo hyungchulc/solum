@@ -2,7 +2,7 @@
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
-import { startChannels, startScheduler } from "@solum/core";
+import { startChannels, startChatQueue, startScheduler } from "@solum/core";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
 import { acquireDaemonWorkspace } from "./daemonOwnership.js";
 import { announceManagedReady, readManagedLaunch } from "./managedLaunch.js";
@@ -19,6 +19,7 @@ let ctx: SolumContext | undefined;
 let release: (() => void) | undefined;
 let stopScheduler = async () => {};
 let stopChannels = async () => {};
+let stopChatQueue = async () => {};
 let stopping = false;
 let ready = false;
 let shuttingDown = false;
@@ -46,12 +47,14 @@ function shutdown() {
   shuttingDown = true;
   // Stop accepting/writing new work. Keep the lease until existing work is
   // drained and the database is closed; a crash releases it automatically.
-  const stopped = Promise.all([stopScheduler(), stopChannels(), ctx?.repriseImport.close(), ctx?.inboxServer.close()]);
+  const stopped = Promise.all([stopScheduler(), stopChannels(), stopChatQueue(), ctx?.repriseImport.close(), ctx?.mcpServers.close(), ctx?.inboxServer.close()]);
   const deadline = setTimeout(() => exitDaemon(1), 3000);
   deadline.unref();
   server.close(async () => {
     try {
       await stopped;
+      // A request that has ended since then can have asked for a new token, and the old one is used up.
+      await ctx?.mcpServers.close();
       ctx?.db.close();
       clearTimeout(deadline);
       exitDaemon(0);
@@ -88,6 +91,7 @@ try {
       return ctx!.memoryHub.unavailableDir() ? null : ctx!.memoryHub;
     });
     stopChannels = startChannels(ctx.channels);
+    stopChatQueue = startChatQueue(ctx.chatQueue);
     // Only when the user has opened it.
     void ctx.inboxServer.start();
     server.on("error", (error) => {

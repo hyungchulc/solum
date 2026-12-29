@@ -252,6 +252,11 @@ describe('Settings window integration',()=>{
     tab('Advanced');const days=screen.getByRole('spinbutton',{name:'Keep captures for (days)'});fireEvent.change(days,{target:{value:'90'}});fireEvent.blur(days);await saved()
     expect(stored).toMatchObject({memory:{activeSystem:'custom:notes',retrievalMode:'keyword'},connections:{repriseCaptureEnabled:true,mcpServerEnabled:false},scheduler:{enabled:false},usage:{quotaWarningThresholdPct:90},advanced:{dataRetentionDays:90}})
   })
+  it('only tells about a missing connection until the user chooses otherwise',async()=>{
+    modal('models');const choice=screen.getByRole('combobox',{name:'When there is no connection'}) as HTMLSelectElement
+    expect([choice.value,[...choice.options].map(option=>option.text)]).toEqual(['tell',['Use a model on this computer','Wait until there is a connection','Only tell me']])
+    fireEvent.change(choice,{target:{value:'wait'}});await saved();expect(stored.models.whenOffline).toBe('wait')
+  })
   it('confirms section and full resets, and cancels without mutating settings',async()=>{
     stored.appearance.theme='dark';stored.general.language='en';modal('appearance')
     fireEvent.click(screen.getByRole('button',{name:'Reset current tab'}));expect(screen.getByRole('alertdialog')).toBeTruthy()

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { api, type Bootstrap, type Conversation, type ConversationTurn } from './api'
+import { api, type AttachmentMeta, type Bootstrap, type Conversation, type ConversationTurn, type QueuedMessage } from './api'
 import { HomeView } from './components/HomeView'
 import { Markdown, parseMarkdown } from './components/Markdown'
 import { changeProse } from '../../../packages/core/src/markdown'
@@ -283,5 +283,74 @@ describe('Chats',()=>{
     expect(box().value).toBe('Not delivered yet')
     await act(async()=>finish({reply:'ok',modelUsed:'claude',contextSnippets:[],conversation:chat('c')}))
     cleanup()
+  })
+
+  describe('that wait for a connection',()=>{
+    const waits = (id:number,extra:Partial<QueuedMessage>={}):QueuedMessage => ({id,message:'Hello '+id,chosen:'claude',web:false,files:[],state:'waiting',createdAt:'',...extra})
+    const box = () => screen.getByRole('textbox',{name:'Message Solum'}) as HTMLTextAreaElement
+    const write = async(text:string) => { fireEvent.change(box(),{target:{value:text}}); await click('Send message') }
+    afterEach(()=>{ vi.useRealTimers() })
+
+    it('are shown as waiting, and as answered when they are, without the user asking',async()=>{
+      vi.useFakeTimers()
+      vi.spyOn(api,'chat').mockResolvedValue({queued:waits(1),conversation:chat('a')})
+      const look = vi.spyOn(api,'conversation').mockResolvedValue({conversation:chat('a'),turns:[],queue:[waits(1,{state:'sending',web:true})]})
+      render(<HomeView {...props} selectModel={vi.fn()}/>)
+      await write('Hello 1')
+      expect([screen.getByText('Hello 1').className,box().value]).toEqual(['message-user',''])
+      expect(screen.getAllByText('Hello 1')).toHaveLength(1)
+      screen.getByText('Waits until Claude can be reached. Solum sends it then.')
+      const wait = () => act(async()=>{ await vi.advanceTimersByTimeAsync(3000) })
+      await wait(); screen.getByText(/^On its way to Claude…/); expect(screen.getAllByText(/Look it up on the web/)).toHaveLength(2)
+      look.mockResolvedValue({conversation:chat('a',{updatedAt:'2026-12-02T00:00:00Z'}),turns:[turn('Hello 1',{reply:'There you are',routing:{task:'chat',reason:'Chosen by you. It waited until the service could be reached, as you chose in Settings.',skipped:[]}})],queue:[]})
+      await wait(); screen.getByText('There you are'); screen.getByText(/It waited until the service could be reached/)
+      expect(screen.queryByRole('button',{name:'Cancel'})).toBeNull()
+      // Nothing waits, so nothing is asked for any more.
+      const asked = look.mock.calls.length; await wait(); await wait(); expect(look).toHaveBeenCalledTimes(asked)
+    })
+
+    it('go back in front of what is in the field, with their files, and say when they may have arrived',async()=>{
+      vi.spyOn(api,'conversations').mockResolvedValue({conversations:[chat('a',{unsent:true})]})
+      const held = waits(2,{state:'held',reason:{key:'An earlier message of this chat was not sent, so Solum did not send this one either.'}})
+      vi.spyOn(api,'conversation').mockResolvedValue({conversation:chat('a'),turns:[turn('Before')],queue:[waits(1),held,waits(3,{state:'held',reason:'Claude broke'})]})
+      const file = {id:'f',name:'a.txt',kind:'file'} as AttachmentMeta
+      const back = vi.spyOn(api,'takeBack').mockImplementation(async id=>({message:'Hello '+id,files:id===1?[file]:[],late:id===2,conversation:chat('a')}))
+      render(<HomeView {...props} selectModel={vi.fn()}/>)
+      await click('Chats'); expect((await screen.findByRole('button',{name:/^Chat a/})).textContent).toContain('Has a message that was not sent')
+      await act(async()=>{ fireEvent.click(screen.getByRole('button',{name:/^Chat a/})) })
+      screen.getByText('Not sent: Claude broke'); screen.getByText('Not sent: '+(held.reason as {key:string}).key)
+      fireEvent.change(box(),{target:{value:'My draft'}})
+      await click('Cancel')
+      expect([back.mock.calls,box().value]).toEqual([[[1]],'Hello 1\n\nMy draft'])
+      expect(screen.getByRole('button',{name:'Remove a.txt'})).toBeTruthy(); expect(screen.queryByRole('alert')).toBeNull()
+      await act(async()=>{ fireEvent.click(screen.getAllByRole('button',{name:'Take back'})[0]!) })
+      expect(box().value).toBe('Hello 2\n\nHello 1\n\nMy draft')
+      expect(screen.getByRole('alert').textContent).toContain('may have arrived already')
+      // Taken back in another window.
+      back.mockRejectedValue(new Error('This message does not wait any more.'))
+      await click('Take back'); expect(screen.getByRole('alert').textContent).toBe('This message does not wait any more.')
+      expect(box().value).toBe('Hello 2\n\nHello 1\n\nMy draft')
+    })
+
+    it('wait until the end of an incognito session, and stay in their chat',async()=>{
+      vi.spyOn(api,'conversations').mockResolvedValue({conversations:[chat('a',{unsent:true})]})
+      vi.spyOn(api,'conversation').mockResolvedValue({conversation:chat('a'),turns:[turn('Before')],queue:[waits(1)]})
+      const incognito = {session:{id:'s',since:'2026-12-01T00:00:00Z',reads:true},chats:[],holds:{chats:0,messages:0,files:0,unanswered:0},mark:'s:0'}
+      render(<HomeView {...props} data={{...props.data,incognito} as unknown as Bootstrap} selectModel={vi.fn()}/>)
+      await click('Chats'); await act(async()=>{ fireEvent.click(await screen.findByRole('button',{name:/^Chat a/})) })
+      screen.getByText('Waits until you leave incognito. Solum sends it to Claude then.')
+      expect((screen.getByRole('button',{name:'Cancel'}) as HTMLButtonElement).disabled).toBe(true)
+    })
+
+    it('are kept back when the chat is switched to this computer',async()=>{
+      vi.spyOn(api,'chat').mockResolvedValue({queued:waits(1),conversation:chat('a')})
+      const hold = vi.spyOn(api,'holdChat').mockResolvedValue({queue:[waits(1,{state:'held',reason:'Kept here'})]})
+      render(<HomeView {...props} selectModel={vi.fn()}/>)
+      const here = () => act(async()=>{ fireEvent.click(screen.getByRole('checkbox',{name:'Only on this computer'})) })
+      await write('Hello 1'); await here()
+      expect(hold.mock.calls).toEqual([['a']]); screen.getByText('Not sent: Kept here')
+      await here(); await here(); expect(hold).toHaveBeenCalledTimes(1)
+      await click('New chat'); expect(screen.queryByText('Hello 1')).toBeNull()
+    })
   })
 })

@@ -16,6 +16,8 @@ It stays on until you leave it, also after a crash, a restart or a restore of a 
 | Recording a meeting | Refused. One that is running is ended, and what came until then is kept. |
 | Scheduled jobs | None starts, also not by hand. One with steps ends early. Any other one ends its present work, and that run is noted. What was missed is caught up once afterwards. |
 | Messengers | Solum does not look for messages. They wait at their service, and are answered afterwards, unless they are older than a day by then. |
+| Messages that wait for a connection | They wait on, and Solum sends them afterwards. One that was already on its way when the session began may have arrived, so it is held for you. A message of an incognito chat never waits: when its model cannot be reached, a model on this computer answers if you have chosen that, and else Solum says so. |
+| Feedback on answers | Not taken. |
 | Agents through MCP | They can read. Every tool that changes something is refused before anything is written, also into the audit log. The refusal does not say why. |
 | The inbox for agents | It answers `503`, without a reason. You cannot leave a task either, because its text would be stored. |
 | Imports | Refused: chats, notes and captures from Reprise. A running import from Reprise is stopped and can go on later. |
@@ -46,6 +48,7 @@ Besides that, in a session:
 
 - the row of the session itself, until you leave it,
 - a counter that makes permissions for a capture from before invalid (`native_capture_policy`),
+- a message that was on its way for a connection when the session began is marked as held, or as waiting again,
 - the word index of records catches up when the session begins, with what was saved before,
 - what goes by time still goes: entries of the list that are older than you want them, and tasks of the inbox that nobody picked up.
 

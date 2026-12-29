@@ -27,6 +27,7 @@ import type { PipelineStep, PromptSettings, StepInfo } from '../../../packages/c
 import type { HarnessVersion } from '../../../packages/core/src/models/harness'
 import type { MemoryPageOutline } from '../../../packages/core/src/memory/links'
 import type { MemoryBacklink, ResolvedMemoryLink } from '../../../packages/core/src/memory/pages'
+import type { McpSignIn } from '../../../packages/core/src/adapters/mcpAccounts'
 import type { McpGrants, McpServerInfo, McpToolMode, NewMcpServer } from '../../../packages/core/src/adapters/mcpServers'
 import type { SentEntry, SentFilter } from '../../../packages/core/src/models/sentLog'
 import type { ExtensionChoices, ExtensionPreview, ExtensionRequest as CoreExtensionRequest, ExtensionResult, ExtensionsState, ExtensionTarget, NewExtension, ShownDraft } from '../../../packages/core/src/extensions/extensions'
@@ -36,6 +37,7 @@ import type { ForestAgent, ForestAgentInfo, ForestAnswers, ForestPreview } from 
 import type { ToolCall, ToolStep } from '../../../packages/core/src/models/chatTools'
 import type { Conversation, ConversationTurn } from '../../../packages/core/src/db/conversations'
 import type { Discarded, HeldChat, IncognitoEnded, IncognitoState } from '../../../packages/core/src/incognito/chats'
+import type { QueuedMessage } from '../../../packages/core/src/models/chatQueue'
 import type { ChannelLogin } from '../../../packages/core/src/adapters/channelRuntime'
 import type { ChannelChat } from '../../../packages/core/src/adapters/channels'
 import type { DatabaseRights } from '../../../packages/core/src/db/oneDb'
@@ -54,7 +56,7 @@ import type { McpServerCheck } from '../../../packages/core/src/adapters/mcpClie
 import type { SolumText } from '../../../packages/core/src/texts'
 
 export type * from '../../../packages/core/src/types'
-export type { Conversation, ConversationTurn, McpServerInfo, NewMcpServer, SentEntry, SentFilter, ToolCall, ToolStep }
+export type { Conversation, ConversationTurn, McpServerInfo, NewMcpServer, QueuedMessage, SentEntry, SentFilter, ToolCall, ToolStep }
 export type { ForestAnswers, ForestPreview }
 export type { Discarded, HeldChat, IncognitoEnded, IncognitoState }
 export type { PipelineStep, PromptSettings, RunDetail, StepInfo, StepRun, StepState }
@@ -76,6 +78,7 @@ export type { ExtensionPreview, ExtensionResult, ExtensionsState, ExtensionTarge
 export type ExtensionRequest = Exclude<CoreExtensionRequest,{action:'install'}> | {action:'install'; server:Omit<NewExtension,'command'>&{command?:string}; targets:ExtensionTarget[]}
 /** `version` is null while the forest program is not installed. */
 export interface ForestStatus {version:string|null; agent?:ForestAgentInfo; waiting?:number; problem?:{error:string; text?:SolumText}}
+export type { McpSignIn }
 export type { ChannelChat, ChannelLogin, CleanupPlan, CleanupResult, HarnessVersion, StorageAudit }
 export type { BackupSummary, Notice, NoticeList, SavedView, DoctorReport, RestoreStatus }
 export type { RecordAnswer, RecordChange, RecordField, TrashItem, TrashList, RecordSearchFilters, RecordSearchHit, SavedSearch }
@@ -148,13 +151,16 @@ interface Reply {
   web?:ConversationTurn['web']
   tools?:ToolStep[]
   waiting?:undefined
+  queued?:undefined
   conversation:Conversation
   generatedDashboard?:LiveDashboardSpec
   evaluatedDashboard?:EvaluatedDashboard | null
 }
 
 /** Nothing is answered yet, because the user has to decide about a call of a tool. */
-interface Waiting { waiting:ToolCall; tools:ToolStep[] }
+interface Waiting { waiting:ToolCall; tools:ToolStep[]; queued?:undefined }
+/** The service was not reached, and the message waits, as the user has chosen in Settings. */
+interface Queued { queued:QueuedMessage; conversation:Conversation; waiting?:undefined }
 interface TurnReply { help:TurnAnswer; waiting?:undefined }
 
 /** Newest first. `truncated` when there are more than were asked for. */
@@ -287,7 +293,7 @@ export const api = {
   /** Without a model, solumd uses the default of the workspace as it is at that moment. */
   /** Without a conversation, solumd starts one. Otherwise its earlier messages go along. */
   chat: (message:string,modelId:string|undefined,attachmentIds:string[],onDevice=false,conversationId?:string,/** The models that may search the web for it, and use the tools of the user. */ web?:string,tools?:string,/** The tools that were on when the user said so. */ toolsGrant?:string) =>
-    post<Reply|Waiting>('chat',{message,modelId,attachmentIds,onDevice,conversationId,web,tools,toolsGrant}),
+    post<Reply|Waiting|Queued>('chat',{message,modelId,attachmentIds,onDevice,conversationId,web,tools,toolsGrant}),
   /** Only in the memory of solumd. `reads` is whether memory and records may go along. */
   chatIncognito: (ask:{message:string;modelId?:string;attachmentIds:string[];onDevice:boolean;conversationId?:string;web?:string;reads:boolean}) => post<Reply>('chat',{...ask,incognito:true}),
   incognito: () => request<{incognito:IncognitoState}>('incognito'),
@@ -313,7 +319,11 @@ export const api = {
   renameMcpServer: (key:string,name:string) => request<{server:McpServerInfo}>('mcp/servers/'+id(key),'PATCH',{name}),
   switchMcpServer: (key:string,enabled:boolean) => request<{server:McpServerInfo}>('mcp/servers/'+id(key),'PATCH',{enabled}),
   allowMcpTool: (key:string,{name,digest}:{name:string;digest:string},mode:McpToolMode) => request<{server:McpServerInfo}>('mcp/servers/'+id(key),'PATCH',{tool:name,digest,mode}),
-  removeMcpServer: (key:string) => request<{removed:boolean}>('mcp/servers/'+id(key),'DELETE'),
+  removeMcpServer: (key:string) => request<{removed:boolean}>('mcp/servers/'+id(key),'DELETE',undefined,undefined,ASKED),
+  /** Gives the address to open. Whether it worked is in the server, once the browser is back at solumd. */
+  signInMcpServer: (key:string,client:{clientId?:string; clientSecret?:string}) => request<{signIn:McpSignIn; server:McpServerInfo}>('mcp/servers/'+id(key)+'/sign-in','POST',client,undefined,ASKED),
+  cancelMcpSignIn: (key:string) => request<{server:McpServerInfo}>('mcp/servers/'+id(key)+'/sign-in','DELETE'),
+  signOutMcpServer: (key:string) => request<{server:McpServerInfo; revoked:boolean}>('mcp/servers/'+id(key)+'/account','DELETE',undefined,undefined,ASKED),
   inbox: () => request<InboxState>('inbox'),
   changeInbox: (change:Partial<InboxDoor>) => request<InboxState>('inbox','PATCH',change),
   /** Starts the programs that are installed, only to ask whether they are signed in. */
@@ -329,7 +339,13 @@ export const api = {
   cancelInboxTask: (task:string) => post<InboxState&{cancelled:boolean}>('inbox/tasks/'+id(task)+'/cancel'),
   deleteInboxTask: (task:string) => request<InboxState>('inbox/tasks/'+id(task),'DELETE'),
   conversations: (q:string,signal?:AbortSignal) => request<{conversations:Conversation[]}>('conversations?q='+id(q),'GET',undefined,signal),
-  conversation: (key:string) => request<{conversation:Conversation; turns:ConversationTurn[]}>('conversations/'+id(key)),
+  conversation: (key:string) => request<{conversation:Conversation; turns:ConversationTurn[]; /** What was not sent yet. */ queue?:QueuedMessage[]}>('conversations/'+id(key)),
+  /** Takes back a message that waits. `late` means that it may have arrived already. The chat is gone when it was all of it. */
+  takeBack: (queued:number) => request<{message:string; files:AttachmentMeta[]; late:boolean; conversation:Conversation|null}>('chat/queue/'+queued,'DELETE'),
+  /** Nothing of the chat that waits leaves this computer any more. */
+  holdChat: (key:string) => post<{queue:QueuedMessage[]}>('conversations/'+id(key)+'/hold'),
+  /** Tells solumd that this window sees a connection again. */
+  cameOnline: () => post('online'),
   updateConversation: (key:string,patch:{title?:string; pinned?:boolean; forest?:boolean}) => request<{conversation:Conversation}>('conversations/'+id(key),'PATCH',patch),
   /** `discarded` for an incognito one. */
   deleteConversation: (key:string) => request<{deleted:boolean;discarded?:Discarded}>('conversations/'+id(key),'DELETE'),

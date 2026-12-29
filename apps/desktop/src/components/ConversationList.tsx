@@ -74,7 +74,7 @@ export function ConversationList({held=[],session=false,workspace,forest,current
           <button className="btn danger" disabled={locked} onClick={()=>void act(chat.id,async()=>{ await api.deleteConversation(chat.id); return {} })}>{t('Delete')}</button></div>
       </div> : <>
         <button className="chat-open" disabled={locked} aria-current={chat.id===current?.id||undefined} aria-busy={opening===chat.id||undefined} onClick={()=>open(chat.id)}>
-          <span className="truncate">{chat.title}</span><small>{chat.importedFrom?`${chatOrigins[chat.importedFrom]} · ${dayOf(chat.updatedAt,locale)}`:stamp(chat.updatedAt,locale)}</small></button>
+          <span className="truncate">{chat.title}</span><small>{chat.importedFrom?`${chatOrigins[chat.importedFrom]} · ${dayOf(chat.updatedAt,locale)}`:stamp(chat.updatedAt,locale)}{chat.unsent&&<> · {t('Has a message that was not sent')}</>}</small></button>
         <span className="chat-tools">
           {forest && !chat.onDevice && !chat.incognito && <button className="icon" disabled={locked} aria-pressed={!!chat.forest} title={t(chat.forest?'Bring no more of this chat into the forest':'Bring this chat into the forest')} aria-label={t(chat.forest?'Bring no more of {item} into the forest':'Bring {item} into the forest',{item:chat.title})}
             onClick={()=>void act(chat.id,()=>api.updateConversation(chat.id,{forest:!chat.forest}))}><Trees className={chat.forest?'text-accent':undefined}/></button>}
