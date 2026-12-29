@@ -90,6 +90,16 @@ describe("settings", () => {
     expect(getSettings(db)).toEqual(defaults);
   });
 
+  it("reads the old true/false Reduce motion setting as the three-way choice", () => {
+    db.setSetting("appearance.reducedMotion", true);
+    expect(getSettings(db).appearance.reducedMotion).toBe("on");
+    db.setSetting("appearance.reducedMotion", false);
+    expect(getSettings(db).appearance.reducedMotion).toBe("system");
+    expect(updateSettings(db, { appearance: { reducedMotion: "off" } }).appearance.reducedMotion).toBe("off");
+    expect(() => updateSettings(db, { appearance: { reducedMotion: true } } as never)).toThrow(TypeError);
+    expect(() => updateSettings(db, { appearance: { reducedMotion: "auto" } } as never)).toThrow(TypeError);
+  });
+
   it("moves the choices that older versions stored, once", () => {
     db.setSetting("security.exclusionRules", { excludeApps: ["Diary"], excludeNotifications: { apps: [], keywords: ["code"] } });
     db.setSetting("memory.active", "llm-wiki");
