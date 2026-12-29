@@ -9,7 +9,8 @@ import { Area, AreaChart, Bar, BarChart, CartesianGrid, Line, LineChart, Tooltip
 import type { ModelUsageTotal } from '../../api'
 import { formatDate, formatNumber, useI18n } from '../../i18n'
 
-function ChartFrame({ label, children }: { label: string; children: (width: number) => ReactNode }) {
+function ChartFrame({ label, table, children }: { label: string; table?: ReactNode; children: (width: number) => ReactNode }) {
+  const { t } = useI18n()
   const ref = useRef<HTMLDivElement>(null)
   const [width, setWidth] = useState(640)
   useEffect(() => {
@@ -21,7 +22,19 @@ function ChartFrame({ label, children }: { label: string; children: (width: numb
     observer.observe(element)
     return () => observer.disconnect()
   }, [])
-  return <div className="evil-chart" ref={ref} role="group" aria-label={label}>{children(width)}</div>
+  return <div className="evil-chart" ref={ref} role="group" aria-label={label}>
+    <div aria-hidden="true">{children(width)}</div>
+    {table && <details className="chart-table"><summary>{t('View as table')}</summary>{table}</details>}
+  </div>
+}
+
+/** The same numbers the chart draws, as a real table for keyboard and screen-reader users. */
+function ChartTable({ columns, rows }: { columns: string[]; rows: (string | number)[][] }) {
+  const { locale } = useI18n()
+  return <div className="table-wrap"><table>
+    <thead><tr>{columns.map(column => <th key={column}>{column}</th>)}</tr></thead>
+    <tbody>{rows.map((row, index) => <tr key={index}>{row.map((cell, column) => <td key={column} className={typeof cell === 'number' ? 'tabular-nums' : undefined}>{typeof cell === 'number' ? formatNumber(locale, cell) : cell}</td>)}</tr>)}</tbody>
+  </table></div>
 }
 
 function ChartTooltip({ label, rows }: { label: ReactNode; rows: { name: string; value: number | string }[] }) {
@@ -33,7 +46,8 @@ export function UsageTrendAreaChart({ data, metric = 'tokens' }: { data: { date:
   const id = useId().replace(/:/g, '')
   const { t, locale } = useI18n()
   const label = t(metric === 'tokens' ? 'Tokens' : 'Requests')
-  return <ChartFrame label={t('Daily usage over time')}>{width => <AreaChart width={width} height={240} data={data} margin={{ top: 16, right: 12, bottom: 0, left: 0 }}>
+  const table = <ChartTable columns={[t('Date'), label]} rows={data.map(point => [formatDate(locale, point.date + 'T00:00:00'), point[metric]])}/>
+  return <ChartFrame label={t('Daily usage over time')} table={table}>{width => <AreaChart width={width} height={240} data={data} margin={{ top: 16, right: 12, bottom: 0, left: 0 }}>
     <defs>
       <linearGradient id={`${id}-fade`} x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="var(--accent)" stopOpacity={0.28}/><stop offset="100%" stopColor="var(--accent)" stopOpacity={0.02}/></linearGradient>
       <pattern id={`${id}-dots`} width="6" height="6" patternUnits="userSpaceOnUse"><circle cx="4" cy="4" r="0.6" fill="var(--accent)" fillOpacity={0.5}/></pattern>
@@ -62,7 +76,8 @@ export function ScoreTrendChart({ label, points }: { label: string; points: { id
 export function ModelBreakdownBarChart({ totals }: { totals: (ModelUsageTotal & { name: string })[] }) {
   const id = useId().replace(/:/g, '')
   const { t } = useI18n()
-  return <ChartFrame label={t('Usage by model')}>{width => <BarChart width={width} height={248} data={totals} margin={{ top: 16, right: 12, bottom: 8, left: 0 }}>
+  const table = <ChartTable columns={[t('Model'), t('Input tokens'), t('Output tokens')]} rows={totals.map(total => [total.name, total.inputTokens, total.outputTokens])}/>
+  return <ChartFrame label={t('Usage by model')} table={table}>{width => <BarChart width={width} height={248} data={totals} margin={{ top: 16, right: 12, bottom: 8, left: 0 }}>
     <defs><linearGradient id={`${id}-duotone`} x1="0" y1="0" x2="1" y2="0"><stop offset="50%" stopColor="var(--accent)" stopOpacity={0.45}/><stop offset="50%" stopColor="var(--accent)"/></linearGradient></defs>
     <CartesianGrid vertical={false} stroke="var(--border-subtle)" strokeDasharray="3 5"/>
     <XAxis dataKey="name" interval={0} height={36} tickLine={false} axisLine={false} padding={{ left: 6, right: 6 }} tick={(props: { x?: string | number; y?: string | number; payload?: { value?: string | number } }) => {

@@ -6,7 +6,7 @@ import { api, type Bootstrap, type BudgetStatus, type ModelCall, type ModelUsage
 import App from './App'
 import { dailyPoints, UsageView } from './components/UsageView'
 import { HomeView } from './components/HomeView'
-import { BudgetGauge, UsageTrendAreaChart } from './components/charts/EvilCharts'
+import { BudgetGauge, ModelBreakdownBarChart, UsageTrendAreaChart } from './components/charts/EvilCharts'
 import { initializeI18n } from './i18n'
 import { initializeTheme } from './theme'
 
@@ -124,6 +124,29 @@ describe('Usage dashboard',()=>{
     const ring=screen.getByRole('img',{name:'Budget: 150%'}).querySelectorAll('circle')[1]
     expect(ring.getAttribute('stroke')).toBe('var(--status-destructive)');expect(ring.getAttribute('stroke-dasharray')).toBe('100 100')
     expect(document.querySelector('stop')?.getAttribute('stop-color')).toBe('var(--accent)')
+  })
+
+  it('offers the usage charts as tables for keyboard and screen-reader users, and hides the drawing from them',()=>{
+    render(<>
+      <UsageTrendAreaChart data={[{date:'2026-12-28',tokens:1200,requests:3},{date:'2026-12-29',tokens:0,requests:1}]} metric="tokens"/>
+      <ModelBreakdownBarChart totals={[{...total('claude',{inputTokens:1000,outputTokens:500}),name:'Claude'}]}/>
+    </>)
+    const summaries=screen.getAllByText('View as table')
+    expect(summaries).toHaveLength(2)
+    expect(summaries.every(summary=>summary.tagName==='SUMMARY'&&summary.closest('details')?.classList.contains('chart-table'))).toBe(true)
+    const rows=(table:HTMLTableElement)=>[...table.querySelectorAll('tr')].map(row=>[...row.querySelectorAll('th,td')].map(cell=>cell.textContent))
+    const daily=summaries[0]!.closest('details')!.querySelector('table')!
+    expect(rows(daily).slice(0,1)).toEqual([['Date','Tokens']])
+    expect(rows(daily).slice(1)).toEqual([[expect.stringContaining('2026'),'1,200'],[expect.stringContaining('2026'),'0']])
+    const byModel=summaries[1]!.closest('details')!.querySelector('table')!
+    expect(rows(byModel)).toEqual([['Model','Input tokens','Output tokens'],['Claude','1,000','500']])
+    // The chart drawing is decorative once read out; the text alternative and summary carry it to assistive tech.
+    for(const summary of summaries){
+      const group=summary.closest('.evil-chart')!
+      expect(group.getAttribute('role')).toBe('group')
+      expect(group.querySelector('[aria-hidden="true"]')).toBeTruthy()
+      expect(group.querySelector('[aria-hidden="true"]')!.contains(group.querySelector('table')!)).toBe(false)
+    }
   })
 })
 
