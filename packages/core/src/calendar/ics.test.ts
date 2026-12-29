@@ -522,12 +522,34 @@ describe("ICS VTODO task parsing (#144)", () => {
       "RECURRENCE-ID;VALUE=DATE:20261229",
       "SUMMARY:Mismatched override",
       "END:VTODO",
+      "BEGIN:VTODO",
+      "UID:floating-start-utc-due",
+      "DTSTART:20261229T090000",
+      "DUE:20261230T170000Z",
+      "END:VTODO",
+      "BEGIN:VTODO",
+      "UID:duplicate-count",
+      "RRULE:FREQ=DAILY;COUNT=2;COUNT=3",
+      "END:VTODO",
+      "BEGIN:VTODO",
+      "UID:count-and-until",
+      "RRULE:FREQ=DAILY;COUNT=2;UNTIL=20261231T090000Z",
+      "END:VTODO",
+      "BEGIN:VTODO",
+      "UID:impossible-until",
+      "RRULE:FREQ=DAILY;UNTIL=20270230T999999Z",
+      "END:VTODO",
+      "BEGIN:VTODO",
+      "UID:control-in-parameter",
+      "DTSTART;TZID=Europe/Stock\u0001holm:20261229T090000",
+      "SUMMARY:Parameter control",
+      "END:VTODO",
     ]);
     const parsed = parseIcs(ics);
     expect(parsed.events.map((event) => event.uid)).toEqual(["ok-event"]);
     expect(parsed.todos.map((todo) => todo.uid)).toEqual(["ok-task"]);
     expect(parsed.skippedEvents).toBe(0);
-    expect(parsed.skippedTodos).toBe(19);
+    expect(parsed.skippedTodos).toBe(24);
   });
 
   it("keeps a recurring task override with its RECURRENCE-ID and RANGE", () => {
