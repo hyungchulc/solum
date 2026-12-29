@@ -21,7 +21,7 @@ import {
 import { handleMcpRequest, mcpHttpStatus, mcpParseError } from "./mcp.js";
 import { diagnose } from "./doctor.js";
 import { problemReport } from "./problemReport.js";
-import { checkAndRecoverDatabase, readBackupFolder, type DatabaseIntegrityResult, type DatabaseRecovery } from "@solum/core";
+import { checkAndRecoverDatabase, readBackupFolder, type DatabaseIntegrityReport, type DatabaseRecovery } from "@solum/core";
 import { HttpError, refuse } from "./refuse.js";
 import { RepriseImport, type Migrate } from "./repriseImport.js";
 import { bringChats, bringNotes, previewChatImport, previewNotes, takeNotes } from "./noteTransfer.js";
@@ -52,7 +52,7 @@ export interface SolumContext {
   /** When an agent last asked through the bridge, since solumd started. */
   bridgeSeenAt?: string;
   /** Result of the startup database quick_check(1) (#240). */
-  databaseIntegrity: DatabaseIntegrityResult;
+  databaseIntegrity: DatabaseIntegrityReport;
   /** A damaged database found at start, what was done, and where the damaged copy is kept. */
   databaseRecovery?: DatabaseRecovery;
   /**
@@ -102,18 +102,28 @@ export async function createSolumContext(
   }
   assertNoExchange(workspaceDir);
   // The live database is checked only by the daemon (finishRestore) at start. solum-mcp and CLI one-shot opens do not pay for it.
-  let integrity: DatabaseIntegrityResult = { status: "skipped", reason: options.finishRestore ? "disabled" : "not-daemon", durationMs: 0 };
+  let integrity: DatabaseIntegrityReport = {
+    id: "database.integrity", status: "skipped", message: "SQLite quick check could not complete. Check access, locks and compatibility before retrying.",
+    durationMs: 0, reason: options.finishRestore ? "disabled" : "not-daemon",
+  };
   let recovery: DatabaseRecovery | undefined;
   if (options.finishRestore && process.env.SOLUM_SKIP_DB_CHECK !== "1") {
     const checked = await checkAndRecoverDatabase(workspaceDir);
+    if (checked.deferred === "lease-busy") {
+      // Another program is preparing or cancelling a restore. Nothing was moved, and starting empty would hide the damage.
+      throw new Error("Solum found a damaged database, but another program is preparing or cancelling a restore of this workspace (restore.lock is held). Nothing was changed. Close other Solum processes and start again.");
+    }
     integrity = checked.integrity;
     recovery = checked.recovery;
     if (recovery) {
       const damaged = path.join(workspaceDir, recovery.damagedDir);
+      const kept = `The damaged copy is kept in ${damaged}.`;
       if (recovery.outcome === "restored" && recovery.backup) {
-        console.warn(`Solum found a damaged database and restored the backup "${recovery.backup.name}" from ${recovery.backup.folder}. The damaged copy is kept in ${damaged}.`);
+        console.warn(`Solum found a damaged database and restored the backup "${recovery.backup.name}" from ${recovery.backup.folder}. ${kept}`);
+      } else if (recovery.outcome === "empty") {
+        console.warn(`Solum found a damaged database and there is no backup to restore, so Solum started with an empty workspace. ${kept}`);
       } else {
-        console.warn(`Solum found a damaged database. No verified backup could be restored, so Solum started with an empty workspace. The damaged copy is kept in ${damaged}.`);
+        console.warn(`Solum found a damaged database and did not restore a backup by itself (${recovery.reason ?? "needs your choice"}${recovery.candidate ? `: ${recovery.candidate}` : ""}). Solum started with an empty workspace; choose a backup to restore in Settings, Backups. ${kept}`);
       }
     }
   }

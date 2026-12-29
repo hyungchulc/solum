@@ -1,9 +1,9 @@
 import { existsSync } from "node:fs";
-import { mkdtemp, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, readdir, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
-import { createBackup, getSettings, OneDb, prepareRestore, updateSettings } from "@solum/core";
+import { createBackup, encryptBackups, getSettings, OneDb, prepareRestore, updateSettings } from "@solum/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
 
@@ -43,9 +43,9 @@ const corrupt = async (file: string) => {
   }
 };
 const damagedDirs = async () => (await readdir(workspaceDir)).filter((name) => name.startsWith("damaged-"));
-const makeBackup = async (db: OneDb, now: Date) => {
-  updateSettings(db, { advanced: { backupDir: backups } });
-  return createBackup(db, backups, { now });
+const makeBackup = async (db: OneDb, folder: string, now: Date) => {
+  updateSettings(db, { advanced: { backupDir: folder } });
+  return createBackup(db, folder, { now });
 };
 
 describe("startup database integrity and recovery (#240)", () => {
@@ -54,7 +54,7 @@ describe("startup database integrity and recovery (#240)", () => {
     add(initial, "kept");
     initial.close();
     const ctx = await start();
-    expect(ctx.databaseIntegrity.status).toBe("pass");
+    expect(ctx.databaseIntegrity).toMatchObject({ id: "database.integrity", status: "pass" });
     expect(ctx.databaseIntegrity.durationMs).toBeGreaterThanOrEqual(0);
     expect(ctx.databaseRecovery).toBeUndefined();
     expect(ctx.db.getRecord("kept")).not.toBeNull();
@@ -62,7 +62,7 @@ describe("startup database integrity and recovery (#240)", () => {
     expect(existsSync(path.join(workspaceDir, "restore", "state.json"))).toBe(false);
   });
 
-  it("moves a damaged database aside intact and starts empty when there are no backups", async () => {
+  it("moves a damaged database aside intact and starts empty when no backup folder is configured", async () => {
     const initial = new OneDb({ workspaceDir });
     add(initial, "lost");
     initial.close();
@@ -81,10 +81,10 @@ describe("startup database integrity and recovery (#240)", () => {
     expect(warning.mock.calls.some(([message]) => /damaged database.*empty workspace/.test(String(message)) && String(message).includes(dir!))).toBe(true);
   });
 
-  it("restores the newest verified backup when solum.db is damaged and reports it in /api/bootstrap", async () => {
+  it("restores the newest verified backup of this workspace when solum.db is damaged and reports it in /api/bootstrap", async () => {
     const initial = new OneDb({ workspaceDir });
     add(initial, "kept");
-    const { name } = await makeBackup(initial, new Date("2030-01-01T00:00:00Z"));
+    const { name } = await makeBackup(initial, backups, new Date("2030-01-01T00:00:00Z"));
     add(initial, "since");
     initial.close();
     const dbPath = path.join(workspaceDir, "solum.db");
@@ -118,9 +118,9 @@ describe("startup database integrity and recovery (#240)", () => {
   it("skips a damaged newest backup and restores the next older good one, keeping the damaged backup", async () => {
     const initial = new OneDb({ workspaceDir });
     add(initial, "older");
-    const first = await makeBackup(initial, new Date("2030-01-01T00:00:00Z"));
+    const first = await makeBackup(initial, backups, new Date("2030-01-01T00:00:00Z"));
     add(initial, "newer");
-    const second = await makeBackup(initial, new Date("2030-01-02T00:00:00Z"));
+    const second = await createBackup(initial, backups, { now: new Date("2030-01-02T00:00:00Z") });
     initial.close();
     const names = (await readdir(backups)).sort().reverse();
     expect(names[0]).toBe(second.name);
@@ -135,25 +135,189 @@ describe("startup database integrity and recovery (#240)", () => {
     expect(await readdir(backups)).toHaveLength(2);
   });
 
-  it("starts empty when every backup is damaged, leaving the damaged backups and the damaged database in place", async () => {
+  it("waits for the owner when every backup is damaged, keeping the damaged backups and the damaged database", async () => {
     const initial = new OneDb({ workspaceDir });
     add(initial, "lost");
-    const { name } = await makeBackup(initial, new Date("2030-01-01T00:00:00Z"));
+    const { name } = await makeBackup(initial, backups, new Date("2030-01-01T00:00:00Z"));
     initial.close();
     await corrupt(path.join(backups, name, "solum.db"));
     await corrupt(path.join(workspaceDir, "solum.db"));
 
     const ctx = await start();
-    expect(ctx.databaseRecovery).toMatchObject({ outcome: "empty" });
+    expect(ctx.databaseRecovery).toMatchObject({ outcome: "awaiting-choice", reason: "backup-damaged" });
     expect(ctx.db.listRecords()).toEqual([]);
     expect(await readdir(backups)).toEqual([name]);
     expect(await damagedDirs()).toHaveLength(1);
+    expect(warning.mock.calls.some(([message]) => /did not restore a backup by itself/.test(String(message)))).toBe(true);
+  });
+
+  it("never restores another workspace's backup when this workspace's identity cannot be verified", async () => {
+    // Workspace B makes a verified backup in the shared folder; it shows a foreign record.
+    const otherDir = path.join(base, "workspace-b");
+    const folderB = path.join(base, "shared-backups");
+    const other = new OneDb({ workspaceDir: otherDir });
+    add(other, "foreign-record");
+    await makeBackup(other, folderB, new Date("2030-01-01T00:00:00Z"));
+    other.close();
+
+    // Workspace A is damaged and never pinned an identity (it never made a backup); the damaged database cannot be read for one.
+    const initial = new OneDb({ workspaceDir });
+    add(initial, "mine");
+    initial.close();
+    await writeFile(path.join(workspaceDir, ".backup-folder"), JSON.stringify({ folder: folderB }) + "\n");
+    expect(existsSync(path.join(workspaceDir, ".workspace-identity"))).toBe(false);
+    await corrupt(path.join(workspaceDir, "solum.db"));
+
+    const ctx = await start();
+    expect(ctx.databaseRecovery).toMatchObject({ outcome: "awaiting-choice", reason: "identity-unverified" });
+    expect(ctx.db.getRecord("foreign-record")).toBeNull();
+    expect(ctx.db.listRecords()).toEqual([]);
+    const [dir] = await damagedDirs();
+    expect(existsSync(path.join(workspaceDir, dir!, "solum.db"))).toBe(true);
+  });
+
+  it("skips a newer backup that belongs to another workspace and restores this workspace's own older one", async () => {
+    const folder = path.join(base, "shared");
+    const mine = new OneDb({ workspaceDir });
+    add(mine, "my-record");
+    const own = await makeBackup(mine, folder, new Date("2030-01-01T00:00:00Z"));
+    mine.close();
+    // A newer backup of another workspace lands in the same folder.
+    const other = new OneDb({ workspaceDir: path.join(base, "other-workspace") });
+    add(other, "foreign-record");
+    await makeBackup(other, folder, new Date("2030-01-02T00:00:00Z"));
+    other.close();
+    await corrupt(path.join(workspaceDir, "solum.db"));
+
+    const ctx = await start();
+    expect(ctx.databaseRecovery).toMatchObject({ outcome: "restored", backup: { name: own.name } });
+    expect(ctx.db.getRecord("my-record")).not.toBeNull();
+    expect(ctx.db.getRecord("foreign-record")).toBeNull();
+  });
+
+  it("does not silently pick an older plain backup or an empty workspace when the newest own backup is encrypted", async () => {
+    const initial = new OneDb({ workspaceDir });
+    add(initial, "older-plain");
+    await makeBackup(initial, backups, new Date("2030-01-01T00:00:00Z"));
+    const id = await encryptBackups(initial, "correct horse battery staple", null);
+    add(initial, "encrypted-newest");
+    const encrypted = await createBackup(initial, backups, { seen: id, now: new Date("2030-01-02T00:00:00Z") });
+    initial.close();
+    await corrupt(path.join(workspaceDir, "solum.db"));
+
+    const ctx = await start();
+    expect(ctx.databaseRecovery).toMatchObject({ outcome: "awaiting-choice", reason: "encrypted", candidate: encrypted.name });
+    expect(ctx.databaseRecovery?.backup).toBeUndefined();
+    // Neither the older plain backup nor an empty workspace was taken silently as the answer.
+    expect(ctx.db.listRecords()).toEqual([]);
+    expect(warning.mock.calls.some(([message]) => /did not restore a backup by itself.*encrypted/.test(String(message)) && String(message).includes(encrypted.name))).toBe(true);
+  });
+
+  it("refuses to pin a backup to a workspace whose pinned folder does not match", async () => {
+    const initial = new OneDb({ workspaceDir });
+    add(initial, "kept");
+    await makeBackup(initial, backups, new Date("2030-01-01T00:00:00Z"));
+    initial.close();
+    const pin = JSON.parse(await readFile(path.join(workspaceDir, ".workspace-identity"), "utf8")) as { workspaceId: string; folder: string };
+    expect(pin.folder).toBe(await realpath(workspaceDir));
+    await writeFile(path.join(workspaceDir, ".workspace-identity"), JSON.stringify({ ...pin, folder: "/somewhere/else" }) + "\n");
+    await corrupt(path.join(workspaceDir, "solum.db"));
+
+    const ctx = await start();
+    expect(ctx.databaseRecovery).toMatchObject({ outcome: "awaiting-choice", reason: "identity-unverified" });
+    expect(ctx.db.listRecords()).toEqual([]);
+  });
+
+  it("preserves the original when the restore itself fails", async () => {
+    const initial = new OneDb({ workspaceDir });
+    add(initial, "kept");
+    await makeBackup(initial, backups, new Date("2030-01-01T00:00:00Z"));
+    initial.close();
+    await corrupt(path.join(workspaceDir, "solum.db"));
+    const damagedBytes = await readFile(path.join(workspaceDir, "solum.db"));
+    // The restore folder cannot be made, so preparing the restore fails after the damaged files were set aside.
+    await writeFile(path.join(workspaceDir, "restore"), "in the way");
+
+    const ctx = await start();
+    expect(ctx.databaseRecovery).toMatchObject({ outcome: "awaiting-choice", reason: "restore-failed" });
+    const [dir] = await damagedDirs();
+    expect(await readFile(path.join(workspaceDir, dir!, "solum.db"))).toEqual(damagedBytes);
+    expect(ctx.db.listRecords()).toEqual([]);
+  });
+
+  it("defers without moving anything while another program holds the restore lease", async () => {
+    const initial = new OneDb({ workspaceDir });
+    add(initial, "kept");
+    await makeBackup(initial, backups, new Date("2030-01-01T00:00:00Z"));
+    initial.close();
+    const dbPath = path.join(workspaceDir, "solum.db");
+    await corrupt(dbPath);
+    const damagedBytes = await readFile(dbPath);
+    const { DatabaseSync } = await import("node:sqlite");
+    const lock = new DatabaseSync(path.join(workspaceDir, "restore.lock"));
+    lock.exec("BEGIN EXCLUSIVE");
+    try {
+      await expect(start()).rejects.toThrow(/another program is preparing or cancelling a restore/);
+      // The original is still in place, nothing was moved aside and nothing was restored or emptied.
+      expect(await readFile(dbPath)).toEqual(damagedBytes);
+      expect(await damagedDirs()).toEqual([]);
+      expect(existsSync(path.join(workspaceDir, "restore", "state.json"))).toBe(false);
+    } finally {
+      lock.exec("ROLLBACK");
+      lock.close();
+    }
+    // Once the lease is free the same start recovers normally.
+    const ctx = await start();
+    expect(ctx.databaseRecovery).toMatchObject({ outcome: "restored" });
+    expect(ctx.db.getRecord("kept")).not.toBeNull();
+  });
+
+  it("resumes an interrupted move of the damaged files instead of skipping the recovery", async () => {
+    const initial = new OneDb({ workspaceDir });
+    add(initial, "lost");
+    initial.close();
+    const dbPath = path.join(workspaceDir, "solum.db");
+    await corrupt(dbPath);
+    const damagedBytes = await readFile(dbPath);
+    // A stop after the first rename: solum.db is in damaged-…, the sidecar is still at the root, the journal says "moving".
+    const dir = "damaged-20300101-000000";
+    await (await import("node:fs/promises")).mkdir(path.join(workspaceDir, dir), { recursive: true });
+    await (await import("node:fs/promises")).rename(dbPath, path.join(workspaceDir, dir, "solum.db"));
+    await writeFile(path.join(workspaceDir, "solum.db-wal"), "synthetic wal");
+    await writeFile(path.join(workspaceDir, ".recovery-journal.json"), JSON.stringify({
+      version: 1, at: "2030-01-01T00:00:00.000Z", damagedDir: dir, files: ["solum.db", "solum.db-wal"], step: "moving",
+    }));
+
+    const ctx = await start();
+    expect(ctx.databaseIntegrity.status).toBe("fail");
+    expect(ctx.databaseRecovery).toMatchObject({ outcome: "empty", damagedDir: dir });
+    expect(await readFile(path.join(workspaceDir, dir, "solum.db"))).toEqual(damagedBytes);
+    expect(await readFile(path.join(workspaceDir, dir, "solum.db-wal"), "utf8")).toBe("synthetic wal");
+    expect(await damagedDirs()).toEqual([dir]);
+    const journal = JSON.parse(await readFile(path.join(workspaceDir, ".recovery-journal.json"), "utf8")) as { step: string; outcome: string };
+    expect(journal).toMatchObject({ step: "done", outcome: "empty" });
+  });
+
+  it("never writes through a symbolic link at the backup-folder pointer", async () => {
+    const { readBackupFolder, rememberBackupFolder } = await import("@solum/core");
+    const { mkdir } = await import("node:fs/promises");
+    await mkdir(workspaceDir, { recursive: true });
+    const target = path.join(base, "elsewhere.json");
+    await writeFile(target, "do not touch");
+    await symlink(target, path.join(workspaceDir, ".backup-folder"));
+    // A link is not Solum's own pointer: it is ignored (and not followed).
+    expect(readBackupFolder(workspaceDir)).toBeNull();
+    rememberBackupFolder(workspaceDir, backups);
+    expect(await readFile(target, "utf8")).toBe("do not touch");
+    expect(readBackupFolder(workspaceDir)).toBe(backups);
+    const info = await (await import("node:fs/promises")).lstat(path.join(workspaceDir, ".backup-folder"));
+    expect(info.isSymbolicLink()).toBe(false);
   });
 
   it("applies a restore that was already prepared even when the old database is damaged", async () => {
     const initial = new OneDb({ workspaceDir });
     add(initial, "kept");
-    const { name } = await makeBackup(initial, new Date("2030-01-01T00:00:00Z"));
+    const { name } = await makeBackup(initial, backups, new Date("2030-01-01T00:00:00Z"));
     add(initial, "since");
     await prepareRestore(initial, backups, name);
     initial.close();
@@ -180,13 +344,13 @@ describe("startup database integrity and recovery (#240)", () => {
     add(initial, "kept");
     initial.close();
     const mcp = await start(false);
-    expect(mcp.databaseIntegrity).toEqual({ status: "skipped", reason: "not-daemon", durationMs: 0 });
+    expect(mcp.databaseIntegrity).toMatchObject({ status: "skipped", reason: "not-daemon", durationMs: 0 });
     mcp.db.close();
     opened = opened.filter((ctx) => ctx !== mcp);
 
     vi.stubEnv("SOLUM_SKIP_DB_CHECK", "1");
     const skipped = await start(true);
-    expect(skipped.databaseIntegrity).toEqual({ status: "skipped", reason: "disabled", durationMs: 0 });
+    expect(skipped.databaseIntegrity).toMatchObject({ status: "skipped", reason: "disabled", durationMs: 0 });
     skipped.db.close();
     opened = opened.filter((ctx) => ctx !== skipped);
     vi.unstubAllEnvs();
@@ -194,7 +358,7 @@ describe("startup database integrity and recovery (#240)", () => {
     // A corrupt database is not moved aside by a non-daemon open: that open does not pay for the check.
     await corrupt(path.join(workspaceDir, "solum.db"));
     const mcpCorrupt = await start(false);
-    expect(mcpCorrupt.databaseIntegrity).toEqual({ status: "skipped", reason: "not-daemon", durationMs: 0 });
+    expect(mcpCorrupt.databaseIntegrity).toMatchObject({ status: "skipped", reason: "not-daemon", durationMs: 0 });
     expect(mcpCorrupt.databaseRecovery).toBeUndefined();
     expect(await damagedDirs()).toEqual([]);
   });

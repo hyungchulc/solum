@@ -1,7 +1,8 @@
 import { closeSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, renameSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
 import { mkdir, readdir, rm } from "node:fs/promises";
+import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { OneDb } from "../db/oneDb.js";
 import { textOf, told, type SolumText } from "../texts.js";
@@ -61,7 +62,9 @@ function readState(workspaceDir: string): RestoreState | null {
   try {
     return JSON.parse(readFileSync(stateFile(workspaceDir), "utf8")) as RestoreState;
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+    const code = (error as NodeJS.ErrnoException).code;
+    // Nothing prepared: the folder is not there (yet), or a file of that name is in the way and there is no state.json in it.
+    if (code === "ENOENT" || code === "ENOTDIR") return null;
     throw error;
   }
 }
@@ -106,8 +109,17 @@ export function assertNoExchange(workspaceDir: string): void {
   if (step === "setting_aside" || step === "moving_in") throw started();
 }
 
-/** Only one program, and one request in it, works on the restore of a workspace. The lock goes away with whoever has it. */
+/** The workspaces whose restore lease this call chain already holds (work nested inside `withRestoreLease`). */
+const leasesHeld = new AsyncLocalStorage<ReadonlySet<string>>();
+
+/**
+ * Only one program, and one request in it, works on the restore of a workspace. The lock goes away with whoever has it.
+ * Work nested inside a `withRestoreLease` of this same call chain (a startup recovery that prepares and applies a restore
+ * under its lease) runs under that lease instead of taking the lock again; another concurrent request does not.
+ */
 async function alone<T>(workspaceDir: string, busy: () => Error, work: () => Promise<T>): Promise<T> {
+  const key = resolve(workspaceDir);
+  if (leasesHeld.getStore()?.has(key)) return work();
   const lock = new DatabaseSync(join(workspaceDir, "restore.lock"));
   try {
     try {
@@ -115,10 +127,20 @@ async function alone<T>(workspaceDir: string, busy: () => Error, work: () => Pro
     } catch {
       throw busy();
     }
-    return await work();
+    const held = new Set(leasesHeld.getStore() ?? []);
+    held.add(key);
+    return await leasesHeld.run(held, work);
   } finally {
     lock.close();
   }
+}
+
+/**
+ * Holds the workspace's restore lease while `work` runs: the same exclusive lock that preparing, applying and cancelling a
+ * restore take. Another program that holds it makes this call throw `busy()`, before anything is changed.
+ */
+export async function withRestoreLease<T>(workspaceDir: string, busy: () => Error, work: () => Promise<T>): Promise<T> {
+  return alone(workspaceDir, busy, work);
 }
 const busy = () => told(BackupError, "Another restore is being prepared or cancelled. Try again in a moment.");
 

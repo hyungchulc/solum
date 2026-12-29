@@ -1,120 +1,109 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
+import { mkdtempSync, readFileSync, readdirSync, rmSync, truncateSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { OneDb } from "./oneDb.js";
-import { checkDatabaseIntegrity, moveDamagedDatabase, readSettingFromDatabase } from "./integrity.js";
-import { readBackupFolder, rememberBackupFolder } from "./backupFolderPointer.js";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { checkDatabaseIntegrity } from "./integrity.js";
 
 let dir: string;
-beforeEach(() => { dir = mkdtempSync(join(tmpdir(), "solum-integrity-")); });
-afterEach(() => { rmSync(dir, { recursive: true, force: true }); });
-
-function corruptPage(path: string) {
-  const bytes = readFileSync(path);
-  const page = 4096;
-  const end = Math.min(bytes.length, page * 2);
-  bytes.fill(0xff, page, end);
-  writeFileSync(path, bytes);
+let path: string;
+const close: DatabaseSync[] = [];
+function open(readOnly = false) {
+  const db = new DatabaseSync(path, { readOnly });
+  close.push(db);
+  return db;
 }
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), "solum-integrity-fixture-"));
+  path = join(dir, "fixture.db");
+});
+afterEach(() => {
+  for (const db of close.splice(0).reverse()) db.close();
+  rmSync(dir, { recursive: true, force: true });
+});
 
-describe("database integrity check", () => {
-  it("passes a sound database without changing its bytes", () => {
-    const db = new OneDb({ workspaceDir: dir });
-    db.createRecord({ type: "note", title: "Kept", body: "x".repeat(6000), provenance: "user_direct" });
-    db.deleteRecord(db.listRecords()[0]!.id);
-    // Give the database a second page to corrupt in another test and close it cleanly.
-    db.createRecord({ type: "note", title: "Second", body: "y".repeat(6000), provenance: "user_direct" });
-    db.close();
-    const dbPath = join(dir, "solum.db");
-    const before = readFileSync(dbPath);
-    const result = checkDatabaseIntegrity(dbPath);
-    expect(result.status).toBe("pass");
+describe("SQLite integrity diagnostic", () => {
+  it("checks an existing read-only connection without changing its bytes or directory", () => {
+    const writer = open();
+    writer.exec("CREATE TABLE fixture (id INTEGER PRIMARY KEY, value TEXT); INSERT INTO fixture VALUES (1, 'synthetic');");
+    writer.close(); close.pop();
+    const db = open(true);
+    const before = readFileSync(path), files = readdirSync(dir).sort();
+    const result = checkDatabaseIntegrity(db);
+    expect(result).toMatchObject({ id: "database.integrity", status: "pass", durationMs: expect.any(Number) });
     expect(result.durationMs).toBeGreaterThanOrEqual(0);
-    expect(readFileSync(dbPath)).toEqual(before);
+    expect(readFileSync(path)).toEqual(before);
+    expect(readdirSync(dir).sort()).toEqual(files);
+    expect(db.prepare("SELECT value FROM fixture").get()).toEqual({ value: "synthetic" });
   });
 
-  it("reports a truncated database and garbage as fail without returning SQL details or paths", () => {
-    const db = new OneDb({ workspaceDir: dir });
-    db.createRecord({ type: "note", title: "Big", body: "z".repeat(8000), provenance: "user_direct" });
-    db.close();
-    const dbPath = join(dir, "solum.db");
-    const good = readFileSync(dbPath);
-    writeFileSync(dbPath, good.subarray(0, 4096));
-    const truncated = checkDatabaseIntegrity(dbPath);
-    expect(truncated).toMatchObject({ status: "fail" });
-    expect(JSON.stringify(truncated)).not.toMatch(/malformed|SQL|solum\.db/i);
-    writeFileSync(dbPath, Buffer.alloc(8192, 0xa5));
-    expect(checkDatabaseIntegrity(dbPath)).toMatchObject({ status: "fail" });
+  it("sees committed WAL content without checkpointing or changing database/WAL bytes", () => {
+    const db = open();
+    db.exec("PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0; CREATE TABLE fixture(value TEXT); INSERT INTO fixture VALUES ('synthetic');");
+    const reader = open(true);
+    const before = readFileSync(path), wal = readFileSync(path + "-wal"), files = readdirSync(dir).sort();
+    expect(checkDatabaseIntegrity(reader).status).toBe("pass");
+    expect(reader.prepare("SELECT value FROM fixture").get()).toEqual({ value: "synthetic" });
+    expect(readFileSync(path)).toEqual(before);
+    expect(readFileSync(path + "-wal")).toEqual(wal);
+    expect(readdirSync(dir).sort()).toEqual(files);
   });
 
-  it("reports a damaged page with an intact header as fail", () => {
-    const db = new OneDb({ workspaceDir: dir });
-    db.createRecord({ type: "note", title: "Big", body: "z".repeat(8000), provenance: "user_direct" });
-    db.close();
-    const dbPath = join(dir, "solum.db");
-    corruptPage(dbPath);
-    const result = checkDatabaseIntegrity(dbPath);
-    expect(result).toMatchObject({ status: "fail" });
+  it("reports invalid SQLite bytes without revealing paths or changing them", () => {
+    const bytes = Buffer.alloc(4096, 0x78);
+    writeFileSync(path, bytes);
+    const db = open(true);
+    const result = checkDatabaseIntegrity(db);
+    expect(result).toMatchObject({ id: "database.integrity", status: "fail" });
+    expect(JSON.stringify(result)).not.toContain(dir);
+    expect(JSON.stringify(result)).not.toContain("file is not a database");
+    expect(readFileSync(path)).toEqual(bytes);
   });
 
-  it("skips a missing database", () => {
-    expect(checkDatabaseIntegrity(join(dir, "absent.db"))).toEqual({ status: "skipped", reason: "missing", durationMs: 0 });
+  it("reports a truncated synthetic database without repair, replacement or deletion", () => {
+    const writer = open();
+    writer.exec("PRAGMA page_size=1024; CREATE TABLE fixture (blob BLOB); INSERT INTO fixture VALUES (zeroblob(32768));");
+    writer.close(); close.pop();
+    truncateSync(path, 2048);
+    const before = readFileSync(path);
+    const db = open(true);
+    const result = checkDatabaseIntegrity(db);
+    expect(result.status).toBe("fail");
+    expect(readFileSync(path)).toEqual(before);
+    expect(readdirSync(dir)).toEqual(["fixture.db"]);
   });
 
-  it("skips a busy database instead of calling it damaged", () => {
-    // A rollback-journal database locked exclusively refuses a read-only check with SQLITE_BUSY.
-    const dbPath = join(dir, "busy.db");
-    const setup = new DatabaseSync(dbPath);
-    setup.exec("PRAGMA journal_mode = DELETE; CREATE TABLE t (a TEXT); INSERT INTO t VALUES ('x');");
-    setup.close();
-    const writer = new DatabaseSync(dbPath);
-    writer.exec("BEGIN EXCLUSIVE; INSERT INTO t VALUES ('y');");
+  it("reports busy/locked as skipped rather than declaring a database corrupt", () => {
+    const writer = open();
+    writer.exec("CREATE TABLE fixture(value TEXT)");
+    const reader = open(true);
+    reader.exec("PRAGMA busy_timeout=0");
+    writer.exec("BEGIN EXCLUSIVE");
     try {
-      const result = checkDatabaseIntegrity(dbPath, { busyTimeoutMs: 50 });
-      expect(result).toMatchObject({ status: "skipped", reason: "busy" });
-    } finally {
-      writer.exec("ROLLBACK");
-      writer.close();
+      const result = checkDatabaseIntegrity(reader);
+      expect(result.status).toBe("skipped");
+      expect(JSON.stringify(result)).not.toContain("database is locked");
+    } finally { writer.exec("ROLLBACK"); }
+    expect(checkDatabaseIntegrity(reader).status).toBe("pass");
+  });
+
+  it("distinguishes reported problems, malformed/empty output and extended error codes; never returns raw evidence", () => {
+    const response = (rows: object[]) => ({
+      prepare: vi.fn(() => ({ all: () => rows })) as unknown as DatabaseSync["prepare"],
+    });
+    const result = checkDatabaseIntegrity(response([{ quick_check: "fixture private detail" }]));
+    expect(result.status).toBe("fail");
+    expect(JSON.stringify(result)).not.toContain("fixture private detail");
+    for (const rows of [[], [{ unexpected: "ok" }], [{ quick_check: "ok" }, { quick_check: "ok" }]]) {
+      expect(checkDatabaseIntegrity(response(rows)).status).toBe("skipped");
     }
-  });
-
-  it("moves solum.db and its sidecars into damaged-<timestamp>/ intact", async () => {
-    const db = new OneDb({ workspaceDir: dir });
-    db.createRecord({ type: "note", title: "Kept", provenance: "user_direct" });
-    db.close();
-    const dbPath = join(dir, "solum.db");
-    writeFileSync(`${dbPath}-wal`, "synthetic wal bytes");
-    writeFileSync(`${dbPath}-shm`, "synthetic shm bytes");
-    const bytes = readFileSync(dbPath);
-    const moved = await moveDamagedDatabase(dir, dbPath, new Date(2026, 11, 29, 13, 5, 7));
-    expect(moved.name).toBe("damaged-20261229-130507");
-    expect(moved.files.sort()).toEqual(["solum.db", "solum.db-shm", "solum.db-wal"]);
-    expect(readFileSync(join(moved.dir, "solum.db"))).toEqual(bytes);
-    expect(readFileSync(join(moved.dir, "solum.db-wal"), "utf8")).toBe("synthetic wal bytes");
-    expect(readFileSync(join(moved.dir, "solum.db-shm"), "utf8")).toBe("synthetic shm bytes");
-    const again = await moveDamagedDatabase(dir, dbPath, new Date(2026, 11, 29, 13, 5, 7));
-    expect(again.name).toBe("damaged-20261229-130507_2");
-    expect(again.files).toEqual([]);
-  });
-
-  it("reads a setting from a sound database and returns undefined from a damaged one", () => {
-    const db = new OneDb({ workspaceDir: dir });
-    db.setSetting("workspace.id", "synthetic-id");
-    db.close();
-    const dbPath = join(dir, "solum.db");
-    expect(readSettingFromDatabase(dbPath, "workspace.id")).toBe("synthetic-id");
-    writeFileSync(dbPath, Buffer.alloc(8192, 0x5a));
-    expect(readSettingFromDatabase(dbPath, "workspace.id")).toBeUndefined();
-  });
-
-  it("remembers the backup folder beside the workspace", () => {
-    const folder = join(dir, "backups");
-    mkdirSync(folder);
-    rememberBackupFolder(dir, folder);
-    expect(readBackupFolder(dir)).toBe(folder);
-    rememberBackupFolder(dir, "");
-    expect(readBackupFolder(dir)).toBeNull();
+    for (const [errcode, status] of [[11, "fail"], [779, "fail"], [26, "fail"], [5, "skipped"], [6, "skipped"], [8, "skipped"], [10, "skipped"], [14, "skipped"], [undefined, "skipped"]] as const) {
+      const error = Object.assign(new Error("fixture private path / SQL details"), { errcode });
+      const prepare = vi.fn(() => { throw error; });
+      const result = checkDatabaseIntegrity({ prepare: prepare as unknown as DatabaseSync["prepare"] });
+      expect(result.status).toBe(status);
+      expect(JSON.stringify(result)).not.toContain(error.message);
+      expect(prepare).toHaveBeenCalledExactlyOnceWith("PRAGMA main.quick_check(1)");
+    }
   });
 });

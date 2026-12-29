@@ -18,6 +18,7 @@ import { RECORDINGS_SCHEMA } from "../meetings/recordings.js";
 import { NEWEST_CAPTURES, TIMELINE_SCHEMA } from "../timeline/captureWindow.js";
 import { noteBookmark, noteEdit, TRASH_SCHEMA } from "./recordTrash.js";
 import { rememberBackupFolder } from "./backupFolderPointer.js";
+import { pinWorkspaceIdentity } from "./workspaceIdentity.js";
 
 export interface OneDbOptions {
   /** Holds the database and the uploads directory. Created when missing. */
@@ -418,6 +419,13 @@ export class OneDb {
     );
     this.sqlite.exec(SCHEMA + TRASH_SCHEMA + LINKS_SCHEMA + TIMELINE_SCHEMA + RECORDINGS_SCHEMA);
     addColumn(this, "dashboards", "drawn_by_solum", "INTEGER");
+    // Keep the workspace id beside the database too, so a damaged database can still prove which backups are its own (#240).
+    if (this.dbPath !== ":memory:") {
+      try {
+        const id = this.getSetting("workspace.id");
+        if (typeof id === "string" && id) pinWorkspaceIdentity(this.workspaceDir, id);
+      } catch { /* A damaged database cannot be read here; recovery reads the pin instead. */ }
+    }
   }
 
   close(): void {
@@ -727,6 +735,9 @@ export class OneDb {
     // A damaged database cannot be read for this setting later. Keep the folder path beside the workspace as well (#240).
     if (key === "advanced.backupDir" && this.dbPath !== ":memory:") {
       rememberBackupFolder(this.workspaceDir, typeof value === "string" ? value : "");
+    }
+    if (key === "workspace.id" && this.dbPath !== ":memory:" && typeof value === "string" && value) {
+      pinWorkspaceIdentity(this.workspaceDir, value);
     }
   }
 

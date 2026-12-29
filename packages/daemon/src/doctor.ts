@@ -3,7 +3,7 @@ import { createServer } from "node:net";
 import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { checkDatabaseIntegrity, checkSignIn, checkLocalEmbeddingInventory, DEFAULT_SOLUM_SETTINGS, detectAvailableModels, mergeSettings, readManifest, type DatabaseIntegrityResult, type SolumSettings, type MemorySystemKind } from "@solum/core";
+import { probeDatabase, checkSignIn, checkLocalEmbeddingInventory, DEFAULT_SOLUM_SETTINGS, detectAvailableModels, mergeSettings, readManifest, type DatabaseIntegrityResult, type SolumSettings, type MemorySystemKind } from "@solum/core";
 
 import type { DoctorCheck, DoctorMessage, DoctorReport } from "@solum/core";
 export type { DoctorCheck, DoctorReport } from "@solum/core";
@@ -41,11 +41,11 @@ async function database(workspace: string, checks: DoctorCheck[]): Promise<Confi
   } catch (error) {
     if (missing(error)) {
       checks.push(row("database", "warn", "Database not initialized. Start Solum once to create it."));
-      checks.push(integrityCheck(checkDatabaseIntegrity(dbPath)));
+      checks.push(integrityCheck(probeDatabase(dbPath)));
       return freshConfig();
     }
     checks.push(row("database", "fail", "Cannot access the database file. Check the workspace location and permissions."));
-    checks.push(integrityCheck(checkDatabaseIntegrity(dbPath)));
+    checks.push(integrityCheck(probeDatabase(dbPath)));
     return null;
   }
   // OneDb's constructor repairs modes and initializes tables. A diagnostic must observe, not repair, those conditions.
@@ -60,7 +60,7 @@ async function database(workspace: string, checks: DoctorCheck[]): Promise<Confi
         : row("database.permissions", "pass", "Database and existing SQLite sidecars have private file modes."));
     } catch { checks.push(row("database.permissions", "fail", "Could not verify database file modes. Check file permissions.")); }
   }
-  checks.push(integrityCheck(checkDatabaseIntegrity(dbPath, { busyTimeoutMs: 1500 })));
+  checks.push(integrityCheck(probeDatabase(dbPath, { busyTimeoutMs: 1500 })));
   let db: DatabaseSync | undefined;
   try {
     await access(dbPath, constants.R_OK | constants.W_OK);

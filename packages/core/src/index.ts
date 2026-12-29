@@ -8,6 +8,8 @@ export * from "./db/recordSearch.js";
 export * from "./db/recordTrash.js";
 export * from "./db/storage.js";
 export * from "./db/integrity.js";
+export * from "./db/recovery.js";
+export * from "./db/workspaceIdentity.js";
 export * from "./db/backupFolderPointer.js";
 export { BackupError, StaleBackupError, CONNECTED_DIRS_KEY, PLUGIN_DIRS_KEY, createBackup, listBackups, removeOldBackups, verifyBackup } from "./backup/backup.js";
 export type { BackupManifest, BackupSummary, NewBackup } from "./backup/backup.js";
