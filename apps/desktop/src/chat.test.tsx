@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { api, type Bootstrap, type Conversation, type ConversationTurn } from './api'
 import { HomeView } from './components/HomeView'
 import { Markdown, parseMarkdown } from './components/Markdown'
+import { changeProse } from '../../../packages/core/src/markdown'
 
 afterEach(()=>{ cleanup(); vi.restoreAllMocks() })
 const show = (text:string) => render(<Markdown text={text}/>).container.querySelector('.markdown')!
@@ -40,6 +41,18 @@ describe('Markdown',()=>{
     }
     expect(show('snake_case_name and 2 * 3 * 4').innerHTML).toBe('<p>snake_case_name and 2 * 3 * 4</p>')
   })
+  it('shows as code exactly what solumd leaves alone as code',()=>{
+    const parts = ['```','~~~','`','``','\n','\n\n','- ','> ','  ','|','\n|---|\n','# ','**','*','[9]','x9','\\','1. ','[9](https://a.test)','~~','_']
+    let seed = 11
+    const next = () => (seed = (seed*1103515245+12345)%2**31)/2**31
+    const code = (text:string) => { const {container} = render(<Markdown text={text}/>); const found = [...container.querySelectorAll('code')].map(item=>{ item.remove(); return item.textContent }), rest = container.textContent; cleanup(); return {found,rest} }
+    for (let i = 0; i<1500; i++) {
+      const text = Array.from({length:2+Math.floor(next()*12)},()=>parts[Math.floor(next()*parts.length)]).join('')
+      const before = code(text)
+      expect(code(changeProse(text,part=>part.replaceAll('9','8'))),JSON.stringify(text)).toEqual({found:before.found,rest:before.rest!.replaceAll('9','8')})
+    }
+  })
+
   it('keeps numbers that go on and lists apart',()=>{
     expect(parseMarkdown('3. c\n4. d\n- x')).toMatchObject([{kind:'list',ordered:true,start:3,items:[{},{}]},{kind:'list',ordered:false}])
     expect(parseMarkdown('- a\n\n- b\n\ntext')).toMatchObject([{kind:'list',items:[{},{}]},{kind:'text',text:'text'}])
