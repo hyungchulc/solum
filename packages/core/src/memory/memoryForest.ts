@@ -638,7 +638,7 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
     this.checkPage(path);
     try {
       // Before the text, as in `outlines`.
-      const stamp = await this.stampOf(path);
+      const look = await this.stampOf(path), stamp = look?.stamp;
       if (stamp !== undefined && before?.stamp === stamp) return before;
       const content = await this.load(path);
       return content === null ? null : { hash: hash(content), stamp };
