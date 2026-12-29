@@ -15,6 +15,7 @@ export type ProvenanceTag =
   | "calendar"
   | "drive"
   | "docs"
+  | "sheets"
   | "tasks"
   | "message"
   | "notification"

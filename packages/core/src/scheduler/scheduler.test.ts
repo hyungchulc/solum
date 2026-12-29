@@ -236,7 +236,7 @@ describe("runJobNow", () => {
     const run = await engine.runJobNow("answer_eval", hub);
     expect(run).toMatchObject({
       status: "ok", jobType: "answer_eval",
-      metrics: { cases: 4, groundedPct: 100, untrustedRejected: 13, provenanceChecks: 13 },
+      metrics: { cases: 4, groundedPct: 100, untrustedRejected: 14, provenanceChecks: 14 },
     });
   });
 

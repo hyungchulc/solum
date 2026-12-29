@@ -6,7 +6,8 @@
  * build can use (`read`, `write` or `send`) and what a cloud agent may share. Nothing here reaches a provider; the
  * Google account is in `google.ts`, the Gmail read path in `gmail.ts`, the Contacts read path in `contacts.ts`,
  * the Google Calendar read path in `calendar.ts` (separate from the ICS/CalDAV calendar module of #143 in `src/calendar/`),
- * the Google Drive read path in `drive.ts`, the Google Docs read path in `docs.ts` and the Google Tasks read path in `tasks.ts`.
+ * the Google Drive read path in `drive.ts`, the Google Docs read path in `docs.ts`, the Google Sheets read path in
+ * `sheets.ts` and the Google Tasks read path in `tasks.ts`.
  *
  * Scope strings are the providers' own (Google's authorization scopes, read 2026-12-29/30). A capability that is not
  * in `available` has its scopes listed for the consent text and the catalog, but it is refused: no screen may show a
@@ -100,7 +101,8 @@ const gscope = (name: string, purpose: string, sensitivity: ScopeSensitivity, ad
  * One Google account, then a row per service and per capability. Gmail read (`gmail.readonly`), Contacts read
  * (`contacts.readonly`), Google Calendar read (`calendar.events.readonly` + `calendar.calendarlist.readonly`), Google
  * Drive read (`drive.file` only; `drive.readonly` and `drive.metadata.readonly` stay advanced and off), Google Docs
- * read (`documents.readonly` only) and Google Tasks read (`tasks.readonly` only) are the built read paths. Calendar two-way sync stays in #143 and Tasks two-way
+ * read (`documents.readonly` only), Google Sheets read (`spreadsheets.readonly` only) and Google Tasks read
+ * (`tasks.readonly` only) are the built read paths. Calendar two-way sync stays in #143 and Tasks two-way
  * sync in #144, using this same Google account. The broad Gmail scope `https://mail.google.com/` (permanent delete)
  * is never listed and never asked for.
  */
@@ -146,12 +148,12 @@ const GOOGLE_SERVICES: readonly ConnectorService[] = [
     note: "Reading a document's text and heading outline by its id with documents.readonly is built; the list and search come from Drive, and writing (documents) is listed and refused.",
   },
   {
-    id: "sheets", name: "Google Sheets", available: [],
+    id: "sheets", name: "Google Sheets", available: ["read"],
     scopes: {
       read: [gscope("spreadsheets.readonly", "Read your spreadsheets.", "sensitive")],
       write: [gscope("spreadsheets", "Change your spreadsheets.", "sensitive")],
     },
-    note: "A scope covers a whole spreadsheet, not one tab.",
+    note: "Reading a spreadsheet's metadata and a bounded cell range with spreadsheets.readonly is built; the write scope spreadsheets is listed and refused, and one scope covers a whole spreadsheet, not one tab.",
   },
   {
     id: "slides", name: "Google Slides", available: [],

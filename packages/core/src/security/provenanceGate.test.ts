@@ -38,6 +38,7 @@ describe("evaluateExecutionGate", () => {
       calendar: true,
       drive: true,
       docs: true,
+      sheets: true,
       tasks: true,
       message: true,
       notification: true,
