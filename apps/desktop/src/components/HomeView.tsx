@@ -17,7 +17,7 @@ import { ConversationList } from './ConversationList'
 import { CopyButton, Markdown } from './Markdown'
 import { RulesUsed } from './RulesUsed'
 import { AnswerSources } from './TurnHelp'
-import { AllowCall, ToolsUsed, useMyTools } from './ChatTools'
+import { AllowCall, alwaysOf, ToolsUsed, useMyTools, type Decision } from './ChatTools'
 import { pressed } from '../shortcuts'
 import { WEB_MODELS } from '../../../../packages/core/src/captions/captions'
 import { readChatDraft, writeChatDraft } from '../chatDraft'
@@ -71,7 +71,7 @@ export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,i
   const forbid=()=>{ setWebFor(undefined);setToolsFor(undefined) }
   useEffect(forbid,[api,model,onDevice])
   /** The call that waits, and what ends the waiting. */
-  const [asking,setAsking]=useState<{call:ToolCall; decide:(approved?:boolean)=>void}>()
+  const [asking,setAsking]=useState<{call:ToolCall; decide:(decision?:Decision)=>void}>()
   const waitingCall=useRef(asking);waitingCall.current=asking
   useEffect(()=>()=>waitingCall.current?.decide(),[api])
   const [error,setError]=useState('')
@@ -109,10 +109,12 @@ export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,i
       let result=await api.chat(message,picked||undefined,files.map(f=>f.id),onDevice,conversation?.id,...(web||tools||level?[web?model:undefined,...(tools?[model,mine.grant]:level?[undefined,undefined]:[]),...(level?[level]:[])]as const:[]))
       while(result.waiting) {
         const call=result.waiting
-        const approved=await new Promise<boolean|undefined>(decide=>setAsking({call,decide}))
+        const decision=await new Promise<Decision|undefined>(decide=>setAsking({call,decide}))
         setAsking(undefined)
-        if(approved===undefined) { void api.dropCall(call.id).catch(()=>{}); return }
-        result=await api.decideCall(call.id,approved)
+        if(decision===undefined) { void api.dropCall(call.id).catch(()=>{}); return }
+        result=await api.decideCall(call.id,decision!==false,...alwaysOf(call,decision))
+        // The tools are other ones by this.
+        if(decision==='always') mine.look()
       }
       setConversation(result.conversation)
       if(result.queued) {
