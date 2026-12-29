@@ -240,7 +240,7 @@ it("says after a stop in the middle how far it came, and goes on from there", as
 it("reads what is there without taking or showing what may be a secret", async () => {
   installAll();
   put(path("cursor"), JSON.stringify({ mcpServers: {
-    linear: { url: "https://mcp.linear.example/mcp" }, github: { url: "https://git.example/mcp", headers: { Authorization: "Bearer ghp_abcdefghijklmnopqrstuvwx" } },
+    linear: { url: "https://mcp.linear.example/mcp" }, github: { url: "https://git.example/mcp", headers: { Authorization: "Bearer ghp_abcdefghij0123456789klmn" } },
     env: { command: "npx", args: ["-y", "a@1"], env: { A_TOKEN: "${env:MINE}", LEVEL: "2", ODD: "Zx81kQpLmN0vBt55RrTtYy" } },
     flag: { command: "x", args: ["--api-key", "very-hidden-1"] }, zap: { url: "https://zap.example/s/Zx81kQpLmN0vBt55RrTtYy/mcp" }, old: { type: "sse", url: "https://o.example/sse" }, home: { command: "${userHome}/x" }, constructor: { command: "c" }, junk: 3,
   } }));
@@ -421,7 +421,7 @@ it("says before anything is written what the chat would refuse", async () => {
 
 it("takes no secret that stands in the wrong place, and repeats none", async () => {
   installAll();
-  const token = "ghp_abcdefghijklmnopqrstuvwx", bad: Partial<NewExtension>[] = [
+  const token = "ghp_abcdefghij0123456789klmn", bad: Partial<NewExtension>[] = [
     { secrets: [{ name: "Authorization", variable: token }] }, { secrets: [{ name: token.replaceAll("_", "-"), variable: "A" }, { name: "X-A", variable: token }] }, { url: "https://zap.example/api/s/Zx81kQpLmN0vBt55RrTtYy/mcp" }, { url: "https://zap.example/mcp?user=Zx81kQpLmN0vBt55RrTtYy" },
     { url: undefined, command: ["npx", "-y", "mcp-remote", "https://zap.example/s/Zx81kQpLmN0vBt55RrTtYy"] }, { url: undefined, command: ["sh", "-c", "x --api-key very-hidden-1"] }, { url: undefined, command: ["x"], settings: { [token]: "1" } },
   ];

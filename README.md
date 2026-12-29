@@ -112,6 +112,7 @@ Solum does not record the screen itself yet (see [Status](#status)). The timelin
 
 - **Provenance Execution Gate.** Only `user_direct` requests or target-bound `approved_plan` requests can authorize outbound or mutating actions. Content from `web`, `mail`, `message`, `notification`, `ocr`, `file`, `tool_output` and external `agent_service` calls is untrusted data.
 - **Privacy exclusions.** `Exclude App` and `Exclude Notifications` rules filter sensitive content before it is stored.
+- **Keys and passwords in captures.** What looks like a key or a password is taken out of the text of a capture before it is stored, and each capture says how many there were. It is on by default, and Settings → Privacy & Security can switch it off. It knows common formats and labels such as `password:`, so it cannot find every secret, and it does not look at pictures. A second switch leaves out captures whole while a password field is active; it counts once Solum records the screen itself.
 - The daemon listens on loopback only, refuses requests from other websites, and keeps the database private to your account. See [docs/security.md](docs/security.md).
 
 ---
@@ -153,7 +154,7 @@ Other open issues have a first slice on `main`:
 - Windows and Linux desktop builds ([#156](https://github.com/hyungchulc/solum/issues/156))
 - Web app ([#157](https://github.com/hyungchulc/solum/issues/157))
 - iOS and Android apps ([#158](https://github.com/hyungchulc/solum/issues/158))
-- Team and enterprise use, starting with research on a central server versus an install on each person's computer ([#159](https://github.com/hyungchulc/solum/issues/159))
+- Team and enterprise use. The [research](docs/research/multi-user.md) recommends one central server for each company, with an access list on every entry ([#159](https://github.com/hyungchulc/solum/issues/159))
 - More models: OpenCode, Apple's on-device model and your own API keys ([#132](https://github.com/hyungchulc/solum/issues/132))
 - Other memory backends such as Mem0 ([#52](https://github.com/hyungchulc/solum/issues/52)), and more languages ([#31](https://github.com/hyungchulc/solum/issues/31))
 
