@@ -3,7 +3,7 @@ import { chmod, cp, mkdir, mkdtemp, readdir, readFile, rename, rm, stat, truncat
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
-import { checkMcpServer, createBackup, getSettings, prepareRestore, Recordings, updateSettings, PLUGIN_DIRS_KEY } from "@solum/core";
+import { checkMcpServer, createBackup, getSettings, prepareRestore, Recordings, updateSettings, PLUGIN_DIRS_KEY, LimitLog, UsageLog } from "@solum/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
 import { handleMcpRequest } from "./mcp.js";
@@ -55,8 +55,8 @@ describe("server basics", () => {
     const data = await ok("GET", "/api/bootstrap");
     expect(Object.keys(data).sort()).toEqual([
       "activeMemorySystem", "activity", "agentServices", "audit", "budget", "captures", "channels", "dashboards", "databaseIntegrity", "databaseRights", "evaluatedDashboards",
-      "exclusionRules", "grokBotBridge", "grokBotMcpConfig", "jobs", "memoryProposals", "memoryStatuses", "models", "nextRuns",
-      "overlaps", "records", "repriseStatus", "runs", "savedViews", "schedulerTimeZone", "settings", "workspaceDir", "workspaceFilesystem", "workspaceKey",
+      "exclusionRules", "grokBotBridge", "grokBotMcpConfig", "jobs", "limits", "memoryProposals", "memoryStatuses", "models", "nextRuns",
+      "overlaps", "providerActivity", "records", "repriseStatus", "runs", "savedViews", "schedulerTimeZone", "settings", "workspaceDir", "workspaceFilesystem", "workspaceKey",
     ]);
     expect(data.records.length).toBeGreaterThan(0);
     expect(data.evaluatedDashboards).toHaveLength(data.dashboards.length);
@@ -153,6 +153,43 @@ describe("server basics", () => {
     expect(signed.connections.signInChecked).toBe(true);
     expect(getSettings(ctx.db).general.onboardingCompleted).toBe(false);
     expect(getSettings(ctx.db).privacy).toMatchObject({ telemetryAsked: false, telemetryShare: false, telemetryCollectionAuthorized: false });
+  });
+
+  it("returns only locally stored quota and historical answer evidence in bootstrap, without executing a provider", async () => {
+    const bin = path.join(workspaceDir, "quota-fixture-bin"); await mkdir(bin);
+    const started = path.join(workspaceDir, "quota-provider-started");
+    for (const model of ["codex", "claude", "grok"]) await writeFile(path.join(bin, model), `#!${process.execPath}\nrequire("node:fs").appendFileSync(${JSON.stringify(started)}, "x");`, { mode: 0o755 });
+    vi.stubEnv("PATH", bin); vi.stubEnv("OLLAMA_HOST", "127.0.0.1:1");
+    try {
+      const now = new Date(), at = now.toISOString();
+      const log = new UsageLog(ctx.db);
+      const common = { at, task: "chat", reason: "Synthetic fixture", inputTokens: 0, cachedInputTokens: 0, outputTokens: 0, usageSource: "unknown" as const, durationMs: 1 };
+      log.record({...common, model: "codex", status: "ok"});
+      log.record({...common, model: "grok", status: "error"});
+      new LimitLog(ctx.db).save("claude", [{window: "five_hour", usedPct: 25, reached: false, resetsAt: new Date(now.getTime()+60_000).toISOString()}], {answered: true, now});
+      const data = await ok("GET", "/api/bootstrap");
+      expect(data.limits).toEqual([expect.objectContaining({model:"claude", window:"five_hour", usedPct:25, at})]);
+      expect(data.limits[0]).not.toHaveProperty("knownAs");
+      expect(data.providerActivity).toEqual([{model:"codex", at}]);
+      expect(await readFile(started, "utf8").catch(() => "")).toBe("");
+    } finally { vi.unstubAllEnvs(); }
+  });
+
+  it("guards explicit subscription quota checks before launching a CLI", async () => {
+    const bin=path.join(workspaceDir,"quota-status-bin"); await mkdir(bin);
+    const started=path.join(workspaceDir,"quota-status-started");
+    await writeFile(path.join(bin,"claude"), `#!${process.execPath}
+require("node:fs").appendFileSync(${JSON.stringify(started)},process.argv.slice(2).join(" "));
+if(process.argv.slice(2).join(" ")!=="auth status")process.exit(9);`,{mode:0o755});
+    vi.stubEnv("PATH",bin);
+    try {
+      expect((await call("POST","/api/usage/subscription-quotas",{})).status).toBe(403);
+      expect((await call("POST","/api/usage/subscription-quotas",{},{Origin:"https://untrusted.example",...ASKED})).status).toBe(403);
+      expect(await readFile(started,"utf8").catch(()=> "")).toBe("");
+      const result=await ok("POST","/api/usage/subscription-quotas",{},ASKED);
+      expect(result).toMatchObject([{model:"claude",signedIn:true,supported:false,readings:[]}]);
+      expect(await readFile(started,"utf8")).toBe("auth status");
+    } finally { vi.unstubAllEnvs(); }
   });
 
   it("returns a redacted manual doctor report about the running daemon, without creating records or exposing paths", async () => {
@@ -975,6 +1012,26 @@ describe("security and Reprise", () => {
     expect((await ask("/api/memory/search?q=zebrasecret")).hits).toHaveLength(0);
     expect(JSON.stringify(ctx.db.listRecords())).not.toContain("zebrasecret");
     expect((await readdir(workspaceDir)).filter((name) => name.includes("reprise-sample"))).toEqual([]);
+  });
+
+  it("counts what Reprise saw in the morning for that day here, and not for the one before in UTC", async () => {
+    vi.stubEnv("TZ", "Asia/Seoul");
+    const source = new DatabaseSync(path.join(workspaceDir, "synthetic-reprise.db"));
+    try {
+      source.exec("CREATE TABLE moments (id TEXT PRIMARY KEY, timestamp REAL, app_name TEXT, window_title TEXT, text TEXT, kind TEXT)");
+      source.prepare("INSERT INTO moments VALUES ('m1', ?, 'Editor', 'Plan', 'Heron', 'screen')").run(Date.parse("2030-01-02T08:30:00+09:00") / 1000);
+      expect((await importLibrary({ sourcePath: path.join(workspaceDir, "synthetic-reprise.db") })).report).toMatchObject({ indexedInMemory: 1, errors: [] });
+      await ok("POST", "/api/reprise/migrate", { sampleJsonl: JSON.stringify({ app_name: "Editor", window_title: "Plan B", ocr_text: "Osprey", captured_at: "2030-01-01T23:30:00Z" }) });
+      const entries = await ctx.memoryHub.timeline({ since: "2030-01-01" });
+      expect(new Set(entries.map(({ title }) => title))).toEqual(new Set(["Plan", "Plan B"]));
+      expect(new Set(entries.map(({ date }) => date))).toEqual(new Set(["2030-01-02"]));
+      expect(entries.map(({ excerpt }) => excerpt).join()).toContain("2030-01-02T08:30:00.000+09:00");
+      // The record itself keeps the moment as it was.
+      expect(ctx.db.listRecords({ type: "capture" }).map(({ startAt }) => startAt)).toEqual(["2030-01-01T23:30:00.000Z", "2030-01-01T23:30:00.000Z"]);
+    } finally {
+      vi.unstubAllEnvs();
+      source.close();
+    }
   });
 
   it.each(["memory-forest", "llm-wiki"] as const)("refreshes native Reprise text without duplicate search pages (%s)", async (kind) => {

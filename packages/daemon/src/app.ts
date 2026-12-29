@@ -9,7 +9,7 @@ import {
   GITHUB, SKILL_FOLDERS, Skills, SkillSources,
   applyRestore, assertNoExchange, cancelRestore, clearBackupLeftovers, CONNECTED_DIRS_KEY, createBackup, encryptBackups, encryptionId, listBackups, PLUGIN_DIRS_KEY, clearStaging, prepareRestore, restoreStatus, stopEncryptingBackups, verifyBackup,
   FOREST_CHOICES, superseded, AgentInbox, checkTunnels, INBOX_KINDS, publicAddress, ForestAgent, ForestError, ForestPasses, McpError, McpServers, MCP_TOOL_MODES, ToolRun, type AssistantReply, type ToolStep, answerChat, answerChatFromWeb, answerFromRecords, CAPTION_LIMITS, CONTEXT_LINES, assertExecutionAllowed, AUTO_MODEL, budgetStatus, defaultModelOf, EFFORTS, quotaOrder, type Effort, CaptureStorage, ChannelError, ChannelRuntime, checkMcpServer,
-  ChatQueue, checkSignIn, chosenNow, Conversations, detectOnboardingConnections, LiveBoard,
+  ChatQueue, checkSignIn, refreshQuotaStatus, chosenNow, Conversations, detectOnboardingConnections, LiveBoard,
   agentEndpoint, BRIDGE_PORT, bridgeCommand, detectAvailableModels, embedOnDevice, evaluateExecutionGate, generateGrokBotMcpConfig, getDefaultAgentServices,
   getDefaultChannelAdapters, getSettings, Harness, inEnglish, isDashboardRequest, LimitLog, isDay, isPluginKind, LANGUAGES, LOCAL_MODEL, mediaType, MemoryHub, migrateRepriseExport, MODEL_TASKS,
   ModelError, REPORT_PARTS, moveOldSettings, findPlaces, planRemoval, thisComputer, Notices, OneDb, readManifest, reasonOf, Recordings, RecordSearch, RecordTrash, RepriseCaptureController, resetSettings,
@@ -540,6 +540,9 @@ const USAGE_DAYS = 30;
 const MAX_USAGE_DAYS = 3650;
 const MAX_USAGE_CALLS = 500;
 
+/** The last provider readings already captured locally; never asks a provider to report its quota. */
+const providerLimitSnapshot = (db: SolumContext['db']) => new LimitLog(db).list().map(({ knownAs: _, ...limit }) => limit);
+
 function usage({ ctx, query }: RouteCall) {
   const log = new UsageLog(ctx.db);
   const days = optCount(query, "days") || USAGE_DAYS;
@@ -549,7 +552,7 @@ function usage({ ctx, query }: RouteCall) {
   const since = new Date(today.getFullYear(), today.getMonth(), today.getDate() - days + 1);
   return {
     days, totals: log.totals(since, today), daily: log.daily(since, today), budget: budgetStatus(ctx.db, today),
-    calls: log.list(Math.min(optCount(query, "limit") ?? 50, MAX_USAGE_CALLS)), quota: quotaOrder(ctx.db, today), limits: new LimitLog(ctx.db).list().map(({ knownAs: _, ...limit }) => limit),
+    calls: log.list(Math.min(optCount(query, "limit") ?? 50, MAX_USAGE_CALLS)), quota: quotaOrder(ctx.db, today), limits: providerLimitSnapshot(ctx.db),
   };
 }
 
@@ -697,6 +700,8 @@ async function bootstrap({ ctx }: RouteCall) {
     repriseStatus: ctx.repriseCapture.status(),
     settings: getSettings(ctx.db),
     budget: budgetStatus(ctx.db),
+    limits: providerLimitSnapshot(ctx.db),
+    providerActivity: new UsageLog(ctx.db).providerActivity().filter(({ model }) => models.some(item => item.id === model && item.kind === "cli" && item.available)),
     databaseIntegrity: ctx.databaseIntegrity,
     ...(ctx.databaseRecovery && { databaseRecovery: ctx.databaseRecovery }),
     activity: liveActivity(ctx),
@@ -1204,7 +1209,12 @@ async function answerChannel(ctx: SolumContext, text: string, signal: AbortSigna
     const [, ...notes] = reply.split("\n");
     return { reply: notes.length ? [notices.notes, ...notes].join("\n") : notices.none(recordStats) };
   } catch (error) {
-    if (!(error instanceof ModelError) || signal.aborted) throw error;
+    if (signal.aborted) throw error;
+    // Such as a memory that cannot be asked now. Whoever wrote from a phone would only see that nothing comes back.
+    if (!(error instanceof ModelError)) {
+      console.error("A message got no answer:", error);
+      return { reply: notices.failed, problem: { key: "Solum could not make an answer. Its log says more." } };
+    }
     return { reply: notices.failed, problem: { key: "A message got no answer. {reason}", params: { reason: reasonOf(error) } } };
   }
 }
@@ -1544,6 +1554,13 @@ async function toggleReprise({ ctx, body }: RouteCall) {
   return { status: ctx.repriseCapture.status() };
 }
 
+/** The same moment as the clock here shows it, because a page counts for the day that stands in it. */
+function localTime(at: string): string {
+  const minutes = -new Date(at).getTimezoneOffset(), two = (value: number) => String(Math.floor(value)).padStart(2, "0");
+  if (!minutes) return at;
+  return new Date(Date.parse(at) + minutes * 60_000).toISOString().replace("Z", `${minutes < 0 ? "-" : "+"}${two(Math.abs(minutes) / 60)}:${two(Math.abs(minutes) % 60)}`);
+}
+
 /** `language` is the one of the window, because the setting can leave it to the system. */
 function repriseMigration(ctx: SolumContext, language?: Language): Migrate {
   const { advanced: { dataRetentionDays: keepDays }, memory: { autoIndexCaptures } } = getSettings(ctx.db);
@@ -1564,12 +1581,12 @@ function repriseMigration(ctx: SolumContext, language?: Language): Migrate {
       onMemoryIndex: !autoIndexCaptures ? undefined : async ({ title, content, appName, capturedAt, nativeMoment }) => {
         // Nor after the user has changed to another memory.
         if (!getSettings(ctx.db).memory.autoIndexCaptures || ctx.memoryHub.active !== adapter) return false;
-        const heading = title.replace(/\s+/g, " ");
+        const heading = title.replace(/\s+/g, " "), at = localTime(capturedAt);
         const entry = {
-          path: `05-daily/reprise/${nativeMoment?.recordId ?? capturedAt.replace(/[:.]/g, "-")}.md`,
+          path: `05-daily/reprise/${nativeMoment?.recordId ?? at.replace(/[:.]/g, "-")}.md`,
           layer: "daily" as const,
           title: heading,
-          content: `# ${heading}\n\nReprise capture (ocr)${appName ? ` from ${appName}` : ""}, ${capturedAt}\n\n${content}\n`,
+          content: `# ${heading}\n\nReprise capture (ocr)${appName ? ` from ${appName}` : ""}, ${at}\n\n${content}\n`,
           updatedAt: capturedAt,
         };
         if (nativeMoment) {
@@ -2014,6 +2031,7 @@ const ROUTES: Route[] = [
   route("POST", "/api/scheduler/:id/schedule", scheduleJob),
   route("POST", "/api/scheduler/:id/run", runJob),
   route("GET", "/api/usage", usage),
+  route("POST", "/api/usage/subscription-quotas", startsPrograms(({ signal }) => refreshQuotaStatus(signal))),
   route("POST", "/api/chats/preview", ({ ctx, body }) => previewChatImport(ctx, body)),
   route("POST", "/api/chats/import", ({ ctx, body }) => bringChats(ctx, body)),
   route("GET", "/api/permissions", ({ ctx }) => listPermissions(ctx)),
