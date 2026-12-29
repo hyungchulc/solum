@@ -40,7 +40,10 @@ describe("the connector catalog (#521)", () => {
     expect(isCapabilityAvailable("google", "contacts", "read")).toBe(true);
     expect(isCapabilityAvailable("google", "contacts", "write")).toBe(false);
     expect(isCapabilityAvailable("google", "contacts", "send")).toBe(false);
-    for (const service of connectorDefinition("google")!.services.filter((entry) => !["gmail", "contacts"].includes(entry.id))) {
+    expect(isCapabilityAvailable("google", "calendar", "read")).toBe(true);
+    expect(isCapabilityAvailable("google", "calendar", "write")).toBe(false);
+    expect(isCapabilityAvailable("google", "calendar", "send")).toBe(false);
+    for (const service of connectorDefinition("google")!.services.filter((entry) => !["gmail", "contacts", "calendar"].includes(entry.id))) {
       expect(isCapabilityAvailable("google", service.id, "read"), service.id).toBe(false);
     }
     expect(isCapabilityAvailable("google", "nope", "read")).toBe(false);
@@ -59,9 +62,14 @@ describe("the connector catalog (#521)", () => {
       "https://www.googleapis.com/auth/contacts.readonly", "https://www.googleapis.com/auth/contacts.other.readonly", "https://www.googleapis.com/auth/directory.readonly",
     ]);
     expect(scopeStringsFor("google", "contacts", "write")).toEqual(["https://www.googleapis.com/auth/contacts"]);
+    // Calendar read asks only for the two least-privilege read scopes; the write scope stays listed and refused.
     expect(scopeStringsFor("google", "calendar", "read")).toEqual([
       "https://www.googleapis.com/auth/calendar.events.readonly", "https://www.googleapis.com/auth/calendar.calendarlist.readonly",
     ]);
+    expect(scopeStringsFor("google", "calendar", "read", { advanced: true })).toEqual([
+      "https://www.googleapis.com/auth/calendar.events.readonly", "https://www.googleapis.com/auth/calendar.calendarlist.readonly",
+    ]);
+    expect(scopeStringsFor("google", "calendar", "write")).toEqual(["https://www.googleapis.com/auth/calendar.events"]);
     expect(scopeStringsFor("google", "drive", "read")).toEqual(["https://www.googleapis.com/auth/drive.file"]);
     expect(scopeStringsFor("google", "drive", "read", { advanced: true })).toEqual([
       "https://www.googleapis.com/auth/drive.file", "https://www.googleapis.com/auth/drive.readonly", "https://www.googleapis.com/auth/drive.metadata.readonly",

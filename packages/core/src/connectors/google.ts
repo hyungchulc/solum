@@ -15,9 +15,9 @@ import {
  * `Credentials` (the keychain where there is one) and never in the database, renewal with the refresh token,
  * incremental scope requests per service, and revoke on disconnect.
  *
- * Only the hidden capabilities of the registry can be asked for: this build has Gmail read (`gmail.ts`) and Contacts
- * read (`contacts.ts`). Nothing here sends, drafts or changes anything at Google, and the broad
- * `https://mail.google.com/` scope is never asked.
+ * Only the hidden capabilities of the registry can be asked for: this build has Gmail read (`gmail.ts`), Contacts
+ * read (`contacts.ts`) and Google Calendar read (`calendar.ts`). Nothing here sends, drafts or changes anything at
+ * Google, and the broad `https://mail.google.com/` scope is never asked.
  */
 
 export interface GoogleEndpoints {
@@ -29,6 +29,8 @@ export interface GoogleEndpoints {
   gmail: string;
   /** The root of the People API (Google Contacts), ending before `/people/me`. */
   people: string;
+  /** The root of the Google Calendar API v3, ending before `/users/me` and `/calendars/...`. */
+  calendar: string;
 }
 
 export const GOOGLE_ENDPOINTS: GoogleEndpoints = {
@@ -38,6 +40,7 @@ export const GOOGLE_ENDPOINTS: GoogleEndpoints = {
   userinfo: "https://openidconnect.googleapis.com/v1/userinfo",
   gmail: "https://gmail.googleapis.com/gmail/v1",
   people: "https://people.googleapis.com/v1",
+  calendar: "https://www.googleapis.com/calendar/v3",
 };
 
 export interface GoogleClient {

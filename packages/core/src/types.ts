@@ -12,6 +12,7 @@ export type ProvenanceTag =
   | "web"
   | "mail"
   | "contacts"
+  | "calendar"
   | "message"
   | "notification"
   | "ocr"
