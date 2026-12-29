@@ -225,7 +225,21 @@ pnpm release:mac:local --tauri-cli-version X.Y.Z \
 ```
 
 `SOLUM_TAURI_CLI_VERSION` and `SOLUM_NODE_ARCHIVE` are equivalent inputs.
-`--skip-build` skips the initial workspace build; it does not skip Tauri's
+The initial build runs only the core, daemon and desktop projects, not
+the website. A fresh desktop-only dependency install can select those
+projects and the root toolchain:
+
+```sh
+pnpm --filter solum --filter @solum/core --filter @solum/daemon --filter @solum/desktop install --frozen-lockfile
+```
+
+The shared workspace lock is still verified in full by pnpm's supply-chain
+policy, even with filters. If it is rejected (for example, a website dependency
+has not reached the configured minimum release age), stop and resolve the policy
+failure or wait for the cutoff. Do not build using files left by a failed install,
+change the release-age policy, or bypass lock verification.
+
+`--skip-build` skips that initial app-project build; it does not skip Tauri's
 own build. The command stages resources under an invocation-owned directory
 and holds an exclusive build lock in the Tauri checkout. A pre-existing lock
 (including one left by a terminated build) is never removed automatically;
