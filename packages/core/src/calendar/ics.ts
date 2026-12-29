@@ -41,28 +41,39 @@ export interface IcsEvent {
   transparency?: string;
 }
 
+/**
+ * A read-only task from a `VTODO` (#144 first slice). This is a narrow structural parse of RFC 5545 task fields: dates are
+ * kept as written (no TZID conversion, see `IcsDateTime`), RRULE is checked for a known shape but not expanded or applied,
+ * and `url` is untrusted text from the feed — do not open or render it without checking the scheme (for example only
+ * http/https) in the UI.
+ */
 export interface IcsTodo {
   /** UID as written (never shortened). Some feeds leave it out; the task is kept then. */
   uid?: string;
   summary: string;
   description?: string;
+  /** URL as written. Untrusted text: a UI must check the scheme before opening or rendering it. */
   url?: string;
   /** DTSTART: when the work starts. A VTODO does not need one. */
   start?: IcsDateTime;
-  /** DUE: the deadline. Never together with DURATION. */
+  /** DUE: the deadline. Never together with DURATION; must be the same value type as DTSTART and later than it. */
   due?: IcsDateTime;
   /** DURATION as written when the task has one instead of DUE; it is measured from DTSTART, so it requires one. */
   duration?: string;
-  /** COMPLETED: when the task was finished. */
+  /** COMPLETED: when the task was finished. A UTC date-time (RFC 5545 §3.8.2.1), never a date or a local time. */
   completed?: IcsDateTime;
-  /** STATUS as written (NEEDS-ACTION, IN-PROCESS, COMPLETED, CANCELLED). */
+  /** STATUS as written: one of NEEDS-ACTION, IN-PROCESS, COMPLETED, CANCELLED. */
   status?: string;
   /** PRIORITY as written: 0 (undefined) to 9 (lowest). */
   priority?: number;
   /** PERCENT-COMPLETE as written, 0 to 100. */
   percentComplete?: number;
-  /** RRULE as written. Occurrences are not expanded here. */
+  /** RRULE as written. Its parts have a known RFC 5545 shape; occurrences are not expanded here. */
   recurrence?: string;
+  /** RECURRENCE-ID as written when this task overrides one occurrence of a recurring task. */
+  recurrenceId?: IcsDateTime;
+  /** The RANGE parameter of RECURRENCE-ID (`THISANDFUTURE`) as written; occurrences are not expanded, so it is recorded, not applied. */
+  recurrenceRange?: string;
   sequence?: number;
 }
 
@@ -96,7 +107,7 @@ const LIMITS = { summary: 2000, description: 20_000, location: 1000, url: 2000, 
 /** Event properties that may appear at most once in a VEVENT. */
 const SINGLETONS = ["UID", "SUMMARY", "DESCRIPTION", "LOCATION", "URL", "DTSTART", "DTEND", "DURATION", "RRULE", "RECURRENCE-ID", "SEQUENCE", "STATUS", "ORGANIZER", "TRANSP"] as const;
 /** Task properties that may appear at most once in a VTODO. */
-const TODO_SINGLETONS = ["UID", "SUMMARY", "DESCRIPTION", "URL", "DTSTART", "DUE", "DURATION", "COMPLETED", "STATUS", "PRIORITY", "PERCENT-COMPLETE", "RRULE", "SEQUENCE"] as const;
+const TODO_SINGLETONS = ["UID", "SUMMARY", "DESCRIPTION", "URL", "DTSTART", "DUE", "DURATION", "COMPLETED", "STATUS", "PRIORITY", "PERCENT-COMPLETE", "RRULE", "RECURRENCE-ID", "SEQUENCE"] as const;
 
 interface Prop {
   name: string;
@@ -353,6 +364,87 @@ function buildEvent(props: Record<string, Prop[]>): IcsEvent | undefined {
   };
 }
 
+/** Disallowed raw control characters in a VTODO property value (C0 controls except tab; CR/LF cannot appear in one line). */
+const CONTROL_CHARS = /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/;
+const TODO_STATUS = new Set(["NEEDS-ACTION", "IN-PROCESS", "COMPLETED", "CANCELLED"]);
+const RRULE_FREQ = new Set(["SECONDLY", "MINUTELY", "HOURLY", "DAILY", "WEEKLY", "MONTHLY", "YEARLY"]);
+const RRULE_WEEKDAYS = new Set(["MO", "TU", "WE", "TH", "FR", "SA", "SU"]);
+
+function listInRange(value: string, min: number, max: number, skipZero = false): boolean {
+  return value.split(",").every((part) => {
+    if (!/^[+-]?\d{1,4}$/.test(part)) return false;
+    const n = Number(part);
+    return n >= min && n <= max && !(skipZero && n === 0);
+  });
+}
+
+function byDayToken(token: string): boolean {
+  const match = /^([+-]?\d{1,2})?(MO|TU|WE|TH|FR|SA|SU)$/.exec(token.toUpperCase());
+  if (!match) return false;
+  if (match[1] === undefined) return true;
+  const n = Number(match[1]);
+  return n !== 0 && Math.abs(n) <= 53;
+}
+
+/**
+ * RRULE is kept as written and not expanded, but its parts must have a known RFC 5545 shape: a known FREQ and, for every
+ * other part, a known name and value in range (X- parts are allowed).
+ */
+function validRecurrenceRule(raw: string): boolean {
+  let freq = false;
+  for (const part of raw.split(";")) {
+    const eq = part.indexOf("=");
+    if (eq <= 0 || eq === part.length - 1) return false;
+    const name = part.slice(0, eq).toUpperCase(), value = part.slice(eq + 1);
+    switch (name) {
+      case "FREQ":
+        if (freq || !RRULE_FREQ.has(value.toUpperCase())) return false;
+        freq = true;
+        break;
+      case "UNTIL":
+        if (!/^\d{8}(?:T\d{6}Z?)?$/.test(value)) return false;
+        break;
+      case "COUNT":
+      case "INTERVAL":
+        if (!/^\d{1,10}$/.test(value) || Number(value) < 1) return false;
+        break;
+      case "BYSECOND":
+        if (!listInRange(value, 0, 60)) return false;
+        break;
+      case "BYMINUTE":
+        if (!listInRange(value, 0, 59)) return false;
+        break;
+      case "BYHOUR":
+        if (!listInRange(value, 0, 23)) return false;
+        break;
+      case "BYMONTHDAY":
+        if (!listInRange(value, -31, 31, true)) return false;
+        break;
+      case "BYYEARDAY":
+        if (!listInRange(value, -366, 366, true)) return false;
+        break;
+      case "BYWEEKNO":
+        if (!listInRange(value, -53, 53, true)) return false;
+        break;
+      case "BYMONTH":
+        if (!listInRange(value, 1, 12)) return false;
+        break;
+      case "BYSETPOS":
+        if (!listInRange(value, -366, 366, true)) return false;
+        break;
+      case "BYDAY":
+        if (!value.split(",").every(byDayToken)) return false;
+        break;
+      case "WKST":
+        if (!RRULE_WEEKDAYS.has(value.toUpperCase())) return false;
+        break;
+      default:
+        if (!/^X-[A-Z0-9-]+$/.test(name)) return false;
+    }
+  }
+  return freq;
+}
+
 /**
  * Parses one VTODO's properties into a task, or returns `undefined` when the task is malformed. Like a VEVENT, a
  * malformed VTODO is skipped and counted; it never becomes a half-filled task. A task needs no DTSTART, only fields
@@ -362,8 +454,8 @@ function buildTodo(props: Record<string, Prop[]>): IcsTodo | undefined {
   for (const name of TODO_SINGLETONS) {
     if ((props[name]?.length ?? 0) > 1) return undefined;
   }
-  // A property with a bare, empty or duplicated parameter makes the task malformed; it is never silently dropped.
-  if (Object.values(props).some((list) => list.some((prop) => prop.invalid))) return undefined;
+  // A property with a bare, empty or duplicated parameter, or a raw control character, makes the task malformed.
+  if (Object.values(props).some((list) => list.some((prop) => prop.invalid || CONTROL_CHARS.test(prop.value)))) return undefined;
   const first = (name: string) => props[name]?.[0];
   const textOf = (name: string, max: number) => {
     const prop = first(name);
@@ -385,6 +477,8 @@ function buildTodo(props: Record<string, Prop[]>): IcsTodo | undefined {
   if (dueProp && !due) return undefined;
   const completed = completedProp ? parseDateTime(completedProp) : undefined;
   if (completedProp && !completed) return undefined;
+  // COMPLETED is a UTC date-time (RFC 5545 §3.8.2.1): never a date-only value, a local time or a zoned time.
+  if (completed && (completed.kind !== "date-time" || !completed.utc)) return undefined;
 
   // DUE and DURATION must not both be present (RFC 5545 §3.6.2).
   const durationProp = first("DURATION");
@@ -399,12 +493,17 @@ function buildTodo(props: Record<string, Prop[]>): IcsTodo | undefined {
     if (start.kind === "date" && hasTimePart(value)) return undefined;
     duration = value;
   }
-  // A deadline before the start in the same kind of time is contradictory; equal is allowed for a task.
-  if (start && due && sameComparableZone(start, due) && due.value < start.value) return undefined;
+  if (start && due) {
+    // DUE must have the same value type as DTSTART and be later than it (RFC 5545 §3.6.2).
+    if (due.kind !== start.kind) return undefined;
+    if (sameComparableZone(start, due) && due.value <= start.value) return undefined;
+  }
 
   const integerOf = (name: string, max: number, digits: RegExp) => {
     const prop = first(name);
     if (!prop) return { present: false as const };
+    const valueKind = prop.params.VALUE?.toUpperCase();
+    if (valueKind !== undefined && valueKind !== "INTEGER") return { present: true as const, valid: false as const };
     const text = prop.value.trim();
     if (!digits.test(text) || Number(text) > max) return { present: true as const, valid: false as const };
     return { present: true as const, valid: true as const, value: Number(text) };
@@ -419,15 +518,36 @@ function buildTodo(props: Record<string, Prop[]>): IcsTodo | undefined {
   const summary = textOf("SUMMARY", LIMITS.summary) ?? "";
   const description = textOf("DESCRIPTION", LIMITS.description);
   const url = first("URL") ? limitText(first("URL")!.value.trim(), LIMITS.url) : undefined;
-  // RRULE is a semantic recurrence rule, not display text: it is kept whole (up to 4096 characters) or the task is
-  // refused — never shortened into a different rule.
+  // RRULE is a semantic recurrence rule, not display text: it is kept whole (up to 4096 characters), its parts must have
+  // a known RFC 5545 shape, or the task is refused — never shortened into a different rule.
   let recurrence: string | undefined;
   if (first("RRULE")) {
     const raw = unescapeText(first("RRULE")!.value.trim());
-    if (!raw || raw.length > MAX_RRULE || /[\r\n]/.test(raw) || !/^FREQ=[A-Z]+(?:;|$)/.test(raw)) return undefined;
+    if (!raw || raw.length > MAX_RRULE || /[\r\n]/.test(raw) || !validRecurrenceRule(raw)) return undefined;
     recurrence = raw;
   }
-  const status = textOf("STATUS", LIMITS.text);
+  const statusProp = first("STATUS");
+  let status: string | undefined;
+  if (statusProp) {
+    const text = statusProp.value.trim();
+    if (!TODO_STATUS.has(text.toUpperCase()) || text.length > LIMITS.text) return undefined;
+    status = text;
+  }
+
+  const repeated = first("RECURRENCE-ID");
+  const recurrenceId = repeated ? parseDateTime(repeated) : undefined;
+  if (repeated) {
+    if (!recurrenceId) return undefined;
+    // An override belongs to a recurring master by UID; without one it cannot be attached to anything.
+    if (uid === undefined) return undefined;
+    if (start && recurrenceId.kind !== start.kind) return undefined;
+  }
+  let recurrenceRange: string | undefined;
+  if (recurrenceId && repeated?.params.RANGE !== undefined) {
+    const range = repeated.params.RANGE.toUpperCase();
+    if (range !== "THISANDFUTURE") return undefined;
+    recurrenceRange = range;
+  }
 
   return {
     ...(uid !== undefined && { uid }),
@@ -442,6 +562,8 @@ function buildTodo(props: Record<string, Prop[]>): IcsTodo | undefined {
     ...(priorityValue.present && priorityValue.valid && { priority: priorityValue.value }),
     ...(percentValue.present && percentValue.valid && { percentComplete: percentValue.value }),
     ...(recurrence && { recurrence }),
+    ...(recurrenceId && { recurrenceId }),
+    ...(recurrenceRange && { recurrenceRange }),
     ...(sequenceValue.present && sequenceValue.valid && { sequence: sequenceValue.value }),
   };
 }
@@ -454,8 +576,10 @@ function buildTodo(props: Record<string, Prop[]>): IcsTodo | undefined {
  * is larger than 5 MB, or has more than 5000 VEVENT or 5000 VTODO starts. A VEVENT with malformed fields (bad or missing DTSTART,
  * impossible date, inconsistent VALUE/TZID, duplicate single property, DTEND with DURATION, DTEND before DTSTART,
  * unreadable RECURRENCE-ID, negative SEQUENCE, overlong UID, …) is skipped and counted in `skippedEvents`. A VTODO with
- * malformed fields (bad date, DUE with DURATION, DURATION without DTSTART, DUE before DTSTART, PRIORITY over 9,
- * PERCENT-COMPLETE over 100, duplicate single property, overlong UID, …) is skipped and counted in `skippedTodos`.
+ * malformed fields (bad date, DUE with DURATION, DURATION without DTSTART, DUE of another value type or not later
+ * than DTSTART, a COMPLETED that is not a UTC date-time, STATUS outside NEEDS-ACTION/IN-PROCESS/COMPLETED/CANCELLED,
+ * PRIORITY over 9, PERCENT-COMPLETE over 100 or a non-INTEGER VALUE, an RRULE part outside RFC 5545, a RECURRENCE-ID
+ * without UID, a raw control character, duplicate single property, overlong UID, …) is skipped and counted in `skippedTodos`.
  */
 export function parseIcs(text: string): IcsCalendar {
   if (typeof text !== "string") throw new IcsParseError("The calendar must be text.");

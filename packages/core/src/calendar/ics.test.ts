@@ -457,6 +457,32 @@ describe("ICS VTODO task parsing (#144)", () => {
       "DUE:20261228T090000Z",
       "END:VTODO",
       "BEGIN:VTODO",
+      "UID:due-equal-start",
+      "DTSTART:20261229T090000Z",
+      "DUE:20261229T090000Z",
+      "END:VTODO",
+      "BEGIN:VTODO",
+      "UID:due-other-value-type",
+      "DTSTART;VALUE=DATE:20261229",
+      "DUE:20261230T170000Z",
+      "END:VTODO",
+      "BEGIN:VTODO",
+      "UID:completed-date-only",
+      "COMPLETED;VALUE=DATE:20261229",
+      "END:VTODO",
+      "BEGIN:VTODO",
+      "UID:completed-with-tzid",
+      "COMPLETED;TZID=Europe/Stockholm:20261229T090000",
+      "END:VTODO",
+      "BEGIN:VTODO",
+      "UID:completed-not-utc",
+      "COMPLETED:20261229T090000",
+      "END:VTODO",
+      "BEGIN:VTODO",
+      "UID:bad-status",
+      "STATUS:BOGUS",
+      "END:VTODO",
+      "BEGIN:VTODO",
       "UID:bad-priority",
       "PRIORITY:10",
       "SUMMARY:High",
@@ -466,25 +492,74 @@ describe("ICS VTODO task parsing (#144)", () => {
       "PERCENT-COMPLETE:101",
       "END:VTODO",
       "BEGIN:VTODO",
+      "UID:bad-percent-value-type",
+      "PERCENT-COMPLETE;VALUE=TEXT:50",
+      "END:VTODO",
+      "BEGIN:VTODO",
       "UID:dup-summary",
       "SUMMARY:A",
       "SUMMARY:B",
       "END:VTODO",
       "BEGIN:VTODO",
-      "UID:bad-rrule",
-      "RRULE:COUNT=3",
+      "UID:bad-rrule-shape",
+      "RRULE:FREQ=NOPE;COUNT=0;BYDAY=BOGUS",
       "END:VTODO",
       "BEGIN:VTODO",
       "UID:bad-sequence",
       "SEQUENCE:99999999999",
+      "END:VTODO",
+      "BEGIN:VTODO",
+      "UID:control-character",
+      "SUMMARY:Bell\u0001rings",
+      "END:VTODO",
+      "BEGIN:VTODO",
+      "RECURRENCE-ID:20261229T090000Z",
+      "SUMMARY:Override without UID",
+      "END:VTODO",
+      "BEGIN:VTODO",
+      "UID:override-kind-mismatch",
+      "DTSTART:20261229T090000Z",
+      "RECURRENCE-ID;VALUE=DATE:20261229",
+      "SUMMARY:Mismatched override",
       "END:VTODO",
     ]);
     const parsed = parseIcs(ics);
     expect(parsed.events.map((event) => event.uid)).toEqual(["ok-event"]);
     expect(parsed.todos.map((todo) => todo.uid)).toEqual(["ok-task"]);
     expect(parsed.skippedEvents).toBe(0);
-    expect(parsed.skippedTodos).toBe(9);
+    expect(parsed.skippedTodos).toBe(19);
   });
+
+  it("keeps a recurring task override with its RECURRENCE-ID and RANGE", () => {
+    const ics = calendar([
+      "BEGIN:VTODO",
+      "UID:weekly-report",
+      "DTSTART:20261201T090000Z",
+      "RRULE:FREQ=WEEKLY;BYDAY=TU;COUNT=10",
+      "SUMMARY:Weekly report",
+      "END:VTODO",
+      "BEGIN:VTODO",
+      "UID:weekly-report",
+      "RECURRENCE-ID;RANGE=THISANDFUTURE:20261229T090000Z",
+      "DTSTART:20261229T100000Z",
+      "DUE:20261230T170000Z",
+      "SUMMARY:Weekly report (moved)",
+      "STATUS:NEEDS-ACTION",
+      "END:VTODO",
+    ]);
+    const parsed = parseIcs(ics);
+    expect(parsed.skippedTodos).toBe(0);
+    expect(parsed.todos).toHaveLength(2);
+    expect(parsed.todos[0]!.recurrence).toBe("FREQ=WEEKLY;BYDAY=TU;COUNT=10");
+    expect(parsed.todos[1]).toMatchObject({
+      uid: "weekly-report",
+      summary: "Weekly report (moved)",
+      recurrenceId: { value: "2026-12-29T09:00:00", kind: "date-time", utc: true },
+      recurrenceRange: "THISANDFUTURE",
+      status: "NEEDS-ACTION",
+    });
+  });
+
 
   it("rejects structural mistakes around VTODO", () => {
     const wrap = (body: string) => `BEGIN:VCALENDAR\r\n${body}\r\nEND:VCALENDAR`;
