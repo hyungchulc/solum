@@ -35,14 +35,14 @@ const records = { destination: "records", conflicts: "skip" }, pages = { destina
 it("imports what the preview showed, and refuses with 409 when that is no longer so", async () => {
   const source = { path: vault, ...records }, before = ctx.db.listRecords().length;
   const { status, data: { preview } } = await call("preview", source);
-  expect([status, preview.format, preview.counts]).toEqual([200, "obsidian", { create: 2, copy: 0, duplicate: 0, conflict: 0 }]);
+  expect([status, preview.format, preview.counts]).toEqual([200, "obsidian", { create: 2, copy: 0, update: 0, duplicate: 0, conflict: 0 }]);
   expect((await call("import", source)).status).toBe(400);
   await writeFile(path.join(vault, "Other.md"), "Changed");
   const refused = await call("import", { ...source, receipt: preview.receipt });
   expect([refused.status, refused.data.text.key]).toEqual([409, "These notes, or what is here already, have changed since the preview. Nothing was imported. Look at the new preview first."]);
   expect(ctx.db.listRecords()).toHaveLength(before);
   const { data } = await call("preview", source);
-  expect((await call("import", { ...source, receipt: data.preview.receipt })).data).toEqual({ result: { created: 2, proposed: 0, failed: [] } });
+  expect((await call("import", { ...source, receipt: data.preview.receipt })).data).toEqual({ result: { created: 2, updated: 0, proposed: 0, failed: [] } });
   expect(ctx.db.listRecords()).toHaveLength(before + 2);
 });
 

@@ -245,23 +245,39 @@ export class Conversations {
 
   /** With the files that were attached in it, unless a record or another conversation has them too. */
   delete(id: string): boolean {
-    const deleted = this.db.transaction(() => {
-      const files = [...this.turns(id), ...this.db.sqlite.prepare("SELECT files FROM chat_queue WHERE conversation_id = ?").all(id).map((row) => ({ files: JSON.parse(row.files as string) as ConversationTurn["files"] }))]
-        .flatMap((said) => said.files.map((file) => file.id));
-      if (!this.db.sqlite.prepare("DELETE FROM conversations WHERE id = ?").run(id).changes) return false;
-      const remove = this.db.sqlite.prepare(`DELETE FROM attachments WHERE id = ? AND record_id IS NULL AND NOT EXISTS (
-        SELECT 1 FROM conversation_turns, json_each(files) WHERE json_extract(value, '$.id') = attachments.id) AND NOT EXISTS (
-        SELECT 1 FROM chat_queue, json_each(files) WHERE json_extract(value, '$.id') = attachments.id)`);
-      for (const file of files) remove.run(file);
-      // The chat's text leaves the database here, so the scrub mark goes in with the same transaction.
-      this.db.markScrubNeeded();
-      return true;
-    });
+    const deleted = this.db.transaction(() => this.remove(id));
     if (deleted) {
       this.db.removeDeletedFiles({ scrub: false });
       this.db.flushScrub();
     }
     return deleted;
+  }
+
+  /** The caller holds the transaction, and removes the files and scrubs after it. */
+  remove(id: string): boolean {
+    const files = [...this.turns(id), ...this.db.sqlite.prepare("SELECT files FROM chat_queue WHERE conversation_id = ?").all(id).map((row) => ({ files: JSON.parse(row.files as string) as ConversationTurn["files"] }))]
+      .flatMap((said) => said.files.map((file) => file.id));
+    if (!this.db.sqlite.prepare("DELETE FROM conversations WHERE id = ?").run(id).changes) return false;
+    this.dropFiles(files);
+    // The chat's text leaves the database here, so the scrub mark goes in with the same transaction.
+    this.db.markScrubNeeded();
+    return true;
+  }
+
+  /** Some messages of a chat, as `remove` does it for all of them. */
+  removeTurns(id: string, turns: readonly number[]): void {
+    if (!turns.length) return;
+    const of = "FROM conversation_turns WHERE conversation_id = ? AND id IN (SELECT value FROM json_each(?))", which = JSON.stringify(turns);
+    const files = this.db.sqlite.prepare(`SELECT files ${of}`).all(id, which).flatMap((row) => (JSON.parse(row.files as string) as ConversationTurn["files"]).map((file) => file.id));
+    this.db.sqlite.prepare(`DELETE ${of}`).run(id, which);
+    this.dropFiles(files);
+  }
+
+  private dropFiles(files: readonly string[]): void {
+    const remove = this.db.sqlite.prepare(`DELETE FROM attachments WHERE id = ? AND record_id IS NULL AND NOT EXISTS (
+      SELECT 1 FROM conversation_turns, json_each(files) WHERE json_extract(value, '$.id') = attachments.id) AND NOT EXISTS (
+      SELECT 1 FROM chat_queue, json_each(files) WHERE json_extract(value, '$.id') = attachments.id)`);
+    for (const file of files) remove.run(file);
   }
 }
 

@@ -2,7 +2,7 @@
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
-import { startChannels, startChatQueue, startScheduler } from "@solum/core";
+import { startChannels, startChatQueue, startSync, startScheduler } from "@solum/core";
 import { createSolumContext, createSolumServer, isTrustedLocalHttpRequest, type SolumContext } from "./app.js";
 import { acquireDaemonWorkspace } from "./daemonOwnership.js";
 import { allowManagedHttp, announceManagedReady, readManagedLaunch, type ManagedLaunch } from "./managedLaunch.js";
@@ -27,6 +27,7 @@ let release: (() => void) | undefined;
 let stopScheduler = async () => {};
 let stopChannels = async () => {};
 let stopChatQueue = async () => {};
+let stopSync = async () => {};
 let stopping = false;
 let ready = false;
 let shuttingDown = false;
@@ -54,7 +55,7 @@ function shutdown() {
   shuttingDown = true;
   // Stop accepting/writing new work. Keep the lease until existing work is
   // drained and the database is closed; a crash releases it automatically.
-  const stopped = Promise.all([stopScheduler(), stopChannels(), stopChatQueue(), ctx?.repriseImport.close(), ctx?.dataExport.close(), ctx?.mcpServers.close(), ctx?.inboxServer.close(), ctx?.funnel.stop()]);
+  const stopped = Promise.all([stopScheduler(), stopChannels(), stopChatQueue(), stopSync(), ctx?.repriseImport.close(), ctx?.dataExport.close(), ctx?.mcpServers.close(), ctx?.inboxServer.close(), ctx?.funnel.stop()]);
   // Only the port of a public address makes it wait for longer: the next program there would get what agents send.
   const late = () => { if (!ctx?.inboxServer.mustStay) exitDaemon(1); clearTimeout(deadline); deadline = setTimeout(late, 200); };
   let deadline = setTimeout(late, 3000);
@@ -103,6 +104,7 @@ try {
       });
       stopChannels = startChannels(ctx.channels);
       stopChatQueue = startChatQueue(ctx.chatQueue);
+      stopSync = startSync(ctx.sync);
       // Only when the user has opened it.
       void ctx.inboxServer.start().then(() => ctx!.funnel.resume()).catch((error: Error) => console.error(error));
     }
