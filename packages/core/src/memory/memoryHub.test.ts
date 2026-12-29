@@ -1,7 +1,7 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { MemoryAdapter, MemoryLayer, MemorySystemKind, ProvenanceTag } from "../types.js";
 import { LlmWikiAdapter } from "./llmWiki.js";
 import { MemoryForestAdapter } from "./memoryForest.js";
@@ -52,6 +52,95 @@ describe("MemoryForestAdapter", () => {
     await forest.init();
     expect(await forest.status()).toEqual(initial);
     expect(readFileSync(file("01-xltm/index.md"), "utf8")).toBe("# Mine\n");
+  });
+
+  describe("in a memory that is searched again and again", () => {
+    const words = { mode: "hybrid" as const, weights: { keyword: 1, vector: 0, hierarchy: 1 }, rerank: true };
+    const later = (ms: number) => vi.advanceTimersByTime(ms);
+    /** The pages that were read from the disk since the last time. */
+    let read: () => string[];
+
+    beforeEach(() => {
+      // A page that changed just now is read again, so these are some time old.
+      vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"], now: Date.now() + 60_000 });
+      for (let i = 0; i < 40; i++) writeFileSync(file(`03-mtm/page-${i}.md`), `# Page ${i}\n\nheron${i}end 2026-03-0${i % 9 + 1}\n`);
+      const load = vi.spyOn(forest as unknown as { load: (path: string) => Promise<string | null> }, "load");
+      read = () => load.mock.calls.splice(0).map(([path]) => path).filter((path) => !path.startsWith(".solum-meta")).sort();
+    });
+    afterEach(() => { vi.useRealTimers(); });
+
+    const found = async (query: string) => (await forest.search(query, { retrieval: words })).map(({ path }) => path);
+
+    it("reads each page once, for searches and the timeline alike", async () => {
+      expect(await found("heron7end")).toEqual(["03-mtm/page-7.md"]);
+      expect(read()).toHaveLength(42);
+      expect(await found("heron8end")).toEqual(["03-mtm/page-8.md"]);
+      expect((await forest.search("heron9end", { layer: "mtm" }))[0]).toMatchObject({ path: "03-mtm/page-9.md", excerpt: "heron9end 2026-03-01" });
+      expect(await forest.timeline({ subject: "heron9end" })).toMatchObject([{ path: "03-mtm/page-9.md", date: "2026-03-01" }]);
+      expect(read()).toEqual([]);
+    });
+
+    it("reads a page that was changed in any way, and shows none that is gone", async () => {
+      await found("heron");
+      const path = file("03-mtm/page-1.md"), { atime, mtime } = statSync(path);
+      writeFileSync(path, readFileSync(path, "utf8").replace("heron1end", "egret1end"));
+      // As long as before and with the time from before, as after a copy that keeps times.
+      utimesSync(path, atime, mtime);
+      renameSync(file("03-mtm/page-3.md"), file("03-mtm/page-2.md"));
+      rmSync(file("03-mtm/page-4.md"));
+      writeFileSync(file("02-ltm/new.md"), "# New\n\negret1end\n");
+      later(60_000);
+      read();
+      expect((await found("egret1end")).sort()).toEqual(["02-ltm/new.md", "03-mtm/page-1.md"]);
+      expect(read()).toEqual(["02-ltm/new.md", "03-mtm/page-1.md", "03-mtm/page-2.md"]);
+      for (const gone of ["heron1end", "heron2end", "heron4end"]) expect(await found(gone)).toEqual([]);
+      expect(await found("heron3end")).toEqual(["03-mtm/page-2.md"]);
+      expect(await forest.timeline({ subject: "heron4end" })).toEqual([]);
+    });
+
+    it("trusts no time of a page that changed in the last two seconds", async () => {
+      vi.setSystemTime(statSync(file("03-mtm/page-0.md")).ctimeMs + 500);
+      await found("heron0end");
+      read();
+      await found("heron0end");
+      expect(read()).toContain("03-mtm/page-0.md");
+    });
+
+    it("does not follow a link that has taken the place of a page or a folder", async () => {
+      await found("heron");
+      const outside = join(dir, "outside");
+      mkdirSync(outside);
+      for (const name of ["page-5.md", "secret.md"]) writeFileSync(join(outside, name), "# Secret\n\nheron5end\n");
+      rmSync(file("03-mtm/page-5.md"));
+      symlinkSync(join(outside, "page-5.md"), file("03-mtm/page-5.md"));
+      expect(await found("heron5end")).toEqual([]);
+      rmSync(file("03-mtm"), { recursive: true });
+      symlinkSync(outside, file("03-mtm"));
+      expect(await found("heron5end")).toEqual([]);
+    });
+
+    it("keeps the pages of one memory apart from those of another, and forgets them when nobody searches", async () => {
+      const other = new MemoryForestAdapter(join(dir, "other"));
+      await other.init();
+      writeFileSync(join(dir, "other/03-mtm/page-1.md"), "# Other\n\nstork1end\n");
+      expect(await found("heron1end")).toEqual(["03-mtm/page-1.md"]);
+      expect((await other.search("stork1end")).map(({ title }) => title)).toEqual(["Other"]);
+      expect(await other.search("heron1end")).toEqual([]);
+      expect(await found("stork1end")).toEqual([]);
+
+      const { kept } = forest as unknown as { kept: Map<string, unknown> };
+      expect(kept.size).toBe(42);
+      const { revisionId } = await forest.proposeWrite({ path: "04-stm/note.md", layer: "stm", content: "crane", provenance: "user_direct", seen: "missing", baseRevision: "", authorModel: "me", evidenceRefs: [] });
+      later(60_000);
+      expect(await found("crane")).toEqual(["04-stm/note.md"]);
+      expect(kept.has("04-stm/note.md")).toBe(true);
+      // Taking the page back takes its text out of here at once.
+      await forest.rollback(revisionId!, "me", "user_direct");
+      expect(kept.has("04-stm/note.md")).toBe(false);
+      later(31 * 60_000);
+      expect(kept.size).toBe(0);
+      expect(await found("heron1end")).toEqual(["03-mtm/page-1.md"]);
+    });
   });
 
   it("requires initialization", async () => {
