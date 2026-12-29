@@ -116,3 +116,28 @@ lifecycle integration remain open under #13.
 Tests use the injected session backend with disposable non-audio placeholders
 and the actual executable only for malformed, bounded requests that cannot
 reach native recognition. Do not request permissions in automated QA.
+
+## Local bundle staging and remaining recording integration
+
+The local macOS app/DMG builder includes the helper at
+`Contents/Resources/speech/bin/solum-local-speech-file` after a private
+architecture-specific SwiftPM release build. It verifies the staged bytes
+and executable mode through the bundle and DMG staging copy. It never launches
+the helper or asks for authorization. This is packaging preparation, not a
+signed installed Speech permission grant or a recording integration.
+
+The future trusted host must only schedule a helper after successful owned
+recording finalization and an explicitly permitted local transcription policy.
+The recording completion claim, exact workspace and recording lease, sealed
+canonical file identity/digest, helper deadline and single terminal response
+must remain current until durable transaction commit, and must be cancelled
+on stop, workspace/consent change or shutdown. Verify actual signed helper
+TCC attribution (including purpose strings and applicable capabilities) and
+on-device authorization separately; never an automatic grant, implicit cloud
+fallback, or generic endpoint that accepts a path or transcript. A subprocess
+exit alone does not prove a transcription succeeded.
+
+The current result is plain final transcript text, not speaker labels,
+timestamped segments, multi-language long-recording chunking, or Reprise's
+macOS 26 SpeechAnalyzer path. Those and actual native acquisition remain
+separate #13/#14 gates; no claim of complete meeting parity.

@@ -3,9 +3,9 @@
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { constants, existsSync, realpathSync } from 'node:fs';
-import { link, lstat, mkdir, mkdtemp, open, readFile, readdir, realpath, rm, symlink } from 'node:fs/promises';
+import { link, lstat, mkdir, mkdtemp, open, readFile, readdir, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { basename, dirname, join, resolve } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { NODE_RELEASE } from './stage-node.mjs';
 
@@ -27,7 +27,7 @@ export function nodeArchiveUrl(target) {
   return `https://nodejs.org/dist/v${NODE_RELEASE.version}/node-v${NODE_RELEASE.version}-${target}.tar.gz`;
 }
 export function bundleOverlayConfig(stagedRelDir) {
-  return { bundle: { resources: { [`${stagedRelDir}/runtime`]: 'runtime', [`${stagedRelDir}/daemon`]: 'daemon' } } };
+  return { bundle: { resources: { [`${stagedRelDir}/runtime`]: 'runtime', [`${stagedRelDir}/daemon`]: 'daemon', [`${stagedRelDir}/speech`]: 'speech' } } };
 }
 export function resolveTauriCommand({ localBin, hasCargoTauri = false } = {}) {
   if (localBin) return { bin: localBin, args: [] };
@@ -72,6 +72,47 @@ async function regularHash(path, withIdentity = false) {
     return { sha256: hash.digest('hex'), size: Number(opened.size), executable: (opened.mode & 0o111n) !== 0n, ...(withIdentity && { identity: opened }) };
   } finally { await file.close(); }
 }
+const speechProduct = 'solum-local-speech-file';
+const speechMaxBytes = 64 * 1024 * 1024;
+
+// SwiftPM's dependency-free helper is built inside the owned staging root.
+// A thin 64-bit executable for the selected architecture is required; no
+// ambient executable lookup, prebuilt download or alternate architecture.
+export function verifySpeechMachO(bytes, arch) {
+  const cpu = { arm64: 0x0100000c, x64: 0x01000007 }[arch];
+  if (!cpu || bytes.length < 32 || bytes.readUInt32LE(0) !== 0xfeedfacf ||
+      bytes.readUInt32LE(4) !== cpu || bytes.readUInt32LE(12) !== 2)
+    throw new Error('Speech helper is not a thin Mach-O executable for the selected architecture.');
+}
+async function stageSpeech({ repoDir, stagedDir, arch, run }) {
+  const scratch = join(stagedDir, 'speech-build');
+  await mkdir(scratch, { mode: 0o700 });
+  const args = ['build', '--package-path', join(repoDir, 'native/macos-speech'),
+    '--scratch-path', scratch, '--configuration', 'release', '--triple',
+    arch === 'arm64' ? 'arm64-apple-macosx14.0' : 'x86_64-apple-macosx14.0',
+    '--jobs', '1', '--disable-automatic-resolution', '--product', speechProduct];
+  run('swift', args, { cwd: repoDir, stdio: 'inherit' });
+  const outputDir = String(run('swift', [...args, '--show-bin-path'], { cwd: repoDir, encoding: 'utf8' })).trim();
+  if (!isAbsolute(outputDir) || /[\r\n]/.test(outputDir)) throw new Error('Invalid SwiftPM output directory.');
+  const canonical = await realpath(outputDir), rel = relative(await realpath(scratch), canonical);
+  if (!rel || rel === '..' || rel.startsWith('../') || isAbsolute(rel)) throw new Error('SwiftPM output escaped private staging.');
+  const source = join(canonical, speechProduct);
+  const before = await infoOf(source);
+  if (!before?.isFile() || before.size < 32n || before.size > BigInt(speechMaxBytes) ||
+      !(before.mode & 0o111n) || await realpath(source) !== source) throw new Error('Build did not produce a canonical executable speech helper.');
+  const fd = await open(source, constants.O_RDONLY | constants.O_NOFOLLOW);
+  let bytes;
+  try {
+    if (!unchanged(before, await fd.stat({ bigint: true }))) throw new Error('Speech helper changed before staging.');
+    bytes = await fd.readFile();
+    if (!unchanged(before, await fd.stat({ bigint: true })) || !unchanged(before, await infoOf(source))) throw new Error('Speech helper changed during staging.');
+  } finally { await fd.close(); }
+  verifySpeechMachO(bytes, arch);
+  const dest = join(stagedDir, 'speech', 'bin');
+  await mkdir(dest, { recursive: true, mode: 0o755 });
+  await writeFile(join(dest, speechProduct), bytes, { flag: 'wx', mode: 0o755 });
+}
+
 /** Compare every staged file and directory, not only two sentinel filenames. */
 async function resourceManifest(root) {
   const entries = new Map();
@@ -84,8 +125,9 @@ async function resourceManifest(root) {
       else entries.set(childName, await regularHash(child));
     }
   }
-  for (const name of ['runtime', 'daemon']) await walk(join(root, name), name);
-  const executable = entries.get('runtime/bin/node');
+  for (const name of ['runtime', 'daemon', 'speech']) await walk(join(root, name), name);
+  const executable = entries.get('runtime/bin/node'), speech = entries.get(`speech/bin/${speechProduct}`);
+  if (!speech?.size || !speech.executable) throw new Error('Required staged speech helper is missing or invalid.');
   if (!executable?.size || !executable.executable || !entries.get('runtime/LICENSE')?.size || !entries.get('runtime/runtime.json')?.size || !entries.get('daemon/daemon/dist/server.js')?.size) throw new Error('Required staged runtime or daemon resources are missing or invalid.');
   return entries;
 }
@@ -138,6 +180,7 @@ export async function buildMacLocal({ argv = process.argv.slice(2), env = proces
     const stageNode = join(repoDir, 'scripts', 'stage-node.mjs'), stageDaemon = join(repoDir, 'scripts', 'stage-daemon.mjs');
     run(process.execPath, [stageNode, target, archivePath, join(stagedDir, 'runtime')], { cwd: repoDir, stdio: 'inherit' });
     run(process.execPath, [stageDaemon, join(stagedDir, 'daemon')], { cwd: repoDir, stdio: 'inherit' });
+    await stageSpeech({ repoDir, stagedDir, arch, run });
     const expected = await resourceManifest(stagedDir);
     overlayPath = `${stagedDir}.json`;
     const overlayFile = await open(overlayPath, 'wx', 0o600);

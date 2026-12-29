@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
-import { buildMacLocal, buildHdiutilArgs, bundleOverlayConfig, dmgArchLabel, macTargetForArch, nodeArchiveUrl, parseArgs, resolveTauriCommand } from './build-mac-local.mjs';
+import { buildMacLocal, buildHdiutilArgs, bundleOverlayConfig, dmgArchLabel, macTargetForArch, nodeArchiveUrl, parseArgs, resolveTauriCommand, verifySpeechMachO } from './build-mac-local.mjs';
 
 test('architecture and pinned archive', () => {
   assert.equal(macTargetForArch('arm64'), 'darwin-arm64'); assert.equal(macTargetForArch('x64'), 'darwin-x64');
@@ -15,7 +15,7 @@ test('architecture and pinned archive', () => {
   assert.throws(() => nodeArchiveUrl('linux-x64'));
 });
 test('overlay and headless hdiutil args do not overwrite', () => {
-  assert.deepEqual(bundleOverlayConfig('.unique'), { bundle: { resources: { '.unique/runtime': 'runtime', '.unique/daemon': 'daemon' } } });
+  assert.deepEqual(bundleOverlayConfig('.unique'), { bundle: { resources: { '.unique/runtime': 'runtime', '.unique/daemon': 'daemon', '.unique/speech': 'speech' } } });
   assert.deepEqual(buildHdiutilArgs({ stagingDir: '/tmp/stage', dmgPath: '/tmp/image.dmg' }), ['create', '-volname', 'Solum', '-srcfolder', '/tmp/stage', '-format', 'UDZO', '/tmp/image.dmg']);
   assert.throws(() => buildHdiutilArgs({ stagingDir: '', dmgPath: '/tmp/image.dmg' }));
 });
@@ -26,6 +26,23 @@ test('requires an installed Tauri CLI; no implicit dlx', () => {
   assert.equal(parseArgs(['--output', '/tmp/out.dmg', '--node-archive', '/tmp/node.tar.gz', '--skip-build', '--tauri-cli-version', '2.99.0'], {}).tauriVersion, '2.99.0');
   assert.throws(() => parseArgs(['--output', '--skip-build'], {}));
   assert.throws(() => parseArgs(['--unknown'], {}));
+});
+
+function speechBytes(arch = 'arm64') {
+  const bytes = Buffer.alloc(32);
+  bytes.writeUInt32LE(0xfeedfacf, 0);
+  bytes.writeUInt32LE(arch === 'arm64' ? 0x0100000c : 0x01000007, 4);
+  bytes.writeUInt32LE(2, 12);
+  return bytes;
+}
+test('speech executable header must match the selected architecture and file type', () => {
+  verifySpeechMachO(speechBytes(), 'arm64');
+  verifySpeechMachO(speechBytes('x64'), 'x64');
+  assert.throws(() => verifySpeechMachO(speechBytes('x64'), 'arm64'), /selected architecture/);
+  assert.throws(() => verifySpeechMachO(Buffer.alloc(32), 'arm64'), /Mach-O/);
+  assert.throws(() => verifySpeechMachO(speechBytes().subarray(0, 20), 'arm64'), /Mach-O/);
+  const library = speechBytes(); library.writeUInt32LE(6, 12);
+  assert.throws(() => verifySpeechMachO(library, 'arm64'), /Mach-O/);
 });
 
 function fixture(t, variant = '') {
@@ -47,10 +64,21 @@ function fixture(t, variant = '') {
       const staged = args[3]; put(join(staged, 'bin/node'), 'synthetic runtime', 0o755); put(join(staged, 'runtime.json'), '{}'); put(join(staged, 'LICENSE'), 'synthetic license'); return;
     }
     if (bin === process.execPath && args[0].endsWith('stage-daemon.mjs')) { put(join(args[1], 'daemon/dist/server.js'), 'synthetic daemon'); put(join(args[1], 'LICENSE'), 'license'); return; }
+    if (bin === 'swift' && args[0] === 'build') {
+      const scratch = args[args.indexOf('--scratch-path') + 1], out = join(scratch, 'release');
+      assert.ok(args.includes('--disable-automatic-resolution'));
+      assert.ok(args.includes('arm64-apple-macosx14.0'));
+      if (variant === 'speech-build') throw Error('fake Swift failure');
+      if (args.includes('--show-bin-path')) return (variant === 'speech-escape' ? root : out) + '\n';
+      if (variant === 'speech-missing') { mkdirSync(out); return; }
+      put(join(out, 'solum-local-speech-file'), speechBytes(variant === 'speech-arch' ? 'x64' : 'arm64'), 0o700);
+      return;
+    }
     if (bin === cli && args[0] === 'build') {
       const config = JSON.parse(readFileSync(args.at(-1), 'utf8'));
       mkdirSync(resources, { recursive: true });
       for (const [source, dest] of Object.entries(config.bundle.resources)) cpSync(join(tauri, source), join(resources, dest), { recursive: true });
+      if (variant === 'speech-bundle') chmodSync(join(resources, 'speech/bin/solum-local-speech-file'), 0o600);
       if (variant === 'bad-bytes') put(join(resources, 'daemon/daemon/dist/server.js'), 'wrong');
       if (variant === 'bad-link') { rmSync(join(resources, 'runtime/bin/node')); symlinkSync(sentinel, join(resources, 'runtime/bin/node')); }
       if (variant === 'bad-mode') chmodSync(join(resources, 'runtime/bin/node'), 0o600);
@@ -84,7 +112,7 @@ test('fake success: verifies staged resources, stages image privately, publishes
   assert.ok(f.commands.some(([bin, op]) => bin === 'hdiutil' && op === 'verify'));
   f.preserved();
 });
-for (const [variant, pattern] of [ ['stage-error', /fake invalid archive/], ['cli-version', /version mismatch/], ['bad-bytes', /does not match/], ['bad-link', /canonical regular/], ['bad-mode', /missing or invalid/], ['extra-file', /manifest does not match/], ['bad-copy', /does not match/], ['image-failure', /fake hdiutil failure/], ['verify-failure', /fake verify failure/], ['output-race', /EEXIST/] ]) {
+for (const [variant, pattern] of [ ['speech-build', /fake Swift failure/], ['speech-escape', /escaped private staging/], ['speech-missing', /canonical executable/], ['speech-arch', /selected architecture/], ['speech-bundle', /speech helper is missing or invalid/], ['stage-error', /fake invalid archive/], ['cli-version', /version mismatch/], ['bad-bytes', /does not match/], ['bad-link', /canonical regular/], ['bad-mode', /missing or invalid/], ['extra-file', /manifest does not match/], ['bad-copy', /does not match/], ['image-failure', /fake hdiutil failure/], ['verify-failure', /fake verify failure/], ['output-race', /EEXIST/] ]) {
   test(`fake failure: ${variant} preserves existing work and never publishes a partial image`, async t => {
     const f = fixture(t, variant); await assert.rejects(f.build(), pattern);
     if (variant === 'output-race') assert.equal(readFileSync(f.output, 'utf8'), 'other writer'); else assert.equal(existsSync(f.output), false);
