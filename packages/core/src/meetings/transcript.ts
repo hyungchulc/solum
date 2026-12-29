@@ -43,15 +43,22 @@ export function readTranscript(input: string): SpokenLine[] {
       if (lead) { ms = msOf(lead); row = row.slice(lead[0].length); }
       const voice = VOICE.exec(row), named = voice ?? NAMED.exec(row);
       if (named) row = row.slice(named[0].length);
-      const text = row.replace(/<[^>]*>/g, "").trim();
+      const bare = row.replace(/<[^>]*>/g, ""), text = (cue === undefined ? bare : withSigns(bare)).trim();
       // A line that says neither when nor who goes on with the one before it.
       if (open && !lead && !named) { if (text) open.text = `${open.text} ${text}`.trim(); continue; }
-      open = { ...(ms !== undefined && { ms }), speaker: named?.[1]!.trim() ?? "", text };
+      open = { ...(ms !== undefined && { ms }), speaker: voice ? speakerName(withSigns(voice[1]!)) : named?.[1]!.trim() ?? "", text };
       lines.push(open);
     }
   }
   return lines.filter(({ text }) => text);
 }
+
+/** A name without what would end it in the text of a transcript, such as the comma in "Kim, Minsu". */
+export const speakerName = (name: string) => name.normalize("NFC").replace(/[^\p{L}\p{N} ._'’()-]/gu, " ").replace(/\s+/g, " ").replace(/^[^\p{L}\p{N}]+/u, "").slice(0, 40).trim();
+
+const SIGNS: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', "#39": "'", nbsp: " ", lrm: "", rlm: "" };
+/** Subtitles write these signs as names, because a bare one would begin something else there. */
+const withSigns = (text: string) => text.replace(/&(amp|lt|gt|quot|#39|nbsp|lrm|rlm);/g, (_, name: string) => SIGNS[name]!);
 
 const written = ({ ms, speaker, text }: SpokenLine) => `- ${ms === undefined ? "" : `[${clockOf(ms)}] `}${speaker && `${speaker}: `}${text.replace(/\s+/g, " ")}`;
 

@@ -24,6 +24,18 @@ describe("a transcript", () => {
     expect([0, 59_999, 3_600_000, 36_061_000].map(clockOf)).toEqual(["00:00", "00:59", "1:00:00", "10:01:01"]);
   });
 
+  it("keeps the speakers and the signs of subtitles when it is saved", () => {
+    const lines = readTranscript("WEBVTT\n\n00:01.000 --> 00:02.000\n<v Kim, Minsu>Q&amp;A at 5 &lt; 6, not &amp;lt;\n\n00:03.000 --> 00:04.000\n<v R&amp;D / Ana>&lt;b&gt; is a tag");
+    expect(lines.map(({ text }) => text)).toEqual(["Q&A at 5 < 6, not &lt;", "<b> is a tag"]);
+    expect(transcriptOf(withTranscript("", lines, "Transcript"))).toEqual([
+      { ms: 1000, speaker: "Kim Minsu", text: "Q&A at 5 < 6, not &lt;" }, { ms: 3000, speaker: "R D Ana", text: "<b> is a tag" },
+    ]);
+    const odd = ["@ana", "Jose\u0301", "x".repeat(60), "?!"].map((name) => `00:01.000 --> 00:02.000\n<v ${name}>Hi`).join("\n\n");
+    expect(transcriptOf(withTranscript("", readTranscript(odd), "Transcript")).map(({ speaker }) => speaker)).toEqual(["ana", "José", "x".repeat(40), ""]);
+    // Outside of subtitles, it is what the person wrote.
+    expect(readTranscript("Ana: Write &amp; there")).toEqual([{ speaker: "Ana", text: "Write &amp; there" }]);
+  });
+
   it("is a part of the record that can be replaced alone, in any language", () => {
     const lines = [{ ms: 1000, speaker: "Ana", text: "Hello" }, { speaker: "", text: "Hi there" }, { ms: 3_700_000, speaker: "Bob", text: "Bye: see you" }];
     const body = withTranscript("What I noted\n\n- a point", lines, "대화 내용");
