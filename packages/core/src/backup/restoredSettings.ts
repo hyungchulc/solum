@@ -113,8 +113,10 @@ export const RESTORED: {
     // The number of password fields that were met belongs to the captures that come back with it.
     // The count of the choices for messages without a connection says nothing by itself: each yes to waiting is bound to the generation too.
     "workspace.id": "back", "workspace.generation": "new", "chat.offlineChoices": "back", "search.indexVersion": "back", "capture.skippedSecureFields": "back",
-    // `restore.ts` has the code of these. A workspace that never had an answer about encryption takes the one of a backup that the user has just opened.
-    "backup.encryption": "now",
+    // What was found out about the database of this workspace at its start.
+    "database.recovery": "now",
+    // `restore.ts` has the code of these. The one of now, but a workspace that never had an answer about encryption takes the one of a backup that the user has just opened.
+    "backup.encryption": "narrower",
     // Only what this workspace had too, and the agent of a forest never.
     "memory.connectedDirs": "narrower", "memory.plugins": "narrower", "memory.forestAgent": "narrower",
     // Closed, see `closeRestoredInbox`.
@@ -235,16 +237,17 @@ function narrowerSettings(sqlite: DatabaseSync, old: DatabaseSync, writes: (() =
   const set = (key: string, text: string) => setText(sqlite, key, text);
   const remove = (key: string) => sqlite.prepare("DELETE FROM settings WHERE key = ?").run(key);
   const kept: string[] = [];
+  for (const [path, rule] of [...RULES, ...Object.entries(RESTORED.keys)].filter(([, rule]) => rule === "now")) {
+    const text = now.rows.get(path);
+    writes.push(() => text === undefined ? remove(path) : set(path, text));
+  }
   for (const [path, rule] of RULES) {
-    if (rule === "now") {
-      const text = now.rows.get(path);
-      writes.push(() => text === undefined ? remove(path) : set(path, text));
-    } else if (rule !== "back") {
+    if (typeof rule === "object") {
       const changed = backup.unreadable.has(path) || !same(next.get(path), backup.values.get(path));
       if (changed) kept.push(path);
       // One under an old name is written too, because that name goes.
       if (changed || backup.moved.has(path)) writes.push(() => set(path, JSON.stringify(next.get(path))));
-    } else if (backup.moved.has(path) && !backup.unreadable.has(path)) writes.push(() => set(path, JSON.stringify(backup.values.get(path))));
+    } else if (rule === "back" && backup.moved.has(path) && !backup.unreadable.has(path)) writes.push(() => set(path, JSON.stringify(backup.values.get(path))));
   }
   const known = new Set([...RULES.map(([path]) => path), ...Object.keys(RESTORED.keys)]);
   for (const key of backup.rows.keys()) if (!known.has(key)) writes.push(() => remove(key));

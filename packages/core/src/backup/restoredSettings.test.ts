@@ -1,4 +1,4 @@
-import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -398,6 +398,18 @@ describe("a restore", () => {
     expect(await restored(() => { good(); if (where === "now") { bad(); raw(PLUGIN_DIRS_KEY, "{"); } })).toMatchObject({ done: true });
     expect(db.getSetting(PLUGIN_DIRS_KEY)).toEqual(where === "now" ? {} : { mine: "/plugins/mine" });
     expect(new McpServers(db).list()[0]!.tools.filter(({ mode }) => mode !== "off")).toEqual([]);
+  });
+
+  it("counts a database that is damaged like none, and keeps none of its notes about that from the backup", async () => {
+    updateSettings(db, { connections: { repriseCaptureEnabled: true, mcpHttpEnabled: false }, models: { defaultProvider: "claude" }, appearance: { theme: "dark" } });
+    db.setSetting("database.recovery", { outcome: "restored" }); db.setSetting(PLUGIN_DIRS_KEY, { mine: "/plugins/mine" });
+    const { name } = await createBackup(db, folder);
+    await prepareRestore(db, folder, name);
+    db.close();
+    writeFileSync(join(workspace, "solum.db"), Buffer.alloc(8192, 7));
+    expect(await applyRestore(workspace)).toMatchObject({ done: true, settingsKept: ["models.defaultProvider", "connections.repriseCaptureEnabled"], pluginsLeftOut: ["mine"] });
+    db = new OneDb({ workspaceDir: workspace });
+    expect([value("connections.repriseCaptureEnabled"), value("connections.mcpHttpEnabled"), value("models.defaultProvider"), value("appearance.theme"), db.getSetting("database.recovery")]).toEqual([false, false, "solum-local", "dark", null]);
   });
 
   it("does not go on to plain backups when it cannot read how they are encrypted now", async () => {
