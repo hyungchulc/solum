@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync, renameSync } from "node:fs";
 import { join } from "node:path";
 import type { OneDb } from "../db/oneDb.js";
+import { ForestPasses } from "../memory/forestPasses.js";
 import type { MemoryHub } from "../memory/memoryHub.js";
 import { ModelError } from "../models/providers.js";
 import { DEFAULT_SOLUM_SETTINGS, getSettings } from "../settings/settings.js";
@@ -455,12 +456,12 @@ export class SchedulerEngine {
   }
 
   /** As a step, it must not run at the same time as the job that does the same. */
-  private async runStep({ kind, prompt }: PipelineStep, call: StepCall, signal: AbortSignal): Promise<StepEnd> {
+  private async runStep({ kind, prompt, pass }: PipelineStep, call: StepCall, signal: AbortSignal): Promise<StepEnd> {
     const { job } = STEPS[kind];
     const unlock = job ? lockJob(this.db, job) : () => {};
     if (!unlock) return { state: "skipped", summary: ALREADY };
     try {
-      return await this.work(kind, { ...call, prompt, signal });
+      return await this.work(kind, { ...call, prompt, pass, signal });
     } catch (error) {
       const known = textOf(error);
       if (signal.aborted && error instanceof ModelError && error.kind === "stopped") return signal.reason === "user" ? { state: "stopped" } : { state: "interrupted" };
@@ -486,7 +487,8 @@ export class SchedulerEngine {
         else if (stop.signal.aborted) end = { state: "not_run", summary: "Not run, because the run ended before that." satisfies RunText };
         else {
           this.pipelines.start(runId, position);
-          end = await this.runStep(step, call, stop.signal);
+          const done: StepCall["done"] = ({ problem: _, ...result }) => this.pipelines.end(runId, position, { ...result, state: "ok" });
+          end = await this.runStep(step, { ...call, run: { runId, position }, done }, stop.signal);
           failed = end.state === "error" && step.onFailure === "stop";
         }
         this.pipelines.end(runId, position, end);
@@ -537,7 +539,14 @@ export class SchedulerEngine {
     return this.pipelines.view(jobId);
   }
 
-  savePipeline(jobId: string, version: number, steps: unknown) { this.pipelines.save(jobId, version, steps); }
+  savePipeline(jobId: string, version: number, steps: unknown) {
+    const passes = new ForestPasses(this.db), kept = this.pipelines.read(jobId).steps;
+    // One that is only moved or switched can have a yes from before. It does nothing then, and says why.
+    this.pipelines.save(jobId, version, steps, ({ kind, pass }) => {
+      const was = kept.find((step) => step.kind === kind)?.pass;
+      if (pass && !(was?.yes === pass.yes && was.modelId === pass.modelId) && !passes.allowed(STEPS[kind].pass!, pass)) throw told(Error, "Stale yes: the forest, the agent or the model is another one now. Look at this step and say yes again.");
+    });
+  }
   resetPipeline(jobId: string, version: number) { this.pipelines.reset(jobId, version); }
 
   /** What each step did, with its log. Undefined when there is no such run. */

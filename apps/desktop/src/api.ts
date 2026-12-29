@@ -4,7 +4,7 @@ import { packagedDaemonUnavailable, usesManagedDaemon, managedRequest, managedMe
 import type {
   AgentServiceInfo, AttachmentMeta, ChannelAdapterInfo, ExclusionRules, ExecutionGateDecision,
   LiveDashboardSpec, MemoryAdapterStatus, MemoryProposal, MemorySearchHit, MemorySystemKind, MemoryTimelineEntry,
-  ModelProviderInfo, OneDbRecord, ExecutionGateRequest, RepriseImportState, RepriseMigrationReport,
+  Effort, ModelProviderInfo, OneDbRecord, ExecutionGateRequest, RepriseImportState, RepriseMigrationReport,
   SolumSettings, SettingsPatch, SettingsSection, SchedulerJob, SchedulerRunRecord
 } from '../../../packages/core/src/types'
 import type { CreateRecordInput, UpdateRecordInput, EvaluatedDashboard, SecurityAuditEntry } from '../../../packages/core/src/db/oneDb'
@@ -39,7 +39,8 @@ import type { SkillPreview, SkillRequest, SkillResult, SkillsState } from '../..
 import type { SkillFinds, SkillSource } from '../../../packages/core/src/extensions/skillSources'
 import type { InboxAgent, InboxDoor, InboxKind, InboxTask } from '../../../packages/core/src/adapters/agentInbox'
 import type { TunnelCheck } from '../../../packages/core/src/adapters/tunnels'
-import type { ForestAgent, ForestAgentInfo, ForestAnswers, ForestPreview } from '../../../packages/core/src/memory/forestAgent'
+import type { ForestAgent, ForestAgentInfo, ForestAnswers, ForestPreview, KeeperPreview } from '../../../packages/core/src/memory/forestAgent'
+import type { PageChange, PassOffer, PassSettings } from '../../../packages/core/src/memory/forestPasses'
 import type { ToolCall, ToolStep } from '../../../packages/core/src/models/chatTools'
 import type { Conversation, ConversationTurn } from '../../../packages/core/src/db/conversations'
 import type { QueuedMessage } from '../../../packages/core/src/models/chatQueue'
@@ -48,6 +49,8 @@ import type { ChannelChat } from '../../../packages/core/src/adapters/channels'
 import type { DatabaseRights } from '../../../packages/core/src/db/oneDb'
 import type { Routing } from '../../../packages/core/src/models/routing'
 import type { SignInCheck } from '../../../packages/core/src/models/providers'
+import type { OnboardingConnections } from '../../../packages/core/src/onboarding/connections'
+export type { OnboardingConnections }
 import type { ImportOptions, ImportPreview, ImportResult } from '../../../packages/core/src/transfer/importNotes'
 import type { ImportSource } from '../../../packages/core/src/transfer/notes'
 import type { ExportedNotes } from '../../../packages/core/src/transfer/exportNotes'
@@ -70,7 +73,7 @@ import type { SolumText } from '../../../packages/core/src/texts'
 export type * from '../../../packages/core/src/types'
 export type { Conversation, ConversationTurn, McpServerInfo, NewMcpServer, QueuedMessage, SentEntry, SentFilter, ToolCall, ToolStep }
 export type { LiveActivity } from '../../../packages/core/src/activity/liveActivity'
-export type { ForestAnswers, ForestPreview }
+export type { ForestAnswers, ForestPreview, KeeperPreview, PageChange, PassOffer, PassSettings }
 export type { Permission, PermissionList, PermissionLogEntry }
 export type { PipelineStep, PromptSettings, RunDetail, StepInfo, StepRun, StepState }
 /** The steps of a job, and what there is to know about each kind. */
@@ -90,8 +93,8 @@ export type { ExtensionPreview, ExtensionResult, ExtensionsState, ExtensionTarge
 export type { SkillFinds, SkillPreview, SkillRequest, SkillResult, SkillSource, SkillsState }
 /** The command goes as one writes it. solumd takes it apart. */
 export type ExtensionRequest = Exclude<CoreExtensionRequest,{action:'install'}> | {action:'install'; server:Omit<NewExtension,'command'>&{command?:string}; targets:ExtensionTarget[]}
-/** `version` is null while the forest program is not installed. */
-export interface ForestStatus {version:string|null; agent?:ForestAgentInfo; waiting?:number; problem?:{error:string; text?:SolumText}}
+/** `version` is null while the forest program is not installed. `unfinished` is the forest in which a pass was cut off whose pages could not go back yet, and `kept` the folder with what would have been lost otherwise. */
+export interface ForestStatus {version:string|null; agent?:ForestAgentInfo; waiting?:number; keeper?:PassOffer['keeper']; unfinished?:string; kept?:string; problem?:{error:string; text?:SolumText}}
 export type { McpSignIn }
 export type { ChannelChat, ChannelLogin, CleanupPlan, CleanupResult, HarnessVersion, StorageAudit }
 export type { BackupSummary, Notice, NoticeList, SavedView, DoctorReport, RestoreStatus }
@@ -119,6 +122,8 @@ export interface UsageReport {
   calls: ModelCall[]
   /** What the program of each model last reported about its limits. */
   limits: ModelLimit[]
+  /** How Quota would go through the programs now. */
+  quota?: {model:string; reserve:number; why:SolumText}[]
 }
 
 export interface Bootstrap {
@@ -183,7 +188,7 @@ interface TurnReply { help:TurnAnswer; waiting?:undefined }
 /** Newest first. `truncated` when there are more than were asked for. */
 export interface RecentMemory {
   system:MemorySystemKind; instance:string; revision:string; readAt:string
-  changed:boolean; incomplete:boolean; truncated:boolean; entries:MemoryTimelineEntry[]
+  changed:boolean; incomplete:boolean; truncated:boolean; entries:MemoryTimelineEntry[]; /** Of all entries that were looked at. */ authors:string[]
 }
 
 /** What is imported, exactly as the preview was made for it. */
@@ -331,6 +336,9 @@ export const api = {
   exportSent: (format:'json'|'csv',filter:SentFilter) => request<{content:string}>('sent/export?'+sentQuery(filter,{format})),
   deleteSent: () => request<{removed:number}>('sent','DELETE'),
   signIn: (model: string) => request<SignInCheck>('models/'+id(model)+'/sign-in','GET',undefined,undefined,ASKED),
+  /** Looks for installed CLIs. Does not ask whether they are signed in. */
+  onboarding: (signal?:AbortSignal) => request<{connections:OnboardingConnections}>('onboarding','GET',undefined,signal),
+  onboardingSignIn: (signal?:AbortSignal) => request<{connections:OnboardingConnections}>('onboarding/sign-in','GET',undefined,signal,ASKED),
   checkMcp: (endpoint: string) => post<{check: McpServerCheck}>('agents/check', {endpoint}),
   updateSettings: (patch: SettingsPatch) => request<{settings: SolumSettings}>('settings', 'PATCH', patch),
   resetSettings: (section?: SettingsSection) => post<{settings: SolumSettings}>('settings/reset', section ? {section} : {}),
@@ -340,8 +348,8 @@ export const api = {
   security: (signal:AbortSignal) => request<Pick<Bootstrap,'audit'|'exclusionRules'>>('security','GET',undefined,signal),
   /** Without a model, solumd uses the default of the workspace as it is at that moment. */
   /** Without a conversation, solumd starts one. Otherwise its earlier messages go along. */
-  chat: (message:string,modelId:string|undefined,attachmentIds:string[],onDevice=false,conversationId?:string,/** The models that may search the web for it, and use the tools of the user. */ web?:string,tools?:string,/** The tools that were on when the user said so. */ toolsGrant?:string) =>
-    post<Reply|Waiting|Queued>('chat',{message,modelId,attachmentIds,onDevice,conversationId,web,tools,toolsGrant}),
+  chat: (message:string,modelId:string|undefined,attachmentIds:string[],onDevice=false,conversationId?:string,/** The models that may search the web for it, and use the tools of the user. */ web?:string,tools?:string,/** The tools that were on when the user said so. */ toolsGrant?:string,effort?:Effort) =>
+    post<Reply|Waiting|Queued>('chat',{message,modelId,attachmentIds,onDevice,conversationId,web,tools,toolsGrant,effort}),
   /** With `always`, the tool of this call needs no question from now on. `warned` says that the user has read what that means for one that acts. */
   decideCall: (call:string,approved:boolean,always?:{warned:boolean}) => post<Reply|Waiting>('chat/calls/'+id(call),{approved,...(always&&{always:true,...always})}),
   decideTurnCall: (call:string,approved:boolean,signal?:AbortSignal,always?:{warned:boolean}) => request<TurnReply|Waiting>('chat/calls/'+id(call),'POST',{approved,...(always&&{always:true,...always})},signal),
@@ -496,8 +504,8 @@ export const api = {
     post<{channel:ChannelAdapterInfo}>('channels/'+channel,{...login,chat,people,names}),
   switchChannel:(channel:ChannelAdapterInfo['id'],enabled:boolean) => request<{channel:ChannelAdapterInfo}>('channels/'+channel,'PATCH',{enabled}),
   disconnectChannel:(channel:ChannelAdapterInfo['id']) => request<{disconnected:string}>('channels/'+channel,'DELETE'),
-  /** Of one connection of a memory only. Both days are part of it. It can start the program of a connected memory. */
-  recentMemory: (range:{instance:string;since:string;until:string},signal?:AbortSignal) =>
+  /** Of one connection of a memory only. `author` is one of `authors` in an answer. Both days are part of it. It can start the program of a connected memory. */
+  recentMemory: (range:{instance:string;since:string;until:string;author?:string},signal?:AbortSignal) =>
     request<RecentMemory>('memory/recent?'+new URLSearchParams(range),'GET',undefined,signal,ASKED),
   /** The pages of one connection of a memory. It can start the program of a connected memory. */
   memoryPages: (instance:string) => request<MemoryPageList>('memory/pages?'+new URLSearchParams({instance}),'GET',undefined,undefined,ASKED),
@@ -509,6 +517,11 @@ export const api = {
   forest:() => request<ForestStatus>('forest','GET',undefined,undefined,ASKED),
   previewForest:(answers:ForestAnswers) => request<{preview:ForestPreview}>('forest/preview','POST',answers,undefined,ASKED),
   setUpForest:(answers:ForestAnswers,digest:string) => request<ForestStatus>('forest/setup','POST',{...answers,digest},undefined,ASKED),
+  /** What a yes to a pass in the forest would be to, and which models can do one. */
+  forestPasses:() => request<{offer:PassOffer}>('forest/passes'),
+  previewKeeper:() => request<{preview:KeeperPreview}>('forest/keeper/preview','POST',{},undefined,ASKED),
+  /** `takeOver` is the ID of the agent that keeps it now, as a yes to exactly that. */
+  keepForest:(digest:string,takeOver?:string) => request<ForestStatus>('forest/keeper','POST',{digest,takeOver},undefined,ASKED),
   checkForest:(phrase:boolean) => request<{report:ForestReport}>('forest/doctor','POST',{phrase},undefined,ASKED),
   bringToForest:() => request<{brought:number}>('forest/bring','POST',{},undefined,ASKED),
   leaveForest:() => request<ForestStatus>('forest','DELETE',undefined,undefined,ASKED),

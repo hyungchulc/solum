@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 import { act, cleanup, createEvent, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { spawn, type ChildProcess } from 'node:child_process'
+import { execFileSync, spawn, type ChildProcess } from 'node:child_process'
 import { once } from 'node:events'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { createServer, type AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -65,7 +65,7 @@ async function show() {
 const names = () => screen.getAllByRole('button', { name: /^Move .* with the arrow keys/ }).map(item => item.getAttribute('aria-label')!.replace(/^Move (.*) with the arrow keys.*/, '$1'))
 const card = (name: string) => screen.getByRole('switch', { name: 'Run ' + name }).closest('li')!
 const stored = async () => (await api.pipeline(NIGHTLY)).pipeline
-const DEFAULT = ['Remove old captures', 'Remove the sound of old meetings', 'Empty the old trash', 'Collect daily notes', 'Leave out repeated lines', 'Propose highlights']
+const DEFAULT = ['Remove old captures', 'Shrink old capture pictures', 'Remove the sound of old meetings', 'Empty the old trash', 'Collect daily notes', 'Leave out repeated lines', 'Propose highlights']
 const spoken = () => screen.getAllByRole('status').map(item => item.textContent).join(' ')
 
 it('shows what each step does, takes, gives and asks, before and after a run', async () => {
@@ -106,25 +106,25 @@ it('moves a step by drag and drop, by keys and by buttons, keeps the focus and s
   // A file, or anything else that is dragged over it, is no step.
   expect(at('dragOver', card('Propose highlights'), 135, { types: ['Files'] })).toBe(false)
   at('drop', card('Empty the old trash'), 135)
-  await waitFor(() => expect(names().slice(0, 3)).toEqual(['Remove the sound of old meetings', 'Empty the old trash', 'Remove old captures']))
+  await waitFor(() => expect(names().slice(0, 3)).toEqual(['Shrink old capture pictures', 'Remove the sound of old meetings', 'Empty the old trash']))
   expect(card('Empty the old trash').dataset.drop).toBeUndefined()
-  expect(spoken()).toContain('Remove old captures is now number 3 of 6.')
+  expect(spoken()).toContain('Remove old captures is now number 4 of 7.')
 
   const handle = () => screen.getByRole('button', { name: /^Move Remove old captures with/ })
   handle().focus(); fireEvent.keyDown(handle(), { key: 'ArrowUp' })
-  await waitFor(() => expect(names()[1]).toBe('Remove old captures'))
+  await waitFor(() => expect(names()[2]).toBe('Remove old captures'))
   expect(document.activeElement).toBe(handle())
   const down = () => screen.getByRole('button', { name: 'Move Remove old captures down' })
   down().focus(); fireEvent.click(down())
-  await waitFor(() => expect(names()[2]).toBe('Remove old captures'))
+  await waitFor(() => expect(names()[3]).toBe('Remove old captures'))
   expect(document.activeElement).toBe(down())
   const last = screen.getByRole('button', { name: 'Move Propose highlights down' })
   expect(last.getAttribute('aria-disabled')).toBe('true')
   fireEvent.click(last)
   await waitFor(() => expect(spoken()).toContain('Propose highlights is the last already.'))
-  expect((await stored()).steps.map(({ kind }) => kind)).toEqual(['old_sound', 'old_trash', 'old_captures', 'collect_notes', 'leave_out_repeats', 'propose_highlights'])
+  expect((await stored()).steps.map(({ kind }) => kind)).toEqual(['old_pictures', 'old_sound', 'old_trash', 'old_captures', 'collect_notes', 'leave_out_repeats', 'propose_highlights'])
   fireEvent.click(screen.getByRole('button', { name: 'Remove Empty the old trash' }))
-  await waitFor(() => expect(names()).toHaveLength(5))
+  await waitFor(() => expect(names()).toHaveLength(6))
   expect(document.activeElement).toBe(handle())
 }, 30_000)
 
@@ -142,7 +142,7 @@ it('never writes over what another window has changed, and keeps what the user i
   await show()
   const add = async (kind: string) => { fireEvent.click(screen.getByRole('button', { name: 'Add a step' })); fireEvent.click(await screen.findByRole('button', { name: 'Add ' + kind })) }
   await add('Workspace Backup')
-  await waitFor(() => expect(names()).toHaveLength(7))
+  await waitFor(() => expect(names()).toHaveLength(8))
   // Off as a job, so there is nothing to say about that. The eval is on.
   expect(within(card('Workspace Backup')).queryByText(/^The same also runs/)).toBeNull()
   await add('Memory Retrieval Eval')
@@ -164,7 +164,7 @@ it('never writes over what another window has changed, and keeps what the user i
   fireEvent.click(form.getByRole('button', { name: 'Add this step' }))
   expect((await form.findByText(/^Stale steps/)).getAttribute('role')).toBe('alert')
   expect((form.getByLabelText('Prompt') as HTMLTextAreaElement).value).toBe('One kind sentence.')
-  await waitFor(() => expect(names()[0]).toBe('Remove the sound of old meetings'))
+  await waitFor(() => expect(names()[0]).toBe('Shrink old capture pictures'))
   fireEvent.click(form.getByRole('button', { name: 'Add this step' }))
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
   expect(names().at(-1)).toBe('Kind words'); expect(names()).not.toContain('Remove old captures')
@@ -201,14 +201,69 @@ it('goes back to the default once the user has seen what goes, and lets a run be
   fireEvent.click(region.getByRole('button', { name: 'Stop' }))
   await waitFor(() => expect(within(card('Kind words')).getByText('Stopped')).toBeTruthy(), { timeout: 5000 })
   // The list of all runs is read on its own.
-  await waitFor(() => expect(data.runs[0]).toMatchObject({ status: 'stopped', steps: 4 }), { timeout: 5000 })
+  await waitFor(() => expect(data.runs[0]).toMatchObject({ status: 'stopped', steps: 5 }), { timeout: 5000 })
 
   fireEvent.click(region.getByRole('button', { name: 'Back to the default' }))
   const dialog = within(await screen.findByRole('dialog', { name: 'Back to the default' }))
-  expect(dialog.getAllByRole('listitem').map(item => item.textContent)).toEqual(['Kind wordsOne kind sentence.', 'Remove old captures', 'Remove the sound of old meetings', 'Empty the old trash', 'Propose highlights'])
+  expect(dialog.getAllByRole('listitem').map(item => item.textContent)).toEqual(['Kind wordsOne kind sentence.', 'Remove old captures', 'Shrink old capture pictures', 'Remove the sound of old meetings', 'Propose highlights'])
   expect((await stored()).isDefault).toBe(false)
   fireEvent.click(dialog.getByRole('button', { name: 'Go back to the default' }))
   await waitFor(() => expect(names()).toEqual(DEFAULT))
   expect((await api.jobRuns(NIGHTLY, 10)).runs).toHaveLength(1)
   expect(readFileSync(join(bin, 'asked'), 'utf8')).toBe('One kind sentence.\n')
 }, 40_000)
+
+const python = process.platform === 'win32' ? '' : execFileSync('sh', ['-c', 'command -v python3 || true'], { encoding: 'utf8' }).trim()
+
+it.skipIf(!python)('adds a pass in the forest only by a yes to what is shown, and shows with the run what became of each page', async () => {
+  const root = join(realpathSync(dir), 'forest'), fixtures = join(import.meta.dirname, '../../../packages/core/fixtures')
+  for (const [name, file] of [['forest', 'forest.cjs'], ['claude', 'model.cjs']]) { writeFileSync(join(bin, name), `#!${process.execPath}\n` + readFileSync(join(fixtures, file), 'utf8')); chmodSync(join(bin, name), 0o755) }
+  symlinkSync(python, join(bin, 'python3'))
+  for (const folder of ['.forest/setup', '03 mtm', '04 stm']) mkdirSync(join(root, folder), { recursive: true })
+  writeFileSync(join(root, 'forest.toml'), ''); writeFileSync(join(root, '04 stm/kiln.md'), 'Blue.\n'); writeFileSync(join(root, '.forest/setup/solum.json'), JSON.stringify({ name: 'Solum', answers: {} }))
+  writeFileSync(join(root, '.forest/setup/fern.json'), JSON.stringify({ name: 'Fern', answers: { main: 'yes', conversations: 'none', keeper: 'this' } }))
+  await show()
+  const open = async () => { fireEvent.click(screen.getByRole('button', { name: 'Add a step' })); fireEvent.click(await screen.findByRole('button', { name: 'Add File the daily record of the forest' })); return within(await screen.findByRole('dialog', { name: 'File the daily record of the forest' })) }
+  let form = await open()
+  await form.findByText(/^Solum is not set up in a forest yet/)
+  fireEvent.click(form.getByRole('button', { name: 'Cancel' }))
+
+  const answers = { root, name: 'Solum', main: true, conversations: 'none', keeper: 'other' } as const
+  await api.setUpForest(answers, (await api.previewForest(answers)).preview.digest)
+  form = await open(); await form.findByText('Fern keeps this forest now, so Solum does not. Only one agent may do that.')
+  expect((form.getByRole('button', { name: 'Add this step' }) as HTMLButtonElement).disabled).toBe(true)
+  fireEvent.click(form.getByRole('button', { name: 'Cancel' }))
+  const { preview } = await api.previewKeeper()
+  await expect(api.keepForest(preview.digest)).rejects.toThrow('Taking that over needs a yes of its own')
+  expect((await api.keepForest(preview.digest, 'fern')).keeper).toEqual({ name: 'Solum', self: true })
+
+  form = await open()
+  const model = await form.findByLabelText('Model')
+  expect(within(model).getAllByRole('option').map(option => [option.textContent, (option as HTMLOptionElement).disabled])).toEqual([['Choose a model', true], ['Claude', false], ['Codex · Unavailable', true]])
+  expect(form.getByText(/^Ollama: Ollama only answers/)).toBeTruthy()
+  fireEvent.change(model, { target: { value: 'claude' } })
+  const submit = form.getByRole('button', { name: 'Add this step' }) as HTMLButtonElement, shown = within(form.getByRole('group', { name: 'What you say yes to' }))
+  expect(submit.disabled).toBe(true)
+  for (const text of [root, 'Solum', 'Claude']) expect(shown.getByText(text)).toBeTruthy()
+  fireEvent.click(shown.getByRole('checkbox', { name: 'Yes, Claude may do this in this forest each time the job runs.' }))
+  fireEvent.click(submit)
+  await waitFor(() => expect(names().at(-1)).toBe('File the daily record of the forest'))
+  expect(within(card('File the daily record of the forest')).getByText('Claude')).toBeTruthy()
+
+  writeFileSync(join(bin, 'act'), 'await write("04 stm/kiln.md", "Red.\\n"); end("I filed it.");')
+  const region = within(screen.getByRole('region', { name: 'Steps of Nightly Memory Maintenance' }))
+  fireEvent.click(region.getByRole('button', { name: 'Run Now' }))
+  await waitFor(() => expect(within(card('File the daily record of the forest')).getByText('Added 1 pages, changed 1 and took out 0.')).toBeTruthy(), { timeout: 15_000 })
+  expect(readFileSync(join(root, '04 stm/kiln.md'), 'utf8')).toBe('Red.\n')
+  fireEvent.click(within(card('File the daily record of the forest')).getByRole('button', { name: /^Log of/ }))
+  const run = within(await screen.findByRole('dialog', { name: 'What this run did' })), pages = within(await run.findByRole('list', { name: 'Pages' }))
+  expect(pages.getAllByRole('listitem').map(item => item.querySelector('summary')!.textContent)).toEqual(['New 03 mtm/board.md', 'Changed 04 stm/kiln.md'])
+  expect([...pages.getAllByRole('listitem')[1]!.querySelectorAll('.diff-line')].map(line => [line.getAttribute('data-mark'), line.textContent])).toEqual([['@', '@ 1\n'], ['-', '-Blue.\n'], ['+', '+Red.\n']])
+  expect(run.getByText('I filed it.')).toBeTruthy()
+  fireEvent.click(run.getByRole('button', { name: /close/i }))
+
+  // Somebody else keeps it by now. The step says so, and does nothing.
+  writeFileSync(join(root, '.forest/setup/fern.json'), JSON.stringify({ name: 'Fern', answers: { main: 'yes', conversations: 'none', keeper: 'this' } }))
+  cleanup(); await show()
+  await waitFor(() => expect(within(card('File the daily record of the forest')).getByText(/^This step does nothing now/)).toBeTruthy())
+}, 60_000)

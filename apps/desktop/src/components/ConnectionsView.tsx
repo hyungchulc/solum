@@ -11,6 +11,7 @@ import { ChannelCard } from './ChannelCard'
 import { ExtensionsSection } from './Extensions'
 import { McpAnswer, McpServersSection } from './McpServers'
 import { RepriseImport } from './RepriseImport'
+import { RegisteredMemoryCatalog } from './RegisteredMemoryCatalog'
 import { CopyText, Disclosure, EmptyState, StatusPill, Toggle, errorMessage, stamp, useAction, type ViewProps } from './ui'
 
 function GrokConfig({data,refresh}:ViewProps) {
@@ -101,6 +102,7 @@ export function ConnectionsView({data,refresh}:ViewProps) {
           {channels.map(channel=><ChannelCard key={channel.id} channel={channel} data={data} refresh={refresh}/>)}
         </div>
       </section>
+      <RegisteredMemoryCatalog memoryStatuses={data.memoryStatuses} activeMemorySystem={data.activeMemorySystem}/>
       <ExtensionsSection chatChanged={()=>setChat(now=>now+1)}/>
       <McpServersSection key={chat}/>
       <section className="space-y-3">
@@ -116,6 +118,7 @@ export function ConnectionsView({data,refresh}:ViewProps) {
             {service.id==='grok-bot' ? <GrokConfig data={data} refresh={refresh}/> : <p className="muted">{said(service.configHint,NOTE_TEXTS,locale)}</p>}
           </article>)}
         </div>}
+        <p className="muted">{t('Use Connect another agent in the inbox below to register your own HTTPS or MCP agent. Its token gives access only to its own tasks; a token alone does not mean the agent has connected.')}</p>
         <AgentInbox flag={data.settings.privacy.flagSuspiciousDirectives}/>
       </section>
       <RepriseImport status={repriseStatus} refresh={refresh}/>

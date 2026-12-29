@@ -338,4 +338,114 @@ final class LocalSpeechSessionTests: XCTestCase {
         XCTAssertEqual(backend.tasks[0].cancelled, 1)
         XCTAssertFalse(session.isRecognizing)
     }
+
+    private func bridgeRequest(_ path: String, locale: String = "en-US", millis: Int = 1000) throws -> Data {
+        try JSONSerialization.data(withJSONObject: [1, "transcribeOnDevice", path, locale, millis])
+    }
+
+    private func bridgeResponse(_ bytes: Data) throws -> [String: Any] {
+        XCTAssertEqual(bytes.last, 10)
+        XCTAssertEqual(bytes.filter { $0 == 10 }.count, 1)
+        XCTAssertLessThanOrEqual(bytes.count, LocalSpeechFileBridge.maximumResponseBytes)
+        return try XCTUnwrap(JSONSerialization.jsonObject(with: bytes) as? [String: Any])
+    }
+
+    @MainActor
+    func testFileBridgeRejectsMalformedRequestWithoutStartingBackend() async throws {
+        let backend = FakeBackend(), session = LocalSpeechSession(backend: backend)
+        let invalid = ["[]", "[1,\"transcribeOnDevice\",\"private.wav\",\"en-US\",1000]",
+                       "[1,\"transcribeOnDevice\",\"https://fixture.invalid/audio.wav\",\"en-US\",1000]",
+                       "[1,\"transcribeOnDevice\",\"/a/../b.wav\",\"en-US\",1000]",
+                       "[1,\"transcribeOnDevice\",\"/a//b.wav\",\"en-US\",1000]",
+                       "[1,\"transcribeOnDevice\",\"/a.wav\",\"en-US\",1000,true]",
+                       "[1,\"remote\",\"/a.wav\",\"en-US\",1000]",
+                       "[true,\"transcribeOnDevice\",\"/a.wav\",\"en-US\",1000]",
+                       "[1,\"transcribeOnDevice\",\"/a.wav\",\"en-US\",true]",
+                       "[1,\"transcribeOnDevice\",\"/a.wav\",\"en-US\",120001]",
+                       "[1,\"transcribeOnDevice\",\"/a.wav\",\"en-US\",0]",
+                       "[1,\"transcribeOnDevice\",\"/a.wav\",\"en-US\",1000] []"]
+        for input in invalid.map({ Data($0.utf8) }) + [Data(), Data([0xff]), try XCTUnwrap("[1,\"transcribeOnDevice\",\"/a.wav\",\"en-US\",1000]".data(using: .utf16LittleEndian)), Data(repeating: 32, count: LocalSpeechFileBridge.maximumRequestBytes+1)] {
+            let bytes = await LocalSpeechFileBridge.handle(input, session: session)
+            let response = try bridgeResponse(bytes)
+            XCTAssertEqual(response["version"] as? Int, 1)
+            XCTAssertEqual(response["status"] as? String, "failed")
+            XCTAssertEqual(response["code"] as? String, "invalidRequest")
+            XCTAssertNil(response["text"])
+            XCTAssertEqual(Set(response.keys), ["version", "status", "code"])
+        }
+        XCTAssertEqual(backend.starts, 0)
+        XCTAssertEqual(backend.capabilityCalls, 0)
+    }
+
+    @MainActor
+    func testFileBridgeSuccessAndFailureAreTerminalAndDoNotEchoPath() async throws {
+        let (dir, file) = try fixture()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let backend = FakeBackend(), session = LocalSpeechSession(backend: backend)
+        let request = try bridgeRequest(file.path)
+        backend.synchronousEvent = .final("Synthetic 한글\nline")
+        let success = try bridgeResponse(await LocalSpeechFileBridge.handle(request, session: session))
+        XCTAssertEqual(success["status"] as? String, "transcribed")
+        XCTAssertEqual(success["text"] as? String, "Synthetic 한글\nline")
+        XCTAssertEqual(Set(success.keys), ["version", "status", "text"])
+        XCTAssertEqual(backend.requestedURL?.path, file.path)
+        XCTAssertEqual(backend.requestedLocale, "en-US")
+        backend.startFailure = true
+        let failureBytes = await LocalSpeechFileBridge.handle(request, session: session)
+        let failure = try bridgeResponse(failureBytes)
+        XCTAssertEqual(failure["code"] as? String, "recognitionFailed")
+        XCTAssertFalse(String(decoding: failureBytes, as: UTF8.self).contains("synthetic private path"))
+        XCTAssertFalse(String(decoding: failureBytes, as: UTF8.self).contains(file.path))
+        XCTAssertNil(failure["text"])
+    }
+
+    @MainActor
+    func testFileBridgePreservesAuthorizationCapabilityAndFileGates() async throws {
+        let (dir, file) = try fixture()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let backend = FakeBackend(), session = LocalSpeechSession(backend: backend), request = try bridgeRequest(file.path)
+        for (state, code) in [(SpeechAuthorizationState.denied, "authorizationDenied"), (.notDetermined, "authorizationNotDetermined"), (.restricted, "authorizationRestricted"), (.unknown, "authorizationUnknown")] {
+            backend.authorization = state
+            let rejected = try bridgeResponse(await LocalSpeechFileBridge.handle(request, session: session))
+            XCTAssertEqual(rejected["code"] as? String, code)
+            XCTAssertNil(rejected["text"])
+        }
+        XCTAssertEqual(backend.capabilityCalls, 0)
+        backend.authorization = .authorized
+        backend.supported = .init(available: true, supportsOnDevice: false)
+        let unsupported = try bridgeResponse(await LocalSpeechFileBridge.handle(request, session: session))
+        XCTAssertEqual(unsupported["code"] as? String, "onDeviceUnsupported")
+        backend.supported = .init(available: true, supportsOnDevice: true)
+        let alias = dir.appendingPathComponent("alias.wav")
+        try FileManager.default.createSymbolicLink(at: alias, withDestinationURL: file)
+        let invalidFile = try bridgeResponse(await LocalSpeechFileBridge.handle(try bridgeRequest(alias.path), session: session))
+        XCTAssertEqual(invalidFile["code"] as? String, "invalidFile")
+        XCTAssertEqual(backend.starts, 0)
+    }
+
+    @MainActor
+    func testFileBridgeCancellationTimeoutAndOutputBound() async throws {
+        let (dir, file) = try fixture()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let backend = FakeBackend(), session = LocalSpeechSession(backend: backend)
+        let request = try bridgeRequest(file.path)
+        let pending = Task { await LocalSpeechFileBridge.handle(request, session: session) }
+        try await waitForStart(backend)
+        pending.cancel()
+        let cancelled = try bridgeResponse(await pending.value)
+        XCTAssertEqual(cancelled["status"] as? String, "cancelled")
+        XCTAssertNil(cancelled["text"])
+        let timeout = try bridgeResponse(await LocalSpeechFileBridge.handle(try bridgeRequest(file.path, millis: 10), session: session))
+        XCTAssertEqual(timeout["status"] as? String, "timedOut")
+        XCTAssertNil(timeout["text"])
+        backend.synchronousEvent = .final(String(repeating: "\0", count: 256*1024-1) + "x")
+        let escaped = try bridgeResponse(await LocalSpeechFileBridge.handle(request, session: session))
+        XCTAssertEqual(escaped["status"] as? String, "transcribed")
+        XCTAssertEqual((escaped["text"] as? String)?.utf8.count, 256*1024)
+        backend.synchronousEvent = .final(String(repeating: "x", count: 256*1024+1))
+        let tooLarge = try bridgeResponse(await LocalSpeechFileBridge.handle(request, session: session))
+        XCTAssertEqual(tooLarge["code"] as? String, "transcriptTooLarge")
+        XCTAssertNil(tooLarge["text"])
+    }
+
 }
