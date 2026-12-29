@@ -152,11 +152,15 @@ export function permissionLog({ db }: SolumContext, page: { before?: number; lim
 }
 
 async function leaveMemory(ctx: SolumContext, item: Found): Promise<void> {
-  const { db, memoryHub, forest } = ctx, [, id] = item.id.split(":") as [string, string], plugin = item.kind === "plugin", key = plugin ? PLUGIN_DIRS_KEY : CONNECTED_DIRS_KEY;
+  const { db, memoryHub, forest } = ctx, [, id] = item.id.split(":") as [string, string], plugin = item.kind === "plugin";
+  const key = plugin ? PLUGIN_DIRS_KEY : CONNECTED_DIRS_KEY;
+  // The same setting names that the rest of solumd writes.
+  const MEMORY_DIRS_KEY = CONNECTED_DIRS_KEY, MEMORY_PLUGINS_KEY = PLUGIN_DIRS_KEY;
   const gone = db.transaction(() => {
     const { [id]: dir, ...others } = Object.fromEntries(dirs(ctx, key));
     if (dir !== item.place) return false;
-    db.setSetting(key, others);
+    if (plugin) db.setSetting(MEMORY_PLUGINS_KEY, others);
+    else db.setSetting(MEMORY_DIRS_KEY, others);
     return true;
   });
   if (!gone) return;
