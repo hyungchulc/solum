@@ -181,6 +181,16 @@ function fromRow(row: Record<string, unknown>): TaskAdmission {
     plan: row.plan === null ? null : planOf(JSON.parse(row.plan as string)), createdAt: row.created_at as string, updatedAt: row.updated_at as string };
 }
 
+/** Pure canonical proposal parsing for a trusted direct-user admission boundary. It grants nothing and does not write. */
+export function taskAdmissionProposal(raw: unknown): TaskAdmissionRequest {
+  const row = object(raw, ["submissionId", "title", "request", "plan"], ["conversationId"]);
+  return {
+    submissionId: id(row.submissionId), title: string(row.title, TASK_ADMISSION_LIMITS.title),
+    request: string(row.request, TASK_ADMISSION_LIMITS.text), plan: planOf(row.plan),
+    ...(row.conversationId !== undefined && { conversationId: id(row.conversationId) }),
+  };
+}
+
 /** The admission ledger is durable even when its Task is removed. No method can launch or resume a run. */
 export class TaskAdmissions {
   constructor(private readonly db: OneDb, private readonly now = () => new Date()) { db.sqlite.exec(SCHEMA); }

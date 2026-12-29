@@ -42,6 +42,7 @@ import {
   parseWidgets, PRIORITIES, RECORD_STATUSES, RECORD_TYPES, reqEnum, reqString, searchFilters, WRITE_MODES, type Input,
 } from "./validate.js";
 import { changeSafeMode, clearRecoveryLog, readRecovery } from "./recoveryRoutes.js";
+import { TaskLifecycle } from "./taskLifecycle.js";
 
 export interface SolumContext {
   workspaceDir: string;
@@ -54,6 +55,8 @@ export interface SolumContext {
   repriseCapture: RepriseCaptureController;
   repriseImport: RepriseImport;
   dataExport: DataExport;
+  /** Only an authenticated managed desktop server enables explicit Task execution. */
+  taskLifecycle?: TaskLifecycle;
   /** Where this Solum has something, on this computer. */
   places(): Promise<PlaceList>;
   channels: ChannelRuntime;
@@ -269,6 +272,8 @@ interface RouteCall {
   signal: AbortSignal;
   /** The request has the header of `startsPrograms`. */
   asked: boolean;
+  /** Authenticated managed request, with explicit current workspace header. */
+  taskAuthorized?: boolean;
   /** What the user had said about waiting when the request came in, before anything was waited for. */
   waiting: string;
 }
@@ -1499,6 +1504,12 @@ function reportParts(body: Input): ReportPart[] {
   return parts as ReportPart[];
 }
 
+/** Unmanaged loopback is not authenticated desktop authority. No MCP/bridge/Home caller gets these routes. */
+const managedTask = (handler: (task:TaskLifecycle,call:RouteCall)=>unknown):Handler => call => {
+  if(!call.taskAuthorized||!call.ctx.taskLifecycle) throw new HttpError(403,"Authenticated workspace Task request required.");
+  return handler(call.ctx.taskLifecycle,call);
+};
+
 const ROUTES: Route[] = [
   route("GET", "/api/mcp/servers", ({ ctx }) => { const servers = ctx.mcpServers; return { servers: servers.list(), grants: servers.grants() }; }),
   route("POST", "/api/mcp/servers", startsPrograms(addMcpServer)),
@@ -1740,6 +1751,13 @@ const ROUTES: Route[] = [
   route("GET", "/api/reprise/import", ({ ctx }) => ({ import: ctx.repriseImport.current() })),
   route("POST", "/api/reprise/import", startRepriseImport),
   route("DELETE", "/api/reprise/import/:id", async ({ ctx, params }) => ({ import: await ctx.repriseImport.stop(params[0]!) })),
+  route("POST", "/api/task-runs", managedTask((task,{body})=>task.admit(body))),
+  route("GET", "/api/task-runs/:id", managedTask((task,{params})=>task.inspect(params[0]!))),
+  route("POST", "/api/task-runs/:id/start", managedTask((task,{params,body,signal})=>task.start(params[0]!,body,signal))),
+  route("POST", "/api/task-runs/:id/cancel", managedTask((task,{params,body})=>{
+    if(Object.keys(body).length)throw new HttpError(400,"Cancel takes no other fields.");
+    return task.cancel(params[0]!);
+  })),
   route("GET", "/api/recovery", readRecovery),
   route("PUT", "/api/recovery/safe-mode", changeSafeMode),
   route("DELETE", "/api/recovery/crashes", clearRecoveryLog),
@@ -1771,16 +1789,16 @@ export function isTrustedLocalHttpRequest(req: http.IncomingMessage): boolean {
   return isLocalHost(req.headers.host) && !foreign;
 }
 
-async function readBody(req: http.IncomingMessage): Promise<string> {
+async function readBody(req: http.IncomingMessage,limit=MAX_BODY_BYTES): Promise<string> {
   const chunks: Buffer[] = [];
   let size = 0;
   for await (const chunk of req as AsyncIterable<Buffer>) {
     size += chunk.length;
     // Keep draining past the limit so the client can receive the 413.
-    if (size <= MAX_BODY_BYTES) chunks.push(chunk);
+    if (size <= limit) chunks.push(chunk);
     else chunks.length = 0;
   }
-  if (size > MAX_BODY_BYTES) throw refuse(413, "Request body is too large.");
+  if (size > limit) throw refuse(413, "Request body is too large.");
   return Buffer.concat(chunks).toString("utf8");
 }
 
@@ -1850,7 +1868,7 @@ async function handleMcp(req: http.IncomingMessage, res: http.ServerResponse, ct
   send(res, response === undefined ? 202 : mcpHttpStatus(rpcBody, response, req.headers), response);
 }
 
-async function handle(req: http.IncomingMessage, res: http.ServerResponse, ctx: SolumContext) {
+async function handle(req: http.IncomingMessage, res: http.ServerResponse, ctx: SolumContext, managedAuthenticated=false) {
   // REST calls carry the user's authority, so other websites and rebound DNS names must not reach them.
   const { origin } = req.headers;
   if (!isTrustedLocalHttpRequest(req)) {
@@ -1890,6 +1908,10 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, ctx: 
     throw refuse(409, "Solum has another workspace open now, or a backup was restored in this one. Nothing was done. Refresh to see it.");
   }
 
+  const taskRoute = url.pathname.startsWith("/api/task-runs");
+  const taskAuthorized=managedAuthenticated&&req.headers["x-solum-request"]==="1"&&
+    req.headers["x-solum-workspace"]===ctx.workspaceKey&&ctx.workspaceKey===workspaceKey(ctx.db);
+  if(taskRoute&&!taskAuthorized)throw new HttpError(403,"Authenticated workspace Task request required.");
   const waiting = ctx.chatQueue.consent();
   let params: string[];
   try {
@@ -1899,7 +1921,7 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, ctx: 
   }
   let body: Input = {};
   if (req.method !== "GET") {
-    const text = await readBody(req);
+    const text = await readBody(req,taskRoute?256*1024:MAX_BODY_BYTES);
     let parsed: unknown = {};
     try {
       if (text.trim()) parsed = JSON.parse(text);
@@ -1915,7 +1937,7 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, ctx: 
   await ctx.followSettings();
   let answer: unknown;
   try {
-    answer = await match.handler({ ctx, params, query, body, signal: gone.signal, asked: req.headers["x-solum-request"] === "1", waiting });
+    answer = await match.handler({ ctx, params, query, body, signal: gone.signal, asked: req.headers["x-solum-request"] === "1", waiting, taskAuthorized });
   } finally {
     // A look at a server can end what was allowed before, and that is not the user's doing.
     if (req.method !== "GET" && ALLOWS.test(url.pathname)) notePermissions(ctx, url.pathname.endsWith("/refresh") ? "solum" : "user");
@@ -1925,9 +1947,10 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, ctx: 
 
 export function createSolumServer(ctx: SolumContext, server = http.createServer(), managed?: ManagedHttpVerifier): http.Server {
   if (process.env.SOLUM_MANAGED_LAUNCH !== undefined && !managed) throw new Error("Managed daemon HTTP authentication is not initialized.");
+  if(managed)ctx.taskLifecycle??=new TaskLifecycle(ctx.db);
   server.on("request", (req, res) => {
     if (!allowManagedHttp(req, res, managed)) return;
-    handle(req, res, ctx).catch((error: unknown) => {
+    handle(req, res, ctx, !!managed).catch((error: unknown) => {
       if (res.headersSent || req.destroyed && !req.complete) {
         res.destroy();
         return;

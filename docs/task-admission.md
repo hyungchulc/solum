@@ -29,3 +29,61 @@ The injected coordinator starts all independent ready workers up to capacity and
 `taskModelAdapter` exercises the existing `runRouted` path with a single explicitly pinned **provider-default CLI route** (Codex or Claude only in this slice), not a model-version guarantee. The approved direct request and canonical worker instruction are the only payload; the preview digest binds the exact system, prompt, worker/run identity, model/destination and worker budget. A trusted caller must grant that exact digest and accept non-enforceable CLI budget limits; the adapter rechecks both at the final pre-start callback, and the dispatcher rechecks the admission authority and exact destination. No implicit history, workspace search, tool results, standing rules, other worker results, record/attachment contents, or web/tools are added. Scoped record/attachment/result resolvers, positively verified local Ollama (#353), Grok/other CLI routes and independent named model/effort choice (#303) are not implemented in this adapter.
 
 The one invocation uses the existing SentLog/UsageLog and passes `once` for durable agent tasks. Claude's runner disables its documented internal retries; Codex has no verified equivalent and an ambiguous failure stays uncertain. The adapter preserves a proven `ModelError.unsent` as a held-unsent receipt, not permission to retry. Measured token and cost receipts are independently optional; unknown cost is not reported as zero. An external CLI budget cannot be guaranteed: nonzero approved caps and explicit soft-bound acceptance are required, and a measured overrun blocks further workers. There is no automatic fallback. This is still core-only and not wired to Home; shared workspace/provider-wide reservation and reviewed named model/effort integration remain necessary before automatic production fan-out.
+
+### Explicit managed desktop lifecycle (stacked after the CLI adapter)
+
+This is an API boundary, not a finished Tasks screen or a Home delegation policy.
+The managed daemon accepts authenticated requests only, with the exact current
+`X-Solum-Workspace` and explicit `X-Solum-Request: 1` headers. An unmanaged
+local REST caller or the MCP bridge cannot use these endpoints.
+
+- `POST /api/task-runs`: an explicit direct-user-approved plan (the canonical
+  admission request); creates the inert Task and admission ledger. No model is
+  called. A repeated identical submission gets the same admission.
+- `GET /api/task-runs/:id`: the current admission, worker status/receipts,
+  durable start status, and exact system/prompt/destination/digest preview if
+  the plan can still be started. This is local inspection, not permission.
+- `POST /api/task-runs/:id/start`: only once and only after the desktop has
+  shown every actual worker payload and the user has approved the complete
+  exact digest set, destinations, and accepted soft cost/token bounds.
+  Body: `{payloadDigests: string[], acceptsSoftBudget: true}`. A changed
+  workspace, policy revision, edited/deleted Task, recipient or payload
+  refuses/holds the attempt. The call waits for worker completion; separate
+  GETs can observe progress while it runs. Disconnect cancels the run.
+- `POST /api/task-runs/:id/cancel`: empty body, marks the Task cancelled and
+  stops owned attempts where possible. It never grants a second attempt.
+
+An authenticated managed desktop is the direct-user trust boundary, not an
+attestation that an arbitrary local client showed a consent dialog. The future
+desktop flow must actually display the exact approval; it must not use a
+generated digest as automatic consent. Home, inbound agent/MCP, automated
+task creation and standing worker permission are intentionally not wired here.
+The next integration must distinguish an inert automatic Task proposal from an
+execution grant, use a fresh trusted user-approved scope, and keep the current
+pre-send destination/once checks.
+
+For this initial conservative API, one active run per workspace is admitted
+for execution across processes using a SQLite write lock, while up to four
+workers (at most two per supported provider) can run concurrently within it.
+Only existing provider-default Claude/Codex CLI worker destinations with direct
+request inputs are supported; the main model allocation is reserved but the
+main coordinator itself is not executed yet. Local-only/unknown routes,
+fallback, retrieved data and attachments are not silently sent elsewhere.
+
+The configured monthly cost budget must be positive and sufficient. Each
+Task start charges its full reserved cost for the period, plus the existing
+recorded spend, and configured provider token limits are checked against
+reserved and recorded usage. This intentionally overcounts some known use
+rather than freeing an uncertain reservation. The provider contracts enforce
+neither a hard dollar/token ceiling nor an exact underlying model version;
+unknown charges and independent Home/scheduler/CLI calls outside this
+coordinator mean these are conservative Task-admission bounds, not a universal
+provider/account quota. A crash or uncertain outcome blocks further Task
+starts rather than replaying them; reconciliation and releasing confirmed
+reservations need an explicit separate design. No automatic resume or
+reconciliation is supplied by this endpoint.
+
+Synthetic tests use isolated fake Claude/Codex executables that must overlap
+to succeed, independent SQLite connections, managed HTTP proof, stale target
+and revision rejection, cancellation, and cumulative cost/token reservation
+checks. No actual provider, accounts, personal data or native UI was used.
