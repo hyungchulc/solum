@@ -6,6 +6,7 @@ import path from "node:path";
 import { pipeline } from "node:stream/promises";
 import {
   Extensions, EXTENSION_TARGETS, OFFICIAL_PLACES, ServerSources, SourceError, type CliPlace,
+  GITHUB, SKILL_FOLDERS, Skills, SkillSources,
   applyRestore, assertNoExchange, cancelRestore, clearBackupLeftovers, CONNECTED_DIRS_KEY, createBackup, encryptBackups, encryptionId, listBackups, PLUGIN_DIRS_KEY, clearStaging, prepareRestore, restoreStatus, stopEncryptingBackups, verifyBackup,
   FOREST_CHOICES, superseded, ForestAgent, ForestError, McpError, McpServers, MCP_TOOL_MODES, ToolRun, type AssistantReply, type ToolStep, answerChat, answerChatFromWeb, answerFromRecords, CAPTION_LIMITS, CONTEXT_LINES, assertExecutionAllowed, AUTO_MODEL, budgetStatus, CaptureStorage, ChannelError, ChannelRuntime, checkMcpServer,
   checkSignIn, Conversations,
@@ -22,6 +23,7 @@ import {
 import { handleMcpRequest, mcpHttpStatus, mcpParseError } from "./mcp.js";
 import { diagnose } from "./doctor.js";
 import { applyExtension, chooseClis, requestOf, resolveServer, searchServers, takeServer, wordsFor } from "./extensions.js";
+import { applySkill, lookAtSkill, skillRequestOf, takeSkill, wordsForSkill } from "./skills.js";
 import { problemReport } from "./problemReport.js";
 import { HttpError, refuse } from "./refuse.js";
 import { RepriseImport, type Migrate } from "./repriseImport.js";
@@ -51,6 +53,7 @@ export interface SolumContext {
   /** What the user has installed for all CLIs at once. */
   extensions: Extensions;
   serverSources: ServerSources;
+  skills: Skills;
   port: number;
   mcpEndpointUrl: string;
   /** When an agent last asked through the bridge, since solumd started. */
@@ -150,8 +153,10 @@ export async function createSolumContext(
     const channels = new ChannelRuntime(db, (message, signal) => answerMessage(ctx, message, signal));
     // A test that forgets to give a home must not meet the one of a person.
     const cliPlace = options.cliPlace ?? (process.env.VITEST ? { home: workspaceDir, env: {} } : { home: os.homedir(), env: process.env });
+    const extensions = new Extensions(db, cliPlace, () => new McpServers(db));
+    const skillSources = new SkillSources(cliPlace.home, { api: process.env.SOLUM_GITHUB_API || GITHUB.api, raw: process.env.SOLUM_GITHUB_RAW || GITHUB.raw });
     const ctx: SolumContext = {
-      extensions: new Extensions(db, cliPlace, () => new McpServers(db)),
+      extensions, skills: new Skills(db, cliPlace, skillSources, () => extensions.choices()),
       serverSources: new ServerSources({ registry: process.env.SOLUM_MCP_REGISTRY || OFFICIAL_PLACES.registry, npm: process.env.SOLUM_NPM_REGISTRY || OFFICIAL_PLACES.npm }),
       workspaceDir, workspaceKey: workspaceKey(db), db, memoryHub, vectors, scheduler, repriseCapture, repriseImport: new RepriseImport(db), channels, toolRuns: new Map(), forest, port, mcpEndpointUrl: endpointUrl(port), followSettings,
     };
@@ -1309,6 +1314,18 @@ async function releaseExtension({ ctx, params }: RouteCall) {
   return { state: await ctx.extensions.state() };
 }
 
+/** Writes into folders of other programs, so only the user can do it and it is audited. */
+async function carryOutSkill({ ctx, body }: RouteCall) {
+  authorizeUserAction(ctx, "settings_change", await wordsForSkill(ctx, skillRequestOf(body)));
+  return applySkill(ctx, body);
+}
+
+async function releaseSkill({ ctx, params }: RouteCall) {
+  const folder = SKILL_FOLDERS.find((id) => id === params[1]);
+  if (!folder || !ctx.skills.release(params[0]!, folder)) throw new HttpError(404, "Place not found.");
+  return { state: await ctx.skills.state() };
+}
+
 const checkSetup = (ctx: SolumContext, signal: AbortSignal) => diagnose({
   workspaceDir: ctx.workspaceDir, port: ctx.port, signal,
   running: { activeKind: () => ctx.memoryHub.activeKind, backendReady: (kind) => ctx.memoryHub.kinds.includes(kind) && !ctx.memoryHub.unavailableDir(kind) },
@@ -1335,6 +1352,14 @@ const ROUTES: Route[] = [
   route("POST", "/api/extensions/apply", startsPrograms(carryOutExtension)),
   route("POST", "/api/extensions/take", startsPrograms(({ ctx, body }) => takeServer(ctx, body))),
   route("DELETE", "/api/extensions/:id/places/:target", releaseExtension),
+  route("GET", "/api/skills", async ({ ctx }) => ({ state: await ctx.skills.state() })),
+  route("POST", "/api/skills/find", startsPrograms(async ({ ctx, body, signal }) => ({ found: await ctx.skills.find(reqString(body, "text"), signal) }))),
+  route("POST", "/api/skills/look", startsPrograms(({ ctx, body, signal }) => lookAtSkill(ctx, body, signal))),
+  route("POST", "/api/skills/preview", startsPrograms(async ({ ctx, body }) => ({ preview: await ctx.skills.preview(skillRequestOf(body)) }))),
+  route("POST", "/api/skills/apply", startsPrograms(carryOutSkill)),
+  route("POST", "/api/skills/take", startsPrograms(({ ctx, body }) => takeSkill(ctx, body))),
+  route("POST", "/api/skills/:id/check", startsPrograms(async ({ ctx, params, signal }) => ({ skill: await ctx.skills.check(params[0]!, signal) ?? null }))),
+  route("DELETE", "/api/skills/:id/places/:folder", releaseSkill),
   route("GET", "/health", ({ ctx }) => ({ ok: true, workspaceDir: ctx.workspaceDir, version: VERSION })),
   route("GET", "/api/bootstrap", bootstrap),
   route("GET", "/api/records", ({ ctx, query }) => ({

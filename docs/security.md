@@ -107,6 +107,17 @@ This is about file modes on macOS and Linux. Access lists are not checked, and W
 - A search sends its words to `registry.modelcontextprotocol.io`, and the name of a package goes to `registry.npmjs.org`. Nothing goes there while the user does not search. Anybody can publish in both, and Solum does not check a server. A program runs with all the rights of the user, in each CLI too.
 - Agents over MCP have no tool for any of this. The requests that write, look something up or start a command need the header `X-Solum-Request: 1`, and what is written goes to the audit log.
 
+## Extensions: skills
+
+- A skill is text that tells an AI what to do, often with programs, and the AI does it with the rights of the user. Solum cannot tell a good one from a bad one, and says so. It shows the whole `SKILL.md`, every file, what can be started, the rights in `allowed-tools` and `hooks`, the commands that Claude Code runs by itself (`` !`command` ``), and files that make a plugin of it. Letters that cannot be seen are made visible. The addresses in its files and the places that read like orders against the user are hints: a skill without them is not safe for that reason.
+- What is shown is what is written. The files stay in the memory of solumd between the preview and the yes, and nothing is fetched again. The yes is bound to them, to their source and to the folders as they were. When one has changed since, nothing is written.
+- From GitHub, Solum asks `api.github.com` for the commit and the list of files, and `raw.githubusercontent.com` for the files, without a sign-in or a token, only when the user looks for a skill or for an update. Each file has to have the hash that the commit names. No other address is followed.
+- Links, submodules, files in Git LFS, paths out of the folder, names that are not the same on every system (also only in capitals or in the form of a letter), more than 300 files, more than 10 MB and more than 8 folders deep are refused. The top of a `SKILL.md` is read by a small reader that refuses what it does not understand. The mark that a file can be started is kept, and shown.
+- Solum writes to `~/.agents/skills` and to the `skills` folder of Claude Code. A new folder is made beside its place under a hidden name, read again, and gets its name in one step. After a stop in the middle, the folder from before comes back at the next look.
+- Only a folder with exactly the files that Solum has written counts as Solum's (`.DS_Store`, `Thumbs.db` and `__pycache__` do not count). Any other one is replaced or removed only when the user allows it for that folder, after seeing what is different, and a copy of it goes to `skill-copies` in the workspace first, the last ten of each skill. A link is left alone.
+- Skills that the CLIs have already are read when the user opens this list, and nothing is taken over without a press. An update is looked for only when the user asks. Neither a restored backup nor a changed choice writes anything.
+- Agents over MCP have no tool for any of this, and what is written goes to the audit log. Solum's own models get no skill.
+
 ## Reports about a problem
 
 - Solum has no telemetry and sends no report. A report is a text that solumd makes when the user asks for it. The app shows it whole, and saves or copies that same text. solumd keeps neither the report nor what the user wrote for it.

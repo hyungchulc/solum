@@ -4,6 +4,7 @@ import { type ExtensionPreview, type ExtensionRequest, type ExtensionResult, typ
 import { useI18n, type MessageKey } from '../i18n'
 import { errorText } from '../i18n/said'
 import { useApi } from '../workspace'
+import { SkillsPanel } from './Skills'
 import { Disclosure, EmptyState, SegmentedControl, StatusPill, Toggle, errorMessage, useAction, type StatusTone } from './ui'
 
 type Item = ExtensionsState['items'][number]
@@ -225,8 +226,17 @@ function Add({state,installed}:{state:ExtensionsState; installed:(changed:Change
   </div>
 }
 
-/** One list of servers for every CLI on this computer. */
+/** One list for every CLI on this computer, of servers and of skills. */
 export function ExtensionsSection({chatChanged}:{chatChanged:()=>void}) {
+  const {t} = useI18n(), [kind,setKind] = useState<'servers'|'skills'>('servers')
+  return <section className="space-y-3">
+    <h2>{t('Extensions')}</h2>
+    <SegmentedControl label={t('Kind of extension')} value={kind} options={[{value:'servers',label:t('MCP servers')},{value:'skills',label:t('Skills')}] as const} onChange={setKind}/>
+    {kind==='skills' ? <SkillsPanel/> : <ServersPanel chatChanged={chatChanged}/>}
+  </section>
+}
+
+function ServersPanel({chatChanged}:{chatChanged:()=>void}) {
   const api = useApi(), {t} = useI18n(), said = useSaid()
   const [state,setState] = useState<ExtensionsState>(), [failed,setFailed] = useState(''), [tab,setTab] = useState<'installed'|'add'>('installed')
   const [wanted,setWanted] = useState<ExtensionRequest>(), [results,setResults] = useState<ExtensionResult[]>([]), {busy,error,run} = useAction()
@@ -242,8 +252,7 @@ export function ExtensionsSection({chatChanged}:{chatChanged:()=>void}) {
   const changed = (next:ExtensionsState) => { setState(next);setResults([]) }
   const choose = (change:Partial<ExtensionsState['choices']>) => run('choose',async()=>setState((await api.chooseClis(change)).state))
   const here = state?.clis.filter(({here})=>here) ?? []
-  return <section className="space-y-3">
-    <h2>{t('Extensions')}</h2>
+  return <>
     <p className="muted">{t('Install an MCP server once, for all CLIs on this computer and for Solum’s own chat. You see every change to a file before it is written.')}</p>
     {failed && <p role="alert">{failed}</p>}
     {state && <>
@@ -264,5 +273,5 @@ export function ExtensionsSection({chatChanged}:{chatChanged:()=>void}) {
         </Disclosure>
       </>}
     </>}
-  </section>
+  </>
 }
