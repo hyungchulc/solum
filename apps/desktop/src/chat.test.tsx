@@ -6,7 +6,7 @@ import { HomeView } from './components/HomeView'
 import { Markdown, parseMarkdown } from './components/Markdown'
 import { changeProse } from '../../../packages/core/src/markdown'
 
-afterEach(()=>{ cleanup(); vi.restoreAllMocks(); try { window.localStorage.clear() } catch { /* No storage in this page. */ } })
+afterEach(()=>{ cleanup(); vi.restoreAllMocks() })
 const show = (text:string) => render(<Markdown text={text}/>).container.querySelector('.markdown')!
 
 describe('Markdown',()=>{
@@ -224,34 +224,5 @@ describe('Chats',()=>{
     expect(remove.mock.calls).toEqual([['b'],['a']])
     // The open chat is gone, so a new one begins.
     expect(screen.queryByText('Hello')).toBeNull()
-  })
-
-  it('keeps an unsent draft after the app closes, one for each workspace, and clears it when sent',async()=>{
-    window.history.replaceState({},'','/')
-    const withKey=(workspaceKey:string)=>({...data,workspaceKey} as unknown as Bootstrap)
-    const box=()=>screen.getByRole('textbox',{name:'Message Solum'}) as HTMLTextAreaElement
-    const first=render(<HomeView {...props} data={withKey('ws-a')} selectModel={vi.fn()}/>)
-    fireEvent.change(box(),{target:{value:'Unsent thought'}})
-    first.unmount()
-    render(<HomeView {...props} data={withKey('ws-a')} selectModel={vi.fn()}/>)
-    expect(box().value).toBe('Unsent thought')
-    // Another workspace does not see it.
-    cleanup(); render(<HomeView {...props} data={withKey('ws-b')} selectModel={vi.fn()}/>)
-    expect(box().value).toBe('')
-    fireEvent.change(box(),{target:{value:'B draft'}})
-    cleanup()
-    // Even without a remount, switching workspace drops the old text before the other one's draft comes in.
-    const {rerender}=render(<HomeView {...props} data={withKey('ws-a')} selectModel={vi.fn()}/>)
-    expect(box().value).toBe('Unsent thought')
-    rerender(<HomeView {...props} data={withKey('ws-b')} selectModel={vi.fn()}/>)
-    await waitFor(()=>expect(box().value).toBe('B draft'))
-    // Sending clears the saved draft.
-    vi.spyOn(api,'chat').mockResolvedValue({reply:'ok',modelUsed:'claude',contextSnippets:[],conversation:chat('c')})
-    cleanup(); render(<HomeView {...props} data={withKey('ws-a')} selectModel={vi.fn()}/>)
-    expect(box().value).toBe('Unsent thought')
-    await click('Send message')
-    expect(window.localStorage.getItem('solum.chat-draft.ws-a')).toBeNull()
-    cleanup(); render(<HomeView {...props} data={withKey('ws-a')} selectModel={vi.fn()}/>)
-    expect(box().value).toBe('')
   })
 })

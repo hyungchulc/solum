@@ -16,7 +16,6 @@ import { RulesUsed } from './RulesUsed'
 import { AnswerSources } from './TurnHelp'
 import { AllowCall, ToolsUsed, useMyTools } from './ChatTools'
 import { WEB_MODELS } from '../../../../packages/core/src/captions/captions'
-import { readChatDraft, writeChatDraft } from '../chatDraft'
 
 const prompts = [
   {icon:Monitor,label:'Build a live dashboard',message:'Build a live dashboard for active projects'},
@@ -38,14 +37,7 @@ export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,i
   const [messages,setMessages]=useState<Message[]>([])
   const [conversation,setConversation]=useState<Conversation>()
   const [listOpen,setListOpen]=useState(false)
-  const draftKey=data.workspaceKey??''
-  const [draft,setDraft]=useState(()=>readChatDraft(draftKey))
-  const draftKeySeen=useRef(draftKey)
-  useEffect(()=>{
-    // A workspace is another place, even when the view stays open: never carry one's draft into another.
-    if(draftKeySeen.current!==draftKey){ draftKeySeen.current=draftKey;setDraft(readChatDraft(draftKey));return }
-    writeChatDraft(draftKey,draft)
-  },[draftKey,draft])
+  const [draft,setDraft]=useState('')
   const [onDevice,setOnDevice]=useState(false)
   // The model that may search the web in this chat. It ends with the chat, the model and the switch, and coming back is no new yes.
   const [webFor,setWebFor]=useState<string>()
