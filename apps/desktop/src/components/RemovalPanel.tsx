@@ -1,10 +1,11 @@
 import { useState } from 'react'
-import { type Place, type PlaceKind, type RemovalStep, type StoredPlaces } from '../api'
+import { type AddedEntry, type Place, type PlaceKind, type RemovalStep, type StoredPlaces, type TakenEntry } from '../api'
 import { useApi } from '../workspace'
 import { formatNumber, useI18n, type MessageKey } from '../i18n'
+import { errorText } from '../i18n/said'
 import { EXPORT_FIELD } from './ExportPanel'
 import { formatBytes } from './StoragePanel'
-import { CopyText, memoryNames, useAction } from './ui'
+import { CopyText, Disclosure, memoryNames, useAction } from './ui'
 
 const kinds: Record<PlaceKind,MessageKey> = {
   workspace:'The workspace, with everything that you have in Solum',
@@ -18,7 +19,7 @@ const kinds: Record<PlaceKind,MessageKey> = {
   plugin:'The folder of the plugin {name}',
   forest_agent:'Solum is an agent of this forest, with the name {name}. What it has brought there stays.',
   keychain:'Passwords of messengers and tool servers in this keychain: {count}. Disconnecting them in Connections deletes them. What is left is in Keychain Access under com.solum.credentials, after you have quit Solum.',
-  extension_file:'A file of another program that Solum has added an extension to. Your own settings in it stay. To take Solum\'s entry out, remove the extension in Connections.',
+  extension_file:'A file or folder of another program that Solum has added an extension to. Your own settings in it stay. What Solum has added there is in the list of its own above.',
   program:'The program that runs now. Remove the app, or the folder that you have installed it from, in the way that you have put it there.',
 }
 const parts: Record<NonNullable<Place['parts']>[number]['kind'],MessageKey> = {
@@ -39,22 +40,31 @@ function ofThisWindow() {
   } catch { return {count:0,bytes:0} }
 }
 
-/** Shows where Solum has something and what the user can do about it. Nothing in here, or in solumd behind it, removes anything. */
+/** Shows where Solum has something and what the user can do about it. Nothing in here, or in solumd behind it, removes any of that. Only what Solum has put into other programs goes, with a button of its own. */
 export function RemovalPanel({workspace}:{workspace:string}) {
   const api = useApi()
-  const {t,locale} = useI18n()
+  const {t,locale} = useI18n(), because = ({message,text}:AddedEntry['notes'][number]) => errorText(message,text,locale)
   const [list,setList] = useState<StoredPlaces>()
   const [chosen,setChosen] = useState<string[]>([])
   const [steps,setSteps] = useState<RemovalStep[]>()
+  const [taken,setTaken] = useState<TakenEntry[]>()
   const {run,busy,error} = useAction()
   const count = (value:number) => formatNumber(locale,value), size = (value:number) => formatBytes(locale,value), names = (all:string[]) => all.map(inOneLine).join(', ')
   const can = ({owner,items}:Place) => owner==='solum'&&items.length>0
   const window_ = ofThisWindow(), inApp = '__TAURI_INTERNALS__' in window
 
-  const look = () => run('look',async()=>{
+  const load = async() => {
     // A choice was for the list that it was made in.
     setList(undefined); setChosen([]); setSteps(undefined)
     setList(await api.places())
+  }
+  const look = () => run('look',async()=>{ setTaken(undefined); await load() })
+  const takeOut = () => run('take',async()=>{
+    setTaken(undefined)
+    try { setTaken(await api.takeOutAdded(workspace,list!.added.digest)) }
+    // The yes was for another list. This is the one of now, for a new one.
+    catch (failure) { if ((failure as {status?:number}).status===409) await load(); throw failure }
+    await load()
   })
   const plan = () => run('plan',async()=>{ setSteps(undefined); setSteps(await api.planRemoval(workspace,list!.digest,list!.places.map(({id})=>id).filter(id=>chosen.includes(id)))) })
   const toExport = () => {
@@ -76,6 +86,13 @@ export function RemovalPanel({workspace}:{workspace:string}) {
     {!!place.others && <p className="muted">{t('Backups of other workspaces or that cannot be read, which stay: {count}',{count:count(place.others)})}</p>}
   </>
 
+  const going = list?.added.entries.filter(({goes})=>goes)??[], staying = list?.added.entries.filter(({goes})=>!goes)??[]
+  const called = ({kind,name,programs}:Pick<AddedEntry,'kind'|'name'|'programs'>) => kind==='server' ? t('MCP server {name} in {programs}',{name,programs:programs.join(', ')})
+    : programs.length ? t('Skill {name}, which these read: {programs}',{name,programs:programs.join(', ')}) : t('Skill {name}. No program on this computer reads it now.',{name})
+  const added = (entry:AddedEntry) => <li key={entry.kind+entry.file+entry.name} className="space-y-1"><p className="break-words">{called(entry)}</p><p className="muted break-all">{entry.file}</p>
+    {entry.commands?.map(command=><p key={command} className="muted break-all">{t('Solum runs this for it: {command}',{command})}</p>)}
+    {entry.notes.map(note=><p key={note.message} className="break-words">{because(note)}</p>)}</li>
+
   /** In the order in which they have to happen. */
   const said = steps && list ? [
     {text:t('Make sure that you have an export or a backup of what you want to keep, outside of these folders, and that you can open it.')},
@@ -83,6 +100,7 @@ export function RemovalPanel({workspace}:{workspace:string}) {
     ...(list.places.some(({encrypted})=>encrypted) ? [{text:t('If you count on an encrypted backup, make sure that you have the passphrase that was set when it was made. Without that, nobody can open it, and Solum cannot either.')}] : []),
     ...(steps.some(({kind})=>kind==='workspace')&&list.places[0]?.parts?.some(({kind})=>kind==='passwords')
       ? [{text:t('Disconnect messengers and remove tool servers in Connections. That deletes their saved passwords. At the service itself, a password or token still works until you change it there.')}] : []),
+    ...(going.length ? [{text:t('Take out what Solum has added to other programs, with the button here. Without this workspace, nothing tells the entries of Solum from yours.')}] : []),
     {text:t('Quit Solum, solumd, and the agents that use solum-mcp.')},
     ...steps.flatMap(({folders,stays:left=[],unsure=[],commands})=>{ const stays = [...left,...unsure]; return folders.map(({from,names:all},index)=>({
       text:t('Open {folder} and move this to the trash:',{folder:inOneLine(from)}), names:all.map(inOneLine),
@@ -94,11 +112,21 @@ export function RemovalPanel({workspace}:{workspace:string}) {
     '',t(byHand(list!.platform))].join('\n')
 
   return <div className="space-y-3 p-3">
-    <p>{t('Shows every place on this computer where this Solum has stored something, and how to remove it. Solum deletes nothing here. You move things to the trash yourself, after you have quit Solum.')}</p>
+    <p>{t('Shows every place on this computer where this Solum has stored something, and how to remove it. Solum deletes none of that. You move things to the trash yourself, after you have quit Solum. Only what it has added to other programs, it takes out itself when you say so.')}</p>
     <div className="flex flex-wrap items-center gap-3"><span>{t('Take your data with you first.')}</span><button type="button" className="btn" onClick={toExport}>{t('Go to the export')}</button></div>
     <div className="actions"><button type="button" className="btn" disabled={!!busy} onClick={()=>void look()}>{t(busy==='look'?'Looking…':list?'Look again':'Look for everything')}</button></div>
     {error && <p role="alert">{error}</p>}
+    {taken && <div role="status" className="space-y-2">
+      {taken.some(({ok})=>ok) && <p className="break-words">{t('Taken out: {names}',{names:taken.filter(({ok})=>ok).map(called).join('; ')})}</p>}
+      {taken.filter(({ok})=>!ok).map(entry=><p key={entry.kind+entry.file+entry.name} className="warning rounded-lg p-3 break-words">{t('Not taken out: {entry}. {reason}',{entry:called(entry),reason:entry.problem?because(entry.problem):t('Failed')})}</p>)}
+      {taken.some(({copy})=>copy) && <Disclosure title={t('How the files were before')}><ul className="space-y-1">{taken.flatMap(({copy})=>copy??[]).map(copy=><li key={copy} className="muted break-all">{copy}</li>)}</ul></Disclosure>}</div>}
     {list && <>
+      {list.added.entries.length>0 && <section aria-label={t('What Solum has added to other programs')} className="space-y-2">
+        <p>{t('What Solum has added to other programs')}</p>
+        {going.length>0 && <><ul className="space-y-2">{going.map(added)}</ul>
+          <p className="muted">{t('The button takes out exactly these. Everything else in the files stays as it is, and Solum keeps its own list and a copy of each settings file in the workspace.')}</p>
+          <div className="actions"><button type="button" className="btn" disabled={!!busy} onClick={()=>void takeOut()}>{t(busy==='take'?'Taking them out…':'Take all of these out')}</button></div></>}
+        {staying.length>0 && <><p>{t('Solum does not touch these, for the reason that is given:')}</p><ul className="space-y-2">{staying.map(added)}</ul></>}</section>}
       <fieldset className="space-y-3" disabled={!!busy}><legend>{t('From Solum. Choose what you want to remove.')}</legend>
         {list.places.filter(can).map((place,index)=><div key={place.id}>
           <label className="flex items-start gap-2"><input type="checkbox" className="mt-1" checked={chosen.includes(place.id)} aria-describedby={`removal-place-${index}`}

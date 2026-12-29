@@ -103,6 +103,7 @@ export { importChats, previewChats, type ChatAction, type ChatPreview, type Plan
 export * from "./transfer/exportNotes.js";
 export * from "./transfer/exportAll.js";
 export * from "./removal/places.js";
+export * from "./removal/added.js";
 
 export * from "./doctorReport.js";
 export * from "./problemReport.js";

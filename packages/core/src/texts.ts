@@ -756,6 +756,8 @@ export const ERROR_TEXTS = [
   "Stale request: an export of everything is running already.",
   "Stale request: this export has ended, and another one may be running.",
   "Stale list: something is in another place since you looked. Look at the list again.",
+  "Stale list: what Solum has added to other programs, or a file of theirs, has changed since you looked. So nothing was taken out now. Look at the list again.",
+  "There is nothing here that Solum can take out.",
   "This is not Solum's to remove, or nothing is there.",
 ] as const;
 

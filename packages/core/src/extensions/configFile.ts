@@ -133,6 +133,9 @@ function writePrivately(path: string, content: Buffer | string, mode = 0o600): v
   }
 }
 
+/** What stands on the disk with this text in it. */
+export const contentOf = ({ bom }: ConfigFile, text: string) => (bom ? BOM : "") + text;
+
 /** Puts `text` in the place of the file, if that is still what the user has seen. */
 export function replaceConfig(file: ConfigFile, text: string): void {
   const folder = dirname(file.real), left = `.${basename(file.real)}.solum-`, temporary = join(folder, left + randomBytes(6).toString("hex"));
@@ -145,7 +148,7 @@ export function replaceConfig(file: ConfigFile, text: string): void {
     // What a stop in the middle of this has left behind. A new one can be of another Solum that writes right now.
     for (const name of readdirSync(folder)) if (name.startsWith(left) && (lstatSync(join(folder, name), { throwIfNoEntry: false })?.mtimeMs ?? Infinity) < Date.now() - LEFT_MS) rmSync(join(folder, name), { force: true });
     assertSame();
-    writePrivately(temporary, (file.bom ? BOM : "") + text, file.mode);
+    writePrivately(temporary, contentOf(file, text), file.mode);
     assertSame();
     renameSync(temporary, file.real);
   } catch (error) {

@@ -101,6 +101,7 @@ This is about file modes on macOS and Linux. Access lists are not checked, and W
 
 - The list of places and the plan only read. No route of solumd removes a workspace, a backup or a folder of the app, and the commands in the plan are text. They move to the trash, only for folders of the app and temporary ones, and a path that a shell could read in another way gets none.
 - A plan is for exactly the list that the user has seen. When something is in another place by then, there is none.
+- One thing is taken away by solumd itself: what it has put into the settings of other programs. The app shows each entry with its program and file first, and the yes is for that list alone. When an entry or a file is not as it was shown, nothing is taken out and the list comes again. It uses the same code as removing one extension, so an entry that somebody else has changed stays, and so does one that solumd cannot check. Agents have no tool for it, and it is in the log.
 - Until the trash is empty, the passwords and the text are still in it.
 
 ## Models
