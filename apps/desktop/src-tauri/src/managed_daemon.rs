@@ -40,6 +40,11 @@ enum Reason {
     ChildExited,
     ChildStateUnknown,
     HealthUnavailable,
+    HealthProofRejected,
+    HealthResponseInvalid,
+    HealthProofTimeout,
+    HealthConnectUnavailable,
+    HealthTimedOut,
     Exited,
     Unsupported,
 }
@@ -450,6 +455,21 @@ fn launch_reason(error: StartupError) -> Reason {
     }
 }
 
+fn health_reason(error: transport::StartupHealthError) -> Reason {
+    use transport::{StartupHealthError as E, StartupHealthStop as S, TransportError as T};
+    match error {
+        E::Halted(S::Cancelled) => Reason::Exited,
+        E::Halted(S::ChildExited) => Reason::ChildExited,
+        E::Halted(S::ChildUnknown) => Reason::ChildStateUnknown,
+        E::Transport(T::ProofFailed) => Reason::HealthProofRejected,
+        E::Transport(T::InvalidResponse | T::TooLarge) => Reason::HealthResponseInvalid,
+        E::Transport(T::ProofTimedOut) => Reason::HealthProofTimeout,
+        E::Transport(T::ConnectTransient) => Reason::HealthConnectUnavailable,
+        E::Transport(T::TimedOut) => Reason::HealthTimedOut,
+        _ => Reason::HealthUnavailable,
+    }
+}
+
 pub fn start_for_app(app: &tauri::App) {
     if !tauri::is_dev() {
         start_for_handle(app.handle());
@@ -474,20 +494,34 @@ fn start_for_handle(app: &tauri::AppHandle) {
             (_, None) => Err(Reason::WorkspaceUnavailable),
         };
         let reason = match result {
-            Ok((child, port, token)) => {
+            Ok((mut child, port, token)) => {
                 let connection = Connection {
                     port,
                     token: Arc::new(token),
                 };
-                if !host.cancelled.load(Ordering::Acquire)
-                    && tauri::async_runtime::block_on(transport::startup_health(connection.clone()))
-                        .is_ok()
-                    && !host.cancelled.load(Ordering::Acquire)
-                    && host.admit(child, connection)
-                {
-                    None
-                } else {
-                    Some(Reason::HealthUnavailable)
+                let health = tauri::async_runtime::block_on(transport::startup_health_retry(
+                    connection.clone(),
+                    || {
+                        if host.cancelled.load(Ordering::Acquire) {
+                            return Err(transport::StartupHealthStop::Cancelled);
+                        }
+                        match child.try_wait() {
+                            Ok(None) => Ok(()),
+                            Ok(Some(_)) => Err(transport::StartupHealthStop::ChildExited),
+                            Err(_) => Err(transport::StartupHealthStop::ChildUnknown),
+                        }
+                    },
+                ));
+                match health {
+                    Ok(()) => {
+                        if !host.cancelled.load(Ordering::Acquire) && host.admit(child, connection)
+                        {
+                            None
+                        } else {
+                            Some(Reason::HealthUnavailable)
+                        }
+                    }
+                    Err(error) => Some(health_reason(error)),
                 }
             }
             Err(reason) => Some(reason),

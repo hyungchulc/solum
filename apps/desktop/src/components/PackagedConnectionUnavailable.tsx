@@ -11,6 +11,11 @@ const detail:Record<ManagedReason,MessageKey>={
   'child-exited':'The local service exited during startup.',
   'child-state-unknown':'The service state is unknown. Close and reopen Solum to recover safely.',
   'health-unavailable':'The local service did not pass its authenticated readiness check.',
+  'health-proof-rejected':'The local service returned an invalid identity proof.',
+  'health-response-invalid':'The verified service returned an invalid readiness response.',
+  'health-proof-timeout':'The local service identity check did not answer in time.',
+  'health-connect-unavailable':'The local service did not accept the readiness connection.',
+  'health-timed-out':'The local service readiness check did not finish in time.',
   'exited':'The local service exited.',
   'unsupported':'This window cannot start the packaged service.',
 }

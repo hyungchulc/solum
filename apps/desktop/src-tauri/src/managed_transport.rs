@@ -14,7 +14,11 @@ use hyper_util::rt::TokioIo;
 use sha2::Sha256;
 use solum_managed_launch::{LaunchChallenge, ManagedHttpToken};
 use std::{net::SocketAddr, sync::Arc, time::Duration};
-use tokio::{net::TcpStream, task::JoinHandle, time::timeout};
+use tokio::{
+    net::TcpStream,
+    task::JoinHandle,
+    time::{sleep, timeout, Instant},
+};
 use url::Url;
 
 pub const BODY_LIMIT: usize = 100 * 1024 * 1024;
@@ -38,6 +42,8 @@ pub struct Connection {
 pub enum TransportError {
     InvalidRequest,
     Unavailable,
+    ConnectTransient,
+    ProofTimedOut,
     ProofFailed,
     TimedOut,
     TooLarge,
@@ -47,7 +53,10 @@ impl TransportError {
     pub fn message(&self) -> &'static str {
         match self {
             Self::InvalidRequest => "Invalid native daemon request.",
-            Self::Unavailable => "The verified local daemon is unavailable.",
+            Self::Unavailable | Self::ConnectTransient => {
+                "The verified local daemon is unavailable."
+            }
+            Self::ProofTimedOut => "The local daemon identity proof timed out.",
             Self::ProofFailed => "The local daemon could not prove its identity.",
             Self::TimedOut => "The local daemon request timed out. Whether it finished is unknown.",
             Self::TooLarge => "The local daemon request or response is too large.",
@@ -192,12 +201,21 @@ async fn exchange(
     connection: Connection,
     mut request: Request<Full<Bytes>>,
     limit: usize,
+    health: bool,
 ) -> Result<Reply, TransportError> {
     let addr = SocketAddr::from(([127, 0, 0, 1], connection.port));
     let stream = timeout(CONNECT_TIMEOUT, TcpStream::connect(addr))
         .await
         .map_err(|_| TransportError::TimedOut)?
-        .map_err(|_| TransportError::Unavailable)?;
+        .map_err(|error| match error.kind() {
+            std::io::ErrorKind::ConnectionRefused
+            | std::io::ErrorKind::ConnectionReset
+            | std::io::ErrorKind::ConnectionAborted
+            | std::io::ErrorKind::Interrupted
+            | std::io::ErrorKind::TimedOut
+            | std::io::ErrorKind::WouldBlock => TransportError::ConnectTransient,
+            _ => TransportError::Unavailable,
+        })?;
     let (mut sender, conn) = timeout(PROOF_TIMEOUT, http1::handshake(TokioIo::new(stream)))
         .await
         .map_err(|_| TransportError::TimedOut)?
@@ -218,14 +236,14 @@ async fn exchange(
         .map_err(|_| TransportError::InvalidRequest)?;
     let proof = timeout(PROOF_TIMEOUT, sender.send_request(challenge))
         .await
-        .map_err(|_| TransportError::ProofFailed)?
+        .map_err(|_| TransportError::ProofTimedOut)?
         .map_err(|_| TransportError::ProofFailed)?;
     if !proof_valid(&proof, &connection.token, nonce) {
         return Err(TransportError::ProofFailed);
     }
     timeout(PROOF_TIMEOUT, bounded_body(proof.into_body(), 0))
         .await
-        .map_err(|_| TransportError::ProofFailed)?
+        .map_err(|_| TransportError::ProofTimedOut)?
         .map_err(|_| TransportError::ProofFailed)?;
     // The sender belongs to the exact same HTTP1 connection. There is no pool,
     // reconnect, redirect or proxy. Only now insert credential and send data.
@@ -256,6 +274,18 @@ async fn exchange(
     };
     let status = response.status().as_u16();
     let content_type = get("content-type");
+    // If a health status/identity reply is explicitly wrong, stop NOW.
+    // Do not let a stalled error body turn an authentication/format failure
+    // into a timeout eligible for another read-only readiness attempt.
+    if health
+        && (status != 200
+            || response.headers().get_all(CONTENT_TYPE).iter().count() != 1
+            || !content_type
+                .as_deref()
+                .is_some_and(|kind| kind.split(';').next() == Some("application/json")))
+    {
+        return Err(TransportError::InvalidResponse);
+    }
     let content_range = get("content-range");
     let accept_ranges = get("accept-ranges");
     let body = bounded_body(response.into_body(), limit).await?;
@@ -268,20 +298,23 @@ async fn exchange(
     })
 }
 
-pub const STARTUP_HEALTH_TIMEOUT: Duration = Duration::from_secs(5);
+const HEALTH_ATTEMPT_TIMEOUT: Duration = Duration::from_secs(5);
+/// Overall startup readiness budget, including all attempts and backoff.
+pub const STARTUP_HEALTH_TIMEOUT: Duration = Duration::from_secs(12);
+const HEALTH_ATTEMPTS: usize = 3;
 /// No app data, workspace selector or mutations are submitted for readiness.
-pub async fn startup_health(connection: Connection) -> Result<(), TransportError> {
+async fn startup_health_once(
+    connection: Connection,
+    limit: Duration,
+) -> Result<(), TransportError> {
     let request = Request::builder()
         .method("GET")
         .uri("/health")
         .body(Full::new(Bytes::new()))
         .map_err(|_| TransportError::InvalidRequest)?;
-    let reply = timeout(
-        STARTUP_HEALTH_TIMEOUT,
-        exchange(connection, request, 16 * 1024),
-    )
-    .await
-    .map_err(|_| TransportError::TimedOut)??;
+    let reply = timeout(limit, exchange(connection, request, 16 * 1024, true))
+        .await
+        .map_err(|_| TransportError::TimedOut)??;
     if reply.status != 200
         || !reply
             .content_type
@@ -295,6 +328,108 @@ pub async fn startup_health(connection: Connection) -> Result<(), TransportError
         return Err(TransportError::InvalidResponse);
     }
     Ok(())
+}
+
+#[cfg(test)]
+async fn startup_health(connection: Connection) -> Result<(), TransportError> {
+    startup_health_once(connection, HEALTH_ATTEMPT_TIMEOUT).await
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum StartupHealthStop {
+    Cancelled,
+    ChildExited,
+    ChildUnknown,
+}
+#[derive(Debug, PartialEq, Eq)]
+pub enum StartupHealthError {
+    Halted(StartupHealthStop),
+    Transport(TransportError),
+}
+#[derive(Clone, Copy)]
+struct HealthBudget {
+    total: Duration,
+    attempt: Duration,
+    attempts: usize,
+    backoff: Duration,
+}
+fn health_transient(error: &TransportError) -> bool {
+    matches!(
+        error,
+        TransportError::ConnectTransient | TransportError::TimedOut | TransportError::ProofTimedOut
+    )
+}
+/// This is the only retrying native exchange. GET /health is read-only,
+/// credential-free until a fresh same-stream HMAC proof, and contains no
+/// workspace selector/body. Explicit invalid proof/response or auth failure
+/// is terminal; normal API/media/tray requests never use this loop.
+pub async fn startup_health_retry(
+    connection: Connection,
+    check: impl FnMut() -> Result<(), StartupHealthStop>,
+) -> Result<(), StartupHealthError> {
+    health_retry(
+        connection,
+        check,
+        HealthBudget {
+            total: STARTUP_HEALTH_TIMEOUT,
+            attempt: HEALTH_ATTEMPT_TIMEOUT,
+            attempts: HEALTH_ATTEMPTS,
+            backoff: Duration::from_millis(150),
+        },
+    )
+    .await
+}
+async fn health_retry(
+    connection: Connection,
+    mut check: impl FnMut() -> Result<(), StartupHealthStop>,
+    budget: HealthBudget,
+) -> Result<(), StartupHealthError> {
+    let deadline = Instant::now() + budget.total;
+    let mut last = TransportError::TimedOut;
+    for attempt in 0..budget.attempts {
+        check().map_err(StartupHealthError::Halted)?;
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            break;
+        }
+        let mut pending = Box::pin(startup_health_once(
+            connection.clone(),
+            budget.attempt.min(remaining),
+        ));
+        let outcome = loop {
+            // Poll the exact same attempt, never initiate another connection
+            // just to check cancellation or liveness.
+            match timeout(Duration::from_millis(50), pending.as_mut()).await {
+                Ok(outcome) => break outcome,
+                Err(_) => check().map_err(StartupHealthError::Halted)?,
+            }
+        };
+        check().map_err(StartupHealthError::Halted)?;
+        match outcome {
+            Ok(()) => return Ok(()),
+            Err(error) if !health_transient(&error) => {
+                return Err(StartupHealthError::Transport(error))
+            }
+            Err(error) => last = error,
+        }
+        if attempt + 1 >= budget.attempts {
+            break;
+        }
+        let backoff = budget
+            .backoff
+            .saturating_mul(u32::try_from(attempt + 1).unwrap_or(u32::MAX));
+        let wake = (Instant::now() + backoff).min(deadline);
+        while Instant::now() < wake {
+            check().map_err(StartupHealthError::Halted)?;
+            sleep(
+                wake.saturating_duration_since(Instant::now())
+                    .min(Duration::from_millis(50)),
+            )
+            .await;
+        }
+    }
+    check().map_err(StartupHealthError::Halted)?;
+    Err(StartupHealthError::Transport(last))
 }
 
 pub enum TrayRequest {
@@ -331,7 +466,7 @@ pub async fn tray_request(
     .map_err(|_| TransportError::InvalidRequest)?;
     timeout(
         Duration::from_secs(4),
-        exchange(connection, request, 32 * 1024),
+        exchange(connection, request, 32 * 1024, false),
     )
     .await
     .map_err(|_| TransportError::TimedOut)?
@@ -368,7 +503,7 @@ pub async fn request(connection: Connection, input: ApiRequest) -> Result<Reply,
         .map_err(|_| TransportError::InvalidRequest)?;
     timeout(
         REQUEST_TIMEOUT,
-        exchange(connection, request, RESPONSE_LIMIT),
+        exchange(connection, request, RESPONSE_LIMIT, false),
     )
     .await
     .map_err(|_| TransportError::TimedOut)?
@@ -419,7 +554,7 @@ pub async fn media(
         .map_err(|_| TransportError::InvalidRequest)?;
     timeout(
         Duration::from_secs(30),
-        exchange(connection, request, MEDIA_LIMIT),
+        exchange(connection, request, MEDIA_LIMIT, false),
     )
     .await
     .map_err(|_| TransportError::TimedOut)?
@@ -594,6 +729,201 @@ mod tests {
             );
             worker.join().unwrap();
         }
+    }
+    fn fixture_budget() -> HealthBudget {
+        HealthBudget {
+            total: Duration::from_millis(1000),
+            attempt: Duration::from_millis(200),
+            attempts: 3,
+            backoff: Duration::from_millis(20),
+        }
+    }
+    fn fixture_accept(listener: &TcpListener) -> std::net::TcpStream {
+        listener.set_nonblocking(true).unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(2);
+        loop {
+            match listener.accept() {
+                Ok((stream, _)) => {
+                    stream.set_nonblocking(false).unwrap();
+                    stream
+                        .set_read_timeout(Some(Duration::from_secs(2)))
+                        .unwrap();
+                    return stream;
+                }
+                Err(error)
+                    if error.kind() == std::io::ErrorKind::WouldBlock
+                        && std::time::Instant::now() < deadline =>
+                {
+                    thread::sleep(Duration::from_millis(5))
+                }
+                Err(error) => panic!("fixture accept failed: {error:?}"),
+            }
+        }
+    }
+    fn fixture_proof(stream: &mut std::net::TcpStream, head: &str, token: &ManagedHttpToken) {
+        let mut mac = Hmac::<Sha256>::new_from_slice(token.as_str().as_bytes()).unwrap();
+        mac.update(PROOF_DOMAIN);
+        mac.update(header(head, NONCE).unwrap().as_bytes());
+        let proof = mac
+            .finalize()
+            .into_bytes()
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect::<String>();
+        write!(
+            stream,
+            "HTTP/1.1 204 No Content\r\nX-Solum-Managed-Proof: {proof}\r\n\r\n"
+        )
+        .unwrap();
+    }
+    #[test]
+    fn startup_health_retry_only_reopens_after_transient_timeout_with_new_proof() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let connection = mock_connection(&listener);
+        let token = connection.token.clone();
+        let worker = thread::spawn(move || {
+            let first = fixture_accept(&listener);
+            let mut reader = BufReader::new(first.try_clone().unwrap());
+            let (challenge, empty) = read_message(&mut reader);
+            assert!(header(&challenge, TOKEN).is_none() && empty.is_empty());
+            let nonce = header(&challenge, NONCE).unwrap().to_owned();
+            // Synthetic transient stall: no explicit proof has arrived.
+            thread::sleep(Duration::from_millis(260));
+            assert!(matches!(reader.read(&mut [0u8; 1]), Ok(0) | Err(_)));
+            drop(first);
+            let mut next = fixture_accept(&listener);
+            let mut reader = BufReader::new(next.try_clone().unwrap());
+            let (challenge, empty) = read_message(&mut reader);
+            assert!(header(&challenge, TOKEN).is_none() && empty.is_empty());
+            assert_ne!(header(&challenge, NONCE), Some(nonce.as_str()));
+            fixture_proof(&mut next, &challenge, &token);
+            let (request, empty) = read_message(&mut reader);
+            assert!(request.starts_with("GET /health HTTP/1.1") && empty.is_empty());
+            assert_eq!(header(&request, TOKEN), Some(token.as_str()));
+            assert!(header(&request, "x-solum-workspace").is_none());
+            next.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 11\r\nConnection: close\r\n\r\n{\"ok\":true}").unwrap();
+        });
+        assert_eq!(
+            tauri::async_runtime::block_on(health_retry(connection, || Ok(()), fixture_budget())),
+            Ok(())
+        );
+        worker.join().unwrap();
+    }
+    #[test]
+    fn startup_health_retry_tolerates_transient_listener_not_yet_available() {
+        let initial = TcpListener::bind("127.0.0.1:0").unwrap();
+        let connection = mock_connection(&initial);
+        let port = connection.port;
+        let token = connection.token.clone();
+        drop(initial);
+        // A delayed synthetic listener on the allocated loopback address.
+        let worker = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(60));
+            let listener = TcpListener::bind(("127.0.0.1", port)).unwrap();
+            let mut stream = fixture_accept(&listener);
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let (challenge, empty) = read_message(&mut reader);
+            assert!(header(&challenge, TOKEN).is_none() && empty.is_empty());
+            fixture_proof(&mut stream, &challenge, &token);
+            let (request, empty) = read_message(&mut reader);
+            assert!(request.starts_with("GET /health HTTP/1.1") && empty.is_empty());
+            assert_eq!(header(&request, TOKEN), Some(token.as_str()));
+            stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 11\r\nConnection: close\r\n\r\n{\"ok\":true}").unwrap();
+        });
+        assert_eq!(
+            tauri::async_runtime::block_on(health_retry(
+                connection,
+                || Ok(()),
+                HealthBudget {
+                    backoff: Duration::from_millis(100),
+                    ..fixture_budget()
+                }
+            )),
+            Ok(())
+        );
+        worker.join().unwrap();
+    }
+    #[test]
+    fn startup_health_retry_rejects_wrong_proof_and_never_tries_again() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let connection = mock_connection(&listener);
+        let worker = thread::spawn(move || {
+            let mut stream = fixture_accept(&listener);
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let (challenge, empty) = read_message(&mut reader);
+            assert!(header(&challenge, TOKEN).is_none() && empty.is_empty());
+            write!(
+                stream,
+                "HTTP/1.1 204 No Content\r\nX-Solum-Managed-Proof: {}\r\n\r\n",
+                "0".repeat(64)
+            )
+            .unwrap();
+            assert!(matches!(reader.read(&mut [0u8; 1]), Ok(0) | Err(_)));
+            thread::sleep(Duration::from_millis(100));
+            assert!(listener.accept().is_err());
+        });
+        assert_eq!(
+            tauri::async_runtime::block_on(health_retry(connection, || Ok(()), fixture_budget())),
+            Err(StartupHealthError::Transport(TransportError::ProofFailed))
+        );
+        worker.join().unwrap();
+    }
+    #[test]
+    fn startup_health_retry_rejects_explicit_auth_failure_before_stalled_body() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let connection = mock_connection(&listener);
+        let token = connection.token.clone();
+        let worker = thread::spawn(move || {
+            let mut stream = fixture_accept(&listener);
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let (challenge, empty) = read_message(&mut reader);
+            assert!(header(&challenge, TOKEN).is_none() && empty.is_empty());
+            fixture_proof(&mut stream, &challenge, &token);
+            assert!(read_message(&mut reader)
+                .0
+                .starts_with("GET /health HTTP/1.1"));
+            // Header explicitly refuses authentication; no complete body.
+            stream.write_all(b"HTTP/1.1 401 Unauthorized\r\nContent-Type: application/json\r\nContent-Length: 20\r\n\r\n").unwrap();
+            thread::sleep(Duration::from_millis(260));
+            assert!(listener.accept().is_err());
+        });
+        assert_eq!(
+            tauri::async_runtime::block_on(health_retry(connection, || Ok(()), fixture_budget())),
+            Err(StartupHealthError::Transport(
+                TransportError::InvalidResponse
+            ))
+        );
+        worker.join().unwrap();
+    }
+    #[test]
+    fn startup_health_retry_stops_on_owned_child_exit_while_proof_waits() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let connection = mock_connection(&listener);
+        let started = std::time::Instant::now();
+        let worker = thread::spawn(move || {
+            let stream = fixture_accept(&listener);
+            let mut reader = BufReader::new(stream);
+            let (challenge, empty) = read_message(&mut reader);
+            assert!(header(&challenge, TOKEN).is_none() && empty.is_empty());
+            assert!(matches!(reader.read(&mut [0u8; 1]), Ok(0) | Err(_)));
+            thread::sleep(Duration::from_millis(100));
+            assert!(listener.accept().is_err());
+        });
+        assert_eq!(
+            tauri::async_runtime::block_on(health_retry(
+                connection,
+                || {
+                    if started.elapsed() > Duration::from_millis(70) {
+                        Err(StartupHealthStop::ChildExited)
+                    } else {
+                        Ok(())
+                    }
+                },
+                fixture_budget()
+            )),
+            Err(StartupHealthError::Halted(StartupHealthStop::ChildExited))
+        );
+        worker.join().unwrap();
     }
     #[test]
     fn tray_capture_uses_owned_scope_and_explicit_intent_on_proved_stream() {
