@@ -18,6 +18,19 @@ export interface ModelRequest {
   model?: string;
   /** Lets the model search the web and use nothing else. What it searches for can hold any part of the request, so nothing private may be in it. */
   web?: boolean;
+  /** Lets the model use the tools of one server that Solum runs for this request alone, and nothing else. Not together with `web`. */
+  tools?: ToolServer;
+}
+
+export interface ToolServer {
+  name: string;
+  /** On this computer. */
+  url: string;
+  /** Only the program that is started for this request knows it. */
+  token: string;
+  names: string[];
+  /** Where the program can hold itself to that. */
+  maxUsd?: number;
 }
 
 export interface ModelAnswer {
@@ -36,6 +49,8 @@ export class ModelError extends Error {
   unsent?: true;
   /** The service itself said this, so it was reached. */
   answered?: true;
+  /** What it cost all the same, where the provider has said so. */
+  usage?: ModelAnswer["usage"];
   /** What the program said about its limits before it gave up. */
   limits?: LimitReading[];
 
@@ -108,6 +123,12 @@ interface CliProvider {
    * it did something that is not known to be harmless. That comes too late to prevent it, which is up to `args`.
    */
   web: { args(args: string[]): string[]; words(event: Json): (string | typeof OTHER_TOOL)[] };
+  /**
+   * What is different with a tool server. `stray` names whatever an event says that it has, or did, beside the tools of that server.
+   * `args` has to prevent it. When it is seen, the program is ended and nothing that came of it counts. `lists` is the event that
+   * names everything it has, for a program that has one. Without it, nothing counts either.
+   */
+  tools?: { args(args: string[], server: ToolServer): string[]; files?(server: ToolServer): Record<string, string>; env?: Record<string, string>; lists?(event: Json): boolean; stray(event: Json, server: ToolServer): string | undefined };
   /** Throws a ModelError when the output reports a failure. Returns null when it holds no answer. */
   parse(stdout: string): ModelAnswer | null;
   /** What the output says about limits. A form that is not known gives nothing. `began` is when the command was started. */
@@ -116,6 +137,7 @@ interface CliProvider {
 
 const SYSTEM_FILE = "instructions.txt";
 const PROMPT_FILE = "prompt.txt";
+const SERVER_FILE = "tools.json", TOKEN = "SOLUM_TOOLS_TOKEN";
 const OTHER_TOOL = Symbol();
 /** Deny every tool class Antigravity documents. `--settings` lasts for this run only and is not saved. */
 const AGY_NO_TOOLS = JSON.stringify({
@@ -136,6 +158,9 @@ function parseJson(text: string): Json | null {
 }
 
 const eventsOf = (stdout: string) => stdout.split("\n").flatMap((line) => parseJson(line) ?? []);
+
+/** Its tools as Claude names them. */
+const claudeNames = ({ name, names }: ToolServer) => names.map((tool) => `mcp__${name}__${tool}`);
 
 const count = (value: unknown) => (typeof value === "number" && value > 0 ? value : 0);
 /** Whether anything in it was counted, such as tokens, time or money. */
@@ -173,6 +198,25 @@ const CLI_PROVIDERS: Record<string, CliProvider> = {
         ["text", "thinking", "redacted_thinking", "tool_result"].includes(part?.type) ? []
           : part?.type === "tool_use" && part.name === "WebSearch" ? [String(part.input?.query ?? "")] : [OTHER_TOOL])),
     },
+    // Its built-in tools stay off, so it has no shell, no file and no web. It denies whatever nobody has allowed in advance.
+    tools: {
+      args: (args, server) => [
+        ...args.map((arg, index) => (args[index - 1] === "--output-format" ? "stream-json" : arg)),
+        "--verbose", "--mcp-config", SERVER_FILE, "--allowedTools", claudeNames(server).join(","),
+        ...(server.maxUsd === undefined ? [] : ["--max-budget-usd", server.maxUsd.toFixed(2)]),
+      ],
+      files: ({ name, url }) => ({ [SERVER_FILE]: JSON.stringify({ mcpServers: { [name]: { type: "http", url, headers: { Authorization: `Bearer \${${TOKEN}}` } } } }) }),
+      // Each of these could add a tool of its own. Without the search for tools, ours are there from the start.
+      env: { ENABLE_TOOL_SEARCH: "false", ENABLE_CLAUDEAI_MCP_SERVERS: "false", CLAUDE_CODE_DISABLE_ARTIFACT: "1", CLAUDE_CODE_EXPERIMENTAL_CODE_MODE: "0", CLAUDE_CODE_DISABLE_CLAUDE_MDS: "1", CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" },
+      lists: ({ type, subtype, tools }) => type === "system" && subtype === "init" && Array.isArray(tools),
+      stray({ type, subtype, tools, message }, server) {
+        // A name that our server does not have is refused there. The other one lets a model end a conversation, and does nothing else.
+        const isOurs = (name: string) => name.startsWith(`mcp__${server.name}__`) || name === "EndConversation";
+        const used = type === "system" && subtype === "init" ? (Array.isArray(tools) ? tools : [])
+          : type === "assistant" && Array.isArray(message?.content) ? message.content.filter((part: Json) => /tool_use$/.test(part?.type)).map((part: Json) => part.name) : [];
+        return used.map(String).find((name: string) => !isOurs(name));
+      },
+    },
     // The default keeps retrying for minutes, also when the sign-in is wrong.
     env: { CLAUDE_CODE_MAX_RETRIES: "2" },
     once: {
@@ -186,21 +230,18 @@ const CLI_PROVIDERS: Record<string, CliProvider> = {
     },
     parse(stdout) {
       const result = parseJson(stdout) ?? eventsOf(stdout).findLast(({ type }) => type === "result");
-      if (typeof result?.result !== "string") return null;
-      // Failures such as a missing sign-in or a rate limit arrive as the result text.
-      if (result.is_error) throw Object.assign(new ModelError(result.result), typeof result.api_error_status === "number" && { answered: true });
-      const usage = result.usage;
-      return {
-        text: result.result,
-        ...(usage && {
-          usage: {
-            inputTokens: count(usage.input_tokens) + count(usage.cache_creation_input_tokens) + count(usage.cache_read_input_tokens),
-            cachedInputTokens: count(usage.cache_read_input_tokens),
-            outputTokens: count(usage.output_tokens),
-            ...(typeof result.total_cost_usd === "number" && { costUsd: result.total_cost_usd }),
-          },
-        }),
+      const raw = result?.usage;
+      const usage = raw && {
+        inputTokens: count(raw.input_tokens) + count(raw.cache_creation_input_tokens) + count(raw.cache_read_input_tokens),
+        cachedInputTokens: count(raw.cache_read_input_tokens),
+        outputTokens: count(raw.output_tokens),
+        ...(typeof result.total_cost_usd === "number" && { costUsd: result.total_cost_usd }),
       };
+      // Failures such as a missing sign-in or a rate limit arrive as the result text, and one of its own limits as a kind alone.
+      const failure = result?.subtype === "error_max_budget_usd" ? told(ModelError, "It stopped, because what is left of this month's budget is used up.")
+        : result?.is_error ? Object.assign(new ModelError(String(result.result ?? result.subtype)), typeof result.api_error_status === "number" && { answered: true }) : undefined;
+      if (failure) throw usage ? Object.assign(failure, { usage }) : failure;
+      return typeof result?.result === "string" ? { text: result.result, ...(usage && { usage }) } : null;
     },
     limits: (events, _began, now) => claudeLimits(events, now),
   },
@@ -225,6 +266,20 @@ const CLI_PROVIDERS: Record<string, CliProvider> = {
       args: (args) => args.map((arg) => (arg === 'web_search="disabled"' ? 'web_search="live"' : arg)),
       words: ({ type, item }) => (!String(type).startsWith("item.") || ["agent_message", "reasoning", "todo_list", "error"].includes(item?.type) ? []
         : item?.type !== "web_search" ? [OTHER_TOOL] : type === "item.completed" ? [String(item.query ?? "")] : []),
+    },
+    // The same as always: no shell, and a sandbox of the system that lets nothing write or reach the network. Our server is outside of it.
+    tools: {
+      args: (args, { name, url, names }) => args.toSpliced(-1, 0, ...[
+        `mcp_servers.${name}.url=${JSON.stringify(url)}`, `mcp_servers.${name}.bearer_token_env_var="${TOKEN}"`, `mcp_servers.${name}.required=true`,
+        `mcp_servers.${name}.enabled_tools=${JSON.stringify(names)}`, `mcp_servers.${name}.tool_timeout_sec=600`,
+        // Without that, it refuses every tool that changes something, because nobody is there to ask.
+        `mcp_servers.${name}.default_tools_approval_mode="approve"`,
+        "skills.include_instructions=false", "features.goals=false", "features.memories=false",
+      ].flatMap((setting) => ["-c", setting])),
+      stray({ type, item }, { name }) {
+        if (!String(type).startsWith("item.") || ["agent_message", "reasoning", "todo_list", "error"].includes(item?.type)) return undefined;
+        return item?.type === "mcp_tool_call" && item.server === name ? undefined : [item?.type, item?.server, item?.tool].filter(Boolean).join(" ");
+      },
     },
     parse(stdout) {
       const events = eventsOf(stdout);
@@ -405,7 +460,12 @@ function grokHasWhoami(help: string): boolean {
   return !!commands?.split(/\r?\n\s*Options:/)[0]?.split(/\r?\n/).some((line) => /^  whoami(?:\s|$)/.test(line));
 }
 
+/** A program goes to this computer directly, also when it goes elsewhere through a proxy. */
+const LOOPBACK = "127.0.0.1";
+const direct = (env: NodeJS.ProcessEnv) => Object.fromEntries(["NO_PROXY", "no_proxy"].map((name) => [name, [env[name] ?? env.NO_PROXY ?? env.no_proxy, LOOPBACK].filter(Boolean).join(",")]));
+
 async function runCli(id: string, provider: CliProvider, request: ModelRequest, signal: AbortSignal, check: () => void, once: CliProvider["once"]): Promise<ModelAnswer> {
+  const { tools } = request;
   const path = await findExecutable(id);
   if (!path) throw told(ModelError, "The {command} command was not found on PATH.", { command: id });
   if (id === "grok") {
@@ -419,17 +479,40 @@ async function runCli(id: string, provider: CliProvider, request: ModelRequest, 
   try {
     if (provider.systemFile) await writeFile(join(cwd, SYSTEM_FILE), request.system);
     if (provider.promptFile) await writeFile(join(cwd, PROMPT_FILE), `${request.system}\n\n${request.prompt}`);
+    for (const [name, text] of Object.entries(tools ? provider.tools?.files?.(tools) ?? {} : {})) await writeFile(join(cwd, name), text, { mode: 0o600 });
     check();
     began = new Date();
     const { code, stderr } = await new Promise<{ code: number | null; stderr: string }>((resolve, reject) => {
       // After the first argument, because the last argument of Codex stands for its input. Each provider starts with one that takes no value.
-      const base = request.web ? provider.web.args(provider.args) : provider.args;
+      const base = tools ? provider.tools!.args(provider.args, tools) : request.web ? provider.web.args(provider.args) : provider.args;
       const args = base.toSpliced(1, 0, ...(request.effort ? provider.effort(request.effort) : []), ...(request.model && provider.model ? provider.model(request.model) : []));
       const child = spawn(path, args, {
-        cwd, signal, stdio: "pipe", windowsHide: true, env: { ...provider.env, ...process.env, ...once?.env, ...provider.lockEnv },
+        cwd, ...(tools ? { detached: process.platform !== "win32" } : { signal }), stdio: "pipe", windowsHide: true,
+        env: { ...provider.env, ...process.env, ...once?.env, ...provider.lockEnv, ...(tools && { ...provider.tools?.env, ...direct(process.env), [TOKEN]: tools.token }) },
       });
+      // A program with tools starts others of its own, which go on when the program alone is ended.
+      const endAll = () => {
+        try { if (process.platform === "win32") child.kill("SIGKILL"); else process.kill(-child.pid!, "SIGKILL"); } catch { /* Nobody is left. */ }
+      };
+      const cut = () => { endAll(); reject(signal.reason); };
+      if (tools && child.pid !== undefined) {
+        signal.addEventListener("abort", cut, { once: true });
+        child.on("close", () => signal.removeEventListener("abort", cut));
+        child.on("exit", endAll);
+        if (signal.aborted) cut();
+      }
+      let seen = 0;
       let stderr = "";
-      child.stdout.setEncoding("utf8").on("data", (chunk: string) => { stdout += chunk; });
+      child.stdout.setEncoding("utf8").on("data", (chunk: string) => {
+        stdout += chunk;
+        if (!tools) return;
+        // A tool of its own ends the run at once, and nothing that came before it counts.
+        const end = stdout.lastIndexOf("\n") + 1, stray = eventsOf(stdout.slice(seen, end)).map((event) => provider.tools!.stray(event, tools)).find(Boolean);
+        seen = end;
+        if (!stray) return;
+        endAll();
+        reject(told(ModelError, "It has another tool than those of Solum ({tool}), so it was stopped and nothing of its work was kept.", { tool: stray.slice(0, 80) }));
+      });
       child.stderr.setEncoding("utf8").on("data", (chunk: string) => { stderr = (stderr + chunk).slice(-2000); });
       child.on("error", (error) => reject(child.pid === undefined ? Object.assign(error, { unsent: true }) : error));
       child.on("close", (code) => resolve({ code, stderr }));
@@ -448,6 +531,8 @@ async function runCli(id: string, provider: CliProvider, request: ModelRequest, 
       if (!hit || LIMIT_REPORT.test((error as Error).message)) throw once?.refused(stdout) ? Object.assign(error as Error, { unsent: true }) : error;
     }
     if (code === 0 && answer?.text.trim()) {
+      const lists = tools && provider.tools?.lists;
+      if (lists && !events.some(lists)) throw told(ModelError, "It did not say which tools it has, so nothing of its work was kept. An older version may not be able to.");
       const left = afterAnswer(limits, request.model), said = left.length ? { limits: left } : {};
       if (!request.web) return { ...answer, ...said };
       const used = events.flatMap(provider.web.words);
@@ -553,6 +638,9 @@ export const takesModel = (modelId: string) => Object.hasOwn(CLI_PROVIDERS, mode
 /** Whether a model can search the web here. The same list is in the app, where it says who can be chosen. */
 export const canSearchWeb = (modelId: string) => modelId === "claude" || modelId === "codex";
 
+/** Whether a model can work with a tool server of Solum: its program can be kept to that server and nothing else. */
+export const canUseTools = (modelId: string) => CLI_PROVIDERS[modelId]?.tools !== undefined;
+
 /** Asks one model once. It never falls back to another, because each one sends the user's text somewhere else. */
 export async function askModel(
   modelId: string,
@@ -562,6 +650,7 @@ export async function askModel(
   const cli = Object.hasOwn(CLI_PROVIDERS, modelId) ? CLI_PROVIDERS[modelId]! : undefined;
   if (!cli && !modelId.startsWith(OLLAMA_PREFIX)) throw told(ModelError, "Solum cannot run the model \"{model}\".", { model: modelId });
   if (request.web && !canSearchWeb(modelId)) throw cannotSearch();
+  if (request.tools && !cli?.tools) throw new TypeError("This model cannot use tools here.");
   const name = cli?.name ?? "Ollama";
   const timeout = AbortSignal.timeout(timeoutMs);
   const combined = signal ? AbortSignal.any([signal, timeout]) : timeout;
@@ -589,9 +678,11 @@ export async function askModel(
     if (signal?.aborted) return told(ModelError, "{name} was stopped.", { name }, "stopped");
     if (error instanceof ModelError) {
       const isLimit = error.kind === "limit" || LIMIT_REPORT.test(error.message), hit = isLimit ? hitLimit(error.limits) : undefined;
-      if (!isLimit && !error.answered && saysNotReached(error.message)) return notReached(name, reasonOf(error));
       // With a time that is known, in the words of Solum. Those of the program can hold offers to buy more.
-      return told(ModelError, "{name}: {reason}", { name, reason: hit?.resetsAt ? limitText(hit) : reasonOf(error) }, isLimit ? "limit" : "failed");
+      const failure = !isLimit && !error.answered && saysNotReached(error.message) ? notReached(name, reasonOf(error))
+        : told(ModelError, "{name}: {reason}", { name, reason: hit?.resetsAt ? limitText(hit) : reasonOf(error) }, isLimit ? "limit" : "failed");
+      // What it cost all the same, where the provider has said so.
+      return error.usage ? Object.assign(failure, { usage: error.usage }) : failure;
     }
     const code = (error as { cause?: { code?: string } }).cause?.code ?? "";
     if (!cli && NO_CONNECTION.has(code) && ollamaElsewhere()) return notReached(name, `${ollamaUrl("/").hostname}: ${code}`);
