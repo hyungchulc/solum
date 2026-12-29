@@ -1531,6 +1531,13 @@ async function toggleReprise({ ctx, body }: RouteCall) {
   return { status: ctx.repriseCapture.status() };
 }
 
+/** The same moment as the clock here shows it, because a page counts for the day that stands in it. */
+function localTime(at: string): string {
+  const minutes = -new Date(at).getTimezoneOffset(), two = (value: number) => String(Math.floor(value)).padStart(2, "0");
+  if (!minutes) return at;
+  return new Date(Date.parse(at) + minutes * 60_000).toISOString().replace("Z", `${minutes < 0 ? "-" : "+"}${two(Math.abs(minutes) / 60)}:${two(Math.abs(minutes) % 60)}`);
+}
+
 /** `language` is the one of the window, because the setting can leave it to the system. */
 function repriseMigration(ctx: SolumContext, language?: Language): Migrate {
   const { advanced: { dataRetentionDays: keepDays }, memory: { autoIndexCaptures } } = getSettings(ctx.db);
@@ -1551,12 +1558,12 @@ function repriseMigration(ctx: SolumContext, language?: Language): Migrate {
       onMemoryIndex: !autoIndexCaptures ? undefined : async ({ title, content, appName, capturedAt, nativeMoment }) => {
         // Nor after the user has changed to another memory.
         if (!getSettings(ctx.db).memory.autoIndexCaptures || ctx.memoryHub.active !== adapter) return false;
-        const heading = title.replace(/\s+/g, " ");
+        const heading = title.replace(/\s+/g, " "), at = localTime(capturedAt);
         const entry = {
-          path: `05-daily/reprise/${nativeMoment?.recordId ?? capturedAt.replace(/[:.]/g, "-")}.md`,
+          path: `05-daily/reprise/${nativeMoment?.recordId ?? at.replace(/[:.]/g, "-")}.md`,
           layer: "daily" as const,
           title: heading,
-          content: `# ${heading}\n\nReprise capture (ocr)${appName ? ` from ${appName}` : ""}, ${capturedAt}\n\n${content}\n`,
+          content: `# ${heading}\n\nReprise capture (ocr)${appName ? ` from ${appName}` : ""}, ${at}\n\n${content}\n`,
           updatedAt: capturedAt,
         };
         if (nativeMoment) {

@@ -977,6 +977,26 @@ describe("security and Reprise", () => {
     expect((await readdir(workspaceDir)).filter((name) => name.includes("reprise-sample"))).toEqual([]);
   });
 
+  it("counts what Reprise saw in the morning for that day here, and not for the one before in UTC", async () => {
+    vi.stubEnv("TZ", "Asia/Seoul");
+    const source = new DatabaseSync(path.join(workspaceDir, "synthetic-reprise.db"));
+    try {
+      source.exec("CREATE TABLE moments (id TEXT PRIMARY KEY, timestamp REAL, app_name TEXT, window_title TEXT, text TEXT, kind TEXT)");
+      source.prepare("INSERT INTO moments VALUES ('m1', ?, 'Editor', 'Plan', 'Heron', 'screen')").run(Date.parse("2030-01-02T08:30:00+09:00") / 1000);
+      expect((await importLibrary({ sourcePath: path.join(workspaceDir, "synthetic-reprise.db") })).report).toMatchObject({ indexedInMemory: 1, errors: [] });
+      await ok("POST", "/api/reprise/migrate", { sampleJsonl: JSON.stringify({ app_name: "Editor", window_title: "Plan B", ocr_text: "Osprey", captured_at: "2030-01-01T23:30:00Z" }) });
+      const entries = await ctx.memoryHub.timeline({ since: "2030-01-01" });
+      expect(new Set(entries.map(({ title }) => title))).toEqual(new Set(["Plan", "Plan B"]));
+      expect(new Set(entries.map(({ date }) => date))).toEqual(new Set(["2030-01-02"]));
+      expect(entries.map(({ excerpt }) => excerpt).join()).toContain("2030-01-02T08:30:00.000+09:00");
+      // The record itself keeps the moment as it was.
+      expect(ctx.db.listRecords({ type: "capture" }).map(({ startAt }) => startAt)).toEqual(["2030-01-01T23:30:00.000Z", "2030-01-01T23:30:00.000Z"]);
+    } finally {
+      vi.unstubAllEnvs();
+      source.close();
+    }
+  });
+
   it.each(["memory-forest", "llm-wiki"] as const)("refreshes native Reprise text without duplicate search pages (%s)", async (kind) => {
     await ok("POST", "/api/memory/switch", { kind });
     const sourcePath = path.join(workspaceDir, "synthetic-reprise.db");
