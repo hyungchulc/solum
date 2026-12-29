@@ -173,7 +173,7 @@ const CLI_PROVIDERS: Record<string, CliProvider> = {
 /** Commands Solum can find but not run yet. */
 const UNSUPPORTED = { grok: "Grok", agy: "Gemini", "cursor-agent": "Cursor" };
 
-async function findExecutable(command: string): Promise<string | undefined> {
+export async function findExecutable(command: string): Promise<string | undefined> {
   const extensions = process.platform === "win32"
     ? (process.env.PATHEXT ?? ".EXE;.CMD;.BAT").split(";") : [""];
   for (const dir of (process.env.PATH ?? "").split(delimiter).filter(Boolean)) {

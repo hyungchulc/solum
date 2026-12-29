@@ -445,8 +445,9 @@
   .metric-grid { grid-template-columns: 1fr; }
   .upload-bar { flex-wrap: wrap; }
 }
+/* The system setting applies unless the user picked Off; On applies it even when the system does not ask for less. */
 @media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after { transition: none !important; animation: none !important; scroll-behavior: auto !important; }
+  :root:not([data-reduced-motion="off"]), :root:not([data-reduced-motion="off"]) *, :root:not([data-reduced-motion="off"]) *::before, :root:not([data-reduced-motion="off"]) *::after { transition: none !important; animation: none !important; scroll-behavior: auto !important; }
 }
 
 :root, [data-density="comfortable"] { --density-row: 42px; --density-pad: 12px; --density-gap: 24px; }
@@ -454,7 +455,7 @@
 [data-density="spacious"] { --density-row: 50px; --density-pad: 16px; --density-gap: 32px; }
 .source-row { min-block-size: calc(var(--density-row) - 8px); }
 .content-canvas { padding: var(--density-gap); }
-[data-reduced-motion="true"] *, [data-reduced-motion="true"] *::before, [data-reduced-motion="true"] *::after {
+[data-reduced-motion="on"] *, [data-reduced-motion="on"] *::before, [data-reduced-motion="on"] *::after {
   animation-duration: 0.01ms !important; animation-iteration-count: 1 !important;
   transition-duration: 0.01ms !important; scroll-behavior: auto !important;
 }
@@ -706,7 +707,7 @@ dialog.command-palette[open] { animation: command-palette-in var(--motion-durati
 .command-palette-status { margin-inline-start: auto; }
 .command-palette-status svg { width: 12px; height: 12px; }
 @media (max-width: 720px) { .command-palette-trigger span, .command-palette-trigger kbd { display: none; } .command-palette-trigger { padding: 0 7px; } }
-@media (prefers-reduced-motion: reduce) { dialog.command-palette[open] { animation: none; } }
+@media (prefers-reduced-motion: reduce) { :root:not([data-reduced-motion="off"]) dialog.command-palette[open] { animation: none; } }
 
 /* Quick capture: a small sheet for one thought. */
 dialog.quick-capture { width: 560px; margin: 12vh auto auto; padding: 0; }
