@@ -582,6 +582,7 @@ export const ERROR_TEXTS = [
   "Solum itself needs the secret {name}. Write it, or leave Solum out.",
   "Solum wrote it into {old} before. That file is not the one that {cli} uses now, so it stays as it is.",
   "It is not there any more.",
+  "The path leads to another folder than the one that Solum wrote into, which stays as it is.",
   "Somebody else has changed it there, so it stays.",
   "It is there already.",
   "It is there already, and not from Solum.",

@@ -2198,6 +2198,7 @@ export const ko = {
   "Solum itself needs the secret {name}. Write it, or leave Solum out.": "Solum에서 쓰려면 비밀 값 {name}이(가) 필요합니다. 입력하거나 Solum을 빼세요.",
   "Solum wrote it into {old} before. That file is not the one that {cli} uses now, so it stays as it is.": "전에는 {old}에 썼습니다. 지금 {cli}이(가) 쓰는 파일이 아니어서 그대로 둡니다.",
   "It is not there any more.": "이제 거기에 없습니다.",
+  "The path leads to another folder than the one that Solum wrote into, which stays as it is.": "이 경로는 Solum이 썼던 폴더가 아닌 다른 폴더로 이어집니다. 전에 쓴 폴더는 그대로 둡니다.",
   "Somebody else has changed it there, so it stays.": "다른 곳에서 바꾼 항목이라 그대로 둡니다.",
   "It is there already.": "이미 있습니다.",
   "It is there already, and not from Solum.": "이미 있습니다. Solum이 넣은 것은 아닙니다.",
