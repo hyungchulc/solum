@@ -205,10 +205,39 @@ describe('HIG design contracts', () => {
     const block = css.match(new RegExp(appearance === 'light' ? '\\[data-contrast="more"\\] \\{([^}]+)\\}' : '\\[data-theme="dark"\\]\\[data-contrast="more"\\] \\{([^}]+)\\}'))![1]
     for (const [key, value] of Object.entries(highContrastTokens[appearance])) expect(block, key).toContain('--' + key + ': ' + value + ';')
     expect(css).toContain('[data-contrast="more"] {\n  --label-secondary')
-    expect(css).toContain('--focus-ring: var(--accent);')
+    expect(css).toContain('--focus-ring: var(--label-primary); --focus-width: 3px;')
     expect(css).toContain('@media (prefers-contrast: more)')
     expect(css).toContain('@media (prefers-reduced-transparency: reduce)')
   })
+
+  it('uses one neutral focus edge, retaining visible keyboard focus for labelled and hidden-file controls', () => {
+    expect(css).not.toContain('label:has(input:focus-visible)');
+    expect(css).toContain('label:has(input.sr-only[type="file"]:focus-visible)');
+    expect(css).toContain('label input.sr-only[type="file"]:focus-visible { outline: none; }');
+    expect(css).toContain(':focus-visible { outline: var(--focus-width) solid var(--focus-ring); outline-offset: 2px; }');
+    expect(css).toContain('.field:focus { border-color: var(--focus-ring); outline: var(--focus-width) solid var(--focus-ring); outline-offset: -1px; }');
+    expect(css).not.toContain('.composer:focus-within');
+    for (const selector of ['.composer:has(textarea:focus)', '.command-palette-input:has(input:focus)', '.quick-capture-text:focus']) {
+      expect(css).toContain(selector + ' {');
+    }
+    expect(css).toContain('input[type="radio"], input[type="checkbox"] { accent-color: var(--accent); }');
+    expect(css).toContain('::selection { background: var(--accent-soft); }');
+  });
+
+  it('keeps selected navigation neutral across Home, Settings, Help, Memory, Meetings and menus', () => {
+    for (const selector of ['.source-row[aria-current]', '.settings-sidebar [role="tab"][aria-selected="true"]', '.help-nav button[aria-current="page"]', '.memory-page-item[aria-current]', '.meeting-row[aria-current]', '.chat-list li[data-current]']) {
+      expect(css).toContain(selector + ' { background: var(--fill-active); color: var(--label-primary);');
+    }
+    expect(css).toContain('#notes-menu [role="option"][aria-selected="true"] { background: var(--fill-active); color: var(--label-primary); }');
+    expect(css).toContain('.chat-open):focus-visible { outline-offset: -2px; }');
+    expect(source('./components/OneDbView.tsx')).not.toContain('hover:ring-1 ring-accent');
+    expect(source('./components/RecordForm.tsx')).toContain('className="field" name="tags"');
+    expect(css).toContain('.mac-switch[aria-checked="true"] { background: var(--accent); }');
+    expect(css).toContain('.accent-swatch[aria-pressed="true"] { outline: 1px solid var(--label-secondary); outline-offset: 2px; }');
+    expect(css).toContain('.accent-swatch:focus-visible { outline: var(--focus-width) solid var(--focus-ring); outline-offset: 2px; }');
+    expect(css).toContain('.memory-choice:has(input:checked) { background: var(--fill-active); color: var(--label-primary); }');
+    expect(css).toContain('.memory-system-card[data-active-memory] { border-color: var(--label-secondary); }');
+  });
 
   it('meets WCAG AA for text in both themes, and more contrast makes the muted text readable', () => {
     const rgb = (value: string, base: readonly number[]): number[] => {
@@ -226,6 +255,11 @@ describe('HIG design contracts', () => {
     for (const theme of ['light', 'dark'] as const) {
       const canvas = rgb(appearanceTokens[theme]['bg-canvas'], [0, 0, 0])
       const tokens = appearanceTokens[theme]
+      const focus = theme === 'light' ? '#64615D' : '#A7A7AB'
+      expect(css).toContain('--focus-ring: ' + focus + '; --focus-width: 2px;')
+      expect(contrast(rgb(focus, canvas), canvas)).toBeGreaterThanOrEqual(3)
+      const elevated = rgb(tokens['bg-elevated'], canvas)
+      expect(contrast(rgb(focus, elevated), elevated)).toBeGreaterThanOrEqual(3)
       for (const [key, value] of Object.entries({ 'label-primary': tokens['label-primary'], 'label-secondary': tokens['label-secondary'], destructive: tokens.destructive })) {
         expect(contrast(rgb(value, canvas), canvas), `${theme} ${key}`).toBeGreaterThanOrEqual(4.5)
       }
@@ -330,7 +364,7 @@ describe('HIG design contracts', () => {
 
 const record: OneDbRecord = { id: 'task-1', type: 'task', title: 'Plan the launch', body: 'Review the checklist', status: 'todo', priority: 'medium', tags: ['launch'], properties: {}, provenance: 'user_direct', attachments: [], createdAt: '2026-12-01T10:00:00Z', updatedAt: '2026-12-01T10:00:00Z' }
 const fixture = (): Bootstrap => ({
-  settings: structuredClone(DEFAULT_SOLUM_SETTINGS),
+  settings: { ...structuredClone(DEFAULT_SOLUM_SETTINGS), general: { ...DEFAULT_SOLUM_SETTINGS.general, onboardingCompleted: true } },
   budget: { limitUsd: 0, spentUsd: 0, callsWithoutCost: 0, since: '2026-12-01T00:00:00Z', resetsAt: '2027-01-01T00:00:00Z', warning: false, usedUp: false,models:[] },
   databaseRights: 'private', nextRuns: {}, schedulerTimeZone: 'UTC',
   workspaceDir: '/tmp/solum-test', workspaceKey: 'key', models: [{ id: 'solum-local', name: 'Solum Local', kind: 'builtin', available: true, note: 'Local model' }],
@@ -405,8 +439,10 @@ describe('reusable HIG controls', () => {
 })
 
 describe('desktop workflow preservation', () => {
-  it('navigates the six views, persists appearance, and toggles panes with physical macOS shortcuts', async () => {
-    vi.spyOn(api, 'bootstrap').mockResolvedValue(fixture())
+  it('navigates the six views, persists appearance only in Settings, and toggles panes with physical macOS shortcuts', async () => {
+    let settings = fixture().settings
+    vi.spyOn(api, 'bootstrap').mockImplementation(async () => ({...fixture(), settings: structuredClone(settings)}))
+    vi.spyOn(api, 'updateSettings').mockImplementation(async patch => { settings = mergeSettings(settings, patch); return {settings: structuredClone(settings)} })
     render(h(App))
     await screen.findByRole('heading', { name: 'Home' })
     expect(document.querySelector('.brand')?.getAttribute('data-tauri-drag-region')).toBe('deep')
@@ -421,15 +457,30 @@ describe('desktop workflow preservation', () => {
     const wasHidden = inspector.hidden
     fireEvent.keyDown(window, { code: 'KeyI', key: 'ˆ', metaKey: true, altKey: true })
     expect(inspector.hidden).toBe(!wasHidden)
-    fireEvent.click(screen.getByRole('radio', { name: 'Dark' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Purple accent' }))
+    expect(within(sidebar).queryByRole('radiogroup', { name: 'Appearance' })).toBeNull()
+    expect(within(sidebar).queryByRole('group', { name: 'Accent color' })).toBeNull()
+    expect(sidebar.querySelector('.accent-picker')).toBeNull()
+    fireEvent.keyDown(window, { key: ',', code: 'Comma', metaKey: true })
+    const dialog = screen.getByRole('dialog', { name: 'Settings' })
+    fireEvent.click(within(dialog).getByRole('tab', { name: 'Appearance' }))
+    const themes = within(dialog).getByRole('radiogroup', { name: 'Theme' })
+    const accent = within(dialog).getByRole('group', { name: 'Accent color' })
+    expect(within(themes).getAllByRole('radio')).toHaveLength(3)
+    expect(within(accent).getAllByRole('button')).toHaveLength(accentColors.length)
+    fireEvent.click(within(themes).getByRole('radio', { name: 'Dark' }))
+    await waitFor(() => expect(settings.appearance.theme).toBe('dark'))
+    fireEvent.click(within(accent).getByRole('button', { name: 'Purple' }))
+    await waitFor(() => expect(settings.appearance.accent).toBe('purple'))
     expect(document.documentElement.dataset).toMatchObject({ theme: 'dark', accent: 'purple' })
     expect(localStorage.getItem('solum.theme')).toBe('dark')
     expect(localStorage.getItem('solum.accent')).toBe('purple')
+    fireEvent.keyDown(window, { key: 'Escape' })
+    expect(screen.queryByRole('dialog', { name: 'Settings' })).toBeNull()
     for (const page of ['One DB', 'Memory', 'Scheduler', 'Connections', 'Security', 'Home']) {
       fireEvent.click(within(screen.getByRole('navigation')).getByRole('button', { name: page }))
       expect(await screen.findByRole('heading', { name: page })).toBeTruthy()
     }
+    expect(document.documentElement.dataset).toMatchObject({ theme: 'dark', accent: 'purple' })
   })
 
   it('opens a pinned view from the sidebar, as it was saved, each time', async () => {
@@ -543,8 +594,9 @@ describe('desktop workflow preservation', () => {
 
   it('groups connections and keeps MCP configuration collapsed', () => {
     render(h(ConnectionsView, { data: fixture(), refresh }))
-    for (const name of ['Installed Models', 'Messaging Channels', 'External Agents', 'Reprise Import']) expect(screen.getByRole('heading', { name })).toBeTruthy()
+    for (const name of ['Installed Models', 'Messaging Channels', 'Registered memory systems', 'External Agents', 'Reprise Import']) expect(screen.getByRole('heading', { name })).toBeTruthy()
     expect(screen.getByText('MCP Connection Config').closest('details')?.open).toBe(false)
+    screen.getByText(/Its token gives access only to its own tasks/)
   })
 
   it('connects an iMessage chat only after the user confirms who is in it', async () => {
@@ -662,20 +714,173 @@ describe('desktop workflow preservation', () => {
     await waitFor(() => expect(save).toHaveBeenCalledWith(expect.objectContaining({ excludeApps: ['Diary', 'Journal'] })))
   })
 
-  it('completes all onboarding steps and saves the chosen default model and exclusions', async () => {
+  it('completes all onboarding steps and saves the chosen default model, exclusions and telemetry choice', async () => {
     const save = vi.spyOn(api, 'saveRules').mockResolvedValue({ exclusionRules: fixture().exclusionRules })
     const settings = vi.spyOn(api, 'updateSettings').mockResolvedValue({ settings: fixture().settings })
+    vi.spyOn(api, 'bootstrap').mockResolvedValue(fixture())
+    const found = { connections: {
+      clis: [{ id: 'claude', name: 'Claude', command: 'claude', installed: true, runnable: true, signedIn: null, note: 'Runs through the claude command, with the account signed in there. It receives your message and matching notes.' }],
+      ollama: { installed: false, running: false, modelCount: 0, note: 'Command unavailable on PATH.' },
+      agents: [{ id: 'grok-bot' as const, name: 'Grok Bot', available: false, configured: false, connected: false }, { id: 'dots' as const, name: 'Dots', available: false, configured: false, connected: false }],
+      inboxOpen: false, signInChecked: false,
+    } }
+    const look = vi.spyOn(api, 'onboarding').mockResolvedValue(found)
+    const signIn = vi.spyOn(api, 'onboardingSignIn').mockResolvedValue({ connections: {
+      ...found.connections, signInChecked: true,
+      clis: [{ id: 'claude', name: 'Claude', command: 'claude', installed: true, runnable: true, signedIn: false, note: 'Claude is not signed in. Run "claude" in a terminal and sign in there.' }],
+    } })
     const close = vi.fn()
     render(h(OnboardingModal, { data: fixture(), refresh, defaultModel: 'other', close }))
     expect(screen.getByRole('dialog', { name: 'Setup Wizard' })).toBeTruthy()
-    fireEvent.click(screen.getByRole('button', { name: 'Next' }))
-    expect(screen.getByText('Detected Models')).toBeTruthy()
+    expect(await screen.findByText('Claude')).toBeTruthy()
+    expect(look).toHaveBeenCalled()
+    expect(signIn).not.toHaveBeenCalled()
+    expect(screen.queryByText('Not signed in')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Detect and check sign-in' }))
+    expect(await screen.findByText('Not signed in')).toBeTruthy()
+    expect(signIn).toHaveBeenCalledOnce()
     fireEvent.click(screen.getByRole('radio', { name: /Solum Local/ }))
     fireEvent.click(screen.getByRole('button', { name: 'Next' }))
+    expect(screen.getByText('Permissions')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }))
+    expect(screen.getByText('Memory system')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }))
+    expect(screen.getByRole('button', { name: 'Finish setup' })).toHaveProperty('disabled', true)
+    fireEvent.click(screen.getByRole('radio', { name: 'Don’t share' }))
     fireEvent.click(screen.getByRole('button', { name: 'Finish setup' }))
     await waitFor(() => expect(close).toHaveBeenCalledOnce())
-    expect(save).toHaveBeenCalledWith(fixture().exclusionRules)
-    expect(settings).toHaveBeenCalledExactlyOnceWith({ models: { routingMode: 'manual', defaultProvider: 'solum-local' } })
+    expect(save).not.toHaveBeenCalled()
+    expect(settings).toHaveBeenCalledExactlyOnceWith({
+      general: { onboardingCompleted: true },
+      privacy: { telemetryAsked: true, telemetryShare: false },
+      models: { routingMode: 'manual', defaultProvider: 'solum-local' },
+    })
+  })
+
+  it('does not write an unchanged model or exclusions, and does not save after the workspace changed', async () => {
+    const save = vi.spyOn(api, 'saveRules').mockResolvedValue({ exclusionRules: fixture().exclusionRules })
+    const settings = vi.spyOn(api, 'updateSettings').mockResolvedValue({ settings: fixture().settings })
+    const switched = vi.spyOn(api, 'switchMemory').mockResolvedValue({} as never)
+    vi.spyOn(api, 'onboarding').mockResolvedValue({ connections: {
+      clis: [], ollama: { installed: false, running: false, modelCount: 0, note: 'Command unavailable on PATH.' },
+      agents: [], inboxOpen: false, signInChecked: false,
+    } })
+    const close = vi.fn()
+    vi.spyOn(api, 'bootstrap').mockResolvedValue(fixture())
+    const first = render(h(OnboardingModal, { data: fixture(), refresh, defaultModel: 'solum-local', close }))
+    expect(await screen.findByRole('dialog', { name: 'Setup Wizard' })).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }))
+    fireEvent.click(screen.getByRole('radio', { name: 'Don’t share' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Finish setup' }))
+    await waitFor(() => expect(close).toHaveBeenCalledOnce())
+    expect(save).not.toHaveBeenCalled()
+    expect(switched).not.toHaveBeenCalled()
+    expect(settings).toHaveBeenCalledExactlyOnceWith({
+      general: { onboardingCompleted: true },
+      privacy: { telemetryAsked: true, telemetryShare: false },
+    })
+    first.unmount()
+    close.mockClear()
+    settings.mockClear()
+    vi.spyOn(api, 'bootstrap').mockResolvedValue({ ...fixture(), workspaceKey: 'other' })
+    render(h(OnboardingModal, { data: fixture(), refresh, defaultModel: 'solum-local', close }))
+    expect(await screen.findByRole('dialog', { name: 'Setup Wizard' })).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }))
+    fireEvent.click(screen.getByRole('radio', { name: 'Don’t share' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Finish setup' }))
+    expect(await screen.findByRole('alert')).toHaveProperty('textContent', 'This workspace changed. Setup was not saved.')
+    expect(settings).not.toHaveBeenCalled()
+    expect(close).not.toHaveBeenCalled()
+  })
+
+  it('leaves a new privacy choice alone when the opened wizard did not change it', async () => {
+    const opened=fixture()
+    opened.settings.privacy.telemetryAsked=true
+    opened.settings.privacy.telemetryShare=false
+    const fresh=structuredClone(opened)
+    fresh.settings.privacy.telemetryShare=true
+    const settings=vi.spyOn(api,'updateSettings').mockResolvedValue({settings:fresh.settings})
+    vi.spyOn(api,'bootstrap').mockResolvedValue(fresh)
+    vi.spyOn(api,'onboarding').mockResolvedValue({ connections: {
+      clis: [], ollama: {installed:false,running:false,modelCount:0,note:'Command unavailable on PATH.'},
+      agents:[], inboxOpen:false, signInChecked:false,
+    } })
+    const close=vi.fn()
+    render(h(OnboardingModal,{data:opened,refresh,defaultModel:'solum-local',close}))
+    for(let i=0;i<3;i++) fireEvent.click(screen.getByRole('button',{name:'Next'}))
+    fireEvent.click(screen.getByRole('button',{name:'Finish setup'}))
+    await waitFor(()=>expect(close).toHaveBeenCalledOnce())
+    expect(settings).toHaveBeenCalledExactlyOnceWith({general:{onboardingCompleted:true}})
+  })
+
+  it('rejects a changed privacy preference or stale folder identity before any write', async () => {
+    const opened=fixture()
+    opened.settings.privacy.telemetryAsked=true
+    opened.settings.privacy.telemetryShare=false
+    const fresh=structuredClone(opened)
+    fresh.settings.privacy.telemetryShare=true
+    const settings=vi.spyOn(api,'updateSettings').mockResolvedValue({settings:fresh.settings})
+    const connect=vi.spyOn(api,'connect').mockResolvedValue({} as never)
+    const boot=vi.spyOn(api,'bootstrap').mockResolvedValue(fresh)
+    vi.spyOn(api,'onboarding').mockResolvedValue({ connections: {
+      clis: [], ollama: {installed:false,running:false,modelCount:0,note:'Command unavailable on PATH.'},
+      agents:[], inboxOpen:false, signInChecked:false,
+    } })
+    const close=vi.fn()
+    const first=render(h(OnboardingModal,{data:opened,refresh,defaultModel:'solum-local',close}))
+    for(let i=0;i<3;i++) fireEvent.click(screen.getByRole('button',{name:'Next'}))
+    fireEvent.click(screen.getByRole('radio',{name:'Share anonymous usage & crash data'}))
+    fireEvent.click(screen.getByRole('button',{name:'Finish setup'}))
+    expect(await screen.findByRole('alert')).toHaveProperty('textContent','Privacy choice changed while Setup was open. Setup was not saved.')
+    first.unmount()
+    const changed=structuredClone(opened)
+    const active=changed.memoryStatuses.find(item=>item.kind===changed.activeMemorySystem)!
+    active.rootDir='/synthetic/changed-memory'
+    boot.mockResolvedValue(changed)
+    render(h(OnboardingModal,{data:opened,refresh,defaultModel:'solum-local',close}))
+    for(let i=0;i<2;i++) fireEvent.click(screen.getByRole('button',{name:'Next'}))
+    fireEvent.change(screen.getByLabelText('Connect an existing memory folder (optional)'),{target:{value:'/synthetic/new-folder'}})
+    fireEvent.click(screen.getByRole('button',{name:'Next'}))
+    fireEvent.click(screen.getByRole('button',{name:'Finish setup'}))
+    expect(await screen.findByRole('alert')).toHaveProperty('textContent','The memory system changed while Setup was open. Setup was not saved.')
+    expect(connect).not.toHaveBeenCalled()
+    expect(settings).not.toHaveBeenCalled()
+    expect(close).not.toHaveBeenCalled()
+  })
+
+  it('ignores a detection result that arrives after Setup has closed', async () => {
+    let finishLook: (value: { connections: { clis: never[]; ollama: { installed: false; running: false; modelCount: 0; note: string }; agents: never[]; inboxOpen: false; signInChecked: false } }) => void = () => {}
+    vi.spyOn(api, 'onboarding').mockImplementation(() => new Promise(resolve => { finishLook = resolve }))
+    const view = render(h(OnboardingModal, { data: fixture(), refresh, defaultModel: 'solum-local', close: () => {} }))
+    expect(screen.getByRole('dialog', { name: 'Setup Wizard' })).toBeTruthy()
+    view.unmount()
+    finishLook({ connections: {
+      clis: [], ollama: { installed: false, running: false, modelCount: 0, note: 'Command unavailable on PATH.' },
+      agents: [], inboxOpen: false, signInChecked: false,
+    } })
+    await Promise.resolve()
+    expect(screen.queryByText('Command unavailable on PATH.')).toBeNull()
+  })
+
+  it('opens Setup on a first run, and not again after it was finished', async () => {
+    const fresh = fixture()
+    fresh.settings.general.onboardingCompleted = false
+    vi.spyOn(api, 'bootstrap').mockResolvedValue(fresh)
+    vi.spyOn(api, 'onboarding').mockResolvedValue({ connections: {
+      clis: [], ollama: { installed: false, running: false, modelCount: 0, note: 'Command unavailable on PATH.' },
+      agents: [], inboxOpen: false, signInChecked: false,
+    } })
+    const { unmount } = render(h(App))
+    expect(await screen.findByRole('dialog', { name: 'Setup Wizard' })).toBeTruthy()
+    unmount()
+    vi.spyOn(api, 'bootstrap').mockResolvedValue(fixture())
+    render(h(App))
+    await screen.findByRole('heading', { name: 'Home' })
+    expect(screen.queryByRole('dialog', { name: 'Setup Wizard' })).toBeNull()
   })
 })
 

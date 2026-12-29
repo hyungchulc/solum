@@ -41,11 +41,11 @@ describe("the places of Solum", () => {
 
   it("say what is in the workspace by kind, with passwords and what a restore has set aside", async () => {
     for (const path of ["uploads/a.png", "recordings/r.wav", "memory-forest/02-ltm/a.md", "llm-wiki/index.md", "memory-plugins/x/data/y", "credentials/a", "credentials-mcp/b", ".solum-keychain/credentials/x.json", "before-restore-20300101-000000_2/solum.db", "restore/state.json",
-      "restore.lock", "locks/solum.db-1", "forest/handover-solum.jsonl", ".reprise-import/x.part", "scheduler.json.imported", "daemon-ownership.sqlite", ".DS_Store"]) put(join(workspace, path));
+      "restore.lock", "locks/solum.db-1", "forest/handover-solum.jsonl", ".reprise-import/x.part", "scheduler.json.imported", "daemon-ownership.sqlite", ".backup-folder", ".workspace-identity", ".recovery-journal.json", "damaged-20300101-000000/solum.db", ".DS_Store"]) put(join(workspace, path));
     const [place] = await of("workspace");
     expect(Object.fromEntries(place!.parts!.map(({ kind, names }) => [kind, names]))).toEqual({
       database: ["solum.db", "solum.db-shm", "solum.db-wal"], files: ["recordings", "uploads"], memory: ["llm-wiki", "memory-forest", "memory-plugins"], passwords: [".solum-keychain", "credentials", "credentials-mcp"],
-      before_restore: ["before-restore-20300101-000000_2", "restore"], upkeep: [".reprise-import", "daemon-ownership.sqlite", "forest", "locks", "restore.lock", "scheduler.json.imported"],
+      before_restore: ["before-restore-20300101-000000_2", "damaged-20300101-000000", "restore"], upkeep: [".backup-folder", ".recovery-journal.json", ".reprise-import", ".workspace-identity", "daemon-ownership.sqlite", "forest", "locks", "restore.lock", "scheduler.json.imported"],
     });
     expect([place!.items, place!.stays]).toEqual([[{ path: workspace, folder: true }], undefined]);
   });
@@ -139,7 +139,7 @@ describe("the places of Solum", () => {
     for (const folder of [join(tmp, "my-results"), join(workspace, "results"), join(base, "backups/solum-backup-20300101-000000")]) for (const file of results) put(join(folder, file), "{}");
     updateSettings(db, { advanced: { backupDir: join(base, "backups") } });
     const list = await look();
-    expect(list.places.map(({ kind, items, stays, others }) => ({ kind, paths: items.map(({ path }) => path).filter((path) => /result|backup-/.test(path)), stays, others })))
+    expect(list.places.map(({ kind, items, stays, others }) => ({ kind, paths: items.map(({ path }) => path).filter((path) => /result|solum-backup-/.test(path)), stays, others })))
       .toEqual([{ kind: "workspace", paths: [], stays: ["results"] }, { kind: "backups", paths: [], others: 1 }].map((item) => expect.objectContaining(item)));
     expect(list.places[0]!.items).not.toContainEqual({ path: workspace, folder: true });
   });
@@ -298,7 +298,7 @@ describe("what was cut off", () => {
     other.close();
     put(join(workspace, ".backup-copy-c.db"));
     const [place] = await of("workspace"), names = place!.items.map(({ path }) => basename(path));
-    expect([place!.unsure, names]).toEqual([[".backup-copy-b.db", ".backup-copy-c.db"], [".backup-copy-a.db", "solum.db", "solum.db-shm", "solum.db-wal"]]);
+    expect([place!.unsure, names]).toEqual([[".backup-copy-b.db", ".backup-copy-c.db"], [".backup-copy-a.db", ".workspace-identity", "solum.db", "solum.db-shm", "solum.db-wal"]]);
   });
 });
 
@@ -381,7 +381,13 @@ describe("what this list goes by", () => {
     const writes = /import \{[^}]*\b(?:writeFile|writeFileSync|appendFile|appendFileSync|copyFile|copyFileSync|cp|cpSync|createWriteStream|rename|renameSync|mkdir|mkdirSync|mkdtemp|mkdtempSync|symlink|symlinkSync|link|open|openSync)\b[^}]*\} from "node:fs(?:\/promises)?"/;
     expect(sources.filter((path) => writes.test(read(path)))).toEqual([
       // In the workspace, in folders that the user names, in connected memories, or in a temporary folder with a name of Solum.
-      "packages/core/src/backup/backup.ts", "packages/core/src/backup/restore.ts", "packages/core/src/benchmarks/answerAdapter.ts", "packages/core/src/benchmarks/retrievalBenchmark.ts", "packages/core/src/db/oneDb.ts",
+      "packages/core/src/backup/backup.ts", "packages/core/src/backup/restore.ts", "packages/core/src/benchmarks/answerAdapter.ts", "packages/core/src/benchmarks/retrievalBenchmark.ts",
+      // Writes the backup folder pointer beside the workspace so a damaged database can still find its backups (#240).
+      "packages/core/src/db/backupFolderPointer.ts", "packages/core/src/db/oneDb.ts",
+      // Writes the recovery journal and keeps the damaged database in a `damaged-…/` folder inside the workspace (#240).
+      "packages/core/src/db/recovery.ts",
+      // Writes the workspace identity beside the workspace so a damaged database can still prove which backups are its own (#240).
+      "packages/core/src/db/workspaceIdentity.ts",
       // Writes the copies in the workspace, and a CLI's own settings file, only after a preview the user saw.
       "packages/core/src/extensions/configFile.ts",
       // Writes the skill files into the skill folders of the CLIs, only after a preview the user saw.
@@ -392,7 +398,10 @@ describe("what this list goes by", () => {
       "packages/core/src/reprise/repriseFiles.ts", "packages/core/src/reprise/repriseMigration.ts", "packages/core/src/reprise/repriseVault.ts", "packages/core/src/reprise/staging.ts", "packages/core/src/scheduler/jobLock.ts",
       "packages/core/src/scheduler/scheduler.ts", "packages/core/src/security/credentials.ts", "packages/core/src/security/keychain.ts",
       // Writes the keyring index in the workspace; the secrets themselves stay in the system keyring.
-      "packages/core/src/security/secretService.ts", "packages/core/src/transfer/exportAll.ts", "packages/core/src/transfer/exportNotes.ts", "packages/core/src/transfer/exportOutput.ts",
+      "packages/core/src/security/secretService.ts",
+      // Writes old capture pictures half the size inside the workspace uploads/ folder, with a private .shrink- temporary folder there (#135).
+      "packages/core/src/timeline/pictureStorage.ts",
+      "packages/core/src/transfer/exportAll.ts", "packages/core/src/transfer/exportNotes.ts", "packages/core/src/transfer/exportOutput.ts",
       "packages/daemon/src/app.ts", "packages/daemon/src/daemonOwnership.ts",
     ]);
     // Every temporary folder has a name that `findPlaces` looks for.
@@ -401,7 +410,7 @@ describe("what this list goes by", () => {
     expect(sources.filter((path) => /import (?:\* as )?\w+ from "(?:node:)?fs|import\("(?:node:)?fs/.test(read(path)))).toEqual([]);
     expect(sources.filter((path) => /homedir\b/.test(read(path)))).toEqual(["packages/core/src/adapters/mcpSession.ts", "packages/core/src/db/workspaceFilesystem.ts", "packages/core/src/removal/places.ts", "packages/daemon/src/app.ts", "packages/daemon/src/doctor.ts", "packages/daemon/src/server.ts"]);
     expect(sources.filter((path) => /\bspawn\w*\(|\bexec(?:File)?(?:Sync)?\(["'`a-z]/.test(read(path)) && /node:child_process/.test(read(path)))).toEqual([
-      "packages/core/src/adapters/mcpSession.ts", "packages/core/src/adapters/tunnels.ts", "packages/core/src/benchmarks/answerAdapter.ts", "packages/core/src/db/workspaceFilesystem.ts", "packages/core/src/extensions/clis.ts", "packages/core/src/memory/agentForest.ts", "packages/core/src/memory/forestAgent.ts", "packages/core/src/models/providers.ts", "packages/core/src/security/keychain.ts", "packages/core/src/security/secretService.ts",
+      "packages/core/src/adapters/mcpSession.ts", "packages/core/src/adapters/tunnels.ts", "packages/core/src/benchmarks/answerAdapter.ts", "packages/core/src/db/workspaceFilesystem.ts", "packages/core/src/extensions/clis.ts", "packages/core/src/memory/agentForest.ts", "packages/core/src/memory/forestAgent.ts", "packages/core/src/models/providers.ts", "packages/core/src/security/keychain.ts", "packages/core/src/security/secretService.ts", "packages/core/src/timeline/pictureStorage.ts",
     ]);
     // The keychain has its own line in the list.
     // clis.ts names the CLIs' own settings files for extensions; privacySummary.ts only has a text key called provider.codex.
