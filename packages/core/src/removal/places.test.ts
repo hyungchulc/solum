@@ -134,48 +134,41 @@ describe("the places of Solum", () => {
     expect([place!.unsure, place!.items]).toEqual([undefined, [{ path: workspace, folder: true }]]);
   });
 
-  it("have a private copy of an answer adapter that was left, and never the results in a folder that the user chose", async () => {
-    const tmp = join(base, "tmp"), made = (name: string, files: string[], mode = 0o700) => { mkdirSync(join(tmp, name)); for (const file of files) put(join(tmp, name, file)); chmodSync(join(tmp, name), mode); return join(tmp, name); };
-    const left = made("solum-answer-adapter-aB3xYz", ["adapter", "cache/x"]);
-    made("solum-answer-adapter-abcdef", ["adapter"], 0o755); made("solum-answer-adapter-latest-1", ["adapter"]); made("solum-answer-adapter-a", ["adapter"]);
-    // Cut off before the copy was in it, there is no proof.
-    made("solum-answer-adapter-empty1", []); made("solum-answer-adapter-folder", ["adapter/x"]);
-    // The user can give the folder for the results any name, and it is for its owner only too.
-    const results = ["manifest.json", "run.lock", "a.pending", "a.answer.json"];
-    made("solum-answer-adapter-result", results); made("my-results", results); put(join(workspace, "results/manifest.json"));
-    const backups = join(base, "backups"), locked = join(backups, "solum-backup-20300101-000000");
-    updateSettings(db, { advanced: { backupDir: backups } });
-    for (const file of results) put(join(locked, file), "{}");
-    const list = await look(), can = list.places.flatMap(({ items }) => items.map(({ path }) => path));
-    expect(list.places.filter(({ kind }) => kind === "temporary").map(({ items }) => items)).toEqual([[{ path: left, folder: true }]]);
-    expect(list.places.find(({ kind }) => kind === "backups")).toMatchObject({ items: [], others: 1 });
-    expect(list.places[0]!.stays).toEqual(["results"]);
-    expect(can.filter((path) => /result|backup-/.test(path)).concat(can.filter((path) => path === workspace))).toEqual([]);
-    // Of another account, or where the system does not say whose it is.
+  it("never have the results of an answer adapter in a folder that the user chose", async () => {
+    const tmp = join(base, "tmp"), results = ["manifest.json", "run.lock", "a.pending", "a.answer.json"];
+    for (const folder of [join(tmp, "my-results"), join(workspace, "results"), join(base, "backups/solum-backup-20300101-000000")]) for (const file of results) put(join(folder, file), "{}");
+    updateSettings(db, { advanced: { backupDir: join(base, "backups") } });
+    const list = await look();
+    expect(list.places.map(({ kind, items, stays, others }) => ({ kind, paths: items.map(({ path }) => path).filter((path) => /result|backup-/.test(path)), stays, others })))
+      .toEqual([{ kind: "workspace", paths: [], stays: ["results"] }, { kind: "backups", paths: [], others: 1 }].map((item) => expect.objectContaining(item)));
+    expect(list.places[0]!.items).not.toContainEqual({ path: workspace, folder: true });
+  });
+
+  it("only show temporary folders with a name of Solum, because nothing says who made them", async () => {
+    const tmp = join(base, "tmp"), made = (name: string, ...files: string[]) => { for (const file of files) put(join(tmp, name, file)); chmodSync(join(tmp, name), 0o700); };
+    // One of a run that was cut off, and one of the user's that looks just like it.
+    made("solum-answer-adapter-aB3xYz", "adapter"); made("solum-answer-adapter-result", "adapter", "my letters.txt"); made("solum-model-aB3xYz", "instructions.txt");
+    made("solum-model-latest-1", "x"); made("solum-other-aB3xYz", "x"); put(join(tmp, "solum-model-abcdef")); symlinkSync(join(tmp, "solum-other-aB3xYz"), join(tmp, "solum-model-linked"));
+    const list = await look(), found = list.places.filter(({ kind }) => kind === "temporary");
+    expect(found).toMatchObject([{ path: tmp, items: [], bytes: 0, unsure: ["solum-answer-adapter-aB3xYz", "solum-answer-adapter-result", "solum-model-aB3xYz"] }]);
+    expect(() => planRemoval(list, list.digest, [found[0]!.id])).toThrow("not Solum's to remove");
+    expect(list.places.flatMap(({ items }) => items).filter(({ path }) => path.startsWith(tmp))).toEqual([]);
     const uid = process.getuid;
     if (!uid) return;
     try {
       vi.spyOn(process as { getuid(): number }, "getuid").mockReturnValue(uid.call(process) + 1);
       expect(await of("temporary")).toEqual([]);
-      vi.restoreAllMocks();
-      Object.defineProperty(process, "getuid", { value: undefined, configurable: true, writable: true });
-      expect(await of("temporary")).toEqual([]);
     } finally {
       vi.restoreAllMocks();
-      Object.defineProperty(process, "getuid", { value: uid, configurable: true, writable: true });
     }
   });
 
-  it("have what the system keeps for the app, and temporary folders that were left, but none of others", async () => {
+  it("have what the system keeps for the app, but nothing of others", async () => {
     put(join(home, "Library/WebKit/dev.solum.app/LocalStorage/x"), "12345"); put(join(home, "Library/Preferences/dev.solum.app.plist")); put(join(home, "Library/Caches/solum-desktop/x"));
     put(join(home, "Library/WebKit/dev.solum.application/x")); put(join(home, "Library/Caches/com.example/x"));
-    put(join(base, "tmp/solum-model-aB3xYz/instructions.txt")); put(join(base, "tmp/solum-model-notes/x")); put(join(base, "tmp/solum-other-aB3xYz/x")); put(join(base, "tmp/solum-model-abcdef"));
-    // Made by hand, and not by a program for its owner only.
-    put(join(base, "tmp/solum-model-latest/x")); chmodSync(join(base, "tmp/solum-model-aB3xYz"), 0o700); chmodSync(join(base, "tmp/solum-model-latest"), 0o755);
     expect((await of("app_data")).map(({ path, bytes }) => [path, bytes])).toEqual([
       [join(home, "Library/WebKit/dev.solum.app"), 5], [join(home, "Library/Preferences/dev.solum.app.plist"), 1], [join(home, "Library/Caches/solum-desktop"), 1],
     ]);
-    expect((await of("temporary")).map(({ path }) => path)).toEqual([join(base, "tmp/solum-model-aB3xYz")]);
   });
 
   it("leave everything that is the user's, and name what Solum has written there", async () => {
@@ -229,12 +222,12 @@ describe("what the user has connected", () => {
   });
 
   it("counts for each kind of place, and for a plugin, a forest, the workspace, a keychain and the folder for backups", async () => {
-    const left = join(base, "tmp/solum-model-aB3xYz"), backups = join(base, "backups");
-    put(join(cache(), "x")); put(join(left, "x")); chmodSync(left, 0o700); put(join(backups, "photo.jpg"));
+    const backups = join(base, "backups");
+    put(join(cache(), "x")); put(join(backups, "photo.jpg"));
     updateSettings(db, { advanced: { backupDir: backups } });
     const { name } = await createBackup(db, backups);
-    expect(await free()).toEqual(["workspace", "backups", "app_data", "temporary"]);
-    for (const [dir, stays] of [[join(left, "a"), "temporary"], [cache(), "app_data"], [join(backups, name, "a"), "backups"]] as const) {
+    expect(await free()).toEqual(["workspace", "backups", "app_data"]);
+    for (const [dir, stays] of [[cache(), "app_data"], [join(backups, name, "a"), "backups"]] as const) {
       db.setSetting("memory.plugins", { box: dir });
       expect((await free()).includes(stays), stays).toBe(false);
     }
@@ -246,13 +239,13 @@ describe("what the user has connected", () => {
     expect(await free()).not.toContain("app_data");
     db.setSetting("memory.forestAgent", null);
     updateSettings(db, { advanced: { backupDir: join(cache(), "backups") } });
-    expect(await free()).toEqual(["workspace", "temporary"]);
+    expect(await free()).toEqual(["workspace"]);
     updateSettings(db, { advanced: { backupDir: "" } });
     put(join(workspace, ".solum-keychain/credentials/a.json")); writeFileSync(join(workspace, ".solum-keychain/credentials/a.json"), JSON.stringify({ createdAt: 1, keychain: join(cache(), "my.keychain-db") }));
-    expect(await free()).toEqual(["workspace", "temporary"]);
+    expect(await free()).toEqual(["workspace"]);
     db.close();
     db = new OneDb({ workspaceDir: join(cache(), "workspace") });
-    expect(await free()).toEqual(["workspace", "temporary"]);
+    expect(await free()).toEqual(["workspace"]);
   });
 
   it("has notes of Solum that go, but not when they are in another folder of the user's", async () => {

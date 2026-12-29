@@ -2033,7 +2033,7 @@ export const en = {
   "Backups of this workspace": "Backups of this workspace",
   "Backups that were cut off. Keep them while another Solum could be writing one.": "Backups that were cut off. Keep them while another Solum could be writing one.",
   "What the system keeps for the app, such as its window, its cache and its preferences": "What the system keeps for the app, such as its window, its cache and its preferences",
-  "A temporary folder that was left": "A temporary folder that was left",
+  "Temporary folders": "Temporary folders",
   "Notes of Solum in the memory folder {name}: proposals, and what pages were before. The pages stay. Keep this when another Solum uses the folder.": "Notes of Solum in the memory folder {name}: proposals, and what pages were before. The pages stay. Keep this when another Solum uses the folder.",
   "Your memory folder {name}": "Your memory folder {name}",
   "The folder of the plugin {name}": "The folder of the plugin {name}",

@@ -2035,7 +2035,7 @@ export const ko = {
   "Backups of this workspace": "이 작업 공간의 백업",
   "Backups that were cut off. Keep them while another Solum could be writing one.": "중간에 끊긴 백업입니다. 다른 Solum이 쓰는 중일 수 있다면 그대로 두십시오.",
   "What the system keeps for the app, such as its window, its cache and its preferences": "시스템이 이 앱을 위해 보관하는 것. 창 상태, 캐시, 환경설정 등입니다",
-  "A temporary folder that was left": "남아 있는 임시 폴더",
+  "Temporary folders": "임시 폴더",
   "Notes of Solum in the memory folder {name}: proposals, and what pages were before. The pages stay. Keep this when another Solum uses the folder.": "메모리 폴더 {name}에 있는 Solum의 기록입니다. 제안과 페이지의 이전 내용이 들어 있습니다. 페이지는 그대로 남습니다. 다른 Solum이 이 폴더를 쓴다면 그대로 두십시오.",
   "Your memory folder {name}": "연결한 메모리 폴더 {name}",
   "The folder of the plugin {name}": "플러그인 {name}의 폴더",

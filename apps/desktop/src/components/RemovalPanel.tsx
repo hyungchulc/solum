@@ -12,7 +12,7 @@ const kinds: Record<PlaceKind,MessageKey> = {
   backups:'Backups of this workspace',
   unfinished_backups:'Backups that were cut off. Keep them while another Solum could be writing one.',
   app_data:'What the system keeps for the app, such as its window, its cache and its preferences',
-  temporary:'A temporary folder that was left',
+  temporary:'Temporary folders',
   memory_notes:'Notes of Solum in the memory folder {name}: proposals, and what pages were before. The pages stay. Keep this when another Solum uses the folder.',
   memory:'Your memory folder {name}',
   plugin:'The folder of the plugin {name}',

@@ -2035,7 +2035,7 @@ export const ja = {
   "Backups of this workspace": "このワークスペースのバックアップ",
   "Backups that were cut off. Keep them while another Solum could be writing one.": "途中で止まったバックアップです。別の Solum が書き込み中の可能性があるなら残してください。",
   "What the system keeps for the app, such as its window, its cache and its preferences": "システムがこのアプリのために保管しているもの。ウィンドウの状態、キャッシュ、環境設定などです",
-  "A temporary folder that was left": "残っている一時フォルダ",
+  "Temporary folders": "一時フォルダ",
   "Notes of Solum in the memory folder {name}: proposals, and what pages were before. The pages stay. Keep this when another Solum uses the folder.": "メモリフォルダ {name} にある Solum の記録です。提案とページの以前の内容が入っています。ページは残ります。別の Solum がこのフォルダを使っているなら残してください。",
   "Your memory folder {name}": "接続したメモリフォルダ {name}",
   "The folder of the plugin {name}": "プラグイン {name} のフォルダ",

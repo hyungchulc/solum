@@ -80,9 +80,8 @@ const PARTS: [PartKind, RegExp][] = [
 ];
 /** What Finder and Explorer leave in a folder that was opened. */
 const OF_THE_SYSTEM = /^(?:\.DS_Store|desktop\.ini|Thumbs\.db)$/i;
+/** How Solum names its temporary folders. Anybody can name one so, and nothing in them says who made them, so they are only shown. */
 const TEMPORARY = /^solum-(?:model|memory-check|retrieval-eval|answer-adapter)-[A-Za-z0-9]{6}$/;
-/** Of the runner of answer adapters: each has a copy of the program, and the user may give a folder for the results any name. That one never has such a copy. */
-const ADAPTER_COPY = /^solum-answer-adapter-/;
 const UNFINISHED_BACKUP = /^\.solum-(?:backup|export)-\d{8}-\d{6}(?:-\d{1,3})?-[0-9a-f]{8}\.partial$/;
 /** A copy of the database that was to become a backup. */
 const DATABASE_COPY = /^\.backup-copy-.+$/;
@@ -118,17 +117,6 @@ async function workspaceIn(path: string): Promise<string | undefined> {
   } catch {
     return undefined;
   }
-}
-
-/**
- * Whether a program for this user alone has made this folder, as Solum makes them. On a computer with several accounts, all can have the
- * same place for these, and a folder of the user's can have such a name.
- */
-async function isLeftOver(path: string): Promise<boolean> {
-  const info = await infoOf(path), mine = process.getuid?.();
-  if (!info?.isDirectory() || (mine !== undefined && (info.uid !== mine || (info.mode & 0o777) !== 0o700))) return false;
-  // The runner is not for Windows, where nothing here tells whose it is.
-  return !ADAPTER_COPY.test(basename(path)) || (mine !== undefined && (await infoOf(join(path, "adapter")))?.isFile() === true);
 }
 
 /** Whose a backup is that was cut off. Other computers can write into the same folder, and only what is in it can tell. */
@@ -236,10 +224,13 @@ export async function findPlaces(db: OneDb, computer = thisComputer()): Promise<
   if (another) places.push(place("other_workspace", usual, "yours", { bytes: await sizeOf(usual) }));
   places.push(...await backupPlaces(db, yours, id));
   for (const path of appFolders(computer)) await one("app_data", path);
-  for (const name of await namesIn(computer.temporary)) {
-    const path = join(computer.temporary, name);
-    if (TEMPORARY.test(name) && await isLeftOver(path)) await one("temporary", path);
+  const uid = process.getuid?.(), temporary: string[] = [];
+  for (const name of (await namesIn(computer.temporary)).filter((name) => TEMPORARY.test(name)).sort()) {
+    const info = await infoOf(join(computer.temporary, name));
+    // On a computer with several accounts, all can have the same place for these.
+    if (info?.isDirectory() && (uid === undefined || info.uid === uid)) temporary.push(name);
   }
+  if (temporary.length) places.push(place("temporary", computer.temporary, "solum", { unsure: temporary }));
   for (const [name, dir] of connected) {
     places.push(place("memory", dir, "yours", { name, there: await infoOf(dir) !== undefined, bytes: await sizeThere(dir) }));
     await one("memory_notes", join(resolve(dir), meta), { name });
@@ -282,7 +273,7 @@ export function trashCommand({ path, folder }: Place["items"][number], platform:
   return platform === "darwin" ? `mv -n ${quoted(path)} ~/.Trash/${quoted(`${posix.basename(path)} (${posix.basename(posix.dirname(path))})`)}` : `gio trash ${quoted(path)}`;
 }
 
-const WITH_COMMANDS: ReadonlySet<PlaceKind> = new Set(["app_data", "temporary"]);
+const WITH_COMMANDS: ReadonlySet<PlaceKind> = new Set(["app_data"]);
 
 /** Steps for exactly the places that the user has chosen, from the list that they have seen. */
 export function planRemoval({ places, digest, platform }: PlaceList, seen: string, ids: readonly string[]): RemovalStep[] {
