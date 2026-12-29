@@ -8,24 +8,17 @@ Solum is built with Tauri and Node, not as a Mac-only app. Today it is developed
 
 ## Screenshots
 
-These screenshots are from the first build. The current app also has Search, Meetings, Rules and Usage in the sidebar, and a Gallery view in One DB.
+These screenshots are from the current build on `main` (7e4890d, 2026-12-29), taken in a browser with the synthetic sample workspace. Each screen is shown in English with the light theme and in Korean with the dark theme.
 
-| Home chat and live dashboard | One DB |
-| --- | --- |
-| ![Home chat and live dashboard](screenshots/01-home-chat.png) | ![One DB table view](screenshots/02-one-db.png) |
-
-| Memory | Scheduler and evals |
-| --- | --- |
-| ![Memory](screenshots/03-memory-hub.png) | ![Scheduler and evals](screenshots/04-scheduler-evals.png) |
-
-| Connections and Reprise import | Security |
-| --- | --- |
-| ![Connections and Reprise import](screenshots/05-connections-reprise.png) | ![Privacy exclusions and provenance gate](screenshots/06-security-gate.png) |
-
-Command palette, in Korean and English:
-
-![Command palette in Korean](screenshots/v9/dark-command-palette-ko.png)
-![Command palette in English](screenshots/v9/light-command-palette-en.png)
+| Screen | English, light | Korean, dark |
+| --- | --- | --- |
+| Home chat and live dashboard | ![Home chat and live dashboard, English, light](screenshots/current/01-home-chat-en-light.png) | ![홈 채팅과 라이브 대시보드, 한국어, 다크](screenshots/current/01-home-chat-ko-dark.png) |
+| One DB table view | ![One DB table view, English, light](screenshots/current/02-one-db-en-light.png) | ![One DB 표 보기, 한국어, 다크](screenshots/current/02-one-db-ko-dark.png) |
+| Memory | ![Memory, English, light](screenshots/current/03-memory-hub-en-light.png) | ![메모리, 한국어, 다크](screenshots/current/03-memory-hub-ko-dark.png) |
+| Scheduler and evals | ![Scheduler and evals, English, light](screenshots/current/04-scheduler-evals-en-light.png) | ![스케줄러와 평가, 한국어, 다크](screenshots/current/04-scheduler-evals-ko-dark.png) |
+| Connections | ![Connections, English, light](screenshots/current/05-connections-reprise-en-light.png) | ![연결, 한국어, 다크](screenshots/current/05-connections-reprise-ko-dark.png) |
+| Security | ![Security, English, light](screenshots/current/06-security-gate-en-light.png) | ![보안, 한국어, 다크](screenshots/current/06-security-gate-ko-dark.png) |
+| Command palette | ![Command palette, English, light](screenshots/current/command-palette-en-light.png) | ![명령 팔레트, 한국어, 다크](screenshots/current/command-palette-ko-dark.png) |
 
 ---
 
@@ -112,6 +105,7 @@ Solum does not record the screen itself yet (see [Status](#status)). The timelin
 
 - **Provenance Execution Gate.** Only `user_direct` requests or target-bound `approved_plan` requests can authorize outbound or mutating actions. Content from `web`, `mail`, `message`, `notification`, `ocr`, `file`, `tool_output` and external `agent_service` calls is untrusted data.
 - **Privacy exclusions.** `Exclude App` and `Exclude Notifications` rules filter sensitive content before it is stored.
+- **Keys and passwords in captures.** What looks like a key or a password is taken out of the text of a capture before it is stored, and each capture says how many there were. It is on by default, and Settings → Privacy & Security can switch it off. It knows common formats and labels such as `password:`, so it cannot find every secret, and it does not look at pictures. A second switch leaves out captures whole while a password field is active; it counts once Solum records the screen itself.
 - The daemon listens on loopback only, refuses requests from other websites, and keeps the database private to your account. See [docs/security.md](docs/security.md).
 
 ---
@@ -152,7 +146,7 @@ Other open issues have a first slice on `main`:
 - Windows and Linux desktop builds ([#156](https://github.com/hyungchulc/solum/issues/156))
 - Web app ([#157](https://github.com/hyungchulc/solum/issues/157))
 - iOS and Android apps ([#158](https://github.com/hyungchulc/solum/issues/158))
-- Team and enterprise use, starting with research on a central server versus an install on each person's computer ([#159](https://github.com/hyungchulc/solum/issues/159))
+- Team and enterprise use. The [research](docs/research/multi-user.md) recommends one central server for each company, with an access list on every entry ([#159](https://github.com/hyungchulc/solum/issues/159))
 - More models: OpenCode, Apple's on-device model and your own API keys ([#132](https://github.com/hyungchulc/solum/issues/132))
 - Other memory backends such as Mem0 ([#52](https://github.com/hyungchulc/solum/issues/52)), and more languages ([#31](https://github.com/hyungchulc/solum/issues/31))
 

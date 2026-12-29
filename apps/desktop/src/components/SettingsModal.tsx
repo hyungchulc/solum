@@ -296,6 +296,10 @@ export function SettingsModal({ data, nativeCaptureStatus='inactive', nativeCapt
           {field('privacy','keepSentText','Keep the exact words, too',undefined,'From now on. It is a second copy of your messages, notes and files in this workspace and its backups, and it stays when you delete the original. Switching it off deletes the words that were kept here, not those in backups.')}
           {openSent && <Row label={t('The list')}><button type="button" className="btn" onClick={openSent}>{t('Open the list')}</button></Row>}
         </Group>
+        <Group title={t('Captured text')} hint={t('For what Solum takes from the screen, and for captures from Reprise. Your own notes and chats and the transcripts of meetings are never changed.')}>
+          {field('privacy','scrubCaptures','Remove keys and passwords from captured text',undefined,'Before it is stored. Known kinds of keys, and what stands behind a label such as “password:”, become [redacted]. Not everything can be recognized: a password without a label stays, and so does one in a picture. A change here counts for new captures, and for those that another import of the same Reprise library finds again.')}
+          {field('privacy','skipSecureFields','Skip capture while a password field is active',undefined,'The whole capture is left out, and only how often that happened is counted. It only works where an app tells the system that it is a password field. Solum does not record the screen in this build, so this counts from when it does.')}
+        </Group>
         <Group title={t('Capture exclusions')} hint={t('Exclusions apply before ingestion and take effect immediately.')}>
           {([['excludeApps','Excluded Apps'],['excludeNotificationApps','Excluded Notification Apps'],['excludeNotificationKeywords','Excluded Notification Keywords']] as const).map(([key,label]) => <PillList key={key} label={t(label)} items={settings.privacy[key]} onChange={value => change('privacy',key,value)}/>)}
         </Group>
