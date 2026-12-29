@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import type { McpServerInfo, NewMcpServer } from "../adapters/mcpServers.js";
 import type { OneDb } from "../db/oneDb.js";
-import { inEnglish, textOf, told, withText, type SolumText } from "../texts.js";
+import { inEnglish, textOf, told, type SolumText } from "../texts.js";
 import { CLI_IDS, CLIS, commandLines, commandOf, entryFor, readEntry, runCli, unsure, type Cli, type CliId, type CliPlace } from "./clis.js";
 import { ConfigError, editConfig, entryAt, keepCopy, parseConfig, readConfig, replaceConfig, type ConfigFile } from "./configFile.js";
 import { memberOf } from "./json.js";
@@ -136,7 +136,7 @@ export interface CliInfo { id: CliId; name: string; file: string; here: boolean;
 export interface ExtensionChoices { sync: boolean; out: CliId[] }
 
 export interface ExtensionsState { clis: CliInfo[]; items: Extension[]; found: FoundServer[]; choices: ExtensionChoices }
-/** `missing`, because it was said already that nothing would happen there. */
+/** Of the places where something was to happen. */
 export interface ExtensionResult { target: ExtensionTarget; label: string; ok: boolean; problem?: Said; /** Where the file from before is. */ copy?: string }
 
 /** The servers of the chat. */
@@ -365,7 +365,7 @@ export class Extensions {
     step.change = "add";
     step.notes.push(spec.url ? note("Solum asks this address which tools it has. All of them are off until you allow them.") : note("Solum starts this program once, to see which tools it has. All of them are off until you allow them."));
     step.run = async () => {
-      const secrets = { ...(spec.url && spec.settings), ...Object.fromEntries(spec.secrets.map(({ name, prefix = "" }) => [name, prefix + values[name]!.trim()])) };
+      const secrets = { ...(spec.url && spec.settings), ...Object.fromEntries(spec.secrets.map(({ name, prefix = "" }) => [name, spec.url ? prefix + values[name]!.trim() : values[name]!])) };
       const { id } = await servers.add({ name: title, ...(spec.url ? { url: spec.url } : { command: joinCommand(command!) }), secrets, keep: true });
       return { written: id };
     };

@@ -127,7 +127,7 @@ it("writes a reference where the CLI has one, and the value nowhere but into the
   const { results } = await extensions.apply(install(docs, ["solum", ...ALL]), preview.digest, { Authorization: "s3cret-value " });
   expect(results.map(({ target }) => target)).not.toContain("antigravity");
   expect((await placeOf("antigravity"))!.state).toBe("unfit");
-  await carry(install(notes, ["solum", ...ALL]), { NOTES_KEY: "k-123456" });
+  await carry(install(notes, ["solum", ...ALL]), { NOTES_KEY: "k-123456 " });
   expect(json("claude").mcpServers).toEqual({
     docs: { type: "http", url: docs.url, headers: { "X-Region": "eu", Authorization: "Bearer ${DOCS_AUTH}" } },
     notes: { type: "stdio", command: "npx", args: ["-y", "@me/notes@1.2.3", "my folder"], env: { LOG: "info", NOTES_KEY: "${NOTES_KEY}" } },
@@ -136,7 +136,7 @@ it("writes a reference where the CLI has one, and the value nowhere but into the
   expect(read("codex")).toContain('[mcp_servers.notes]\ncommand = "npx"\nargs = ["-y", "@me/notes@1.2.3", "my folder"]\nenv = { LOG = "info" }\nenv_vars = ["NOTES_KEY"]\n');
   expect(json("cursor").mcpServers.notes).toEqual({ type: "stdio", command: "npx", args: ["-y", "@me/notes@1.2.3", "my folder"], env: { LOG: "info", NOTES_KEY: "${env:NOTES_KEY}" } });
   expect(json("opencode").mcp).toMatchObject({ docs: { headers: { Authorization: "Bearer {env:DOCS_AUTH}" } }, notes: { type: "local", command: ["npx", "-y", "@me/notes@1.2.3", "my folder"], environment: { NOTES_KEY: "{env:NOTES_KEY}" } } });
-  expect(added.map(({ secrets, command }) => [secrets, command])).toEqual([[{ "X-Region": "eu", Authorization: "Bearer s3cret-value" }, undefined], [{ NOTES_KEY: "k-123456" }, 'env LOG=info npx -y @me/notes@1.2.3 "my folder"']]);
+  expect(added.map(({ secrets, command }) => [secrets, command])).toEqual([[{ "X-Region": "eu", Authorization: "Bearer s3cret-value" }, undefined], [{ NOTES_KEY: "k-123456 " }, 'env LOG=info npx -y @me/notes@1.2.3 "my folder"']]);
   const everything = ALL.map(read).join() + readFileSync(join(root, "asked"), "utf8") + JSON.stringify(await extensions.state()) + JSON.stringify(db.sqlite.prepare("SELECT * FROM extensions").all()) + JSON.stringify(db.sqlite.prepare("SELECT * FROM extension_places").all());
   expect(everything).not.toMatch(/s3cret-value|k-123456/);
 });
