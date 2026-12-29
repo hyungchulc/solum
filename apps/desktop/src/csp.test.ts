@@ -34,7 +34,7 @@ describe('the content security policy of the Tauri window', () => {
     expect(security.dangerousDisableAssetCspModification).toBeUndefined()
   })
 
-  it('allows in the built app only the bundled interface, the local daemon and inline style attributes', () => {
+  it('allows only the bundled interface and IPC in the built app, not an unverified daemon', () => {
     const csp = security.csp as string
     const map = directives(csp)
     expect(map.get('default-src')).toEqual(["'self'"])
@@ -42,8 +42,8 @@ describe('the content security policy of the Tauri window', () => {
     expect(map.get('style-src')).toEqual(["'self'", "'unsafe-inline'"])
     expect(map.get('img-src')).toEqual(["'self'", 'data:'])
     expect(map.get('font-src')).toEqual(["'self'"])
-    expect(map.get('media-src')).toEqual(["'self'", 'http://127.0.0.1:*'])
-    expect(map.get('connect-src')).toEqual(["'self'", 'ipc:', 'http://ipc.localhost', 'http://127.0.0.1:*'])
+    expect(map.get('media-src')).toEqual(["'self'"])
+    expect(map.get('connect-src')).toEqual(["'self'", 'ipc:', 'http://ipc.localhost'])
     expect(map.get('worker-src')).toEqual(["'self'"])
     expect(map.get('object-src')).toEqual(["'none'"])
     expect(map.get('frame-src')).toEqual(["'none'"])
@@ -54,24 +54,23 @@ describe('the content security policy of the Tauri window', () => {
       for (const source of sources) {
         const allowed = source === "'self'" || source === "'none'" || source === 'ipc:' || source === 'http://ipc.localhost'
           || (name === 'img-src' && source === 'data:') || (name === 'style-src' && source === "'unsafe-inline'")
-          || ((name === 'connect-src' || name === 'media-src') && loopback.test(source))
         expect(allowed, `${name} ${source}`).toBe(true)
       }
     }
     expect(csp).not.toContain('unsafe-eval')
     expect(csp).not.toContain('blob:')
     expect(csp).not.toContain('https://')
-    expect([...new Set([...map.values()].flat().filter((source) => source.includes('*')))]).toEqual(['http://127.0.0.1:*'])
+    expect([...new Set([...map.values()].flat().filter((source) => source.includes('*')))]).toEqual([])
     expect(csp.replaceAll('http://ipc.localhost', '')).not.toContain('localhost')
   })
 
-  it('adds in development only the Vite hot-reload socket and its inline React refresh script', () => {
+  it('allows Vite refresh and loopback development transport only in devCsp', () => {
     const dev = directives(security.devCsp as string)
     const built = directives(security.csp as string)
     expect(dev.get('script-src')).toEqual(["'self'", "'unsafe-inline'"])
     expect(dev.get('connect-src')).toEqual(["'self'", 'ws://127.0.0.1:1420', 'http://127.0.0.1:*', 'ipc:', 'http://ipc.localhost'])
     for (const [name, sources] of dev) {
-      if (name === 'script-src' || name === 'connect-src') {
+      if (name === 'script-src' || name === 'connect-src' || name === 'media-src') {
         if (name === 'script-src') expect(sources).toEqual(["'self'", "'unsafe-inline'"])
         continue
       }
@@ -95,7 +94,7 @@ describe('the content security policy of the Tauri window', () => {
     expect(directives(security.csp as string).get('style-src')).toContain("'unsafe-inline'")
   })
 
-  it('covers the daemon address the app calls and its recording playback, and reads pictures without fetch(data:)', () => {
+  it('permits daemon calls and playback only in development; packaged loopback remains blocked', () => {
     const api = read('./api.ts')
     const match = daemon.exec(api)
     expect(match?.[1]).toBe('http://127.0.0.1:47821')
@@ -105,8 +104,10 @@ describe('the content security policy of the Tauri window', () => {
       return sources.includes(port) || sources.includes('http://127.0.0.1:*')
     }
     // fetch() to the daemon, and the <audio> element that plays a recording from it.
-    expect(fits(security.csp as string, 'connect-src')).toBe(true)
-    expect(fits(security.csp as string, 'media-src')).toBe(true)
+    expect(fits(security.csp as string, 'connect-src')).toBe(false)
+    expect(fits(security.csp as string, 'media-src')).toBe(false)
+    expect(fits(security.devCsp as string, 'connect-src')).toBe(true)
+    expect(fits(security.devCsp as string, 'media-src')).toBe(true)
     // Thumbnails decode their data: addresses themselves; connect-src does not have to allow data:.
     expect(read('./thumbnails.ts')).not.toContain('fetch(dataUrl)')
     expect(directives(security.csp as string).get('connect-src')).not.toContain('data:')
