@@ -157,6 +157,20 @@ describe('command palette in the app', () => {
     await waitFor(() => expect(document.activeElement).toBe(composer))
   })
 
+  it('moves focus to the heading of a view chosen in the palette, and keeps the search field focused for the search command', async () => {
+    await openApp()
+    await openPalette()
+    fireEvent.click(await within(await screen.findByRole('group', { name: 'Views' })).findByRole('option', { name: /^Security/ }))
+    await waitFor(() => expect(palette()).toBeNull())
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'Security', level: 1 })))
+    await openPalette()
+    fireEvent.change(input(), { target: { value: 'Search records' } })
+    fireEvent.click(await within(await screen.findByRole('group', { name: 'Commands' })).findByRole('option', { name: /^Search records/ }))
+    await waitFor(() => expect(palette()).toBeNull())
+    expect(await screen.findByRole('heading', { name: 'Search', level: 1 })).toBeTruthy()
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('searchbox', { name: 'Search or ask' })))
+  })
+
   it('opens from the toolbar button and closes with Escape', async () => {
     await openApp()
     fireEvent.click(screen.getByRole('button', { name: /Open command palette/ }))
