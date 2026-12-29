@@ -94,6 +94,7 @@ export class VectorIndex {
   }
 
   private async fill(system: string, model: string, pages: readonly SearchablePage[], hashes: Map<string, string>, size: number) {
+    await this.db.scrubbing;
     const { sqlite } = this.db;
     // The same name can stand for another model after an update. Vectors of different sizes cannot be compared.
     sqlite.prepare("DELETE FROM memory_vectors WHERE system = ? AND model = ? AND length(vector) <> ?").run(system, model, size * 4);
@@ -125,6 +126,7 @@ export class VectorIndex {
         vectors.push(...await this.embed(model, passages.slice(i, i + TOGETHER).map(({ text }) => text)));
       }
       if (vectors.length !== passages.length) throw new Error(`${model} returned ${vectors.length} vectors for ${passages.length} texts.`);
+      await this.db.scrubbing;
       // Whole pages at once, so a page is never compared by half of its text.
       const stored = this.db.transaction(() => {
         if (!this.inUse(model)) return false;
