@@ -20,6 +20,9 @@ describe("workspaceFilesystem", () => {
     expect(workspaceFilesystem("/Users/me/Dropbox (Business)/solum", mac)).toEqual({ kind: "synced", reason: "Dropbox" });
     expect(workspaceFilesystem("/Users/me/OneDrive - Acme/solum", mac)).toEqual({ kind: "synced", reason: "OneDrive" });
     expect(workspaceFilesystem("/Users/me/OneDrive-Acme/solum", mac)).toEqual({ kind: "synced", reason: "OneDrive" });
+    expect(workspaceFilesystem("/Users/me/OneDriveCommercial/solum", mac)).toEqual({ kind: "synced", reason: "OneDrive" });
+    expect(workspaceFilesystem("/Users/me/OneDriveConsumer/solum", mac)).toEqual({ kind: "synced", reason: "OneDrive" });
+    expect(workspaceFilesystem("/Users/me/OneDrive for Business/solum", mac)).toEqual({ kind: "synced", reason: "OneDrive" });
     expect(workspaceFilesystem("/Users/me/Google Drive/solum", mac)).toEqual({ kind: "synced", reason: "Google Drive" });
     // The path looks local, but its real path is in Dropbox.
     expect(workspaceFilesystem("/Users/me/dev/solum", { ...mac, realpath: () => "/Users/me/Dropbox/solum" })).toEqual({ kind: "synced", reason: "Dropbox" });
@@ -31,6 +34,7 @@ describe("workspaceFilesystem", () => {
     expect(workspaceFilesystem("/home/me/Dropbox/solum", linux)).toEqual({ kind: "synced", reason: "Dropbox" });
     expect(workspaceFilesystem("/home/me/OneDrive/solum", linux)).toEqual({ kind: "synced", reason: "OneDrive" });
     expect(workspaceFilesystem("/home/me/OneDrive - Acme/solum", linux)).toEqual({ kind: "synced", reason: "OneDrive" });
+    expect(workspaceFilesystem("/home/me/OneDriveCommercial/solum", linux)).toEqual({ kind: "synced", reason: "OneDrive" });
     expect(workspaceFilesystem("/home/me/Google Drive/solum", linux)).toEqual({ kind: "synced", reason: "Google Drive" });
     expect(workspaceFilesystem("/run/user/1000/gvfs/smb-share:server=nas,share=notes/solum", linux)).toEqual({ kind: "network", reason: "GVFS mount" });
     expect(workspaceFilesystem("/home/me/work/solum", linux)).toEqual({ kind: "local", reason: "local filesystem" });
@@ -54,7 +58,13 @@ describe("workspaceFilesystem", () => {
     for (const type of [0, 0x12345678, 0xdeadbeef, NaN, Infinity, -1]) {
       const result = workspaceFilesystem("/mnt/odd/solum", { ...linux, statfs: () => ({ type }) });
       expect(result.kind, String(type)).toBe("unknown");
-      expect(result.reason).toMatch(/unrecognized|could not be read/);
+      expect(result.reason).toMatch(/unrecognized|could not be read|invalid/);
+    }
+    // A fraction or an out-of-range value never aliases a known local type (0xef53 is ext2/3/4).
+    for (const type of [0xef53 + 0.5, 0xef53 + 0.0001, 0x10000ef53, -(0x1_0000_0000 + 0x1000), 2 ** 40, 0xef53n + 0x1_0000_0000n, -0x80000001n, 0.5]) {
+      const result = workspaceFilesystem("/mnt/odd/solum", { ...linux, statfs: () => ({ type }) });
+      expect(result.kind, String(type)).toBe("unknown");
+      expect(result.reason, String(type)).toBe("invalid filesystem type");
     }
     expect(workspaceFilesystem("/mnt/unknown/solum", { ...linux, statfs: () => { throw new Error("no statfs"); } })).toEqual({ kind: "unknown", reason: "filesystem type could not be read" });
     expect(workspaceFilesystem("/mnt/unknown/solum", { ...linux, statfs: () => undefined })).toEqual({ kind: "unknown", reason: "filesystem type could not be read" });
@@ -75,22 +85,41 @@ describe("workspaceFilesystem", () => {
       "nas:/export on /Volumes/nfs (nfs, nodev, nosuid, mounted by me)",
       "weird on /Volumes/weird (weirdfs, nodev)",
       "/dev/disk4s1 on /Volumes/My Disk (exfat, local, nodev)",
+      // Mount names can hold " on " and parentheses: the mount point stays whole and keeps its own filesystem type.
+      "/dev/disk5s1 on /Volumes/My on Drive (exfat, local, nodev)",
+      "//me@nas/Share on NAS on /Volumes/Share on NAS (smbfs, nodev, nosuid)",
+      "/dev/disk6s1 on /Volumes/Notes (work) (apfs, local, nodev)",
     ].join("\n");
     expect(filesystemFromMountTable(mounts, "/Volumes/My Disk/solum")).toEqual({ type: "exfat", local: true });
     expect(filesystemFromMountTable(mounts, "/Users/me/Library/CloudStorage/OneDrive/solum")).toEqual({ type: "apfs", local: true });
     expect(filesystemFromMountTable(mounts, "/Volumes/notes/solum")).toEqual({ type: "smbfs" });
     expect(filesystemFromMountTable(mounts, "/Volumes/other/solum")).toEqual({ type: "apfs", local: true });
+    expect(filesystemFromMountTable(mounts, "/Volumes/My on Drive/solum")).toEqual({ type: "exfat", local: true });
+    expect(filesystemFromMountTable(mounts, "/Volumes/Share on NAS/solum")).toEqual({ type: "smbfs" });
+    expect(filesystemFromMountTable(mounts, "/Volumes/Notes (work)/solum")).toEqual({ type: "apfs", local: true });
 
-    const mac = { platform: "darwin" as const, homedir: "/Users/me", realpath: (p: string) => p, fsTypeName: () => mounts };
+    const mac = { platform: "darwin" as const, homedir: "/Users/me", realpath: (p: string) => p, mountTable: () => mounts };
     expect(workspaceFilesystem("/Users/me/notes/solum", mac)).toEqual({ kind: "local", reason: "local filesystem (apfs)" });
     expect(workspaceFilesystem("/Volumes/notes/solum", mac)).toEqual({ kind: "network", reason: "SMBFS mount" });
     expect(workspaceFilesystem("/Volumes/nfs/solum", mac)).toEqual({ kind: "network", reason: "NFS mount" });
     expect(workspaceFilesystem("/Volumes/weird/solum", mac)).toEqual({ kind: "unknown", reason: "unrecognized filesystem type \"weirdfs\"" });
+    // A mount whose name holds " on " is not mistaken for the parent (local apfs) volume.
+    expect(workspaceFilesystem("/Volumes/My on Drive/solum", mac)).toEqual({ kind: "local", reason: "local filesystem (exfat)" });
+    expect(workspaceFilesystem("/Volumes/Share on NAS/solum", mac)).toEqual({ kind: "network", reason: "SMBFS mount" });
+    expect(workspaceFilesystem("/Volumes/Notes (work)/solum", mac)).toEqual({ kind: "local", reason: "local filesystem (apfs)" });
     // A Dropbox-named folder that is an SMB mount is network, not synced; one on the local APFS disk is synced.
     expect(workspaceFilesystem("/Volumes/notes/Dropbox/solum", mac)).toEqual({ kind: "network", reason: "SMBFS mount" });
     expect(workspaceFilesystem("/Users/me/Dropbox/solum", mac)).toEqual({ kind: "synced", reason: "Dropbox" });
     // No mount table: unknown, not local.
-    expect(workspaceFilesystem("/Users/me/notes/solum", { ...mac, fsTypeName: () => undefined })).toEqual({ kind: "unknown", reason: "filesystem type could not be read" });
+    expect(workspaceFilesystem("/Users/me/notes/solum", { ...mac, mountTable: () => undefined })).toEqual({ kind: "unknown", reason: "filesystem type could not be read" });
+
+    // The structured type name (`stat -f %T`) is used first, per path, without parsing mount names.
+    const structured = { ...mac, fsTypeName: (p: string) => p.startsWith("/Volumes/nas") ? "smbfs" : p.startsWith("/Volumes/usb") ? "msdos" : "apfs", mountTable: () => undefined };
+    expect(workspaceFilesystem("/Users/me/notes/solum", structured)).toEqual({ kind: "local", reason: "local filesystem (apfs)" });
+    expect(workspaceFilesystem("/Volumes/nas/solum", structured)).toEqual({ kind: "network", reason: "SMBFS mount" });
+    expect(workspaceFilesystem("/Volumes/usb/solum", structured)).toEqual({ kind: "local", reason: "local filesystem (msdos)" });
+    // An unknown structured name falls back to the mount table when there is one.
+    expect(workspaceFilesystem("/Volumes/Share on NAS/solum", { ...mac, fsTypeName: () => "unknownfs" })).toEqual({ kind: "network", reason: "SMBFS mount" });
   });
 
   it("uses the real statfs for an ordinary local folder", () => {
@@ -106,6 +135,8 @@ describe("workspaceFilesystem", () => {
     expect(workspaceFilesystem("D:\\OneDrive - Acme\\solum", win)).toEqual({ kind: "synced", reason: "OneDrive" });
     expect(workspaceFilesystem("C:\\Users\\me\\OneDrive\\solum", win)).toEqual({ kind: "synced", reason: "OneDrive" });
     expect(workspaceFilesystem("C:\\Users\\me\\OneDrive - Contoso\\solum", win)).toEqual({ kind: "synced", reason: "OneDrive" });
+    expect(workspaceFilesystem("C:\\Users\\me\\OneDriveCommercial\\solum", win)).toEqual({ kind: "synced", reason: "OneDrive" });
+    expect(workspaceFilesystem("C:\\Users\\me\\OneDriveConsumer\\solum", win)).toEqual({ kind: "synced", reason: "OneDrive" });
     expect(workspaceFilesystem("C:\\Users\\me\\Dropbox\\solum", win)).toEqual({ kind: "synced", reason: "Dropbox" });
     expect(workspaceFilesystem("C:\\Users\\me\\Dropbox (Acme)\\solum", win)).toEqual({ kind: "synced", reason: "Dropbox" });
     expect(workspaceFilesystem("C:\\Users\\me\\Google Drive\\solum", win)).toEqual({ kind: "synced", reason: "Google Drive" });
@@ -119,6 +150,16 @@ describe("workspaceFilesystem", () => {
     expect(workspaceFilesystem("C:\\Users\\me\\notes", { ...win, driveType: () => "removable", statfs: () => ({ type: 0 }) })).toEqual({ kind: "local", reason: "local filesystem" });
     // A mapped drive whose real path resolves to UNC is caught too.
     expect(workspaceFilesystem("Z:\\solum", { ...win, realpath: () => "\\\\nas\\share\\solum" })).toEqual({ kind: "network", reason: "UNC path" });
+    // A path on a fixed drive that resolves (realpath) to a mapped remote drive is probed on the resolved drive too.
+    expect(workspaceFilesystem("C:\\Users\\me\\dev\\solum", {
+      ...win, realpath: () => "Z:\\shared\\solum",
+      driveType: (p: string) => (p.toUpperCase().startsWith("Z:") ? "remote" : "fixed"),
+    })).toEqual({ kind: "network", reason: "mapped network drive" });
+    // A link into OneDrive on a fixed drive still resolves to a remote drive: network evidence wins over the synced name.
+    expect(workspaceFilesystem("C:\\Users\\me\\dev\\solum", {
+      ...win, realpath: () => "D:\\OneDrive - Acme\\solum",
+      driveType: (p: string) => (p.toUpperCase().startsWith("D:") ? "remote" : "fixed"),
+    })).toEqual({ kind: "network", reason: "mapped network drive" });
   });
 
   it("finds database and sidecar files that are symbolic links without following them", () => {

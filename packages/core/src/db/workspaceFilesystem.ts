@@ -28,12 +28,20 @@ export interface WorkspaceFilesystemProbe {
   env?: Record<string, string | undefined>;
   /** Resolves symbolic links; the default uses fs.realpathSync on the running platform. */
   realpath?: (path: string) => string;
-  /** Returns the filesystem type of the path; the default uses fs.statfsSync on Linux and Windows and the macOS mount table on macOS. */
+  /** Returns the filesystem type of the path; the default uses fs.statfsSync on Linux and Windows (macOS has no usable type there). */
   statfs?: (path: string) => { type?: number | bigint } | undefined;
   /** Windows only: type of the drive that holds the path ("remote" for a mapped network drive); the default asks Windows for it. */
   driveType?: (path: string) => "fixed" | "remote" | "removable" | "unknown" | undefined;
-  /** macOS only: filesystem type name ("apfs", "hfs", "nfs", "smbfs") from the native mount table; the default reads /sbin/mount. */
+  /**
+   * macOS only: the filesystem type name for the path as the system reports it directly ("apfs", "hfs", "nfs", "smbfs").
+   * The default asks `stat -f %T`; when that gives nothing the mount table below is used.
+   */
   fsTypeName?: (path: string) => string | undefined;
+  /**
+   * macOS only: the native mount table (`/sbin/mount` output: lines of `<source> on <mount-point> (<type>, <options>)`).
+   * The default reads `/sbin/mount`.
+   */
+  mountTable?: () => string | undefined;
 }
 
 /** f_type values of network or virtual filesystems (Linux magic.h, 9p, FUSE/virtiofs, macOS NFS). */
@@ -85,10 +93,13 @@ function providerName(folder: string): string {
   return folder;
 }
 
-/** Sync services that name their folder in the home folder, including organization variants such as "OneDrive - Acme". */
+/**
+ * Sync services that name their folder in the home folder, including organization variants such as "OneDrive - Acme",
+ * "OneDrive-Acme", "OneDrive for Business" and the environment folder names "OneDriveCommercial" / "OneDriveConsumer".
+ */
 const syncedFolderName = (name: string): string | undefined => {
   if (/^dropbox($|[-_ (])/i.test(name)) return "Dropbox";
-  if (/^onedrive($|[-_ (])/i.test(name)) return "OneDrive";
+  if (/^onedrive($|[-_ (]|(?:commercial|consumer|business|personal)$)/i.test(name)) return "OneDrive";
   if (/^google ?drive($|[-_ (])/i.test(name)) return "Google Drive";
   return undefined;
 };
@@ -137,7 +148,7 @@ const isUnc = (path: string) => {
 
 function windowsSynced(path: string, home: string, env: Record<string, string | undefined>): WorkspaceFilesystem | null {
   const p = win32.normalize(path.replace(/\//g, "\\"));
-  for (const key of ["OneDrive", "OneDriveConsumer", "OneDriveCommercial"] as const) {
+  for (const key of ["OneDrive", "OneDriveConsumer", "OneDriveCommercial", "OneDriveBusiness"] as const) {
     const dir = env[key];
     if (dir && insideWin(p, win32.normalize(dir))) return { kind: "synced", reason: "OneDrive" };
   }
@@ -179,22 +190,26 @@ export interface MountEntry {
 }
 
 /**
- * Reads the mount table of macOS (`/sbin/mount`): lines of "source on mount-point (options)" where the first option is the
- * filesystem type and local volumes carry "local". Also accepts the Linux /proc/mounts shape.
+ * Reads the mount table of macOS (`/sbin/mount`): lines of "<source> on <mount-point> (<type>, <options>)" where the first
+ * option is the filesystem type and local volumes carry "local". Also accepts the Linux /proc/mounts shape.
+ *
+ * The mount point is an absolute path and a path component cannot hold "/", so the separator is the last " on /"; a mount
+ * point whose name contains " on " (such as "/Volumes/My on Drive") stays whole. The options are the final "(...)" with no
+ * nested parentheses. Lines that match neither shape are skipped rather than guessed.
  */
 export function parseMountTable(text: string): MountEntry[] {
   const entries: MountEntry[] = [];
   for (const line of text.split(/\r?\n/)) {
     const trimmed = line.trim();
     if (!trimmed) continue;
-    const mac = /^\S.* on (.+) \(([^)]*)\)$/.exec(trimmed);
+    const mac = /^(.*) on (\/.*) \(([^()]*)\)$/.exec(trimmed);
     if (mac) {
-      const options = mac[2]!.split(",").map((option) => option.trim().toLowerCase()).filter(Boolean);
-      entries.push({ mountPoint: mac[1]!.trim(), type: options[0] ?? "", options });
+      const options = mac[3]!.split(",").map((option) => option.trim().toLowerCase()).filter(Boolean);
+      entries.push({ mountPoint: mac[2]!.trim(), type: options[0] ?? "", options });
       continue;
     }
     const fields = trimmed.split(/\s+/);
-    if (fields.length >= 4 && fields[0]!.startsWith("/")) {
+    if (fields.length >= 4 && fields[0]!.startsWith("/") && fields[1]!.startsWith("/")) {
       entries.push({ mountPoint: fields[1]!.replace(/\\040/g, " "), type: fields[2]!.toLowerCase(), options: fields[3]!.split(",").map((option) => option.toLowerCase()) });
     }
   }
@@ -215,6 +230,14 @@ export function filesystemFromMountTable(text: string, path: string): { type: st
   return { type: best.type, ...(best.options.includes("local") && { local: true }) };
 }
 
+/** Classifies a filesystem type name that macOS reports directly ("apfs", "nfs", "smbfs"). */
+function darwinFilesystemFromType(type: string): WorkspaceFilesystem {
+  const lower = type.trim().toLowerCase();
+  if (DARWIN_NETWORK_TYPES.has(lower)) return { kind: "network", reason: `${lower.toUpperCase()} mount` };
+  if (DARWIN_LOCAL_TYPES.has(lower)) return { kind: "local", reason: `local filesystem (${lower})` };
+  return { kind: "unknown", reason: `unrecognized filesystem type "${lower}"` };
+}
+
 function darwinFilesystemFromMounts(mounts: string, path: string): WorkspaceFilesystem | undefined {
   const found = filesystemFromMountTable(mounts, path);
   if (!found) return undefined;
@@ -223,6 +246,16 @@ function darwinFilesystemFromMounts(mounts: string, path: string): WorkspaceFile
   // "local" on a volume is the mount table's own statement; apfs/hfs and friends are local types regardless.
   if (found.local || DARWIN_LOCAL_TYPES.has(type)) return { kind: "local", reason: `local filesystem (${type})` };
   return { kind: "unknown", reason: `unrecognized filesystem type "${type}"` };
+}
+
+/** `stat -f %T` prints the filesystem type name of a path directly (structured, no mount-name parsing). */
+function darwinTypeFromSystem(path: string): string | undefined {
+  try {
+    const out = execFileSync("stat", ["-f", "%T", path], { encoding: "utf8", timeout: 2000 }).trim();
+    return /^[A-Za-z0-9_.+-]+$/.test(out) ? out : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 function defaultDarwinMounts(): string | undefined {
@@ -254,22 +287,47 @@ export function workspaceFilesystem(path: string, probe: WorkspaceFilesystemProb
   };
   const candidates = [...new Set([resolveReal(path), path])];
 
+  let winDriveTypes: ("fixed" | "remote" | "removable" | "unknown" | undefined)[] | undefined;
   if (platform === "win32") {
     for (const candidate of candidates) {
       if (isUnc(candidate)) return { kind: "network", reason: "UNC path" };
     }
     const driveType = probe.driveType ?? (platform === process.platform ? windowsDriveTypeFromSystem : undefined);
-    const drive = driveType?.(path);
-    // A mapped network drive is network evidence, even when its path sits under a OneDrive or Dropbox folder.
-    if (drive === "remote") return { kind: "network", reason: "mapped network drive" };
+    // The canonical (resolved) path too: a link on a fixed drive can resolve to a mapped network drive, and that is the
+    // drive the database really sits on.
+    winDriveTypes = candidates.map((candidate) => {
+      try { return driveType?.(candidate); } catch { return undefined; }
+    });
+    if (winDriveTypes.includes("remote")) return { kind: "network", reason: "mapped network drive" };
   } else {
     const onNativePlatform = platform === process.platform;
-    const mountType = probe.fsTypeName ?? (platform === "darwin" && onNativePlatform ? () => defaultDarwinMounts() : undefined);
+    const readType = probe.fsTypeName ?? (platform === "darwin" && onNativePlatform ? darwinTypeFromSystem : undefined);
+    const readMounts = probe.mountTable ?? (platform === "darwin" && onNativePlatform ? defaultDarwinMounts : undefined);
     if (platform === "darwin" && !probe.statfs) {
-      // macOS statfs has no usable filesystem type; the mount table does.
+      // macOS statfs has no usable filesystem type: prefer the structured type name (`stat -f %T`), and use the native
+      // mount table when that gives nothing. Both are read once per call.
+      let mounts: string | undefined;
+      let mountsRead = false;
+      const mountText = () => {
+        if (!mountsRead) {
+          mountsRead = true;
+          try { mounts = readMounts?.() ?? undefined; } catch { mounts = undefined; }
+        }
+        return mounts;
+      };
+      const evidence = (candidate: string): WorkspaceFilesystem | undefined => {
+        let typeName: string | undefined;
+        try { typeName = readType?.(candidate)?.trim(); } catch { typeName = undefined; }
+        if (typeName && /^[A-Za-z0-9_.+-]+$/.test(typeName)) {
+          const found = darwinFilesystemFromType(typeName);
+          if (found.kind !== "unknown") return found;
+          return (mountText() === undefined ? undefined : darwinFilesystemFromMounts(mountText()!, candidate)) ?? found;
+        }
+        const text = mountText();
+        return text === undefined ? undefined : darwinFilesystemFromMounts(text, candidate);
+      };
       for (const candidate of candidates) {
-        const mounts = mountType?.(candidate);
-        const found = mounts === undefined ? undefined : darwinFilesystemFromMounts(mounts, candidate);
+        const found = evidence(candidate);
         if (found?.kind === "network") return found;
       }
       for (const candidate of candidates) {
@@ -277,8 +335,7 @@ export function workspaceFilesystem(path: string, probe: WorkspaceFilesystemProb
         if (synced) return synced;
       }
       for (const candidate of candidates) {
-        const mounts = mountType?.(candidate);
-        const found = mounts === undefined ? undefined : darwinFilesystemFromMounts(mounts, candidate);
+        const found = evidence(candidate);
         if (found) return found;
       }
       return { kind: "unknown", reason: "filesystem type could not be read" };
@@ -299,14 +356,9 @@ export function workspaceFilesystem(path: string, probe: WorkspaceFilesystemProb
     type = undefined;
     unreadable = true;
   }
-  let magic: number | undefined;
-  if (type !== undefined && type !== null) {
-    try {
-      magic = Number(BigInt.asUintN(32, typeof type === "bigint" ? type : BigInt(numberOf(type))));
-    } catch {
-      magic = undefined;
-    }
-  }
+  const reading = filesystemMagic(type);
+  if (reading.invalid) return { kind: "unknown", reason: "invalid filesystem type" };
+  const magic = reading.magic;
   const name = magic === undefined ? undefined : NETWORK_MAGIC[`0x${magic.toString(16)}`];
   if (name) return { kind: "network", reason: name };
 
@@ -320,8 +372,8 @@ export function workspaceFilesystem(path: string, probe: WorkspaceFilesystemProb
       const synced = windowsSynced(candidate, home, env);
       if (synced) return synced;
     }
-    const drive = (probe.driveType ?? (platform === process.platform ? windowsDriveTypeFromSystem : undefined))?.(path);
-    if (drive === "fixed" || drive === "removable") return { kind: "local", reason: "local filesystem" };
+    // A remote drive already returned network above (for the given path and the resolved one).
+    if (winDriveTypes?.some((value) => value === "fixed" || value === "removable")) return { kind: "local", reason: "local filesystem" };
   }
 
   if (unreadable || magic === undefined) return { kind: "unknown", reason: "filesystem type could not be read" };
@@ -346,7 +398,18 @@ export function workspaceDatabaseLinks(workspaceDir: string): string[] {
   return links;
 }
 
-function numberOf(value: number): number {
-  if (!Number.isFinite(value)) throw new TypeError("Invalid filesystem type");
-  return Math.trunc(value);
+/**
+ * The 32-bit filesystem type a `statfs` result carries. A signed 32-bit negative value is read as its unsigned
+ * two's-complement type (some platforms report it that way). Anything else — a fraction, NaN, infinity, or a value
+ * outside the 32-bit range — is invalid: it never maps onto a known local type.
+ */
+function filesystemMagic(type: unknown): { magic?: number; invalid?: boolean } {
+  if (type === undefined || type === null) return {};
+  if (typeof type === "bigint") {
+    if (type < -(1n << 31n) || type > 0xffffffffn) return { invalid: true };
+    return { magic: Number(BigInt.asUintN(32, type)) };
+  }
+  if (typeof type !== "number" || !Number.isFinite(type) || !Number.isInteger(type)) return { invalid: true };
+  if (type < -0x80000000 || type > 0xffffffff) return { invalid: true };
+  return { magic: type < 0 ? type + 0x100000000 : type };
 }
