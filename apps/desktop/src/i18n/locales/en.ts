@@ -1620,6 +1620,7 @@ export const en = {
   "Open the record": "Open the record",
   "Nothing is captured yet": "Nothing is captured yet",
   "What Solum captures from the screen, or takes over from Reprise, appears here in the order of its time.": "What Solum captures from the screen, or takes over from Reprise, appears here in the order of its time.",
+  "Sync the draft before closing.": "Sync the draft before closing.",
   "Sync the draft before closing Timeline.": "Sync the draft before closing Timeline.",
   "Stopping…": "Stopping…",
   "Loading the timeline…": "Loading the timeline…",
