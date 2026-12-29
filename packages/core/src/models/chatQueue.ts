@@ -186,6 +186,16 @@ export class ChatQueue {
     }
   }
 
+  /** Managed product Home no longer sends legacy queued chats automatically. Call only
+   * while holding exclusive workspace ownership, before starting any worker. Keep the
+   * original messages and distinguish an attempt that may already have arrived. */
+  holdLegacyForCanonicalHome(): void {
+    this.db.transaction(()=>{
+      this.db.sqlite.prepare("UPDATE chat_queue SET state='held',claim=NULL,reason=? WHERE state='sending'").run(JSON.stringify({key:HELD.midway}));
+      this.db.sqlite.prepare("UPDATE chat_queue SET state='held',claim=NULL,reason=? WHERE state='waiting'").run(JSON.stringify("An older queued chat is held. Solum does not send it by itself."));
+    });
+  }
+
   /** Something says that the connection may be back, such as the window of the app. It is no more than a hint. */
   hint(): void {
     this.tries = this.notBefore = 0;

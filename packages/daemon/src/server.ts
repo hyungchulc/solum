@@ -100,7 +100,8 @@ try {
         return ctx!.memoryHub.unavailableDir() ? null : ctx!.memoryHub;
       });
       stopChannels = startChannels(ctx.channels);
-      stopChatQueue = startChatQueue(ctx.chatQueue);
+      if (managed) ctx.chatQueue.holdLegacyForCanonicalHome();
+      else stopChatQueue = startChatQueue(ctx.chatQueue);
       // Only when the user has opened it.
       void ctx.inboxServer.start();
     }

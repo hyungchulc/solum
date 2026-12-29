@@ -468,11 +468,13 @@ it("shares one canonical Home conversation and guards local-only history across 
   const get=async()=>(await call("GET","/api/home/conversation",undefined,headers)).data;
   const send=async(message:string,onDevice:boolean,modelId:string)=>{
     const {draft}=await get();
-    const saved=await call("PATCH","/api/home/draft",{value:message,onDevice,attachmentIds:[],expectedRevision:draft.revision},headers);
+    const saved=await call("PATCH","/api/home/draft",{value:message,onDevice,modelId,attachmentIds:[],expectedRevision:draft.revision},headers);
     expect(saved.status).toBe(200);
     return call("POST","/api/home/ask",{message,onDevice,modelId,attachmentIds:[],expectedRevision:saved.data.draft.revision},headers);
   };
   expect((await get()).conversation).toBeNull();
+  expect((await call("PATCH","/api/home/draft",{value:"untouched",modelId:"not-a-model",onDevice:false,expectedRevision:0},headers)).status).toBe(400);
+  expect((await get()).draft.revision).toBe(0);
   const localOnly=await send("secret private fixture",true,"solum-local");
   expect(localOnly.status).toBe(200);
   const first=await get();
@@ -496,7 +498,7 @@ it("canonical send continues after submitting window disconnects, rejects a conc
   const get=async()=>(await call("GET","/api/home/conversation",undefined,headers)).data;
   const marker=join(dir,"canonical-active"),release=join(dir,"canonical-release");
   program("claude",`const fs=require("node:fs");fs.readFileSync(0);fs.writeFileSync(${JSON.stringify(marker)},"");const timer=setInterval(()=>{if(fs.existsSync(${JSON.stringify(release)})){clearInterval(timer);console.log(JSON.stringify({type:"result",is_error:false,result:"Fixture finished"}));}},10);`);
-  const saved=await call("PATCH","/api/home/draft",{value:"First shared turn",onDevice:false,attachmentIds:[],expectedRevision:0},headers);
+  const saved=await call("PATCH","/api/home/draft",{value:"First shared turn",onDevice:false,modelId:"claude",attachmentIds:[],expectedRevision:0},headers);
   const controller=new AbortController();
   const first=fetch(`http://127.0.0.1:${ctx.port}/api/home/ask`,{method:"POST",headers:{...headers,"Content-Type":"application/json"},body:JSON.stringify({message:"First shared turn",modelId:"claude",onDevice:false,attachmentIds:[],expectedRevision:saved.data.draft.revision}),signal:controller.signal}).catch(()=>undefined);
   await vi.waitFor(()=>expect(existsSync(marker)).toBe(true),5000);
@@ -516,7 +518,7 @@ it("explicitly cancels the canonical running turn without storing a reply or dis
   const get=async()=>(await call("GET","/api/home/conversation",undefined,headers)).data;
   const marker=join(dir,"canonical-cancel-active");
   program("claude",`const fs=require("node:fs");fs.readFileSync(0);fs.writeFileSync(${JSON.stringify(marker)},"");setInterval(()=>{},100);`);
-  const saved=await call("PATCH","/api/home/draft",{value:"Cancel fixture",onDevice:false,attachmentIds:[],expectedRevision:0},headers);
+  const saved=await call("PATCH","/api/home/draft",{value:"Cancel fixture",onDevice:false,modelId:"claude",attachmentIds:[],expectedRevision:0},headers);
   const first=call("POST","/api/home/ask",{message:"Cancel fixture",modelId:"claude",onDevice:false,attachmentIds:[],expectedRevision:saved.data.draft.revision},headers);
   await vi.waitFor(()=>expect(existsSync(marker)).toBe(true),5000);
   const active=await get();

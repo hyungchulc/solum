@@ -15,12 +15,12 @@ describe("canonical home conversation",()=>{
   const conv=new Conversations(db), old=conv.add(undefined,turn("Former ordinary")!)!;
   const first=new HomeConversationStore(db,"workspace"), second=new HomeConversationStore(other,"workspace");
   expect(first.state(queue).conversation?.id).toBe(old.id);
-  const draft=first.saveDraft("private fixture",true,[],0),claim=first.claim("private fixture",true,[],draft.revision,"local","local");
+  const draft=first.saveDraft("private fixture",true,[],0,{modelId:"local"}),claim=first.claim("private fixture",true,[],draft.revision,"local","local");
   expect(claim.conversationId).toBe(old.id);expect(second.state(queue).active?.modelId).toBe("local");
   expect(()=>second.claim("private fixture",true,[],draft.revision,"another")).toThrow(/active turn/);
   expect(conv.add(claim.conversationId,turn("Local-only private",true),undefined,()=>first.canCommit(claim.id))).not.toBeNull();
   first.finish(claim.id,true);
-  const next=second.saveDraft("external question",false,[],first.state(queue).draft.revision);
+  const next=second.saveDraft("external question",false,[],first.state(queue).draft.revision,{modelId:"claude"});
   const reply=second.claim("external question",false,[],next.revision,"claude","claude");
   expect(reply.conversationId).toBe(old.id);
   expect(conv.history(old.id,false).map(x=>x.text)).not.toContain("Local-only private");
@@ -29,6 +29,19 @@ describe("canonical home conversation",()=>{
   second.finish(reply.id,false);
  });
 
+ it("shares next-model selection via the same CAS and does not reset it on send",()=>{
+  const one=new HomeConversationStore(db,"workspace"),another=new HomeConversationStore(other,"workspace");
+  const old=one.saveDraft("draft",false,[],0,{modelId:"first"});
+  const next=another.saveDraft("draft",false,[],old.revision,{modelId:"second"});
+  expect(one.state(queue).draft.modelId).toBe("second");
+  expect(()=>one.claim("draft",false,[],next.revision,"first")).toThrow(/shared draft changed/);
+  const claim=one.claim("draft",false,[],next.revision,"second");
+  expect(another.state(queue).draft.modelId).toBe("second");
+  one.finish(claim.id,false);
+  const restored=another.state(queue).draft;
+  expect(restored.modelId).toBe("second");
+  expect(another.saveDraft(restored.value,false,[],restored.revision,{}).modelId).toBeUndefined();
+ });
  it("does not create a chat until explicit send, rejects stale edits and keeps private drafts sticky",()=>{
   const one=new HomeConversationStore(db,"workspace"),another=new HomeConversationStore(other,"workspace");
   expect(one.state(queue).conversation).toBeNull();

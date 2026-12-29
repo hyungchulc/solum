@@ -1128,9 +1128,12 @@ function homeRevision(body:Input):number {
   if(revision===undefined)throw new InputError("expectedRevision is required.");
   return revision;
 }
-function homeDraft(call:RouteCall) {
+async function homeDraft(call:RouteCall) {
   const owner=canonicalOwner(call),{body}=call;
-  return {draft:owner.store.saveDraft(optString(body,"value")??"",call.home.localOnly||(optBoolean(body,"onDevice")??false),optStrings(body,"attachmentIds")??[],homeRevision(body))};
+  const selection=body.modelId===undefined?undefined:{modelId:body.modelId===null?undefined:optString(body,"modelId")};
+  if(selection?.modelId!==undefined&&!(await listModels(call.ctx)).some(model=>model.id===selection.modelId))throw new InputError("Unknown model for the shared draft.");
+  requireHomePolicy(call.ctx.db,call.home);
+  return {draft:owner.store.saveDraft(optString(body,"value")??"",call.home.localOnly||(optBoolean(body,"onDevice")??false),optStrings(body,"attachmentIds")??[],homeRevision(body),selection)};
 }
 function finishHomeAttempt(ctx:SolumContext,id:string,result:unknown) {
   const owner=homeConversation(ctx);
@@ -1153,6 +1156,8 @@ async function homeAsk(call:RouteCall) {
   if(body.localSearchSessionId!==undefined)throw new HttpError(409,"Use the shared assistant to ask about the query without an old lookup attachment.");
   const message=reqString(body,"message"),modelId=optString(body,"modelId"),onDevice=call.home.localOnly||(optBoolean(body,"onDevice")??false),files=optStrings(body,"attachmentIds")??[];
   if(body.conversationId!==undefined)throw new InputError("The shared conversation chooses its own identity.");
+  requireHomePolicy(ctx.db,call.home);
+  if(modelId!==undefined&&!(await listModels(ctx)).some(model=>model.id===modelId))throw new InputError("Unknown model for the shared draft.");
   requireHomePolicy(ctx.db,call.home);
   attachmentsOf(ctx,files); // Validate references before claiming a turn.
   const claimed=owner.store.claim(message,onDevice,files,homeRevision(body),modelId,chosenNow(ctx.db,modelId));
