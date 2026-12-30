@@ -13,7 +13,7 @@ import { SentLog } from "../models/sentLog.js";
 import { updateSettings } from "../settings/settings.js";
 import { AgentInbox, INBOX_KINDS, INBOX_LIMITS, InboxRefusal, publicAddress } from "./agentInbox.js";
 import { checkScript, INBOX_SECRET, setupText, tunnelCommands } from "./agentInboxSetup.js";
-import { checkTunnels } from "./tunnels.js";
+import { checkTunnels, TAILSCALE_APP } from "./tunnels.js";
 
 let dir: string, db: OneDb, inbox: AgentInbox, clock: number;
 const LEASE = INBOX_LIMITS.leaseMs;
@@ -230,7 +230,8 @@ describe("a token", () => {
     const { id, token } = add(), done = post(id, "Done"), claim = inbox.claim(id)!.claim;
     inbox.reply(id, { claim, text: "Yes", status: "done" });
     const open = post(id, "Pay the rent");
-    inbox.setDoor({ enabled: true, port: 40_000, url: "https://old.example.com" });
+    // The yes to a public address is none any more either.
+    inbox.setDoor({ enabled: true, port: 40_000, url: "https://a.ts.net", funnel: { address: "https://a.ts.net" } });
     const { name } = await createBackup(db, join(dir, "backups"));
     await prepareRestore(db, join(dir, "backups"), name);
     db.close();
@@ -317,7 +318,7 @@ it("says whether the tunnel programs are there and signed in, and only asks them
   const bin = join(dir, "bin"), ran = join(dir, "ran");
   const install = (name: string, then: string) => { writeFileSync(join(bin, name), `#!${process.execPath}\nrequire("node:fs").appendFileSync(${JSON.stringify(ran)}, process.argv.slice(2).join(" ") + "\\n");${then}`); chmodSync(join(bin, name), 0o755); };
   mkdirSync(bin);
-  vi.stubEnv("PATH", bin);
+  vi.stubEnv("PATH", bin); TAILSCALE_APP.path = join(dir, "none");
   expect(await checkTunnels()).toEqual([{ program: "tailscale", state: "missing" }, { program: "cloudflared", state: "missing" }]);
   const says = (status: object) => `console.log(${JSON.stringify(JSON.stringify(status))})`;
   install("tailscale", says({ BackendState: "Running", Self: { DNSName: "my-mac.tail1234.ts.net." }, Peer: { x: { DNSName: "secret-host.ts.net." } } }));

@@ -1,0 +1,39 @@
+name: AI downloads
+
+# Setup fetches Claude Code and Codex from their makers. This looks whether they still send what Solum expects:
+# the addresses, the lists with the checksums, and the signatures. Nothing that is fetched is started.
+on:
+  pull_request:
+    paths:
+      - packages/core/src/onboarding/install.ts
+      - .github/workflows/ai-downloads.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ai-downloads-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  signatures:
+    name: Signatures of the AI programs (macOS)
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @solum/core exec vitest run src/onboarding/install.test.ts -t "the makers"
+        env:
+          SOLUM_CHECK_AI_DOWNLOADS: "1"

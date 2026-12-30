@@ -98,7 +98,7 @@ async function connectGmail(): Promise<void> {
 async function call(method: string, route: string, body?: unknown) {
   const response = await fetch(`http://127.0.0.1:${ctx.port}${route}`, {
     method,
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", "X-Solum-Request": "1", "X-Solum-Workspace": ctx.workspaceKey },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   const text = await response.text();
@@ -112,7 +112,7 @@ async function ok(method: string, route: string, body?: unknown) {
 }
 
 async function openInbox(): Promise<void> {
-  await ok("PATCH", "/api/inbox", { enabled: true, port: inboxPort });
+  await ok("PATCH", "/api/inbox", { enabled: true, port: inboxPort, url: "" });
 }
 
 async function addAgent(kind = "pickle", name = "Pickle"): Promise<{ id: string; token: string }> {
