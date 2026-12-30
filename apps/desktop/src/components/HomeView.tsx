@@ -26,6 +26,7 @@ import { pressed } from '../shortcuts'
 import { WEB_MODELS } from '../../../../packages/core/src/captions/captions'
 import { readChatDraft, writeChatDraft, readChatDraftPrivate } from '../chatDraft'
 import { useCanonicalHome } from '../useCanonicalHome'
+import { useChatScroll } from '../useChatScroll'
 import { FORGETTING_CLIS } from '../../../../packages/core/src/incognito/clis'
 
 const prompts = [
@@ -100,7 +101,6 @@ function CanonicalHome({data,refresh,picked,defaultModel,selectModel,visible,ins
   })
   const files=canonical.draft.attachmentIds.map(id=>[...(canonical.draft.attachments??[]),...localFiles].find(item=>item.id===id)??{id,name:t('Attachment'),kind:'file' as const})
   const fileInput=useRef<HTMLInputElement>(null)
-  const chat=useRef<HTMLDivElement>(null)
   const composer=useRef<HTMLTextAreaElement>(null)
   const preparing=busy&&(!active||active.phase==='interrupted')
   const modelAvailable=availabilityOfChoice(models,model)
@@ -112,9 +112,7 @@ function CanonicalHome({data,refresh,picked,defaultModel,selectModel,visible,ins
   const boards=data.evaluatedDashboards
   const allBoards=generated&&!boards.some(b=>b.dashboard.id===generated.dashboard.id)?[generated,...boards]:boards
 
-  useEffect(()=>{
-    if(visible&&chat.current) chat.current.scrollTop=chat.current.scrollHeight
-  },[canonical.snapshot?.conversation?.updatedAt,active?.id,active?.phase,queue.length,visible])
+  const scroll=useChatScroll(visible,active?.id,[conversation?.updatedAt,active?.phase,queue.length].join(' '))
 
   async function send(text:string) {
     const message=text.trim()
@@ -176,6 +174,12 @@ function CanonicalHome({data,refresh,picked,defaultModel,selectModel,visible,ins
     catch(failure){setError(errorMessage(failure))}
     finally{cancelInFlight.current=false}
   }
+  /** Only puts the last question back into the box. The user looks at it, can choose another model, and sends it. */
+  const asked=canonical.snapshot?.turns.at(-1)
+  const askAgain=asked?.message&&!draft.trim()&&!files.length&&canonical.ready&&!canonical.conflict&&!busy?()=>{
+    canonical.editDraft(current=>({value:asked.message,attachmentIds:asked.files.map(file=>file.id),onDevice:current.onDevice||onDevice||asked.onDevice}))
+    composer.current?.focus()
+  }:undefined
   const legacyHistory=canonical.snapshot?.legacyHistory===true
   const empty=!messages.length&&!queue.length&&!active&&!legacyHistory
   const modelName=(id:string)=>models.find(o=>o.id===id)?.name??id
@@ -187,11 +191,11 @@ function CanonicalHome({data,refresh,picked,defaultModel,selectModel,visible,ins
   const last=messages.at(-1)
   const withheld=!onDevice&&messages.some(m=>m.onDevice)
   return <div className="home-view" hidden={!visible}>
-      {!empty && <div ref={chat} role="log" className="chat-thread">
+      {!empty && <div {...scroll} role="log" className="chat-thread">
         <div className="chat-thread-inner">
           {conversation?.importedFrom&&<p className="muted">{t('Imported from {app}. When you go on here, the end of this chat goes along to the model that you choose. Tools and searches of the web never get it.',{app:chatOrigins[conversation.importedFrom]})}</p>}
           {messages.map((m,i)=>{
-            return m.model?<ChatAnswer key={i} answer={{reply:m.text,modelUsed:m.model,context:m.context??[],memoryContext:m.memoryContext,recordContext:m.recordContext,routing:m.routing,rules:m.rules,web:m.web,tools:m.tools}} modelName={modelName} models={data.models} records={data.records} memoryStatuses={data.memoryStatuses} visible={visible} onOpenRecord={openTaskRecord} onOpenModelSettings={openModelSettings} onConnect={withoutAi?openSetup:undefined}/>:<div key={i} className="message-user">
+            return m.model?<ChatAnswer key={i} identity={identity} onAskAgain={i===messages.length-1&&!active?askAgain:undefined} answer={{reply:m.text,modelUsed:m.model,context:m.context??[],memoryContext:m.memoryContext,recordContext:m.recordContext,routing:m.routing,rules:m.rules,web:m.web,tools:m.tools}} modelName={modelName} models={data.models} records={data.records} memoryStatuses={data.memoryStatuses} visible={visible} onOpenRecord={openTaskRecord} onOpenModelSettings={openModelSettings} onConnect={withoutAi?openSetup:undefined}/>:<div key={i} className="message-user">
             {m.text}{m.files?.map((f,j)=><div key={j} className="muted mt-1">{f}</div>)}
           </div>})}
           {queue.map(item=><div key={'queued-'+item.id} className="message-queued">
@@ -247,7 +251,7 @@ function CanonicalHome({data,refresh,picked,defaultModel,selectModel,visible,ins
           {onDevice&&<span className="home-privacy-note">{t('This Home chat stays on this computer.')}</span>}
           {/* Only the way to Setup. What is written here, its files, its model and its privacy stay as they are. */}
           {withoutAi&&!(last&&isNoAi({reply:last.text,modelUsed:last.model}))&&<span role="status">{t(!others?NO_AI_TEXTS.none:alone?NO_AI_TEXTS.picked:'None of the models Auto may ask is available.')}{openSetup&&<> <button type="button" className="btn" onClick={openSetup}>{t('Connect an AI')}</button></>}</span>}
-          {!modelAvailable&&!withoutAi&&<span role="status">{t('Selected model is unavailable.')}</span>}
+          {!modelAvailable&&!withoutAi&&<span role="status">{t('This model is not available now. Choose another one here. What you wrote stays.')}</span>}
           {(!empty||web||tools||onDevice)&&<details className="home-context-details"><summary>{t('Context & privacy')}{web&&<span> · {t('Web allowed')}</span>}{tools&&<span> · {t('Tools allowed')}</span>}</summary>
             {!empty&&!alone&&<p>{t(withheld?'Earlier messages of this chat go along with yours, except the ones that you kept on this computer.':'Earlier messages of this chat go along with yours.')}</p>}
             {onDevice&&<p>{t('Manage new chats in Settings, Privacy & Security.')}</p>}
@@ -260,9 +264,9 @@ function CanonicalHome({data,refresh,picked,defaultModel,selectModel,visible,ins
           {prompts.map(({icon:Icon,label,message})=><button key={label} disabled={locked} title={t(message)} onClick={()=>{setDraft(t(message));composer.current?.focus()}}><Icon/>{t(label)}</button>)}
         </div>}
       </div>
-    {hasInspector&&inspector&&createPortal(<><LiveActivity activity={activity??data.activity??emptyLiveActivity()} models={data.homeModels??data.models} onOpenModelSettings={openModelSettings}/><DashboardPicker boards={allBoards} records={data.records} selectedId={dashboardId} onSelectedChange={setDashboardId}/>{visible&&<DashboardSummaryDisclosure key={data.workspaceKey} workspaceKey={data.workspaceKey}/>}</>,inspector)}
+    {hasInspector&&inspector&&createPortal(<><LiveActivity activity={activity??data.activity??emptyLiveActivity()} models={data.homeModels??data.models} onOpenModelSettings={openModelSettings} onOpenRecord={openTaskRecord}/><DashboardPicker boards={allBoards} records={data.records} selectedId={dashboardId} onSelectedChange={setDashboardId}/>{visible&&<DashboardSummaryDisclosure key={data.workspaceKey} workspaceKey={data.workspaceKey}/>}</>,inspector)}
     {visible&&!hasInspector&&<HomeDashboardFallback workspaceKey={data.workspaceKey}>
-      <LiveActivity activity={activity??data.activity??emptyLiveActivity()} models={data.homeModels??data.models} onOpenModelSettings={openModelSettings}/>
+      <LiveActivity activity={activity??data.activity??emptyLiveActivity()} models={data.homeModels??data.models} onOpenModelSettings={openModelSettings} onOpenRecord={openTaskRecord}/>
       <DashboardPicker boards={allBoards} records={data.records} selectedId={dashboardId} onSelectedChange={setDashboardId}/>
     </HomeDashboardFallback>}
   </div>
@@ -301,7 +305,6 @@ function IncognitoHome({data,refresh,picked,defaultModel,selectModel,visible,ins
   const keeps=!isChoosing(model)&&models.some(item=>item.id===provider&&item.kind==='cli')&&!FORGETTING_CLIS.includes(provider)
   const uploads=useUploads(file=>setFiles(list=>[...list,file]),undefined,true)
   const fileInput=useRef<HTMLInputElement>(null)
-  const chat=useRef<HTMLDivElement>(null)
   const composer=useRef<HTMLTextAreaElement>(null)
   const locked=busy||!!uploads.pending||!modelAvailable||keeps
   const messages:Message[]=turns.flatMap(turn=>[
@@ -310,9 +313,7 @@ function IncognitoHome({data,refresh,picked,defaultModel,selectModel,visible,ins
   ])
   const modelName=(id:string)=>models.find(o=>o.id===id)?.name??id
   const empty=!messages.length&&!busy
-  useEffect(()=>{
-    if(visible&&chat.current) chat.current.scrollTop=chat.current.scrollHeight
-  },[turns.length,busy,visible])
+  const scroll=useChatScroll(visible,busy?'asked '+turns.length:undefined,turns.length+' '+busy)
   // Another window may have begun this session's chat already; solumd holds it in memory only.
   const newest=data.incognito?.chats?.[0]?.id
   useEffect(()=>{
@@ -346,10 +347,10 @@ function IncognitoHome({data,refresh,picked,defaultModel,selectModel,visible,ins
     } finally {setBusy(false)}
   }
   return <div className="home-view" hidden={!visible}>
-      {!empty && <div ref={chat} role="log" className="chat-thread">
+      {!empty && <div {...scroll} role="log" className="chat-thread">
         <div className="chat-thread-inner">
           {messages.map((m,i)=>{
-            return m.model?<ChatAnswer key={i} answer={{reply:m.text,modelUsed:m.model,context:m.context??[],routing:m.routing,rules:m.rules,web:m.web,tools:m.tools}} modelName={modelName} models={data.models} records={data.records} memoryStatuses={data.memoryStatuses} visible={visible} onOpenRecord={openTaskRecord} onOpenModelSettings={openModelSettings}/>:<div key={i} className="message-user">
+            return m.model?<ChatAnswer key={i} identity={identity} answer={{reply:m.text,modelUsed:m.model,context:m.context??[],routing:m.routing,rules:m.rules,web:m.web,tools:m.tools}} modelName={modelName} models={data.models} records={data.records} memoryStatuses={data.memoryStatuses} visible={visible} onOpenRecord={openTaskRecord} onOpenModelSettings={openModelSettings}/>:<div key={i} className="message-user">
             {m.text}{m.files?.map((f,j)=><div key={j} className="muted mt-1">{f}</div>)}
           </div>})}
           {busy&&<div className="muted flex gap-2 items-center"><LoaderCircle className="animate-spin"/>{t('Thinking…')}</div>}
@@ -384,7 +385,7 @@ function IncognitoHome({data,refresh,picked,defaultModel,selectModel,visible,ins
         <div className="home-composer-notices">
           <span className="home-privacy-note" role="status"><VenetianMask size={14} aria-hidden="true"/> {t('Incognito')} · {t('This chat is only in the memory of solumd until you leave incognito.')}</span>
           {keeps&&<span role="status">{t('{model} can keep a history of its own, and Solum cannot switch that off, so it gets nothing in incognito. Choose another model.',{model:modelName(model)})}</span>}
-          {!modelAvailable&&!keeps&&<span role="status">{t('Selected model is unavailable.')}</span>}
+          {!modelAvailable&&!keeps&&<span role="status">{t('This model is not available now. Choose another one here. What you wrote stays.')}</span>}
           {!session.reads&&<span>{t('Off, a chat gets only what you write and attach in it, and your rules. This holds for the whole time that Solum is incognito.')}</span>}
           {!empty&&!keeps&&<p>{t('Of each request, Solum notes only the time, how long it took, the model, where that runs, the tokens, the cost and how it ended. What the provider of the model keeps is its own matter.')}</p>}
         </div>
@@ -393,9 +394,9 @@ function IncognitoHome({data,refresh,picked,defaultModel,selectModel,visible,ins
           {prompts.filter(({label})=>label!=='Build a live dashboard').map(({icon:Icon,label,message})=><button key={label} disabled={locked} title={t(message)} onClick={()=>{setDraft(t(message));composer.current?.focus()}}><Icon/>{t(label)}</button>)}
         </div>}
       </div>
-    {hasInspector&&inspector&&createPortal(<><LiveActivity activity={activity??data.activity??emptyLiveActivity()} models={data.homeModels??data.models} onOpenModelSettings={openModelSettings}/></>,inspector)}
+    {hasInspector&&inspector&&createPortal(<><LiveActivity activity={activity??data.activity??emptyLiveActivity()} models={data.homeModels??data.models} onOpenModelSettings={openModelSettings} onOpenRecord={openTaskRecord}/></>,inspector)}
     {visible&&!hasInspector&&<div className="px-6 pb-4"><Disclosure title={t('Live Dashboard')}>
-      <LiveActivity activity={activity??data.activity??emptyLiveActivity()} models={data.homeModels??data.models} onOpenModelSettings={openModelSettings}/>
+      <LiveActivity activity={activity??data.activity??emptyLiveActivity()} models={data.homeModels??data.models} onOpenModelSettings={openModelSettings} onOpenRecord={openTaskRecord}/>
     </Disclosure></div>}
   </div>
 }

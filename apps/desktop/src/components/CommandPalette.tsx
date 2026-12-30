@@ -368,11 +368,11 @@ export function CommandPalette({ data, running, mode, dark, actions, close }: {
             </div>
           })}
         </div>)}
-        {!flat.length && <div className="command-palette-empty" role="status">
-          {searching ? t('Searching…') : term ? t('Nothing matches “{query}”.', { query: term }) : t('Nothing to show yet.')}
-          {!searching && term && <small>{t('Try another word, or the first consonants of a Korean word.')}</small>}
-        </div>}
       </div>
+      {!flat.length && <div className="command-palette-empty" role="status">
+        {searching ? t('Searching…') : term ? t('Nothing matches “{query}”.', { query: term }) : t('Nothing to show yet.')}
+        {!searching && term && <small>{t('Try another word, or the first consonants of a Korean word.')}</small>}
+      </div>}
       {pending && <div className="command-palette-confirm" role="alertdialog" aria-label={pending.title}
         // The text field keeps the focus, so the keys go on working after Cancel.
         onMouseDown={event => event.preventDefault()}>
