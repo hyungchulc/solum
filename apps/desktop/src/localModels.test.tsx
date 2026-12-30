@@ -2,6 +2,7 @@
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { LocalModel, LocalModels as Inventory, ModelDownload } from '../../../packages/core/src/models/localModels'
+import type { ModelReferenceSummary } from '../../../packages/core/src/models/modelDeletionGuard'
 import { DEFAULT_SOLUM_SETTINGS } from '../../../packages/core/src/settings/settings'
 import { api, type SolumSettings } from './api'
 import { LocalModels } from './components/LocalModels'
@@ -19,12 +20,14 @@ const job = (more: Partial<ModelDownload> = {}): ModelDownload => ({
 })
 const save = vi.fn(async () => true), changed = vi.fn(async () => undefined)
 let local: Inventory, downloads: ModelDownload[]
+const refs = (model: string, more: Partial<ModelReferenceSummary> = {}): ModelReferenceSummary => ({model, total: 0, complete: true, counts: {settings: 0, home_conversation: 0, conversations: 0, waiting_messages: 0, scheduled_jobs: 0, tasks: 0}, locations: [], unread: [], ...more})
 
 beforeEach(() => {
   vi.useFakeTimers()
   save.mockClear(); changed.mockClear()
   local = inventory(); downloads = []
   vi.spyOn(api, 'localModels').mockImplementation(async () => ({ local, downloads }))
+  vi.spyOn(api, 'localModelReferences').mockImplementation(async model => refs(model))
   vi.spyOn(api, 'modelDownloads').mockImplementation(async () => downloads)
 })
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.useRealTimers() })
@@ -77,6 +80,51 @@ describe('local models', () => {
     expect(remove).toHaveBeenCalledWith(chat,{endpoint:'http://127.0.0.1:11434',generation:'preview'})
     expect(screen.getByText('“chat:4b” was deleted.')).toBeTruthy()
     expect([document.activeElement?.textContent, changed.mock.calls.length]).toEqual(['Local models in Ollama', 1])
+  })
+
+  it('shows daemon references before asking for deletion, then checks again on retry', async () => {
+    local = inventory({ models: [model('chat:4b')] })
+    const lookup = vi.mocked(api.localModelReferences)
+    lookup.mockResolvedValueOnce(refs('chat:4b', { total: 3, counts: {...refs('chat:4b').counts, tasks: 2, scheduled_jobs: 1} }))
+    const remove = vi.spyOn(api, 'removeModel').mockResolvedValue(inventory())
+    await show()
+    await press('Delete chat:4b')
+    expect(lookup).toHaveBeenCalledWith('chat:4b')
+    expect(screen.queryByRole('group', { name: 'Delete chat:4b' })).toBeNull()
+    expect(screen.getByText(/Tasks: 2/)).toBeTruthy()
+    expect(screen.getByText(/Scheduled jobs: 1/)).toBeTruthy()
+    expect(remove).not.toHaveBeenCalled()
+    await press('Delete chat:4b')
+    expect(screen.getByRole('group', { name: 'Delete chat:4b' })).toBeTruthy()
+  })
+
+  it('fails closed when the daemon cannot verify references or its lookup fails', async () => {
+    local = inventory({ models: [model('chat:4b')] })
+    const lookup = vi.mocked(api.localModelReferences)
+    lookup.mockResolvedValueOnce(refs('chat:4b', {complete: false, unread: ['tasks']}))
+      .mockRejectedValueOnce(new Error('Unavailable'))
+    const remove = vi.spyOn(api, 'removeModel').mockResolvedValue(inventory())
+    await show()
+    await press('Delete chat:4b')
+    expect(screen.queryByRole('group', { name: 'Delete chat:4b' })).toBeNull()
+    await press('Delete chat:4b')
+    expect(screen.queryByRole('group', { name: 'Delete chat:4b' })).toBeNull()
+    expect(remove).not.toHaveBeenCalled()
+  })
+
+  it('refreshes the reference reason when new saved work blocks the final deletion', async () => {
+    local = inventory({ models: [model('chat:4b')] })
+    const lookup = vi.mocked(api.localModelReferences)
+    lookup.mockResolvedValueOnce(refs('chat:4b'))
+      .mockResolvedValueOnce(refs('chat:4b', {total:1, counts:{...refs('chat:4b').counts, home_conversation:1}}))
+    const remove = vi.spyOn(api, 'removeModel').mockRejectedValueOnce(new Error('Saved work still uses this model'))
+    await show()
+    await press('Delete chat:4b')
+    await press('Remove for good')
+    expect(remove).toHaveBeenCalledTimes(1)
+    expect(screen.getByText(/Home: 1/)).toBeTruthy()
+    expect(screen.queryByRole('group', {name:'Delete chat:4b'})).toBeNull()
+    expect(screen.queryByText('“chat:4b” was deleted.')).toBeNull()
   })
 
   it('does not expose deletion or initial pull without a verified current inventory',async()=>{
