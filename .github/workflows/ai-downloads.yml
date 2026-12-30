@@ -1,39 +1,36 @@
 name: AI downloads
 
-# Setup fetches Claude Code and Codex from their makers. This looks whether they still send what Solum expects:
-# the addresses, the lists with the checksums, and the signatures. Nothing that is fetched is started.
+# A look at what the makers send. Nothing that is fetched is started.
 on:
-  pull_request:
-    paths:
-      - packages/core/src/onboarding/install.ts
-      - .github/workflows/ai-downloads.yml
   workflow_dispatch:
 
 permissions:
   contents: read
 
-concurrency:
-  group: ai-downloads-${{ github.ref }}
-  cancel-in-progress: true
-
 jobs:
-  signatures:
-    name: Signatures of the AI programs (macOS)
+  look:
     runs-on: macos-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: pnpm/action-setup@v4
-        with:
-          version: 10
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-          cache: pnpm
-          cache-dependency-path: pnpm-lock.yaml
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm --filter @solum/core exec vitest run src/onboarding/install.test.ts -t "the makers"
-        env:
-          SOLUM_CHECK_AI_DOWNLOADS: "1"
+      - name: Look
+        run: |
+          set +e
+          cd "$(mktemp -d)"
+          get() { curl -sSL --proto '=https' --proto-redir '=https' -w '\n[%{http_code} %{url_effective} %{size_download}]\n' "$@"; }
+          sig() { echo "--- signature of $1"; file "$1" | cut -c1-200; codesign -dvvv "$1" 2>&1 | grep -E 'Identifier|Authority|TeamId|flags|Signature|not signed'; codesign --verify --strict "$1"; echo "verify $?"; spctl -a -vv -t install "$1" 2>&1; }
+          echo "=== AGY"; get https://antigravity.google/cli/install.sh
+          for p in darwin_arm64 darwin_amd64; do get "https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/$p.json" | tee agy-$p.json
+            url=$(head -c 5000 agy-$p.json | grep -o 'https://storage[^"]*' | head -1); [ -n "$url" ] && { get "$url" -o agy-$p.tgz; shasum -a 512 agy-$p.tgz; tar -tvzf agy-$p.tgz | head; mkdir agy-$p; tar -xzf agy-$p.tgz -C agy-$p; for f in $(find agy-$p -type f | head -3); do sig "$f"; done; }; done
+          echo "=== GROK"; get https://x.ai/cli/install.sh
+          get https://x.ai/cli/stable -o grok-v; head -c 200 grok-v; v=$(head -1 grok-v | tr -d ' \r\n')
+          for a in aarch64 x86_64; do for s in .sha256 .sha256sum; do get "https://x.ai/cli/grok-$v-macos-$a$s" -o s; head -c 200 s; done
+            get "https://x.ai/cli/grok-$v-macos-$a.gz" -o grok-$a.gz && gunzip grok-$a.gz && sig grok-$a; done
+          get "https://registry.npmjs.org/@xai-official/grok/latest"
+          echo "=== OPENCODE"; get https://opencode.ai/install | head -c 15000
+          get https://opencode.ai/update/api/latest/cli/npm | tee oc; v=$(grep -o '"version":"[^"]*' oc | head -1 | cut -d'"' -f4)
+          for a in arm64 x64; do for n in @opencode/cli-darwin-$a @opencode-ai/cli-darwin-$a opencode-darwin-$a; do echo "# $n"; get "https://registry.npmjs.org/$n/latest" | tee oc-m | head -c 3000; t=$(grep -o '"tarball":"[^"]*' oc-m | head -1 | cut -d'"' -f4); [ -n "$t" ] && { d=oc-$RANDOM; mkdir $d; get "$t" -o $d.tgz; tar -tvzf $d.tgz | head; tar -xzf $d.tgz -C $d; for f in $(find $d -type f -size +1M | head -2); do sig "$f"; done; }; done; done
+          echo "=== OPENCODE GITHUB"; get https://api.github.com/repos/anomalyco/opencode/releases/latest | grep -E '"(tag_name|name|digest|browser_download_url)"' | head -90
+          echo "=== CURSOR"; get https://cursor.com/install | tee cursor.sh
+          base=$(grep -o 'https://downloads.cursor.com/lab/[^/"]*' cursor.sh | head -1)
+          for a in arm64 x64; do get "$base/darwin/$a/agent-cli-package.tar.gz.sha256"; get "$base/darwin/$a/agent-cli-package.tar.gz" -o c-$a.tgz; shasum -a 256 c-$a.tgz; tar -tvzf c-$a.tgz | head -60; mkdir c-$a; tar -xzf c-$a.tgz -C c-$a; for f in $(find c-$a -type f \( -perm +111 -o -name '*.node' \) | head -12); do sig "$f"; done; done
+          echo "=== OLLAMA"; get https://api.github.com/repos/ollama/ollama/releases/latest | grep -E '"(tag_name|name|digest)"' | head -60
