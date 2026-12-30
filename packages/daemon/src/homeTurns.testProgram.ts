@@ -1,9 +1,10 @@
 import { spawn, type ChildProcess } from "node:child_process";
-import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { HomeConversationState, HomeLive } from "@solum/core";
+import { runnable } from "../../../scripts/testing/stand-in.mjs";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
 
 /** What the slow stand-in says to a message that has these words. The words of the message to answer count, not those of earlier ones. */
@@ -52,7 +53,7 @@ const line = (value) => fs.writeSync(1, JSON.stringify(value) + "\\n"), wait = (
   if (part.dies) process.exit(3);
   line(part.error ? { type: "result", is_error: true, result: part.error, api_error_status: 500 } : { type: "result", is_error: false, result: pieces.join(""), usage: { input_tokens: 10, output_tokens: 5 }, total_cost_usd: 0.01 });
 })();`);
-    chmodSync(file, 0o755);
+    runnable(file);
   }
 
   play(parts: Part[]) { writeFileSync(path.join(this.dir, "play.json"), JSON.stringify(parts)); }
