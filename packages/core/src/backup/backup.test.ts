@@ -8,6 +8,9 @@ import { MODEL_DOWNLOADS_KEY } from "../models/modelName.js";
 import { FOREST_AGENT_KEY } from "../memory/forestAgent.js";
 import { McpServers } from "../adapters/mcpServers.js";
 import { Calendars } from "../calendar/calendars.js";
+import { APPLE_CONTACTS_KEY, AppleContacts } from "../connectors/appleContacts.js";
+import { APPLE_MAIL_KEY, AppleMail } from "../connectors/appleMail.js";
+import { APPLE_NOTES_KEY, AppleNotes } from "../connectors/appleNotes.js";
 import { PermissionStore } from "../security/permissions.js";
 import { OneDb } from "../db/oneDb.js";
 import { RecordTrash } from "../db/recordTrash.js";
@@ -599,6 +602,9 @@ describe("a restore", () => {
     db.setSetting(CONNECTED_DIRS_KEY, { "llm-wiki": "/mine/wiki", "memory-forest": "/theirs/forest" });
     db.setSetting(FOREST_AGENT_KEY, { dir: "/theirs/forest", id: "solum" });
     db.setSetting(MODEL_DOWNLOADS_KEY, [{ id: "a", state: "running" }]);
+    db.setSetting(APPLE_NOTES_KEY, { state: "allowed", at: "2030-01-01T00:00:00.000Z", chosen: [{ id: "f", name: "Work", account: "iCloud", within: [] }] });
+    db.setSetting(APPLE_CONTACTS_KEY, { on: true, state: "allowed", at: "2030-01-01T00:00:00.000Z" });
+    db.setSetting(APPLE_MAIL_KEY, { on: true, state: "allowed", at: "2030-01-01T00:00:00.000Z", chosen: [{ id: "[\"A\",\"INBOX\"]", name: "INBOX", account: "iCloud", within: [] }] });
     updateSettings(db, { advanced: { backupDir: "/theirs/backups" } });
     jobs(["a", "b", "backup"]);
     const { name } = await createBackup(db, folder);
@@ -610,6 +616,10 @@ describe("a restore", () => {
     expect(db.getSetting(CONNECTED_DIRS_KEY)).toEqual({ "llm-wiki": "/mine/wiki" });
     expect(db.getSetting(FOREST_AGENT_KEY) ?? null).toBeNull();
     expect(db.getSetting(MODEL_DOWNLOADS_KEY) ?? null).toBeNull();
+    // Apple Notes, Apple Contacts and Apple Mail are connected again by the user, or not at all.
+    expect(new AppleContacts(db, { platform: "darwin" }).status()).toEqual({ supported: true, state: "not-asked", on: false, running: false });
+    expect(new AppleMail(db, { platform: "darwin" }).status()).toEqual({ supported: true, state: "not-asked", on: false, chosen: [], running: false });
+    expect(new AppleNotes(db, { platform: "darwin" }).status()).toEqual({ supported: true, state: "not-asked", chosen: [], running: false });
     expect(getSettings(db).advanced.backupDir).toBe(folder);
     expect(db.sqlite.prepare("SELECT id FROM scheduler_jobs WHERE enabled = 1").all()).toEqual([{ id: "a" }]);
   });

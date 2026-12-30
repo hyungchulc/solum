@@ -1,12 +1,12 @@
 import {useEffect,useRef,useState} from 'react'
-import {ArrowUpRight,AppWindow,Search,Sparkles,X} from 'lucide-react'
+import {ArrowUpRight,AppWindow,Search,X} from 'lucide-react'
 import {useI18n} from '../i18n'
 import {isImeEvent} from '../commandPalette'
 import {nativeQuickAsk,type QuickAskApp} from '../nativeQuickAsk'
 import {nativeTimelineWindow} from '../nativeTimelineWindow'
 import {timelineHomeKeys} from '../shortcuts'
 import {TimelineConversation} from './TimelineConversation'
-import {type Identity} from './AssistantIdentity'
+import {AssistantAvatar,type Identity} from './AssistantIdentity'
 import {errorMessage} from './ui'
 
 /** Compact presentation of the shared conversation, not a separate chat or
@@ -82,7 +82,7 @@ export function QuickAskOverlay({workspaceKey,identity,policyLocalOnly,modelDefa
   return <section className="quick-ask-panel" aria-label={t('Quick Ask')}>
     <header className="quick-ask-header">
       <div role="group" aria-label={t('Quick Ask mode')} className="quick-ask-modes">
-        <button type="button" className="btn" aria-pressed={mode==='ask'} disabled={busy} onClick={()=>switchMode('ask')}><Sparkles aria-hidden="true"/>{t('Ask assistant')}</button>
+        <button type="button" className="btn" aria-pressed={mode==='ask'} disabled={busy} onClick={()=>switchMode('ask')}><AssistantAvatar icon={identity?.assistantIcon} size={15}/><span dir="auto">{identity?.assistantName?t('Ask {assistant}',{assistant:identity.assistantName}):t('Ask assistant')}</span></button>
         <button type="button" className="btn" aria-pressed={mode==='apps'} disabled={busy} onClick={()=>switchMode('apps')}><AppWindow aria-hidden="true"/>{t('Apps')}</button>
       </div>
       <button type="button" className="btn quick-ask-home" disabled={busy} onClick={()=>void finish(()=>nativeTimelineWindow.expandHome(workspaceKey))}>{t('Home')} <kbd>{timelineHomeKeys()}</kbd></button>

@@ -413,7 +413,7 @@ describe("the plan", () => {
 
 describe("what this list goes by", () => {
   const root = join(import.meta.dirname, "../../../.."), read = (path: string) => readFileSync(join(root, path), "utf8");
-  const sources = ["packages/core/src", "packages/daemon/src"].flatMap((dir) => files(join(root, dir)).map((path) => path.slice(root.length + 1).replaceAll("\\", "/"))).filter((path) => path.endsWith(".ts") && !/\.test\.ts$|testVault\.ts$/.test(path));
+  const sources = ["packages/core/src", "packages/daemon/src"].flatMap((dir) => files(join(root, dir)).map((path) => path.slice(root.length + 1).replaceAll("\\", "/"))).filter((path) => path.endsWith(".ts") && !/\.test\.ts$|(?:testVault|testProgram)\.ts$/.test(path));
 
   it("is what the app is called to the system", () => {
     expect([JSON.parse(read("apps/desktop/src-tauri/tauri.conf.json")).identifier, /^name = "([^"]+)"/m.exec(read("apps/desktop/src-tauri/Cargo.toml"))![1]]).toEqual([...APP_NAMES]);
@@ -474,10 +474,12 @@ describe("what this list goes by", () => {
       "packages/core/src/timeline/pictureStorage.ts",
       "packages/core/src/transfer/exportAll.ts", "packages/core/src/transfer/exportNotes.ts", "packages/core/src/transfer/exportOutput.ts",
       "packages/daemon/src/app.ts", "packages/daemon/src/daemonOwnership.ts",
-      // Owns a private sealed audio copy and pieces under the canonical workspace; a crashed copy stays uncertain.
+      // Owns a private sealed audio copy and pieces under the canonical workspace.
       "packages/daemon/src/nativeSpeechOwner.ts",
       // Opens only bounded, regular NVM alias metadata O_RDONLY.
       "packages/daemon/src/programFolders.ts",
+      // Makes the folder `.solum-speech-…` for that copy and its note in `locks`, and removes at a start what a note proves to be left of one.
+      "packages/daemon/src/speechCopies.ts",
     ]);
     // Every temporary folder has a name that `findPlaces` looks for.
     expect(sources.flatMap((path) => [...read(path).matchAll(/\bmkdtemp(?:Sync)?\((.*)\);/g)].map((found) => found[1]))).toEqual([
@@ -489,7 +491,6 @@ describe("what this list goes by", () => {
       "join(tmpdir(), \"solum-quota-\")",
       // One for an AI that is fetched, installed or signed in, in each of its three steps (#421).
       "join(tmpdir(), \"solum-install-\")", "join(tmpdir(), \"solum-install-\")", "join(tmpdir(), \"solum-install-\")",
-      'join(copyRoot,".solum-speech-")',
     ]);
     // Nor in a way that the line above does not see.
     expect(sources.filter((path) => /import (?:\* as )?\w+ from "(?:node:)?fs|import\("(?:node:)?fs/.test(read(path)))).toEqual([]);
@@ -499,7 +500,10 @@ describe("what this list goes by", () => {
       // funnel.ts has Tailscale open a public address for the inbox after a yes, only for as long as solumd runs. Nothing of it stays.
       "packages/core/src/adapters/funnel.ts",
       "packages/core/src/adapters/mcpSession.ts", // portKeeper.ts holds the port of the inbox while an address of the user may lead there, also after solumd. docs/removing-solum.md says how it goes.
-      "packages/core/src/adapters/portKeeper.ts", "packages/core/src/adapters/tunnels.ts", "packages/core/src/appPlugins/process.ts", "packages/core/src/benchmarks/answerAdapter.ts", "packages/core/src/db/workspaceFilesystem.ts", "packages/core/src/extensions/clis.ts", "packages/core/src/memory/agentForest.ts", "packages/core/src/memory/forestAgent.ts", "packages/core/src/memory/forestLock.ts", "packages/core/src/memory/forestPasses.ts", "packages/core/src/memory/forestTools.ts", "packages/core/src/models/accountStatus.ts", "packages/core/src/models/catalogProcess.ts", "packages/core/src/models/cliPermissionProbe.ts", "packages/core/src/models/grokCompatibility.ts", "packages/core/src/models/providers.ts", "packages/core/src/models/quotaStatus.ts",
+      "packages/core/src/adapters/portKeeper.ts", "packages/core/src/adapters/tunnels.ts", "packages/core/src/appPlugins/process.ts", "packages/core/src/benchmarks/answerAdapter.ts",
+      // Runs macOS's osascript with one of three fixed scripts that read Notes, Contacts and Mail, or open a draft in Mail, after a press of the user. It writes no file (#491, #490, #489).
+      "packages/core/src/connectors/automation.ts",
+      "packages/core/src/db/workspaceFilesystem.ts", "packages/core/src/extensions/clis.ts", "packages/core/src/memory/agentForest.ts", "packages/core/src/memory/forestAgent.ts", "packages/core/src/memory/forestLock.ts", "packages/core/src/memory/forestPasses.ts", "packages/core/src/memory/forestTools.ts", "packages/core/src/models/accountStatus.ts", "packages/core/src/models/catalogProcess.ts", "packages/core/src/models/cliPermissionProbe.ts", "packages/core/src/models/grokCompatibility.ts", "packages/core/src/models/providers.ts", "packages/core/src/models/quotaStatus.ts",
       // Runs only the maker's signed program with fixed arguments (install, --version, sign-in), and macOS's codesign on it (#421).
       "packages/core/src/onboarding/install.ts",
       "packages/core/src/security/keychain.ts", "packages/core/src/security/secretService.ts", "packages/core/src/security/windowsCredentialManager.ts", "packages/core/src/timeline/pictureStorage.ts",

@@ -45,6 +45,7 @@ beforeEach(() => {
   vi.spyOn(api,'modelDownloads').mockResolvedValue([])
   // So do the accounts of the programs, here for somebody who has only one.
   vi.spyOn(api,'aiAccounts').mockResolvedValue([])
+  vi.spyOn(api,'modelKeys').mockResolvedValue([])
   // Settings → Models also reads the non-consuming metadata summary; keep this isolated fixture network-free.
   vi.spyOn(api,'modelSuggestionsSummary').mockResolvedValue({count:0,byProvider:{},requiresConsent:0,baseline:false,checkedAt:'2026-12-30T03:00:00Z',enabled:true,mutedProviders:[]})
 })

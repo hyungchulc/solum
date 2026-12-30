@@ -17,6 +17,8 @@ import { inEnglish, reasonOf, told, GROK_COMPATIBILITY_NOTES, type SolumText } f
 import { hasLearnConsent } from "./openCodeTerms.js";
 import { hasLearnOnce, takeLearnOnce } from "./learnOnce.js";
 import { withModelUse } from "./modelDeletionGuard.js";
+import { ApiKeys } from "./apiKeys.js";
+import { apiChoice } from "./apiVendors.js";
 import { CliStart } from "./cliStart.js";
 
 export interface ChatRequest extends Omit<AssistantRequest, "system"> {
@@ -59,8 +61,8 @@ export function classifyTask(message: string): ModelTask {
 
 const isOnDevice = (id: string, models: ModelProviderInfo[]) => ["local", "builtin"].includes(models.find((model) => model.id === id)?.kind ?? "");
 
-/** What is on this computer, with each account of a program that was added. */
-const modelsNow = async () => withAccounts(await detectAvailableModels());
+/** What is on this computer, with each account of a program that was added, and the models of the companies for which the user has added a key. */
+const modelsNow = async (db: OneDb) => [...withAccounts(await detectAvailableModels()), ...new ApiKeys(db).models()];
 /** The names of a list with the account that each one means now. Two names can mean the same one, and that is asked once. */
 const throughAccounts = (ids: string[]) => [...new Set(ids.map(atAccount))];
 /** The other way round, for what is noted by account: "claude" there is the login of this computer. */
@@ -242,7 +244,7 @@ export function bounds(db: OneDb, to: Destination[], modelId: string): Omit<Reac
 export async function reachOf(db: OneDb, modelId: string, message: string, now = new Date()): Promise<Reach> {
   let ids = [atAccount(modelId)];
   if (isChoosing(modelId)) {
-    const models = await modelsNow(), task = classifyTask(message), role = roleOf(message, task);
+    const models = await modelsNow(db), task = classifyTask(message), role = roleOf(message, task);
     const asked: Asked = { task, role, paced: false, quota: modelId !== "auto" };
     const need = getSettings(db).models.autoDifficulty && modelId !== "quota" ? needOf(message, role) : undefined;
     const first = candidates(db, asked, need, models, now);
@@ -354,6 +356,8 @@ export async function runRouted(
   };
 
   const skipped: Routing["skipped"] = [];
+  /** Its program or Ollama, or the company itself for a model with a key of the user. */
+  const hand: typeof askModel = (id, request, options) => apiChoice(id) ? new ApiKeys(db).ask(id, request, options) : askModel(id, request, options);
   const ask = async (modelId: string, name: string | undefined, because: SolumText[], models: ModelProviderInfo[] = [], refusedNow?: () => Refusal | undefined, localOnly = onDevice === true) => {
     // Without a name it is the program's own choice, which can be any of its models.
     const accountingId=ledgerOf(modelId), account=accountIn(modelId);
@@ -377,7 +381,7 @@ export async function runRouted(
       const { system, prompt } = cover ? cover.hideRequest(request.system, request.prompt, !!request.tools) : request;
       // Everything but a message of the user in the chat runs locked down, whatever is stored: jobs, messengers, meetings, choices of a tool.
       const start = options.turn && usedFor === "chat" && !secret ? new CliStart(db, accountingId, options.turn) : undefined;
-      const answer = await withModelUse(db, modelId, () => askModel(modelId, { ...request, system, prompt, ...(namedChoice(modelId)&&{effort}), ...(name && { model: name }) }, { ...options, ...(start?.wanted && options.timeoutMs === undefined && { timeoutMs: ACT_MS }), once, localOnly, start, check: () => {
+      const answer = await withModelUse(db, modelId, () => hand(modelId, { ...request, system, prompt, ...(namedChoice(modelId)&&{effort}), ...(name && { model: name }) }, { ...options, ...(start?.wanted && options.timeoutMs === undefined && { timeoutMs: ACT_MS }), once, localOnly, start, check: () => {
         captureRoute?.({name:name??null,effort});
         options.check?.({ model: modelId, place });
         const refused = refusedNow?.();
@@ -434,7 +438,7 @@ export async function runRouted(
 
   if (mode === "manual") {
     if (secret && !forgets(wanted)) throw told(ModelError, "{name}: {reason}", { name: wanted, reason: KEEPS });
-    const models = await modelsNow();
+    const models = await modelsNow(db);
     const exact=namedChoice(wanted);
     if(exact){
       if(onDevice)throw onlyHere ? told(ModelError,"This message may only go to a model on this computer. Choose one of those.")
@@ -462,7 +466,7 @@ export async function runRouted(
     return reply.modelUsed === LOCAL_MODEL ? reply : { ...reply, routing };
   }
 
-  const models = await modelsNow();
+  const models = await modelsNow(db);
   const reasons: SolumText[] = [];
   // The message may go out again only when none of those that were asked can have it.
   let offline = false, unsent = true;
@@ -500,7 +504,7 @@ export async function runRouted(
       if (error instanceof PassedOver) { passOver(attempt, error.refused); continue; }
       // Never twice in one request, whatever else it could answer with.
       done.add(id);
-      if (!(error instanceof ModelError) || error.kind === "stopped" || error.kind === "timeout") throw error;
+      if (!(error instanceof ModelError) || error.kind === "stopped" || error.kind === "timeout" || error.uncertain) throw error;
       if (error.kind === "limit" && !getSettings(db).models.autoFallbackOnRateLimit) throw error;
       if (certifiedUnsentOnly && error.unsent !== true) throw error;
       offline ||= error.kind === "offline";
