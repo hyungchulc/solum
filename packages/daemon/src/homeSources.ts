@@ -171,9 +171,10 @@ export class HomeSources {
   private take(hit: Parameters<typeof recordReceipt>[1], size?: Parameters<typeof recordReceipt>[2]): boolean {
     const receipt = recordReceipt(this.db, hit, size);
     if (!receipt || this.allow && !this.allow(receipt.source.title, receipt.text)) return true; // It changed since it was found. The others still count.
-    const { source, text, startLine, endLine, totalLines } = receipt, app = this.db.getRecord(source.recordId)?.properties.appName;
+    const { source, text, startLine, endLine, totalLines, lastRead } = receipt, app = this.db.getRecord(source.recordId)?.properties.appName;
     const about = [source.type, source.at, ...(typeof app === "string" ? [`app: ${app}`] : []), ...(source.updatedAt !== source.at && source.type !== "capture" ? [`last changed ${source.updatedAt}`] : []),
-      ...(source.ms !== undefined ? [`matched at ${clockOf(source.ms)} of the recording`] : []), `lines ${startLine}-${endLine} of ${totalLines}`];
+      ...(source.ms !== undefined ? [`matched at ${clockOf(source.ms)} of the recording`] : []), `lines ${startLine}-${endLine} of ${totalLines}`,
+      ...(lastRead ? [`its calendar or task list was last read ${lastRead} and cannot be read since, so it can have changed: say so when you use it`] : [])];
     if (!this.add(`[R${this.records.length + 1}] ${source.title} (${about.join(", ")})\n${text}`)) return false;
     this.records.push(receipt);
     return true;

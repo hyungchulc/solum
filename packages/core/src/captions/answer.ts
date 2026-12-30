@@ -1,3 +1,4 @@
+import { LAST_READ_NOTE, Outages } from "../connectors/outages.js";
 import type { OneDb } from "../db/oneDb.js";
 import { RecordSearch } from "../db/recordSearch.js";
 import { SOLUM_RULES } from "../models/harness.js";
@@ -121,15 +122,16 @@ interface Known {
 /** The best records and memories by the words that were said. Found here, so nobody gets the words for it. */
 async function fromWorkspace(db: OneDb, words: string, memory?: (words: string, limit: number) => Promise<MemorySearchHit[]>): Promise<Known> {
   const [hits, pages] = await Promise.all([new RecordSearch(db).search(words, { limit: MAX_RECORDS }), memory?.(words, MAX_PAGES_OF_MEMORY) ?? []]);
+  const lastReads = new Outages(db).lastReads(hits.map(({ recordId }) => recordId));
   const found = [
-    ...hits.map((hit) => ({ title: hit.title, text: passage(db, hit), at: hit.at, about: { kind: "record" as const, id: hit.recordId } })),
-    ...pages.map((hit) => ({ title: hit.title, text: hit.excerpt, at: undefined, about: { kind: "memory" as const, path: hit.path } })),
+    ...hits.map((hit) => ({ title: hit.title, text: passage(db, hit), at: hit.at, lastRead: lastReads.get(hit.recordId), about: { kind: "record" as const, id: hit.recordId } })),
+    ...pages.map((hit) => ({ title: hit.title, text: hit.excerpt, at: undefined, lastRead: undefined, about: { kind: "memory" as const, path: hit.path } })),
   ].filter(({ title, text }) => title || text);
   const allowed = found.filter(({ title, text }) => !hasExcludedWords(db, [title, text]));
   return {
     leftOut: found.length - allowed.length,
     sources: allowed.map(({ title, at, about }, index) => ({ number: index + 1, cited: false, title, ...(at && { at }), ...about })),
-    texts: allowed.map(({ title, text, at, about }, index) => ({ number: index + 1, from: about.kind, title, ...(at && { at }), text })),
+    texts: allowed.map(({ title, text, at, lastRead, about }, index) => ({ number: index + 1, from: about.kind, title, ...(at && { at }), ...(lastRead && { lastRead, note: LAST_READ_NOTE }), text })),
   };
 }
 

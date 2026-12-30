@@ -2,11 +2,14 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, wr
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { Calendars } from "../calendar/calendars.js";
+import { LAST_READ_NOTE } from "../connectors/outages.js";
 import { OneDb } from "../db/oneDb.js";
 import { beginIncognito } from "../incognito/session.js";
 import { MemoryHub } from "../memory/memoryHub.js";
 import { UsageLog } from "../models/usage.js";
 import { Notices } from "../notices.js";
+import { DEFAULT_EXCLUSION_RULES } from "../security/ingestFilter.js";
 import { updateSettings } from "../settings/settings.js";
 import { SchedulerEngine } from "./scheduler.js";
 
@@ -100,6 +103,22 @@ describe("the yes", () => {
 });
 
 describe("a run", () => {
+  it("tells the model when a calendar that has stopped was read last, only of its own events", async () => {
+    const calendars = new Calendars(db, () => DEFAULT_EXCLUSION_RULES);
+    for (const title of ["Dentist", "Mine"]) db.createRecord({ id: title, type: "event", title, startAt: "2026-12-31T06:00:00Z", provenance: "web" });
+    db.sqlite.exec(`INSERT INTO calendar_accounts (id, kind, name, host, secret_file, enabled, created_at, problem) VALUES ('a', 'ics', 'Team', 'h', 'f', 1, '', '{"at":"2026-12-29T00:00:00.000Z","signIn":true}');
+      INSERT INTO calendars (id, account_id, href, name, chosen, synced_at) VALUES ('c', 'a', '', 'Team', 1, '2026-12-28T23:00:00.000Z');
+      INSERT INTO calendar_events (calendar_id, uid, day, href, record_id, starts, seen) VALUES ('c', 'u', '', '', 'Dentist', 0, '{}')`);
+    make();
+    at("2026-12-30T23:00:20Z");
+    expect(await engine.runDue(hub)).toMatchObject([{ status: "ok" }]);
+    const [prompt] = asked();
+    expect(prompt).toContain('"title":"Dentist","status":"inbox","starts":"2026-12-31 15:00","lastRead":"2026-12-29 08:00"');
+    expect(prompt!.split('"lastRead"').length).toBe(2);
+    expect(prompt).toContain(LAST_READ_NOTE);
+    await calendars.close();
+  });
+
   it("reads what is planned, new and fitting, and puts the answer into a note and a notice", async () => {
     const { id } = make();
     db.createRecord({ type: "event", title: "Dentist", startAt: "2026-12-31T06:00:00Z", provenance: "user_direct" });
