@@ -95,18 +95,18 @@ describe("the steps of the nightly run", () => {
     db.createRecord({ id: "old", type: "capture", title: "old", provenance: "ocr", startAt: "2001-01-01T00:00:00Z" });
     updateSettings(db, { advanced: { dataRetentionDays: 365 } });
     const ran = await run();
-    expect(ran).toMatchObject({ status: "ok", steps: 7, metrics: { capturesRemoved: 1, trashRemoved: 0, notesRead: 2, linesRead: 4, duplicatesRemoved: 1, facts: 3, proposalsCreated: 1 } });
+    expect(ran).toMatchObject({ status: "ok", steps: 7, metrics: { capturesRemoved: 1, trashRemoved: 0, notesRead: 2, linesRead: 3, duplicatesRemoved: 1, facts: 2, proposalsCreated: 1 } });
     const { steps } = engine.runDetail(NIGHTLY, ran.id)!;
     expect(steps.map(({ kind, state, metrics }) => [kind, state, metrics])).toEqual([
       ["old_captures", "ok", { capturesRemoved: 1, capturesKept: 0 }], ["old_pictures", "skipped", {}], ["old_sound", "skipped", {}], ["old_trash", "ok", { trashRemoved: 0 }],
-      ["collect_notes", "ok", { notesRead: 2, linesRead: 4 }], ["leave_out_repeats", "ok", { duplicatesRemoved: 1 }],
-      ["propose_highlights", "ok", { facts: 3, proposalsCreated: 1, proposalId: expect.any(String) }],
+      ["collect_notes", "ok", { notesRead: 2, linesRead: 3 }], ["leave_out_repeats", "ok", { duplicatesRemoved: 1 }],
+      ["propose_highlights", "ok", { facts: 2, proposalsCreated: 1, proposalId: expect.any(String) }],
     ]);
     expect(steps.every(({ startedAt, finishedAt }) => startedAt! <= finishedAt!)).toBe(true);
     expect(steps[1]!.summary).toBe("Skipped. Old capture pictures are only made smaller on a Mac and only when a number of days is set for them.");
     expect(steps[2]!.summary).toBe("Skipped. No number of days is set for this in Settings, Advanced, so nothing was removed.");
     expect(ran.summary).not.toContain("Skipped.");
-    expect(view().last.propose_highlights).toMatchObject({ runId: ran.id, state: "ok", metrics: { facts: 3 } });
+    expect(view().last.propose_highlights).toMatchObject({ runId: ran.id, state: "ok", metrics: { facts: 2 } });
     expect(await engine.listRuns()).toEqual([ran]);
   });
 
@@ -121,7 +121,7 @@ describe("the steps of the nightly run", () => {
     const ran = await run();
     expect(states(ran.id)).toEqual([["retrieval_eval", "ok"], ["collect_notes", "ok"], ["propose_highlights", "ok"], ["old_trash", "off"], ["old_captures", "skipped"]]);
     // Without the step for it, repeated lines stay.
-    expect(ran.metrics).toMatchObject({ facts: 3, top1Pct: expect.any(Number) });
+    expect(ran.metrics).toMatchObject({ facts: 2, top1Pct: expect.any(Number) });
     expect(ran.metrics).not.toHaveProperty("duplicatesRemoved");
     expect(view().last).not.toHaveProperty("old_trash");
   });

@@ -458,7 +458,11 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
   /** Puts it into the state, which the caller keeps. */
   private async propose(state: State, input: WriteInput): Promise<MemoryProposal> {
     if (this.checkPage(input.path) !== input.layer) throw new Error("Path and memory layer do not match");
-    const { seen, ...rest } = input;
+    const { seen, replaces = [], ...rest } = input;
+    for (const id of replaces) {
+      const old = this.pending(state, id);
+      if (old.authorModel !== input.authorModel || old.provenance !== input.provenance) throw new Error("A proposal can only take the place of one by the same author");
+    }
     await this.requireUtf8(input.path);
     const before = await this.load(input.path);
     if (seen === undefined) {
@@ -470,6 +474,9 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
       ...rest, baseRevision: state.revision, mode: input.mode ?? "append", id: randomUUID(), system: this.kind,
       status: "pending", createdAt: new Date().toISOString(),
     };
+    // Nobody has decided about them, and what they said is in the new one. Under its own id, so a yes to an older one counts for nothing.
+    state.proposals = state.proposals.filter(({ id }) => !replaces.includes(id));
+    for (const id of replaces) delete state.baseHashes[id];
     state.baseHashes[proposal.id] = hash(before);
     state.proposals.push(proposal);
     return proposal;
@@ -783,6 +790,9 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
   }
 }
 
+/** The first page of a day in a new memory. Solum wrote it, not the user. */
+export const WELCOME_NOTE = "# Welcome to Solum\n\nCapture today's notes in your daily journal.\n";
+
 export class MemoryForestAdapter extends MarkdownAdapter implements MemoryAdapter {
   readonly kind = "memory-forest";
   protected readonly directories = Object.values(folders);
@@ -796,7 +806,7 @@ export class MemoryForestAdapter extends MarkdownAdapter implements MemoryAdapte
     await this.save("01-xltm/index.md", "# Memory Forest\n\nKeep enduring workspace principles here.\n");
     // The local day. Before nine in the morning in Seoul, it is still yesterday in UTC.
     const now = new Date(), day = new Date(now.getTime() - now.getTimezoneOffset() * 60_000).toISOString().slice(0, 10);
-    await this.save("05-daily/" + day + ".md", "# Welcome to Solum\n\nCapture today's notes in your daily journal.\n");
+    await this.save("05-daily/" + day + ".md", WELCOME_NOTE);
   }
 
   protected importPath(entry: MemoryExportEntry) {

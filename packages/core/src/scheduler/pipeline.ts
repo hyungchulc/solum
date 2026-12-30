@@ -46,6 +46,8 @@ CREATE TABLE IF NOT EXISTS scheduler_run_steps (
   PRIMARY KEY (run_id, position)
 );
 CREATE INDEX IF NOT EXISTS idx_scheduler_run_steps ON scheduler_run_steps(job_id, step_id);
+-- For each memory, what a night has proposed as a highlight, by the hash of what the line says. So it does not come back, whatever the user has decided.
+CREATE TABLE IF NOT EXISTS highlight_lines (memory TEXT NOT NULL, line TEXT NOT NULL, PRIMARY KEY (memory, line)) WITHOUT ROWID;
 `;
 
 /**

@@ -327,6 +327,8 @@ export interface MemoryAdapter {
      * may have changed since, but this one may not, whoever changed it. Otherwise it rejects with a StalePageError.
      */
     seen?: string;
+    /** Ids of proposals by the same author that still wait. This one has what they said and takes their place. It rejects when one of them was decided meanwhile. */
+    replaces?: string[];
   }): Promise<MemoryProposal>;
   /**
    * Stands for the text of a page now, or null without the page. With the one from `before`, a page that is the same is not read again.
