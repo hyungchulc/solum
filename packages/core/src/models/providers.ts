@@ -21,6 +21,7 @@ import { accountProblem, accountSignIn, forgetAccountCheck } from "./accountStat
 import {cachedGrok,grokIdentity,probeGrok,type GrokIdentity} from "./grokCompatibility.js";
 export {GROK_COMPATIBILITY_TTL_MS} from "./grokCompatibility.js";
 export {findExecutable};
+import {goneProgram,isOther,programProblem,programSaid} from "./programs.js";
 
 export interface ModelRequest {
   /** Standing instructions. */
@@ -493,6 +494,15 @@ const UNSUPPORTED = {
   "cursor-agent": { name: "Cursor", why: "Installed, but Solum does not ask it yet: no documented way was found to run it locked down, without your plugins and hooks." },
 } as const;
 
+/** Whose program a command is that Cursor and Grok Build both can have. Only what it says itself counts. */
+const UNASKED = {
+  grok: "Installed, but this is Grok Build and not Cursor. Solum does not ask it yet.",
+  unknown: "Installed, but Solum does not ask it yet, and it does not say whose program it is.",
+  unseen: "Installed, but Solum does not ask it yet, and has not looked whose program it is.",
+} as const;
+const GONE = "The program that you chose for this is not there any more. Choose one in Settings → Models.";
+const OTHER = "The program with this name says that it is another one, so Solum sends nothing to it.";
+
 interface Runner {
   command: string;
   cli: CliProvider;
@@ -665,6 +675,8 @@ const direct = (env: NodeJS.ProcessEnv) => Object.fromEntries(["NO_PROXY", "no_p
 
 async function runCli({ command, cli: provider, model }: Runner, request: ModelRequest, signal: AbortSignal, check: () => void, once: CliProvider["once"], namedMetadataProvider?: "claude" | "agy", start?: CliStart, account?: AccountRun): Promise<ModelAnswer> {
   const { tools } = request;
+  const wrong = await programProblem(command);
+  if (wrong) throw Object.assign(withText(new ModelError(inEnglish(wrong)), wrong), { unsent: true as const });
   const path = await findExecutable(command);
   if (!path) throw told(ModelError, "The {command} command was not found on PATH.", { command });
   let executable=path,metadata:CatalogIdentity|undefined;
@@ -1031,7 +1043,8 @@ export async function checkSignIn(modelId: string, { signal, timeoutMs = 15_000,
   if (!cli?.signInStatus) return null;
   const { name, signInStatus, env, signedIn } = cli;
   const path = exactly?.program ?? await findExecutable(modelId);
-  if (!path) return { signedIn: null, note: `The ${modelId} command was not found on PATH.` };
+  if (!path) return { signedIn: null, note: await goneProgram(modelId) ? GONE : `The ${modelId} command was not found on PATH.` };
+  if (!exactly && isOther(modelId, await programSaid(path))) return { signedIn: null, note: OTHER };
   const timeout = AbortSignal.timeout(timeoutMs);
   const combined = signal ? AbortSignal.any([signal, timeout]) : timeout;
   let executable=path,verifiedIdentity:GrokIdentity|undefined;
@@ -1091,7 +1104,9 @@ async function ollamaModels(): Promise<ModelProviderInfo[]> {
 /** Its models by name when it is installed. Which of them are free changes there, and one that is gone says so when it is asked. */
 async function openCodeModels(): Promise<ModelProviderInfo[]> {
   const entry = { kind: "cli", command: OPENCODE } as const;
-  if (!(await findExecutable(OPENCODE))) return [{ ...entry, id: OPENCODE, name: "OpenCode", available: false, note: "Command unavailable on PATH." }];
+  const path = await findExecutable(OPENCODE);
+  if (!path) return [{ ...entry, id: OPENCODE, name: "OpenCode", available: false, note: await goneProgram(OPENCODE) ? GONE : "Command unavailable on PATH." }];
+  if (isOther(OPENCODE, await programSaid(path))) return [{ ...entry, id: OPENCODE, name: "OpenCode", installed: true, available: false, note: OTHER }];
   return Object.entries(OPENCODE_MODELS).map(([model, { name, terms }]) => ({
     ...entry, id: `${OPENCODE}/${model}`, name: `${name} (OpenCode)`, model, available: true, note: OPENCODE_NOTES[terms], ...(terms === "learns" && { learns: true }),
   }));
@@ -1117,17 +1132,21 @@ export async function detectAvailableModels({ includeOllama = true }: { includeO
     ...Object.entries(UNSUPPORTED).map(([id, { name, why }]) => ({ id, name, why: why as string | undefined })),
   ];
   const clis = commands.map(async ({ id, name, why }): Promise<ModelProviderInfo> => {
-    const executable=await findExecutable(id),found=executable!==undefined;
+    const executable=await findExecutable(id),found=executable!==undefined,said=executable?await programSaid(executable):undefined;
+    const absent=!found&&await goneProgram(id)?GONE:"Command unavailable on PATH.";
+    if(id==="cursor-agent"&&found)return {id,name:said?.is==="cursor"?name:said?.is==="grok"?"Grok Build":id,kind:"cli",command:id,installed:true,available:false,
+      note:said?.is==="cursor"?why!:said?.is==="grok"?UNASKED.grok:said?UNASKED.unknown:UNASKED.unseen};
+    if(isOther(id,said))return {id,name,kind:"cli",command:id,installed:true,available:false,note:OTHER};
     if(id==="grok"){
       const evidence=executable?await cachedGrok(executable):undefined;
       const compatibility=found?evidence?.status??"unchecked":undefined;
       return {id,name,kind:"cli",command:id,installed:found,available:false,
-        ...(compatibility&&{compatibility}),note:compatibility?GROK_COMPATIBILITY_NOTES[compatibility]:"Command unavailable on PATH.",
+        ...(compatibility&&{compatibility}),note:compatibility?GROK_COMPATIBILITY_NOTES[compatibility]:absent,
         ...(evidence?.status==="compatible"&&{efforts:evidence.effort?effortsOf(id):[],takesModel:false})};
     }
     return {
       id, name, kind: "cli", command: id, available: found && !why,
-      note: !found ? "Command unavailable on PATH."
+      note: !found ? absent
         : why ?? `Runs through the ${id} command, with the account signed in there. It receives your message and matching notes.`,
       ...(!why && { efforts: effortsOf(id), takesModel: takesModel(id) }),
     };

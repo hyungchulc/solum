@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { win32 } from "node:path";
-import { withNewFolders } from "../models/programNames.js";
+import { withNewFolders } from "../models/commandFiles.js";
 import { findPowerShell } from "../security/windowsCredentialManager.js";
 import { programFolder } from "./install.js";
 

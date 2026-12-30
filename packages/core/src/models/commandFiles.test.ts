@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { isWindowsScript, programNames, withNewFolders } from "./programNames.js";
+import { isWindowsScript, programNames, withNewFolders } from "./commandFiles.js";
 
 it("looks on Windows for a program in every folder before a script in any", () => {
   expect(programNames("codex", "win32", ".COM;.EXE;.BAT;.CMD;.JS")).toEqual([["codex.COM", "codex.EXE"], ["codex.BAT", "codex.CMD", "codex.JS"]]);

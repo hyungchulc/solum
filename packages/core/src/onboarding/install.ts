@@ -6,8 +6,10 @@ import { homedir, release, tmpdir } from "node:os";
 import { delimiter, dirname, join, posix, win32 } from "node:path";
 import { pipeline } from "node:stream/promises";
 import { createGunzip } from "node:zlib";
-import { isWindowsScript } from "../models/programNames.js";
+import { isWindowsScript } from "../models/commandFiles.js";
 import { checkSignIn, findExecutable } from "../models/providers.js";
+import { chosenProgram } from "../models/programChoice.js";
+import { programProblem } from "../models/programs.js";
 import { accountIn } from "../models/accountIds.js";
 import { ACCOUNT_KINDS } from "../models/accountPrograms.js";
 import { accountIsThere, accountRun, useAccount } from "../models/aiAccounts.js";
@@ -353,6 +355,9 @@ export class AiInstaller {
     const own = programFile(this.tools.home, now.id, this.tools.platform), cwd = await mkdtemp(join(tmpdir(), "solum-install-"));
     try {
       if (!(await runs(own))) {
+        // With a chosen one that is gone, the user decides first which one it is to be. One that is put back where it was needs no choice.
+        const problem = chosenProgram(now.id) === own ? undefined : await programProblem(now.id);
+        if (problem) throw withText(new Error(inEnglish(problem)), problem);
         // One from elsewhere is there to be signed in to. It is not what this would have installed, so it is not called that.
         if (await findExecutable(now.id)) throw told(Error, "{product} is on this computer already. Sign in to it.", { product });
         now.step = "download";
@@ -391,6 +396,8 @@ export class AiInstaller {
       if (now.account && !(account && accountIsThere(account))) throw told(Error, "This account is not here any more.");
       let program: Program;
       // The one that Solum asks in the chat as well.
+      const problem = onlyOwn ? undefined : await programProblem(now.id);
+      if (problem) throw withText(new Error(inEnglish(problem)), problem);
       const there = await runs(own), found = onlyOwn ? undefined : await findExecutable(now.id);
       if (!there && !found) throw told(Error, "{product} is not on this computer any more.", { product });
       if (found && isWindowsScript(found, this.tools.platform)) throw told(Error, "{product} is here only as a script, such as from npm, and on Windows Solum cannot start that yet. {maker} shows how to get the program itself.", { product, maker: installer.maker });

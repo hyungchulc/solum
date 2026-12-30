@@ -67,7 +67,9 @@ describe('Setup without an AI', () => {
   it('keeps those that Solum does not use yet apart, says so, and never chooses one', async () => {
     const has: Record<string, boolean> = {}; others(has); open()
     fireEvent.click(await screen.findByText('Others that Solum does not use yet'))
-    expect(screen.getAllByText(/Solum sends nothing to it yet\.$/)).toHaveLength(2)
+    expect(screen.getAllByText(/Solum sends nothing to it yet\./)).toHaveLength(2)
+    // Cursor's page is the page of Grok Build by now, so the button does not promise Cursor alone.
+    expect(screen.getByText(/Its page can lead to Grok Build now/)).toBeTruthy()
     expect(screen.getByRole('link', { name: 'Get Cursor CLI' }).getAttribute('href')).toBe('https://example.com/cursor')
     fireEvent.click(button('Install Grok CLI')); await screen.findByText('Getting Grok CLI from xAI…'); has.grok = true
     await goes({ id: 'grok', run: 'r', step: 'done', installed: true }, 'Grok CLI is installed.')
