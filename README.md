@@ -75,7 +75,7 @@ These screenshots are from the current build on `main` (7e4890d, 2026-12-29), ta
 - **Quick write (Mac app).** Three shortcuts that work in every app, off until you turn them on in **Settings → General**: dictate at the cursor, have a model write, rewrite or answer from what you say, select or have open, or type the request instead. You see what a model wrote, and what it got, before anything is inserted. Not tried on a real Mac yet. See [Quick write](docs/quick-write.md).
 - **Notes from the chat.** Write “Make a note: buy milk” (메모해줘: 우유 사기, 牛乳を買うってメモして) in the Home chat, and your words are saved at once as a note, with **Undo**. A separate current-message-only AI check confirms your direct note request. Private on-device chats are not converted into ordinary searchable notes.
 - **Tasks and events from the chat, with Undo.** Ask in the Home chat to add a task or an event, or to change the status or the date of one that you name (“Mark the weekly report as done”). A small line under the answer shows exactly what was changed. **Undo** takes back just that change while the record is as the change left it. If somebody has changed it since, Solum leaves it alone and shows what differs. What an agent added after your yes has the same Undo, under Connections and in the history of the record. It needs an AI that is not kept on this computer. Nothing is deleted from the chat.
-- **Menu bar and system tray.** On macOS, a monochrome menu bar icon shows whether Solum is idle, recording a meeting, or running an agent task, and whether capture is paused. On Windows, the same status and actions sit in the notification-area tray. The menu opens Solum, opens the timeline, pauses or resumes capture, and quits. Closing the main window hides it and leaves the icon in place.
+- **Menu bar and system tray.** On macOS, a monochrome menu bar icon shows whether Solum is idle, recording a meeting, or running an agent task, and whether capture is paused. On Windows, the same status and actions sit in the notification-area tray, and on Linux in the tray of a desktop that has one. The menu opens Solum, opens the timeline, pauses or resumes capture, and quits. Closing the main window hides it and leaves the icon in place. On a Linux desktop that shows no tray icons, closing it quits Solum.
 
 ### Search
 
@@ -304,9 +304,11 @@ cd apps/desktop
 pnpm dlx @tauri-apps/cli@2.13.1 build --debug --bundles app
 ```
 
+On Linux on x64, `pnpm build:linux:local` makes a folder with the app, its Node and its `solumd`. There is no installer yet. See [docs/daemon-packaging.md](docs/daemon-packaging.md#linux).
+
 The native window uses a separately running `solumd`. A packaged app that starts the daemon itself is still in progress ([#20](https://github.com/hyungchulc/solum/issues/20), [docs/daemon-packaging.md](docs/daemon-packaging.md)).
 
-The native app also places a menu bar icon on macOS and a system tray icon on Windows. Click the icon for the status and the quick actions. Closing the window does not quit Solum while that icon is present; use **Quit Solum** in the menu. Browser development has no menu bar or tray icon. Live status and pause or resume use the development daemon in a debug build. A packaged release does not contact an unverified local service, so those actions stay unavailable until the authenticated daemon connection exists.
+The native app also places a menu bar icon on macOS and a system tray icon on Windows and Linux. Click the icon for the status and the quick actions. Closing the window does not quit Solum while that icon is present; use **Quit Solum** in the menu. Browser development has no menu bar or tray icon. Live status and pause or resume use the development daemon in a debug build. A packaged release does not contact an unverified local service, so those actions stay unavailable until the authenticated daemon connection exists.
 
 ### Connect an MCP client
 

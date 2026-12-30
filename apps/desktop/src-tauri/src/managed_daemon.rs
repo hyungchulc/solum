@@ -3,10 +3,14 @@ use crate::managed_transport::{self as transport, ApiRequest, Connection};
 use futures_util::future::{AbortHandle, AbortRegistration, Abortable};
 use serde::{Deserialize, Serialize};
 use solum_managed_launch::{
-    earlier_service, start_owned_authenticated_cancellable,
-    start_owned_authenticated_with_writer_channel, waiting_restore, EarlierService,
-    ManagedHttpToken, OwnedCaptureWriterChannel, OwnedChild, ReceiptError, ShutdownError,
-    ShutdownOutcome, StartProgress, StartStep, StartupError, WaitingRestore,
+    earlier_service, start_owned_authenticated_cancellable, waiting_restore, EarlierService,
+    ManagedHttpToken, OwnedChild, ReceiptError, ShutdownError, ShutdownOutcome, StartProgress,
+    StartStep, StartupError, WaitingRestore,
+};
+// Capture is only on a Mac, and with it everything here that a capture build needs.
+#[cfg(target_os = "macos")]
+use solum_managed_launch::{
+    start_owned_authenticated_with_writer_channel, OwnedCaptureWriterChannel,
 };
 use std::os::unix::fs::PermissionsExt;
 use std::{
@@ -32,6 +36,7 @@ const STARTUP_TIMEOUT: Duration = Duration::from_secs(25);
 const MAX_REQUESTS: usize = 16;
 const MAX_CANCELLED: usize = 64;
 const MAX_MEDIA: usize = 4;
+#[cfg(target_os = "macos")]
 const CAPTURE_REVIEW_WINDOW: Duration = Duration::from_secs(45);
 
 #[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
@@ -277,6 +282,7 @@ impl CaptureGeneration {
 /// The dedicated native menu event creates the intent; a native modal must
 /// still explicitly confirm it. Tray preference toggle, settings, renderer and wire values
 /// cannot construct it. Consumed on the first extraction attempt, even denied.
+#[cfg(target_os = "macos")]
 #[allow(dead_code)]
 pub(super) struct NativeCaptureGestureIntent {
     generation: CaptureGeneration,
@@ -284,6 +290,7 @@ pub(super) struct NativeCaptureGestureIntent {
     revoked: Arc<AtomicBool>,
     launch_binding: Option<String>,
 }
+#[cfg(target_os = "macos")]
 impl NativeCaptureGestureIntent {
     fn current_for(&self, generation: &CaptureGeneration) -> bool {
         self.generation.same(generation)
@@ -313,7 +320,9 @@ pub(crate) struct ManagedDaemonHost {
     cancelled: AtomicBool,
     /// Ends the start in progress: at the final exit, or to begin it again with an order.
     interrupted: AtomicBool,
+    #[cfg(target_os = "macos")]
     capture_identity_checking: AtomicBool,
+    #[cfg(target_os = "macos")]
     capture_once_busy: AtomicBool,
     requests: Arc<Requests>,
 }
@@ -467,6 +476,7 @@ impl ManagedDaemonHost {
     /// generation/liveness and consumed private intent checked under slot lock.
     /// No renderer endpoint. Dedicated native menu intent only. Extraction
     /// yields a private writer *offer* only; it cannot authorize capture.
+    #[cfg(target_os = "macos")]
     #[allow(dead_code)]
     fn take_verified_capture_channel(
         &self,
@@ -478,6 +488,7 @@ impl ManagedDaemonHost {
             package.daemon_verified(pid)
         })
     }
+    #[cfg(target_os = "macos")]
     fn take_capture_channel_after_verification(
         &self,
         generation: &CaptureGeneration,
@@ -674,6 +685,8 @@ fn managed_cli_path(home: &Path) -> Option<std::ffi::OsString> {
         PathBuf::from("/usr/sbin"),
         PathBuf::from("/sbin"),
     ];
+    #[cfg(target_os = "linux")]
+    path.push(PathBuf::from("/snap/bin"));
     path.push(home.join(".local/bin"));
     path.push(home.join(".grok/bin"));
     path.push(home.join(".cargo/bin"));
@@ -766,12 +779,15 @@ fn launch(
     let username = effective_username();
     configure_daemon_env(&mut command, home, &work, port, username.as_deref())
         .ok_or(Reason::StartupFailed)?;
+    #[cfg(target_os = "linux")]
+    crate::linux_session::pass_on(&mut command);
     configure_bundled_speech(&mut command, root);
     if let Some(id) = orders.cancel_restore {
         // solumd calls it off before anything else, or does not start.
         command.env("SOLUM_CANCEL_RESTORE", id);
     }
     let mut news = |progress| host.advance(progress, || waiting_restore(&work));
+    #[cfg(target_os = "macos")]
     let (child, token) = if crate::native_capture_identity::capture_profile_configured() {
         start_owned_authenticated_with_writer_channel(
             command,
@@ -789,6 +805,15 @@ fn launch(
             &mut news,
         )
     }
+    .map_err(|error| launch_reason(error, host.last_step()))?;
+    #[cfg(not(target_os = "macos"))]
+    let (child, token) = start_owned_authenticated_cancellable(
+        &mut command,
+        port,
+        STARTUP_TIMEOUT,
+        interrupted,
+        &mut news,
+    )
     .map_err(|error| launch_reason(error, host.last_step()))?;
     Ok((child, port, token))
 }
@@ -832,6 +857,7 @@ fn health_reason(error: transport::StartupHealthError) -> Reason {
 /// A native menu action, not a Tauri command. It is separate from the
 /// persisted Pause/Resume preference. One use per managed launch; refusal,
 /// dismissal, timeout or ambiguous commit never replays/restarts automatically.
+#[cfg(target_os = "macos")]
 pub(crate) fn capture_once_from_tray(app: &tauri::AppHandle, workspace: String, language: String) {
     use tauri::Emitter;
     if tauri::is_dev() || !crate::native_capture_identity::capture_profile_configured() {
@@ -965,11 +991,43 @@ fn attempt(
     }
 }
 
-pub(crate) fn trusted_window(window: &WebviewWindow) -> bool {
-    if !matches!(
-        window.label(),
+
+/// The windows of the app that may ask through the shared connection. Quick write is only on a Mac.
+#[cfg(target_os = "macos")]
+fn allowed_window(label: &str) -> bool {
+    matches!(
+        label,
         "main" | "quick-capture" | crate::native_timeline::LABEL | crate::quick_write::LABEL
-    ) || tauri::is_dev()
+    )
+}
+#[cfg(not(target_os = "macos"))]
+fn allowed_window(label: &str) -> bool {
+    matches!(label, "main" | "quick-capture" | crate::native_timeline::LABEL)
+}
+
+/// A window that is never let to ask for a recording or one of its files: the Timeline, Quick Ask and Quick write.
+#[cfg(target_os = "macos")]
+fn without_media(label: &str) -> bool {
+    matches!(label, crate::native_timeline::LABEL | crate::quick_write::LABEL)
+}
+#[cfg(not(target_os = "macos"))]
+fn without_media(label: &str) -> bool {
+    label == crate::native_timeline::LABEL
+}
+
+/// Quick write has limits of its own on what it may ask. There is no such window except on a Mac.
+#[cfg(target_os = "macos")]
+fn quick_write_refuses(window: &WebviewWindow, request: &NativeRequest) -> bool {
+    window.label() == crate::quick_write::LABEL
+        && !crate::quick_write::allows(&request.method, &request.path)
+}
+#[cfg(not(target_os = "macos"))]
+fn quick_write_refuses(_window: &WebviewWindow, _request: &NativeRequest) -> bool {
+    false
+}
+
+pub(crate) fn trusted_window(window: &WebviewWindow) -> bool {
+    if !allowed_window(window.label()) || tauri::is_dev()
     {
         return false;
     }
@@ -1239,10 +1297,12 @@ fn timeline_phase_allows(
         true
     }
 }
+#[cfg(target_os = "macos")]
 pub fn timeline_ready(app: &tauri::AppHandle) -> bool {
     app.try_state::<ManagedDaemonHost>()
         .is_some_and(|host| host.connection().is_ok())
 }
+#[cfg(target_os = "macos")]
 pub async fn verify_timeline_workspace(app: &tauri::AppHandle, expected: &str) -> bool {
     if !transport::valid_workspace(expected) {
         return false;
@@ -1278,6 +1338,7 @@ pub async fn verify_timeline_workspace(app: &tauri::AppHandle, expected: &str) -
             .as_deref()
             == Some(expected)
 }
+#[cfg(target_os = "macos")]
 pub fn cancel_timeline(app: &tauri::AppHandle) {
     if let Some(host) = app.try_state::<ManagedDaemonHost>() {
         let active = host
@@ -1401,6 +1462,7 @@ fn last_error(work: &Path) -> Option<serde_json::Value> {
 /// Diagnostic only, no capture grant/launch/TCC prompt. The verified receipt's
 /// owned-child generation must still be the same before and after the static
 /// and dynamic code-signing checks. No renderer path, PID, token or team.
+#[cfg(target_os = "macos")]
 #[tauri::command]
 pub async fn native_capture_host_identity_status(
     app: tauri::AppHandle,
@@ -1422,6 +1484,7 @@ pub async fn native_capture_host_identity_status(
     .await
     .unwrap_or(State::NoManagedChild)
 }
+#[cfg(target_os = "macos")]
 fn capture_identity_for_owned_child(
     host: &ManagedDaemonHost,
     inspect: impl FnOnce(u32) -> crate::native_capture_identity::CaptureHostIdentity,
@@ -1517,8 +1580,7 @@ pub async fn managed_daemon_request(
                 crate::native_timeline::preparing(&window),
                 crate::native_timeline::closing(&window),
             ) || !timeline_request(&request)))
-        || (window.label() == crate::quick_write::LABEL
-            && !crate::quick_write::allows(&request.method, &request.path))
+        || quick_write_refuses(&window, &request)
     {
         return Err("Invalid native caller or request.".into());
     }
@@ -1572,7 +1634,7 @@ pub async fn managed_daemon_media_ready(
     workspace: String,
 ) -> Result<MediaReady, String> {
     if !trusted_window(&window)
-        || matches!(window.label(), crate::native_timeline::LABEL | crate::quick_write::LABEL)
+        || without_media(window.label())
     {
         return Err("Invalid native caller.".into());
     }
@@ -1637,7 +1699,7 @@ pub fn media_protocol(
     let label = ctx.webview_label().to_owned();
     if !app
         .get_webview_window(&label)
-        .is_some_and(|w| trusted_window(&w) && !matches!(w.label(), crate::native_timeline::LABEL | crate::quick_write::LABEL))
+        .is_some_and(|w| trusted_window(&w) && !without_media(w.label()))
         || request.method() != tauri::http::Method::GET
         || !request.body().is_empty()
     {
@@ -2050,6 +2112,7 @@ mod tests {
         assert_eq!(host.slot.lock().unwrap().child.as_ref().unwrap().id(), pid);
         assert!(host.close().is_some());
     }
+    #[cfg(target_os = "macos")]
     #[test]
     fn native_capture_generation_gates_one_extraction_and_revokes_moved_channel() {
         fn ready_writer() -> ManagedDaemonHost {
@@ -2172,6 +2235,7 @@ mod tests {
             })
             .is_none());
     }
+    #[cfg(target_os = "macos")]
     #[test]
     fn capture_identity_preflight_never_uses_unowned_pid_or_survives_close() {
         use crate::native_capture_identity::CaptureHostIdentity as State;
