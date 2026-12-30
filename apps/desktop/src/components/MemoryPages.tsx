@@ -3,6 +3,7 @@ import { CalendarDays, ChevronLeft, ChevronRight, Folder, Link2, Pencil, Plus } 
 import { type MemoryAdapterStatus, type MemoryPage, type MemoryPageList } from '../api'
 import { useApi } from '../workspace'
 import { useI18n, type MessageKey } from '../i18n'
+import { isImeEvent } from '../commandPalette'
 import { pressed } from '../shortcuts'
 import { CopyButton, Markdown } from './Markdown'
 import { layers } from './memoryLayers'
@@ -43,15 +44,16 @@ const draftOf = (workspace:string,instance:string,{path,content,seen}:Pick<Memor
   const text = content.replace(/\r\n/g,'\n')
   return {workspace,instance,path,text,base:text,seen,crlf:text!==content&&!/(^|[^\r])\n/.test(content)}
 }
-const composes = (event:KeyboardEvent) => event.nativeEvent.isComposing||event.keyCode===229
 const nameOf = (path:string) => path.split('/').pop()!.replace(/\.md$/,'')
 const shifted = (day:string,days:number) => { const date = new Date(day+'T00:00:00Z'); date.setUTCDate(date.getUTCDate()+days); return date.toISOString().slice(0,10) }
 
 type Shown = {path:string; page?:MemoryPage; missing?:boolean; error?:string}
 type Notice = {key:MessageKey; params?:Record<string,string>}
 
+const lettersOf = (text:string) => text.normalize('NFC').replace(/[^\p{L}\p{N}]+/gu,'')
+
 /** Reads and changes the pages of one connection of a memory. Another workspace or connection needs another key. */
-export function MemoryPages({workspace,memory,requested,refresh}:{workspace:string; memory:MemoryAdapterStatus; requested?:{path:string}; refresh:()=>Promise<void>}) {
+export function MemoryPages({workspace,memory,requested,refresh}:{workspace:string; memory:MemoryAdapterStatus; requested?:{path:string;line?:number}; refresh:()=>Promise<void>}) {
   const api = useApi()
   const {t,locale} = useI18n()
   const {instance=''} = memory, here = {workspace,instance}
@@ -81,7 +83,7 @@ export function MemoryPages({workspace,memory,requested,refresh}:{workspace:stri
   const next = useRef<string>(undefined)
   const alive = useRef(false)
   useEffect(()=>{ alive.current = true; return ()=>{ alive.current = false } },[])
-  const place = useRef<HTMLElement>(null)
+  const place = useRef<HTMLElement>(null), reading = useRef<HTMLElement>(null)
   const dirty = !!draft&&draft.text!==draft.base
   const {page} = shown??{}
 
@@ -142,6 +144,17 @@ export function MemoryPages({workspace,memory,requested,refresh}:{workspace:stri
     place.current?.scrollIntoView?.({block:'start'})
     // eslint-disable-next-line react-hooks/exhaustive-deps
   },[requested])
+
+  /** The line that an answer has something from. The page is shown as it reads, so its place there is found by its letters. */
+  const line = requested?.line!==undefined&&requested.path===shown?.path ? page?.content.split(/\r?\n/)[requested.line-1] : undefined
+  useEffect(()=>{
+    const wanted = line&&lettersOf(line)
+    if (!wanted||draft) return
+    const found = [...reading.current?.querySelectorAll<HTMLElement>('h1,h2,h3,h4,h5,h6,p,li,td,th,pre,blockquote')??[]].filter(item=>lettersOf(item.textContent??'').includes(wanted)).at(-1)
+    if (!found) return
+    found.tabIndex = -1;found.scrollIntoView?.({block:'center'});found.focus()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  },[requested,line])
 
   const asked = () => { const path = next.current; next.current = undefined; return path }
   function notSaved(failure:unknown) {
@@ -266,11 +279,11 @@ export function MemoryPages({workspace,memory,requested,refresh}:{workspace:stri
           {draft ? preview ? <article><Markdown text={draft.text} pages={{links:page?.links??[]}}/></article>
             : <textarea className="field memory-editor" autoFocus spellCheck={false} readOnly={saving} aria-label={t('Markdown source of {path}',{path:draft.path})} value={draft.text}
                 onChange={event=>setDraft({...draft,text:event.target.value})} onKeyDown={event=>{
-                  if (composes(event)) return
+                  if (isImeEvent(event)) return
                   if (pressed(event,'savePage')) {event.preventDefault();saveDraft()}
                   if (pressed(event,'stopEditing')) {event.preventDefault();stop()}
                 }}/>
-            : page ? <article><Markdown text={page.content} pages={{links:page.links,open}}/></article>
+            : page ? <>{line?.trim()&&<p className="muted break-words" role="status">{t('Line {line}',{line:requested!.line!})}: {line.trim().slice(0,280)}</p>}<article ref={reading}><Markdown text={page.content} pages={{links:page.links,open}}/></article></>
             : shown.missing ? <><p>{t('{path} does not exist yet.',{path:shown.path})}</p>
                 {!readOnly && <button className="btn primary" disabled={saving} onClick={()=>create(shown.path)}><Plus/>{t('Create this page')}</button>}</>
             : !shown.error && <p className="muted" role="status">{t('Loading…')}</p>}

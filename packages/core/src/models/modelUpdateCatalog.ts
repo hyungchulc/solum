@@ -33,14 +33,15 @@ function sharedSuffix(entries: readonly ModelProviderInfo[]): string | null {
  * Catalogs from `detectAvailableModels({ includeOllama: false })`.
  *
  * Per-model entries (OpenCode's free models) are grouped by the program they run through, and each keeps Solum's model
- * id (`opencode/<name>`) and name, so an explicit switch can put the id straight into the settings. Providers that only
- * report that their CLI is installed (the account CLIs, whose own model IDs Solum does not list yet) carry no model IDs
- * and are left out: no model is invented. An unavailable program is never checked.
+ * id (`opencode/<name>`) and name, so an explicit switch can put the id straight into the settings. An entry that only
+ * says that its CLI is installed carries no model id and is left out: no model is invented. The rows of `namedModelRows`
+ * are what an account CLI itself lists (Codex in its own file, Claude in its help). The Fast row of one is a verified fact
+ * of that model and no other model. An unavailable program is never checked.
  */
 export function catalogsFromDetectedModels(models: readonly ModelProviderInfo[]): ProviderCatalog[] {
   const groups = new Map<string, ModelProviderInfo[]>();
   for (const entry of models) {
-    if (!entry.available || entry.model === undefined) continue;
+    if (!entry.available || entry.model === undefined || entry.serviceTier) continue;
     const provider = entry.command ?? entry.id;
     const group = groups.get(provider);
     if (group) group.push(entry);
@@ -48,6 +49,8 @@ export function catalogsFromDetectedModels(models: readonly ModelProviderInfo[])
   }
   const catalogs: ProviderCatalog[] = [];
   for (const [provider, entries] of groups) {
+    // An account CLI has an entry of its own beside its models.
+    const account = models.find((entry) => entry.id === provider && entry.kind === "cli" && entry.model === undefined);
     const seen = new Set<string>();
     const catalogModels: CatalogModel[] = [];
     for (const entry of entries) {
@@ -55,16 +58,18 @@ export function catalogsFromDetectedModels(models: readonly ModelProviderInfo[])
       seen.add(entry.id);
       catalogModels.push({
         id: entry.id,
-        name: withoutSuffix(entry.name),
+        // "(latest)" says something about the model itself.
+        name: account ? entry.name.replace(/ \(Codex\)$/, "") : withoutSuffix(entry.name),
+        ...(account && models.some((other) => other.serviceTier === "fast" && other.command === entry.command && other.model === entry.model) ? { fast: true } : {}),
         ...(entry.efforts?.length ? { efforts: entry.efforts } : {}),
         ...(entry.learns === true ? { learns: true } : {}),
       });
     }
     if (!catalogModels.length) continue;
-    const name = sharedSuffix(entries);
+    const name = account?.name ?? sharedSuffix(entries);
     // All entries of a group come from one program; if one ever says it reaches the internet (api), the group does.
     const kind = entries.some((entry) => entry.kind === "api") ? "api" : entries[0]!.kind;
-    catalogs.push({ provider, kind, ...(name ? { name } : {}), models: catalogModels });
+    catalogs.push({ provider, kind, ...(name ? { name } : {}), models: catalogModels, ...(account ? { silentAtFirst: true as const } : {}) });
   }
   return catalogs;
 }

@@ -309,7 +309,7 @@ it("is heard by Solum's own client over HTTP", async () => {
 });
 
 const grantPickle = async (scope: object) => expect((await fetch(`http://127.0.0.1:${ctx.port}/api/forest-grants/pickle`, {
-  method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ scope, agentName: "pickle" }),
+  method: "PUT", headers: { "Content-Type": "application/json", "X-Solum-Request": "1" }, body: JSON.stringify({ scope, agentName: "pickle" }),
 })).status).toBe(200);
 const forestPrompts = async () => ((await (await fetch(`http://127.0.0.1:${ctx.port}/api/forest-grants`)).json()) as { prompts: { agentId: string; agentName?: string; state: string }[] }).prompts;
 
@@ -334,7 +334,7 @@ it("asks the user once for an agent without a Memory Forest grant, and listens o
   await put(PAGE, "# Heron\n\nchanged inside\n");
   expect(await stream.next()).toEqual(updated(uri(), "p"));
   // Revoking the grant ends the stream at once.
-  await fetch(`http://127.0.0.1:${ctx.port}/api/forest-grants/pickle/revoke`, { method: "POST" });
+  await fetch(`http://127.0.0.1:${ctx.port}/api/forest-grants/pickle/revoke`, { method: "POST", headers: { "X-Solum-Request": "1" } });
   await expectEnd(stream, "revoked", "p");
   expect((await listen({ resourceSubscriptions: [uri()] }, { id: "q", agent: "pickle" })).answer?.error).toMatchObject({ code: -32001, message: expect.stringContaining("revoked") });
 }, 20_000);
@@ -418,7 +418,7 @@ it("ends its streams when solumd stops, and does not wait for them", async () =>
     const solumd = start("server.ts", { SOLUM_WORKSPACE_DIR: dir, SOLUM_PORT: String(port) });
     while (!(await solumd.line()).includes("listening")) { /* It says more before. */ }
     // The workspace is new, so the listening test agent is granted its Memory Forest read over the API (#524).
-    const granted = await fetch(`http://127.0.0.1:${port}/api/forest-grants/t`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ scope: { kind: "all" } }) });
+    const granted = await fetch(`http://127.0.0.1:${port}/api/forest-grants/t`, { method: "PUT", headers: { "Content-Type": "application/json", "X-Solum-Request": "1" }, body: JSON.stringify({ scope: { kind: "all" } }) });
     expect(granted.status).toBe(200);
     const stream = await listen({ resourcesListChanged: true }, { port });
     expect(await stream.next()).toEqual(acknowledged({ resourcesListChanged: true }));

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useSyncExternalStore, type KeyboardEvent } from 'react'
+import { useEffect, useLayoutEffect, useRef, useSyncExternalStore, type KeyboardEvent } from 'react'
 import { ClipboardPaste, X } from 'lucide-react'
 import { WorkspaceGone, type Api } from '../api'
 import { useApi } from '../workspace'
@@ -94,11 +94,13 @@ export function QuickCapture({ workspace, folder, shortcut, asked, close, onSave
   const dialog = useRef<HTMLDialogElement>(null), field = useRef<HTMLTextAreaElement>(null)
   const change = (next: Partial<Capture>) => quickCaptures.change(workspace, { folder, ...next })
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const element = dialog.current!
     element.showModal()
+    return () => element.close()
+  }, [workspace])
+  useEffect(() => {
     return () => {
-      element.close()
       // What was said has been read, and nobody waits for the clipboard any more. The text stays.
       const now = quickCaptures.get(workspace)
       if (now.saved) quickCaptures.put(workspace, EMPTY)

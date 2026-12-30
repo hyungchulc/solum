@@ -897,6 +897,8 @@ const replies=${JSON.stringify(replies)}; console.log(JSON.stringify({type:"resu
       const local=http.createServer(async(req,res)=>{
         let body="";for await(const chunk of req)body+=chunk;
         if(req.url==="/api/tags"){res.end(JSON.stringify({models:[{name:"small"}]}));return;}
+        // What it is asked about its window has nothing of the user.
+        if(req.url!=="/api/chat"){expect(body).not.toContain(privateText);res.statusCode=404;res.end("{}");return;}
         calls.push(body);
         res.end(JSON.stringify({message:{content:calls.length===1?consider:keep(privateText)}}));
       });
@@ -1902,7 +1904,8 @@ describe("settings", () => {
     const before = await ok("GET", "/api/settings");
     for (const [patch, reason] of [
       [{ appearance: { theme: "dark", accent: "teal" } }, "appearance.accent must be a preset or #RRGGBB."],
-      [{ appearance: { theme: "dark" }, general: { launchAtLogin: true } }, "general.launchAtLogin cannot be changed yet"],
+      [{ appearance: { theme: "dark" }, models: { openaiAuthMode: "chatgpt-oauth" } }, "models.openaiAuthMode cannot be changed yet"],
+      [{ general: { launchAtLogin: true } }, "Unknown setting: general.launchAtLogin."],
       [{ models: { claudeAuthMode: "oauth" } }, "Unknown setting"],
     ] as const) {
       expect(await call("PATCH", "/api/settings", patch)).toMatchObject({ status: 400, data: { error: expect.stringContaining(reason) } });
