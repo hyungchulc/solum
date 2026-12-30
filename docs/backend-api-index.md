@@ -128,6 +128,7 @@ Each table lists every registered route in the area, new and old, in `app.ts` or
 | GET | `/health` | — | read | — | — | `{ ok: true, workspaceDir, version }`; answers in recovery-only mode too |
 | GET | `/api/bootstrap` | — | read | — | — | Whole app state in one call (workspace key, settings, dashboards + evaluated, home models, memory status, scheduler, inbox/agent services, notices, limits, activity …); in recovery-only mode only the recovery status |
 | GET | `/api/activity` | — | read | — | #342 | Live activity: running/waiting work and recent finished work |
+| GET | `/api/activity/finished` | — | read | — | #483 | Background work that is over, newest first: Tasks, tasks of outside agents and job runs, 20 at a time. `before` is `next` of the page before |
 | GET | `/api/tray-status` | — | read | — | — | Small badge state: workspace key, recording alive, agents busy, capture enabled |
 | GET | `/api/desktop/context` | yes (managed) | read | — | #385 | Native confirmation proof: `{ workspaceKey }` only when managed authority is present |
 | GET | `/api/notices` | — | read | — | — | Notices list |
@@ -162,6 +163,8 @@ Each table lists every registered route in the area, new and old, in `app.ts` or
 | PATCH | `/api/records/:id` | — | write | — | — | Updates a record |
 | DELETE | `/api/records/:id` | — | write | — | — | Moves a record to the trash |
 | POST | `/api/records/:id/summary` | — | write | — | — | Summarizes a meeting record (model call) |
+| POST | `/api/records/:id/todos` | — | write | — | — | Makes tasks of chosen to-dos in the summary of a meeting, each once |
+| POST | `/api/records/:id/todos/undo` | — | write | — | — | Moves such tasks to the trash while they are unchanged |
 | GET | `/api/records/:id/auto-summary` | — | read | — | #385 | Meeting auto-summary status (completion + speech progress) |
 | POST | `/api/records/:id/auto-summary/cancel` | — | write | — | #385 | Cancels a running auto-summary |
 | POST | `/api/records/:id/auto-summary/retry` | yes (managed) | write | — | #385 | Retries a failed transcription/summary (body: `language` only) |
@@ -280,6 +283,11 @@ Each table lists every registered route in the area, new and old, in `app.ts` or
 | POST | `/api/local-models/downloads/:id/stop` | yes | write | — | #231 | Stops a download |
 | DELETE | `/api/local-models/downloads/:id` | yes | write | — | #231 | Forgets a finished download |
 | POST | `/api/local-models/remove` | yes | write | — | #231, **#476** | Deletes an Ollama model after the exact digest/size confirmation; with #476 it refuses (409) while any chat, schedule, Task or download references it, and requires the guard (`deletionAvailable`) |
+| GET | `/api/model-keys` | — | read | no secrets | **#516** | For each model company: whether there is a key, the models that it lists and the chosen ones. Never the key |
+| PUT | `/api/model-keys/:vendor` | yes | write | no secrets | **#516** | `{ key, agreed }`; keeps the key in `Credentials` (`credentials-models`). `agreed` is the version of the words about the bill. Asks nobody |
+| DELETE | `/api/model-keys/:vendor` | yes | write | no secrets | **#516** | Removes the key and stops what runs with it |
+| POST | `/api/model-keys/:vendor/check` | yes | write | no secrets | **#516** | Reads the list of models with the key. No model is asked |
+| PUT | `/api/model-keys/:vendor/models` | yes | write | no secrets | **#516** | `{ models }`: which of them Solum may ask |
 | GET | `/api/models/suggestions` | — | read (records) | — | **#527** · #536 | Runs the free-metadata check (CLI presence, OpenCode list, Ollama tags — no model request) and returns new-model suggestions with `comparison` against the current default and `changedFields`. **Records the snapshot in `model-updates.json` when the workspace key header is sent** (`stored: true`); without it nothing is stored |
 | GET | `/api/models/suggestions/summary` | — | read | — | **#527** · #569 | Same check but **never records** it: counts by provider, `requiresConsent`, `mutedProviders`, `baseline`, `checkedAt` — safe for a polling badge |
 | GET | `/api/models/suggestions/state` | — | read | — | **#527** · #584 | Stored decisions: ignored / dismissed / snoozed (with `expired`) and muted providers; reads the file only |
@@ -341,7 +349,7 @@ Each table lists every registered route in the area, new and old, in `app.ts` or
 | POST | `/api/forest-proposals/:id/approve` | — | write | — | **#524** · #564 | The user's yes: the body carries `reviewedDigest` (SHA-256 hex of the exact reviewed change — `forestProposalReviewDigest`; missing/malformed is 400); the Memory Forest is read at the commit boundary — queued row vs pending adapter proposal mismatch (409 `queue mismatch`), digest mismatch (409 `review mismatch`), stale (409) / already decided (409) / no longer pending (409); claim `pending → approved`, the agent's grant is re-checked as the last authorization boundary (active, `propose`, page in scope → 403, claim put back); the adapter verifies the same digest again inside its commit lock (`MarkdownAdapter.commitWrite(..., review)`) before gate/page write and commits to the Memory Forest (409 + claim put back + no success audit on mismatch); returns `{ proposal, revisionId }`. The `memory_commit_upper` audit entry is written only on success. If the commit fails the claim is put back |
 | POST | `/api/forest-proposals/:id/reject` | — | write | — | **#524** · #564 | The user's no: `pending → rejected` atomically, the Memory Forest forgets the proposal; 404 unknown, 409 already decided |
 
-### 3.9 Calendars, MCP servers, extensions & skills (30)
+### 3.9 Calendars, Apple Notes, Apple Contacts, Apple Mail, MCP servers, extensions & skills (30, and 8 of #491, 5 of #490 and 8 of #489 that came after the count above)
 
 | Method | Path | `X-Solum-Request: 1` | Read-only | Sensitive | Issue | What it does |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -351,6 +359,27 @@ Each table lists every registered route in the area, new and old, in `app.ts` or
 | DELETE | `/api/calendars/:id` | yes | write | — | — | Removes a calendar account |
 | POST | `/api/calendars/:id/look` | yes | read | — | — | Looks at a calendar (fetches events) |
 | POST | `/api/calendars/:id/sync` | yes | write | — | — | Syncs a calendar |
+| GET | `/api/apple-notes` | — | read | — | #491 | What Solum knows of the connection: state, when, chosen folders. Never asks Notes |
+| DELETE | `/api/apple-notes` | yes | write | — | #491 | Ends what is being read and forgets the chosen folders |
+| POST | `/api/apple-notes/folders` | yes | starts | folder names | #491 | Asks Notes for its folders; the first time, macOS asks the user. 502 with a text when it refuses or does not answer |
+| PUT | `/api/apple-notes/folders` | yes | write | — | #491 | Chooses folders by the ids of the last answer (`folders`) |
+| POST | `/api/apple-notes/search` | yes | starts | note titles | #491 | Newest notes in the chosen folders, or those with the words of `query` |
+| POST | `/api/apple-notes/preview` | yes | starts | note text | #491 | What copying `notes` (1–50 ids, `conflicts` `skip` or `copy`) would do; writes nothing |
+| POST | `/api/apple-notes/copy` | yes | write | — | #491 | Does what the preview with `receipt` showed, or 409. `made` has the ids of the new records |
+| POST | `/api/apple-notes/stop` | yes | — | — | #491 | Ends what is being read |
+| GET | `/api/apple-contacts` | — | read | — | #490 | What Solum knows of the connection: `state`, when, `on`. Never asks Contacts |
+| DELETE | `/api/apple-contacts` | yes | write | — | #490 | Ends a lookup and switches the connection off |
+| POST | `/api/apple-contacts/connect` | yes | starts | — | #490 | Asks Contacts only how many people it has (`all`); the first time, macOS asks the user. 502 with a text when it refuses or does not answer |
+| POST | `/api/apple-contacts/search` | yes | starts | names, addresses, numbers | #490 | At most 20 people with `query` (2 characters or more) in the name or the organization. Stored and logged nowhere |
+| POST | `/api/apple-contacts/stop` | yes | — | — | #490 | Ends a lookup |
+| GET | `/api/apple-mail` | — | read | — | #489 | What Solum knows of the connection: `state`, when, `on`, chosen mailboxes. Never asks Mail |
+| DELETE | `/api/apple-mail` | yes | write | — | #489 | Ends what is being asked and forgets the chosen mailboxes |
+| POST | `/api/apple-mail/mailboxes` | yes | starts | mailbox names | #489 | Asks Mail for its accounts and mailboxes; the first time, macOS asks the user. 502 with a text when it refuses or does not answer |
+| PUT | `/api/apple-mail/mailboxes` | yes | write | — | #489 | Chooses mailboxes by the ids of the last answer (`mailboxes`) |
+| POST | `/api/apple-mail/search` | yes | starts | senders, subjects | #489 | At most 20 mails of the chosen mailboxes, the newest or those with the words of `query`, and how many were not looked at. Stored and logged nowhere |
+| POST | `/api/apple-mail/open` | yes | starts | mail text | #489 | The text of one mail (`id`) that the last search has shown, and the names of its attachments. Stored and logged nowhere |
+| POST | `/api/apple-mail/draft` | yes | starts | addresses, text | #489 | Opens a draft in Mail with `to` (1–20, one address each), `subject` and `text`, and says whether Mail has exactly that. Sends nothing |
+| POST | `/api/apple-mail/stop` | yes | — | — | #489 | Ends what is being asked |
 | GET | `/api/mcp/servers` | — | read | no secrets | — | Lists MCP servers (secrets as **names** only) and current grants |
 | POST | `/api/mcp/servers` | yes | write | — | — | Adds an MCP server (starts/asks it once) |
 | POST | `/api/mcp/servers/:id/refresh` | yes | write | — | — | Refreshes an MCP server's tools |
@@ -376,14 +405,14 @@ Each table lists every registered route in the area, new and old, in `app.ts` or
 | POST | `/api/skills/:id/check` | yes | read | — | — | Checks a skill |
 | DELETE | `/api/skills/:id/places/:folder` | — | write | — | — | Releases a skill from one folder |
 
-### 3.10 App plugins, devices & agent inbox (22)
+### 3.10 App plugins, devices & agent inbox (23)
 
 | Method | Path | `X-Solum-Request: 1` | Read-only | Sensitive | Issue | What it does |
 | --- | --- | --- | --- | --- | --- | --- |
 | GET | `/api/app-plugins` | — | read | — | — | Lists app plugins |
 | POST | `/api/app-plugins/preview` | — | read | — | — | Previews a plugin folder |
 | POST | `/api/app-plugins` | yes | write | — | — | Adds an app plugin |
-| PATCH | `/api/app-plugins/:id` | yes | write | — | — | Enables/changes an app plugin |
+| PATCH | `/api/app-plugins/:id` | yes | write | — | — | Enables an app plugin, or changes a permission, such as `jobs.run` for its scheduled jobs |
 | DELETE | `/api/app-plugins/:id` | — | write | — | — | Removes an app plugin |
 | POST | `/api/app-plugins/:id/commands/:command` | yes | write | — | — | Runs a plugin command |
 | POST | `/api/app-plugins/:id/panels/:panel` | yes | write | — | — | Calls a plugin panel |
@@ -393,10 +422,11 @@ Each table lists every registered route in the area, new and old, in `app.ts` or
 | POST | `/api/devices/waiting/:id` | — | write | — | — | Lets a waiting device in |
 | DELETE | `/api/devices/waiting/:id` | — | write | — | — | Refuses a waiting device |
 | DELETE | `/api/devices/:id` | — | write | — | — | Ends a paired device |
-| GET | `/api/inbox` | — | read | no secrets | — | Inbox door state and agents (each with `token: "active" \| "revoked" \| "restored"`, never the token value) |
+| GET | `/api/inbox` | — | read | no secrets | — | Inbox door state and agents (each with `token: "active" \| "revoked" \| "restored"`, never the token value; `lastSeenAt`, `lastClaimAt` and `lastDoneAt` with the token of now; `hello` is untrusted text of the agent) |
 | PATCH | `/api/inbox` | — | write | — | — | Changes the inbox door |
 | GET | `/api/inbox/tunnels` | yes | read | — | — | Checks inbox tunnels |
 | POST | `/api/inbox/agents` | — | write | ⚠ token | — | Adds an inbox agent: returns `token` **once** (the only answer that carries it) |
+| PATCH | `/api/inbox/agents/:id` | — | write | — | — | Changes the user's own note on an agent (`note`, empty takes it away); no agent gets it |
 | POST | `/api/inbox/agents/:id/token` | — | write | ⚠ token | — | Issues a new token for an agent (`token` returned once) |
 | POST | `/api/inbox/agents/:id/revoke` | — | write | — | #521 · #548 | Revokes the agent's token **and every connection grant it held** (#521) |
 | DELETE | `/api/inbox/agents/:id` | — | write | — | #521 · #548 | Removes the agent and revokes its connection grants (#521) |
@@ -436,9 +466,9 @@ Each table lists every registered route in the area, new and old, in `app.ts` or
 | POST | `/api/cli-permissions/audit/prune` | **yes** | write | no secrets | **#525** · #576 | Deletes old/beyond-history Bypass audit rows only (`olderThanDays` default 90, `maxRows` default 10,000 kept); `delete_record` gate, audited with bounds only; returns the count |
 | GET | `/api/cli-permissions/probes` | — | read | no secrets | **#525** · #606 | Probe history, newest first (`limit` 1–500 default 50, `cli`). Reads the table directly — **no store, no schema, no CLI started**. Each entry: CLI, version, capability fingerprint, time (raw stdout/stderr/environment are never stored) |
 | POST | `/api/cli-permissions/probes/prune` | **yes** | write | no secrets | **#525** · #606 | Deletes old/beyond-history probe rows only, always keeping each CLI's newest row (the snapshot the next re-probe compares against) |
-| POST | `/api/cli-permissions/probe` | yes | starts | no secrets | **#525** · #562 | Re-probes installed CLI(s) (`{ agentId }` or all) with `--version`/`--help`; a changed version/capability set invalidates Auto/Bypass → Manual; a missing/failed CLI answers 200 with `status: "missing" \| "probe_failed"`. Never returns raw output, stderr, environment or tokens |
-| PUT | `/api/cli-permissions/:cli/preset` | — | write | — | **#525** · #547 | Sets `{ preset: "manual" \| "auto" }`; `"bypass"` is refused here with 400 (use accept-bypass); choosing another preset revokes a stored Bypass consent |
-| POST | `/api/cli-permissions/:cli/accept-bypass` | — | write | — | **#525** · #547 | Records the warning dialog's explicit consent: `{ affirmative: true, termsVersion, cliVersion, capabilityFingerprint }`; fingerprint must equal the Bypass plan of that CLI version, terms must be current (400 otherwise, nothing changes); on success Bypass is selected |
+| POST | `/api/cli-permissions/probe` | yes | starts | no secrets | **#525** · #562 | Re-probes installed CLI(s) (`{ agentId }` or all) with `--version`/`--help`; a changed version/capability set invalidates Auto/Bypass → Manual; a missing/failed CLI answers 200 with `status: "missing" \| "probe_failed"`. `offers` says for each CLI what can be chosen (`auto`, `bypass`) and why not. Never returns raw output, stderr, environment or tokens |
+| PUT | `/api/cli-permissions/:cli/preset` | `auto`: yes | write, `auto` starts | — | **#525** · #547 | Sets `{ preset: "manual" \| "auto" }`; `auto` needs the managed owner request (403) and probes the installed CLI again (400 when its help does not list what Auto needs, 409 when the choice changed meanwhile); `"bypass"` is refused here with 400 (use accept-bypass); choosing another preset revokes a stored Bypass consent |
+| POST | `/api/cli-permissions/:cli/accept-bypass` | yes | starts, write | — | **#525** · #547 | Needs the managed owner request (403) and probes the installed CLI again (409 when it is not the version of the yes). Records the warning dialog's explicit consent: `{ affirmative: true, termsVersion, cliVersion, capabilityFingerprint }`; fingerprint must equal the Bypass plan of that CLI version, terms must be current (400 otherwise, nothing changes); on success Bypass is selected |
 | POST | `/api/cli-permissions/:cli/revoke-bypass` | — | write | — | **#525** · #547 | Revokes the CLI's Bypass consent and puts it back on Manual at once |
 
 ### 3.13 Workspace layouts (#518, #519) (10)
@@ -489,7 +519,7 @@ Each table lists every registered route in the area, new and old, in `app.ts` or
 | POST | `/api/scheduler/:id/stop` | — | write | — | — | Stops the job's current run |
 | POST | `/api/scheduler/:id/toggle` | — | write | — | — | Enables/disables a job |
 | POST | `/api/scheduler/:id/schedule` | — | write | — | — | Changes a job's schedule / memory trigger |
-| POST | `/api/scheduler/:id/run` | — | write | — | — | Runs a job now |
+| POST | `/api/scheduler/:id/run` | — | write | — | — | Runs a job now. One of an app plugin (`app-plugin:<plugin>:<job>`) needs `X-Solum-Request: 1` |
 | GET | `/api/permissions` | — | read | — | — | Permission center: everything that is allowed |
 | GET | `/api/permissions/log` | — | read | — | — | Permission log page (`before`, `limit` ≤ 200) |
 | POST | `/api/permissions/revoke` | yes | write | — | — | Takes permissions back |
@@ -576,7 +606,7 @@ permissions/proposals, Team RBAC admin, the annotation overlay.
    stores' tables by a write path first or read the consequence in §1.3.
 5. **Header split inside the new batch is not uniform.** Several new write routes do **not** require
    `X-Solum-Request: 1`: all of `/api/forest-grants/*`, `/api/connection-grants/*`, `/api/connectors/*` except the
-   Picker routes, `/api/cli-permissions` writes except `probe` and `audit/prune`/`probes/prune`,
+   Picker routes, `/api/cli-permissions` going to Manual and revoking,
    `/api/layouts/sidebar` + `/api/layouts/dashboard` PUT/DELETE, `/api/models/suggestions/*` except `unignore`,
    and all of `/api/tasks/routing/*` and `/api/tasks/:id/routing`. They still go through the local boundary,
    the workspace key check and (for changes) the `settings_change`/`delete_record` audit gate. Do not send the

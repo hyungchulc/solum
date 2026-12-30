@@ -108,7 +108,7 @@ export class Notices {
   private jobs(now: Date): { notices: Fresh[]; held: Set<string> } {
     const { scheduler } = getSettings(this.db);
     const rows = this.db.sqlite.prepare(
-      `SELECT j.id, j.name, j.type, j.enabled, r.id AS run, r.finished_at, r.status, r.summary, r.metrics, r.late FROM scheduler_jobs j
+      `SELECT j.id, j.name, j.type, j.enabled, j.owner, r.id AS run, r.finished_at, r.status, r.summary, r.metrics, r.late FROM scheduler_jobs j
        JOIN scheduler_runs r ON r.rowid = (SELECT MAX(rowid) FROM scheduler_runs WHERE job_id = j.id)`,
     ).all();
     const held = new Set<string>(), since = new Date(now.getTime() - TASK_FOR_MS).toISOString();
@@ -116,7 +116,7 @@ export class Notices {
     const notices = rows.flatMap((row): Fresh[] => {
       const late = typeof row.late === "string" ? JSON.parse(row.late) as RunLate : undefined;
       const lateId = late?.until ? `late:${late.why}:${late.until}` : `late:${row.run}`;
-      if (!scheduler.enabled || row.enabled !== 1) {
+      if (!scheduler.enabled || row.enabled !== 1 || row.owner === "disabled") {
         held.add(`run:${row.run}`).add(`cases:${row.run}`).add(lateId);
         return [];
       }

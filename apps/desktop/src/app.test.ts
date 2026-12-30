@@ -324,9 +324,27 @@ describe('HIG design contracts', () => {
         if (key === 'separator' || key.startsWith('fill-')) continue
         expect(contrast(rgb(value, canvas), canvas), `${theme} high contrast ${key}`).toBeGreaterThanOrEqual(4.5)
       }
+      // Words in the colors of a state, on the page, on a card, and on the tint of their own that .warning and the like put behind them.
+      const over = (color: readonly number[], share: number, base: readonly number[]) => color.map((channel, index) => channel * share + base[index]! * (1 - share))
+      for (const [name, tint] of [['success-text', 'success'], ['warning-text', 'warning'], ['destructive', undefined]] as const) for (const base of [canvas, elevated]) {
+        const text = rgb(tokens[name], base)
+        expect(contrast(text, base), `${theme} ${name}`).toBeGreaterThanOrEqual(4.5)
+        if (tint) expect(contrast(text, over(rgb(tokens[tint], base), 0.11, base)), `${theme} ${name} on its tint`).toBeGreaterThanOrEqual(4.5)
+      }
+      // --accent-hover on --accent-soft: the records in the calendar.
+      for (const accent of accentColors) for (const base of [canvas, elevated]) {
+        const color = rgb(resolveTokens(theme, accent).accent, base), mix = theme === 'dark' ? [255, 255, 255] : [0, 0, 0]
+        expect(contrast(over(mix, 0.12, color), over(color, 0.12, base)), `${theme} ${accent} on its tint`).toBeGreaterThanOrEqual(4.5)
+      }
       expect(contrast(rgb(highContrastTokens[theme]['label-tertiary'], canvas), canvas)).toBeGreaterThan(contrast(rgb(tokens['label-tertiary'], canvas), canvas))
       expect(contrast(rgb(highContrastTokens[theme]['label-secondary'], canvas), canvas)).toBeGreaterThan(contrast(rgb(tokens['label-secondary'], canvas), canvas))
     }
+  })
+
+  it('writes words in the text variant of a state color, and never in the brighter one for dots and bars', () => {
+    expect(css).toContain('--color-success: var(--success-text); --color-warning: var(--warning-text);')
+    expect(css.match(/(?<![-\w])color: ?var\(--(?:status-)?(?:success|warning)\)/g)).toEqual(['color:var(--warning)']) // .recovery-status svg
+    expect(source('./components/OneDbView.tsx')).not.toMatch(/bg-accent-soft[^"]* text-accent"/)
   })
 
   it('clears the settings backdrop blur when transparency is reduced, after the default rule that sets it, with the prefixed declaration first', () => {
@@ -465,6 +483,9 @@ beforeEach(() => {
   vi.spyOn(api, 'updateSettings').mockImplementation(async patch => { savedSettings=mergeSettings(savedSettings,patch); return {settings:savedSettings} })
   vi.spyOn(api, 'repriseImport').mockResolvedValue(null)
   vi.spyOn(api, 'calendars').mockResolvedValue({accounts:[]})
+  vi.spyOn(api, 'appleContacts').mockResolvedValue({status:{supported:false,state:'not-asked',on:false,running:false}})
+  vi.spyOn(api, 'appleMail').mockResolvedValue({status:{supported:false,state:'not-asked',on:false,chosen:[],running:false}})
+  vi.spyOn(api, 'appleNotes').mockResolvedValue({status:{supported:false,state:'not-asked',chosen:[],running:false}})
   vi.spyOn(api, 'appPlugins').mockResolvedValue({ plugins: [], safeMode: false })
   vi.spyOn(api, 'mcpServers').mockResolvedValue({servers:[],grants:{chat:'c',meeting:'m'}})
   vi.spyOn(api, 'extensions').mockResolvedValue({ state: { clis: [], items: [], found: [], choices: { sync: true, out: [] } } })
@@ -924,7 +945,7 @@ describe('desktop workflow preservation', () => {
     const probe=vi.spyOn(api,'probeCliCapability').mockResolvedValue({results:[{agentId:'claude',status:'ok',version:'2.1.197',capabilities:{flags:['--permission-mode'],accepts:['auto']},invalidated:true,previousMode:'auto',currentMode:'manual'}]})
     render(h(SecurityView,{data:fixture(),refresh}))
     expect(probe).not.toHaveBeenCalled();expect(history).not.toHaveBeenCalled()
-    await act(async()=>{fireEvent.click(screen.getByRole('button',{name:'CLI capability checks'}))})
+    await act(async()=>{fireEvent.click(screen.getByRole('button',{name:'What command-line programs may do'}))})
     expect(history).toHaveBeenCalledWith(expect.any(AbortSignal));expect(probe).not.toHaveBeenCalled()
     await act(async()=>{fireEvent.click(screen.getByRole('button',{name:'Check CLI capabilities'}))})
     expect(probe).toHaveBeenCalledExactlyOnceWith('claude',expect.any(AbortSignal))
