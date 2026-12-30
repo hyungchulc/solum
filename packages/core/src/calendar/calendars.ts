@@ -3,6 +3,7 @@ import { addColumn, type OneDb, type UpdateRecordInput } from "../db/oneDb.js";
 import { RecordTrash } from "../db/recordTrash.js";
 import { causeOf, Outages } from "../connectors/outages.js";
 import { isIncognito } from "../incognito/session.js";
+import { DueReminders } from "../reminders/due.js";
 import { Credentials } from "../security/credentials.js";
 import { evaluateIngestFilter } from "../security/ingestFilter.js";
 import { textOf, told, type SolumText } from "../texts.js";
@@ -96,6 +97,8 @@ export interface CalendarInfo extends EventWritingInfo {
   events: number;
   /** Events that Solum could not read, or not all of them, and events or notes that the exclusion rules have kept out. */
   unread: number; withheld: number;
+  /** Solum tells before its events begin. */
+  tells: boolean;
   /** The first few of the unread ones, as far as something of them could be read. */
   unreadNames: UnreadName[];
 }
@@ -110,7 +113,7 @@ export interface CalendarAccountInfo {
   /** Each is only read until the user allows more. */
   calendars: CalendarInfo[];
   /** Its lists of tasks, which can be written to as well. */
-  taskLists: TaskListInfo[];
+  taskLists: (TaskListInfo & { /** Solum tells when its tasks are due. */ tells: boolean })[];
 }
 
 /** `url` is what the user wrote, or where the domain led. */
@@ -133,6 +136,7 @@ export class Calendars {
   private readonly taskLists: TaskLists;
   private readonly writing: EventWriting;
   private readonly outages: Outages;
+  private readonly due: DueReminders;
   private readonly running = new Map<string, { stop: AbortController; done: Promise<void> }>();
   private closed = false;
 
@@ -143,6 +147,7 @@ export class Calendars {
     this.trash = new RecordTrash(db);
     this.outages = new Outages(db, () => this.now().getTime());
     const about = { now: () => this.now(), zone: () => this.zone(), actor: CALENDAR_ACTOR };
+    this.due = new DueReminders(db);
     this.taskLists = new TaskLists(db, this.trash, rules, about);
     this.writing = new EventWriting(db, (text, etag, calendar, own) => this.written(text, etag, calendar, own), about);
   }
@@ -167,9 +172,9 @@ export class Calendars {
       calendars: (calendars.all(row.id!) as Row[]).map((one) => ({
         id: one.id as string, name: one.name as string, chosen: !!one.chosen, ...(one.synced_at && { syncedAt: one.synced_at as string }),
         events: one.events as number, unread: one.unread as number, withheld: one.withheld as number,
-        unreadNames: (names.all(one.id!, NAMED) as Row[]).flatMap((file) => JSON.parse(file.unread_names as string) as UnreadName[]).slice(0, NAMED), ...this.writing.info(one.id as string),
+        unreadNames: (names.all(one.id!, NAMED) as Row[]).flatMap((file) => JSON.parse(file.unread_names as string) as UnreadName[]).slice(0, NAMED), ...this.writing.info(one.id as string), tells: this.due.tells(one.id as string),
       })),
-      taskLists: this.taskLists.of(row.id as string),
+      taskLists: this.taskLists.of(row.id as string).map((list) => ({ ...list, tells: this.due.tells(list.id) })),
     }));
   }
 
@@ -285,7 +290,7 @@ export class Calendars {
   async choose(id: string, calendar: string, chosen: boolean): Promise<CalendarAccountInfo | null> {
     const { changes } = this.db.sqlite.prepare("UPDATE calendars SET chosen = ? WHERE id = ? AND account_id = ?").run(Number(chosen), calendar, id);
     if (!changes) return null;
-    if (!chosen) this.writing.end(calendar);
+    if (!chosen) { this.writing.end(calendar); this.due.setTells(calendar, false); }
     if (chosen) this.db.sqlite.prepare("UPDATE calendar_accounts SET next_at = ? WHERE id = ? AND next_at IS NOT NULL").run(this.later(0), id);
     await this.halt(id);
     if (chosen) void this.sync(id);
@@ -293,7 +298,18 @@ export class Calendars {
   }
 
   /** What the user decides about a list of tasks. Null when it is not there. */
-  async changeTasks(id: string, list: string, change: TaskListChange): Promise<CalendarAccountInfo | null> { return this.taskLists.change(id, list, change) ? this.anew(id) : null; }
+  async changeTasks(id: string, list: string, change: TaskListChange): Promise<CalendarAccountInfo | null> {
+    if ("chosen" in change && !change.chosen) this.due.setTells(list, false);
+    return this.taskLists.change(id, list, change) ? this.anew(id) : null;
+  }
+
+  /** Whether Solum tells of what is in this calendar or list. Only of one that it reads. Nothing is asked for at the server. */
+  changeTells(id: string, place: string, on: boolean): CalendarAccountInfo | null {
+    const account = this.get(id), one = [...account?.calendars ?? [], ...account?.taskLists ?? []].find((each) => each.id === place);
+    if (!one || (on && !one.chosen)) return null;
+    this.due.setTells(place, on, this.now());
+    return this.get(id);
+  }
 
   /** The same for what goes to a calendar with events. */
   async changeEvents(id: string, calendar: string, change: EventWritingChange): Promise<CalendarAccountInfo | null> { return this.writing.change(id, calendar, change) ? this.anew(id) : null; }
@@ -313,9 +329,11 @@ export class Calendars {
     this.db.sqlite.prepare("UPDATE calendar_accounts SET enabled = 0 WHERE id = ?").run(id);
     await this.halt(id);
     this.db.transaction(() => {
+      this.db.sqlite.prepare("DELETE FROM due_sources WHERE id IN (SELECT id FROM calendars WHERE account_id = ?1 UNION SELECT id FROM calendar_task_lists WHERE account_id = ?1)").run(id);
       // An event that was made here has the id of its record as its UID. It did not come from there, and stays.
       const records = this.db.sqlite.prepare("SELECT DISTINCT record_id FROM calendar_events e JOIN calendars c ON c.id = e.calendar_id WHERE c.account_id = ? AND e.uid <> e.record_id").all(id) as Row[];
       if (!keep) for (const record of [...records.map(({ record_id: event }) => event as string), ...this.taskLists.cameFrom(id)]) this.trash.put(record, "desktop_ui");
+      this.taskLists.releaseAccount(id);
       this.db.sqlite.prepare("DELETE FROM calendar_accounts WHERE id = ?").run(id);
     });
     this.credentials.delete(row.secret_file as string);
@@ -368,7 +386,7 @@ export class Calendars {
         // One calendar that is not there any more does not keep the others from being read.
         try {
           const whole = await this.read(provider, row, calendar, signal);
-          if (whole && provider instanceof CalDav) await this.writing.push(provider, { id: calendar.id as string, name: calendar.name as string, host: row.host as string, href: calendar.href as string }, check, signal);
+          if (whole && provider instanceof CalDav) await this.writing.push(provider, { id: calendar.id as string, name: calendar.name as string, host: row.host as string, href: calendar.href as string, ...(row.username && { user: row.username as string }) }, check, signal);
         } catch (error) {
           signal.throwIfAborted();
           if (error instanceof Ended || (error as CalendarError).signIn) throw error;
@@ -397,7 +415,7 @@ export class Calendars {
 
   /** False when so much is missing at once that nothing goes on before the user has said what to do. */
   private async read(provider: CalendarProvider, account: Row, calendar: Row, signal: AbortSignal): Promise<boolean> {
-    const { sqlite } = this.db, id = calendar.id as string, now = this.now().toISOString(), place = { id, name: calendar.name as string, host: account.host as string };
+    const { sqlite } = this.db, id = calendar.id as string, now = this.now().toISOString(), place = { id, name: calendar.name as string, host: account.host as string, ...(account.username && { user: account.username as string }) };
     const known = new Map((sqlite.prepare("SELECT href, etag, again_at FROM calendar_files WHERE calendar_id = ?").all(id) as Row[]).map((file) => [file.href as string, { etag: file.etag as string | null, stale: file.again_at !== null && String(file.again_at) <= now }]));
     const kept = this.unconnected(), gone: string[] | undefined = this.writing.guards(id) ? [] : undefined;
     // Each file is a step of its own, with what is known of it. After a stop, the ones that are in are not asked for again.
@@ -511,11 +529,11 @@ export class Calendars {
   }
 
   /** What the exclusion rules let in: null for none of it, and without `body` when only that stays out. */
-  private wordsOf(event: IcsEvent, { name, host }: { name: string; host: string }, own = false): Fields | null {
+  private wordsOf(event: IcsEvent, { name, host, user }: CalendarPlace, own = false): Fields | null {
     const allowed = (title: string, body = "") => own || evaluateIngestFilter({ kind: "notification", site: host, title, body }, this.rules()).allowed;
     if (!allowed(event.summary, event.location)) return null;
     const link = event.url && /^https?:\/\//i.test(event.url) && URL.canParse(event.url) ? event.url : null, body = event.description ?? "";
-    return { title: event.summary.trim() || name, ...(allowed("", body) && { body }), calendar: name, location: event.location ?? null, link };
+    return { title: event.summary.trim() || name, ...(allowed("", body) && { body }), calendar: name, location: event.location ?? null, link, answer: user && event.declinedBy?.includes(user.toLowerCase()) ? "declined" : null };
   }
 
   private toTrash({ calendar_id: calendar, uid, day, record_id: record }: Row, keep = false) {

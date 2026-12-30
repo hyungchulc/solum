@@ -27,6 +27,8 @@ import type { DeviceShortcut } from '../captionsOverlay'
 import { ShortcutRecorder } from './ShortcutRecorder'
 import { CAPTION_LANGUAGES } from '../../../../packages/core/src/captions/captions'
 import { spokenLanguage, WhereVoiceRuns } from './VoiceInput'
+import { QuickWriteSettings } from './QuickWriteSettings'
+import type { QuickWriteStatus } from '../nativeQuickWrite'
 import { SidebarPresetSettings } from './SidebarPresetSettings'
 import { SidebarEditor } from './SidebarEditor'
 import { useSidebarPresetsContext } from '../sidebarPresets'
@@ -72,7 +74,7 @@ export function settingsTabFromUrl(search = window.location.search): SettingsSec
   const value = new URLSearchParams(search).get('settings')
   return SETTINGS_SECTIONS.includes(value as SettingsSection) ? value as SettingsSection : undefined
 }
-export function syncSettingsPresentation(settings: SolumSettings) {
+export function syncSettingsPresentation(settings: Pick<SolumSettings, 'general' | 'appearance'>) {
   initializeTheme().syncFromSettings(settings.appearance)
   initializeI18n().syncFromSettings(settings.general)
 }
@@ -203,9 +205,10 @@ function DeviceSwitch({ id, label, hint, shortcut, disabled = false }: { id: str
   </Row>
 }
 
-export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTimelineEnabled=false, nativeTimelinePreferenceFailed=false, onNativeTimelineEnabled, nativeCaptureStatus='inactive', nativeCaptureEnabled=false, nativeCapturePreferenceFailed=false, onNativeCaptureEnabled, overApps, quickAsk, initialTab = 'general', initialPlace, incognito, close, onSettings, onData = async () => {}, openSent, openPermissions, openConnections, openSetup, openConnect, help = () => {} }: {
+export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTimelineEnabled=false, nativeTimelinePreferenceFailed=false, onNativeTimelineEnabled, nativeCaptureStatus='inactive', nativeCaptureEnabled=false, nativeCapturePreferenceFailed=false, onNativeCaptureEnabled, overApps, quickAsk, quickWriteStatus = { dictate: 'inactive', write: 'inactive', type: 'inactive' }, initialTab = 'general', initialPlace, incognito, close, onSettings, onData = async () => {}, openSent, openPermissions, openConnections, openSetup, openConnect, help = () => {} }: {
 
   data: Bootstrap; nativeTimelineStatus?:NativeCaptureStatus; nativeTimelineEnabled?:boolean; nativeTimelinePreferenceFailed?:boolean; onNativeTimelineEnabled?:(value:boolean)=>void; initialTab?: SettingsSection; /** The id of what the focus goes to at the start, instead of the tab. */ initialPlace?: string; nativeCaptureStatus?: NativeCaptureStatus; nativeCaptureEnabled?:boolean; nativeCapturePreferenceFailed?:boolean; onNativeCaptureEnabled?:(value:boolean)=>void; overApps?:{captions:DeviceShortcut;answer:DeviceShortcut}; quickAsk?:{shortcut:string;enabled:boolean;status:NativeCaptureStatus;error?:'conflict'|'storage';changeShortcut:(value:string)=>Promise<unknown>;toggle:(value:boolean)=>void;open:()=>void}; close: () => void; onSettings: (settings: SolumSettings) => void
+  quickWriteStatus?: QuickWriteStatus
   incognito?: { enter: (reads: boolean) => Promise<unknown>; leave: () => void }
   /** Shows the log of what was sent. */
   openSent?: () => void
@@ -352,6 +355,14 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
           {field('general', 'noticePopups', 'Show new notices as they come', undefined, 'The bell at the top counts them either way.')}
           <NativeNoticeSetting/>
         </Group>
+        <Group title={t('Tasks and events that are due')}>
+          {field('general', 'dueReminders', 'Tell me when something is due', undefined, 'Your own tasks and events. For a connected calendar or list you choose this under Connections.')}
+          {settings.general.dueReminders&&<>
+            {field('general', 'dueDayHour', 'Hour for a whole day', undefined, 'A task or event without a time is told at this hour of its day, from 0 to 23.')}
+            {field('general', 'dueTaskLeadMin', 'Minutes before a task is due', undefined, '0 tells it at its time.')}
+            {field('general', 'dueEventLeadMin', 'Minutes before an event begins', undefined, '0 tells it at its time.')}
+          </>}
+        </Group>
         <Group title={t('Voice input')} hint={hears ? t('This is for the microphone button below the message in Home. What you say becomes text there. Solum keeps no sound of it.') : undefined}>
           {hears && field('general', 'voiceLanguage', 'Spoken language', [{ value: '', label: t('Same as the captions') }, ...CAPTION_LANGUAGES.map(code => ({ value: code, label: languageNames.of(code) ?? code }))])}
           {hears && field('general', 'voiceSendOnRelease', 'Send as soon as I let go', undefined, 'The whole message is sent, with what was written before. Off, it waits for you to read it.')}
@@ -411,6 +422,7 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
           {isNativeQuickCapture()&&overApps&&can.globalKeys&&can.smallWindows&&<DeviceSwitch id="native-answer" label={t('Global answer shortcut on this device')} shortcut={overApps.answer} disabled={!overApps.captions.enabled}
             hint={t('Off by default. It needs the captions over other apps, which show the answer, and can override shortcuts in other apps.')}/>}
         </Group>
+        <QuickWriteSettings settings={settings} busy={busy} status={quickWriteStatus} quickAskShortcut={quickAsk?.enabled?quickAsk.shortcut:undefined} change={(key,value)=>change('general',key,value)} openApps={()=>goTo('privacy','settings-privacy-excludeApps')}/>
       </>
       case 'appearance': return <>
         <Group title={t('Display')}>

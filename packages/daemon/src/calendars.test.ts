@@ -86,7 +86,9 @@ it("writes to a task list only after the user has said so, deletes one task afte
     expect([account.calendars, account.taskLists]).toMatchObject([[], [{ name: "Errands", chosen: false, writes: false }]]);
     const taskList = account.taskLists[0].id, set = async (change: object) => { const { status } = await call("PATCH", `/${account.id}`, { taskList, ...change }); await ctx.calendars.sync(account.id); return status; };
     const task = (title: string) => ctx.db.listRecords({ type: "task" }).find((record) => record.title === title)!, list = () => ctx.calendars.get(account.id)!.taskLists[0]!;
-    expect([await set({ writes: true }), await set({ chosen: true })]).toEqual([400, 200]);
+    expect([await set({ writes: true }), await set({ tells: true }), await set({ chosen: true })]).toEqual([400, 400, 200]);
+    // Whether Solum tells when its tasks are due is a choice of its own, and nothing goes to the server for it.
+    expect([list().tells, await set({ tells: true }), list().tells, await set({ tells: false }), list().tells, await set({ tells: "yes" })]).toEqual([false, 200, true, 200, false, 400]);
     ctx.db.updateRecord(task("Buy milk").id, { status: "done", title: "Buy oat milk" }, "desktop_ui");
     await ctx.calendars.sync(account.id);
     expect(written).toEqual([]);
@@ -98,6 +100,7 @@ it("writes to a task list only after the user has said so, deletes one task afte
     expect(await set({ task: id, there: "delete" })).toBe(200);
     expect([written.slice(1), [...files.keys()], list().asks]).toEqual([['DELETE /t/b.ics "1"'], ["/t/a.ics"], []]);
     const audit = JSON.stringify(ctx.db.listAudit());
+    expect(audit).toContain("tell when the tasks in the task list Errands of 127.0.0.1");
     expect([audit.includes("write changes to the task list Errands of 127.0.0.1"), audit.includes(`delete the task ${id} in the task list Errands`), audit.includes("Call Bo"), audit.includes("oat")]).toEqual([true, true, false, false]);
     expect((await call("PATCH", `/${account.id}`, { taskList, writes: true }, {})).status).toBe(403);
   } finally { await ctx.calendars.close(); await ended(dav); }

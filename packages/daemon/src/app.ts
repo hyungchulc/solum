@@ -19,9 +19,9 @@ import {
   ChatQueue, checkSignIn, refreshQuotaStatus, chosenNow, Conversations, detectOnboardingConnections, LiveBoard, homePolicy, requireHomePolicy, checkedChatMemoryContext, checkedChatRecordContext, prepareHomeContinuity, modelWindow, LOCAL_WINDOW, type ChatRecordContext, type ChatMemoryContext, type HomePolicy, told,
   agentEndpoint, atAccount, withAccounts, ApiKeys, BRIDGE_PORT, bridgeCommand, canSearchWeb, cannotSearch, detectAvailableModels, namedModelRows, namedChoice, hasLearnConsent, hasLearnOnce, embedOnDevice, evaluateExecutionGate, generateGrokBotMcpConfig, getDefaultAgentServices,
   getDefaultChannelAdapters, getSettings, GROK_COMPATIBILITY_NOTES,Harness, inEnglish, isChoosing, isDashboardRequest, AiInstaller, type Installer, type InstallTools, INSTALLERS, isInstallable, buildQuickCaptureRecord, NO_AI_TEXTS, LimitLog, isDay, isPluginKind, LANGUAGES, languageFor, LOCAL_MODEL, mediaType, MemoryHub, migrateRepriseExport, MODEL_TASKS,
-  ModelError, MeetingCompletion, REPORT_PARTS, moveOldSettings, findPlaces, planRemoval, thisComputer, Notices, OneDb, readManifest, lookAtPlugin, lookAtMemoryFolder, reasonOf, Recordings, RecordSearch, RecordTrash, ChangeReceipts, HOME_CHANGE_TEXTS, RepriseCaptureController, resetSettings,
+  ModelError, DueReminders, MeetingCompletion, REPORT_PARTS, moveOldSettings, findPlaces, planRemoval, thisComputer, Notices, OneDb, readManifest, lookAtPlugin, lookAtMemoryFolder, reasonOf, Recordings, RecordSearch, RecordTrash, ChangeReceipts, HOME_CHANGE_TEXTS, RepriseCaptureController, resetSettings,
   measureRepriseLibrary, resolveModels, SavedViews,
-  FolderSync, tryPrivateMode, makeMeetingTasks, undoMeetingTasks, summarizeMeeting, transcriptOf, SchedulerEngine, setPartOf, Projects, type ProjectDecision, SETTINGS_SECTIONS, settingsToExclusionRules, stepCatalog, pageHash, StaleBackupError, StaleImportError, StalePageError, StaleRecordError, answerTurn, saidForTools, SENT_USES, SentLog, translateCaptions, TRUSTED_PROVENANCE_TAGS, UNTRUSTED_PROVENANCE_TAGS, workspaceKey,
+  FolderSync, tryPrivateMode, makeMeetingTasks, undoMeetingTasks, summarizeMeeting, transcriptOf, SchedulerEngine, setPartOf, skipRepeat, type TaskRepeat, Projects, type ProjectDecision, SETTINGS_SECTIONS, settingsToExclusionRules, stepCatalog, pageHash, StaleBackupError, StaleImportError, StalePageError, StaleRecordError, answerTurn, saidForTools, SENT_USES, SentLog, translateCaptions, TRUSTED_PROVENANCE_TAGS, UNTRUSTED_PROVENANCE_TAGS, workspaceKey,
   AppPluginError, AppPlugins, endLeftPlugins, isSafeMode, noteImport, noteStop, PLUGIN_PERMISSIONS, StaleAppPluginError,
   textOf, updateSettings, UsageLog, validateSettingsPatch, VectorIndex, withText, type AnswerMessage, type AttachmentMeta, type QueueCheck, type ChatRequest, type EarlierMessage, type ExclusionRules, type Language, type SentFilter,
   type ExecutionGateRequest,
@@ -89,7 +89,7 @@ import { dashboardSummary } from "./dashboardSummary.js";
 import { deleteTeamRbacMemberships, deleteTeamRbacPolicy, evaluateTeamRbac, getTeamRbac, saveTeamRbacMemberships, saveTeamRbacPolicy, searchTeam, setTeamRbacPolicyActive } from "./teamRbacRoutes.js";
 import { timelineLines, timelineWindow } from "./timeline.js";
 import {
-  asObject, InputError, MEMORY_LAYERS, optBoolean, optCount, optDate, optEnum, optString, optStrings,
+  asObject, InputError, MEMORY_LAYERS, optBoolean, optCount, optDate, optEnum, optRepeat, optString, optStrings,
   parseWidgets, PRIORITIES, RECORD_STATUSES, RECORD_TYPES, reqEnum, reqString, searchFilters, WRITE_MODES, type Input,
 } from "./validate.js";
 import { changeSafeMode, clearRecoveryLog, noteAppError, readRecovery, seeStop } from "./recoveryRoutes.js";
@@ -100,6 +100,7 @@ import { finishedActivity, liveActivity } from "./activity.js";
 import { attachHere, carryIncognito, enterIncognito, incognitoState, leaveIncognito } from "./incognito.js";
 import { createLocalSearch, getLocalSearch, rememberLocalSearch, requireSearchWorkspace, resolveComposerSearch, type VerifiedComposerSearch } from "./searchSession.js";
 import { homeConversation, existingHomeConversation, sharedHomeId, sharedHomeOwns } from "./homeConversation.js";
+import { cleanUpQuickly, forgetQuickWrites, keepQuickWrite, quickWriteState, quickWrites, writeQuickly } from "./quickWriteRoutes.js";
 import { annotationContext, annotationImagePolicy, annotationPrepare, annotationSent } from "./annotationRoutes.js";
 
 export interface SolumContext {
@@ -1086,6 +1087,7 @@ function createRecord({ ctx, body }: RouteCall) {
       dueAt: optDate(body, "dueAt"),
       startAt: optDate(body, "startAt"),
       endAt: optDate(body, "endAt"),
+      repeat: optRepeat(body, "repeat"),
       provenance: "user_direct",
     }),
   };
@@ -1100,19 +1102,31 @@ function recordPatch(body: Input): UpdateRecordInput {
     dueAt: date("dueAt"),
     startAt: date("startAt"),
     endAt: date("endAt"),
+    repeat: body.repeat === null ? null : optRepeat(body, "repeat"),
   };
 }
 
-/** `seen` holds what the changed fields were for the user. When one is something else by now, nothing is saved. */
+/**
+ * `seen` holds what the changed fields were for the user. When one is something else by now, nothing is saved. `scope` says whom a change of
+ * a task that repeats is for: only this one, or all from here on.
+ */
 function updateRecord({ ctx, params, body }: RouteCall) {
-  const { seen, ...changes } = body;
+  const { seen, scope: _, ...changes } = body, scope = optEnum(body, "scope", ["one", "series"] as const);
   if (changes.title !== undefined) reqString(changes, "title");
   const patch = recordPatch(changes);
+  const was = (raw: Input): UpdateRecordInput => {
+    const { repeat, ...others } = raw;
+    // As it was given out, to compare it.
+    return { ...recordPatch(others), ...(repeat !== undefined && { repeat: repeat === null ? null : asObject(repeat, "seen.repeat") as unknown as TaskRepeat }) };
+  };
   return {
-    record: found(seen === undefined ? ctx.db.updateRecord(params[0]!, patch, UI_ACTOR)
-      : ctx.db.updateRecordIf(params[0]!, recordPatch(asObject(seen, "seen")), patch, UI_ACTOR), "Record"),
+    record: found(seen === undefined ? ctx.db.updateRecord(params[0]!, patch, UI_ACTOR, scope)
+      : ctx.db.updateRecordIf(params[0]!, was(asObject(seen, "seen")), patch, UI_ACTOR, scope), "Record"),
   };
 }
+
+/** Leaves this one time of a task out. The next one is there then. */
+const skipTask: Handler = ({ ctx, params }) => found(skipRepeat(ctx.db, params[0]!, UI_ACTOR), "Record");
 
 function deleteRecord({ ctx, params }: RouteCall) {
   const id = params[0]!;
@@ -2749,6 +2763,12 @@ async function changeCalendar({ ctx, params, body, signal }: RouteCall) {
       authorizeUserAction(ctx, "settings_change", `${chosen ? "read" : "stop reading"} ${where}`);
       return tasks ? ctx.calendars.changeTasks(id, one.id, { chosen }) : ctx.calendars.choose(id, one.id, chosen);
     }
+    const tells = optBoolean(body, "tells");
+    if (tells !== undefined) {
+      if (tells && !one.chosen) throw new InputError("Solum tells only of what it reads.");
+      authorizeUserAction(ctx, "settings_change", `${tells ? "tell" : "do not tell"} when the ${what} in ${where} are due`);
+      return ctx.calendars.changeTells(id, one.id, tells);
+    }
     if (writes !== undefined) {
       authorizeUserAction(ctx, "settings_change", `${writes ? "write changes to" : "stop writing to"} ${where}`);
       return change({ writes });
@@ -3136,6 +3156,7 @@ const ROUTES: Route[] = [
   })),
   route("POST", "/api/records", createRecord),
   route("PATCH", "/api/records/:id", updateRecord),
+  route("POST", "/api/records/:id/skip", skipTask),
   route("DELETE", "/api/records/:id", deleteRecord),
   route("POST", "/api/records/:id/summary", summarize),
   route("POST", "/api/records/:id/todos", meetingTasks),
@@ -3161,6 +3182,12 @@ const ROUTES: Route[] = [
   route("POST", "/api/captions/answer", answerCaptions),
   route("GET", "/api/projects/:id", projectView),
   route("PUT", "/api/project-receipts/:id", placeInProject),
+  route("GET", "/api/quick-write", startsPrograms(quickWriteState)),
+  route("POST", "/api/quick-write", startsPrograms(writeQuickly)),
+  route("POST", "/api/quick-write/clean-up", startsPrograms(cleanUpQuickly)),
+  route("GET", "/api/quick-write/history", startsPrograms(quickWrites)),
+  route("POST", "/api/quick-write/history", startsPrograms(keepQuickWrite)),
+  route("DELETE", "/api/quick-write/history", startsPrograms(forgetQuickWrites)),
   route("GET", "/api/records/:id/saved-note", savedNote),
   route("POST", "/api/records/:id/saved-note/undo", undoSavedNote),
   route("GET", "/api/records/:id/changes/:receipt", recordChange),
@@ -3497,6 +3524,8 @@ const ROUTES: Route[] = [
   route("POST", "/api/sync/conflicts/:id", settleSyncConflict),
   route("GET", "/api/notices", ({ ctx }) => new Notices(ctx.db, ctx.memoryHub).list()),
   route("POST", "/api/notices/seen", seeNotices),
+  // A window asks before it shows a message about what is due, so that no other window and no later start shows it again.
+  route("POST", "/api/notices/claim", ({ ctx, body }) => ({ claimed: new DueReminders(ctx.db).claim(reqString(body, "id")) })),
   route("GET", "/api/harness", harnessState),
   route("PUT", "/api/harness", saveHarness),
   route("GET", "/api/harness/versions", harnessVersions),

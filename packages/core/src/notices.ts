@@ -7,6 +7,7 @@ import { addColumn, type OneDb } from "./db/oneDb.js";
 import { ForestReadGrants } from "./memory/forestGrants.js";
 import type { MemoryHub } from "./memory/memoryHub.js";
 import { stopNotice, stoppedRuns, type StopNotice } from "./recovery/stopped.js";
+import { DueReminders, type DueNotice } from "./reminders/due.js";
 import { LimitLog, type LimitReading } from "./models/limits.js";
 import { budgetStatus } from "./models/usage.js";
 import { modelUpdatePolicy } from "./models/modelUpdateCatalog.js";
@@ -51,6 +52,8 @@ export type Notice = {
   | { kind: "connection_stopped"; of: Outage["kind"] } & Omit<Outage, "id" | "kind">
   | { kind: "budget"; usedUp: boolean; spentUsd: number; limitUsd: number }
   | { kind: "limit"; model: string } & LimitReading
+  /** Tasks that are due and events that begin. What came together is one message. */
+  | ({ kind: "due" } & Pick<DueNotice, "when" | "records">)
   /** All that one check has found. Nothing was switched. */
   | { kind: "new_models"; models: FoundModels["models"] }
 );
@@ -60,6 +63,8 @@ export interface NoticeList {
   notices: Notice[];
   /** Memories that did not answer. Whether something waits in them is not known. */
   unchecked: MemorySystemKind[];
+  /** When the next task or event is to be told. */
+  nextAt?: string;
 }
 type Fresh<T = Notice> = T extends unknown ? Omit<T, "seen"> : never;
 
@@ -86,8 +91,10 @@ export class Notices {
     const all: Fresh[] = [...stop, ...[...jobs, ...this.tasks(now)].filter(({ id }) => !told.includes(id.slice(id.indexOf(":") + 1))), ...found, ...await this.damagedLists(now), ...this.agentChanges(now), ...this.forestAsks(), ...this.outages(now), ...this.budget(now), ...this.limits(now), ...meetings];
     const unknown = (id: string) => held.has(id) || unchecked.some((kind) => id.startsWith(`proposal:${kind}:`));
     all.push(...this.newModels(now));
+    const due = new DueReminders(this.db).look(now);
+    all.push(...due.notices.map((notice): Fresh => ({ ...notice, kind: "due" })));
     const seen = this.keepSeen(new Set(all.map(({ id }) => id)), unknown, now);
-    return { notices: all.map((notice) => ({ ...notice, seen: seen.has(notice.id) }) as Notice).sort((a, b) => b.at.localeCompare(a.at)), unchecked };
+    return { notices: all.map((notice) => ({ ...notice, seen: seen.has(notice.id) }) as Notice).sort((a, b) => b.at.localeCompare(a.at)), unchecked, ...(due.nextAt && { nextAt: due.nextAt }) };
   }
 
   /**

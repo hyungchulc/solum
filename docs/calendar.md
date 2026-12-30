@@ -37,6 +37,9 @@ Each event is a record of kind `event` with the provenance `web`: title, start, 
 - **Repeating.** `DAILY`, `WEEKLY`, `MONTHLY` and `YEARLY` with `INTERVAL`, `COUNT`, `UNTIL`, `BYDAY`, `BYMONTHDAY`, `BYMONTH`,
   `BYSETPOS` and `WKST`, with `RDATE`, `EXDATE` and moved or cancelled single ones. A record stands for one day of the row, so
   it stays the same one when the time of the row changes.
+- **Telling.** Each calendar, subscription and task list has a switch for whether Solum tells before its events begin or when its tasks are due. It is off at
+  first, because most calendars ring by themselves. An event that the user has declined has the property `answer` with `declined` and is never told. Solum
+  knows that only when the name at the server is the mail address of the guest, and never for a subscription. See blueprint.md, 3.5.1.1.
 - **Not understood**: another rule, `THISANDFUTURE`, an unknown zone, a damaged event. Nothing is guessed. Of such a row only the
   first date comes in, what was here stays, and the panel says how many there are and names up to five of them, by title and day. A title that the exclusion
   rules keep out is not shown.
@@ -137,6 +140,9 @@ keeps which task is which record and carries the plan out.
   or the user says what to do.
 - **Only read**: a list for which the server gives no right to write (asked before each pass), and a task that repeats, has a `DURATION` in place of
   `DUE`, or has a text at the limit of the parser. What the user changes in such a task stays here until that field changes there.
+- **Repeating there**: the task shows the rule of the list exactly as it is, and Solum changes nothing about it and makes no next one. When it was done here and the list goes on to the next date, it is open again. Once Solum does not read the
+  list any more, or the account is removed and its tasks stay, Solum goes on with the rule itself.
+- **Repeating in Solum**: the list gets the open one as a task without a rule, or two programs would each make the next one. When it is ticked off there, Solum makes the next and puts it into the same list, as long as that list takes new tasks.
 - **Refused by the server**: that change stays here and is counted in the card. It is not sent again before the task changes, and the others go on.
 - **The exclusion rules** count as for events. A task whose notes they keep out is not written to.
 - **Incognito**: no task comes in and none goes out. The next pass catches up.
@@ -225,7 +231,7 @@ account. It is strict, because such a file may be written back:
 
 ## What is not here yet
 
-- Writing events that repeat, single days of them, and events with guests. Alarms cannot be set. Which view of One DB goes with which calendar cannot be chosen.
+- Writing events that repeat, single days of them, and events with guests. Alarms cannot be set, and those in an event are not read: Solum tells by its own settings. Which view of One DB goes with which calendar cannot be chosen.
 - Google Calendar and Apple's EventKit. Both can be read by the address or by CalDAV where their service has one.
 - `VTIMEZONE` is not read. A zone with a name that Solum does not know is "not understood".
 - Tasks (#144): Apple Reminders over EventKit, Google Tasks and Microsoft To Do. iCloud does not give Reminders over CalDAV any more once they

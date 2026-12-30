@@ -131,4 +131,12 @@ describe('the first screen', () => {
     fireEvent.click(await card('Notices').findByRole('button', { name: /Not seen yet/ }))
     await screen.findByRole('heading', { name: 'Scheduler', level: 1 })
   })
+
+  it('opens the one task that a notice says is due', async () => {
+    vi.spyOn(api, 'notices').mockResolvedValue({ unchecked: [], notices: [{ id: 'due:now:1', kind: 'due', when: 'now', at: '2026-12-30T00:00:00Z', seen: true, records: [{ id: data.records[1]!.id, type: 'task', due: '2026-12-30', title: 'Buy bread' }] }] })
+    await open()
+    fireEvent.click(await card('Notices').findByRole('button', { name: 'A task is due' }))
+    expect(await screen.findByRole('dialog', { name: 'Edit record' })).toBeTruthy()
+    expect(screen.getByLabelText<HTMLInputElement>('Title').value).toBe('Buy bread')
+  })
 })

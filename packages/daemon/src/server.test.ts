@@ -578,6 +578,18 @@ describe("records, uploads and dashboards", () => {
     expect(patched.record).toMatchObject({ status: "done", title: "Write tests" });
     expect(patched.record.dueAt).toBeUndefined();
 
+    const { record: task } = await ok("POST", "/api/records", { type: "task", title: "Rent", dueAt: "2030-01-05", repeat: { rule: "FREQ=MONTHLY" } });
+    expect(task.repeat).toEqual({ rule: "FREQ=MONTHLY;BYMONTHDAY=5", at: "2030-01-05", series: task.id });
+    const { record: moved } = await ok("PATCH", `/api/records/${task.id}`, { title: "Rent now", scope: "one", seen: { title: "Rent", repeat: task.repeat } });
+    expect(moved.repeat.keep).toEqual({ title: "Rent" });
+    expect((await call("PATCH", `/api/records/${task.id}`, { title: "x", seen: { title: "Rent now", repeat: task.repeat } })).status).toBe(409);
+    for (const bad of [{ repeat: { rule: "FREQ=HOURLY" } }, { repeat: { rule: "FREQ=DAILY", series: "x" } }, { repeat: "daily" }, { title: "x", scope: "all" }]) expect((await call("PATCH", `/api/records/${task.id}`, bad)).status).toBe(400);
+    const skipped = await ok("POST", `/api/records/${task.id}/skip`, {});
+    expect(skipped).toMatchObject({ record: { status: "archived", repeat: { skipped: true } }, next: { title: "Rent", dueAt: "2030-02-05" } });
+    expect((await call("POST", `/api/records/${task.id}/skip`, {})).status).toBe(400);
+    expect((await call("POST", "/api/records/none/skip", {})).status).toBe(404);
+    expect((await ok("PATCH", `/api/records/${skipped.next.id}`, { repeat: null })).record.repeat).toBeUndefined();
+
     expect(await ok("DELETE", `/api/records/${record.id}`)).toEqual({ deleted: true });
     expect(ctx.db.getRecord(record.id)).toBeNull();
     expect(ctx.db.listAudit()[0]).toMatchObject({
@@ -2388,6 +2400,19 @@ it("does not enroll automatic meeting completion for interrupted or legacy manua
 });
 
 describe("notices", () => {
+  it("tell what is due, once for all windows, without a job and a model", async () => {
+    const dueAt = new Date(Date.now() + 600).toISOString(), task = ctx.db.createRecord({ type: "task", title: "Due soon", dueAt, provenance: "user_direct" });
+    const due = async () => (await ok("GET", "/api/notices")).notices.filter(({ kind, records }: { kind: string; records: { id: string }[] }) => kind === "due" && records.some(({ id }) => id === task.id));
+    expect([await due(), (await ok("GET", "/api/notices")).nextAt]).toEqual([[], dueAt]);
+    await new Promise((resolve) => { setTimeout(resolve, 700); });
+    const [notice] = await due();
+    expect(notice).toMatchObject({ when: "now", seen: false, records: [{ title: "Due soon", due: dueAt }] });
+    expect([await ok("POST", "/api/notices/claim", { id: notice.id }), await ok("POST", "/api/notices/claim", { id: notice.id }), await ok("POST", "/api/notices/claim", { id: "due:none" }), (await call("POST", "/api/notices/claim", {})).status]).toEqual([{ claimed: true }, { claimed: false }, { claimed: false }, 400]);
+    ctx.db.updateRecord(task.id, { status: "done" }, "desktop_ui");
+    expect(await due()).toEqual([]);
+    ctx.db.deleteRecord(task.id);
+  });
+
   it("lists what an agent proposed until the user has decided, and what the user has seen", async () => {
     await ctx.memoryHub.proposeWrite({
       path: "02-ltm/notice.md", layer: "ltm", mode: "replace", content: "x", baseRevision: (await ctx.memoryHub.status()).currentRevision,
