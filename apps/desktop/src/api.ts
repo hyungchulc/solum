@@ -758,7 +758,7 @@ export const api = {
   releaseSkill: (key:string,folder:SkillsState['folders'][number]['id']) => request<{state:SkillsState}>('skills/'+id(key)+'/places/'+folder,'DELETE'),
   calendars: () => request<{accounts:CalendarAccountInfo[]}>('calendars'),
   addCalendar: (account:NewCalendarAccount) => request<{account:CalendarAccountInfo}>('calendars','POST',account,undefined,ASKED),
-  changeCalendar: (key:string,change:{enabled:boolean}|({calendar:string}&({chosen:boolean}|EventWritingChange))|({taskList:string}&TaskListChange)|{address:string}|{password:string}) => request<{account:CalendarAccountInfo}>('calendars/'+id(key),'PATCH',change,undefined,ASKED),
+  changeCalendar: (key:string,change:{enabled:boolean}|({calendar:string}&({chosen:boolean}|{tells:boolean}|EventWritingChange))|({taskList:string}&(TaskListChange|{tells:boolean}))|{address:string}|{password:string}) => request<{account:CalendarAccountInfo}>('calendars/'+id(key),'PATCH',change,undefined,ASKED),
   removeCalendar: (key:string,records:'keep'|'trash') => request<{removed:boolean}>('calendars/'+id(key)+'?records='+records,'DELETE',undefined,undefined,ASKED),
   lookForCalendars: (key:string) => request<{account:CalendarAccountInfo}>('calendars/'+id(key)+'/look','POST',{},undefined,ASKED),
   /** Answers at once, while it reads. */
@@ -892,6 +892,8 @@ export const api = {
   /** Of this one recording, after a press. */
   retryAutoSummary: (record:string,language:string)=>request<MeetingSpeechState>('records/'+id(record)+'/auto-summary/retry','POST',{language},undefined,ASKED),
   cancelAutoSummary: (record:string)=>post<MeetingSpeechState>('records/'+id(record)+'/auto-summary/cancel'),
+  /** Whether this window is the one that shows a message about what is due. */
+  claimNotice: (notice:string)=>post<{claimed:boolean}>('notices/claim',{id:notice}),
   claimMeetingNotice: (record:string)=>post<{claimed:boolean}>('records/'+id(record)+'/auto-summary/notice'),
   makeMeetingTasks: (key:string,todos:string[]) => post<{made:{id:string;updatedAt:string}[];there:number}>('records/'+id(key)+'/todos',{todos}),
   undoMeetingTasks: (key:string,made:{id:string;updatedAt:string}[]) => post<{undone:number;kept:number}>('records/'+id(key)+'/todos/undo',{ids:made.map(task=>task.id),updatedAt:made.map(task=>task.updatedAt)}),

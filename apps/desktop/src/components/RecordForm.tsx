@@ -41,6 +41,17 @@ function later(value:string,days:number) {
   date.setDate(date.getDate()+days)
   return value.length===10?dayKey(date):date.toISOString()
 }
+const timeOf=(value?:string)=>{
+  if(!value||value.length===10) return ''
+  const date=dateOf(value)
+  return `${String(date.getHours()).padStart(2,'0')}:${String(date.getMinutes()).padStart(2,'0')}`
+}
+/** The end of an event that begins at another time. It goes on for as long as before. One that gets a time, or loses it, keeps only a later last day. */
+function endFor(end:string,from:string,to:string,days:number) {
+  if(from.length===10===(to.length===10)) return timeOf(from)===timeOf(to)?later(end,days):new Date(Date.parse(to)+Date.parse(end)-Date.parse(from)).toISOString()
+  const last=dayKey(dateOf(later(end,days)))
+  return last>dayKey(dateOf(to))?last:null
+}
 const pieces=(text:string)=>text.split(',').map(piece=>piece.trim()).filter(Boolean)
 /** The tags in the field. One that the record had already can have a comma in it, from a file or from Notion, and stays whole. */
 function tagsIn(text:string,had:string[]) {
@@ -134,19 +145,22 @@ function Form({record,records,flagDirectives,close,open,openHome,refresh,restart
   const initial=record?.type==='event'?record.startAt:record?.dueAt
   const initialDay=initial?dayKey(dateOf(initial)):''
   const [day,setDay]=useState(initialDay)
+  const initialTime=timeOf(initial)
+  const [time,setTime]=useState(initialTime)
   /** The date in the form. One that had a time keeps it on another day. */
-  const dateOn=(day:string)=>{
+  const dateOn=(day:string,at=time)=>{
+    if(day&&at!==initialTime) return at?new Date(`${day}T${at}`).toISOString():day
     const days=day&&initialDay?Math.round((dateOf(day).getTime()-dateOf(initialDay).getTime())/86_400_000):0
     return day===initialDay?initial:initial&&days?later(initial,days):day||undefined
   }
   /** A rule that is being made goes along with the date. The one that the task has already waits for the answer of the user. */
-  function pickDay(next:string) {
-    const {plan,fromDone,touched}=repeats, from=dateOn(day), to=dateOn(next), rule=plan&&ruleOf(plan,fromDone)
+  function pickDate(next:string,at:string) {
+    const {plan,fromDone,touched}=repeats, from=dateOn(day), to=dateOn(next,at), rule=plan&&ruleOf(plan,fromDone)
     if(next&&rule&&from&&to&&(touched||!record?.repeat)) {
       const moved=movedSeries({rule,at:atOfDue(from,zoneHere()),...(fromDone&&{fromDone})},atOfDue(to,zoneHere()))
       if(moved) setRepeats({...repeats,plan:planOf(moved.rule,moved.at,fromDone)})
     }
-    setDay(next)
+    setDay(next);setTime(at)
   }
   async function save(form:FormData,scope?:RepeatScope) {
     const value=(key:string)=>String(form.get(key)??'').trim()
@@ -164,8 +178,8 @@ function Form({record,records,flagDirectives,close,open,openHome,refresh,restart
       return
     }
     const base=seen.current
-    const next:Seen={...base,...common,body,properties,...(day!==initialDay||isEvent!==(record.type==='event')?isEvent
-      ?{startAt:date??null,endAt:date&&base.endAt&&record.type==='event'?later(base.endAt,days):null,dueAt:null}:{dueAt:date??null,...(record.type==='event'&&{startAt:null,endAt:null})}:{})}
+    const next:Seen={...base,...common,body,properties,...(day!==initialDay||day&&time!==initialTime||isEvent!==(record.type==='event')?isEvent
+      ?{startAt:date??null,endAt:date&&base.endAt&&initial&&record.type==='event'?endFor(base.endAt,initial,date,days):null,dueAt:null}:{dueAt:date??null,...(record.type==='event'&&{startAt:null,endAt:null})}:{})}
     // Only what was changed here. Everything else may have changed elsewhere since the form opened.
     const mine=(Object.keys(next) as RecordField[]).filter(name=>JSON.stringify(next[name])!==JSON.stringify(base[name]))
     // Without a date there is nothing to count from. solumd does the same for another kind of record.
@@ -198,7 +212,8 @@ function Form({record,records,flagDirectives,close,open,openHome,refresh,restart
         <label>{t('Type')}<select className="field" name="type" value={type} onChange={e=>setType(e.target.value as RecordType)}>{types.map(item=><option key={item} value={item}>{t(recordTypes[item])}</option>)}</select></label>
         <label>{t('Status')}<select className="field" name="status" defaultValue={record?.status}>{Object.entries(statuses).map(([s,text])=><option key={s} value={s}>{t(text)}</option>)}</select></label>
         <label>{t('Priority')}<select className="field" name="priority" defaultValue={record?.priority??'medium'}>{Object.entries(priorities).map(([p,text])=><option key={p} value={p}>{t(text)}</option>)}</select></label>
-        <label>{t(type==='event'?'Event date':'Due date')}<input type="date" className="field" name="day" value={day} onChange={e=>pickDay(e.target.value)}/></label>
+        <label>{t(type==='event'?'Event date':'Due date')}<input type="date" className="field" name="day" value={day} onChange={e=>pickDate(e.target.value,time)}/></label>
+        <label>{t('Time (optional)')}<input type="time" className="field" name="time" value={time} disabled={!day} onChange={e=>pickDate(day,e.target.value)}/></label>
       </div>
       {type==='task'&&<RepeatFields record={record?.type==='task'?record:undefined} records={records} due={dateOn(day)} draft={repeats} change={next=>{setRepeats(next);change()}} busy={!!busy} blocked={changed}
         skip={()=>void run('skip',()=>api.skipTask(record!.id)).then(ok=>{if(ok) close()})} stop={()=>void run('stop',()=>api.update(record!.id,{repeat:null},{repeat:record!.repeat})).then(ok=>{if(ok) close()})} open={changed?undefined:open}/>}
