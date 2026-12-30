@@ -50,6 +50,23 @@ it("connects, reads and removes a calendar for the user, and nothing else follow
   expect([audit.includes("private-key-1"), audit.includes(`read the calendars at ${new URL(address()).host}`), audit.includes("remove the calendars of Team and keep")]).toEqual([false, true, true]);
 });
 
+it("puts a calendar that refuses the sign-in behind the bell, and tells an agent how old its events are", async () => {
+  const { data: { account } } = await call("POST", "", { kind: "ics", address: address() });
+  await vi.waitFor(() => expect(events()).toHaveLength(2));
+  const get = async (route: string) => (await fetch(`http://127.0.0.1:${ctx.port}/api/${route}`, { headers: { "X-Solum-Request": "1" } })).json();
+  const agent = async (name: string, args: object) => JSON.parse(((await (await fetch(`http://127.0.0.1:${ctx.port}/mcp`, { method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }) })).json()) as { result: { content: { text: string }[] } }).result.content[0]!.text);
+  const stopped = async () => ((await get("notices")).notices as { kind: string }[]).filter(({ kind }) => kind === "connection_stopped");
+  expect([await stopped(), "note" in await agent("db_search", { query: "salary" })]).toEqual([[], false]);
+  feed.removeAllListeners("request");
+  feed.on("request", (_, res) => res.writeHead(401).end());
+  await call("POST", `/${account.id}/sync`, {});
+  await vi.waitFor(async () => expect(await stopped()).toMatchObject([{ source: "calendar", account: account.id, name: "Team", of: "calendar", cause: "sign_in", lastRead: expect.any(String) }]));
+  expect(JSON.stringify(await stopped())).not.toContain("private-key-1");
+  expect((await call("GET", "")).data.accounts).toMatchObject([{ stopped: expect.any(String) }]);
+  const found = [await agent("db_search", { query: "salary" }), await agent("db_query", { type: "event" }), await agent("db_get_record", { ids: events().map(({ id }) => id) })];
+  expect(found.map(({ note, hits, records }) => [note.includes("lastRead"), (hits ?? records).filter(({ lastRead }: { lastRead?: string }) => lastRead).length])).toEqual([[true, 1], [true, 2], [true, 2]]);
+});
+
 it("writes to a task list only after the user has said so, deletes one task after a yes for that one, and logs each choice without a title", async () => {
   const files = new Map([["/t/a.ics", "Buy milk"], ["/t/b.ics", "Call Bo"]]), written: string[] = [], now = '"1"';
   const one = (href: string, props: string) => `<d:response><d:href>${href}</d:href><d:propstat><d:prop>${props}</d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>`;
@@ -69,7 +86,9 @@ it("writes to a task list only after the user has said so, deletes one task afte
     expect([account.calendars, account.taskLists]).toMatchObject([[], [{ name: "Errands", chosen: false, writes: false }]]);
     const taskList = account.taskLists[0].id, set = async (change: object) => { const { status } = await call("PATCH", `/${account.id}`, { taskList, ...change }); await ctx.calendars.sync(account.id); return status; };
     const task = (title: string) => ctx.db.listRecords({ type: "task" }).find((record) => record.title === title)!, list = () => ctx.calendars.get(account.id)!.taskLists[0]!;
-    expect([await set({ writes: true }), await set({ chosen: true })]).toEqual([400, 200]);
+    expect([await set({ writes: true }), await set({ tells: true }), await set({ chosen: true })]).toEqual([400, 400, 200]);
+    // Whether Solum tells when its tasks are due is a choice of its own, and nothing goes to the server for it.
+    expect([list().tells, await set({ tells: true }), list().tells, await set({ tells: false }), list().tells, await set({ tells: "yes" })]).toEqual([false, 200, true, 200, false, 400]);
     ctx.db.updateRecord(task("Buy milk").id, { status: "done", title: "Buy oat milk" }, "desktop_ui");
     await ctx.calendars.sync(account.id);
     expect(written).toEqual([]);
@@ -81,6 +100,7 @@ it("writes to a task list only after the user has said so, deletes one task afte
     expect(await set({ task: id, there: "delete" })).toBe(200);
     expect([written.slice(1), [...files.keys()], list().asks]).toEqual([['DELETE /t/b.ics "1"'], ["/t/a.ics"], []]);
     const audit = JSON.stringify(ctx.db.listAudit());
+    expect(audit).toContain("tell when the tasks in the task list Errands of 127.0.0.1");
     expect([audit.includes("write changes to the task list Errands of 127.0.0.1"), audit.includes(`delete the task ${id} in the task list Errands`), audit.includes("Call Bo"), audit.includes("oat")]).toEqual([true, true, false, false]);
     expect((await call("PATCH", `/${account.id}`, { taskList, writes: true }, {})).status).toBe(403);
   } finally { await ctx.calendars.close(); await ended(dav); }

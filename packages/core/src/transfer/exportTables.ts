@@ -67,7 +67,7 @@ function accountOf(value: unknown): unknown {
  * about stays behind, the manifest names it, and a test fails.
  */
 export const EXPORTED: Record<string, Kept> = {
-  records: { file: "records", plain: "id type title body status priority due_at start_at end_at provenance created_at updated_at", json: "tags properties" },
+  records: { file: "records", plain: "id type title body status priority due_at start_at end_at provenance created_at updated_at", json: "repeats tags properties" },
   record_links: { file: "record-links", plain: "part_id whole_id created_at" },
   bookmarks: { file: "bookmarks", plain: "record_id created_at" },
   attachments: {
@@ -145,8 +145,12 @@ export const EXPORTED: Record<string, Kept> = {
   // The lists of tasks, what the user has allowed for each, and which task became which record.
   calendar_task_lists: { file: "calendar-task-lists", plain: "id account_id name new_since synced_at", flags: "chosen writes readonly", not: "href mark unread withheld missing missing_go" },
   calendar_tasks: { file: "calendar-tasks", plain: "list_id uid record_id", flags: "gone", not: "href etag seen record_at sent held wish" },
+  // The calendars and lists of which Solum tells when something in them is due.
+  due_sources: { file: "reminders-from", plain: "id since" },
   // A rating of an answer in a chat, and the fixed reason for a down vote. The hash that matches it to the answer stays.
   answer_feedback: { file: "answer-feedback", plain: "id conversation_id turn_id rating reason model task created_at updated_at", json: "rules", not: "answer_revision" },
+  // What the user has inserted into other apps with Quick write.
+  quick_writes: { file: "quick-writes", plain: "id at kind app request result" },
   // The questions that the user saved from rated answers, what a right answer must do, and how each went. The edit revision is this computer's.
   answer_eval_cases: { file: "answer-tests", plain: "id created_at updated_at question model task run_with", json: "cited rules expectation source", flags: "on_device", not: "revision" },
   answer_eval_results: { file: "answer-test-results", plain: "id case_id at outcome model answer", json: "problem" },
@@ -226,7 +230,7 @@ export const LEFT_SETTINGS: ReadonlySet<string> = new Set([
  * And what the user has allowed, with its log: a yes counts only here, and a command that was allowed can hold a key.
  */
 export const LEFT_TABLES: ReadonlySet<string> = new Set([
-  "search_docs", "search_index", "search_pending", "memory_vectors", "deleted_files", "channel_messages", "channel_sent", "notices_seen",
+  "search_docs", "search_index", "search_pending", "memory_vectors", "deleted_files", "channel_messages", "channel_sent", "notices_seen", "due_told",
   "meeting_completion_policy", "scheduler_cursors", "scheduler_seen_memory", "scheduler_open_runs", "native_capture_policy", "permission_grants", "permission_audit",
   // What agents have asked to change. It waits for an hour at most, and what the user allowed is where it was made.
   "agent_asks",
@@ -269,6 +273,8 @@ export const LEFT_TABLES: ReadonlySet<string> = new Set([
   "connector_accounts", "connector_services",
   // Files picked in the Google Drive Picker: the pick belongs to this device's Google connection (whose tokens are not in a backup either) and its drive.file grant (#521).
   "drive_picked_files",
+  // Which connection has stopped, and since when. It is looked at again with every try, so it says nothing anywhere else (#721).
+  "connection_outages",
   // Brokered connection grants. A yes to an agent counts only on the device where it was given (#521).
   "connection_grants",
   // Routing decisions of One DB tasks: a log of this workspace, which names ids and fixed codes only and is kept on this
