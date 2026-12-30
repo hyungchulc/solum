@@ -124,10 +124,14 @@ verification.
 
 A native launcher can opt into an attributed startup receipt by setting
 `SOLUM_MANAGED_LAUNCH=1` on its own child process with stdin and stdout both
-redirected to pipes. Generate 32 fresh random bytes for each launch, send their
-64-character lowercase hex representation plus LF through stdin, then close
-the pipe's write end. The daemon requires this exact frame and EOF within
-five seconds before binding a listener or opening a workspace. It never
+redirected to pipes. Generate 32 fresh random bytes for each launch, and send their
+64-character lowercase hex representation plus LF through stdin. With
+`SOLUM_MANAGED_LIFELINE=1`, as the app does it, keep the pipe's write end open
+for as long as the launcher lives and write nothing more: its end tells the
+daemon that the launcher is gone, and the daemon ends as with SIGTERM
+([recovery](recovery.md#when-the-app-is-gone-and-solumd-is-not)). Without that
+variable, close the write end. The daemon requires this exact frame (and EOF
+without the variable) within five seconds before binding a listener or opening a workspace. It never
 echoes the raw challenge. Ordinary CLI launches (without this variable) do
 not read stdin.
 
@@ -139,9 +143,24 @@ stdout beginning with `SOLUM_MANAGED_READY `, followed by a JSON object:
 {"version":1,"digest":"<SHA-256 of the 64 ASCII hex characters, not LF>","pid":123,"port":47821}
 ```
 
+Before that it writes a line for each thing that the start does, beginning with
+`SOLUM_MANAGED_PROGRESS ` and followed by a JSON object with the same version and
+digest, and at most twice a second for one step:
+
+```json
+{"version":1,"digest":"<as above>","step":"restore","done":12000,"total":86000,"percent":14,"bytes":123456}
+```
+
+`step` is one of `lock`, `restore`, `exchange`, `database`, `recover`, `open`,
+`memory` and `start`. Everything else is a number and optional. `quiet` says for
+how many seconds the step may say nothing. No line holds a path or a name, and
+none is a sign of readiness.
+
 The launcher must drain stdout, match the exact version/digest/PID/port
 against its own fresh challenge and process handle, and enforce a bounded
-startup wait. It must not claim a daemon based on a log message or a
+wait for something new, not for the whole start. A line that repeats the one
+before is nothing new. A daemon that waits for the lock of the workspace
+and ends while its last step is `lock` did not get it. It must not claim a daemon based on a log message or a
 successful `/health` response alone. Failed launch, missing receipt, exited
 child or inconsistent metadata is not readiness; terminate only the child
 the launcher owns. This receipt attributes startup to that process, not
@@ -186,7 +205,10 @@ the desktop cannot adopt an unrelated listener. Browser development remains
 a separate, explicit same-origin workflow.
 
 The app shuts down only its retained direct child on final exit (three-second
-grace and force/reap fallback). It constructs a bounded PATH of normal system
+grace and force/reap fallback). One more process it may end, on the user's press:
+a daemon of an earlier app that is gone, when it is proved to be that. With
+`SOLUM_CANCEL_RESTORE=<id>` in a managed launch, the daemon first calls off that
+restore if it still waits. It constructs a bounded PATH of normal system
 and user CLI install locations, including ~/.local/bin and ~/.grok/bin;
 it does not execute login shell startup scripts. solumd adds, after these, the
 folders in the home folder where nvm (its default version), fnm, asdf, mise,

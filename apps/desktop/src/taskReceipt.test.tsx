@@ -161,6 +161,26 @@ describe('uncertain Task acknowledgement',()=>{
   })
 })
 
+it('says that Solum stopped in the middle, until when a worker can still be at work, and that others do not wait',async()=>{
+  const api=apiFixture(),state=uncertain();state.reconciliation={...state.reconciliation!,cutOff:true,eligible:false,reason:'worker_still_claimed',digest:undefined,waitUntil:Date.parse('2026-12-29T12:30:00Z')}
+  api.taskRun.mockResolvedValue(state);const {unmount}=setup(api)
+  await screen.findByText(/^Solum stopped while this Task was running\. It may have done a part of its work/)
+  expect(screen.getByText(/^A worker can still be at work until .*Dec 29.*After that you can review this Task\.$/)).toBeTruthy();expect(screen.queryByRole('button',{name:'Review uncertain task'})).toBeNull()
+  unmount();const ready=uncertain();ready.reconciliation!.cutOff=true;api.taskRun.mockResolvedValue(ready);setup(api)
+  fireEvent.click(await screen.findByRole('button',{name:'Review uncertain task'}));await screen.findByText('Other Tasks do not wait for this one. What it reserved still counts against your budgets.')
+})
+it('tells of each worker what a sleep of the computer did to it, and no more than is known',async()=>{
+  const asleep={from:Date.parse('2026-12-29T03:10:00Z'),to:Date.parse('2026-12-29T04:25:00Z')},base={workerId:worker.id,reserved:{tokens:1000,costMicros:12345},overBudget:false,late:false,asleep}
+  for(const [more,words] of [
+    [{state:'held',reason:'uncertain',uncertain:true},/^This computer was asleep from .* to .*, and no answer came after that\. The worker may have received its part, so Solum does not ask it again/],
+    [{state:'held',reason:'unsent',uncertain:false,askedAgain:true},/After that there was no connection, also not on a second try\. The worker has received nothing\.$/],
+    [{state:'succeeded',uncertain:false,askedAgain:true},/Nothing had been sent by then, so Solum asked a second time\./],
+    [{state:'sending',uncertain:false},/That does not count as working time\.$/],
+  ] as const){
+    const api=apiFixture(),state=fixture();state.start='finished';state.payloads=[];state.dispatch.workers=[{...base,...more} as Inspection['dispatch']['workers'][number]]
+    api.taskRun.mockResolvedValue(state);const {unmount}=setup(api);await screen.findByText(words);unmount()
+  }
+})
 it('shows a precise blocked budget, allows inert payload inspection and never starts or increases budget',async()=>{
   const api=apiFixture(),blocked=fixture();blocked.startBlocker='budget_configuration_invalid'
   api.taskRun.mockResolvedValue(blocked);const open=vi.fn();setup(api,{onOpenModelSettings:open})

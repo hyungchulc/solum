@@ -61,7 +61,7 @@ function useWords(memory:MemorySystemKind) {
       }
       case 'meeting_summary': return {title:t('Meeting summary saved on this computer'),detail:notice.title}
       case 'task_ended': return {title:t(notice.outcome==='done'?'A task is finished':notice.outcome==='failed'?'A task did not succeed':'A task was cut off'),
-        detail:notice.title+(notice.outcome==='unclear'?' · '+t('Nobody knows whether it was done. Solum does not start it again by itself.'):'')}
+        detail:notice.title+(notice.outcome==='unclear'?' · '+t(notice.cutOff?'Solum stopped while it ran. It may have done a part of its work. Open it to see what is known.':'Nobody knows whether it was done. Solum does not start it again by itself.'):'')}
       case 'job_failed': {
         const all=[notice.job,...notice.others??[]].map(({id,type,name})=>jobName(id,type,name,t))
         // What to do comes first, because long words of a program are cut off.

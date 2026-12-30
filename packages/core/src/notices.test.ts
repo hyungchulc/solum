@@ -431,6 +431,10 @@ describe("Tasks", () => {
     expect(await list(now)).toContainEqual({ id: "task:run-good", kind: "task_ended", at: "2030-01-01T12:00:00.000Z", seen: false, recordId: good, title: "good", outcome: "done" });
     await notices.markSeen(["task:run-good"], now);
     expect((await list(now)).find(({ id }) => id === "task:run-good")!.seen).toBe(true);
+    // Why it is unclear is told when Solum itself has stopped in the middle, and only then.
+    expect((await list(now)).find(({ id }) => id === "task:run-cut")).not.toHaveProperty("cutOff");
+    db.sqlite.exec("UPDATE task_api_starts SET cut_off = 1 WHERE run_id IN ('run-cut', 'run-bad')");
+    expect((await list(now)).flatMap((notice) => "cutOff" in notice ? [notice.id] : [])).toEqual(["task:run-cut"]);
     // The user has looked at the unclear one and said so.
     db.sqlite.exec("UPDATE task_api_starts SET reconciled_at = '2030-01-01T13:00:00Z' WHERE run_id = 'run-cut'");
     db.deleteRecord(good);

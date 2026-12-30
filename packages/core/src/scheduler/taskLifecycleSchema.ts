@@ -14,7 +14,18 @@ CREATE TABLE IF NOT EXISTS task_api_tokens (
 CREATE TABLE IF NOT EXISTS task_api_policy (singleton INTEGER PRIMARY KEY CHECK(singleton=1), revision INTEGER NOT NULL);
 INSERT OR IGNORE INTO task_api_policy VALUES(1,0);
 `;
-const SETTINGS = "(key LIKE 'models.%' OR key LIKE 'privacy.%' OR key LIKE 'usage.%')";
+/**
+ * A waiting proposal is good as long as nothing has changed about who gets a Task, what may leave this computer and what it may cost.
+ * These settings are about none of that: what is shown and warned of, what is captured, and how long a log is kept. A setting that is
+ * not named here makes a proposal stale, so a new one is safe until somebody has thought about it.
+ */
+export const TASKS_DO_NOT_CARE = [
+  "models.limitWarnings", "models.limitWarningPct", "models.newModelNotices",
+  "privacy.excludeApps", "privacy.excludeNotificationApps", "privacy.excludeNotificationKeywords", "privacy.skipSecureFields", "privacy.scrubCaptures",
+  "privacy.keepSentText", "privacy.sentRetentionDays", "privacy.telemetryAsked",
+  "usage.showCompactIndicator", "usage.showEstimatedBadges", "usage.quotaWarningThresholdPct",
+] as const;
+const SETTINGS = `((key LIKE 'models.%' OR key LIKE 'privacy.%' OR key LIKE 'usage.%') AND key NOT IN (${TASKS_DO_NOT_CARE.map((key) => `'${key}'`).join(",")}))`;
 /** Inert schema and policy revision trigger only; never admits or runs a Task. */
 export function installTaskLifecycleSchema(db:OneDb):void {
     db.sqlite.exec(SCHEMA);
@@ -24,10 +35,17 @@ export function installTaskLifecycleSchema(db:OneDb):void {
       for(const name of ["finished_at","reconciled_at","reconciliation_digest","answer_state","answer_digest","answer_owner","answer_why","answer_tokens INTEGER","answer_cost_micros INTEGER"])
         if(!columns.has(name.split(" ")[0]))db.sqlite.exec(`ALTER TABLE task_api_starts ADD COLUMN ${name.includes(" ")?name:name+" TEXT"}`);
     });
-    for(const action of ["INSERT","UPDATE","DELETE"]) {
-      const condition=action==="INSERT"?SETTINGS.replaceAll("key","NEW.key"):action==="DELETE"?SETTINGS.replaceAll("key","OLD.key"):
-        "OLD.value<>NEW.value AND "+SETTINGS.replaceAll("key","NEW.key");
-      db.sqlite.exec(`CREATE TRIGGER IF NOT EXISTS task_api_policy_${action.toLowerCase()} AFTER ${action} ON settings WHEN ${condition}
-        BEGIN UPDATE task_api_policy SET revision=revision+1 WHERE singleton=1; END;`);
-    }
+    db.transaction(()=>{
+      const drawn=new Map(db.sqlite.prepare("SELECT name,sql FROM sqlite_schema WHERE type='trigger' AND name LIKE 'task_api_policy_%'").all().map(({name,sql})=>[name,sql]));
+      for(const action of ["INSERT","UPDATE","DELETE"]) {
+        const condition=action==="INSERT"?SETTINGS.replaceAll("key ","NEW.key "):action==="DELETE"?SETTINGS.replaceAll("key ","OLD.key "):
+          "OLD.value<>NEW.value AND "+SETTINGS.replaceAll("key ","NEW.key ");
+        const name=`task_api_policy_${action.toLowerCase()}`,sql=`CREATE TRIGGER ${name} AFTER ${action} ON settings WHEN ${condition}
+        BEGIN UPDATE task_api_policy SET revision=revision+1 WHERE singleton=1; END`;
+        // One from before the list above counted every setting of the three sections.
+        if(drawn.get(name)!==sql){db.sqlite.exec(`DROP TRIGGER IF EXISTS ${name}`);db.sqlite.exec(sql);}
+      }
+      // Whether the run ended because Solum did, in the middle of it.
+      if(!db.sqlite.prepare("SELECT 1 FROM pragma_table_info('task_api_starts') WHERE name='cut_off'").get())db.sqlite.exec("ALTER TABLE task_api_starts ADD COLUMN cut_off INTEGER NOT NULL DEFAULT 0");
+    });
 }

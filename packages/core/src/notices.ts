@@ -36,7 +36,7 @@ export type Notice = {
 } & (
   | {kind:"meeting_summary"; recordId:string; title:string}
   /** `unclear`: it was cut off, so nobody knows whether its models did something. It is never started again by itself. */
-  | { kind: "task_ended"; recordId: string; title: string; outcome: "done" | "failed" | "unclear" }
+  | { kind: "task_ended"; recordId: string; title: string; outcome: "done" | "failed" | "unclear"; /** Solum stopped while it ran. */ cutOff?: true }
   /**
    * From the first run that failed for one cause until it is over, for all jobs that fail for it. `run`, `job` and `summary` are of
    * the last one, and `runs` counts those of all. `signIn` names the programs that need nothing but a new sign-in.
@@ -133,9 +133,11 @@ export class Notices {
   /** Ids that stand for nothing now are left out. */
   async markSeen(ids: readonly string[], now = new Date()): Promise<void> {
     const current = (await this.list(now)).notices.map(({ id }) => id);
+    // The Tasks that a stop has cut off are named in its notice. The next stop takes its place, and then they are no news.
+    const named = ids.some((id) => id.startsWith("stop:") && current.includes(id)) ? stoppedRuns(this.db.workspaceDir).map((id) => `task:${id}`) : [];
     this.db.transaction(() => {
       const mark = this.db.sqlite.prepare("INSERT OR IGNORE INTO notices_seen (id, seen_at) VALUES (?, ?)");
-      for (const id of current) if (ids.includes(id)) mark.run(id, now.toISOString());
+      for (const id of [...current.filter((id) => ids.includes(id)), ...named]) mark.run(id, now.toISOString());
     });
   }
 
@@ -205,14 +207,14 @@ export class Notices {
     const { sqlite } = this.db;
     if (!sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'task_api_starts'").get()) return [];
     return sqlite.prepare(
-      `SELECT s.run_id, s.state, s.finished_at, r.id, r.title,
+      `SELECT s.*, r.id, r.title,
          (SELECT COUNT(*) FROM task_dispatch_workers w WHERE w.run_id = s.run_id AND w.state IN ('failed', 'held')) AS failed,
          (SELECT COUNT(*) FROM task_dispatch_workers w WHERE w.run_id = s.run_id AND w.state = 'cancelled') AS cancelled
        FROM task_api_starts s JOIN task_admissions a ON a.id = s.run_id JOIN records r ON r.id = a.record_id AND r.type = 'task'
        WHERE s.finished_at >= ? AND s.reconciled_at IS NULL AND s.state <> 'running'`,
     ).all(new Date(now.getTime() - TASK_FOR_MS).toISOString()).flatMap((row): Fresh[] => {
       const outcome = row.state === "uncertain" ? "unclear" : row.failed ? "failed" : row.cancelled ? undefined : "done";
-      return outcome ? [{ id: `task:${row.run_id}`, kind: "task_ended", at: row.finished_at as string, recordId: row.id as string, title: row.title as string, outcome }] : [];
+      return outcome ? [{ id: `task:${row.run_id}`, kind: "task_ended", at: row.finished_at as string, recordId: row.id as string, title: row.title as string, outcome, ...(outcome === "unclear" && row.cut_off === 1 && { cutOff: true as const }) }] : [];
     });
   }
 

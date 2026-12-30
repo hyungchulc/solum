@@ -68,6 +68,10 @@ it('says how a task in the background ended, and leads to its record',async()=>{
   fireEvent.click(button('Notices, 3 new'))
   expect(screen.getAllByRole('listitem').map(item=>item.textContent)).toEqual([expect.stringMatching(/^A task is finishedCompare the offers/),expect.stringMatching(/^A task did not succeed/),
     expect.stringMatching(/^A task was cut off.*Solum does not start it again by itself/)])
+  // When Solum itself had stopped, it says that and not only that nobody knows.
+  get.mockResolvedValue({notices:[task('done'),task('failed'),{...task('unclear'),kind:'task_ended',cutOff:true} as Notice],unchecked:[]})
+  rerender(<NoticeCenter fresh={4} popups memory="llm-wiki" go={go}/>); await settle()
+  expect(screen.getAllByRole('listitem')[2]!.textContent).toMatch(/^A task was cut offCompare the offers · Solum stopped while it ran\. It may have done a part of its work\./)
   fireEvent.click(screen.getAllByRole('button',{name:'Open the record'})[1]!); await settle()
   expect(go).toHaveBeenCalledExactlyOnceWith('One DB','r-failed'); expect(see).toHaveBeenCalledExactlyOnceWith(['task:failed'])
 })

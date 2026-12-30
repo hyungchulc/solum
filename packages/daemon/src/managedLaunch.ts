@@ -3,12 +3,15 @@ import { fstatSync, writeSync } from "node:fs";
 import { addAbortSignal } from "node:stream";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { Socket } from "node:net";
-import type { OneDb } from "@solum/core";
+import type { OneDb, StartProgress } from "@solum/core";
 import { NativeCaptureWriterBridge, captureWriterKey } from "./nativeCaptureWriterBridge.js";
 
 const challengeLength = 65; // 32 random bytes, encoded as lowercase hex + LF.
 const timeoutMs = 5_000;
 const marker = "SOLUM_MANAGED_READY ";
+const progressMarker = "SOLUM_MANAGED_PROGRESS ";
+/** The app shows it once a second. */
+const progressEveryMs = 500;
 export const MANAGED_HTTP_HEADER = "x-solum-managed-token";
 // The readiness receipt is public; this separate domain derives an HTTP capability only from the private frame.
 const httpDomain = "solum-managed-http-v1\0";
@@ -161,13 +164,39 @@ function isPipe(fd: number): boolean {
   }
 }
 
+/** The frame of an app that keeps its end of stdin open. What comes after it says nothing, only the end does: the app is gone then, whatever the reason was. */
+function readOpenFrame(frame: Buffer, signal: AbortSignal, ownerGone: () => void): Promise<number> {
+  const input = process.stdin;
+  return new Promise((resolve, reject) => {
+    let used = 0, gone = false;
+    const end = () => {
+      if (gone) return;
+      gone = true;
+      if (used < frame.length) reject(new Error("The app has gone.")); else ownerGone();
+    };
+    input.on("data", (chunk: Buffer) => {
+      if (used === frame.length) return;
+      if (used + chunk.length > frame.length) { reject(new Error("Invalid launch frame.")); return; }
+      chunk.copy(frame, used);
+      if ((used += chunk.length) === frame.length) resolve(used);
+    });
+    for (const event of ["end", "close", "error"]) input.once(event, end);
+    signal.addEventListener("abort", () => reject(new Error("Timed out.")), { once: true });
+    // Nobody is to be kept waiting by it.
+    (input as unknown as Socket).unref?.();
+  });
+}
+
 /**
- * An opt-in launcher sends a fresh challenge through its own child's stdin
- * and closes the write end. Complete the bounded handshake before opening a
+ * An opt-in launcher sends a fresh challenge through its own child's stdin. With `SOLUM_MANAGED_LIFELINE=1` it keeps the
+ * write end open for as long as it lives, and `ownerGone` is called once when that ends (#725). Without, it closes the
+ * write end. Complete the bounded handshake before opening a
  * listener or touching the workspace. Ordinary CLI starts ignore stdin.
  */
-export async function readManagedLaunch(): Promise<ManagedLaunch | undefined> {
+export async function readManagedLaunch(ownerGone: () => void): Promise<ManagedLaunch | undefined> {
   const managed = process.env.SOLUM_MANAGED_LAUNCH;
+  const lifeline = process.env.SOLUM_MANAGED_LIFELINE === "1";
+  delete process.env.SOLUM_MANAGED_LIFELINE;
   const writerHint=process.env.SOLUM_MANAGED_WRITER_FD;
   // Do not delegate descriptor hints to later CLI/plugin children. Hint alone
   // is never read in a normal non-managed launch and never grants authority.
@@ -182,8 +211,11 @@ export async function readManagedLaunch(): Promise<ManagedLaunch | undefined> {
   const frame = Buffer.alloc(challengeLength);
   let used = 0;
   let writerSocket:Socket|undefined;
+  // Without the app nobody reads these any more. An orderly end must not become a crash by that.
+  for (const output of [process.stdout, process.stderr]) output.on("error", () => {});
   try {
-    for await (const chunk of addAbortSignal(controller.signal, process.stdin)) {
+    if (lifeline) used = await readOpenFrame(frame, controller.signal, ownerGone);
+    else for await (const chunk of addAbortSignal(controller.signal, process.stdin)) {
       if (!Buffer.isBuffer(chunk) || used + chunk.length > frame.length) {
         throw new Error("Invalid launch frame.");
       }
@@ -208,6 +240,22 @@ export async function readManagedLaunch(): Promise<ManagedLaunch | undefined> {
     clearTimeout(timer);
     frame.fill(0);
   }
+}
+
+/**
+ * What the start is doing, for the window of the app (#726). The app gives up when nothing new has come for a while, so
+ * this is said only when something has really gone on. Only fixed names and numbers.
+ */
+export function managedProgress(digest: string, write: (line: string) => void = (line) => { writeSync(1, line); }): (progress: StartProgress) => void {
+  let step = "", at = 0;
+  return (progress) => {
+    const now = performance.now();
+    if (progress.step === step && !progress.quiet && now - at < progressEveryMs) return;
+    step = progress.step;
+    at = now;
+    // The app that is gone is noticed elsewhere, and with a full pipe there is only less to see.
+    try { write(progressMarker + JSON.stringify({ version: 1, digest, ...progress }) + "\n"); } catch { /* See above. */ }
+  };
 }
 
 /**
