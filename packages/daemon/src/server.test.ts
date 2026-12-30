@@ -1904,7 +1904,8 @@ describe("settings", () => {
     const before = await ok("GET", "/api/settings");
     for (const [patch, reason] of [
       [{ appearance: { theme: "dark", accent: "teal" } }, "appearance.accent must be a preset or #RRGGBB."],
-      [{ appearance: { theme: "dark" }, general: { launchAtLogin: true } }, "general.launchAtLogin cannot be changed yet"],
+      [{ appearance: { theme: "dark" }, models: { openaiAuthMode: "chatgpt-oauth" } }, "models.openaiAuthMode cannot be changed yet"],
+      [{ general: { launchAtLogin: true } }, "Unknown setting: general.launchAtLogin."],
       [{ models: { claudeAuthMode: "oauth" } }, "Unknown setting"],
     ] as const) {
       expect(await call("PATCH", "/api/settings", patch)).toMatchObject({ status: 400, data: { error: expect.stringContaining(reason) } });

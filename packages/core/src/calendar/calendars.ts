@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import type { OneDb, UpdateRecordInput } from "../db/oneDb.js";
 import { RecordTrash } from "../db/recordTrash.js";
 import { Credentials } from "../security/credentials.js";
@@ -6,9 +6,12 @@ import { evaluateIngestFilter } from "../security/ingestFilter.js";
 import { textOf, told, type SolumText } from "../texts.js";
 import type { ExclusionRules, OneDbRecord } from "../types.js";
 import { CalDav, type Lookup } from "./caldav.js";
+import { freeEvent } from "./events.js";
+import { AGAIN, EventWriting, type CalendarPlace, type EventWritingChange, type EventWritingInfo, type Field, type Fields, type Written } from "./eventWriting.js";
 import { parseIcs, type IcsCalendar, type IcsEvent } from "./ics.js";
-import { CalendarError, IcsFeed, typedAddress, type CalendarProvider, type Change, type FoundCalendar } from "./provider.js";
+import { CalendarError, digest, IcsFeed, typedAddress, type CalendarProvider, type Change, type FoundCalendar } from "./provider.js";
 import { occurrencesOf, type Occurrence } from "./recurrence.js";
+import { TaskLists, type TaskListChange, type TaskListInfo } from "./taskLists.js";
 
 const TABLES = `
 CREATE TABLE IF NOT EXISTS calendar_accounts (
@@ -70,7 +73,9 @@ CREATE INDEX IF NOT EXISTS idx_calendar_events_file ON calendar_events(calendar_
 
 const DAY = 86_400_000;
 /** What is over for longer is not taken in, and a row that repeats is taken in up to this far ahead. */
-const BACK = 90 * DAY, AHEAD = 180 * DAY, AGAIN = 7 * DAY;
+const BACK = 90 * DAY, AHEAD = 180 * DAY;
+/** For an event that does not repeat and that Solum may write: one that is over long ago can still be changed on both sides. */
+const ALWAYS = { from: -Infinity, to: Infinity };
 const EVERY_MS = 15 * 60_000, FIRST_WAIT_MS = 5 * 60_000, LONGEST_WAIT_MS = 6 * 3_600_000;
 const MOST_RECORDS = 10_000;
 /** Who it was, in the history and in the trash. */
@@ -78,7 +83,7 @@ export const CALENDAR_ACTOR = "calendar";
 
 export type CalendarKind = "ics" | "caldav";
 export interface NewCalendarAccount { kind: CalendarKind; address: string; name?: string; username?: string; password?: string }
-export interface CalendarInfo {
+export interface CalendarInfo extends EventWritingInfo {
   id: string; name: string; chosen: boolean; syncedAt?: string;
   /** Records that came from it and are there now. */
   events: number;
@@ -88,16 +93,17 @@ export interface CalendarInfo {
 export interface CalendarAccountInfo {
   id: string; kind: CalendarKind; name: string; host: string; username?: string; enabled: boolean; lastOk?: string; nextAt?: string;
   problem?: { at: string; error: string; errorText?: SolumText; signIn?: boolean };
-  running: boolean; calendars: CalendarInfo[];
+  running: boolean;
+  /** Each is only read until the user allows more. */
+  calendars: CalendarInfo[];
+  /** Its lists of tasks, which can be written to as well. */
+  taskLists: TaskListInfo[];
 }
 
 /** `url` is what the user wrote, or where the domain led. */
 interface Secret { url: string; password?: string; homes?: string[] }
 type Row = Record<string, string | number | null>;
-type Field = "title" | "body" | "startAt" | "endAt" | "calendar" | "calendarEvent" | "location" | "link" | "timeZone";
-type Fields = Partial<Record<Field, string | null>>;
 const COLUMNS: readonly Field[] = ["title", "body", "startAt", "endAt"];
-const digest = (value: string | null | undefined) => createHash("sha256").update(value ?? "\0").digest("base64url").slice(0, 16);
 
 /** What the user wrote as an address. One for mail stands for its domain. */
 const placeOf = (address: string) => typedAddress(/^[^\s/@]+@([^\s/@]+)$/.exec(address.trim())?.[1] ?? address);
@@ -107,10 +113,12 @@ export const calendarHost = (address: string) => placeOf(address).host;
 /** The user has switched it off, or it is not there any more. */
 class Ended extends Error {}
 
-/** The calendars that the user has connected. They are only read. solumd has one of these, because it knows what is running. */
+/** The calendars that the user has connected. This reads the events. They go back, and tasks go both ways, where the user has said so, see `EventWriting` and `TaskLists`. solumd has one of these, because it knows what is running. */
 export class Calendars {
   private readonly credentials: Credentials;
   private readonly trash: RecordTrash;
+  private readonly taskLists: TaskLists;
+  private readonly writing: EventWriting;
   private readonly running = new Map<string, { stop: AbortController; done: Promise<void> }>();
   private closed = false;
 
@@ -118,9 +126,13 @@ export class Calendars {
     db.sqlite.exec(TABLES);
     this.credentials = new Credentials(db.workspaceDir, "credentials-calendar");
     this.trash = new RecordTrash(db);
+    const about = { now: () => this.now(), zone: () => this.zone(), actor: CALENDAR_ACTOR };
+    this.taskLists = new TaskLists(db, this.trash, rules, about);
+    this.writing = new EventWriting(db, (text, etag, calendar, own) => this.written(text, etag, calendar, own), about);
   }
 
   private now() { return this.options.now?.() ?? new Date(); }
+  private zone() { return this.options.zone ?? Intl.DateTimeFormat().resolvedOptions().timeZone; }
   private later(ms: number) { return new Date(this.now().getTime() + ms).toISOString(); }
   private row(id: string) { return this.db.sqlite.prepare("SELECT * FROM calendar_accounts WHERE id = ?").get(id) as Row | undefined; }
 
@@ -136,8 +148,9 @@ export class Calendars {
       ...(row.problem && { problem: JSON.parse(row.problem as string) as CalendarAccountInfo["problem"] }),
       calendars: (calendars.all(row.id!) as Row[]).map((one) => ({
         id: one.id as string, name: one.name as string, chosen: !!one.chosen, ...(one.synced_at && { syncedAt: one.synced_at as string }),
-        events: one.events as number, unread: one.unread as number, withheld: one.withheld as number,
+        events: one.events as number, unread: one.unread as number, withheld: one.withheld as number, ...this.writing.info(one.id as string),
       })),
+      taskLists: this.taskLists.of(row.id as string),
     }));
   }
 
@@ -183,10 +196,14 @@ export class Calendars {
 
   /** What is not chosen and not there any more goes. What was chosen stays, with what came from it. */
   private keepCalendars(account: string, found: readonly FoundCalendar[], chosen = false) {
-    const { sqlite } = this.db, save = sqlite.prepare("INSERT INTO calendars (id, account_id, href, name, chosen) VALUES (?, ?, ?, ?, ?) ON CONFLICT (account_id, href) DO UPDATE SET name = excluded.name");
-    for (const { href, name } of found) save.run(randomUUID(), account, href, name, Number(chosen));
+    const { sqlite } = this.db, events = found.filter(({ noEvents }) => !noEvents), save = sqlite.prepare("INSERT INTO calendars (id, account_id, href, name, chosen) VALUES (?, ?, ?, ?, ?) ON CONFLICT (account_id, href) DO UPDATE SET name = excluded.name");
+    this.taskLists.keep(account, found);
+    for (const { href, name, readonly } of events) {
+      save.run(randomUUID(), account, href, name, Number(chosen));
+      this.writing.noteReadonly(sqlite.prepare("SELECT id FROM calendars WHERE account_id = ? AND href = ?").get(account, href)!.id as string, !!readonly);
+    }
     for (const { id, href } of sqlite.prepare("SELECT id, href FROM calendars c WHERE account_id = ? AND chosen = 0 AND NOT EXISTS (SELECT 1 FROM calendar_events e WHERE e.calendar_id = c.id)").all(account) as Row[]) {
-      if (!found.some((one) => one.href === href)) sqlite.prepare("DELETE FROM calendars WHERE id = ?").run(id!);
+      if (!events.some((one) => one.href === href)) sqlite.prepare("DELETE FROM calendars WHERE id = ?").run(id!);
     }
   }
 
@@ -247,9 +264,24 @@ export class Calendars {
   async choose(id: string, calendar: string, chosen: boolean): Promise<CalendarAccountInfo | null> {
     const { changes } = this.db.sqlite.prepare("UPDATE calendars SET chosen = ? WHERE id = ? AND account_id = ?").run(Number(chosen), calendar, id);
     if (!changes) return null;
+    if (!chosen) this.writing.end(calendar);
     if (chosen) this.db.sqlite.prepare("UPDATE calendar_accounts SET next_at = ? WHERE id = ? AND next_at IS NOT NULL").run(this.later(0), id);
     await this.halt(id);
     if (chosen) void this.sync(id);
+    return this.get(id);
+  }
+
+  /** What the user decides about a list of tasks. Null when it is not there. */
+  async changeTasks(id: string, list: string, change: TaskListChange): Promise<CalendarAccountInfo | null> { return this.taskLists.change(id, list, change) ? this.anew(id) : null; }
+
+  /** The same for what goes to a calendar with events. */
+  async changeEvents(id: string, calendar: string, change: EventWritingChange): Promise<CalendarAccountInfo | null> { return this.writing.change(id, calendar, change) ? this.anew(id) : null; }
+
+  /** A choice was written down, so what is on its way stops at the next task or event. Then it ends, and begins anew with what counts now. */
+  private async anew(id: string): Promise<CalendarAccountInfo | null> {
+    await this.halt(id);
+    this.db.sqlite.prepare("UPDATE calendar_accounts SET next_at = ? WHERE id = ? AND next_at IS NOT NULL").run(this.later(0), id);
+    void this.sync(id);
     return this.get(id);
   }
 
@@ -260,8 +292,9 @@ export class Calendars {
     this.db.sqlite.prepare("UPDATE calendar_accounts SET enabled = 0 WHERE id = ?").run(id);
     await this.halt(id);
     this.db.transaction(() => {
-      const records = this.db.sqlite.prepare("SELECT DISTINCT record_id FROM calendar_events e JOIN calendars c ON c.id = e.calendar_id WHERE c.account_id = ?").all(id) as Row[];
-      if (!keep) for (const { record_id: record } of records) this.trash.put(record as string, "desktop_ui");
+      // An event that was made here has the id of its record as its UID. It did not come from there, and stays.
+      const records = this.db.sqlite.prepare("SELECT DISTINCT record_id FROM calendar_events e JOIN calendars c ON c.id = e.calendar_id WHERE c.account_id = ? AND e.uid <> e.record_id").all(id) as Row[];
+      if (!keep) for (const record of [...records.map(({ record_id: event }) => event as string), ...this.taskLists.cameFrom(id)]) this.trash.put(record, "desktop_ui");
       this.db.sqlite.prepare("DELETE FROM calendar_accounts WHERE id = ?").run(id);
     });
     this.credentials.delete(row.secret_file as string);
@@ -304,10 +337,22 @@ export class Calendars {
     };
     let problem: unknown;
     try {
-      const provider = this.providerOf(row);
+      const provider = this.providerOf(row), check = () => { if (signal.aborted || !sqlite.prepare("SELECT 1 FROM calendar_accounts WHERE id = ? AND enabled AND secret_file = ?").get(id, row.secret_file!)) throw new Ended(); };
       for (const calendar of sqlite.prepare("SELECT * FROM calendars WHERE account_id = ? AND chosen = 1 ORDER BY id").all(id) as Row[]) {
         // One calendar that is not there any more does not keep the others from being read.
-        try { await this.read(provider, row, calendar, signal); } catch (error) {
+        try {
+          const whole = await this.read(provider, row, calendar, signal);
+          if (whole && provider instanceof CalDav) await this.writing.push(provider, { id: calendar.id as string, name: calendar.name as string, host: row.host as string, href: calendar.href as string }, check, signal);
+        } catch (error) {
+          signal.throwIfAborted();
+          if (error instanceof Ended || (error as CalendarError).signIn) throw error;
+          problem ??= error;
+        }
+      }
+      if (provider instanceof CalDav) for (const list of this.taskLists.chosen(id)) {
+        try {
+          await this.taskLists.sync(provider, list, row.host as string, check, signal);
+        } catch (error) {
           signal.throwIfAborted();
           if (error instanceof Ended || (error as CalendarError).signIn) throw error;
           problem ??= error;
@@ -322,20 +367,31 @@ export class Calendars {
     end(tries, signIn ? null : this.later(Math.max(waitMs, Math.min(FIRST_WAIT_MS * 2 ** Math.min(tries - 1, 10), LONGEST_WAIT_MS))), { at: this.now().toISOString(), error, ...(errorText && { errorText }), ...(signIn && { signIn }) });
   }
 
-  private async read(provider: CalendarProvider, account: Row, calendar: Row, signal: AbortSignal) {
-    const { sqlite } = this.db, id = calendar.id as string, now = this.now().toISOString();
+  /** False when so much is missing at once that nothing goes on before the user has said what to do. */
+  private async read(provider: CalendarProvider, account: Row, calendar: Row, signal: AbortSignal): Promise<boolean> {
+    const { sqlite } = this.db, id = calendar.id as string, now = this.now().toISOString(), place = { id, name: calendar.name as string, host: account.host as string };
     const known = new Map((sqlite.prepare("SELECT href, etag, again_at FROM calendar_files WHERE calendar_id = ?").all(id) as Row[]).map((file) => [file.href as string, { etag: file.etag as string | null, stale: file.again_at !== null && String(file.again_at) <= now }]));
-    const kept = this.unconnected();
+    const kept = this.unconnected(), gone: string[] | undefined = this.writing.guards(id) ? [] : undefined;
+    // Each file is a step of its own, with what is known of it. After a stop, the ones that are in are not asked for again.
+    const step = <T>(work: () => T): T => this.db.transaction(() => {
+      const still = sqlite.prepare("SELECT 1 FROM calendars c JOIN calendar_accounts a ON a.id = c.account_id WHERE c.id = ? AND c.chosen AND a.enabled AND a.secret_file = ?").get(id, account.secret_file!);
+      if (!still || signal.aborted) throw new Ended();
+      return work();
+    });
     for await (const change of provider.changes({ href: calendar.href as string, token: calendar.token as string | null }, known, signal)) {
-      // Each file is a step of its own, with what is known of it. After a stop, the ones that are in are not asked for again.
-      this.db.transaction(() => {
-        const still = sqlite.prepare("SELECT 1 FROM calendars c JOIN calendar_accounts a ON a.id = c.account_id WHERE c.id = ? AND c.chosen AND a.enabled AND a.secret_file = ?").get(id, account.secret_file!);
-        if (!still || signal.aborted) throw new Ended();
-        this.take(provider, { id, name: calendar.name as string, host: account.host as string }, change, kept);
-      });
+      if (gone && "gone" in change) { gone.push(change.href); continue; }
+      if (gone && "token" in change) {
+        const go = step(() => this.writing.missing(id, new Set(gone)));
+        // Without the new token, the next pass is told of them again.
+        if (go === "wait") return false;
+        for (const href of gone) step(() => this.take(provider, place, { href, gone: true }, kept, go === "keep"));
+        step(() => this.writing.found(id));
+      }
+      step(() => this.take(provider, place, change, kept));
       // A long feed or a long list does not keep solumd from everything else.
       await new Promise(setImmediate);
     }
+    return true;
   }
 
   /** Records of a calendar that was removed while its records were kept. When the same event comes again, it is that record. */
@@ -344,7 +400,8 @@ export class Calendars {
       WHERE type = 'event' AND provenance = 'web' AND json_extract(properties, '$.calendarEvent') IS NOT NULL AND id NOT IN (SELECT record_id FROM calendar_events)`).all() as Row[]).map((row) => [String(row.event), row.id as string]));
   }
 
-  private take(provider: CalendarProvider, calendar: { id: string; name: string; host: string }, change: Change, kept: Map<string, string>) {
+  /** `keep`: what is gone there stays here, and is only here from now on. */
+  private take(provider: CalendarProvider, calendar: CalendarPlace, change: Change, kept: Map<string, string>, keep = false) {
     const { sqlite } = this.db, { id } = calendar;
     if ("token" in change) {
       sqlite.prepare("UPDATE calendars SET token = ?, synced_at = ? WHERE id = ?").run(change.token, this.now().toISOString(), id);
@@ -354,7 +411,8 @@ export class Calendars {
       ON CONFLICT DO UPDATE SET etag = excluded.etag, again_at = excluded.again_at, unread = excluded.unread, withheld = excluded.withheld`).run(id, change.href, etag, again, unread, withheld);
     const links = sqlite.prepare("SELECT * FROM calendar_events WHERE calendar_id = ? AND href = ? AND gone = 0").all(id, change.href) as Row[];
     if ("gone" in change) {
-      for (const link of links) this.toTrash(link);
+      for (const link of links) this.toTrash(link, keep);
+      this.writing.lost(id, change.href);
       sqlite.prepare("DELETE FROM calendar_files WHERE calendar_id = ? AND href = ?").run(id, change.href);
       return;
     }
@@ -370,10 +428,13 @@ export class Calendars {
     // Some feeds leave the UID out. Such an event is another one when its time or its title changes.
     for (const event of file.events) { const uid = event.uid ?? `solum:${digest(event.start.value + event.summary)}`; groups.set(uid, [...groups.get(uid) ?? [], event]); }
     let unread = file.skippedEvents, withheld = 0, room = MOST_RECORDS - Number(sqlite.prepare("SELECT COUNT(*) AS count FROM calendar_events WHERE calendar_id = ?").get(id)!.count);
-    const here = this.options.zone ?? Intl.DateTimeFormat().resolvedOptions().timeZone, present = new Set<string>(), verdicts = new Map<IcsEvent, Fields | null>();
+    const here = this.zone(), present = new Set<string>(), verdicts = new Map<IcsEvent, Fields | null>();
+    // What it takes to write its event, where the user lets Solum do that.
+    const mine = this.writing.on(id) ? this.writtenIn(file, change.text, change.etag, calendar) : undefined, single = mine && "event" in mine ? mine : undefined;
+    const etag = mine && sqlite.prepare("SELECT etag FROM calendar_files WHERE calendar_id = ? AND href = ?").get(id, change.href)?.etag;
     let lasting = unread > 0;
     for (const [uid, events] of groups) {
-      const { found, unclear: some } = occurrencesOf(events, window, here);
+      const { found, unclear: some } = occurrencesOf(events, single && sqlite.prepare("SELECT 1 FROM calendar_events WHERE calendar_id = ? AND uid = ? AND day = ''").get(id, uid) ? ALWAYS : window, here);
       if (some) { unclear.add(uid); unread++; }
       lasting ||= some || found.length > 0 || events.some(({ recurrence }) => recurrence);
       // It has begun to repeat. The record is the first one of the row now.
@@ -387,10 +448,12 @@ export class Calendars {
           withheld += Number(!words || words.body === undefined);
         }
         if (!words) continue;
-        const day = occurrence.day, fields: Fields = { ...words, startAt: occurrence.startAt, endAt: occurrence.endAt ?? null, timeZone: occurrence.zone ?? null, calendarEvent: `${uid} ${day}`.trim() };
+        const { day } = occurrence, fields = fieldsOf(words, uid, occurrence), back = single && this.writing.mine(calendar, uid, single);
         const made = this.put({ calendar: id, uid, day, href: change.href, starts: occurrence.starts }, fields, kept, room > 0);
+        back?.();
         if (made === "new") room--; else if (made === "full") { unread++; break; }
       }
+      if (mine) this.writing.saw(calendar, uid, mine, change.etag !== null && etag === change.etag);
     }
     // What was not understood says nothing about what was deleted, and what is long over is not looked at any more.
     const over = provider.dropsPast ? now : window.from;
@@ -400,17 +463,28 @@ export class Calendars {
     save(change.etag, lasting ? this.later(AGAIN) : null, unread, withheld);
   }
 
+  /** The event of a file as One DB has it, when Solum may write it. The server has to say which version this is, or one would be written over another. */
+  private writtenIn(file: IcsCalendar, text: string, etag: string | null | undefined, calendar: CalendarPlace, own = false): Written {
+    const event = etag ? freeEvent(file, text) : undefined, occurrence = event && occurrencesOf([event], ALWAYS, this.zone()).found[0], words = occurrence && this.wordsOf(event, calendar, own);
+    if (!event || !occurrence) return { held: 1 };
+    return words && words.body !== undefined ? { event, fields: fieldsOf(words, event.uid!, occurrence), starts: occurrence.starts } : { held: 2 };
+  }
+
+  private written(text: string, etag: string | null | undefined, calendar: CalendarPlace, own?: boolean): Written {
+    try { return this.writtenIn(parseIcs(text), text, etag, calendar, own); } catch { return { held: 1 }; }
+  }
+
   /** What the exclusion rules let in: null for none of it, and without `body` when only that stays out. */
-  private wordsOf(event: IcsEvent, { name, host }: { name: string; host: string }): Fields | null {
-    const allowed = (title: string, body = "") => evaluateIngestFilter({ kind: "notification", site: host, title, body }, this.rules()).allowed;
+  private wordsOf(event: IcsEvent, { name, host }: { name: string; host: string }, own = false): Fields | null {
+    const allowed = (title: string, body = "") => own || evaluateIngestFilter({ kind: "notification", site: host, title, body }, this.rules()).allowed;
     if (!allowed(event.summary, event.location)) return null;
     const link = event.url && /^https?:\/\//i.test(event.url) && URL.canParse(event.url) ? event.url : null, body = event.description ?? "";
     return { title: event.summary.trim() || name, ...(allowed("", body) && { body }), calendar: name, location: event.location ?? null, link };
   }
 
-  private toTrash({ calendar_id: calendar, uid, day, record_id: record }: Row) {
+  private toTrash({ calendar_id: calendar, uid, day, record_id: record }: Row, keep = false) {
     // The user can have done that before, and then it stays theirs.
-    if (this.trash.put(record as string, CALENDAR_ACTOR)) this.db.sqlite.prepare("UPDATE calendar_events SET gone = 1 WHERE calendar_id = ? AND uid = ? AND day = ?").run(calendar!, uid!, day!);
+    if (keep || this.trash.put(record as string, CALENDAR_ACTOR)) this.db.sqlite.prepare("UPDATE calendar_events SET gone = 1 WHERE calendar_id = ? AND uid = ? AND day = ?").run(calendar!, uid!, day!);
   }
 
   /** Makes the record or changes it, only where the calendar has something else than last time. So a change of the user stays until that very field changes there, and then the history has it. */
@@ -428,7 +502,8 @@ export class Calendars {
       record = trashed ? this.trash.restore(trashed.id as number, CALENDAR_ACTOR) : null;
     }
     if (!link && !record) {
-      const before = kept.get(fields.calendarEvent!);
+      // One that was made here has the id of its record there. It is known by that when its connection was forgotten, or when another device has put it there.
+      const before = kept.get(fields.calendarEvent!) ?? (at.day ? undefined : sqlite.prepare("SELECT id FROM records WHERE id = ? AND type = 'event' AND id NOT IN (SELECT record_id FROM calendar_events)").get(at.uid)?.id as string | undefined);
       kept.delete(fields.calendarEvent!);
       record = before ? this.db.getRecord(before) : null;
       if (!record && !room) return "full";
@@ -446,11 +521,15 @@ export class Calendars {
       if (COLUMNS.includes(name)) { if ((record[name as "title"] ?? null) !== value) Object.assign(patch, { [name]: value }); }
       else if ((properties[name] ?? null) !== value) { if (value === null) delete properties[name]; else properties[name] = value; patch.properties = properties; }
     }
+    // From now on it has words that somebody else can have written, so it is not only the user's own any more. It never goes the other way.
+    if (record.provenance !== "web" && (patch.title ?? patch.body ?? patch.properties) !== undefined) sqlite.prepare("UPDATE records SET provenance = 'web' WHERE id = ?").run(record.id);
     if (Object.keys(patch).length) this.db.updateRecord(record.id, patch, CALENDAR_ACTOR);
     note(record.id);
     return link ? "known" : "new";
   }
 }
+
+const fieldsOf = (words: Fields, uid: string, { day, startAt, endAt, zone }: Occurrence): Fields => ({ ...words, startAt, endAt: endAt ?? null, timeZone: zone ?? null, calendarEvent: `${uid} ${day}`.trim() });
 
 /** A whole subscription. A page that asks for a sign-in is none. */
 function feedOf(text: string): IcsCalendar {

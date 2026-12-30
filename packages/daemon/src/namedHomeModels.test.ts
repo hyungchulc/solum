@@ -51,3 +51,36 @@ console.log(JSON.stringify({type:"item.completed",item:{type:"agent_message",tex
  expect(JSON.parse(readFileSync(log,"utf8"))).toHaveLength(2);
  expect((await call("GET","/api/home/conversation")).data.draft.value).toBe("Next fixture");
 },20_000);
+it("answers with an exact version and Fast that are the default, and asks nobody else once they are gone",async()=>{
+ dir=mkdtempSync(join(tmpdir(),"solum-exact-default-"));
+ vi.stubEnv("HOME",dir);vi.stubEnv("CODEX_HOME",dir);vi.stubEnv("PATH",dir);vi.stubEnv("OLLAMA_HOST","127.0.0.1:1");vi.stubEnv("SOLUM_CREDENTIALS","file");
+ const catalog=join(dir,"models_cache.json"),log=join(dir,"args.json"),modelId="codex/fixture-model/fast";
+ const models=(fast:boolean)=>JSON.stringify({models:[{slug:"fixture-model",visibility:"list",supported_reasoning_levels:[{effort:"high"}],service_tiers:fast?[{id:"priority"}]:[]}]});
+ writeFileSync(catalog,models(true));
+ for(const name of ["codex","claude"]){writeFileSync(join(dir,name),`#!${process.execPath}
+const fs=require("node:fs"),log=${JSON.stringify(log)};if(process.argv.includes("--help"))process.exit(0);
+fs.readFileSync(0,"utf8");const calls=fs.existsSync(log)?JSON.parse(fs.readFileSync(log,"utf8")):[];calls.push([${JSON.stringify(name)},...process.argv.slice(2)]);fs.writeFileSync(log,JSON.stringify(calls));
+console.log(JSON.stringify({type:"item.completed",item:{type:"agent_message",text:"Fixture answer"}}));console.log(JSON.stringify({type:"turn.completed"}));`);chmodSync(join(dir,name),0o755);}
+ ctx=await createSolumContext({workspaceDir:join(dir,"workspace"),port:0,finishRestore:true});
+ server=createSolumServer(ctx);await new Promise<void>(resolve=>server!.listen(0,"127.0.0.1",resolve));
+ const call=async(method:string,path:string,body?:unknown)=>{
+ const response=await fetch(`http://127.0.0.1:${(server!.address() as {port:number}).port}${path}`,{method,headers:{"Content-Type":"application/json","X-Solum-Request":"1","X-Solum-Workspace":ctx!.workspaceKey},body:body===undefined?undefined:JSON.stringify(body)});
+ return {status:response.status,data:await response.json()};
+ };
+ expect((await call("PATCH","/api/settings",{models:{routingMode:"manual",defaultProvider:modelId}})).status).toBe(200);
+ expect((await call("GET","/api/home/models")).data.defaultModel).toBe(modelId);
+ const ask=async(message:string)=>{
+ const {draft}=(await call("GET","/api/home/conversation")).data;
+ const kept=await call("PATCH","/api/home/draft",{value:message,modelId:null,onDevice:false,attachmentIds:[],expectedRevision:draft.revision});
+ return call("POST","/api/home/ask",{message,onDevice:false,attachmentIds:[],expectedRevision:kept.data.draft.revision});
+ };
+ const answered=await ask("Hello fixture");
+ expect(answered.status,answered.data.error).toBe(200);expect(answered.data.modelUsed).toBe(modelId);
+ const calls=JSON.parse(readFileSync(log,"utf8"));
+ expect(calls.length).toBeGreaterThan(0);for(const args of calls)expect(args).toEqual(expect.arrayContaining(["codex","--model","fixture-model",'service_tier="fast"']));
+ writeFileSync(catalog,models(false));
+ const gone=await ask("Another fixture");
+ expect(gone.status).toBeGreaterThanOrEqual(400);expect(gone.data.error).toContain("no longer available");
+ expect(JSON.parse(readFileSync(log,"utf8"))).toEqual(calls);
+ expect(ctx.db.getSetting("models.defaultProvider")).toBe(modelId);
+},20_000);
