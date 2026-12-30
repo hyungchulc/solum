@@ -7,7 +7,7 @@ import type { HomeConversationState, HomeLive } from "@solum/core";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
 
 /** What the slow stand-in says to a message that has these words. The words of the message to answer count, not those of earlier ones. */
-export interface Part { when: string; say?: string[]; /** Waits before this piece until the test lets it go on. */ holdAt?: number; error?: string; /** What the planner says in place of an answer. */ raw?: string; dies?: boolean }
+export interface Part { when: string; say?: string[]; /** Waits before this piece until the test lets it go on. */ holdAt?: number; error?: string; /** What the planner says in place of an answer. */ raw?: string; dies?: boolean; /** What the model says when it is asked to which earlier message this one adds. */ addsTo?: number }
 
 /**
  * A workspace with a real solumd and a slow program in the place of Claude. It writes piece by piece as Claude does, writes down what
@@ -37,6 +37,13 @@ if (args[0] === "--help") { console.log('Options:\\n  --permission-mode <mode>  
 if (args[0] === "auth") process.exit(0);
 const input = fs.readFileSync(0, "utf8"), system = fs.readFileSync("instructions.txt", "utf8"), plans = input.startsWith('{"question"');
 const asked = plans ? JSON.parse(input).question : input.split("The message to answer:\\n").at(-1);
+const judged = input.startsWith('{"earlier"') && JSON.parse(input);
+if (judged) {
+  const part = JSON.parse(fs.readFileSync(dir + "/play.json", "utf8")).find((one) => judged.last.includes(one.when));
+  fs.appendFileSync(dir + "/judged.jsonl", input + "\\n");
+  console.log(JSON.stringify({ type: "result", is_error: false, result: JSON.stringify({ adds_to: part?.addsTo ?? 0 }), usage: { input_tokens: 5, output_tokens: 2 } }));
+  process.exit(0);
+}
 fs.appendFileSync(dir + "/runs.jsonl", JSON.stringify({ program: ${JSON.stringify(name)}, pid: process.pid, plans, asked, input, system, locked: args.includes("--tools"), shown: args.includes("--include-partial-messages") }) + "\\n");
 const part = JSON.parse(fs.readFileSync(dir + "/play.json", "utf8")).find((one) => asked.includes(one.when)) ?? { say: ["Fine."] };
 const line = (value) => fs.writeSync(1, JSON.stringify(value) + "\\n"), wait = (ms) => new Promise((next) => setTimeout(next, ms));
@@ -62,6 +69,11 @@ const line = (value) => fs.writeSync(1, JSON.stringify(value) + "\\n"), wait = (
   runs() {
     const file = path.join(this.dir, "runs.jsonl");
     return existsSync(file) ? readFileSync(file, "utf8").trim().split("\n").map((line) => JSON.parse(line) as { program: string; pid: number; plans: boolean; asked: string; input: string; system: string; locked: boolean; shown: boolean }) : [];
+  }
+  /** What was asked about messages that wait. */
+  judged() {
+    const file = path.join(this.dir, "judged.jsonl");
+    return existsSync(file) ? readFileSync(file, "utf8").trim().split("\n").map((line) => JSON.parse(line) as { earlier: { number: number; message: string }[]; last: string }) : [];
   }
   /** Which messages a program has got to answer. */
   asked() { return this.runs().map(({ asked }) => asked); }

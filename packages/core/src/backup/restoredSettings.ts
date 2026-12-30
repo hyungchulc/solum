@@ -215,6 +215,8 @@ export const RESTORED: {
     conversations: "narrower",
     // They come back and stay in their chats, but none goes out by itself. The yes to waiting was for the workspace before the restore, see `ChatQueue.consent`.
     chat_queue: "back",
+    // The same for a message that was sent on Home during an answer: it comes back and is held, because its settings were of the workspace before the restore.
+    home_next: "back",
     // The window that recorded has to begin anew.
     recordings: "narrower",
     // What an agent, a server or a skill may do: every no of both, and no yes, see `restorePermissions`.

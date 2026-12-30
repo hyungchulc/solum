@@ -5371,4 +5371,11 @@ export const ja = {
   "Solum picks the model by itself now, and no role has one of this provider. You can choose this one under “Roles” or in the chat.": "現在は Solum がモデルを選んでおり、このプロバイダーのモデルを使う役割はありません。このモデルは「役割」またはチャットで選べます。",
   "You use this model already.": "このモデルはすでに使われています。",
   "“{model}” is used now. {change}": "「{model}」を使うようになりました。{change}",
+  "The message before it got no answer, so Solum did not send this one by itself.": "前のメッセージが回答を得られなかったため、Solum はこのメッセージを自動では送信しませんでした。",
+  "Solum was closed before this went out, so it does not send it by itself.": "送信される前に Solum が終了したため、自動では送信しません。",
+  "Solum was incognito meanwhile, so it does not send this by itself.": "その間 Solum がシークレット中だったため、自動では送信しません。",
+  "Your privacy settings have changed since you sent this, so Solum does not send it by itself.": "送信後にプライバシー設定が変わったため、Solum は自動では送信しません。",
+  "{count} messages wait already. Let some of them go out first, or take one back.": "すでに {count} 件のメッセージが待っています。いくつか送信されてから送るか、1 件を取り消してください。",
+  "Another window changed this message. Look at it again.": "別のウィンドウでこのメッセージが変更されました。もう一度確認してください。",
+  "Whether a message adds to an earlier one": "メッセージが前のメッセージへの追加かどうかの確認",
 } satisfies Record<MessageKey, string>

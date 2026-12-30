@@ -5369,5 +5369,12 @@ export const en = {
   "Solum picks the model by itself now, and no role has one of this provider. You can choose this one under “Roles” or in the chat.": "Solum picks the model by itself now, and no role has one of this provider. You can choose this one under “Roles” or in the chat.",
   "You use this model already.": "You use this model already.",
   "“{model}” is used now. {change}": "“{model}” is used now. {change}",
+  "The message before it got no answer, so Solum did not send this one by itself.": "The message before it got no answer, so Solum did not send this one by itself.",
+  "Solum was closed before this went out, so it does not send it by itself.": "Solum was closed before this went out, so it does not send it by itself.",
+  "Solum was incognito meanwhile, so it does not send this by itself.": "Solum was incognito meanwhile, so it does not send this by itself.",
+  "Your privacy settings have changed since you sent this, so Solum does not send it by itself.": "Your privacy settings have changed since you sent this, so Solum does not send it by itself.",
+  "{count} messages wait already. Let some of them go out first, or take one back.": "{count} messages wait already. Let some of them go out first, or take one back.",
+  "Another window changed this message. Look at it again.": "Another window changed this message. Look at it again.",
+  "Whether a message adds to an earlier one": "Whether a message adds to an earlier one",
 } as const
 export type MessageKey = keyof typeof en
