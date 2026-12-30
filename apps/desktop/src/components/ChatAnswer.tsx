@@ -6,7 +6,8 @@ import {useI18n,type SupportedLocale,type MessageKey} from '../i18n'
 import {saidFirst,whyText} from '../i18n/said'
 import {NO_AI_TEXTS} from '../../../../packages/core/src/models/noAi'
 import {LOCAL_TEXTS} from '../../../../packages/core/src/texts'
-import {MODE_NAMES} from '../modelChoice'
+import {MODE_NAMES,modelName as nameOfModel} from '../modelChoice'
+import {accountIn} from '../../../../packages/core/src/models/accountIds'
 import {insteadText} from '../limits'
 import {CopyButton,Markdown} from './Markdown'
 import {ContextSources,type SourceDoor} from './ContextSources'
@@ -46,7 +47,9 @@ export function ChatAnswer({answer,identity,onAskAgain,modelName,models=[],recor
   rating?:ReactNode}) {
   const {t,locale}=useI18n(),details=useRef<HTMLDetailsElement>(null),[shown,setShown]=useState(false)
   const text=answerText(answer,t,locale)
-  const instead=insteadText(locale,answer.routing,answer.modelUsed,modelName)
+  // An account can stand behind a model, and such a pair has no row of its own.
+  const nameOf=(id:string)=>accountIn(id)?nameOfModel(models,id,t):modelName(id)
+  const instead=insteadText(locale,answer.routing,answer.modelUsed,nameOf)
   const count=(answer.recordContext?.sources.length??0)+(answer.memoryContext?.sources.length??0)+(answer.web?.pages.length??0)
   const looked=looksOf(answer.tools)
   const citationActions=new Map<string,()=>void>()
@@ -64,7 +67,7 @@ export function ChatAnswer({answer,identity,onAskAgain,modelName,models=[],recor
   const detailsExist=!!(answer.routing||answer.web||tools?.length||answer.rules?.length||count||answer.context.length)
   const toolWarnings=answer.tools?.filter(step=>step.outcome==='failed'||step.takenBack||step.withheld)??[]
   return <article className="message-assistant chat-answer">
-    <div className="chat-answer-header"><AssistantAvatar icon={identity?.assistantIcon} size={12}/>{identity?.assistantName&&<><strong dir="auto">{identity.assistantName}</strong><span aria-hidden="true">·</span></>}<span dir="auto">{modelName(answer.modelUsed)}</span>{answer.routing?.why?.some(({key})=>key==='It could use its own tools without any question: Bypass permissions.')&&<StatusPill tone="warning">{t('Bypass permissions')}</StatusPill>}</div>
+    <div className="chat-answer-header"><AssistantAvatar icon={identity?.assistantIcon} size={12}/>{identity?.assistantName&&<><strong dir="auto">{identity.assistantName}</strong><span aria-hidden="true">·</span></>}<span dir="auto">{nameOf(answer.modelUsed)}</span>{answer.routing?.why?.some(({key})=>key==='It could use its own tools without any question: Bypass permissions.')&&<StatusPill tone="warning">{t('Bypass permissions')}</StatusPill>}</div>
     <Markdown text={text} citations={citationActions}/>
     <NoteReceipts steps={answer.tools} visible={visible} onOpenRecord={onOpenRecord}/>
     {onConnect&&isNoAi(answer)&&<div className="actions"><button type="button" className="btn primary" onClick={onConnect}>{t('Connect an AI')}</button></div>}

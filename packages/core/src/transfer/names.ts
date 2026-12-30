@@ -9,26 +9,31 @@ function cut(text: string, bytes: number): string {
   return out;
 }
 
-/** A name for a file or folder that every system takes, and that a link can hold. */
-export function safeName(name: string): string {
-  const clean = name.normalize("NFC").replace(/[\\/:*?"<>|#^[\]\x00-\x1f\x7f]/g, "-").replace(/\s+/g, " ");
-  const short = cut(clean.replace(/^[. ]+/, ""), 120).replace(/[. ]+$/, "") || "Untitled";
+const clean = (name: string) => name.normalize("NFC").replace(/[\\/:*?"<>|#^[\]\x00-\x1f\x7f]/g, "-").replace(/\s+/g, " ").replace(/[. ]+$/, "");
+
+/** A name for a file or folder that every system takes, and that a link can hold. `behind` is how many bytes still come after it. */
+export function safeName(name: string, behind = 0): string {
+  const short = cut(clean(name).replace(/^[. ]+/, ""), 120 - behind).replace(/[. ]+$/, "") || "Untitled";
   // Windows keeps these for devices, whatever their ending.
   return /^(?:con|prn|aux|nul|com\d|lpt\d)(?:\.|$)/i.test(short) ? "_" + short : short;
 }
 
-/** The name with its ending, and with a number when it is taken. Names that differ only in case are the same on most Macs and on Windows. */
+/**
+ * The name with its ending, and with a number when it is taken. Names that differ only in case, or in how a letter such as "é" or "한"
+ * is written, are the same on most Macs, and the first also on Windows.
+ */
 export function freeName(stem: string, ending: string, taken: Set<string>): string {
+  const key = (name: string) => name.normalize("NFC").toLowerCase();
   let name = stem + ending;
-  for (let i = 2; taken.has(name.toLowerCase()); i++) name = `${stem} (${i})${ending}`;
-  taken.add(name.toLowerCase());
+  for (let i = 2; taken.has(key(name)); i++) name = `${stem} (${i})${ending}`;
+  taken.add(key(name));
   return name;
 }
 
-/** The same for a file that has its ending in its name. */
+/** The same for a file that has its ending in its name. A long name loses its end, and never the ending: without it, no program knows what the file is. */
 export function freeFile(name: string, taken: Set<string>): string {
-  const safe = safeName(name), ending = extname(safe);
-  return freeName(safe.slice(0, safe.length - ending.length), ending, taken);
+  const whole = clean(name), last = extname(whole), ending = Buffer.byteLength(last) <= 16 ? last : "";
+  return freeName(safeName(whole.slice(0, whole.length - ending.length), Buffer.byteLength(ending)), ending, taken);
 }
 
 const same = (path: string) => path.normalize("NFC").toLowerCase();
