@@ -448,11 +448,14 @@ workspace), checked in `forestGrants.ts`. The notice of an ask and the card in S
 | DELETE | `/api/app-plugins/:id` | — | write | — | — | Removes an app plugin |
 | POST | `/api/app-plugins/:id/commands/:command` | yes | write | — | — | Runs a plugin command |
 | POST | `/api/app-plugins/:id/panels/:panel` | yes | write | — | — | Calls a plugin panel |
-| GET | `/api/devices` | — | read | — | — | Paired devices, waiting requests, door state, code expiry |
+| GET | `/api/devices` | — | read | — | — | Paired devices with the rights of each and since when, waiting requests, `wishes` for more rights, door state, code expiry |
 | PATCH | `/api/devices` | — | write | — | — | Changes the device door (enabled, port, address) |
 | POST | `/api/devices/code` | — | write | ⚠ token | — | Creates a pairing code: returns `code` for the screen to show once |
-| POST | `/api/devices/waiting/:id` | — | write | — | — | Lets a waiting device in |
+| POST | `/api/devices/waiting/:id` | — | write | — | — | Lets a waiting device in, with the rights in `may`, or all that it asked for |
 | DELETE | `/api/devices/waiting/:id` | — | write | — | — | Refuses a waiting device |
+| POST | `/api/devices/wishes/:id` | — | write | — | — | Allows a paired device what this one question is about, or a part of it (`may`) |
+| DELETE | `/api/devices/wishes/:id` | — | write | — | — | Refuses that |
+| PATCH | `/api/devices/:id` | — | write | — | — | One right of a paired device: `right` and `allowed`. Allows only what it has asked for once |
 | DELETE | `/api/devices/:id` | — | write | — | — | Ends a paired device |
 | GET | `/api/inbox` | — | read | no secrets | — | Inbox door state and agents (each with `token: "active" \| "revoked" \| "restored"`, never the token value; `lastSeenAt`, `lastClaimAt` and `lastDoneAt` with the token of now; `hello` is untrusted text of the agent) |
 | PATCH | `/api/inbox` | — | write | — | — | Changes the inbox door |

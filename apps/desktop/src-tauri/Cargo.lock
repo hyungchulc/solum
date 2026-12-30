@@ -2998,6 +2998,7 @@ dependencies = [
  "cc",
  "futures-util",
  "global-hotkey",
+ "gtk",
  "hmac",
  "http-body-util",
  "hyper",

@@ -176,8 +176,8 @@ describe("runJobNow", () => {
     const run = await engine.runJobNow("nightly_maintenance", hub);
     expect(run).toMatchObject({
       status: "ok", jobId: "nightly_maintenance", jobType: "nightly_maintenance", owner: "solum_daemon",
-      // Includes the one-line note seeded by the hub.
-      metrics: { notesRead: 3, duplicatesRemoved: 1, facts: 4, proposalsCreated: 1 },
+      // The page that the hub begins with is read, and has nothing of the user.
+      metrics: { notesRead: 3, duplicatesRemoved: 1, facts: 3, proposalsCreated: 1 },
     });
 
     const proposals = await hub.listProposals();
@@ -190,8 +190,8 @@ describe("runJobNow", () => {
     expect(proposal.evidenceRefs).toEqual(
       expect.arrayContaining(["05-daily/2001-01-01.md", "05-daily/2001-01-02.md"]));
     expect(proposal.content.match(/ship\s+the parser/gi)).toHaveLength(1);
-    expect(proposal.content).toContain("- Water the plants");
-    expect(proposal.content).toContain("- Call the plumber");
+    expect(proposal.content).toContain("- Water the plants ([[05-daily/2001-01-01]])");
+    expect(proposal.content).toContain("- Call the plumber ([[05-daily/2001-01-02]])");
     await expect(hub.read(proposal.path)).rejects.toThrow("ENOENT");
 
     const again = await engine.runJobNow("nightly_maintenance", hub);
@@ -199,8 +199,82 @@ describe("runJobNow", () => {
     expect(await hub.listProposals()).toHaveLength(1);
   });
 
+  describe("highlights of the nights", () => {
+    const night = async (day: number) => {
+      vi.useFakeTimers({ now: Date.UTC(2027, 0, day, 2), toFake: ["Date"] });
+      try { return await engine.runJobNow("nightly_maintenance", hub); } finally { vi.useRealTimers(); }
+    };
+    const pending = async () => (await hub.listProposals()).filter(({ status }) => status === "pending");
+    const texts = (content: string) => content.split("\n").filter((line) => line.startsWith("- "));
+    const write = (path: string, content: string) => writeFileSync(join(hub.active.rootDir, path), content);
+    const approve = async () => { for (const { id } of await pending()) await hub.commitWrite(id, "desktop_ui", "user_direct"); };
+
+    it("are none in a fresh workspace", async () => {
+      for (const day of [1, 2, 3]) expect((await night(day)).metrics).toMatchObject({ proposalsCreated: 0 });
+      expect(await hub.listProposals()).toEqual([]);
+    });
+
+    it("are proposed once, and not again after the user has decided", async () => {
+      await addPages("daily", { "05-daily/2027-01-01.md": "# Friday\n\n- One\n- Two\n- Three" });
+      const [first] = [await night(1), await night(2)];
+      const [proposal, ...others] = await pending();
+      expect([proposal!.id, others, texts(proposal!.content)]).toEqual([first!.metrics.proposalId, [], ["One", "Two", "Three"].map((line) => `- ${line} ([[05-daily/2027-01-01]])`)]);
+      await hub.rejectWrite(proposal!.id, "user_direct");
+      for (const day of [3, 4]) {
+        const run = await night(day);
+        expect([run.metrics.proposalsCreated, run.summary.split("\n").at(-1)]).toEqual([0, "Nothing new to keep."]);
+      }
+      expect(await pending()).toEqual([]);
+      write("05-daily/2027-01-05.md", "- One\n- Four");
+      await night(5);
+      expect((await pending()).map(({ content }) => texts(content))).toEqual([["- Four ([[05-daily/2027-01-05]])"]]);
+      await approve();
+      await night(5); await night(6);
+      expect(await pending()).toEqual([]);
+    });
+
+    it("wait on one page, to which new lines are added", async () => {
+      await addPages("daily", { "05-daily/2027-01-01.md": "- One" });
+      await night(1);
+      const [first] = await pending();
+      write("05-daily/2027-01-02.md", "- Two\n- one");
+      expect(await night(2)).toMatchObject({ metrics: { proposalsCreated: 1, facts: 1 } });
+      const [both, ...others] = await pending();
+      expect([others, both!.path, texts(both!.content), both!.evidenceRefs]).toEqual([[], "03-mtm/nightly/2027-01-02.md", ["- One ([[05-daily/2027-01-01]])", "- Two ([[05-daily/2027-01-02]])"], ["05-daily/2027-01-01.md", "05-daily/2027-01-02.md"]]);
+      // A yes to what was shown before is none to the new page.
+      await expect(hub.commitWrite(first!.id, "desktop_ui", "user_direct")).rejects.toThrow("No pending proposal");
+      // More of the same day does not take the place of what was approved on it.
+      await approve();
+      write("05-daily/2027-01-02.md", "- Two\n- Three");
+      await night(2);
+      expect((await pending()).map(({ content }) => texts(content).length)).toEqual([3]);
+      expect(await night(3)).toMatchObject({ metrics: { proposalsCreated: 0 } });
+    });
+
+    it("leave out what a page has already, and what was only on the screen", async () => {
+      await addPages("ltm", { "02-ltm/garden.md": "# Garden\n\n-  water   the PLANTS\n" });
+      await addPages("daily", {
+        "05-daily/2026-12-20.md": "- Water the plants\n- Call the plumber",
+        ...Object.fromEntries(Array.from({ length: 50 }, (_, index) => [`05-daily/reprise/2026-12-31T10-${10 + index}.md`, `# Window\n\nReprise capture (ocr)\n\nMenu ${index}\n`])),
+      });
+      await night(1);
+      expect((await pending()).map(({ content }) => texts(content))).toEqual([["- Call the plumber ([[05-daily/2026-12-20]])"]]);
+    });
+
+    it("are worked out anew when the user decides at that very moment", async () => {
+      await addPages("daily", { "05-daily/2027-01-01.md": "- One" });
+      await night(1);
+      write("05-daily/2027-01-02.md", "- Two");
+      const list = hub.listProposals.bind(hub), spy = vi.spyOn(hub, "listProposals").mockImplementationOnce(async () => { const now = await list(); await approve(); return now; });
+      expect(await night(2)).toMatchObject({ status: "ok", metrics: { facts: 1 } });
+      spy.mockRestore();
+      expect((await pending()).map(({ content }) => texts(content))).toEqual([["- Two ([[05-daily/2027-01-02]])"]]);
+    });
+  });
+
   it("names the page of highlights by the day of the schedule, and not by the one in London", async () => {
     updateSettings(db, { scheduler: { timeZone: "Asia/Seoul" } });
+    await addPages("daily", { "05-daily/2026-12-29.md": "- Ship the parser" });
     // Half past two at night on the 30th in Seoul.
     vi.useFakeTimers({ now: Date.UTC(2026, 11, 29, 17, 30), toFake: ["Date"] });
     try {

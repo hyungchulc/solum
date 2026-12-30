@@ -64,6 +64,8 @@ async function pair(more: object = {}): Promise<{ id: string; token: string }> {
   return data;
 }
 const note = (token: string, text: string, key: string = crypto.randomUUID()) => device("POST", "/v1/note", { token, body: { text, key } });
+const check = (token: string, id: string, done = true, key: string = crypto.randomUUID()) => device("POST", "/v1/done", { token, body: { id, done, key } });
+const wish = (token: string, may: unknown) => device("POST", "/v1/rights", { token, body: { may } });
 const notes = () => ctx.db.listRecords({ type: "note" }).filter(({ properties }) => properties.device);
 
 describe("the user's own devices", () => {
@@ -79,7 +81,7 @@ describe("the user's own devices", () => {
     expect(shown).toMatchObject({ waiting: [{ id, name: "John's phone", check, may: ["note", "today"] }], devices: [] });
     expect(shown.codeUntil).toBeUndefined();
     expect((await ok("POST", `devices/waiting/${id}`))).toMatchObject({ waiting: [], devices: [{ id, name: "John's phone", may: ["note", "today"] }] });
-    expect((await device("GET", "/v1/device", { token })).data).toEqual({ state: "allowed", name: "John's phone", may: ["note", "today"] });
+    expect((await device("GET", "/v1/device", { token })).data).toEqual({ state: "allowed", name: "John's phone", may: ["note", "today"], knows: ["note", "today", "done"] });
     expect((await app("POST", `devices/waiting/${id}`)).status).toBe(409);
 
     expect((await note(token, "우유 사기 #home\n두 개")).status).toBe(200);
@@ -97,7 +99,7 @@ describe("the user's own devices", () => {
 
   it("listens to nobody until the user turns it on, and is another port than the app and the inbox", async () => {
     await expect(device("GET", "/v1/device")).rejects.toThrow("ECONNREFUSED");
-    expect(await ok("GET", "devices")).toEqual({ door: { enabled: false, port: 47824, address: "", open: false, refused: 0 }, waiting: [], devices: [] });
+    expect(await ok("GET", "devices")).toEqual({ door: { enabled: false, port: 47824, address: "", open: false, refused: 0 }, waiting: [], wishes: [], devices: [] });
     expect((await app("POST", "devices/code")).data.error).toBe("First let devices in.");
     expect((await app("PATCH", "devices", { enabled: true, port: ctx.port })).status).toBe(400);
     for (const address of ["http://a.ts.net", "https://me:x@a.ts.net", "https://a.ts.net/x", "https://127.0.0.1:9443", "https://localhost"]) expect((await app("PATCH", "devices", { address })).status, address).toBe(400);
@@ -254,14 +256,19 @@ describe("the user's own devices", () => {
     const revoke = async (id: string) => ok("POST", "permissions/revoke", { items: (await list()).filter((item) => item.id === id).map(({ id, revision }) => ({ id, revision })) });
     expect(await list()).toEqual([]);
     await open(); const { id, token } = await pair({ may: ["note"] }); await note(token, "a private note");
-    expect(await list()).toMatchObject([{ kind: "devices", level: "on", place: ADDRESS, lastUsed: expect.any(String) }, { id: `device:${id}`, kind: "device", name: "Phone", level: "on", may: ["note"], lastUsed: expect.any(String) }]);
+    expect(await list()).toMatchObject([{ kind: "devices", level: "on", place: ADDRESS, lastUsed: expect.any(String) }, { id: `device:${id}`, kind: "device", name: "Phone", level: "on", may: ["note"], maySince: { note: expect.any(String) }, lastUsed: expect.any(String) }]);
+    // What was given or taken after it was shown is not taken back unseen.
+    const shown = (await list()).find((item) => item.id === `device:${id}`)!;
+    await wish(token, ["done"]); await ok("POST", `devices/wishes/${(await ok("GET", "devices")).wishes[0].id}`);
+    expect(await ok("POST", "permissions/revoke", { items: [{ id: shown.id, revision: shown.revision }] })).toMatchObject({ failed: [{ id: shown.id }] });
+    expect((await list())[1]).toMatchObject({ may: ["note", "done"] });
     expect(await revoke("devices")).toMatchObject({ failed: [] });
     expect((await list()).map(({ kind, level }) => [kind, level])).toEqual([["device", "off"]]);
     await open(); expect(await revoke(`device:${id}`)).toMatchObject({ failed: [] });
     expect((await device("GET", "/v1/device", { token })).status).toBe(401);
     const { entries } = await ok("GET", "permissions/log") as { entries: PermissionLogEntry[] };
     expect(entries.reverse().map(({ event, name, level, by }) => [event, name, level, by].filter(Boolean).join(" "))).toEqual(
-      ["granted on user", "granted Phone on user", "used Phone device", "revoked Phone off user", "revoked off user", "granted on user", "granted Phone on user", "revoked Phone off user"]);
+      ["granted on user", "granted Phone on user", "used Phone device", "granted Phone user", "revoked Phone off user", "revoked off user", "granted on user", "granted Phone on user", "revoked Phone off user"]);
     expect(JSON.stringify(entries)).not.toContain("private");
   });
 
@@ -279,12 +286,183 @@ describe("the user's own devices", () => {
     expect(await tools.text()).not.toMatch(/device|pair/i);
   });
 
+  it("has exactly the rights that the switches left on at the pairing, and can ask for the others later", async () => {
+    await open();
+    const { data: { id, token } } = await ask(await newCode(), { may: ["note", "today", "done"] });
+    // Never more than was shown, and never nothing.
+    for (const may of [[], ["settings"], "note"]) expect((await app("POST", `devices/waiting/${id}`, { may })).status).toBe(400);
+    const other = (await ask(await newCode(), { may: ["today"] })).data;
+    expect((await app("POST", `devices/waiting/${other.id}`, { may: ["note"] })).status).toBe(400);
+    expect((await ok("GET", "devices")).devices).toEqual([]);
+    const { devices: [phone] } = await ok("POST", `devices/waiting/${id}`, { may: ["today", "note"] });
+    expect(phone).toMatchObject({ may: ["note", "today"], mayNot: ["done"], since: { note: phone.pairedAt, today: phone.pairedAt } });
+    expect((await check(token, "x")).status).toBe(403);
+    expect((await wish(token, ["done"])).data).toMatchObject({ may: ["note", "today"], asks: ["done"] });
+    const { wishes: [asked] } = await ok("GET", "devices");
+    await ok("POST", `devices/wishes/${asked.id}`);
+    expect((await device("GET", "/v1/device", { token })).data).toEqual({ state: "allowed", name: "Phone", may: ["note", "today", "done"], knows: ["note", "today", "done"] });
+  });
+
+  it("gets one more right with a yes in the app only, keeps its token and id, and gets nothing by a no or by waiting", async () => {
+    await open();
+    const { id, token } = await pair({ may: ["note"] }), first = await note(token, "Call Sam", "k1");
+    vi.useFakeTimers({ toFake: ["Date"], now: Date.now() });
+    const pass = (ms: number) => vi.setSystemTime(Date.now() + ms), wishes = async () => (await ok("GET", "devices")).wishes;
+    expect((await check(token, "x")).status).toBe(403);
+    const asked = await wish(token, ["note", "done"]), [one] = await wishes();
+    expect([asked.status, asked.data.asks, one]).toMatchObject([200, ["done"], { device: id, name: "Phone", may: ["note"], more: ["done"], until: asked.data.until }]);
+    // The device cannot say yes itself, and neither can a stranger or the id of the device.
+    for (const [method, route] of [["POST", `/api/devices/wishes/${one.id}`], ["POST", `/v1/rights/${one.id}`], ["PATCH", `/api/devices/${id}`]] as const) expect((await device(method, route, { token, body: { may: ["done"], right: "done", allowed: true } })).status).toBe(404);
+    expect((await app("POST", `devices/wishes/${id}`)).status).toBe(409);
+    expect((await app("POST", `devices/wishes/${one.id}`, { may: ["today"] })).status).toBe(400);
+    // A no.
+    await ok("DELETE", `devices/wishes/${one.id}`);
+    expect([(await app("POST", `devices/wishes/${one.id}`)).status, (await check(token, "x")).status]).toEqual([409, 403]);
+    const again = await wish(token, ["done"]);
+    expect([again.status, Number(again.headers["retry-after"]), await wishes()]).toEqual([429, DEVICE_LIMITS.restMs / 1000, []]);
+    // Another right is another question.
+    expect((await wish(token, ["done", "today"])).data.asks).toEqual(["today"]);
+    // Five minutes.
+    pass(DEVICE_LIMITS.waitMs - 1_000); const [late] = await wishes(); expect(late.more).toEqual(["today"]);
+    pass(1_000); expect(await wishes()).toEqual([]);
+    expect([(await app("POST", `devices/wishes/${late.id}`)).status, (await device("GET", "/v1/today", { token })).status, (await wish(token, ["today"])).status]).toEqual([409, 403, 429]);
+    expect((await device("GET", "/v1/device", { token })).data).toEqual({ state: "allowed", name: "Phone", may: ["note"], knows: ["note", "today", "done"] });
+    pass(DEVICE_LIMITS.restMs);
+    await wish(token, ["done"]); const [yes] = await wishes();
+    expect(await ok("POST", `devices/wishes/${yes.id}`)).toMatchObject({ wishes: [], devices: [{ id, may: ["note", "done"], mayNot: ["today"], since: { done: new Date().toISOString() } }] });
+    expect((await check(token, "x")).status).toBe(200);
+    // The queue of the phone still has the note from before.
+    expect((await note(token, "Call Sam", "k1")).data).toEqual(first.data); expect(notes()).toHaveLength(1);
+  });
+
+  it("shows one question for a hundred requests, and none for a stranger, one that waits, or after an end", async () => {
+    await open();
+    const { id, token } = await pair({ may: ["note"] }), waits = (await ask(await newCode())).data, before = (await ok("GET", "permissions/log")).entries.length;
+    const answers = []; for (let i = 0; i < 100; i++) answers.push(await wish(token, i % 2 ? ["done"] : ["today", "done"]));
+    expect(new Set(answers.map(({ status, data }) => JSON.stringify([status, data.asks, data.until]))).size).toBe(1);
+    const { wishes } = await ok("GET", "devices");
+    expect(wishes).toHaveLength(1); expect(wishes[0].more).toEqual(["today", "done"]);
+    expect((await ok("GET", "permissions/log")).entries).toHaveLength(before);
+    expect([(await wish(waits.token, ["done"])).status, (await wish("solum_device_" + "x".repeat(43), ["done"])).status]).toEqual([403, 401]);
+    for (const may of [[], ["settings"], ["done", "*"], "done"]) expect((await wish(token, may)).status).toBe(400);
+    expect((await wish(token, ["calendar"])).data.knows).toEqual(["note", "today", "done"]);
+    expect((await ask(await newCode(), { may: ["note", "calendar"] })).data.knows).toEqual(["note", "today", "done"]);
+    await ok("DELETE", `devices/${id}`);
+    expect((await ok("GET", "devices")).wishes).toEqual([]);
+    expect((await app("POST", `devices/wishes/${wishes[0].id}`)).status).toBe(409);
+    // Closing the door ends a question too, and a restart as well, because it is nowhere but in memory.
+    const next = await pair({ may: ["note"] }); await wish(next.token, ["done"]);
+    await ok("PATCH", "devices", { enabled: false }); await open(); expect((await ok("GET", "devices")).wishes).toEqual([]);
+    await wish(next.token, ["done"]); await stop(); await start(); expect((await ok("GET", "devices")).wishes).toEqual([]);
+  });
+
+  it("loses one right at once, also for a request on its way, and keeps the others", async () => {
+    await open();
+    const { id, token } = await pair({ may: ["note", "today"] }), other = await pair({ name: "Tablet" });
+    const slow = (given: string) => {
+      const body = JSON.stringify({ text: "On its way", key: "slow" }), heard = { text: "" };
+      const socket = net.connect(port, "127.0.0.1").on("data", (chunk) => { heard.text += chunk; }).on("error", () => {});
+      socket.write(`POST /v1/note HTTP/1.1\r\nHost: ${NAME}\r\nAuthorization: Bearer ${given}\r\nContent-Length: ${body.length}\r\n\r\n${body.slice(0, 10)}`);
+      return { heard, finish: () => socket.write(body.slice(10)) };
+    };
+    const mine = slow(token), theirs = slow(other.token);
+    await vi.waitFor(() => expect((ctx.deviceServer as any).connections.size).toBe(2));
+    expect((await ok("PATCH", `devices/${id}`, { right: "note", allowed: false })).devices[0]).toMatchObject({ may: ["today"], mayNot: ["note"] });
+    mine.finish(); theirs.finish();
+    await vi.waitFor(() => expect([mine.heard.text.slice(9, 12), theirs.heard.text.slice(9, 12)]).toEqual(["403", "200"]));
+    expect(notes()).toHaveLength(1);
+    expect((await device("GET", "/v1/today", { token })).status).toBe(200);
+    // It cannot make the question come up at once again. The user can switch it on again, and nothing that it never asked for.
+    expect((await wish(token, ["note"])).status).toBe(429);
+    expect((await app("PATCH", `devices/${id}`, { right: "done", allowed: true })).status).toBe(400);
+    for (const body of [{ right: "note" }, { right: "settings", allowed: true }, { allowed: true }]) expect((await app("PATCH", `devices/${id}`, body)).status).toBe(400);
+    await ok("PATCH", `devices/${id}`, { right: "note", allowed: true });
+    expect((await note(token, "Again")).status).toBe(200);
+    // Without any right it is still the same device.
+    for (const right of ["note", "today"]) await ok("PATCH", `devices/${id}`, { right, allowed: false });
+    expect((await device("GET", "/v1/device", { token })).data).toMatchObject({ state: "allowed", may: [] });
+    const { entries } = await ok("GET", "permissions/log") as { entries: PermissionLogEntry[] };
+    expect(entries.filter(({ capability }) => capability).reverse().map(({ event, name, target, by }) => [event, name, target, by])).toEqual(
+      [["revoked", "Phone", "note", "user"], ["granted", "Phone", "note", "user"], ["revoked", "Phone", "note", "user"], ["revoked", "Phone", "today", "user"]]);
+  });
+
+  it("answers the question that was shown and no other, also when a switch has answered a part of it", async () => {
+    await open();
+    const { id, token } = await pair({ may: ["note"] });
+    await wish(token, ["today", "done"]); const [shown] = (await ok("GET", "devices")).wishes;
+    const { wishes: [left] } = await ok("PATCH", `devices/${id}`, { right: "today", allowed: true });
+    expect([left.id === shown.id, left.more]).toEqual([false, ["done"]]);
+    expect((await app("POST", `devices/wishes/${shown.id}`)).status).toBe(409);
+    expect((await device("GET", "/v1/device", { token })).data.may).toEqual(["note", "today"]);
+  });
+
+  it("checks a task of today off once and takes it back, as a click does, with its name and Undo in the history", async () => {
+    await open();
+    const { token } = await pair({ may: ["today", "done"] });
+    const task = ctx.db.createRecord({ type: "task", title: "Pay rent", dueAt: "2020-01-02", status: "in_progress", provenance: "user_direct" }), history = async () => (await ok("GET", `records/${task.id}/history`)).changes;
+    expect((await device("GET", "/v1/today", { token })).data.items.map(({ id }: any) => id)).toContain(task.id);
+    const answers = await Promise.all([check(token, task.id, true, "k1"), check(token, task.id, true, "k1")]);
+    for (const { status, data } of answers) expect([status, data]).toEqual([200, { id: task.id, state: "done" }]);
+    expect(ctx.db.getRecord(task.id)).toMatchObject({ title: "Pay rent", status: "done", dueAt: "2020-01-02", provenance: "user_direct" });
+    expect(await history()).toMatchObject([{ action: "edit", actor: "device", before: { status: "in_progress" }, receipt: { from: { by: "device", name: "Phone" }, state: "current" } }]);
+    // Undo in the app. What the phone sends once more does not win over it.
+    const [{ receipt }] = await history(), undone = await fetch(`http://127.0.0.1:${ctx.port}/api/records/${task.id}/changes/${receipt.id}/undo`, { method: "POST", headers: { "Content-Type": "application/json", "X-Solum-Request": "1", "X-Solum-Workspace": ctx.workspaceKey }, body: "{}" });
+    expect(undone.status).toBe(200);
+    expect((await check(token, task.id, true, "k1")).data.state).toBe("open");
+    expect(ctx.db.getRecord(task.id)!.status).toBe("in_progress");
+    // Checked off anew, and taken back from the phone: it is what it was before.
+    expect((await check(token, task.id, true, "k2")).data.state).toBe("done");
+    expect((await check(token, task.id, false, "k3")).data.state).toBe("open");
+    expect(ctx.db.getRecord(task.id)!.status).toBe("in_progress");
+    expect((await check(token, task.id, true, "k2")).data.state).toBe("open");
+    expect((await history())).toHaveLength(4);
+    // One that was done in the meantime anyway. The user opens it again before the phone has heard the answer.
+    await ok("PATCH", `records/${task.id}`, { status: "done" });
+    expect((await check(token, task.id, true, "k4")).data.state).toBe("done");
+    await ok("PATCH", `records/${task.id}`, { status: "todo" });
+    expect((await check(token, task.id, true, "k4")).data.state).toBe("open");
+  });
+
+  it("says what is true of a task that it cannot check off, and changes nothing else", async () => {
+    await open();
+    const { token } = await pair({ may: ["done"] }), add = (type: "task" | "note" | "event", more: object = {}) => ctx.db.createRecord({ type, title: "Private title", dueAt: "2020-01-02", provenance: "user_direct", ...more }).id;
+    const deleted = add("task"), gone = add("note"), later = add("task", { dueAt: "2999-01-01" }), never = add("task", { dueAt: undefined }), put = add("task", { status: "archived" }), text = add("note"), event = add("event");
+    await ok("DELETE", `records/${deleted}`); await ok("DELETE", `records/${gone}`);
+    const answers = []; for (const id of [deleted, later, never, put, text, event, gone, "no-such-id"]) answers.push(await check(token, id));
+    expect(answers.map(({ status, data }) => [status, data.state])).toEqual([[200, "trash"], [200, "open"], [200, "open"], [200, "archived"], [200, "missing"], [200, "missing"], [200, "missing"], [200, "missing"]]);
+    expect(JSON.stringify(answers.map(({ data }) => data))).not.toContain("Private");
+    expect([later, never, put, text, event].map((id) => ctx.db.getRecord(id)!.status)).toEqual([ctx.db.getRecord(later)!.status, ctx.db.getRecord(never)!.status, "archived", ctx.db.getRecord(text)!.status, ctx.db.getRecord(event)!.status]);
+    for (const id of [later, never, put, text, event]) expect((await ok("GET", `records/${id}/history`)).changes).toEqual([]);
+    for (const body of [{ id: later, key: "k" }, { id: later, done: "yes", key: "k" }, { id: later, done: true }, { done: true, key: "k" }, { id: later, done: true, key: " " }, { id: "x".repeat(201), done: true, key: "k" }]) expect((await device("POST", "/v1/done", { token, body })).status, JSON.stringify(body).slice(0, 80)).toBe(400);
+    // More in the request changes nothing more.
+    const task = add("task"); await device("POST", "/v1/done", { token, body: { id: task, done: true, key: "k", title: "Changed", status: "archived" } });
+    expect(ctx.db.getRecord(task)).toMatchObject({ title: "Private title", status: "done" });
+  });
+
   it("has room for a few devices only, and says so before a code is made", async () => {
     const db = new OneDb({ workspaceDir: path.join(workspaceDir, "../full") }), devices = new Devices(db);
     devices.setDoor({ enabled: true, address: ADDRESS });
     const secret = () => new URL(devices.newCode().text).searchParams.get("secret")!;
     for (let i = 0; i < DEVICE_LIMITS.devices; i++) devices.allow(devices.ask(secret(), { name: `D${i}`, may: ["note"] })!.id);
     expect(secret).toThrow("These are 10 devices already");
+    db.close();
+  });
+
+  it("knows a device that an older Solum has paired, with all that it had since then", async () => {
+    const dir = path.join(workspaceDir, "../old"), db = new OneDb({ workspaceDir: dir }), at = Date.UTC(2026, 5, 1);
+    db.sqlite.exec("CREATE TABLE devices (id TEXT PRIMARY KEY, name TEXT NOT NULL, token_hash TEXT NOT NULL, may TEXT NOT NULL, paired_at INTEGER NOT NULL, last_seen_at INTEGER)");
+    db.sqlite.prepare("INSERT INTO devices VALUES ('d1', 'Phone', ?, '[\"note\",\"today\"]', ?, NULL)").run("0".repeat(64), at);
+    const devices = new Devices(db), since = new Date(at).toISOString();
+    expect(devices.list()).toEqual([{ id: "d1", name: "Phone", may: ["note", "today"], since: { note: since, today: since }, mayNot: [], pairedAt: since }]);
+    devices.wish("d1", ["done"]);
+    expect(devices.allowMore(devices.wishes()[0]!.id)).toMatchObject({ may: ["note", "today", "done"], since: { note: since } });
+    expect(devices.setRight("d1", "today", false)).toMatchObject({ may: ["note", "done"], mayNot: ["today"], since: { note: since } });
+    expect(new Devices(db).list()).toEqual(devices.list());
+    // Of the requests that it knows again, the newest stay.
+    const task = db.createRecord({ type: "task", title: "Daily", dueAt: "2020-01-01", provenance: "user_direct" }), phone = devices.get("d1")!, kept = () => db.sqlite.prepare("SELECT count(*) AS n FROM device_requests").get()!.n;
+    for (let i = 0; i < DEVICE_LIMITS.requests + 5; i++) devices.checkOff(phone, { id: "none", done: true, key: `k${i}` });
+    expect([kept(), devices.checkOff(phone, { id: task.id, done: true, key: "k" }).state, kept()]).toEqual([DEVICE_LIMITS.requests, "done", DEVICE_LIMITS.requests]);
+    devices.end("d1"); expect(kept()).toBe(0);
     db.close();
   });
 });

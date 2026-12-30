@@ -1,7 +1,7 @@
 import { getSettings, InboxRefusal } from "@solum/core";
 import type { SolumContext } from "./app.js";
 import {
-  auditForestRead, checkForestPropose, closedReason, openForestGate, readForestPage, searchForest, timelineForest,
+  auditForestRead, checkForestPropose, closedReason, openForestGate, readForestPage, searchForest, timelineForest, TIMELINE_KEEP,
   type ForestAgent, type ForestGate, type ForestOutcome, type ForestPageRead,
 } from "./forestAccess.js";
 import { forestGrantsOf } from "./forestGrants.js";
@@ -122,15 +122,15 @@ export function inboxForestToolsOf(ctx: ForestInboxContext): InboxForestTools {
       return found.page;
     },
     async timeline(agent, args) {
-      const since = optDate(args, "since"), until = optDate(args, "until"), subject = optString(args, "subject"), limit = optCount(args, "limit");
+      const since = optDate(args, "since"), until = optDate(args, "until"), subject = optString(args, "subject"), limit = optCount(args, "limit"), keep = optEnum(args, "keep", TIMELINE_KEEP);
       const gate = gateFor(ctx, agent, "memory_timeline");
       const found = await timelineForest(ctx, gate, {
-        ...(since !== undefined && { since }), ...(until !== undefined && { until }), ...(subject !== undefined && { subject }), ...(limit !== undefined && { limit }),
+        ...(since !== undefined && { since }), ...(until !== undefined && { until }), ...(subject !== undefined && { subject }), ...(limit !== undefined && { limit }), ...(keep !== undefined && { keep }),
       });
       if (!found.ok) deny(ctx, gate, "memory_timeline", found.reason, forestOutcome(gate, found.reason));
       recheck(ctx, gate, "memory_timeline");
       auditForestRead(ctx, "inbox", gate.agent.id, "memory_timeline", true, "granted", gate.scope);
-      return { entries: found.entries };
+      return { entries: found.entries, ...(found.note && { note: found.note }) };
     },
     async propose(agent, args) {
       const path = reqString(args, "path"), layer = reqEnum(args, "layer", MEMORY_LAYERS), content = reqString(args, "content");
