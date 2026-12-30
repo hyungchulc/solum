@@ -251,6 +251,8 @@ export const RESTORED: {
     // Somebody reads only what both the backup and the workspace of before let them read, see `restoreRights`.
     team_people: "narrower", team_identities: "narrower", team_members: "narrower", team_sources: "narrower", team_entries: "narrower",
     team_made_from: "narrower", team_groups: "narrower", team_access: "narrower", team_checks: "narrower",
+    // A role key, and the company retrieval policy that it opens: both only as the workspace of before had them, see `restoreRbac`.
+    team_rbac_people: "narrower", team_rbac_policies: "narrower",
     // They say who read what and when, and none of the text.
     team_log: "back", team_log_given: "back",
   },
