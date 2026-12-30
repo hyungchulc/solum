@@ -1,13 +1,16 @@
 import { createHash,randomUUID } from "node:crypto";
-import { AnswerFeedbackStore,Conversations,dropAllChatFiles,installHomeConversationSchema,isIncognito,type AttachmentMeta,type QueuedMessage,type ToolCall,type ToolStep,type OneDb,type HomeConversationState,type HomeDraft,type HomeActive,type Effort } from "@solum/core";
+import { AnswerFeedbackStore,ModelError,Conversations,dropAllChatFiles,installHomeConversationSchema,isIncognito,type AttachmentMeta,type QueuedMessage,type ToolCall,type ToolStep,type OneDb,type HomeConversationState,type HomeDraft,type HomeActive,type Effort,type Unfinished } from "@solum/core";
 import type { SolumContext } from "./app.js";
 import { HttpError } from "./refuse.js";
+import { TurnLive } from "./homeLive.js";
 
 type Row=Record<string,unknown>;
 const conflict=(reason:string)=>new HttpError(409,reason);
 const list=(raw:unknown):string[]=>JSON.parse(typeof raw==="string"?raw:"[]") as string[];
 const activeBusy=(row:Row)=>typeof row.active_id==="string"&&row.active_phase!=="interrupted";
-const clearActive="active_id=NULL,active_message=NULL,active_private=NULL,active_files=NULL,active_model=NULL,active_effort=NULL,active_phase=NULL,active_started=NULL,active_call=NULL,active_owner=NULL,active_workspace=NULL,active_clear_revision=NULL,active_turn_count=NULL";
+const clearActive="active_id=NULL,active_message=NULL,active_private=NULL,active_files=NULL,active_model=NULL,active_effort=NULL,active_phase=NULL,active_started=NULL,active_call=NULL,active_owner=NULL,active_workspace=NULL,active_clear_revision=NULL,active_turn_count=NULL,active_partial=NULL,active_end=NULL,active_restored=NULL";
+/** What a turn without an answer leaves: the text that was there, and what ended it. */
+interface Left {partial:string;end:Unfinished}
 function alive(pid:unknown) {
  if(typeof pid!=="number"||pid<=0)return false;
  try{process.kill(pid,0);return true}catch(error){return (error as NodeJS.ErrnoException).code!=="ESRCH";}
@@ -30,7 +33,7 @@ export class HomeConversationStore {
    if(activeBusy(row)&&(row.active_workspace!==workspaceKey||!alive(row.active_owner))) {
     const turns=this.turnCount(row.conversation_id as string|null);
     if(turns>Number(row.active_turn_count??0)) db.sqlite.exec("UPDATE home_conversation SET "+clearActive+" WHERE singleton=1");
-    else this.interrupt(row);
+    else this.interrupt(row,{partial:String(row.active_partial??""),end:row.active_phase==="cancelling"?"stopped":"interrupted"});
    }
   });
  }
@@ -47,10 +50,11 @@ export class HomeConversationStore {
   const rated=new Map(this.ratings.list({conversationId}).map(({turnId,id,rating,reason})=>[turnId,{id,rating,...(reason&&{reason})}]));
   return this.conversations.turns(conversationId).map(turn=>({...turn,...(rated.has(turn.id!)&&{rated:rated.get(turn.id!)!})}));
  }
- state(queue:(id:string)=>QueuedMessage[],waiting?:ToolCall,tools?:ToolStep[]):HomeConversationState{
+ state(queue:(id:string)=>QueuedMessage[],waiting?:ToolCall,tools?:ToolStep[],live?:TurnLive):HomeConversationState{
   const row=this.row(), id=row.conversation_id as string|null,conversation=id?this.conversations.get(id):null;
   const active=typeof row.active_id==="string"?{id:row.active_id,message:String(row.active_message),onDevice:row.active_private===1,
-   phase:row.active_phase as HomeActive["phase"],startedAt:String(row.active_started),...(typeof row.active_model==="string"&&{modelId:row.active_model}),...(typeof row.active_effort==="string"&&{effort:row.active_effort as Effort}),...(waiting&&waiting.id===row.active_call&&{waiting}),...(tools?.length&&{tools})}:undefined;
+   phase:row.active_phase as HomeActive["phase"],startedAt:String(row.active_started),...(typeof row.active_model==="string"&&{modelId:row.active_model}),...(typeof row.active_effort==="string"&&{effort:row.active_effort as Effort}),...(waiting&&waiting.id===row.active_call&&{waiting}),...(tools?.length&&{tools}),
+   ...(live?.turn===row.active_id?live.state():row.active_phase==="interrupted"&&typeof row.active_partial==="string"&&{partial:row.active_partial})}:undefined;
   return{workspaceKey:this.workspaceKey,legacyHistory:row.legacy_history===1,conversation,turns:conversation?this.turns(conversation.id):[],queue:conversation?queue(conversation.id):[],draft:this.draft(row),active};
  }
  saveDraft(value:string,onDevice:boolean,files:string[],expected:number,selection?:{modelId?:string;effort?:Effort}):HomeDraft{
@@ -78,10 +82,11 @@ export class HomeConversationStore {
      throw conflict("A message of the shared conversation still waits. Resolve it before sending another.");
    if(!conversationId)conversationId=this.conversations.touch(undefined,message,modelId,onDevice);
    if(!conversationId)throw conflict("The shared conversation is unavailable.");
+   this.settleLeft(row,conversationId,message);
    const id=randomUUID();
    this.db.sqlite.prepare(`UPDATE home_conversation SET conversation_id=?,draft='',draft_private=0,draft_files='[]',revision=revision+1,
     active_id=?,active_message=?,active_private=?,active_files=?,active_model=?,active_effort=?,active_phase='running',active_started=?,active_call=NULL,
-    active_owner=?,active_workspace=?,active_clear_revision=?,active_turn_count=? WHERE singleton=1`)
+    active_owner=?,active_workspace=?,active_clear_revision=?,active_turn_count=?,active_partial=NULL,active_end=NULL,active_restored=NULL WHERE singleton=1`)
     .run(conversationId,id,message,Number(onDevice),JSON.stringify(files),chosen??modelId??null,effort??null,new Date().toISOString(),process.pid,this.workspaceKey,expected+1,this.turnCount(conversationId));
    return{id,conversationId};
   });
@@ -104,15 +109,33 @@ export class HomeConversationStore {
  cancelling(id:string):void{
   if(!this.db.sqlite.prepare("UPDATE home_conversation SET active_phase='cancelling' WHERE singleton=1 AND active_id=? AND active_phase IN ('running','waiting')").run(id).changes)throw conflict("The shared turn is no longer active.");
  }
- private interrupt(row:Row):void {
+ /** For the case that Solum ends in the middle. Never while it is incognito, and never for a turn that is over. */
+ keepPartial(id:string,partial:string):void{
+  if(!isIncognito(this.db))this.db.sqlite.prepare("UPDATE home_conversation SET active_partial=? WHERE singleton=1 AND active_id=? AND active_phase IN ('running','waiting','cancelling')").run(partial||null,id);
+ }
+ /** A stopped turn stands below the conversation until something else is asked. Then it takes its place in it, marked as not complete.
+  * The same message again is a new try of it, and takes the place of what there was. */
+ private settleLeft(row:Row,conversationId:string,next:string):void {
+  if(typeof row.active_id!=="string"||row.active_phase!=="interrupted"||row.active_message===next)return;
+  const reply=String(row.active_partial??""),ids=list(row.active_files);
+  // Without a word of an answer, and with its words back in the draft, nothing is lost.
+  if(!reply&&row.active_restored===1)return;
+  const names=new Map(ids.length?this.db.listAttachments().map(({id,name})=>[id,name]):[]),model=typeof row.active_model==="string"?row.active_model:undefined;
+  this.conversations.addInTransaction(conversationId,{message:String(row.active_message),reply,modelUsed:model??"auto",modelId:model,onDevice:row.active_private===1,context:[],
+   files:ids.flatMap(id=>names.has(id)?[{id,name:names.get(id)!}]:[]),unfinished:row.active_end==="stopped"?"stopped":"interrupted"});
+ }
+ private interrupt(row:Row,{partial,end}:Left):void {
   // Restore only the draft this claim cleared. Never overwrite edits from another window.
-  if(row.revision===row.active_clear_revision&&row.draft===""){
+  const restores=row.revision===row.active_clear_revision&&row.draft==="";
+  // An answer that was thrown away takes with it what was written down of it.
+  if(row.active_partial&&!partial)this.db.markScrubNeeded();
+  if(restores){
    this.db.sqlite.prepare("UPDATE home_conversation SET draft=?,draft_private=?,draft_files=?,revision=revision+1 WHERE singleton=1")
     .run(String(row.active_message??""),Number(row.active_private??0),String(row.active_files??"[]"));
   }
-  this.db.sqlite.exec("UPDATE home_conversation SET active_phase='interrupted',active_call=NULL,active_owner=NULL WHERE singleton=1");
+  this.db.sqlite.prepare("UPDATE home_conversation SET active_phase='interrupted',active_call=NULL,active_owner=NULL,active_partial=?,active_end=?,active_restored=? WHERE singleton=1").run(partial||null,end,Number(restores));
  }
- finish(id:string,success:boolean):void{
+ finish(id:string,success:boolean,left:Left={partial:"",end:"interrupted"}):void{
   this.db.transaction(()=>{
    // While Solum is incognito, nothing of the shared conversation is written. What the session stopped is settled when it is left.
    if(isIncognito(this.db))return;
@@ -120,7 +143,7 @@ export class HomeConversationStore {
    // If persistence completed just before disconnect/crash, do not restore the already-answered message.
    if(success||this.turnCount(row.conversation_id as string|null)>Number(row.active_turn_count??0))
     this.db.sqlite.exec("UPDATE home_conversation SET "+clearActive+" WHERE singleton=1");
-   else this.interrupt(row);
+   else this.interrupt(row,left);
   });
  }
  /** Digest of chat-only scope and generation; no chat text or IDs returned publicly. */
@@ -150,13 +173,25 @@ export class HomeConversationStore {
  }
 }
 
+export interface HomeAttempt {id:string;controller:AbortController;live:TurnLive;waiting?:ToolCall;tools?:ToolStep[]}
 /** Active controller belongs to this daemon, independent of HTTP client/window lifetime. */
 export class HomeConversationController {
  readonly store:HomeConversationStore;
- attempt?:{id:string;controller:AbortController;waiting?:ToolCall;tools?:ToolStep[]};
+ attempt?:HomeAttempt;
  private preview?:{token:string;digest:string;until:number};
  constructor(private readonly ctx:SolumContext){this.store=new HomeConversationStore(ctx.db,ctx.workspaceKey);}
- state(){return this.store.state(id=>this.ctx.chatQueue.of(id),this.attempt?.waiting,this.attempt?.tools);}
+ state(){return this.store.state(id=>this.ctx.chatQueue.of(id),this.attempt?.waiting,this.attempt?.tools,this.attempt?.live);}
+ begin(id:string,controller=new AbortController()):HomeAttempt{
+  const {db}=this.ctx,live=new TurnLive(id,controller.signal,partial=>void db.writing(async()=>this.store.keepPartial(id,partial)).catch((error:Error)=>console.error(`An answer that is written could not be kept yet: ${error.message}`)));
+  return this.attempt={id,controller,live};
+ }
+ /** Only what the user has stopped, or what broke off, keeps its text. An answer that Solum does not take goes away with it. */
+ end(attempt:HomeAttempt,success:boolean,error?:unknown):void{
+  const stopped=attempt.controller.signal.aborted,broke=error instanceof ModelError&&(error.kind==="timeout"||!!error.uncertain);
+  this.store.finish(attempt.id,success,{partial:stopped||broke?attempt.live.partial:"",end:stopped?"stopped":"interrupted"});
+  attempt.live.end();
+  if(this.attempt===attempt)this.attempt=undefined;
+ }
  resetPreview(){
   if(this.ctx.toolRuns.size||this.ctx.live.current().some(x=>x.kind==="chat"))throw conflict("Stop active chat work before clearing history.");
   const {digest,...counts}=this.store.resetPreview(),token=randomUUID();

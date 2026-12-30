@@ -29,6 +29,13 @@ async function ask(place:Place,text:string,at?:ReturnType<typeof within>) {
 const log=()=>screen.getByRole('log')
 afterEach(()=>{cleanup();vi.restoreAllMocks();localStorage.clear();initializeI18n().setPreference('en')})
 
+it('says of an answer that was stopped, and has its place in the conversation, that it is not complete',async()=>{
+  mockHomeNext({turns:[homeTurnFixture('Tell me about herons',{reply:'Herons are **gr',unfinished:'stopped'})]});render(view('Home'))
+  expect(await screen.findByText('This answer is not complete.',undefined,soon)).toBeTruthy()
+  // Half a sign of the markdown is not left over.
+  expect(log().textContent).toContain('Herons are gr');expect(log().textContent).not.toContain('**')
+})
+
 describe.each(places)('%s during an answer',place=>{
   it('takes the next message at once, shows it as waiting, and both are answered in their order without another press',async()=>{
     const daemon=mockHomeNext();render(view(place))
