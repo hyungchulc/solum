@@ -10,6 +10,7 @@ import { EmptyState, SegmentedControl, StatusPill, type StatusTone } from './ui'
  *   GET  /api/forest-grants                    -> { grants, prompts }
  *   PUT  /api/forest-grants/:agentId            { scope, mode?, agentName?, expiresAt? } -> { grant, grants, prompts }
  *   POST /api/forest-grants/:agentId/revoke     -> { revoked, grants, prompts }
+ *   (PUT and POST need the header X-Solum-Request: 1)
  *
  * The component owns no network call and no `api.ts` method (that file is a hot file other lanes edit), so the screen
  * that places it passes a typed client (and stays unmounted until the grant owner-authority gate on the daemon side

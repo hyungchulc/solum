@@ -638,6 +638,11 @@ const startsPrograms = (handler: Handler): Handler => (call) => {
   requireAsked(call);
   return handler(call);
 };
+/** For a yes of the user that lets somebody else read, write or use an account, and for taking it back. */
+const decidesAccess = (handler: Handler): Handler => (call) => {
+  if (!call.asked) throw new HttpError(403, "This decides what somebody else may do, so the request needs the header X-Solum-Request: 1.");
+  return handler(call);
+};
 function requireAsked({ asked }: Pick<RouteCall, "asked">) {
   if (!asked) throw new HttpError(403, "This starts programs on this computer, so the request needs the header X-Solum-Request: 1.");
 }
@@ -3307,26 +3312,26 @@ const ROUTES: Route[] = [
   route("DELETE", "/api/recovery/crashes", clearRecoveryLog),
   // Per-agent Memory Forest read permission (#524): the user's yes, switch, revoke and the answer to a request.
   route("GET", "/api/forest-grants", ({ ctx }) => forestGrantStatus(ctx)),
-  route("PUT", "/api/forest-grants/:agentId", grantForestRead),
-  route("POST", "/api/forest-grants/revoke-all", revokeAllForestReads),
-  route("POST", "/api/forest-grants/:agentId/disable", disableForestRead),
-  route("POST", "/api/forest-grants/:agentId/enable", enableForestRead),
-  route("POST", "/api/forest-grants/:agentId/revoke", revokeForestRead),
-  route("POST", "/api/forest-grants/:agentId/decline", declineForestRead),
-  route("POST", "/api/forest-grants/:agentId/reopen", reopenForestRead),
+  route("PUT", "/api/forest-grants/:agentId", decidesAccess(grantForestRead)),
+  route("POST", "/api/forest-grants/revoke-all", decidesAccess(revokeAllForestReads)),
+  route("POST", "/api/forest-grants/:agentId/disable", decidesAccess(disableForestRead)),
+  route("POST", "/api/forest-grants/:agentId/enable", decidesAccess(enableForestRead)),
+  route("POST", "/api/forest-grants/:agentId/revoke", decidesAccess(revokeForestRead)),
+  route("POST", "/api/forest-grants/:agentId/decline", decidesAccess(declineForestRead)),
+  route("POST", "/api/forest-grants/:agentId/reopen", decidesAccess(reopenForestRead)),
   // Memory Forest proposal queue (#524): what propose-mode agents proposed, the user's approval or rejection.
   route("GET", "/api/forest-proposals", listForestProposals),
   route("GET", "/api/forest-proposals/summary", summaryForestProposals),
   route("POST", "/api/forest-proposals/prune", pruneForestProposals),
-  route("POST", "/api/forest-proposals/:id/approve", approveForestProposal),
-  route("POST", "/api/forest-proposals/:id/reject", rejectForestProposal),
+  route("POST", "/api/forest-proposals/:id/approve", decidesAccess(approveForestProposal)),
+  route("POST", "/api/forest-proposals/:id/reject", decidesAccess(rejectForestProposal)),
   // Connection broker grants (#521): the user's explicit yes for an agent to use a connected service, switch and revoke.
   route("GET", "/api/connection-grants", connectionGrantsStatus),
-  route("POST", "/api/connection-grants", grantConnection),
-  route("POST", "/api/connection-grants/revoke-all", revokeAllConnectionGrants),
-  route("POST", "/api/connection-grants/:id/disable", disableConnectionGrant),
-  route("POST", "/api/connection-grants/:id/enable", enableConnectionGrant),
-  route("POST", "/api/connection-grants/:id/revoke", revokeConnectionGrant),
+  route("POST", "/api/connection-grants", decidesAccess(grantConnection)),
+  route("POST", "/api/connection-grants/revoke-all", decidesAccess(revokeAllConnectionGrants)),
+  route("POST", "/api/connection-grants/:id/disable", decidesAccess(disableConnectionGrant)),
+  route("POST", "/api/connection-grants/:id/enable", decidesAccess(enableConnectionGrant)),
+  route("POST", "/api/connection-grants/:id/revoke", decidesAccess(revokeConnectionGrant)),
   // CLI permission presets (#525, Slice 4–7): Manual/Auto, the warning dialog's Bypass consent, revoke, the audit log and the probe history.
   route("GET", "/api/cli-permissions", ({ ctx }) => cliPermissionStatus(ctx)),
   route("GET", "/api/cli-permissions/audit", cliBypassAudit),
@@ -3394,6 +3399,13 @@ export function isTrustedLocalHttpRequest(req: http.IncomingMessage): boolean {
   return isLocalHost(req.headers.host) && !foreign;
 }
 
+/**
+ * A POST that a browser sends for another website without asking solumd first: a form, or a `fetch` with plain text. Old ones name
+ * neither `Origin` nor site with it. Each header that is looked for here, and JSON, makes a browser of any age ask before.
+ */
+const maySendUnasked = ({ method, headers }: http.IncomingMessage) => method === "POST" && headers["x-solum-request"] === undefined && headers["x-solum-workspace"] === undefined
+  && !/^application\/json *(;|$)/i.test(headers["content-type"] ?? "");
+
 async function readBody(req: http.IncomingMessage,limit=MAX_BODY_BYTES): Promise<string> {
   const chunks: Buffer[] = [];
   let size = 0;
@@ -3451,7 +3463,7 @@ async function send(res: http.ServerResponse, status: number, body?: unknown) {
     res.writeHead(status).end();
     return;
   }
-  res.writeHead(status, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
+  res.writeHead(status, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" });
   res.end(JSON.stringify(body));
 }
 
@@ -3497,6 +3509,8 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, ctx: 
     send(res, 204);
     return;
   }
+
+  if (!managedAuthenticated && maySendUnasked(req)) throw new HttpError(415, "Send the request with Content-Type: application/json.");
 
   const target = `http://127.0.0.1${req.url}`;
   if (!URL.canParse(target)) throw new HttpError(400, "Invalid request URL.");

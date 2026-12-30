@@ -67,7 +67,7 @@ async function rpc(agent: string, method: string, params: Record<string, unknown
 }
 
 const grant = (agent: string, scope: object, mode?: "read-only" | "propose") =>
-  ok("PUT", `/api/forest-grants/${encodeURIComponent(agent)}`, { scope, ...(mode !== undefined && { mode }), agentName: agent });
+  ok("PUT", `/api/forest-grants/${encodeURIComponent(agent)}`, { scope, ...(mode !== undefined && { mode }), agentName: agent }, ASKED);
 const propose = (agent: string, args: Record<string, unknown> = {}) =>
   rpc(agent, "tools/call", { name: "memory_propose_write", arguments: { path: NEW_PAGE, layer: "ltm", content: `# New page\n\n${SECRET}\n`, agent, authorModel: "a model", session: "s-1", ...args } });
 const proposed = async (agent: string, args: Record<string, unknown> = {}) => {
@@ -86,8 +86,8 @@ const digestOf = async (id: string) => {
   return row ? forestProposalReviewDigest({ id: row.id, path: row.path, layer: row.layer, mode: row.mode, baseRevision: row.baseRevision, content: row.content }) : "0".repeat(64);
 };
 /** The app's approve, carrying the reviewed digest of the waiting row — a missing digest is 400, an unknown id 404. */
-const approveProposal = async (id: string) => call("POST", `/api/forest-proposals/${id}/approve`, { reviewedDigest: await digestOf(id) });
-const approveOk = async (id: string) => ok("POST", `/api/forest-proposals/${id}/approve`, { reviewedDigest: await digestOf(id) });
+const approveProposal = async (id: string) => call("POST", `/api/forest-proposals/${id}/approve`, { reviewedDigest: await digestOf(id) }, ASKED);
+const approveOk = async (id: string) => ok("POST", `/api/forest-proposals/${id}/approve`, { reviewedDigest: await digestOf(id) }, ASKED);
 const noSecret = (value: unknown, ...paths: string[]) => {
   const text = JSON.stringify(value);
   expect(text).not.toContain(SECRET);
@@ -124,7 +124,7 @@ describe("the Memory Forest proposal queue over the daemon API (#524)", () => {
 
     // A decided proposal cannot be decided again.
     expect((await approveProposal(proposal.id)).status).toBe(409);
-    expect((await call("POST", `/api/forest-proposals/${proposal.id}/reject`)).status).toBe(409);
+    expect((await call("POST", `/api/forest-proposals/${proposal.id}/reject`, undefined, ASKED)).status).toBe(409);
     expect((await ctx.memoryHub.read(NEW_PAGE)).content).toBe(proposal.content);
 
     // The approval is the user's own gate decision, by the proposal id only: no page path, no text.
@@ -139,7 +139,7 @@ describe("the Memory Forest proposal queue over the daemon API (#524)", () => {
     await grant("pickle", { kind: "all" }, "propose");
     const proposal = await proposed("pickle", { path: TAG_PAGE, content: `- a line about ${SECRET}\n` });
 
-    const rejected = await ok("POST", `/api/forest-proposals/${proposal.id}/reject`);
+    const rejected = await ok("POST", `/api/forest-proposals/${proposal.id}/reject`, undefined, ASKED);
     expect(rejected.proposal).toMatchObject({ id: proposal.id, status: "rejected", decidedBy: "desktop_ui" });
     expect(rejected.proposal.content).toBeUndefined();
     expect((await ctx.memoryHub.read(TAG_PAGE)).content).toBe(TAGGED);
@@ -150,7 +150,7 @@ describe("the Memory Forest proposal queue over the daemon API (#524)", () => {
     // Neither the generic memory routes nor the queue approve a rejected proposal.
     expect((await call("POST", "/api/memory/commit", { proposalId: proposal.id })).status).toBe(409);
     expect((await approveProposal(proposal.id)).status).toBe(409);
-    expect((await call("POST", `/api/forest-proposals/${proposal.id}/reject`)).status).toBe(409);
+    expect((await call("POST", `/api/forest-proposals/${proposal.id}/reject`, undefined, ASKED)).status).toBe(409);
     expect((await ctx.memoryHub.read(TAG_PAGE)).content).toBe(TAGGED);
     // Nothing of the queue's own audit names the page or its text (the generic commit route above does name the page it was given).
     noSecret(audit(1000).filter(({ target }) => target !== TAG_PAGE), TAG_PAGE);
@@ -170,12 +170,12 @@ describe("the Memory Forest proposal queue over the daemon API (#524)", () => {
 
     // Switched off, revoked, read-only, expired: each refuses on its own.
     await grant("pickle", { kind: "all" }, "propose");
-    await ok("POST", "/api/forest-grants/pickle/disable");
+    await ok("POST", "/api/forest-grants/pickle/disable", undefined, ASKED);
     answer = await approve();
     expect(answer.status).toBe(403);
     expect(answer.data.error).toContain("switched off");
-    await ok("POST", "/api/forest-grants/pickle/enable");
-    await ok("POST", "/api/forest-grants/pickle/revoke");
+    await ok("POST", "/api/forest-grants/pickle/enable", undefined, ASKED);
+    await ok("POST", "/api/forest-grants/pickle/revoke", undefined, ASKED);
     answer = await approve();
     expect(answer.status).toBe(403);
     expect(answer.data.error).toContain("revoked");
@@ -219,7 +219,7 @@ describe("the Memory Forest proposal queue over the daemon API (#524)", () => {
     expect((await ctx.memoryHub.read(TAG_PAGE)).content).toBe(changed);
     expect(rowOf(proposal.id)!.status).toBe("pending");
 
-    const rejected = await ok("POST", `/api/forest-proposals/${proposal.id}/reject`);
+    const rejected = await ok("POST", `/api/forest-proposals/${proposal.id}/reject`, undefined, ASKED);
     expect(rejected.proposal).toMatchObject({ id: proposal.id, status: "rejected" });
     expect((await ctx.memoryHub.read(TAG_PAGE)).content).toBe(changed);
   });
@@ -242,7 +242,7 @@ describe("the Memory Forest proposal queue over the daemon API (#524)", () => {
       expect((await call("GET", `/api/forest-proposals${bad}`)).status, bad).toBe(400);
     }
     expect((await approveProposal("nope")).status).toBe(404);
-    expect((await call("POST", "/api/forest-proposals/nope/reject")).status).toBe(404);
+    expect((await call("POST", "/api/forest-proposals/nope/reject", undefined, ASKED)).status).toBe(404);
 
     // Only the queue answers here: a proposal the user made through the generic memory API is not a queue row.
     const userProposal = await ok("POST", "/api/memory/propose", { path: "02-ltm/projects/user.md", layer: "ltm", content: `# Mine\n\n${SECRET}\n` });
@@ -264,7 +264,7 @@ describe("the Memory Forest proposal queue over the daemon API (#524)", () => {
     expect((await queue("?status=rejected")).proposals).toMatchObject([{ id: second.id, status: "rejected", decidedBy: "memory_forest" }]);
     expect((await approveProposal(first.id)).status).toBe(409);
     expect((await approveProposal(second.id)).status).toBe(409);
-    expect((await call("POST", `/api/forest-proposals/${second.id}/reject`)).status).toBe(409);
+    expect((await call("POST", `/api/forest-proposals/${second.id}/reject`, undefined, ASKED)).status).toBe(409);
   });
 
   it("approves and rejects a waiting Memory Forest proposal while another memory is in use, and queues nothing of that other memory", async () => {
@@ -296,9 +296,9 @@ describe("the Memory Forest proposal queue over the daemon API (#524)", () => {
     expect((await ctx.memoryHub.read(TAG_PAGE)).content).toBe(`${TAGGED}- a line about ${SECRET}\n`);
 
     // A revoked grant refuses the approval, but the user can still reject what waits.
-    await ok("POST", "/api/forest-grants/pickle/revoke");
+    await ok("POST", "/api/forest-grants/pickle/revoke", undefined, ASKED);
     expect((await approveProposal(onlySolum.id)).status).toBe(403);
-    expect((await ok("POST", `/api/forest-proposals/${onlySolum.id}/reject`)).proposal).toMatchObject({ status: "rejected" });
+    expect((await ok("POST", `/api/forest-proposals/${onlySolum.id}/reject`, undefined, ASKED)).proposal).toMatchObject({ status: "rejected" });
     await expect(ctx.memoryHub.read("02-ltm/projects/solum-only.md")).rejects.toMatchObject({ code: "ENOENT" });
   });
 
@@ -309,11 +309,11 @@ describe("the Memory Forest proposal queue over the daemon API (#524)", () => {
     const good = forestProposalReviewDigest({ id: row.id, path: row.path, layer: row.layer, mode: row.mode, baseRevision: row.baseRevision, content: row.content });
 
     // No body, no digest, a non-string one or a malformed one: 400 and nothing is approved.
-    expect((await call("POST", `/api/forest-proposals/${proposal.id}/approve`)).status).toBe(400);
-    expect((await call("POST", `/api/forest-proposals/${proposal.id}/approve`, {})).status).toBe(400);
-    expect((await call("POST", `/api/forest-proposals/${proposal.id}/approve`, { reviewedDigest: 42 })).status).toBe(400);
+    expect((await call("POST", `/api/forest-proposals/${proposal.id}/approve`, undefined, ASKED)).status).toBe(400);
+    expect((await call("POST", `/api/forest-proposals/${proposal.id}/approve`, {}, ASKED)).status).toBe(400);
+    expect((await call("POST", `/api/forest-proposals/${proposal.id}/approve`, { reviewedDigest: 42 }, ASKED)).status).toBe(400);
     for (const bad of ["", good.slice(0, 63), `${good}0`, good.toUpperCase(), "z".repeat(64)]) {
-      expect((await call("POST", `/api/forest-proposals/${proposal.id}/approve`, { reviewedDigest: bad })).status, bad).toBe(400);
+      expect((await call("POST", `/api/forest-proposals/${proposal.id}/approve`, { reviewedDigest: bad }, ASKED)).status, bad).toBe(400);
     }
     expect(rowOf(proposal.id)!.status).toBe("pending");
     await expect(ctx.memoryHub.read(NEW_PAGE)).rejects.toMatchObject({ code: "ENOENT" });
@@ -321,7 +321,7 @@ describe("the Memory Forest proposal queue over the daemon API (#524)", () => {
     // A well-formed digest of a different text under the same proposal id is refused with 409 and the proposal stays waiting.
     const otherText = forestProposalReviewDigest({ id: row.id, path: row.path, layer: row.layer, mode: row.mode, baseRevision: row.baseRevision, content: `${row.content}\n- a line nobody reviewed\n` });
     expect(otherText).not.toBe(good);
-    const refused = await call("POST", `/api/forest-proposals/${proposal.id}/approve`, { reviewedDigest: otherText });
+    const refused = await call("POST", `/api/forest-proposals/${proposal.id}/approve`, { reviewedDigest: otherText }, ASKED);
     expect(refused.status).toBe(409);
     expect(refused.data.error).toContain("does not match the change you reviewed");
     expect(rowOf(proposal.id)!.status).toBe("pending");
@@ -332,7 +332,7 @@ describe("the Memory Forest proposal queue over the daemon API (#524)", () => {
     noSecret(audited, NEW_PAGE, TAG_PAGE);
 
     // The digest of the change the owner actually reviewed goes through.
-    expect((await call("POST", `/api/forest-proposals/${proposal.id}/approve`, { reviewedDigest: good })).status).toBe(200);
+    expect((await call("POST", `/api/forest-proposals/${proposal.id}/approve`, { reviewedDigest: good }, ASKED)).status).toBe(200);
     expect((await ctx.memoryHub.read(NEW_PAGE)).content).toBe(proposal.content);
   });
 
@@ -352,7 +352,7 @@ describe("the Memory Forest proposal queue over the daemon API (#524)", () => {
     await writeFile(statePath, JSON.stringify(state));
 
     // The queued row and the adapter proposal now differ: refused, nothing committed.
-    const answer = await call("POST", `/api/forest-proposals/${proposal.id}/approve`, { reviewedDigest });
+    const answer = await call("POST", `/api/forest-proposals/${proposal.id}/approve`, { reviewedDigest }, ASKED);
     expect(answer.status).toBe(409);
     expect(answer.data.error).toContain("does not match");
     expect(rowOf(proposal.id)!.status).toBe("pending");
@@ -360,7 +360,7 @@ describe("the Memory Forest proposal queue over the daemon API (#524)", () => {
 
     // Even when the queue row is brought in line with the changed adapter text, the digest of the old preview is refused.
     ctx.db.sqlite.prepare("UPDATE forest_proposals SET content = ? WHERE proposal_id = ?").run(changedContent, proposal.id);
-    const again = await call("POST", `/api/forest-proposals/${proposal.id}/approve`, { reviewedDigest });
+    const again = await call("POST", `/api/forest-proposals/${proposal.id}/approve`, { reviewedDigest }, ASKED);
     expect(again.status).toBe(409);
     expect(again.data.error).toContain("does not match the change you reviewed");
     expect(rowOf(proposal.id)!.status).toBe("pending");
@@ -386,7 +386,7 @@ describe("the Memory Forest proposal queue over the daemon API (#524)", () => {
       return commit(id, actor, provenance, approval, review);
     });
 
-    const answer = await call("POST", `/api/forest-proposals/${proposal.id}/approve`, { reviewedDigest });
+    const answer = await call("POST", `/api/forest-proposals/${proposal.id}/approve`, { reviewedDigest }, ASKED);
     expect(answer.status, JSON.stringify(answer.data)).toBe(409);
     expect(answer.data.error).toContain("does not match the change you reviewed");
     // The reviewed digest was passed into the adapter commit, which checked it against the in-lock proposal snapshot.
@@ -420,7 +420,7 @@ describe("pruning decided proposals and the queue summary (#524 Slice 6)", () =>
     const rejected = await proposed("pickle", { path: TAG_PAGE, content: `- a line about ${SECRET}\n` });
     const waiting = await proposed("pickle", { path: "02-ltm/projects/c.md", content: `# C\n\n${SECRET}\n` });
     expect((await approveOk(approved.id)).proposal).toMatchObject({ status: "approved" });
-    expect((await ok("POST", `/api/forest-proposals/${rejected.id}/reject`)).proposal).toMatchObject({ status: "rejected" });
+    expect((await ok("POST", `/api/forest-proposals/${rejected.id}/reject`, undefined, ASKED)).proposal).toMatchObject({ status: "rejected" });
     backdateDecision(approved.id, 100);
     backdateDecision(rejected.id, 100);
     // The waiting proposal is older still: it must survive every prune.
@@ -471,7 +471,7 @@ describe("pruning decided proposals and the queue summary (#524 Slice 6)", () =>
     const rejected = await proposed("pickle", { path: "02-ltm/projects/b.md", content: `# B\n\n${SECRET}\n` });
     const approved = await proposed("pickle", { path: "02-ltm/projects/c.md", content: `# C\n\n${SECRET}\n` });
     const committed = await proposed("pickle", { path: "02-ltm/projects/d.md", content: `# D\n\n${SECRET}\n` });
-    await ok("POST", `/api/forest-proposals/${rejected.id}/reject`);
+    await ok("POST", `/api/forest-proposals/${rejected.id}/reject`, undefined, ASKED);
     await approveOk(approved.id);
     // Decided through the generic memory route: the summary applies it without needing a list first.
     await ok("POST", "/api/memory/commit", { proposalId: committed.id });
@@ -487,7 +487,7 @@ describe("pruning decided proposals and the queue summary (#524 Slice 6)", () =>
     expect(rowOf(stale.id)).toMatchObject({ status: "pending" });
 
     // Once the stale proposal is rejected the queue is decided, and the summary counts it so.
-    await ok("POST", `/api/forest-proposals/${stale.id}/reject`);
+    await ok("POST", `/api/forest-proposals/${stale.id}/reject`, undefined, ASKED);
     expect(await summary()).toMatchObject({ pending: 0, approved: 2, rejected: 2, stale: 0 });
   });
 });

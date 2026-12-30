@@ -252,7 +252,7 @@ it("refuses a filter that is none, and keeps older clients and the lists as they
     const { res, answer } = await listen(notifications as object);
     expect([res.status, answer?.error?.code], JSON.stringify(notifications)?.slice(0, 80)).toEqual([400, -32602]);
   }
-  const legacy = async (method: string, params: object = {}) => (await (await fetch(`http://127.0.0.1:${ctx.port}/mcp`, { method: "POST", body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }) })).json()) as Message;
+  const legacy = async (method: string, params: object = {}) => (await (await fetch(`http://127.0.0.1:${ctx.port}/mcp`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }) })).json()) as Message;
   expect((await legacy("subscriptions/listen", { notifications: {} })).error?.code).toBe(-32601);
   // They would ask with `resources/subscribe`, which Solum does not have.
   expect((await legacy("initialize", { protocolVersion: "2025-06-18" })).result.capabilities.resources).toEqual({ subscribe: false, listChanged: false });
@@ -284,7 +284,7 @@ it("does not begin a request whose client has gone, unless it is an older one", 
     ctx.followSettings = vi.fn(async () => { await held; await follow(); });
     const stop = new AbortController(), params = { name: "db_create_record", arguments: { type: "note", title: "Left behind" } };
     const asked = modern ? post("tools/call", params, { signal: stop.signal })
-      : fetch(`http://127.0.0.1:${ctx.port}/mcp`, { method: "POST", signal: stop.signal, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params }) });
+      : fetch(`http://127.0.0.1:${ctx.port}/mcp`, { method: "POST", signal: stop.signal, headers: { "Content-Type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params }) });
     asked.catch(() => {});
     await vi.waitFor(() => expect(ctx.followSettings).toHaveBeenCalled());
     stop.abort();
@@ -309,7 +309,7 @@ it("is heard by Solum's own client over HTTP", async () => {
 });
 
 const grantPickle = async (scope: object) => expect((await fetch(`http://127.0.0.1:${ctx.port}/api/forest-grants/pickle`, {
-  method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ scope, agentName: "pickle" }),
+  method: "PUT", headers: { "Content-Type": "application/json", "X-Solum-Request": "1" }, body: JSON.stringify({ scope, agentName: "pickle" }),
 })).status).toBe(200);
 const forestPrompts = async () => ((await (await fetch(`http://127.0.0.1:${ctx.port}/api/forest-grants`)).json()) as { prompts: { agentId: string; agentName?: string; state: string }[] }).prompts;
 
@@ -334,7 +334,7 @@ it("asks the user once for an agent without a Memory Forest grant, and listens o
   await put(PAGE, "# Heron\n\nchanged inside\n");
   expect(await stream.next()).toEqual(updated(uri(), "p"));
   // Revoking the grant ends the stream at once.
-  await fetch(`http://127.0.0.1:${ctx.port}/api/forest-grants/pickle/revoke`, { method: "POST" });
+  await fetch(`http://127.0.0.1:${ctx.port}/api/forest-grants/pickle/revoke`, { method: "POST", headers: { "X-Solum-Request": "1" } });
   await expectEnd(stream, "revoked", "p");
   expect((await listen({ resourceSubscriptions: [uri()] }, { id: "q", agent: "pickle" })).answer?.error).toMatchObject({ code: -32001, message: expect.stringContaining("revoked") });
 }, 20_000);
@@ -418,7 +418,7 @@ it("ends its streams when solumd stops, and does not wait for them", async () =>
     const solumd = start("server.ts", { SOLUM_WORKSPACE_DIR: dir, SOLUM_PORT: String(port) });
     while (!(await solumd.line()).includes("listening")) { /* It says more before. */ }
     // The workspace is new, so the listening test agent is granted its Memory Forest read over the API (#524).
-    const granted = await fetch(`http://127.0.0.1:${port}/api/forest-grants/t`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ scope: { kind: "all" } }) });
+    const granted = await fetch(`http://127.0.0.1:${port}/api/forest-grants/t`, { method: "PUT", headers: { "Content-Type": "application/json", "X-Solum-Request": "1" }, body: JSON.stringify({ scope: { kind: "all" } }) });
     expect(granted.status).toBe(200);
     const stream = await listen({ resourcesListChanged: true }, { port });
     expect(await stream.next()).toEqual(acknowledged({ resourcesListChanged: true }));
