@@ -91,6 +91,23 @@ it('empty workspace has separate explicit confirmation in Korean, sends exact jo
   expect(mutations()[0]).toMatchObject({workspace:waiting.workspaceKey,path:'/api/recovery/continue-empty',confirmed:true})
   expect(JSON.parse(mutations()[0].body!)).toEqual({recoveryJournal:journal,confirm:true})
 })
+it('offers only the journal-bound empty-workspace choice when recovery is waiting with no backup and no pinned workspace identity (#500)',async()=>{
+  const state:WaitingRecovery={...waiting,backupFolder:undefined,databaseRecovery:{...waiting.databaseRecovery!,reason:'no-backup'}}
+  await ready(request=>response(request,list({folder:null,backups:[],workspaceId:undefined}))??answer({recovery:{...state.databaseRecovery,outcome:'empty',chosen:'empty'},restartRequired:true}))
+  renderRecovery(state)
+  expect(await screen.findByText('No backup is available to restore: no backup folder is set, or it has no backups.')).toBeTruthy()
+  expect(screen.getByText('No backups were listed. The backup folder may be unavailable.')).toBeTruthy()
+  expect(screen.queryByRole('button',{name:/^Restore /})).toBeNull()
+  const open=await screen.findByRole('button',{name:'Continue with an empty workspace…'})
+  fireEvent.click(open)
+  expect(mutations()).toHaveLength(0)
+  const group=screen.getByRole('group',{name:'Continue with an empty workspace?'})
+  fireEvent.click(within(group).getByRole('button',{name:'Choose empty workspace at next start'}))
+  await screen.findByText('Close and reopen Solum to finish the confirmed recovery. No automatic restart or additional recovery choice will run here.')
+  expect(mutations()).toHaveLength(1)
+  expect(mutations()[0]).toMatchObject({workspace:state.workspaceKey,path:'/api/recovery/continue-empty',confirmed:true})
+  expect(JSON.parse(mutations()[0].body!)).toEqual({recoveryJournal:journal,confirm:true})
+})
 it('never dispatches a stale selection after the current workspace changes',async()=>{
   await ready(request=>response(request,list())??(()=>{throw new Error('No mutation')})())
   renderRecovery()
