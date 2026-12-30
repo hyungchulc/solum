@@ -14,7 +14,7 @@ const sends = (answer: (url: string) => Response | Promise<Response> = () => new
 }
 
 it('sends the workspace of the caller with every request, and only asks which one is open without it', async () => {
-  const send = sends(), headers = () => send.mock.lastCall![1].headers
+  const send = sends(url=>new Response(url==='/api/bootstrap'?JSON.stringify({workspaceKey:'one',records:[],captures:{total:0,listed:0}}):'{}')), headers = () => send.mock.lastCall![1].headers
   await expect(api.usage()).rejects.toThrow('This request is for no workspace.')
   showWorkspace('one')
   await expect(api.usage()).rejects.toThrow('This request is for no workspace.')

@@ -92,7 +92,7 @@ describe('packaged native connection',()=>{
   })
   it('passes only method, relative path, JSON, workspace and confirmation over native IPC',async()=>{
     const fetch=packaged();await authorize()
-    invoke.mockResolvedValueOnce(json({workspaceKey:fixture}));await api.bootstrap()
+    invoke.mockResolvedValueOnce(json({workspaceKey:fixture,records:[],captures:{total:0,listed:0}}));await api.bootstrap()
     invoke.mockResolvedValueOnce(json({settings:{}}));await apiOf(fixture).updateSettings({general:{language:'ko'}})
     invoke.mockResolvedValueOnce(json({report:{}}));await apiOf(fixture).doctor()
     invoke.mockResolvedValueOnce(json({bytes:4}));await apiOf(fixture).addRecording('fixture-lease',0,'AQIDBA==')
@@ -104,6 +104,37 @@ describe('packaged native connection',()=>{
       {requestId:expect.stringMatching(/^[0-9a-f-]{36}$/),method:'POST',path:'/api/recording/audio',workspace:fixture,body:JSON.stringify({lease:'fixture-lease',offset:0,contentBase64:'AQIDBA=='})},
     ])
     expect(new Set(calls.map(c=>c.requestId)).size).toBe(4)
+    expect(fetch).not.toHaveBeenCalled()
+  })
+
+  it('reuses exact accepted records only, keeps fresh status and falls back to full for mismatched workspace',async()=>{
+    const fetch=packaged();await authorize()
+    const previous={workspaceKey:fixture,recordsRevision:'10000000-0000-4000-8000-000000000000',records:[{id:'note'}],captures:{total:4,listed:1}} as unknown as import('./api').Bootstrap
+    invoke.mockResolvedValueOnce(json({workspaceKey:fixture,recordsRevision:previous.recordsRevision,recordsUnchanged:true,models:[{id:'fresh'}]}))
+    const next=await api.bootstrap(previous)
+    expect(next.records).toBe(previous.records);expect(next.captures).toBe(previous.captures);expect(next.models).toEqual([{id:'fresh'}])
+    expect(invoke.mock.calls.at(-1)?.[1].request).toMatchObject({method:'GET',path:'/api/bootstrap?recordsRevision='+previous.recordsRevision})
+    invoke.mockResolvedValueOnce(json({workspaceKey:'other',recordsRevision:previous.recordsRevision,recordsUnchanged:true}))
+    invoke.mockResolvedValueOnce(json({workspaceKey:'other',records:[],captures:{total:0,listed:0}}))
+    expect(await api.bootstrap(previous)).toMatchObject({workspaceKey:'other',records:[],captures:{total:0,listed:0}})
+    expect(invoke.mock.calls.at(-1)?.[1].request.path).toBe('/api/bootstrap')
+    expect(fetch).not.toHaveBeenCalled()
+  })
+  it('rejects malformed conditional and full record replies without hydrating unrelated data',async()=>{
+    const fetch=packaged();await authorize()
+    const previous={workspaceKey:fixture,recordsRevision:'10000000-0000-4000-8000-000000000000',records:[{id:'synthetic-old'}],captures:{total:4,listed:1}} as unknown as import('./api').Bootstrap
+    invoke.mockResolvedValueOnce(json({workspaceKey:fixture,recordsRevision:previous.recordsRevision,recordsUnchanged:true,records:[{id:'ignored'}]}))
+    invoke.mockResolvedValueOnce(json({workspaceKey:fixture,records:[{id:'new'}],captures:{total:0,listed:0}}))
+    expect((await api.bootstrap(previous)).records.map(r=>r.id)).toEqual(['new'])
+    expect(invoke.mock.calls.at(-1)?.[1].request.path).toBe('/api/bootstrap')
+    invoke.mockResolvedValueOnce(json({workspaceKey:fixture,recordsUnchanged:true,recordsRevision:'mismatch'}))
+    invoke.mockResolvedValueOnce(json({workspaceKey:fixture,recordsUnchanged:true,recordsRevision:'mismatch'}))
+    await expect(api.bootstrap(previous)).rejects.toThrow('Unexpected conditional workspace response')
+    invoke.mockResolvedValueOnce(json({workspaceKey:fixture,recordsRevision:previous.recordsRevision}))
+    await expect(api.bootstrap(previous)).rejects.toThrow('Unexpected workspace record response')
+    invoke.mockResolvedValueOnce(json({workspaceKey:fixture,records:[],captures:{total:0,listed:0}}))
+    await api.bootstrap({...previous,captures:{listed:5,total:4}})
+    expect(invoke.mock.calls.at(-1)?.[1].request.path).toBe('/api/bootstrap')
     expect(fetch).not.toHaveBeenCalled()
   })
   it('rejects traversal, absolute URLs and non-API paths without IPC',async()=>{
@@ -157,9 +188,13 @@ describe('packaged native connection',()=>{
   })
   it.each([true,false])('keeps development/native or browser workflow same-origin (native=%s)',async(native)=>{
     vi.stubEnv('DEV',native);if(native)vi.stubGlobal('__TAURI_INTERNALS__',{})
-    const fetch=vi.fn().mockResolvedValue(new Response('{}'));vi.stubGlobal('fetch',fetch)
+    const fetch=vi.fn().mockResolvedValue(new Response(JSON.stringify({workspaceKey:fixture,records:[],captures:{total:0,listed:0}})));vi.stubGlobal('fetch',fetch)
     expect(packagedDaemonUnavailable()).toBe(false);render(<DesktopRoot/>);expect(screen.getByRole('heading',{name:'Development workspace'})).toBeTruthy()
-    await api.bootstrap();expect(fetch.mock.calls[0]?.[0]).toBe('/api/bootstrap');expect(invoke).not.toHaveBeenCalled()
+    await api.bootstrap();expect(fetch.mock.calls[0]?.[0]).toBe('/api/bootstrap')
+    // The shell may publish localized tray labels asynchronously in native
+    // development. This is presentation, never a daemon transport request.
+    if(native)expect(invoke.mock.calls.filter(([command])=>command!=='set_tray_labels')).toEqual([])
+    else expect(invoke).not.toHaveBeenCalled()
   })
 })
 
