@@ -7,7 +7,7 @@ import { createTranslator, nowPlaying, type SaidLine, type Translator } from '..
 import { formatNumber, useI18n, type MessageKey } from '../i18n'
 import { isChoosing } from '../../../../packages/core/src/settings/settings'
 import { microphone } from '../microphone'
-import { MODE_NAMES } from '../modelChoice'
+import { everyModel, MODE_NAMES } from '../modelChoice'
 import { pressed } from '../shortcuts'
 import { speech } from '../speech'
 import { useApi } from '../workspace'
@@ -52,7 +52,7 @@ export function Captions({ data, defaultModel, asked, overApps = false, save, sa
 
   useEffect(() => () => speech.clear(), [])
   const modelId = picked || (defaultModel === 'solum-local' ? 'auto' : defaultModel)
-  const model = data.models.find(({ id }) => id === modelId), stays = onDevice || model?.kind === 'local'
+  const model = everyModel(data).find(({ id }) => id === modelId), stays = onDevice || model?.kind === 'local'
   /** What the page says about a translation. When any of it changes, also from another window, it is not what the user allowed. */
   const terms = JSON.stringify([to, modelId, stays])
   const text = useMemo(() => JSON.stringify(playing?.lines), [playing?.lines])
@@ -169,7 +169,7 @@ export function Captions({ data, defaultModel, asked, overApps = false, save, sa
           <button className="btn primary" disabled={local === undefined || !local && !elsewhere} onClick={() => { setElsewhere(false); speech.start(data.workspaceKey, spoken, local === true) }}><Mic/>{t('Listen')}</button>
         </fieldset> : <p className="muted">{t('This app cannot recognize speech here.')} {t('Captions also follow the recording of a meeting that has a transcript.')}</p>)}
       <fieldset><legend>{t('Model')}</legend>
-        <ModelPicker models={data.models} label={t('Model for translations and answers')} picked={picked} defaultModel={defaultModel} disabled={false} onChange={setPicked} learn={learn}/>
+        <ModelPicker models={data.models} every={everyModel(data)} label={t('Model for translations and answers')} picked={picked} defaultModel={defaultModel} disabled={false} onChange={setPicked} learn={learn}/>
         <OnDeviceSwitch checked={onDevice} disabled={false} onChange={setOnDevice}/>
         <p className="muted">{stays ? t('Only a model on this computer gets what is said.')
           : isChoosing(modelId) ? t('{mode} gives every caption while it translates, and what was said last for every answer, to the models that it picks. That can be many requests, and more than one model can get them.', { mode: t(MODE_NAMES[modelId]) })
