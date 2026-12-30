@@ -41,8 +41,8 @@ const publicOnly: LookupFunction = (name, options, done) => lookup(name, { ...op
  * An address that somebody else has named, such as the metadata of a server. Only https, or this computer when the server
  * is there too (`local`). A server somewhere else cannot send Solum to this computer or into the network of the user.
  */
-export function namedAddress(raw: unknown, local: boolean): URL {
-  const url = typeof raw === "string" && raw.length <= 2000 && URL.canParse(raw) ? new URL(raw) : undefined;
+export function namedAddress(raw: unknown, local: boolean, longest = 2000): URL {
+  const url = typeof raw === "string" && raw.length <= longest && URL.canParse(raw) ? new URL(raw) : undefined;
   if (!url || url.username || url.password || url.hash) throw told(McpError, "The server named an address that Solum cannot use.");
   const ip = url.hostname.replace(/^\[|\]$/g, "");
   if (!local && (isHere(url) || (isIP(ip) && !isPublicAddress(ip)))) throw notThere(url.host);
@@ -50,20 +50,24 @@ export function namedAddress(raw: unknown, local: boolean): URL {
   return url;
 }
 
-export interface Reached { status: number; text: string; headers: http.IncomingHttpHeaders }
+export interface Reached { status: number; text: string; bytes?: Buffer; headers: http.IncomingHttpHeaders }
 
 /** One request to such an address. A redirect is an answer like any other and is not followed. */
-export async function reach(url: URL, { form, json, xml, text, method, headers, local, signal, most = MAX_BYTES, within = ANSWER_MS, take, large, late: slow }: {
+export async function reach(url: URL, { form, json, xml, text, method, headers, local, signal, most = MAX_BYTES, within = ANSWER_MS, longest, raw, take, large, late: slow }: {
   /** Any of these makes it a POST, unless there is a `method`. */
   form?: URLSearchParams; json?: object; xml?: string; text?: { type: string; body: string }; method?: string; headers?: Record<string, string>; local: boolean; signal?: AbortSignal;
   /** How many bytes and milliseconds an answer can take. */
   most?: number; within?: number;
+  /** How long the address can be. One that is signed for a download is longer than others. */
+  longest?: number;
+  /** The answer is a file, so it comes as `bytes` and not as text. */
+  raw?: boolean;
   /** Gets a good answer (2xx) piece by piece as it comes, and `text` is empty then. When this throws, the request ends with that. */
   take?: (piece: Buffer) => void;
   /** What is said of an answer that is over `most` or `within`, in place of the general words. */
   large?: () => Error; late?: () => Error;
 }): Promise<Reached> {
-  namedAddress(url.href, local);
+  namedAddress(url.href, local, longest);
   const late = AbortSignal.timeout(within), body = form ? form.toString() : xml ?? text?.body ?? (json && JSON.stringify(json));
   try {
     return await new Promise<Reached>((resolve, reject) => {
@@ -75,7 +79,8 @@ export async function reach(url: URL, { form, json, xml, text, method, headers, 
       }, (response) => {
         const chunks: Buffer[] = [], status = response.statusCode ?? 0, tooLarge = () => large?.() ?? told(McpError, "The server's answer is too large.");
         let size = 0, over = false;
-        const end = (error: Error) => { over = true; request.destroy(error); reject(error); };
+        // Its end can be on the way already, and would make a short answer of it.
+        const end = (error: Error) => { over = true; reject(error); request.destroy(error); };
         response.on("error", reject);
         if (take && (status < 200 || status > 299)) {
           // Nobody reads what it says beside its status, so it is not waited for.
@@ -91,7 +96,10 @@ export async function reach(url: URL, { form, json, xml, text, method, headers, 
           else if (!take) chunks.push(chunk);
           else try { take(chunk); } catch (error) { end(error as Error); }
         });
-        response.on("end", () => resolve({ status, text: Buffer.concat(chunks).toString("utf8"), headers: response.headers }));
+        response.on("end", () => {
+          const bytes = Buffer.concat(chunks), { headers } = response;
+          resolve(raw ? { status, text: "", bytes, headers } : { status, text: bytes.toString("utf8"), headers });
+        });
       });
       request.on("error", reject);
       request.end(body);

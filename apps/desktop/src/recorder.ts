@@ -1,10 +1,10 @@
 import { watchWorkspace, WorkspaceGone, type Api } from './api'
 import type { OneDbRecord } from '../../../packages/core/src/types'
-import { microphone as owner, type MicrophoneEnd } from './microphone'
+import { microphone as owner, type MicrophoneEnd, type MicrophoneUse } from './microphone'
 
 /** The same as `AUDIO` and `RECORDING_LIMITS` in the core, which needs Node. */
-export const RATE = 16_000
-const BYTES_PER_SECOND = RATE * 2, MOST_BYTES = 4 * 3600 * BYTES_PER_SECOND, PIECE_BYTES = 2 * 1024 * 1024
+export const RATE = 16_000, BYTES_PER_SECOND = RATE * 2
+const MOST_BYTES = 4 * 3600 * BYTES_PER_SECOND, PIECE_BYTES = 2 * 1024 * 1024
 const SEND_EVERY_MS = 2000, HERE_EVERY_MS = 15_000, QUIET_MS = 10_000
 /** What waits here while solumd cannot be reached. After this much, the microphone is closed instead of losing more and more. */
 const WAITING_BYTES = 10 * 60 * BYTES_PER_SECOND
@@ -14,12 +14,12 @@ const ANSWER_MS = 10_000
 const GAP_MS = 5000
 
 /** Gives out samples from -1 to 1 until it is closed, or until the signal, which can come while it opens. `ended` when it was taken away, which is the end of it. */
-export type OpenMicrophone = (samples: (samples: Float32Array) => void, ended: (why?: MicrophoneEnd) => void, signal: AbortSignal) => Promise<{ rate: number; close: () => void }>
+export type OpenMicrophone = (samples: (samples: Float32Array) => void, ended: (why?: MicrophoneEnd) => void, signal: AbortSignal, use?: Exclude<MicrophoneUse, 'captions'>) => Promise<{ rate: number; close: () => void }>
 
-export const openMicrophone: OpenMicrophone = async (samples, ended, signal) => {
+export const openMicrophone: OpenMicrophone = async (samples, ended, signal, use = 'recording') => {
   if (!navigator.mediaDevices?.getUserMedia || typeof AudioWorkletNode === 'undefined') throw new RecorderProblem('This app cannot use a microphone here.')
   signal.throwIfAborted()
-  const hold = owner.hold('recording', false, ended)
+  const hold = owner.hold(use, false, ended)
   let context: AudioContext | undefined
   const close = () => { hold.release(); void context?.close().catch(() => undefined) }
   // At once, also while the user is still asked for the microphone.
@@ -100,7 +100,7 @@ export interface RecorderState {
 }
 const OFF: RecorderState = { step: 'off', ms: 0, keptMs: 0, quiet: false, waiting: false }
 
-const base64 = (bytes: Uint8Array) => {
+export const base64 = (bytes: Uint8Array) => {
   let text = ''
   for (let i = 0; i < bytes.length; i += 0x8000) text += String.fromCharCode(...bytes.subarray(i, i + 0x8000))
   return btoa(text)

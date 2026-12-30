@@ -1,7 +1,7 @@
 import { onMicrophoneDenied } from './devicePermissions'
 
 /** What uses the microphone. The meeting assistant only gets what the captions hear, so it is none of them. */
-export type MicrophoneUse = 'recording' | 'captions'
+export type MicrophoneUse = 'recording' | 'captions' | 'voice'
 /** Why it was taken from who had it: the device is gone, such as unplugged, the computer does not let Solum have it any more, or Solum went incognito or left it. */
 export type MicrophoneEnd = 'gone' | 'denied' | 'incognito'
 export interface MicrophoneHold {

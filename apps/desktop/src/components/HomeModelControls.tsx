@@ -53,11 +53,13 @@ export function availabilityOfChoice(models:readonly Choice[],id:string):boolean
 
 /** Both Home surfaces use the exact same draft selection. Menus only project
  * daemon choices; the selected ID is sent unchanged through existing CAS. */
-export function HomeModelControls({models,picked,defaultModel,effort,disabled,change,learn}:{
+export function HomeModelControls({models,picked,defaultModel,effort,disabled,change,learn,setting}:{
   models:Bootstrap['models'];picked:string;defaultModel:string;effort?:Effort;disabled:boolean;
   change:(selection:{modelId?:string;effort?:Effort})=>void
   /** When given, picking a model whose terms say that what is sent to it may learn asks first, unless a yes to the current terms is on record. */
   learn?:LearnChoice
+  /** In Settings it holds the default itself. How long to think has a setting of its own there, for every model. */
+  setting?:{id:string;label:string}
 }) {
   const {t}=useI18n()
   const [asking,setAsking]=useState<{choice:Choice;next:string}>(), [problem,setProblem]=useState('')
@@ -114,8 +116,8 @@ export function HomeModelControls({models,picked,defaultModel,effort,disabled,ch
   const canVersion=!!selected&&!isChoosing(provider)&&selected.kind==='cli'
   const name=(item:Choice)=>isChoosing(item.id)?t(MODE_NAMES[item.id]):item.name
   return <>
-  <div className="home-model-controls" role="group" aria-label={t('Answer model')}>
-    <select className="field model-picker home-model-provider" aria-label={t('Chat model')} title={t('Provider')} value={provider==='solum-local'?'__no_ai__':provider} disabled={disabled} onChange={e=>{const next=e.target.value;if(next===''||providers.some(item=>item.id===next&&item.available))choose(next)}}>
+  <div className="home-model-controls" role="group" aria-label={setting?.label??t('Answer model')}>
+    <select className="field model-picker home-model-provider" id={setting?.id} aria-label={setting?.label??t('Chat model')} title={t('Provider')} value={provider==='solum-local'?'__no_ai__':provider} disabled={disabled} onChange={e=>{const next=e.target.value;if(next===''||providers.some(item=>item.id===next&&item.available))choose(next)}}>
       {provider==='solum-local'&&<option value="__no_ai__" disabled>{t('No model')}</option>}
       {provider!=='solum-local'&&!providers.some(item=>item.id===provider)&&<option value={provider} disabled>{selected?.name??provider} · {t('Unavailable')}</option>}
       {providers.map(item=><option key={item.id} value={item.id} disabled={!item.available}>{name(item)}{!picked&&item.id===provider?' · '+t('Default'):''}{!item.available?' · '+t('Unavailable'):''}</option>)}
@@ -130,7 +132,7 @@ export function HomeModelControls({models,picked,defaultModel,effort,disabled,ch
     {selectedFamily?<select key={"agy-thinking:"+selectedFamily.representative.id} className="field model-picker" aria-label={t('Thinking')} value={id} disabled={disabled}
       onChange={event=>{if(selectedFamily.peers.some(peer=>peer.choice.id===event.target.value&&peer.choice.available))choose(event.target.value)}}>
       {selectedFamily.peers.map(({choice,level})=><option key={choice.id} value={choice.id} disabled={!choice.available}>{t('Thinking: {level}',{level:t(level==='none'?'None':EFFORT_NAMES[level])})}{choice.available?'':' · '+t('Unavailable')}</option>)}
-    </select>:<EffortPicker key={"effort:"+id} models={models} modelId={id} picked={effort??''} disabled={disabled} onChange={next=>change({modelId:picked||undefined,effort:next||undefined})}/>}
+    </select>:!setting&&<EffortPicker key={"effort:"+id} models={models} modelId={id} picked={effort??''} disabled={disabled} onChange={next=>change({modelId:picked||undefined,effort:next||undefined})}/>}
     {selected?.available&&fastPeer&&fastPeer.available&&<button type="button" className="btn home-fast-mode" aria-label={t('Fast mode')} aria-pressed={!!fastOn} title={t(fastOn?'Fast mode is on':'Fast mode')} disabled={disabled}
       onClick={()=>{if(fastOn)choose(fastPeer.id);else setConfirmation({from:id,to:fastPeer.id})}}><Zap fill={fastOn?'currentColor':'none'} aria-hidden="true"/><span>{t('Fast')}</span></button>}
     {confirmation&&confirmation.from===id&&confirmation.to===fast?.id&&!disabled&&<div className="home-fast-confirm" role="group" aria-label={t('Turn on Fast mode?')}>
