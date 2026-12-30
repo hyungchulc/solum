@@ -93,7 +93,7 @@ it('opens exact uncertain Task details from live row and finds deleted blockers 
   const row=screen.getByRole('button',{name:'Review uncertain task: Fixture uncertain Task'});row.focus();fireEvent.click(row)
   await screen.findByRole('button',{name:'Review uncertain task'});expect(api.taskRun).toHaveBeenCalledWith(preview.runId,expect.any(AbortSignal))
   fireEvent.click(screen.getByRole('button',{name:'Close task review'}));expect(document.activeElement).toBe(row)
-  fireEvent.click(screen.getByRole('button',{name:'Review Task execution blockers'}));await screen.findByText('1 unresolved starts belong to another workspace generation and cannot be acknowledged here.')
+  fireEvent.click(screen.getByRole('button',{name:'Review unclear Tasks'}));await screen.findByText('1 unresolved starts belong to another workspace generation and cannot be acknowledged here.')
   fireEvent.click(screen.getByRole('button',{name:'Review Task run-orphan'}));fireEvent.click(await screen.findByRole('button',{name:'Review uncertain task'}))
   await waitFor(()=>expect((screen.getByRole('checkbox') as HTMLInputElement).disabled).toBe(false));fireEvent.click(screen.getByRole('checkbox'));fireEvent.click(screen.getByRole('button',{name:'Acknowledge uncertainty'}))
   await screen.findByText('Uncertainty acknowledged — no retry');expect(api.reconcileTaskRun).toHaveBeenCalledExactlyOnceWith(preview.runId,'c'.repeat(64),true);expect(api.startTaskRun).not.toHaveBeenCalled()
