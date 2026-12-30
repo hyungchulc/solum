@@ -142,7 +142,10 @@ export const RESTORED: {
       captureIntervalSec: { pick: (now, backup) => Math.max(now, backup), narrowest: 86_400 },
       tailscaleBridgeEnabled: offWins,
     },
-    scheduler: { enabled: offWins, timeZone: "back", evalAlertPct: "back" },
+    scheduler: { enabled: offWins, timeZone: "back", evalAlertPct: "back",
+      // It gets pages of the memory by itself. Only the same choice on both sides is one.
+      questionModel: { pick: (now, backup) => now === backup ? now : "", narrowest: "" },
+    },
     privacy: {
       // What leaves this computer for Home, and how much of it. More local, and less web, is less.
       homeLocalOnly: onWins, homeWebSearch: offWins,
@@ -233,9 +236,9 @@ export const RESTORED: {
     model_limits: "now",
     // What the user has, and what was. Nothing in these lets Solum do anything.
     records: "back", record_changes: "back", record_links: "back", bookmarks: "back", dashboards: "back", attachments: "back", picture_compaction: "back", picture_compaction_pending: "back", deleted_files: "back", trash: "back", trash_links: "back",
-    saved_views: "back", saved_searches: "back", saved_search_hits: "back", search_docs: "back", search_index: "back", search_pending: "back", imported_notes: "back", conversation_turns: "back", answer_feedback: "back", answer_eval_results: "back", harness_versions: "back",
+    saved_views: "back", saved_searches: "back", saved_search_hits: "back", search_docs: "back", search_index: "back", search_pending: "back", imported_notes: "back", conversation_turns: "back", answer_feedback: "back", answer_eval_results: "back", retrieval_questions: "back", harness_versions: "back",
     // A saved case is asked again by itself on every run of Answer Eval, with the model that it names. Only this workspace's own choice for
-    // the same question may send it elsewhere: one that was edited, deleted or set back since, or that has no state of before, runs on Solum Local.
+    // the same question may send it elsewhere: one that was edited, deleted or set back since, or that has no state of before, is set to Solum Local, which sends nothing and answers nothing.
     answer_eval_cases: "narrower",
     channel_messages: "back", channel_sent: "back", memory_vectors: "back", notices_seen: "back", native_capture_policy: "back", security_audit: "back", permission_audit: "back",
     sent_requests: "back", scheduler_runs: "back", scheduler_cursors: "back", scheduler_seen_memory: "back",
@@ -326,7 +329,7 @@ export interface NarrowerThanBackup {
   servers: string[];
   /** The ids of chats that ask another model than in the backup, or stay on this computer. */
   chats: string[];
-  /** The ids of saved answer eval cases that ask Solum on this computer and not the model of the backup. */
+  /** The ids of saved answer eval cases that are set to Solum Local and not to the model of the backup. */
   cases: string[];
   /** Belongs into a transaction. */
   write(): void;

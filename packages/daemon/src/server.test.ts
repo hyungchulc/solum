@@ -4,7 +4,7 @@ import { chmod, cp, mkdir, mkdtemp, readdir, readFile, rename, rm, stat, truncat
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
-import { checkMcpServer, createBackup, getSettings, MeetingCompletion, prepareRestore, Recordings, RESTORED, updateSettings, PLUGIN_DIRS_KEY, LimitLog, UsageLog, Conversations, NO_AI_TEXTS } from "@solum/core";
+import { checkMcpServer, createBackup, getSettings, MeetingCompletion, prepareRestore, Recordings, RESTORED, updateSettings, PLUGIN_DIRS_KEY, LimitLog, UsageLog, Conversations, NO_AI_TEXTS, pageHash, RetrievalQuestions } from "@solum/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
 import { forestGrantsOf } from "./forestGrants.js";
@@ -1376,6 +1376,9 @@ describe("scheduler", () => {
     const nightly = await ok("POST", "/api/scheduler/nightly_maintenance/run");
     expect(nightly.run).toMatchObject({ status: "ok", metrics: { duplicatesRemoved: 1, proposalsCreated: 1 } });
     expect(nightly.job.lastStatus).toBe("ok");
+    const [heron] = await ctx.memoryHub.exportEntries();
+    void new RetrievalQuestions(ctx.db);
+    ctx.db.sqlite.prepare("INSERT INTO retrieval_questions (id, created_at, system, path, page_hash, question, other_language, made_by) VALUES (?, '2030-01-01', 'memory-forest', ?, ?, ?, 0, 'claude')").run("q", heron!.path, pageHash(heron!.content), heron!.title);
     const evaluation = await ok("POST", "/api/scheduler/retrieval_eval/run");
     expect(evaluation.run).toMatchObject({ status: "ok", metrics: { hit5Pct: 100 } });
     const activity=await ok("GET","/api/activity");

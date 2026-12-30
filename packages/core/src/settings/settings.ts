@@ -67,7 +67,8 @@ export const DEFAULT_SOLUM_SETTINGS: SolumSettings = {
     mcpServerEnabled: true, mcpHttpEnabled: true, repriseCaptureEnabled: false, captureIntervalSec: 10,
     tailscaleBridgeEnabled: false,
   },
-  scheduler: { enabled: true, timeZone: "", evalAlertPct: 0 },
+  // Nobody reads pages of the memory to write questions about them before the user picks who.
+  scheduler: { enabled: true, timeZone: "", evalAlertPct: 0, questionModel: "" },
   privacy: {
     homeLocalOnly: false, homeWebSearch: true,
     meetingAutoSummary: "solum-local",
@@ -253,6 +254,8 @@ function parse(path: string, value: unknown, fallback: unknown): unknown {
         throw told(TypeError, "{setting} must be a time zone such as Asia/Seoul, or empty for this computer's.", { setting: path });
       }
     }
+    // It asks at night, so it is one model by name, and Solum Local writes nothing.
+    if (path === "scheduler.questionModel" && value.trim() && (isChoosing(value.trim()) || value.trim() === DEFAULT_SOLUM_SETTINGS.models.defaultProvider || value.length > 200)) throw told(TypeError, "Solum cannot run the model \"{model}\".", { model: value });
     // An empty text is only an answer where the default is empty too.
     if (fallback && !value.trim()) throw told(TypeError, "{setting} must not be empty.", { setting: path });
     if (Object.hasOwn(SHORTCUTS, path)) {

@@ -117,6 +117,8 @@ const CASES: [path: string, backup: unknown, now: unknown, after: unknown][] = [
   ["appearance.theme", "dark", "light", "dark"], ["appearance.highContrast", true, false, true], ["appearance.textSize", "large", "default", "large"], ["general.language", "ko", "en", "ko"], ["general.voiceLanguage", "ja-JP", "", "ja-JP"], ["memory.embeddingModel", "nomic", "", "nomic"],
   // Both are of Solum. A plugin has a test of its own below.
   ["memory.activeSystem", "llm-wiki", "memory-forest", "llm-wiki"], ["memory.activeSystem", "memory-forest", "llm-wiki", "memory-forest"],
+  // Pages of the memory go to it at night, so it is one that was picked on both sides or none.
+  ["scheduler.questionModel", "claude", "", ""], ["scheduler.questionModel", "claude", "codex", ""], ["scheduler.questionModel", "", "claude", ""], ["scheduler.questionModel", "claude", "claude", "claude"],
   ["models.limitWarnings", false, true, false], ["models.limitWarningPct", 50, 90, 50],
   // What leaves this computer for Home, and what private mode takes out: on in either is less.
   ...["privacy.homeLocalOnly", "privacy.privateMode", "privacy.privateLocalOnly"].flatMap((path) => [[path, true, false, true], [path, false, true, true], [path, false, false, false]] as [string, unknown, unknown, unknown][]),

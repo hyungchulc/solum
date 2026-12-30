@@ -35,7 +35,7 @@ const KINDS: readonly ModelReferenceKind[] = [
 ];
 const CHOOSING = new Set(["auto", "quota", "auto_quota"]);
 const RELEVANT_SETTINGS = new Set([
-  "models.defaultProvider", "models.providerPriority", "models.taskOverrides", "models.roles", "memory.embeddingModel",
+  "models.defaultProvider", "models.providerPriority", "models.taskOverrides", "models.roles", "memory.embeddingModel", "scheduler.questionModel",
 ]);
 const TASK_LOCATIONS = ["main", "main.fallback", "worker", "worker.fallback"] as const;
 type TaskLocation = typeof TASK_LOCATIONS[number];
@@ -197,6 +197,8 @@ export function findModelReferences(db: Pick<OneDb, "sqlite">, modelId: string):
   if (priority) add("settings", "models.providerPriority", priority);
   const embedding = settings.memory.embeddingModel;
   if (typeof embedding === "string" && embedding && sameModel(embedding, target)) add("settings", "memory.embeddingModel");
+
+  if (matches(settings.scheduler.questionModel, target)) add("settings", "scheduler.questionModel");
 
   // Shared Home draft and live turn. Its conversation row follows this selector, not the other way around.
   let sharedHomeConversation: string | null = null;
