@@ -81,6 +81,27 @@ describe("zip files", () => {
     expect([readZip(mac, odd).map((file) => file.path), odd]).toEqual([["a.md"], ["Icon\r"]]);
   });
 
+  it("have the names that Korean and Japanese Windows gave them, though these are not in UTF-8", async () => {
+    /** The zip as Explorer writes it there: the letters of that system, and nothing that says so. */
+    const fromWindows = (names: Record<string, number[]>) => {
+      const zip = writeZip(Object.keys(names).map((path) => ({ path, bytes: Buffer.from("See [[회의]]") })));
+      for (const [path, bytes] of Object.entries(names)) for (let at = zip.indexOf(path); at >= 0; at = zip.indexOf(path, at + 1)) Buffer.from(bytes).copy(zip, at);
+      for (let at = 0; at < zip.length - 4; at++) {
+        if (zip.readUInt32LE(at) === 0x04034b50) zip.writeUInt16LE(0, at + 6);
+        if (zip.readUInt32LE(at) === 0x02014b50) zip.writeUInt16LE(0, at + 8);
+      }
+      return zip;
+    };
+    // The bytes of 치 are also a letter in UTF-8.
+    const korean = fromWindows({ "AAAA.md": [0xc8, 0xb8, 0xc0, 0xc7], "BB.md": [0xc4, 0xa1], "note CCCC.md": [0x6e, 0x6f, 0x74, 0x65, 0x20, 0xb8, 0xde, 0xb8, 0xf0] });
+    expect(readZip(korean).map(({ path }) => path)).toEqual(["회의.md", "치.md", "note 메모.md"]);
+    expect(readZip(fromWindows({ "AAAA.md": [0x89, 0xef, 0x8b, 0x63], "BBBB.md": [0x83, 0x81, 0x83, 0x82] })).map(({ path }) => path)).toEqual(["会議.md", "メモ.md"]);
+    // "é" of a Windows in another language could be a part of a Japanese letter, but nothing says that it is.
+    expect(readZip(fromWindows({ "rAsumA.md": [0x72, 0x82, 0x73, 0x75, 0x6d, 0x82] }))[0]!.path).toBe("r\ufffdsum\ufffd.md");
+    await bring({ files: [{ path: "Notes.zip", contentBase64: korean.toString("base64") }] });
+    expect(titled("note 메모").body).toBe(`See [회의](solum://record/${titled("회의").id})`);
+  });
+
   it("can hold one another, as Notion makes them", () => {
     const inner = writeZip([{ path: "Note.md", bytes: Buffer.from("# Note") }]);
     const other = writeZip([{ path: "Sub/Other.md", bytes: Buffer.from("[a](../Note.md)") }]), paths = (...zips: Buffer[]) => readZip(writeZip(zips.map((bytes, i) => ({ path: `Part-${i + 1}.zip`, bytes })))).map((file) => file.path);
