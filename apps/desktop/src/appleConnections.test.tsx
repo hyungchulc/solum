@@ -56,7 +56,7 @@ describe('Apple connection permissions',()=>{
     await screen.findAllByRole('button',{name:'Allow on Mac'})
     expect(client.request).not.toHaveBeenCalled()
     expect(client.verify).not.toHaveBeenCalled()
-    expect(screen.getAllByText('Data connector not ready yet')).toHaveLength(5)
+    expect(screen.getAllByText('Data connector not ready yet')).toHaveLength(4)
     const calendar=screen.getByRole('heading',{name:'Calendar'}).closest('article')!
     const button=calendar.querySelector('button')!
     ;(client.status as ReturnType<typeof vi.fn>).mockResolvedValue(rows.map(row=>row.service==='calendar'?{...row,permission:'allowed'}:row))

@@ -43,6 +43,7 @@ export const DOCTOR_MESSAGES = [
   "Workspace directory permits access by other accounts. Restrict it to your user.",
   "Workspace directory has private file modes.",
   "Workspace permissions could not be verified.",
+  "An interrupted transcription has left copies of a recording in the workspace, and Solum could not remove them or prove that they are its own. “Prepare to remove Solum” names them. Quit Solum before you delete yours. The recordings themselves are not affected.",
   "Workspace is on a local filesystem.",
   "Workspace is in a folder that a sync service keeps in sync; the service can copy the database and its WAL separately. Move the workspace to a local folder; Solum backups already work with an external folder.",
   "Workspace is on a network filesystem. SQLite's WAL mode can be corrupted there; move the workspace to a local disk, or set SOLUM_ALLOW_NETWORK_WORKSPACE=1 to accept the risk.",

@@ -29,7 +29,7 @@ beforeEach(()=>{
   ]})
   vi.spyOn(api,'timeline').mockResolvedValue({frames:[],older:false,newer:false})
   vi.spyOn(nativeTimelineWindow,'close').mockResolvedValue()
-  callbacks.clear()
+  callbacks.clear();localStorage.clear()
   home={workspaceKey:'fixture',conversation:null,turns:[],queue:[],draft:{value:'',onDevice:false,attachmentIds:[],attachments:[],revision:0}}
   vi.spyOn(api,'homeConversation').mockImplementation(async()=>home)
   vi.spyOn(api,'saveHomeDraft').mockImplementation(async(value,onDevice,attachmentIds,expectedRevision,selection)=>{

@@ -12,6 +12,7 @@ import { isImeEvent } from '../commandPalette'
 import { isApplePlatform, pressed } from '../shortcuts'
 import { useI18n } from '../i18n'
 import { createThumbnails } from '../thumbnails'
+import { noteTimelineMoment, timelineMoment } from '../overlayPlace'
 import { createTimelinePictureLoader, type PictureSnapshot } from '../timelinePicture'
 import type { Mark } from '../timelineDraw'
 import type { Api } from '../api'
@@ -180,13 +181,23 @@ export function Timeline({ shortcut, close, openRecord, localShortcut=false, nat
     }).catch(error => { if (open.current && request === asked.current) setProblem({ error, again: () => goTo(around, pick) }) })
   }, [api])
   const goToNewest = useCallback(() => goTo(undefined, frames => ({ index: frames.length - 1 })), [goTo])
-  useEffect(goToNewest, [goToNewest])
+  useEffect(() => {
+    const left = workspaceKey ? timelineMoment(workspaceKey) : undefined
+    if (!left) { goToNewest(); return }
+    goTo(left.time, frames => {
+      const index = frames.findIndex(frame => frame.id === left.id)
+      return { index: index < 0 ? nearestFrame(frames, left.time) : index, note: frames.length ? t('This is the moment you were at. “Newest” goes to the latest capture.') : '' }
+    })
+    // Only when it opens. Another language must not move it.
+  }, [goTo, goToNewest, workspaceKey])
 
   const { frames = [], older = false, newer = false } = place?.history ?? {}
   const index = place?.index ?? 0
   const current: TimelineFrame | undefined = frames[index]
   // What was drawn belongs to the picture under it.
   useEffect(()=>setDrawing(false),[current?.id,shown])
+  const atNewest = !newer && index === frames.length - 1
+  useEffect(() => { if (workspaceKey && current) noteTimelineMoment(workspaceKey, atNewest ? undefined : { id: current.id, time: current.at }) }, [workspaceKey, current?.id, current?.at, atNewest])
   useEffect(()=>{if(current && document.activeElement===dialog.current?.querySelector('[data-timeline-close]'))strip.current?.focus()},[!!current])
 
 
@@ -340,7 +351,7 @@ export function Timeline({ shortcut, close, openRecord, localShortcut=false, nat
       aria-valuetext={current ? full.format(current.at) + ', ' + appName(current) + ', ' + current.title : ''}
       onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={() => { drag.current = undefined; settle() }}>
       {items.map(item => {
-        if (item.kind === 'gap') return <span key={'gap ' + frames[item.after]!.id} className="timeline-gap" style={{ '--x': item.x + 'px' } as CSSProperties}>{t('{time} without captures', { time: span(item.ms) })}</span>
+        if (item.kind === 'gap') return <span key={'gap ' + frames[item.after]!.id} className="timeline-gap" style={{ '--x': item.x + 'px' } as CSSProperties} title={t('Nothing was captured here: Solum or its screen capture was off, nothing changed on the screen, or it was left out by your privacy rules.')}>{t('{time} without captures', { time: span(item.ms) })}</span>
         const frame = frames[item.index]!
         return <div key={frame.id} className="timeline-frame" data-current={item.index === index || undefined} style={{ '--x': item.x + 'px', '--app': appLook(frame.app, frame.bundleId).color } as CSSProperties} title={appName(frame)}>
           <div className="timeline-small"><FramePicture frame={frame} thumbnail={thumbnail}/></div>
