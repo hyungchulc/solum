@@ -325,6 +325,15 @@ The Memory view shows an author for each entry, and can show one author alone. T
 - The answer goes to the window that asked. It is in no database, export, sync or log. The audit log has that it was connected or disconnected, and not what was looked up.
 - Copying a value puts it on the clipboard, where other programs can read it. That is one press for one value.
 
+## Apple Mail
+
+- The same way as Apple Notes and Apple Contacts, with a script and a switch of its own: only after a press of the user in the app, with routes that need `X-Solum-Request`, a constant script, and everything of the user as data on its stdin. No model, job, agent or plugin has a way to it. The database and the files of Mail are never opened.
+- **Nothing is sent.** The script has no word that lets a mail go out: not `send`, and not reply, forward or redirect. A test holds that for the whole text of the script, and the made-up Mail of the tests ends a script that says an unknown word. What it can make is one new mail, which is open in Mail from the beginning. The user looks at it and sends it there, or does not.
+- **Who gets a draft.** Each recipient is checked to be one address, with no name, no second address and no invisible character, in the app and again in solumd. There is no field for Cc or Bcc. After the draft is open, the script reads from Mail who is in it, Bcc too, and the app says when Mail has added somebody by a setting of its own. The address of a sender comes into the draft only by a press, and is shown without the name, because anyone can choose a name.
+- **What is read.** Only mailboxes that were shown to the user can be chosen, and none is chosen to begin with. solumd puts in the chosen ones itself, and opens only a mail that the last search has shown. Attachments are named, never opened. Nothing in Mail is moved, deleted or marked by Solum. Whether Mail itself takes a mail for read when it is asked for its text is checked at the first unread one, and said if it does.
+- A mail is text from elsewhere. It is shown as plain text, so nothing in it runs or loads, and with the warning for text that reads like orders to an AI when that setting is on. It goes to no model.
+- The answer goes to the window that asked. It is in no database, export, sync or log. The audit log has that it was connected or disconnected, how many mailboxes were chosen, and that a draft was opened, without a name, an address or a word of it. solumd remembers the numbers of the last found mails until the next search, and nothing else of them.
+
 ## App plugins
 
 The whole account is in [plugins.md](plugins.md#what-holds-a-plugin-and-what-does-not).

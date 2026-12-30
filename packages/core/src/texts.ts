@@ -1050,6 +1050,27 @@ export const ERROR_TEXTS = [
   "Apple Contacts could not be read. Try again.",
   "Connect Apple Contacts first.",
   "Write at least {count} characters of the name.",
+  // The Mail app on a Mac, and a draft for it. See connectors/appleMail.ts and appleMailDraft.ts.
+  "Apple Mail can only be used on a Mac.",
+  "Solum is still waiting for Apple Mail. Wait for it, or stop it first.",
+  "Asking Apple Mail was stopped.",
+  "macOS does not let Solum use Apple Mail. Open System Settings, Privacy & Security, Automation, allow Mail for Solum, and try again.",
+  "Apple Mail did not answer. Open it, see whether it or macOS waits for you, and try again.",
+  "Apple Mail sent more than Solum takes at once. Choose fewer mailboxes.",
+  "Apple Mail answered with the error {code}.",
+  "Apple Mail did not do what Solum asked for. Try again.",
+  "Connect Apple Mail first.",
+  "Look at the mailboxes of Apple Mail again before you choose.",
+  "Choose at most {count} mailboxes of Apple Mail.",
+  "Choose a mailbox of Apple Mail first.",
+  "Search Apple Mail again before you open this mail.",
+  "This mail is not in that mailbox any more. Search again.",
+  "Write between 1 and {count} addresses.",
+  "This is not one whole address: {address}",
+  "This address is there twice: {address}",
+  "The subject must be one line of at most {count} characters.",
+  "The text must have at most {count} characters.",
+  "Write a subject or a text.",
 ] as const;
 
 /** Categories overlap (a note may also be a typed error). The vocabulary enumerates each key once. */

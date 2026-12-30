@@ -1114,6 +1114,8 @@ pub async fn desktop_open_link(window:WebviewWindow,workspace:String,address:Str
 pub async fn desktop_save_file(window:WebviewWindow,workspace:String,name:String,content_base64:String,language:String)->Result<Option<String>,String>{
     use crate::desktop_actions as desktop;
     let _guard=desktop::ActionGuard::acquire().ok_or("Desktop action unavailable.")?;
+    // Only main has something to save.
+    if window.label()!="main"{return Err("Invalid native caller.".into())}
     let bytes=desktop::decode(&name,&content_base64).ok_or("Invalid or oversized download.")?;
     let generation=desktop_generation(&window,&workspace).await?;
     let detail=format!("{name} ({} bytes)",bytes.len());
