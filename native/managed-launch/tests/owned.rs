@@ -1,8 +1,9 @@
 #![cfg(unix)]
 use sha2::{Digest, Sha256};
 use solum_managed_launch::{
-    start_owned, start_owned_authenticated_with_writer_channel, ReceiptError, ShutdownError,
-    ShutdownOutcome, StartupError,
+    start_owned, start_owned_authenticated_cancellable,
+    start_owned_authenticated_with_writer_channel, ReceiptError, ShutdownError, ShutdownOutcome,
+    StartStep, StartupError,
 };
 use std::{
     io::{Read, Write},
@@ -53,9 +54,10 @@ fn synthetic_child() {
     if let Ok(path) = std::env::var("SOLUM_TEST_PID_FILE") {
         std::fs::write(path, std::process::id().to_string()).unwrap();
     }
-    let mut challenge = Vec::new();
-    std::io::stdin().read_to_end(&mut challenge).unwrap();
-    assert_eq!(challenge.len(), 65);
+    // The write end stays open, so there is no EOF after the challenge.
+    assert_eq!(std::env::var("SOLUM_MANAGED_LIFELINE").as_deref(), Ok("1"));
+    let mut challenge = [0u8; 65];
+    std::io::stdin().read_exact(&mut challenge).unwrap();
     assert_eq!(challenge[64], b'\n');
     assert!(challenge[..64]
         .iter()
@@ -67,6 +69,10 @@ fn synthetic_child() {
     let emit = |pid| {
         // Newline separates test harness's ordinary prefix from our receipt.
         println!("\nSOLUM_MANAGED_READY {{\"version\":1,\"digest\":\"{digest}\",\"pid\":{pid},\"port\":{PORT}}}");
+        std::io::stdout().flush().unwrap();
+    };
+    let say = |rest: &str| {
+        println!("\nSOLUM_MANAGED_PROGRESS {{\"version\":1,\"digest\":\"{digest}\",{rest}}}");
         std::io::stdout().flush().unwrap();
     };
     if mode != "writer" {
@@ -99,6 +105,47 @@ fn synthetic_child() {
             thread::sleep(Duration::from_secs(30));
         }
         "silent" => thread::sleep(Duration::from_secs(30)),
+        "advancing" => {
+            for done in 0..25 {
+                say(&format!(
+                    "\"step\":\"restore\",\"done\":{done},\"total\":25"
+                ));
+                thread::sleep(Duration::from_millis(100));
+            }
+            emit(std::process::id());
+            thread::sleep(Duration::from_secs(30));
+        }
+        "repeating" => loop {
+            say("\"step\":\"restore\",\"done\":1,\"total\":25");
+            thread::sleep(Duration::from_millis(100));
+        },
+        "quiet" => {
+            say("\"step\":\"database\",\"quiet\":20");
+            thread::sleep(Duration::from_millis(1800));
+            emit(std::process::id());
+            thread::sleep(Duration::from_secs(30));
+        }
+        "lifeline" => {
+            let dir = std::path::PathBuf::from(std::env::var("SOLUM_TEST_DESCENDANT_DIR").unwrap());
+            // A program that the child starts has all that the child has, and
+            // must not keep the lifeline open.
+            Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--ignored",
+                    "--exact",
+                    "synthetic_descendant",
+                    "--nocapture",
+                    "--test-threads=1",
+                ])
+                .spawn()
+                .unwrap();
+            emit(std::process::id());
+            let mut rest = Vec::new();
+            std::io::stdin().read_to_end(&mut rest).unwrap();
+            assert!(rest.is_empty());
+            std::fs::write(dir.join("ended"), b"fixture").unwrap();
+            std::process::exit(0);
+        }
         "stdout-limit" => {
             println!();
             for _ in 0..20 {
@@ -204,8 +251,14 @@ fn fake(mode: &str) -> Command {
 #[test]
 fn explicit_owned_writer_fd_preserves_readiness_and_revokes_extracted_channel() {
     let cancel = AtomicBool::new(false);
-    let (mut child, _) =
-        start_owned_authenticated_with_writer_channel(fake("writer"), PORT, WAIT, &cancel).unwrap();
+    let (mut child, _) = start_owned_authenticated_with_writer_channel(
+        fake("writer"),
+        PORT,
+        WAIT,
+        &cancel,
+        &mut |_| (),
+    )
+    .unwrap();
     let channel = child.take_capture_writer_channel().unwrap();
     assert!(child.take_capture_writer_channel().is_none());
     let (mut stream, key, digest, live) = channel.into_parts();
@@ -273,6 +326,106 @@ fn timeout_cleans_up_owned_child() {
     assert!(matches!(result, Err(StartupError::Timeout)));
     assert!(start.elapsed() < WAIT);
     assert_reaped(pid_text.unwrap().parse().unwrap());
+}
+
+#[test]
+fn a_start_that_goes_on_outlives_the_limit_on_silence() {
+    let cancel = AtomicBool::new(false);
+    let mut seen = Vec::new();
+    let start = Instant::now();
+    let (mut child, _) = start_owned_authenticated_cancellable(
+        &mut fake("advancing"),
+        PORT,
+        Duration::from_secs(1),
+        &cancel,
+        &mut |news| seen.push(news),
+    )
+    .unwrap();
+    assert!(start.elapsed() > Duration::from_secs(2));
+    child.terminate().unwrap();
+    assert!(seen.iter().all(|news| news.step == StartStep::Restore));
+    assert_eq!(seen.last().unwrap().done, Some(24));
+}
+
+#[test]
+fn the_same_progress_again_is_silence() {
+    let start = Instant::now();
+    let result = start_owned(&mut fake("repeating"), PORT, Duration::from_secs(1));
+    assert!(matches!(result, Err(StartupError::Timeout)));
+    assert!(start.elapsed() < WAIT);
+}
+
+#[test]
+fn a_step_can_ask_for_a_longer_silence() {
+    let mut child = start_owned(&mut fake("quiet"), PORT, Duration::from_secs(1)).unwrap();
+    child.terminate().unwrap();
+}
+
+/// Stands for the app: owns one child and does nothing until it is killed.
+#[test]
+#[ignore]
+fn synthetic_parent() {
+    let Ok(dir) = std::env::var("SOLUM_TEST_DESCENDANT_DIR") else {
+        return;
+    };
+    let _owned = start_owned(&mut fake("lifeline"), PORT, WAIT).unwrap();
+    std::fs::write(std::path::Path::new(&dir).join("owns"), b"fixture").unwrap();
+    thread::sleep(Duration::from_secs(30));
+}
+
+#[test]
+fn a_killed_owner_ends_its_child_and_a_living_one_does_not() {
+    let scratch = Scratch::new();
+    let mut parent = Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--ignored",
+            "--exact",
+            "synthetic_parent",
+            "--nocapture",
+            "--test-threads=1",
+        ])
+        .env("SOLUM_TEST_DESCENDANT_DIR", &scratch.0)
+        .spawn()
+        .unwrap();
+    let there = |name: &str, time: Duration| {
+        let deadline = Instant::now() + time;
+        while !scratch.0.join(name).exists() {
+            if Instant::now() >= deadline {
+                return false;
+            }
+            thread::sleep(Duration::from_millis(5));
+        }
+        true
+    };
+    let owns = there("owns", WAIT) && there("ready", WAIT);
+    let early = there("ended", Duration::from_millis(500));
+    // SIGKILL, so nothing of the parent can still run.
+    parent.kill().unwrap();
+    parent.wait().unwrap();
+    assert!(owns, "the parent did not start its child");
+    assert!(!early, "the child ended although its owner was there");
+    // The descendant goes on for up to WAIT and holds what it inherited.
+    assert!(there("ended", Duration::from_secs(2)));
+    assert!(!scratch.0.join("done").exists());
+    std::fs::write(scratch.0.join("release"), b"go").unwrap();
+    assert!(there("done", WAIT));
+}
+
+struct Scratch(std::path::PathBuf);
+impl Scratch {
+    fn new() -> Self {
+        let mut random = [0; 16];
+        getrandom::fill(&mut random).unwrap();
+        let name = format!("solum-fake-owner-{:032x}", u128::from_ne_bytes(random));
+        let dir = std::env::temp_dir().join(name);
+        std::fs::create_dir(&dir).unwrap();
+        Self(dir)
+    }
+}
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
 }
 
 fn assert_reaped(pid: u32) {
