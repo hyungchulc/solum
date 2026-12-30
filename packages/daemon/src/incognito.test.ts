@@ -162,11 +162,17 @@ describe("an incognito session", () => {
       ["POST", "/api/recording", { title: SECRET }], ["POST", "/api/reprise/migrate", { sampleJsonl: `{"text":"${SECRET}"}` }], ["POST", "/api/reprise/import", { sourcePath: dir }],
       ["POST", "/api/scheduler/nightly_maintenance/run", {}], ["POST", "/api/scheduler/brief/run", {}], ["POST", `/api/inbox/agents/${agent}/tasks`, { text: SECRET, key: "k" }], ["POST", "/api/forest/bring", {}],
       ["POST", "/api/chat", { message: SECRET, modelId: "claude", conversationId: saved.id }], ["POST", "/api/chat", { message: SECRET, modelId: "claude", tools: "claude", toolsGrant: "x" }],
-      ["POST", "/api/chat", { message: `A dashboard for ${SECRET}` }], ["POST", "/api/captions/answer", { lines: [SECRET], modelId: "claude", tools: true, toolsGrant: "x" }],
+      ["POST", "/api/captions/answer", { lines: [SECRET], modelId: "claude", tools: true, toolsGrant: "x" }],
     ];
     for (const [method, route, body] of refused) {
       const { status, data } = await call(method, route, body);
       expect([status, !!data.text], `${route} ${JSON.stringify(data)}`).toEqual([409, true]);
+    }
+    // The word alone refuses nothing and makes nothing, with a model and without one.
+    for (const [modelId, message] of [["claude", `Did the meeting about the dashboard for ${SECRET} move?`], ["claude", "대시보드 회의 옮겨졌어?"], ["claude", "ダッシュボードの会議は動いた?"], ["solum-local", `A dashboard for ${SECRET}`]]) {
+      const answered = await ok("POST", "/api/chat", { modelId, message });
+      expect(answered).toMatchObject({ modelUsed: modelId });
+      expect(answered).not.toHaveProperty("generatedDashboard");
     }
     const notes = { workspace: workspaceDir, files: [{ path: "a.md", contentBase64: text(`# ${SECRET}\n`) }], destination: "records", conflicts: "skip" };
     const { preview } = await ok("POST", "/api/notes/preview", notes);
@@ -220,7 +226,7 @@ describe("an incognito session", () => {
     expect(JSON.stringify(status)).not.toMatch(/incognito/i);
 
     const { discarded, incognito: after } = await leave();
-    expect(discarded).toEqual({ chats: 1, turns: 2, files: 1, unanswered: 0 });
+    expect(discarded).toEqual({ chats: 5, turns: 6, files: 1, unanswered: 0 });
     expect(after).toMatchObject({ chats: [], holds: { chats: 0, turns: 0, files: 0, unanswered: 0 } });
     expect(after.session).toBeUndefined();
     const end = difference(before.tables, everything().tables);
