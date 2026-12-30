@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import type { OneDb, UpdateRecordInput } from "../db/oneDb.js";
 import { RecordTrash } from "../db/recordTrash.js";
 import { Credentials } from "../security/credentials.js";
@@ -7,8 +7,9 @@ import { textOf, told, type SolumText } from "../texts.js";
 import type { ExclusionRules, OneDbRecord } from "../types.js";
 import { CalDav, type Lookup } from "./caldav.js";
 import { parseIcs, type IcsCalendar, type IcsEvent } from "./ics.js";
-import { CalendarError, IcsFeed, typedAddress, type CalendarProvider, type Change, type FoundCalendar } from "./provider.js";
+import { CalendarError, digest, IcsFeed, typedAddress, type CalendarProvider, type Change, type FoundCalendar } from "./provider.js";
 import { occurrencesOf, type Occurrence } from "./recurrence.js";
+import { TaskLists, type TaskListChange, type TaskListInfo } from "./taskLists.js";
 
 const TABLES = `
 CREATE TABLE IF NOT EXISTS calendar_accounts (
@@ -89,6 +90,8 @@ export interface CalendarAccountInfo {
   id: string; kind: CalendarKind; name: string; host: string; username?: string; enabled: boolean; lastOk?: string; nextAt?: string;
   problem?: { at: string; error: string; errorText?: SolumText; signIn?: boolean };
   running: boolean; calendars: CalendarInfo[];
+  /** Its lists of tasks, which can be written to as well. */
+  taskLists: TaskListInfo[];
 }
 
 /** `url` is what the user wrote, or where the domain led. */
@@ -97,7 +100,6 @@ type Row = Record<string, string | number | null>;
 type Field = "title" | "body" | "startAt" | "endAt" | "calendar" | "calendarEvent" | "location" | "link" | "timeZone";
 type Fields = Partial<Record<Field, string | null>>;
 const COLUMNS: readonly Field[] = ["title", "body", "startAt", "endAt"];
-const digest = (value: string | null | undefined) => createHash("sha256").update(value ?? "\0").digest("base64url").slice(0, 16);
 
 /** What the user wrote as an address. One for mail stands for its domain. */
 const placeOf = (address: string) => typedAddress(/^[^\s/@]+@([^\s/@]+)$/.exec(address.trim())?.[1] ?? address);
@@ -107,10 +109,11 @@ export const calendarHost = (address: string) => placeOf(address).host;
 /** The user has switched it off, or it is not there any more. */
 class Ended extends Error {}
 
-/** The calendars that the user has connected. They are only read. solumd has one of these, because it knows what is running. */
+/** The calendars that the user has connected. Events are only read. Tasks go both ways where the user has said so, see `TaskLists`. solumd has one of these, because it knows what is running. */
 export class Calendars {
   private readonly credentials: Credentials;
   private readonly trash: RecordTrash;
+  private readonly taskLists: TaskLists;
   private readonly running = new Map<string, { stop: AbortController; done: Promise<void> }>();
   private closed = false;
 
@@ -118,9 +121,11 @@ export class Calendars {
     db.sqlite.exec(TABLES);
     this.credentials = new Credentials(db.workspaceDir, "credentials-calendar");
     this.trash = new RecordTrash(db);
+    this.taskLists = new TaskLists(db, this.trash, rules, { now: () => this.now(), zone: () => this.zone(), actor: CALENDAR_ACTOR });
   }
 
   private now() { return this.options.now?.() ?? new Date(); }
+  private zone() { return this.options.zone ?? Intl.DateTimeFormat().resolvedOptions().timeZone; }
   private later(ms: number) { return new Date(this.now().getTime() + ms).toISOString(); }
   private row(id: string) { return this.db.sqlite.prepare("SELECT * FROM calendar_accounts WHERE id = ?").get(id) as Row | undefined; }
 
@@ -138,6 +143,7 @@ export class Calendars {
         id: one.id as string, name: one.name as string, chosen: !!one.chosen, ...(one.synced_at && { syncedAt: one.synced_at as string }),
         events: one.events as number, unread: one.unread as number, withheld: one.withheld as number,
       })),
+      taskLists: this.taskLists.of(row.id as string),
     }));
   }
 
@@ -183,10 +189,11 @@ export class Calendars {
 
   /** What is not chosen and not there any more goes. What was chosen stays, with what came from it. */
   private keepCalendars(account: string, found: readonly FoundCalendar[], chosen = false) {
-    const { sqlite } = this.db, save = sqlite.prepare("INSERT INTO calendars (id, account_id, href, name, chosen) VALUES (?, ?, ?, ?, ?) ON CONFLICT (account_id, href) DO UPDATE SET name = excluded.name");
-    for (const { href, name } of found) save.run(randomUUID(), account, href, name, Number(chosen));
+    const { sqlite } = this.db, events = found.filter(({ noEvents }) => !noEvents), save = sqlite.prepare("INSERT INTO calendars (id, account_id, href, name, chosen) VALUES (?, ?, ?, ?, ?) ON CONFLICT (account_id, href) DO UPDATE SET name = excluded.name");
+    this.taskLists.keep(account, found);
+    for (const { href, name } of events) save.run(randomUUID(), account, href, name, Number(chosen));
     for (const { id, href } of sqlite.prepare("SELECT id, href FROM calendars c WHERE account_id = ? AND chosen = 0 AND NOT EXISTS (SELECT 1 FROM calendar_events e WHERE e.calendar_id = c.id)").all(account) as Row[]) {
-      if (!found.some((one) => one.href === href)) sqlite.prepare("DELETE FROM calendars WHERE id = ?").run(id!);
+      if (!events.some((one) => one.href === href)) sqlite.prepare("DELETE FROM calendars WHERE id = ?").run(id!);
     }
   }
 
@@ -253,6 +260,16 @@ export class Calendars {
     return this.get(id);
   }
 
+  /** What the user decides about a list of tasks. Null when it is not there. */
+  async changeTasks(id: string, list: string, change: TaskListChange): Promise<CalendarAccountInfo | null> {
+    // Written down first, so what is on its way stops at the next task. Then it ends, and begins anew with what counts now.
+    if (!this.taskLists.change(id, list, change)) return null;
+    await this.halt(id);
+    this.db.sqlite.prepare("UPDATE calendar_accounts SET next_at = ? WHERE id = ? AND next_at IS NOT NULL").run(this.later(0), id);
+    void this.sync(id);
+    return this.get(id);
+  }
+
   /** Forgets the account and its password. Its records stay, or go to the trash. At the other end nothing changes. */
   async remove(id: string, keep: boolean): Promise<boolean> {
     const row = this.row(id);
@@ -261,7 +278,7 @@ export class Calendars {
     await this.halt(id);
     this.db.transaction(() => {
       const records = this.db.sqlite.prepare("SELECT DISTINCT record_id FROM calendar_events e JOIN calendars c ON c.id = e.calendar_id WHERE c.account_id = ?").all(id) as Row[];
-      if (!keep) for (const { record_id: record } of records) this.trash.put(record as string, "desktop_ui");
+      if (!keep) for (const record of [...records.map(({ record_id: event }) => event as string), ...this.taskLists.cameFrom(id)]) this.trash.put(record, "desktop_ui");
       this.db.sqlite.prepare("DELETE FROM calendar_accounts WHERE id = ?").run(id);
     });
     this.credentials.delete(row.secret_file as string);
@@ -308,6 +325,17 @@ export class Calendars {
       for (const calendar of sqlite.prepare("SELECT * FROM calendars WHERE account_id = ? AND chosen = 1 ORDER BY id").all(id) as Row[]) {
         // One calendar that is not there any more does not keep the others from being read.
         try { await this.read(provider, row, calendar, signal); } catch (error) {
+          signal.throwIfAborted();
+          if (error instanceof Ended || (error as CalendarError).signIn) throw error;
+          problem ??= error;
+        }
+      }
+      if (provider instanceof CalDav) for (const list of this.taskLists.chosen(id)) {
+        try {
+          await this.taskLists.sync(provider, list, row.host as string, () => {
+            if (signal.aborted || !sqlite.prepare("SELECT 1 FROM calendar_accounts WHERE id = ? AND enabled AND secret_file = ?").get(id, row.secret_file!)) throw new Ended();
+          }, signal);
+        } catch (error) {
           signal.throwIfAborted();
           if (error instanceof Ended || (error as CalendarError).signIn) throw error;
           problem ??= error;
@@ -370,7 +398,7 @@ export class Calendars {
     // Some feeds leave the UID out. Such an event is another one when its time or its title changes.
     for (const event of file.events) { const uid = event.uid ?? `solum:${digest(event.start.value + event.summary)}`; groups.set(uid, [...groups.get(uid) ?? [], event]); }
     let unread = file.skippedEvents, withheld = 0, room = MOST_RECORDS - Number(sqlite.prepare("SELECT COUNT(*) AS count FROM calendar_events WHERE calendar_id = ?").get(id)!.count);
-    const here = this.options.zone ?? Intl.DateTimeFormat().resolvedOptions().timeZone, present = new Set<string>(), verdicts = new Map<IcsEvent, Fields | null>();
+    const here = this.zone(), present = new Set<string>(), verdicts = new Map<IcsEvent, Fields | null>();
     let lasting = unread > 0;
     for (const [uid, events] of groups) {
       const { found, unclear: some } = occurrencesOf(events, window, here);

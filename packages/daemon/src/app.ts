@@ -2567,10 +2567,35 @@ function addCalendar({ ctx, body, signal }: RouteCall) {
 
 /** One change at a time, so the log says what it was. */
 async function changeCalendar({ ctx, params, body, signal }: RouteCall) {
-  const id = params[0]!, { name, calendars } = found(ctx.calendars.get(id), "Calendar"), enabled = optBoolean(body, "enabled"), chosen = optBoolean(body, "chosen");
+  const id = params[0]!, { name, calendars, taskLists } = found(ctx.calendars.get(id), "Calendar"), enabled = optBoolean(body, "enabled"), chosen = optBoolean(body, "chosen");
   if (enabled !== undefined) {
     authorizeUserAction(ctx, "settings_change", `switch the calendars of ${name} ${enabled ? "on" : "off"}`);
     return ctx.calendars.setEnabled(id, enabled);
+  }
+  if (body.taskList !== undefined) {
+    const list = found(taskLists.find((one) => one.id === reqString(body, "taskList")), "Task list"), where = `the task list ${list.name} of ${name}`;
+    const writes = optBoolean(body, "writes"), takesNew = optBoolean(body, "takesNew");
+    if (chosen !== undefined) {
+      authorizeUserAction(ctx, "settings_change", `${chosen ? "read" : "stop reading"} ${where}`);
+      return ctx.calendars.changeTasks(id, list.id, { chosen });
+    }
+    if (writes !== undefined) {
+      authorizeUserAction(ctx, "settings_change", `${writes ? "write changes to" : "stop writing to"} ${where}`);
+      return ctx.calendars.changeTasks(id, list.id, { writes });
+    }
+    if (takesNew !== undefined) {
+      authorizeUserAction(ctx, "settings_change", `${takesNew ? "put new tasks into" : "put no new tasks into"} ${where}`);
+      return ctx.calendars.changeTasks(id, list.id, { takesNew });
+    }
+    if (body.missing !== undefined) {
+      const missing = reqEnum(body, "missing", ["trash", "keep"] as const);
+      authorizeUserAction(ctx, "settings_change", `${missing === "keep" ? "keep" : "put into the trash"} the ${list.missing} tasks that are missing in ${where}`);
+      return ctx.calendars.changeTasks(id, list.id, { missing });
+    }
+    // One task at a time. Its title is not the log's business, so it is named by its id here.
+    const task = found(list.asks.find((one) => one.id === reqString(body, "task")), "Task").id, there = reqEnum(body, "there", ["delete", "keep"] as const);
+    authorizeUserAction(ctx, there === "delete" ? "delete_record" : "settings_change", `${there} the task ${task} in ${where}`);
+    return ctx.calendars.changeTasks(id, list.id, { task, there });
   }
   if (chosen !== undefined) {
     const calendar = found(calendars.find((one) => one.id === reqString(body, "calendar")), "Calendar");
@@ -2578,7 +2603,7 @@ async function changeCalendar({ ctx, params, body, signal }: RouteCall) {
     return ctx.calendars.choose(id, calendar.id, chosen);
   }
   const address = optString(body, "address"), password = optString(body, "password");
-  if (address === undefined && password === undefined) throw new InputError("Give enabled, calendar and chosen, address, or password.");
+  if (address === undefined && password === undefined) throw new InputError("Give enabled, calendar and chosen, taskList and what changes about it, address, or password.");
   authorizeUserAction(ctx, "settings_change", `use another ${address === undefined ? "password" : "address"} for the calendars of ${name}`);
   return ctx.calendars.renew(id, { address, password }, signal);
 }
