@@ -54,12 +54,21 @@ function serialized<T>(ctx: SolumContext, run: () => Promise<T> | T): Promise<T>
   return next;
 }
 
-function requireScope(call: ModelCall) {
-  if (call.ctx.recoveryOnly || call.workspaceSeen !== call.ctx.workspaceKey || workspaceKey(call.ctx.db) !== call.ctx.workspaceKey) {
-    throw refuse(409, "Solum has another workspace open now, or a backup was restored in this one. Nothing was done. Refresh to see it.");
-  }
-  call.signal.throwIfAborted();
+/** Capture the exact workspace before waiting in the queue; never resolve a late call against its replacement. */
+function scopeOf({ ctx, signal, workspaceSeen }: Pick<ModelCall, "ctx" | "signal" | "workspaceSeen">, requireKey = false) {
+  const db = ctx.db, dir = ctx.workspaceDir, key = ctx.workspaceKey;
+  const check = () => {
+    signal.throwIfAborted();
+    ctx.closing?.signal.throwIfAborted();
+    if (ctx.recoveryOnly || ctx.db !== db || ctx.workspaceDir !== dir || ctx.workspaceKey !== key ||
+        workspaceKey(db) !== key || ((requireKey || workspaceSeen !== undefined) && workspaceSeen !== key)) {
+      throw refuse(409, "Solum has another workspace open now, or a backup was restored in this one. Nothing was done. Refresh to see it.");
+    }
+  };
+  check();
+  return check;
 }
+const requireScope = (call: ModelCall) => scopeOf(call, true);
 
 /** Free metadata only: CLI presence and OpenCode's list, plus the Ollama catalog. No model request is sent. */
 async function readCatalogs(policy: ReturnType<typeof modelUpdatePolicy>, signal: AbortSignal): Promise<ProviderCatalog[]> {
@@ -99,11 +108,18 @@ export interface ModelSuggestionsAnswer {
 }
 
 /** One check against the stored snapshot. Reads only: callers decide whether the check is recorded. */
-async function checkModelUpdates(ctx: SolumContext, signal: AbortSignal) {
+async function checkModelUpdates(ctx: SolumContext, signal: AbortSignal, checkScope: () => void) {
+  checkScope();
   const now = new Date(), store = readModelUpdatesFile(storePath(ctx));
   const policy = modelUpdatePolicy(getSettings(ctx.db));
   if (policy.enabled === false) return { now, store, diff: null, catalogs: [] as ProviderCatalog[] };
   const catalogs = await readCatalogs(policy, signal);
+  checkScope();
+  // A result checked under an older opt-in/local-only policy must not be returned or recorded.
+  const current = modelUpdatePolicy(getSettings(ctx.db));
+  if (policy.enabled !== current.enabled || policy.localOnly !== current.localOnly || policy.offline !== current.offline) {
+    throw refuse(409, "Model discovery settings changed. Nothing was recorded. Check again.");
+  }
   const diff = diffModelCatalogs({ catalogs, snapshot: store.snapshot, state: store.state, now, policy });
   return { now, store, diff, catalogs };
 }
@@ -123,20 +139,21 @@ async function checkModelUpdates(ctx: SolumContext, signal: AbortSignal) {
  * `changedFields` (#527, Slice 4). Nothing is switched, and no default, role or Auto route changes.
  */
 export async function modelSuggestions(call: ModelCall): Promise<ModelSuggestionsAnswer> {
-  const { ctx, signal, workspaceSeen } = call;
-  // Nothing of a check is recorded while Solum is incognito: the answer says what it would suggest, and leaves no
-  // snapshot, no decision and no pruned snooze behind. The session is asked again after the provider check, because a
-  // session that began while it ran is a session all the same.
-  const quiet = isIncognito(ctx.db);
+  const { ctx, signal, workspaceSeen } = call, check = scopeOf(call);
+  // Model discovery leaves no snapshot, decision or pruned snooze in Incognito. Check the session again after the
+  // asynchronous metadata read, as well as the captured workspace and current discovery policy.
+  const quiet = isIncognito(ctx.db), incognitoVersion = ctx.incognito.version;
   return serialized(ctx, async () => {
-    const { now, store, diff, catalogs } = await checkModelUpdates(ctx, signal);
+    const { now, store, diff, catalogs } = await checkModelUpdates(ctx, signal, check);
+    check();
     if (!diff) {
       return { suggestions: [], baseline: false, checkedAt: now.toISOString(), enabled: false, stored: false, mutedProviders: store.state.mutedProviders };
     }
     const models = getSettings(ctx.db).models;
     // Asked again after the read, together with the policy itself: a session that began while the check waited in the
     // queue or read the providers is a session, and a detection that was switched off meanwhile records nothing either.
-    const recordable = !quiet && !isIncognito(ctx.db) && modelUpdatePolicy(getSettings(ctx.db)).enabled !== false;
+    // Leaving also advances the Incognito version; a read spanning the entire session cannot silently record afterward.
+    const recordable = !quiet && ctx.incognito.version === incognitoVersion && !isIncognito(ctx.db) && modelUpdatePolicy(getSettings(ctx.db)).enabled !== false;
     const stored = recordable && !ctx.recoveryOnly && workspaceKey(ctx.db) === ctx.workspaceKey && workspaceSeen === ctx.workspaceKey;
     // An expired snooze is announced again by this check; its left-over decision leaves in the same write (#527, Slice 5).
     const { state } = stored ? pruneExpiredSnoozes(store.state, now) : { state: store.state };
@@ -171,9 +188,11 @@ export interface ModelSuggestionSummaryAnswer extends ModelUpdateSummary {
  * still announces what is new. It also counts the persisted `pending` suggestions that are present in the eligible
  * current catalogs (#527, Slice FQ) without changing them. No setting, default, role or Auto route is changed here either.
  */
-export async function modelSuggestionSummary({ ctx, signal }: Pick<ModelCall, "ctx" | "signal">): Promise<ModelSuggestionSummaryAnswer> {
+export async function modelSuggestionSummary(call: Pick<ModelCall, "ctx" | "signal" | "workspaceSeen">): Promise<ModelSuggestionSummaryAnswer> {
+  const { ctx, signal } = call, check = scopeOf(call);
   return serialized(ctx, async () => {
-    const { now, store, diff, catalogs } = await checkModelUpdates(ctx, signal);
+    const { now, store, diff, catalogs } = await checkModelUpdates(ctx, signal, check);
+    check();
     const merged = diff ? mergePendingModelSuggestions(store.pending, diff.suggestions, store.state, now) : [];
     const waiting = diff ? reconcilePendingModelSuggestions(merged, catalogs, store.state, now).suggestions : [];
     return {
@@ -185,8 +204,9 @@ export async function modelSuggestionSummary({ ctx, signal }: Pick<ModelCall, "c
 
 /** Applies one decision in this workspace and writes the store atomically. */
 function changeState(call: ModelCall, apply: (store: ModelUpdatesStore, now: Date) => ModelUpdatesStore): Promise<{ state: ModelUpdateState }> {
-  requireScope(call);
+  const check = requireScope(call);
   return serialized(call.ctx, () => {
+    check();
     const path = storePath(call.ctx), store = readModelUpdatesFile(path);
     const next = apply(store, new Date());
     writeModelUpdatesFile(path, next);
@@ -237,8 +257,9 @@ export function dismissAllSuggestions(call: ModelCall) {
     throw new InputError(`suggestions must be a non-empty list of at most ${MAX_DISMISS_ALL} suggestions.`);
   }
   const items = list.map((entry) => decisionOf(asObject(entry, "suggestion")));
-  requireScope(call);
+  const check = requireScope(call);
   return serialized(call.ctx, () => {
+    check();
     const path = storePath(call.ctx), store = readModelUpdatesFile(path), now = new Date();
     const state = dismissModels(store.state, items.map((item) => ({ ...item, now })));
     const pending = removePendingModelSuggestions(store.pending, items);
@@ -311,8 +332,9 @@ export function unignoreSuggestion(call: ModelCall) {
   if (!call.asked) throw new HttpError(403, "Reopening a new-model suggestion needs the header X-Solum-Request: 1.");
   const provider = reqString(call.body, "provider").trim(), modelId = reqString(call.body, "modelId").trim();
   if (provider.length > 200 || modelId.length > 200) throw new InputError("provider and modelId must each name one provider and one model.");
-  requireScope(call);
+  const check = requireScope(call);
   return serialized(call.ctx, () => {
+    check();
     const path = storePath(call.ctx), store = readModelUpdatesFile(path);
     const reopened = reopenModelSuggestion(store.state, store.snapshot, provider, modelId);
     if (!reopened.reopened) return { reopened: false, state: store.state };
