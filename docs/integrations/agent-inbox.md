@@ -25,6 +25,30 @@ Directly, between the agent and Solum on your computer. Nothing lies in a shared
 | Muse | A custom connector for the MCP address, with a schedule every 5 minutes | A schedule that asks over HTTPS |
 | Another agent | HTTPS or MCP | |
 
+### An agent of your own
+
+**Connect another agent** gives any agent that can use HTTPS or MCP a place of its own, with a name and a token (#487). It comes to the inbox like Pickle and Muse, with the same tasks and the same rules. Solum never calls it: there is no field for an address of the agent, and an address in its name or in what it says about itself is only text.
+
+The card of each agent, also of Pickle and Muse, says how far it has got. That comes only from what the agent has done with the token it has now:
+
+| Known so far | What it takes | What to do next |
+| --- | --- | --- |
+| Only the token is made | | Set the agent up with the text |
+| It came in | One request with its token | Send the test task |
+| It took a task | A claim | Look at the task |
+| It took a task and sent an answer | An answer that says `done` and counted. The time is that of the last one | |
+
+- A new token begins again at the top. Deleting a task takes nothing away.
+- When it has come before, but not for more than 15 minutes, the card says so, and where to look.
+- None of these says that the agent is connected at this moment, or who is behind the token.
+- A token has no end date. It ends when you make a new one, revoke it, remove the agent or restore a backup. Tasks that a revoke has cancelled stay cancelled, and one that the agent had already is not given out again by itself.
+
+**Send the test task** leaves an ordinary task with a fixed text that you see beside the button: the agent is to answer with one word and do nothing else. It goes only when you press, stands in the list under Usage like any other, and only one is open at a time. When an answer comes, both ways work.
+
+**What it says about itself.** An agent can send `hello`: a sentence on what it is, and a list of what it can do. That is optional, and agents from before it was there go on as they are. The card shows it as the words of the agent. Nobody checks it, it opens nothing, and it is gone with the token.
+
+**Your own note.** In the card you can write down what you want to give this agent. It stands beside the field for a new task. It is only for you: no agent gets it, and Solum does not compare tasks with it.
+
 ## The public address
 
 The button first only looks (`tailscale status --json`, `tailscale funnel status --json`), also in the Mac app of Tailscale, whose command is not on the `PATH`. Then Solum shows the address and asks. After your yes it runs `tailscale funnel --https=<port> <local port>` as a program of its own, never with `--bg`. That local port belongs to a small guard program of Solum, which passes requests on to the inbox port while solumd runs.
@@ -73,14 +97,20 @@ Meta has a [Muse Gadget SDK](https://github.com/meta/muse-gadget-sdk) (Apache-2.
 
 ```
 waiting ──claim──▶ claimed ──reply──▶ done | failed
-   ▲                  │
-   └── the lease ends ┘        cancelled: by you at any time, by a revoke, or by a restore
+   ▲                │   ▲
+   │         no word│   │progress       cancelled: by you at any time, by a revoke, or by a restore
+   │                ▼   │
+   └── only you ── silent ──reply──▶ done | failed
 ```
 
 - A claim holds for 10 minutes. Each note of progress gives 10 more.
-- When it runs out, the task is offered again, 3 times in all. Then it is `failed`. A task that nobody takes for 7 days is `failed` too.
-- Each claim has an id, and progress and reply need it. When the time of a claim is over:
-  - The last claim can still answer while nobody has got the task again. The work is done, so the answer counts.
+- When it runs out, the task is `silent`. The agent can have stopped, or can be slow and still at work, and Solum cannot tell which. So the task is **not** offered again by itself, because it would then be done twice:
+  - Solum shows you that there was no word, and since when. It also counts under live activity as something to look at.
+  - The next progress or answer of that agent counts as before, however late it is.
+  - **Give it out again** is yours to press. Look first at what is done already. If the agent is heard of before the next run takes the task, it keeps it.
+- A task that nobody takes for 7 days is `failed`, and so is one with no word for 7 days. An answer after that still counts.
+- Each claim has an id, and progress and reply need it. After you have given a task out again:
+  - The claim before can still answer while nobody has got the task again. The work is done, so the answer counts.
   - Any other late answer (another claim has the task or has answered it, or you have cancelled it) gets 409. Solum keeps it and shows it to you as late, because the agent may have done something twice or after the cancel.
 - A cancel or a revoke cannot stop an agent that has begun. It hears of a cancel with its next request.
 
@@ -95,11 +125,12 @@ Every request needs `Authorization: Bearer <token>`. A POST has a JSON body. Tim
 | `POST /v1/inbox/progress` | `{"claim", "text", "key"?}` | `{"leaseUntil", "replayed"}` |
 | `POST /v1/inbox/reply` | `{"claim", "text", "status": "done" \| "failed"}` | `{"task", "state", "replayed"}` |
 | `GET /v1/inbox/result?task=<id>` | | `{"task", "state", "reason"?, "attempts", "answer"?}`, without the text of the task |
+| `POST /v1/inbox/hello` | `{"about", "can"?}`, `can` is a list of short texts | `{"noted": true}`. Optional, see [An agent of your own](#an-agent-of-your-own). The next one takes its place |
 | `POST /v1/memory/search` | `{"query", "limit"?, "layer"?}` | `{"hits"}`: Memory Forest pages the agent of the token may read, and only those |
 | `POST /v1/memory/read` | `{"path", "lineStart"?, "lineEnd"?}` | `{"path", "content", "totalLines", "revision"}` |
 | `POST /v1/memory/timeline` | `{"since"?, "until"?, "subject"?, "limit"?}` | `{"entries"}` within the grant |
 | `POST /v1/memory/propose` | `{"path", "layer", "content", "mode"?, "authorModel"?, "session"?, "evidenceRefs"?}` | `{"proposal"}`: a pending proposal; nothing is written until you approve it |
-| `POST /mcp` | JSON-RPC | The same five as MCP tools: `inbox_count`, `inbox_claim`, `inbox_progress`, `inbox_reply`, `inbox_result` — and `memory_search`, `memory_read`, `memory_timeline`, `memory_propose_write` |
+| `POST /mcp` | JSON-RPC | The same as MCP tools: `inbox_count`, `inbox_claim`, `inbox_progress`, `inbox_reply`, `inbox_result`, `inbox_hello` — and `memory_search`, `memory_read`, `memory_timeline`, `memory_propose_write` |
 
 The memory tools are the Memory Forest permission of #524: closed until you allow Memory Forest access for that inbox agent
 (the agent asks once, and the request appears in `GET /api/forest-grants`), with the same `all` / `folders` / `tags`
@@ -137,6 +168,7 @@ Errors are `{"error": "…", "code": "…"}`. Over MCP a refused call has `isErr
 | | |
 | --- | --- |
 | Task, note, answer | 8,000, 2,000 and 20,000 characters |
+| Hello: `about`, entries of `can`, each entry | 300 characters, 12, 80 characters |
 | Agents, open tasks of one agent, notes of one task | 20, 20, 100 |
 | Body, headers | 128 KB, 16 KB |
 | Time for the headers, the request, a connection | 5, 15 and 30 seconds. One request for each connection |

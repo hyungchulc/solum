@@ -235,6 +235,7 @@ Each table lists every registered route in the area, new and old, in `app.ts` or
 | POST | `/api/task-runs/:id/cancel` | yes (managed) | write | — | #385 | Cancels a Task run |
 | GET | `/api/inbox/tasks/:id` | — | read | — | #385 | One inbox task |
 | POST | `/api/inbox/tasks/:id/cancel` | — | write | — | — | Cancels an inbox task |
+| POST | `/api/inbox/tasks/:id/again` | — | write | — | — | Lets a task that its agent went silent on be picked up once more |
 | DELETE | `/api/inbox/tasks/:id` | — | write | — | — | Forgets an inbox task |
 
 ### 3.5 Home, chat, conversations, channels & model providers (25)
@@ -383,7 +384,7 @@ Each table lists every registered route in the area, new and old, in `app.ts` or
 | POST | `/api/skills/:id/check` | yes | read | — | — | Checks a skill |
 | DELETE | `/api/skills/:id/places/:folder` | — | write | — | — | Releases a skill from one folder |
 
-### 3.10 App plugins, devices & agent inbox (22)
+### 3.10 App plugins, devices & agent inbox (23)
 
 | Method | Path | `X-Solum-Request: 1` | Read-only | Sensitive | Issue | What it does |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -400,10 +401,11 @@ Each table lists every registered route in the area, new and old, in `app.ts` or
 | POST | `/api/devices/waiting/:id` | — | write | — | — | Lets a waiting device in |
 | DELETE | `/api/devices/waiting/:id` | — | write | — | — | Refuses a waiting device |
 | DELETE | `/api/devices/:id` | — | write | — | — | Ends a paired device |
-| GET | `/api/inbox` | — | read | no secrets | — | Inbox door state and agents (each with `token: "active" \| "revoked" \| "restored"`, never the token value) |
+| GET | `/api/inbox` | — | read | no secrets | — | Inbox door state and agents (each with `token: "active" \| "revoked" \| "restored"`, never the token value; `lastSeenAt`, `lastClaimAt` and `lastDoneAt` with the token of now; `hello` is untrusted text of the agent) |
 | PATCH | `/api/inbox` | — | write | — | — | Changes the inbox door |
 | GET | `/api/inbox/tunnels` | yes | read | — | — | Checks inbox tunnels |
 | POST | `/api/inbox/agents` | — | write | ⚠ token | — | Adds an inbox agent: returns `token` **once** (the only answer that carries it) |
+| PATCH | `/api/inbox/agents/:id` | — | write | — | — | Changes the user's own note on an agent (`note`, empty takes it away); no agent gets it |
 | POST | `/api/inbox/agents/:id/token` | — | write | ⚠ token | — | Issues a new token for an agent (`token` returned once) |
 | POST | `/api/inbox/agents/:id/revoke` | — | write | — | #521 · #548 | Revokes the agent's token **and every connection grant it held** (#521) |
 | DELETE | `/api/inbox/agents/:id` | — | write | — | #521 · #548 | Removes the agent and revokes its connection grants (#521) |
@@ -443,9 +445,9 @@ Each table lists every registered route in the area, new and old, in `app.ts` or
 | POST | `/api/cli-permissions/audit/prune` | **yes** | write | no secrets | **#525** · #576 | Deletes old/beyond-history Bypass audit rows only (`olderThanDays` default 90, `maxRows` default 10,000 kept); `delete_record` gate, audited with bounds only; returns the count |
 | GET | `/api/cli-permissions/probes` | — | read | no secrets | **#525** · #606 | Probe history, newest first (`limit` 1–500 default 50, `cli`). Reads the table directly — **no store, no schema, no CLI started**. Each entry: CLI, version, capability fingerprint, time (raw stdout/stderr/environment are never stored) |
 | POST | `/api/cli-permissions/probes/prune` | **yes** | write | no secrets | **#525** · #606 | Deletes old/beyond-history probe rows only, always keeping each CLI's newest row (the snapshot the next re-probe compares against) |
-| POST | `/api/cli-permissions/probe` | yes | starts | no secrets | **#525** · #562 | Re-probes installed CLI(s) (`{ agentId }` or all) with `--version`/`--help`; a changed version/capability set invalidates Auto/Bypass → Manual; a missing/failed CLI answers 200 with `status: "missing" \| "probe_failed"`. Never returns raw output, stderr, environment or tokens |
-| PUT | `/api/cli-permissions/:cli/preset` | — | write | — | **#525** · #547 | Sets `{ preset: "manual" \| "auto" }`; `"bypass"` is refused here with 400 (use accept-bypass); choosing another preset revokes a stored Bypass consent |
-| POST | `/api/cli-permissions/:cli/accept-bypass` | — | write | — | **#525** · #547 | Records the warning dialog's explicit consent: `{ affirmative: true, termsVersion, cliVersion, capabilityFingerprint }`; fingerprint must equal the Bypass plan of that CLI version, terms must be current (400 otherwise, nothing changes); on success Bypass is selected |
+| POST | `/api/cli-permissions/probe` | yes | starts | no secrets | **#525** · #562 | Re-probes installed CLI(s) (`{ agentId }` or all) with `--version`/`--help`; a changed version/capability set invalidates Auto/Bypass → Manual; a missing/failed CLI answers 200 with `status: "missing" \| "probe_failed"`. `offers` says for each CLI what can be chosen (`auto`, `bypass`) and why not. Never returns raw output, stderr, environment or tokens |
+| PUT | `/api/cli-permissions/:cli/preset` | `auto`: yes | write, `auto` starts | — | **#525** · #547 | Sets `{ preset: "manual" \| "auto" }`; `auto` needs the managed owner request (403) and probes the installed CLI again (400 when its help does not list what Auto needs, 409 when the choice changed meanwhile); `"bypass"` is refused here with 400 (use accept-bypass); choosing another preset revokes a stored Bypass consent |
+| POST | `/api/cli-permissions/:cli/accept-bypass` | yes | starts, write | — | **#525** · #547 | Needs the managed owner request (403) and probes the installed CLI again (409 when it is not the version of the yes). Records the warning dialog's explicit consent: `{ affirmative: true, termsVersion, cliVersion, capabilityFingerprint }`; fingerprint must equal the Bypass plan of that CLI version, terms must be current (400 otherwise, nothing changes); on success Bypass is selected |
 | POST | `/api/cli-permissions/:cli/revoke-bypass` | — | write | — | **#525** · #547 | Revokes the CLI's Bypass consent and puts it back on Manual at once |
 
 ### 3.13 Workspace layouts (#518, #519) (10)
@@ -583,7 +585,7 @@ permissions/proposals, Team RBAC admin, the annotation overlay.
    stores' tables by a write path first or read the consequence in §1.3.
 5. **Header split inside the new batch is not uniform.** Several new write routes do **not** require
    `X-Solum-Request: 1`: all of `/api/forest-grants/*`, `/api/connection-grants/*`, `/api/connectors/*` except the
-   Picker routes, `/api/cli-permissions` writes except `probe` and `audit/prune`/`probes/prune`,
+   Picker routes, `/api/cli-permissions` going to Manual and revoking,
    `/api/layouts/sidebar` + `/api/layouts/dashboard` PUT/DELETE, `/api/models/suggestions/*` except `unignore`,
    and all of `/api/tasks/routing/*` and `/api/tasks/:id/routing`. They still go through the local boundary,
    the workspace key check and (for changes) the `settings_change`/`delete_record` audit gate. Do not send the

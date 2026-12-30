@@ -925,7 +925,7 @@ describe('desktop workflow preservation', () => {
     const probe=vi.spyOn(api,'probeCliCapability').mockResolvedValue({results:[{agentId:'claude',status:'ok',version:'2.1.197',capabilities:{flags:['--permission-mode'],accepts:['auto']},invalidated:true,previousMode:'auto',currentMode:'manual'}]})
     render(h(SecurityView,{data:fixture(),refresh}))
     expect(probe).not.toHaveBeenCalled();expect(history).not.toHaveBeenCalled()
-    await act(async()=>{fireEvent.click(screen.getByRole('button',{name:'CLI capability checks'}))})
+    await act(async()=>{fireEvent.click(screen.getByRole('button',{name:'What command-line programs may do'}))})
     expect(history).toHaveBeenCalledWith(expect.any(AbortSignal));expect(probe).not.toHaveBeenCalled()
     await act(async()=>{fireEvent.click(screen.getByRole('button',{name:'Check CLI capabilities'}))})
     expect(probe).toHaveBeenCalledExactlyOnceWith('claude',expect.any(AbortSignal))

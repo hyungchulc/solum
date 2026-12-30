@@ -7,7 +7,7 @@ import { api, apiOf, showWorkspace, type Bootstrap, type OnboardingConnections }
 import { OnboardingModal } from './components/OnboardingModal'
 import { WorkspaceApi } from './workspace'
 
-const installs = { claude: { product: 'Claude Code', maker: 'Anthropic', page: 'https://example.com/claude', from: 'downloads.claude.ai' }, codex: { product: 'Codex', maker: 'OpenAI', page: 'https://example.com/codex', from: 'releases.openai.com' } }
+const installs = { claude: { product: 'Claude Code', maker: 'Anthropic', page: 'https://example.com/claude', from: 'downloads.claude.ai', signIn: true }, codex: { product: 'Codex', maker: 'OpenAI', page: 'https://example.com/codex', from: 'releases.openai.com', signIn: true } }
 /** What this pretended computer has. */
 let has: Record<'claude' | 'codex', { installed: boolean; signedIn: boolean }>, now: AiInstallState | null
 const connections = (signInChecked: boolean): { connections: OnboardingConnections } => ({ connections: {
@@ -40,6 +40,41 @@ afterEach(() => { cleanup(); showWorkspace(undefined); vi.useRealTimers(); vi.re
 const goes = async (next: AiInstallState, text: string) => { now = next; await act(async () => { await vi.advanceTimersByTimeAsync(1100) }); expect(await screen.findByText(text)).toBeTruthy() }
 
 describe('Setup without an AI', () => {
+  /** With more on this pretended computer than Claude and Codex. */
+  const others = (installed: Record<string, boolean>) => {
+    const more = (checked: boolean) => { const all = connections(checked); all.connections.clis.push(
+      { id: 'opencode', name: 'OpenCode', command: 'opencode', installed: false, runnable: false, signedIn: null, note: '', install: { product: 'OpenCode', maker: 'Anomaly', page: 'https://example.com/opencode', from: 'registry.npmjs.org' } },
+      { id: 'grok', name: 'Grok', command: 'grok', installed: !!installed.grok, runnable: false, signedIn: checked ? false : null, note: '', install: { product: 'Grok CLI', maker: 'xAI', page: 'https://example.com/grok', from: 'x.ai', unasked: true } },
+      { id: 'cursor-agent', name: 'Cursor', command: 'cursor-agent', installed: false, runnable: false, signedIn: null, note: '', install: { product: 'Cursor CLI', maker: 'Cursor', page: 'https://example.com/cursor', unasked: true } },
+    ); if (installed.opencode) all.connections.clis = all.connections.clis.filter(cli => cli.id !== 'opencode'); return all }
+    vi.spyOn(api, 'onboarding').mockImplementation(async () => more(false)); vi.spyOn(api, 'onboardingSignIn').mockImplementation(async () => more(true))
+  }
+
+  it('chooses the first free model of OpenCode that needs no yes, and starts no sign-in for it', async () => {
+    const has: Record<string, boolean> = {}; others(has)
+    const models = [{ id: 'opencode/one', name: 'One (OpenCode)', kind: 'cli', available: true, note: '', learns: true }, { id: 'opencode/two', name: 'Two (OpenCode)', kind: 'cli', available: true, note: '' }]
+    const full = () => ({ ...data(), models: [...data().models, ...(has.opencode ? models : [])] }) as Bootstrap
+    vi.spyOn(api, 'bootstrap').mockImplementation(async () => full())
+    const ui = () => <OnboardingModal data={full()} refresh={async () => { view.rerender(ui()) }} defaultModel="solum-local" firstRun close={() => {}} complete={() => {}}/>
+    const view = render(ui())
+    fireEvent.click(await screen.findByRole('button', { name: 'Install OpenCode' }))
+    await screen.findByText('Getting OpenCode from Anomaly…'); has.opencode = true
+    await goes({ id: 'opencode', run: 'r', step: 'done', installed: true }, 'OpenCode is ready.')
+    await waitFor(() => expect((screen.getByRole('radio', { name: /^Two/ }) as HTMLInputElement).checked).toBe(true))
+    expect(signIn).not.toHaveBeenCalled()
+  })
+
+  it('keeps those that Solum does not use yet apart, says so, and never chooses one', async () => {
+    const has: Record<string, boolean> = {}; others(has); open()
+    fireEvent.click(await screen.findByText('Others that Solum does not use yet'))
+    expect(screen.getAllByText(/Solum sends nothing to it yet\.$/)).toHaveLength(2)
+    expect(screen.getByRole('link', { name: 'Get Cursor CLI' }).getAttribute('href')).toBe('https://example.com/cursor')
+    fireEvent.click(button('Install Grok CLI')); await screen.findByText('Getting Grok CLI from xAI…'); has.grok = true
+    await goes({ id: 'grok', run: 'r', step: 'done', installed: true }, 'Grok CLI is installed.')
+    await waitFor(() => expect(screen.queryByRole('button', { name: /Grok CLI$/ })).toBeNull())
+    expect(signIn).not.toHaveBeenCalled(); expect((screen.getByRole('radio', { name: /^Solum Local/ }) as HTMLInputElement).checked).toBe(true)
+  })
+
   it('installs one after a press on its name, goes on to the sign-in, and chooses it', async () => {
     open()
     expect(await screen.findByText(/From Anthropic, at downloads\.claude\.ai\./)).toBeTruthy()
