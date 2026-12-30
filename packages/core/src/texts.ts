@@ -656,7 +656,7 @@ export const ERROR_TEXTS = [
   "A chat is connected already. Disconnect it first.",
   "This chat was changed or switched off meanwhile, so it was not switched on.",
   "Only the first part of an answer was sent. Solum does not send it again.",
-  "Solum has answered {count} messages here within {minutes} minutes, so it has paused, in case it answers itself or another program. Switch the chat off and on to go on.",
+  "This chat went back and forth so often that Solum may be answering itself or another program, so it has paused. Write there again after a minute, or switch the chat off and on, to go on.",
   "The people in this chat have changed. Look at it again before you connect it.",
   "The people in this chat have changed, so Solum answers nothing there. Connect the chat again if that is right.",
   "The saved password is gone. Connect this chat again.",

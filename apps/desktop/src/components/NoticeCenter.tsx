@@ -19,7 +19,7 @@ const EVERY = 60_000
 /** The longest wait between tries while solumd does not answer. */
 const MOST = 5 * 60_000
 export type NoticePage = 'One DB'|'Scheduler'|'Memory'|'Usage'|'Meetings'|'Security'|'Models'|'Connections'|'Stop'|'Log'
-const pages = {due:'One DB',task_ended:'One DB',meeting_summary:'Meetings',job_failed:'Scheduler',job_done:'Scheduler',jobs_late:'Scheduler',eval_low:'Scheduler',case_failed:'Scheduler',proposal:'Memory',memory_list:'Memory',agent_change:'Security',forest_ask:'Security',passwords_locked:'Connections',budget:'Usage',limit:'Usage',new_models:'Models',stopped:'Stop'} as const satisfies Record<Notice['kind'],NoticePage>
+const pages = {due:'One DB',task_ended:'One DB',meeting_summary:'Meetings',job_failed:'Scheduler',job_done:'Scheduler',jobs_late:'Scheduler',eval_low:'Scheduler',case_failed:'Scheduler',proposal:'Memory',memory_list:'Memory',agent_change:'Security',forest_ask:'Security',passwords_locked:'Connections',channel_paused:'Connections',budget:'Usage',limit:'Usage',new_models:'Models',stopped:'Stop'} as const satisfies Record<Notice['kind'],NoticePage>
 /** With nothing cut off, only the log has more to say about a stop. */
 const pageOf = (notice:Notice):NoticePage => notice.kind==='stopped'&&!notice.work.length ? 'Log' : pages[notice.kind]
 const actions = {'One DB':'Open the record',Meetings:'Open Meetings',Scheduler:'Open Scheduler',Memory:'Open Memory',Usage:'Open Usage',Security:'Open Security',Models:'Look at them',Connections:'Open Connections',Stop:'Show what was cut off',Log:'View log'} as const satisfies Record<NoticePage,MessageKey>
@@ -79,6 +79,7 @@ function useWords(memory:MemorySystemKind) {
       case 'forest_ask': return {title:t('An agent wants to read your memory'),detail:t(notice.viaInbox?'“{name}” comes in through the inbox, with the token that you gave it.':'It calls itself “{name}”, and Solum cannot check that.',{name:notice.agent})
         +' '+t('It reads nothing until you allow it, and then only the pages that you choose.')}
       case 'passwords_locked': return {title:t('Solum cannot read its saved passwords'),detail:t(notice.windows?'Windows does not hand them over now. What needs a password waits. Everything else goes on.':'The keychain is locked, or the system is asking you in a window that may be behind this one. What needs a password waits. Everything else goes on.')}
+      case 'channel_paused': return {title:t('Solum has paused in {name}',{name:notice.name}),detail:t('Messages and answers went back and forth very often there, so it may be talking with another program. It said so in the chat. Whoever writes there again after a minute goes on.')}
       case 'budget': return {title:t(notice.usedUp?'This month’s budget is used up':'This month’s budget is running low'),
         detail:t('{spent} of {limit} reported so far.',{spent:formatCurrency(locale,notice.spentUsd),limit:formatCurrency(locale,notice.limitUsd)})}
       case 'limit': {

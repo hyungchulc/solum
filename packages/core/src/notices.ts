@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import { getDefaultChannelAdapters } from "./adapters/channels.js";
 import { accountIn } from "./models/accountIds.js";
 import { accountPlace } from "./models/aiAccounts.js";
 import { MeetingCompletion } from "./meetings/meetingCompletion.js";
@@ -48,6 +49,8 @@ export type Notice = {
   | { kind: "forest_ask"; agentId: string; /** What the agent calls itself, or for one of the inbox the name that the user gave it. */ agent: string; viaInbox?: true }
   /** The keychain does not give out what Solum has saved there. It goes away when it does, and until then what needs a password waits. */
   | { kind: "passwords_locked"; /** Windows has no keychain to unlock. */ windows?: true }
+  /** Solum has stopped answering in a connected chat, in case a program writes there. It ends when somebody goes on. */
+  | { kind: "channel_paused"; name: string }
   | { kind: "proposal"; system: MemorySystemKind; title: string; author: string }
   | { kind: "memory_list"; system: MemorySystemKind; file: string }
   | { kind: "budget"; usedUp: boolean; spentUsd: number; limitUsd: number }
@@ -88,7 +91,7 @@ export class Notices {
     const meetings=new MeetingCompletion(this.db).notices().map(item=>({...item,kind:"meeting_summary" as const}));
     const stop = this.stop(now), told = stop.length ? stoppedRuns(this.db.workspaceDir) : [];
     // A run that the stop has cut off is named there already.
-    const all: Fresh[] = [...stop, ...[...jobs, ...this.tasks(now)].filter(({ id }) => !told.includes(id.slice(id.indexOf(":") + 1))), ...found, ...await this.damagedLists(now), ...this.agentChanges(now), ...this.forestAsks(), ...this.passwords(now), ...this.budget(now), ...this.limits(now), ...meetings];
+    const all: Fresh[] = [...stop, ...[...jobs, ...this.tasks(now)].filter(({ id }) => !told.includes(id.slice(id.indexOf(":") + 1))), ...found, ...await this.damagedLists(now), ...this.agentChanges(now), ...this.forestAsks(), ...this.passwords(now), ...this.pausedChats(), ...this.budget(now), ...this.limits(now), ...meetings];
     const unknown = (id: string) => held.has(id) || unchecked.some((kind) => id.startsWith(`proposal:${kind}:`));
     all.push(...this.newModels(now));
     const due = new DueReminders(this.db).look(now);
@@ -221,6 +224,13 @@ export class Notices {
   private passwords(now: Date): Fresh[] {
     const trouble = passwordGate(this.db.workspaceDir).trouble(now.getTime());
     return trouble ? [{ id: `passwords:${trouble.id}`, kind: "passwords_locked", at: trouble.at, ...(process.platform === "win32" && { windows: true }) }] : [];
+  }
+
+  /** Once for each pause, and only while the chat is switched on. */
+  private pausedChats(): Fresh[] {
+    return this.db.sqlite.prepare(
+      "SELECT c.channel, c.id, max(m.received_at) AS at FROM channel_connections c JOIN channel_messages m ON m.channel = c.channel AND m.state = 'halted' WHERE c.enabled = 1 GROUP BY c.channel",
+    ).all().map(({ channel, id, at }) => ({ id: `channel-pause:${id}:${at}`, kind: "channel_paused", at: at as string, name: getDefaultChannelAdapters().find((known) => known.id === channel)?.name ?? channel as string }));
   }
 
   /** Of every memory, because one that the user has switched away from can still have pages that wait. */
