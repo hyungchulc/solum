@@ -732,6 +732,7 @@ export const ERROR_TEXTS = [
   "Request body is too large.",
   "Solum has another workspace open now, so nothing was saved there.",
   "Solum has another workspace open now, or a backup was restored in this one. Nothing was done. Refresh to see it.",
+  "Model discovery settings changed. Nothing was recorded. Check again.",
   // adapters/agentInbox.ts
   "Give the agent a name of at most {count} characters.",
   "There is an agent with this name already. Choose another name.",
