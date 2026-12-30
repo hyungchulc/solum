@@ -196,7 +196,7 @@ function Differences({ preview, run, busy }: { preview: ImportPreview; run:Share
   </div>
 }
 
-function Planned({ note, memory }: { note: Note; memory: boolean }) {
+export function Planned({ note, memory }: { note: Note; memory: boolean }) {
   const { t, locale } = useI18n()
   const count = (value: number) => ({ count: formatNumber(locale, value) })
   const named = { fields: (note.fields ?? []).map(field => t(fields[field])).join(', ') }
