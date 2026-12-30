@@ -699,6 +699,8 @@ export const ERROR_TEXTS = [
   // memory pages
   "This page was changed elsewhere while it was open here. Nothing was saved.",
   "This page is not saved as UTF-8 text, and a change by Solum would destroy what is in it. Nothing was changed. Save it as UTF-8 in another editor first: {path}",
+  "The name “{name}” is too long for a file. Nothing was changed. A name can have about 250 Latin letters or 80 Korean ones.",
+  "This page is read-only on the disk, so nothing was changed. To change it, allow that for the file first: {path}",
   "This page or folder of the memory cannot be read: {path}",
   "This is not a page of this memory: {path}",
   "This memory is read-only in Solum.",

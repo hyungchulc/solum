@@ -91,6 +91,7 @@ import {
 } from "./validate.js";
 import { changeSafeMode, clearRecoveryLog, readRecovery } from "./recoveryRoutes.js";
 import { TaskLifecycle } from "./taskLifecycle.js";
+import { keepFilesTidy } from "./tidyFiles.js";
 import { finishedActivity, liveActivity } from "./activity.js";
 import { attachHere, carryIncognito, enterIncognito, incognitoState, leaveIncognito } from "./incognito.js";
 import { createLocalSearch, getLocalSearch, rememberLocalSearch, requireSearchWorkspace, resolveComposerSearch, type VerifiedComposerSearch } from "./searchSession.js";
@@ -430,6 +431,7 @@ export async function createSolumContext(
         forest.start();notePermissions(ctx,"solum");bringToForest(ctx);
       };
       if(!options.deferUntilOnboarding)await ctx.activateStartupForest();
+      await keepFilesTidy(ctx);
       endOpenAsks(db);
       ctx.modelDownloads.recall();
       // A restore has no row for them, so nobody could take them away in the settings.
@@ -654,6 +656,11 @@ type Handler = (call: RouteCall) => unknown;
  */
 const startsPrograms = (handler: Handler): Handler => (call) => {
   requireAsked(call);
+  return handler(call);
+};
+/** For a yes of the user that lets somebody else read, write or use an account, and for taking it back. */
+const decidesAccess = (handler: Handler): Handler => (call) => {
+  if (!call.asked) throw new HttpError(403, "This decides what somebody else may do, so the request needs the header X-Solum-Request: 1.");
   return handler(call);
 };
 function requireAsked({ asked }: Pick<RouteCall, "asked">) {
@@ -3505,15 +3512,15 @@ const ROUTES: Route[] = [
   route("GET", "/api/forest-proposals", listForestProposals),
   route("GET", "/api/forest-proposals/summary", summaryForestProposals),
   route("POST", "/api/forest-proposals/prune", pruneForestProposals),
-  route("POST", "/api/forest-proposals/:id/approve", approveForestProposal),
-  route("POST", "/api/forest-proposals/:id/reject", rejectForestProposal),
+  route("POST", "/api/forest-proposals/:id/approve", decidesAccess(approveForestProposal)),
+  route("POST", "/api/forest-proposals/:id/reject", decidesAccess(rejectForestProposal)),
   // Connection broker grants (#521): the user's explicit yes for an agent to use a connected service, switch and revoke.
   route("GET", "/api/connection-grants", connectionGrantsStatus),
-  route("POST", "/api/connection-grants", grantConnection),
-  route("POST", "/api/connection-grants/revoke-all", revokeAllConnectionGrants),
-  route("POST", "/api/connection-grants/:id/disable", disableConnectionGrant),
-  route("POST", "/api/connection-grants/:id/enable", enableConnectionGrant),
-  route("POST", "/api/connection-grants/:id/revoke", revokeConnectionGrant),
+  route("POST", "/api/connection-grants", decidesAccess(grantConnection)),
+  route("POST", "/api/connection-grants/revoke-all", decidesAccess(revokeAllConnectionGrants)),
+  route("POST", "/api/connection-grants/:id/disable", decidesAccess(disableConnectionGrant)),
+  route("POST", "/api/connection-grants/:id/enable", decidesAccess(enableConnectionGrant)),
+  route("POST", "/api/connection-grants/:id/revoke", decidesAccess(revokeConnectionGrant)),
   // CLI permission presets (#525, Slice 4–7): Manual/Auto, the warning dialog's Bypass consent, revoke, the audit log and the probe history.
   route("GET", "/api/cli-permissions", ({ ctx }) => cliPermissionStatus(ctx)),
   route("GET", "/api/cli-permissions/audit", cliBypassAudit),
@@ -3583,6 +3590,13 @@ export function isTrustedLocalHttpRequest(req: http.IncomingMessage): boolean {
   return isLocalHost(req.headers.host) && !foreign;
 }
 
+/**
+ * A POST that a browser sends for another website without asking solumd first: a form, or a `fetch` with plain text. Old ones name
+ * neither `Origin` nor site with it. Each header that is looked for here, and JSON, makes a browser of any age ask before.
+ */
+const maySendUnasked = ({ method, headers }: http.IncomingMessage) => method === "POST" && headers["x-solum-request"] === undefined && headers["x-solum-workspace"] === undefined
+  && !/^application\/json *(;|$)/i.test(headers["content-type"] ?? "");
+
 async function readBody(req: http.IncomingMessage,limit=MAX_BODY_BYTES): Promise<string> {
   const chunks: Buffer[] = [];
   let size = 0;
@@ -3640,7 +3654,7 @@ async function send(res: http.ServerResponse, status: number, body?: unknown) {
     res.writeHead(status).end();
     return;
   }
-  res.writeHead(status, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
+  res.writeHead(status, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" });
   res.end(JSON.stringify(body));
 }
 
@@ -3686,6 +3700,8 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, ctx: 
     send(res, 204);
     return;
   }
+
+  if (!managedAuthenticated && maySendUnasked(req)) throw new HttpError(415, "Send the request with Content-Type: application/json.");
 
   const target = `http://127.0.0.1${req.url}`;
   if (!URL.canParse(target)) throw new HttpError(400, "Invalid request URL.");
