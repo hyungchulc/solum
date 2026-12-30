@@ -7,7 +7,7 @@ import { createBackup, prepareRestore, startChatQueue } from "@solum/core";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
 
-let dir: string, ctx: SolumContext, server: http.Server, ollama: http.Server, local: { name: string; remote_host?: string; says?: string; fails?: string }[], asked: string[];
+let dir: string, ctx: SolumContext, server: http.Server, ollama: http.Server, local: { name: string; remote_host?: string; says?: string; fails?: string }[], asked: string[], heard: string[];
 
 async function start() {
   ctx = await createSolumContext({ workspaceDir: join(dir, "workspace"), port: 0, finishRestore: true });
@@ -23,13 +23,15 @@ async function stop() {
 }
 beforeEach(async () => {
   dir = mkdtempSync(join(tmpdir(), "solum-offline-"));
-  local = []; asked = [];
+  local = []; asked = []; heard = [];
   ollama = http.createServer(async (req, res) => {
     let body = "";
     for await (const chunk of req) body += chunk;
     if (req.url === "/api/tags") { res.end(JSON.stringify({ models: local })); return; }
+    // Such as a question about its window. It is not an answer to a message.
+    if (req.url !== "/api/chat") { res.writeHead(404).end("{}"); return; }
     const { model } = JSON.parse(body), { says, fails = "does not support chat" } = local.find(({ name }) => name === model)!;
-    asked.push(model);
+    asked.push(model); heard.push(body);
     if (says) res.end(JSON.stringify({ message: { content: says } })); else res.writeHead(400).end(JSON.stringify({ error: fails }));
   });
   await new Promise<void>((resolve) => ollama.listen(0, "127.0.0.1", resolve));
@@ -653,19 +655,24 @@ it("canonical Auto advances only a certified-zero-send first provider, keeps the
   const state=await canonicalState();expect(state.conversation.id).toBe(id);expect(state.turns).toHaveLength(2);expect(state.active).toBeUndefined();expect(state.queue).toEqual([]);
 });
 
-it("canonical Auto never changes provider after uncertain first dispatch, even when offline-local is enabled",async()=>{
-  await autoSettings();await choose("local");
-  local=[{name:"fallback-local",says:"unexpected"}];
+it("canonical Auto never changes provider after uncertain first dispatch, and only a model on this computer may stand in",async()=>{
+  await autoSettings();
+  local=[{name:"fallback-local",says:"Local answer"}];
   const first=join(dir,"uncertain-first"),second=join(dir,"uncertain-second");
   program("claude",`const fs=require("node:fs");fs.writeFileSync(${JSON.stringify(first)},fs.readFileSync(0,"utf8"));console.log(JSON.stringify({type:"result",is_error:true,result:"API Error: Connection error."}));process.exitCode=1;`);
   fakeDirect("codex",JSON.stringify({answer:"unexpected"}),second);
   const answer=await canonicalSend("Potentially dispatched private fixture");
   expect(answer.status).toBe(502);expect(existsSync(first)).toBe(true);expect(existsSync(second)).toBe(false);expect(asked).toEqual([]);
   expect(await canonicalState()).toMatchObject({turns:[],queue:[],active:{phase:"interrupted"},draft:{value:"Potentially dispatched private fixture"}});
+  // It sends nothing on, so nothing can arrive twice.
+  await choose("local");
+  const here=await canonicalSend("Potentially dispatched private fixture");
+  expect(here.status,here.data.error).toBe(200);expect(here.data).toMatchObject({reply:"Local answer",modelUsed:"ollama/fallback-local"});
+  expect(existsSync(second)).toBe(false);
 });
 
 it("canonical Auto pins successful planning and selected record source even if later dispatch is certified unsent",async()=>{
-  await autoSettings();await choose("local");
+  await autoSettings();
   local=[{name:"fallback-local",says:"unexpected"}];
   const first=join(dir,"read-first"),second=join(dir,"read-second");
   ctx.db.createRecord({type:"note",title:"Fixture pinreceipt",body:"PINNED-RECORD-SECRET pinreceipt",provenance:"user_direct"});
@@ -680,8 +687,8 @@ it("canonical Auto pins successful planning and selected record source even if l
   expect(await canonicalState()).toMatchObject({turns:[],queue:[],active:{phase:"interrupted"},draft:{value:"Read the pinreceipt source"}});
 });
 
-it("canonical named selection never uses Auto or offline-local after a certified refusal",async()=>{
-  await autoSettings();await choose("local");local=[{name:"fallback-local",says:"unexpected"}];
+it("canonical named selection never uses Auto or another service after a certified refusal, and no model here without the choice",async()=>{
+  await autoSettings();local=[{name:"fallback-local",says:"unexpected"}];
   const first=join(dir,"named-first"),second=join(dir,"named-second");
   program("claude",`require("node:fs").writeFileSync(${JSON.stringify(first)},"attempt");console.log(JSON.stringify({type:"result",is_error:true,result:"API Error: Unable to connect to API (ENOTFOUND)"}));process.exitCode=1;`);
   fakeDirect("codex",JSON.stringify({answer:"unexpected"}),second);
@@ -706,4 +713,49 @@ it("canonical Auto falls through a first process that never starts, but respects
   const result=await pending;expect(result.status).not.toBe(200);
   expect(existsSync(blocked)).toBe(false);
   expect(await canonicalState()).toMatchObject({turns:[expect.objectContaining({message:"First binary cannot launch"})],draft:{value:"Revoke candidate while unsent"},active:{phase:"interrupted"}});
+});
+
+it("Home follows “Use a model on this computer”: it stands in, says so, and the picked model stays picked",async()=>{
+  await choose("local");local=[{name:"small",says:"From here"}];
+  for(const [model,problem] of [["claude","off"],["codex","stream disconnected before completion: error sending request for url (https://chatgpt.com/backend-api/codex/responses)"]] as const){
+    connection(problem);
+    const {status,data}=await canonicalSend("What is a heron?",model);
+    expect(status,data.error).toBe(200);
+    expect(data).toMatchObject({reply:"From here",modelUsed:"ollama/small",routing:{reason:expect.stringMatching(/^Solum could not reach the service, so a model on this computer answered, as you chose in Settings\./),skipped:[{model}]}});
+    expect(data.routing.why.map(({key}:{key:string})=>key)).not.toContain("Chosen by you.");
+    const state=await canonicalState();
+    expect(state).toMatchObject({draft:{value:"",modelId:model},queue:[]});expect(state.active).toBeUndefined();
+    expect(state.turns.at(-1)).toMatchObject({message:"What is a heron?",reply:"From here",modelUsed:"ollama/small",onDevice:false});
+  }
+  expect(tried()).toBe(2);
+  // The next message goes to the picked model again.
+  connection("on");
+  expect((await canonicalSend("And now?","claude")).data.modelUsed).toBe("claude");
+});
+
+it("gives a model that stands in on Home nothing that was said only for this computer, because its answer goes on to the next model",async()=>{
+  await choose("local");local=[{name:"small",says:"From here"}];
+  expect((await canonicalSend("LOCAL-ONLY-FIXTURE","ollama/small",true)).status).toBe(200);
+  heard=[];
+  expect((await canonicalSend("What did we say?","claude")).data.modelUsed).toBe("ollama/small");
+  expect(heard.length).toBeGreaterThan(0);expect(heard.join()).not.toContain("LOCAL-ONLY-FIXTURE");
+  // One that is itself only for this computer still sees it.
+  heard=[];await canonicalSend("And here?","ollama/small",true);expect(heard.join()).toContain("LOCAL-ONLY-FIXTURE");
+});
+
+it("keeps the words of Home in the field when no model here can stand in, when the choice changes meanwhile, and for “wait” and “only tell me”",async()=>{
+  const back=async(message:string,problem:string|RegExp)=>{
+    const {status,data}=await canonicalSend(message,"claude");
+    expect([409,502]).toContain(status);expect(data.error).toMatch(problem);
+    expect(await canonicalState()).toMatchObject({turns:[],queue:[],active:{phase:"interrupted"},draft:{value:message,modelId:"claude"}});
+  };
+  local=[{name:"small",says:"unexpected"}];
+  await choose("tell");await back("One",/Unable to connect/);
+  await choose("wait");await back("Two",/cannot wait for a connection/);
+  expect(asked).toEqual([]);
+  await choose("local");local=[{name:"small"}];await back("Three",/No model on this computer could answer instead/);
+  local=[];await back("Four",/There is no model on this computer/);
+  // Another failure is no missing connection.
+  local=[{name:"small",says:"unexpected"}];asked=[];connection("Invalid API key");await back("Five",/Invalid API key/);
+  expect(asked).toEqual([]);
 });

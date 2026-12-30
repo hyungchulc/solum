@@ -225,6 +225,10 @@ pub fn run() {
             #[cfg(any(target_os = "macos", target_os = "linux"))]
             managed_daemon::managed_daemon_retry,
             #[cfg(any(target_os = "macos", target_os = "linux"))]
+            managed_daemon::managed_daemon_end_earlier,
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
+            managed_daemon::managed_daemon_cancel_restore,
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
             managed_daemon::managed_daemon_last_error,
             #[cfg(target_os = "macos")]
             managed_daemon::native_capture_host_identity_status,

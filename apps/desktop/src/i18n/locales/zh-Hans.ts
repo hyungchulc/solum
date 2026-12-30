@@ -4238,6 +4238,8 @@ export const zhHans: LoadedTexts = {
   "Pair a device": "配对设备",
   "Code for pairing": "配对代码",
   "Put this code into the device. It is good once, until {time}. Whoever has it can ask to be let in, and you still have to say yes here.": "请在设备上输入此代码。它只能使用一次，有效期至 {time}。拿到代码的人可以请求进入，但仍需要你在这里同意。",
+  "Scan the picture, or copy the text.": "扫描图片，或复制文字。",
+  "QR code for pairing": "用于配对的二维码",
   "{name} wants to be let in": "{name} 想要进入",
   "Does the device show this number? If not, or if you do not know the device, say no.": "设备上显示的是这个数字吗？如果不是，或你不认识该设备，请选择否。",
   "It could then: {what}": "之后它可以：{what}",

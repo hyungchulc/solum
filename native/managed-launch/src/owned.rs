@@ -1,5 +1,7 @@
 //! Bounded startup and direct-child shutdown on Unix (macOS/Linux); no app or daemon command selection.
-use crate::{CaptureWriterKey, LaunchChallenge, ManagedHttpToken, ReceiptError, ReceiptState};
+use crate::{
+    CaptureWriterKey, LaunchChallenge, ManagedHttpToken, ReceiptError, ReceiptState, StartProgress,
+};
 use sha2::{Digest, Sha256};
 use std::{
     io::{self, Read, Write},
@@ -8,7 +10,7 @@ use std::{
         fd::{AsRawFd, FromRawFd, OwnedFd},
         unix::{net::UnixStream, process::CommandExt},
     },
-    process::{Child, Command, ExitStatus, Stdio},
+    process::{Child, ChildStdin, Command, ExitStatus, Stdio},
     sync::{
         atomic::{AtomicBool, Ordering},
         Arc,
@@ -21,6 +23,10 @@ const CHUNK: usize = 8192;
 const STDERR_LIMIT: usize = 64 * 1024;
 const TICK: Duration = Duration::from_millis(5);
 const MAX_GRACE: Duration = Duration::from_secs(30);
+/// For a start that is called off. It has nothing to finish.
+const CANCEL_GRACE: Duration = Duration::from_millis(500);
+/// The longest silence that a step can ask for.
+const MAX_QUIET: Duration = Duration::from_secs(30 * 60);
 
 /// Errors contain no child output, command arguments, paths or launch challenge.
 #[derive(Debug, PartialEq, Eq)]
@@ -100,6 +106,12 @@ impl Drop for WriterRevocation {
 /// signal process groups or unrelated processes.
 pub struct OwnedChild {
     child: Child,
+    /// The write end of the child's stdin. It stays open for as long as this
+    /// process lives, so its end tells the child that its owner is gone, also
+    /// after a crash or SIGKILL. Nothing is written after the challenge. Only
+    /// this process has the write end, so nothing that the child starts can
+    /// keep it open.
+    lifeline: Option<ChildStdin>,
     stop: Arc<AtomicBool>,
     drain: Option<JoinHandle<()>>,
     writer: Option<OwnedCaptureWriterChannel>,
@@ -145,6 +157,7 @@ impl OwnedChild {
             self.child.wait()
         })();
         if result.is_ok() {
+            self.lifeline.take();
             self.stop_drain();
         }
         result
@@ -282,10 +295,12 @@ fn drain<R: Read>(pipe: &mut Option<R>, buf: &mut [u8]) {
 /// Spawn the supplied command with managed-launch environment and fresh
 /// piped stdin/stdout/stderr. The caller selects the vetted binary, arguments,
 /// environment, workspace and requested port. This function sends the challenge,
-/// closes stdin, waits for an exact receipt and checks this child's liveness.
+/// keeps stdin open as the sign that the owner lives, waits for an exact receipt
+/// and checks this child's liveness.
 /// It never probes or claims ownership of an existing listener.
 ///
-/// The deadline bounds startup polling and output consumption. OS process
+/// The timeout bounds silence, not the whole start: each new progress line of
+/// the child begins it again. OS process
 /// spawn/kill/wait calls themselves are not a hard real-time guarantee.
 /// After success, one nonblocking reader thread continues discarding bounded
 /// chunks from both pipes until EOF or owner termination. No logs are retained.
@@ -304,27 +319,30 @@ pub fn start_owned_authenticated(
     port: u16,
     timeout: Duration,
 ) -> Result<(OwnedChild, ManagedHttpToken), StartupError> {
-    start_owned_with_cancel(command, port, timeout, None, None)
+    start_owned_with_cancel(command, port, timeout, None, &mut |_| (), None)
 }
 
-/// Native owner can end an admission in progress before exiting its event loop.
+/// Native owner can end an admission in progress before exiting its event loop,
+/// and hears what the child says about its start.
 pub fn start_owned_authenticated_cancellable(
     command: &mut Command,
     port: u16,
     timeout: Duration,
     cancel: &AtomicBool,
+    progress: &mut dyn FnMut(StartProgress),
 ) -> Result<(OwnedChild, ManagedHttpToken), StartupError> {
-    start_owned_with_cancel(command, port, timeout, Some(cancel), None)
+    start_owned_with_cancel(command, port, timeout, Some(cancel), progress, None)
 }
 /// Optional writer socket for an explicitly capture-profile native build.
 /// Consume Command: the retained pre_exec closure cannot be reused after
-/// its reserved descriptor has closed. The ordinary stdin EOF/receipt
+/// its reserved descriptor has closed. The ordinary stdin/receipt
 /// protocol stays unchanged. Descriptor hint is not proof or key.
 pub fn start_owned_authenticated_with_writer_channel(
     mut command: Command,
     port: u16,
     timeout: Duration,
     cancel: &AtomicBool,
+    progress: &mut dyn FnMut(StartProgress),
 ) -> Result<(OwnedChild, ManagedHttpToken), StartupError> {
     if cancel.load(Ordering::Acquire) {
         return Err(StartupError::Cancelled);
@@ -354,7 +372,14 @@ pub fn start_owned_authenticated_with_writer_channel(
             }
         });
     }
-    let result = start_owned_with_cancel(&mut command, port, timeout, Some(cancel), Some(parent));
+    let result = start_owned_with_cancel(
+        &mut command,
+        port,
+        timeout,
+        Some(cancel),
+        progress,
+        Some(parent),
+    );
     drop(command); // closes parent copy of inherited endpoint on every path
     result
 }
@@ -364,6 +389,7 @@ fn start_owned_with_cancel(
     port: u16,
     timeout: Duration,
     cancel: Option<&AtomicBool>,
+    progress: &mut dyn FnMut(StartProgress),
     writer_stream: Option<UnixStream>,
 ) -> Result<(OwnedChild, ManagedHttpToken), StartupError> {
     let cancelled = || cancel.is_some_and(|flag| flag.load(Ordering::Acquire));
@@ -373,7 +399,7 @@ fn start_owned_with_cancel(
     if port == 0 || timeout.is_zero() {
         return Err(StartupError::InvalidExpectation);
     }
-    let deadline = Instant::now()
+    let mut deadline = Instant::now()
         .checked_add(timeout)
         .ok_or(StartupError::InvalidExpectation)?;
     let challenge = LaunchChallenge::new().map_err(|_| StartupError::Random)?;
@@ -395,6 +421,7 @@ fn start_owned_with_cancel(
     }
     let child = command
         .env("SOLUM_MANAGED_LAUNCH", "1")
+        .env("SOLUM_MANAGED_LIFELINE", "1")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -403,6 +430,7 @@ fn start_owned_with_cancel(
     // All failure paths after spawn drop this owner, not just normal success.
     let mut owned = OwnedChild {
         child,
+        lifeline: None,
         stop: Arc::new(AtomicBool::new(false)),
         drain: None,
         writer: None,
@@ -417,7 +445,8 @@ fn start_owned_with_cancel(
     input
         .write_all(challenge.frame())
         .map_err(|_| StartupError::Pipe)?;
-    drop(input); // Mandatory EOF, not a persistent stdin control channel.
+    // No EOF and no control channel: the open end only says that we are here.
+    owned.lifeline = Some(input);
     let mut matcher = challenge
         .expect_receipt(owned.id(), port)
         .map_err(StartupError::Receipt)?;
@@ -426,6 +455,8 @@ fn start_owned_with_cancel(
 
     loop {
         if cancelled() {
+            // Asked first, so that the child can note that this is no crash.
+            let _ = owned.shutdown_gracefully(CANCEL_GRACE);
             return Err(StartupError::Cancelled);
         }
         if Instant::now() >= deadline {
@@ -450,6 +481,13 @@ fn start_owned_with_cancel(
             ReadState::Eof => matcher.end().map_err(StartupError::Receipt)?,
             ReadState::Pending => ReceiptState::Pending,
         };
+        if let Some(news) = matcher.take_progress() {
+            let silence = timeout.max(news.quiet.unwrap_or_default().min(MAX_QUIET));
+            deadline = Instant::now()
+                .checked_add(silence)
+                .ok_or(StartupError::InvalidExpectation)?;
+            progress(news);
+        }
         if state == ReceiptState::Matched {
             // A receipt already read with EOF or an exited child is not ready.
             if matches!(
