@@ -18,11 +18,11 @@ The store has no automatic retry, scheduling, external cancellation guarantee or
 
 ## Adapter-injected dispatcher (second slice)
 
-`TaskDispatch` stacks on the admission ledger. It initializes minimal worker-state rows, uses the existing `planQueue` candidate/wait logic, and claims/reserves each worker atomically in SQLite. The main model budget remains set aside; each worker's full approved cap is reserved even if usage is unknown, so independent attempts cannot overbook the run. Claims have a fixed per-worker deadline/lease and owner ID. No automatic retry or fallback exists, even when a worker is held or fails. Capacity is per admitted run, not a workspace-global or provider-wide hard quota; a future shared scheduler must add those reservations. A provider can exceed a cap it cannot enforce, so an actual reported overrun is documented and blocks further queued dispatch rather than pretending the cap was guaranteed.
+`TaskDispatch` stacks on the admission ledger. It initializes minimal worker-state rows, uses the existing `planQueue` candidate/wait logic, and claims/reserves each worker atomically in SQLite. The main model budget remains set aside; each worker's full approved cap is reserved even if usage is unknown, so independent attempts cannot overbook the run. Claims have a per-worker deadline in working time, a lease and an owner ID, see [Time, sleep and a second request](#time-sleep-and-a-second-request). There is no fallback and, with the one exception described there, no automatic retry, even when a worker is held or fails. Capacity is per admitted run, not a workspace-global or provider-wide hard quota; a future shared scheduler must add those reservations. A provider can exceed a cap it cannot enforce, so an actual reported overrun is documented and blocks further queued dispatch rather than pretending the cap was guaranteed.
 
 A **trusted** adapter receives only the one canonical worker plan, with abort signal and `check(actualDestination)`. The adapter must call this exactly once immediately before the actual request bytes, after positive local verification where required, and obey the result. The gate transaction checks current workspace generation, immutable Task digest, direct-user policy revision, exact current recipient/input authorization, lease, claim ownership and budget; it commits `sending` before a call can go out. The gate is not a sandbox for arbitrary adapters. Real adapters must also validate actual payload digests/data classes, use #351/#353's final Home/local checks and existing SentLog/UsageLog for provider receipts, and independently authorize any external action. No actual provider adapter is wired here.
 
-The injected coordinator starts all independent ready workers up to capacity and refills a freed slot as soon as any finishes. A single worker's destination refusal/uncertain receipt does not block unrelated work; a changed whole-admission policy conservatively holds the run. Cancellation persists first, then signals owned in-process attempts; other-process/remote calls may already have started. A hung adapter is bounded by its deadline, gets an abort signal and cannot block unrelated work. Expired claims and missing receipts are held uncertain; no automated re-dispatch. A late definitive response records its result/usage and receipt timestamp without changing held/cancelled state or the original terminal timestamp. A Task deletion clears plan and worker result payloads even if a late response arrives. Results are opaque untrusted text, not instructions or memory writes. The worker receipt exposes model/destination (while the plan exists), status/reason, sent/lease/terminal/receipt timestamps, reserved/observed budgets, uncertainty and late marker for later Task/Live Activity projection.
+The injected coordinator starts all independent ready workers up to capacity and refills a freed slot as soon as any finishes. A single worker's destination refusal/uncertain receipt does not block unrelated work; a changed whole-admission policy conservatively holds the run. Cancellation persists first, then signals owned in-process attempts; other-process/remote calls may already have started. A hung adapter is bounded by its deadline, gets an abort signal and cannot block unrelated work. Expired claims and missing receipts are held uncertain; no automated re-dispatch. A late definitive response of a worker that was held only because its time was over finishes that worker, with the late marker kept. In every other case it records its result/usage and receipt timestamp without changing held/cancelled state or the original terminal timestamp. A Task deletion clears plan and worker result payloads even if a late response arrives. Results are opaque untrusted text, not instructions or memory writes. The worker receipt exposes model/destination (while the plan exists), status/reason, sent/lease/terminal/receipt timestamps, reserved/observed budgets, uncertainty and late marker for later Task/Live Activity projection.
 
 ## Trusted provider-default CLI adapter (third slice)
 
@@ -78,10 +78,10 @@ rather than freeing an uncertain reservation. The provider contracts enforce
 neither a hard dollar/token ceiling nor an exact underlying model version;
 unknown charges and independent Home/scheduler/CLI calls outside this
 coordinator mean these are conservative Task-admission bounds, not a universal
-provider/account quota. A crash or uncertain outcome blocks further Task
-starts rather than replaying them; reconciliation and releasing confirmed
-reservations need an explicit separate design. No automatic resume or
-reconciliation is supplied by this endpoint.
+provider/account quota. A crash or an uncertain outcome is never replayed, and
+what it reserved is never released: it counts against the budgets of every later
+Task. It does not hold those up otherwise, see
+[After a stop of Solum](#after-a-stop-of-solum).
 
 Synthetic tests use isolated fake Claude/Codex executables that must overlap
 to succeed, independent SQLite connections, managed HTTP proof, stale target
@@ -162,7 +162,7 @@ The existing live board combines its in-process chat/job/inbox entries with a
 read-only projection of durable managed Task admissions and worker receipts.
 An inert admission is one local waiting-for-approval row, never a running
 agent. After an exact start, queued or claimed-before-send workers wait;
-only an owned, nonexpired `sending` worker is shown as running, with the
+only a `sending` worker that this solumd drives is shown as running, with the
 canonical approved provider identity. This marker is the last pre-send
 transition, not proof of provider delivery. The actual terminal receipt
 determines done, failed, cancelled, held or uncertain. Unowned starts after
@@ -188,21 +188,22 @@ waiting/uncertain task a running agent. No new native tray control is added.
 ### Explicit acknowledgement of a terminal uncertain Task
 
 A lost/unknown worker receipt never becomes a new attempt. A durable terminal
-`uncertain` start blocks unrelated starts until the user explicitly acknowledges
-that its workers may already have received the request (and may still have
-external effects). This acknowledgement is **not** a successful result, proof
+`uncertain` start stays on the list of unclear Tasks until the user explicitly
+acknowledges that its workers may already have received the request (and may still
+have external effects). It holds up only itself and the workers that need one of
+its own: another Task starts without waiting for the acknowledgement, and only a
+Task that is running makes it wait. This acknowledgement is **not** a successful result, proof
 of non-delivery, cancellation of an external action, a re-run, a new provider
 grant, or a release of any reserved token/cost budget.
 
 The authenticated managed workspace API exposes `GET /api/task-runs/reconciliation`
-for a bounded list of unresolved blockers (including Task tombstones), and
+for a bounded list of unresolved starts (`blockers`, including Task tombstones), and
 `GET /api/task-runs/:id` includes its `reconciliation` preview. A preview contains
 minimal worker receipt state, possible-send/uncertain markers, recorded times,
 reservations and a SHA-256 digest of the exact durable start/admission/worker
 receipt and token reservation snapshot. Worker input and result text are not
 returned by the blocker list. The UI must show the exact run and possible delivery,
-explicitly ask whether the user accepts this uncertainty and wants to permit
-unrelated *separately reviewed* future Tasks, then send
+explicitly ask whether the user accepts this uncertainty, then send
 `POST /api/task-runs/:id/reconcile` with exactly `receiptDigest` and
 `acknowledgesPossibleDelivery:true`. Stale evidence (including a late receipt),
 wrong workspace, malformed receipt or missing explicit managed user request is
@@ -213,21 +214,79 @@ Only an actual durable terminal `uncertain` row with no live claimed/sending
 worker and known current-workspace evidence can be acknowledged. Missing or
 inconsistent token/cost reservation evidence is refused, rather than permitting a
 future budget check to undercount potentially sent work. A `running`
-row observed by an unrelated/restarted daemon is still ownership-unverified:
+row observed by a process that does not drive it is ownership-unverified:
 it may be live in another process, so this API does not acknowledge it or
-manufacture a terminal outcome. An old workspace generation is likewise
+manufacture a terminal outcome. Only the start of solumd does, with the evidence
+described below. An old workspace generation is likewise
 not silently cleared. Its blocker is shown only as a count, without exposing
-another workspace's Task identities. A future ownership recovery mechanism
-must establish exact evidence before allowing acknowledgement of such orphaned
-starts. The existing per-run inspection settles expired leases; the blocker list
+another workspace's Task identities. The existing per-run inspection settles expired leases; the blocker list
 itself is read-only.
 
 The acknowledgement records time and digest in the original start row under
 one database write lock, leaves its state `uncertain`, preserves all worker
 receipts and budget reservations, and holds the admission permanently (or keeps
-it cancelled). The global start gate excludes only this acknowledged terminal
-unknown; every unrelated start still requires its own reviewed exact payloads,
+it cancelled). It only leaves the list. Every other start still requires its own reviewed exact payloads,
 current policy and aggregate/per-provider/monthly budget checks. The acknowledged
 Task cannot be started again. The existing task receipt UI requires a separate
 explicit reconciliation control before this API is a usable product workflow;
-there is no automatic acknowledgement or model/MCP permission.
+there is no automatic acknowledgement or model/MCP permission. The app offers it
+in Live activity, in the receipt in the chat, and in the record of the Task under
+**Workers, results and review**, where a notice leads.
+
+### After a stop of Solum
+
+`task_api_starts.state = 'running'` only says that a Task was started once. What
+drives it is the solumd that holds the lock of the workspace
+(`packages/daemon/src/daemonOwnership.ts`), and the system releases that lock when
+solumd dies. So a managed solumd that has just got the lock knows that every
+`running` start it finds has lost its owner. Before the first route of a Task
+answers, `TaskLifecycle.settleCutOff` makes all of them `uncertain` in one
+transaction, with the time of that and `cut_off = 1`. An ordinary quit cancels its
+Tasks and sets the same mark where the outcome is unclear.
+
+- Nothing is sent again, and no reservation is released.
+- A program that the dead solumd had started can have gone on alone. Its worker row
+  keeps its lease, and the Task can be reviewed once the last lease is over. The
+  preview says until when (`waitUntil`). Its answer reaches nobody.
+- The bell tells it once, by the ID of the run: Solum stopped, and the Task may have
+  done a part of its work.
+- Nobody else settles a `running` start: not `solum-mcp`, not a second
+  `TaskLifecycle` on the same database, and not a look at the Task. As long as the
+  start is `running`, they also leave the leases of its workers alone.
+
+### Time, sleep and a second request
+
+The deadline of a worker is working time. Time in which the computer was asleep does
+not count (`packages/core/src/scheduler/workTime.ts`). Node has no clock that is known
+to leave sleep out: its steady clock goes on during sleep on a Mac and stands still on
+Linux, where only the uptime goes on. So Solum looks at the later of the two every
+second while a worker has its part. A gap of 15 seconds or more means that nothing ran,
+and is left out. A shorter sleep counts, because nobody can tell it from a busy moment.
+A clock that somebody sets changes nothing. The timer of the CLI call is switched off
+for workers, because it would count sleep; the dispatcher stops the program.
+
+- `lease_until` is a time by the clock on the wall for whoever comes after a crash. The
+  owner moves it on after a sleep and never ends its own worker by it.
+- A worker that works for longer than its deadline is stopped as before. Stopping a
+  program takes up to five seconds, so the run waits up to six for it. A valid answer
+  that comes after the deadline counts, as long as the row still belongs to that claim
+  and the Task is still admitted, and a worker that waited for it goes on.
+- When the request fails after a sleep and the adapter proves that nobody got it (the
+  name was not found, the connection was refused, the program did not start), the worker
+  is asked once more, ten seconds after the computer woke up, with the reservation that
+  it had (`asked_again`). Never a third time, and never when there was no sleep, when
+  the Task was cancelled or has changed, or while Solum is incognito.
+- When the request may have arrived, it stays unclear. `asleep_from` and `asleep_to` are
+  in the receipt, and the app says from when to when the computer was asleep, that no
+  answer came after that, and that Solum does not ask again by itself.
+
+Not there: keeping the Mac awake while a Task runs, which needs native code, and a button
+that starts one part again.
+
+### Which settings make a waiting Task stale
+
+A change of a setting under `models.`, `privacy.` or `usage.` raises the policy revision,
+and a Task that waits for approval has to be proposed again. The settings in
+`TASKS_DO_NOT_CARE` (`packages/core/src/scheduler/taskLifecycleSchema.ts`) do not: they are
+only about what is shown and warned of, what is captured, and how long a log is kept. A new
+setting counts until somebody puts it on that list.
