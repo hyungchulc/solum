@@ -114,7 +114,7 @@ describe('the first screen', () => {
   })
 
   it('says over what today has that a calendar has stopped, and its notice leads to the card', async () => {
-    const account = { id: 'k', kind: 'ics', name: 'Work', host: 'h', enabled: true, running: false, stopped: '2026-12-29T00:15:00Z', taskLists: [], calendars: [{ id: 'w', name: 'Team', chosen: true, syncedAt: '2026-12-29T00:00:00Z', events: 1, unread: 0, withheld: 0, asks: [] }] }
+    const account = { id: 'k', kind: 'ics', name: 'Work', host: 'h', enabled: true, running: false, stopped: '2026-12-29T00:15:00Z', taskLists: [], calendars: [{ id: 'w', name: 'Team', chosen: true, syncedAt: '2026-12-29T00:00:00Z', events: 1, unread: 0, unreadNames: [], withheld: 0, tells: false, asks: [] }] }
     vi.spyOn(api, 'calendars').mockResolvedValue({ accounts: [account] } as never)
     vi.spyOn(api, 'notices').mockResolvedValue({ unchecked: [], notices: [{ id: 'stopped:1', kind: 'connection_stopped', at: account.stopped, since: account.stopped, seen: false, source: 'calendar', account: 'k', of: 'calendar', cause: 'sign_in', name: 'Work' }] } as never)
     await open()
