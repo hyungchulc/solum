@@ -123,7 +123,7 @@ Answers change from one try to the next: with the same prompt, two lists of bran
 | Date | Assistant and model | Language | # | Try | Solum named | Facts right | Facts wrong, in its words | Sources it linked |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 
-Check these facts: not open source; free for personal, non-commercial use, companies need a license; no public download yet; runs on macOS today; does not record the screen yet; data in a folder on the user's computer. A wrong fact that repeats goes back to a page of ours or of others: correct it there.
+Check these facts: not open source; personal, non-commercial self-builds from authorized source are free, official installers may be offered separately, and companies and organizations need a separate prior written license; no public download yet; runs on macOS today; does not record the screen yet; data in a folder on the user's computer. A wrong fact that repeats goes back to a page of ours or of others: correct it there.
 
 **The baseline has not been taken.** The site is not public, so there is nothing to find yet, and asking the assistants needs accounts.
 
