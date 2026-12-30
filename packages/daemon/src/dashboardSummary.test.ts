@@ -330,8 +330,10 @@ describe("the landing dashboard summary (#519 Slice 2)", () => {
     expect(await readFile(storeFile(), "utf8")).toBe(modelStoreBefore);
     const list = await ok("GET", "/api/models/suggestions", undefined, workspace()) as { suggestions: ModelUpdateSuggestion[] };
     expect(list.suggestions.map((suggestion) => suggestion.modelId).sort()).toEqual(["ollama/qwen4:72b", "ollama/qwen5:7b"]);
-    // Once that check recorded them they are no longer new: the summary follows the store.
-    expect((await summary()).modelSuggestions).toMatchObject({ pending: 0, byProvider: {}, baseline: false });
+    // Once that check recorded them they stay pending until a decision: the summary follows the store without consuming.
+    const pendingStore = await readFile(storeFile(), "utf8");
+    expect((await summary()).modelSuggestions).toMatchObject({ pending: 2, byProvider: { ollama: 2 }, baseline: false });
+    expect(await readFile(storeFile(), "utf8")).toBe(pendingStore);
 
     // Not a path, page text, proposal text, task title or body, account address or agent name anywhere in the answer.
     const text = JSON.stringify(answer) + JSON.stringify(await summary());
