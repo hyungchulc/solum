@@ -36,6 +36,8 @@ export const DEFAULT_SOLUM_SETTINGS: SolumSettings = {
     answerShortcut: "CommandOrControl+Shift+A", answerPauseMs: 2500, language: "system", noticePopups: true,
     // The sound leaves this computer, and a message goes without being read first, only once the user says so.
     voiceLanguage: "", voiceSendOnRelease: false, voiceElsewhere: false,
+    // An answer is private until the user wants everybody in the room to hear it.
+    voiceAnswers: false, voiceAnswerVoice: "", voiceAnswerSpeed: "normal",
     // Nothing is heard, read or inserted in another app before the user turns it on, and no text of a model lands there unseen.
     quickWrite: false, quickWriteDictateShortcut: "Control+Shift+D", quickWriteAskShortcut: "Control+Shift+W", quickWriteTypeShortcut: "Control+Shift+T",
     quickWriteCleanUp: false, quickWriteContext: true, quickWritePreview: "always", quickWriteHistory: true,
@@ -112,6 +114,7 @@ const CHOICES: Record<string, readonly string[]> = {
   "general.defaultRecordView": [...VIEW_MODES, "last"],
   "general.language": ["system", ...LANGUAGES],
   "general.voiceLanguage": ["", ...CAPTION_LANGUAGES],
+  "general.voiceAnswerSpeed": ["slow", "normal", "fast", "faster"],
   "general.quickWritePreview": ["always", "long"],
   "appearance.theme": ["light", "dark", "system"],
   "appearance.accent": ["blue", "purple", "pink", "orange", "green", "graphite"],
@@ -260,6 +263,8 @@ function parse(path: string, value: unknown, fallback: unknown): unknown {
         throw told(TypeError, "{setting} must be a time zone such as Asia/Seoul, or empty for this computer's.", { setting: path });
       }
     }
+    // Only this window knows which voices there are.
+    if (path === "general.voiceAnswerVoice" && (value.length > 300 || /\p{Cc}/u.test(value))) throw new TypeError(`${path} must be the address of a voice.`);
     // An empty text is only an answer where the default is empty too.
     if (fallback && !value.trim()) throw told(TypeError, "{setting} must not be empty.", { setting: path });
     if (Object.hasOwn(SHORTCUTS, path)) {

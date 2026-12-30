@@ -137,7 +137,14 @@ describe("settings", () => {
   it("lets voice input send nothing away and nothing unread until the user says so, and no agent say it", () => {
     expect(defaults.general).toMatchObject({ voiceLanguage: "", voiceSendOnRelease: false, voiceElsewhere: false });
     expect(updateSettings(db, { general: { voiceLanguage: "ja-JP", voiceSendOnRelease: true, voiceElsewhere: true } }).general).toMatchObject({ voiceLanguage: "ja-JP", voiceSendOnRelease: true, voiceElsewhere: true });
-    expect(["general.voiceLanguage", "general.voiceSendOnRelease", "general.voiceElsewhere"].filter(isAgentWritable)).toEqual([]);
+    expect(["general.voiceLanguage", "general.voiceSendOnRelease", "general.voiceElsewhere", "general.voiceAnswers"].filter(isAgentWritable)).toEqual([]);
+  });
+  it("reads no answer aloud until the user says so, and takes a voice and a speed for it", () => {
+    expect(defaults.general).toMatchObject({ voiceAnswers: false, voiceAnswerVoice: "", voiceAnswerSpeed: "normal" });
+    const mine = { voiceAnswers: true, voiceAnswerVoice: "com.apple.voice.compact.ko-KR.Yuna", voiceAnswerSpeed: "fast" } as const;
+    expect(updateSettings(db, { general: mine }).general).toMatchObject(mine);
+    for (const wrong of [{ voiceAnswerSpeed: "1.5" }, { voiceAnswerVoice: "a\nb" }, { voiceAnswerVoice: "x".repeat(301) }, { voiceAnswers: "yes" }]) expect(() => updateSettings(db, { general: wrong as never })).toThrow();
+    expect(updateSettings(db, { general: { voiceAnswerVoice: "" } }).general.voiceAnswerVoice).toBe("");
   });
 
   it("keeps Quick write off and every text of a model in sight until the user says otherwise, with keys of its own", () => {
