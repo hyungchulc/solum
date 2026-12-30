@@ -315,7 +315,7 @@ export class TaskLifecycle {
       const current=authority(), now=new Date(), budget=budgetStatus(this.db,now);
       if(current.localOnly||current.workspace!==inspected.run.workspace||current.policyRevision!==inspected.run.policyRevision||
         current.policyRevision!==before.policyRevision||this.db.sqlite.prepare(`SELECT 1 FROM task_api_starts WHERE ${BLOCKS_START}`).get())
-        throw new HttpError(409,"A Task is running, or the policy changed.");
+        throw new HttpError(409,"A Task is running, uncertain, or the policy changed.");
       const tokens=this.workerTokens(plan),blocker=this.budgetBlocker(plan,tokens,now,budget);
       if(blocker==="budget_configuration_invalid")throw new HttpError(409,"Task budget settings or reservation cannot be verified. Check Settings and ask for a new Task proposal.");
       if(blocker==="monthly_budget_insufficient")throw new HttpError(409,"Task requires sufficient configured monthly budget.");
