@@ -238,7 +238,7 @@ describe("Memory Forest over the agent inbox with a grant (#524)", () => {
 
     // The same words as over MCP, and the same way with a limit.
     for (const [name, text] of [["memory_search", MEMORY_SEARCH_TEXT], ["memory_timeline", MEMORY_TIMELINE_TEXT]]) expect(memory.find((each: { name: string }) => each.name === name).description, name).toContain(text);
-    const entries = async (args: object) => (await tool(token, "memory_timeline", args)).result.structuredContent, all = (await entries({})).entries;
+    const entries = async (args: Record<string, unknown>) => (await tool(token, "memory_timeline", args)).result.structuredContent, all = (await entries({})).entries;
     expect(all.length).toBeGreaterThan(1);
     expect(await entries({ limit: 1 })).toEqual({ entries: [all.at(-1)], note: expect.stringContaining("There are older ones") });
     expect((await entries({ limit: 1, keep: "oldest" })).entries).toEqual([all[0]]);
