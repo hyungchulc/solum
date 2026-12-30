@@ -19,9 +19,9 @@ import {
   agentEndpoint, atAccount, withAccounts, ApiKeys, BRIDGE_PORT, bridgeCommand, canSearchWeb, cannotSearch, detectAvailableModels, namedModelRows, namedChoice, hasLearnConsent, hasLearnOnce, embedOnDevice, evaluateExecutionGate, generateGrokBotMcpConfig, getDefaultAgentServices,
   getDefaultChannelAdapters, getSettings, GROK_COMPATIBILITY_NOTES,Harness, inEnglish, isChoosing, isDashboardRequest, AiInstaller, type Installer, type InstallTools, INSTALLERS, isInstallable, buildQuickCaptureRecord, NO_AI_TEXTS, LimitLog, isDay, isPluginKind, LANGUAGES, languageFor, LOCAL_MODEL, mediaType, MemoryHub, migrateRepriseExport, MODEL_TASKS,
   ModelError, MeetingCompletion, REPORT_PARTS, moveOldSettings, findPlaces, planRemoval, thisComputer, Notices, OneDb, lookAtPlugin, lookAtMemoryFolder, reasonOf, Recordings, RecordSearch, RecordTrash, RepriseCaptureController, resetSettings,
-  resolveModels, SavedViews,
+  measureRepriseLibrary, resolveModels, SavedViews,
   FolderSync, tryPrivateMode, makeMeetingTasks, undoMeetingTasks, summarizeMeeting, transcriptOf, SchedulerEngine, setPartOf, Projects, type ProjectDecision, SETTINGS_SECTIONS, settingsToExclusionRules, stepCatalog, pageHash, StaleBackupError, StaleImportError, StalePageError, StaleRecordError, answerTurn, saidForTools, SENT_USES, SentLog, translateCaptions, TRUSTED_PROVENANCE_TAGS, UNTRUSTED_PROVENANCE_TAGS, workspaceKey,
-  AppPluginError, AppPlugins, endLeftPlugins, isSafeMode, PLUGIN_PERMISSIONS, StaleAppPluginError,
+  AppPluginError, AppPlugins, endLeftPlugins, isSafeMode, noteImport, noteStop, PLUGIN_PERMISSIONS, StaleAppPluginError,
   textOf, updateSettings, UsageLog, validateSettingsPatch, VectorIndex, withText, type AnswerMessage, type AttachmentMeta, type QueueCheck, type ChatRequest, type EarlierMessage, type ExclusionRules, type Language, type SentFilter,
   type ExecutionGateRequest,
   assertNotIncognito, IncognitoChats, IncognitoError, incognitoSession, isIncognito, type HeldChat, type CliProbeRunner, CLI_RUN_TEXTS, mayAct, ledgerOf,
@@ -88,7 +88,8 @@ import {
   asObject, InputError, MEMORY_LAYERS, optBoolean, optCount, optDate, optEnum, optString, optStrings,
   parseWidgets, PRIORITIES, RECORD_STATUSES, RECORD_TYPES, reqEnum, reqString, searchFilters, WRITE_MODES, type Input,
 } from "./validate.js";
-import { changeSafeMode, clearRecoveryLog, readRecovery } from "./recoveryRoutes.js";
+import { changeSafeMode, clearRecoveryLog, noteAppError, readRecovery, seeStop } from "./recoveryRoutes.js";
+import { VERSION } from "./version.js";
 import { TaskLifecycle } from "./taskLifecycle.js";
 import { keepFilesTidy } from "./tidyFiles.js";
 import { finishedActivity, liveActivity } from "./activity.js";
@@ -204,7 +205,6 @@ export interface SolumContext {
   activateStartupForest?(): Promise<void>;
 }
 
-const VERSION = "0.1.0";
 const DEFAULT_PORT = 47821;
 const MAX_BODY_BYTES = 100 * 1024 * 1024;
 const ATTACHMENT_EXCERPT_BYTES = 2000;
@@ -369,6 +369,9 @@ export async function createSolumContext(
       // On a slow or missing disk this can take long, and nothing waits for it.
       void removeCutOff(db);
     }
+    // Before anything of the last run is settled. What a restore has brought was cut off by nothing here.
+    // Only the words about it are lost when that fails.
+    if (options.finishRestore) try { noteStop(db, restoredAtStartup); } catch (error) { console.error(error); }
     const memoryHub = new MemoryHub(workspaceDir);
     await memoryHub.init();
     const scheduler = new SchedulerEngine(db);
@@ -413,7 +416,7 @@ export async function createSolumContext(
       extensions, skills, cliPlace, added: new AddedEntries(extensions, skills),
       serverSources: new ServerSources({ registry: process.env.SOLUM_MCP_REGISTRY || OFFICIAL_PLACES.registry, npm: process.env.SOLUM_NPM_REGISTRY || OFFICIAL_PLACES.npm }),
       appPlugins,
-      workspaceDir, workspaceKey: workspaceKey(db), db, memoryHub, vectors, scheduler, repriseCapture, nativeCaptureRuntime, repriseImport: new RepriseImport(db), dataExport: new DataExport(db), notionImport: new NotionImport(), modelDownloads: new ModelDownloads(db), historyWork: new HistoryWork(db, memoryHub, cliPlace), aiInstaller: new AiInstaller(options.installTools), channels, mcpServers: new McpServers(db), mcpListeners: new McpListeners({ db, memoryHub, followSettings }), calendars: new Calendars(db, () => exclusionRules(db)), sync: new FolderSync(db, { rules: () => exclusionRules(db), disabled:true }), toolRuns: new Map(), chatQueue: new ChatQueue(db, (queued, options) => sendQueued(chatPartsOf(ctx), queued, options)), live: new LiveBoard(), liveCalls: new Map(), forest, devices, deviceServer: new DeviceServer(devices, () => ctx.port), inbox, inboxServer, funnel, incognito: new IncognitoChats(), port, mcpEndpointUrl: endpointUrl(port), workspaceFilesystem, databaseIntegrity: integrity, databaseRecovery: storedRecovery, followSettings,
+      workspaceDir, workspaceKey: workspaceKey(db), db, memoryHub, vectors, scheduler, repriseCapture, nativeCaptureRuntime, repriseImport: new RepriseImport(db), dataExport: new DataExport(db), notionImport: new NotionImport(undefined, () => noteImport(workspaceDir, "notion")), modelDownloads: new ModelDownloads(db), historyWork: new HistoryWork(db, memoryHub, cliPlace), aiInstaller: new AiInstaller(options.installTools), channels, mcpServers: new McpServers(db), mcpListeners: new McpListeners({ db, memoryHub, followSettings }), calendars: new Calendars(db, () => exclusionRules(db)), sync: new FolderSync(db, { rules: () => exclusionRules(db), disabled:true }), toolRuns: new Map(), chatQueue: new ChatQueue(db, (queued, options) => sendQueued(chatPartsOf(ctx), queued, options)), live: new LiveBoard(), liveCalls: new Map(), forest, devices, deviceServer: new DeviceServer(devices, () => ctx.port), inbox, inboxServer, funnel, incognito: new IncognitoChats(), port, mcpEndpointUrl: endpointUrl(port), workspaceFilesystem, databaseIntegrity: integrity, databaseRecovery: storedRecovery, followSettings,
       places: () => findPlaces(db, thisComputer(process.argv[1] && path.resolve(process.argv[1]))),
     };
     ctx.closing = new AbortController();
@@ -613,7 +616,8 @@ async function followPlugins(db: OneDb, hub: MemoryHub, failedAt: Map<MemorySyst
     } catch (error) {
       failedAt.set(kind, Date.now());
       if (away === dir) continue;
-      console.error(`The memory plugin in ${dir} cannot be used: ${(error as Error).message}`);
+      // In safe mode it is left out on purpose, which is no error.
+      if (!isSafeMode(db.workspaceDir)) console.error(`The memory plugin in ${dir} cannot be used: ${(error as Error).message}`);
       await hub.markUnavailable(kind, dir);
     }
   }
@@ -2467,11 +2471,15 @@ function repriseMigration(ctx: SolumContext, language?: Language): Migrate {
 
 }
 
-function startRepriseImport({ ctx, body }: RouteCall) {
-  assertNotIncognito(ctx.db);
+function repriseSource(body: Input): string {
   const sourcePath = reqString(body, "sourcePath");
   if (!path.isAbsolute(sourcePath)) throw new InputError("sourcePath must be an absolute path.");
-  const request = { sourcePath, recoveryKey: optString(body, "recoveryKey"), withFiles: optBoolean(body, "withFiles") ?? false };
+  return sourcePath;
+}
+
+function startRepriseImport({ ctx, body }: RouteCall) {
+  assertNotIncognito(ctx.db);
+  const request = { sourcePath: repriseSource(body), recoveryKey: optString(body, "recoveryKey"), withFiles: optBoolean(body, "withFiles") ?? false };
   return { import: ctx.repriseImport.start(request, repriseMigration(ctx, optEnum(body, "language", LANGUAGES))) };
 }
 
@@ -3467,6 +3475,8 @@ const ROUTES: Route[] = [
   route("POST", "/api/reprise/migrate", migrateSample),
   route("GET", "/api/reprise/import", ({ ctx }) => ({ import: ctx.repriseImport.current() })),
   route("POST", "/api/reprise/import", startRepriseImport),
+  // It only looks: nothing is stored, and no key goes along.
+  route("POST", "/api/reprise/size", async ({ ctx, body, signal }) => ({ size: await measureRepriseLibrary({ source: repriseSource(body), db: ctx.db, signal }) })),
   route("DELETE", "/api/reprise/import/:id", async ({ ctx, params }) => ({ import: await ctx.repriseImport.stop(params[0]!) })),
   route("POST", "/api/task-runs", managedTask((task,{body})=>task.admit(body))),
   route("GET", "/api/task-runs/reconciliation", managedTask(task=>task.reconciliationBlockers())),
@@ -3484,7 +3494,9 @@ const ROUTES: Route[] = [
   })),
   route("GET", "/api/recovery", readRecovery),
   route("PUT", "/api/recovery/safe-mode", changeSafeMode),
+  route("PUT", "/api/recovery/stop", seeStop),
   route("DELETE", "/api/recovery/crashes", clearRecoveryLog),
+  route("POST", "/api/recovery/errors", noteAppError),
   // Per-agent Memory Forest read permission (#524): the user's yes, switch, revoke and the answer to a request.
   route("GET", "/api/forest-grants", ({ ctx }) => forestGrantStatus(ctx)),
   route("PUT", "/api/forest-grants/:agentId", grantForestRead),

@@ -197,7 +197,9 @@ it("runs exact named Claude and Codex workers concurrently through Home's durabl
   expect(done.data).toMatchObject({start:"finished",workerSummary:{planned:2,succeeded:2,sending:0,uncertain:0},dispatch:{workers:[{state:"succeeded",result:"Claude synthetic worker result"},{state:"succeeded",result:"Codex synthetic worker result"}]}});
   expect(ctx.db.sqlite.prepare("SELECT model,reserved_tokens FROM task_api_tokens WHERE run_id=? ORDER BY model").all(id)).toEqual([{model:"claude",reserved_tokens:100},{model:"codex",reserved_tokens:100}]);
   const home=await call("GET","/api/home/conversation");expect(home.data.conversation.id).toBe(conversationId);
-  expect(home.data.turns).toHaveLength(1);expect(home.data.turns[0].tools[0].taskProposal.runId).toBe(id);
+  expect(home.data.turns[0].tools[0].taskProposal.runId).toBe(id);
+  // Only the workers were approved here, so Solum tells the results itself. See taskAnswers.test.ts.
+  await vi.waitFor(async()=>expect((await call("GET","/api/home/conversation")).data.turns.slice(1)).toMatchObject([{message:"",modelUsed:"solum-local",tools:[{taskAnswer:{runId:id,why:"not_approved"}}]}]));
   expect((await call("POST","/api/task-runs/"+id+"/start",body)).status).toBe(409);
 },15000);
 it("default zero monthly cap permits only exact approved finite named worker plans, while later settings changes still invalidate old approval",async()=>{

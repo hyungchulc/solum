@@ -1,9 +1,10 @@
+import { existsSync } from "node:fs";
 import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
-import { beginIncognito } from "@solum/core";
+import { beginIncognito, noteImport } from "@solum/core";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
 import { NotionImport } from "./notionImport.js";
@@ -26,7 +27,7 @@ beforeEach(async () => {
   });
   await open(notion);
   ctx = await createSolumContext({ workspaceDir: workspace, port: 0 });
-  ctx.notionImport = new NotionImport({ api: `http://127.0.0.1:${port(notion)}`, second: 1 });
+  ctx.notionImport = new NotionImport({ api: `http://127.0.0.1:${port(notion)}`, second: 1 }, () => noteImport(workspace, "notion"));
   server = createSolumServer(ctx);
   await open(server);
 });
@@ -72,11 +73,14 @@ it("reads in the background, shows what would come, and brings exactly that once
 
 it("runs one at a time and can be stopped, and nothing is left", async () => {
   hold = new Promise(() => {});
-  const { data: { reading } } = await start();
+  const { data: { reading } } = await start(), noted = path.join(workspace, "recovery", "import-notion.json");
   expect((await start()).status).toBe(409);
+  // A crash would lose what was read until then, so the next start has to know of it.
+  expect(existsSync(noted)).toBe(true);
   expect((await call("DELETE", "notion/another")).status).toBe(409);
   expect((await call("POST", "preview", { notion: reading.id, ...records })).status).toBe(409);
   expect((await call("DELETE", `notion/${reading.id}`)).data.reading).toMatchObject({ running: false, stopped: true });
+  expect(existsSync(noted)).toBe(false);
   hold = undefined;
   await start();
   const again = await ended();
