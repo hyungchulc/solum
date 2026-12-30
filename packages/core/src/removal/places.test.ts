@@ -535,6 +535,8 @@ describe("what this list goes by", () => {
       "fs::PermissionsExt", "fs,", "fs::symlink_metadata", "fs::metadata",
       // Fixed packaged speech binary metadata + no-follow bounded Mach-O header read.
       "fs::{MetadataExt, OpenOptionsExt}", "fs::OpenOptions", "fs::symlink_metadata", "fs::symlink_metadata",
+      // Read-only: what solumd has noted about the error that ended it, from one fixed file of the workspace.
+      "fs::OpenOptionsExt", "fs::symlink_metadata", "fs::OpenOptions",
       "fs::{symlink, PermissionsExt}", "fs::create_dir", "fs::remove_dir_all", "fs::create_dir_all", "fs::create_dir_all",
       "fs::create_dir", "fs::write", "fs::write", "fs::set_permissions", "fs::Permissions",
       // Only disposable fixture files: never start the synthetic executable.

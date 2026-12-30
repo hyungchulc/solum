@@ -1,6 +1,6 @@
 # Crash recovery and safe mode
 
-What Solum keeps when it stops unexpectedly, how a crash is noticed at the next start, and how to start without extensions and scheduled jobs (#190).
+What Solum keeps when it stops unexpectedly, how a crash is noticed at the next start, what the app says about it, and how to start without plugins and scheduled jobs (#190, #724).
 
 ## What is already safe without doing anything
 
@@ -8,6 +8,28 @@ What Solum keeps when it stops unexpectedly, how a crash is noticed at the next 
 - **Restores** keep a small state file and go on from where they stopped at the next start (`docs/backups.md`).
 - **Chat drafts** are kept by the app on this computer, one for each workspace, until the message is sent.
 - **Records, chats and settings** live in One DB (SQLite with WAL), so a crash keeps what was committed.
+
+## What the app says after a crash
+
+The start after a stop that was not a clean one looks at what the run before had begun and not ended, before anything of that is settled, and tells it **once**:
+
+- **Something was cut off:** a notice stands at the top of the app. It says about when Solum stopped, and names each piece of work with its way on. Nothing of it is sent or started again by itself. The notice is told in one run of Solum: until **Got it**, and not again at a later start. The bell keeps one entry for 30 days, and that opens the notice again.
+- **Nothing was cut off:** only the bell has one quiet line, which leads to the crash log.
+- **Two unclean stops within ten minutes of each other:** the app asks first of all whether to **Start in safe mode** or to **Start everything**. Until the answer, plugins and scheduled jobs are held back as in safe mode, already in the start that asks, so one that ends Solum at every start does not get to run before the question is seen. The yes stays until safe mode is switched off. A no counts until it stops like that again.
+
+| What was cut off | How it is known | The way on |
+| --- | --- | --- |
+| A question in Home | its turn had begun, and no answer is kept | Home. The question is back in the message field, unless something else was written there meanwhile |
+| A Task | its start is noted, and no end | its record, with what is known of each worker |
+| A recording | it was not ended | Meetings. What was recorded until then is kept |
+| An import (Reprise, chats, notes) | a file in `recovery/` that is there only while an import goes on | start it again. What is there already is not taken twice |
+| A scheduled job | each run is written down when it begins | the Scheduler. It runs at its next time, or when you start it |
+
+What an earlier stop has cut off is not named again, unless the next run stopped too before the app could tell it. After a restore nothing is named, because One DB is another one then.
+
+A stop that somebody asked for is no crash: quitting the app, an update, a restart of the computer, `SIGTERM` or `SIGINT`. solumd notes that it was asked to end before it does anything else. When it takes too long and is ended by force, there is no entry in the crash log and no question about safe mode, and a notice only when that has cut something off.
+
+**Reopen last session is left out on purpose.** The app opens with one Home, which has its conversation, its draft and a question that was cut off, and the view to open first is a setting. What else was on the screen is a click away, and after a crash it can be the very thing that made Solum stop.
 
 ## Safe mode
 
@@ -17,23 +39,26 @@ Safe mode starts Solum without the things that run on their own:
 - **app plugins** do not run, also not their jobs, add nothing to the app, and are killed when safe mode is turned on. They are on again after it;
 - **scheduled jobs** do not run by themselves (`nextRuns` is empty and nothing is due). A job the user runs now from the Scheduler still runs. The time that passed while safe mode was on is caught up once — only the latest missed time of each job — when safe mode is turned off, as after a pause. While a pass over due jobs is running, safe mode is checked again before each job is claimed, so turning it on halfway starts no further job and does not claim its slot.
 
-Everything else works as usual: chats, One DB, built-in memory systems, connectors, MCP.
+Everything else works as usual: chats, One DB, built-in memory systems, connectors. MCP servers do too, on purpose: each runs as a program of its own or at another address, only when something of yours needs it, so it cannot take solumd with it, and it has a switch in Connections.
 
-Safe mode is on while either is true:
+It is switched on and off in **Settings → Advanced → Safe mode and crash log**, which also says what it leaves out.
+
+Safe mode is on while one of these is true:
 
 - the variable `SOLUM_SAFE_MODE` is `1`, `true`, `yes` or `on` (case-insensitive) for the process, or
-- the file `<workspace>/recovery/safe-mode.json` exists (mode 600, the folder mode 700). A damaged or empty file still turns safe mode on.
+- the file `<workspace>/recovery/safe-mode.json` exists (mode 600, the folder mode 700). A damaged or empty file still turns safe mode on, or
+- the question after two unclean stops waits for its answer (`"asking": true` in `run.json`, and `source: "question"` in the status).
 
-The file is what the app's **Start in safe mode** writes before it restarts the daemon, and what `PUT /api/recovery/safe-mode` writes:
+The file is what the switch in the settings and the app's **Start in safe mode** write, without a restart, with `PUT /api/recovery/safe-mode` writes:
 
 ```http
 PUT /api/recovery/safe-mode
 { "on": true }
 ```
 
-Turning it off is `{ "on": false }` (or removing the file / unsetting the variable). The file stays until it is taken away; a clean stop does not remove it.
+Turning it off is `{ "on": false }`, which also answers the question with a no (or removing the file / unsetting the variable). The file stays until it is taken away; a clean stop does not remove it.
 
-A plugin's own timers that started before safe mode was turned on cannot be stopped from outside the plugin. When safe mode is on and a plugin's code was loaded in this process, the recovery status therefore also says `restartRequired: true`: the app can show that a controlled restart is pending instead of showing safe mode as fully in effect. After a restart with safe mode on, no plugin loads and `restartRequired` is false.
+A plugin's own timers that started before safe mode was turned on cannot be stopped from outside the plugin. When safe mode is on and a plugin's code was loaded in this process, the recovery status therefore also says `restartRequired: true`, and the settings ask to quit Solum and open it again. After a restart with safe mode on, no plugin loads and `restartRequired` is false.
 
 ## An unclean stop and the local crash log
 
@@ -43,7 +68,9 @@ While a daemon owns a workspace (`acquireDaemonWorkspace`), it writes a marker `
 { "pid": 12345, "startedAt": "2026-12-29T03:00:00.000Z", "safeMode": false, "uncleanShutdown": false }
 ```
 
+- Its time is set anew every minute, so that the next start knows about when the run was there last.
 - A **clean exit** (exit code 0) removes the marker, also when nobody calls the release function (the process exit hook does it).
+- A run that is **asked to end** adds `"quit": true` to it first. A marker with that is no unclean stop.
 - A **kill** (`SIGKILL`), a crash or a failed start (any other exit code) leaves the marker.
 - At the next start, a marker that is still there means the previous run did not shut down cleanly. The new run:
   - adds one `unclean_stop` entry to `<workspace>/recovery/crashes.jsonl`,
@@ -53,17 +80,35 @@ While a daemon owns a workspace (`acquireDaemonWorkspace`), it writes a marker `
 The local crash log keeps at most the last 20 entries, one JSON object a line:
 
 ```json
-{ "at": "2026-12-29T03:10:00.000Z", "kind": "unclean_stop", "pid": 12345, "startedAt": "2026-12-29T03:00:00.000Z", "safeMode": false }
+{ "at": "2026-12-29T03:10:00.000Z", "kind": "unclean_stop", "pid": 12345, "startedAt": "2026-12-29T03:00:00.000Z", "stoppedAt": "2026-12-29T03:07:12.000Z", "safeMode": false,
+  "reason": { "kind": "TypeError", "place": "core/dist/db/oneDb.js:120:9", "version": "0.1.0" } }
 ```
 
-It holds only a time, the kind, and the process id, start time and safe-mode flag of the run that did not end — nothing the user wrote or named, no file path, no error text. A damaged line is skipped when it is read, and times must be bounded ISO strings (`2026-12-29T03:00:00.000Z`): a line whose time is not one is skipped, and a marker whose start time is not one (or a marker or safe-mode file larger than 16 KiB) counts as damaged, so nothing from it is copied into the crash log. Only the last 64 KiB of the crash log is read. Solum sends the log nowhere; the app shows it and the user chooses whether to share it (#170).
+It holds only times, the kind, the process id, start time and safe-mode flag of the run that did not end, and the error that ended it — nothing the user wrote or named, no path of this computer, no error text. `at` is when the next start found it, and `stoppedAt` the last moment at which the run is known to have been there. `reason` is missing after a kill or a power cut, which leave no time to note anything. A damaged line is skipped when it is read, and times must be bounded ISO strings (`2026-12-29T03:00:00.000Z`): a line whose time is not one is skipped, and a marker whose start time is not one (or a marker or safe-mode file larger than 16 KiB) counts as damaged, so nothing from it is copied into the crash log. Only the last 64 KiB of the crash log is read. Solum sends the log nowhere. **Settings → Advanced → Safe mode and crash log** shows it together with the log of errors, copies it and empties both. Whether to share it is up to the user (#170).
+
+## The log of solumd's own errors
+
+What solumd writes about an error goes to its output, and the packaged app keeps nothing of that. So solumd also keeps a small log in `<workspace>/recovery/errors.jsonl`: every error that it writes to its output with `console.error`, and the one that ends it, also an exception or a promise that nobody handled. Of each there is only
+
+```json
+{ "at": "2026-12-29T03:07:12.000Z", "kind": "Error", "code": "ENOENT", "place": "daemon/dist/app.js:812:11", "version": "0.1.0", "count": 3 }
+```
+
+- `kind` is the name of the error's class in the code, and `code` a fixed one of Node.js or the system. A class of a plugin is only `Error`.
+- `place` is a file of Solum with its line and column. For code that is not Solum's, such as a plugin, it is only `outside`, because the path and the name of such a file can say something about the user. `node` and `unknown` stand for an error without a place of its own.
+- `fatal` marks the one that ended solumd, and `from: "app"` one of the app's window.
+- **Never the message**, because that can hold a title, a path or a key.
+
+The last 50 different errors are kept, less than 32 KB. One that comes again is counted, and written once a minute at most. In an [incognito](incognito.md) session nothing is written. The error that ended solumd is in `last-error.json` as well, until the next start has taken it into the crash log. The packaged app reads that file for the window that says that Solum could not start. The problem report in Help has both logs as its part "Stops and errors", which can be left out like any other.
 
 ## API
 
-- `GET /api/recovery` → `{ recovery: { safeMode: { on, source?, requestedAt? }, running, uncleanShutdown, crashes, restartRequired } }`.
-  `running` is true when the marker belongs to a process that is alive; `uncleanShutdown` is true when the last run left its marker behind or the current run started after such a run; `restartRequired` is true while safe mode is on and plugin code loaded in this process before (see above).
+- `GET /api/recovery` → `{ recovery: { safeMode: { on, source?, requestedAt? }, running, uncleanShutdown, crashes, errors, restartRequired, stop? } }`.
+  `running` is true when the marker belongs to a process that is alive; `uncleanShutdown` is true when the last run left its marker behind or the current run started after such a run; `restartRequired` is true while safe mode is on and plugin code loaded in this process before (see above). `stop` is the last stop: `{ id, at, work, reason?, tell, closed }`, with the work by its names and ids, and `tell` while the app has to show it.
 - `PUT /api/recovery/safe-mode` with `{ on: boolean }` → turns safe mode on or off for the file above and returns the new recovery status. Audited as `settings_change` (`safe mode on` / `safe mode off`).
-- `DELETE /api/recovery/crashes` → empties the local crash log and returns the new recovery status.
+- `PUT /api/recovery/stop` with `{ id, as: "told" | "closed" }` → notes that the app shows that stop, or that the user has closed it. Closed, it counts as seen behind the bell too.
+- `POST /api/recovery/errors` with `{ kind, place }` → takes an error of the app's window into the log of errors, and returns `{ noted }`, which is false in an incognito session. `kind` is the name of an error's class (a capital first, letters and digits, at most 60). `place` is the name of a component or a file with its line and column (letters, digits, `.`, `-`, `_` and `$`, at most 80 before the numbers), without folders. Anything else, also another field, is refused with 400.
+- `DELETE /api/recovery/crashes` → empties the crash log and the log of errors, and returns the new recovery status.
 
 ## Files
 
@@ -74,9 +119,15 @@ Everything is in `<workspace>/recovery/` (folder 700, files 600 where the drive 
 | `safe-mode.json` | `{ requestedAt }` while safe mode is on from the file |
 | `run.json` | the marker of the running daemon, or of the last run that did not clean up |
 | `crashes.jsonl` | the local crash log, up to the last 20 entries |
+| `errors.jsonl` | the log of errors, up to the last 50 different ones |
+| `last-error.json` | the error that ended the last run, until the next start |
+| `stop.json` | what the last stop has cut off, by kinds and ids only, and whether that was told |
+| `import-reprise.json`, `import-chats.json`, `import-notes.json` | `{ startedAt }` while such an import goes on |
 
-## Still open in #190
+## Still open
 
-- Keeping partial model answers that were streaming when the app stopped (the answers of Claude, Codex and Ollama are requested whole today).
-- The notice in the app after an unclean stop, with Recover, Discard, Start in safe mode and View log; the app's **Reopen last session** setting.
-- Extensions other than memory plugins (for example MCP servers) do not change in safe mode yet.
+- Keeping the part of an answer that had come when Solum stopped needs answers that are shown while they are written (#718).
+- A Task that was running when Solum stopped is named, and still keeps later Tasks from starting (#716).
+- A restore or a check of the database that takes too long is ended by the app at every start (#726). Each of those counts as an unclean stop here.
+- When the app itself is ended by force, solumd keeps running, so there is nothing to tell at the next start (#725).
+- Sending a crash report is not built, and would be off until the user switches it on (#170).

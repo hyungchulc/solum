@@ -149,9 +149,11 @@ Each table lists every registered route in the area, new and old, in `app.ts` or
 | POST | `/api/agents/check` | — | read | — | — | Read-only MCP server check and tool discovery |
 | GET | `/api/models/:id/sign-in` | yes | starts | — | — | Checks a model's sign-in (starts the CLI); a GET with `startsPrograms` since #404 |
 | POST | `/api/private-mode/try` | — | pure | — | #292 | Shows what private mode would strip from a text; sends and stores nothing |
-| GET | `/api/recovery` | — | read | — | — | Safe mode, unclean-stop marker and crash log state |
+| GET | `/api/recovery` | — | read | — | — | Safe mode, unclean-stop marker, what the last stop has cut off, crash log and log of errors |
 | PUT | `/api/recovery/safe-mode` | — | write | — | — | Turns safe mode on/off |
-| DELETE | `/api/recovery/crashes` | — | write | — | — | Clears the local crash log |
+| DELETE | `/api/recovery/crashes` | — | write | — | — | Clears the local crash log and the log of errors |
+| PUT | `/api/recovery/stop` | — | write | — | — | The app shows the last stop (`as: "told"`), or the user has closed it (`as: "closed"`) |
+| POST | `/api/recovery/errors` | — | write | — | — | Kind and place of an error of the app's window (`{ kind, place }`, nothing else); not kept in an incognito session |
 | POST | `/api/recovery/continue-empty` | — | write | — | — | Recovery choice: continue with an empty workspace. Allowed in recovery-only mode; there (any non-GET) it needs the managed credential + `X-Solum-Request: 1` + exact `X-Solum-Workspace`, else 403 |
 
 ### 3.2 Records, capture, search & timeline (50)
