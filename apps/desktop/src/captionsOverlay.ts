@@ -125,7 +125,7 @@ export function useCaptionsOverlay(on: boolean, view: OverlayView, act: (action:
 }
 
 /** The browser engine asks for the microphone only from the window in front, so the first time is there. True for as long as this page lives. */
-export const microphone = { opened: false }
+export const listened = { before: false }
 
 export const captionsDevice = { preference: createNativeCapturePreference(storage, isNativeQuickCapture, 'solum.native-captions.enabled'), register: createNativeCaptureController(call, 'set_captions_shortcut').register }
 export const answerDevice = { preference: createNativeCapturePreference(storage, isNativeQuickCapture, 'solum.native-answer.enabled'), register: createNativeCaptureController(call, 'set_answer_shortcut').register }

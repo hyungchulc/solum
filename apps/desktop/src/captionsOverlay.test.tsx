@@ -6,7 +6,7 @@ import type { SolumSettings } from '../../../packages/core/src/types'
 import type { TurnAnswer } from '../../../packages/core/src/captions/answer'
 import { api as realApi, type Api, type Bootstrap } from './api'
 import App from './App'
-import { answerDevice, captionsDevice, createOverlaySender, isCaptionsOverlay, microphone, overlayPlace, readPlace, type OverlayAct, type OverlayPlace, type OverlayView } from './captionsOverlay'
+import { answerDevice, captionsDevice, createOverlaySender, isCaptionsOverlay, listened, overlayPlace, readPlace, type OverlayAct, type OverlayPlace, type OverlayView } from './captionsOverlay'
 import { Captions } from './components/Captions'
 import { CaptionsOverlay } from './components/CaptionsOverlay'
 import { SettingsModal } from './components/SettingsModal'
@@ -39,7 +39,7 @@ const said = (...texts: string[]) => texts.map((text, id) => ({ id, text, at: 0 
 beforeEach(() => {
   vi.stubGlobal('__TAURI_INTERNALS__', tauri); vi.stubGlobal('__TAURI_EVENT_PLUGIN_INTERNALS__', { unregisterListener: () => {} })
   window.matchMedia = vi.fn(() => Object.assign(new EventTarget(), { matches: false })) as unknown as typeof window.matchMedia
-  localStorage.clear(); window.history.replaceState({}, '', '/'); microphone.opened = false
+  localStorage.clear(); window.history.replaceState({}, '', '/'); listened.before = false
   act(() => { initializeTheme().syncFromSettings(DEFAULT_SOLUM_SETTINGS.appearance); initializeI18n().setPreference('en') })
 })
 afterEach(async () => { cleanup(); await settle(); native.heard.clear(); native.invoke.mockReset(); native.invoke.mockImplementation(async () => undefined); vi.unstubAllGlobals(); vi.restoreAllMocks() })
