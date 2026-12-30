@@ -2,6 +2,7 @@ import { CONNECTED_DIRS_KEY, PLUGIN_DIRS_KEY } from "../backup/backup.js";
 import { ENCRYPTION_KEY } from "../backup/encryption.js";
 import { SECURE_SKIPS_KEY } from "../reprise/nativeCaptureWriter.js";
 import { GENERATION_KEY } from "../db/workspaceKey.js";
+import { PROGRAMS_KEY } from "../models/programChoice.js";
 import { INCOGNITO_KEY } from "../incognito/session.js";
 import { FOREST_AGENT_KEY } from "../memory/forestAgent.js";
 import { MODEL_DOWNLOADS_KEY } from "../models/modelName.js";
@@ -214,6 +215,8 @@ export const LEFT_SETTINGS: ReadonlySet<string> = new Set([
   "memory.forestPassSeen",
   // That the one-time cleanup of models whose terms say they may learn has been done: a note of Solum about its own work.
   "models.learnsCleared",
+  // Which file on this computer is used for each AI program. It says nothing on another one.
+  PROGRAMS_KEY,
 ]);
 
 /**

@@ -1,5 +1,5 @@
 import {
-  ACCOUNT_KINDS, ACCOUNT_PROGRAMS, accountById, accountIn, accountInUse, accounts, accountStatus, addAccount, chooseAccount, chosenAccount, findExecutable, forgetAccountCheck, getSettings, isAccountProgram,
+  ACCOUNT_KINDS, ACCOUNT_PROGRAMS, accountById, accountIn, accountInUse, accounts, accountStatus, addAccount, chooseAccount, chosenAccount, findExecutable, programSaid, forgetAccountCheck, getSettings, isAccountProgram,
   assertExecutionAllowed, OWN_LOGIN, ONE_LOGIN, removeAccount, renameAccount, signOutAccount, tidyAccounts, updateSettings, workspaceKey, type AccountProgram, type AccountStatus, type AiAccount, type AiAccountsOf, type AiInstallState, type AiOneLogin, type ModelRole, type OneDb,
 } from "@solum/core";
 import type { SolumContext } from "./app.js";
@@ -31,8 +31,11 @@ async function list(): Promise<{ programs: AiAccountsOf[] }> {
 
 export async function listAiAccounts(call: Call): Promise<{ programs: AiAccountsOf[]; oneLogin: AiOneLogin[] }> {
   owner(call); tidyAccounts();
-  // Those that are here and cannot have a second login are named too, or it would look as if Solum had forgotten them.
-  const others = await Promise.all(Object.entries(ONE_LOGIN).map(async ([program, about]) => await findExecutable(program) === undefined ? [] : [{ program, ...about }]));
+  // Those that are here and cannot have a second login are named too, or it would look as if Solum had forgotten them. A cursor-agent that has said it is not Cursor is not named so. This starts nothing.
+  const others = await Promise.all(Object.entries(ONE_LOGIN).map(async ([program, about]) => {
+    const path = await findExecutable(program), said = path && await programSaid(path);
+    return !path || program === "cursor-agent" && said && said.is !== "cursor" ? [] : [{ program, ...about }];
+  }));
   return { ...await list(), oneLogin: others.flat() };
 }
 

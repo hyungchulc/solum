@@ -195,6 +195,8 @@ export const RESTORED: {
     "devices.door": "now",
     // The folder of device sync and the list of downloaded models are of this computer. A restore ends no sync and downloads nothing.
     "sync.folder": "now", "ollama.downloads": "now",
+    // So is the file that is used for each AI program.
+    "models.programs": "now",
     // They say that a cleanup of this version was done once here. A true from a backup would keep the cleanup from running here.
     "models.learnsCleared": "now", "auto.listCleared": "now",
     // Whether Solum is incognito is about now, not about the time of the backup: the session of now goes on through the restore.
