@@ -8,6 +8,8 @@ import { openLinksOutside } from './desktopFiles'
 import { isNativeCaptureWindow,isNativeQuickCapture } from './nativeQuickCapture'
 import { isNativeTimelineWindow,nativeTimelineWindow } from './nativeTimelineWindow'
 import { NativeTimelineWindow } from './components/NativeTimelineWindow'
+import { isQuickWriteWindow } from './nativeQuickWrite'
+import { QuickWriteWindow } from './components/QuickWriteWindow'
 import {isNativeQuickAskWindow} from './nativeQuickAsk'
 import { useI18n } from './i18n'
 import { publishTrayLabels,trayLabels } from './nativeTray'
@@ -35,14 +37,16 @@ function ManagedRoot() {
   },[])
   useEffect(()=>{if(status.state==='ready')wasReady.current=true;else{showWorkspace(undefined);if(wasReady.current&&isNativeTimelineWindow())void nativeTimelineWindow.close().catch(()=>{})}},[status.state])
   // The native owner currently permits only the main packaged window.
-  useEffect(()=>isNativeTimelineWindow()||isNativeCaptureWindow()?undefined:openLinksOutside(setLinkFailure),[])
+  useEffect(()=>isNativeTimelineWindow()||isNativeCaptureWindow()||isQuickWriteWindow()?undefined:openLinksOutside(setLinkFailure),[])
+  // It is hidden until it has something to say, so it also has to say that there is no connection.
+  if(isQuickWriteWindow())return <QuickWriteWindow/>
   // Only the verified native host's current state can open either window.
   return status.state==='ready'?<><WorkspaceRoot/>{linkFailure&&<div className="refresh-notice fixed bottom-4 left-4 right-4 z-50" role="alert"><span>{linkFailure}</span><button type="button" className="btn" onClick={()=>setLinkFailure('')}>{t('Close')}</button></div>}</>:isNativeTimelineWindow()?<TimelinePending starting={status.state==='starting'}/>:<PackagedConnectionUnavailable starting={status.state==='starting'} reason={status.reason} retry={isNativeCaptureWindow()?undefined:()=>void retryManagedDaemon()}/>
 }
 export function DesktopRoot() {
   const {t,locale}=useI18n()
   useEffect(()=>{
-    if (!isNativeQuickCapture() || isNativeCaptureWindow() || isNativeTimelineWindow()) return
+    if (!isNativeQuickCapture() || isNativeCaptureWindow() || isNativeTimelineWindow() || isQuickWriteWindow()) return
     void publishTrayLabels(trayLabels(key=>t(key))).catch(()=>{})
   },[locale,t])
   return usesManagedDaemon()?<ManagedRoot/>:<WorkspaceRoot/>
