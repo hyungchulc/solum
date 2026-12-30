@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { OneDb } from "./db/oneDb.js";
+import { ForestReadGrants } from "./memory/forestGrants.js";
 import { MemoryHub } from "./memory/memoryHub.js";
 import { UsageLog } from "./models/usage.js";
 import { Notices } from "./notices.js";
@@ -227,6 +228,24 @@ describe("runs that came late", () => {
     late("brief", { due, why: "started", until }, "error");
     expect((await list(now)).map(({ kind }) => kind).sort()).toEqual(["job_failed", "jobs_late"]);
   });
+});
+
+it("tells once for each agent that asks for the memory, until it is answered, and again when it asks anew", async () => {
+  let at = new Date("2030-01-01T10:00:00Z");
+  const grants = new ForestReadGrants(db, () => at), all = { scope: { kind: "all" } } as const;
+  expect(await list()).toEqual([]);
+  expect(db.sqlite.prepare("SELECT name FROM sqlite_schema WHERE name LIKE 'forest_read%'").all()).toEqual([]);
+  grants.requestPrompt("claude-code", { agentName: "claude-code" }); grants.requestPrompt("claude-code", { agentName: "claude-code" }); grants.requestPrompt("codex");
+  const asks = await list();
+  expect(asks).toHaveLength(2);
+  expect(asks).toContainEqual({ id: "forest-ask:claude-code:2030-01-01T10:00:00.000Z", kind: "forest_ask", at: at.toISOString(), agentId: "claude-code", agent: "claude-code", seen: false });
+  await notices.markSeen(asks.map(({ id }) => id));
+  expect((await list()).map(({ seen }) => seen)).toEqual([true, true]);
+  grants.declinePrompt("codex"); grants.grant("claude-code", { ...all, expiresAt: "2030-01-02T00:00:00Z" });
+  expect(await list()).toEqual([]);
+  // Its permission has ended by itself, so what was seen before says nothing about this ask. One that got a no does not come back.
+  at = new Date("2030-01-03T10:00:00Z"); grants.requestPrompt("claude-code"); grants.requestPrompt("codex");
+  expect(await kinds()).toEqual([["forest-ask:claude-code:2030-01-03T10:00:00.000Z", false]]);
 });
 
 describe("Tasks", () => {

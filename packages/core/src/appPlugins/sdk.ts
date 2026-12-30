@@ -1,13 +1,13 @@
 /**
- * The contract between Solum and an app plugin, version 2. This file imports nothing, so an author can copy it.
+ * The contract between Solum and an app plugin, version 3. This file imports nothing, so an author can copy it.
  * The guide is docs/plugins.md. A plugin for the memory of Solum is something else: see docs/memory-plugins.md.
  */
 
 /**
  * Goes up when the contract gets something new, so that an older Solum can say that it is too old. A plugin names the lowest version
- * that has what it uses, and one for an older version goes on working. Version 2 added the jobs.
+ * that has what it uses, and one for an older version goes on working. Version 2 added the jobs, and version 3 the key of a record.
  */
-export const PLUGIN_API_VERSION = 2;
+export const PLUGIN_API_VERSION = 3;
 
 /** What a plugin has to ask for. Its own storage, the commands and the panels need no permission. */
 export const PLUGIN_PERMISSIONS = ["records.search", "records.create", "jobs.run"] as const;
@@ -108,8 +108,11 @@ export interface SolumHost {
   records: {
     /** Needs "records.search". Best first. Captures of the screen are never among them. */
     search(query: string, options?: { type?: PluginRecordType; limit?: number }): Promise<PluginRecordHit[]>;
-    /** Needs "records.create". The record says which plugin has made it. */
-    create(record: { type: "task" | "note"; title: string; body?: string; tags?: string[]; dueAt?: string }): Promise<{ id: string }>;
+    /**
+     * Needs "records.create". The record says which plugin has made it. With a `key`, which needs version 3, the plugin makes one record
+     * for it and no more: when there is one with this key already, nothing is made or changed, and the answer has the id of that one.
+     */
+    create(record: { type: "task" | "note"; title: string; body?: string; tags?: string[]; dueAt?: string; key?: string }): Promise<PluginRecordMade>;
   };
   /** Small and lasting, for this plugin alone. */
   storage: {
@@ -118,6 +121,12 @@ export interface SolumHost {
     delete(key: string): Promise<void>;
     keys(): Promise<string[]>;
   };
+}
+
+export interface PluginRecordMade {
+  id: string;
+  /** Only when nothing was made, because there is a record with this key: where that one is. The user can bring one back from the trash. */
+  existing?: "kept" | "trash";
 }
 
 export interface PluginRecordHit {
@@ -131,6 +140,13 @@ export interface PluginRecordHit {
 }
 
 export type PluginRefusal = "not_allowed" | "too_much" | "invalid";
+
+/**
+ * What the Node that runs a plugin may not be able to keep it from. Without everything else that docs/plugins.md lists, no plugin runs.
+ * The app says each of these before the yes, and only while it is so.
+ */
+export const PLUGIN_GAPS = ["network"] as const;
+export type PluginGap = typeof PLUGIN_GAPS[number];
 
 export const PLUGIN_LIMITS = {
   /** Of the folder of a plugin. */
@@ -148,5 +164,9 @@ export const PLUGIN_LIMITS = {
   heapMb: 128,
   /** Records for one command, panel, button or job. */
   created: 20,
+  /** Of a record, in characters. */
+  recordKey: 200,
+  /** What the user has looked at waits this long for the yes. */
+  lookMs: 30 * 60_000,
   storageKeys: 100, storageKeyLength: 100, storageBytes: 256 * 1024,
 } as const;

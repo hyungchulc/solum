@@ -281,6 +281,12 @@ export function findModelReferences(db: Pick<OneDb, "sqlite">, modelId: string):
       if (count) add("scheduled_jobs", "enabled_step", count);
     } catch { unread.add("scheduler_pipelines.steps"); }
   }
+  if (tableExists(db.sqlite, "scheduler_own_jobs")) {
+    try {
+      const count = (db.sqlite.prepare("SELECT o.model_id FROM scheduler_own_jobs o JOIN scheduler_jobs j ON j.id = o.job_id WHERE j.enabled = 1").all() as Row[]).filter((row) => matches(row.model_id as string, target)).length;
+      if (count) add("scheduled_jobs", "own_job", count);
+    } catch { unread.add("scheduler_own_jobs.model_id"); }
+  }
   if (tableExists(db.sqlite, "scheduler_run_steps")) {
     try {
       let count = 0;
