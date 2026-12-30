@@ -205,6 +205,67 @@ describe("the inbox for agents outside", () => {
     expect((await outside("GET", "/v1/inbox/count", { token })).status).toBe(200);
   });
 
+  /**
+   * Holds the changes after the first one until `release`, so that a newer decision is accepted while an older one is still on its way.
+   * Returns how to let go, and how many changes have come in since.
+   */
+  function holdAfterFirstChange() {
+    const holder = ctx.inboxServer as unknown as { oneByOne<T>(work: () => Promise<T>): Promise<T> };
+    const original = holder.oneByOne.bind(ctx.inboxServer);
+    let came = 0, release!: () => void, entered!: () => void;
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    // Is there once the second change has taken its turn, and waits there.
+    const waiting = new Promise<void>((resolve) => { entered = resolve; });
+    holder.oneByOne = (work) => original(async () => { if (++came > 1) { entered(); await held; } return work(); });
+    return { release, waiting, came: () => came };
+  }
+
+  it("never lets an older activation count once a newer close is accepted, also while that close is still on its way", async () => {
+    await open();
+    const { token } = await connect();
+    expect((await outside("GET", "/v1/inbox/count", { token })).status).toBe(200);
+    const { release, waiting, came } = holdAfterFirstChange();
+    // An open that the user has asked for, and then a close. The close is accepted at once: from that moment the older one may not
+    // open anything, at any point on its way.
+    const older = ctx.inboxServer.change({ enabled: true, port, url: "" });
+    const newer = ctx.inboxServer.change({ enabled: false });
+    expect((await ctx.inboxServer.status()).open).toBe(false);
+    await older;
+    await waiting;
+    expect(came()).toBe(2);
+    // The older open has gone all the way, and the newer close is still waiting its turn. Nothing of the older yes counts now.
+    expect((await ctx.inboxServer.status()).open).toBe(false);
+    expect((await outside("GET", "/v1/inbox/count", { token })).status).toBe(503);
+    release();
+    await newer;
+    // And after it, the inbox is closed as the user said, with no yes left to come back.
+    expect((await ok("GET", "")).door).toMatchObject({ enabled: false, open: false });
+    expect(await outside("GET", "/v1/inbox/count", { token }).catch(() => ({ status: 0 }))).toMatchObject({ status: 0 });
+    await open();
+    expect((await outside("GET", "/v1/inbox/count", { token })).status).toBe(200);
+  });
+
+  it("does not bring back the yes of an older change that rolls back after a newer close was accepted", async () => {
+    await open();
+    const { token } = await connect(), taken = net.createServer().listen(await freePort(), "127.0.0.1");
+    await new Promise((resolve) => taken.on("listening", resolve));
+    const busy = (taken.address() as net.AddressInfo).port, { release, waiting, came } = holdAfterFirstChange();
+    try {
+      // An open at a port somebody else has. It gives up, and puts the inbox back the way it was.
+      const older = ctx.inboxServer.change({ enabled: true, port: busy, url: "" }).catch((error: Error) => error);
+      const newer = ctx.inboxServer.change({ enabled: false });
+      expect(((await older) as Error).message).toMatch(/Another program uses port/);
+      await waiting;
+      expect(came()).toBe(2);
+      // The newer close is accepted, so the way back of the older change may not leave a yes here.
+      expect((await ctx.inboxServer.status()).open).toBe(false);
+      expect((await outside("GET", "/v1/inbox/count", { token })).status).toBe(503);
+      release();
+      await newer;
+      expect((await ok("GET", "")).door).toMatchObject({ enabled: false, open: false });
+    } finally { await new Promise((resolve) => taken.close(resolve)); }
+  });
+
   it("gives nothing else of Solum away, with or without a token", async () => {
     await open();
     const { id, token } = await connect(), wrong = token.slice(0, -4) + "AAAA";

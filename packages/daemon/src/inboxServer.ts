@@ -192,7 +192,7 @@ export interface InboxDoorStatus extends InboxDoor {
 }
 
 /** Where the inbox may take requests. It is kept only in memory: a start, a restore, a change and a close take it away. */
-interface Activation { token: symbol; workspace: string; port: number; address: string }
+interface Activation { token: symbol; workspace: string; port: number; address: string; generation: number }
 
 export interface InboxServerOptions {
   /** Ends what Solum has opened to a port, and says whether nothing public leads there any more. */
@@ -243,6 +243,12 @@ export class InboxServer {
   network: OutsideNetwork = {};
   /** The user's yes to this exact port and address, in this workspace. Only in memory. */
   private activation?: Activation;
+  /**
+   * Goes up with every intent of the user: opening, moving, changing the address, closing, starting and a roll back. Only an intent of
+   * this exact number may give a yes or keep one. So a queued activation, a roll back, or a request that was already on its way can
+   * never count after a newer decision.
+   */
+  private generation = 0;
   /** The connections, oldest first, and whether a good token came through one. */
   private readonly connections = new Map<Socket, { known: boolean; server: http.Server }>();
 
@@ -262,30 +268,34 @@ export class InboxServer {
   /** Whether Setup is done in this workspace, so the inbox may be opened. */
   ready(): boolean { return this.options.ready?.() ?? true; }
 
-  /** Whether this listener is the one that the user has opened, at the very port and address that they were shown. */
+  /** Whether this listener is the one that the user has opened, at the very port and address that they were shown, for the latest intent. */
   private activated(server: http.Server | undefined = this.server): boolean {
     const one = this.activation, door = this.inbox.door(), port = server && this.ports.get(server);
-    return !!server && this.server === server && !!one && door.enabled && one.workspace === this.workspace() && port === one.port && port === door.port && one.address === door.url;
+    return !!server && this.server === server && !!one && one.generation === this.generation && door.enabled && one.workspace === this.workspace() && port === one.port && port === door.port && one.address === door.url;
   }
 
-  /** Keeps the user's yes in memory only. It exists only while the inbox listens at that port with that address. */
-  private activate(port: number, address: string) {
+  /** Keeps the user's yes in memory only. It exists only while the inbox listens at that port with that address, for the intent of `generation`. */
+  private activate(port: number, address: string, generation: number) {
     const door = this.inbox.door();
-    if (!this.server || !door.enabled || this.listening() !== port || door.port !== port || door.url !== address || !this.ready()) return;
-    this.activation = { token: Symbol("inbox"), workspace: this.workspace(), port, address };
+    if (generation !== this.generation || !this.server || !door.enabled || this.listening() !== port || door.port !== port || door.url !== address || !this.ready()) return;
+    this.activation = { token: Symbol("inbox"), workspace: this.workspace(), port, address, generation };
   }
 
-  /** Takes the yes away. From here on no request counts, also one whose body is still on its way. */
-  private revoke() { this.activation = undefined; }
+  /**
+   * A new intent of the user, and it says yes to nothing by itself. From here on no older yes counts, also one whose request body is
+   * still on its way, and no older queued intent can give or keep one. Every intent has its own number, larger than the one before.
+   */
+  private advance(): number { this.generation += 1; this.activation = undefined; return this.generation; }
 
   /**
    * After the user has changed only the public address of an inbox that is open (Tailscale Funnel on or off), the yes follows the
-   * address that the user was shown. Nothing else about it changes.
+   * address that the user was shown. Nothing else about it changes, and it is a new intent: what was on its way to the old address
+   * does not count here.
    */
   rebind(): void {
     const one = this.activation, door = this.inbox.door(), port = this.listening();
-    if (!one || !this.server || !door.enabled || port === undefined || port !== door.port || one.workspace !== this.workspace() || !this.ready()) return;
-    this.activation = { token: Symbol("inbox"), workspace: one.workspace, port, address: door.url };
+    if (!one || one.generation !== this.generation || !this.server || !door.enabled || port === undefined || port !== door.port || one.workspace !== this.workspace() || !this.ready()) return;
+    this.activation = { token: Symbol("inbox"), workspace: one.workspace, port, address: door.url, generation: this.advance() };
   }
 
   status(): InboxDoorStatus {
@@ -320,7 +330,7 @@ export class InboxServer {
    */
   start(): Promise<void> {
     return this.oneByOne(async () => {
-      this.revoke();
+      this.advance();
       const { enabled, port, url } = this.inbox.door(), seen = new Set<number>();
       // The user wants it open, but after a start that is a new press, and not this one.
       if (enabled) this.inbox.setDoor({ enabled: false });
@@ -358,9 +368,8 @@ export class InboxServer {
     // What the user was shown is the port and the normalized address. Anything else opens nothing.
     if (next0.enabled && changing && !takingAddress && (asked0.port === undefined || asked0.url === undefined || asked0.port !== next0.port)) throw exact();
     const asked = takingAddress && next0.enabled ? { ...asked0, port: now.port } : asked0;
-    // Nothing that was on its way counts from here on, also while this waits its turn.
-    const wasLive = this.activated();
-    this.revoke();
+    // Nothing that was on its way counts from here on, also while this waits its turn. This intent is the only one that may give a yes now.
+    const wasLive = this.activated(), intent = this.advance();
     return this.oneByOne(async () => {
       const before = this.inbox.door(), { enabled, port, url } = { ...before, ...asked }, isPublic = !!before.funnel || !!before.url;
       /** Nothing leads to a port that the inbox has not had until now. */
@@ -390,14 +399,16 @@ export class InboxServer {
         // The yes to an address ends with the inbox, and so does the address.
         this.inbox.setDoor({ ...asked, ...(!enabled && before.funnel && { funnel: undefined, ...(before.url === before.funnel.address && { url: "" }) }) });
         this.problem = problem;
-        // Open only as the user has just said, at this port and this normalized address.
-        if (enabled) this.activate(this.listening() ?? -1, this.inbox.door().url);
+        // Open only as the user has just said, at this port and this normalized address, and only while this is still the latest intent.
+        // A close or another change that came in meanwhile has taken this one's power to give a yes away.
+        if (enabled && intent === this.generation) this.activate(this.listening() ?? -1, this.inbox.door().url, intent);
         await this.giveBack();
         await this.keep();
       } catch (error) {
-        // Nothing was changed. An inbox that was open stays open, with a new yes in memory for the same port and address.
+        // Nothing was changed. An inbox that was open stays open, with a new yes in memory for the same port and address — unless a newer
+        // intent came in meanwhile: a roll back may not revive a yes that a later close or change has already taken away.
         const now = this.inbox.door();
-        if (wasLive && now.enabled && now.port === before.port && now.url === before.url) this.activate(before.port, before.url);
+        if (wasLive && intent === this.generation && now.enabled && now.port === before.port && now.url === before.url) this.activate(before.port, before.url, intent);
         throw error;
       }
     });
@@ -410,7 +421,7 @@ export class InboxServer {
 
   async close(): Promise<void> {
     this.closed = true;
-    this.revoke();
+    this.advance();
     const { funnel, url } = this.inbox.door(), stop = () => this.retire(!!funnel || !!url);
     // From here on until it is settled, and not only once a keeper was missing: one can take seconds to say that it has the port.
     const mayLead = () => { const { funnel, url } = this.inbox.door(); return !!funnel || !!url || this.old.some((one) => one.isPublic); };
@@ -462,7 +473,7 @@ export class InboxServer {
       const settle = async () => {
         if (await back || !server) return;
         this.lost.push({ port: keeper.port, secret: keeper.secret });
-        if (this.server === server) { this.revoke(); this.server = undefined; } else this.old.splice(this.old.findIndex((one) => one.server === server) >>> 0, 1);
+        if (this.server === server) { this.advance(); this.server = undefined; } else this.old.splice(this.old.findIndex((one) => one.server === server) >>> 0, 1);
         this.shut(server);
       };
       // While it closes, `close` waits for this and then starts another keeper itself.
@@ -645,10 +656,10 @@ export class InboxServer {
     if (!brake) this.agents.set(agent, brake = new Brake(INBOX_SERVER_LIMITS.requests));
     if (brake.hit()) throw new Refused(429, "Too many requests. Wait a minute.", { "Retry-After": "60" });
 
-    // At the door: only what the user opened, at this port and address, in this workspace. A request that comes in during a change,
-    // or after the yes was taken back, gets nothing.
-    const yes = this.activation;
-    if (this.server !== server || !this.activated(server)) throw closed();
+    // At the door: only what the user opened, at this port and address, in this workspace, for the latest intent. A request that comes in
+    // during a change, or after the yes was taken back or superseded, gets nothing.
+    const yes = this.activation, intent = this.generation;
+    if (this.server !== server || intent !== this.generation || !this.activated(server)) throw closed();
 
     const target = `http://127.0.0.1${req.url}`, url = URL.canParse(target) ? new URL(target) : undefined;
     const mcp = url?.pathname === "/mcp", found = this.actions().find(({ route }) => route[1] === url?.pathname);
@@ -658,7 +669,7 @@ export class InboxServer {
 
     const raw = method === "POST" ? await readBody(req) : "";
     // The user can have closed the inbox, moved it, or taken the yes back meanwhile. After this line, nothing waits before the inbox has done it.
-    if (this.server !== server || !this.activated(server) || this.activation !== yes) throw closed();
+    if (this.server !== server || intent !== this.generation || !this.activated(server) || this.activation !== yes) throw closed();
     if (this.inbox.whose(token!) !== agent) throw unknown();
     if (!this.allowed()) throw new Refused(403, "The user has switched off access for agents in Solum's settings.");
     this.inbox.seen(agent, (mcp ? "mcp" : "http") satisfies InboxRoute);
