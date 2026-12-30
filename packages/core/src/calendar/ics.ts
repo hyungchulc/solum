@@ -43,6 +43,8 @@ export interface IcsEvent {
   sequence?: number;
   organizer?: string;
   attendees?: string[];
+  /** The mail addresses of guests who have said no (PARTSTAT=DECLINED), in small letters. */
+  declinedBy?: string[];
   /** TRANSP as written (OPAQUE / TRANSPARENT). */
   transparency?: string;
   /** LAST-MODIFIED, when it is a UTC date-time. A damaged one is left out and does not cost the event. */
@@ -369,6 +371,7 @@ export function buildEvent(props: Record<string, Prop[]>): IcsEvent | undefined 
   const transparency = textOf("TRANSP", LIMITS.text);
   const changed = first("LAST-MODIFIED") && parseDateTime(first("LAST-MODIFIED")!), modified = changed?.utc ? changed : undefined;
   const attendees = (props.ATTENDEE ?? []).map((prop) => limitText(prop.value.trim(), LIMITS.text)).filter(Boolean);
+  const declinedBy = (props.ATTENDEE ?? []).filter(({ params }) => params.PARTSTAT?.toUpperCase() === "DECLINED").map(({ value }) => limitText(value.trim(), LIMITS.text).replace(/^mailto:/i, "").toLowerCase()).filter(Boolean);
 
   return {
     ...(uid !== undefined && { uid }),
@@ -390,6 +393,7 @@ export function buildEvent(props: Record<string, Prop[]>): IcsEvent | undefined 
     ...(sequence !== undefined && { sequence }),
     ...(organizer && { organizer }),
     ...(attendees.length > 0 && { attendees }),
+    ...(declinedBy.length > 0 && { declinedBy }),
     ...(transparency && { transparency }),
     ...(modified && { modified }),
   };

@@ -14,7 +14,7 @@ const JOB = 'backup'
 
 /** Where a setting is that allows less than in the restored backup, in the words that are there. A test holds it against the ones of the core. */
 export const NARROWED_LABELS: Record<string,readonly [place:MessageKey,label:MessageKey]> = {
-  'general.voiceSendOnRelease':['General','Send as soon as I let go'], 'general.voiceElsewhere':['General','Allow speech recognition that may send the sound away'],
+  'general.voiceSendOnRelease':['General','Send as soon as I let go'], 'general.voiceElsewhere':['General','Allow speech recognition that may send the sound away'], 'general.voiceAnswers':['General','Read answers to spoken messages aloud'],
   'general.quickWrite':['General','Quick write'], 'general.quickWriteCleanUp':['General','Clean up dictation'], 'general.quickWriteContext':['General','Use the open window and my memory'], 'general.quickWritePreview':['General','Look at the text first'], 'general.quickWriteHistory':['General','Keep the last 50 texts'],
   'models.routingMode':['Models','Routing mode'], 'models.defaultProvider':['Models','Default provider'], 'models.providerPriority':['Models','Provider priority'],
   'models.taskOverrides':['Models','Per-task overrides'], 'models.monthlyBudgetUsd':['Models','Monthly budget (USD)'], 'models.autoFallbackOnRateLimit':['Models','Auto-fallback on rate limit'], 'models.tokenLimits':['Models','Soft limits for Auto'], 'models.whenOffline':['Models','When there is no connection'],

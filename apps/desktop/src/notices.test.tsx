@@ -304,6 +304,39 @@ it('announces a completed local meeting only after winning its durable claim, ev
   expect(go).toHaveBeenCalledExactlyOnceWith('Meetings','fixture')
 })
 
+it('tells once what is due, at its time and after a restart, and leads to the record',async()=>{
+  const began=new Date(at); vi.setSystemTime(began)
+  const day='2026-12-28', due=(id:string,when:'ahead'|'now'|'late',...records:Extract<Notice,{kind:'due'}>['records']):Notice=>({id,at:new Date().toISOString(),seen:false,kind:'due',when,records})
+  const get=vi.spyOn(api,'notices').mockResolvedValue({notices:[],unchecked:[],nextAt:new Date(began.getTime()+20_000).toISOString()}), see=vi.spyOn(api,'seeNotices').mockResolvedValue({notices:[],unchecked:[]})
+  const claimed=new Set<string>(), claim=vi.spyOn(api,'claimNotice').mockImplementation(async id=>{const first=!claimed.has(id);claimed.add(id);return {claimed:first}}), native=vi.spyOn(nativeNotices,'observe').mockResolvedValue(undefined)
+  const pass=(ms:number)=>act(async()=>{ await vi.advanceTimersByTimeAsync(ms) }), popup=()=>screen.getByRole('status').textContent, show=()=>render(<NoticeCenter fresh={1} popups memory="llm-wiki" go={go}/>)
+  const first=show();await settle()
+  await pass(19_000); expect(get).toHaveBeenCalledOnce()
+  // It does not wait for the minute to be over.
+  const one=due('due:1','now',{id:'t',type:'task',due:'2026-12-28T10:00:20.000Z',title:'Dentist'})
+  get.mockResolvedValue({notices:[one],unchecked:[]}); await pass(1_000)
+  expect(popup()).toMatch(/^A task is dueDentist · Dec 28/)
+  expect(native.mock.calls.filter(([hasNew])=>hasNew)).toHaveLength(1)
+  await pass(120_000); expect(claim).toHaveBeenCalledExactlyOnceWith('due:1')
+  first.unmount(); show(); await settle(); expect(popup()).toBe('')
+  cleanup()
+  // What came while Solum was off is one message, also at the first look.
+  const many=due('due:2','late',{id:'a',type:'task',due:day,title:'Tax'},{id:'b',type:'event',due:'2026-12-28T09:30:00.000Z',title:'Team'})
+  get.mockResolvedValue({notices:[many],unchecked:[]}); show(); await settle()
+  expect(popup()).toMatch(/^2 tasks and events came due while you were awayTax · Team/)
+  fireEvent.click(button('Show them'))
+  const list=within(screen.getByRole('region',{name:'Notices'}))
+  expect([popup(),list.queryByRole('button',{name:'Open the record'}),list.getByRole('button',{name:/^Tax/}).textContent]).toEqual(['',null,'Tax · Dec 28'])
+  fireEvent.click(list.getByRole('button',{name:/^Team/})); await settle()
+  expect(go).toHaveBeenLastCalledWith('One DB','b'); expect(see).toHaveBeenLastCalledWith(['due:2'])
+  cleanup()
+  // Incognito it says that something is due and not what. An old message is only behind the bell.
+  get.mockResolvedValue({notices:[due('due:3','now',{id:'a',type:'event',due:day}),{...due('due:4','now',{id:'c',type:'task',due:day},{id:'d',type:'task',due:day}),at:new Date(Date.now()-600_000).toISOString()}],unchecked:[]}); show(); await settle()
+  expect(popup()).toMatch(/^An event is todayDec 28Open/); expect(claimed.has('due:4')).toBe(false)
+  fireEvent.click(button(/^Notices/)); expect(screen.getByRole('region').textContent).toMatch(/2 tasks and events are due/)
+  fireEvent.click(button('Open the record')); await settle(); expect(go).toHaveBeenLastCalledWith('One DB','a')
+})
+
 it('opens the notices list when the system notification is clicked',async()=>{
   // Nobody knows what the clicked notification was for, so the list opens, where the notice leads to its view.
   let tap: ((about:readonly string[])=>void)|undefined

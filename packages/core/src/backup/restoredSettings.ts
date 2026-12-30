@@ -79,7 +79,9 @@ export const RESTORED: {
     general: {
       defaultLandingView: "back", globalShortcut: "back", quickCaptureShortcut: "back", meetingShortcut: "back", captionsShortcut: "back",
       answerShortcut: "back", answerPauseMs: "back", language: "back", noticePopups: "back",
-      voiceLanguage: "back", voiceSendOnRelease: offWins, voiceElsewhere: offWins,
+      // When Solum tells of a task or an event. It is a notice on this computer.
+      dueReminders: "back", dueDayHour: "back", dueTaskLeadMin: "back", dueEventLeadMin: "back",
+      voiceLanguage: "back", voiceSendOnRelease: offWins, voiceElsewhere: offWins, voiceAnswers: offWins, voiceAnswerVoice: "back", voiceAnswerSpeed: "back",
       quickWrite: offAgain, quickWriteDictateShortcut: "back", quickWriteAskShortcut: "back", quickWriteTypeShortcut: "back", quickWriteCleanUp: offWins, quickWriteContext: offWins,
       quickWritePreview: { pick: (now, backup) => now === "always" ? now : backup, narrowest: "always" },
       // Nothing is added to the list while Quick write is off.
@@ -259,6 +261,8 @@ export const RESTORED: {
     calendar_accounts: "narrower", calendars: "narrower", calendar_files: "back", calendar_events: "back",
     // A list of tasks and a calendar come back as ones that are only read, and a yes to delete something there is over.
     calendar_task_lists: "narrower", calendar_tasks: "narrower", calendar_writes: "narrower", calendar_event_writes: "narrower",
+    // What was told comes back. Solum begins to tell anew at the restore, so that nothing from before it is told once more.
+    due_told: "back", due_sources: "narrower",
     // A grant of a connector, an account of one, or the files that were picked for it are yeses of this device: none comes back.
     connection_grants: "narrower", connector_accounts: "narrower", connector_services: "narrower", drive_picked_files: "narrower",
     // The Home thread comes back with what the user wrote, without the model of its draft and without the turn that was running.
