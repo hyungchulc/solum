@@ -99,7 +99,9 @@ The daemon serves the stored policy and keys to the app over `/api/team/rbac` (S
 
 - `GET /api/team/rbac` answers the active policy, every stored policy with its id and revision, and the stored role and group keys of
   each person as `{ teamEnabled, policy, policies, memberships }`. A read: no header, no audit entry, nothing stored. A personal
-  workspace (no team) answers `{ teamEnabled: false, policy: null, policies: [], memberships: [] }`.
+  workspace (no team) answers `{ teamEnabled: false, policy: null, policies: [], memberships: [] }`. It probes `sqlite_schema`
+  and SELECTs directly instead of going through `Team.of`, so a legacy team workspace made before the #159 tables installs
+  nothing and answers `{ teamEnabled: true, policy: null, policies: [], memberships: [] }` with its schema untouched.
 - `PUT /api/team/rbac/policy` with `{ id, policy }` saves a policy as the active one (revision +1 on every save of the same id);
   `POST /api/team/rbac/policy/active` with `{ id, active? }` switches one on (it becomes the only active one) or off;
   `DELETE /api/team/rbac/policy/:id` removes one.
@@ -120,7 +122,9 @@ The daemon serves the stored policy and keys to the app over `/api/team/rbac` (S
   (403). A malformed provided policy, an unknown body or item field, an item without a text id, a wrong field type or more than 100
   items is 400; item metadata the filter refuses, an empty principal, a person without stored keys (or switched off) and a stored
   policy that cannot be read back are fail-closed denials. An unknown `personId` is 404; a workspace with no team answers 409 for
-  `personId` but still evaluates a provided policy and principal without creating any team table.
+  `personId` but still evaluates a provided policy and principal without creating any team table. It uses the same read-only
+  probes as `GET /api/team/rbac` and installs no team schema either: on a legacy team workspace the stored policy is `none`, the
+  person's keys are empty and the schema is left as it was.
 - `POST /api/team/search` is the first route that reads through the real `team.ask(caller)` question (Slice 7): body
   `{ personId, query, limit? }` (`limit` default 10, clamped to 1–50) with the header `X-Solum-Request: 1` (403 without
   it) answers `{ hits, heldCount, policyId, policyRevision }`. The question is opened as one of the person's verified

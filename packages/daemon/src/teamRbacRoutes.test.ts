@@ -443,6 +443,93 @@ describe("team RBAC API on a team workspace", () => {
   });
 });
 
+describe("team RBAC reads on a legacy team workspace (#159 Slice 9)", () => {
+  /** A team made before #159: team_people and the older team_log (no policy columns), no team_rbac_* tables. */
+  function setUpLegacyTeam() {
+    ctx.db.sqlite.exec(`
+      CREATE TABLE team_people (id TEXT PRIMARY KEY, name TEXT NOT NULL, active INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL);
+      CREATE TABLE team_log (id TEXT PRIMARY KEY, at TEXT NOT NULL, person_id TEXT, channel TEXT NOT NULL, agent TEXT, held INTEGER NOT NULL DEFAULT 0, model TEXT, tools TEXT NOT NULL DEFAULT '[]');
+    `);
+    const at = new Date().toISOString();
+    ctx.db.sqlite.prepare("INSERT INTO team_people VALUES (?, ?, 1, ?)").run("p-legacy", "Legacy Ceo", at);
+    ctx.db.sqlite.prepare("INSERT INTO team_log (id, at, person_id, channel, agent, held, model, tools) VALUES (?, ?, ?, ?, ?, ?, ?, ?)").run("log-legacy", at, "p-legacy", "slack", null, 0, null, "[]");
+  }
+  /** Everything a read must leave byte-for-byte as it was: the whole schema, team_log's columns, the rows and the audit log. */
+  const snapshot = () => ({
+    schema: ctx.db.sqlite.prepare("SELECT type, name, sql FROM sqlite_schema ORDER BY type, name").all(),
+    logColumns: (ctx.db.sqlite.prepare("SELECT name FROM pragma_table_info('team_log') ORDER BY cid").all() as { name: string }[]).map(({ name }) => name),
+    people: ctx.db.sqlite.prepare("SELECT * FROM team_people ORDER BY id").all(),
+    logs: ctx.db.sqlite.prepare("SELECT * FROM team_log ORDER BY id").all(),
+    audit: allAudit().length,
+  });
+
+  it("GET reads a legacy team without installing any #159 table or column, answering an empty policy and keys", async () => {
+    setUpLegacyTeam();
+    // One read first settles any lazy table of the app before the schema is compared.
+    expect(await ok("GET", "/api/team/rbac")).toEqual({ teamEnabled: true, policy: null, policies: [], memberships: [] });
+    const before = snapshot();
+
+    for (let n = 0; n < 2; n++) {
+      expect(await ok("GET", "/api/team/rbac")).toEqual({ teamEnabled: true, policy: null, policies: [], memberships: [] });
+    }
+    // Nothing was installed or written: the same sqlite_schema, team_log without policy columns, no RBAC table, the same rows.
+    expect(snapshot()).toEqual(before);
+    expect(teamTables().some((name) => name.startsWith("team_rbac"))).toBe(false);
+    expect(snapshot().logColumns).not.toContain("policy_id");
+    expect(snapshot().logColumns).not.toContain("policy_revision");
+    expect(allAudit()).toEqual([]);
+  });
+
+  it("evaluate reads the stored policy and personId on a legacy team with no DDL, write or audit entry, while writes still install", async () => {
+    setUpLegacyTeam();
+    const items = [
+      { id: "public", path: "02-ltm/public/launch.md", tags: ["public"] },
+      { id: "payroll", path: "02-ltm/finance/payroll/2026.md", tags: ["payroll"] },
+    ];
+    const evaluate = async (body: unknown): Promise<TeamRbacEvaluation> => {
+      const { status, data } = await call("POST", "/api/team/rbac/evaluate", body, ASKED);
+      expect(status, JSON.stringify(data)).toBe(200);
+      return data as TeamRbacEvaluation;
+    };
+    const principal: RetrievalPrincipal = { id: "u-ceo", roles: ["ceo"], groups: [] };
+    // One dry run first settles any lazy table of the app before the schema is compared.
+    expect((await evaluate({ principal, items })).policySource).toBe("none");
+    const before = snapshot();
+
+    // No #159 tables and no stored policy: the stored-policy read is "none" and the legacy person reads with no keys.
+    expect(await evaluate({ principal, items })).toEqual({
+      results: [
+        { id: "public", allowed: true, reason: "Allowed: no retrieval policy is in effect." },
+        { id: "payroll", allowed: true, reason: "Allowed: no retrieval policy is in effect." },
+      ],
+      allowedCount: 2, deniedCount: 0, policySource: "none",
+    });
+    const byPerson = await evaluate({ personId: "p-legacy", items });
+    expect(byPerson.policySource).toBe("none");
+    expect(byPerson.allowedCount).toBe(2);
+    // A provided policy with the legacy person's absent keys: empty principal, everything denied (fail-closed), no install.
+    const provided = await evaluate({ policy: ceoOnly, personId: "p-legacy", items });
+    expect(provided.policySource).toBe("provided");
+    expect(provided.allowedCount).toBe(0);
+    expect(provided.results.every(({ allowed, reason }) => !allowed && reason === RETRIEVAL_RBAC_REASONS.invalidPrincipal)).toBe(true);
+    // A provided policy and principal evaluates without any team read; an unknown person is 404.
+    expect((await evaluate({ policy: ceoOnly, principal, items })).allowedCount).toBe(2);
+    expect((await call("POST", "/api/team/rbac/evaluate", { personId: "no-such-person", items }, ASKED)).status).toBe(404);
+
+    // The reads installed nothing and wrote nothing: the very same schema, team_log columns, rows and audit log.
+    expect(snapshot()).toEqual(before);
+    expect(teamTables().some((name) => name.startsWith("team_rbac"))).toBe(false);
+    expect(snapshot().logColumns).not.toContain("policy_id");
+    expect(snapshot().logColumns).not.toContain("policy_revision");
+    expect(allAudit()).toEqual([]);
+
+    // A write on the same legacy team still installs the #159 schema as before and stores the policy.
+    const saved = await ok("PUT", "/api/team/rbac/policy", { id: "company-2026", policy: ceoOnly }, ASKED);
+    expect(saved.policy).toMatchObject({ id: "company-2026", revision: 1, active: true, policy: ceoOnly });
+    expect(teamTables()).toContain("team_rbac_policies");
+  });
+});
+
 describe("team RBAC dry-run evaluation (POST /api/team/rbac/evaluate)", () => {
   const EVAL = "/api/team/rbac/evaluate";
   const ceo: RetrievalPrincipal = { id: "u-ceo", roles: ["ceo"], groups: ["executive"] };
