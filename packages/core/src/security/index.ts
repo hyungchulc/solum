@@ -6,4 +6,4 @@ export * from "./ingestFilter.js";
 export * from "./scrubSecrets.js";
 export * from "./agentAsks.js";
 export * from "./retrievalRbac.js";
-
+export { lookAtRights, workspaceRights } from "./windowsAcl.js";

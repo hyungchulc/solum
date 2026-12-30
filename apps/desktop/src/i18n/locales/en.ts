@@ -1150,6 +1150,7 @@ export const en = {
   "Or drop them here": "Or drop them here",
   "Organize notes automatically by memory layer.": "Organize notes automatically by memory layer.",
   "Other accounts on this computer may be able to read your database, because its drive does not keep file permissions. Move the workspace to another drive to protect it.": "Other accounts on this computer may be able to read your database, because its drive does not keep file permissions. Move the workspace to another drive to protect it.",
+  "Other accounts on this computer may be able to read your database, because the folder of the workspace is open to them. Move the workspace into your own user folder to protect it.": "Other accounts on this computer may be able to read your database, because the folder of the workspace is open to them. Move the workspace into your own user folder to protect it.",
   "Plan my week": "Plan my week",
   "Plan my week around upcoming tasks and events": "Plan my week around upcoming tasks and events",
   "Previous": "Previous",

@@ -82,7 +82,9 @@ Pairing, protocol and limits: [devices.md](devices.md).
 
 ## Files
 
-This is about file modes on macOS and Linux. Access lists are not checked, and Windows has no such modes.
+This is about file modes on macOS and Linux. Access lists are not checked there.
+
+Windows has no such modes. What is in the user's own folder is closed to other accounts there because it takes the access list of that folder, and Solum sets none itself. **Setup health** in the settings and `solum doctor` read the access lists of the workspace folder and the database (`packages/core/src/security/windowsAcl.ts`) and say whether an account other than the user, the system and its administrators is named in one. They only look. solumd asks the same after its start, and **Security** warns when the database is open to others. It says "unverified" until Windows has answered, which can take some seconds, and for as long as it gives no clear answer. Where the Credential Manager cannot be used, nothing keeps a password file from being written into a folder that others can read (#239).
 
 - A new workspace, and the default one in `~/.solum`, get mode 700. If that fails for the default one, Solum does not start. A folder that the user chose keeps its mode.
 - The database gets mode 600 at every start, an older one too. Some drives, such as an external one without file modes, do not take it. Solum then still opens the database, because the user chose that place, but says so at the start and as `databaseRights: "shared"` in `GET /api/security`.

@@ -2,7 +2,7 @@
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
-import { isIncognito, noteQuit, REMOVING, startCalendars, startChannels, startChatQueue, startScheduler } from "@solum/core";
+import { isIncognito, lookAtRights, noteQuit, REMOVING, startCalendars, startChannels, startChatQueue, startScheduler } from "@solum/core";
 import { createSolumContext, createSolumServer, isTrustedLocalHttpRequest, type SolumContext } from "./app.js";
 import { afterManagedSetup,managedSetupReady } from "./managedSetup.js";
 import { acquireDaemonWorkspace } from "./daemonOwnership.js";
@@ -143,6 +143,10 @@ try {
     // With the lock of the workspace held and before any route of a Task answers. A program without the lock never does this.
     if(managed&&!ctx.recoveryOnly)(ctx.taskLifecycle=new TaskLifecycle(ctx.db)).settleCutOff();
     createSolumServer(ctx, server, managed?.verifyHttpToken);
+    const { db } = ctx;
+    if (process.platform === "win32") void lookAtRights(db).then(() => {
+      if (db.rights === "shared") console.warn(`Other accounts on this computer may be able to read ${db.dbPath}, because its folder is open to them.`);
+    }, () => {});
     // Private inherited control descriptor only; no renderer/HTTP route.
     // Setup/recovery never authorize writing. Production admission remains
     // independently denied until verified native consent/helper integration.

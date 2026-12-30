@@ -1118,6 +1118,7 @@ export const ja = {
   "Or drop them here": "ここにドロップすることもできます",
   "Organize notes automatically by memory layer.": "メモリの層ごとに、ノートを自動で整理します。",
   "Other accounts on this computer may be able to read your database, because its drive does not keep file permissions. Move the workspace to another drive to protect it.": "ワークスペースのあるドライブはファイルのアクセス権を保持しないため、このコンピュータのほかのアカウントがデータベースを読める可能性があります。保護するには、ワークスペースを別のドライブに移してください。",
+  "Other accounts on this computer may be able to read your database, because the folder of the workspace is open to them. Move the workspace into your own user folder to protect it.": "ワークスペースのフォルダーがほかのアカウントにも開かれているため、このコンピュータのほかのアカウントがデータベースを読める可能性があります。保護するには、ワークスペースを自分のユーザーフォルダーの中に移動してください。",
   "Plan my week": "今週の計画を立てる",
   "Plan my week around upcoming tasks and events": "これからのタスクと予定をもとに、今週の計画を立てて",
   "Previous": "前へ",

@@ -1152,6 +1152,7 @@ export const ko = {
   "Or drop them here": "또는 여기에 끌어다 놓으세요",
   "Organize notes automatically by memory layer.": "메모리 계층에 따라 메모를 자동으로 정리합니다.",
   "Other accounts on this computer may be able to read your database, because its drive does not keep file permissions. Move the workspace to another drive to protect it.": "이 드라이브는 파일 권한을 지원하지 않아서, 이 컴퓨터의 다른 계정이 데이터베이스를 읽을 수 있습니다. 보호하려면 작업 공간을 다른 드라이브로 옮기세요.",
+  "Other accounts on this computer may be able to read your database, because the folder of the workspace is open to them. Move the workspace into your own user folder to protect it.": "작업 공간 폴더가 다른 계정에도 열려 있어, 이 컴퓨터의 다른 계정이 데이터베이스를 읽을 수도 있습니다. 보호하려면 작업 공간을 본인의 사용자 폴더 안으로 옮기십시오.",
   "Plan my week": "한 주 계획하기",
   "Plan my week around upcoming tasks and events": "다가오는 작업과 일정에 맞춰 한 주를 계획해 줘",
   "Previous": "이전",

@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { chmod, mkdtemp, mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -11,10 +12,15 @@ import { runnable } from "../../../scripts/testing/stand-in.mjs";
 let root: string;
 let workspace: string;
 let bin: string;
+const windows = process.platform === "win32";
+/** Changes who can open a folder or a file there. The temporary folder of a computer can be open to everybody. */
+const icacls = (...args: string[]) => execFileSync(join(process.env.SystemRoot!, "System32", "icacls.exe"), args, { stdio: "ignore", windowsHide: true });
 const run = (port = 0) => diagnose({ workspaceDir: workspace, port });
 const check = (report: Awaited<ReturnType<typeof run>>, id: string) => report.checks.find((row) => row.id === id);
 beforeEach(async () => {
   root = await mkdtemp(join(tmpdir(), "solum-doctor-secret-path-"));
+  // Only for the user, the system and its administrators.
+  if (windows) icacls(root, "/inheritance:r", "/grant:r", `${process.env.USERNAME}:(OI)(CI)F`, "*S-1-5-18:(OI)(CI)F", "*S-1-5-32-544:(OI)(CI)F");
   workspace = join(root, "workspace");
   bin = join(root, "bin");
   await mkdir(workspace, { mode: 0o700 });
@@ -35,6 +41,7 @@ describe("doctor (offline workspace)", () => {
     expect(check(result, "database")?.status).toBe("pass");
     expect(check(result, "database.integrity")).toEqual({ id: "database.integrity", status: "pass", message: "Database passed a quick integrity check." });
     expect(check(result, "database.filesystem")).toEqual({ id: "database.filesystem", status: "pass", message: "Workspace is on a local filesystem." });
+    expect([check(result, "workspace.permissions")?.status, check(result, "database.permissions")?.status]).toEqual(["pass", "pass"]);
     expect(check(result, "cli.codex")?.status).toBe("warn");
     expect(doctorExitCode(result)).toBe(0);
     expect(await readFile(dbPath)).toEqual(before);
@@ -77,13 +84,13 @@ describe("doctor (offline workspace)", () => {
   });
 
   it("does not repair shared file modes or create an absent database", async () => {
-    if (process.platform === "win32") return;
     const dbPath = join(workspace, "solum.db");
-    await chmod(dbPath, 0o644);
+    if (windows) icacls(dbPath, "/grant", "*S-1-5-32-545:R"); else await chmod(dbPath, 0o644);
     const result = await run();
-    expect(check(result, "database.permissions")?.status).toBe("fail");
+    expect([check(result, "workspace.permissions")?.status, check(result, "database.permissions")?.status]).toEqual(["pass", "fail"]);
     expect(doctorExitCode(result)).toBe(1);
-    expect((await stat(dbPath)).mode & 0o777).toBe(0o644);
+    // Looked at again, it is as open as before.
+    if (windows) expect(check(await run(), "database.permissions")?.status).toBe("fail"); else expect((await stat(dbPath)).mode & 0o777).toBe(0o644);
     await rm(dbPath);
     expect(check(await run(), "database")?.status).toBe("warn");
     await expect(stat(dbPath)).rejects.toMatchObject({ code: "ENOENT" });

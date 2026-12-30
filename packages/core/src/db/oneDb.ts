@@ -660,7 +660,8 @@ export class OneDb {
   readonly dbPath: string;
   /** Raw handle for modules that own their tables, such as the scheduler. */
   readonly sqlite: DatabaseSync;
-  readonly rights: DatabaseRights = "private";
+  /** Whether other accounts can read the files. On Windows it is unknown at first, and `lookAtRights` asks. */
+  rights: DatabaseRights = "private";
   /** True only for the opener that exclusively created this database. */
   readonly createdDatabase:boolean;
   private readonly persistent: boolean;

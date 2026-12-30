@@ -257,7 +257,7 @@ it("is how every program of the user is started", () => {
     "packages/core/src/benchmarks/answerAdapter.ts",
     // Programs of macOS, Linux and Windows themselves.
     "packages/core/src/connectors/automation.ts", "packages/core/src/db/workspaceFilesystem.ts", "packages/core/src/onboarding/windowsPath.ts", "packages/core/src/processTree.ts", "packages/core/src/security/keychain.ts", "packages/core/src/security/secretService.ts",
-    "packages/core/src/security/windowsCredentialManager.ts", "packages/core/src/startProgram.ts", "packages/core/src/timeline/pictureStorage.ts",
+    "packages/core/src/security/windowsAcl.ts", "packages/core/src/security/windowsCredentialManager.ts", "packages/core/src/startProgram.ts", "packages/core/src/timeline/pictureStorage.ts",
     // Helpers that come with the Mac app.
     "packages/daemon/src/nativeCaptureOwner.ts", "packages/daemon/src/nativeSpeechOwner.ts",
   ]);
