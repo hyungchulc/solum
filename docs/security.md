@@ -25,6 +25,8 @@ An agent can ask to hear of changes (`subscriptions/listen` of MCP 2026-07-28, `
 - **Limits.** 32 streams over HTTP for all agents together, 8 for each `solum-mcp`, and 100 pages for each stream. There is no limit for one agent over HTTP, because Solum cannot tell one from another there, and the name that a client gives itself proves nothing. So one agent can take all 32 places, and the others are then refused until it closes some. For a client that reads slowly, changes are joined and not queued. One whose connection stays full for about a minute is cut off.
 - **Cancelling.** Over HTTP, closing the connection cancels a request of 2026-07-28, and over stdio `notifications/cancelled` does. One that has not begun is not carried out. A tool that has begun to change something is finished.
 
+`settings_get` gives an agent the settings without the names, words and apps that the user keeps from models. It says how many there are. What an agent reads goes to the model behind it, so the lists themselves would tell what they are there to keep.
+
 An agent cannot claim more: what it says about its own provenance is ignored, and its calls always count as `agent_service`.
 
 ## The local server
@@ -34,6 +36,8 @@ An agent cannot claim more: what it says about its own provenance is ignored, an
 - A request with an `Origin` must come from the Solum app or from a page with the same address as the request. A page on another port of this computer is refused like any other website.
 - Pictures, links and `no-cors` requests of a website have no `Origin`. The website cannot read the answer. solumd refuses them when the browser says in `Sec-Fetch-Site` that they come from another site. A browser without that header (Safari before 16.4) can still send them, so a plain GET must not start anything.
 - Requests that start programs, such as asking a command-line tool whether it is signed in, or a connected Agent Memory Forest for its pages, therefore need the header `X-Solum-Request: 1`. A browser asks solumd before it sends such a header for another website, and is refused. A script of the user can send it. The header is no password: programs on this computer are trusted, see below.
+- A `POST` changes or starts something, and a browser sends one for another website without asking first when it is a form or plain text. All current browsers name their `Origin` with it, but older ones do not. So solumd takes a `POST` only as `application/json` or with one of the headers of the app, and a browser of any age asks before it sends those.
+- What decides about the access of an agent to Memory Forest or to a connected account needs `X-Solum-Request: 1` too. That is a rule against mistakes and websites, and no protection from another program of the user. In the packaged app, that protection is the secret between the app and its own solumd, without which every request is refused: [managed-frontend.md](managed-frontend.md).
 - The app sends `X-Solum-Workspace` with every request: which workspace it shows, from `workspaceKey` of `GET /api/bootstrap`. When solumd has another one open by now, or a backup was restored in this one, it answers 409 and does nothing. So a form that was open meanwhile never changes the wrong workspace. A restart alone keeps the key. A script can leave the header out, and then means whatever is open.
 - The development server passes requests on with their `Host` unchanged (`changeOrigin: false`), so its own page counts as the same address.
 
