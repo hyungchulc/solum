@@ -84,7 +84,7 @@ const attach = (recordId: string | undefined, name: string, bytes = name) => db.
 const put = (path: string, content: string) => { mkdirSync(join(path, ".."), { recursive: true }); writeFileSync(path, content); };
 /** Makes every table that Solum has. */
 async function everything() {
-  void new ForestReadGrants(db);
+  new ForestReadGrants(db).requestPrompt("pickle");
   void new ForestProposals(db);
   void new ConnectorStore(db);
   void new PickedDriveFiles(db);
