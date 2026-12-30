@@ -14,7 +14,7 @@ const sent = (): Sent[] => existsSync(join(dir, "log")) ? JSON.parse(readFileSyn
 const answer = (text: string) => ({ answer: text });
 
 /** A stand-in for a model on a stubbed PATH: says these one after another and keeps what it was sent. `wait` holds the reply back until the file "go" is there. */
-function script(...replies: (object & { wait?: true })[]) {
+function script(...replies: Record<string, unknown>[]) {
   writeFileSync(join(dir, "claude"), `#!${process.execPath}
 const fs=require("node:fs"),log=${JSON.stringify(join(dir, "log"))},replies=${JSON.stringify(replies)};
 const calls=fs.existsSync(log)?JSON.parse(fs.readFileSync(log,"utf8")):[];
