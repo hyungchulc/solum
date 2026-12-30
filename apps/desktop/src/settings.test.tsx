@@ -212,6 +212,11 @@ describe('Settings window integration',()=>{
     fireEvent.keyDown(document.activeElement!,{key:'ArrowDown'})
     expect(screen.getByRole('tab',{name:'Appearance'}).getAttribute('aria-selected')).toBe('true')
   })
+  it('lets the user choose how One DB opens',async()=>{
+    modal();const field=screen.getByRole('combobox',{name:'First view of One DB'}) as HTMLSelectElement
+    expect([field.value,...[...field.options].map(({text})=>text)]).toEqual(['Table','Table','Board','Gallery','Calendar','The view used last'])
+    select('First view of One DB','Board');await saved();expect(stored.general.defaultRecordView).toBe('Board')
+  })
   it('applies theme, accent, density and reduced motion immediately and persists each',async()=>{
     modal('appearance')
     fireEvent.click(screen.getByRole('radio',{name:'Dark'}));expect(document.documentElement.dataset.theme).toBe('dark');await saved()
