@@ -12,6 +12,7 @@ import { assistantIdentity } from '../../../../packages/core/src/settings/assist
 import { useUploads } from './uploads'
 import { HomeModelControls,availabilityOfChoice,providerOfChoice } from './HomeModelControls'
 import { useLearnChoice } from './LearnConsent'
+import { VoiceInput } from './VoiceInput'
 import { isChoosing } from '../../../../packages/core/src/settings/settings'
 import { isOllama,MODE_NAMES } from '../modelChoice'
 import { DashboardPicker } from './Dashboard'
@@ -249,6 +250,7 @@ function CanonicalHome({data,refresh,picked,defaultModel,selectModel,visible,ins
             }}/>
             <button type="button" className="btn !px-2" disabled={preparing||!!uploads.pending} title={t('Attach files or drop a folder')} aria-label={t('Attach files')} onClick={()=>fileInput.current?.click()}><Paperclip/></button>
             <HomeModelControls models={onDevice?models.filter(item=>isLocal(item.id)):models} picked={model!==requestedModel?model:sharedPick} defaultModel={onDevice&&!isLocal(defaultModel)?'auto':defaultModel} effort={model!==requestedModel?undefined:canonical.draft.effort} disabled={!canonical.ready||preparing||canonical.conflict} change={selection=>canonical.editDraft(selection)} learn={learn}/>
+            <VoiceInput data={data} refresh={refresh} field={composer} draft={draft} setDraft={setDraft} send={locked?undefined:send} visible={visible} disabled={preparing} onDevice={onDevice}/>
             <button className="send" disabled={locked||!draft.trim()} aria-label={t('Send message')}><ArrowUp/></button>
           </div>
         </form>
@@ -384,6 +386,7 @@ function IncognitoHome({data,refresh,picked,defaultModel,selectModel,visible,ins
             }}/>
             <button type="button" className="btn !px-2" disabled={busy||!!uploads.pending} title={t('Attach files or drop a folder')} aria-label={t('Attach files')} onClick={()=>fileInput.current?.click()}><Paperclip/></button>
             <HomeModelControls models={onDevice?models.filter(item=>isLocal(item.id)):models} picked={model!==requestedModel?model:picked} defaultModel={onDevice&&!isLocal(defaultModel)?'auto':defaultModel} effort={effort} disabled={busy} change={selection=>{ if(Object.hasOwn(selection,'modelId')) selectModel(selection.modelId??''); if(Object.hasOwn(selection,'effort')) setEffort(selection.effort) }} learn={learn}/>
+            <VoiceInput data={data} refresh={refresh} field={composer} draft={draft} setDraft={setDraft} send={locked?undefined:send} visible={visible} disabled={busy} onDevice={onDevice}/>
             <button className="send" disabled={locked||!draft.trim()} aria-label={t('Send message')}><ArrowUp/></button>
           </div>
         </form>
