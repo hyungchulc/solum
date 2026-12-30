@@ -38,7 +38,8 @@ export type ProtectedActionType =
   | "agent_service_call"
   | "settings_change"
   | "create_record"
-  | "run_job";
+  | "run_job"
+  | "team_search_preview";
 
 export interface ExecutionGateRequest {
   action: ProtectedActionType;
@@ -441,7 +442,7 @@ export interface RepriseMigrationReport {
   total?: number;
   pictures?: number;
   recordings?: number;
-  /** Pictures that Reprise has put into a movie, which Solum cannot take out yet. */
+  /** Pictures that Reprise has put into a movie, for which no picture came: Reprise kept no thumbnail beside them, or it was missing. */
   inMovies?: number;
   /** Of the pictures and recordings. */
   bytes?: number;
@@ -508,6 +509,8 @@ export interface SolumSettings {
     assistantIcon: AssistantIcon;
     launchAtLogin: boolean;
     defaultLandingView: "Home" | "One DB" | "Memory" | "Scheduler" | "Connections" | "Security";
+    /** How One DB opens without a saved view. "last" is what this computer used last in this workspace. */
+    defaultRecordView: "Table" | "Board" | "Gallery" | "Calendar" | "last";
     globalShortcut: string;
     quickCaptureShortcut: string;
     meetingShortcut: string;

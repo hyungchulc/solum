@@ -79,6 +79,8 @@ export const RESTORED: {
       answerShortcut: "back", answerPauseMs: "back", language: "back", noticePopups: "back",
       // What Solum calls itself, and how it looks. Neither lets it do anything.
       assistantName: "back", assistantIcon: "back",
+      // How One DB opens.
+      defaultRecordView: "back",
       // Setup is about this computer, and asks what nobody has answered here.
       onboardingCompleted: "now",
     },
@@ -255,6 +257,9 @@ export const RESTORED: {
     workspace_layouts: "back",
     // Device sync is not in this build. What it wrote comes back, and it runs nothing.
     sync_links: "back", sync_changed: "back", sync_items: "back", sync_devices: "back", sync_conflicts: "back",
+    // The first-run agent-history bootstrap: staging of this computer's import and what it handed to a local Memory Forest.
+    // Like an import in progress it is not in a backup, and a restore leaves what is here as it is (#622).
+    agent_history_imports: "now", agent_history_records: "now", agent_history_imported: "now",
     // Somebody reads only what both the backup and the workspace of before let them read, see `restoreRights`.
     team_people: "narrower", team_identities: "narrower", team_members: "narrower", team_sources: "narrower", team_entries: "narrower",
     team_made_from: "narrower", team_groups: "narrower", team_access: "narrower", team_checks: "narrower",
