@@ -27,7 +27,8 @@ import { HomeTurn, KeptMessages, NextMessages, WhyNotSent } from './HomeTurn'
 import { useMyTools } from './ChatTools'
 import { isImeEvent } from '../commandPalette'
 import { pressed } from '../shortcuts'
-import { WEB_MODELS } from '../../../../packages/core/src/captions/captions'
+import {helpOf,offersTools,searchesWeb} from '../homeHelp'
+import type {SourceDoor} from './ContextSources'
 import { readChatDraft, writeChatDraft, readChatDraftPrivate } from '../chatDraft'
 import { useCanonicalHome, type HomeSnapshot } from '../useCanonicalHome'
 import { newestAsked, useDecision, useHomeSend, useLiveAnswer, useNextMessages, useTries, type Why } from '../useHomeTurn'
@@ -43,7 +44,7 @@ type Message = {text:string; model?:string; files?:string[]; context?:string[]; 
 type HomeProps = ViewProps & {
   /** The model for this chat only. Empty follows the default of the workspace. */
   picked:string; defaultModel:string; selectModel:(id:string)=>void; visible:boolean; inspectorOpen?:boolean
-  activity?:LiveActivityData; openTaskRecord?:(id:string)=>Promise<unknown>|void;openModelSettings?:()=>void
+  activity?:LiveActivityData; openTaskRecord?:(id:string)=>Promise<unknown>|void;openSource?:SourceDoor;openModelSettings?:()=>void
   /** Setup at the step where an AI is chosen. */
   openSetup?:()=>void
 }
@@ -55,7 +56,7 @@ export function HomeView(props: HomeProps) {
 }
 
 /** The one shared Home conversation, saved in One DB. */
-function CanonicalHome({data,refresh,picked,defaultModel,selectModel,visible,inspector,inspectorOpen,openInspector,activity,openTaskRecord,openModelSettings,openSetup}:HomeProps) {
+function CanonicalHome({data,refresh,picked,defaultModel,selectModel,visible,inspector,inspectorOpen,openInspector,activity,openTaskRecord,openSource,openModelSettings,openSetup}:HomeProps) {
   const api = useApi()
   const hasInspector = !!inspector && inspectorOpen !== false
   const { t, locale } = useI18n()
@@ -92,10 +93,10 @@ function CanonicalHome({data,refresh,picked,defaultModel,selectModel,visible,ins
   const model=onDevice&&!isLocal(requestedModel)?'auto':requestedModel
   // The inspector mirrors the shared selection, never owns it.
   useEffect(()=>{if(canonical.ready)selectModel(model===requestedModel?sharedPick:model)},[canonical.ready,model,requestedModel,sharedPick,selectModel])
-  const web=!onDevice&&data.settings?.privacy?.homeWebSearch!==false&&WEB_MODELS.includes(providerOfChoice(models,model))
+  const web=!onDevice&&data.settings?.privacy?.homeWebSearch!==false&&searchesWeb(models,model)
   // Only already enabled tools and their exact current grant are offered. No new grants or Auto provider switching.
   const mine=useMyTools('chat',visible,true)
-  const tools=!onDevice&&model!=='solum-local'&&!isChoosing(model)&&!!mine.names.length&&!!mine.grant
+  const tools=!onDevice&&offersTools(model,mine)
   const [localFiles,setLocalFiles]=useState<AttachmentMeta[]>([])
   const [generated,setGenerated]=useState<EvaluatedDashboard>()
   const [dashboardId,setDashboardId]=useState<string>()
@@ -109,7 +110,7 @@ function CanonicalHome({data,refresh,picked,defaultModel,selectModel,visible,ins
   const modelAvailable=availabilityOfChoice(models,model)
   const picks=model===requestedModel
   const {send,sending:preparing,why,tried,error:recentError,setError}=useHomeSend(canonical,{onDevice,modelId:picks?canonical.draft.modelId:model,effort:picks?canonical.draft.effort:undefined,available:modelAvailable,uploading:!!uploads.pending,
-    more:accepted=>accepted.onDevice?{}:{...(web&&{web:model}),...(tools&&{tools:model,toolsGrant:mine.grant})},
+    more:accepted=>helpOf(accepted.onDevice,model,web,tools?mine.grant:undefined),
     failed:()=>{if(tools)mine.look()},
     after:async result=>{
       if('next' in result)return
@@ -171,9 +172,8 @@ function CanonicalHome({data,refresh,picked,defaultModel,selectModel,visible,ins
         <div className="chat-thread-inner">
           {conversation?.importedFrom&&<p className="muted">{t('Imported from {app}. When you go on here, the end of this chat goes along to the model that you choose. Tools and searches of the web never get it.',{app:chatOrigins[conversation.importedFrom]})}</p>}
           {messages.map((m,i)=>{
-            return m.model?<ChatAnswer key={i} identity={identity} onAskAgain={i===messages.length-1&&!active?askAgain:undefined} answer={{reply:m.text,modelUsed:m.model,context:m.context??[],memoryContext:m.memoryContext,recordContext:m.recordContext,routing:m.routing,rules:m.rules,web:m.web,tools:m.tools}} modelName={modelName} models={data.models} records={data.records} memoryStatuses={data.memoryStatuses} visible={visible} onOpenRecord={openTaskRecord} onOpenModelSettings={openModelSettings} onConnect={withoutAi?openSetup:undefined}
-              rating={conversation&&m.turn?.id&&!isNoAi({reply:m.text,modelUsed:m.model})?<AnswerRating key={conversation.id+'/'+m.turn.id} chat={conversation.id} turn={m.turn.id} rated={m.turn.rated} question={m.turn.message} pages={m.turn.pages??[]} onDevice={m.turn.onDevice} models={data.models} changed={rated}/>:undefined}/>:<div key={i} className="message-user">
-            {m.text}{m.files?.map((f,j)=><div key={j} className="muted mt-1">{f}</div>)}
+            return m.model?<ChatAnswer key={i} identity={identity} onAskAgain={i===messages.length-1&&!active?askAgain:undefined} answer={{reply:m.text,modelUsed:m.model,context:m.context??[],memoryContext:m.memoryContext,recordContext:m.recordContext,routing:m.routing,rules:m.rules,web:m.web,tools:m.tools}} modelName={modelName} models={data.models} records={data.records} visible={visible} openSource={openSource} onOpenRecord={openTaskRecord} onOpenModelSettings={openModelSettings} onConnect={withoutAi?openSetup:undefined}
+              rating={conversation&&m.turn?.id&&!isNoAi({reply:m.text,modelUsed:m.model})?<AnswerRating key={conversation.id+'/'+m.turn.id} chat={conversation.id} turn={m.turn.id} rated={m.turn.rated} question={m.turn.message} pages={m.turn.pages??[]} onDevice={m.turn.onDevice} models={data.models} changed={rated}/>:undefined}/>:<div key={i} className="message-user">            {m.text}{m.files?.map((f,j)=><div key={j} className="muted mt-1">{f}</div>)}
           </div>})}
           {queue.map(item=><div key={'queued-'+item.id} className="message-queued">
             <div className="message-user">{item.message}{item.files.map(file=><div key={file.id} className="muted mt-1">{file.name}</div>)}</div>
@@ -277,7 +277,7 @@ function IncognitoHome({data,refresh,picked,defaultModel,selectModel,visible,ins
   const isLocal=(id:string)=>isChoosing(id)||id==='solum-local'||models.some(item=>item.id===id&&item.kind==='local')
   const requestedModel=picked||defaultModel
   const model=onDevice&&!isLocal(requestedModel)?'auto':requestedModel
-  const web=!onDevice&&data.settings?.privacy?.homeWebSearch!==false&&WEB_MODELS.includes(providerOfChoice(models,model))
+  const web=!onDevice&&data.settings?.privacy?.homeWebSearch!==false&&searchesWeb(models,model)
   const modelAvailable=availabilityOfChoice(models,model)
   const provider=providerOfChoice(models,model)
   /** Its program can keep what it gets, so solumd gives it nothing of an incognito chat. */
@@ -331,7 +331,7 @@ function IncognitoHome({data,refresh,picked,defaultModel,selectModel,visible,ins
       {!empty && <div {...scroll} role="log" className="chat-thread">
         <div className="chat-thread-inner">
           {messages.map((m,i)=>{
-            return m.model?<ChatAnswer key={i} identity={identity} answer={{reply:m.text,modelUsed:m.model,context:m.context??[],routing:m.routing,rules:m.rules,web:m.web,tools:m.tools}} modelName={modelName} models={data.models} records={data.records} memoryStatuses={data.memoryStatuses} visible={visible} onOpenRecord={openTaskRecord} onOpenModelSettings={openModelSettings}/>:<div key={i} className="message-user">
+            return m.model?<ChatAnswer key={i} identity={identity} answer={{reply:m.text,modelUsed:m.model,context:m.context??[],routing:m.routing,rules:m.rules,web:m.web,tools:m.tools}} modelName={modelName} models={data.models} records={data.records} visible={visible} onOpenRecord={openTaskRecord} onOpenModelSettings={openModelSettings}/>:<div key={i} className="message-user">
             {m.text}{m.files?.map((f,j)=><div key={j} className="muted mt-1">{f}</div>)}
           </div>})}
           {busy&&<div className="muted flex gap-2 items-center"><LoaderCircle className="animate-spin"/>{t('Thinking…')}</div>}
