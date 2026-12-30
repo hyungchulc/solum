@@ -17,8 +17,9 @@ There is no new UI setting or OS permission request in this slice.
 ## One microphone in the app (#492)
 
 `apps/desktop/src/microphone.ts` owns the microphone of a window. What uses it asks for a hold with its purpose (`recording`,
-`captions`) after a press of the user. The meeting assistant gets what the captions hear and opens nothing. Dictation and a voice
-mode do not exist yet; when they do, each is one more purpose there and not another `getUserMedia`.
+`captions`, `voice`) after a press of the user. The meeting assistant gets what the captions hear and opens nothing. Speaking a
+message ([below](#speaking-a-message-184)) is `voice`. A voice mode does not exist yet; when it does, it is one more purpose there and
+not another `getUserMedia`.
 
 | What happens | Before | Now |
 |---|---|---|
@@ -38,6 +39,26 @@ itself.
 What this does not do, and the native side has to: one capture for a recording and the on-device recognition on macOS, system
 audio, lock, sleep and route changes from the system itself, the gain that other programs see, and a check on a packaged Mac app that
 the indicator of the system goes off.
+
+## Speaking a message (#184)
+
+The microphone button of Home (`components/VoiceInput.tsx`) puts what is said into the message field while it is held. `voice.ts` says
+when that begins and ends, `voiceText.ts` how the words are joined with what is there, and `voiceSpeech` in `speech.ts` is a second
+recognizer beside the one of the captions, with the same engine and the same owner of the microphone.
+
+| Question | Answer |
+|---|---|
+| Where is the speech recognized? | In the engine of the window, as for the captions. Only one that has the switch `processLocally`, says that the language is there and takes the switch counts as local. It is asked before every start. The recognition of WebKit, which the Mac app has, has no such switch, so Solum cannot promise it there, whatever macOS does. |
+| And where that cannot be promised? | Nothing is heard until the user allows it, once, beside the button or in Settings (`general.voiceElsewhere`, off at first, and a restore never switches it on). Never in private mode or for a chat that stays on this computer: a name cannot be taken out of a sound. |
+| What ends it? | Letting go, or the next press after a short one. Also `Esc`, two minutes, a hidden window, another view, a window that loses the focus while the button is held, captions that begin, a recognition or a microphone that fails, and `solumd`, which is asked every three seconds. The microphone is closed at once, and the engine has two seconds for its last words. |
+| What becomes of the words? | They are put at the cursor, after a syllable that is being composed. After `Esc`, and when incognito or another workspace begins, they are dropped. Only the user's own letting go can send, and only with `general.voiceSendOnRelease`. |
+| A recording at the same time? | Both go on, as with the captions: one stream where the engine takes a track, else a second microphone and a line that says so. |
+| The captions at the same time? | An engine has one recognition at a time. A press while the captions listen is refused, and captions that begin end the message. |
+
+No sound is stored or sent to `solumd`. Not there: a conversation without hands, spoken answers, a global shortcut, Quick Ask and the
+timeline, and a cloud recognition of Solum's own. The native recognizer of `native/macos-speech` takes finished files only, so an
+on-device recognition that the Mac app can promise needs a live one there. Tests have a made-up engine and microphone; the packaged
+Mac app, its questions for the microphone and the speech recognition, and real Korean, Japanese and English speech are untested.
 
 Reprise's [MeetingDetector at ac7fc33](https://github.com/hyungchulc/reprise/blob/ac7fc332b4d579930fe757f8b393285ab9345fb6/Sources/Reprise/MeetingDetector.swift)
 uses exposed window/bundle/URL metadata, filters pre-join/lobby/idle titles, and

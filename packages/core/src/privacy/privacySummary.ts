@@ -194,6 +194,11 @@ export const PRIVACY_SUMMARY_TEXTS = {
     ko: "WhatsApp이 연결되어 있습니다. 고른 대화를 읽고 답변을 그곳으로 보냅니다.",
     ja: "WhatsApp が接続されています。選んだチャットを読み、回答をそこへ送ります。",
   },
+  "leaves.voice": {
+    en: "Voice input: you have allowed it to use a speech recognition that may send the sound to its maker, such as Apple or Google. Solum itself keeps no sound of it.",
+    ko: "음성 입력: 소리를 Apple이나 Google 같은 제조사에 보낼 수 있는 음성 인식도 쓰도록 허용했습니다. Solum은 그 소리를 저장하지 않습니다.",
+    ja: "音声入力: 音声をAppleやGoogleなどの提供元に送ることがある音声認識の使用を許可しています。Solum はその音声を保存しません。",
+  },
   "leaves.web-search": {
     en: "A web search leaves this computer. Solum searches the web only when you ask for it in a chat with Claude or Codex.",
     ko: "웹 검색은 이 컴퓨터를 나갑니다. Solum은 Claude 또는 Codex와의 채팅에서 요청할 때만 웹을 검색합니다.",
@@ -459,6 +464,8 @@ export function buildPrivacySummary(input: PrivacySummaryInput): PrivacySummary 
   else for (const id of Object.keys(MESSENGER_KEYS)) {
     if (enabledMessengers.has(id)) add({ id: `can-leave.messenger.${id}`, group: "can-leave", tag: "leaves", key: MESSENGER_KEYS[id]!, screen: "connections" });
   }
+  // Only while it is allowed. Whether the recognition here needs it is known in the app and not in solumd.
+  if (settings.general.voiceElsewhere === true) add({ id: "can-leave.voice", group: "can-leave", tag: "leaves", key: "leaves.voice", setting: "general.voiceElsewhere" });
   add({ id: "can-leave.web-search", group: "can-leave", tag: "optional", key: "leaves.web-search", screen: "models" });
   const strict = settings.privacy.gateStrictness === "strict";
   add({ id: "can-leave.gate", group: "can-leave", tag: "local", key: strict ? "leaves.gate.strict" : "leaves.gate.standard", setting: "privacy.gateStrictness", screen: "privacy" });

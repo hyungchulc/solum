@@ -519,6 +519,12 @@ export interface SolumSettings {
     language: LanguagePreference;
     /** A small message in the app when something new needs the user. The bell counts them either way. */
     noticePopups: boolean;
+    /** What is spoken into the message field of a chat. Empty is the language of the captions, and without one that of the app. */
+    voiceLanguage: "" | CaptionLanguage;
+    /** Letting go of the microphone button of a chat also sends the message. */
+    voiceSendOnRelease: boolean;
+    /** Voice input may use a speech recognition that cannot promise to keep the sound on this computer. */
+    voiceElsewhere: boolean;
     /** False until the user finishes the first-run Setup. A new workspace opens Setup by itself until then. */
     onboardingCompleted: boolean;
   };

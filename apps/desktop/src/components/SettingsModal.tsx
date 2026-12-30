@@ -21,6 +21,8 @@ import { PrivateModeTry } from './PrivateModeTry'
 import { LearnConsentDialog, needsLearnConsent, type LearnAnswer } from './LearnConsent'
 import { OPENCODE_TERMS_VERSION } from '../../../../packages/core/src/models/openCodeTerms'
 import { ShortcutRecorder } from './ShortcutRecorder'
+import { CAPTION_LANGUAGES } from '../../../../packages/core/src/captions/captions'
+import { spokenLanguage, WhereVoiceRuns } from './VoiceInput'
 import { SidebarPresetSettings } from './SidebarPresetSettings'
 import { useSidebarPresetsContext } from '../sidebarPresets'
 import { AssistantIdentitySettings } from './AssistantIdentity'
@@ -253,6 +255,7 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
     const find = () => (id && document.getElementById(id)) || document.getElementById(`settings-tab-${to}`)
     navigate(()=>{if (to === tab) find()?.focus();else { focusOn(find); setTab(to); setReset(undefined) }})
   }
+  const languageNames = new Intl.DisplayNames([locale], { type: 'language' })
   const options = (values: readonly [string, MessageKey][]): Option[] => values.map(([value, label]) => ({ value, label: t(label) }))
   function field<K extends SettingsSection, F extends keyof SolumSettings[K]>(section: K, key: F, label: MessageKey, choices?: Option[], hint?: MessageKey) {
     const value = settings[section][key], id = `settings-${section}-${String(key)}`
@@ -288,6 +291,12 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
           {field('general', 'defaultLandingView', 'Default landing view', options(['Home', 'One DB', 'Memory', 'Scheduler', 'Connections', 'Security'].map(value => [value, value as MessageKey])), 'Saved for the next workspace launch.')}
           {field('general', 'noticePopups', 'Show new notices as they come', undefined, 'The bell at the top counts them either way.')}
           <NativeNoticeSetting/>
+        </Group>
+        <Group title={t('Voice input')} hint={t('This is for the microphone button below the message in Home. What you say becomes text there. Solum keeps no sound of it.')}>
+          {field('general', 'voiceLanguage', 'Spoken language', [{ value: '', label: t('Same as the captions') }, ...CAPTION_LANGUAGES.map(code => ({ value: code, label: languageNames.of(code) ?? code }))])}
+          {field('general', 'voiceSendOnRelease', 'Send as soon as I let go', undefined, 'The whole message is sent, with what was written before. Off, it waits for you to read it.')}
+          {field('general', 'voiceElsewhere', 'Allow speech recognition that may send the sound away', undefined, 'Only used where the speech cannot be recognized on this computer, and never in private mode or for a chat that stays here.')}
+          <div className="px-4 pb-3"><WhereVoiceRuns language={spokenLanguage(settings, locale)}/></div>
         </Group>
         <Group title={t('Startup')} >
           {field('general', 'launchAtLogin', 'Launch at login')}

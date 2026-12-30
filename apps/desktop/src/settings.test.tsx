@@ -156,6 +156,17 @@ describe('Settings window integration',()=>{
     expect(screen.queryByRole('dialog',{name:'Settings'})).toBeNull()
     expect(screen.getByRole('dialog',{name:'Setup Wizard'})).toBeTruthy()
   })
+  it('sends the sound of voice input nowhere and no message by itself until each is switched on, and says where it is recognized',async()=>{
+    modal()
+    const send=screen.getByRole('switch',{name:'Send as soon as I let go'}),away=screen.getByRole('switch',{name:'Allow speech recognition that may send the sound away'})
+    expect([send,away].map(item=>item.getAttribute('aria-checked'))).toEqual(['false','false'])
+    // No engine is here.
+    screen.getByText('This app cannot recognize speech here.')
+    select('Spoken language','ja-JP');await saved();fireEvent.click(send);await waitFor(()=>expect(stored.general.voiceSendOnRelease).toBe(true))
+    expect(stored.general).toMatchObject({voiceLanguage:'ja-JP',voiceSendOnRelease:true,voiceElsewhere:false})
+    await waitFor(()=>expect((away as HTMLButtonElement).closest('fieldset')?.disabled??false).toBe(false))
+    fireEvent.click(away);await waitFor(()=>expect(stored.general.voiceElsewhere).toBe(true))
+  })
   it('keeps the panels off the content of a narrow window, until they are asked for',async()=>{
     const queries=new Map<string,EventTarget & {matches:boolean}>()
     const set=(width:number)=>act(()=>{for(const [query,list] of queries){const matches=width<=Number(/max-width: (\d+)px/.exec(query)?.[1]??-1);if(matches!==list.matches){list.matches=matches;list.dispatchEvent(new Event('change'))}}})
