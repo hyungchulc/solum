@@ -5,6 +5,7 @@ import { McpError } from "../adapters/mcpReach.js";
 import { McpRpcError, type McpSession } from "../adapters/mcpSession.js";
 import type { EarlierMessage } from "../db/conversations.js";
 import type { OneDb } from "../db/oneDb.js";
+import type { KeptProject } from "../db/projects.js";
 import { IncognitoError, isIncognito } from "../incognito/session.js";
 import type { OwnJobSettings } from "../scheduler/ownJobs.js";
 import { PermissionStore } from "../security/permissions.js";
@@ -60,6 +61,8 @@ export interface ToolStep {
   jobProposal?: {id:string;job:OwnJobSettings};
   /** The note that a message of the user asked for. It was saved together with this turn. */
   savedNote?: {recordId:string;title:string;receiptId:string};
+  /** Where this message belongs. It is written again when the user moves it. */
+  project?: KeptProject;
   /** It has words that the user excludes from meetings, so no model got its input and its text. */
   withheld?: true;
   /** The user took the permission back while it ran, so Solum stopped it. */

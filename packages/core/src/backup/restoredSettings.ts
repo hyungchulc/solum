@@ -237,6 +237,8 @@ export const RESTORED: {
     app_plugins: "narrower", app_plugin_storage: "back",
     // A note beside the workspace about a backup that was cut off. It is about this very disk.
     unfinished_backup: "now",
+    // Only in a file of `locks`, which no restore touches. It says which working copy of a recording is Solum's own.
+    speech_copy: "now",
     // A calendar account is off until the user connects it again, because its password is in no backup. What was read from its calendars comes back.
     calendar_accounts: "narrower", calendars: "narrower", calendar_files: "back", calendar_events: "back",
     // A grant of a connector, an account of one, or the files that were picked for it are yeses of this device: none comes back.

@@ -117,7 +117,8 @@ The `data-accent` attribute on the root selects one of 6 accents. Each has a lig
 ### Semantic Status Colors
 - **Success / Ready** (`--success`): `#1F8A4C` (Light) / `#34C759` (Dark)
 - **Warning / Pending** (`--warning`): `#C47A12` / `#E5A024`
-- **Destructive / Blocked** (`--destructive`): `#C93B3B` / `#E5534B`
+- **Destructive / Blocked** (`--destructive`): `#C93B3B` / `#E6574F`
+- **Words in these colors** (`--success-text`, `--warning-text`): `#1A7440`, `#915A0D` (Light) / the same as above (Dark). The brighter light values are for dots, bars and icons only, because text needs 4.5:1
 - **Info / Active:** Current accent color
 
 ---
