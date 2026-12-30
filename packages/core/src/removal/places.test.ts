@@ -431,7 +431,9 @@ describe("what this list goes by", () => {
       "packages/core/src/appPlugins/folder.ts", "packages/core/src/appPlugins/process.ts",
       "packages/core/src/backup/backup.ts", "packages/core/src/backup/cutOff.ts", "packages/core/src/backup/restore.ts", "packages/core/src/benchmarks/answerAdapter.ts", "packages/core/src/benchmarks/retrievalBenchmark.ts",
       // Writes the backup folder pointer beside the workspace so a damaged database can still find its backups (#240).
-      "packages/core/src/db/backupFolderPointer.ts", "packages/core/src/db/oneDb.ts",
+      "packages/core/src/db/backupFolderPointer.ts",
+      // Opens the list of a folder in a chat O_RDONLY to know its files; writes nothing.
+      "packages/core/src/db/chatFiles.ts", "packages/core/src/db/oneDb.ts",
       // Writes the recovery journal and keeps the damaged database in a `damaged-…/` folder inside the workspace (#240).
       "packages/core/src/db/recovery.ts",
       // Opens a bounded, regular recovery journal O_RDONLY to derive the current consent fingerprint; no writes.
