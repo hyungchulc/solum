@@ -436,8 +436,21 @@ describe('HIG design contracts', () => {
     expect(source('./App.tsx')).toContain('pt-9')
   })
 
+  it('lets the timeline window hear that it closes, and nothing more', () => {
+    const capability = JSON.parse(source('../src-tauri/capabilities/timeline.json'))
+    const native = source('../src-tauri/src/native_timeline.rs')
+    expect(native).toContain(`pub const LABEL: &str = "${capability.windows[0]}"`)
+    // The shell asks the hidden window to save its draft with this event, and waits only a short time for the answer.
+    expect(native).toContain('emit_to(LABEL, "solum:timeline-before-close"')
+    expect(source('./components/TimelineConversation.tsx')).toContain("listen<number>('solum:timeline-before-close'")
+    expect(capability.windows).toEqual(['native-timeline'])
+    expect(capability.permissions).toEqual(['core:event:allow-listen', 'core:event:allow-unlisten'])
+  })
+
   it('lets a clicked system notification bring the main window forward', () => {
     const capability = JSON.parse(source('../src-tauri/capabilities/default.json'))
+    // Without these two the plugin refuses the click listener, and nobody hears of a click (#503).
+    for (const permission of ['notification:allow-register-listener', 'notification:allow-remove-listener']) expect(capability.permissions).toContain(permission)
     // Clicking a notice in the OS brings Solum forward, even when closing the window hid it (#77).
     for (const permission of ['core:window:allow-show', 'core:window:allow-unminimize', 'core:window:allow-set-focus']) {
       expect(capability.permissions).toContain(permission)
