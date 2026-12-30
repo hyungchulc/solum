@@ -3,8 +3,7 @@ import { Moon, Pause, Play, Pencil, SearchCheck, MessageSquareText, TriangleAler
 import { type SchedulerJob, type SchedulerRunRecord } from '../api'
 import { useApi } from '../workspace'
 import { useI18n, type MessageKey } from '../i18n'
-import { saidFirst, saidLines } from '../i18n/said'
-import { RUN_TEXTS } from '../../../../packages/core/src/texts'
+import { lateText, summaryText } from '../runText'
 import { jobName, jobDescription } from '../i18n/jobLabels'
 import { describeSchedule, timeLeft } from '../schedule'
 import { useClock } from '../dueRuns'
@@ -32,7 +31,8 @@ function metric(run:SchedulerRunRecord|undefined,key:string) {
   return value===undefined ? '—' : value+(key.endsWith('Pct')?'%':'')
 }
 
-export function SchedulerView({data,refresh}:ViewProps) {
+/** `opened` is a run that something else leads to, such as a notice. */
+export function SchedulerView({data,refresh,opened,closeOpened}:ViewProps & {opened?:{jobId:string;runId:string}; closeOpened?:()=>void}) {
   const api = useApi()
   const {jobs,runs,nextRuns,overlaps} = data
   const {t,locale} = useI18n()
@@ -122,12 +122,14 @@ export function SchedulerView({data,refresh}:ViewProps) {
           <tbody>{runs.map(r=><tr key={r.id}>
             <td className="whitespace-nowrap">{stamp(r.finishedAt,locale)}</td><td>{runName(r)}</td>
             <td><StatusPill tone={r.status==='ok'?'success':r.status==='stopped'?'neutral':'destructive'}>{t(r.status==='ok'?'Succeeded':r.status==='stopped'?'Stopped':'Failed')}</StatusPill></td>
-            <td className="whitespace-pre-line">{r.status==='error'?r.summary:r.jobType==='brief'?saidFirst(r.summary,RUN_TEXTS,locale):saidLines(r.summary,RUN_TEXTS,locale)}
+            <td className="whitespace-pre-line">{summaryText(r,locale)}
+              {r.late && <p className="muted">{t('Not on time.')} {lateText(r.late,t,locale)}</p>}
               {!!r.steps && <p><button className="btn" aria-label={t('Steps of the run from {date}',{date:stamp(r.finishedAt,locale)})} onClick={()=>setShownRun(r)}>{t('Steps')}</button></p>}</td>
           </tr>)}</tbody>
         </table> : <p className="empty">{t('Run a job to see its results here.')}</p>}</div>
       </Disclosure>
     </div>
+    {opened && <RunView key={opened.runId} jobId={opened.jobId} runId={opened.runId} models={data.models} close={()=>closeOpened?.()}/>}
     {shownRun && <RunView jobId={shownRun.jobId} runId={shownRun.id} models={data.models} close={()=>setShownRun(undefined)}/>}
     {editing && <ScheduleForm job={editing} timeZone={data.schedulerTimeZone} busy={!!busy} error={error} close={()=>{clear();setEditing(undefined)}}
       save={async schedule=>{if (await run('schedule/'+editing.id,()=>api.schedule(editing.id,schedule))) setEditing(undefined)}}/>}

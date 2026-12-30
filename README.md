@@ -89,12 +89,12 @@ Solum does not record the screen itself yet (see [Status](#status)). The timelin
 
 ### Scheduler and notices
 
-- Scheduled jobs with time zones, a single owner per job, overlap detection, pause and resume, time until the next run, and run history. Jobs can also start when memory changes.
+- Scheduled jobs with time zones, a single owner per job, overlap detection, pause and resume, time until the next run, and run history. A run that did not begin on time says when it was planned and why, as far as Solum knows: Solum was not started, the computer slept, safe mode, or an earlier job. Jobs can also start when memory changes.
 - Built-in **Nightly Maintenance**, **Retrieval Eval** (Top-1, Top-3, Hit@5) and **Answer Eval** jobs, with a score history.
 - **Learn from bad answers.** Give an answer in a chat a thumbs up or down, with a reason if you like. **Answers rated down** lists them with the memory pages, the model and the rules they had. A question can be saved as a case with what a right answer must do, and Answer Eval asks it again on each run, here by default or with a model that you pick. A failed case is a notice. All of it stays in One DB; a list for observability tools is saved as JSONL only when you ask.
 - **Steps of the nightly run.** Nightly Maintenance is a list of steps that you put in order by dragging them (with a finger, by the handle), with the arrow keys or with buttons. Switch a step on or off, remove it, or add one: cleanups by your retention settings, highlights from daily notes, the two evals, a backup, a check of your Memory Forest, a pass that keeps it, or a prompt of your own for a model that you pick. Each step shows what it does, what goes in and comes out, its model, its last run with what it counted, and its log, and whether a failure ends the run. An order that cannot work is refused with the reason. A run can be watched and stopped, and *Back to the default* brings back the steps from the start.
 - Developer [offline retrieval benchmark](docs/retrieval-benchmark.md) for local LongMemEval/LoCoMo-format JSON, in disposable workspaces. Scheduler and answer-scoring integration are still separate work.
-- **Notices** in the bell for tasks that ended in the background, failed jobs, low eval scores, memory changes waiting for approval, and the budget. The installed desktop app can also show a generic operating-system notification, off by default.
+- **Notices** in the bell for tasks that ended in the background, failed jobs, jobs that did not run on time, low eval scores, memory changes waiting for approval, and the budget. The installed desktop app can also show a generic operating-system notification, off by default. A click on it opens what it was about, or the list when it was about several things.
 
 ### Connections
 

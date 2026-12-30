@@ -86,12 +86,15 @@ fn show_generic_notice(
     app: tauri::AppHandle,
     window: tauri::WebviewWindow,
     locale: String,
+    id: i32,
 ) -> Result<(), String> {
     if window.label() == "native-timeline" {
         return Err("Unavailable".into());
     }
     app.notification()
         .builder()
+        // Comes back with a click, so that the window knows which of its notifications it was.
+        .id(id)
         .title("Solum")
         .body(generic_notice_body(&locale))
         .show()

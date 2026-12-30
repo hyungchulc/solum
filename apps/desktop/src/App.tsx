@@ -165,6 +165,8 @@ export default function App() {
   const [captions,setCaptions] = useState(false)
   const [answer,setAnswer] = useState(0)
   const [meeting,setMeeting] = useState<string>()
+  /** The run that a notice has led to. */
+  const [shownRun,setShownRun] = useState<{jobId:string;runId:string}>()
   /** The name of the meeting that was just recorded. It is only offered, because the user may be writing something by now. */
   const [kept,setKept] = useState('')
   /** The keyboard handler takes the newest one from here. */
@@ -196,7 +198,7 @@ export default function App() {
         setData(state)
         setWaiting(undefined)
         setActivity(state.activity ?? emptyLiveActivity())
-        if (workspace.current !== state.workspaceKey) { setTimelineDraftNotice(undefined); setPicked(''); setMemoryPage(undefined); setMeeting(undefined); setKept(''); setOneDbIntent(undefined); setPluginWindow(undefined); setOneDb(({start})=>({start:start+1})) }
+        if (workspace.current !== state.workspaceKey) { setTimelineDraftNotice(undefined); setPicked(''); setMemoryPage(undefined); setMeeting(undefined); setShownRun(undefined); setKept(''); setOneDbIntent(undefined); setPluginWindow(undefined); setOneDb(({start})=>({start:start+1})) }
         workspace.current = state.workspaceKey
         workspaceFolder.current = state.workspaceDir
         settingsRef.current = state.settings
@@ -462,7 +464,7 @@ export default function App() {
       if (untouched && heading.current?.isConnected) heading.current.focus()
     })
   }
-  const showView = (view: Page, moveFocus = false) => { setPage(view); setMemoryPage(undefined); if (over('sidebar')) setSidebarOpen(false); if (moveFocus) focusHeading() }
+  const showView = (view: Page, moveFocus = false) => { setPage(view); setMemoryPage(undefined); setShownRun(undefined); if (over('sidebar')) setSidebarOpen(false); if (moveFocus) focusHeading() }
 
   function showIncognito(incognito: IncognitoState) {
     setData(previous=>previous&&JSON.stringify(previous.incognito)!==JSON.stringify(incognito)?{...previous,incognito}:previous)
@@ -670,9 +672,11 @@ export default function App() {
           <button className="icon" aria-label={t('Quick capture')} aria-haspopup="dialog" title={t('Quick capture')+shown('quickCapture')} onClick={openCapture}><SquarePen/></button>
           <button className="icon" aria-label={t('Timeline')} aria-haspopup="dialog" title={t('Timeline')+shown('timeline')} onClick={()=>showTimeline(true)}><History/></button>
           <button className="icon" aria-label={t('Live captions')} aria-pressed={captions} title={t('Live captions')+shown('captions')} onClick={()=>setCaptions(open=>!open)}><CaptionsIcon/></button>
-          <NoticeCenter key={data.workspaceKey} fresh={data} popups={data.settings.general.noticePopups} memory={data.activeMemorySystem} go={(next,recordId)=>{
+          <NoticeCenter key={data.workspaceKey} fresh={data} popups={data.settings.general.noticePopups} memory={data.activeMemorySystem} go={(next,recordId,jobId)=>{
             if(next==='One DB'&&recordId){setCommandError('');void paletteActions.openRecord(recordId).catch(failure=>setCommandError(errorMessage(failure)));return}
-            if(next==='Meetings'&&recordId)setMeeting(recordId);showView(next,true);void refresh()}}/>
+            if(next==='Meetings'&&recordId)setMeeting(recordId);showView(next,true)
+            if(next==='Scheduler'&&recordId&&jobId)setShownRun({jobId,runId:recordId})
+            void refresh()}}/>
           <button className="icon" aria-label={t('Help: {topic}',{topic:t(page)})} aria-haspopup="dialog" title={t('Help: {topic}',{topic:t(page)})} onClick={()=>openHelp(`view:${page}`)}><CircleHelp/></button>
           <button className="icon" aria-label={t('Refresh workspace')} title={t('Refresh workspace')} disabled={refreshing} onClick={refresh}><RefreshCw className={refreshing?'animate-spin':''}/></button>
           <span className="toolbar-divider"/>
@@ -702,7 +706,7 @@ export default function App() {
           {page==='One DB' && <OneDbView key={oneDb.start} {...props} savedId={oneDb.view} setSavedId={view=>setOneDb(now=>({...now,view}))} intent={oneDbIntent} onIntentDone={()=>setOneDbIntent(undefined)}/>}
           {page==='Memory' && <MemoryView {...props} page={memoryPage} openSearch={paletteActions.openSearch} openSettings={()=>setSettingsTab('memory')}/>}
           <MeetingsView {...props} visible={page==='Meetings'} defaultModel={defaultModel} opened={meeting} open={setMeeting} start={recordMeeting}/>
-          {View && <View {...props}/>}
+          {page==='Scheduler' ? <SchedulerView {...props} opened={shownRun} closeOpened={()=>setShownRun(undefined)}/> : View && <View {...props}/>}
           {page==='Usage' && <><div className="usage-tabs"><SegmentedControl label={t('Usage')} value={usageTab} onChange={setUsageTab} options={[{value:'usage',label:t('Usage')},{value:'sent',label:t('What leaves your computer')}]}/></div>
             <div key={usageTab} className="page usage-page" role="region" aria-label={t(usageTab==='usage'?'Usage overview':'What leaves your computer')} tabIndex={0}>
               {usageTab==='sent' ? <SentView models={data.models} privacy={data.settings.privacy} openSettings={()=>setSettingsTab('privacy')}/>
