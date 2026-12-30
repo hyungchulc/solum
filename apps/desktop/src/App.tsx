@@ -35,7 +35,8 @@ import { assistantIdentity } from '../../../packages/core/src/settings/assistant
 import { SettingsModal, settingsTabFromUrl, syncSettingsPresentation } from './components/SettingsModal'
 import { CommandPalette, type PaletteActions, type PaletteMode } from './components/CommandPalette'
 import { isImeEvent, paletteShortcut } from './commandPalette'
-import { isApplePlatform, pressed, shownKeys, type ShortcutId } from './shortcuts'
+import { ariaKeys, isApplePlatform, pressed, shownKeys, type ShortcutId } from './shortcuts'
+import { anyComputer, ComputerHere } from './computer'
 import type { HelpPlace } from './help'
 import { QuickCapture, quickCaptures } from './components/QuickCapture'
 import { isNativeQuickCapture, nativeCapturePreference, nativeQuickCapture, nativeTimelinePreference, nativeTimeline, type NativeCaptureStatus } from './nativeQuickCapture'
@@ -189,7 +190,8 @@ export default function App() {
   const [captions,setCaptions] = useState(false)
   const [answer,setAnswer] = useState(0)
   /** Both only while the small window can show what they do. Without it, a key pressed in another app would do something unseen. */
-  const overApps=!!data&&!waiting&&!firstRun&&!data.incognito?.session
+  const can=data?.computer??anyComputer
+  const overApps=can.globalKeys&&can.smallWindows&&!!data&&!waiting&&!firstRun&&!data.incognito?.session
   const nativeCaptions=useDeviceShortcut(captionsDevice,data?.settings.general.captionsShortcut,overApps)
   const nativeAnswer=useDeviceShortcut(answerDevice,data?.settings.general.answerShortcut,overApps&&nativeCaptions.enabled)
   const [meeting,setMeeting] = useState<string>()
@@ -390,10 +392,13 @@ export default function App() {
     window.addEventListener('solum:native-captions',captionsFromAnywhere)
     window.addEventListener('solum:native-answer',answerFromAnywhere)
     const trayTimeline=()=>{if(!firstRunNow.current)showTimeline(true)}
+    // Its own small window, as with the key that works in every app. This one stays as it is.
+    const trayNote=()=>{if(!firstRunNow.current)void nativeQuickCapture.open().catch(nativeFallback)}
+    window.addEventListener('solum:tray-open-note',trayNote)
     const trayRefresh=()=>{ void refresh() }
     window.addEventListener('solum:tray-open-timeline',trayTimeline)
     window.addEventListener('solum:tray-refresh',trayRefresh)
-    return ()=>{window.removeEventListener('solum:native-captions',captionsFromAnywhere);window.removeEventListener('solum:native-answer',answerFromAnywhere);window.removeEventListener('keydown',onKey);window.removeEventListener('solum:quick-capture-fallback',nativeFallback);window.removeEventListener('solum:native-timeline-toggle',nativeTimelineToggle);window.removeEventListener('solum:tray-open-timeline',trayTimeline);window.removeEventListener('solum:tray-refresh',trayRefresh)}
+    return ()=>{window.removeEventListener('solum:tray-open-note',trayNote);window.removeEventListener('solum:native-captions',captionsFromAnywhere);window.removeEventListener('solum:native-answer',answerFromAnywhere);window.removeEventListener('keydown',onKey);window.removeEventListener('solum:quick-capture-fallback',nativeFallback);window.removeEventListener('solum:native-timeline-toggle',nativeTimelineToggle);window.removeEventListener('solum:tray-open-timeline',trayTimeline);window.removeEventListener('solum:tray-refresh',trayRefresh)}
   },[])
 
   const shownKey=data?.workspaceKey
@@ -424,16 +429,16 @@ export default function App() {
   const quickCaptureShortcut=data?.settings.general.quickCaptureShortcut
   useEffect(()=>{
     if(!isNativeQuickCapture()||!quickCaptureShortcut&&!waiting)return
-    void nativeQuickCapture.register(!waiting&&!firstRun&&nativeCaptureEnabled?quickCaptureShortcut??null:null,setNativeCaptureStatus)
-  },[quickCaptureShortcut,nativeCaptureEnabled,firstRun,waiting?.workspaceKey])
+    void nativeQuickCapture.register(can.globalKeys&&!waiting&&!firstRun&&nativeCaptureEnabled?quickCaptureShortcut??null:null,setNativeCaptureStatus)
+  },[quickCaptureShortcut,nativeCaptureEnabled,firstRun,waiting?.workspaceKey,can.globalKeys])
   const timelineShortcut=data?.settings.general.globalShortcut
   useEffect(()=>{
     if(!isNativeQuickCapture()||!timelineShortcut&&!waiting)return
-    void nativeTimeline.register(!waiting&&!firstRun&&nativeTimelineEnabled?timelineShortcut??null:null,status=>{
+    void nativeTimeline.register(can.globalKeys&&!waiting&&!firstRun&&nativeTimelineEnabled?timelineShortcut??null:null,status=>{
       nativeTimelineActive.current=!firstRunNow.current&&status==='active'
       setNativeTimelineStatus(status)
     })
-  },[timelineShortcut,nativeTimelineEnabled,firstRun,waiting?.workspaceKey])
+  },[timelineShortcut,nativeTimelineEnabled,firstRun,waiting?.workspaceKey,can.globalKeys])
   const quickAskReady=!!data?.settings.general.onboardingCompleted&&!firstRun
   useEffect(()=>{
     if(!isNativeQuickAsk())return
@@ -714,7 +719,7 @@ export default function App() {
   const current = page==='Dashboard' ? firstScreen : navigation.find(item=>item.label===page)!
   const identity=assistantIdentity(data.settings.general), homeName=identity.assistantName||t('Home')
   const displayPage=page==='Home'?homeName:t(page)
-  return <WorkspaceApi value={here}><OpenReport value={()=>openHelp('report')}><SidebarPresetsContext.Provider value={sidebarPresets}><div className="workspace-window" data-macos-overlay={macOverlay}>
+  return <WorkspaceApi value={here}><ComputerHere value={can}><OpenReport value={()=>openHelp('report')}><SidebarPresetsContext.Provider value={sidebarPresets}><div className="workspace-window" data-macos-overlay={macOverlay}>
     <a className="skip-link" href="#main-content" onClick={event => { event.preventDefault(); document.getElementById('main-content')?.focus() }}>{t('Skip to main content')}</a>
     <aside id="workspace-sidebar" className={'sidebar '+(macOverlay?'pt-9':'')} hidden={!sidebarOpen} aria-label={t('Sidebar')}>
       <div className="brand" data-tauri-drag-region="deep"><Mark width={25}/><span>Solum</span></div>
@@ -743,18 +748,18 @@ export default function App() {
       </nav>
       <footer className="sidebar-footer">
         <CompactUsage data={data} live={quotaStatus.results} current={page==='Usage'} open={()=>showView('Usage',true)}/>
-        <button className="source-row settings-entry" aria-keyshortcuts="Meta+," onClick={()=>setSettingsTab('general')}><Settings2/><span>{t('Settings')}</span><kbd>{shownKeys('settings',general)[0]}</kbd></button>
+        <button className="source-row settings-entry" aria-keyshortcuts={ariaKeys('settings',general)} onClick={()=>setSettingsTab('general')}><Settings2/><span>{t('Settings')}</span><kbd>{shownKeys('settings',general)[0]}</kbd></button>
         <div className="daemon-row"><StatusDot tone={error?'warning':'success'}/><span>{t(error?'Connection interrupted':'Daemon connected')}</span></div>
       </footer>
     </aside>
     <div className="workspace-main">
       <header className="unified-toolbar" data-tauri-drag-region="deep" data-sidebar-hidden={!sidebarOpen}>
-        <button className="icon" title={t('Toggle sidebar')+shown('sidebar')} aria-label={t('Toggle sidebar')} aria-keyshortcuts="Meta+Alt+S" aria-controls="workspace-sidebar" aria-expanded={sidebarOpen} onClick={()=>setSidebarOpen(value=>!value)}><PanelLeft/></button>
+        <button className="icon" title={t('Toggle sidebar')+shown('sidebar')} aria-label={t('Toggle sidebar')} aria-keyshortcuts={ariaKeys('sidebar',general)} aria-controls="workspace-sidebar" aria-expanded={sidebarOpen} onClick={()=>setSidebarOpen(value=>!value)}><PanelLeft/></button>
         <div className="toolbar-heading"><h1 ref={heading} tabIndex={-1}>{page==='Home'&&<AssistantAvatar icon={identity.assistantIcon} size={18}/>}<span className="truncate" dir="auto">{displayPage}</span></h1><span>{t(current.subtitle)}</span></div>
         <div className="toolbar-actions">
           {data.settings?.privacy?.privateMode&&<button type="button" className="running-indicator" title={t('Private mode is on. Press to see what it does.')} onClick={()=>setSettingsTab('privacy')}><ShieldCheck size={14} aria-hidden="true"/><span>{t('Private mode')}</span></button>}
           <RunningIndicator activity={activity} open={()=>{ showView('Home',true); setInspectorOpen(true) }}/>
-          <button className="command-palette-trigger" aria-keyshortcuts={isApplePlatform()?'Meta+K':'Control+K'} aria-haspopup="dialog"
+          <button className="command-palette-trigger" aria-keyshortcuts={ariaKeys('palette',general)} aria-haspopup="dialog"
             title={t('Open command palette')} onClick={()=>openPalette('commands')}>
             <Search/><span>{t('Search')}</span><kbd>{shownKeys('palette',general)[0]}</kbd><span className="sr-only">{t('Open command palette')}</span></button>
           <RecordingBar/>
@@ -772,7 +777,7 @@ export default function App() {
           <button className="icon" aria-label={t('Help: {topic}',{topic:t(page)})} aria-haspopup="dialog" title={t('Help: {topic}',{topic:t(page)})} onClick={()=>openHelp(`view:${page}`)}><CircleHelp/></button>
           <button className="icon" aria-label={t('Refresh workspace')} title={t('Refresh workspace')} disabled={refreshing} onClick={refresh}><RefreshCw className={refreshing?'animate-spin':''}/></button>
           <span className="toolbar-divider"/>
-          <button className="icon" title={t('Toggle inspector')+shown('inspector')} aria-label={t('Toggle inspector')} aria-keyshortcuts="Meta+Alt+I" aria-controls="workspace-inspector" aria-expanded={inspectorOpen} onClick={()=>setInspectorOpen(value=>!value)}><PanelRight/></button>
+          <button className="icon" title={t('Toggle inspector')+shown('inspector')} aria-label={t('Toggle inspector')} aria-keyshortcuts={ariaKeys('inspector',general)} aria-controls="workspace-inspector" aria-expanded={inspectorOpen} onClick={()=>setInspectorOpen(value=>!value)}><PanelRight/></button>
         </div>
       </header>
       <div className="workspace-body">
@@ -848,7 +853,7 @@ export default function App() {
         if ((problem as {status?:number}).status===409) void refresh()
         if (!captureNow.current) setCommandError(t('What you wrote in quick capture is not saved. It is still there. {reason}',{reason:errorMessage(problem)}))
       }}/>}
-    {captions && <Captions key={'captions '+data.workspaceKey} data={data} defaultModel={defaultModel} asked={answer} overApps={nativeCaptions.enabled} save={saveAppearance}
+    {captions && <Captions key={'captions '+data.workspaceKey} data={data} defaultModel={defaultModel} asked={answer} overApps={can.smallWindows&&can.globalKeys&&nativeCaptions.enabled} save={saveAppearance}
       savePause={ms=>void here.updateSettings({general:{answerPauseMs:ms}}).then(({settings})=>applySettings(settings)).catch(failure=>setCommandError(errorMessage(failure)))} close={()=>setCaptions(false)}
       openRecord={id=>{ setCommandError(''); void paletteActions.openRecord(id).catch(failure=>setCommandError(errorMessage(failure))) }}/>}
     {timeline && <Timeline key={'timeline '+data.workspaceKey} shortcut={data.settings.general.globalShortcut} workspaceKey={data.workspaceKey} identity={identity} policyLocalOnly={data.settings.privacy.homeLocalOnly} modelChoices={data.homeModels??data.models} modelDefault={defaultModel} onExpandHome={()=>{showTimeline(false);focusComposer()}} close={()=>showTimeline(false)} start={timelineStart} openSource={openSource} openRecord={id=>{
@@ -858,5 +863,5 @@ export default function App() {
     {pluginWindow && <PluginWindow key={'plugin '+data.workspaceKey} {...pluginWindow} refresh={refresh} close={()=>setPluginWindow(undefined)}/>}
     {setup && <OnboardingModal key={'setup '+data.workspaceKey} {...props} defaultModel={defaultModel} suggest={setup==='connect'} close={()=>setSetup(false)}/>}
     </Dialogs>
-  </div></SidebarPresetsContext.Provider></OpenReport></WorkspaceApi>
+  </div></SidebarPresetsContext.Provider></OpenReport></ComputerHere></WorkspaceApi>
 }
