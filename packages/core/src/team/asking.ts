@@ -2,7 +2,9 @@ import { randomUUID } from "node:crypto";
 import { HAPPENED, RecordSearch, type RecordSearchFilters } from "../db/recordSearch.js";
 import { folders, pageHash, titleOf } from "../memory/memoryForest.js";
 import { answerPrompt, cite, passageOf, type RecordAnswer } from "../models/recordAnswers.js";
+import type { RetrievalItemMeta } from "../security/retrievalRbac.js";
 import type { RecordType } from "../types.js";
+import { gateCandidate, gateCandidates, pageCandidate, recordCandidate, type RetrievalRbac } from "./retrievalGate.js";
 import { memoryPlace, readable, readableRecords, type Caller, type EntryId, type EntryKind, type Team } from "./team.js";
 
 const PATIENCE_MS = 5_000, FRESH_MS = 60_000;
@@ -16,9 +18,21 @@ export interface TeamSource extends TeamHit { number: number; cited: boolean }
 export interface TeamPrompt { prompt: string; sources: TeamSource[] }
 export type TeamAnswer = Required<Pick<RecordAnswer, "answer" | "support">> & { sources: TeamSource[] };
 
+/** The tags of a record as the retrieval filter reads them. A value that cannot be read counts as one malformed tag, which keeps the record back. */
+function tagsOf(raw: unknown): string[] {
+  try {
+    const parsed: unknown = JSON.parse(String(raw));
+    return Array.isArray(parsed) && parsed.every((tag) => typeof tag === "string") ? parsed : [""];
+  } catch {
+    return [""];
+  }
+}
+
 /**
  * One question of somebody, and the only way to read for them: the tools `search` and `read` that a model may call, the list of other
  * tools, and the request to a model. Each of these looks at the rights again. What is kept back answers like what does not exist.
+ * With a `rbac` of the company, the roles and groups of the asker are a second gate in front of every candidate (#159), so what it
+ * keeps back never enters a ranking, a count, a request or a citation.
  */
 export class Asking {
   private readonly id = randomUUID();
@@ -26,14 +40,16 @@ export class Asking {
   private readonly used = new Set<string>();
   /** Everything that has left here for this question. Nobody can tell what of it a model has used, so all of it counts as used. */
   private readonly given = new Set<EntryId>();
+  /** Entry ids that the company policy kept back, only to count them once in the log. They are never given out. */
+  private readonly withheld = new Set<string>();
 
-  private constructor(private readonly team: Team, private readonly caller: Caller, private readonly person: string) {}
+  private constructor(private readonly team: Team, private readonly caller: Caller, private readonly person: string, private readonly rbac?: RetrievalRbac) {}
 
-  static async open(team: Team, { channel, id, agent }: Caller): Promise<Asking> {
+  static async open(team: Team, { channel, id, agent }: Caller, rbac?: RetrievalRbac): Promise<Asking> {
     const { sqlite } = team.db;
     const row = sqlite.prepare("SELECT p.id FROM team_identities i JOIN team_people p ON p.id = i.person_id WHERE i.channel = ? AND i.external_id = ? AND p.active = 1").get(channel, id);
     // No person has the empty id, so every look finds nothing.
-    const asking = new Asking(team, { channel, id, ...(agent && { agent }) }, (row?.id as string | undefined) ?? "");
+    const asking = new Asking(team, { channel, id, ...(agent && { agent }) }, (row?.id as string | undefined) ?? "", rbac);
     sqlite.prepare("INSERT INTO team_log (id, at, person_id, channel, agent) VALUES (?, ?, ?, ?, ?)").run(asking.id, new Date(asking.now()).toISOString(), row?.id ?? null, channel, agent ?? null);
     await asking.look({ again: true });
     return asking;
@@ -41,6 +57,37 @@ export class Asking {
 
   private now() { return (this.team.options.now ?? Date.now)(); }
   private rights(write = false) { return { write, now: this.now(), freshMs: this.team.options.freshMs ?? FRESH_MS }; }
+  /** Which memory the pages of this question are in, as the start of their entry ids (`page:<here><path>`). */
+  private get pagePlace() { return `${memoryPlace(this.team.db, this.team.hub.active)}:`; }
+
+  /**
+   * Whether the company policy of this question lets one candidate in: a record by its tags, a page by its path. Without a policy every
+   * candidate passes, as before. A candidate that is kept back is counted in the log, and its id is never given out.
+   */
+  private permits(meta: RetrievalItemMeta): boolean {
+    if (!this.rbac) return true;
+    if (gateCandidate(this.rbac, meta)) return true;
+    this.withheld.add(meta.id);
+    return false;
+  }
+
+  /** What the policy needs to know about one entry, or nothing when it is not a record and not a page of this memory. */
+  private metaOf(id: string): RetrievalItemMeta | undefined {
+    if (id.startsWith("record:")) {
+      const recordId = id.slice("record:".length);
+      const row = this.team.db.sqlite.prepare("SELECT tags FROM records WHERE id = ?").get(recordId);
+      return row ? recordCandidate(recordId, tagsOf(row.tags)) : undefined;
+    }
+    const prefix = `page:${this.pagePlace}`;
+    return id.startsWith(prefix) ? pageCandidate(id, id.slice(prefix.length)) : undefined;
+  }
+
+  /** The same for an entry that is looked at by its id. A record or page that this does not know is not let in. */
+  private permitsEntry(id: string): boolean {
+    if (!this.rbac) return true;
+    const meta = this.metaOf(id);
+    return meta ? this.permits(meta) : false;
+  }
 
   /** Which entries of a kind somebody may read right now. */
   private readable(kind: EntryKind, write = false): Set<string> {
@@ -95,21 +142,25 @@ export class Asking {
     db.transaction(() => {
       const add = db.sqlite.prepare("INSERT OR IGNORE INTO team_log_given SELECT id, ? FROM team_log WHERE id = ?");
       for (const id of ids) { this.given.add(id); add.run(id, this.id); }
-      db.sqlite.prepare("UPDATE team_log SET held = ?, tools = ? WHERE id = ?").run(this.held.size, JSON.stringify([...this.used]), this.id);
+      db.sqlite.prepare("UPDATE team_log SET held = ?, tools = ? WHERE id = ?").run(this.held.size + this.withheld.size, JSON.stringify([...this.used]), this.id);
     });
   }
 
   private async find(query: string, { limit, records = limit, pages = limit, ...filters }: RecordSearchFilters & { limit: number; records?: number; pages?: number }): Promise<TeamHit[]> {
     const { db, hub } = this.team;
-    const found = await new RecordSearch(db).searchAmong(query, () => readableRecords(this.person, this.caller, this.rights()), { ...filters, limit: records });
+    const found = await new RecordSearch(db).searchAmong(query, () => readableRecords(this.person, this.caller, this.rights()), {
+      ...filters, limit: records,
+      // Candidates that the company policy keeps back are gone before anything is ranked or counted, so they move nothing either.
+      ...(this.rbac && { keep: ({ recordId, tags }: { recordId: string; tags: readonly string[] }) => this.permits(recordCandidate(recordId, tags)) }),
+    });
     for (const id of found.held) this.held.add(`record:${id}`);
-    const place = `${memoryPlace(db, hub.active)}:`;
+    const place = this.pagePlace;
     let mine: Set<string> | undefined;
     const inMemory = Object.values(filters).some((value) => value !== undefined) ? [] : await hub.search(query, { limit: pages, only: (path) => {
       mine ??= this.readable("page");
-      if (mine.has(place + path)) return true;
-      this.held.add(`page:${place}${path}`);
-      return false;
+      const id = `page:${place}${path}`;
+      if (!mine.has(place + path)) { this.held.add(id); return false; }
+      return this.permits(pageCandidate(id, path));
     } });
     const hits: TeamHit[] = [
       ...inMemory.map(({ path, title, excerpt }) => ({ id: `page:${place}${path}` as const, title, type: "page" as const, excerpt })),
@@ -136,18 +187,20 @@ export class Asking {
   async read(id: string): Promise<TeamText | null> {
     await this.look();
     const [found] = await this.texts([id]);
-    if (!found && this.team.db.sqlite.prepare("SELECT 1 FROM team_entries WHERE id = ?1 UNION ALL SELECT 1 FROM records WHERE 'record:' || id = ?1").get(id)) this.held.add(id);
+    if (!found && !this.withheld.has(id) && this.team.db.sqlite.prepare("SELECT 1 FROM team_entries WHERE id = ?1 UNION ALL SELECT 1 FROM records WHERE 'record:' || id = ?1").get(id)) this.held.add(id);
     this.note(found && [found.id]);
     return found ?? null;
   }
 
   /** Reads only what is allowed, and gives out only what still is when all of it has been read. */
   private async texts(ids: readonly string[]): Promise<TeamText[]> {
-    const { db, hub } = this.team, memory = hub.active, place = `page:${memoryPlace(db, memory)}:`;
+    const { db } = this.team, memory = this.team.hub.active, prefix = `page:${this.pagePlace}`;
     const found = new Map<string, TeamText>();
-    for (const id of this.allowed(ids)) {
-      if (!id.startsWith(place)) continue;
-      const path = id.slice(place.length);
+    // The company policy is the stricter gate: an entry it keeps back is not read at all.
+    const reachable = [...this.allowed(ids)].filter((id) => this.permitsEntry(id));
+    for (const id of reachable) {
+      if (!id.startsWith(prefix)) continue;
+      const path = id.slice(prefix.length);
       // It can be gone by now. A page that cannot be read is missing, like one that is not there.
       const page = await memory.read(path).catch(() => null);
       if (page) found.set(id, { id: id as EntryId, title: titleOf(path, page.content), type: "page", text: page.content });
@@ -155,7 +208,7 @@ export class Asking {
     // From here on nothing waits, so the rights are those of the texts.
     const { clause, values } = readableRecords(this.person, this.caller, this.rights());
     const record = db.sqlite.prepare(`SELECT r.id, r.type, r.title, r.body, ${HAPPENED} AS at FROM records r WHERE r.id = ? AND ${clause}`);
-    for (const id of ids) {
+    for (const id of reachable) {
       const row = id.startsWith("record:") ? record.get(values, id.slice("record:".length)) : undefined;
       if (row) found.set(id, { id: id as EntryId, title: row.title as string, type: row.type as RecordType, at: row.at as string, text: row.body as string });
     }
@@ -163,11 +216,14 @@ export class Asking {
     return ids.flatMap((id) => (allowed.has(id) && found.get(id)) || []);
   }
 
-  /** How many records there are for this person. */
+  /** How many records there are for this person. With a policy, the tags of each readable record decide too, so they are read and not counted. */
   async count(type?: RecordType): Promise<number> {
     await this.look();
     const { clause, values } = readableRecords(this.person, this.caller, this.rights());
-    return this.team.db.sqlite.prepare(`SELECT COUNT(*) AS n FROM records r WHERE (? IS NULL OR r.type = ?) AND ${clause}`).get(values, type ?? null, type ?? null)!.n as number;
+    const where = `WHERE (? IS NULL OR r.type = ?) AND ${clause}`;
+    if (!this.rbac) return this.team.db.sqlite.prepare(`SELECT COUNT(*) AS n FROM records r ${where}`).get(values, type ?? null, type ?? null)!.n as number;
+    const rows = this.team.db.sqlite.prepare(`SELECT r.id, r.tags FROM records r ${where}`).all(values, type ?? null, type ?? null);
+    return gateCandidates(this.rbac, rows, (row) => recordCandidate(row.id as string, tagsOf(row.tags))).kept.length;
   }
 
   /** Those of the tools that this person may use. The others are not to be named to a model. */

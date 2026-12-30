@@ -6,6 +6,7 @@ import type { Readable } from "../db/recordSearch.js";
 import type { MemoryHub } from "../memory/memoryHub.js";
 import type { MemoryAdapter } from "../types.js";
 import { Asking } from "./asking.js";
+import type { RetrievalRbac } from "./retrievalGate.js";
 
 /**
  * Who may read what on a server that a company shares. Everything that is not listed is for nobody. These tables are only in a
@@ -141,8 +142,9 @@ export class Team {
     return hasTeam(db.sqlite) ? new Team(db, hub, options) : null;
   }
 
-  /** Opens a question of somebody. Who is not known gets one too, and it finds nothing. */
-  ask(caller: Caller): Promise<Asking> { return Asking.open(this, caller); }
+  /** Opens a question of somebody. Who is not known gets one too, and it finds nothing. With a company's `rbac`, the roles and groups
+   * of the asker are a second gate in front of every retrieval candidate (#159). */
+  ask(caller: Caller, { rbac }: { rbac?: RetrievalRbac } = {}): Promise<Asking> { return Asking.open(this, caller, rbac); }
 
   private run(sql: string, ...values: SQLInputValue[]) { return Number(this.db.sqlite.prepare(sql).run(...values).changes); }
   private add(table: "team_people" | "team_groups", name: string): string {
