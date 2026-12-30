@@ -1016,6 +1016,8 @@ export const en = {
   "Rename": "Rename",
   "Rename {item}": "Rename {item}",
   "Copy answer": "Copy answer",
+  "Ask again": "Ask again",
+  "Put this question back into the box. Nothing is sent before you send it.": "Put this question back into the box. Nothing is sent before you send it.",
   "Nothing was saved. A note needs an explicit direct request with the exact words to keep.": "Nothing was saved. A note needs an explicit direct request with the exact words to keep.",
   "Nothing was saved. This turn cannot create an ordinary searchable note.": "Nothing was saved. This turn cannot create an ordinary searchable note.",
   "Saved as a note.": "Saved as a note.",
