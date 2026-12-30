@@ -660,6 +660,7 @@ export const ERROR_TEXTS = [
   // daemon
   "The memories are being connected at the moment. Try again.",
   "Another memory is in use now, or it was connected again. Nothing is shown from it yet.",
+  "Stale preview: pages in one of the two memories have changed since. Nothing was copied. Look at it again.",
   // memory pages
   "This page was changed elsewhere while it was open here. Nothing was saved.",
   "This page is not saved as UTF-8 text, and a change by Solum would destroy what is in it. Nothing was changed. Save it as UTF-8 in another editor first: {path}",
@@ -853,6 +854,14 @@ export const ERROR_TEXTS = [
   "There is no folder or zip file at {path}.",
   "Two of these files have the same name.",
   "These notes, or what is here already, have changed since the preview. Nothing was imported. Look at the new preview first.",
+  "This is not a token of Notion. Copy it from the settings of the connection.",
+  "Notion did not accept this token. Copy it again from the settings of the connection.",
+  "Notion does not let this token read. Allow it to read content in the settings of the connection.",
+  "This token cannot see any page. In Notion, open a page and add the connection in its menu under Connections. Then read again.",
+  "Notion could not be reached. Nothing was imported. Try again later.",
+  "Notion wants Solum to wait for longer. Nothing was imported. Try again later.",
+  "Stale request: Notion is being read already.",
+  "Stale request: what was read from Notion is not here any more. Read it again.",
   "There is a page at {path} by now.",
   "There is something at {path} already. Choose a new or an empty folder.",
   "There is no folder at {path}.",

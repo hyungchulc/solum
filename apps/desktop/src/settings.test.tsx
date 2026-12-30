@@ -208,6 +208,17 @@ describe('Settings window integration',()=>{
     expect(screen.queryByRole('dialog',{name:'Settings'})).toBeNull()
     expect(screen.getByRole('dialog',{name:'Setup Wizard'})).toBeTruthy()
   })
+  it('sends the sound of voice input nowhere and no message by itself until each is switched on, and says where it is recognized',async()=>{
+    modal()
+    const send=screen.getByRole('switch',{name:'Send as soon as I let go'}),away=screen.getByRole('switch',{name:'Allow speech recognition that may send the sound away'})
+    expect([send,away].map(item=>item.getAttribute('aria-checked'))).toEqual(['false','false'])
+    // No engine is here.
+    screen.getByText('This app cannot recognize speech here.')
+    select('Spoken language','ja-JP');await saved();fireEvent.click(send);await waitFor(()=>expect(stored.general.voiceSendOnRelease).toBe(true))
+    expect(stored.general).toMatchObject({voiceLanguage:'ja-JP',voiceSendOnRelease:true,voiceElsewhere:false})
+    await waitFor(()=>expect((away as HTMLButtonElement).closest('fieldset')?.disabled??false).toBe(false))
+    fireEvent.click(away);await waitFor(()=>expect(stored.general.voiceElsewhere).toBe(true))
+  })
   it('keeps the panels off the content of a narrow window, until they are asked for',async()=>{
     const queries=new Map<string,EventTarget & {matches:boolean}>()
     const set=(width:number)=>act(()=>{for(const [query,list] of queries){const matches=width<=Number(/max-width: (\d+)px/.exec(query)?.[1]??-1);if(matches!==list.matches){list.matches=matches;list.dispatchEvent(new Event('change'))}}})
@@ -490,6 +501,7 @@ describe('Settings window integration',()=>{
   })
   it('keeps engine registration and switching in Memory settings without running a plugin or external Forest',async()=>{
     const add=vi.spyOn(api,'addMemoryPlugin'),forest=vi.spyOn(api,'forest')
+    vi.spyOn(api,'lookAtMemoryPlugin').mockResolvedValue({id:'mine',name:'Mine',digest:'d',about:{search:'unknown',pages:'edit',links:true,copy:true,keeps:'unknown',outside:'unknown'}})
     modal('memory')
     expect(screen.getByRole('combobox',{name:'Active memory system'})).toBeTruthy()
     const disclosure=screen.getByText('Memory folders, plugins and migration').closest('details')!
@@ -500,7 +512,7 @@ describe('Settings window integration',()=>{
     const folder=within(disclosure).getByRole('textbox',{name:'Plugin folder'})
     fireEvent.change(folder,{target:{value:'/synthetic/plugin'}})
     fireEvent.click(within(disclosure).getByRole('button',{name:/^Add$/}))
-    expect(within(disclosure).getByRole('group',{name:'Run this plugin?'})).toBeTruthy();expect(add).not.toHaveBeenCalled()
+    expect(await within(disclosure).findByRole('group',{name:'Run this plugin?'})).toBeTruthy();expect(add).not.toHaveBeenCalled()
     fireEvent.click(within(disclosure).getByRole('button',{name:'Cancel'}));expect(add).not.toHaveBeenCalled()
   })
   it('saves memory, connections, scheduler, usage, and advanced controls',async()=>{
