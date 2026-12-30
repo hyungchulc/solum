@@ -984,6 +984,8 @@ export const ja = {
   "Rename": "名前を変更",
   "Rename {item}": "{item}の名前を変更",
   "Copy answer": "回答をコピー",
+  "Ask again": "もう一度質問",
+  "Put this question back into the box. Nothing is sent before you send it.": "この質問を入力欄に戻します。送信するまで何も送られません。",
   "Nothing was saved. A note needs an explicit direct request with the exact words to keep.": "保存しませんでした。メモに残す正確な内容を直接指定してください。",
   "Nothing was saved. This turn cannot create an ordinary searchable note.": "保存しませんでした。このターンから通常の検索可能なメモを作成することはできません。",
   "Saved as a note.": "ノートに保存しました。",
