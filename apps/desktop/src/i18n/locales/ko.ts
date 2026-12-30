@@ -3184,7 +3184,7 @@ export const ko = {
   "{model}: {limit} almost used up": "{model}: {limit}를 거의 다 썼습니다",
   "{percent}% used": "{percent}% 사용",
   "Warnings before a limit": "한도 도달 전 알림",
-  "Once for each window, when a program reports with an answer that this much of its limit is used. Codex does not report that.": "프로그램이 답변과 함께 한도를 이만큼 썼다고 알려 주면, 한도 기간마다 한 번 알립니다. Codex는 사용량을 알려 주지 않습니다.",
+  "Once for each window, when a program says that this much of its limit is used: with an answer, or when Solum asks it for its usage.": "프로그램이 답변과 함께, 또는 Solum이 사용량을 물었을 때 한도를 이만큼 썼다고 알려 주면, 한도 기간마다 한 번 알립니다.",
   "Warn me before a limit": "한도에 가까워지면 알림",
   "Warn at (%)": "알림 기준 (%)",
   "Started over since": "그 뒤 초기화됨",

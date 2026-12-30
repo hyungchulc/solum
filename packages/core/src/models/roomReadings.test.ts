@@ -5,6 +5,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { OneDb } from "../db/oneDb.js";
 import { taskRoutingEnvironmentOf } from "../db/taskRoutingEnvironment.js";
 import { beginIncognito, endIncognito } from "../incognito/session.js";
+import { MemoryHub } from "../memory/memoryHub.js";
+import { Notices } from "../notices.js";
+import { SchedulerEngine } from "../scheduler/scheduler.js";
 import { updateSettings } from "../settings/settings.js";
 import type { SettingsPatch } from "../types.js";
 import { LimitChecks } from "./limitChecks.js";
@@ -50,7 +53,7 @@ const chat = async (at = new Date()) => {
 };
 
 describe("what the programs say when they are asked", () => {
-  it.each([["codex", (week: Week) => codex(week), "From Codex"], ["agy", (week: Week) => agy(week), "From Gemini"]] as const)("ranks %s by its number, and keeps its reserve", async (program, install) => {
+  it.each([["codex", (week: Week) => codex(week)], ["agy", (week: Week) => agy(week)]] as const)("ranks %s by its number, and keeps its reserve", async (program, install) => {
     models({ providerPriority: [program, "claude"] });
     // Without a number it would come first, as a week that is used evenly: 14.3% a day before 10% a day.
     install({ left: 3, hours: 4 * DAY }); claude({ left: 60, hours: 5 * DAY });
@@ -83,7 +86,7 @@ describe("what the programs say when they are asked", () => {
     codex("broken"); claude(undefined); await read();
     expect([quotaOrder(db), new LimitLog(db).list()]).toEqual(before);
     codex({ left: 1, hours: 4 * DAY });
-    beginIncognito(db); await read(); endIncognito(db);
+    beginIncognito(db, true); await read(); endIncognito(db);
     expect(new LimitLog(db).list()).toEqual(before[1]);
   });
 
@@ -110,7 +113,7 @@ describe("what the programs say when they are asked", () => {
   it("says how old a number is, and goes by it for a fifth of its window, or until the reset when it says that only the reserve is left", async () => {
     models({ providerPriority: ["codex"] });
     codex({ left: 60, hours: 6 * DAY }); await read();
-    expect((await chat(inHours(1))).keys[0]).toMatchObject({ key: "{left}% of its {window} limit was left on {readAt}, and that resets on {resetsAt}.", params: { left: 60, readAt: new LimitLog(db).list()[0]!.at } });
+    expect((await chat(inHours(1))).keys?.[0]).toMatchObject({ key: "{left}% of its {window} limit was left on {readAt}, and that resets on {resetsAt}.", params: { left: 60, readAt: new LimitLog(db).list()[0]!.at } });
     expect((await chat(inHours(35))).why).toContain("has not reported lately");
     codex({ left: 8, hours: 6 * DAY }); await read();
     expect((await chat(inHours(35))).why).toContain("uses the 10% that you keep");
@@ -148,4 +151,13 @@ describe("what the programs say when they are asked", () => {
     expect(existsSync(join(dir, "codex.out")) && readFileSync(join(dir, "codex.out"), "utf8")).toBe("");
     expect(quotaOrder(db)[0]).toMatchObject({ model: "codex", why: { key: expect.stringContaining("has not reported lately") } });
   });
+});
+
+it("warns once before the limit of Codex too, by the number that it gives when it is asked", async () => {
+  codex({ left: 15, hours: 4 * DAY });
+  const hub = new MemoryHub(dir); await Promise.all([hub.init(), new SchedulerEngine(db).init()]);
+  const limits = async () => (await new Notices(db, hub).list()).notices.filter(({ kind }) => kind === "limit");
+  expect(await limits()).toEqual([]);
+  await read(); await read();
+  expect(await limits()).toMatchObject([{ model: "codex", window: "seven_day", usedPct: 85 }]);
 });

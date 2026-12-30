@@ -3182,7 +3182,7 @@ export const en = {
   "{model}: {limit} almost used up": "{model}: {limit} almost used up",
   "{percent}% used": "{percent}% used",
   "Warnings before a limit": "Warnings before a limit",
-  "Once for each window, when a program reports with an answer that this much of its limit is used. Codex does not report that.": "Once for each window, when a program reports with an answer that this much of its limit is used. Codex does not report that.",
+  "Once for each window, when a program says that this much of its limit is used: with an answer, or when Solum asks it for its usage.": "Once for each window, when a program says that this much of its limit is used: with an answer, or when Solum asks it for its usage.",
   "Warn me before a limit": "Warn me before a limit",
   "Warn at (%)": "Warn at (%)",
   "Started over since": "Started over since",

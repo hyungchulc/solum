@@ -3184,7 +3184,7 @@ export const ja = {
   "{model}: {limit} almost used up": "{model}: {limit}に近づいています",
   "{percent}% used": "{percent}%使用",
   "Warnings before a limit": "上限に達する前のお知らせ",
-  "Once for each window, when a program reports with an answer that this much of its limit is used. Codex does not report that.": "プログラムが回答とともに、上限のこの割合まで使ったと報告したとき、期間ごとに1回お知らせします。Codexは使用量を報告しません。",
+  "Once for each window, when a program says that this much of its limit is used: with an answer, or when Solum asks it for its usage.": "プログラムが回答とともに、または Solum が使用量を尋ねたときに、上限のこの割合まで使ったと報告すると、期間ごとに1回お知らせします。",
   "Warn me before a limit": "上限に近づいたら知らせる",
   "Warn at (%)": "お知らせする割合 (%)",
   "Started over since": "その後リセット済み",
