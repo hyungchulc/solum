@@ -1,7 +1,8 @@
 import { inEnglish, withText, type SolumText } from "@solum/core";
 
 export class HttpError extends Error {
-  constructor(readonly status: number, message: string) {
+  /** Safe extra response fields, such as a count-only model reference summary. Never put secrets or chat text here. */
+  constructor(readonly status: number, message: string, readonly extra?: Record<string, unknown>) {
     super(message);
   }
 }
