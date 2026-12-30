@@ -35,6 +35,7 @@ import { ModelSuggestions } from './ModelSuggestions'
 import { StoragePanel } from './StoragePanel'
 import { MemoryManagement } from './MemoryManagement'
 import { DoctorPanel } from './DoctorPanel'
+import { RecoveryPanel } from './RecoveryPanel'
 import { isNativeNoticeAvailable, nativeNotices } from '../nativeNotices'
 import { AutoAndQuota, OrderList, Presets, Roles, RoutingMode } from './ModelChoice'
 import { DevicePermissions } from './DevicePermissions'
@@ -521,6 +522,7 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
         </Group>}
         <Group title={t('Export everything')}><ExportPanel workspace={data.workspaceDir}/></Group>
         <Group title={t('Setup health')}><DoctorPanel/></Group>
+        <Group title={t('Safe mode and crash log')}><RecoveryPanel changed={onData}/></Group>
         <Group title={t('Storage of captures')}><StoragePanel removed={onData}/></Group>
         <Group title={t('Import from Reprise')}>
           {field('connections','repriseCaptureEnabled','Reprise capture enabled',undefined,'Native capture is staged; nothing is recorded in this build.')}

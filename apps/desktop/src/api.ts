@@ -46,6 +46,9 @@ import type { BackupSummary, NewBackup } from '../../../packages/core/src/backup
 import type { RestoreStatus } from '../../../packages/core/src/backup/restore'
 import type { DatabaseRecovery, DatabaseIntegrityReport } from '../../../packages/core/src/db/recovery'
 import type { Notice, NoticeList } from '../../../packages/core/src/notices'
+import type { ErrorPlace, RecoveryStatus } from '../../../packages/core/src/recovery/recovery'
+import type { ErrorEntry } from '../../../packages/core/src/recovery/errorLog'
+import type { StopNotice, StoppedWork } from '../../../packages/core/src/recovery/stopped'
 import type { PipelineView, RunDetail, StepRun, StepState } from '../../../packages/core/src/scheduler/pipeline'
 import type { PipelineStep, PromptSettings, StepInfo } from '../../../packages/core/src/scheduler/steps'
 import type { HarnessVersion } from '../../../packages/core/src/models/harness'
@@ -175,7 +178,9 @@ export type ExtensionRequest = Exclude<CoreExtensionRequest,{action:'install'}> 
 export interface ForestStatus {version:string|null; agent?:ForestAgentInfo; waiting?:number; keeper?:PassOffer['keeper']; unfinished?:string; kept?:string; problem?:{error:string; text?:SolumText}}
 export type { McpSignIn }
 export type { ChannelChat, ChannelLogin, CleanupPlan, CleanupResult, HarnessVersion, StorageAudit }
-export type { AgentAsk, BackupSummary, Notice, NoticeList, SavedView, DoctorReport, RestoreStatus, UnclearAsk }
+export type { AgentAsk, BackupSummary, ErrorPlace, Notice, NoticeList, SavedView, DoctorReport, RestoreStatus, StoppedWork, UnclearAsk }
+/** Safe mode, the last stop that was not a clean one, and the logs of that and of errors. */
+export type RecoveryState = RecoveryStatus & { restartRequired:boolean; errors:ErrorEntry[]; stop?:StopNotice }
 export type { SavedNoteState, RecordAnswer, RecordChange, RecordField, TrashItem, TrashList, RecordSearchFilters, RecordSearchHit, SavedSearch }
 export type { BudgetStatus, EvaluatedDashboard, McpServerCheck, ModelCall, ModelLimit, ModelUsageTotal, SignInCheck, UpdateRecordInput }
 export type { ModelChangedField, ModelDefaultComparison, ModelFacts, ModelSuggestionStateView, ModelUpdateState, ModelUpdateSuggestion, ModelUpdateSummary } from '../../../packages/core/src/models/modelUpdates'
@@ -591,6 +596,10 @@ export const api = {
   saveDesktopFile:(name:string,contentBase64:()=>Promise<string>,language:string)=>desktopAction<string|null>('desktop_save_file',async()=>({name,contentBase64:await contentBase64(),language})),
   notices: () => request<NoticeList>('notices'),
   seeNotices: (ids:string[]) => post<NoticeList>('notices/seen',{ids}),
+  recovery: () => request<{recovery:RecoveryState}>('recovery'),
+  setSafeMode: (on:boolean) => request<{recovery:RecoveryState}>('recovery/safe-mode','PUT',{on}),
+  seeStop: (id:string,as:'told'|'closed') => request<{recovery:RecoveryState}>('recovery/stop','PUT',{id,as}),
+  clearCrashLog: () => request<{recovery:RecoveryState}>('recovery/crashes','DELETE'),
   usage: (signal?: AbortSignal) => request<UsageReport>('usage', 'GET', undefined, signal),
   subscriptionQuotas: (signal?:AbortSignal, automatic=false) => request<QuotaStatus[]>('usage/subscription-quotas','POST',automatic?{automatic:true}:{},signal,ASKED),
   sent: (filter:SentFilter,before?:number) => request<{entries:SentEntry[];next?:number;names:string[]}>('sent?'+sentQuery(filter,before!==undefined&&{before:String(before)})),

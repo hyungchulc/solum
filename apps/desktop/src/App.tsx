@@ -19,6 +19,8 @@ import { SchedulerView } from './components/SchedulerView'
 import { ConnectionsView } from './components/ConnectionsView'
 import { SecurityView } from './components/SecurityView'
 import { NoticeCenter } from './components/NoticeCenter'
+import { AfterStop } from './components/AfterStop'
+import { recoveryPlace } from './components/RecoveryPanel'
 import { OnboardingModal } from './components/OnboardingModal'
 import { nativeSetupAvailable,setNativeSetupWindow } from './setupWindow'
 import { AssistantAvatar } from './components/AssistantIdentity'
@@ -167,6 +169,8 @@ export default function App() {
   const [captions,setCaptions] = useState(false)
   const [answer,setAnswer] = useState(0)
   const [meeting,setMeeting] = useState<string>()
+  /** How often the user wanted to see again what the last crash has cut off. */
+  const [stopAsked,setStopAsked] = useState(0)
   /** The name of the meeting that was just recorded. It is only offered, because the user may be writing something by now. */
   const [kept,setKept] = useState('')
   /** The keyboard handler takes the newest one from here. */
@@ -568,6 +572,7 @@ export default function App() {
   const modelId = picked || defaultModel
   const View = page==='Home' || page==='One DB' || page==='Memory' || page==='Meetings' || page==='Rules' || page==='Usage' ? null : views[page]
   const openView = (view?:string) => setOneDb(({start})=>({view,start:start+1}))
+  const openLog = () => { recoveryPlace.wanted = true;setSettingsTab('advanced') }
   const pinnedView = data.savedViews.find(view=>view.pinned&&view.id===oneDb.view)?.id
   const recordMeeting = (name = '') => {
     // Before the microphone is asked for. solumd refuses it all the same.
@@ -696,6 +701,8 @@ export default function App() {
           <button className="icon" aria-label={t('Timeline')} aria-haspopup="dialog" title={t('Timeline')+shown('timeline')} onClick={()=>showTimeline(true)}><History/></button>
           <button className="icon" aria-label={t('Live captions')} aria-pressed={captions} title={t('Live captions')+shown('captions')} onClick={()=>setCaptions(open=>!open)}><CaptionsIcon/></button>
           <NoticeCenter key={data.workspaceKey} fresh={data} popups={data.settings.general.noticePopups} memory={data.activeMemorySystem} go={(next,recordId)=>{
+            if(next==='Stop'){setStopAsked(count=>count+1);return}
+            if(next==='Log'){openLog();return}
             if(next==='One DB'&&recordId){setCommandError('');void paletteActions.openRecord(recordId).catch(failure=>setCommandError(errorMessage(failure)));return}
             if(next==='Meetings'&&recordId)setMeeting(recordId);showView(next,true);void refresh()}}/>
           <button className="icon" aria-label={t('Help: {topic}',{topic:t(page)})} aria-haspopup="dialog" title={t('Help: {topic}',{topic:t(page)})} onClick={()=>openHelp(`view:${page}`)}><CircleHelp/></button>
@@ -708,6 +715,10 @@ export default function App() {
         <main id="main-content" tabIndex={-1} className="content-canvas" aria-label={displayPage}>
           <OfflineNotice/>
           <RecoveryNotice data={data} onReview={()=>setSettingsTab('privacy')}/>
+          <AfterStop key={data.workspaceKey} asked={stopAsked} fresh={data} openLog={openLog} changed={refresh} go={(to,recordId)=>{
+            if(to==='Import'){setSettingsTab('advanced');return}
+            if(to==='One DB'&&recordId){setCommandError('');void paletteActions.openRecord(recordId).catch(failure=>setCommandError(errorMessage(failure)));return}
+            if(to==='Meetings'&&recordId)setMeeting(recordId);showView(to,true)}}/>
           {timelineDraftNotice&&<div className="refresh-notice" role="alert"><span>{t(timelineDraftNotice==='unsynced'?'Timeline draft is not synced. Reopen Timeline within 30 seconds to recover it.':'Timeline draft could not be synced before the window expired. Check the shared draft.')}</span>{timelineDraftNotice==='unsynced'&&<button className="btn" onClick={()=>showTimeline(true)}>{t('Reopen Timeline')}</button>}<button className="btn" onClick={()=>setTimelineDraftNotice(undefined)}>{t('Close')}</button></div>}
           {data.workspaceFilesystem?.warning && <div className="refresh-notice workspace-filesystem-warning" role="alert" data-workspace-filesystem={data.workspaceFilesystem.kind}><span>{data.workspaceFilesystem.warning}</span></div>}
           <RecordingProblem/>
