@@ -281,3 +281,27 @@ it('makes small copies by both sides without making any larger, and says so when
     dimensions.push([4,4]); expect(await createThumbnails(api)('wide',more)).toBe('small4')
   } finally {vi.unstubAllGlobals()}
 })
+
+it('opens as the setting says, or as it was last in this workspace, and a saved view as it was saved',()=>{
+  const shown=()=>['Table','Board','Gallery','Calendar','Dashboard'].filter(name=>screen.getByRole('radio',{name}).getAttribute('aria-checked')==='true')
+  const open=(defaultRecordView:Bootstrap['settings']['general']['defaultRecordView'],workspaceKey='one',opened?:string)=>{
+    cleanup();data={...data,workspaceKey,savedViews:[{id:'v',name:'Mine',pinned:false,view:view({mode:'Gallery'})}],settings:{...DEFAULT_SOLUM_SETTINGS,general:{...DEFAULT_SOLUM_SETTINGS.general,defaultRecordView}}};show(opened)
+  }
+  localStorage.clear()
+  open(DEFAULT_SOLUM_SETTINGS.general.defaultRecordView); expect(shown()).toEqual(['Table'])
+  open('Board'); expect(shown()).toEqual(['Board'])
+  open('Board','one','v'); expect(shown()).toEqual(['Gallery'])
+  open('last'); expect(shown()).toEqual(['Table'])
+  fireEvent.click(screen.getByRole('radio',{name:'Calendar'})); fireEvent.click(screen.getByRole('radio',{name:'Dashboard'}))
+  open('last'); expect(shown()).toEqual(['Calendar'])
+  open('last','two'); expect(shown()).toEqual(['Table'])
+  localStorage.setItem('solum.oneDbView:two','Nonsense'); open('last','two'); expect(shown()).toEqual(['Table'])
+})
+
+it('says on a task who it was given to, only when somebody has chosen, and nothing for a target that cannot be read',()=>{
+  const target=(value:unknown)=>({properties:{taskExecutionTarget:value}})
+  data={...data,records:[record('a',target('{"target":"delegate","assignee":"Mina"}')),record('b',target('{"target":"local"}')),record('c',target('{"target":"auto"}')),record('d',target('{broken')),record('e',{type:'note',...target('local')}),record('f')]}
+  const said=()=>screen.queryAllByTitle('Execution target').map(item=>item.textContent)
+  show(); expect(said()).toEqual(['Mina','Only on this computer'])
+  fireEvent.click(screen.getByRole('radio',{name:'Board'})); expect(said()).toEqual(['Mina','Only on this computer'])
+})

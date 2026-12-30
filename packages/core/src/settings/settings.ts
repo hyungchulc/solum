@@ -1,5 +1,6 @@
 import { CAPTION_LANGUAGES } from "../captions/captions.js";
 import type { OneDb } from "../db/oneDb.js";
+import { VIEW_MODES } from "../db/recordViews.js";
 import { LANGUAGES } from "../languages.js";
 import { zoneOffset } from "../scheduler/cron.js";
 import { DEFAULT_EXCLUSION_RULES } from "../security/ingestFilter.js";
@@ -30,7 +31,7 @@ const perRole = <T>(make: () => T) => Object.fromEntries(MODEL_ROLES.map((role) 
 export const DEFAULT_SOLUM_SETTINGS: SolumSettings = {
   general: {
     assistantName: "", assistantIcon: "solum",
-    launchAtLogin: false, defaultLandingView: "Home", globalShortcut: "CommandOrControl+Shift+Space",
+    launchAtLogin: false, defaultLandingView: "Home", defaultRecordView: "Table", globalShortcut: "CommandOrControl+Shift+Space",
     quickCaptureShortcut: "CommandOrControl+Shift+C", meetingShortcut: "CommandOrControl+Shift+M", captionsShortcut: "CommandOrControl+Shift+L",
     answerShortcut: "CommandOrControl+Shift+A", answerPauseMs: 2500, language: "system", noticePopups: true,
     onboardingCompleted: false,
@@ -104,6 +105,7 @@ export const isAgentWritable = (path: string) => path.startsWith("appearance.");
 const CHOICES: Record<string, readonly string[]> = {
   "general.assistantIcon": ASSISTANT_ICONS,
   "general.defaultLandingView": ["Home", "One DB", "Memory", "Scheduler", "Connections", "Security"],
+  "general.defaultRecordView": [...VIEW_MODES, "last"],
   "general.language": ["system", ...LANGUAGES],
   "appearance.theme": ["light", "dark", "system"],
   "appearance.accent": ["blue", "purple", "pink", "orange", "green", "graphite"],
