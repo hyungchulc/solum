@@ -181,6 +181,8 @@ export const RESTORED: {
     "agentInbox.door": "narrower", "agentInbox.keptPorts": "now",
     // The CLIs that new servers are meant for.
     "extensions.choices": "narrower",
+    // Which folders of Apple Notes may be read is a yes for one Mac. No restore brings one back, and the one of now ends with it.
+    "appleNotes.choice": "narrower",
     // The door for the user's own devices is closed after every restore, see `endRestoredDevices`.
     "devices.door": "now",
     // The folder of device sync and the list of downloaded models are of this computer. A restore ends no sync and downloads nothing.
