@@ -285,7 +285,7 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
         </Group>
         <Group title={t('Preferences')}>
           {field('general', 'language', 'Language', [{ value: 'system', label: t('System language') }, ...SUPPORTED_LOCALES.map(code => ({ value: code, label: LOCALES[code].name }))], 'Uses the first supported system language; otherwise English.')}
-          {field('general', 'defaultLandingView', 'Default landing view', options(['Home', 'One DB', 'Memory', 'Scheduler', 'Connections', 'Security'].map(value => [value, value as MessageKey])), 'Saved for the next workspace launch.')}
+          {field('general', 'defaultLandingView', 'Default landing view', options(['Dashboard', 'Home', 'One DB', 'Memory', 'Scheduler', 'Connections', 'Security'].map(value => [value, value as MessageKey])), 'Saved for the next workspace launch.')}
           {field('general', 'noticePopups', 'Show new notices as they come', undefined, 'The bell at the top counts them either way.')}
           <NativeNoticeSetting/>
         </Group>

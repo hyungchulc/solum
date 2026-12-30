@@ -217,3 +217,7 @@ export function NoticeCenter({fresh,popups,memory,go}:{fresh:unknown; popups:boo
     </div>}</div>, document.body)}
   </div>
 }
+
+/** For the first screen, which shows the latest of them. */
+export { useWords }
+export const noticePage = (notice:Notice):NoticePage => pages[notice.kind]

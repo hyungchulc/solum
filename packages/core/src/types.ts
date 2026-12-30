@@ -508,7 +508,7 @@ export interface SolumSettings {
     assistantName: string;
     assistantIcon: AssistantIcon;
     launchAtLogin: boolean;
-    defaultLandingView: "Home" | "One DB" | "Memory" | "Scheduler" | "Connections" | "Security";
+    defaultLandingView: "Dashboard" | "Home" | "One DB" | "Memory" | "Scheduler" | "Connections" | "Security";
     globalShortcut: string;
     quickCaptureShortcut: string;
     meetingShortcut: string;

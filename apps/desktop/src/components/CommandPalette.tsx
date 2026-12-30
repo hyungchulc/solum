@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react'
 import {
-  BarChart3, Bug, CalendarClock, Captions, CircleHelp, CornerDownLeft, Database, House, History, Keyboard, Languages, Moon, PanelLeft, PanelRight, Play, Plug, Plus, Puzzle,
+  BarChart3, Bug, CalendarClock, Captions, CircleHelp, CornerDownLeft, Database, House, LayoutDashboard, History, Keyboard, Languages, Moon, PanelLeft, PanelRight, Play, Plug, Plus, Puzzle,
   RefreshCw, ScrollText, Search, Settings2, ShieldCheck, SquarePen, Mic, Sun, Users, Trees, ArrowRightLeft, BookOpen, VenetianMask
 } from 'lucide-react'
 import { useRecorder } from './RecordingBar'
@@ -73,7 +73,7 @@ interface Item {
 const views = [
   { label: 'Home', icon: House }, { label: 'One DB', icon: Database }, { label: 'Memory', icon: Trees }, { label: 'Meetings', icon: Users },
   { label: 'Scheduler', icon: CalendarClock }, { label: 'Rules', icon: ScrollText }, { label: 'Connections', icon: Plug },
-  { label: 'Usage', icon: BarChart3 }, { label: 'Security', icon: ShieldCheck },
+  { label: 'Usage', icon: BarChart3 }, { label: 'Security', icon: ShieldCheck }, { label: 'Dashboard', icon: LayoutDashboard },
 ] as const
 
 const groupLabels = {

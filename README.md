@@ -26,6 +26,7 @@ These screenshots are from the current build on `main` (7e4890d, 2026-12-29), ta
 
 ### Chat and models
 
+- **First screen.** Solum opens on a dashboard that goes on by itself: what runs now, what today has (events, what is due, jobs that will run) beside a clock, open tasks, notices, the latest notes, connected AI and usage. The button at the bottom left opens the chat of Home beside it, which is the same conversation with the same draft. Enter sends, and Solum goes on in the whole chat. **Settings → General → Default landing view** opens Home or another view first instead.
 - **Chat on Home.** Saved chats you can rename, pin, search and continue. Answers are shown as Markdown. Attach files or drop folders into a chat. Unsent text is kept as a plain-text draft in this window's local storage for each workspace, so it survives closing the app, and is cleared when the message is sent. If the app closes while a message is on its way, the text may come back as a draft and is not sent again automatically. Draft text is not part of the workspace database or its backups.
 - **Bring your chats along.** Import chats from the data export of ChatGPT or Claude, with a preview first. They are marked as imported, and nothing comes in twice. See [docs/notes-import-export.md](docs/notes-import-export.md#chats-from-chatgpt-and-claude).
 - **Web lookup.** The chat option **Look it up on the web** lets Claude or Codex search for an answer. The answer cites its sources, and the links stay with the chat.
@@ -194,7 +195,7 @@ The full plan is in [docs/ROADMAP.md](docs/ROADMAP.md).
 
 ```mermaid
 flowchart LR
-  UI["apps/desktop<br/>React 19 + Vite + Tauri v2 shell<br/>Home · Search · One DB · Memory · Meetings · Scheduler · Rules · Connections · Usage · Security"]
+  UI["apps/desktop<br/>React 19 + Vite + Tauri v2 shell<br/>Dashboard · Home · Search · One DB · Memory · Meetings · Scheduler · Rules · Connections · Usage · Security"]
 
   subgraph daemon["packages/daemon — solumd (127.0.0.1:47821)"]
     REST["REST /api/*"]
