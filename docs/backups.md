@@ -91,6 +91,10 @@ Do this only with a backup of your own, because the paths come from it. `key.txt
 2. Close agents that use `solum-mcp`, and restart Solum. While another program has the workspace open, or when Solum cannot read one of the two databases, nothing is changed, and the next start tries again.
 3. The workspace from before is moved into `before-restore-…` in the workspace. Solum never deletes it. To go back, stop Solum and move its content back.
 
+The start checks the copy again before anything moves, and the window of the packaged app shows how far it is. A file that was checked before, when the restore was prepared or by a start that was cut off, is not read again as long as its size, its time, the time of its last change of any kind (`ctime`) and its number on the disk are what they were. What was checked is in `restore/ready-….checked`, a line for each file with its hash, and each line is sealed with the name of this one copy and the digest of its manifest. A file that was written less than three seconds before its check, or about which anything else is in doubt, is read again. A disk that changes a file without any of this telling it would be found only by a check of the backup itself.
+
+**Cancel the restore** is in the Backups panel, and in the packaged app also in the window of a start: while the copy is checked, and when solumd does not come up. solumd then removes the copy first thing at its next start and opens the workspace as it was. When that cannot be done, it does not start, so that nothing is restored that you have called off. Once the exchange has begun, it can no longer be cancelled.
+
 After a crash in the middle, the next start goes on where it stopped. Until then, nothing else opens the workspace.
 
 Some things are changed on purpose:

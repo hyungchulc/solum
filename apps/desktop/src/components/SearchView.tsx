@@ -177,7 +177,7 @@ export function SearchView({data,refresh,visible,openMemory,intent,onHandoff,onO
         <button className="flex-1 text-left font-medium hover:text-accent break-words" disabled={!record} data-selected={selected?.kind==='record'&&selected.id===hit.recordId||undefined} onFocus={()=>setSelected({kind:'record',id:hit.recordId})} onClick={()=>{setSelected({kind:'record',id:hit.recordId});setEditing(record)}}>{hit.title}</button>
         {record && <BookmarkButton record={record} busy={!!changing} run={run}/>}
       </div>
-      <p className="muted">{[t(recordTypes[hit.type]),hit.app,day(hit.at)].filter(Boolean).join(' · ')}</p>
+      <p className="muted">{[t(recordTypes[hit.type]),hit.app,day(hit.at),hit.repeats&&t('Repeats')].filter(Boolean).join(' · ')}</p>
       {hit.excerpt && <p className="mt-2 break-words">{hit.excerpt}</p>}
     </li>
   })}</ol>

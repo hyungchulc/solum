@@ -26,6 +26,8 @@ export interface OverlayView {
   unseen: boolean
   /** What the microphone needs: nothing more, a yes to sending the sound away, one start in Solum, or it is not known yet. Left out while nothing can be started. */
   listen?: 'here' | 'away' | 'first' | 'wait' | 'never'
+  /** A meeting is being recorded, and listening opens the microphone once more beside that (#492). */
+  beside?: boolean
   ready: boolean
   asking: boolean
   /** A tool waits for a yes, which only Solum itself can take. */
