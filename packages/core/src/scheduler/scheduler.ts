@@ -2,13 +2,13 @@ import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync, renameSync } from "node:fs";
 import { join } from "node:path";
 import { StoppedBackupError } from "../backup/errors.js";
-import type { OneDb } from "../db/oneDb.js";
+import { addColumn, type OneDb } from "../db/oneDb.js";
 import { ForestPasses } from "../memory/forestPasses.js";
 import type { MemoryHub } from "../memory/memoryHub.js";
 import { ModelError } from "../models/providers.js";
 import { DEFAULT_SOLUM_SETTINGS, getSettings } from "../settings/settings.js";
 import type { SchedulerJob, SchedulerOwner, SchedulerRunRecord } from "../types.js";
-import { followTimeZone, nextSlot, parseCron, previousSlot } from "./cron.js";
+import { followTimeZone, nextSlot, parseCron, previousSlot, zoneOffset } from "./cron.js";
 import { lockJob } from "./jobLock.js";
 import { hasSteps, isDone, Pipelines, runMetrics, type PipelineView, type RunDetail, type StepEnd } from "./pipeline.js";
 import { STEPS, type PipelineStep, type StepCall, type StepKind } from "./steps.js";
@@ -27,6 +27,10 @@ const RUNS = "SELECT *, (SELECT COUNT(*) FROM scheduler_run_steps s WHERE s.run_
 const SKIP_PAST_SLOTS = `UPDATE scheduler_cursors SET handled_until = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
   WHERE handled_until < strftime('%Y-%m-%dT%H:%M:%fZ', 'now')`;
 
+/** Only jobs that follow the shared scheduler zone move with it. A job pinned to its own zone stays where it is. */
+const SKIP_PAST_SHARED_SLOTS = `${SKIP_PAST_SLOTS}
+  AND job_id IN (SELECT id FROM scheduler_jobs WHERE time_zone = '')`;
+
 function onChange(setting: "enabled" | "timeZone", trigger: string, statement: string) {
   return ([["INSERT", "new"], ["UPDATE", "new"], ["DELETE", "old"]] as const).map(([event, row]) => `
 CREATE TRIGGER IF NOT EXISTS ${trigger}_${event.toLowerCase()} AFTER ${event} ON settings
@@ -35,6 +39,8 @@ WHEN ${row}.key = 'scheduler.${setting}'
   ${statement};
 END;`).join("");
 }
+
+const TIME_ZONE_TRIGGERS = onChange("timeZone", "scheduler_timeZone", SKIP_PAST_SHARED_SLOTS);
 
 // Every slot up to `handled_until` has run or is deliberately skipped. Moving it forward is what claims a slot.
 // The triggers do that when the user pauses, resumes or picks another zone, in the same step as the setting and whoever writes
@@ -50,9 +56,23 @@ CREATE TABLE IF NOT EXISTS scheduler_seen_memory (
   revision TEXT NOT NULL
 );
 ${onChange("enabled", "scheduler_enabled", SKIP_PAST_SLOTS)}
-${onChange("timeZone", "scheduler_timeZone", SKIP_PAST_SLOTS)}
+${TIME_ZONE_TRIGGERS}
 ${onChange("enabled", "scheduler_seen_memory", "DELETE FROM scheduler_seen_memory")}
 `;
+
+/**
+ * A workspace from before a job could have a zone of its own has triggers that moved every cursor when the shared zone
+ * changed. They are made again, so that a job pinned to its own zone is left alone.
+ */
+function refreshTimeZoneTriggers(db: OneDb) {
+  const names = ["scheduler_timeZone_insert", "scheduler_timeZone_update", "scheduler_timeZone_delete"];
+  const triggers = db.sqlite.prepare(`SELECT sql FROM sqlite_master WHERE type = 'trigger' AND name IN (${names.map(() => "?").join(", ")})`).all(...names);
+  if (triggers.length === names.length && triggers.every(({ sql }) => (sql as string).includes("time_zone"))) return;
+  db.transaction(() => {
+    for (const name of names) db.sqlite.exec(`DROP TRIGGER IF EXISTS ${name}`);
+    db.sqlite.exec(TIME_ZONE_TRIGGERS);
+  });
+}
 
 function defaultJobs(): SchedulerJob[] {
   const job = (type: SchedulerJob["type"], name: string, schedule: string, description: string): SchedulerJob =>
@@ -80,6 +100,7 @@ function toJob(row: Row): SchedulerJob {
     owner: row.owner as SchedulerOwner,
     enabled: row.enabled === 1,
     description: row.description as string,
+    ...(typeof row.time_zone === "string" && row.time_zone ? { timeZone: row.time_zone } : {}),
     ...(row.last_run_at !== null && { lastRunAt: row.last_run_at as string }),
     ...(row.last_status !== null && { lastStatus: row.last_status as SchedulerJob["lastStatus"] }),
     ...(row.last_summary !== null && { lastSummary: row.last_summary as string }),
@@ -116,6 +137,18 @@ function checkSchedule(schedule: string) {
   if (schedule !== ON_MEMORY_CHANGE) parseCron(schedule);
 }
 
+/** A job's own zone: an IANA name such as Europe/Stockholm, or empty to follow the scheduler's setting. Throws for a name this computer does not know. */
+function checkTimeZone(timeZone: string | undefined): string {
+  const zone = (timeZone ?? "").trim();
+  if (!zone) return "";
+  try {
+    zoneOffset(zone);
+  } catch {
+    throw told(TypeError, "{setting} must be a time zone such as Asia/Seoul, or empty for this computer's.", { setting: "timeZone" });
+  }
+  return zone;
+}
+
 function isValid(schedule: string) {
   try {
     checkSchedule(schedule);
@@ -123,6 +156,47 @@ function isValid(schedule: string) {
   } catch {
     return false;
   }
+}
+
+/** A job with the zone it is saved with: the zone when it has one, and no property at all when it follows the shared setting. */
+function withTimeZone<T extends Pick<SchedulerJob, "timeZone">>(job: T, timeZone: string): T {
+  const { timeZone: _, ...rest } = job;
+  return (timeZone ? { ...rest, timeZone } : rest) as T;
+}
+
+/** Where the zone a job runs in comes from: the job's own pin, the shared scheduler setting, or this computer. */
+export type JobTimeZoneSource = "job" | "shared" | "computer";
+
+export interface JobTimeZone {
+  /** An IANA name such as Europe/Stockholm, or "" for this computer's zone. */
+  timeZone: string;
+  timeZoneSource: JobTimeZoneSource;
+}
+
+/** The zone a job runs in: its own, else the shared scheduler setting, else "" for this computer's. */
+export function jobTimeZone(job: Pick<SchedulerJob, "timeZone">, sharedTimeZone: string): JobTimeZone {
+  const own = (job.timeZone ?? "").trim();
+  if (own) return { timeZone: own, timeZoneSource: "job" };
+  const shared = sharedTimeZone.trim();
+  if (shared) return { timeZone: shared, timeZoneSource: "shared" };
+  return { timeZone: "", timeZoneSource: "computer" };
+}
+
+/** How many runs a preview lists. */
+const PREVIEW_RUNS = 3;
+
+/** What a schedule will do, read back without saving or running anything. A zone shown here is one that is stored. */
+export interface SchedulePreview {
+  schedule: string;
+  /** The zone the job runs in: an IANA name such as Europe/Stockholm, or "" for this computer's zone. */
+  timeZone: string;
+  timeZoneSource: JobTimeZoneSource;
+  /** The zone name the listed runs fall in. Never empty; this computer's current zone when `timeZone` is "". */
+  zoneName: string;
+  /** True when the scheduler will claim this job's next time on its own; false when the job is off or owned elsewhere, or the scheduler is paused, in safe mode or incognito. */
+  active: boolean;
+  /** The next run instants, the same times `nextRuns` reports and `claim` takes. Empty for `@memory-change`, which has no time. */
+  nextRuns: string[];
 }
 
 /** A step or a job ended because it was told to, and not by a failure. */
@@ -141,7 +215,10 @@ export class SchedulerEngine {
   private halted = false;
 
   constructor(private readonly db: OneDb) {
+    // A workspace from before a job had a zone of its own. Empty follows the shared scheduler setting, as every job did.
+    addColumn(db, "scheduler_jobs", "time_zone", "TEXT NOT NULL DEFAULT ''");
     db.sqlite.exec(SCHEMA);
+    refreshTimeZoneTriggers(db);
     this.pipelines = new Pipelines(db);
   }
 
@@ -190,20 +267,22 @@ export class SchedulerEngine {
 
   private save(job: SchedulerJob, now = new Date()) {
     const before = this.find(job.id);
+    const timeZone = (job.timeZone ?? "").trim();
     this.db.sqlite
       .prepare(
-        `INSERT INTO scheduler_jobs (id, name, type, schedule, owner, enabled, description, last_run_at, last_status, last_summary)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO scheduler_jobs (id, name, type, schedule, owner, enabled, description, last_run_at, last_status, last_summary, time_zone)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(id) DO UPDATE SET name = excluded.name, type = excluded.type, schedule = excluded.schedule,
            owner = excluded.owner, enabled = excluded.enabled, description = excluded.description,
-           last_run_at = excluded.last_run_at, last_status = excluded.last_status, last_summary = excluded.last_summary`,
+           last_run_at = excluded.last_run_at, last_status = excluded.last_status, last_summary = excluded.last_summary,
+           time_zone = excluded.time_zone`,
       )
       .run(
         job.id, job.name, job.type, job.schedule, job.owner, job.enabled ? 1 : 0, job.description,
-        job.lastRunAt ?? null, job.lastStatus ?? null, job.lastSummary ?? null,
+        job.lastRunAt ?? null, job.lastStatus ?? null, job.lastSummary ?? null, timeZone,
       );
-    // A job that was just added, switched on or rescheduled waits for its next time instead of catching up.
-    if (!before || (isScheduled(job) && !isScheduled(before)) || job.schedule !== before.schedule) {
+    // A job that was just added, switched on, rescheduled or moved to another zone waits for its next time instead of catching up.
+    if (!before || (isScheduled(job) && !isScheduled(before)) || job.schedule !== before.schedule || timeZone !== (before.timeZone ?? "")) {
       this.db.sqlite
         .prepare("INSERT OR REPLACE INTO scheduler_cursors (job_id, handled_until) VALUES (?, ?)")
         .run(job.id, now.toISOString());
@@ -256,9 +335,10 @@ export class SchedulerEngine {
 
   async registerJob(job: SchedulerJob) {
     checkSchedule(job.schedule);
+    const timeZone = checkTimeZone(job.timeZone);
     return this.db.transaction(() => {
       if (this.find(job.id)) throw new Error("Job already registered with an owner");
-      return this.save({ ...job, enabled: job.enabled && job.owner !== "disabled" });
+      return this.save(withTimeZone({ ...job, enabled: job.enabled && job.owner !== "disabled" }, timeZone));
     });
   }
 
@@ -270,7 +350,9 @@ export class SchedulerEngine {
       if (current.enabled && enabled && current.owner !== job.owner) {
         throw new Error("Job already has an active owner. Use setOwner to transfer it.");
       }
-      return { ...current, ...job, enabled };
+      // A zone that the caller leaves out stays as it is; an empty one makes the job follow the shared setting again.
+      const timeZone = checkTimeZone(job.timeZone === undefined ? current.timeZone : job.timeZone);
+      return withTimeZone({ ...current, ...job, enabled }, timeZone);
     });
   }
 
@@ -308,6 +390,15 @@ export class SchedulerEngine {
     return this.edit(id, (job) => ({ ...job, schedule }));
   }
 
+  /**
+   * An IANA zone such as Europe/Stockholm to pin the job to, or empty to follow the shared scheduler setting (which is this
+   * computer's unless set). The job waits for its next time in the new zone instead of catching up on what passed in it.
+   */
+  async setTimeZone(id: string, timeZone: string) {
+    const zone = checkTimeZone(timeZone);
+    return this.edit(id, (job) => withTimeZone(job, zone));
+  }
+
   async setOwner(id: string, owner: SchedulerOwner) {
     return this.edit(id, (job) => ({ ...job, owner, enabled: owner !== "disabled" }));
   }
@@ -330,10 +421,46 @@ export class SchedulerEngine {
     // Safe mode and incognito leave scheduled jobs out until they are turned off; nothing is due while one of them is on.
     if (!enabled || this.resting()) return next;
     for (const job of (await this.listJobs()).filter((job) => isScheduled(job) && job.schedule !== ON_MEMORY_CHANGE)) {
-      const slot = nextSlot(job.schedule, new Date(Math.max(now.getTime(), this.handledUntil(job.id, now).getTime())), timeZone);
+      const slot = nextSlot(job.schedule, new Date(Math.max(now.getTime(), this.handledUntil(job.id, now).getTime())), jobTimeZone(job, timeZone).timeZone);
       if (slot) next[job.id] = slot.toISOString();
     }
     return next;
+  }
+
+  /**
+   * What a schedule would do if it were saved with this zone, without saving or running anything. A zone shown here is one
+   * that the job stores, so a preview and the read-back of the saved job give the same answer.
+   */
+  previewSchedule({ schedule, timeZone }: { schedule: string; timeZone?: string }, now = new Date()): SchedulePreview {
+    checkSchedule(schedule);
+    const own = checkTimeZone(timeZone);
+    const shared = getSettings(this.db).scheduler;
+    const active = shared.enabled && !this.resting();
+    return this.describePreview(schedule, jobTimeZone({ timeZone: own }, shared.timeZone), active, now);
+  }
+
+  /** A saved job as it will run: its persisted schedule and zone, without running it. Undefined when there is no such job. */
+  previewJob(id: string, now = new Date()): SchedulePreview | undefined {
+    const job = this.find(id);
+    if (!job) return undefined;
+    const shared = getSettings(this.db).scheduler;
+    const active = shared.enabled && !this.resting() && isScheduled(job);
+    const from = new Date(Math.max(now.getTime(), this.handledUntil(job.id, now).getTime()));
+    return this.describePreview(job.schedule, jobTimeZone(job, shared.timeZone), active, from);
+  }
+
+  private describePreview(schedule: string, zone: JobTimeZone, active: boolean, from: Date): SchedulePreview {
+    const nextRuns: string[] = [];
+    if (active && schedule !== ON_MEMORY_CHANGE) {
+      let after = from;
+      for (let count = 0; count < PREVIEW_RUNS; count++) {
+        const slot = nextSlot(schedule, after, zone.timeZone);
+        if (!slot) break;
+        nextRuns.push(slot.toISOString());
+        after = slot;
+      }
+    }
+    return { schedule, ...zone, zoneName: zone.timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone, active, nextRuns };
   }
 
   /** Up to when the times of a job are done with. One that is too far ahead stands for nothing, and counts as now. */
@@ -348,13 +475,14 @@ export class SchedulerEngine {
    * It is taken before the job runs: a crash in the middle loses that run rather than repeating it. The settings are read in
    * the same step, because the user may have paused the scheduler while an earlier job was running.
    */
-  private claim({ id, schedule }: SchedulerJob, now: Date) {
+  private claim(job: SchedulerJob, now: Date) {
     return this.db.transaction(() => {
-      const { enabled, timeZone } = getSettings(this.db).scheduler;
+      const { enabled, timeZone: shared } = getSettings(this.db).scheduler;
+      const { id, schedule } = job;
       // Like a job that was just added, it waits for its next time. What ran while the clock was wrong does not run again.
       if (this.handledUntil(id, now) === now) this.db.sqlite.prepare("UPDATE scheduler_cursors SET handled_until = ? WHERE job_id = ?").run(now.toISOString(), id);
       // Safe mode may have been turned on since the caller looked; then the slot stays unclaimed for later.
-      const slot = enabled && !this.resting() && previousSlot(schedule, now, timeZone);
+      const slot = enabled && !this.resting() && previousSlot(schedule, now, jobTimeZone(job, shared).timeZone);
       return slot ? this.take(id, slot.toISOString()) : false;
     });
   }

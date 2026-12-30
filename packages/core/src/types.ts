@@ -343,6 +343,8 @@ export interface SchedulerJob {
   name: string;
   type: SchedulerJobType;
   schedule: string;
+  /** An IANA zone such as Europe/Stockholm that this job alone runs in, or absent to follow the scheduler setting. */
+  timeZone?: string;
   owner: SchedulerOwner;
   enabled: boolean;
   description: string;

@@ -576,6 +576,254 @@ describe("runDue", () => {
   });
 });
 
+describe("a job's own time zone", () => {
+  const cursor = (jobId: string, at: string) => db.sqlite.prepare("UPDATE scheduler_cursors SET handled_until = ? WHERE job_id = ?").run(at, jobId);
+  const until = (jobId: string) => (db.sqlite.prepare("SELECT handled_until FROM scheduler_cursors WHERE job_id = ?").get(jobId) as { handled_until: string }).handled_until;
+  const ran = async (now: Date, scheduler = engine) => (await scheduler.runDue(hub, now)).map((run) => run.jobId);
+  const quiet = async () => { for (const { id } of await engine.listJobs()) await engine.toggleJob(id, false); };
+
+  it("keeps a job pinned to Europe/Stockholm and another on this computer across save, reopen and a move of the device", async () => {
+    const zone = process.env.TZ;
+    try {
+      process.env.TZ = "Europe/Stockholm";
+      const monday = new Date("2030-01-07T00:00:00.000Z"); // Monday 01:00 in Stockholm
+      // Before anything is saved, the preview and the shared setting say which zone each job will run in.
+      expect(engine.previewSchedule({ schedule: "0 8 * * 1-5", timeZone: "Europe/Stockholm" }, monday)).toEqual({
+        schedule: "0 8 * * 1-5", timeZone: "Europe/Stockholm", timeZoneSource: "job", zoneName: "Europe/Stockholm", active: true,
+        nextRuns: ["2030-01-07T07:00:00.000Z", "2030-01-08T07:00:00.000Z", "2030-01-09T07:00:00.000Z"],
+      });
+      expect(engine.previewSchedule({ schedule: "0 8 * * 1-5" }, monday)).toEqual({
+        schedule: "0 8 * * 1-5", timeZone: "", timeZoneSource: "computer", zoneName: "Europe/Stockholm", active: true,
+        nextRuns: ["2030-01-07T07:00:00.000Z", "2030-01-08T07:00:00.000Z", "2030-01-09T07:00:00.000Z"],
+      });
+
+      await quiet();
+      await engine.registerJob(job({ id: "pinned", type: "brief", schedule: "0 8 * * 1-5", timeZone: "Europe/Stockholm" }));
+      await engine.registerJob(job({ id: "follows", type: "brief", schedule: "0 8 * * 1-5" }));
+      for (const id of ["pinned", "follows"]) cursor(id, monday.toISOString());
+
+      // Saved and opened again: the jobs read back what the preview promised.
+      const reopenedDb = new OneDb({ workspaceDir: dir });
+      const reopened = new SchedulerEngine(reopenedDb);
+      await reopened.init();
+      try {
+        expect((await reopened.getJob("pinned"))?.timeZone).toBe("Europe/Stockholm");
+        expect(await reopened.getJob("follows")).not.toHaveProperty("timeZone");
+        expect(reopened.previewJob("pinned", monday)).toEqual(engine.previewSchedule({ schedule: "0 8 * * 1-5", timeZone: "Europe/Stockholm" }, monday));
+        expect(reopened.previewJob("follows", monday)).toEqual(engine.previewSchedule({ schedule: "0 8 * * 1-5" }, monday));
+        expect(await reopened.nextRuns(monday)).toEqual({ pinned: "2030-01-07T07:00:00.000Z", follows: "2030-01-07T07:00:00.000Z" });
+
+        // Monday 08:00 in Stockholm: both run once, and never a second time at that instant.
+        expect(await ran(new Date("2030-01-07T06:59:00.000Z"), reopened)).toEqual([]);
+        expect(await ran(new Date("2030-01-07T07:00:00.000Z"), reopened)).toEqual(["pinned", "follows"]);
+        expect(await ran(new Date("2030-01-07T07:00:00.000Z"), reopened)).toEqual([]);
+
+        // The device itself moves to Seoul. The pinned job stays at 08:00 Stockholm; the other follows to 08:00 Seoul.
+        process.env.TZ = "Asia/Seoul";
+        const moved = new Date("2030-01-07T09:00:00.000Z");
+        expect(reopened.previewJob("pinned", moved)).toMatchObject({
+          timeZone: "Europe/Stockholm", timeZoneSource: "job", zoneName: "Europe/Stockholm", active: true,
+          nextRuns: ["2030-01-08T07:00:00.000Z", "2030-01-09T07:00:00.000Z", "2030-01-10T07:00:00.000Z"],
+        });
+        expect(reopened.previewJob("follows", moved)).toMatchObject({
+          timeZone: "", timeZoneSource: "computer", zoneName: "Asia/Seoul", active: true,
+          nextRuns: ["2030-01-07T23:00:00.000Z", "2030-01-08T23:00:00.000Z", "2030-01-09T23:00:00.000Z"],
+        });
+        expect(await reopened.nextRuns(moved)).toEqual({ pinned: "2030-01-08T07:00:00.000Z", follows: "2030-01-07T23:00:00.000Z" });
+
+        // Tuesday 08:00 in Seoul, then Tuesday 08:00 in Stockholm: each once, nothing replayed.
+        expect(await ran(new Date("2030-01-07T22:59:00.000Z"), reopened)).toEqual([]);
+        expect(await ran(new Date("2030-01-07T23:00:00.000Z"), reopened)).toEqual(["follows"]);
+        expect(await ran(new Date("2030-01-07T23:00:00.000Z"), reopened)).toEqual([]);
+        expect(await ran(new Date("2030-01-08T06:59:00.000Z"), reopened)).toEqual([]);
+        expect(await ran(new Date("2030-01-08T07:00:00.000Z"), reopened)).toEqual(["pinned"]);
+        expect(await ran(new Date("2030-01-08T07:00:00.000Z"), reopened)).toEqual([]);
+      } finally {
+        reopenedDb.close();
+      }
+    } finally {
+      if (zone === undefined) delete process.env.TZ;
+      else process.env.TZ = zone;
+    }
+  });
+
+  it("keeps a pinned job at 08:00 in its own zone over the spring change, whatever the device zone", async () => {
+    const zone = process.env.TZ;
+    try {
+      process.env.TZ = "Asia/Seoul";
+      await quiet();
+      await engine.registerJob(job({ id: "dst", type: "brief", schedule: "0 8 * * 1-5", timeZone: "Europe/Stockholm" }));
+      cursor("dst", "2030-03-29T00:00:00.000Z");
+      // Friday 08:00 CET, then Monday 08:00 CEST after the clocks go forward on Sunday 31 March.
+      expect(engine.previewJob("dst", new Date("2030-03-29T00:00:00.000Z"))?.nextRuns)
+        .toEqual(["2030-03-29T07:00:00.000Z", "2030-04-01T06:00:00.000Z", "2030-04-02T06:00:00.000Z"]);
+      expect(await ran(new Date("2030-03-29T06:59:00.000Z"))).toEqual([]);
+      expect(await ran(new Date("2030-03-29T07:00:00.000Z"))).toEqual(["dst"]);
+      expect(await ran(new Date("2030-03-29T07:00:00.000Z"))).toEqual([]);
+      expect((await engine.nextRuns(new Date("2030-03-29T07:00:00.000Z"))).dst).toBe("2030-04-01T06:00:00.000Z");
+      expect(await ran(new Date("2030-04-01T05:59:00.000Z"))).toEqual([]);
+      expect(await ran(new Date("2030-04-01T06:00:00.000Z"))).toEqual(["dst"]);
+      expect(await ran(new Date("2030-04-01T06:00:00.000Z"))).toEqual([]);
+    } finally {
+      if (zone === undefined) delete process.env.TZ;
+      else process.env.TZ = zone;
+    }
+  });
+
+  it("keeps a pinned job at 08:00 in its own zone over the autumn change, without running it twice", async () => {
+    const zone = process.env.TZ;
+    try {
+      process.env.TZ = "Pacific/Kiritimati";
+      await quiet();
+      await engine.registerJob(job({ id: "dst", type: "brief", schedule: "0 8 * * 1-5", timeZone: "Europe/Stockholm" }));
+      cursor("dst", "2030-10-25T00:00:00.000Z");
+      // Friday 08:00 CEST, then Monday 08:00 CET after the clocks go back on Sunday 27 October.
+      expect(engine.previewJob("dst", new Date("2030-10-25T00:00:00.000Z"))?.nextRuns)
+        .toEqual(["2030-10-25T06:00:00.000Z", "2030-10-28T07:00:00.000Z", "2030-10-29T07:00:00.000Z"]);
+      expect(await ran(new Date("2030-10-25T06:00:00.000Z"))).toEqual(["dst"]);
+      expect(await ran(new Date("2030-10-25T06:00:00.000Z"))).toEqual([]);
+      expect((await engine.nextRuns(new Date("2030-10-25T06:00:00.000Z"))).dst).toBe("2030-10-28T07:00:00.000Z");
+      expect(await ran(new Date("2030-10-26T07:00:00.000Z"))).toEqual([]);
+      expect(await ran(new Date("2030-10-28T06:00:00.000Z"))).toEqual([]);
+      expect(await ran(new Date("2030-10-28T07:00:00.000Z"))).toEqual(["dst"]);
+      expect(await ran(new Date("2030-10-28T07:00:00.000Z"))).toEqual([]);
+    } finally {
+      if (zone === undefined) delete process.env.TZ;
+      else process.env.TZ = zone;
+    }
+  });
+
+  it("refuses a zone it cannot keep, and reads back the one it stores", async () => {
+    const brief = (await engine.getJob("brief"))!;
+    expect(brief).not.toHaveProperty("timeZone");
+    for (const timeZone of ["Mars/Base", "Stockholm?"]) {
+      await expect(engine.setTimeZone("brief", timeZone)).rejects.toThrow("time zone");
+      await expect(engine.registerJob(job({ id: "bad-zone", type: "brief", timeZone }))).rejects.toThrow("time zone");
+    }
+    expect(await engine.getJob("brief")).toEqual(brief);
+    await engine.setTimeZone("brief", " Europe/Stockholm ");
+    expect((await engine.getJob("brief"))?.timeZone).toBe("Europe/Stockholm");
+    // An update that leaves the zone out keeps the one the job has; an empty zone makes it follow the shared setting again.
+    await engine.upsertJob({ ...(await engine.getJob("brief"))!, schedule: "0 9 * * *", timeZone: undefined });
+    expect(await engine.getJob("brief")).toMatchObject({ schedule: "0 9 * * *", timeZone: "Europe/Stockholm" });
+    await engine.setTimeZone("brief", "");
+    expect(await engine.getJob("brief")).not.toHaveProperty("timeZone");
+  });
+
+  it("waits for the next time in the new zone instead of catching up on what passed in it", async () => {
+    await quiet();
+    await engine.registerJob(job({ id: "mover", type: "brief", schedule: "0 8 * * *" }));
+    cursor("mover", "2030-01-09T00:00:00.000Z");
+    vi.useFakeTimers({ now: new Date("2030-01-10T12:00:00.000Z"), toFake: ["Date"] });
+    try {
+      await engine.setTimeZone("mover", "Asia/Seoul");
+    } finally {
+      vi.useRealTimers();
+    }
+    // The move itself waits for the next time in Seoul: 08:00 there on the 10th (23:00Z on the 9th) is not made up for.
+    expect(until("mover")).toBe("2030-01-10T12:00:00.000Z");
+    expect(await ran(new Date("2030-01-10T12:00:00.000Z"))).toEqual([]);
+    expect(await engine.nextRuns(new Date("2030-01-10T12:00:00.000Z"))).toEqual({ mover: "2030-01-10T23:00:00.000Z" });
+    expect(await ran(new Date("2030-01-10T23:00:00.000Z"))).toEqual(["mover"]);
+    expect(await ran(new Date("2030-01-10T23:00:00.000Z"))).toEqual([]);
+  });
+
+  it("moves the cursor of a following job, but not of a pinned one, when the shared scheduler zone changes", async () => {
+    const other = new OneDb({ workspaceDir: dir });
+    try {
+      await quiet();
+      await engine.registerJob(job({ id: "pinned", type: "brief", schedule: "* * * * *", timeZone: "Europe/Stockholm" }));
+      await engine.registerJob(job({ id: "follows", type: "brief", schedule: "* * * * *" }));
+      const minutes = (count: number) => new Date(Date.now() + count * 60_000);
+      const past = minutes(-60).toISOString();
+      for (const id of ["pinned", "follows"]) cursor(id, past);
+
+      updateSettings(other, { scheduler: { timeZone: "Asia/Kathmandu" } });
+      expect(until("follows") > minutes(-1).toISOString()).toBe(true);
+      expect(until("pinned")).toBe(past);
+
+      // The pinned job runs for the latest minute that passed; the following job catches nothing up.
+      expect(await ran(new Date())).toEqual(["pinned"]);
+      expect(await ran(minutes(2))).toEqual(["pinned", "follows"]);
+
+      // A reset of the shared setting also moves only the job that follows it.
+      cursor("pinned", past);
+      cursor("follows", past);
+      resetSettings(other, "scheduler");
+      expect(until("follows") > minutes(-1).toISOString()).toBe(true);
+      expect(until("pinned")).toBe(past);
+    } finally {
+      other.close();
+    }
+  });
+
+  it("makes the shared-zone triggers again in a workspace from before a job could have its own zone", async () => {
+    const triggers = db.sqlite.prepare("SELECT name, sql FROM sqlite_master WHERE type = 'trigger' AND name LIKE 'scheduler_timeZone_%'").all() as { name: string; sql: string }[];
+    expect(triggers).toHaveLength(3);
+    for (const { name, sql } of triggers) {
+      // The body of the version before jobs had a zone, which moved every job's cursor.
+      const older = sql.replace(/\n  AND job_id IN \(SELECT id FROM scheduler_jobs WHERE time_zone = ''\)/, "");
+      expect(older).not.toBe(sql);
+      db.sqlite.exec(`DROP TRIGGER ${name}`);
+      db.sqlite.exec(older);
+    }
+    new SchedulerEngine(db);
+    const made = db.sqlite.prepare("SELECT sql FROM sqlite_master WHERE type = 'trigger' AND name LIKE 'scheduler_timeZone_%'").all() as { sql: string }[];
+    expect(made).toHaveLength(3);
+    expect(made.every(({ sql }) => sql.includes("time_zone"))).toBe(true);
+
+    // And the jobs that follow the shared setting move with it, while the pinned one stays.
+    const other = new OneDb({ workspaceDir: dir });
+    try {
+      await quiet();
+      await engine.registerJob(job({ id: "pinned", type: "brief", schedule: "* * * * *", timeZone: "Europe/Stockholm" }));
+      await engine.registerJob(job({ id: "follows", type: "brief", schedule: "* * * * *" }));
+      const past = new Date(Date.now() - 60 * 60_000).toISOString();
+      for (const id of ["pinned", "follows"]) cursor(id, past);
+      updateSettings(other, { scheduler: { timeZone: "Asia/Kathmandu" } });
+      expect(until("follows") > past).toBe(true);
+      expect(until("pinned")).toBe(past);
+    } finally {
+      other.close();
+    }
+  });
+
+  it("previews a schedule without saving it, and tells the shared setting from a job's own zone", async () => {
+    const now = new Date("2030-01-07T00:00:00.000Z"); // Monday 09:00 in Seoul
+    const count = async () => (await engine.listJobs()).length;
+    const before = await count();
+    updateSettings(db, { scheduler: { timeZone: "Asia/Seoul" } });
+
+    // Without a zone on the job it follows the shared setting, which is pinned to Asia/Seoul here.
+    expect(engine.previewSchedule({ schedule: "0 8 * * 1-5" }, now)).toEqual({
+      schedule: "0 8 * * 1-5", timeZone: "Asia/Seoul", timeZoneSource: "shared", zoneName: "Asia/Seoul", active: true,
+      nextRuns: ["2030-01-07T23:00:00.000Z", "2030-01-08T23:00:00.000Z", "2030-01-09T23:00:00.000Z"],
+    });
+    // A zone on the job wins over the shared setting.
+    expect(engine.previewSchedule({ schedule: "0 8 * * 1-5", timeZone: "Europe/Stockholm" }, now)).toMatchObject({
+      timeZone: "Europe/Stockholm", timeZoneSource: "job",
+      nextRuns: ["2030-01-07T07:00:00.000Z", "2030-01-08T07:00:00.000Z", "2030-01-09T07:00:00.000Z"],
+    });
+    // A job that waits for a change has no time to show, and a preview saves nothing.
+    expect(engine.previewSchedule({ schedule: ON_MEMORY_CHANGE }, now)).toMatchObject({ active: true, nextRuns: [] });
+    expect(await count()).toBe(before);
+
+    // A paused scheduler runs nothing on its own, and the preview says so instead of listing times.
+    updateSettings(db, { scheduler: { enabled: false } });
+    expect(engine.previewSchedule({ schedule: "0 8 * * 1-5" }, now)).toMatchObject({ active: false, nextRuns: [] });
+    expect(await engine.nextRuns(now)).toEqual({});
+    updateSettings(db, { scheduler: { enabled: true } });
+
+    // A job that is off, and one that is not there.
+    await engine.toggleJob("brief", false);
+    expect(engine.previewJob("brief", now)).toMatchObject({ active: false, nextRuns: [] });
+    expect(engine.previewJob("missing", now)).toBeUndefined();
+
+    for (const schedule of ["every morning", "0 25 * * *"]) expect(() => engine.previewSchedule({ schedule }, now)).toThrow("Invalid schedule");
+    for (const timeZone of ["Mars/Base", "Seoul?"]) expect(() => engine.previewSchedule({ schedule: "0 8 * * 1-5", timeZone }, now)).toThrow("time zone");
+  });
+});
+
 describe("startScheduler", () => {
   it("checks at once, survives an error and waits for a run when stopped", async () => {
     let finish = () => {};
