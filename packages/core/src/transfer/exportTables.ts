@@ -102,7 +102,7 @@ export const EXPORTED: Record<string, Kept> = {
   harness_versions: { file: "rules", plain: "id scope text saved_at" },
   project_profiles: { file: "project-profiles", plain: "id name extends_id created_at updated_at", json: "overrides" },
   project_profile_folders: { file: "project-profile-folders", plain: "folder profile_id created_at" },
-  scheduler_jobs: { file: "jobs", plain: "id name type schedule owner description last_run_at last_status", flags: "enabled", scrubbed: "last_summary" },
+  scheduler_jobs: { file: "jobs", plain: "id name type schedule time_zone owner description last_run_at last_status", flags: "enabled", scrubbed: "last_summary" },
   scheduler_runs: { file: "job-runs", plain: "id job_id job_name job_type owner started_at finished_at status", json: "metrics", scrubbed: "summary" },
   // The steps that the user put in order for a job, with a prompt of their own when they added one.
   scheduler_pipelines: { file: "job-steps", plain: "job_id version", json: "steps" },
