@@ -7,7 +7,7 @@ import { OneDb } from "../db/oneDb.js";
 import { MemoryHub } from "../memory/memoryHub.js";
 import { SchedulerEngine } from "../scheduler/scheduler.js";
 import { updateSettings } from "../settings/settings.js";
-import { AnswerEvalCases, MAX_EVAL_CASES, meetsExpectation, runEvalCases, type NewEvalCase } from "./answerEvalCases.js";
+import { AnswerEvalCases, MAX_EVAL_CASES, meetsExpectation, runEvalCases, type AnswerEvalResult, type NewEvalCase } from "./answerEvalCases.js";
 import { AnswerFeedbackStore } from "./answerFeedback.js";
 import { SentLog } from "./sentLog.js";
 import { UsageLog } from "./usage.js";
@@ -70,6 +70,53 @@ describe("a saved case", () => {
     expect(cases.update(made.id, { expectation: { kind: "expected-answer", text: " On Friday " } })).toMatchObject({ question: made.question, expectation: { kind: "expected-answer", text: "On Friday" }, results: [] });
     expect(() => cases.update(made.id, { question: " " })).toThrow("needs a question");
     expect(cases.update("gone", { question: "x" })).toBeUndefined();
+  });
+
+  it("counts an edit as a new revision, also in the same tick of the clock and when it is put back to what it was", () => {
+    const at = new Date("2030-01-01T00:00:00.000Z"), frozen = new AnswerEvalCases(db, () => at);
+    const made = frozen.add(rated().id, { expectation: { kind: "cites", recordIds: [], pageIds: [PAGE] } });
+    const result: AnswerEvalResult = { at: at.toISOString(), outcome: "pass", model: "solum-local", answer: "On Friday." };
+    const edited = frozen.update(made.id, { question: "What does the heron do?" })!;
+    // The clock still says the same tick, so only the revision tells the two apart.
+    expect([edited.updatedAt, edited.revision]).toEqual([made.updatedAt, made.revision + 1]);
+    expect(frozen.note(made, result)).toBe(false);
+    const back = frozen.update(made.id, { question: made.question })!;
+    expect([back.updatedAt, back.revision]).toEqual([made.updatedAt, made.revision + 2]);
+    expect(frozen.note(made, result)).toBe(false);
+    expect(frozen.note(edited, result)).toBe(false);
+    expect(frozen.get(made.id)!.results).toEqual([]);
+    expect(frozen.note(back, result)).toBe(true);
+    expect(frozen.get(made.id)!.results).toHaveLength(1);
+  });
+
+  it("keeps the revision across a start of Solum, and takes no result once the case is deleted", () => {
+    const at = new Date("2030-01-01T00:00:00.000Z"), frozen = new AnswerEvalCases(db, () => at);
+    const made = frozen.add(rated().id, { expectation: { kind: "cites", recordIds: [], pageIds: [PAGE] } });
+    const edited = frozen.update(made.id, { question: "What does the heron do?" })!;
+    const result: AnswerEvalResult = { at: at.toISOString(), outcome: "pass", model: "solum-local", answer: "On Friday." };
+    db.close();
+    db = new OneDb({ workspaceDir: join(dir, "workspace") });
+    const again = new AnswerEvalCases(db);
+    expect(again.note(made, result)).toBe(false);
+    expect(again.note(edited, result)).toBe(true);
+    again.remove(made.id);
+    expect(again.note(edited, result)).toBe(false);
+  });
+
+  it("gives the cases of a database from before the revision their first one, and counts edits from there", () => {
+    const before = new OneDb({ workspaceDir: join(dir, "before-revision") });
+    before.sqlite.exec(`CREATE TABLE answer_eval_cases (id TEXT PRIMARY KEY, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, question TEXT NOT NULL, cited TEXT NOT NULL, model TEXT NOT NULL, task TEXT, rules TEXT, expectation TEXT NOT NULL, source TEXT NOT NULL, run_with TEXT NOT NULL, on_device INTEGER NOT NULL)`);
+    before.sqlite.prepare("INSERT INTO answer_eval_cases VALUES (?, '2030-01-01T00:00:00.000Z', '2030-01-01T00:00:00.000Z', 'When does the heron fly?', ?, 'claude', NULL, NULL, ?, ?, 'solum-local', 0)")
+      .run("saved-before", JSON.stringify({ recordIds: [], pageIds: [PAGE] }), JSON.stringify({ kind: "cites", recordIds: [], pageIds: [PAGE] }), JSON.stringify({ feedbackId: "f", conversationId: "c", turnId: 1, rating: "down" }));
+    const store = new AnswerEvalCases(before);
+    const made = store.get("saved-before")!;
+    expect(made.revision).toBe(1);
+    const edited = store.update(made.id, { question: "What does the heron do?" })!;
+    expect(edited.revision).toBe(2);
+    const result: AnswerEvalResult = { at: "2030-01-01T00:00:00.000Z", outcome: "pass", model: "solum-local", answer: "On Friday." };
+    expect(store.note(made, result)).toBe(false);
+    expect(store.note(edited, result)).toBe(true);
+    before.close();
   });
 });
 
