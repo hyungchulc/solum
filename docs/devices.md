@@ -11,7 +11,7 @@ Everything is in **Connections → Your phone and other devices**. It is off unt
 1. **Let devices in.** Solum then listens on another port of this computer, 47824 unless you choose another one, for programs on this computer only.
 2. **Lead a private https address there**, one that only your own devices reach. With Tailscale: `tailscale serve --bg --https=9443 http://127.0.0.1:47824`. The port 9443 is on purpose: Tailscale Funnel, which is public, can use only 443, 8443 and 10000. Solum starts nothing of this itself, and does not check who can reach the address.
 3. **Give Solum the address**, such as `https://my-mac.tail1234.ts.net:9443`.
-4. **Pair a device** shows a code. It is good once and for 5 minutes. A new one ends the one before.
+4. **Pair a device** shows a code, as a QR code for the camera of the device and as text. It is good once and for 5 minutes. A new one ends the one before. Within a few seconds after it is used, over or replaced, both are gone from the screen.
 5. The device shows a **number of six digits**. Solum shows the name of the device, the same number and what it wants to do. Say yes only when the numbers are the same. A device waits for 5 minutes.
 
 A device stays paired until you press **End**, there or under Security in the list of what is allowed. That counts at once, also for a request that is on its way.
@@ -31,7 +31,7 @@ A device asks for one or both, and gets exactly what you said yes to. Another ri
 
 Every request goes to the address with its own `Host`, without `Origin` and without cookies. Bodies and answers are JSON. A new connection for each request.
 
-**The code** is a text for a QR code later: `solum://pair?v=1&address=<https address>&secret=<once>`.
+**The code** is this text: `solum://pair?v=1&address=<https address>&secret=<once>`. The QR code holds the same, as bytes in UTF-8. The app draws it itself (`apps/desktop/src/qrCode.ts`), so the code goes to no site and into no file. Nothing on a phone knows `solum://` yet, so a camera of today only shows the text.
 
 ```
 POST /v1/pair    {"secret": "…", "name": "My phone", "may": ["note", "today"]}
@@ -41,7 +41,8 @@ GET  /v1/device  Authorization: Bearer <token>
               -> {"state": "allowed", "name": "My phone", "may": ["note", "today"]}
 POST /v1/note    {"text": "Buy milk #home", "key": "<one for each note>"}
               -> {"saved": "<id of the note>"}
-GET  /v1/today -> {"day": "2030-01-02", "timeZone": "Europe/Stockholm", "items": [{"id", "type", "title", "dueAt", "startAt", "overdue"}], "more": false}
+GET  /v1/today -> {"day": "2030-01-02", "timeZone": "Europe/Stockholm", "items": [{"id", "type", "title", "dueAt", "startAt", "overdue", "lastRead"}], "more": false}
+               // "lastRead" is only there while its calendar or task list cannot be read: since then it can have changed there
 ```
 
 - `check` must be shown to the user. Keep the token where the system keeps passwords. It is given once.

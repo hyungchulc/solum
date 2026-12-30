@@ -144,6 +144,8 @@ export const RESTORED: {
       activeSystem: { pick: (now, backup) => backup.startsWith("custom:") && backup !== now ? now : backup, narrowest: "memory-forest" }, autoIndexCaptures: offWins, defaultSearchLimit: "back", timelineWindowDays: "back",
       // Solum embeds only with a model on this computer, whatever is written here.
       retrievalMode: "back", keywordWeight: "back", vectorWeight: "back", hierarchyWeight: "back", rerank: "back", embeddingModel: "back",
+      // A yes in a backup is none here, and the plugin of that name can be another one by now.
+      homePlugin: { pick: (now, backup) => now === backup ? now : "", narrowest: "" },
     },
     connections: {
       mcpServerEnabled: offWins, mcpHttpEnabled: offWins, repriseCaptureEnabled: offWins,
@@ -246,7 +248,7 @@ export const RESTORED: {
     // the same question may send it elsewhere: one that was edited, deleted or set back since, or that has no state of before, runs on Solum Local.
     answer_eval_cases: "narrower",
     channel_messages: "back", channel_sent: "back", memory_vectors: "back", notices_seen: "back", native_capture_policy: "back", security_audit: "back", permission_audit: "back",
-    sent_requests: "back", scheduler_runs: "back", scheduler_cursors: "back", scheduler_seen_memory: "back",
+    sent_requests: "back", scheduler_runs: "back", scheduler_cursors: "back", scheduler_seen_memory: "back", highlight_lines: "back",
     // Whether text that was deleted for good is still to be overwritten. That is about this very database.
     scrub_state: "back",
     // A phone or another device is let in again by hand, see `endRestoredDevices`.
@@ -265,6 +267,8 @@ export const RESTORED: {
     due_told: "back", due_sources: "narrower",
     // A grant of a connector, an account of one, or the files that were picked for it are yeses of this device: none comes back.
     connection_grants: "narrower", connector_accounts: "narrower", connector_services: "narrower", drive_picked_files: "narrower",
+    // No connection is on again by itself, so none has stopped.
+    connection_outages: "narrower",
     // The Home thread comes back with what the user wrote, without the model of its draft and without the turn that was running.
     home_conversation: "narrower", home_conversation_summaries: "narrower",
     // The receipt of a note that was saved from a chat. It holds no text of its own.

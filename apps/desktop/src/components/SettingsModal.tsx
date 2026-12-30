@@ -352,6 +352,7 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
   const consented = Object.entries(settings.models.learnsConsent).filter(([, version]) => version === OPENCODE_TERMS_VERSION).map(([id]) => id)
   const choice = { models: data.models, settings: settings.models, save: (patch: SettingsPatch['models']) => save({ models: patch }), busy, pick: pickModel }
   const levels: Option[] = [{ value: 'auto', label: t('Automatic') }, ...effortsToSet(data.models, '', settings.models.reasoningEffort).map(level => ({ value: level, label: t(EFFORT_NAMES[level]) }))]
+  const plugin = settings.memory.activeSystem.startsWith('custom:') ? settings.memory.activeSystem : undefined
   const pane = () => {
     switch (tab) {
       case 'general': return <>
@@ -495,7 +496,7 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
           {field('models','monthlyBudgetUsd','Monthly budget (USD)',undefined,'0 means no budget cap. Only the cost that a provider reports counts.')}
           {field('models','autoFallbackOnRateLimit','Auto-fallback on rate limit')}
           {field('models','autoTaskProposals','Automatically propose Tasks',undefined,'For explicit work requests in Home. Creates an inert local Task, and a project when the work will last; workers never start without separate exact approval. For something at a set time, it shows a scheduled job, which is saved only after your yes.')}
-          {field('models','whenOffline','When there is no connection',options([['local','Use a model on this computer'],...(settings.models.whenOffline==='wait'?[['wait','Wait until there is a connection'] as [string,MessageKey]]:[]),['tell','Only tell me']]),'This choice counts only in incognito. The chat on Home says when a model cannot be reached and keeps your words in the field, so that you can send them again. Nothing is sent later by itself.')}
+          {field('models','whenOffline','When there is no connection',options([['local','Use a model on this computer'],...(settings.models.whenOffline==='wait'?[['wait','Wait until there is a connection'] as [string,MessageKey]]:[]),['tell','Only tell me']]),'With a model on this computer, one in Ollama answers in place of a model that cannot be reached, and the answer says so. The model that you picked stays picked. Otherwise Solum tells you, and on Home your words stay in the field, so that you can send them again. Home does not wait for a connection: nothing is sent later by itself.')}
           <div className="settings-list"><h4>{t('Provider priority')}</h4><p className="muted">{t('Highest priority first.')}</p>
             <OrderList label={t('Provider priority')} order={settings.models.providerPriority} models={data.models} save={order => void change('models','providerPriority',order)} pick={pickModel}/></div>
         </Group>
@@ -519,6 +520,9 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
       case 'memory': return <>
         <Group title={t('Memory')}>
           <ActiveMemoryChoice value={settings.memory.activeSystem} statuses={data.memoryStatuses} disabled={busy} save={kind=>change('memory','activeSystem',kind)}/>
+          {plugin&&<Row label={t('Let Home search this memory')} id="settings-memory-homePlugin" hint={t('{name} is a plugin. Its program gets words of your questions and could send them on. Your yes is for this plugin alone, and never for a question that stays on this computer.',{name:data.memoryStatuses.find(({kind})=>kind===plugin)?.name??plugin})}>
+            <button id="settings-memory-homePlugin" type="button" role="switch" className="mac-switch" aria-label={t('Let Home search this memory')} aria-checked={settings.memory.homePlugin===plugin} disabled={busy} onClick={()=>void change('memory','homePlugin',settings.memory.homePlugin===plugin?'':plugin)}><span/></button>
+          </Row>}
           {field('memory','autoIndexCaptures','Auto-index captures',undefined,'Off keeps imported captures as records only.')}
           {field('memory','timelineWindowDays','Timeline window (days)',undefined,'How far the timeline in Memory goes back.')}
         </Group>

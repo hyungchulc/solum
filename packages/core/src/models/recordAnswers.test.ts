@@ -2,8 +2,11 @@ import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { Calendars } from "../calendar/calendars.js";
+import { LAST_READ_NOTE, Outages } from "../connectors/outages.js";
 import { OneDb } from "../db/oneDb.js";
 import { RecordSearch } from "../db/recordSearch.js";
+import { DEFAULT_EXCLUSION_RULES } from "../security/ingestFilter.js";
 import { updateSettings } from "../settings/settings.js";
 import { answerFromRecords, type RecordQuestion } from "./recordAnswers.js";
 import { UsageLog } from "./usage.js";
@@ -62,6 +65,25 @@ describe("answerFromRecords", () => {
     expect(answered).toContain("near the osprey");
     expect(answered!.length).toBeLessThan(4000);
     expect(new UsageLog(db).list().map(({ task, status }) => [task, status])).toEqual([["chat", "ok"], ["quick_lookup", "ok"]]);
+  });
+
+  it("tells the model how old a record of a calendar is that has stopped, and says nothing of that otherwise", async () => {
+    const calendars = new Calendars(db, () => DEFAULT_EXCLUSION_RULES), read = "2030-01-07T00:00:00.000Z";
+    db.createRecord({ id: "talk", type: "event", title: "Heron talk", provenance: "web", startAt: "2030-01-11T10:00:00" });
+    db.sqlite.prepare("INSERT INTO calendar_accounts (id, kind, name, host, secret_file, enabled, created_at) VALUES ('a', 'ics', 'Team', 'h', 'f', 1, '')").run();
+    db.sqlite.prepare("INSERT INTO calendars (id, account_id, href, name, chosen, synced_at) VALUES ('c', 'a', '', 'Team', 1, ?)").run(read);
+    db.sqlite.prepare("INSERT INTO calendar_events (calendar_id, uid, day, href, record_id, starts, seen) VALUES ('c', 'u', '', '', 'talk', 0, '{}')").run();
+    claude('{"queries": ["heron"]}', "On Friday [1].");
+    await ask();
+    expect(asked()[1]).not.toContain("lastRead");
+    rmSync(join(dir, "asked.json"));
+    new Outages(db, () => Date.UTC(2030, 0, 8)).stopped("calendar", "a", "sign_in");
+    db.sqlite.prepare("UPDATE calendar_accounts SET problem = ?").run(JSON.stringify({ at: "2030-01-08T00:00:00.000Z", signIn: true }));
+    await ask();
+    const records = JSON.parse(asked()[1]!.split("\n").at(-1)!) as { title: string; lastRead?: string }[];
+    expect(records.filter(({ lastRead }) => lastRead)).toEqual([expect.objectContaining({ title: "Heron talk", lastRead: read })]);
+    expect(asked()[1]).toContain(LAST_READ_NOTE);
+    await calendars.close();
   });
 
   it("keeps the user's filters over the model's, and only suggests what lies outside the model's", async () => {

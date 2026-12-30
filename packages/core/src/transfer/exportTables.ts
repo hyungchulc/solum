@@ -229,7 +229,7 @@ export const LEFT_SETTINGS: ReadonlySet<string> = new Set([
  */
 export const LEFT_TABLES: ReadonlySet<string> = new Set([
   "search_docs", "search_index", "search_pending", "memory_vectors", "deleted_files", "channel_messages", "channel_sent", "notices_seen", "due_told",
-  "meeting_completion_policy", "scheduler_cursors", "scheduler_seen_memory", "scheduler_open_runs", "native_capture_policy", "permission_grants", "permission_audit",
+  "meeting_completion_policy", "scheduler_cursors", "scheduler_seen_memory", "highlight_lines", "scheduler_open_runs", "native_capture_policy", "permission_grants", "permission_audit",
   // What agents have asked to change. It waits for an hour at most, and what the user allowed is where it was made.
   "agent_asks",
   // Where Solum has written extension entries in files of other programs: paths of this computer and what it wrote, which the export never carries.
@@ -271,6 +271,8 @@ export const LEFT_TABLES: ReadonlySet<string> = new Set([
   "connector_accounts", "connector_services",
   // Files picked in the Google Drive Picker: the pick belongs to this device's Google connection (whose tokens are not in a backup either) and its drive.file grant (#521).
   "drive_picked_files",
+  // Which connection has stopped, and since when. It is looked at again with every try, so it says nothing anywhere else (#721).
+  "connection_outages",
   // Brokered connection grants. A yes to an agent counts only on the device where it was given (#521).
   "connection_grants",
   // Routing decisions of One DB tasks: a log of this workspace, which names ids and fixed codes only and is kept on this

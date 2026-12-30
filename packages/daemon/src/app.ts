@@ -13,11 +13,11 @@ import {
   Extensions, EXTENSION_TARGETS, OFFICIAL_PLACES, ServerSources, SourceError, type CliPlace,
   AnswerEvalCases, AnswerFeedbackStore, FEEDBACK_RATINGS, FEEDBACK_REASONS, type AnswerEvalExpectation, type ConversationTurn,
   AddedEntries, ANNOTATION_VERSION, annotationPlaceInWords, readAnnotation, GITHUB, SKILL_FOLDERS, Skills, SkillSources,
-  applyRestore, assertNoExchange, cancelRestore, clearBackupLeftovers, CONNECTED_DIRS_KEY, createBackup, encryptBackups, encryptionId, listBackups, PLUGIN_DIRS_KEY, clearStaging, prepareRestore, restoreStatus, stopEncryptingBackups, verifyBackup, allowLearnOnce,
+  applyRestore, assertNoExchange, cancelRestore, clearBackupLeftovers, onDatabase, REMOVING, type OnStart, CONNECTED_DIRS_KEY, createBackup, encryptBackups, encryptionId, listBackups, PLUGIN_DIRS_KEY, clearStaging, prepareRestore, restoreStatus, stopEncryptingBackups, verifyBackup, allowLearnOnce,
   FOREST_CHOICES, superseded, AgentInbox, InboxFunnel, checkTunnels, INBOX_KINDS, publicAddress, ForestAgent, ForestError, ForestPasses, McpError, McpServers, MCP_TOOL_MODES, ToolRun, type AssistantReply, type ToolStep, type ToolCall, answerChat, answerChatFromWeb, answerFromRecords, CAPTION_LIMITS, CONTEXT_LINES, assertExecutionAllowed, AUTO_MODEL, budgetStatus, defaultModelOf, EFFORTS, quotaOrder, type Effort, CaptureStorage, ChannelError, ChannelRuntime, checkMcpServer, deviceAddress, Devices, calendarHost, Calendars, endOpenAsks,
   PROGRAMS_KEY, usePrograms,
   ChatQueue, checkSignIn, refreshQuotaStatus, chosenNow, Conversations, detectOnboardingConnections, LiveBoard, homePolicy, requireHomePolicy, checkedChatMemoryContext, checkedChatRecordContext, prepareHomeContinuity, modelWindow, LOCAL_WINDOW, type ChatRecordContext, type ChatMemoryContext, type HomePolicy, told,
-  agentEndpoint, atAccount, withAccounts, ApiKeys, BRIDGE_PORT, bridgeCommand, canSearchWeb, cannotSearch, detectAvailableModels, namedModelRows, namedChoice, hasLearnConsent, hasLearnOnce, embedOnDevice, evaluateExecutionGate, generateGrokBotMcpConfig, getDefaultAgentServices,
+  agentEndpoint, atAccount, withAccounts, ApiKeys, BRIDGE_PORT, bridgeCommand, canSearchWeb, cannotSearch, detectAvailableModels, namedModelRows, namedChoice, hasLearnConsent, hasLearnOnce, embedOnDevice, evaluateExecutionGate, excerptOf, generateGrokBotMcpConfig, getDefaultAgentServices,
   getDefaultChannelAdapters, getSettings, GROK_COMPATIBILITY_NOTES,Harness, inEnglish, isChoosing, isDashboardRequest, AiInstaller, type Installer, type InstallTools, INSTALLERS, isInstallable, buildQuickCaptureRecord, NO_AI_TEXTS, LimitLog, isDay, isPluginKind, LANGUAGES, languageFor, LOCAL_MODEL, mediaType, MemoryHub, migrateRepriseExport, MODEL_TASKS,
   ModelError, DueReminders, MeetingCompletion, REPORT_PARTS, moveOldSettings, findPlaces, planRemoval, thisComputer, Notices, OneDb, readManifest, lookAtPlugin, lookAtMemoryFolder, reasonOf, Recordings, RecordSearch, RecordTrash, ChangeReceipts, HOME_CHANGE_TEXTS, RepriseCaptureController, resetSettings,
   measureRepriseLibrary, resolveModels, SavedViews,
@@ -70,7 +70,7 @@ import { appleNotesFolders, appleNotesStatus, chooseAppleNotesFolders, copyApple
 import { bringChats, bringNotes, previewChatImport, previewNotes, readFromNotion, requireWorkspace, takeNotes } from "./noteTransfer.js";
 import { NotionImport } from "./notionImport.js";
 import { answerAsk, clearAsk, listAsks } from "./agentChanges.js";
-import { listPermissions, notePermissions, permissionLog, takeBack } from "./permissions.js";
+import { listPermissions, noLongerInHome, notePermissions, permissionLog, takeBack } from "./permissions.js";
 import { listPages, readPage, requireInstance, savePage } from "./memoryPages.js";
 import { declineForestRead, disableForestRead, enableForestRead, forestGrantStatus, grantForestRead, reopenForestRead, revokeAllForestReads, revokeForestRead } from "./forestGrants.js";
 import { approveForestProposal, listForestProposals, pruneForestProposals, rejectForestProposal, summaryForestProposals } from "./forestProposals.js";
@@ -269,6 +269,7 @@ export async function createSolumContext(
     /** Test seam: what the AI installer sees of this computer. */ installTools?: Partial<InstallTools>;
     /** Managed packaged startup must not run previously enabled integrations before Setup. */ deferUntilOnboarding?: boolean;
     /** Explicit fixture opt-in/opt-out; normally only a genuinely new workspace gets samples. */ seedDemo?:boolean;
+    /** What the start is doing, for the window of the app. */ progress?: OnStart;
   } = {},
 ): Promise<SolumContext> {
   const chosen = options.workspaceDir || process.env.SOLUM_WORKSPACE_DIR;
@@ -286,7 +287,7 @@ export async function createSolumContext(
   let damaged: string | undefined;
   let restoredAtStartup=false;
   if (options.finishRestore) {
-    const restored = await applyRestore(workspaceDir);
+    const restored = await applyRestore(workspaceDir, options.progress);
     restoredAtStartup=!!restored;
     if (restored?.problem) console.error(`The backup was not restored: ${restored.problem}`);
     else if (restored) console.log(`Restored ${restored.backup.name}. The workspace from before is in ${path.join(workspaceDir, restored.aside)}.`);
@@ -311,7 +312,7 @@ export async function createSolumContext(
   };
   let recovery: DatabaseRecovery | undefined;
   if (options.finishRestore && process.env.SOLUM_SKIP_DB_CHECK !== "1") {
-    const checked = await checkAndRecoverDatabase(workspaceDir);
+    const checked = await checkAndRecoverDatabase(workspaceDir, { progress: options.progress });
     if (checked.deferred === "lease-busy") {
       // Another program is preparing or cancelling a restore. Nothing was moved, and starting empty would hide the damage.
       throw new Error("Solum found a damaged database, but another program is preparing or cancelling a restore of this workspace (restore.lock is held). Nothing was changed. Close other Solum processes and start again.");
@@ -335,6 +336,7 @@ export async function createSolumContext(
   }
   // solumd knows when the app waits for something, so solum-mcp leaves a scrub to it for longer than solumd puts one off.
   const patience = 2 * SCRUB_WAITS.mostMs;
+  options.progress?.(onDatabase("open", path.join(workspaceDir, "solum.db")));
   const db = new OneDb({ workspaceDir, scrubLater: options.finishRestore ? SCRUB_WAITS : { quietMs: patience, mostMs: patience, againMs: patience } });
   try {
     // One that started just now.
@@ -372,6 +374,7 @@ export async function createSolumContext(
       await clearSamples(workspaceDir);
       await tidySpeechCopies(db);
       new SentLog(db).tidy();
+      options.progress?.({ step: "open", quiet: REMOVING });
       await clearBackupLeftovers(workspaceDir).catch((error: Error) => console.error(`What a backup or a restore has left in the workspace could not be removed yet: ${error.message}`));
       // On a slow or missing disk this can take long, and nothing waits for it.
       void removeCutOff(db);
@@ -379,8 +382,10 @@ export async function createSolumContext(
     // Before anything of the last run is settled. What a restore has brought was cut off by nothing here.
     // Only the words about it are lost when that fails.
     if (options.finishRestore) try { noteStop(db, restoredAtStartup); } catch (error) { console.error(error); }
+    options.progress?.({ step: "memory", quiet: 120 });
     const memoryHub = new MemoryHub(workspaceDir);
     await memoryHub.init();
+    options.progress?.({ step: "start", quiet: 60 });
     const scheduler = new SchedulerEngine(db);
     // Before anybody reads how far the last run came. What cannot go back now is tried again before the next pass, and the page says so.
     const setupReady=()=>!options.deferUntilOnboarding||managedSetupReady(db);
@@ -1435,6 +1440,8 @@ export interface Question {
   asked?:boolean;
   /** This is the answer to the message as the user has just sent it from the app. One that waits, is tried again or comes another way has not got this. Nor does one that has waited for the yes to where the user is. */
   direct?:boolean;
+  /** A model on this computer answers in place of a service that was not reached. The turn is not one that has to stay here, so nothing of those that do goes into it. */
+  standsIn?:boolean;
   /** Stable app conversation ID, independent of selected provider. */
   conversationId?:string;
   /** Asks the user for a yes to where they are. Only for a turn of the Home conversation, and only when that is switched on. */
@@ -1459,7 +1466,7 @@ type HomeAnswer=Awaited<ReturnType<typeof answerChatFromWeb>>&{
   recordContext?:ChatRecordContext; memoryContext?:ChatMemoryContext; readSteps?:ToolStep[]; taskProposal?:HomeTaskProposal; note?:string; change?:HomeChange; project?:ProjectDecision;
 };
 /** Answers with what the workspace knows. Changes nothing in it. `check` gets every text of the user that goes along, right before that. */
-async function answerQuestion(ctx: SolumContext, { message, history:priorHistory, conversationId, attached = [], files = [], modelId, effort, onDevice, web, findings, answered = [], usedFor, because, home, canonicalToken,taskAuthorized, incognito, reads = true, asked, direct, situation, readOnly, allow, earlierDay, askWhere }: Question, signal: AbortSignal, check?: QueueCheck):Promise<HomeAnswer> {  if (home) requireHomePolicy(ctx.db, home);
+async function answerQuestion(ctx: SolumContext, { message, history:priorHistory, conversationId, attached = [], files = [], modelId, effort, onDevice, web, findings, answered = [], usedFor, because, home, canonicalToken,taskAuthorized, incognito, reads = true, asked, direct, situation, readOnly, allow, earlierDay, askWhere, standsIn }: Question, signal: AbortSignal, check?: QueueCheck):Promise<HomeAnswer> {  if (home) requireHomePolicy(ctx.db, home);
   const chosen = chosenModel(ctx, modelId, web);
   if(web&&!canSearchWeb(chosen))throw cannotSearch();
   const beforeSettings = getSettings(ctx.db);
@@ -1478,7 +1485,7 @@ async function answerQuestion(ctx: SolumContext, { message, history:priorHistory
       try{requireCurrent();return homeConversation(ctx).store.canPlan(canonicalToken,conversationId,message)&&!ctx.recoveryOnly;}catch{return false;}
     },signal):undefined;
   // A job at set times is only proposed: nothing is saved, so it needs no more than the user's own words in the app.
-  const jobOffer=home&&asked&&beforeSettings.models.autoTaskProposals===true&&canonicalToken&&conversationId&&chosen!==LOCAL_MODEL&&!findings&&!answered.length&&!files.length&&!attached.length&&!ctx.recoveryOnly
+  const jobOffer=home&&asked&&!standsIn&&beforeSettings.models.autoTaskProposals===true&&canonicalToken&&conversationId&&chosen!==LOCAL_MODEL&&!findings&&!answered.length&&!files.length&&!attached.length&&!ctx.recoveryOnly
     ?()=>homeJobOffer(ctx.db,ctx.scheduler,{message,modelId:chosen,onDevice:!!onDevice||home.localOnly},()=>{
       try{requireCurrent();return homeConversation(ctx).store.canPlan(canonicalToken,conversationId,message);}catch{return false;}
     }):undefined;
@@ -1489,7 +1496,7 @@ async function answerQuestion(ctx: SolumContext, { message, history:priorHistory
   // How much of the conversation goes along follows the model that was chosen. Auto on this computer can only mean a local one.
   const window=canonicalHome?isChoosing(chosen)?onDevice?LOCAL_WINDOW:undefined:await modelWindow(chosen):undefined;
   requireCurrent();
-  const continuity=canonicalHome&&conversationId?prepareHomeContinuity(ctx.db,conversationId,!!onDevice,window):undefined;
+  const continuity=canonicalHome&&conversationId?prepareHomeContinuity(ctx.db,conversationId,!!onDevice&&!standsIn,window):undefined;
   // A canonical plain answer may already be complete after the model's
   // tool-choice call. Never take this shortcut around attachments/MCP results.
   const directReply=!!canonicalToken&&!attached.length&&!files.length&&!findings&&!answered.length;
@@ -1502,10 +1509,12 @@ async function answerQuestion(ctx: SolumContext, { message, history:priorHistory
     :readOnly&&chosen!==LOCAL_MODEL?await runHomeReadTools(ctx.db,ctx.memoryHub,{message,history:priorHistory,modelId:chosen,effort,onDevice,directReply:true,situation,allow,fromEarlierDay:earlierDay},signal,requireCurrent):undefined;
   const history=run?.history??continuity?.recent??priorHistory;
   requireCurrent();
+  // Before anything is taken from it, because a page that has changed is read again here. An answer that is there already was checked with it.
+  if(!run?.directReply)await run?.revalidate();
   // In a session, memory is searched only when the user allows it (reads). Otherwise main's admission holds: the canonical
   // Home reads for itself, a legacy /api/chat caller without the app's own header reads nothing, a channel reads as always.
   const hits=(incognito?!reads:canonicalHome||run||home&&!canonicalToken&&!asked&&usedFor!=="channel")?[]:(await ctx.memoryHub.search(message,{limit:5})).filter(hit=>!allow||allow(hit.title,hit.excerpt));
-  const contextSnippets=[...attached,...(run?.snippets??hits.map(hit=>hit.excerpt).filter(Boolean))];
+  const contextSnippets=[...attached,...(run?.snippets??hits.map(excerptOf).filter(Boolean))];
   const recordStats=!reads?{total:0,tasks:0,projects:0,events:0}:{
     total:ctx.db.countRecords(),tasks:ctx.db.countRecords({type:"task"}),projects:ctx.db.countRecords({type:"project"}),events:ctx.db.countRecords({type:"event"}),
   };
@@ -1520,7 +1529,6 @@ async function answerQuestion(ctx: SolumContext, { message, history:priorHistory
   if(canonicalHome&&actualModel===LOCAL_MODEL&&(chosen!==LOCAL_MODEL||!isDashboardRequest(message)))
     return {reply:NO_AI_TEXTS[await noAiReason(ctx,chosen)],modelUsed:LOCAL_MODEL,contextSnippets:[],recordStats,...(run?.routing&&{routing:run.routing})};
   const citationRules=run&&sourceRules(run);
-  await run?.revalidate();
   const answer:Awaited<ReturnType<typeof answerChatFromWeb>>=run?.directReply??await((canonicalHome?run?.webRequested:web)?answerChatFromWeb:answerChat)(ctx.db,{
     onDevice:run?.onDevice??onDevice,message,history,contextSnippets,recordStats,place:run?.where?.place,findings:[findings,run?.where?.note,citationRules].filter(Boolean).join("\n\n")||undefined,usedFor,because,effort:effort??run?.effort,pinnedName:run?.pinnedName,
     situation,noImplicitDashboard:!!situation||canonicalHome&&chosen!==LOCAL_MODEL,
@@ -2203,6 +2211,8 @@ async function addPlugin({ ctx, body }: RouteCall) {
     throw refuse(409, "Nothing was run. This plugin or its folder has changed since you saw it. Check the folder and try again.");
   }
   authorizeUserAction(ctx, "settings_change", `memory plugin ${id} in ${dirPath}`);
+  // The yes to search it in Home was for the code in the folder of then.
+  if (storedPlugins(ctx.db)[id] !== dirPath) noLongerInHome(ctx.db, id);
   // Whatever the plugin's code throws is for the user to see, not an error of Solum.
   const kind = await ctx.memoryHub.usePlugin(dirPath).catch((error: Error) => {
     throw new InputError(`The plugin could not be loaded: ${error?.message ?? error}`);
@@ -2219,6 +2229,7 @@ function removePlugin({ ctx, params }: RouteCall) {
   authorizeUserAction(ctx, "settings_change", `remove memory plugin ${id}`);
   ctx.memoryHub.removePlugin(`custom:${id}`);
   ctx.db.setSetting(MEMORY_PLUGINS_KEY, others);
+  noLongerInHome(ctx.db, id);
   return { removed: `custom:${id}` };
 }
 

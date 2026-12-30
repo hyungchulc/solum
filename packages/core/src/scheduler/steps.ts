@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { createBackup, removeOldBackups } from "../backup/backup.js";
 import type { OneDb } from "../db/oneDb.js";
 import { RecordTrash } from "../db/recordTrash.js";
@@ -9,7 +9,7 @@ import { ForestAgent } from "../memory/forestAgent.js";
 import { ForestPasses, type PageChange, type PassSettings } from "../memory/forestPasses.js";
 import type { ForestPass } from "../memory/forestTools.js";
 import type { MemoryHub } from "../memory/memoryHub.js";
-import { trustedWrite } from "../memory/memoryForest.js";
+import { trustedWrite, WELCOME_NOTE } from "../memory/memoryForest.js";
 import { runEvalCases } from "../models/answerEvalCases.js";
 import { AUTO_MODEL, generateAssistantReply, LOCAL_MODEL } from "../models/modelRouter.js";
 import { canAsk, canUseTools, ModelError, placeOf, type Destination } from "../models/providers.js";
@@ -76,7 +76,8 @@ export interface StepCall {
   own?: (call: StepCall) => Promise<StepResult>;
   /** The step in its run, and what writes its end down before `run` returns. */
   run?: { runId: string; position: number };
-  done?: (result: StepResult) => void;
+  /** With `goesOn`, it is what there is up to now. */
+  done?: (result: StepResult, goesOn?: boolean) => void;
 }
 
 /** All that there is to know about a kind of step. The app describes a step by this alone. */
@@ -118,7 +119,7 @@ const plain = { model: "none", twice: false, memory: false } as const;
 /** `memory` is about the memory in use. These go by the forest that Solum is an agent of, and check for themselves who keeps it. */
 const forestPass = (pass: ForestPass) => ({
   ...plain, model: "chosen", pass, reads: ["The raw turns of every agent and the pages of the forest. They go to the model."], unset: "Skipped. Solum is not set up in a forest.",
-  counts: { pagesAdded: "Pages added", pagesChanged: "Pages changed", pagesRemoved: "Pages taken out", keptBack: "Kept back from the model" },
+  counts: { pagesAdded: "Pages added", pagesChanged: "Pages changed", pagesRemoved: "Pages taken out", keptBack: "Kept back from the model", daysLeft: "Days still to do" },
   run: async ({ db, pass: settings, signal, run, done }: StepCall) => new ForestPasses(db).pass({ pass, settings: settings!, signal, run, done }),
 }) satisfies Partial<StepDefinition>;
 
@@ -149,7 +150,7 @@ export const STEPS: Record<StepKind, StepDefinition> = {
   },
   collect_notes: {
     ...plain, memory: true, kind: "collect_notes", title: "Collect daily notes",
-    does: "Reads the seven newest daily notes of the memory in use, line by line, without their titles. Steps after it work with these lines.",
+    does: "Reads the seven newest daily notes of the memory in use, line by line, without their titles. Pages with text from your screen are left out. Steps after it work with these lines.",
     reads: ["Daily notes of the memory in use"], writes: ["Lines for later steps, only while this runs"],
     counts: { notesRead: "Daily notes", linesRead: "Lines read" }, run: collectNotes,
   },
@@ -161,9 +162,9 @@ export const STEPS: Record<StepKind, StepDefinition> = {
   },
   propose_highlights: {
     ...plain, memory: true, kind: "propose_highlights", title: "Propose highlights",
-    does: "Puts up to 30 of these lines on one page of highlights for the day. It is only a proposal, and you decide about it in Memory.",
+    does: "Puts up to 30 of these lines on one page of highlights, each with the note it is from, when no night has proposed them before and no page has them. While an earlier page still waits for you, they are added to it. It is only a proposal, and you decide about it in Memory. No model judges the lines.",
     reads: ["The lines from “Collect daily notes”"], writes: ["A proposal for one memory page"],
-    needs: "collect_notes", counts: { facts: "Highlights", proposalsCreated: "New proposals" }, run: proposeHighlights,
+    needs: "collect_notes", counts: { facts: "Highlights", proposalsCreated: "New proposals" }, run: (call) => proposeHighlights(call),
   },
   retrieval_eval: {
     ...plain, memory: true, kind: "retrieval_eval", title: "Memory Retrieval Eval",
@@ -191,12 +192,12 @@ export const STEPS: Record<StepKind, StepDefinition> = {
   },
   forest_daily: {
     ...forestPass("daily"), kind: "forest_daily", title: "Write the daily record of the forest", before: "forest_filing",
-    does: "Has the model write what was said and done into the page of its day in your Memory Forest. It works on a copy, which takes the place of the pages only when the forest finds nothing worse than before.",
+    does: "Has the model write what was said and done into the page of its day in your Memory Forest. It works on a copy, which takes the place of the pages, a few days at a time, only when the forest finds nothing worse than before. What does not fit into a night goes on in the next one.",
     writes: ["Pages of days in the forest"],
   },
   forest_filing: {
     ...forestPass("filing"), kind: "forest_filing", title: "File the daily record of the forest",
-    does: "Has the model put what the pages of the days say into the pages about each subject in your Memory Forest. It works on a copy, which takes the place of the pages only when the forest finds nothing worse than before.",
+    does: "Has the model put what the pages of the days say into the pages about each subject in your Memory Forest. It works on a copy, which takes the place of the pages, a few days at a time, only when the forest finds nothing worse than before. What does not fit into a night goes on in the next one.",
     writes: ["Pages about subjects in the forest"],
   },
   forest_upkeep: {
@@ -359,63 +360,78 @@ async function backup({ db, isOn, signal }: StepCall): Promise<StepResult> {
 interface CollectedNotes {
   /** The connection of the memory that they are from. */
   instance: string;
-  paths: string[];
-  lines: string[];
+  lines: { text: string; path: string }[];
 }
 
-const NO_NOTES = "No daily notes to compact.";
+const NO_NOTES = "No daily notes to compact.", NOTHING_NEW = "Nothing new to keep.";
+
+/** Pages of a day that are text from a screen, and what Solum itself has put on the first one. Neither is a note of the user. */
+const isCapture = (path: string) => path.startsWith("05-daily/reprise/");
+const welcome = new Set(WELCOME_NOTE.split("\n").map((line) => line.trim()));
 
 async function collectNotes({ hub, work }: StepCall): Promise<StepResult> {
   // Before the first wait, so that a switch meanwhile is seen as one.
   const instance = hub.instance();
-  const notes = (await hub.exportEntries()).filter((entry) => entry.layer === "daily").sort((a, b) => noteDate(b).localeCompare(noteDate(a))).slice(0, 7);
-  const found = notes.flatMap(({ content }) => content.split(/\r?\n/).map((raw) => raw.trim().replace(/^[-*+]\s+/, "")).filter((line) => line && !/^#\s/.test(line)));
-  work.collect_notes = { instance, paths: notes.map(({ path }) => path), lines: found };
+  const notes = (await hub.exportEntries()).filter(({ layer, path }) => layer === "daily" && !isCapture(path)).sort((a, b) => noteDate(b).localeCompare(noteDate(a))).slice(0, 7);
+  const found = notes.flatMap(({ path, content }) => content.split(/\r?\n/).map((raw) => raw.trim()).filter((raw) => !welcome.has(raw)).map((raw) => ({ path, text: raw.replace(/^[-*+]\s+/, "") })).filter(({ text }) => text && !/^#\s/.test(text)));
+  work.collect_notes = { instance, lines: found };
   return {
     summary: found.length ? `Read ${found.length} lines in ${notes.length} daily notes.` : NO_NOTES,
     metrics: { notesRead: notes.length, linesRead: found.length },
   };
 }
 
+/** A line by what it says, whatever its spacing and capitals. */
+const saying = (line: string) => line.normalize("NFC").toLowerCase().replace(/\s+/g, " ").trim();
+
 function leaveOutRepeats(notes: CollectedNotes): StepResult {
-  const once = new Map<string, string>();
-  for (const line of notes.lines) {
-    const key = line.toLowerCase().replace(/\s+/g, " ");
-    if (!once.has(key)) once.set(key, line);
-  }
+  const once = new Map<string, CollectedNotes["lines"][number]>();
+  for (const line of notes.lines) if (!once.has(saying(line.text))) once.set(saying(line.text), line);
   const repeated = notes.lines.length - once.size;
   notes.lines = [...once.values()];
   return { summary: `Left out ${repeated} repeated lines.`, metrics: { duplicatesRemoved: repeated } };
 }
 
-async function proposeHighlights({ db, hub, work }: StepCall): Promise<StepResult> {
-  const { instance, paths, lines: found } = work.collect_notes!;
+/** New ones in a night, and all that one proposal can hold. More than that would be a page that nobody reads. The others wait. */
+const MOST_NEW = 30, MOST_WAITING = 100, MOST_LINE = 500;
+const NIGHT = /(^|\/)03-mtm\/nightly\/\d{4}-\d{2}-\d{2}\.md$/, SOURCE = /( \(\[\[[^\][]+\]\]\))+$/;
+const highlight = ({ text, path }: CollectedNotes["lines"][number]) => `- ${text.slice(0, MOST_LINE)} ([[${path.replace(/\.md$/, "")}]])`;
+/** What a line of a page says, without its bullet and the page that it came from. */
+const plainLine = (raw: string) => saying(raw.trim().replace(/^[-*+]\s+/, "").replace(SOURCE, "").slice(0, MOST_LINE));
+
+async function proposeHighlights(call: StepCall, again = true): Promise<StepResult> {
+  const { db, hub, work } = call, { instance, lines: found } = work.collect_notes!, { sqlite } = db;
   const same = () => {
     if (hub.instance() !== instance) throw told(Error, "The memory was switched or connected again during this run, so nothing was proposed there from the notes of the other one.");
   };
   same();
-  const facts = found.slice(0, 30);
-  if (!facts.length) return { summary: NO_NOTES, metrics: { facts: 0, proposalsCreated: 0 } };
-  const { currentRevision, kind } = await hub.status();
+  if (!found.length) return { summary: NO_NOTES, metrics: { facts: 0, proposalsCreated: 0 } };
+  const { currentRevision, kind } = await hub.status(), pages = await hub.exportEntries();
+  // Only one waits. An earlier one goes into the new one, also when its page has changed since, so that nobody can approve it any more.
+  const waiting = (await hub.listProposals()).filter(({ path, status, provenance, authorModel }) => status === "pending" && provenance === "tool_output" && authorModel === LOCAL_MODEL && NIGHT.test(path));
+  same();
+  const kept = new Set(pages.filter(({ layer }) => layer !== "daily").flatMap(({ content }) => content.split(/\r?\n/).map(plainLine)));
+  const handled = sqlite.prepare("SELECT 1 FROM highlight_lines WHERE memory = ? AND line = ?"), keyOf = (text: string) => createHash("sha256").update(plainLine(text)).digest("hex");
+  const carried = new Map(waiting.flatMap(({ content }) => content.split(/\r?\n/)).filter((line) => line.startsWith("- ") && !kept.has(plainLine(line))).map((line) => [plainLine(line), line]));
+  const fresh = found.filter(({ text }) => !kept.has(plainLine(text)) && !carried.has(plainLine(text)) && !handled.get(kind, keyOf(text))).slice(0, Math.min(MOST_NEW, Math.max(0, MOST_WAITING - carried.size)));
+  if (!fresh.length && (waiting.length < 2 && !waiting[0]?.stale || !carried.size)) return { summary: NOTHING_NEW, metrics: { facts: 0, proposalsCreated: 0, ...(waiting[0] && { proposalId: waiting[0].id }) } };
   // In the zone of the schedule. At two at night in Seoul, it is still yesterday in UTC.
   const date = dayIn(getSettings(db).scheduler.timeZone, new Date());
-  const path = (kind === "llm-wiki" ? "topics/" : "") + "03-mtm/nightly/" + date + ".md";
-  const content = ["# Daily highlights " + date, "", ...facts.map((line) => "- " + line.slice(0, 500))].join("\n");
-  const pages = await hub.exportEntries();
-  // Approved before. Without this, a job that waits for a change would propose it again after every approval.
-  if (pages.some((page) => page.path === path && page.content.trim() === content.trim())) {
-    return { summary: "The highlights are up to date.", metrics: { facts: facts.length, proposalsCreated: 0 } };
-  }
-  // An unrelated write leaves an earlier proposal valid, so reuse it unless its own page changed.
-  const existing = (await hub.listProposals()).find((p) => p.path === path && p.content === content && p.status === "pending" && !p.stale);
-  same();
-  const proposal = existing ?? await hub.proposeWrite({
-    path, layer: "mtm", mode: "replace", content, baseRevision: currentRevision,
-    authorModel: LOCAL_MODEL, provenance: "tool_output", evidenceRefs: paths,
+  const path = (kind === "llm-wiki" ? "topics/" : "") + "03-mtm/nightly/" + date + ".md", all = [...carried.values(), ...fresh.map(highlight)];
+  // A page that was approved earlier on this day stays as it is, with the new lines after it.
+  const before = pages.find((page) => page.path === path)?.content.trimEnd() ?? `# Daily highlights ${date}\n`;
+  const write = () => hub.proposeWrite({
+    path, layer: "mtm", mode: "replace", content: [before, ...all].join("\n"), baseRevision: currentRevision, replaces: waiting.map(({ id }) => id),
+    authorModel: LOCAL_MODEL, provenance: "tool_output", evidenceRefs: [...new Set([...waiting.flatMap(({ evidenceRefs }) => evidenceRefs), ...fresh.map((line) => line.path)])],
   });
+  // Somebody can have decided about an earlier one or written another page at that very moment. Then it is worked out anew, once.
+  const proposal = await write().catch((error: unknown) => { if (again) return undefined; throw error; });
+  if (!proposal) return proposeHighlights(call, false);
+  // A stop right before this changes nothing: what waits is read from the proposal, too.
+  db.transaction(() => { for (const line of all) sqlite.prepare("INSERT OR IGNORE INTO highlight_lines (memory, line) VALUES (?, ?)").run(kind, keyOf(line)); });
   return {
-    summary: `Compacted ${paths.length} daily notes into ${facts.length} highlights for owner review.`,
-    metrics: { facts: facts.length, proposalsCreated: existing ? 0 : 1, proposalId: proposal.id },
+    summary: lines(`Collected ${fresh.length} new lines from ${new Set(fresh.map((line) => line.path)).size} daily notes for your review. No model has judged them.`, !!waiting.length && "They are on one page with what was still waiting for you."),
+    metrics: { facts: fresh.length, proposalsCreated: 1, proposalId: proposal.id },
   };
 }
 

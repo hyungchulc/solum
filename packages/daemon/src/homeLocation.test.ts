@@ -52,7 +52,8 @@ const here = (extra: Partial<Position> = {}): Position => { const now = Date.now
 const near = (extra: Partial<Position> = {}) => coarse(here(extra));
 const yes = (id: string, position: Position, extra: object = {}) => call("POST", `/api/home/calls/${id}`, { approved: true, position, text: positionText(position), ...extra });
 const kept = (folder = join(dir, "workspace")): Buffer[] => readdirSync(folder).flatMap((name) => { const path = join(folder, name); return statSync(path).isDirectory() ? kept(path) : [readFileSync(path)]; });
-const isKept = (words: string) => kept().some((bytes) => bytes.includes(words));
+/** Not as the seconds of a time, such as 21:41:59.332Z. */
+const isKept = (words: string) => kept().some((bytes) => new RegExp(`(?<![:\\d])${words.replaceAll(".", "\\.")}`).test(bytes.toString("latin1")));
 
 it("asks with the model and the place it goes to, sends exactly what was shown after a yes, and writes the coordinates down nowhere", async () => {
   updateSettings(ctx.db, { privacy: { keepSentText: true } });

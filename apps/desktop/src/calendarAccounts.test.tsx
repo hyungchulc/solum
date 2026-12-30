@@ -4,6 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { Api, CalendarAccountInfo, CalendarInfo, TaskListInfo } from './api'
 import { CalendarAccounts } from './components/CalendarAccounts'
 import { initializeI18n } from './i18n'
+import { openedConnection } from './openedConnection'
 import { WorkspaceApi } from './workspace'
 
 const one:CalendarInfo = {id:'w',name:'Work',chosen:false,events:0,unread:0,unreadNames:[],withheld:0,writes:false,readonly:false,takesNew:false,tells:false,onlyRead:0,refused:0,missing:0,asks:[]}
@@ -131,4 +132,19 @@ it('writes to a calendar and puts new events there only after a choice for each,
   expect((group.getByRole('checkbox',{name:/^Write my/}) as HTMLInputElement).disabled).toBe(true)
   group.getByText('The server only lets you read this calendar.')
   expect(api.changeCalendar.mock.calls).toEqual([{chosen:true},{writes:true},{takesNew:true},{event:'y',there:'delete'},{missing:'keep'}].map(change=>['k',{calendar:'w',...change}]))
+})
+
+it('is where a notice about this account leads, and not where one of another or an old one does',async()=>{
+  api.calendars.mockResolvedValue({accounts:[account,{...account,id:'other',name:'Fastmail'}]})
+  const led = async (source:string,id:string,later=0) => {
+    cleanup(); openedConnection.set({source,account:id}); vi.setSystemTime(Date.now()+later)
+    show(); await screen.findByRole('article',{name:'iCloud'})
+    // Its card goes to itself once it is drawn.
+    await act(async()=>{})
+    return document.activeElement?.getAttribute('aria-label')??null
+  }
+  vi.useFakeTimers({shouldAdvanceTime:true})
+  expect([await led('calendar','other'),openedConnection.get()]).toEqual(['Fastmail',undefined])
+  expect(await led('mcp','k')).toBeNull()
+  expect([await led('calendar','k',60_000),openedConnection.get()]).toEqual([null,undefined])
 })

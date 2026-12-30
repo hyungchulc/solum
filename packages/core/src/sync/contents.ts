@@ -49,7 +49,7 @@ export const NOT_SYNCED: ReadonlySet<string> = new Set([
   "settings", "dashboards", "saved_views", "project_profiles", "project_profile_folders", "harness_versions", "attachments", "imported_notes",
   // What was done here.
   "record_changes", "saved_searches", "saved_search_hits", "answer_feedback", "answer_eval_cases", "answer_eval_results", "chat_queue", "recordings", "quick_writes", "notices_seen", "deleted_files", "picture_compaction", "picture_compaction_pending",
-  "scheduler_jobs", "scheduler_own_jobs", "scheduler_runs", "scheduler_pipelines", "scheduler_run_steps", "scheduler_open_runs", "scheduler_cursors", "scheduler_seen_memory",
+  "scheduler_jobs", "scheduler_own_jobs", "scheduler_runs", "scheduler_pipelines", "scheduler_run_steps", "scheduler_open_runs", "scheduler_cursors", "scheduler_seen_memory", "highlight_lines",
   "model_usage", "model_limits", "sent_requests", "security_audit",
   // Routing decisions of One DB tasks are kept on the device where they were made (#517).
   "task_routing_audit",
@@ -68,6 +68,8 @@ export const NOT_SYNCED: ReadonlySet<string> = new Set([
   "workspace_layouts",
   // Connector states: a sign-in and a granted scope count only on the device where the user gave them (#521).
   "connector_accounts", "connector_services",
+  // Which of them has stopped, and since when: about the connections of this device (#721).
+  "connection_outages",
   // Files picked in the Google Drive Picker: the pick belongs to the Google connection of this device (#521).
   "drive_picked_files",
   // Connection broker grants: a yes to an agent counts only where and while it was given (#521).

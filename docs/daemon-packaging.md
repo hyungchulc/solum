@@ -54,12 +54,12 @@ process so a plugin timer or watcher cannot outlive the OS-released lock. The pr
 disposable workspaces and verify port refusal, concurrent starts, aliases,
 crash recovery, pending restore preservation, and shutdown with a live plugin timer.
 
-## Pinned Node runtime for macOS
+## Pinned Node runtime
 
 Do not copy Node from Homebrew or depend on the user's PATH: those executables
 may refer to other files in a developer's installation. The staging tool takes
-a locally supplied, official Node.js 24 LTS archive for `darwin-arm64` or
-`darwin-x64`, pinned to Node **v24.24.0** (the December 2026 security release).
+a locally supplied, official Node.js 24 LTS archive for `darwin-arm64`,
+`darwin-x64` or `linux-x64`, pinned to Node **v24.24.0** (the December 2026 security release).
 It checks the exact archive size and SHA-256 before unpacking only the
 `bin/node` executable and `LICENSE` into a new resource directory. It also
 writes `runtime.json` with the pinned release, target, source URL and archive
@@ -75,7 +75,7 @@ pin: use an isolated GPG home, get the release public key from the official
 check its full fingerprint, then verify the detached signature
 `SHASUMS256.txt.sig` against `SHASUMS256.txt`. For this version the expected
 signer is `5BE8A3F6C8A5C01D106C0AD820B1A390B168D356`. Review the new signed
-hashes and sizes for both targets, update the pins together, and repeat the
+hashes and sizes for all targets, update the pins together, and repeat the
 native smoke tests. Do not accept an unpinned archive or quietly fall back to a
 system Node. No release key, archive or executable needs to be committed.
 
@@ -86,7 +86,7 @@ For example, on a macOS build host, using the archive from
 node scripts/stage-node.mjs darwin-arm64 \
   /absolute/path/to/node-v24.24.0-darwin-arm64.tar.gz \
   /absolute/path/to/new-node-resource
-# For Intel, use darwin-x64 and the corresponding signed archive.
+# For Intel, use darwin-x64 and the corresponding signed archive. Linux has linux-x64.
 node --test scripts/stage-node.test.mjs
 ```
 
@@ -124,10 +124,14 @@ verification.
 
 A native launcher can opt into an attributed startup receipt by setting
 `SOLUM_MANAGED_LAUNCH=1` on its own child process with stdin and stdout both
-redirected to pipes. Generate 32 fresh random bytes for each launch, send their
-64-character lowercase hex representation plus LF through stdin, then close
-the pipe's write end. The daemon requires this exact frame and EOF within
-five seconds before binding a listener or opening a workspace. It never
+redirected to pipes. Generate 32 fresh random bytes for each launch, and send their
+64-character lowercase hex representation plus LF through stdin. With
+`SOLUM_MANAGED_LIFELINE=1`, as the app does it, keep the pipe's write end open
+for as long as the launcher lives and write nothing more: its end tells the
+daemon that the launcher is gone, and the daemon ends as with SIGTERM
+([recovery](recovery.md#when-the-app-is-gone-and-solumd-is-not)). Without that
+variable, close the write end. The daemon requires this exact frame (and EOF
+without the variable) within five seconds before binding a listener or opening a workspace. It never
 echoes the raw challenge. Ordinary CLI launches (without this variable) do
 not read stdin.
 
@@ -139,9 +143,24 @@ stdout beginning with `SOLUM_MANAGED_READY `, followed by a JSON object:
 {"version":1,"digest":"<SHA-256 of the 64 ASCII hex characters, not LF>","pid":123,"port":47821}
 ```
 
+Before that it writes a line for each thing that the start does, beginning with
+`SOLUM_MANAGED_PROGRESS ` and followed by a JSON object with the same version and
+digest, and at most twice a second for one step:
+
+```json
+{"version":1,"digest":"<as above>","step":"restore","done":12000,"total":86000,"percent":14,"bytes":123456}
+```
+
+`step` is one of `lock`, `restore`, `exchange`, `database`, `recover`, `open`,
+`memory` and `start`. Everything else is a number and optional. `quiet` says for
+how many seconds the step may say nothing. No line holds a path or a name, and
+none is a sign of readiness.
+
 The launcher must drain stdout, match the exact version/digest/PID/port
 against its own fresh challenge and process handle, and enforce a bounded
-startup wait. It must not claim a daemon based on a log message or a
+wait for something new, not for the whole start. A line that repeats the one
+before is nothing new. A daemon that waits for the lock of the workspace
+and ends while its last step is `lock` did not get it. It must not claim a daemon based on a log message or a
 successful `/health` response alone. Failed launch, missing receipt, exited
 child or inconsistent metadata is not readiness; terminate only the child
 the launcher owns. This receipt attributes startup to that process, not
@@ -186,7 +205,10 @@ the desktop cannot adopt an unrelated listener. Browser development remains
 a separate, explicit same-origin workflow.
 
 The app shuts down only its retained direct child on final exit (three-second
-grace and force/reap fallback). It constructs a bounded PATH of normal system
+grace and force/reap fallback). One more process it may end, on the user's press:
+a daemon of an earlier app that is gone, when it is proved to be that. With
+`SOLUM_CANCEL_RESTORE=<id>` in a managed launch, the daemon first calls off that
+restore if it still waits. It constructs a bounded PATH of normal system
 and user CLI install locations, including ~/.local/bin and ~/.grok/bin;
 it does not execute login shell startup scripts. solumd adds, after these, the
 folders in the home folder where nvm (its default version), fnm, asdf, mise,
@@ -295,3 +317,43 @@ removes only the invocation-owned temporary paths. A successful command
 prints a local path, byte count and SHA-256; it never publishes a release,
 installs the app or drives Finder. This script's fake-command regression tests
 are not proof of a usable native installer or packaged daemon lifecycle.
+
+## Linux
+
+A packaged window on Linux starts and owns its solumd in the same way as on a Mac: the same
+launcher, receipt, proof and requests (`managed_daemon.rs`, `managed_transport.rs`). Capture, the
+speech helper and the windows of Timeline and Quick Ask are only on a Mac.
+
+```sh
+pnpm build:linux:local --output /absolute/path/to/new-folder \
+  --node-archive /absolute/path/to/node-v24.24.0-linux-x64.tar.gz
+/absolute/path/to/new-folder/usr/bin/solum-desktop
+```
+
+This needs Rust and the packages that Tauri names for Linux, but no Tauri CLI. The folder has the
+places of a Linux package: the app looks for `runtime` and `daemon` in `../lib/Solum` beside its own
+folder. It can be moved. The computer that runs it needs `libwebkit2gtk-4.1-0` and `libgtk-3-0`.
+Installers are [#762](https://github.com/hyungchulc/solum/issues/762).
+
+**What solumd gets of the session.** It starts with an empty environment, as on a Mac, and gets in
+addition the settings that `linux_session.rs` lists: the bus of the session (without it the keyring
+looks absent), the screen and the desktop (without them a sign-in cannot open a browser), the
+folders for settings, the language and the proxy. `LD_LIBRARY_PATH`, `NODE_OPTIONS` and everything
+else stay out. `/snap/bin` is one more place for programs.
+
+**One Solum at a time.** The first holds a lock in `$XDG_RUNTIME_DIR` (or in a folder of its own in
+`/tmp` when that is not private) and listens on a socket beside it. A second start with the same
+home folder asks it to show its window and ends. While the first is ending, the second waits up to
+15 seconds and then starts. The system takes the lock back when the process ends, also after a
+`kill -9`. On Wayland the window comes to the front only when the desktop gave the second start a
+token for that, which starts from a terminal do not have.
+
+**The tray.** Solum asks for the library of the icons (`libayatana-appindicator3` or
+`libappindicator3`) before it makes one, because the crate for them ends the program when it is
+missing. Without it Solum runs without an icon. When the window is closed, Solum asks the desktop
+whether anything shows such icons (`IsStatusNotifierHostRegistered`). If so, the window hides. If
+not, as on GNOME without the extension, closing it quits. Linux shows no text beside the pointer
+for these icons, so the state is the first line of their menu.
+
+**Links and files.** A link opens in the browser of the desktop, and a file is saved in Downloads,
+each after the same question as on a Mac.

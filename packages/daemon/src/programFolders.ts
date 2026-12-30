@@ -5,7 +5,7 @@ import { basename, delimiter, dirname, isAbsolute, join, parse, relative, sep } 
 const FOLDERS = [
   "Library/Application Support/fnm/aliases/default/bin", ".local/share/fnm/aliases/default/bin", ".fnm/aliases/default/bin",
   ".asdf/shims", ".asdf/bin", ".local/share/mise/shims", ".nodenv/shims", ".pyenv/shims", ".volta/bin",
-  ".npm-global/bin", "Library/pnpm", "Library/pnpm/bin", ".bun/bin", ".deno/bin", ".claude/local", ".opencode/bin",
+  ".npm-global/bin", "Library/pnpm", "Library/pnpm/bin", ".local/share/pnpm", ".local/share/pnpm/bin", ".bun/bin", ".deno/bin", ".claude/local", ".opencode/bin",
 ];
 /** The other places where the app looks, and the ones of every system. */
 const HOME_FOLDERS = [".local/bin", ".grok/bin", ".cargo/bin", "bin"];
