@@ -7,6 +7,7 @@ import type { Api, Bootstrap, SolumSettings, ToolCall, ToolStep } from './api'
 import { nowPlaying } from './captions'
 import { Captions } from './components/Captions'
 import { initializeI18n } from './i18n'
+import { microphone } from './microphone'
 import { speech, type SpeechState } from './speech'
 import { WorkspaceApi } from './workspace'
 
@@ -57,6 +58,15 @@ it('listens only after a yes when the sound may leave this computer, and asks ag
   cleanup(); here.mockResolvedValue(true); await show()
   screen.getByText('The speech is recognized on this computer.'); fireEvent.click(button('Listen'))
   expect(start).toHaveBeenLastCalledWith('key', 'en-US', true)
+})
+
+it('says before a press that a recording has the microphone too, where it cannot be shared', async () => {
+  here.mockResolvedValue(true)
+  const recording = microphone.hold('recording', false, () => {})
+  await show()
+  expect(button('Listen').disabled).toBe(false); screen.getByText(/^A meeting is being recorded\. The speech recognition of this computer opens the microphone once more/)
+  act(() => recording.release())
+  expect([button('Listen').disabled, screen.queryByText(/^A meeting is being recorded/), start.mock.calls.length]).toEqual([false, null, 0])
 })
 
 it('translates only after a press, on this computer unless one chooses otherwise, and stops when it is closed', async () => {

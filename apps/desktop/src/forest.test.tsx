@@ -108,7 +108,7 @@ it('lets the user mark chats only for a forest that takes the marked ones, and n
   const chat = (id:string,extra:Partial<Conversation>={}):Conversation => ({id,title:id,pinned:false,onDevice:false,createdAt:'2026-12-01T00:00:00Z',updatedAt:'2026-12-01T00:00:00Z',...extra})
   api.conversations.mockResolvedValue({conversations:[chat('one'),chat('two',{forest:true}),chat('here',{onDevice:true})]})
   api.updateConversation.mockImplementation(async(id:string,patch:object)=>({conversation:chat(id,patch)}))
-  const list = (forest:boolean) => <WorkspaceApi value={api as unknown as Api}><ConversationList workspace="/w" forest={forest} disabled={false} open={()=>{}} changed={()=>{}} close={()=>{}}/></WorkspaceApi>
+  const list = (forest:boolean) => <WorkspaceApi value={api as unknown as Api}><ConversationList workspace="/w" forest={forest} open={()=>{}}/></WorkspaceApi>
   const page = render(list(false)); await screen.findByText('one')
   expect(screen.queryByRole('button',{name:/into the forest/})).toBeNull()
   page.rerender(list(true))
@@ -116,4 +116,9 @@ it('lets the user mark chats only for a forest that takes the marked ones, and n
   await click('Bring one into the forest'); expect(api.updateConversation).toHaveBeenLastCalledWith('one',{forest:true})
   await screen.findByRole('button',{name:'Bring no more of two into the forest'})
   await click('Bring no more of two into the forest'); expect(api.updateConversation).toHaveBeenLastCalledWith('two',{forest:false})
+  // The one on Home is no older chat, but this is where it is marked too.
+  cleanup(); api.conversations.mockResolvedValue({conversations:[chat('one'),chat('home')],shared:'home'})
+  render(list(true)); await screen.findByText('one')
+  expect(screen.queryByText('home')).toBeNull(); expect(screen.queryByRole('button',{name:'Delete home'})).toBeNull()
+  await click('Bring The chat on Home into the forest'); expect(api.updateConversation).toHaveBeenLastCalledWith('home',{forest:true})
 })
