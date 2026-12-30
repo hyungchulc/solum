@@ -108,6 +108,18 @@ The daemon serves the stored policy and keys to the app over `/api/team/rbac` (S
   workspace). A malformed policy, id or key list is 400 and changes nothing; an unknown policy or person is 404. Each change is
   audited as the user's own `user_direct` `settings_change` naming only the policy id and the revision it gets, or the person id —
   never the policy document or the role and group key values. Deleting keys that are not stored is a no-op and is not audited.
+- `POST /api/team/rbac/evaluate` is a **dry run** of the retrieval gate (Slice 6): with `{ policy?, principal?, personId?, items }`
+  it answers `{ results: [{ id, allowed, reason }], allowedCount, deniedCount, policySource }` — one decision per item, in the
+  caller's order. `items` is at most 100 candidates, each `{ id, path?, tags? }` and nothing else (a `title` or any extra field is
+  400). `policy` left out uses the active stored policy; `policySource` is `"provided"`, `"stored"`, or `"none"` when no policy is
+  in effect, and then a well-formed item passes (`Allowed: no retrieval policy is in effect.`) as a question with no gate does.
+  `principal` (`{ id, roles, groups }`) or `personId` (the stored role and group keys of that person, as a question reads them)
+  names the asker — give exactly one. It is **pure**: nothing is stored, changed or audited, no question is logged, and no record or
+  page is read; each candidate is decided only by the id, path and tags the caller passes for it. It needs `X-Solum-Request: 1`
+  (403). A malformed provided policy, an unknown body or item field, an item without a text id, a wrong field type or more than 100
+  items is 400; item metadata the filter refuses, an empty principal, a person without stored keys (or switched off) and a stored
+  policy that cannot be read back are fail-closed denials. An unknown `personId` is 404; a workspace with no team answers 409 for
+  `personId` but still evaluates a provided policy and principal without creating any team table.
 
 ## Memory from an answer
 

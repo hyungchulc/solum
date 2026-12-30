@@ -2,10 +2,10 @@ import { mkdtemp, rm } from "node:fs/promises";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
-import { Team, type RetrievalAccessPolicy, type StoredRetrievalPolicy } from "@solum/core";
+import { RETRIEVAL_RBAC_REASONS, Team, type RetrievalAccessPolicy, type RetrievalPrincipal, type StoredRetrievalPolicy } from "@solum/core";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
-import type { TeamRbacStatus } from "./teamRbacRoutes.js";
+import type { TeamRbacEvaluation, TeamRbacStatus } from "./teamRbacRoutes.js";
 
 let workspaceDir: string;
 let ctx: SolumContext;
@@ -440,5 +440,389 @@ describe("team RBAC API on a team workspace", () => {
     }
     expect(policyRows()).toEqual(afterSave);
     expect(allAudit()).toHaveLength(auditsAfterSave);
+  });
+});
+
+describe("team RBAC dry-run evaluation (POST /api/team/rbac/evaluate)", () => {
+  const EVAL = "/api/team/rbac/evaluate";
+  const ceo: RetrievalPrincipal = { id: "u-ceo", roles: ["ceo"], groups: ["executive"] };
+  const intern: RetrievalPrincipal = { id: "u-intern", roles: ["marketing_intern"], groups: ["marketing"] };
+  /** Five pages in the folders `folderPolicy` speaks about, in a fixed order. */
+  const pages = [
+    { id: "page:memory:02-ltm/finance/payroll/2026.md", path: "02-ltm/finance/payroll/2026.md", tags: ["payroll"] },
+    { id: "page:memory:02-ltm/finance/budget.md", path: "02-ltm/finance/budget.md", tags: ["finance"] },
+    { id: "page:memory:02-ltm/hr/salaries/severance.md", path: "02-ltm/hr/salaries/severance.md", tags: ["hr-confidential"] },
+    { id: "page:memory:02-ltm/marketing/campaign.md", path: "02-ltm/marketing/campaign.md", tags: ["marketing"] },
+    { id: "page:memory:02-ltm/public/launch.md", path: "02-ltm/public/launch.md", tags: ["public"] },
+  ];
+  async function evaluateOk(body: unknown, headers: Record<string, string> = ASKED): Promise<TeamRbacEvaluation> {
+    const { status, data } = await call("POST", EVAL, body, headers);
+    expect(status, JSON.stringify(data)).toBe(200);
+    return data as TeamRbacEvaluation;
+  }
+
+  it("dry-runs the CEO and the marketing intern against a provided policy, deciding each item by its path and tags", async () => {
+    // Pure simulation: no team, no policy stored, no tables made.
+    const ceoRun = await evaluateOk({ policy: folderPolicy, principal: ceo, items: pages });
+    expect(ceoRun.policySource).toBe("provided");
+    expect(ceoRun.results).toEqual([
+      { id: pages[0]!.id, allowed: true, reason: "Allowed: matched allow rule 0." },
+      { id: pages[1]!.id, allowed: true, reason: "Allowed: matched allow rule 0." },
+      { id: pages[2]!.id, allowed: true, reason: "Allowed: matched allow rule 0." },
+      { id: pages[3]!.id, allowed: true, reason: "Allowed: matched allow rule 0." },
+      { id: pages[4]!.id, allowed: true, reason: "Allowed: matched allow rule 0." },
+    ]);
+    expect(ceoRun.allowedCount).toBe(5);
+    expect(ceoRun.deniedCount).toBe(0);
+
+    const internRun = await evaluateOk({ policy: folderPolicy, principal: intern, items: pages });
+    expect(internRun.policySource).toBe("provided");
+    expect(internRun.results).toEqual([
+      // The payroll and salary pages are held back by the explicit deny rules of the intern's role and group.
+      { id: pages[0]!.id, allowed: false, reason: "Denied: matched explicit deny rule 0." },
+      { id: pages[1]!.id, allowed: false, reason: "Denied: no allow rule matched." },
+      { id: pages[2]!.id, allowed: false, reason: "Denied: matched explicit deny rule 0." },
+      // Marketing and public folders are allowed to the marketing group / everybody.
+      { id: pages[3]!.id, allowed: true, reason: "Allowed: matched allow rule 1." },
+      { id: pages[4]!.id, allowed: true, reason: "Allowed: matched allow rule 2." },
+    ]);
+    expect(internRun.allowedCount).toBe(2);
+    expect(internRun.deniedCount).toBe(3);
+    // Each decision is only the id the caller gave, the boolean and fixed wording: no title, path or text comes back.
+    for (const result of internRun.results) expect(Object.keys(result).sort()).toEqual(["allowed", "id", "reason"]);
+    expect(internRun.results.every(({ reason }) => /^(Allowed|Denied): /.test(reason))).toBe(true);
+    expect(teamTables()).toEqual([]);
+    expect(allAudit()).toEqual([]);
+  });
+
+  it("compares the active stored policy with a temporary policy for the same people, using their stored keys", async () => {
+    const { ceo: ceoId, intern: internId } = setUpTeam();
+    await ok("PUT", "/api/team/rbac/policy", { id: "company-2026", policy: folderPolicy }, ASKED);
+    await ok("PUT", `/api/team/rbac/memberships/${ceoId}`, { roles: ["ceo"], groups: ["executive"] }, ASKED);
+    await ok("PUT", `/api/team/rbac/memberships/${internId}`, { roles: ["marketing_intern"], groups: ["marketing"] }, ASKED);
+
+    // Stored policy, personId only: the active folder policy with the intern's stored keys.
+    const stored = await evaluateOk({ personId: internId, items: pages });
+    expect(stored.policySource).toBe("stored");
+    expect(stored.results.map(({ id, allowed }) => ({ id, allowed }))).toEqual([
+      { id: pages[0]!.id, allowed: false }, { id: pages[1]!.id, allowed: false }, { id: pages[2]!.id, allowed: false },
+      { id: pages[3]!.id, allowed: true }, { id: pages[4]!.id, allowed: true },
+    ]);
+    expect(stored.allowedCount).toBe(2);
+    expect(stored.deniedCount).toBe(3);
+
+    // `null` counts as left out, as on the other routes of the daemon: the stored policy is what is evaluated.
+    const nullPolicy = await evaluateOk({ personId: internId, policy: null, items: pages });
+    expect(nullPolicy.policySource).toBe("stored");
+    expect(nullPolicy.allowedCount).toBe(2);
+
+    // A temporary policy for the same intern (CEO only): nothing passes, though the stored one allows two pages.
+    const temporary = await evaluateOk({ personId: internId, policy: ceoOnly, items: pages });
+    expect(temporary.policySource).toBe("provided");
+    expect(temporary.results.every(({ allowed, reason }) => !allowed && reason === "Denied: no allow rule matched.")).toBe(true);
+    expect(temporary.allowedCount).toBe(0);
+    expect(temporary.deniedCount).toBe(5);
+
+    // The CEO's stored keys with the same temporary policy pass every page (allowedRoles ceo).
+    const ceoTemporary = await evaluateOk({ personId: ceoId, policy: ceoOnly, items: pages });
+    expect(ceoTemporary.policySource).toBe("provided");
+    expect(ceoTemporary.allowedCount).toBe(5);
+    expect(ceoTemporary.deniedCount).toBe(0);
+
+    // Stored policy with a provided principal (the CEO's keys): every page passes by minRole ceo.
+    const ceoStored = await evaluateOk({ principal: ceo, items: pages });
+    expect(ceoStored.policySource).toBe("stored");
+    expect(ceoStored.allowedCount).toBe(5);
+
+    // A tag policy stored instead: the record and page items are decided by their tags.
+    await ok("PUT", "/api/team/rbac/policy", { id: "company-tags", policy: tagPolicy }, ASKED);
+    const tagged = await evaluateOk({ personId: internId, items: [
+      { id: "record:r-payroll", tags: ["payroll"] },
+      { id: "record:r-public", tags: ["#Public"] },
+      { id: "page:memory:02-ltm/marketing/campaign.md", path: "02-ltm/marketing/campaign.md", tags: ["marketing"] },
+      { id: "page:memory:untagged.md", path: "02-ltm/marketing/untagged.md", tags: [] },
+      { id: "page:memory:unknown-tags.md", path: "02-ltm/marketing/unknown.md" },
+    ] });
+    expect(tagged.policySource).toBe("stored");
+    expect(tagged.results).toEqual([
+      { id: "record:r-payroll", allowed: false, reason: "Denied: no allow rule matched." },
+      { id: "record:r-public", allowed: true, reason: "Allowed: matched allow rule 2." },
+      { id: "page:memory:02-ltm/marketing/campaign.md", allowed: true, reason: "Allowed: matched allow rule 1." },
+      // A page with no tags (`[]`) carries none: a tag rule does not match it.
+      { id: "page:memory:untagged.md", allowed: false, reason: "Denied: no allow rule matched." },
+      // Tags left out mean unknown: a policy that names tags keeps it back.
+      { id: "page:memory:unknown-tags.md", allowed: false, reason: "Denied: the item lacks path or tags metadata that the policy needs." },
+    ]);
+    expect(tagged.allowedCount).toBe(2);
+    expect(tagged.deniedCount).toBe(3);
+
+    // The stored rows are the same after all these dry runs, and the policy still names the same revision.
+    const status = await ok("GET", "/api/team/rbac");
+    expect(status.policy).toMatchObject({ id: "company-tags", revision: 1, active: true });
+    expect(status.policies.map(({ id }) => id)).toEqual(["company-2026", "company-tags"]);
+  });
+
+  it("reports policySource none when no policy is in effect and lets well-formed items pass, as a question without a gate", async () => {
+    const { intern: internId } = setUpTeam();
+    const noPolicy = await evaluateOk({ principal: intern, items: pages });
+    expect(noPolicy.policySource).toBe("none");
+    expect(noPolicy.results.map(({ id, allowed }) => ({ id, allowed }))).toEqual(pages.map(({ id }) => ({ id, allowed: true })));
+    expect(noPolicy.results.every(({ reason }) => reason === "Allowed: no retrieval policy is in effect.")).toBe(true);
+    expect(noPolicy.allowedCount).toBe(5);
+    expect(noPolicy.deniedCount).toBe(0);
+
+    // A stored policy that is switched off leaves no policy in effect.
+    await ok("PUT", "/api/team/rbac/policy", { id: "company-2026", policy: folderPolicy }, ASKED);
+    await ok("POST", "/api/team/rbac/policy/active", { id: "company-2026", active: false }, ASKED);
+    const switchedOff = await evaluateOk({ personId: internId, items: pages });
+    expect(switchedOff.policySource).toBe("none");
+    expect(switchedOff.allowedCount).toBe(5);
+
+    // Even without a policy, a candidate whose own metadata cannot be read is kept back (fail-closed).
+    const malformed = await evaluateOk({ principal: intern, items: [
+      { id: "ok", path: "02-ltm/public/launch.md", tags: ["public"] },
+      { id: "bad-path", path: "../escape.md", tags: ["public"] },
+      { id: "bad-tag", path: "02-ltm/public/launch.md", tags: [""] },
+    ] });
+    expect(malformed.policySource).toBe("none");
+    expect(malformed.results).toEqual([
+      { id: "ok", allowed: true, reason: "Allowed: no retrieval policy is in effect." },
+      { id: "bad-path", allowed: false, reason: RETRIEVAL_RBAC_REASONS.malformedItem },
+      { id: "bad-tag", allowed: false, reason: RETRIEVAL_RBAC_REASONS.malformedItem },
+    ]);
+    expect(malformed.allowedCount).toBe(1);
+    expect(malformed.deniedCount).toBe(2);
+  });
+
+  it("decides by fail-closed rules: malformed item metadata, missing metadata and a damaged stored policy", async () => {
+    const { intern: internId } = setUpTeam();
+    await ok("PUT", "/api/team/rbac/policy", { id: "company-2026", policy: folderPolicy }, ASKED);
+    await ok("PUT", `/api/team/rbac/memberships/${internId}`, { roles: ["marketing_intern"], groups: ["marketing"] }, ASKED);
+
+    const run = await evaluateOk({ personId: internId, items: [
+      { id: "public", path: "02-ltm/public/launch.md", tags: ["public"] },
+      { id: "traversal", path: "../secret.md", tags: ["public"] },
+      { id: "absolute", path: "/etc/passwd", tags: ["public"] },
+      { id: "empty-tag", path: "02-ltm/public/launch.md", tags: [""] },
+      { id: "no-meta" },
+      { id: "no-path", tags: ["public"] },
+      { id: "no-tags", path: "02-ltm/public/launch.md" },
+    ] });
+    expect(run.policySource).toBe("stored");
+    expect(run.results).toEqual([
+      { id: "public", allowed: true, reason: "Allowed: matched allow rule 2." },
+      { id: "traversal", allowed: false, reason: RETRIEVAL_RBAC_REASONS.malformedItem },
+      { id: "absolute", allowed: false, reason: RETRIEVAL_RBAC_REASONS.malformedItem },
+      { id: "empty-tag", allowed: false, reason: RETRIEVAL_RBAC_REASONS.malformedItem },
+      { id: "no-meta", allowed: false, reason: "Denied: the item has neither path nor tags metadata." },
+      // This policy names folders: an item without a path cannot be proven harmless and is kept back.
+      { id: "no-path", allowed: false, reason: "Denied: the item lacks path or tags metadata that the policy needs." },
+      { id: "no-tags", allowed: true, reason: "Allowed: matched allow rule 2." },
+    ]);
+    expect(run.allowedCount).toBe(2);
+    expect(run.deniedCount).toBe(5);
+
+    // A stored row whose policy cannot be read back denies everything for everybody (never 400, never open).
+    ctx.db.sqlite.prepare("UPDATE team_rbac_policies SET policy = ? WHERE active = 1").run("{ not json");
+    const damaged = await evaluateOk({ personId: internId, items: [
+      { id: "public", path: "02-ltm/public/launch.md", tags: ["public"] },
+      { id: "ceo-page", path: "02-ltm/finance/payroll/2026.md", tags: ["payroll"] },
+    ] });
+    expect(damaged.policySource).toBe("stored");
+    expect(damaged.results).toEqual([
+      { id: "public", allowed: false, reason: "Denied: the retrieval access policy is malformed." },
+      { id: "ceo-page", allowed: false, reason: "Denied: the retrieval access policy is malformed." },
+    ]);
+    expect(damaged.allowedCount).toBe(0);
+    expect(damaged.deniedCount).toBe(2);
+    // The damaged row is still the same: the dry run did not repair or change it.
+    expect(policyRows()[0]).toMatchObject({ id: "company-2026", active: 1, policy: "{ not json" });
+  });
+
+  it("resolves personId from the stored keys as a question does: unknown is 404, no keys or switched off is empty, personal workspace 409", async () => {
+    const { ceo: ceoId, intern: internId } = setUpTeam();
+    await ok("PUT", "/api/team/rbac/policy", { id: "company-2026", policy: folderPolicy }, ASKED);
+    await ok("PUT", `/api/team/rbac/memberships/${internId}`, { roles: ["marketing_intern"], groups: ["marketing"] }, ASKED);
+
+    // Unknown person: 404.
+    expect((await call("POST", EVAL, { personId: "no-such-person", items: pages }, ASKED)).status).toBe(404);
+
+    // A person with no stored keys: the empty principal keeps everything back, whatever the policy.
+    const noKeys = await evaluateOk({ personId: ceoId, items: pages });
+    expect(noKeys.policySource).toBe("stored");
+    expect(noKeys.results.every(({ allowed, reason }) => !allowed && reason === RETRIEVAL_RBAC_REASONS.invalidPrincipal)).toBe(true);
+    expect(noKeys.allowedCount).toBe(0);
+    expect(noKeys.deniedCount).toBe(5);
+
+    // A switched-off person has no keys either, as in a question: everything is kept back.
+    team.setActive(internId, false);
+    const switchedOff = await evaluateOk({ personId: internId, items: pages });
+    expect(switchedOff.allowedCount).toBe(0);
+    expect(switchedOff.results.every(({ reason }) => reason === RETRIEVAL_RBAC_REASONS.invalidPrincipal)).toBe(true);
+
+    // A provided empty principal is the same fail-closed answer.
+    const emptyPrincipal = await evaluateOk({ principal: { id: "u-nobody", roles: [], groups: [] }, items: pages });
+    expect(emptyPrincipal.allowedCount).toBe(0);
+    expect(emptyPrincipal.results.every(({ reason }) => reason === RETRIEVAL_RBAC_REASONS.invalidPrincipal)).toBe(true);
+
+    // Both principal and personId, or neither: 400.
+    expect((await call("POST", EVAL, { principal: intern, personId: internId, items: pages }, ASKED)).status).toBe(400);
+    expect((await call("POST", EVAL, { items: pages }, ASKED)).status).toBe(400);
+    expect((await call("POST", EVAL, { personId: "", items: pages }, ASKED)).status).toBe(400);
+    expect((await call("POST", EVAL, { personId: 7, items: pages }, ASKED)).status).toBe(400);
+    expect((await call("POST", EVAL, { principal: "ceo", items: pages }, ASKED)).status).toBe(400);
+    expect((await call("POST", EVAL, { principal: [], items: pages }, ASKED)).status).toBe(400);
+    expect((await call("POST", EVAL, { principal: null, items: pages }, ASKED)).status).toBe(400);
+  });
+
+  it("needs X-Solum-Request: 1 (403) and refuses malformed bodies, policies, items and lists over 100 with 400", async () => {
+    const { intern: internId } = setUpTeam();
+    await ok("PUT", "/api/team/rbac/policy", { id: "company-2026", policy: folderPolicy }, ASKED);
+    await ok("PUT", `/api/team/rbac/memberships/${internId}`, { roles: ["marketing_intern"], groups: ["marketing"] }, ASKED);
+    const body = { personId: internId, items: pages };
+    const before = await ok("GET", "/api/team/rbac");
+    const audits = allAudit().length;
+
+    // Without the header (or with another value) the request is refused before anything is looked at.
+    const wrongHeaders: Record<string, string>[] = [{}, { "X-Solum-Request": "0" }, { "X-Solum-Request": "true" }];
+    for (const headers of wrongHeaders) {
+      const { status, data } = await call("POST", EVAL, body, headers);
+      expect(status).toBe(403);
+      expect(data.error).toContain("X-Solum-Request: 1");
+    }
+
+    // A list of 100 items is the bound, inclusive; 101 is 400.
+    const hundred = Array.from({ length: 100 }, (_, index) => ({ id: `item-${index}`, path: "02-ltm/public/launch.md", tags: ["public"] }));
+    const full = await evaluateOk({ personId: internId, items: hundred });
+    expect(full.results).toHaveLength(100);
+    expect(full.allowedCount).toBe(100);
+    expect(full.results[0]).toEqual({ id: "item-0", allowed: true, reason: "Allowed: matched allow rule 2." });
+    const over = await call("POST", EVAL, { personId: internId, items: [...hundred, { id: "one-too-many", tags: ["public"] }] }, ASKED);
+    expect(over.status).toBe(400);
+    expect(over.data.error).toContain("100");
+
+    const badBodies: [string, unknown][] = [
+      ["no items", { personId: internId }],
+      ["items null", { personId: internId, items: null }],
+      ["items not a list", { personId: internId, items: "pages" }],
+      ["items an object", { personId: internId, items: { id: "x" } }],
+      ["an unknown body field", { personId: internId, items: pages, extra: true }],
+      ["an item that is not an object", { personId: internId, items: [null] }],
+      ["an item that is a list", { personId: internId, items: [[]] }],
+      ["an item without an id", { personId: internId, items: [{ path: "02-ltm/public/launch.md", tags: ["public"] }] }],
+      ["an item with a blank id", { personId: internId, items: [{ id: "  " }] }],
+      ["an item with a non-text id", { personId: internId, items: [{ id: 7 }] }],
+      ["an item with an extra field (title)", { personId: internId, items: [{ id: "x", title: "Payroll 2026", tags: ["public"] }] }],
+      ["an item with a non-text path", { personId: internId, items: [{ id: "x", path: 5 }] }],
+      ["an item whose tags are not a list", { personId: internId, items: [{ id: "x", tags: "public" }] }],
+      ["an item with a non-text tag", { personId: internId, items: [{ id: "x", tags: [42] }] }],
+      ["a malformed provided policy (a string)", { principal: intern, policy: "everything", items: pages }],
+      ["a malformed provided policy (no allow list)", { principal: intern, policy: { explicitDeny: [] }, items: pages }],
+      ["a malformed provided policy (an empty rule)", { principal: intern, policy: { allow: [{}] }, items: pages }],
+      ["a malformed provided policy (a traversal folder)", { principal: intern, policy: { allow: [{ folders: ["../secret"] }] }, items: pages }],
+      ["a malformed provided policy (an empty tag)", { principal: intern, policy: { allow: [{ tags: [""] }] }, items: pages }],
+      ["a malformed provided policy (minRole without a hierarchy)", { principal: intern, policy: { allow: [{ minRole: "ceo" }] }, items: pages }],
+      ["a malformed provided policy (an unknown key)", { principal: intern, policy: { allow: [{ allowedRoles: ["ceo"] }], extra: true }, items: pages }],
+    ];
+    for (const [label, bad] of badBodies) {
+      const { status, data } = await call("POST", EVAL, bad, ASKED);
+      expect(status, label).toBe(400);
+      expect(typeof data.error, label).toBe("string");
+    }
+
+    // Nothing was written, stored, audited or logged by any of the refused or successful dry runs.
+    expect(await ok("GET", "/api/team/rbac")).toEqual(before);
+    expect(allAudit()).toHaveLength(audits);
+    expect(ctx.db.sqlite.prepare("SELECT COUNT(*) AS n FROM team_log").get()).toEqual({ n: 0 });
+  });
+
+  it("is pure: decides only on the metadata the caller passes, reads no record or page, and writes no row, log or audit entry", async () => {
+    const { ceo: ceoId, intern: internId } = setUpTeam();
+    await ok("PUT", "/api/team/rbac/policy", { id: "company-tags", policy: tagPolicy }, ASKED);
+    await ok("PUT", `/api/team/rbac/memberships/${ceoId}`, { roles: ["ceo"], groups: ["executive"] }, ASKED);
+    await ok("PUT", `/api/team/rbac/memberships/${internId}`, { roles: ["marketing_intern"], groups: ["marketing"] }, ASKED);
+    ctx.db.createRecord({
+      id: "salary-record", type: "note", title: "TITLE-PAYROLL-SECRET", body: "BODY-PAYROLL-SECRET", tags: ["payroll"], provenance: "user_direct",
+    });
+
+    const snapshot = () => ({
+      policies: policyRows(),
+      memberships: membershipRows(),
+      records: ctx.db.sqlite.prepare("SELECT id, title, body, tags, updated_at FROM records ORDER BY id").all(),
+      logs: ctx.db.sqlite.prepare("SELECT COUNT(*) AS n FROM team_log").get(),
+      audit: allAudit().length,
+    });
+    const before = snapshot();
+
+    // The caller says the record is public: the dry run decides on the caller's metadata, not on the record's tags
+    // (the record itself carries `payroll`). It never reads the record, its title or its body.
+    const stated = await evaluateOk({ personId: internId, items: [
+      { id: "record:salary-record", tags: ["public"] },
+      { id: "record:salary-record", tags: ["payroll"] },
+      { id: "record:only-a-caller-id", tags: ["marketing"], path: "02-ltm/marketing/campaign.md" },
+    ] });
+    expect(stated.policySource).toBe("stored");
+    expect(stated.results).toEqual([
+      { id: "record:salary-record", allowed: true, reason: "Allowed: matched allow rule 2." },
+      { id: "record:salary-record", allowed: false, reason: "Denied: no allow rule matched." },
+      { id: "record:only-a-caller-id", allowed: true, reason: "Allowed: matched allow rule 1." },
+    ]);
+    expect(JSON.stringify(stated)).not.toContain("SECRET");
+    expect(snapshot()).toEqual(before);
+
+    // The same run for the CEO and for a provided policy changes nothing either.
+    await evaluateOk({ personId: ceoId, items: [{ id: "record:salary-record", tags: ["payroll"] }] });
+    await evaluateOk({ principal: ceo, policy: folderPolicy, items: pages });
+    expect(snapshot()).toEqual(before);
+
+    // In a personal workspace (no team at all) a provided policy and principal still evaluates and creates no team table.
+    await rm(workspaceDir, { recursive: true, force: true });
+    workspaceDir = await mkdtemp(path.join(os.tmpdir(), "solum-team-rbac-eval-personal-"));
+    ctx = await createSolumContext({ workspaceDir, port: 0, seedDemo: false });
+    server = createSolumServer(ctx);
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const personal = await evaluateOk({ policy: folderPolicy, principal: intern, items: pages });
+    expect(personal.policySource).toBe("provided");
+    expect(personal.allowedCount).toBe(2);
+    expect((await evaluateOk({ principal: intern, items: pages })).policySource).toBe("none");
+    expect(teamTables()).toEqual([]);
+    expect(allAudit()).toEqual([]);
+    // Without a team, a person's stored keys cannot be read: 409, as the other team routes answer in a personal workspace.
+    expect((await call("POST", EVAL, { personId: "someone", items: pages }, ASKED)).status).toBe(409);
+    expect(teamTables()).toEqual([]);
+  });
+
+  it("sits behind the same local boundary as every other route and answers only POST", async () => {
+    const { intern: internId } = setUpTeam();
+    await ok("PUT", "/api/team/rbac/policy", { id: "company-2026", policy: folderPolicy }, ASKED);
+    await ok("PUT", `/api/team/rbac/memberships/${internId}`, { roles: ["marketing_intern"], groups: ["marketing"] }, ASKED);
+    const body = { personId: internId, items: pages };
+    const audits = allAudit().length;
+    const evil = { Origin: "https://evil.example" }, elsewhere = { "X-Solum-Workspace": "another-workspace" };
+
+    // Another website's Origin and another workspace are refused on the dry run too.
+    expect((await call("POST", EVAL, body, { ...ASKED, ...evil })).status).toBe(403);
+    expect((await call("POST", EVAL, body, { ...ASKED, ...elsewhere })).status).toBe(409);
+    expect((await call("POST", EVAL, { policy: folderPolicy, principal: ceo, items: pages }, { ...ASKED, ...evil })).status).toBe(403);
+
+    // Only POST: other methods on the same path are 405.
+    for (const method of ["GET", "PUT", "PATCH", "DELETE"]) {
+      expect((await call(method, EVAL, method === "GET" || method === "DELETE" ? undefined : body, ASKED)).status, method).toBe(405);
+    }
+
+    // This app's own origin with this workspace goes through.
+    const own = { Origin: "tauri://localhost", "X-Solum-Workspace": ctx.workspaceKey };
+    const allowed = await evaluateOk(body, { ...ASKED, ...own });
+    expect(allowed.policySource).toBe("stored");
+    expect(allowed.allowedCount).toBe(2);
+
+    // While the workspace waits for a recovery choice the dry run does not run.
+    ctx.recoveryOnly = true;
+    try {
+      expect((await call("POST", EVAL, body, ASKED)).status).toBe(503);
+    } finally {
+      ctx.recoveryOnly = false;
+    }
+    expect(allAudit()).toHaveLength(audits);
   });
 });
