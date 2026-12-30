@@ -18,7 +18,7 @@ import {
   ChatQueue, checkSignIn, refreshQuotaStatus, chosenNow, Conversations, detectOnboardingConnections, LiveBoard, homePolicy, requireHomePolicy, checkedChatMemoryContext, checkedChatRecordContext, prepareHomeContinuity, type ChatRecordContext, type ChatMemoryContext, type HomePolicy, told,
   agentEndpoint, ApiKeys, BRIDGE_PORT, bridgeCommand, canSearchWeb, cannotSearch, detectAvailableModels, namedModelRows, namedChoice, hasLearnConsent, hasLearnOnce, embedOnDevice, evaluateExecutionGate, generateGrokBotMcpConfig, getDefaultAgentServices,
   getDefaultChannelAdapters, getSettings, GROK_COMPATIBILITY_NOTES,Harness, inEnglish, isChoosing, isDashboardRequest, AiInstaller, type Installer, type InstallTools, INSTALLERS, isInstallable, buildQuickCaptureRecord, NO_AI_TEXTS, LimitLog, isDay, isPluginKind, LANGUAGES, LOCAL_MODEL, mediaType, MemoryHub, migrateRepriseExport, MODEL_TASKS,
-  ModelError, MeetingCompletion, REPORT_PARTS, moveOldSettings, findPlaces, planRemoval, thisComputer, Notices, OneDb, readManifest, reasonOf, Recordings, RecordSearch, RecordTrash, RepriseCaptureController, resetSettings,
+  ModelError, MeetingCompletion, REPORT_PARTS, moveOldSettings, findPlaces, planRemoval, thisComputer, Notices, OneDb, lookAtPlugin, lookAtMemoryFolder, reasonOf, Recordings, RecordSearch, RecordTrash, RepriseCaptureController, resetSettings,
   resolveModels, SavedViews,
   FolderSync, tryPrivateMode, makeMeetingTasks, undoMeetingTasks, summarizeMeeting, transcriptOf, SchedulerEngine, setPartOf, Projects, type ProjectDecision, SETTINGS_SECTIONS, settingsToExclusionRules, stepCatalog, pageHash, StaleBackupError, StaleImportError, StalePageError, StaleRecordError, answerTurn, saidForTools, SENT_USES, SentLog, translateCaptions, TRUSTED_PROVENANCE_TAGS, UNTRUSTED_PROVENANCE_TAGS, workspaceKey,
   AppPluginError, AppPlugins, endLeftPlugins, isSafeMode, PLUGIN_PERMISSIONS, StaleAppPluginError,
@@ -2037,14 +2037,28 @@ function listPlugins({ ctx }: RouteCall) {
   return { plugins: Object.entries(storedPlugins(ctx.db)).map(([id, dirPath]) => ({ kind: `custom:${id}`, dirPath })) };
 }
 
+/** What a plugin says of itself, and whether one with its name is there. None of it runs. */
+async function lookAtMemoryPlugin({ ctx, body }: RouteCall) {
+  const dirPath = reqString(body, "dirPath");
+  await requireDirectory(dirPath);
+  const plugin = await lookAtPlugin(dirPath), stored = storedPlugins(ctx.db);
+  return { plugin: { ...plugin, ...(Object.hasOwn(stored, plugin.id) && { replaces: stored[plugin.id] }) } };
+}
+
+async function lookAtFolder({ body }: RouteCall) {
+  const dirPath = reqString(body, "dirPath");
+  await requireDirectory(dirPath);
+  return { folder: await lookAtMemoryFolder(dirPath) };
+}
+
 /** Adding a plugin runs its code with the user's own rights, so only the user can do it and it is audited. */
 async function addPlugin({ ctx, body }: RouteCall) {
   const dirPath = reqString(body, "dirPath");
   await requireDirectory(dirPath);
-  const { id } = await readManifest(dirPath);
+  const { id, digest } = await lookAtPlugin(dirPath), seen = optString(body, "digest");
   const reload = optString(body, "reload");
   // The user agreed to the code in the folder that they saw, for the plugin that they saw.
-  if (reload !== undefined && (reload !== `custom:${id}` || storedPlugins(ctx.db)[id] !== dirPath)) {
+  if ((seen !== undefined && seen !== digest) || reload !== undefined && (reload !== `custom:${id}` || storedPlugins(ctx.db)[id] !== dirPath)) {
     throw refuse(409, "Nothing was run. This plugin or its folder has changed since you saw it. Check the folder and try again.");
   }
   authorizeUserAction(ctx, "settings_change", `memory plugin ${id} in ${dirPath}`);
@@ -2195,7 +2209,11 @@ function migrateMemory({ ctx, body }: RouteCall) {
   const from = reqEnum(body, "from", ctx.memoryHub.kinds);
   const to = reqEnum(body, "to", ctx.memoryHub.kinds);
   if (from === to) throw new InputError("Choose a different destination memory system.");
-  return ctx.memoryHub.migrate(from, to, UI_ACTOR);
+  return ctx.memoryHub.migrate(from, to, UI_ACTOR, optString(body, "digest"));
+}
+
+async function previewMigration({ ctx, body }: RouteCall) {
+  return { preview: await ctx.memoryHub.previewMigration(reqEnum(body, "from", ctx.memoryHub.kinds), reqEnum(body, "to", ctx.memoryHub.kinds)) };
 }
 
 /** With `instance`, the answer is from that connection only, not from another one after a switch. */
@@ -3218,10 +3236,13 @@ const ROUTES: Route[] = [
   route("GET", "/api/memory/recent", startsPrograms(recentMemory)),
   route("GET", "/api/memory/plugins", listPlugins),
   route("POST", "/api/memory/plugins", startsPrograms(addPlugin)),
+  route("POST", "/api/memory/plugins/look", startsPrograms(lookAtMemoryPlugin)),
   route("DELETE", "/api/memory/plugins/:id", removePlugin),
   route("POST", "/api/memory/switch", switchMemory),
   route("POST", "/api/memory/connect", connectMemory),
   route("POST", "/api/memory/migrate", migrateMemory),
+  route("POST", "/api/memory/migrate/preview", startsPrograms(previewMigration)),
+  route("POST", "/api/memory/folder/look", startsPrograms(lookAtFolder)),
   route("GET", "/api/forest", startsPrograms(({ ctx }) => forestStatus(ctx))),
   route("POST", "/api/forest/preview", startsPrograms(async ({ ctx, body }) => ({ preview: await ctx.forest.preview(forestAnswers(body)) }))),
   route("POST", "/api/forest/setup", startsPrograms(setUpForest)),

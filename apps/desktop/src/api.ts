@@ -95,6 +95,11 @@ export interface MeetingSpeechState { completion:MeetingCompletionStatus|null; s
 /** The words of each piece of what was said, and how many pieces are missing. Or why there are none. */
 export type SpokenWords = {lines:string[];gaps:number}|{reason:SpeechFailure|'cancelled'|'timedOut'}
 export type { OnboardingConnections }
+import type { MemoryFolderLook } from '../../../packages/core/src/memory/memoryHub'
+import type { PluginLook } from '../../../packages/core/src/memory/plugin'
+import type { MemoryCopyPreview } from '../../../packages/core/src/types'
+export type { MemoryCopyPreview, MemoryFolderLook }
+export type MemoryPluginLook = PluginLook & {/** The folder of the one with the same name that is there. */ replaces?:string}
 import type { ImportOptions, ImportPreview, ImportResult } from '../../../packages/core/src/transfer/importNotes'
 import type { ImportSource } from '../../../packages/core/src/transfer/notes'
 import type { ExportedNotes } from '../../../packages/core/src/transfer/exportNotes'
@@ -1010,10 +1015,14 @@ export const api = {
   declineForestAgent:(agentId:string) => request<unknown>('forest-grants/'+id(agentId)+'/decline','POST',{},undefined,ASKED),
   connect:(kind:MemorySystemKind,dirPath:string) => post<MemorySelection>('memory/connect',{kind,dirPath}),
   /** Runs the code of the plugin. `reload` names one that was added before, and solumd refuses if it now comes from another folder. */
-  addMemoryPlugin:(dirPath:string,reload?:MemorySystemKind) => request<{kind:MemorySystemKind;status:MemoryAdapterStatus}>('memory/plugins','POST',{dirPath,reload},undefined,ASKED),
+  addMemoryPlugin:(dirPath:string,reload?:MemorySystemKind,digest?:string) => request<{kind:MemorySystemKind;status:MemoryAdapterStatus}>('memory/plugins','POST',{dirPath,reload,digest},undefined,ASKED),
+  /** What it says of itself. None of its code runs. */
+  lookAtMemoryPlugin:async(dirPath:string) => (await request<{plugin:MemoryPluginLook}>('memory/plugins/look','POST',{dirPath},undefined,ASKED)).plugin,
+  lookAtMemoryFolder:async(dirPath:string) => (await request<{folder:MemoryFolderLook}>('memory/folder/look','POST',{dirPath},undefined,ASKED)).folder,
+  previewMigration:async(from:MemorySystemKind,to:MemorySystemKind) => (await request<{preview:MemoryCopyPreview}>('memory/migrate/preview','POST',{from,to},undefined,ASKED)).preview,
   removeMemoryPlugin:(kind:MemorySystemKind) => request<{removed:string}>('memory/plugins/'+id(kind.replace('custom:','')),'DELETE'),
-  migrate:(from:MemorySystemKind,to:MemorySystemKind) =>
-    post<{migrated:number;from:MemorySystemKind;to:MemorySystemKind}>('memory/migrate',{from,to}),
+  migrate:(from:MemorySystemKind,to:MemorySystemKind,digest?:string) =>
+    post<{migrated:number;from:MemorySystemKind;to:MemorySystemKind}>('memory/migrate',{from,to,digest}),
   commit:(proposalId:string) => post<{revisionId:string;path:string}>('memory/commit',{proposalId}),
   reject:(proposalId:string) => post<{proposal:MemoryProposal}>('memory/reject',{proposalId}),
   toggleJob:(key:string,enabled:boolean) => post<{job:SchedulerJob}>('scheduler/'+id(key)+'/toggle',{enabled}),

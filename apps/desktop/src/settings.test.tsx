@@ -478,6 +478,7 @@ describe('Settings window integration',()=>{
   })
   it('keeps engine registration and switching in Memory settings without running a plugin or external Forest',async()=>{
     const add=vi.spyOn(api,'addMemoryPlugin'),forest=vi.spyOn(api,'forest')
+    vi.spyOn(api,'lookAtMemoryPlugin').mockResolvedValue({id:'mine',name:'Mine',digest:'d',about:{search:'unknown',pages:'edit',links:true,copy:true,keeps:'unknown',outside:'unknown'}})
     modal('memory')
     expect(screen.getByRole('combobox',{name:'Active memory system'})).toBeTruthy()
     const disclosure=screen.getByText('Memory folders, plugins and migration').closest('details')!
@@ -488,7 +489,7 @@ describe('Settings window integration',()=>{
     const folder=within(disclosure).getByRole('textbox',{name:'Plugin folder'})
     fireEvent.change(folder,{target:{value:'/synthetic/plugin'}})
     fireEvent.click(within(disclosure).getByRole('button',{name:/^Add$/}))
-    expect(within(disclosure).getByRole('group',{name:'Run this plugin?'})).toBeTruthy();expect(add).not.toHaveBeenCalled()
+    expect(await within(disclosure).findByRole('group',{name:'Run this plugin?'})).toBeTruthy();expect(add).not.toHaveBeenCalled()
     fireEvent.click(within(disclosure).getByRole('button',{name:'Cancel'}));expect(add).not.toHaveBeenCalled()
   })
   it('saves memory, connections, scheduler, usage, and advanced controls',async()=>{

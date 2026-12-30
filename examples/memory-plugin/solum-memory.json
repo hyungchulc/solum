@@ -1,5 +1,7 @@
 {
   "id": "one-file",
   "name": "One file",
-  "main": "index.mjs"
+  "main": "index.mjs",
+  "keeps": "In one file in the workspace, until it is deleted.",
+  "outside": false
 }
