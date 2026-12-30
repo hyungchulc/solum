@@ -4579,5 +4579,8 @@ export const en = {
   "Show again": "Show again",
   "Show {model} again": "Show {model} again",
   "Model discovery": "Model discovery",
-  "Tell me about new models": "Tell me about new models",} as const
+  "Tell me about new models": "Tell me about new models",
+  "Private mode is on. Press to see what it does.": "Private mode is on. Press to see what it does.",
+  "Calendars wait too, unless you read one by hand. Plugins run, but they save nothing until you leave.": "Calendars wait too, unless you read one by hand. Plugins run, but they save nothing until you leave.",
+} as const
 export type MessageKey = keyof typeof en

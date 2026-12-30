@@ -4581,4 +4581,7 @@ export const ko = {
   "Show again": "다시 표시",
   "Show {model} again": "{model} 다시 표시",
   "Model discovery": "모델 발견",
-  "Tell me about new models": "새 모델 알림",} satisfies Record<MessageKey, string>
+  "Tell me about new models": "새 모델 알림",
+  "Private mode is on. Press to see what it does.": "개인정보 보호 모드가 켜져 있습니다. 누르면 무엇을 하는지 볼 수 있습니다.",
+  "Calendars wait too, unless you read one by hand. Plugins run, but they save nothing until you leave.": "캘린더도 직접 읽어 오지 않는 한 기다립니다. 플러그인은 실행되지만 끝낼 때까지 아무것도 저장하지 않습니다.",
+} satisfies Record<MessageKey, string>

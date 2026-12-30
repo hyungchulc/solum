@@ -4581,4 +4581,7 @@ export const ja = {
   "Show again": "再表示",
   "Show {model} again": "{model}を再表示",
   "Model discovery": "モデルの検出",
-  "Tell me about new models": "新しいモデルの通知",} satisfies Record<MessageKey, string>
+  "Tell me about new models": "新しいモデルの通知",
+  "Private mode is on. Press to see what it does.": "プライベートモードがオンです。押すと、その内容を確認できます。",
+  "Calendars wait too, unless you read one by hand. Plugins run, but they save nothing until you leave.": "カレンダーも、手動で読み込まないかぎり待ちます。プラグインは動きますが、終了するまで何も保存しません。",
+} satisfies Record<MessageKey, string>
