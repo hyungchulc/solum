@@ -37,7 +37,7 @@ const report = async (description = "", parts: readonly string[] = REPORT_PARTS)
   expect(status, data.error).toBe(200);
   return data.report;
 };
-const failed = (type: string, status = "error") => ctx.db.sqlite.prepare("INSERT INTO scheduler_runs VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+const failed = (type: string, status = "error") => ctx.db.sqlite.prepare("INSERT INTO scheduler_runs (id, job_id, job_name, job_type, owner, started_at, finished_at, status, summary, metrics) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
   .run(crypto.randomUUID(), `${MARK}-job`, `${MARK} job`, type, "solum_daemon", "2026-12-01T00:00:00Z", "2026-12-01T00:00:01Z", status, `Could not open /Users/${MARK}/notes`, "{}");
 
 /** All kinds of things that a user has, each with the mark. */

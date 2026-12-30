@@ -104,7 +104,7 @@ export const EXPORTED: Record<string, Kept> = {
   project_profiles: { file: "project-profiles", plain: "id name extends_id created_at updated_at", json: "overrides" },
   project_profile_folders: { file: "project-profile-folders", plain: "folder profile_id created_at" },
   scheduler_jobs: { file: "jobs", plain: "id name type schedule time_zone owner description last_run_at last_status", flags: "enabled", scrubbed: "last_summary" },
-  scheduler_runs: { file: "job-runs", plain: "id job_id job_name job_type owner started_at finished_at status", json: "metrics", scrubbed: "summary" },
+  scheduler_runs: { file: "job-runs", plain: "id job_id job_name job_type owner started_at finished_at status", json: "metrics late", scrubbed: "summary" },
   // The jobs that the user made: what they ask, of whom, what they read and where the answer goes. Which proposal of a chat one came from means nothing elsewhere.
   scheduler_own_jobs: { file: "own-jobs", plain: "job_id version prompt model_id", flags: "on_device reads_records reads_memory to_note to_notice", not: "proposal_id" },
   // The steps that the user put in order for a job, with a prompt of their own when they added one.
@@ -274,7 +274,7 @@ export const LEFT_TABLES: ReadonlySet<string> = new Set([
   "workspace_layouts",
   // The first-run agent-history bootstrap: a preview frozen in staging and the ledger of what was handed to a Memory Forest of
   // this computer. Raw records of another program's files and a local import in progress; never carried in an export (#622).
-  "agent_history_imports", "agent_history_records", "agent_history_imported",
+  "agent_history_imports", "agent_history_records", "agent_history_imported", "agent_history_runs",
 ]);
 
 /** FTS5 and AUTOINCREMENT have tables of their own. */
