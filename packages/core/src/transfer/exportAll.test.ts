@@ -149,6 +149,7 @@ describe("what somebody has decided about", () => {
     db.setSetting("incognito.session", { id: "s", since: "2030-01-01T00:00:00.000Z", reads: true });
     db.setSetting("auto.listCleared", true); db.setSetting("models.learnsCleared", true);
     db.setSetting("ollama.downloads", []);
+    db.setSetting("appleNotes.choice", { state: "allowed", at: "2030-01-01T00:00:00.000Z", chosen: [] });
     updateSettings(db, { appearance: { theme: "dark" } });
     const rows = db.sqlite.prepare("SELECT key FROM settings").all().map(({ key }) => key as string).filter((key) => key !== "appearance.theme");
     expect(rows.sort()).toEqual([...OTHER_SETTINGS, ...LEFT_SETTINGS].sort());
