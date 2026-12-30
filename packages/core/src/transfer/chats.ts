@@ -23,7 +23,7 @@ export interface ReadTurn {
   createdAt: string;
 }
 
-interface ReadChat {
+export interface ReadChat {
   from: ChatOrigin;
   id: string;
   title: string;
@@ -251,7 +251,8 @@ async function chatFiles(source: ImportSource): Promise<Uint8Array[]> {
   return found.sort((a, b) => (a.path < b.path ? -1 : 1)).map(({ bytes }) => bytes);
 }
 
-async function readChats(source: ImportSource): Promise<{ chats: ReadChat[]; leftOut: number }> {
+/** The chats of a ChatGPT or Claude export as they are in the file, without reading or writing any of Solum's own chats. */
+export async function readExportedChats(source: ImportSource): Promise<{ chats: ReadChat[]; leftOut: number }> {
   const chats = new Map<string, ReadChat>();
   let leftOut = 0, known = false;
   for (const bytes of await chatFiles(source)) {
@@ -301,7 +302,7 @@ const receiptOf = (db: OneDb, plans: Plan[]) => sha256(JSON.stringify([db.worksp
 
 /** What would come in. Writes nothing. */
 export async function previewChats(db: OneDb, source: ImportSource): Promise<ChatPreview> {
-  const { chats, leftOut } = await readChats(source), plans = planChats(new Conversations(db), chats), written = plans.filter(isWritten);
+  const { chats, leftOut } = await readExportedChats(source), plans = planChats(new Conversations(db), chats), written = plans.filter(isWritten);
   const counts: ChatPreview["counts"] = { create: 0, add: 0, same: 0, changed: 0 };
   for (const { action } of plans) counts[action]++;
   const [first] = written.map(({ chat }) => chat.createdAt).sort(), last = written.at(-1)?.chat.updatedAt;
@@ -315,7 +316,7 @@ export async function previewChats(db: OneDb, source: ImportSource): Promise<Cha
 
 /** Writes what the preview with this receipt showed, all of it or nothing. */
 export async function importChats(db: OneDb, source: ImportSource, receipt: string): Promise<{ created: number; grown: number }> {
-  const { chats } = await readChats(source), conversations = new Conversations(db);
+  const { chats } = await readExportedChats(source), conversations = new Conversations(db);
   return db.transaction(() => {
     assertNotIncognito(db);
     const plans = planChats(conversations, chats);
