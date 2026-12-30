@@ -81,6 +81,33 @@ describe("a request in private mode", () => {
     expect(log.export("csv")).toContain("hidden (4): card 1; ");
   });
 
+  it("finds a value that begins a line of a note or an earlier message, although those go out as JSON", async () => {
+    on(); install("claude", "Mail [EMAIL_1], call [PHONE_1].");
+    const key = `sk-ant-api03-${"aB3dE6fG9hJ2".repeat(3)}`, line = `People\n${NAME}\nMin Su\n${MAIL}\n\t+82 10-9876-5432\r\n${key}`;
+    updateSettings(db, { privacy: { privateNames: [NAME, "Min Su"] } });
+    const { reply } = await ask({ message: "Who?", contextSnippets: [line], history: [{ from: "user", text: line }] });
+    for (const value of [NAME, "Min Su", "minsu", "9876", key.slice(0, 20)]) expect(got()).not.toContain(value);
+    // The line break before a value is none of it.
+    expect(reply).toBe(`Mail ${MAIL}, call +82 10-9876-5432.`);
+  });
+
+  it("finds a name as it stands in the name of a file", async () => {
+    on(); updateSettings(db, { privacy: { privateNames: [NAME, "Alex Reed", "José Núñez"] } });
+    // The Mac gives the names of files with each letter taken apart.
+    const files = [`${NAME}_이력서.pdf`.normalize("NFD"), "2026-Alex_Reed.pdf", "alex-reed.txt", "José Núñez.docx".normalize("NFD")];
+    await ask({ message: "Read these", contextSnippets: files.map((name) => `Attached document: ${name}`), history: [] });
+    const sent = got().normalize("NFC");
+    for (const value of [NAME, "Reed", "reed", "Núñez"]) expect(sent).not.toContain(value);
+    expect(sent).toContain("_이력서.pdf");
+  });
+
+  it("finds a name in the answer of a tool server that writes Hangul in the escapes of JSON, and shows it as a name", async () => {
+    on(); install("claude", "It is for [PERSON_1] and [PERSON_2].");
+    const escapes = [...NAME].map((letter) => `\\u${letter.charCodeAt(0).toString(16)}`).join("");
+    const { reply } = await ask({ message: "For whom?", contextSnippets: [], history: [], findings: `[{"text":${JSON.stringify(`{"to": "${escapes}\ub2d8"}`)}}, {"text": "${escapes}"}]` });
+    expect(got()).not.toContain(escapes.slice(1)); expect(reply).toBe(`It is for ${NAME} and ${NAME}.`);
+  });
+
   it("holds for a search of the web and of the records, too", async () => {
     on();
     const web = await answerChatFromWeb(db, { message: `Who is behind ${MAIL}?`, modelId: "claude" } as Parameters<typeof answerChatFromWeb>[1]).catch((error: Error) => error);

@@ -284,6 +284,19 @@ function internationalPhoneSpans(text: string): Span[] {
   return spans;
 }
 
+/**
+ * How a name can be written: as it is, with accented letters and Hangul taken apart (NFD), as the Mac has it in names of files, and in the
+ * ASCII of JSON that many tool servers answer with, once more or twice escaped. In all of them "_", "-", "." or a line break can stand for the space.
+ */
+function formsOf(name: string): string[] {
+  const whole = name.normalize("NFC");
+  const ascii = ["\\", "\\\\"].map((slash) => whole.replace(/[^\0-\x7f]/g, (unit) => `${slash}u${unit.charCodeAt(0).toString(16).padStart(4, "0")}`));
+  return [...new Set([whole, name.normalize("NFD"), ...ascii])];
+}
+
+/** A name out of the escapes of JSON, as a person reads it. Letters that are taken apart stay so, because it can be the name of a file. */
+export const readableName = (value: string): string => value.replace(/\\+(?:u([0-9a-f]{4})|[nrt])/gi, (_, code?: string) => (code ? String.fromCharCode(parseInt(code, 16)) : " "));
+
 function nameSpans(text: string, names: readonly string[] | undefined): Span[] {
   if (!names?.length) return [];
   const seen = new Set<string>();
@@ -299,7 +312,7 @@ function nameSpans(text: string, names: readonly string[] | undefined): Span[] {
     .sort((a, b) => b.length - a.length);
   const spans: Span[] = [];
   for (const name of list) {
-    const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/ /g, "[ \\t]+");
+    const escaped = `(?:${formsOf(name).map((form) => form.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/ /g, "[\\s_.-]+")).join("|")})`;
     const hangul = /[\u1100-\u11ff\u3130-\u318f\uac00-\ud7af]/.test(name);
     // A Korean name is often followed by a particle (김민수님, 김민수에게); a Latin name needs a word boundary.
     const pattern = hangul
@@ -312,7 +325,14 @@ function nameSpans(text: string, names: readonly string[] | undefined): Span[] {
   return spans;
 }
 
-function spansOf(text: string, options: OutboundRedactionOptions | undefined): Span[] {
+/**
+ * Most of a request is JSON, where a line break is a backslash and an n. Read as a letter, that n hides the start of a name, a key or a
+ * number, and becomes a part of an address. So for the search white space of the same length takes its place.
+ */
+const withoutEscapes = (text: string) => text.replace(/\\(?:([nrtbf])|u00[01][0-9a-f]|[^])/g, (escape, blank?: string) => (blank ? (blank === "n" ? " \n" : "  ") : escape.length > 2 ? " ".repeat(escape.length) : escape));
+
+function spansOf(given: string, options: OutboundRedactionOptions | undefined): Span[] {
+  const text = withoutEscapes(given);
   const found: Span[] = [];
   for (const span of secretSpans(text)) found.push({ ...span, kind: "secret" });
   for (const match of text.matchAll(EMAIL)) found.push({ start: match.index, end: match.index + match[0].length, kind: "email" });
