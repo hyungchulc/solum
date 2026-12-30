@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
-  FOREST_PROPOSAL_LIST_LIMITS, FOREST_PROPOSAL_PREVIEW_MAX_CHARS, ForestProposalsCard, proposalFingerprint, safeEvidenceRef,
+  FOREST_PROPOSAL_LIST_LIMITS, FOREST_PROPOSAL_PREVIEW_MAX_CHARS, ForestProposalsCard, proposalReviewDigest, safeEvidenceRef,
   type ForestProposalItem, type ForestProposalPage, type ForestProposalQuery, type ForestProposalSummary,
   type ForestProposalsClient,
 } from './components/ForestProposalsCard'
@@ -35,7 +35,7 @@ const proposal = (over: Partial<ForestProposalItem> = {}): ForestProposalItem =>
 type Mocks = {
   loadSummary: ReturnType<typeof vi.fn<(signal?: AbortSignal) => Promise<ForestProposalSummary>>>
   loadProposals: ReturnType<typeof vi.fn<(query?: ForestProposalQuery, signal?: AbortSignal) => Promise<ForestProposalPage>>>
-  approve: ReturnType<typeof vi.fn<(id: string) => Promise<unknown>>>
+  approve: ReturnType<typeof vi.fn<(id: string, reviewedDigest: string) => Promise<unknown>>>
   reject: ReturnType<typeof vi.fn<(id: string) => Promise<unknown>>>
   client: ForestProposalsClient
 }
@@ -43,7 +43,7 @@ type Mocks = {
 function clientFor(list: ForestProposalItem[], sum: ForestProposalSummary = summary()): Mocks {
   const loadSummary = vi.fn(async (_signal?: AbortSignal): Promise<ForestProposalSummary> => sum)
   const loadProposals = vi.fn(async (_query?: ForestProposalQuery, _signal?: AbortSignal): Promise<ForestProposalPage> => ({ proposals: list }))
-  const approve = vi.fn(async (_id: string): Promise<unknown> => ({ proposal: {}, revisionId: 'rev-121' }))
+  const approve = vi.fn(async (_id: string, _reviewedDigest: string): Promise<unknown> => ({ proposal: {}, revisionId: 'rev-121' }))
   const reject = vi.fn(async (_id: string): Promise<unknown> => ({ proposal: {} }))
   return { loadSummary, loadProposals, approve, reject, client: { loadSummary, loadProposals, approve, reject } }
 }
@@ -296,20 +296,24 @@ describe('ForestProposalsCard', () => {
     expect((within(article).getByRole('button', { name: 'Reject' }) as HTMLButtonElement).disabled).toBe(false)
   })
 
-  it('binds a fingerprint to the reviewed text: same text gives the same ref, and a changed text, path, revision, mode, layer or id gives another', () => {
-    const base = proposal({ content: 'alpha' })
-    const ref = proposalFingerprint(base)
-    expect(ref).toMatch(/^[0-9a-f]{16}$/)
-    expect(proposalFingerprint({ ...base, content: 'alpha' })).toBe(ref)
+  it('binds a SHA-256 reviewed digest to the exact change — the same known answer as the core test — and gives none for an unreviewable text', () => {
+    const base = proposal()
+    const digest = proposalReviewDigest(base)
+    // The same canonical fields and digest as `packages/core/src/memory/forestReview.test.ts`, so the two sides cannot drift.
+    expect(digest).toBe('a764d4c5a3c01f8ba1d6ce60c195076d68d3894355ca2d35acca0decd0255dd7')
+    expect(digest).toMatch(/^[0-9a-f]{64}$/)
+    expect(proposalReviewDigest({ ...base, content: sampleContent })).toBe(digest)
     for (const variant of [
-      { ...base, content: 'alpha ' },
-      { ...base, content: 'alpha\nbeta' },
+      { ...base, content: `${sampleContent} ` },
+      { ...base, content: `${sampleContent}\n` },
       { ...base, path: 'projects/other.md' },
-      { ...base, baseRevision: 'rev-2' },
+      { ...base, baseRevision: 'rev-121' },
       { ...base, mode: 'replace' as const },
       { ...base, layer: 'daily' as const },
       { ...base, id: 'prop-2' },
-    ]) expect(proposalFingerprint(variant)).not.toBe(ref)
+    ]) expect(proposalReviewDigest(variant)).not.toBe(digest)
+    expect(proposalReviewDigest({ ...base, content: undefined })).toBeUndefined()
+    expect(proposalReviewDigest({ ...base, content: 'x'.repeat(FOREST_PROPOSAL_PREVIEW_MAX_CHARS + 1) })).toBeUndefined()
   })
 
   it('shows a generic failure — never the error text — when the first load rejects, and retries on Try again', async () => {
@@ -377,7 +381,8 @@ describe('ForestProposalsCard', () => {
   it('asks for confirmation before approving, shows the previewed review ref, cancels without a call, and on confirm re-checks the queue, approves once and reloads', async () => {
     const first = proposal()
     const remaining = proposal({ id: 'prop-2', path: 'daily/2026-12-30.md', content: 'Other proposal.' })
-    const reviewedRef = proposalFingerprint(first)
+    const reviewedDigest = proposalReviewDigest(first)!
+    const reviewedRef = reviewedDigest.slice(0, 16)
     const mock = clientFor([first, remaining])
     mock.loadProposals
       .mockResolvedValueOnce({ proposals: [first, remaining] })
@@ -392,6 +397,7 @@ describe('ForestProposalsCard', () => {
     const group = within(article).getByRole('group')
     expect(within(group).getByText('Approve the change to projects/roadmap.md?')).toBeTruthy()
     expect(within(group).getByText(`Review ref ${reviewedRef}`)).toBeTruthy()
+    expect(within(group).getByText(`Review ref ${reviewedRef}`).getAttribute('data-reviewed-digest')).toBe(reviewedDigest)
     expect(within(group).getByRole('button', { name: 'Approve & Commit' })).toBeTruthy()
     expect(within(group).getByRole('button', { name: 'Cancel' })).toBeTruthy()
     expect(mock.approve).not.toHaveBeenCalled()
@@ -407,7 +413,7 @@ describe('ForestProposalsCard', () => {
     fireEvent.click(within(article).getByRole('button', { name: 'Approve…' }))
     fireEvent.click(within(within(article).getByRole('group')).getByRole('button', { name: 'Approve & Commit' }))
     await waitFor(() => expect(mock.approve).toHaveBeenCalledTimes(1))
-    expect(mock.approve).toHaveBeenCalledWith('prop-1')
+    expect(mock.approve).toHaveBeenCalledWith('prop-1', reviewedDigest)
     expect(mock.reject).not.toHaveBeenCalled()
     // call 1 = first load, call 2 = freshness re-check, call 3 = reload after the decision.
     expect(mock.loadProposals.mock.calls[1]?.[0]).toEqual({ status: 'pending', limit: 50 })
@@ -425,7 +431,7 @@ describe('ForestProposalsCard', () => {
   it('does not approve when the proposal changed after the preview — it reloads the new text and asks for a fresh confirmation', async () => {
     const first = proposal({ content: 'Original text the owner reviewed.' })
     const changed = proposal({ content: 'Different text that arrived after the preview.' })
-    const oldRef = proposalFingerprint(first)
+    const oldDigest = proposalReviewDigest(first)!
     const mock = clientFor([first])
     mock.loadProposals
       .mockResolvedValueOnce({ proposals: [first] })
@@ -450,8 +456,10 @@ describe('ForestProposalsCard', () => {
     const again = screen.getByRole('article', { name: 'projects/roadmap.md' })
     fireEvent.click(within(again).getByRole('button', { name: 'Approve…' }))
     const ref = within(again).getByRole('group').querySelector('[data-reviewed-ref]') as HTMLElement
-    expect(ref.getAttribute('data-reviewed-ref')).toBe(proposalFingerprint(changed))
-    expect(ref.getAttribute('data-reviewed-ref')).not.toBe(oldRef)
+    const newDigest = proposalReviewDigest(changed)!
+    expect(ref.getAttribute('data-reviewed-ref')).toBe(newDigest.slice(0, 16))
+    expect(ref.getAttribute('data-reviewed-digest')).toBe(newDigest)
+    expect(ref.getAttribute('data-reviewed-ref')).not.toBe(oldDigest.slice(0, 16))
   })
 
   it('does not approve when the proposal is no longer waiting at confirmation', async () => {
@@ -491,6 +499,37 @@ describe('ForestProposalsCard', () => {
     expect(mock.approve).not.toHaveBeenCalled()
     await waitFor(() => expect(screen.getByRole('article', { name: 'projects/roadmap.md' }).getAttribute('data-stale')).toBe('true'))
     expect((within(screen.getByRole('article', { name: 'projects/roadmap.md' })).getByRole('button', { name: 'Approve…' }) as HTMLButtonElement).disabled).toBe(true)
+  })
+
+  it('treats a missing stale flag as unknown, never as verified fresh — approve is disabled and a confirmation re-check refuses it', async () => {
+    const unchecked = proposal({ stale: undefined })
+    const mock = clientFor([unchecked], summary({ pending: 1, stale: 0 }))
+    mock.loadProposals.mockResolvedValueOnce({ proposals: [unchecked] }).mockResolvedValue({ proposals: [unchecked] })
+    render(<ForestProposalsCard client={mock.client} />)
+    const article = await articleOf('projects/roadmap.md')
+    expect(article.getAttribute('data-stale')).toBe('unknown')
+    expect(within(article).getByText('Page changes could not be checked')).toBeTruthy()
+    expect(within(article).getByText('The page change check is unavailable for this proposal, so it cannot be approved here. It can only be rejected.')).toBeTruthy()
+    expect((within(article).getByRole('button', { name: 'Approve…' }) as HTMLButtonElement).disabled).toBe(true)
+    expect((within(article).getByRole('button', { name: 'Reject' }) as HTMLButtonElement).disabled).toBe(false)
+    cleanup()
+
+    // A proposal that was fresh at the preview but whose freshness is unknown at confirmation is refused too.
+    const fresh = proposal()
+    const second = clientFor([fresh])
+    second.loadProposals
+      .mockResolvedValueOnce({ proposals: [fresh] })
+      .mockResolvedValueOnce({ proposals: [proposal({ stale: undefined })] })
+      .mockResolvedValue({ proposals: [proposal({ stale: undefined })] })
+    second.loadSummary.mockResolvedValue(summary({ pending: 1, stale: 0 }))
+    render(<ForestProposalsCard client={second.client} />)
+    const card = await articleOf('projects/roadmap.md')
+    fireEvent.click(within(card).getByRole('button', { name: 'Approve…' }))
+    fireEvent.click(within(within(card).getByRole('group')).getByRole('button', { name: 'Approve & Commit' }))
+    const alert = await screen.findByRole('alert')
+    expect(alert.textContent).toContain('The current queue could not be checked, so nothing was approved. Try again.')
+    expect(second.approve).not.toHaveBeenCalled()
+    await waitFor(() => expect(screen.getByRole('article', { name: 'projects/roadmap.md' }).getAttribute('data-stale')).toBe('unknown'))
   })
 
   it('fails closed when the freshness re-check cannot be read, and never shows its error text', async () => {

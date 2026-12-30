@@ -1,12 +1,12 @@
 import {
   assertExecutionAllowed, ForestProposals, FOREST_PROPOSAL_LIMITS, FOREST_PROPOSAL_PRUNE_LIMITS, FOREST_PROPOSAL_STATUSES,
-  type ForestPage, type ForestProposal, type MemoryAdapter, type MemoryProposal, type OneDb,
+  forestProposalReviewDigest, type ForestPage, type ForestProposal, type MemoryAdapter, type MemoryProposal, type OneDb,
 } from "@solum/core";
 import type { SolumContext } from "./app.js";
 import { closedReason, type ForestAgent, type ForestOutcome } from "./forestAccess.js";
 import { forestGrantsOf } from "./forestGrants.js";
 import { HttpError } from "./refuse.js";
-import { optCount, optEnum, type Input } from "./validate.js";
+import { optCount, optEnum, optString, type Input } from "./validate.js";
 
 /**
  * The daemon's part of the Memory Forest proposal queue (#524, Slice 5). An agent with a `propose` grant asks for a
@@ -117,7 +117,7 @@ export async function listForestProposals({ ctx, query }: ProposalCall) {
   };
 }
 
-type ProposeOutcome = ForestOutcome | "stale";
+type ProposeOutcome = ForestOutcome | "stale" | "review mismatch" | "queue mismatch";
 
 /**
  * `GET /api/forest-proposals/summary`: a light summary for a badge or a dashboard — how many proposals wait, are
@@ -228,18 +228,28 @@ function auditApprovalRefused(ctx: SolumContext, row: ForestProposal, outcome: P
 
 /**
  * `POST /api/forest-proposals/:id/approve`: the user's yes for one waiting proposal. Unknown id is 404; a proposal
- * already approved or rejected is 409; a proposal that the Memory Forest no longer holds as pending (decided through
- * the generic memory routes, or gone) is settled here first and answered 409; a page that changed since the proposal
- * was made (stale) is 409; an agent whose grant is no longer active in `propose` mode for this page is 403 and the
- * proposal stays waiting. Otherwise the row moves `pending -> approved` atomically, the Memory Forest commits the
- * change as the user's own (`user_direct`), and the proposed text is dropped from the queue. If the commit fails the
- * claim is put back to waiting, so nothing is lost.
+ * already approved or rejected is 409. The body must carry `reviewedDigest`: the SHA-256 (64 lowercase hex, see
+ * `forestProposalReviewDigest`) of the exact change the owner reviewed — the same fields `GET /api/forest-proposals`
+ * gave the review screen. A missing or malformed digest is 400 and nothing is approved. The Memory Forest is read at
+ * the commit boundary: a queued row that differs from its pending adapter proposal (path, layer, mode, base
+ * revision, text) is 409 `queue mismatch`, a digest that does not match the adapter's pending proposal is 409
+ * `review mismatch`, a proposal already decided through the generic memory routes is settled here first and
+ * answered 409, and a page that changed since the proposal was made (stale) is 409. So a change made after the
+ * preview — even to the same proposal id — can never be committed through the queue. An agent whose grant is no
+ * longer active in `propose` mode for this page is 403 and the proposal stays waiting. Otherwise the row moves
+ * `pending -> approved` atomically, the Memory Forest commits the change as the user's own (`user_direct`), and
+ * the proposed text is dropped from the queue. If the commit fails the claim is put back to waiting, so nothing is
+ * lost. A refusal is audited by the proposal id, the agent and the outcome word only — never the text.
  */
-export async function approveForestProposal({ ctx, params }: ProposalCall) {
+export async function approveForestProposal({ ctx, params, body }: ProposalCall) {
   const id = params[0] ?? "";
   const store = forestProposalsOf(ctx.db), row = store.get(id);
   if (!row) throw new HttpError(404, "Memory Forest proposal not found.");
   if (row.status !== "pending") throw new HttpError(409, `This proposal was already ${row.status}.`);
+  const reviewedDigest = optString(body, "reviewedDigest");
+  if (reviewedDigest === undefined || !/^[0-9a-f]{64}$/.test(reviewedDigest)) {
+    throw new HttpError(400, "Approving a Memory Forest proposal needs reviewedDigest: the SHA-256 hex of the exact change reviewed.");
+  }
   reachableForest(ctx);
   const forest = forestAdapter(ctx);
   // What the Memory Forest says now: a decision made through the generic memory routes settles the row first.
@@ -251,6 +261,21 @@ export async function approveForestProposal({ ctx, params }: ProposalCall) {
   if (current.stale) {
     auditApprovalRefused(ctx, waiting, "stale");
     throw new HttpError(409, "The page changed since this proposal was made, so it can only be rejected.");
+  }
+  // The queue row must be the same change the Memory Forest still holds pending: no metadata of either side is trusted alone.
+  const queued = waiting.path !== current.path || waiting.layer !== current.layer || waiting.mode !== current.mode
+    || waiting.baseRevision !== current.baseRevision || waiting.content !== current.content;
+  if (queued) {
+    auditApprovalRefused(ctx, waiting, "queue mismatch");
+    throw new HttpError(409, "The queued proposal does not match the Memory Forest's pending proposal, so nothing was approved.");
+  }
+  // The owner's yes is bound to the exact reviewed change: the digest is recomputed over the adapter's pending proposal.
+  const actualDigest = forestProposalReviewDigest({
+    id: current.id, path: current.path, layer: current.layer, mode: current.mode, baseRevision: current.baseRevision, content: current.content,
+  });
+  if (actualDigest !== reviewedDigest) {
+    auditApprovalRefused(ctx, waiting, "review mismatch");
+    throw new HttpError(409, "The Memory Forest proposal does not match the change you reviewed, so nothing was approved.");
   }
   const allowed = await recheckProposeGrant(ctx, waiting);
   if (!allowed.ok) {

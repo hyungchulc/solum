@@ -3,7 +3,7 @@ import http from "node:http";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
-import { updateSettings } from "@solum/core";
+import { forestProposalReviewDigest, updateSettings } from "@solum/core";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
 
@@ -94,7 +94,7 @@ const connect = async (name = "Pickle", kind = "pickle") => await ok("POST", "/i
 
 const grant = (agent: string, scope: object, agentName?: string, mode?: "read-only" | "propose") => ok("PUT", `/forest-grants/${encodeURIComponent(agent)}`, { scope, ...(agentName !== undefined && { agentName }), ...(mode !== undefined && { mode }) });
 const pendingProposals = async () => (await ctx.memoryHub.listProposals()).filter(({ status }) => status === "pending");
-const queue = async (query = "") => await ok("GET", `/forest-proposals${query}`) as { proposals: { id: string; status: string; path?: string; agentId: string; agentName?: string; layer?: string; mode?: string; content?: string }[] }; 
+const queue = async (query = "") => await ok("GET", `/forest-proposals${query}`) as { proposals: { id: string; status: string; path?: string; agentId: string; agentName?: string; layer?: string; mode?: string; baseRevision?: string; content?: string }[] }; 
 const status = async () => await ok("GET", "/forest-grants") as { grants: { agentId: string; agentName?: string; enabled: boolean; revokedAt?: string }[]; prompts: { agentId: string; agentName?: string; state: string }[] };
 const audit = (limit = 1000) => ctx.db.listAudit({ limit });
 const permissionRows = () => ctx.db.sqlite.prepare("SELECT event, subject_kind, subject_id, capability, target, scope, decision, reason, actor FROM permission_audit WHERE capability = 'read_files'").all() as Record<string, unknown>[];
@@ -440,8 +440,10 @@ describe("Memory Forest proposals over the agent inbox (#524, Slice 8)", () => {
     await expect(ctx.memoryHub.read(NEW_PAGE)).rejects.toMatchObject({ code: "ENOENT" });
     expect(await pendingProposals()).toHaveLength(1);
 
-    // The user's own yes in Solum commits it.
-    const approved = await ok("POST", `/forest-proposals/${proposal.id}/approve`);
+    // The user's own yes in Solum commits it (carrying the reviewed digest of the row they read).
+    const approved = await ok("POST", `/forest-proposals/${proposal.id}/approve`, {
+      reviewedDigest: forestProposalReviewDigest({ id: waiting.id, path: waiting.path!, layer: waiting.layer!, mode: waiting.mode!, baseRevision: waiting.baseRevision!, content: waiting.content! }),
+    });
     expect(approved.proposal).toMatchObject({ id: proposal.id, status: "approved" });
     expect((await ctx.memoryHub.read(NEW_PAGE)).content).toBe(content);
     expect(await pendingProposals()).toEqual([]);

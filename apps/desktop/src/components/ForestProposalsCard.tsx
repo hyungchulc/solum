@@ -1,5 +1,6 @@
 import { Check, RefreshCw, X } from 'lucide-react'
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
+import { forestProposalReviewDigest } from '../../../../packages/core/src/memory/forestReview'
 import { formatMoment, formatNumber, useI18n } from '../i18n'
 import { DirectiveWarning } from './DirectiveWarning'
 import { EmptyState, StatusPill } from './ui'
@@ -10,7 +11,7 @@ import { EmptyState, StatusPill } from './ui'
  *
  *   GET  /api/forest-proposals/summary            -> ForestProposalSummary
  *   GET  /api/forest-proposals?status=pending     -> ForestProposalPage
- *   POST /api/forest-proposals/:id/approve         -> { proposal, revisionId }
+ *   POST /api/forest-proposals/:id/approve         { reviewedDigest } -> { proposal, revisionId }
  *   POST /api/forest-proposals/:id/reject          -> { proposal }
  *
  * The component owns no network call and no `api.ts` method (that file is a hot file other lanes edit), so the screen
@@ -20,7 +21,7 @@ import { EmptyState, StatusPill } from './ui'
  * const client = useMemo<ForestProposalsClient>(() => ({
  *   loadSummary: signal => api.forestProposalsSummary(signal),
  *   loadProposals: (query, signal) => api.forestProposals(query, signal),
- *   approve: id => api.approveForestProposal(id),
+ *   approve: (id, reviewedDigest) => api.approveForestProposal(id, reviewedDigest),
  *   reject: id => api.rejectForestProposal(id),
  * }), [api])
  * <ForestProposalsCard client={client} workspaceKey={workspaceKey} />
@@ -36,14 +37,20 @@ import { EmptyState, StatusPill } from './ui'
  * - Every waiting proposal shows the exact proposed text as a local, inert, bounded plain-text preview (a `<pre>`:
  *   no HTML, no markdown, no links to follow, no images or active content are rendered from it; it is never logged
  *   or sent anywhere by this component — it already arrived in the list answer and stays on screen only).
- * - The preview is bound to an immutable review fingerprint (`proposalFingerprint`: id, path, layer, mode,
- *   baseRevision and the exact content). The fingerprint the owner saw is shown in the confirmation and kept there.
- * - On confirm, the card reads the waiting queue again before calling `approve`: if the proposal is gone, is stale,
- *   now lacks a reviewable text, or its fingerprint differs from the one reviewed, nothing is approved, the card
- *   says why in a generic sentence and the queue is read again so the owner reviews the new text. If that re-read
- *   fails, the approval fails closed the same way. The daemon then re-checks the Memory Forest adapter and the grant
- *   on approve and refuses with 403/409 when they changed.
- * - A proposal whose text is missing, not text, or longer than the preview bound cannot be reviewed here and its
+ * - The preview is bound to the cryptographic reviewed digest (`proposalReviewDigest`: the SHA-256 hex of the canonical
+ *   reviewed change — id, path, layer, mode, baseRevision and the exact content, see
+ *   `packages/core/src/memory/forestReview.ts`). Its first 16 characters are shown in the confirmation as
+ *   `Review ref {ref}` and the full digest is kept with the confirmation.
+ * - On confirm, the card reads the waiting queue again before calling `approve`: the proposal must still be waiting,
+ *   verified fresh (`stale === false` — a missing `stale` means the forest could not be checked and is not fresh),
+ *   have a reviewable text, and its freshly computed digest must equal the one reviewed. Only then is
+ *   `approve(id, reviewedDigest)` called. The daemon does not trust that alone: at the commit boundary it recomputes
+ *   the digest over the Memory Forest's pending proposal and verifies the queued row matches it (path, layer, mode,
+ *   baseRevision, content), refusing with 409 when either differs (and re-checking the grant, 403). A change after the
+ *   preview — even under the same proposal id — can therefore never be committed through the queue.
+ * - If the proposal is gone, stale, changed, unreviewable, or the re-check read fails, nothing is approved: the card
+ *   shows a generic sentence saying why and reads the queue again so the owner reviews the new text with a new review
+ *   ref. A proposal whose text is missing, not text, or longer than the preview bound cannot be reviewed here and its
  *   approve button is disabled; rejecting it stays available (rejection writes nothing to a page).
  *
  * The style and words follow the ordinary proposal review flow in `MemoryView.tsx` (`Adds to the page` /
@@ -141,7 +148,8 @@ export interface ForestProposalPage {
 export interface ForestProposalsClient {
   loadSummary: (signal?: AbortSignal) => Promise<ForestProposalSummary>
   loadProposals: (query?: ForestProposalQuery, signal?: AbortSignal) => Promise<ForestProposalPage>
-  approve: (id: string) => Promise<unknown>
+  /** Sends the user's yes with the reviewed digest; the daemon refuses (409) unless it matches the pending proposal. */
+  approve: (id: string, reviewedDigest: string) => Promise<unknown>
   reject: (id: string) => Promise<unknown>
 }
 
@@ -179,13 +187,13 @@ const COPY = {
   approveStale: 'The page changed since this proposal was made, so nothing was approved. It can only be rejected.',
   approveUnchecked: 'The current queue could not be checked, so nothing was approved. Try again.',
   approveUnreadable: 'The proposed text cannot be shown for review, so nothing was approved. It can only be rejected.',
+  freshnessUnknown: 'The page change check is unavailable for this proposal, so it cannot be approved here. It can only be rejected.',
   approvedNotice: 'Approved. The change was committed to Memory Forest.',
   rejectedNotice: 'Rejected. Nothing was written to the page.',
   approve: 'Approve…',
   rejectConfirm: 'Reject proposal',
   approveQuestion: 'Approve the change to {path}?',
-  approveExplain: 'The exact text above will be committed to Memory Forest as your own change. The agent’s grant is checked again, and the proposal must still match the text and review ref shown here.',
-  rejectQuestion: 'Reject the proposal for {path}?',
+  approveExplain: 'The exact text above will be committed to Memory Forest as your own change. The agent’s grant is checked again, and the proposal must still match the text and review ref shown here.',  rejectQuestion: 'Reject the proposal for {path}?',
   rejectExplain: 'Nothing will be written to the page. The proposal is discarded.',
   reviewRef: 'Review ref {ref}',
   staleNote: 'The page changed since this proposal was made, so it can only be rejected.',
@@ -277,26 +285,17 @@ function parsePage(value: unknown): ForestProposalPage | undefined {
 }
 
 /**
- * The immutable review fingerprint of a proposal: a short digest (two FNV-1a 32-bit passes, 16 hex characters) over
- * the fields the owner reviews — id, path, layer, mode, baseRevision and the exact proposed text. It binds an
- * approval to the preview that was on screen: the card recomputes it on the freshly read proposal before approving
- * and refuses to approve when it differs. It is a UI binding, not a security boundary — the daemon re-checks the
- * grant and the Memory Forest adapter on approve (403/409).
+ * The reviewed digest of a proposal: the SHA-256 hex of the canonical reviewed change (id, path, layer, mode,
+ * baseRevision and the exact text — `forestProposalReviewDigest` in core, shared with the daemon). Undefined when the
+ * row has no full reviewable text (missing, non-text, or over the preview bound), so nothing can be approved.
  */
-export function proposalFingerprint(
+export function proposalReviewDigest(
   proposal: Pick<ForestProposalItem, 'id' | 'path' | 'layer' | 'mode' | 'baseRevision' | 'content'>,
-): string {
-  const text = [proposal.id, proposal.path, proposal.layer, proposal.mode, proposal.baseRevision, proposal.content ?? ''].join('\u0000')
-  let a = 0x811c9dc5
-  let b = 0x9e3779b9
-  for (let i = 0; i < text.length; i++) {
-    const code = text.charCodeAt(i)
-    a = Math.imul(a ^ code, 0x01000193) >>> 0
-    b = Math.imul(b ^ code, 0x85ebca6b) >>> 0
-  }
-  a = Math.imul(a ^ text.length, 0x01000193) >>> 0
-  b = Math.imul(b ^ text.length, 0x85ebca6b) >>> 0
-  return a.toString(16).padStart(8, '0') + b.toString(16).padStart(8, '0')
+): string | undefined {
+  if (proposal.content === undefined || proposal.content.length > FOREST_PROPOSAL_PREVIEW_MAX_CHARS) return undefined
+  return forestProposalReviewDigest({
+    id: proposal.id, path: proposal.path, layer: proposal.layer, mode: proposal.mode, baseRevision: proposal.baseRevision, content: proposal.content,
+  })
 }
 
 const CREDENTIAL_WORD = /(?:^|[^a-z])(?:token|secret|password|passwd|api[_-]?key|access[_-]?key|auth|authorization|bearer|credential|session)(?:[^a-z]|$)/i
@@ -335,19 +334,22 @@ interface ProposalCardProps {
   flagDirectives: boolean
   onAsk: (decision: ForestProposalAction) => void
   onCancel: () => void
-  onConfirm: (decision: ForestProposalAction, reviewedFingerprint?: string) => void
+  onConfirm: (decision: ForestProposalAction, reviewedDigest?: string) => void
 }
 
 interface ConfirmingState {
   id: string
   decision: ForestProposalAction
-  /** The fingerprint of the preview the owner is looking at when the confirmation opened (approve only). */
-  fingerprint?: string
+  /** The SHA-256 digest of the preview the owner is looking at when the confirmation opened (approve only). */
+  digest?: string
 }
 
 function ProposalCard({ proposal, headingId, confirming, busy, flagDirectives, onAsk, onCancel, onConfirm }: ProposalCardProps) {
   const { t, locale } = useI18n()
   const stale = proposal.stale === true
+  // Fresh is only `stale === false`: a missing stale flag means the forest could not be checked, and unknown is not fresh.
+  const fresh = proposal.stale === false
+  const staleUnknown = proposal.status === 'pending' && proposal.stale === undefined
   const waiting = proposal.status === 'pending'
   const agent = proposal.agentName && proposal.agentName !== proposal.agentId ? `${proposal.agentName} (${proposal.agentId})` : proposal.agentId
   const safeRefs = proposal.evidenceRefs.map(safeEvidenceRef).filter((ref): ref is string => ref !== undefined)
@@ -358,14 +360,13 @@ function ProposalCard({ proposal, headingId, confirming, busy, flagDirectives, o
   const previewable = content !== undefined && wholeText
   const previewState = content === undefined ? 'unavailable' : wholeText ? 'ready' : 'truncated'
   const previewText = content === undefined ? '' : wholeText ? content : content.slice(0, FOREST_PROPOSAL_PREVIEW_MAX_CHARS)
-  const fingerprint = proposalFingerprint(proposal)
 
   return (
     <article
       className="card space-y-2"
       aria-labelledby={headingId}
       data-proposal-id={proposal.id}
-      data-stale={stale ? 'true' : 'false'}
+      data-stale={stale ? 'true' : fresh ? 'false' : 'unknown'}
       data-status={proposal.status}
       data-preview={previewState}
     >
@@ -374,6 +375,7 @@ function ProposalCard({ proposal, headingId, confirming, busy, flagDirectives, o
         <span className="chip">{proposal.layer}</span>
         <span className="chip">{change}</span>
         {stale && <StatusPill tone="warning">{t('Page changed since proposal')}</StatusPill>}
+        {staleUnknown && <StatusPill tone="warning">{COPY.staleUnknown}</StatusPill>}
       </div>
 
       <section className="space-y-1" aria-label={COPY.previewHeading}>
@@ -418,10 +420,11 @@ function ProposalCard({ proposal, headingId, confirming, busy, flagDirectives, o
         {proposal.evidenceRefs.length > safeRefs.length && <p className="muted">{COPY.hiddenEvidence}</p>}
       </div>
       {stale && waiting && <p className="text-warning">{COPY.staleNote}</p>}
+      {staleUnknown && <p className="text-warning">{COPY.freshnessUnknown}</p>}
 
       {waiting && confirming === undefined && (
         <div className="flex flex-wrap gap-2">
-          <button type="button" className="btn primary" disabled={busy || stale || !previewable} onClick={() => onAsk('approve')}>
+          <button type="button" className="btn primary" disabled={busy || !fresh || !previewable} onClick={() => onAsk('approve')}>
             <Check aria-hidden="true" />{COPY.approve}
           </button>
           <button type="button" className="btn" disabled={busy} onClick={() => onAsk('reject')}>
@@ -435,9 +438,9 @@ function ProposalCard({ proposal, headingId, confirming, busy, flagDirectives, o
           {confirming.decision === 'approve' ? (
             <>
               <p className="muted">{COPY.approveExplain}</p>
-              {confirming.fingerprint && (
-                <p className="muted tabular-nums" data-reviewed-ref={confirming.fingerprint}>
-                  {COPY.reviewRef.replace('{ref}', confirming.fingerprint)}
+              {confirming.digest && (
+                <p className="muted tabular-nums" data-reviewed-ref={confirming.digest.slice(0, 16)} data-reviewed-digest={confirming.digest}>
+                  {COPY.reviewRef.replace('{ref}', confirming.digest.slice(0, 16))}
                 </p>
               )}
             </>
@@ -447,7 +450,7 @@ function ProposalCard({ proposal, headingId, confirming, busy, flagDirectives, o
               type="button"
               className={confirming.decision === 'approve' ? 'btn primary' : 'btn'}
               disabled={busy}
-              onClick={() => onConfirm(confirming.decision, confirming.fingerprint)}
+              onClick={() => onConfirm(confirming.decision, confirming.digest)}
             >
               {confirming.decision === 'approve' ? t('Approve & Commit') : COPY.rejectConfirm}
             </button>
@@ -466,7 +469,7 @@ type SummaryView =
 
 /**
  * Shows the waiting Memory Forest proposals with their summary badge, an inert plain-text preview of each proposed
- * change, an inline two-step confirmation for approve and reject bound to the reviewed fingerprint, and a generic
+ * change, an inline two-step confirmation for approve and reject bound to the reviewed digest, and a generic
  * error with retry. See the top of this file for the wiring and approval contract.
  */
 export function ForestProposalsCard({ client, workspaceKey, heading = COPY.heading, pageSize, flagDirectives = true }: ForestProposalsCardProps) {
@@ -585,7 +588,7 @@ export function ForestProposalsCard({ client, workspaceKey, heading = COPY.headi
     }
   }, [busy, client, limit, loadingMore, nextBefore])
 
-  const decide = useCallback(async (proposal: ForestProposalItem, decision: ForestProposalAction, reviewedFingerprint?: string) => {
+  const decide = useCallback(async (proposal: ForestProposalItem, decision: ForestProposalAction, reviewedDigest?: string) => {
     if (acting || busy) return
     const mine = generation.current
     setActing(proposal.id)
@@ -594,14 +597,20 @@ export function ForestProposalsCard({ client, workspaceKey, heading = COPY.headi
     setConfirming(undefined)
     try {
       if (decision === 'approve') {
-        // Fail closed: nothing is approved without a fully previewed text bound to the confirmation the owner saw.
-        if (proposal.content === undefined || proposal.content.length > FOREST_PROPOSAL_PREVIEW_MAX_CHARS || !reviewedFingerprint) {
+        // Fail closed: nothing is approved without a fully previewed, fresh text bound to the confirmation the owner saw.
+        if (proposal.stale !== false) {
+          setActionFailure(proposal.stale === true ? 'stale' : 'unchecked')
+          setActing(undefined)
+          await run(client, false)
+          return
+        }
+        if (proposalReviewDigest(proposal) === undefined || !reviewedDigest) {
           setActionFailure('unreadable')
           setActing(undefined)
           await run(client, false)
           return
         }
-        // Read the waiting queue again: the proposal must still be there, waiting, fresh and exactly what was previewed.
+        // Read the waiting queue again: the proposal must still be there, waiting, verified fresh and exactly what was previewed.
         actionAbortRef.current?.abort()
         const controller = new AbortController()
         actionAbortRef.current = controller
@@ -628,19 +637,28 @@ export function ForestProposalsCard({ client, workspaceKey, heading = COPY.headi
           await run(client, false)
           return
         }
-        if (current.content === undefined || current.content.length > FOREST_PROPOSAL_PREVIEW_MAX_CHARS) {
+        // Unknown freshness (no stale flag) is not fresh: only `stale === false` counts as verified.
+        if (current.stale !== false) {
+          setActionFailure('unchecked')
+          setActing(undefined)
+          await run(client, false)
+          return
+        }
+        const currentDigest = proposalReviewDigest(current)
+        if (currentDigest === undefined) {
           setActionFailure('unreadable')
           setActing(undefined)
           await run(client, false)
           return
         }
-        if (proposalFingerprint(current) !== reviewedFingerprint) {
+        if (currentDigest !== reviewedDigest) {
           setActionFailure('changed')
           setActing(undefined)
           await run(client, false)
           return
         }
-        await client.approve(proposal.id)
+        // The daemon recomputes this digest over the Memory Forest's pending proposal before committing (409 on mismatch).
+        await client.approve(proposal.id, reviewedDigest)
       } else {
         await client.reject(proposal.id)
       }
@@ -664,8 +682,9 @@ export function ForestProposalsCard({ client, workspaceKey, heading = COPY.headi
     setNotice(undefined)
     setActionFailure(undefined)
     if (decision === 'approve') {
-      if (proposal.content === undefined || proposal.content.length > FOREST_PROPOSAL_PREVIEW_MAX_CHARS) return
-      setConfirming({ id: proposal.id, decision, fingerprint: proposalFingerprint(proposal) })
+      const digest = proposal.stale === false ? proposalReviewDigest(proposal) : undefined
+      if (!digest) return
+      setConfirming({ id: proposal.id, decision, digest })
     } else {
       setConfirming({ id: proposal.id, decision })
     }
@@ -749,7 +768,7 @@ export function ForestProposalsCard({ client, workspaceKey, heading = COPY.headi
               flagDirectives={flagDirectives}
               onAsk={decision => ask(proposal, decision)}
               onCancel={() => setConfirming(undefined)}
-              onConfirm={(decision, fingerprint) => void decide(proposal, decision, fingerprint)}
+              onConfirm={(decision, digest) => void decide(proposal, decision, digest)}
             />
           ))}
         </div>
