@@ -1,4 +1,7 @@
 // @vitest-environment jsdom
+import {readdirSync,readFileSync} from 'node:fs'
+import {join} from 'node:path'
+import {render,cleanup} from '@testing-library/react'
 import {afterEach,beforeEach,expect,it,vi} from 'vitest'
 import {apiOf,showWorkspace,WorkspaceGone} from './api'
 import {refreshManagedDaemon,resetManagedDaemon} from './daemonConnection'
@@ -56,4 +59,29 @@ it('retains normal browser download behavior',async()=>{
   const api={saveDesktopFile:vi.fn()}
   expect(await saveFile(api,'solum-sent.csv',new Blob(['fixture']),false)).toBe('solum-sent.csv')
   expect(click).toHaveBeenCalledOnce();expect(api.saveDesktopFile).not.toHaveBeenCalled()
+})
+
+it('names every file that a button saves in a way that the native side takes',()=>{
+  const native=readFileSync(join(__dirname,'../src-tauri/src/desktop_actions.rs'),'utf8').split('pub fn valid_name')[1]!.split('pub fn decode')[0]!
+  const taken=[...native.matchAll(/\("(solum-[a-z-]+)","(\.[a-z]+)"\)/g)].map(([,start,end])=>start+'…'+end)
+  const dir=join(__dirname,'components'),names=readdirSync(dir).filter(file=>file.endsWith('.tsx')).flatMap(file=>{
+    const text=readFileSync(join(dir,file),'utf8')
+    return text.includes("from '../desktopFiles'")?[...text.matchAll(/`(solum-[a-z.-]+)\$\{.*?\}(\.[a-z]+)?`/g)].map(([,start,end])=>start+'…'+(end??'')):[]
+  })
+  expect(names.sort()).toEqual([...taken,'solum-sent.…'].sort())
+  expect(native).toContain('"solum-sent.json"|"solum-sent.csv"')
+})
+it('looks at links in the main window, in Quick Ask and in the timeline, but not in the window for a quick note',async()=>{
+  const {DesktopRoot}=await import('./DesktopRoot')
+  vi.stubEnv('DEV',false);vi.stubGlobal('__TAURI_INTERNALS__',{});invoke.mockResolvedValue({state:'starting'})
+  for(const [search,looks] of [['',true],['?timeline=window&quickAsk=1',true],['?timeline=window&quickAsk=0',true],['?quickCapture=window',false]] as const){
+    history.replaceState(null,'','/'+search)
+    render(<DesktopRoot/>)
+    document.body.insertAdjacentHTML('beforeend','<a id="link" href="https://example.invalid/" target="_blank">Example</a>')
+    const event=new MouseEvent('click',{bubbles:true,cancelable:true})
+    document.querySelector('#link')!.dispatchEvent(event)
+    expect([search,event.defaultPrevented]).toEqual([search,looks])
+    cleanup();document.body.innerHTML=''
+  }
+  history.replaceState(null,'','/')
 })

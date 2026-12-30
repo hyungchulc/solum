@@ -34,8 +34,8 @@ function ManagedRoot() {
     return()=>{active=false;clearTimeout(timer);resetManagedDaemon();showWorkspace(undefined)}
   },[])
   useEffect(()=>{if(status.state==='ready')wasReady.current=true;else{showWorkspace(undefined);if(wasReady.current&&isNativeTimelineWindow())void nativeTimelineWindow.close().catch(()=>{})}},[status.state])
-  // The native owner currently permits only the main packaged window.
-  useEffect(()=>isNativeTimelineWindow()||isNativeCaptureWindow()?undefined:openLinksOutside(setLinkFailure),[])
+  // Quick Ask and the timeline show answers with links, too. Quick capture has none, and the native owner refuses it.
+  useEffect(()=>isNativeCaptureWindow()?undefined:openLinksOutside(setLinkFailure),[])
   // Only the verified native host's current state can open either window.
   return status.state==='ready'?<><WorkspaceRoot/>{linkFailure&&<div className="refresh-notice fixed bottom-4 left-4 right-4 z-50" role="alert"><span>{linkFailure}</span><button type="button" className="btn" onClick={()=>setLinkFailure('')}>{t('Close')}</button></div>}</>:isNativeTimelineWindow()?<TimelinePending starting={status.state==='starting'}/>:<PackagedConnectionUnavailable starting={status.state==='starting'} reason={status.reason} retry={isNativeCaptureWindow()?undefined:()=>void retryManagedDaemon()}/>
 }
