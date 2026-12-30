@@ -29,6 +29,8 @@ export type Notice = {
   at: string;
   seen: boolean;
 } & (
+  /** The brief of today is there, with so many things in it. One for each day, and none when it has nothing to say. */
+  | { kind: "brief"; day: string; count: number }
   | {kind:"meeting_summary"; recordId:string; title:string}
   /** `unclear`: it was cut off, so nobody knows whether its models did something. It is never started again by itself. */
   | { kind: "task_ended"; recordId: string; title: string; outcome: "done" | "failed" | "unclear" }
@@ -37,8 +39,6 @@ export type Notice = {
   | { kind: "job_done"; run: string; job: Pick<SchedulerJob, "id" | "type" | "name">; noteId?: string }
   /** Runs by the schedule that came late, or that stand for earlier times without a run. One notice for all that were held up by the same thing. */
   | { kind: "jobs_late"; jobs: LateJob[] } & Pick<RunLate, "why" | "since" | "until">
-  /** The brief of today is there, with so many things in it. One for each day, and none when it has nothing to say. */
-  | { kind: "brief"; day: string; count: number }
   | { kind: "eval_low"; run: string; job: Pick<SchedulerJob, "id" | "type" | "name">; score: number; mark: number }
   | { kind: "case_failed"; run: string; job: Pick<SchedulerJob, "id" | "type" | "name">; failed: number; cases: number }
   | { kind: "agent_change"; /** What the agent calls itself. */ agent?: string; tool: string; /** It was allowed and cut off, so nobody knows whether it was done. */ unclear?: true }
