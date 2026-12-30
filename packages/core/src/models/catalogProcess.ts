@@ -2,13 +2,13 @@ import {spawn} from "node:child_process";
 import {access,constants,mkdtemp,realpath,rm,stat} from "node:fs/promises";
 import {tmpdir} from "node:os";
 import {delimiter,join} from "node:path";
+import {programNames} from "./commandFiles.js";
 import {chosenProgram} from "./programChoice.js";
 
 /** Every program with this name on the PATH, in its order. */
 async function* onPath(command:string,env:NodeJS.ProcessEnv):AsyncGenerator<string>{
-  const extensions=process.platform==="win32"?(env.PATHEXT??".EXE;.CMD;.BAT").split(";"):[""];
-  for(const dir of (env.PATH??"").split(delimiter).filter(Boolean))for(const ext of extensions){
-    const path=join(dir,command+ext);
+  for(const names of programNames(command,process.platform,env.PATHEXT))for(const dir of (env.PATH??"").split(delimiter).filter(Boolean))for(const name of names){
+    const path=join(dir,name);
     if(await canStart(path))yield path;
   }
 }
