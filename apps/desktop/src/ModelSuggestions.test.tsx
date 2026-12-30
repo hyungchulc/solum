@@ -87,6 +87,8 @@ beforeEach(() => {
   vi.spyOn(api, 'snoozeModelSuggestion').mockResolvedValue({ state: EMPTY_STATE })
   vi.spyOn(api, 'dismissAllModelSuggestions').mockResolvedValue({ dismissed: 0, state: EMPTY_STATE })
   vi.spyOn(api, 'unignoreModelSuggestion').mockResolvedValue({ reopened: true, state: EMPTY_STATE })
+  vi.spyOn(api, 'muteModelNotices').mockResolvedValue({ state: { ...EMPTY_STATE, mutedProviders: ['ollama'] } })
+  vi.spyOn(api, 'resumeModelNotices').mockResolvedValue({ state: EMPTY_STATE })
 })
 
 afterEach(() => { cleanup(); vi.restoreAllMocks(); act(() => initializeI18n().setPreference('en')) })
@@ -448,3 +450,55 @@ describe('new model suggestions (#527 desktop UI)', () => {
     expect(screen.getByRole('button', { name: 'Ignore ollama/qwen4:72b' })).toBeTruthy()
   })
 })
+
+
+describe('provider notice controls in the mounted model suggestions panel', () => {
+  it('mutes only the reviewed provider and resumes future notices without changing models', async () => {
+    const ollama = makeSuggestion('ollama/qwen4:72b')
+    const claude = makeSuggestion('claude/next', {provider:'claude',providerName:'Claude'})
+    summary = summaryOf(3)
+    listAnswer = answerOf([ollama, makeSuggestion('ollama/qwen5:32b'), claude])
+    await show(); await openList('Review new models (3)')
+    expect(screen.getAllByRole('button',{name:'Mute new-model notices for ollama'})).toHaveLength(1)
+    expect(screen.getByRole('button',{name:'Mute new-model notices for claude'})).toBeTruthy()
+    listAnswer = answerOf([claude], {mutedProviders:['ollama']}); state=stateOf([], {mutedProviders:['ollama']})
+    await press('Mute new-model notices for ollama')
+    await waitFor(()=>expect(screen.getByRole('button',{name:'Resume new-model notices for ollama'})).toBeTruthy())
+    expect(vi.mocked(api.muteModelNotices)).toHaveBeenCalledWith('ollama',expect.any(AbortSignal))
+    expect(screen.queryByText('ollama/qwen4:72b')).toBeNull()
+    expect(screen.getByText('claude/next')).toBeTruthy()
+    expect(vi.mocked(api.ignoreModelSuggestion)).not.toHaveBeenCalled()
+    listAnswer = answerOf([claude]); state=stateOf()
+    await press('Resume new-model notices for ollama')
+    await waitFor(()=>expect(screen.queryByRole('button',{name:'Resume new-model notices for ollama'})).toBeNull())
+    expect(vi.mocked(api.resumeModelNotices)).toHaveBeenCalledWith('ollama',expect.any(AbortSignal))
+    expect(screen.getByText('claude/next')).toBeTruthy()
+  })
+  it('does not borrow a stale provider mute completion into a new workspace', async () => {
+    const card = makeSuggestion('ollama/qwen4:72b')
+    listAnswer = answerOf([card]); summary=summaryOf(1)
+    let finish!: (value: {state:ModelUpdateState})=>void
+    vi.mocked(api.muteModelNotices).mockImplementationOnce(()=>new Promise(resolve=>{finish=resolve}))
+    const next:Api={...api,modelSuggestions:vi.fn(async()=>answerOf([card])),modelSuggestionsSummary:vi.fn(async()=>summaryOf(1)),modelSuggestionState:vi.fn(async()=>stateOf())}
+    const changed=vi.fn()
+    const view=render(<WorkspaceApi value={api}><ModelSuggestions pollMs={0} defaultOpen onChanged={changed}/></WorkspaceApi>)
+    await screen.findByRole('button',{name:'Mute new-model notices for ollama'})
+    await press('Mute new-model notices for ollama')
+    const signal=vi.mocked(api.muteModelNotices).mock.calls[0]![1]!
+    view.rerender(<WorkspaceApi value={next}><ModelSuggestions pollMs={0} defaultOpen onChanged={changed}/></WorkspaceApi>)
+    await waitFor(()=>expect(next.modelSuggestions).toHaveBeenCalledTimes(1))
+    expect(signal.aborted).toBe(true)
+    await act(async()=>finish({state:{...EMPTY_STATE,mutedProviders:['ollama']}}))
+    expect(screen.getByText('ollama/qwen4:72b')).toBeTruthy()
+    expect(screen.queryByRole('button',{name:'Resume new-model notices for ollama'})).toBeNull()
+    expect(changed).not.toHaveBeenCalled()
+  })
+  it('does not display a successful decision when the daemon contradicts the reviewed provider', async () => {
+    const card=makeSuggestion('ollama/qwen4:72b');listAnswer=answerOf([card]);summary=summaryOf(1)
+    vi.mocked(api.muteModelNotices).mockResolvedValueOnce({state:{...EMPTY_STATE,mutedProviders:['claude']}})
+    await show();await openList('Review new models (1)');await press('Mute new-model notices for ollama')
+    await waitFor(()=>expect(screen.getByRole('alert')).toBeTruthy())
+    expect(screen.queryByRole('button',{name:'Resume new-model notices for ollama'})).toBeNull()
+    expect(button('Mute new-model notices for ollama').disabled).toBe(true)
+  })
+});
