@@ -16,10 +16,10 @@ describe('translation catalogs', () => {
       expect(placeholders(messages[key]), key).toEqual(placeholders(en[key]))
     }
   })
-  // They may lack texts. scripts/translations.mjs --check lists them before a release.
-  it.each(loaded)('has no unknown key, no empty text and matching placeholders in %s', async locale => {
-    const messages = Object.entries(await LOCALES[locale].load!())
-    expect(messages.filter(([key]) => !Object.hasOwn(en, key))).toEqual([])
+  // They may lack texts, and keep one that English has no longer until the next import. scripts/translations.mjs --check lists what is missing.
+  it.each(loaded)('has no empty text and matching placeholders in %s', async locale => {
+    const messages = Object.entries(await LOCALES[locale].load!()).filter(([key]) => Object.hasOwn(en, key))
+    expect(messages.length).toBeGreaterThan(Object.keys(en).length / 2)
     for (const [key, text] of messages) {
       expect(text.trim(), key).not.toBe('')
       expect(placeholders(text), key).toEqual(placeholders(en[key as MessageKey]))

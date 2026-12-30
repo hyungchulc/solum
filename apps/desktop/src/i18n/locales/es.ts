@@ -1,7 +1,7 @@
 // Machine translated. No native speaker has read these texts yet.
-import type { Catalog } from '../index'
+import type { LoadedTexts } from '../index'
 
-export const es: Catalog = {
+export const es: LoadedTexts = {
   "Workspace summary": "Resumen del espacio de trabajo",
   "Dashboard summary": "Resumen del panel",
   "Memory Forest proposals": "Propuestas de Memory Forest",

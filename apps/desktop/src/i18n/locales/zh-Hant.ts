@@ -1,7 +1,7 @@
 // Machine translated. No native speaker has read these texts yet.
-import type { Catalog } from '../index'
+import type { LoadedTexts } from '../index'
 
-export const zhHant: Catalog = {
+export const zhHant: LoadedTexts = {
   "Workspace summary": "工作區摘要",
   "Dashboard summary": "儀表板摘要",
   "Memory Forest proposals": "Memory Forest 提案",

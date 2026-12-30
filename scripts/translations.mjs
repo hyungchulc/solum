@@ -36,9 +36,9 @@ export function readCatalog(path) {
 }
 
 const written = (language, texts) => `${FIRST_LINE}
-import type { Catalog } from '../index'
+import type { LoadedTexts } from '../index'
 
-export const ${nameOf(language)}: Catalog = {
+export const ${nameOf(language)}: LoadedTexts = {
 ${[...texts].map(([key, text]) => `  ${JSON.stringify(key)}: ${JSON.stringify(text)},\n`).join("")}}
 `;
 

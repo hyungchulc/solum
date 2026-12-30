@@ -10,6 +10,8 @@ export type SupportedLocale = Language
 export const SUPPORTED_LOCALES = LANGUAGES
 /** A language that is loaded later can lack texts, so that a change does not have to write all of them. They are shown in English. */
 export type Catalog = Partial<Record<MessageKey, string>>
+/** The same as it is in its file. It may have a text that English has no longer, so that one who changes an English text need not touch it. */
+export type LoadedTexts = Record<string, string>
 interface Locale {
   /** What the language calls itself. */
   name: string
