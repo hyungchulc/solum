@@ -1,8 +1,9 @@
 # Calendar integration
 
 Issue #143. The goal is two-way sync between One DB records with dates and the calendars the person already uses: Apple,
-Google, CalDAV and ICS subscriptions. This page describes what exists today: Solum **reads** ICS subscriptions and CalDAV
-accounts. It has no code that could change something in a calendar.
+Google, CalDAV and ICS subscriptions. This page describes what exists today: Solum **reads** the events of ICS subscriptions
+and CalDAV accounts. The events of a CalDAV account go back too, in the calendars where the user has allowed that (see
+[Writing events](#writing-events)), and so do its **tasks** (#144, see [Task lists](#task-lists)).
 
 ## Connecting a calendar
 
@@ -42,9 +43,11 @@ Each event is a record of kind `event` with the provenance `web`: title, start, 
   stays out. When it is only in the notes, the event comes in without them, because many invitations to a call have a "passcode".
 - It is data. No job, model or agent starts because of an event.
 
-**Guests, alarms and other properties** are not stored. Nothing is written back, so nothing at the server is lost.
+**Guests, alarms and other properties** are not stored. They stay at the server, because Solum changes only the lines that it knows.
 
 ## Changes and deletions
+
+This is what happens in a calendar that Solum only reads. The panel says so.
 
 - Solum keeps a digest of each field as it came last. A change of the user stays until that very field changes in the
   calendar. Then the calendar counts, and the history of the record has what the user wrote. It can be brought back there.
@@ -54,6 +57,94 @@ Each event is a record of kind `event` with the provenance `web`: title, start, 
 - An event that is moved to another calendar is a new record there.
 - **Removing** a calendar asks whether its records stay or go to the trash. When the same event is connected again later, a
   record that stayed is used again.
+
+## Writing events
+
+Each calendar of a CalDAV account has two more choices, once it is read. Both are off at first. A subscription has none of them.
+
+1. **Write my changes to this calendar.** What was changed here before goes there too, where the calendar has nothing newer. For that, all of its
+   events are read once more.
+2. **Put new events into this calendar.** For one calendar at most, over all accounts, and only for events that are made from then on and have a date. What was read or imported
+   from elsewhere and recorded meetings do not go there. A new event has no guests and no alarm, and its times are in UTC.
+
+`packages/core/src/calendar/calendars.ts` reads and settles what both sides have changed, `eventWriting.ts` knows what the user has allowed and carries it out, and `events.ts`
+makes the text. What it shares with the tasks is in `icsText.ts`.
+
+| One DB | `VEVENT` |
+| --- | --- |
+| title, notes, the property `location` | `SUMMARY`, `DESCRIPTION`, `LOCATION` |
+| start and end, with a time or as whole days | `DTSTART` with `DTEND` or `DURATION`, each in the zone and form that it has there already |
+
+- **What is not in this table stays at the server**, as for tasks. The status, the priority and the tags of a record stay here.
+- **Only read**: an event that repeats or did, one with guests or an organizer, also in an alarm that sends a mail, one with another status than confirmed or tentative, one in a zone
+  that Solum does not know, one with a part or a text at the limit of the parser, and every event of a server that gives no ETag. A server can send a mail
+  to all guests about each change (RFC 6638), so Solum neither changes such an event nor asks whether to delete it. The panel counts them. What the user changes in them
+  stays here until that field changes there.
+- **Both sides have changed.** This is decided for each field, with start and end as one. One that has changed on both sides is the newer one, by `LAST-MODIFIED` and the time of the record,
+  and the other one is in the history of the record. Without `LAST-MODIFIED`, the calendar counts.
+- **Never over something that Solum has not seen.** Right before it writes, Solum gets the file once more. It goes on only when that is the version that was read, and with `If-Match`.
+  A field that the user has not changed is never written, also when its text means something else by now, such as a time without a zone after the computer has travelled.
+- **Never twice.** A new event has the id of its record as its UID and in its file name, and is noted before it goes out with `If-None-Match`. When the answer is lost, the next pass finds it there or
+  sends it again under the same name. By that id it is known again after its calendar was removed and connected again.
+- **Deleted there**: the record goes to the trash. **Deleted here**: nothing happens there. The card asks about that one event: **Leave it in the calendar** or **Delete it in the calendar too**. An answer
+  counts for that version of the event and for that time in the trash.
+- **Much is missing at once**: as for tasks, counted in files. The other changes of the calendar still come in.
+- **Not written**: a change that the server refuses, or that is no event, such as an end before the start, stays here and is counted. It is not sent again before the event changes.
+- **The exclusion rules** are about what comes in. An event that they keep out in whole or in part is not written to.
+- **Incognito**: nothing goes out. The next pass catches up.
+- **After a restore**, no calendar is written to, and no yes to a deletion counts, until the user says so again.
+- **Removing** the account moves only events that came from there to the trash, when that is chosen. Events that were made in Solum stay.
+- Words that come from the server make a record `web`, also one that was made here.
+
+A pass asks for nothing more than before when nothing waits. Otherwise it first asks whether the account may write there now.
+
+## Task lists
+
+The lists of a CalDAV account that can hold tasks (`VTODO`) are shown under **Task lists** in its card. An account that was
+connected before shows them after **Look for new calendars**. There are three choices for each list, and all of them are off at first:
+
+1. **Read it.** Its tasks come in as records of kind `task` with the provenance `web`. What was done more than 90 days ago does not.
+2. **Write my changes to this list.** Without it, a change here stays here, as with events. With it, what was changed here before goes there too, where
+   the list has nothing newer.
+3. **Put new tasks into this list.** For one list at most, and only for tasks that are made from then on. Tasks that were read from elsewhere
+   do not go there. When another list of the same account is chosen, what still waits goes there.
+
+`packages/core/src/reminders/reminders.ts` plans each pass, `calendar/tasks.ts` is its CalDAV provider, and `calendar/taskLists.ts`
+keeps which task is which record and carries the plan out.
+
+| One DB | `VTODO` |
+| --- | --- |
+| title, notes | `SUMMARY`, `DESCRIPTION` |
+| due date, with a time or as a whole day | `DUE`, in the zone and form that it has there already |
+| priority high, medium, low | `PRIORITY` 1–4, 5 or none, 6–9. The number stays while the level stays |
+| status done, and archived for a cancelled one | `STATUS`, with `COMPLETED` and `PERCENT-COMPLETE` |
+
+- **What is not in this table stays at the server.** Solum changes only these lines in the text that it has just read, so alarms, tags, subtasks
+  and what only another app knows are as they were. Alarms are not shown in Solum. `DTSTART` moves along when it would not come before
+  `DUE` any more, or when it is the same time, as Reminders of Apple writes it.
+- **Both sides have changed.** This is decided for each field. One that has changed on one side is taken from there. One that has changed on both is the
+  newer one, by `LAST-MODIFIED` and the time of the record, and the other one is in the history of the record. Without
+  `LAST-MODIFIED`, the server counts.
+- **Never twice.** The UID is what a task is known by. A new one from Solum has the id of its record as its UID and in its file name, and is noted
+  before it goes out. When the answer is lost, the next pass finds it there or sends it again under the same name.
+- **Never over something that Solum has not seen.** Each write has `If-Match`, or `If-None-Match` for a new one. When it has changed there in between, the next pass
+  compares again.
+- **Deleted there**: the record goes to the trash, by "calendar". One that the user takes out again is only here from then on.
+- **Deleted here**: nothing happens there. The card asks about that one task, as long as it is in the trash: **Leave it there** or **Delete it
+  there too**. When it has changed there after the yes, it is asked again.
+- **Much is missing at once** (all of more than two tasks, or more than half of at least ten): Solum changes nothing and writes nothing until the tasks are there again
+  or the user says what to do.
+- **Only read**: a list for which the server gives no right to write (asked before each pass), and a task that repeats, has a `DURATION` in place of
+  `DUE`, or has a text at the limit of the parser. What the user changes in such a task stays here until that field changes there.
+- **Refused by the server**: that change stays here and is counted in the card. It is not sent again before the task changes, and the others go on.
+- **The exclusion rules** count as for events. A task whose notes they keep out is not written to.
+- **Incognito**: no task comes in and none goes out. The next pass catches up.
+- **After a restore**, no list is written to, and no yes to a deletion counts, until the user says so again.
+- **Removing** the account moves only tasks that came from there to the trash, when that is chosen. Tasks that were made in Solum stay.
+- Words that come from the server make a record `web`, also one that was made here. No job, model or agent starts because of a task.
+
+A pass first asks for the mark of the list (`sync-token` or `getctag`). Only when that has changed, or something here waits, are all its tasks
+read. At most 10,000 of a list come in.
 
 ## When it runs
 
@@ -70,6 +161,10 @@ has a document type, or is a list without the calendar itself counts as a failur
 | `calendar_accounts`, `calendars` | host, name at the server, which are chosen, how the last run went | without addresses, tokens and the name of the file with the password |
 | `calendar_files` | ETags and when to read again | stays behind |
 | `calendar_events` | which event is which record, and digests of the fields | which event is which record |
+| `calendar_writes` | what the user has allowed for each calendar | all but the count of missing events |
+| `calendar_event_writes` | what is still to go to a calendar, and answers about deleted events | stays behind |
+| `calendar_task_lists` | name, what the user has allowed, the mark of the server | without addresses and marks |
+| `calendar_tasks` | which task is which record, ETags, digests of the fields, and answers about deleted ones | which task is which record |
 
 All of them are in a backup. The password folder goes with the workspace when Solum is removed.
 
@@ -94,7 +189,7 @@ All of them are in a backup. The password folder goes with the workspace when So
 - **Event rules**: properties that may appear once (UID, SUMMARY, DESCRIPTION, LOCATION, URL, DTSTART, DTEND, DURATION,
   RRULE, RECURRENCE-ID, SEQUENCE, STATUS, ORGANIZER, TRANSP) are refused when repeated; a bare, empty or duplicated
   parameter on any event property makes the event malformed; `DTEND` and `DURATION` cannot both be present; `DTEND`
-  must have the same kind as `DTSTART` and must be strictly later in the same zone; `DURATION` must be a strictly
+  must have the same kind as `DTSTART` and must be strictly later in the same zone (`DUE` of a task can be the same time); `DURATION` must be a strictly
   positive RFC 5545 duration (no `P`, `PT`, `P0D`, `PT0S`, `P1DT`, sign) and an all-day (`DATE`) start accepts only a
   day or week duration; `RECURRENCE-ID` must parse, match the kind of `DTSTART`, belong to an event with a UID, and its
   `RANGE`, if given, must be `THISANDFUTURE`; `SEQUENCE` must be an integer from 0 to 2147483647.
@@ -103,13 +198,15 @@ All of them are in a backup. The password folder goes with the workspace when So
   must hold exactly one `VCALENDAR` with matching `BEGIN`/`END` pairs, a `VEVENT` must sit directly inside `VCALENDAR`
   (no nested events), only `VALARM` may sit inside a `VEVENT`, and properties must be inside a component — a broken
   structure throws `IcsParseError` instead of emitting partial events. A VEVENT with malformed fields is skipped and
-  counted in `skippedEvents`, so one bad entry does not drop the whole feed; other components (`VTODO`, `VTIMEZONE`,
-  `X-…`) are ignored.
+  counted in `skippedEvents`, so one bad entry does not drop the whole feed; a `VTODO` is read
+  in the same way and counted in `skippedTodos`; other components (`VTIMEZONE`, `X-…`) are ignored.
 
 ## What is not here yet
 
-- Writing back to a calendar, and with it the rule that the newest edit wins on both sides.
+- Writing events that repeat, single days of them, and events with guests. Alarms cannot be set. Which view of One DB goes with which calendar cannot be chosen.
 - Google Calendar and Apple's EventKit. Both can be read by the address or by CalDAV where their service has one.
 - `VTIMEZONE` is not read. A zone with a name that Solum does not know is "not understood".
-- Tasks (`VTODO`, #144) are parsed and not taken in.
+- Tasks (#144): Apple Reminders over EventKit, Google Tasks and Microsoft To Do. iCloud does not give Reminders over CalDAV any more once they
+  are upgraded on an iPhone, so use a list of Fastmail, Nextcloud or another server. Which view of One DB goes with which list cannot be chosen, and
+  alarms, subtasks and tags stay at the server.
 - No real server has been tried. The tests have a stand-in on this computer that answers as the RFCs say.

@@ -10,7 +10,7 @@ export const useRecorder = () => useSyncExternalStore(recorder.watch, recorder.g
 /** What this window records, on every page, with what is needed to end it. */
 export function RecordingBar() {
   const { t } = useI18n()
-  const { step, ms, keptMs, quiet, waiting, record } = useRecorder()
+  const { step, ms, keptMs, quiet, waiting, gapMs, record } = useRecorder()
   const busy = step !== 'off'
   useEffect(() => {
     if (!busy) return
@@ -22,7 +22,7 @@ export function RecordingBar() {
   if (!busy) return null
   const words = step === 'starting' ? t('Starting the recording…') : step === 'ending' ? t('Keeping the recording…') : step === 'paused' ? t('Paused. The microphone stays open, and nothing is kept.') : t('Recording')
   return <div className="recording-bar" role="group" aria-label={t('Recording of {title}', { title: record?.title ?? '' })} data-step={step} data-tauri-drag-region="false">
-    <span className="recording-dot" aria-hidden="true"/><span role="status">{words}{waiting ? ' · ' + t('waiting for solumd, which does not have the last {time}', { time: clockOf(ms - keptMs) }) : quiet ? ' · ' + t('no sound') : ''}</span>
+    <span className="recording-dot" aria-hidden="true"/><span role="status">{words}{waiting ? ' · ' + t('waiting for solumd, which does not have the last {time}', { time: clockOf(ms - keptMs) }) : quiet ? ' · ' + t('no sound') : ''}{gapMs ? ' · ' + t('{time} of this recording is missing.', { time: clockOf(gapMs) }) : ''}</span>
     {step === 'starting' && <button type="button" className="icon" aria-label={t('Cancel')} title={t('Cancel')} onClick={recorder.stop}><Square/></button>}
     {step === 'ending' && waiting && <button type="button" className="btn" onClick={recorder.leaveRest}>{t('End without the rest')}</button>}
     {(step === 'recording' || step === 'paused') && <>
@@ -37,8 +37,10 @@ export function RecordingBar() {
 /** Why there is no recording, or none any more. It stays until it is closed, because nobody may have looked when it happened. */
 export function RecordingProblem() {
   const { t } = useI18n()
-  const { problem, lostMs } = useRecorder()
-  if (!problem) return null
-  return <div className="refresh-error" role="alert"><span>{problem instanceof RecorderProblem ? t(problem.key) : errorMessage(problem)}{lostMs ? ' ' + t('The last {time} may be missing.', { time: clockOf(lostMs) }) : ''}</span>
+  const { step, problem, lostMs, gapMs } = useRecorder()
+  const words = [problem && (problem instanceof RecorderProblem ? t(problem.key) : errorMessage(problem)), problem && lostMs && t('The last {time} may be missing.', { time: clockOf(lostMs) }),
+    step === 'off' && gapMs && t('The microphone gave nothing for {time}, such as while the computer slept. That time is not in the recording.', { time: clockOf(gapMs) })].filter(Boolean)
+  if (!words.length) return null
+  return <div className="refresh-error" role="alert"><span>{words.join(' ')}</span>
     <button className="btn" onClick={recorder.seen}>{t('Close')}</button></div>
 }

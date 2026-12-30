@@ -1,0 +1,104 @@
+// @vitest-environment jsdom
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { DEFAULT_SOLUM_SETTINGS } from '../../../packages/core/src/settings/settings'
+import type { MemoryAbout } from '../../../packages/core/src/types'
+import { api, type Bootstrap } from './api'
+import { MemoryManagement } from './components/MemoryManagement'
+import { OnboardingModal } from './components/OnboardingModal'
+import { RegisteredMemoryCatalog } from './components/RegisteredMemoryCatalog'
+import { initializeI18n } from './i18n'
+
+const own: MemoryAbout = { search: 'solum', pages: 'edit', links: true, copy: true, keeps: 'until-changed', outside: 'nothing' }
+const forest: MemoryAbout = { search: 'own', pages: 'read', links: false, copy: false, keeps: 'own-rules', outside: 'unknown' }
+const mem0: MemoryAbout = { ...own, search: 'own', keeps: 'unknown', outside: { says: 'Pages go to the server.' } }
+const status = (kind: Bootstrap['memoryStatuses'][number]['kind'], about?: MemoryAbout, more: object = {}) => ({ kind, rootDir: '/' + kind, fileCount: 1, pendingProposals: 0, currentRevision: '1', instance: 'i-' + kind, ...(about && { about }), ...more })
+const data = (more: Partial<Bootstrap> = {}) => ({
+  workspaceDir: '/w', workspaceKey: 'key', models: [{ id: 'solum-local', name: 'Solum Local', kind: 'builtin', available: true, note: '' }], activeMemorySystem: 'memory-forest',
+  memoryStatuses: [status('memory-forest', own), status('llm-wiki', own)], settings: structuredClone(DEFAULT_SOLUM_SETTINGS), exclusionRules: { excludeApps: [], excludeNotifications: { apps: [], keywords: [] } }, ...more,
+}) as unknown as Bootstrap
+const press = (name: string) => act(async () => fireEvent.click(screen.getByRole('button', { name })))
+const says = (name: string) => within(screen.getByRole('list', { name })).getAllByRole('listitem').map(item => item.textContent)
+
+beforeEach(() => {
+  act(() => initializeI18n().setPreference('en'))
+  HTMLDialogElement.prototype.showModal = function () { this.open = true }; HTMLDialogElement.prototype.close = function () { this.open = false }
+  const connections = { clis: [], ollama: { installed: false, running: false, modelCount: 0, note: '' }, agents: [], inboxOpen: false, signInChecked: true }
+  vi.spyOn(api, 'onboarding').mockResolvedValue({ connections }); vi.spyOn(api, 'onboardingSignIn').mockResolvedValue({ connections }); vi.spyOn(api, 'installState').mockResolvedValue({ install: null })
+})
+afterEach(() => { cleanup(); vi.restoreAllMocks() })
+
+function setup(first: Bootstrap, then = first) {
+  const settings = vi.spyOn(api, 'updateSettings').mockResolvedValue({ settings: first.settings }), close = vi.fn()
+  let now = first
+  vi.spyOn(api, 'bootstrap').mockImplementation(async () => now)
+  const ui = () => <OnboardingModal data={now} refresh={async () => { view.rerender(ui()) }} defaultModel="solum-local" close={close}/>
+  const view = render(ui())
+  fireEvent.click(screen.getByRole('button', { name: 'Next' }))
+  return { settings, close, change: () => { now = then } }
+}
+
+it('says in each card what the memory can do, and leaves nothing out that is not known', () => {
+  render(<MemoryManagement data={data({ memoryStatuses: [status('memory-forest', forest, { readOnly: true }), status('llm-wiki', own), status('custom:mem0', mem0, { name: 'Mem0', pluginDir: '/p' }), status('custom:away', undefined, { name: 'Away', problem: 'Gone' })] as never })} refresh={vi.fn()}/>)
+  expect(says('What Memory Forest can do')).toEqual(['Search: its own. The search settings of Solum do not count there.', 'Pages: Solum only reads them. Its own agents write there.', 'Links: Solum does not show where they lead.',
+    'Copies: its pages cannot be copied out from here.', 'How long: its own rules decide that.', 'This computer: whether something leaves it is not known.'])
+  expect(says('What LLM Wiki can do').at(-1)).toBe('This computer: Solum sends nothing of it anywhere. Another program that syncs its folder can.')
+  expect(says('What Mem0 can do').slice(4)).toEqual(['How long: not known.', 'What leaves this computer, in its own words: Pages go to the server.'])
+  expect(screen.getByText('Solum has not checked what a plugin says of itself.')).toBeTruthy()
+  expect(screen.getByText('It is not loaded, so what it can do is not known now.')).toBeTruthy()
+  cleanup()
+  render(<RegisteredMemoryCatalog memoryStatuses={[status('custom:mem0', mem0, { name: 'Mem0' })] as never} activeMemorySystem="memory-forest"/>)
+  expect(says('What Mem0 can do')).toHaveLength(6)
+})
+
+it('shows in Setup what a folder is before it is connected, and picks the memory that it holds', async () => {
+  const look = vi.spyOn(api, 'lookAtMemoryFolder').mockResolvedValueOnce({ is: 'other', pages: 5000, more: true, adds: [] }).mockResolvedValueOnce({ is: 'llm-wiki', kind: 'llm-wiki', pages: 7, more: false, adds: ['log.md'], about: own })
+  const connect = vi.spyOn(api, 'connect').mockResolvedValue({} as never), { close } = setup(data())
+  expect(says('What Memory Forest can do')).toHaveLength(6)
+  const field = screen.getByLabelText('Connect an existing memory folder (optional)')
+  fireEvent.change(field, { target: { value: ' /vault ' } })
+  expect(screen.queryByRole('list', { name: 'What Memory Forest can do' })).toBeNull()
+  await press('Look at this folder')
+  expect(look).toHaveBeenLastCalledWith('/vault')
+  expect(screen.getByRole('group', { name: 'What is in this folder' }).textContent).toMatch(/5000\+ Markdown files, so it cannot be connected as it is/)
+  // It cannot be connected, so Setup does not end with it.
+  expect((screen.getByRole('button', { name: 'Finish setup' }) as HTMLButtonElement).disabled).toBe(true)
+  fireEvent.change(field, { target: { value: '/wiki' } })
+  await press('Look at this folder')
+  expect((screen.getByRole('radio', { name: /^LLM Wiki/ }) as HTMLInputElement).checked).toBe(true)
+  expect(screen.getByRole('group', { name: 'What is in this folder' }).textContent).toContain('This is an LLM Wiki with 7 pages.Connecting it adds what is missing, and changes no page: log.md')
+  expect(connect).not.toHaveBeenCalled()
+  await press('Finish setup')
+  await waitFor(() => expect(close).toHaveBeenCalledOnce())
+  expect(connect).toHaveBeenCalledExactlyOnceWith('llm-wiki', '/wiki')
+})
+
+it('adds a plugin in Setup only after what it says was shown, and begins with it when Setup ends', async () => {
+  const added = data({ memoryStatuses: [...data().memoryStatuses, status('custom:mem0', mem0, { name: 'Mem0', pluginDir: '/mem0' })] as never })
+  vi.spyOn(api, 'lookAtMemoryPlugin').mockResolvedValue({ id: 'mem0', name: 'Mem0', digest: 'd', about: { ...mem0, search: 'unknown' } })
+  const switched = vi.spyOn(api, 'switchMemory').mockResolvedValue({} as never), { close, change } = setup(data(), added)
+  const add = vi.spyOn(api, 'addMemoryPlugin').mockImplementation(async () => { change(); return { kind: 'custom:mem0', status: added.memoryStatuses[2] } })
+  fireEvent.change(screen.getByLabelText('Plugin folder'), { target: { value: '/mem0' } })
+  await press('Add')
+  expect(says('What Mem0 can do')[0]).toBe('Search: known once it runs. Without one of its own, Solum searches it.')
+  expect(add).not.toHaveBeenCalled()
+  await press('Run and add')
+  expect(add).toHaveBeenCalledExactlyOnceWith('/mem0', undefined, 'd')
+  expect((screen.getByRole('radio', { name: /^Mem0/ }) as HTMLInputElement).checked).toBe(true)
+  // Added and picked, and still not in use.
+  expect(switched).not.toHaveBeenCalled()
+  await press('Finish setup')
+  await waitFor(() => expect(close).toHaveBeenCalledOnce())
+  expect(switched).toHaveBeenCalledExactlyOnceWith('custom:mem0')
+})
+
+it('shows no answer for a folder or a plugin that is not in the field any more', async () => {
+  let answer: (value: never) => void = () => {}
+  vi.spyOn(api, 'lookAtMemoryPlugin').mockImplementation(() => new Promise(resolve => { answer = resolve }))
+  render(<MemoryManagement data={data()} refresh={vi.fn()}/>)
+  fireEvent.change(screen.getByLabelText('Plugin folder'), { target: { value: '/one' } })
+  await press('Add')
+  fireEvent.change(screen.getByLabelText('Plugin folder'), { target: { value: '/two' } })
+  await act(async () => answer({ id: 'one', name: 'One', digest: 'd', about: mem0 } as never))
+  expect(screen.queryByRole('button', { name: 'Run and add' })).toBeNull()
+})

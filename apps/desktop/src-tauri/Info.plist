@@ -9,7 +9,7 @@
 <key>NSLocationUsageDescription</key><string>Solum can prepare a local Location connection when you choose. This setup step does not obtain or send your location.</string>
 <key>NSLocationWhenInUseUsageDescription</key><string>Solum can prepare an optional Location connection when you choose. This setup step does not obtain or send your location.</string>
 <key>NSPhotoLibraryUsageDescription</key><string>Solum can prepare an optional Photos connection when you choose. This setup step does not read, change or send photos.</string>
-<key>NSAppleEventsUsageDescription</key><string>Solum reads Apple Notes only in the folders that you choose, and looks up people in Apple Contacts only when you ask it to. It changes nothing there.</string>
-<key>NSMicrophoneUsageDescription</key><string>Solum uses the microphone only when you explicitly start recording or live captions. You can stop at any time.</string>
-<key>NSSpeechRecognitionUsageDescription</key><string>Solum uses Apple on-device speech recognition only for a recording you choose to transcribe locally.</string>
+<key>NSAppleEventsUsageDescription</key><string>Solum reads Apple Notes only in the folders that you choose, looks for mail in Apple Mail only in the mailboxes that you choose, and looks up people in Apple Contacts only when you ask it to. It changes nothing there and sends nothing. It opens a new draft in Mail only when you press the button for it.</string>
+<key>NSMicrophoneUsageDescription</key><string>Solum uses the microphone only when you explicitly start recording, live captions or speaking a message. You can stop at any time.</string>
+<key>NSSpeechRecognitionUsageDescription</key><string>Solum recognizes speech only for live captions, for a message that you speak, and for a recording that you choose to transcribe. Recordings, and messages where this Mac can, are recognized on this Mac. Otherwise captions and messages may use Apple's servers, only after you allow that in Solum.</string>
 </dict></plist>
