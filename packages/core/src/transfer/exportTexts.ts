@@ -91,7 +91,7 @@ ${elsewhere.join("\n")}` : ""}
 `,
   },
   "zh-Hans": {
-    you: "我", files: "文件", sources: "来源", tools: "工具",
+    you: "我", files: "文件", sources: "来源", tools: "工具", unfinished: "这个回答不完整。",
     readme: ({ date, elsewhere }) => `# 从 Solum 导出的全部数据，${date}
 
 这个文件夹没有加密。能打开它的人都能读到全部内容。
@@ -117,7 +117,7 @@ ${elsewhere.join("\n")}` : ""}
 `,
   },
   "zh-Hant": {
-    you: "我", files: "檔案", sources: "來源", tools: "工具",
+    you: "我", files: "檔案", sources: "來源", tools: "工具", unfinished: "這個回答不完整。",
     readme: ({ date, elsewhere }) => `# 從 Solum 匯出的所有資料，${date}
 
 這個資料夾沒有加密。能打開它的人都能讀到全部內容。
@@ -143,7 +143,7 @@ ${elsewhere.join("\n")}` : ""}
 `,
   },
   es: {
-    you: "Tú", files: "Archivos", sources: "Fuentes", tools: "Herramientas",
+    you: "Tú", files: "Archivos", sources: "Fuentes", tools: "Herramientas", unfinished: "Esta respuesta no está completa.",
     readme: ({ date, elsewhere }) => `# Todo lo que hay en Solum, ${date}
 
 Esta carpeta no está cifrada. Cualquiera que pueda abrirla puede leerlo todo.
@@ -169,7 +169,7 @@ ${elsewhere.join("\n")}` : ""}
 `,
   },
   "pt-BR": {
-    you: "Você", files: "Arquivos", sources: "Fontes", tools: "Ferramentas",
+    you: "Você", files: "Arquivos", sources: "Fontes", tools: "Ferramentas", unfinished: "Esta resposta não está completa.",
     readme: ({ date, elsewhere }) => `# Tudo do Solum, ${date}
 
 Esta pasta não está criptografada. Quem conseguir abri-la pode ler tudo.
@@ -195,7 +195,7 @@ ${elsewhere.join("\n")}` : ""}
 `,
   },
   fr: {
-    you: "Vous", files: "Fichiers", sources: "Sources", tools: "Outils",
+    you: "Vous", files: "Fichiers", sources: "Sources", tools: "Outils", unfinished: "Cette réponse n’est pas complète.",
     readme: ({ date, elsewhere }) => `# Tout le contenu de Solum, ${date}
 
 Ce dossier n’est pas chiffré. Toute personne qui peut l’ouvrir peut tout lire.
@@ -221,7 +221,7 @@ ${elsewhere.join("\n")}` : ""}
 `,
   },
   de: {
-    you: "Du", files: "Dateien", sources: "Quellen", tools: "Werkzeuge",
+    you: "Du", files: "Dateien", sources: "Quellen", tools: "Werkzeuge", unfinished: "Diese Antwort ist nicht vollständig.",
     readme: ({ date, elsewhere }) => `# Alles aus Solum, ${date}
 
 Dieser Ordner ist nicht verschlüsselt. Wer ihn öffnen kann, kann alles darin lesen.
