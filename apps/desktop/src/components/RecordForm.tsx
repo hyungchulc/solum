@@ -5,6 +5,7 @@ import { useApi } from '../workspace'
 import { useI18n } from '../i18n'
 import { fields, RecordHistory, useFieldText } from './RecordHistory'
 import { DirectiveWarning } from './DirectiveWarning'
+import { ProjectOverview } from './ProjectOverview'
 import { RecordLinks } from './RecordLinks'
 import { RecordProperties } from './RecordProperties'
 import { NewTaskTarget, TaskRoutingControl } from './TaskRoutingControl'
@@ -24,6 +25,8 @@ interface Props {
   flagDirectives:boolean
   /** Shows another record in place of this one, so the caller gives the form a key by record. */
   open:(record:OneDbRecord)=>void
+  /** Shows Home, after a project was put into its draft. */
+  openHome?:()=>void
 }
 type Seen=Required<Pick<UpdateRecordInput,RecordField>>
 /** As it is compared and sent. No date is null. */
@@ -55,7 +58,7 @@ export function RecordForm(props:Props) {
   return <Form key={start.count} {...props} record={start.record} restart={record=>setStart(({count})=>({record,count:count+1}))}/>
 }
 
-function Form({record,records,flagDirectives,close,open,refresh,restart}:Props & {restart:(record:OneDbRecord)=>void}) {
+function Form({record,records,flagDirectives,close,open,openHome,refresh,restart}:Props & {restart:(record:OneDbRecord)=>void}) {
   const api=useApi()
   const {t,locale}=useI18n()
   const fieldText=useFieldText(true)
@@ -160,6 +163,7 @@ function Form({record,records,flagDirectives,close,open,refresh,restart}:Props &
     </div>}
     <form className="space-y-4" hidden={deleting} onSubmit={e=>{e.preventDefault();void save(new FormData(e.currentTarget))}} onChange={e=>{if((e.target as unknown as HTMLInputElement).name) change()}}>
       <label>{t('Title')}<input autoFocus required pattern=".*\S.*" className="field" name="title" defaultValue={record?.title} placeholder={t('Record title')}/></label>
+      {record?.type==='project'&&<ProjectOverview record={record} records={records} open={changed?undefined:open} goOn={openHome&&(()=>{close();openHome()})}/>}
       <div className="grid grid-cols-2 gap-4">
         <label>{t('Type')}<select className="field" name="type" value={type} onChange={e=>setType(e.target.value as RecordType)}>{types.map(item=><option key={item} value={item}>{t(recordTypes[item])}</option>)}</select></label>
         <label>{t('Status')}<select className="field" name="status" defaultValue={record?.status}>{Object.entries(statuses).map(([s,text])=><option key={s} value={s}>{t(text)}</option>)}</select></label>

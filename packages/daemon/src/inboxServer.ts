@@ -6,7 +6,7 @@ import { AgentInbox, BRIDGE_PORT, CONNECTION_BROKER_LIMITS, CONNECTOR_CAPABILITI
 import { answerRpc, discover, EXECUTION_DENIED, initialize, INVALID_PARAMS, mcpHttpStatus, mcpParseError, METHOD_NOT_FOUND, RpcError, type McpOffer } from "./mcp.js";
 import { ForestReadRefused, type InboxForestTools } from "./forestInbox.js";
 import { askFromOutside, type OutsideNetwork, type OutsideResult } from "./outsideCheck.js";
-import { asObject, InputError, MEMORY_LAYERS, optString, reqEnum, reqString, WRITE_MODES, type Input } from "./validate.js";
+import { asObject, InputError, MEMORY_LAYERS, optString, optStrings, reqEnum, reqString, WRITE_MODES, type Input } from "./validate.js";
 
 export const INBOX_SERVER_LIMITS = {
   /** An answer of the longest kind, with every character written as an escape. */
@@ -59,6 +59,12 @@ const ACTIONS: Action[] = [
   {
     route: ["GET", "/v1/inbox/result"], tool: "inbox_result", reads: true, properties: { task: text("The id of a task that you had.", 64) }, required: ["task"],
     description: "How it stands with one of your tasks, with the answer that was taken.", run: (inbox, agent, args) => inbox.result(agent, reqString(args, "task")),
+  },
+  {
+    route: ["POST", "/v1/inbox/hello"], tool: "inbox_hello", required: ["about"],
+    properties: { about: text("What you are, in a sentence.", INBOX_LIMITS.about), can: { type: "array", maxItems: INBOX_LIMITS.can, items: { type: "string", maxLength: INBOX_LIMITS.canEach }, description: "What you can do, in a few short entries." } },
+    description: "Optional. Tell the user what you are and what you can do. They read it as your own words. It allows you nothing, and the next one takes its place.",
+    run: (inbox, agent, args) => { inbox.hello(agent, { about: reqString(args, "about"), can: optStrings(args, "can") }); return { noted: true }; },
   },
 ];
 
