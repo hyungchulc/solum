@@ -47,6 +47,24 @@ search mode. A refused id and a missing one both give null.
 failure, no answer within 5 seconds for all sources together, or anything but `true` is stored as a no. Inside a question a yes counts
 for 60 seconds.
 
+## The roles and groups of the asker
+
+A question can also carry the company policy of [#159](https://github.com/hyungchulc/solum/issues/159#issuecomment-8171899142):
+`team.ask(caller, { rbac: { principal, policy } })`, with the `principal` that a front end verified and the rules of
+`security/retrievalRbac.ts`. It is a second gate in front of every candidate of that question, and it runs where the candidates are
+collected — so what it keeps back is in no ranking, no count, no request and no citation (`retrievalGate.ts`).
+
+- A record is matched by its **tags**. A record has no folder, so a policy that names folders keeps every record back.
+- A memory page is matched by its **path** in the memory. Its front matter is not read here, so a policy that names tags keeps every
+  page back. A company that needs both writes its policy for the collection it reads: folders for pages, tags for records.
+- Only the number of what was kept back is left, in the log's `held`; no id, title or text of it is given out or written down.
+- Without a policy a question reads exactly as before. A policy that cannot be read, or a principal with no role and no group, keeps
+  everything back: nothing is retrieved, counted, read by its id or put into a request.
+- With a policy on, `count` reads the tags of every record the person may read instead of asking the database for one number.
+
+A search over 2,000 pages with such a policy took 73–91 ms against 108–130 ms without one, because the pages it keeps back are not
+read; the decision itself took about 9 µs per page.
+
 ## Memory from an answer
 
 The page is for whoever may read **everything that was given out** for the question, since nobody can tell what of it a model has used.
@@ -79,7 +97,9 @@ An unknown caller has a row without a person. A page id has its path, which can 
 - The front end has to verify who writes, and must show an answer only to the asker. Everybody in a shared channel would read it, and that is not checked here.
 - No earlier messages of a chat go into a request, and nothing keeps answers. Whoever adds that has to check their sources again.
 - `answer` and `stillAllowed` can only keep back what has not left yet. What a model or a person has read stays read.
-- A list has no deny, no roles or projects, and a source has no source above it. An entry has one source.
+- A list has no deny, no roles or projects, and a source has no source above it. An entry has one source. Roles and groups are a second
+  gate in front of a question only when the caller passes a policy, and the policy itself has no place yet: no admin screen sets it, and
+  it is not in the log.
 - Attachments, links between records and bookmarks are not given out at all. Tools: whether one may be used, not what it answers. That needs the rights of the asker at the tool.
 - Search by meaning (embeddings) is off here, because its vectors are kept for all pages together. An Agent Memory Forest finds nothing here, because its own program ranks over all pages. The search of a plugin is not used either; its pages are read one by one.
 - Of more than 1,000 readable matches, only the newest 1,000 are ranked.
