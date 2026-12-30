@@ -67,6 +67,7 @@ import type { CalendarAccountInfo, CalendarInfo, NewCalendarAccount } from '../.
 import type { EventWritingChange } from '../../../packages/core/src/calendar/eventWriting'
 import type { TaskListChange, TaskListInfo } from '../../../packages/core/src/calendar/taskLists'
 import type { McpGrants, McpServerInfo, McpToolMode, NewMcpServer } from '../../../packages/core/src/adapters/mcpServers'
+import type { ChangeState } from '../../../packages/core/src/db/changeReceipts'
 import type { AgentAsk, UnclearAsk } from '../../../packages/core/src/security/agentAsks'
 import type { AppPluginInfo, AppPluginPreview } from '../../../packages/core/src/appPlugins/appPlugins'
 import type { PluginBlock, PluginField, PluginGap, PluginPermission, PluginView } from '../../../packages/core/src/appPlugins/sdk'
@@ -201,7 +202,9 @@ export interface ForestStatus {version:string|null; agent?:ForestAgentInfo; wait
 export type { McpSignIn }
 export type { ChannelChat, ChannelLogin, CleanupPlan, CleanupResult, HarnessVersion, StorageAudit }
 export type { OwnJob, OwnJobPreview, OwnJobSettings }
-export type { AgentAsk, BackupSummary, ErrorPlace, Notice, NoticeList, SavedView, DoctorReport, RestoreStatus, StoppedWork, UnclearAsk }
+export type { AgentAsk, BackupSummary, ErrorPlace, ChangeState, Notice, NoticeList, SavedView, DoctorReport, RestoreStatus, StoppedWork, UnclearAsk }
+export interface AgentMade extends Pick<AgentAsk, "at" | "way" | "agent"> { receiptId: string; recordId: string; title: string }
+export interface AgentAskList {asks:AgentAsk[]; unclear:UnclearAsk[]; made?:AgentMade[]}
 /** Safe mode, the last stop that was not a clean one, and the logs of that and of errors. */
 export type RecoveryState = RecoveryStatus & { restartRequired:boolean; errors:ErrorEntry[]; stop?:StopNotice }
 export type { SavedNoteState, RecordAnswer, RecordChange, RecordField, TrashItem, TrashList, RecordSearchFilters, RecordSearchHit, SavedSearch }
@@ -429,8 +432,8 @@ export class WorkspaceGone extends Error {
 
 async function request<T>(path:string, method:ManagedMethod='GET', body?:unknown, signal?:AbortSignal, headers?:Record<string,string>):Promise<T> {
   requireDaemonConnection()
-  // Before anything is waited for, because the next call may be for another one. Only this one asks which workspace is open.
-  const context = path === 'bootstrap' || path.startsWith('bootstrap?') || path === 'timeline/context'
+  // Before anything is waited for, because the next call may be for another one. These ask which workspace is open, or are about none.
+  const context = path === 'bootstrap' || path.startsWith('bootstrap?') || path === 'timeline/context' || path === 'recovery/errors'
   const workspace = context ? undefined : acting
   if (!context) {
     if (workspace === undefined) throw new Error('This request is for no workspace. Use useApi() or apiOf().')
@@ -625,6 +628,8 @@ export const api = {
   /** What is on this computer and what can leave it, in counts and switches. It looks for the commands of models. */
   privacyOverview: (signal?:AbortSignal) => request<{summary:PrivacySummary}>('privacy-overview','GET',undefined,signal,ASKED),
   /** A text with these parts, made for the user to read. Nothing of it is kept or sent. It starts programs, as `doctor` does. */
+  /** That something in the window failed: the class of the error and its place in the code. Never the message, and of no workspace. */
+  noteFault: (kind:string,place:string) => request<unknown>('recovery/errors','POST',{kind,place},undefined,ASKED),
   problemReport: (description:string,parts:readonly ReportPart[],signal?:AbortSignal) => request<{report:string}>('problem-report','POST',{description,parts},signal,ASKED),
   googleAccounts:(signal?:AbortSignal)=>googleAccountRequest<{accounts:GoogleAccountDto[]}>(googleAccountsPath,'GET',undefined,signal),
   createGoogleAccount:(clientId:string,clientSecret?:string,signal?:AbortSignal)=>googleAccountRequest<{account:GoogleAccountDto}>(googleAccountsPath,'POST',{clientId,...(clientSecret&&{clientSecret})},signal),
@@ -793,11 +798,11 @@ export const api = {
   permissionLog: (before?:number) => request<{entries:PermissionLogEntry[]; next?:number}>('permissions/log'+(before===undefined?'':'?before='+before)),
   /** Exactly these, as they were shown with their revision. One that has changed since, or could not be taken back, is in `failed`. */
   takeBackPermissions: (items:{id:string;revision:string}[]) => request<TakenBack>('permissions/revoke','POST',{items},undefined,ASKED),
-  agentAsks: () => request<{asks:AgentAsk[]; unclear:UnclearAsk[]}>('agent-asks'),
+  agentAsks: () => request<AgentAskList>('agent-asks'),
   /** Counts only for exactly what was shown. A yes does it at once. */
-  answerAgentAsk: ({id:ask,digest}:AgentAsk,answer:'once'|'refuse') => request<{done:boolean; asks:AgentAsk[]; unclear:UnclearAsk[]}>('agent-asks/'+id(ask),'POST',{answer,digest},undefined,ASKED),
+  answerAgentAsk: ({id:ask,digest}:AgentAsk,answer:'once'|'refuse') => request<{done:boolean}&AgentAskList>('agent-asks/'+id(ask),'POST',{answer,digest},undefined,ASKED),
   /** The user has looked at what a stop left unclear. */
-  clearAgentAsk: (ask:string) => request<{asks:AgentAsk[]; unclear:UnclearAsk[]}>('agent-asks/'+id(ask),'DELETE'),
+  clearAgentAsk: (ask:string) => request<AgentAskList>('agent-asks/'+id(ask),'DELETE'),
   dropCall: (call:string) => request<{dropped:boolean}>('chat/calls/'+id(call),'DELETE'),
   extensions: () => request<{state:ExtensionsState}>('extensions'),
   chooseClis: (change:Partial<ExtensionChoices>) => request<{state:ExtensionsState}>('extensions','PATCH',change),
@@ -994,6 +999,9 @@ export const api = {
   placeInProject: (receipt:string,projectId:string|null) => request<{project:KeptProject;removed:boolean}>('project-receipts/'+id(receipt),'PUT',{projectId}),
   savedNote: (key:string,receipt:string) => request<SavedNoteState>('records/'+id(key)+'/saved-note?'+new URLSearchParams({receipt})),
   undoSavedNote: (key:string,receipt:string) => post<SavedNoteState>('records/'+id(key)+'/saved-note/undo',{receipt}),
+  /** The same for any change of the assistant or an agent. */
+  recordChange: (key:string,receipt:string) => request<ChangeState>('records/'+id(key)+'/changes/'+id(receipt)),
+  undoRecordChange: (key:string,receipt:string) => post<ChangeState>('records/'+id(key)+'/changes/'+id(receipt)+'/undo',{}),
   recordHistory: (key:string) => request<{changes:RecordChange[];createdAt:string}>('records/'+id(key)+'/history'),
   revertRecord: (key:string,before:number) => post<{record:OneDbRecord}>('records/'+id(key)+'/revert',{before}),
   /** `before` is the last id of the page before. */

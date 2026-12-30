@@ -73,7 +73,8 @@ export const EXPORTED: Record<string, Kept> = {
     file: "attachments", plain: "id record_id name mime_type size_bytes kind uploaded_at",
     as: { relative_path: ["file", (path, file) => file(String(path)) ?? null] },
   },
-  record_changes: { file: "record-history", plain: "id record_id at actor action", as: { before: ["before", (value, file) => exported("records", parsed(value) as Row, file)] } },
+  // The receipt is what Undo goes by, and that counts only in this workspace.
+  record_changes: { file: "record-history", plain: "id record_id at actor action", as: { before: ["before", (value, file) => exported("records", parsed(value) as Row, file)] }, not: "receipt" },
   trash: {
     file: "trash", plain: "id bookmarked_at deleted_at deleted_by",
     as: {
