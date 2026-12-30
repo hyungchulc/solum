@@ -193,6 +193,8 @@ export const LEFT_SETTINGS: ReadonlySet<string> = new Set([
   "appleContacts.connection",
   // Which mailboxes of Apple Mail Solum may look in on this Mac: the same.
   "appleMail.connection",
+  // That a model may ask where the user is: the same.
+  "appleLocation.connection",
   // Models that Ollama is getting for Solum right now, or was when it was stopped.
   MODEL_DOWNLOADS_KEY,
   // Where the sync folder is, and how far this device is with it.
