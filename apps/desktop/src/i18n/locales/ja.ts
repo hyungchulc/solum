@@ -5371,4 +5371,5 @@ export const ja = {
   "Solum picks the model by itself now, and no role has one of this provider. You can choose this one under “Roles” or in the chat.": "現在は Solum がモデルを選んでおり、このプロバイダーのモデルを使う役割はありません。このモデルは「役割」またはチャットで選べます。",
   "You use this model already.": "このモデルはすでに使われています。",
   "“{model}” is used now. {change}": "「{model}」を使うようになりました。{change}",
+  "Summary of older turns on Home": "ホームの以前のやり取りの要約",
 } satisfies Record<MessageKey, string>

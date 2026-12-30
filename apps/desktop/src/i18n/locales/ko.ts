@@ -5371,4 +5371,5 @@ export const ko = {
   "Solum picks the model by itself now, and no role has one of this provider. You can choose this one under “Roles” or in the chat.": "지금은 Solum이 모델을 고르고, 이 제공자의 모델을 쓰는 역할이 없습니다. “역할” 또는 채팅에서 이 모델을 고를 수 있습니다.",
   "You use this model already.": "이미 사용 중인 모델입니다.",
   "“{model}” is used now. {change}": "이제 “{model}”을(를) 사용합니다. {change}",
+  "Summary of older turns on Home": "홈의 이전 대화 요약",
 } satisfies Record<MessageKey, string>
