@@ -9,7 +9,6 @@ import { inEnglish, reasonOf, told, withText, GROK_COMPATIBILITY_NOTES, type Sol
 import { afterAnswer, claudeLimits, codexLimits, hitLimit, limitText, type LimitReading } from "./limits.js";
 import { OPENCODE_CONFIG, OPENCODE_MODELS, OPENCODE_NOTES, openCodeEnv } from "./openCode.js";
 import type { SentPlace } from "./sentLog.js";
-import { CLI_PERMISSION_MAP } from "./cliPermissions.js";
 import type { CliStart, CliTurn } from "./cliStart.js";
 import { namedChoice, providerOfChoice, providerCatalog, verifyMetadataChoice } from "./namedChoices.js";
 import { parseOllamaTags } from "./ollamaInventory.js";
@@ -330,7 +329,7 @@ const CLI_PROVIDERS: Record<string, CliProvider> = {
       },
     },
     // Its shell and its files. The web, its apps, plugins, hooks and the rest stay off. The last argument stands for its input.
-    raise: { out: [CLI_PERMISSION_MAP.codex.manual.args, ...["shell_tool", "unified_exec", "view_image"].map((feature) => setting(`features.${feature}=false`))], at: -1 },
+    raise: { out: [["--sandbox", "read-only"], ...["shell_tool", "unified_exec", "view_image"].map((feature) => setting(`features.${feature}=false`))], at: -1 },
     parse(stdout) {
       const events = eventsOf(stdout);
       const done = events.findLast((event) => event.type === "turn.completed");
