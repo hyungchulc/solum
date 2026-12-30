@@ -5,8 +5,8 @@ import os from "node:os";
 import path from "node:path";
 import {
   bypassCapabilityFingerprint, CLI_BYPASS_TERMS_VERSION, CLI_PERMISSION_CLIS, CLI_PERMISSION_MAP, ConnectorStore,
-  createDefaultDashboardLayout, createDefaultSidebarLayout, ForestProposals, MODEL_UPDATES_FILE,
-  type CliPresetMapping, type ModelUpdateSuggestion,
+  createDefaultDashboardLayout, createDefaultSidebarLayout, ForestProposals, MODEL_UPDATES_FILE, Team,
+  type CliPresetMapping, type ModelUpdateSuggestion, type RetrievalAccessPolicy,
 } from "@solum/core";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
@@ -32,6 +32,14 @@ const PICKER_APP_ID = "123456789012";
 const PICKER_API_KEY = "AIzaSyFake-Picker-Key_1234567890-abcde";
 const PICKED_FILE_SECRET_ID = "file-SECRET-id-519";
 const PICKED_FILE_SECRET_NAME = "Salary-2026-secret.pdf";
+const TEAM_PERSON_A = "Jinwoo Secret Person 7712";
+const TEAM_PERSON_B = "Minji Secret Person 7713";
+const TEAM_POLICY_ID_A = "policy-secret-id-9911";
+const TEAM_POLICY_ID_B = "policy-secret-id-9912";
+const TEAM_ROLE_SECRET = "ceo_secret_role_77";
+const TEAM_GROUP_SECRET = "board_secret_group_88";
+const TEAM_FOLDER_SECRET = "02-ltm/secret-board-folder-9913";
+const TEAM_TAG_SECRET = "secret-tag-9914";
 const DAY_MS = 86_400_000;
 
 interface Tag { name: string; digest: string; context: number }
@@ -184,6 +192,20 @@ function bypassArgsOf(cli: "claude" | "codex"): readonly string[] {
   return (mapping as Extract<CliPresetMapping, { supported: true }>).args;
 }
 
+/** A company retrieval policy whose roles, groups, folders and tags are all secrets the answer must never carry. */
+const teamPolicy: RetrievalAccessPolicy = {
+  roleHierarchy: ["guest", "member", TEAM_ROLE_SECRET],
+  allow: [
+    { allowedRoles: [TEAM_ROLE_SECRET] },
+    { allowedGroups: [TEAM_GROUP_SECRET], folders: [TEAM_FOLDER_SECRET], tags: [TEAM_TAG_SECRET] },
+  ],
+};
+
+/** The team tables of this workspace (none in a personal workspace). */
+function teamTables(): string[] {
+  return (ctx.db.sqlite.prepare("SELECT name FROM sqlite_schema WHERE type = 'table' AND name LIKE 'team_%' ORDER BY name").all() as { name: string }[]).map((row) => row.name);
+}
+
 /** A task whose title and body are secrets, and one routing decision of it kept in the audit log. */
 async function seedTaskRouting() {
   ctx.db.createRecord({ id: "t-routing", type: "task", title: TASK_TITLE_SECRET, body: TASK_BODY_SECRET, provenance: "user_direct" });
@@ -194,7 +216,7 @@ async function seedTaskRouting() {
 /** The keys each section may carry, and no other: nothing beyond counts, booleans, provider ids and times. */
 function expectOnlyKnownKeys(value: DashboardSummary) {
   expect(Object.keys(value).sort()).toEqual([
-    "cliPermissions", "connections", "forestProposals", "generatedAt", "layouts", "modelSuggestions", "taskRouting",
+    "cliPermissions", "connections", "forestProposals", "generatedAt", "layouts", "modelSuggestions", "taskRouting", "teamRbac",
   ]);
   expect(Object.keys(value.forestProposals).sort()).toEqual(
     ["approved", "available", "lastDecidedAt", "pending", "rejected", "stale"].filter((key) => key in value.forestProposals).sort(),
@@ -209,6 +231,9 @@ function expectOnlyKnownKeys(value: DashboardSummary) {
   expect(Object.keys(value.cliPermissions).sort()).toEqual(["auto", "available", "bypass", "manual"]);
   expect(Object.keys(value.layouts).sort()).toEqual(["available", "dashboard", "sidebar"]);
   expect(Object.keys(value.taskRouting).sort()).toEqual(["audit", "available"]);
+  expect(Object.keys(value.teamRbac).sort()).toEqual(
+    ["available", "hasActivePolicy", "membershipCount", "policyCount", "teamEnabled"].filter((key) => key in value.teamRbac).sort(),
+  );
 }
 
 describe("the landing dashboard summary (#519 Slice 2)", () => {
@@ -236,6 +261,9 @@ describe("the landing dashboard summary (#519 Slice 2)", () => {
       dashboard: { usedDefault: true, updatedAt: null },
     });
     expect(answer.taskRouting).toEqual({ available: true, audit: { total: 0, last24h: 0, last7d: 0, lastDecidedAt: null } });
+    // No team in a personal workspace: every team RBAC count is zero and the read created no team table.
+    expect(answer.teamRbac).toEqual({ available: true, teamEnabled: false, hasActivePolicy: false, policyCount: 0, membershipCount: 0 });
+    expect(teamTables()).toEqual([]);
     expectOnlyKnownKeys(answer);
   });
 
@@ -333,6 +361,64 @@ describe("the landing dashboard summary (#519 Slice 2)", () => {
       sidebar: { usedDefault: true, updatedAt: null },
       dashboard: { usedDefault: true, updatedAt: null },
     });
+  });
+
+  it("counts the team RBAC store when a team exists — counts and booleans only, with no policy rule, person or key", async () => {
+    const team = Team.setUp(ctx.db, ctx.memoryHub);
+    const ceo = team.addPerson(TEAM_PERSON_A), member = team.addPerson(TEAM_PERSON_B);
+    // Two stored policies; saving the second switches the first off, so one is active.
+    team.saveRetrievalPolicy(TEAM_POLICY_ID_A, teamPolicy);
+    team.saveRetrievalPolicy(TEAM_POLICY_ID_B, teamPolicy);
+    team.setMemberships(ceo, { roles: [TEAM_ROLE_SECRET], groups: [TEAM_GROUP_SECRET] });
+    team.setMemberships(member, { roles: ["member"], groups: [] });
+
+    const answer = await summary();
+    expect(answer.teamRbac).toEqual({ available: true, teamEnabled: true, hasActivePolicy: true, policyCount: 2, membershipCount: 2 });
+    expectOnlyKnownKeys(answer);
+    // No policy rule (folder, tag, role or group), policy id, person name or id, or role/group key in the whole answer.
+    const text = JSON.stringify(answer);
+    for (const secret of [
+      TEAM_PERSON_A, TEAM_PERSON_B, ceo, member, TEAM_POLICY_ID_A, TEAM_POLICY_ID_B, TEAM_ROLE_SECRET, TEAM_GROUP_SECRET,
+      TEAM_FOLDER_SECRET, "secret-board-folder", "/02-ltm", TEAM_TAG_SECRET, "roleHierarchy", "allowedGroups", "explicitDeny",
+    ]) {
+      expect(text, secret).not.toContain(secret);
+    }
+    // The summary changes nothing: no audit entry was written for it.
+    const auditBefore = ctx.db.listAudit({ limit: 1000 }).length;
+    await summary();
+    expect(ctx.db.listAudit({ limit: 1000 })).toHaveLength(auditBefore);
+
+    // Switch both stored policies off: none active now, both still stored. Removing one person's keys drops the count.
+    team.setRetrievalPolicyActive(TEAM_POLICY_ID_B, false);
+    team.clearMemberships(member);
+    expect((await summary()).teamRbac).toEqual({ available: true, teamEnabled: true, hasActivePolicy: false, policyCount: 2, membershipCount: 1 });
+  });
+
+  it("keeps a team RBAC store that cannot be read now to { available: false }, and the other sections still answer", async () => {
+    const team = Team.setUp(ctx.db, ctx.memoryHub);
+    const ceo = team.addPerson(TEAM_PERSON_A);
+    team.saveRetrievalPolicy(TEAM_POLICY_ID_A, teamPolicy);
+    team.setMemberships(ceo, { roles: [TEAM_ROLE_SECRET], groups: [] });
+    expect((await summary()).teamRbac).toEqual({ available: true, teamEnabled: true, hasActivePolicy: true, policyCount: 1, membershipCount: 1 });
+
+    // The policy table is replaced by one whose columns the read cannot query: only the team section falls.
+    ctx.db.sqlite.exec("DROP TABLE team_rbac_policies");
+    ctx.db.sqlite.exec("CREATE TABLE team_rbac_policies (id TEXT PRIMARY KEY)");
+    const { status, data } = await call("GET", "/api/dashboard/summary");
+    expect(status).toBe(200);
+    expect(data.teamRbac).toEqual({ available: false });
+    // The sections that do not depend on that store still answer.
+    expect(data.forestProposals).toMatchObject({ available: true, pending: 0 });
+    expect(data.modelSuggestions).toMatchObject({ available: true, pending: 0 });
+    expect(data.connections).toMatchObject({ available: true });
+    expect(data.cliPermissions).toMatchObject({ available: true });
+    expect(data.layouts).toMatchObject({ available: true });
+    expect(data.taskRouting).toMatchObject({ available: true });
+    // Nothing of the failure (its message, SQL or a person) is in the answer.
+    const text = JSON.stringify(data);
+    expect(text).not.toMatch(/no such column|no such table|sqlite|SELECT|DROP/i);
+    expect(text).not.toContain(TEAM_PERSON_A);
+    expect(text).not.toContain(TEAM_ROLE_SECRET);
   });
 
   it("keeps a section whose store cannot be read now to { available: false }, and the others still answer", async () => {

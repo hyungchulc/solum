@@ -1,5 +1,5 @@
 import {
-  connectionGrantStatus, workspaceKey,
+  connectionGrantStatus, Team, workspaceKey,
   type ForestProposalCounts,
 } from "@solum/core";
 import type { SolumContext } from "./app.js";
@@ -19,13 +19,14 @@ import { taskRoutingOf } from "./taskRouting.js";
  * The landing dashboard is meant to be alive: with one small request it can show what is waiting and what is set up
  * in this workspace, without loading any list. Every number is read now from the store that already owns it — the
  * Memory Forest proposal queue, the new-model suggestion summary (a free-metadata check that records nothing), the
- * connector and connection-grant stores, the CLI permission presets, the workspace layout rows and the task routing
- * audit log. Nothing is cached or copied and nothing is invented: a section that cannot be read now is
+ * connector and connection-grant stores, the CLI permission presets, the workspace layout rows, the task routing
+ * audit log and the team retrieval policy and role/group keys (#159, counts only). Nothing is cached or copied and nothing is invented: a section that cannot be read now is
  * `{ available: false }` and every field it does answer is what the store itself says.
  *
  * What the answer never carries, for any section: no page path, page text, proposal text, task title or body, model
  * prompt, token, secret or account name (not even the Google account address, its masked label, the Drive Picker API
- * key or a picked file's name or id), and no record or agent name. Only
+ * key or a picked file's name or id), no record or agent name, and no team policy rule (folder, tag, role or group
+ * key) and no person's name, id or key. Only
  * counts, booleans, provider ids, a preset word and UTC timestamps go out. The answer is built section by section: a
  * store that throws (a missing table, a corrupt row) takes only its own section down to `{ available: false }` — the other
  * sections and the 200 still stand, and the error itself (message, SQL, path) never reaches the answer.
@@ -125,6 +126,23 @@ export interface DashboardTaskRouting {
   audit: { total: number; last24h: number; last7d: number; lastDecidedAt: string | null };
 }
 
+/**
+ * Team retrieval policy and per-person role/group keys (#159, the same store as `GET /api/team/rbac`): counts and
+ * booleans only — never a policy's rules (folder, tag, role or group names), a policy id, a person's name or id, or a
+ * role or group key. A personal workspace has no team tables and answers every count zero.
+ */
+export interface DashboardTeamRbac {
+  available: true;
+  /** This workspace has a team (its `team_people` table exists); false in a personal workspace. */
+  teamEnabled: boolean;
+  /** A stored retrieval policy is switched on now. */
+  hasActivePolicy: boolean;
+  /** Every stored policy, active or switched off. */
+  policyCount: number;
+  /** People with stored role and group keys (a damaged row that cannot be read back is left out). */
+  membershipCount: number;
+}
+
 /** The whole `GET /api/dashboard/summary` answer. */
 export interface DashboardSummary {
   generatedAt: string;
@@ -134,6 +152,7 @@ export interface DashboardSummary {
   cliPermissions: DashboardCliPermissions | DashboardSectionUnavailable;
   layouts: DashboardLayouts | DashboardSectionUnavailable;
   taskRouting: DashboardTaskRouting | DashboardSectionUnavailable;
+  teamRbac: DashboardTeamRbac | DashboardSectionUnavailable;
 }
 
 /** Runs one section and keeps its failure inside it: the answer says only that the section is not available now. */
@@ -214,19 +233,33 @@ function taskRoutingSection(ctx: SolumContext): Omit<DashboardTaskRouting, "avai
   };
 }
 
+function teamRbacSection(ctx: SolumContext): Omit<DashboardTeamRbac, "available"> {
+  // `Team.of` answers null before touching anything when this workspace has no team, so a personal workspace never
+  // gets a team table from this read. In a team workspace it adds only the team tables an older team is missing.
+  const team = Team.of(ctx.db, ctx.memoryHub);
+  if (!team) return { teamEnabled: false, hasActivePolicy: false, policyCount: 0, membershipCount: 0 };
+  return {
+    teamEnabled: true,
+    hasActivePolicy: team.retrievalPolicy() !== null,
+    policyCount: team.listRetrievalPolicies().length,
+    membershipCount: team.listMemberships().length,
+  };
+}
+
 /**
  * `GET /api/dashboard/summary`: every section read now from its own store, each isolated from the others. A read:
  * nothing is written, started or audited.
  */
 export async function dashboardSummary({ ctx, signal }: { ctx: SolumContext; signal: AbortSignal }): Promise<DashboardSummary> {
   const generatedAt = new Date().toISOString();
-  const [forestProposals, modelSuggestions, connections, cliPermissions, layouts, taskRouting] = await Promise.all([
+  const [forestProposals, modelSuggestions, connections, cliPermissions, layouts, taskRouting, teamRbac] = await Promise.all([
     isolated(() => forestProposalSection(ctx)),
     isolated(() => modelSuggestionSection(ctx, signal)),
     isolated(() => connectionSection(ctx)),
     isolated(() => cliPermissionSection(ctx)),
     isolated(() => layoutSection(ctx)),
     isolated(() => taskRoutingSection(ctx)),
+    isolated(() => teamRbacSection(ctx)),
   ]);
-  return { generatedAt, forestProposals, modelSuggestions, connections, cliPermissions, layouts, taskRouting };
+  return { generatedAt, forestProposals, modelSuggestions, connections, cliPermissions, layouts, taskRouting, teamRbac };
 }
