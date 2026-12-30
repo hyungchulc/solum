@@ -20,6 +20,8 @@ import { PrivateModeTry } from './PrivateModeTry'
 import { LearnConsentDialog, needsLearnConsent, type LearnAnswer } from './LearnConsent'
 import { OPENCODE_TERMS_VERSION } from '../../../../packages/core/src/models/openCodeTerms'
 import { ShortcutRecorder } from './ShortcutRecorder'
+import { SidebarPresetSettings } from './SidebarPresetSettings'
+import { useSidebarPresetsContext } from '../sidebarPresets'
 import { AssistantIdentitySettings } from './AssistantIdentity'
 import { assistantIdentity } from '../../../../packages/core/src/settings/assistantIdentity'
 import { isNativeQuickCapture, type NativeCaptureStatus } from '../nativeQuickCapture'
@@ -158,6 +160,7 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
   help?: (place: HelpPlace) => void
 }) {
   const api = useApi()
+  const sidebarPresets = useSidebarPresetsContext()
   const { t, locale } = useI18n()
   const [tab, setTab] = useState<SettingsSection>(initialTab)
   const [settings, setSettings] = useState(data.settings)
@@ -345,6 +348,7 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
         <Group title={t('Layout')} hint={t('Saved for the next workspace launch.')}>
           {field('appearance','sidebarDefaultOpen','Open sidebar by default')}{field('appearance','inspectorDefaultOpen','Open inspector by default')}
         </Group>
+        {sidebarPresets&&<Group title={t('Sidebar')}><SidebarPresetSettings sidebar={sidebarPresets}/></Group>}
         <Group title={t('Preferences')}>
           <Row label={t('Reduce motion')} hint={t('System follows the Reduce Motion setting of this computer. On always leaves animations out, and Off keeps them.')}>
             <SegmentedControl label={t('Reduce motion')} value={settings.appearance.reducedMotion} options={options([['system','System'],['on','On'],['off','Off']])} onChange={value => change('appearance','reducedMotion', value as SolumSettings['appearance']['reducedMotion'])}/>

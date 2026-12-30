@@ -22,6 +22,7 @@ import {
 import { Disclosure, EmptyState, Mark, MetricWidget, SegmentedControl, StatusDot, StatusPill, colors, dateOf, dayKey, errorMessage, shortDate, statuses } from './components/ui'
 import { api, type Bootstrap, type OneDbRecord } from './api'
 import App from './App'
+import { createSidebarPreset, type LayoutPresetId } from '../../../packages/core/src/settings/layoutPresets'
 import { mockHome } from './homeTestFixture'
 import { DEFAULT_VIEW } from '../../../packages/core/src/db/recordViews'
 import { DEFAULT_SOLUM_SETTINGS, mergeSettings } from '../../../packages/core/src/settings/settings'
@@ -456,6 +457,7 @@ beforeEach(() => {
   // Setup asks this by itself.
   vi.spyOn(api, 'onboardingSignIn').mockResolvedValue({connections:{clis:[],ollama:{installed:false,running:false,modelCount:0,note:'Command unavailable on PATH.'},agents:[],inboxOpen:false,signInChecked:true}})
   mockHome(fixture().workspaceKey)
+  vi.spyOn(api,'sidebarLayout').mockResolvedValue({usedDefault:true,layout:createSidebarPreset('default')})
   vi.clearAllMocks()
   let savedSettings = structuredClone(DEFAULT_SOLUM_SETTINGS)
   vi.spyOn(api, 'updateSettings').mockImplementation(async patch => { savedSettings=mergeSettings(savedSettings,patch); return {settings:savedSettings} })
@@ -516,6 +518,37 @@ describe('reusable HIG controls', () => {
 })
 
 describe('desktop workflow preservation', () => {
+  it('applies sidebar presets through Appearance, preserves the footer, and restores the saved navigation on restart', async () => {
+    let selected:LayoutPresetId='default'
+    const entry=()=>({usedDefault:selected==='default',layout:createSidebarPreset(selected)})
+    vi.spyOn(api,'bootstrap').mockResolvedValue(fixture())
+    vi.spyOn(api,'sidebarLayout').mockImplementation(async()=>entry())
+    const save=vi.spyOn(api,'resetSidebarPreset').mockImplementation(async preset=>{selected=preset;return {kind:'sidebar',presetId:preset,...entry()}})
+    const {unmount}=render(h(App)); await screen.findByRole('heading',{name:'Home'})
+    const names=()=>within(screen.getByRole('navigation',{name:'Workspace navigation'})).getAllByRole('button').map(b=>b.textContent)
+    expect(names()).toContain('One DB');expect(names()).not.toContain('Search');expect(names()).not.toContain('Usage')
+    fireEvent.keyDown(window,{key:',',code:'Comma',metaKey:true})
+    fireEvent.click(within(screen.getByRole('dialog',{name:'Settings'})).getByRole('tab',{name:'Appearance'}))
+    await screen.findByText('Current sidebar layout: Default')
+    fireEvent.change(screen.getByRole('combobox',{name:'Sidebar layout presets'}),{target:{value:'minimal'}})
+    fireEvent.click(screen.getByRole('button',{name:'Apply sidebar layout'}))
+    expect(save).not.toHaveBeenCalled();fireEvent.click(screen.getByRole('button',{name:'Cancel'}))
+    expect(save).not.toHaveBeenCalled();fireEvent.click(screen.getByRole('button',{name:'Apply sidebar layout'}))
+    fireEvent.click(screen.getByRole('button',{name:'Confirm sidebar layout'}))
+    await screen.findByText('Current sidebar layout: Minimal sidebar')
+    expect(save).toHaveBeenCalledOnce();expect(save.mock.calls[0]?.[0]).toBe('minimal')
+    fireEvent.keyDown(window,{key:'Escape'});expect(names()).toEqual(['Home','Connections','Security'])
+    expect(document.querySelector('.sidebar-footer .settings-entry')).toBeTruthy()
+    unmount();render(h(App));await screen.findByRole('heading',{name:'Home'})
+    await waitFor(()=>expect(names()).toEqual(['Home','Connections','Security']))
+    fireEvent.keyDown(window,{key:',',code:'Comma',metaKey:true});fireEvent.click(within(screen.getByRole('dialog',{name:'Settings'})).getByRole('tab',{name:'Appearance'}))
+    await screen.findByText('Current sidebar layout: Minimal sidebar')
+    fireEvent.change(screen.getByRole('combobox',{name:'Sidebar layout presets'}),{target:{value:'default'}})
+    fireEvent.click(screen.getByRole('button',{name:'Apply sidebar layout'}));fireEvent.click(screen.getByRole('button',{name:'Confirm sidebar layout'}))
+    await screen.findByText('Current sidebar layout: Default');fireEvent.keyDown(window,{key:'Escape'})
+    expect(names()).toContain('One DB');expect(names()).not.toContain('Search');expect(names()).not.toContain('Usage')
+  })
+
   it('navigates the six views, persists appearance only in Settings, and toggles panes with physical macOS shortcuts', async () => {
     let settings = fixture().settings
     vi.spyOn(api, 'bootstrap').mockImplementation(async () => ({...fixture(), settings: structuredClone(settings)}))
