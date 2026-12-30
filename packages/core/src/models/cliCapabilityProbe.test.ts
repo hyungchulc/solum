@@ -224,9 +224,11 @@ function bypassConsent(cli: CliPermissionCli, capabilities: CliPermissionCapabil
 describe("CLI capability probe parser (#525, Slice 2)", () => {
   it("builds the probe commands for all five CLIs, and none for a CLI outside the table", () => {
     expect(CLI_PERMISSION_CLIS).toEqual(["claude", "codex", "grok", "agy", "opencode"]);
-    for (const cli of ["claude", "codex", "grok", "agy"] as const) {
+    for (const cli of ["claude", "grok", "agy"] as const) {
       expect(buildProbeArgs(cli)).toEqual({ version: ["--version"], help: ["--help"] });
     }
+    // Solum starts `codex exec`, and only its own help says what that takes.
+    expect(buildProbeArgs("codex")).toEqual({ version: ["--version"], help: ["exec", "--help"] });
     // OpenCode's run flags are only on `run --help`, not the top-level help.
     expect(buildProbeArgs("opencode")).toEqual({ version: ["--version"], help: ["run", "--help"] });
     for (const unknown of ["", "claude-code", "CLAUDE", "__proto__", "constructor", "toString"]) {
