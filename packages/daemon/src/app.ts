@@ -20,12 +20,12 @@ import {
   getDefaultChannelAdapters, getSettings, GROK_COMPATIBILITY_NOTES,Harness, inEnglish, isChoosing, isDashboardRequest, AiInstaller, type Installer, type InstallTools, INSTALLERS, isInstallable, buildQuickCaptureRecord, NO_AI_TEXTS, LimitLog, isDay, isPluginKind, LANGUAGES, LOCAL_MODEL, mediaType, MemoryHub, migrateRepriseExport, MODEL_TASKS,
   ModelError, MeetingCompletion, REPORT_PARTS, moveOldSettings, findPlaces, planRemoval, thisComputer, Notices, OneDb, readManifest, reasonOf, Recordings, RecordSearch, RecordTrash, RepriseCaptureController, resetSettings,
   resolveModels, SavedViews,
-  FolderSync, tryPrivateMode, summarizeMeeting, transcriptOf, SchedulerEngine, setPartOf, Projects, type ProjectDecision, SETTINGS_SECTIONS, settingsToExclusionRules, stepCatalog, pageHash, StaleBackupError, StaleImportError, StalePageError, StaleRecordError, answerTurn, saidForTools, SENT_USES, SentLog, translateCaptions, TRUSTED_PROVENANCE_TAGS, UNTRUSTED_PROVENANCE_TAGS, workspaceKey,
+  FolderSync, tryPrivateMode, makeMeetingTasks, undoMeetingTasks, summarizeMeeting, transcriptOf, SchedulerEngine, setPartOf, Projects, type ProjectDecision, SETTINGS_SECTIONS, settingsToExclusionRules, stepCatalog, pageHash, StaleBackupError, StaleImportError, StalePageError, StaleRecordError, answerTurn, saidForTools, SENT_USES, SentLog, translateCaptions, TRUSTED_PROVENANCE_TAGS, UNTRUSTED_PROVENANCE_TAGS, workspaceKey,
   AppPluginError, AppPlugins, isSafeMode, PLUGIN_PERMISSIONS, StaleAppPluginError,
   textOf, updateSettings, UsageLog, validateSettingsPatch, VectorIndex, withText, type AnswerMessage, type AttachmentMeta, type QueueCheck, type ChatRequest, type EarlierMessage, type ExclusionRules, type Language, type SentFilter,
   type ExecutionGateRequest,
   assertNotIncognito, IncognitoChats, IncognitoError, incognitoSession, isIncognito, type HeldChat, type CliProbeRunner, CLI_RUN_TEXTS, mayAct, providerOfChoice,
-  type AppleNotes, type McpGrants, type MemoryAdapterStatus, type MemorySystemKind, type PlaceList, type ModelProviderInfo, type ProtectedActionType, type ReportPart, type SettingsPatch, type SolumSettings, type SolumText,
+  type AppleContacts, type AppleMail, type AppleNotes, type McpGrants, type MemoryAdapterStatus, type MemorySystemKind, type PlaceList, type ModelProviderInfo, type ProtectedActionType, type ReportPart, type SettingsPatch, type SolumSettings, type SolumText,
   type UpdateRecordInput,
 } from "@solum/core";
 import { managedSetupReady } from "./managedSetup.js";
@@ -57,6 +57,8 @@ import { askForDownload, forgetDownload, goOnWithDownload, localModels, localMod
 import { installModelDeletionGuard, type ModelDeletionGuard } from "./modelDeletionGuard.js";
 import { clearSuggestion, dismissAllSuggestions, dismissSuggestion, ignoreSuggestion, modelSuggestionState, modelSuggestionSummary, modelSuggestions, muteModelProvider, snoozeSuggestion, unignoreSuggestion, unmuteModelProvider } from "./modelUpdateRoutes.js";
 import { DataExport, exportPlan, startExport } from "./dataExport.js";
+import { appleContactsStatus, connectAppleContacts, disconnectAppleContacts, searchAppleContacts, stopAppleContacts } from "./appleContacts.js";
+import { appleMailboxes, appleMailStatus, chooseAppleMailboxes, disconnectAppleMail, draftInAppleMail, openAppleMail, searchAppleMail, stopAppleMail } from "./appleMail.js";
 import { appleNotesFolders, appleNotesStatus, chooseAppleNotesFolders, copyAppleNotes, disconnectAppleNotes, previewAppleNotes, searchAppleNotes, stopAppleNotes } from "./appleNotes.js";
 import { bringChats, bringNotes, previewChatImport, previewNotes, requireWorkspace, takeNotes } from "./noteTransfer.js";
 import { answerAsk, clearAsk, listAsks } from "./agentChanges.js";
@@ -123,6 +125,10 @@ export interface SolumContext {
   calendars: Calendars;
   /** Made with the first request for it. It asks Notes nothing before the user does. */
   appleNotes?: AppleNotes;
+  /** The same for Contacts. */
+  appleContacts?: AppleContacts;
+  /** And for Mail. */
+  appleMail?: AppleMail;
   /** Agents that wait to hear of changes. */ mcpListeners: McpListeners;
   /** Questions that wait until the user has decided about a call of a tool, by the id of the call. */
   toolRuns: Map<string, WaitingChat>;
@@ -390,7 +396,7 @@ export async function createSolumContext(
     const ctx: SolumContext = {
       extensions, skills, cliPlace, added: new AddedEntries(extensions, skills),
       serverSources: new ServerSources({ registry: process.env.SOLUM_MCP_REGISTRY || OFFICIAL_PLACES.registry, npm: process.env.SOLUM_NPM_REGISTRY || OFFICIAL_PLACES.npm }),
-      appPlugins: new AppPlugins(db),
+      appPlugins: new AppPlugins(db, scheduler),
       workspaceDir, workspaceKey: workspaceKey(db), db, memoryHub, vectors, scheduler, repriseCapture, nativeCaptureRuntime, repriseImport: new RepriseImport(db), dataExport: new DataExport(db), modelDownloads: new ModelDownloads(db), aiInstaller: new AiInstaller(options.installTools), channels, mcpServers: new McpServers(db), mcpListeners: new McpListeners({ db, memoryHub, followSettings }), calendars: new Calendars(db, () => exclusionRules(db)), sync: new FolderSync(db, { rules: () => exclusionRules(db), disabled:true }), toolRuns: new Map(), chatQueue: new ChatQueue(db, (queued, options) => sendQueued(chatPartsOf(ctx), queued, options)), live: new LiveBoard(), liveCalls: new Map(), forest, devices, deviceServer: new DeviceServer(devices, () => ctx.port), inbox, inboxServer, funnel, incognito: new IncognitoChats(), port, mcpEndpointUrl: endpointUrl(port), workspaceFilesystem, databaseIntegrity: integrity, databaseRecovery: storedRecovery, followSettings,
       places: () => findPlaces(db, thisComputer(process.argv[1] && path.resolve(process.argv[1]))),
     };
@@ -629,9 +635,12 @@ type Handler = (call: RouteCall) => unknown;
  * website, and is refused. A plain GET would get here without a question from a browser that names neither `Origin` nor site.
  */
 const startsPrograms = (handler: Handler): Handler => (call) => {
-  if (!call.asked) throw new HttpError(403, "This starts programs on this computer, so the request needs the header X-Solum-Request: 1.");
+  requireAsked(call);
   return handler(call);
 };
+function requireAsked({ asked }: Pick<RouteCall, "asked">) {
+  if (!asked) throw new HttpError(403, "This starts programs on this computer, so the request needs the header X-Solum-Request: 1.");
+}
 type Route = { method: string; pattern: RegExp; handler: Handler };
 
 /** The only routes that answer while the workspace waits for the owner's recovery choice. */
@@ -1964,6 +1973,8 @@ async function changeSettings({ ctx, body }: RouteCall) {
   const active = validateSettingsPatch(body).memory?.activeSystem;
   if (active) { requireKind(ctx, active); ctx.forest.begin(); }
   const settings = updateSettings(ctx.db, body);
+  // A job of Solum that runs goes on when the user pauses the scheduler. One of a plugin is a program of somebody else, so it does not.
+  if ((body.scheduler as Input | undefined)?.enabled === false) ctx.scheduler.stopPluginJobs(undefined, "user");
   forgetVectors(ctx, settings);
   // What it holds and how long is the user's to say, and that counts at once.
   new SentLog(ctx.db).tidy();
@@ -2236,9 +2247,9 @@ async function rejectMemory({ ctx, body }: RouteCall) {
   return { proposal: await ctx.memoryHub.rejectWrite(reqString(body, "proposalId"), "user_direct") };
 }
 
-async function runJob({ ctx, params }: RouteCall) {
-  const id = params[0]!;
-  found(await ctx.scheduler.getJob(id), "Job");
+async function runJob({ ctx, params, asked }: RouteCall) {
+  const id = params[0]!, { type } = found(await ctx.scheduler.getJob(id), "Job");
+  if (type === "app_plugin") requireAsked({ asked });
   const run = await ctx.scheduler.runJobNow(id, ctx.memoryHub);
   return { run, job: await ctx.scheduler.getJob(id) };
 }
@@ -2413,6 +2424,19 @@ async function summarize({ ctx, params, body, signal }: RouteCall) {
   if (record.title !== seen.title || record.body !== seen.body) throw new StaleRecordError(record);
   const lines = transcriptOf(record.body);
   return { summary: await summarizeMeeting(ctx.db, { title: record.title, lines, modelId: reqString(body, "modelId"), onDevice: optBoolean(body, "onDevice") }, { signal }) };
+}
+
+/** Only those that the user has ticked, and only in words that are in the summary now. */
+function meetingTasks({ ctx, params, body }: RouteCall) {
+  assertNotIncognito(ctx.db);
+  return found(makeMeetingTasks(ctx.db, params[0]!, optStrings(body, "todos") ?? []), "Meeting");
+}
+
+function undoTasks({ ctx, params, body }: RouteCall) {
+  const ids = optStrings(body, "ids") ?? [], times = optStrings(body, "updatedAt") ?? [];
+  if (ids.length !== times.length || ids.length > 50) throw new InputError("Each task needs the time at which it was made.");
+  authorizeUserAction(ctx, "delete_record", params[0]!);
+  return undoMeetingTasks(ctx.db, params[0]!, ids.map((id, index) => ({ id, updatedAt: times[index]! })), UI_ACTOR);
 }
 
 async function modelSignIn({ params, signal }: RouteCall) {
@@ -2804,6 +2828,19 @@ const ROUTES: Route[] = [
   route("POST", "/api/apple-notes/preview", startsPrograms(previewAppleNotes)),
   route("POST", "/api/apple-notes/copy", startsPrograms(copyAppleNotes)),
   route("POST", "/api/apple-notes/stop", startsPrograms(stopAppleNotes)),
+  route("GET", "/api/apple-contacts", appleContactsStatus),
+  route("DELETE", "/api/apple-contacts", startsPrograms(disconnectAppleContacts)),
+  route("POST", "/api/apple-contacts/connect", startsPrograms(connectAppleContacts)),
+  route("POST", "/api/apple-contacts/search", startsPrograms(searchAppleContacts)),
+  route("POST", "/api/apple-contacts/stop", startsPrograms(stopAppleContacts)),
+  route("GET", "/api/apple-mail", appleMailStatus),
+  route("DELETE", "/api/apple-mail", startsPrograms(disconnectAppleMail)),
+  route("POST", "/api/apple-mail/mailboxes", startsPrograms(appleMailboxes)),
+  route("PUT", "/api/apple-mail/mailboxes", startsPrograms(chooseAppleMailboxes)),
+  route("POST", "/api/apple-mail/search", startsPrograms(searchAppleMail)),
+  route("POST", "/api/apple-mail/open", startsPrograms(openAppleMail)),
+  route("POST", "/api/apple-mail/draft", startsPrograms(draftInAppleMail)),
+  route("POST", "/api/apple-mail/stop", startsPrograms(stopAppleMail)),
   route("GET", "/api/mcp/servers", ({ ctx }) => { const servers = ctx.mcpServers; return { servers: servers.list(), grants: servers.grants() }; }),
   route("POST", "/api/mcp/servers", startsPrograms(addMcpServer)),
   route("POST", "/api/mcp/servers/:id/refresh", startsPrograms(async ({ ctx, params, signal }) => ({ server: found(await ctx.mcpServers.refresh(params[0]!, signal), "MCP server") }))),
@@ -2900,6 +2937,8 @@ const ROUTES: Route[] = [
   route("PATCH", "/api/records/:id", updateRecord),
   route("DELETE", "/api/records/:id", deleteRecord),
   route("POST", "/api/records/:id/summary", summarize),
+  route("POST", "/api/records/:id/todos", meetingTasks),
+  route("POST", "/api/records/:id/todos/undo", undoTasks),
   route("GET", "/api/records/:id/auto-summary", ({ctx,params})=>meetingSpeechStatus(ctx,params[0]!)),
   route("POST", "/api/records/:id/auto-summary/cancel", ({ctx,params})=>{
     const id=params[0]!;(ctx.nativeSpeech??new MeetingCompletion(ctx.db)).cancel(id);

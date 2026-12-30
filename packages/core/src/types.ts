@@ -335,6 +335,8 @@ export type SchedulerJobType =
   | "benchmark_eval"
   | "backup"
   | "reprise_sync"
+  /** Brought by an app plugin, which also runs it. */
+  | "app_plugin"
   | "custom";
 
 export type SchedulerOwner = "solum_daemon" | "external_mcp" | "disabled";

@@ -1,25 +1,9 @@
-import { spawn } from "node:child_process";
+import { automation } from "./automation.js";
 
 /**
- * What runs in /usr/bin/osascript, in JavaScript for Automation. It is always this text: what to look for comes as JSON over stdin, never
- * as a part of the script and never as an argument, which other accounts of the computer could see. It has no word that changes something
- * in Notes. A note with a password is only counted, and nothing of it, not even its title, goes out.
+ * It has no word that changes something in Notes. A note with a password is only counted, and nothing of it, not even its title, goes out.
  */
-export const APPLE_NOTES_SCRIPT = String.raw`
-ObjC.import('Foundation')
-function run() {
-  const data = $.NSFileHandle.fileHandleWithStandardInput.readDataToEndOfFile
-  const wanted = JSON.parse(ObjC.unwrap($.NSString.alloc.initWithDataEncoding(data, $.NSUTF8StringEncoding)))
-  try {
-    return said({ answer: { folders: folders, list: list, read: read }[wanted.what](Application('Notes'), wanted) })
-  } catch (error) {
-    return said({ code: Number(error.errorNumber) || 0 })
-  }
-}
-const GONE = -1728
-// Only plain characters go over the pipe, so it does not matter in which encoding osascript writes.
-const said = value => JSON.stringify(value).replace(/[^\x20-\x7e]/g, c => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0'))
-const iso = date => date instanceof Date && !isNaN(date) ? date.toISOString() : null
+export const APPLE_NOTES_SCRIPT = automation("Notes", "folders: folders, list: list, read: read", String.raw`
 // Notes has folders in folders. Whether an account lists those at its top as well, each is taken once.
 function folders(notes, wanted) {
   const found = [], seen = {}
@@ -57,7 +41,6 @@ function each(notes, wanted, use) {
   }
   return missing
 }
-const plain = text => String(text || '').normalize('NFC').toLowerCase()
 function list(notes, wanted) {
   const all = [], until = Date.now() + wanted.lookMs, query = plain(wanted.query).trim()
   let locked = 0
@@ -111,56 +94,4 @@ function read(notes, wanted) {
   }
   return { notes: found, left: left }
 }
-`;
-
-export const OSASCRIPT = "/usr/bin/osascript";
-
-export interface ScriptOptions {
-  /** Only a test gives another one. */
-  program?: string;
-  timeoutMs: number;
-  maxBytes: number;
-  signal: AbortSignal;
-}
-
-/** How the program ended. `code` is an error number of macOS, or 0. */
-export type ScriptEnd = { answer: unknown } | { failed: "stopped" | "late" | "much" } | { failed: "error"; code: number };
-
-/** Runs the script once. Whatever happens, the program is over when this answers. */
-export function askAppleNotes(wanted: object, { program = OSASCRIPT, timeoutMs, maxBytes, signal }: ScriptOptions): Promise<ScriptEnd> {
-  return new Promise((resolve) => {
-    if (signal.aborted) return resolve({ failed: "stopped" });
-    const { HOME, USER, LOGNAME, TMPDIR } = process.env;
-    // Nothing else of what solumd was started with. macOS asks about the app that started solumd, not about osascript.
-    const child = spawn(program, ["-l", "JavaScript", "-e", APPLE_NOTES_SCRIPT], { env: { PATH: "/usr/bin:/bin", ...(HOME && { HOME }), ...(USER && { USER }), ...(LOGNAME && { LOGNAME }), ...(TMPDIR && { TMPDIR }) }, stdio: ["pipe", "pipe", "pipe"] });
-    const parts: Buffer[] = [];
-    let size = 0, complaint = "", why: "stopped" | "late" | "much" | undefined;
-    const end = (reason: typeof why) => { why ??= reason; child.kill("SIGKILL"); };
-    const stop = () => end("stopped"), timer = setTimeout(() => end("late"), timeoutMs);
-    const over = (result: ScriptEnd) => {
-      clearTimeout(timer);
-      signal.removeEventListener("abort", stop);
-      resolve(result);
-    };
-    signal.addEventListener("abort", stop, { once: true });
-    child.stdin.on("error", () => {});
-    child.stdout.on("data", (chunk: Buffer) => {
-      if (why) return;
-      if ((size += chunk.byteLength) > maxBytes) return end("much");
-      parts.push(chunk);
-    });
-    child.stderr.on("data", (chunk: Buffer) => { complaint = (complaint + chunk.toString("utf8")).slice(-2000); });
-    child.on("error", () => over({ failed: "error", code: 0 }));
-    child.on("close", () => {
-      if (why) return over({ failed: why });
-      try {
-        const said = JSON.parse(Buffer.concat(parts).toString("utf8")) as { answer?: unknown; code?: number };
-        return over(said.answer === undefined ? { failed: "error", code: Number(said.code) || 0 } : { answer: said.answer });
-      } catch {
-        // Some errors, such as a missing permission, can end osascript before the script can catch them: "… (-1743)".
-        over({ failed: "error", code: Number(/\((-\d{1,6})\)\s*$/.exec(complaint)?.[1] ?? 0) });
-      }
-    });
-    child.stdin.end(JSON.stringify(wanted));
-  });
-}
+`);
