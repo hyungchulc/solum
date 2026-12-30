@@ -7,7 +7,8 @@ import {saidFirst,whyText} from '../i18n/said'
 import {NO_AI_TEXTS} from '../../../../packages/core/src/models/noAi'
 import {LOCAL_TEXTS} from '../../../../packages/core/src/texts'
 import {HOME_CHANGE_TEXTS} from '../../../../packages/core/src/models/homeChanges'
-import {MODE_NAMES} from '../modelChoice'
+import {MODE_NAMES,modelName as nameOfModel} from '../modelChoice'
+import {accountIn} from '../../../../packages/core/src/models/accountIds'
 import {insteadText} from '../limits'
 import {CopyButton,Markdown} from './Markdown'
 import {ContextSources,type SourceDoor} from './ContextSources'
@@ -51,7 +52,9 @@ export function ChatAnswer({answer,identity,onAskAgain,modelName,models=[],recor
   const {t,locale}=useI18n(),details=useRef<HTMLDetailsElement>(null),[shown,setShown]=useState(false)
   const own=homeText(answer),text=own?t(own):answer.tools?.some(step=>step.savedNote)?t('Saved as a note.'):answer.reply==='This is the job as Solum would save it. Nothing is saved before your yes.'?t('This is the job as Solum would save it. Nothing is saved before your yes.')
     :answer.reply==='No job was proposed. Say in one message what should happen and when.'?t('No job was proposed. Say in one message what should happen and when.'):answer.reply==='Nothing was saved. A note needs an explicit direct request with the exact words to keep.'?t('Nothing was saved. A note needs an explicit direct request with the exact words to keep.'):answer.reply==='Nothing was saved. This turn cannot create an ordinary searchable note.'?t('Nothing was saved. This turn cannot create an ordinary searchable note.'):answer.modelUsed==='solum-local'?saidFirst(answer.reply===OLD_NO_AI?NO_AI_TEXTS.none:answer.reply,LOCAL_TEXTS,locale):answer.reply
-  const instead=insteadText(locale,answer.routing,answer.modelUsed,modelName)
+  // An account can stand behind a model, and such a pair has no row of its own.
+  const nameOf=(id:string)=>accountIn(id)?nameOfModel(models,id,t):modelName(id)
+  const instead=insteadText(locale,answer.routing,answer.modelUsed,nameOf)
   const count=(answer.recordContext?.sources.length??0)+(answer.memoryContext?.sources.length??0)+(answer.web?.pages.length??0)
   const looked=looksOf(answer.tools)
   const citationActions=new Map<string,()=>void>()
@@ -69,7 +72,7 @@ export function ChatAnswer({answer,identity,onAskAgain,modelName,models=[],recor
   const detailsExist=!!(answer.routing||answer.web||tools?.length||answer.rules?.length||count||answer.context.length)
   const toolWarnings=answer.tools?.filter(step=>step.outcome==='failed'||step.takenBack||step.withheld)??[]
   return <article className="message-assistant chat-answer">
-    <div className="chat-answer-header"><AssistantAvatar icon={identity?.assistantIcon} size={12}/>{identity?.assistantName&&<><strong dir="auto">{identity.assistantName}</strong><span aria-hidden="true">·</span></>}<span dir="auto">{modelName(answer.modelUsed)}</span>{answer.routing?.why?.some(({key})=>key==='It could use its own tools without any question: Bypass permissions.')&&<StatusPill tone="warning">{t('Bypass permissions')}</StatusPill>}</div>
+    <div className="chat-answer-header"><AssistantAvatar icon={identity?.assistantIcon} size={12}/>{identity?.assistantName&&<><strong dir="auto">{identity.assistantName}</strong><span aria-hidden="true">·</span></>}<span dir="auto">{nameOf(answer.modelUsed)}</span>{answer.routing?.why?.some(({key})=>key==='It could use its own tools without any question: Bypass permissions.')&&<StatusPill tone="warning">{t('Bypass permissions')}</StatusPill>}</div>
     <Markdown text={text} citations={citationActions}/>
     <NoteReceipts steps={answer.tools} visible={visible} onOpenRecord={onOpenRecord}/>
     <ChangeReceipts steps={answer.tools} visible={visible} onOpenRecord={onOpenRecord}/>
