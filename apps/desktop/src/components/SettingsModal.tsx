@@ -546,6 +546,7 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
         {field('scheduler','enabled','Unified scheduler enabled',undefined,'Off pauses every job. You can still run one yourself.')}
         {field('scheduler','timeZone','Time zone',undefined,'Such as Asia/Seoul. Empty uses the zone of this computer.')}
         {field('scheduler','evalAlertPct','Tell me when an evaluation scores below (%)',undefined,'By top 1 for retrieval and grounded answers for answers. 0 turns it off.')}
+        {field('scheduler','briefModel','Model for the morning brief',[{value:'',label:t('No model')},{value:'auto',label:t('Auto')},...providerOptions.filter(({value})=>value!=='solum-local'),...(settings.scheduler.briefModel&&settings.scheduler.briefModel!=='auto'&&!providerOptions.some(({value})=>value===settings.scheduler.briefModel)?[{value:settings.scheduler.briefModel,label:modelLabel(settings.scheduler.briefModel,data.models,t)}]:[])],'It writes one to three sentences above the list. For that it gets the titles, times and places of what the list has, once a day, and no texts. “No model” sends nothing, and the list is the same.')}
       </Group>
       case 'privacy': return <>
         {incognito && <IncognitoSettings state={data.incognito} {...incognito}/>}

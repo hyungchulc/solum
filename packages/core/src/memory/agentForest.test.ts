@@ -304,7 +304,7 @@ describe("connecting an Agent Memory Forest", () => {
     const scheduler = new SchedulerEngine(db);
     await scheduler.init();
     expect(await scheduler.runJobNow("nightly_maintenance", hub)).toMatchObject({ status: "ok", summary: expect.stringContaining("Skipped. The connected memory is maintained outside Solum.") });
-    expect(await scheduler.runJobNow("brief", hub)).toMatchObject({ status: "ok", metrics: { fileCount: 3 } });
+    expect(await scheduler.runJobNow("brief", hub)).toMatchObject({ status: "ok", metrics: { told: 0 } });
     db.close();
   });
 

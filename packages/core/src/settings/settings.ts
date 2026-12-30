@@ -74,7 +74,7 @@ export const DEFAULT_SOLUM_SETTINGS: SolumSettings = {
     tailscaleBridgeEnabled: false,
   },
   // Nobody reads pages of the memory to write questions about them before the user picks who.
-  scheduler: { enabled: true, timeZone: "", evalAlertPct: 0, questionModel: "" },
+  scheduler: { enabled: true, timeZone: "", evalAlertPct: 0, briefModel: "", questionModel: "" },
   privacy: {
     homeLocalOnly: false, homeWebSearch: true,
     meetingAutoSummary: "solum-local",
@@ -271,6 +271,10 @@ function parse(path: string, value: unknown, fallback: unknown): unknown {
     }
     // It asks at night, so it is one model by name, and Solum Local writes nothing.
     if (path === "scheduler.questionModel" && value.trim() && (isChoosing(value.trim()) || value.trim() === DEFAULT_SOLUM_SETTINGS.models.defaultProvider || value.length > 200)) throw told(TypeError, "Solum cannot run the model \"{model}\".", { model: value });
+    // Solum Local writes no sentences, and one that nobody can run would fail each morning.
+    if (path === "scheduler.briefModel" && value.trim() && !isChoosing(value.trim()) && (value.trim() === "solum-local" || !/^[\w.:/-]{1,200}$/.test(value.trim()))) {
+      throw told(TypeError, "Solum cannot run the model \"{model}\".", { model: value.trim().slice(0, 100) });
+    }
     // Only this window knows which voices there are.
     if (path === "general.voiceAnswerVoice" && (value.length > 300 || /\p{Cc}/u.test(value))) throw new TypeError(`${path} must be the address of a voice.`);
     // An empty text is only an answer where the default is empty too.

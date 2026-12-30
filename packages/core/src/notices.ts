@@ -13,9 +13,10 @@ import { LimitLog, type LimitReading } from "./models/limits.js";
 import { budgetStatus } from "./models/usage.js";
 import { modelUpdatePolicy } from "./models/modelUpdateCatalog.js";
 import { foundModels, MODEL_UPDATES_FILE, readModelUpdatesFile, type FoundModels } from "./models/modelUpdates.js";
-import { isOnce } from "./scheduler/cron.js";
+import { dayIn, isOnce } from "./scheduler/cron.js";
 import { OwnJobs } from "./scheduler/ownJobs.js";
 import { AgentAsks } from "./security/agentAsks.js";
+import { outages, type JobState, type Outage as JobOutage } from "./scheduler/outages.js";
 import { getSettings } from "./settings/settings.js";
 import type { MemorySystemKind, RunLate, SchedulerJob, SchedulerRunRecord } from "./types.js";
 
@@ -28,23 +29,29 @@ const TELL_FOR_MS = 30 * 86_400_000;
 const TASK_FOR_MS = 7 * 86_400_000;
 
 export type Notice = {
-  /** The same for as long as it is about the same run, proposal, budget or window of a limit. */
+  /** The same for as long as it is about the same outage, run, proposal, budget or window of a limit. */
   id: string;
   at: string;
   seen: boolean;
 } & (
+  /** The brief of today is there, with so many things in it. One for each day, and none when it has nothing to say. */
+  | { kind: "brief"; day: string; count: number }
   | {kind:"meeting_summary"; recordId:string; title:string}
   /** `unclear`: it was cut off, so nobody knows whether its models did something. It is never started again by itself. */
   | { kind: "task_ended"; recordId: string; title: string; outcome: "done" | "failed" | "unclear"; /** Solum stopped while it ran. */ cutOff?: true }
+  /**
+   * From the first run that failed for one cause until it is over, for all jobs that fail for it. `run`, `job` and `summary` are of
+   * the last one, and `runs` counts those of all. `signIn` names the programs that need nothing but a new sign-in.
+   */
+  | { kind: "job_failed"; run: string; job: JobName; summary: string; since: string; runs: number; others?: JobName[]; signIn?: string[] }
   /** Solum stopped without a clean end. With no work, nothing was cut off. */
   | { kind: "stopped" } & Pick<StopNotice, "work" | "reason">
-  | { kind: "job_failed"; run: string; job: Pick<SchedulerJob, "id" | "type" | "name">; summary: string }
   /** A job of the user has an answer, and they wanted to hear of it. */
-  | { kind: "job_done"; run: string; job: Pick<SchedulerJob, "id" | "type" | "name">; noteId?: string }
+  | { kind: "job_done"; run: string; job: JobName; noteId?: string }
   /** Runs by the schedule that came late, or that stand for earlier times without a run. One notice for all that were held up by the same thing. */
   | { kind: "jobs_late"; jobs: LateJob[] } & Pick<RunLate, "why" | "since" | "until">
-  | { kind: "eval_low"; run: string; job: Pick<SchedulerJob, "id" | "type" | "name">; score: number; mark: number }
-  | { kind: "case_failed"; run: string; job: Pick<SchedulerJob, "id" | "type" | "name">; failed: number; cases: number }
+  | { kind: "eval_low"; run: string; job: JobName; score: number; mark: number }
+  | { kind: "case_failed"; run: string; job: JobName; failed: number; cases: number }
   | { kind: "agent_change"; /** What the agent calls itself. */ agent?: string; tool: string; /** It was allowed and cut off, so nobody knows whether it was done. */ unclear?: true }
   | { kind: "forest_ask"; agentId: string; /** What the agent calls itself, or for one of the inbox the name that the user gave it. */ agent: string; viaInbox?: true }
   /** Solum has stopped answering in a connected chat, in case a program writes there. It ends when somebody goes on. */
@@ -60,7 +67,8 @@ export type Notice = {
   /** All that one check has found. Nothing was switched. */
   | { kind: "new_models"; models: FoundModels["models"] }
 );
-export type LateJob = Pick<SchedulerJob, "id" | "type" | "name"> & Pick<RunLate, "due" | "missed"> & { run: string };
+type JobName = Pick<SchedulerJob, "id" | "type" | "name">;
+export type LateJob = JobName & Pick<RunLate, "due" | "missed"> & { run: string };
 export interface NoticeList {
   /** Newest first. */
   notices: Notice[];
@@ -81,19 +89,20 @@ const SCORES: Partial<Record<SchedulerJob["type"], string>> = { retrieval_eval: 
 export class Notices {
   constructor(private readonly db: OneDb, private readonly hub: MemoryHub) {
     db.sqlite.exec(SCHEMA);
-    // The scheduler adds it as well, and may not have been here yet.
+    // The scheduler adds them as well, and may not have been here yet.
     addColumn(db, "scheduler_runs", "late", "TEXT");
+    addColumn(db, "scheduler_jobs", "time_zone", "TEXT NOT NULL DEFAULT ''");
   }
 
   async list(now = new Date()): Promise<NoticeList> {
     const { found, unchecked } = await this.proposals();
-    const { notices: jobs, held } = this.jobs(now);
     const meetings=new MeetingCompletion(this.db).notices().map(item=>({...item,kind:"meeting_summary" as const}));
     const stop = this.stop(now), told = stop.length ? stoppedRuns(this.db.workspaceDir) : [];
     // A run that the stop has cut off is named there already.
+    const { notices: jobs, held } = this.jobs(now, told);
     const all: Fresh[] = [...stop, ...[...jobs, ...this.tasks(now)].filter(({ id }) => !told.includes(id.slice(id.indexOf(":") + 1))), ...found, ...await this.damagedLists(now), ...this.agentChanges(now), ...this.forestAsks(), ...this.outages(now), ...this.pausedChats(), ...this.budget(now), ...this.limits(now), ...meetings];
     const unknown = (id: string) => held.has(id) || unchecked.some((kind) => id.startsWith(`proposal:${kind}:`));
-    all.push(...this.newModels(now));
+    all.push(...this.newModels(now), ...this.brief(now));
     const due = new DueReminders(this.db).look(now);
     all.push(...due.notices.map((notice): Fresh => ({ ...notice, kind: "due" })));
     const seen = this.keepSeen(new Set(all.map(({ id }) => id)), unknown, now);
@@ -136,11 +145,11 @@ export class Notices {
   }
 
   /**
-   * By the last run of each job that is on. While the scheduler is paused, only the user starts jobs, and sees how they end.
+   * By the last run of each job that is on, and for one that fails, by all that failed for the same cause. While the scheduler is paused, only the user starts jobs, and sees how they end.
    * `held` are the last runs of jobs that are off or paused. They are no notice now, and not over either.
    * An answer that the user wanted to hear of is there whatever has become of the job since. So is a single run that failed: it is off by then.
    */
-  private jobs(now: Date): { notices: Fresh[]; held: Set<string> } {
+  private jobs(now: Date, cutOff: string[]): { notices: Fresh[]; held: Set<string> } {
     const { scheduler } = getSettings(this.db);
     const rows = this.db.sqlite.prepare(
       `SELECT j.id, j.name, j.type, j.enabled, j.owner, j.schedule, r.id AS run, r.finished_at, r.status, r.summary, r.metrics, r.late FROM scheduler_jobs j
@@ -148,36 +157,60 @@ export class Notices {
     ).all();
     const held = new Set<string>(), wanted = new OwnJobs(this.db).withNotice();
     const before = (ms: number) => new Date(now.getTime() - ms).toISOString(), told = before(TELL_FOR_MS), since = before(TASK_FOR_MS);
-    const lates = new Map<string, Extract<Fresh, { kind: "jobs_late" }>>();
+    const lates = new Map<string, Extract<Fresh, { kind: "jobs_late" }>>(), jobs = new Map<string, { job: JobName; state: JobState }>();
+    // Without a page to test, the score is 0 and says nothing.
+    const mark = scheduler.evalAlertPct, lowScore = (type: string, of: string) => {
+      const { cases, [SCORES[type as SchedulerJob["type"]] ?? ""]: score } = JSON.parse(of) as SchedulerRunRecord["metrics"];
+      return typeof score === "number" && Number(cases) > 0 && score < mark ? score : undefined;
+    };
+    let failing = false;
     const notices = rows.flatMap((row): Fresh[] => {
       const job = { id: row.id as string, name: row.name as string, type: row.type as SchedulerJob["type"] };
       const at = row.finished_at as string, run = row.run as string, metrics = JSON.parse(row.metrics as string) as SchedulerRunRecord["metrics"];
       const off = !scheduler.enabled || row.enabled !== 1 && !isOnce(row.schedule as string) || row.owner === "disabled";
       const late = typeof row.late === "string" ? JSON.parse(row.late) as RunLate : undefined;
       const lateId = late?.until ? `late:${late.why}:${late.until}` : `late:${run}`;
+      jobs.set(job.id, { job, state: off ? "off" : isOnce(row.schedule as string) ? "once" : "on" });
+      failing ||= row.status !== "ok" || lowScore(job.type, row.metrics as string) !== undefined;
       if (off) held.add(lateId);
       // While another job ran, Solum was at work all the time. The history of the run says that, and it is no news.
       // A run cannot be late for a time that is still to come (a clock that was set back, or a caller that passed a later time).
-      else if (late && late.why !== "busy" && at >= since && at >= late.due) {        const { due, missed, ...reason } = late, group = lates.get(lateId) ?? { id: lateId, kind: "jobs_late" as const, at, jobs: [], ...reason };
+      else if (late && late.why !== "busy" && at >= since && at >= late.due) {
+        const { due, missed, ...reason } = late, group = lates.get(lateId) ?? { id: lateId, kind: "jobs_late" as const, at, jobs: [], ...reason };
         group.jobs.push({ ...job, run, due, ...(missed && { missed }) });
         lates.set(lateId, { ...group, at: at > group.at ? at : group.at });
       }
       if (wanted.has(job.id) && row.status === "ok") return at < told ? [] : [{ id: `run:${run}`, kind: "job_done", at, run, job, ...(metrics.noteId && { noteId: metrics.noteId as string }) }];
       if (off) {
-        held.add(`run:${run}`).add(`cases:${run}`);
+        held.add(`cases:${run}`);
         return [];
       }
-      if (row.status === "error") return [{ id: `run:${run}`, kind: "job_failed", at, run, job, summary: row.summary as string }];
-      const score = metrics[SCORES[job.type] ?? ""];
-      const found: Fresh[] = [];
-      // Without a page to test, the score is 0 and says nothing.
-      if (typeof score === "number" && Number(metrics.cases) > 0 && score < scheduler.evalAlertPct) found.push({ id: `run:${row.run}`, kind: "eval_low", at, run, job, score, mark: scheduler.evalAlertPct });
+      if (row.status === "error") return [];
       // The user has saved these one by one, so each run that fails one is news. A case without an answer has not failed: whether it would is not known.
       const cases = Number(metrics.savedCases ?? 0), failed = cases - Number(metrics.savedPassed ?? 0) - Number(metrics.savedNotRun ?? 0);
-      if (failed > 0) found.push({ id: `cases:${row.run}`, kind: "case_failed", at, run, job, failed, cases });
-      return found;
+      return failed > 0 ? [{ id: `cases:${row.run}`, kind: "case_failed", at, run, job, failed, cases }] : [];
     });
+    // Usually nothing fails. Then there is no need to go through all runs.
+    if (!failing) return { notices: [...notices, ...lates.values()], held };
+    const { found, held: off } = outages(this.db, lowScore, (id) => jobs.get(id)?.state, cutOff), groups = new Map<string, JobOutage[]>();
+    for (const id of off) held.add(id);
+    for (const outage of found) groups.set(outage.id, [...groups.get(outage.id) ?? [], outage]);
+    for (const [id, group] of groups) {
+      const [last, ...others] = group.sort((a, b) => b.at.localeCompare(a.at)) as [JobOutage, ...JobOutage[]], { at, last: run, summary, signIn, score } = last, { job } = jobs.get(last.jobId)!;
+      notices.push(score !== undefined ? { id, kind: "eval_low", at, run, job, score, mark } : {
+        id, kind: "job_failed", at, run, job, summary, since: group.map(({ since }) => since).sort()[0]!, runs: group.reduce((sum, { runs }) => sum + runs, 0),
+        ...(others.length && { others: others.map(({ jobId }) => jobs.get(jobId)!.job) }), ...(signIn && { signIn }),
+      });
+    }
     return { notices: [...notices, ...lates.values()], held };
+  }
+
+  /** That of today alone. By its first run, so a second one on the same day is no news. */
+  private brief(now: Date): Fresh[] {
+    const row = this.db.sqlite.prepare("SELECT r.finished_at, r.metrics, j.time_zone FROM scheduler_runs r JOIN scheduler_jobs j ON j.id = r.job_id WHERE r.job_type = 'brief' AND r.status = 'ok' AND json_extract(r.metrics, '$.told') > 0 ORDER BY r.rowid DESC LIMIT 1").get();
+    if (!row) return [];
+    const { day, told } = JSON.parse(row.metrics as string) as { day: string; told: number };
+    return day === dayIn((row.time_zone as string) || getSettings(this.db).scheduler.timeZone, now) ? [{ id: `brief:${day}`, kind: "brief", at: row.finished_at as string, day, count: told }] : [];
   }
 
   /** Tasks that Solum ran in the background. One that the user has cancelled, or whose unclear end they have looked at, is no news, and neither is one that is in the trash. */

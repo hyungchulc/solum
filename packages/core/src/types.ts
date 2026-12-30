@@ -729,6 +729,8 @@ export interface SolumSettings {
     evalAlertPct: number;
     /** The model that writes the questions of the retrieval eval, and gets the text of the pages for that. Empty for none. */
     questionModel: string;
+    /** Writes the first lines of the morning brief. Empty means that no model does, and nothing of it is sent. */
+    briefModel: string;
   };
   privacy: {
     /** Restricts Home chat only, including queued chat. */

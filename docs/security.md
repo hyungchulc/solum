@@ -309,6 +309,10 @@ No flag that skips permissions or the sandbox is ever used for a pass, whatever 
 
 The Memory view shows an author for each entry, and can show one author alone. That is a help to find something, and no proof. An agent that proposes a memory gives its name, model and session itself, and Solum only makes sure that it cannot pass for the user. In an Agent Memory Forest, the author is what the page says (`noted by <agent>`, or the mark before a block of a day), as long as the forest has an agent with that name. Everything else is "Unknown author", also when it was there before Solum kept authors, came with an import, or was written with another editor.
 
+## The morning brief
+
+The brief of the morning (`scheduler/brief.ts`) is made from the user's data without a model. Only when the user has chosen one for it in Settings does a request go out, once for each run that has something to say. It holds the titles, times, places and kinds of the lines, never the text of a record, what a program has said about a failure, or a path. A line with excluded words or with what looks like a secret is left out. "Keep Home chats on this computer", private mode, the budget and the choice itself are looked at again right before it goes. The model has no tools, and its words stand above the list with its name. The list never depends on them, and neither does whether there is a brief.
+
 ## The user's own jobs
 
 A job of the user is a prompt that goes to a model by itself (`scheduler/ownJobs.ts`, `scheduler/ownRun.ts`), so it is saved only with a yes to exactly what it is.

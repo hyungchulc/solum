@@ -23,7 +23,7 @@ export const NARROWED_LABELS: Record<string,readonly [place:MessageKey,label:Mes
   'memory.autoIndexCaptures':['Memory','Auto-index captures'], 'memory.homePlugin':['Memory','Let Home search this memory'], 'memory.activeSystem':['Memory','Active memory'],
   'connections.mcpServerEnabled':['Connections','MCP server enabled'], 'connections.mcpHttpEnabled':['Connections','HTTP MCP transport enabled'], 'connections.repriseCaptureEnabled':['Advanced','Reprise capture enabled'],
   'connections.captureIntervalSec':['Advanced','Capture interval (sec)'], 'connections.tailscaleBridgeEnabled':['Connections','Tailscale SSH VM Bridge'],
-  'scheduler.enabled':['Scheduler','Unified scheduler enabled'], 'scheduler.questionModel':['Scheduler','Who writes the questions'],
+  'scheduler.enabled':['Scheduler','Unified scheduler enabled'],'scheduler.briefModel':['Scheduler','Model for the morning brief'], 'scheduler.questionModel':['Scheduler','Who writes the questions'],
   'privacy.gateStrictness':['Privacy & Security','Execution Gate strictness'], 'privacy.flagSuspiciousDirectives':['Privacy & Security','Flag suspicious directives'],
   'privacy.excludeApps':['Privacy & Security','Excluded Apps'], 'privacy.excludeNotificationApps':['Privacy & Security','Excluded Notification Apps'], 'privacy.excludeNotificationKeywords':['Privacy & Security','Excluded Notification Keywords'],
   'privacy.skipSecureFields':['Privacy & Security','Skip capture while a password field is active'], 'privacy.scrubCaptures':['Privacy & Security','Remove keys and passwords from captured text'],
