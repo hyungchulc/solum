@@ -14,8 +14,8 @@ import { InputError, optBoolean, optCount, optStrings, reqString, type Input } f
  * REST API the admin screen reads and changes it with:
  *
  * - `GET /api/team/rbac` — the active policy, every stored policy (active or switched off) with its id and revision,
- *   and the stored role and group keys of each person. Read-only and not audited; a personal workspace (no team
- *   tables) answers `{ teamEnabled: false, policy: null, policies: [], memberships: [] }`. It reads through
+ *   and the stored role and group keys of each person. Needs the managed owner request (see below); read-only and
+ *   not audited; a personal workspace (no team tables) answers `{ teamEnabled: false, policy: null, policies: [], memberships: [] }`. It reads through
  *   `sqlite_schema` probes and direct SELECTs, never through `Team.of` (which installs the team schema), so a legacy
  *   team workspace made before the #159 tables keeps its schema and answers `teamEnabled: true` with no policy or keys.
  * - `PUT /api/team/rbac/policy` — body `{ id, policy }`: saves a policy under that id and makes it the active one
@@ -24,20 +24,22 @@ import { InputError, optBoolean, optCount, optStrings, reqString, type Input } f
  *   or stored, so a malformed policy, a bad id or any other body is 400 and changes nothing. Audited as the user's
  *   own (`user_direct` `settings_change`) with the policy id and its revision only — never the policy.
  * - `POST /api/team/rbac/policy/active` — body `{ id, active? }`: switches the stored policy on (`active` missing or
- *   true; it becomes the only active one) or off (`active: false`). Needs the header; an unknown id is 404. Audited
+ *   true; it becomes the only active one) or off (`active: false`). Needs the header and the managed owner request;
+ *   an unknown id is 404. Audited
  *   with the policy id only.
- * - `DELETE /api/team/rbac/policy/:id` — removes a stored policy; an unknown id is 404. Needs the header; audited
- *   with the policy id only.
+ * - `DELETE /api/team/rbac/policy/:id` — removes a stored policy; an unknown id is 404. Needs the header and the
+ *   managed owner request; audited with the policy id only.
  * - `PUT /api/team/rbac/memberships/:personId` — body `{ roles, groups }`: stores the role and group keys of a person
  *   (normalized and checked as the retrieval filter reads them; both lists empty removes the mapping). Needs the
- *   header; a malformed list or key is 400 and an unknown person is 404. Audited with the person id only — never the
- *   keys.
- * - `DELETE /api/team/rbac/memberships/:personId` — removes the stored keys of a person. Needs the header; an unknown
- *   person is 404, and a person without stored keys is a no-op that is not audited. Audited with the person id only.
+ *   header and the managed owner request; a malformed list or key is 400 and an unknown person is 404. Audited with
+ *   the person id only — never the keys.
+ * - `DELETE /api/team/rbac/memberships/:personId` — removes the stored keys of a person. Needs the header and the
+ *   managed owner request; an unknown person is 404, and a person without stored keys is a no-op that is not audited.
+ *   Audited with the person id only.
  * - `POST /api/team/rbac/evaluate` — a dry run of the retrieval gate (Slice 6): `{ policy?, principal?, personId?,
  *   items }` gives back `{ results: [{ id, allowed, reason }], allowedCount, deniedCount, policySource }`. Pure: it
  *   stores nothing, changes no row, writes no audit entry and reads no document or page — only the id, path and tags
- *   the caller passes in each item. Needs the header. `policy` left out uses the active stored policy (`policySource`
+ *   the caller passes in each item. Needs the header and the managed owner request. `policy` left out uses the active stored policy (`policySource`
  *   `"provided"`, `"stored"`, or `"none"` when no policy is in effect); `principal` or `personId` names who is asking
  *   (`personId` reads that person's stored role and group keys, as a question does). It uses the same read-only probes
  *   as `GET /api/team/rbac` and installs no team schema on a legacy team workspace.
@@ -48,8 +50,17 @@ import { InputError, optBoolean, optCount, optStrings, reqString, type Input } f
  *   row with agent `team_search_preview`, so `team.ask` itself loads the stored policy and the person's keys, gates
  *   every candidate before any ranking and leaves its own `team_log` row — no model is called and no filter is copied
  *   here. `hits` (and the log's given ids) are bounded to `limit` in all; `heldCount` never names what was kept back.
- *   It takes `personId` from the body and is not a member-facing authenticated API. No audit entry is written: the
- *   question's `team_log` row is the record.
+ *   It takes `personId` from the body and is not a member-facing authenticated API. One `security_audit` entry is
+ *   written with action `team_search_preview`, actor `workspace_owner`, the simulated person and the exact returned
+ *   ids (never what was withheld); the question's `team_log` row stays the question record.
+ *
+ * Every route here — the status read, the dry run, the writes and the search-as preview — needs the same managed,
+ * exact-workspace owner authorization that sensitive Task and recovery routes require (#607): a verified managed
+ * transport, `X-Solum-Request: 1`, the exact `X-Solum-Workspace` header of the managed workspace, and the workspace
+ * of the open database. An unmanaged server, a browser page, another website, a stale workspace, a recovery-only
+ * workspace or a shared caller is refused before any policy, person, content, log or schema is read or written.
+ * The request has no member identity: a real shared transport must bind the verified member server-side instead of
+ * trusting `personId` in the body.
  *
  * Every write needs a team in this workspace: in a personal workspace the reads answer `teamEnabled: false` and the
  * writes are 409. The local request boundary (another site's `Origin` 403, another workspace's `X-Solum-Workspace`
@@ -57,6 +68,8 @@ import { InputError, optBoolean, optCount, optStrings, reqString, type Input } f
  */
 
 const UI_ACTOR = "desktop_ui";
+/** The authenticated workspace owner behind the managed transport — never the person a preview simulates. */
+const OWNER_ACTOR = "workspace_owner";
 const HEADER = "X-Solum-Request: 1";
 
 interface TeamRbacCall {
@@ -65,6 +78,8 @@ interface TeamRbacCall {
   body: Input;
   /** The request has the `X-Solum-Request: 1` header of the user's app. */
   asked: boolean;
+  /** The managed, exact-workspace owner proof that sensitive Task and recovery routes require. */
+  taskAuthorized?: boolean;
 }
 
 export interface TeamRbacStatus {
@@ -88,6 +103,16 @@ function authorize(ctx: SolumContext, target: string): void {
 
 function requireAsked(asked: boolean, what: string): void {
   if (!asked) throw new HttpError(403, `${what} needs the header ${HEADER}.`);
+}
+
+/**
+ * The same managed, exact-workspace owner authority that sensitive Task and recovery operations require: a verified
+ * managed transport, `X-Solum-Request: 1`, the exact `X-Solum-Workspace` header of the managed workspace, and the
+ * workspace of the open database (#607). An unmanaged server, a browser page, another website, a stale workspace or a
+ * shared caller has no such proof and is refused before any policy, person, content, log or schema is read or written.
+ */
+function requireOwner(taskAuthorized: boolean | undefined, what: string): void {
+  if (taskAuthorized !== true) throw new HttpError(403, `${what} needs the authenticated workspace owner request.`);
 }
 
 /** Only the named fields are read; anything else in the body is refused rather than ignored. */
@@ -197,8 +222,9 @@ export function teamRbacStatus(ctx: SolumContext): TeamRbacStatus {
   return { teamEnabled: true, policy: readActivePolicy(ctx), policies: readStoredPolicies(ctx), memberships: readAllMemberships(ctx) };
 }
 
-/** `GET /api/team/rbac`: reads the active policy, every stored policy and every person's keys. Writes nothing, audits nothing. */
-export function getTeamRbac({ ctx }: TeamRbacCall): TeamRbacStatus {
+/** `GET /api/team/rbac`: reads the active policy, every stored policy and every person's keys. Writes nothing, audits nothing. Needs the managed owner request. */
+export function getTeamRbac({ ctx, taskAuthorized }: TeamRbacCall): TeamRbacStatus {
+  requireOwner(taskAuthorized, "Reading the team retrieval policy");
   return teamRbacStatus(ctx);
 }
 
@@ -206,8 +232,9 @@ export function getTeamRbac({ ctx }: TeamRbacCall): TeamRbacStatus {
  * `PUT /api/team/rbac/policy`: saves `{ id, policy }` as the active policy. The policy is validated before anything
  * is audited or stored, and the audit target names only the policy id and the revision it gets — never the policy.
  */
-export function saveTeamRbacPolicy({ ctx, body, asked }: TeamRbacCall): TeamRbacStatus {
+export function saveTeamRbacPolicy({ ctx, body, asked, taskAuthorized }: TeamRbacCall): TeamRbacStatus {
   requireAsked(asked, "Saving a team retrieval policy");
+  requireOwner(taskAuthorized, "Saving a team retrieval policy");
   onlyKeys(body, ["id", "policy"], "A team RBAC policy save");
   const id = cleanPolicyId(reqString(body, "id"));
   if (body.policy === undefined) throw new InputError("policy is required.");
@@ -226,8 +253,9 @@ export function saveTeamRbacPolicy({ ctx, body, asked }: TeamRbacCall): TeamRbac
  * `POST /api/team/rbac/policy/active`: switches the stored policy with this id on (the only active one) or off
  * (`active: false`). Audited with the policy id only.
  */
-export function setTeamRbacPolicyActive({ ctx, body, asked }: TeamRbacCall): TeamRbacStatus {
+export function setTeamRbacPolicyActive({ ctx, body, asked, taskAuthorized }: TeamRbacCall): TeamRbacStatus {
   requireAsked(asked, "Switching a team retrieval policy on or off");
+  requireOwner(taskAuthorized, "Switching a team retrieval policy on or off");
   onlyKeys(body, ["id", "active"], "A team RBAC policy switch");
   const id = cleanPolicyId(reqString(body, "id"));
   const active = optBoolean(body, "active") ?? true;
@@ -239,8 +267,9 @@ export function setTeamRbacPolicyActive({ ctx, body, asked }: TeamRbacCall): Tea
 }
 
 /** `DELETE /api/team/rbac/policy/:id`: removes a stored policy. Audited with the policy id only. */
-export function deleteTeamRbacPolicy({ ctx, params, asked }: TeamRbacCall): TeamRbacStatus {
+export function deleteTeamRbacPolicy({ ctx, params, asked, taskAuthorized }: TeamRbacCall): TeamRbacStatus {
   requireAsked(asked, "Removing a team retrieval policy");
+  requireOwner(taskAuthorized, "Removing a team retrieval policy");
   const id = cleanPolicyId(params[0] ?? "");
   const team = requireTeam(ctx, "a team retrieval policy");
   if (!team.listRetrievalPolicies().some((entry) => entry.id === id)) throw new HttpError(404, `There is no team retrieval policy ${id}.`);
@@ -254,8 +283,9 @@ export function deleteTeamRbacPolicy({ ctx, params, asked }: TeamRbacCall): Team
  * the retrieval filter reads them before anything is audited. Both empty removes the mapping. The audit target names
  * the person id only — never the role or group keys.
  */
-export function saveTeamRbacMemberships({ ctx, params, body, asked }: TeamRbacCall): TeamRbacStatus {
+export function saveTeamRbacMemberships({ ctx, params, body, asked, taskAuthorized }: TeamRbacCall): TeamRbacStatus {
   requireAsked(asked, "Saving the team role and group keys of a person");
+  requireOwner(taskAuthorized, "Saving the team role and group keys of a person");
   onlyKeys(body, ["roles", "groups"], "A team RBAC membership save");
   const roles = reqStrings(body, "roles"), groups = reqStrings(body, "groups");
   cleanRetrievalMemberships(roles, "The roles");
@@ -273,8 +303,9 @@ export function saveTeamRbacMemberships({ ctx, params, body, asked }: TeamRbacCa
  * `DELETE /api/team/rbac/memberships/:personId`: removes the stored role and group keys of one person. Someone
  * without stored keys is a no-op that is not audited. The audit target names the person id only.
  */
-export function deleteTeamRbacMemberships({ ctx, params, asked }: TeamRbacCall): TeamRbacStatus {
+export function deleteTeamRbacMemberships({ ctx, params, asked, taskAuthorized }: TeamRbacCall): TeamRbacStatus {
   requireAsked(asked, "Removing the team role and group keys of a person");
+  requireOwner(taskAuthorized, "Removing the team role and group keys of a person");
   const personId = params[0] ?? "";
   const team = requireTeam(ctx, "the role and group keys of a person");
   if (!personExists(team, personId)) throw new HttpError(404, "There is no such person.");
@@ -354,10 +385,12 @@ function metadataDecision(item: RetrievalItemMeta): RetrievalDecision {
  * `POST /api/team/rbac/evaluate`: a dry run of the retrieval gate for a list of candidates, with the policy and
  * principal the caller names — a provided `policy` or the active stored one, a provided `principal` or the stored
  * role and group keys of `personId`. Pure: nothing is stored, changed or audited, and no record or page is read; the
- * decision of each candidate uses only the id, path and tags the caller passes. Needs the header `X-Solum-Request: 1`.
+ * decision of each candidate uses only the id, path and tags the caller passes. Needs the header `X-Solum-Request: 1`
+ * and the managed owner request.
  */
-export function evaluateTeamRbac({ ctx, body, asked }: TeamRbacCall): TeamRbacEvaluation {
+export function evaluateTeamRbac({ ctx, body, asked, taskAuthorized }: TeamRbacCall): TeamRbacEvaluation {
   requireAsked(asked, "Evaluating a team retrieval policy");
+  requireOwner(taskAuthorized, "Evaluating a team retrieval policy");
   onlyKeys(body, ["policy", "principal", "personId", "items"], "A team RBAC evaluation");
   const items = evaluateItems(body);
   const providedPolicy = body.policy ?? undefined, providedPrincipal = body.principal ?? undefined, providedPerson = body.personId ?? undefined;
@@ -435,13 +468,16 @@ export interface TeamSearchResult {
  * behind the daemon's local boundary and the app header — `personId` comes from the body, so it is not a member-facing
  * authenticated API and must not be put on a shared transport until a server binds the request's verified principal
  * itself. The log row names the simulated target as its person and marks the preview with `agent` `team_search_preview`.
- * A switched-off or unlinked person reads as nobody and gets nothing (fail-closed). The answer carries the hits and,
- * from the question's own `team_log` row, the held count and the stored policy id and revision — never an id, title,
- * path or text of what was kept back. Needs the header `X-Solum-Request: 1` (403 without it); a personal workspace is
- * 409 and an unknown person is 404.
+ * The authenticated owner preview is also audited (`team_search_preview`, actor `workspace_owner`) with the simulated
+ * person, the stored policy id and revision and the exact ids returned. A switched-off or unlinked person reads as
+ * nobody and gets nothing (fail-closed). The answer carries the hits and, from the question's own `team_log` row, the
+ * held count and the stored policy id and revision — never an id, title, path or text of what was kept back. Needs the
+ * header `X-Solum-Request: 1` and the managed owner request (403 without them); a personal workspace is 409 and an
+ * unknown person is 404.
  */
-export async function searchTeam({ ctx, body, asked }: TeamRbacCall): Promise<TeamSearchResult> {
+export async function searchTeam({ ctx, body, asked, taskAuthorized }: TeamRbacCall): Promise<TeamSearchResult> {
   requireAsked(asked, "A team search");
+  requireOwner(taskAuthorized, "A team search");
   onlyKeys(body, ["personId", "query", "limit"], "A team search");
   const personId = reqString(body, "personId"), query = reqString(body, "query");
   const limit = Math.min(SEARCH_LIMIT_MAX, Math.max(1, optCount(body, "limit") ?? SEARCH_LIMIT_DEFAULT));
@@ -463,8 +499,20 @@ export async function searchTeam({ ctx, body, asked }: TeamRbacCall): Promise<Te
   // The values team.ask itself left in the question's row: how many it kept back, and the stored policy that applied.
   const row = team.db.sqlite.prepare("SELECT held, policy_id, policy_revision FROM team_log WHERE id = ?").get(asking.logId) as
     { held: number; policy_id: string | null; policy_revision: number | null } | undefined;
-  return {
-    hits, heldCount: row?.held ?? 0,
-    policyId: row?.policy_id ?? null, policyRevision: row?.policy_revision ?? null,
-  };
+  const heldCount = row?.held ?? 0, policyId = row?.policy_id ?? null, policyRevision = row?.policy_revision ?? null;
+  // The owner's preview is audited apart from the question's own team_log row: the initiating actor is the authenticated
+  // workspace owner, distinct from the simulated person, and only the exact entries that were returned are named.
+  const returned = hits.map(({ id }) => id).sort();
+  const policyText = policyId === null ? "no stored policy" : `policy ${policyId} revision ${policyRevision}`;
+  ctx.db.recordAudit({
+    allowed: true,
+    reason: `Authenticated workspace owner ran a team search-as preview through team.ask (${policyText}).`,
+    provenance: "user_direct",
+    action: "team_search_preview",
+    target: `team search-as preview as person ${personId} (${policyText})`,
+    actor: OWNER_ACTOR,
+    summary: `Simulated person ${personId}; ${policyText}; returned ${returned.length} entries: ${returned.join(", ") || "(none)"}`,
+    checkedAt: new Date().toISOString(),
+  });
+  return { hits, heldCount, policyId, policyRevision };
 }
