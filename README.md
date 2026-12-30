@@ -44,7 +44,8 @@ These screenshots are from the current build on `main` (7e4890d, 2026-12-29), ta
 
 ### One DB
 
-- **Task execution target.** Open an existing One DB task to preview its current routing and explicitly save or clear the target (a named delegate, Auto, this computer, or cloud). This changes a preference and records an audit decision; it does not dispatch a task. The app refuses stale selector changes. Actual execution and packaged-app verification remain separate.
+- **First view.** **Settings → General → First view of One DB** says whether it opens as a table (as it does unless you change that), a board, a gallery or a calendar, or as you used it last on this computer. Saved views stay as they were saved.
+- **Task execution target.** Choose the target of a One DB task (a named delegate, Auto, this computer, or cloud) when you make it, or open an existing one to preview its current routing and explicitly save or clear the target. A target that you chose is shown on the task in the table and on the board. This changes a preference and records an audit decision; it does not dispatch a task. The app refuses stale selector changes. Actual execution and packaged-app verification remain separate.
 
 - **One local store.** Tasks, events, notes, projects, captures, meetings and dashboards live in one SQLite (WAL) database through Node's built-in `node:sqlite`.
 - **Five views.** Table, Board, Gallery, Calendar and Dashboard. Saved views keep filters, sorting and grouping, and can be pinned to the sidebar. Records can link to each other and carry their own properties.

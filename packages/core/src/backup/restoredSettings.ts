@@ -80,6 +80,8 @@ export const RESTORED: {
       voiceLanguage: "back", voiceSendOnRelease: offWins, voiceElsewhere: offWins,
       // What Solum calls itself, and how it looks. Neither lets it do anything.
       assistantName: "back", assistantIcon: "back",
+      // How One DB opens.
+      defaultRecordView: "back",
       // Setup is about this computer, and asks what nobody has answered here.
       onboardingCompleted: "now",
     },

@@ -1,5 +1,6 @@
 import { CAPTION_LANGUAGES } from "../captions/captions.js";
 import type { OneDb } from "../db/oneDb.js";
+import { VIEW_MODES } from "../db/recordViews.js";
 import { LANGUAGES } from "../languages.js";
 import { zoneOffset } from "../scheduler/cron.js";
 import { DEFAULT_EXCLUSION_RULES } from "../security/ingestFilter.js";
@@ -35,7 +36,7 @@ export const DEFAULT_SOLUM_SETTINGS: SolumSettings = {
     answerShortcut: "CommandOrControl+Shift+A", answerPauseMs: 2500, language: "system", noticePopups: true,
     // The sound leaves this computer, and a message goes without being read first, only once the user says so.
     voiceLanguage: "", voiceSendOnRelease: false, voiceElsewhere: false,
-    onboardingCompleted: false,
+    onboardingCompleted: false, defaultRecordView: "Table",
   },
   appearance: {
     theme: "system", accent: "blue", density: "comfortable", sidebarDefaultOpen: true, inspectorDefaultOpen: true, reducedMotion: "system", highContrast: false, textSize: "default",
@@ -106,6 +107,7 @@ export const isAgentWritable = (path: string) => path.startsWith("appearance.");
 const CHOICES: Record<string, readonly string[]> = {
   "general.assistantIcon": ASSISTANT_ICONS,
   "general.defaultLandingView": ["Home", "One DB", "Memory", "Scheduler", "Connections", "Security"],
+  "general.defaultRecordView": [...VIEW_MODES, "last"],
   "general.language": ["system", ...LANGUAGES],
   "general.voiceLanguage": ["", ...CAPTION_LANGUAGES],
   "appearance.theme": ["light", "dark", "system"],
