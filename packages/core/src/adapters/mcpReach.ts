@@ -50,30 +50,32 @@ export function namedAddress(raw: unknown, local: boolean): URL {
   return url;
 }
 
-export interface Reached { status: number; text: string }
+export interface Reached { status: number; text: string; headers: http.IncomingHttpHeaders }
 
 /** One request to such an address. A redirect is an answer like any other and is not followed. */
-export async function reach(url: URL, { form, json, headers, local, signal }: {
-  /** Either makes it a POST. */
-  form?: URLSearchParams; json?: object; headers?: Record<string, string>; local: boolean; signal?: AbortSignal;
+export async function reach(url: URL, { form, json, xml, method, headers, local, signal, most = MAX_BYTES, within = ANSWER_MS }: {
+  /** Any of these makes it a POST, unless there is a `method`. */
+  form?: URLSearchParams; json?: object; xml?: string; method?: string; headers?: Record<string, string>; local: boolean; signal?: AbortSignal;
+  /** How many bytes and milliseconds an answer can take. */
+  most?: number; within?: number;
 }): Promise<Reached> {
   namedAddress(url.href, local);
-  const late = AbortSignal.timeout(ANSWER_MS), body = form ? form.toString() : json && JSON.stringify(json);
+  const late = AbortSignal.timeout(within), body = form ? form.toString() : xml ?? (json && JSON.stringify(json));
   try {
     return await new Promise<Reached>((resolve, reject) => {
       const request = (url.protocol === "https:" ? https : http).request(url, {
-        method: body === undefined ? "GET" : "POST", signal: signal ? AbortSignal.any([signal, late]) : late,
+        method: method ?? (body === undefined ? "GET" : "POST"), signal: signal ? AbortSignal.any([signal, late]) : late,
         // No connection of somebody else is used again, because where that one goes was not looked at.
         agent: false, ...(!local && { lookup: publicOnly }),
-        headers: { Accept: "application/json", ...headers, ...(body !== undefined && { "Content-Type": form ? "application/x-www-form-urlencoded" : "application/json", "Content-Length": Buffer.byteLength(body) }) },
+        headers: { Accept: "application/json", ...headers, ...(body !== undefined && { "Content-Type": form ? "application/x-www-form-urlencoded" : xml ? "application/xml; charset=utf-8" : "application/json", "Content-Length": Buffer.byteLength(body) }) },
       }, (response) => {
         const chunks: Buffer[] = [];
         let size = 0;
         response.on("data", (chunk: Buffer) => {
           size += chunk.byteLength;
-          if (size > MAX_BYTES) request.destroy(told(McpError, "The server's answer is too large.")); else chunks.push(chunk);
+          if (size > most) request.destroy(told(McpError, "The server's answer is too large.")); else chunks.push(chunk);
         });
-        response.on("end", () => resolve({ status: response.statusCode ?? 0, text: Buffer.concat(chunks).toString("utf8") }));
+        response.on("end", () => resolve({ status: response.statusCode ?? 0, text: Buffer.concat(chunks).toString("utf8"), headers: response.headers }));
         response.on("error", reject);
       });
       request.on("error", reject);

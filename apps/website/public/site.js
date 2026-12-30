@@ -259,7 +259,7 @@
     each("[data-nf-mainnav]", function (n) { n.setAttribute("aria-label", d.main); });
     each("[data-nf-foot]", function (a) {
       var k = a.getAttribute("data-nf-foot");
-      var v = { tagline: d.tagline, privacy: d.fprivacy, license: d.license, github: d.github }[k];
+      var v = { tagline: d.tagline, faq: d.faq, compare: d.compare, privacy: d.fprivacy, license: d.license, github: d.github }[k];
       if (v) a.textContent = v;
     });
     // Links were rendered for English. Point them at the Korean pages.
@@ -267,8 +267,7 @@
     each("[data-nf-nav]", function (a) { var h = koHref[a.getAttribute("data-nf-nav")]; if (h) a.setAttribute("href", h); });
     each("[data-nf-foot]", function (a) {
       var k = a.getAttribute("data-nf-foot");
-      if (k === "privacy") a.setAttribute("href", "/ko/privacy/");
-      if (k === "license") a.setAttribute("href", "/ko/license/");
+      if (/^(faq|compare|privacy|license)$/.test(k)) a.setAttribute("href", "/ko/" + k + "/");
     });
     each("[data-nf-menu]", function (b) { if (d.menu) b.setAttribute("aria-label", d.menu); });
     each("[data-nf-lang]", function (a) {

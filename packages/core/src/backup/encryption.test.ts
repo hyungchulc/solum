@@ -131,7 +131,10 @@ describe("an encrypted backup", () => {
 
   it("brings everything back in a new workspace, and new backups there stay encrypted", async () => {
     on();
-    const path = fill(), { name, digest } = await createBackup(db, folder);
+    const path = fill(), colon = "memory-forest/10:12 meeting.md";
+    // The check of an encrypted backup never sees the names in it, so only the restore can tell that this one is taken.
+    if (process.platform !== "win32") page(colon, "at noon");
+    const { name, digest } = await createBackup(db, folder);
     db.close();
     workspace = join(base, "new computer");
     db = new OneDb({ workspaceDir: workspace });
@@ -148,6 +151,7 @@ describe("an encrypted backup", () => {
     expect(result).not.toHaveProperty("problem");
     expect(db.getRecord("then")!.title).toBe(`then ${SECRET}`);
     expect([readFileSync(join(workspace, path), "utf8"), readFileSync(join(workspace, `memory-forest/${SECRET}.md`), "utf8")]).toEqual([`file ${SECRET}`, `page ${SECRET}`]);
+    if (process.platform !== "win32") expect(readFileSync(join(workspace, colon), "utf8")).toBe("at noon");
     expect(new Recordings(db).state()!.ms).toBe(4000);
     expect(db.getSetting("appearance.theme")).toBe("dark");
     expect(encryptionId(db)).not.toBeNull();

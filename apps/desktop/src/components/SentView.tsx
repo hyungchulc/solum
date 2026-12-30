@@ -4,16 +4,19 @@ import { formatNumber, intlLocale, useI18n, type MessageKey, type SupportedLocal
 import { said } from '../i18n/said'
 import { PICK_TEXTS } from '../../../../packages/core/src/texts'
 import { useApi } from '../workspace'
+import { saveFile } from '../desktopFiles'
+import { HiddenKinds } from './PrivateModeTry'
 import { RulesUsed } from './RulesUsed'
 import { Disclosure, dateOf, errorMessage, StatusPill, useAction, type StatusTone } from './ui'
 
 const USES: Record<SentEntry['usedFor'], MessageKey> = {
+  // The annotation crop reuses the screen-capture words until the annotation UI slice adds its own locale keys (the catalogs are a hot file).
   chat: 'Chat', channel: 'Answer in a messenger', web_search: 'Search of the web', tool_choice: 'Choice of a tool', tool: 'Call of a tool', record_plan: 'Plan of a search in your records',
-  record_answer: 'Answer from your records', captions: 'Translation of captions', meeting_answer: 'Answer in a meeting', meeting_summary: 'Summary of a meeting', scheduled_prompt: 'Your prompt in a scheduled run', forest_pass: 'A pass in the Memory Forest', answer_eval: 'A saved case of the answer eval', agent_task: 'Task for an agent',
+  record_answer: 'Answer from your records', captions: 'Translation of captions', meeting_answer: 'Answer in a meeting', meeting_summary: 'Summary of a meeting', scheduled_prompt: 'Your prompt in a scheduled run', forest_pass: 'A pass in the Memory Forest', answer_eval: 'A saved case of the answer eval', agent_task: 'Task for an agent', annotation: 'Capture of the screen',
 }
 const PARTS: Record<SentEntry['parts'][number]['kind'], MessageKey> = {
   message: 'Your message', earlier: 'Earlier messages', files: 'Files', memory: 'Memory pages', records: 'Records', said: 'What was said', transcript: 'Transcript of a meeting',
-  tool_list: 'The list of your tools', tool_answers: 'What tools have answered', web: 'What the web said', input: 'The input of the call', task: 'The task',
+  tool_list: 'The list of your tools', tool_answers: 'What tools have answered', web: 'What the web said', input: 'The input of the call', task: 'The task', answer: 'The answer', hidden: 'Taken out by private mode', crop: 'Capture of the screen',
 }
 const OUTCOMES: Record<SentEntry['status'], { label: MessageKey; tone: StatusTone }> = {
   running: { label: 'No answer yet, or Solum was stopped', tone: 'neutral' }, ok: { label: 'Answered', tone: 'success' }, limit: { label: 'Limit reached', tone: 'warning' },
@@ -23,12 +26,6 @@ const DAYS = [1, 7, 30, 0]
 /** Only an answer shows that it got there. */
 const unsureKey = { here: 'Meant for a model on this computer', program: 'To the program {name} on this computer, which can send it on', unknown: 'Nobody could say where this model runs', provider: 'Given to {name}, which sends it to its provider. Whether it got there is not known', host: 'Meant for {name}. Whether it got there is not known' } as const satisfies Record<SentEntry['place']['at'], MessageKey>
 const placeKey = { here: 'Stayed on this computer', provider: 'Left this computer: to {name} and its provider', host: 'Left this computer: to {name}', program: 'To the program {name} on this computer, which can send it on', unknown: 'Nobody could say where this model runs' } as const satisfies Record<SentEntry['place']['at'], MessageKey>
-
-function download(content: string, name: string, type: string) {
-  const url = URL.createObjectURL(new Blob([content], { type }))
-  Object.assign(document.createElement('a'), { href: url, download: name }).click()
-  setTimeout(() => URL.revokeObjectURL(url), 60_000)
-}
 
 /** What was sent, word for word. Asked for only when the user opens it. */
 function Exact({ id, status }: { id: string; status: SentEntry['status'] }) {
@@ -52,7 +49,7 @@ function Entry({ entry, models, locale }: { entry: SentEntry; models: Bootstrap[
     <p><strong>{entry.status === 'unsent' ? t('Nothing was sent, because {name} could not be started or reached', { name: 'name' in place ? place.name : 'Ollama' })
       : t((entry.status === 'ok' ? placeKey : unsureKey)[place.at], { name: 'name' in place ? place.name : '' })}</strong></p>
     {/* Names are what the user has called things, so they stand apart from the words of the app. */}
-    <ul className="sent-parts">{parts.map(({ kind, count, names }) => <li key={kind}>{t(PARTS[kind])}{count !== undefined && ` (${number(count)})`}{names && <>: <span className="break-words">{names.join(' · ')}</span></>}</li>)}</ul>
+    <ul className="sent-parts">{parts.map(({ kind, count, names, kinds }) => <li key={kind}>{t(PARTS[kind])}{count !== undefined && ` (${number(count)})`}{names && <>: <span className="break-words">{names.join(' · ')}</span></>}{kinds && <>: <HiddenKinds kinds={kinds}/></>}</li>)}</ul>
     <p>{[t('{count} characters', { count: number(entry.characters) }), tokens && t(tokens.source === 'measured' ? '{input} tokens in, {output} out' : 'about {input} tokens in, {output} out', { input: number(tokens.input), output: number(tokens.output) }),
       entry.web && (searched?.length ? t('Searched the web for: {words}', { words: searched.join(' · ') }) : t('It could search the web.'))].filter(Boolean).join(' · ')}</p>
     {entry.reason && <p>{said(entry.reason, PICK_TEXTS, locale)}</p>}
@@ -77,12 +74,12 @@ export function SentView({ models, privacy, openSettings }: { models: Bootstrap[
     } catch (failure) { if (newest.current === mine) setError(errorMessage(failure)) }
   }
   useEffect(() => { void load(); return () => { newest.current++ } }, [api, usedFor, name, days, left, privacy.keepSentText, privacy.sentRetentionDays])
-  const save = (format: 'json' | 'csv') => run(format, async () => { const { content } = await api.exportSent(format, filter()); download(content, `solum-sent.${format}`, format === 'json' ? 'application/json' : 'text/csv') })
+  const save = (format: 'json' | 'csv',trusted:boolean) => run(format, async () => { const { content } = await api.exportSent(format, filter()); await saveFile(api,`solum-sent.${format}`,new Blob([content],{type:format === 'json' ? 'application/json' : 'text/csv'}),trusted) })
 
   return <div className="usage-view">
     <header className="usage-toolbar"><div><h2>{t('What leaves your computer')}</h2>
-      <p>{t('Every request to a model, every call of your tools and every task that an agent picks up, written down right before it goes out. This list itself stays on this computer: Solum sends it nowhere, and agents that are connected through MCP cannot read it.')}</p></div>
-      <div className="usage-actions"><button className="btn" disabled={!!busy || !entries?.length} onClick={() => void save('json')}>{t('Export as JSON')}</button><button className="btn" disabled={!!busy || !entries?.length} onClick={() => void save('csv')}>{t('Export as CSV')}</button>
+      <p>{t('Every request to a model, every call of your tools, every answer in a messenger and every task that an agent picks up, written down right before it goes out. This list itself stays on this computer: Solum sends it nowhere, and agents that are connected through MCP cannot read it.')}</p></div>
+      <div className="usage-actions"><button className="btn" disabled={!!busy || !entries?.length} onClick={event => void save('json',event.isTrusted)}>{t('Export as JSON')}</button><button className="btn" disabled={!!busy || !entries?.length} onClick={event => void save('csv',event.isTrusted)}>{t('Export as CSV')}</button>
         <button className="btn danger" disabled={!!busy || !names.length} onClick={() => setAsking(true)}>{t('Delete the list')}</button></div></header>
     {asking && <div role="group" aria-label={t('Delete the list')} className="usage-panel"><p>{t('All of it goes, also what the filters hide. The numbers under Usage stay. What was sent cannot be taken back by this.')}</p>
       <div className="actions"><button className="btn" onClick={() => setAsking(false)}>{t('Cancel')}</button>
@@ -105,7 +102,7 @@ export function SentView({ models, privacy, openSettings }: { models: Bootstrap[
     <div className="usage-note">
       <p>{privacy.keepSentText ? t('The exact words are kept, too, since you switched that on.') : t('Names, numbers and the words of web searches are kept, but not the rest of the text.')} {privacy.sentRetentionDays ? t('Entries go away after {days} days.', { days: formatNumber(locale, privacy.sentRetentionDays) }) : t('Entries stay until you delete them.')} <button type="button" className="underline" onClick={openSettings}>{t('Change this in Settings')}</button></p>
       <p>{t('You need no subscription for Solum: models run through the programs that you have installed, with your own accounts. Each program sends the request to its provider under the terms of that provider. What a program adds by itself, such as its own instructions, Solum cannot see.')}</p>
-      <p>{t('Not in this list: answers in a messenger that you have connected, which go back through that messenger, and the search by meaning, which only ever asks a model on this computer.')}</p>
+      <p>{t('Not in this list: the search by meaning, which only ever asks a model on this computer.')}</p>
     </div>
   </div>
 }

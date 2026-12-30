@@ -1,0 +1,307 @@
+import { join } from "node:path";
+import {
+  assertExecutionAllowed, canDetectProvider, catalogsFromDetectedModels, catalogsFromLocalModels, clearModelDecision,
+  compareWithDefaultModel, detectAvailableModels, diffModelCatalogs, dismissModel, dismissModels, forgetSeenModel,
+  getSettings, ignoreModel, listModelSuggestionState, MODEL_UPDATES_FILE, modelUpdatePolicy, muteProvider,
+  ollamaElsewhere, pruneExpiredSnoozes, readLocalModels, readModelUpdatesFile, reopenModelSuggestion, snoozeModel,
+  summarizeModelSuggestions, unmuteProvider, workspaceKey, writeModelUpdatesFile,
+  type ModelDefaultComparison, type ModelProviderInfo, type ModelSuggestionStateView, type ModelUpdateState,
+  type ModelUpdateSuggestion, type ModelUpdateSummary, type ModelUpdatesStore, type ProviderCatalog,
+} from "@solum/core";
+import type { SolumContext } from "./app.js";
+import { HttpError, refuse } from "./refuse.js";
+import { asObject, InputError, optString, reqString } from "./validate.js";
+
+/**
+ * The daemon side of new model detection (#527, Slice 2; summary and batch dismiss in Slice 3; comparison against
+ * the current default and the change reason in Slice 4; the decision list, expired-snooze cleanup and reopening one
+ * model in Slice 5).
+ *
+ * A check reads free metadata only: which CLI programs are on PATH, OpenCode's compiled-in list, and the tags of the
+ * configured Ollama. No model request is sent, nothing is bought, and nothing is switched here — a check only records
+ * what it saw in `model-updates.json` and returns the suggestions for what is new. Following Slice 1, the first check
+ * only records the models that are already there. The user's decisions (ignore, dismiss, snooze, mute) are stored in
+ * the same file through the same workspace guard as other model changes. `GET /api/models/suggestions/summary` runs
+ * the same check but never records it (a badge that polls cannot swallow a notice), and
+ * `POST /api/models/suggestions/dismiss-all` dismisses the suggestions the caller lists in one atomic write.
+ * `GET /api/models/suggestions/state` lists the decisions (with each snooze's end and whether it has passed) and
+ * `POST /api/models/suggestions/unignore` takes one back so the next check announces the model again; a recorded
+ * check also drops snoozes whose end has passed (#527, Slice 5).
+ */
+
+interface ModelCall {
+  ctx: SolumContext;
+  params: string[];
+  body: Record<string, unknown>;
+  signal: AbortSignal;
+  /** The request has the `X-Solum-Request: 1` header of the user's app. */
+  asked: boolean;
+  workspaceSeen?: string;
+}
+
+const storePath = (ctx: SolumContext) => join(ctx.workspaceDir, MODEL_UPDATES_FILE);
+
+/** One check or decision at a time for each workspace, so two calls cannot both announce the same model. */
+const queues = new WeakMap<SolumContext, Promise<unknown>>();
+function serialized<T>(ctx: SolumContext, run: () => Promise<T> | T): Promise<T> {
+  const previous = queues.get(ctx) ?? Promise.resolve();
+  const next = previous.then(run, run);
+  queues.set(ctx, next.then(() => undefined, () => undefined));
+  return next;
+}
+
+function requireScope(call: ModelCall) {
+  if (call.ctx.recoveryOnly || call.workspaceSeen !== call.ctx.workspaceKey || workspaceKey(call.ctx.db) !== call.ctx.workspaceKey) {
+    throw refuse(409, "Solum has another workspace open now, or a backup was restored in this one. Nothing was done. Refresh to see it.");
+  }
+  call.signal.throwIfAborted();
+}
+
+/** Free metadata only: CLI presence and OpenCode's list, plus the Ollama catalog. No model request is sent. */
+async function readCatalogs(policy: ReturnType<typeof modelUpdatePolicy>, signal: AbortSignal): Promise<ProviderCatalog[]> {
+  const local = policy.localOnly === true || policy.offline === true;
+  // An Ollama at another computer is an outside provider: local-only and offline never ask it.
+  const askOllama = !(local && ollamaElsewhere() !== undefined);
+  const [providers, ollama] = await Promise.all([
+    canDetectProvider("cli", policy) ? detectAvailableModels({ includeOllama: false }) : Promise.resolve([] as ModelProviderInfo[]),
+    askOllama ? readLocalModels({ signal }) : Promise.resolve(null),
+  ]);
+  signal.throwIfAborted();
+  return [
+    ...catalogsFromDetectedModels(providers),
+    ...(ollama ? catalogsFromLocalModels(ollama) : []),
+  ];
+}
+
+export interface ComparedModelSuggestion extends ModelUpdateSuggestion {
+  /**
+   * Verified-fact comparison with the model `defaultModelOf` picks now (#527, Slice 4), computed from the catalogs
+   * read in this check only. `comparison` is null with an `unavailable` reason when it cannot be verified (not a
+   * manual default, default not listed, or the suggestion is the default model itself).
+   */
+  comparison: ModelDefaultComparison;
+}
+
+export interface ModelSuggestionsAnswer {
+  suggestions: ComparedModelSuggestion[];
+  /** True when this check only recorded the models that were already there. */
+  baseline: boolean;
+  checkedAt: string;
+  /** False when Settings → Models ("Tell me about new models") switched detection off. */
+  enabled: boolean;
+  /** True when this call recorded the snapshot; a read-only call without the workspace key records nothing. */
+  stored: boolean;
+  mutedProviders: string[];
+}
+
+/** One check against the stored snapshot. Reads only: callers decide whether the check is recorded. */
+async function checkModelUpdates(ctx: SolumContext, signal: AbortSignal) {
+  const now = new Date(), store = readModelUpdatesFile(storePath(ctx));
+  const policy = modelUpdatePolicy(getSettings(ctx.db));
+  if (policy.enabled === false) return { now, store, diff: null, catalogs: [] as ProviderCatalog[] };
+  const catalogs = await readCatalogs(policy, signal);
+  const diff = diffModelCatalogs({ catalogs, snapshot: store.snapshot, state: store.state, now, policy });
+  return { now, store, diff, catalogs };
+}
+
+/**
+ * Checks the configured providers against the last snapshot and returns what is new. The returned snapshot holds the
+ * announced models, so an unchanged catalog yields none on the next call. Only a client of this workspace records
+ * what it saw: a call without the workspace key gets suggestions but cannot silence a notice for it.
+ *
+ * Each suggestion carries additive comparison metadata (#527, Slice 4): `comparison` with the current manual
+ * default model, and — when the model was recorded before with other verified facts — `previousFingerprint` and
+ * `changedFields` (#527, Slice 4). Nothing is switched, and no default, role or Auto route changes.
+ */
+export async function modelSuggestions(call: ModelCall): Promise<ModelSuggestionsAnswer> {
+  const { ctx, signal, workspaceSeen } = call;
+  return serialized(ctx, async () => {
+    const { now, store, diff, catalogs } = await checkModelUpdates(ctx, signal);
+    if (!diff) {
+      return { suggestions: [], baseline: false, checkedAt: now.toISOString(), enabled: false, stored: false, mutedProviders: store.state.mutedProviders };
+    }
+    const models = getSettings(ctx.db).models;
+    const suggestions: ComparedModelSuggestion[] = diff.suggestions.map((suggestion) => ({
+      ...suggestion, comparison: compareWithDefaultModel(suggestion, models, catalogs),
+    }));
+    const stored = !ctx.recoveryOnly && workspaceKey(ctx.db) === ctx.workspaceKey && workspaceSeen === ctx.workspaceKey;
+    if (stored) {
+      // An expired snooze is announced again by this check; its left-over decision leaves in the same write (#527, Slice 5).
+      const { state } = pruneExpiredSnoozes(store.state, now);
+      writeModelUpdatesFile(storePath(ctx), { snapshot: diff.snapshot, state });
+    }
+    return {
+      suggestions, baseline: diff.baseline, checkedAt: now.toISOString(), enabled: true, stored,
+      mutedProviders: store.state.mutedProviders,
+    };
+  });
+}
+
+export interface ModelSuggestionSummaryAnswer extends ModelUpdateSummary {
+  /** True when this check only recorded the models that were already there. */
+  baseline: boolean;
+  checkedAt: string;
+  /** False when Settings → Models ("Tell me about new models") switched detection off. */
+  enabled: boolean;
+  mutedProviders: string[];
+}
+
+/**
+ * A light count for a badge or a dashboard: how many new-model suggestions wait, by provider, and how many need the
+ * #302 terms consent first. It runs the same read-only check as `GET /api/models/suggestions` but never records it,
+ * so a badge that keeps asking cannot swallow a notice: the next `GET /api/models/suggestions` of this workspace
+ * still announces what is new. No setting, default, role or Auto route is changed here either.
+ */
+export async function modelSuggestionSummary({ ctx, signal }: Pick<ModelCall, "ctx" | "signal">): Promise<ModelSuggestionSummaryAnswer> {
+  return serialized(ctx, async () => {
+    const { now, store, diff } = await checkModelUpdates(ctx, signal);
+    return {
+      ...summarizeModelSuggestions(diff?.suggestions ?? []), baseline: diff?.baseline ?? false,
+      checkedAt: now.toISOString(), enabled: diff !== null, mutedProviders: [...store.state.mutedProviders],
+    };
+  });
+}
+
+/** Applies one decision in this workspace and writes the store atomically. */
+function changeState(call: ModelCall, apply: (store: ModelUpdatesStore, now: Date) => ModelUpdatesStore): Promise<{ state: ModelUpdateState }> {
+  requireScope(call);
+  return serialized(call.ctx, () => {
+    const path = storePath(call.ctx), store = readModelUpdatesFile(path);
+    const next = apply(store, new Date());
+    writeModelUpdatesFile(path, next);
+    return { state: next.state };
+  });
+}
+
+function decisionOf(body: Record<string, unknown>) {
+  const provider = reqString(body, "provider").trim(), modelId = reqString(body, "modelId").trim(), fingerprint = reqString(body, "fingerprint").trim();
+  if (provider.length > 200 || modelId.length > 200) throw new InputError("provider and modelId must each name one provider and one model.");
+  // The fingerprint is the 16 hex characters that `modelFingerprint` gives a suggestion.
+  if (!/^[0-9a-f]{16}$/.test(fingerprint)) throw new InputError("fingerprint must be the one that the suggestion carried.");
+  return { provider, modelId, fingerprint };
+}
+
+/** "Ignore this model": never ask about this provider + model + version/capability again. */
+export function ignoreSuggestion(call: ModelCall) {
+  const { provider, modelId, fingerprint } = decisionOf(call.body);
+  return changeState(call, (store, now) => ({ ...store, state: ignoreModel(store.state, { provider, modelId, fingerprint, now }) }));
+}
+
+/** Dismissed notices stay quiet for the same version/capability too. */
+export function dismissSuggestion(call: ModelCall) {
+  const { provider, modelId, fingerprint } = decisionOf(call.body);
+  return changeState(call, (store, now) => ({ ...store, state: dismissModel(store.state, { provider, modelId, fingerprint, now }) }));
+}
+
+/** The most suggestions one dismiss-all call may name: a list the user reviewed, not a dump of everything. */
+export const MAX_DISMISS_ALL = 200;
+
+/**
+ * "Dismiss all": dismisses the suggestions the caller names — `suggestions` is a list of
+ * `{ provider, modelId, fingerprint }` exactly as the suggestions carried them. Only those versions are dismissed, so
+ * a model that appeared after the user looked is not silenced unseen. The workspace guard is that of the single
+ * decision routes, and all decisions go into the store in one atomic write.
+ */
+export function dismissAllSuggestions(call: ModelCall) {
+  const list = call.body.suggestions;
+  if (!Array.isArray(list) || list.length === 0 || list.length > MAX_DISMISS_ALL) {
+    throw new InputError(`suggestions must be a non-empty list of at most ${MAX_DISMISS_ALL} suggestions.`);
+  }
+  const items = list.map((entry) => decisionOf(asObject(entry, "suggestion")));
+  requireScope(call);
+  return serialized(call.ctx, () => {
+    const path = storePath(call.ctx), store = readModelUpdatesFile(path), now = new Date();
+    const state = dismissModels(store.state, items.map((item) => ({ ...item, now })));
+    writeModelUpdatesFile(path, { snapshot: store.snapshot, state });
+    return { dismissed: new Set(items.map((item) => `${item.provider}\u0000${item.modelId}`)).size, state };
+  });
+}
+
+/**
+ * Asks again after a while (seven days when no end is given). The check already recorded the announced model in the
+ * snapshot, so the snooze drops it there: the decision keeps it quiet while the snooze lasts, and the next check after
+ * it ends announces it again.
+ */
+export function snoozeSuggestion(call: ModelCall) {
+  const { provider, modelId, fingerprint } = decisionOf(call.body);
+  const until = optString(call.body, "until");
+  return changeState(call, (store, now) => {
+    let state: ModelUpdateState;
+    try {
+      state = snoozeModel(store.state, { provider, modelId, fingerprint, now, ...(until === undefined ? {} : { until }) });
+    } catch (error) {
+      if (error instanceof RangeError) throw new InputError("until must be a time, such as 2027-01-06T00:00:00Z.");
+      throw error;
+    }
+    return { state, snapshot: forgetSeenModel(store.snapshot, provider, modelId) };
+  });
+}
+
+/** Takes an ignore/dismiss/snooze back for one model. A snoozed model is asked about again on the next check. */
+export function clearSuggestion(call: ModelCall) {
+  const provider = reqString(call.body, "provider").trim(), modelId = reqString(call.body, "modelId").trim();
+  if (provider.length > 200 || modelId.length > 200) throw new InputError("provider and modelId must each name one provider and one model.");
+  return changeState(call, (store) => ({ ...store, state: clearModelDecision(store.state, provider, modelId) }));
+}
+
+const UI_ACTOR = "desktop_ui";
+
+/** The user's own change of a suggestion decision is recorded in the audit log as `user_direct`, with fixed wording. */
+function authorizeSuggestionChange(ctx: SolumContext, target: string) {
+  assertExecutionAllowed(
+    { action: "settings_change", target, provenance: "user_direct", actor: UI_ACTOR },
+    (decision) => ctx.db.recordAudit({ ...decision, actor: UI_ACTOR }),
+  );
+}
+
+/**
+ * `GET /api/models/suggestions/state`: what the user ignored, dismissed or snoozed, with the end of each snooze and
+ * whether it has passed, plus the muted providers and the counts (#527, Slice 5). It reads only the stored decisions:
+ * no provider is checked, nothing is written, and an expired snooze stays listed with `expired: true` until the next
+ * recorded check prunes it and asks about the model again. A plain read needs no `X-Solum-Request` header and no
+ * workspace key.
+ */
+export function modelSuggestionState({ ctx }: Pick<ModelCall, "ctx">): ModelSuggestionStateView {
+  return listModelSuggestionState(readModelUpdatesFile(storePath(ctx)).state, new Date());
+}
+
+/**
+ * `POST /api/models/suggestions/unignore`: "show again" for one model (#527, Slice 5). Clears the ignore, dismiss or
+ * snooze decision for `{ provider, modelId }` and drops the model's seen record, so the next check announces it again
+ * — with the comparison metadata it can verify. Needs the header `X-Solum-Request: 1` (403 without it, before
+ * anything is read), a valid provider and modelId (400) and this workspace's key (409). The change is the user's own
+ * and is audited as a `user_direct` `settings_change`; a model with no decision changes nothing and leaves no audit
+ * entry (`reopened: false`). A muted provider stays muted, so its models stay quiet until it is unmuted.
+ */
+export function unignoreSuggestion(call: ModelCall) {
+  if (!call.asked) throw new HttpError(403, "Reopening a new-model suggestion needs the header X-Solum-Request: 1.");
+  const provider = reqString(call.body, "provider").trim(), modelId = reqString(call.body, "modelId").trim();
+  if (provider.length > 200 || modelId.length > 200) throw new InputError("provider and modelId must each name one provider and one model.");
+  requireScope(call);
+  return serialized(call.ctx, () => {
+    const path = storePath(call.ctx), store = readModelUpdatesFile(path);
+    const reopened = reopenModelSuggestion(store.state, store.snapshot, provider, modelId);
+    if (!reopened.reopened) return { reopened: false, state: store.state };
+    authorizeSuggestionChange(call.ctx, `show the new-model suggestion for ${provider}/${modelId} again`);
+    writeModelUpdatesFile(path, { snapshot: reopened.snapshot, state: reopened.state });
+    return { reopened: true, state: reopened.state };
+  });
+}
+
+function providerOf(call: ModelCall): string {
+  const provider = call.params[0]?.trim() ?? "";
+  if (!provider || provider.length > 200) throw new InputError("A provider id is required.");
+  return provider;
+}
+
+/** "Don't ask about this provider": what it lists is recorded silently. */
+export function muteModelProvider(call: ModelCall) {
+  const provider = providerOf(call);
+  return changeState(call, (store) => ({ ...store, state: muteProvider(store.state, provider) }));
+}
+
+/** Asks about the provider again; models already recorded silently stay quiet. */
+export function unmuteModelProvider(call: ModelCall) {
+  const provider = providerOf(call);
+  return changeState(call, (store) => ({ ...store, state: unmuteProvider(store.state, provider) }));
+}

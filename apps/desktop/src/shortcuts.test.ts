@@ -18,10 +18,13 @@ describe('the list of shortcuts and the handlers', () => {
   })
   it('misses none, because no other code looks at Command or Control itself', () => {
     const own = sources.filter(({ text }) => /\b(metaKey|ctrlKey|matchesShortcut|matchesKeys)\b/.test(text)).map(({ name }) => name.replaceAll('\\', '/')).sort()
-    // The recorder takes any keys as a new shortcut. The other two only leave a key alone while one of these is held.
-    expect(own).toEqual(['components/NotesEditor.tsx', 'components/ShortcutRecorder.tsx', 'components/Timeline.tsx', 'shortcuts.ts'])
+    // The recorder records arbitrary chords. Editor/Timeline/Quick Ask only ignore modified keys when handling plain local navigation or Enter. desktopFiles rejects modified clicks for trusted native link actions; it is not a shortcut.
+    expect(own).toEqual(['components/NotesEditor.tsx', 'components/QuickAskOverlay.tsx', 'components/ShortcutRecorder.tsx', 'components/Timeline.tsx', 'components/TimelineConversation.tsx', 'desktopFiles.ts', 'shortcuts.ts'])
   })
   it('keeps the user from choosing the keys that work everywhere', () => {
+    expect(isTakenShortcut('CommandOrControl+Enter')).toBe(true)
+    expect(isTakenShortcut('Control+Enter')).toBe(true)
+    expect(isTakenShortcut('Command+Enter')).toBe(true)
     for (const id of ids) {
       const row = shortcuts[id]
       if (row.place === 'app' && 'keys' in row) for (const keys of row.keys) if (keys.includes('+')) expect(isTakenShortcut(keys), id).toBe(true)
@@ -51,5 +54,15 @@ describe('a shortcut', () => {
       expect(pressed(press({ key: 'k', [held]: true }), 'palette', undefined, mac)).toBe(mac === (held === 'metaKey'))
     }
     expect(pressed(press({ key: 'b', metaKey: true, shiftKey: true }), 'bold')).toBe(false)
+  })
+  it('inventories the Timeline-to-Home shortcut and matches only its exact modifiers',()=>{
+    for(const mac of [true,false])for(const held of ['metaKey','ctrlKey']){
+      expect(pressed(press({key:'Enter',[held]:true}),'timelineHome',undefined,mac)).toBe(true)
+      expect(pressed(press({key:'Enter',[held]:true,shiftKey:true}),'timelineHome',undefined,mac)).toBe(false)
+      expect(pressed(press({key:'Enter',[held]:true,isComposing:true}),'timelineHome',undefined,mac)).toBe(false)
+    }
+    expect(pressed(press({key:'Enter'}),'timelineHome')).toBe(false)
+    expect(shownKeys('timelineHome',general,true)).toEqual(['⌘Enter'])
+    expect(shownKeys('timelineHome',general,false)).toEqual(['Ctrl+Enter'])
   })
 })

@@ -21,12 +21,12 @@ const answer = (value) => console.log(JSON.stringify(value));
 const fail = () => { console.error("UNEXPECTED CALL", args); process.exit(90); };
 const prs = [
   [1, {}], [2, {isDraft:true}], [3, {labels:[{name:"hold"}]}],
-  [4, {mergeable:"CONFLICTING"}], [5, {}], [6, {}], [7, {}], [8, {}]
+  [4, {mergeable:"CONFLICTING"}], [5, {}], [6, {}], [7, {}], [8, {}], [9, {}]
 ].map(([n,x]) => ({number:n,title:"fixture "+n,baseRefName:"main",headRefOid:String(n).repeat(40),
   createdAt:"2026-01-01T00:00:00Z",labels:[],isDraft:false,mergeable:"MERGEABLE",mergeStateStatus:"CLEAN",...x}));
 if (args[0] === "pr" && args[1] === "list" && args.length === 10) answer(prs);
 else if (args[0] === "pr" && args[1] === "view" && args.length === 7) {
-  answer({files:[{path:args[2] === "6" ? "auth.ts" : "src.ts"}],
+  answer({files:[{path:args[2] === "6" ? "auth.ts" : args[2] === "9" ? "packages/core/src/sync/contents.ts" : "src.ts"}],
     comments:args[2] === "8" ? [{body:"HOLD exact "+ "8".repeat(40)}] : []});
 } else if (args[0] === "api" && args.length === 2) {
   const p = args[1].replace(/^repos\\/fixture\\/repo\\//,"");
@@ -75,6 +75,9 @@ test("all observer branches are read-only and green CI is not authorization", ()
   assert.match(r.stdout, /#6\s+attention/);
   assert.match(r.stdout, /#7\s+blocked\s+required check/);
   assert.match(r.stdout, /#8\s+blocked\s+possible standing HOLD/);
+  assert.match(r.stdout, /#9\s+hot\s+decision-tables/);
+  assert.match(r.stdout, /#9\s+manual review required/);
+  assert.doesNotMatch(r.stdout, /#1\s+hot/);
   assert.doesNotMatch(r.stdout, /would merge|\bmerged\b/);
 });
 

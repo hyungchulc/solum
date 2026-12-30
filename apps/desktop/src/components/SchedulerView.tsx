@@ -49,7 +49,7 @@ export function SchedulerView({data,refresh}:ViewProps) {
   const runName = (run: SchedulerRunRecord) => jobName(run.jobId,run.jobType,run.jobName,t)
   const runButton = (job:SchedulerJob)=>{
     const reason = !job.enabled ? t('Enable this job to run it') : job.owner!=='solum_daemon' ? t('Only the assigned owner can run this job') : ''
-    return <button className="btn" title={reason||nameOf(job)} disabled={!!busy||!!reason}
+    return <button className="btn scheduler-run-button" title={reason||nameOf(job)} disabled={!!busy||!!reason}
       onClick={()=>run('run/'+job.id,()=>api.run(job.id))}>
       <Play/>{t(busy==='run/'+job.id?'Running…':'Run Now')}
     </button>
@@ -101,7 +101,7 @@ export function SchedulerView({data,refresh}:ViewProps) {
         {overlaps.map(o=><p key={o.schedule} className="warning flex gap-2 items-center rounded-lg p-3">
           <TriangleAlert/>{t('Schedule overlap: {when}',{when:describeSchedule(o.schedule,locale,t)})} · {o.jobIds.map(id=>{const job=jobs.find(j=>j.id===id);return job?nameOf(job):id}).join(', ')}
         </p>)}
-        <div className="table-wrap"><table>
+        <div className="table-wrap scheduler-jobs-table" role="region" aria-label={t('All jobs')} tabIndex={0}><table>
           <thead><tr><th>{t('Job')}</th><th>{t('Single owner')}</th><th>{t('Schedule')}</th><th>{t('Next run')}</th><th>{t('Enabled')}</th><th>{t('Manual run')}</th></tr></thead>
           <tbody>{jobs.map(job=><tr key={job.id}>
             <td className="min-w-44"><span className="flex items-center gap-2"><StatusDot label={t(job.lastStatus==='error'?'Last run failed':job.enabled?'On':'Off')} tone={job.lastStatus==='error'?'destructive':job.enabled?'success':'neutral'}/><strong className="font-medium">{nameOf(job)}</strong></span><p className="muted">{jobDescription(job.id,job.type,job.description,t)}</p>

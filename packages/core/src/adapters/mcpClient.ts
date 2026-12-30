@@ -1,17 +1,19 @@
 import { textOf, told, type SolumText } from "../texts.js";
-import { openMcp } from "./mcpSession.js";
+import { openMcp, type McpOffers } from "./mcpSession.js";
 
 /**
  * A small, read-only MCP client used to check an external agent service before the user relies on it.
  *
  * It probes with `server/discover` (2026-07-28) and falls back to the `initialize` handshake on legacy servers, then
- * lists the tools. It validates the lifecycle messages and reports the server's name, protocol version,
+ * lists the tools, and counts the resources and prompts. It validates the lifecycle messages and reports the server's name, protocol version,
  * capabilities, latency and tools. It never calls a tool, sends no workspace data, stores nothing,
  * refuses redirects (so the chosen endpoint and session header never move elsewhere) and stops
  * reading a server-sent-events answer as soon as the correlated response arrives.
  */
 
 const DEFAULT_TIMEOUT_MS = 5_000;
+/** For what is only counted. */
+export const COUNT_MS = 2_000;
 
 export interface McpToolSummary {
   name: string;
@@ -29,6 +31,10 @@ export interface McpServerCheck {
   tools?: McpToolSummary[];
   /** True when the server lists more tools or pages than this check reads. */
   toolsTruncated?: boolean;
+  /** Tools that are left out, because what they want in a header breaks the rules of 2026-07-28. */
+  toolsUnusable?: number;
+  /** What else it has. Nothing in Solum uses these yet. */
+  offers?: McpOffers;
   /** A message for the user when `ok` is false. */
   error?: string;
   /** For the app, when the error is in Solum's own words. */
@@ -75,10 +81,11 @@ export async function checkMcpServer(rawEndpoint: string, options: CheckMcpServe
   const started = performance.now();
   try {
     const session = await openMcp({ url: endpoint }, signal, options.fetch);
+    const latencyMs = Math.round(performance.now() - started), offers = await session.count(AbortSignal.any([signal, AbortSignal.timeout(COUNT_MS)]));
     session.close();
-    const { protocolVersion, server, capabilities, tools, toolsTruncated } = session;
+    const { protocolVersion, server, capabilities, tools, toolsTruncated, toolsUnusable } = session;
     return {
-      ok: true, endpoint: endpoint.href, latencyMs: Math.round(performance.now() - started), protocolVersion, server, capabilities, toolsTruncated,
+      ok: true, endpoint: endpoint.href, latencyMs, protocolVersion, server, capabilities, toolsTruncated, ...(toolsUnusable && { toolsUnusable }), offers,
       tools: tools.map(({ name, description }) => ({ name, ...(description && { description }) })),
     };
   } catch (error) {

@@ -12,10 +12,11 @@ type Tool = McpServerInfo['tools'][number]
 const isOpen = (url='') => URL.canParse(url) && new URL(url).protocol==='http:' && !/^(localhost|127(\.\d+){3}|\[::1\])$/.test(new URL(url).hostname)
 
 /** Who answered a look, and how fast. */
-export function McpAnswer({check:{server,protocolVersion,latencyMs,capabilities}}:{check:Pick<McpServerInfo['check'],'server'|'protocolVersion'|'latencyMs'|'capabilities'>}) {
+export function McpAnswer({check:{server,protocolVersion,latencyMs,capabilities,offers}}:{check:Pick<McpServerInfo['check'],'server'|'protocolVersion'|'latencyMs'|'capabilities'|'offers'>}) {
   const {t} = useI18n()
+  const some = (of?:{count:number;more?:true}) => of && of.count+(of.more?'+':'')
   return <>
-    <p className="muted">{[server?.name && t('Server: {name}',{name:server.name+(server.version?' '+server.version:'')}),protocolVersion && t('Protocol: {version}',{version:protocolVersion}),t('Latency: {ms} ms',{ms:latencyMs})].filter(Boolean).join(' · ')}</p>
+    <p className="muted">{[server?.name && t('Server: {name}',{name:server.name+(server.version?' '+server.version:'')}),protocolVersion && t('Protocol: {version}',{version:protocolVersion}),t('Latency: {ms} ms',{ms:latencyMs}),offers?.resources && t('Resources: {count}',{count:some(offers.resources)!}),offers?.prompts && t('Prompts: {count}',{count:some(offers.prompts)!})].filter(Boolean).join(' · ')}</p>
     {!!capabilities?.length && <p className="muted">{t('Capabilities: {names}',{names:capabilities.join(', ')})}</p>}
   </>
 }
@@ -161,6 +162,7 @@ function ServerCard({server,changed,removed}:{server:McpServerInfo; changed:(ser
       </li>)}</ul> : <p className="muted">{t(check.ok?'The server lists no tools.':'Solum has not seen its tools yet.')}</p>}
       {check.toolsTruncated && <p className="muted">{t('The server lists more tools than are shown.')}</p>}
       {!!check.toolsWithheld && <p className="warning rounded-lg p-2">{t('Tools left out, because the server has put one of your secrets into their name or input: {count}',{count:check.toolsWithheld})}</p>}
+      {!!check.toolsUnusable && <p className="muted">{t('Tools left out, because what they want in a header breaks the rules of MCP: {count}',{count:check.toolsUnusable})}</p>}
     </Disclosure>
     <p className="muted">{t('Last checked {time}',{time:stamp(check.checkedAt,locale)})}</p>
     {title!==undefined && <form className="flex gap-2 flex-wrap" onSubmit={e=>{ e.preventDefault();void run('name',async()=>{ changed((await api.renameMcpServer(server.id,title.trim())).server);setTitle(undefined) }) }}>

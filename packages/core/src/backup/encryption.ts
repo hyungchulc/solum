@@ -61,13 +61,19 @@ function requireSeen(db: OneDb, seen: string | null): void {
   if (encryptionId(db) !== seen) throw told(StaleBackupError, "The encryption of backups has changed since you looked at it. Nothing was done. Look at it again.");
 }
 
-/** New backups are encrypted from now on, with this passphrase. The ones from before stay as they are, and keep theirs. */
-export async function encryptBackups(db: OneDb, passphrase: string, seen: string | null): Promise<string> {
-  requireSeen(db, seen);
+/** One that the user has just thought of. An old one is only tried. */
+export function newPassphrase(passphrase: string): string {
   const words = normalPassphrase(passphrase);
   // `age` reads one line.
   if (/[\0-\x1f\x7f]/.test(words)) throw told(BackupError, "A passphrase cannot have line breaks or control characters.");
   if (!isLongEnough(words)) throw told(BackupError, "The passphrase needs at least {count} characters. Several words that do not belong together are best.", { count: PASSPHRASE_LEAST });
+  return words;
+}
+
+/** New backups are encrypted from now on, with this passphrase. The ones from before stay as they are, and keep theirs. */
+export async function encryptBackups(db: OneDb, passphrase: string, seen: string | null): Promise<string> {
+  requireSeen(db, seen);
+  const words = newPassphrase(passphrase);
   const identity = newIdentity(), recipient = recipientOf(identity);
   const file = await collect(encrypt([Buffer.from(keyText(recipient, identity))], await lockWithPassphrase(words)));
   // Before anything depends on it.

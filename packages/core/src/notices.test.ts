@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -171,4 +171,16 @@ describe("the budget", () => {
     db.sqlite.exec("UPDATE scheduler_jobs SET enabled = 1 WHERE id = 'brief'");
     expect((await list(day(801))).find(({ id }) => id === run)).toMatchObject({ seen: true });
   });
+});
+
+it("tells once when the list of a memory was damaged and what waited in it is gone", async () => {
+  writeFileSync(join(hub.getAdapter("llm-wiki").rootDir, ".solum-meta/state.json"), "");
+  await hub.init();
+  const [notice] = await list();
+  expect(notice).toMatchObject({ kind: "memory_list", system: "llm-wiki", seen: false, file: expect.stringContaining("state-damaged-") });
+  await notices.markSeen([notice!.id]);
+  await hub.init();
+  expect(await list()).toEqual([{ ...notice, seen: true }]);
+  // The file stays for good, and the notice does not.
+  expect(await list(new Date(Date.now() + 31 * 86_400_000))).toEqual([]);
 });

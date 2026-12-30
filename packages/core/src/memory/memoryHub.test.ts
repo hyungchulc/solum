@@ -1,10 +1,10 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { MemoryAdapter, MemoryLayer, MemorySystemKind, ProvenanceTag } from "../types.js";
 import { LlmWikiAdapter } from "./llmWiki.js";
-import { MemoryForestAdapter } from "./memoryForest.js";
+import { MemoryForestAdapter, pageHash } from "./memoryForest.js";
 import { MemoryHub } from "./memoryHub.js";
 
 let dir: string;
@@ -52,6 +52,195 @@ describe("MemoryForestAdapter", () => {
     await forest.init();
     expect(await forest.status()).toEqual(initial);
     expect(readFileSync(file("01-xltm/index.md"), "utf8")).toBe("# Mine\n");
+  });
+
+  it("takes no title from a comment in a block of code", async () => {
+    await propose(forest, "04-stm/setup.md", "stm", "Run this:\n\n```sh\n# install it first\nnpm i\n```\n", { mode: "replace" });
+    await propose(forest, "04-stm/named.md", "stm", "~~~\n# not this\n~~~\n\n# The `solumd` server \n", { mode: "replace" });
+    const wiki = new LlmWikiAdapter(join(dir, "wiki"));
+    await wiki.init();
+    await propose(wiki, "topics/setup.md", "wiki", "```sh\n# install it first\n```\n", { mode: "replace" });
+    await wiki.commitWrite((await wiki.listProposals())[0]!.id, "owner", "user_direct");
+    const titles = Object.fromEntries((await forest.outlines()).map(({ path, title }) => [path, title]));
+    expect(titles).toMatchObject({ "04-stm/setup.md": "setup", "04-stm/named.md": "The `solumd` server" });
+    expect((await wiki.read("index.md")).content).toContain("[topics/setup](topics/setup.md)");
+  });
+
+  it("keeps the texts of earlier saves apart, so that saving a page often stays quick", async () => {
+    const state = () => readFileSync(file(".solum-meta/state.json"), "utf8");
+    const day = "05-daily/2030-01-01.md", save = (i: number) => propose(forest, day, "daily", `# Day\n\n- 2030-01-01 line ${i} ${"x".repeat(10_000)}\n`, { mode: "replace" });
+    for (let i = 0; i < 20; i++) await save(i);
+    const waiting = await propose(forest, "02-ltm/a.md", "ltm", "# Waits\n"), refused = await propose(forest, "02-ltm/b.md", "ltm", "# Not this\n");
+    await forest.rejectWrite(refused.id, "user_direct");
+    expect(state().length).toBeLessThan(20_000);
+    expect((await forest.listProposals()).find(({ id }) => id === waiting.id)!.content).toBe("# Waits\n");
+    // What an earlier version of Solum has kept is read as it is, and moved with the next save.
+    const old = JSON.parse(state()) as { proposals: { id: string; content: string; authorModel: string }[] };
+    old.proposals[19]!.content = readFileSync(file(day), "utf8");
+    old.proposals[19]!.authorModel = "earlier";
+    rmSync(file(".solum-meta/texts"), { recursive: true });
+    writeFileSync(file(".solum-meta/state.json"), JSON.stringify(old));
+    const by = async () => (await forest.timeline({ author: "earlier" })).map(({ excerpt }) => excerpt.slice(0, 20));
+    const before = await by();
+    expect(before.at(-1)).toMatch(/line 19/);
+    await propose(forest, "04-stm/x.md", "stm", "x");
+    expect(state().length).toBeLessThan(20_000);
+    expect(await by()).toEqual(before);
+    // Undo goes by the revisions.
+    await forest.rollback((await forest.listProposals())[19]!.revisionId!, "owner", "user_direct");
+    expect(readFileSync(file(day), "utf8")).toContain("line 18");
+  });
+
+  it("names the first daily note by the local day", async () => {
+    vi.stubEnv("TZ", "Asia/Seoul");
+    // Half past eight in the morning of the 30th in Seoul.
+    vi.useFakeTimers({ now: Date.UTC(2026, 11, 29, 23, 30), toFake: ["Date"] });
+    try {
+      await new MemoryForestAdapter(join(dir, "seoul")).init();
+    } finally {
+      vi.useRealTimers();
+      vi.unstubAllEnvs();
+    }
+    expect(readdirSync(join(dir, "seoul", "05-daily"))).toEqual(["2026-12-30.md"]);
+  });
+
+  it("goes on without a page or folder whose name it does not take, such as 10/3 in the Finder", async () => {
+    writeFileSync(file("04-stm/plan.md"), "# Plan\nheron\n");
+    writeFileSync(file("04-stm/회의 10:3.md"), "# 회의\nheron\n");
+    mkdirSync(file("04-stm/etc."));
+    writeFileSync(file("04-stm/etc./more.md"), "# More\nheron\n");
+    expect((await forest.search("heron")).map(({ path }) => path)).toEqual(["04-stm/plan.md"]);
+    expect((await forest.outlines()).map(({ path }) => path)).toContain("04-stm/plan.md");
+    expect((await forest.exportEntries()).map(({ path }) => path)).toContain("04-stm/plan.md");
+    expect((await forest.timeline()).length).toBe(1);
+    expect(readFileSync(file("04-stm/회의 10:3.md"), "utf8")).toBe("# 회의\nheron\n");
+  });
+
+  describe("in a memory that is searched again and again", () => {
+    const words = { mode: "hybrid" as const, weights: { keyword: 1, vector: 0, hierarchy: 1 }, rerank: true };
+    const later = (ms: number) => vi.advanceTimersByTime(ms);
+    /** The pages that were read from the disk since the last time. */
+    let read: () => string[];
+
+    beforeEach(() => {
+      // A page that changed just now is read again, so these are some time old.
+      vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"], now: Date.now() + 60_000 });
+      for (let i = 0; i < 40; i++) writeFileSync(file(`03-mtm/page-${i}.md`), `# Page ${i}\n\nheron${i}end 2026-03-0${i % 9 + 1}\n`);
+      const load = vi.spyOn(forest as unknown as { load: (path: string) => Promise<string | null> }, "load");
+      read = () => load.mock.calls.splice(0).map(([path]) => path).filter((path) => !path.startsWith(".solum-meta")).sort();
+    });
+    afterEach(() => { vi.useRealTimers(); });
+
+    const found = async (query: string) => (await forest.search(query, { retrieval: words })).map(({ path }) => path);
+
+    it("reads each page once, for searches and the timeline alike", async () => {
+      expect(await found("heron7end")).toEqual(["03-mtm/page-7.md"]);
+      expect(read()).toHaveLength(42);
+      expect(await found("heron8end")).toEqual(["03-mtm/page-8.md"]);
+      expect((await forest.search("heron9end", { layer: "mtm" }))[0]).toMatchObject({ path: "03-mtm/page-9.md", excerpt: "heron9end 2026-03-01" });
+      expect(await forest.timeline({ subject: "heron9end" })).toMatchObject([{ path: "03-mtm/page-9.md", date: "2026-03-01" }]);
+      expect(read()).toEqual([]);
+    });
+
+    it("reads a page that was changed in any way, and shows none that is gone", async () => {
+      await found("heron");
+      const path = file("03-mtm/page-1.md"), { atime, mtime } = statSync(path);
+      writeFileSync(path, readFileSync(path, "utf8").replace("heron1end", "egret1end"));
+      // As long as before and with the time from before, as after a copy that keeps times.
+      utimesSync(path, atime, mtime);
+      renameSync(file("03-mtm/page-3.md"), file("03-mtm/page-2.md"));
+      rmSync(file("03-mtm/page-4.md"));
+      writeFileSync(file("02-ltm/new.md"), "# New\n\negret1end\n");
+      later(60_000);
+      read();
+      expect((await found("egret1end")).sort()).toEqual(["02-ltm/new.md", "03-mtm/page-1.md"]);
+      expect(read()).toEqual(["02-ltm/new.md", "03-mtm/page-1.md", "03-mtm/page-2.md"]);
+      for (const gone of ["heron1end", "heron2end", "heron4end"]) expect(await found(gone)).toEqual([]);
+      expect(await found("heron3end")).toEqual(["03-mtm/page-2.md"]);
+      expect(await forest.timeline({ subject: "heron4end" })).toEqual([]);
+    });
+
+    it("trusts no time of a page that changed in the last two seconds", async () => {
+      vi.setSystemTime(statSync(file("03-mtm/page-0.md")).ctimeMs + 500);
+      await found("heron0end");
+      read();
+      await found("heron0end");
+      expect(read()).toContain("03-mtm/page-0.md");
+    });
+
+    it("does not follow a link that has taken the place of a page or a folder", async () => {
+      await found("heron");
+      const outside = join(dir, "outside");
+      mkdirSync(outside);
+      for (const name of ["page-5.md", "secret.md"]) writeFileSync(join(outside, name), "# Secret\n\nheron5end\n");
+      rmSync(file("03-mtm/page-5.md"));
+      symlinkSync(join(outside, "page-5.md"), file("03-mtm/page-5.md"));
+      expect(await found("heron5end")).toEqual([]);
+      rmSync(file("03-mtm"), { recursive: true });
+      symlinkSync(outside, file("03-mtm"));
+      expect(await found("heron5end")).toEqual([]);
+    });
+
+    it("keeps the pages of one memory apart from those of another, and forgets them when nobody searches", async () => {
+      const other = new MemoryForestAdapter(join(dir, "other"));
+      await other.init();
+      writeFileSync(join(dir, "other/03-mtm/page-1.md"), "# Other\n\nstork1end\n");
+      expect(await found("heron1end")).toEqual(["03-mtm/page-1.md"]);
+      expect((await other.search("stork1end")).map(({ title }) => title)).toEqual(["Other"]);
+      expect(await other.search("heron1end")).toEqual([]);
+      expect(await found("stork1end")).toEqual([]);
+
+      const { kept } = forest as unknown as { kept: Map<string, unknown> };
+      expect(kept.size).toBe(42);
+      const { revisionId } = await forest.proposeWrite({ path: "04-stm/note.md", layer: "stm", content: "crane", provenance: "user_direct", seen: "missing", baseRevision: "", authorModel: "me", evidenceRefs: [] });
+      later(60_000);
+      expect(await found("crane")).toEqual(["04-stm/note.md"]);
+      expect(kept.has("04-stm/note.md")).toBe(true);
+      // Taking the page back takes its text out of here at once.
+      await forest.rollback(revisionId!, "me", "user_direct");
+      expect(kept.has("04-stm/note.md")).toBe(false);
+      later(31 * 60_000);
+      expect(kept.size).toBe(0);
+      expect(await found("heron1end")).toEqual(["03-mtm/page-1.md"]);
+    });
+  });
+
+  it("keeps its pages in reach when its own list was damaged, and keeps the damaged file", async () => {
+    const state = file(".solum-meta/state.json");
+    writeFileSync(file("04-stm/kim.md"), "# Kim\n\nkimchi\n");
+    // Empty, cut off, and something else.
+    for (const [index, damaged] of ["", readFileSync(state, "utf8").slice(0, 20), "null", "[]"].entries()) {
+      await propose(forest, "02-ltm/rules.md", "ltm", "- waits\n");
+      const { currentRevision } = await forest.status();
+      writeFileSync(state, damaged);
+      await expect(forest.status()).rejects.toThrow();
+      const next = new MemoryForestAdapter(root);
+      await next.init();
+      expect(await next.status()).toMatchObject({ fileCount: 3, pendingProposals: 0 });
+      // What an agent knows from before must not fit by chance.
+      expect((await next.status()).currentRevision).not.toBe(currentRevision);
+      expect((await next.search("kimchi")).map(({ path }) => path)).toEqual(["04-stm/kim.md"]);
+      const kept = await next.damagedStates();
+      expect(kept).toHaveLength(index + 1);
+      expect(kept.map(({ file }) => readFileSync(file, "utf8"))).toContain(damaged);
+      expect(kept.every(({ at }) => Math.abs(Date.now() - Date.parse(at)) < 60_000)).toBe(true);
+      await new Promise((resolve) => setTimeout(resolve, 2));
+    }
+    // One that is fine stays, and so does what waits in it.
+    await propose(forest, "02-ltm/rules.md", "ltm", "- waits\n");
+    await new MemoryForestAdapter(root).init();
+    expect((await forest.status()).pendingProposals).toBe(1);
+    expect(await forest.damagedStates()).toHaveLength(4);
+  });
+
+  it("searches and shows the timeline when what a page was before is damaged", async () => {
+    const { revisionId } = await propose(forest, "04-stm/kim.md", "stm", "# Kim\n\n2026-12-20 kimchi\n", { mode: "replace" });
+    for (const damaged of ["", '{"path":"04-stm/ki']) {
+      writeFileSync(file(`.solum-meta/revisions/${revisionId}.json`), damaged);
+      expect(await forest.search("kimchi")).toMatchObject([{ path: "04-stm/kim.md", authors: [""] }]);
+      expect(await forest.timeline({ since: "2026-12-20", until: "2026-12-20" })).toMatchObject([{ path: "04-stm/kim.md" }]);
+      await expect(forest.rollback(revisionId!, "user", "user_direct")).rejects.toThrow("Unknown revision");
+    }
   });
 
   it("requires initialization", async () => {
@@ -130,6 +319,9 @@ describe("MemoryForestAdapter", () => {
     expect((await forest.timeline({ since: "2001-02-01", until })).map(entry => entry.date))
       .toEqual(["2001-02-03", "2001-03-09"]);
     expect((await forest.timeline({ subject: "KICKOFF" })).map(entry => entry.date)).toEqual(["2001-02-03"]);
+    writeFileSync(file("04-stm/kiln.md"), "# 가마\n\n- 2001-04-01 유약\n".normalize("NFD"));
+    expect((await forest.timeline({ subject: "가마" })).map(entry => entry.date)).toEqual(["2001-04-01"]);
+    rmSync(file("04-stm/kiln.md"));
     expect(await forest.timeline({ until, limit: 1 })).toEqual([all[0]]);
     expect(await forest.timeline({ until, limit: 2, newest: true })).toEqual([all[2], all[1]]);
   });
@@ -202,6 +394,37 @@ describe("MemoryForestAdapter", () => {
     await expect(forest.commitWrite(id, "owner", "user_direct")).rejects.toThrow("No pending proposal");
   });
 
+  it("never writes over a page that is not UTF-8 text", async () => {
+    // "회의" and "김치" as an old Korean Windows writes them, UTF-16, and UTF-8 that ends in the middle of a character.
+    const pages = {
+      "old.md": Buffer.concat([Buffer.from("# "), Buffer.from([0xc8, 0xb8, 0xc0, 0xc7]), Buffer.from("\n\n"), Buffer.from([0xb1, 0xe8, 0xc4, 0xa1, 0x0a])]),
+      "utf16.md": Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from("# 회의\n", "utf16le")]),
+      "cut.md": Buffer.from("# 회의\n").subarray(0, 4),
+    };
+    for (const [name, bytes] of Object.entries(pages)) {
+      writeFileSync(file("04-stm/" + name), bytes);
+      for (const mode of ["append", "replace"] as const) {
+        await expect(propose(forest, "04-stm/" + name, "stm", "- added\n", { mode })).rejects.toThrow(`not saved as UTF-8 text`);
+      }
+      expect(readFileSync(file("04-stm/" + name)).equals(bytes)).toBe(true);
+    }
+    // What was asked for before this check was there.
+    const { id } = await propose(forest, "02-ltm/rules.md", "ltm", "- added\n");
+    writeFileSync(file("02-ltm/rules.md"), pages["old.md"]);
+    const state = JSON.parse(readFileSync(file(".solum-meta/state.json"), "utf8"));
+    state.baseHashes[id] = pageHash(pages["old.md"].toString("utf8"));
+    writeFileSync(file(".solum-meta/state.json"), JSON.stringify(state));
+    await expect(forest.commitWrite(id, "user", "user_direct")).rejects.toThrow("not saved as UTF-8 text");
+    expect(readFileSync(file("02-ltm/rules.md")).equals(pages["old.md"])).toBe(true);
+    expect((await forest.status()).pendingProposals).toBe(1);
+  });
+
+  it("changes a page of Windows Notepad, which marks UTF-8 at its beginning", async () => {
+    writeFileSync(file("04-stm/bom.md"), "\ufeff# 회의\r\n");
+    await propose(forest, "04-stm/bom.md", "stm", "김치\n");
+    expect(readFileSync(file("04-stm/bom.md"), "utf8")).toBe("\ufeff# 회의\r\n김치\n");
+  });
+
   it("rolls back replaced and newly created pages", async () => {
     const path = "04-stm/note.md";
     const created = await propose(forest, path, "stm", "original");
@@ -270,6 +493,14 @@ describe("LlmWikiAdapter", () => {
     await wiki.rollback(revisionId, "owner", "user_direct");
     expect(text("index.md")).not.toContain(link);
     expect(text("log.md")).toContain("Restored " + path);
+  });
+
+  it("leaves an index that is not UTF-8 text as it is, and the page with it", async () => {
+    const index = Buffer.from([0x23, 0x20, 0xc8, 0xb8, 0xc0, 0xc7, 0x0a]);
+    writeFileSync(join(root, "index.md"), index);
+    await expect(propose(wiki, "topics/04-stm/new.md", "stm", "# New\n")).rejects.toThrow("index.md");
+    expect(readFileSync(join(root, "index.md")).equals(index)).toBe(true);
+    expect(existsSync(join(root, "topics/04-stm/new.md"))).toBe(false);
   });
 
   it("finds wiki pages by body text", async () => {

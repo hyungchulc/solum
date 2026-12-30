@@ -94,3 +94,30 @@ it('is opened from Settings, where the words are not kept unless the user says s
   fireEvent.click(keep); await waitFor(() => expect(patch).toHaveBeenCalledWith({ privacy: { keepSentText: true } }))
   fireEvent.click(screen.getByRole('button', { name: 'Open the list' })); expect(openSent).toHaveBeenCalled()
 })
+
+it('says what private mode has taken out of a request, by kind and number', async () => {
+  vi.mocked(api.sent).mockResolvedValue(page([entry('4', { parts: [{ kind: 'message' }, { kind: 'hidden', count: 3, kinds: { email: 1, person: 2 } }] }), entry('3', { parts: [{ kind: 'message' }, { kind: 'hidden', count: 0, kinds: {} }] })]))
+  view(); await waitFor(() => expect(items()).toHaveLength(2)); expect(items()[0]!.textContent).toContain('Taken out by private mode (3): names 2 · email addresses 1')
+})
+
+it('shows a sent annotation crop by its numbers only, where it went and what it was for', async () => {
+  vi.mocked(api.sent).mockResolvedValue(page([entry('8', { usedFor: 'annotation', name: 'claude-sonnet-4.5', place: { at: 'provider', name: 'Anthropic' }, parts: [{ kind: 'crop', includesImage: true, regionAreaRatio: 0.0156, destination: 'cloud' }], tokens: undefined, reason: undefined })]))
+  view(); await waitFor(() => expect(items()).toHaveLength(1))
+  const [crop] = items().map(({ textContent }) => textContent)
+  for (const text of ['Capture of the screen', 'claude-sonnet-4.5', 'Left this computer: to Anthropic and its provider', '1,234 characters', 'Answered']) expect(crop).toContain(text)
+  expect(crop).not.toContain('Capture of the screen (1)')
+})
+
+it('shows in the settings what private mode would send, without switching anything on', async () => {
+  const settings = structuredClone(DEFAULT_SOLUM_SETTINGS), patch = vi.spyOn(api, 'updateSettings').mockImplementation(async change => ({ settings: { ...settings, privacy: { ...settings.privacy, ...change.privacy } } }))
+  const tried = vi.spyOn(api, 'tryPrivateMode').mockResolvedValue({ text: 'Ask [PERSON_1]', counts: { person: 1 } })
+  render(<SettingsModal data={{ settings, models, memoryStatuses: [], jobs: [] } as unknown as Bootstrap} initialTab="privacy" close={vi.fn()} onSettings={vi.fn()}/>)
+  expect(screen.getByRole('switch', { name: 'Private mode' }).getAttribute('aria-checked')).toBe('false'); screen.getByText(/It does not recognize street addresses, health or money matters, or names that are not in the list\./)
+  const box = screen.getByRole('textbox', { name: 'A text to try' }), show = screen.getByRole<HTMLButtonElement>('button', { name: 'Show what would be sent' }); expect(show.disabled).toBe(true)
+  fireEvent.change(box, { target: { value: 'Ask Kim' } }); fireEvent.click(show); await screen.findByText('Ask [PERSON_1]'); expect(tried).toHaveBeenCalledExactlyOnceWith('Ask Kim'); expect(document.body.textContent).toContain('Taken out: names 1'); expect(patch).not.toHaveBeenCalled()
+  // What is shown is always about the text above it.
+  fireEvent.change(box, { target: { value: 'Ask' } }); expect(screen.queryByText('Ask [PERSON_1]')).toBeNull()
+  tried.mockResolvedValueOnce({ text: 'Ask', counts: {} }); fireEvent.click(show); await screen.findByText(/Nothing in it was recognized/)
+  fireEvent.change(screen.getByRole('textbox', { name: 'Names and words to take out: New entry' }), { target: { value: 'Kim' } }); fireEvent.keyDown(screen.getByRole('textbox', { name: 'Names and words to take out: New entry' }), { key: 'Enter' })
+  await waitFor(() => expect(patch).toHaveBeenCalledWith({ privacy: { privateNames: ['Kim'] } })); fireEvent.click(screen.getByRole('switch', { name: 'Private mode' })); await waitFor(() => expect(patch).toHaveBeenLastCalledWith({ privacy: { privateMode: true } }))
+})

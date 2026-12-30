@@ -48,3 +48,26 @@ it('takes the file as it was downloaded, and asks again when something has chang
   // Another look, and nothing is left of this one.
   fireEvent.click(button('Cancel')); expect(screen.queryByRole('region', { name: 'What would happen' })).toBeNull()
 })
+
+
+it('keeps legacy archive search, rename, pin and explicit deletion guarded (component only, not mounted in Home)',async()=>{
+  const a={id:'a',title:'Archive A',pinned:false,onDevice:false,createdAt:'2026-01-05',updatedAt:'2026-01-05'} as Conversation
+  const b={...a,id:'b',title:'Archive B',pinned:true}
+  const list=vi.mocked(api.conversations).mockResolvedValue({conversations:[a,b]})
+  const change=vi.spyOn(api,'updateConversation').mockImplementation(async(id,patch)=>({conversation:{...(id==='a'?a:b),...patch}}))
+  const remove=vi.spyOn(api,'deleteConversation').mockResolvedValue({deleted:true})
+  const opened=vi.fn(),changed=vi.fn()
+  render(<ConversationList workspace="/w" forest={false} disabled={false} open={opened} changed={changed} close={vi.fn()}/>)
+  fireEvent.click(await screen.findByRole('button',{name:/^Archive A/}));expect(opened).toHaveBeenCalledWith('a')
+  await act(async()=>fireEvent.click(button('Pin Archive A')));expect(change).toHaveBeenLastCalledWith('a',{pinned:true})
+  await act(async()=>fireEvent.click(await screen.findByRole('button',{name:'Unpin Archive B'})));expect(change).toHaveBeenLastCalledWith('b',{pinned:false})
+  fireEvent.click(await screen.findByRole('button',{name:'Rename Archive A'}))
+  fireEvent.change(screen.getByRole('textbox',{name:'Name of the chat'}),{target:{value:' New name '}});await act(async()=>fireEvent.click(button('Save')))
+  expect(change).toHaveBeenLastCalledWith('a',{title:'New name'});expect(changed).toHaveBeenCalledWith('a',expect.objectContaining({title:'New name'}))
+  fireEvent.change(screen.getByRole('searchbox',{name:'Search chats'}),{target:{value:'hel'}});await waitFor(()=>expect(list).toHaveBeenLastCalledWith('hel',expect.any(AbortSignal)))
+  fireEvent.click(await screen.findByRole('button',{name:'Delete Archive A'}));expect(remove).not.toHaveBeenCalled()
+  fireEvent.click(button('Cancel'));expect(remove).not.toHaveBeenCalled()
+  fireEvent.click(button('Delete Archive B'));await act(async()=>fireEvent.click(button('Delete')));expect(remove).toHaveBeenLastCalledWith('b')
+  fireEvent.click(await screen.findByRole('button',{name:'Delete Archive A'}));await act(async()=>fireEvent.click(button('Delete')))
+  expect(remove.mock.calls).toEqual([['b'],['a']])
+})

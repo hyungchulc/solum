@@ -40,7 +40,7 @@ export function RecordHistory({recordId,busy,revert}:{recordId:string;busy:boole
     {history.changes.map(change=>{
       const before=Object.entries(change.before) as [RecordField,unknown][]
       return <li key={change.id} className="card !p-3 space-y-1">
-        <p>{t(actions[change.action])} <span className="muted">· {change.actor==='desktop_ui'?t('You'):change.actor} · {stamp(change.at,locale)}</span></p>
+        <p>{t(actions[change.action])} <span className="muted">· {change.actor==='desktop_ui'?t('You'):change.actor==='sync'?t('Another device'):change.actor} · {stamp(change.at,locale)}</span></p>
         {!!before.length&&<>
           <dl className="muted break-words whitespace-pre-wrap">{before.map(([field,value])=><div key={field}><dt className="inline font-medium">{t('{field} before',{field:t(fields[field])})}: </dt><dd className="inline">{shown(field,value)}</dd></div>)}</dl>
           <button type="button" className="btn" disabled={busy} onClick={()=>revert(change)}>{t('Go back to before this')}</button>

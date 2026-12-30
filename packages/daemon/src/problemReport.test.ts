@@ -88,12 +88,18 @@ const ALLOWED = [
 describe("the report about a problem", () => {
   it("holds nothing that the user typed, named or stored, and nothing that a program said", async () => {
     const id = await fill();
-    const text = await report();
-    expect(text.toLowerCase()).not.toContain(MARK);
-    for (const secret of [root, os.homedir(), os.hostname(), os.userInfo().username, id, workspaceKey(ctx.db), ctx.workspaceKey, "987654321", "4242", "31337", "31_337", "Chatham", "F19", "@", "/Users", "/Volumes"]) {
-      expect(text, secret).not.toContain(secret);
-    }
-    expect(text.trimEnd().split("\n").filter((line) => !ALLOWED.some((form) => form.test(line)))).toEqual([]);
+    // A generic CI username such as "agent" can occur in legitimate fixed report
+    // text. Use a distinctive synthetic identity and retain the exact line allowlist.
+    const user = os.userInfo();
+    const identity = vi.spyOn(os, "userInfo").mockReturnValue({...user, username: MARK+"-username"});
+    try {
+      const text = await report();
+      expect(text.toLowerCase()).not.toContain(MARK);
+      for (const secret of [root, os.homedir(), os.hostname(), os.userInfo().username, id, workspaceKey(ctx.db), ctx.workspaceKey, "987654321", "4242", "31337", "31_337", "Chatham", "F19", "@", "/Users", "/Volumes"]) {
+        expect(text, secret).not.toContain(secret);
+      }
+      expect(text.trimEnd().split("\n").filter((line) => !ALLOWED.some((form) => form.test(line)))).toEqual([]);
+    } finally { identity.mockRestore(); }
   });
 
   it("says what helps: versions, setup, counts, choices and kinds of failed jobs", async () => {
@@ -101,7 +107,7 @@ describe("the report about a problem", () => {
     const lines = (await report()).split("\n");
     expect(lines).toEqual(expect.arrayContaining([
       "Solum: 0.1.0", `Node.js: ${process.versions.node}`, "Records in the trash: 1", "Chats: 1", "Messages in chats: 1", "MCP servers: 1", "Connected messengers: 1", "Attached files: 1", "Saved versions of rules: 1",
-      "general.language: ko", "general.showTips: true", "general.quickCaptureShortcut: (changed)", "general.globalShortcut: (default)", "models.routingMode: manual",
+      "general.language: ko", "general.quickCaptureShortcut: (changed)", "general.globalShortcut: (default)", "models.routingMode: manual",
       "models.defaultProvider: (changed)", "models.tokenLimits: (changed)", "memory.activeSystem: (changed)", "scheduler.timeZone: (changed)", "advanced.dataRetentionDays: (default)", "appearance.captionSpoken: (not set)",
       "backup: 1 of the last 2 runs failed, and the last one worked", "custom: 1 of the last 1 runs failed, and the last one failed too",
       "FAIL memory.plugin.1: Registered plugin folder, manifest or entry file is unavailable or invalid. Check it in Memory settings.",

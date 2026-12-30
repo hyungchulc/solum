@@ -157,3 +157,25 @@ it("finds, pages, exports and forgets them", () => {
   db.sqlite.exec("UPDATE sent_requests SET name = '=1+1'"); expect(at.export("csv")).toContain(",'=1+1,");
   expect([at.clear(), at.list().entries, at.clear()]).toEqual([4, [], 0]);
 });
+
+it("keeps a summary-only entry with the characters it was given and no exact text at all", () => {
+  updateSettings(db, { privacy: { keepSentText: true } });
+  const only = new SentLog(db, () => new Date(Date.UTC(2026, 11, 30, 5, 0, 0)));
+  const id = only.begin({
+    usedFor: "annotation", name: "claude", place: { at: "here" }, parts: [{ kind: "crop", includesImage: true, regionAreaRatio: 0.125, destination: "local" }],
+    characters: 4321,
+  });
+  only.end(id, "ok");
+  expect(only.list().entries).toEqual([expect.objectContaining({
+    id, at: "2026-12-30T05:00:00.000Z", usedFor: "annotation", name: "claude", place: { at: "here" }, characters: 4321, web: false, status: "ok", hasText: false,
+    parts: [{ kind: "crop", includesImage: true, regionAreaRatio: 0.125, destination: "local" }],
+  })]);
+  expect(only.text(id)).toBeNull();
+  expect(db.sqlite.prepare("SELECT text FROM sent_requests WHERE id = ?").get(id)).toEqual({ text: null });
+  expect(() => only.begin({ usedFor: "annotation", name: "claude", place: { at: "here" }, parts: [], characters: -1 })).toThrow(TypeError);
+  expect(() => only.begin({ usedFor: "annotation", name: "claude", place: { at: "here" }, parts: [], characters: 1.5 })).toThrow(/non-negative whole number/);
+  // Without the explicit count, the length of what is sent is still the count.
+  const counted = only.begin({ usedFor: "tool", name: "Mail: find", place: { at: "program", name: "npx" }, parts: [{ kind: "input" }], text: { input: "abcd" } });
+  expect(only.list().entries[0]).toMatchObject({ id: counted, characters: 4, hasText: true });
+  expect(only.list().entries).toHaveLength(2);
+});

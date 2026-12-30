@@ -18,6 +18,7 @@ import { budgetStatus } from "../models/usage.js";
 import { getSettings, isChoosing } from "../settings/settings.js";
 import { told, type RUN_TEXTS, type SolumText, type STEP_TEXTS } from "../texts.js";
 import type { MemoryExportEntry, ProvenanceTag, SchedulerJob, SchedulerRunRecord } from "../types.js";
+import { dayIn } from "./cron.js";
 
 export type StepText = typeof STEP_TEXTS[number];
 export type StepKind = "old_captures" | "old_pictures" | "old_sound" | "old_trash" | "collect_notes" | "leave_out_repeats" | "propose_highlights"
@@ -67,6 +68,8 @@ export interface StepCall {
   pass?: PassSettings;
   work: StepWork;
   signal?: AbortSignal;
+  /** Whether the job, or the step of a job, is still switched on. For work that is thrown away when it is not. */
+  isOn(): boolean;
   /** The step in its run, and what writes its end down before `run` returns. */
   run?: { runId: string; position: number };
   done?: (result: StepResult) => void;
@@ -174,7 +177,7 @@ export const STEPS: Record<StepKind, StepDefinition> = {
     ...plain, kind: "backup", title: "Workspace Backup",
     does: "Copies the workspace to the folder that you chose for backups, and removes the oldest scheduled ones beyond the number that you keep.",
     reads: ["The whole workspace"], writes: ["A backup in the folder that you chose"], job: "backup",
-    counts: { bytes: "Size of the backup", records: "Records", memoryFiles: "Files of memory", removed: "Older backups removed", damaged: "Damaged backups" }, run: ({ db }) => backup(db),
+    counts: { bytes: "Size of the backup", records: "Records", memoryFiles: "Files of memory", removed: "Older backups removed", damaged: "Damaged backups" }, run: backup,
   },
   forest_check: {
     ...plain, kind: "forest_check", title: "Check the Memory Forest",
@@ -336,12 +339,12 @@ function oldTrash(db: OneDb): StepResult | null {
   return { summary: `Removed ${removed} records from the trash.`, metrics: { trashRemoved: removed } };
 }
 
-async function backup(db: OneDb): Promise<StepResult> {
+async function backup({ db, isOn, signal }: StepCall): Promise<StepResult> {
   const { backupDir, backupsKept } = getSettings(db).advanced;
   // Switched off while it runs (take back of the permission), the backup is thrown away.
-  const wanted = () => Boolean((db.sqlite.prepare("SELECT enabled FROM scheduler_jobs WHERE id = 'backup'").get() as { enabled?: number } | undefined)?.enabled);
-  const { name, bytes, counts } = await createBackup(db, backupDir, { scheduled: true, wanted });
-  const { removed, damaged } = await removeOldBackups(db, backupDir, backupsKept);
+  const { name, bytes, counts } = await createBackup(db, backupDir, { scheduled: true, wanted: isOn, signal });
+  // It is made. Checking the older ones takes long, and the next one makes room for both.
+  const { removed, damaged } = signal?.aborted ? { removed: 0, damaged: 0 } : await removeOldBackups(db, backupDir, backupsKept);
   return {
     summary: lines(`Saved ${name} with ${counts.records} records and ${counts.memoryFiles} memory files.`, removed && `Removed ${removed} older backups.`,
       damaged && `Damaged and kept: ${damaged} older backups. Check them in Settings.`),
@@ -381,7 +384,7 @@ function leaveOutRepeats(notes: CollectedNotes): StepResult {
   return { summary: `Left out ${repeated} repeated lines.`, metrics: { duplicatesRemoved: repeated } };
 }
 
-async function proposeHighlights({ hub, work }: StepCall): Promise<StepResult> {
+async function proposeHighlights({ db, hub, work }: StepCall): Promise<StepResult> {
   const { instance, paths, lines: found } = work.collect_notes!;
   const same = () => {
     if (hub.instance() !== instance) throw told(Error, "The memory was switched or connected again during this run, so nothing was proposed there from the notes of the other one.");
@@ -390,7 +393,8 @@ async function proposeHighlights({ hub, work }: StepCall): Promise<StepResult> {
   const facts = found.slice(0, 30);
   if (!facts.length) return { summary: NO_NOTES, metrics: { facts: 0, proposalsCreated: 0 } };
   const { currentRevision, kind } = await hub.status();
-  const date = new Date().toISOString().slice(0, 10);
+  // In the zone of the schedule. At two at night in Seoul, it is still yesterday in UTC.
+  const date = dayIn(getSettings(db).scheduler.timeZone, new Date());
   const path = (kind === "llm-wiki" ? "topics/" : "") + "03-mtm/nightly/" + date + ".md";
   const content = ["# Daily highlights " + date, "", ...facts.map((line) => "- " + line.slice(0, 500))].join("\n");
   const pages = await hub.exportEntries();
@@ -415,7 +419,7 @@ function noteDate(note: MemoryExportEntry) {
   return note.path.match(/\d{4}-\d{2}-\d{2}/)?.[0] ?? note.updatedAt;
 }
 
-const untrusted: ProvenanceTag[] = ["web", "mail", "message", "notification", "ocr", "file", "tool_output", "agent_service"];
+const untrusted: ProvenanceTag[] = ["web", "mail", "contacts", "calendar", "drive", "docs", "sheets", "slides", "forms", "meet", "tasks", "message", "notification", "ocr", "file", "tool_output", "agent_service"];
 
 async function evaluate(hub: MemoryHub, answers: boolean): Promise<StepResult> {
   const entries = await hub.exportEntries();

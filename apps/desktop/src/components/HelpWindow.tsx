@@ -1,5 +1,5 @@
 import { useEffect, useRef, type ReactNode } from 'react'
-import { Bug, CircleHelp, Keyboard, Lightbulb, X } from 'lucide-react'
+import { Bug, CircleHelp, Keyboard, X } from 'lucide-react'
 import type { SolumSettings } from '../api'
 import { isImeEvent } from '../commandPalette'
 import { helpTopics, type HelpPlace } from '../help'
@@ -25,13 +25,11 @@ function ShortcutList({ general }: { general: SolumSettings['general'] }) {
 }
 
 /** Help in one window: the topics, the shortcuts and the report. It can be opened over another dialog, and takes nothing away there. */
-export function HelpWindow({ general, workspace, place, go, close, showTips }: {
+export function HelpWindow({ general, workspace, place, go, close }: {
   general: SolumSettings['general']
   /** Its key. A report of one workspace is not shown for another. */
   workspace: string
   place: HelpPlace; go: (place: HelpPlace) => void; close: () => void
-  /** Not there while the tips are shown already. */
-  showTips?: () => void
 }) {
   const { t } = useI18n()
   const dialog = useRef<HTMLDialogElement>(null), pane = useRef<HTMLDivElement>(null)
@@ -53,7 +51,6 @@ export function HelpWindow({ general, workspace, place, go, close, showTips }: {
     }}>
     <aside className="settings-sidebar"><h2>{t('Solum Help')}</h2><nav className="help-nav" aria-label={t('Help topics')}>
       {link('shortcuts', t('Keyboard shortcuts'), <Keyboard/>)}{link('report', t('Report a problem'), <Bug/>)}
-      {showTips && <button type="button" onClick={() => { showTips(); pane.current?.focus() }}><Lightbulb/><span>{t('Show the tips on Home again')}</span></button>}
       {groups.map(group => <div key={group} role="group" aria-label={t(group)}><h3>{t(group)}</h3>
         {helpTopics.filter(item => item.group === group).map(({ id, title }) => link(id, t(title), <CircleHelp/>))}</div>)}
     </nav></aside>

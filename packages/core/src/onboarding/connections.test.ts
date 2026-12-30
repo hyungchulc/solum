@@ -49,22 +49,31 @@ describe("detectOnboardingConnections", () => {
       note: 'Codex is not signed in. Run "codex" in a terminal and sign in there.',
     });
     expect(found.clis.find((cli) => cli.id === "grok")).toMatchObject({
-      installed: true, runnable: true, signedIn: true, note: "Grok is signed in.",
+      installed: true, runnable: false, signedIn: true, note: "Grok is signed in.",compatibility:"incompatible",
     });
     expect(found.clis.find((cli) => cli.id === "agy")).toMatchObject({
       installed: true, runnable: true, signedIn: true, note: "Gemini is signed in.",
     });
-    expect(found.clis.find((cli) => cli.id === "opencode")).toMatchObject({
-      installed: true, runnable: false, signedIn: null, note: "Installed, but Solum cannot use it yet.",
-    });
+    const opencode = found.clis.filter((cli) => cli.id.startsWith("opencode/"));
+    expect(opencode).toHaveLength(8);
+    expect(opencode.every((cli) => cli.installed && cli.runnable && cli.signedIn === null && cli.name.endsWith("(OpenCode)") && cli.note.startsWith("Free through OpenCode 2"))).toBe(true);
+    expect(opencode.filter((cli) => cli.note.includes("may be used to improve")).map((cli) => cli.id)).toEqual(["opencode/big-pickle", "opencode/tidepool-alpha-free", "opencode/iceman-free", "opencode/flint-v1.1-free"]);
     expect(JSON.stringify(found)).not.toMatch(/owner@example.com|token|password/i);
     expect(found.ollama).toMatchObject({ installed: false, running: false });
-    expect(found.agents.map((agent) => agent.id)).toEqual(["grok-bot", "pickle", "muse", "dots"]);
+    expect(found.agents.map((agent) => agent.id)).toEqual(["grok-bot", "pickle", "muse", "dots", "other"]);
     expect(found.agents.find((agent) => agent.id === "dots")).toMatchObject({ available: false, connected: false });
     expect(found.agents.find((agent) => agent.id === "grok-bot")).toMatchObject({ connected: false });
     expect(found).not.toHaveProperty("mcpUrl");
   });
 
+  it("can explicitly verify installed but unchecked Grok without assuming signed-in status",async()=>{
+    const help=["Options:",...["--no-auto-update","--no-memory","--prompt-file","--output-format","--verbatim","--tools","--disallowed-tools","--no-subagents","--no-plan","--disable-web-search","--max-turns","--sandbox","--permission-mode"].map(flag=>"  "+flag),"Commands:","  login  No status"].join("\n");
+    install("grok",`if(process.argv[2]==="--help")console.log(${JSON.stringify(help)});else throw Error("no login or prompt");`);
+    const passive=await detectOnboardingConnections({inboxOpen:false});
+    expect(passive.clis.find(cli=>cli.id==="grok")).toMatchObject({installed:true,runnable:false,compatibility:"unchecked",signedIn:null});
+    const checked=await detectOnboardingConnections({inboxOpen:false,checkSignIn:true});
+    expect(checked.clis.find(cli=>cli.id==="grok")).toMatchObject({installed:true,runnable:false,compatibility:"compatible",signedIn:null});
+  });
   it("treats an inbox place as configured until the agent has an active token and has been seen", async () => {
     const found = await detectOnboardingConnections({
       inboxOpen: true,
@@ -79,7 +88,7 @@ describe("detectOnboardingConnections", () => {
     expect(found.agents.find((agent) => agent.id === "muse")).toMatchObject({ configured: true, connected: false });
     const seen = await detectOnboardingConnections({
       inboxOpen: true,
-      inboxAgents: [{ kind: "pickle", token: "active", lastSeenAt: "2026-12-29T00:00:00.000Z" }],
+      inboxAgents: [{ kind: "pickle", token: "active", lastSeenAt: new Date().toISOString() }],
     });
     expect(seen.agents.find((agent) => agent.id === "pickle")).toMatchObject({ configured: true, connected: true });
     const closed = await detectOnboardingConnections({ inboxOpen: false, inboxAgents: [{ kind: "pickle", token: "active", lastSeenAt: "2026-12-29T00:00:00.000Z" }] });
