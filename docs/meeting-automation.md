@@ -12,7 +12,32 @@ There is no new UI setting or OS permission request in this slice.
 | Start/end | #125 manual start/pause/end from Home/Meetings and the in-app shortcut. WebView microphone + AudioWorklet, an owned recording lease and bounded PCM upload to One DB WAV. | Verified joined/end source, device-local opt-in, macOS microphone/system-audio acquisition/permission ownership, actual global notification and recording state. |
 | Transcript | #125 preserves manually supplied text, timestamps and speaker labels; #289 native Swift file speech foundation. #301 open one-shot explicit file process bridge. | Pass only the finalized owned audio file to the authorized on-device recognizer; write transcript to the same unchanged completed record; durable pending/failed state and retry/cancel. |
 | Summary | #126 manual review-and-save with existing structured decisions/todos/points; `summarizeMeeting` uses the chosen model or `pickedNotes` with no model. | Opt-in automatic local summary after a successful complete transcript; durable source-bound idempotent publication, notification after commit, explicit external-provider consent and a separately approved Memory Hub write/proposal. |
-| Mid-meeting assistance | #128/#129 in-app captions and latest-turn answer/auto-answer after silence with user-selected privacy/model and existing approval flow. Browser speech fails closed if local recognition cannot be proven. | Native local live recognizer and optional system audio, cross-app overlay/shortcut, exclusion/source checks immediately before acquisition and every provider dispatch. |
+| Mid-meeting assistance | #128/#129 in-app captions (in the Mac app not during a recording of Solum, see below) and latest-turn answer/auto-answer after silence with user-selected privacy/model and existing approval flow. Browser speech fails closed if local recognition cannot be proven. | Native local live recognizer and optional system audio, cross-app overlay/shortcut, exclusion/source checks immediately before acquisition and every provider dispatch. |
+
+## One microphone in the app (#492)
+
+`apps/desktop/src/microphone.ts` owns the microphone of a window. What uses it asks for a hold with its purpose (`recording`,
+`captions`) after a press of the user. The meeting assistant gets what the captions hear and opens nothing. Dictation and a voice
+mode do not exist yet; when they do, each is one more purpose there and not another `getUserMedia`.
+
+| What happens | Before | Now |
+|---|---|---|
+| A recording and the captions at once | Each opened a microphone of its own. | One stream for both, where the engine takes a track (Chromium from version 135). WebKit, and so the Mac app, has no way to give its speech recognition a stream: the second one is refused before anything is opened, and the text says who has the microphone. |
+| One of them stops | The other went on, with its own microphone. | The other goes on with the shared one. The last one to leave stops the tracks. A paused recording keeps it. |
+| The permission is taken away | A recording ended only if the track did, and said that the microphone was gone. | Where the engine reports it (`permissions`), everybody ends at once and says why. A return of the permission starts nothing. |
+| The device is gone (`ended`) | The recording ended and kept what it had. | The same, and the captions on the same stream end too. An engine with a microphone of its own reports `audio-capture`, or goes on with the default one of the system in its next round. |
+| The device is muted, or another one is plugged in (`mute`, `devicechange`) | "no sound" after ten seconds. The recording stays with the device that it began with. | Unchanged. |
+| The computer sleeps | A recording went on after it, and what came later moved up without a word. | It still goes on, because nobody ended it. How much is missing is said while it records and at the end. It is not cut into the sound, so the times of a transcript after it are that much too early. The captions go on after it with their next round. |
+| Another workspace | Both ended. | Unchanged. |
+| Incognito begins or ends | A recording ended, the captions listened on. A hidden window noticed only when it was shown again. | Both end, also in a hidden window that uses the microphone. The captions can be started again by hand in a session, because nothing of them is stored. |
+
+Nothing starts again by itself after any of these ends. The owner is one per window: another window of Solum has its own, and
+only the recording is held to one for all windows, by its lease in `solumd`. A window that only shows captions must not listen
+itself.
+
+What this does not do, and the native side has to: one capture for a recording and the on-device recognition on macOS, system
+audio, lock, sleep and route changes from the system itself, the gain that other programs see, and a check on a packaged Mac app that
+the indicator of the system goes off.
 
 Reprise's [MeetingDetector at ac7fc33](https://github.com/hyungchulc/reprise/blob/ac7fc332b4d579930fe757f8b393285ab9345fb6/Sources/Reprise/MeetingDetector.swift)
 uses exposed window/bundle/URL metadata, filters pre-join/lobby/idle titles, and
