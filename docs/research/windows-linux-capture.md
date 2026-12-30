@@ -264,7 +264,7 @@ Open questions: how good Windows reads Korean and Japanese, how good any free en
 
 ## Sources and their age
 
-Read on 2026-12-30. Where the reading was of a stored copy, its date is given. "Undated" means that the page shows none.
+Read on 2026-12-30. Where the reading was of a stored copy, its date is given. "Undated" means that the page shows none. The pages were read through a tool that answers questions about a page and quotes it, so check a quote at its page before you build on it.
 
 | Source | Date |
 | --- | --- |
