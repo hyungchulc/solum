@@ -15,7 +15,7 @@ import {
   applyRestore, assertNoExchange, cancelRestore, clearBackupLeftovers, CONNECTED_DIRS_KEY, createBackup, encryptBackups, encryptionId, listBackups, PLUGIN_DIRS_KEY, clearStaging, prepareRestore, restoreStatus, stopEncryptingBackups, verifyBackup, allowLearnOnce,
   FOREST_CHOICES, superseded, AgentInbox, InboxFunnel, checkTunnels, INBOX_KINDS, publicAddress, ForestAgent, ForestError, ForestPasses, McpError, McpServers, MCP_TOOL_MODES, ToolRun, type AssistantReply, type ToolStep, type ToolCall, answerChat, answerChatFromWeb, answerFromRecords, CAPTION_LIMITS, CONTEXT_LINES, assertExecutionAllowed, AUTO_MODEL, budgetStatus, defaultModelOf, EFFORTS, quotaOrder, type Effort, CaptureStorage, ChannelError, ChannelRuntime, checkMcpServer, deviceAddress, Devices, calendarHost, Calendars, endOpenAsks,
   ChatQueue, checkSignIn, refreshQuotaStatus, chosenNow, Conversations, detectOnboardingConnections, LiveBoard, homePolicy, requireHomePolicy, checkedChatMemoryContext, checkedChatRecordContext, prepareHomeContinuity, type ChatRecordContext, type ChatMemoryContext, type HomePolicy, told,
-  agentEndpoint, BRIDGE_PORT, bridgeCommand, canSearchWeb, cannotSearch, detectAvailableModels, namedModelRows, namedChoice, embedOnDevice, evaluateExecutionGate, generateGrokBotMcpConfig, getDefaultAgentServices,
+  agentEndpoint, BRIDGE_PORT, bridgeCommand, canSearchWeb, cannotSearch, detectAvailableModels, namedModelRows, namedChoice, hasLearnConsent, hasLearnOnce, embedOnDevice, evaluateExecutionGate, generateGrokBotMcpConfig, getDefaultAgentServices,
   getDefaultChannelAdapters, getSettings, GROK_COMPATIBILITY_NOTES,Harness, inEnglish, isChoosing, isDashboardRequest, AiInstaller, type Installer, type InstallTools, INSTALLERS, isInstallable, buildQuickCaptureRecord, NO_AI_TEXTS, LimitLog, isDay, isPluginKind, LANGUAGES, LOCAL_MODEL, mediaType, MemoryHub, migrateRepriseExport, MODEL_TASKS,
   ModelError, MeetingCompletion, REPORT_PARTS, moveOldSettings, findPlaces, planRemoval, thisComputer, Notices, OneDb, readManifest, reasonOf, Recordings, RecordSearch, RecordTrash, RepriseCaptureController, resetSettings,
   resolveModels, SavedViews,
@@ -372,7 +372,7 @@ export async function createSolumContext(
     const extensions = new Extensions(db, cliPlace, () => ctx.mcpServers);
     const skillSources = new SkillSources(cliPlace.home, { api: process.env.SOLUM_GITHUB_API || GITHUB.api, raw: process.env.SOLUM_GITHUB_RAW || GITHUB.raw });
     const inbox = new AgentInbox(db), skills = new Skills(db, cliPlace, skillSources, () => extensions.choices()), devices = new Devices(db);
-    // Nothing opens by itself: a start, a restore or a change waits for the user's press at the exact port and address shown. The yes is only in memory.
+    // It opens with the user's press at the exact port and address shown. A start opens only that again, and a restore or another workspace nothing.
     const inboxServer = new InboxServer(inbox, () => ctx.port, () => setupReady() && getSettings(db).connections.mcpServerEnabled, {
       leave: (port, isPublic) => ctx.funnel.leave(port, isPublic), workspace: () => workspaceKey(db), ready: setupReady,
       resting: () => isIncognito(db),
@@ -750,9 +750,11 @@ async function homeModelChoices(call:RouteCall){
   const observed=modelInventory.get(ctx),age=observed?performance.now()-observed.checkedAt:Infinity;
   const setup=getSettings(ctx.db).general.onboardingCompleted===true;
   const models=observed&&observed.setup===setup&&age>=0&&age<HOME_MODEL_CACHE_MS?observed.models:await observeModels(ctx);
-  // No paths, command, login/credential metadata, routing rules or account details.
-  return {workspaceKey:ctx.workspaceKey,defaultModel:defaultModelOf(getSettings(ctx.db).models),
-    models:modelChoices(ctx.db,models).map(({id,name,kind,available,efforts,provider,model,serviceTier})=>({id,name,kind,available,note:"",...(efforts&&{efforts}),...(provider&&{provider,model,serviceTier})}))};
+  const {models:settings}=getSettings(ctx.db);
+  // No paths, command, login/credential metadata, routing rules or account details. "learns" is there while a yes to that is missing,
+  // because this window has no way to give one.
+  return {workspaceKey:ctx.workspaceKey,defaultModel:defaultModelOf(settings),
+    models:modelChoices(ctx.db,models).map(({id,name,kind,available,efforts,provider,model,serviceTier,learns})=>({id,name,kind,available,note:"",...(efforts&&{efforts}),...(provider&&{provider,model,serviceTier}),...(learns&&!hasLearnConsent(settings.learnsConsent,id)&&!hasLearnOnce(ctx.db,id)&&{learns})}))};
 }
 
 /** Counts, switches and fixed sentences only, for the panel in the settings and the file that is made of it. */
@@ -2627,7 +2629,7 @@ async function changeInboxDoor(call: RouteCall) {
   const change = { ...(enabled !== undefined && { enabled }), ...(port !== undefined && { port }) };
   if (Object.keys(change).length) {
     await ctx.inboxServer.change({ ...change, ...(url !== undefined && { url }) });
-    // The user takes another way: the address that Solum opened is switched off. Nothing opens again by itself.
+    // The user takes another way: the address that Solum opened is switched off.
     if (url !== undefined && url !== ctx.inbox.door().funnel?.address) await ctx.funnel.close();
   } else if (url !== undefined) {
     await ctx.inboxServer.change({ url, port: door.port });
