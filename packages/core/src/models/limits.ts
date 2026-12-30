@@ -1,4 +1,5 @@
-import { addColumn, type OneDb } from "../db/oneDb.js";
+import { addColumn } from "../db/addColumn.js";
+import type { OneDb } from "../db/oneDb.js";
 import type { SolumText } from "../texts.js";
 import { accountChangedAt } from "./accountIds.js";
 

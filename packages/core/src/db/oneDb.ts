@@ -24,6 +24,8 @@ import { rememberBackupFolder } from "./backupFolderPointer.js";
 import { holds } from "./searchIndex.js";
 import { pinWorkspaceIdentity } from "./workspaceIdentity.js";
 import { isBusyError, scrubDatabase, scrubInThread, ScrubLater, type SCRUB_WAITS, type ScrubResult } from "./scrub.js";
+import { addColumn } from "./addColumn.js";
+export { addColumn };
 
 // One row, marked in the same transaction as a permanent delete. The generation grows with every mark and the row is
 // kept after a scrub with `pending = 0`, so a generation number is never reused: an older scrub that finishes late cannot
@@ -473,18 +475,6 @@ export function migrateLegacySettingsTable(sqlite: DatabaseSync): void {
   } catch (error) {
     try { sqlite.exec("ROLLBACK"); } catch { /* transaction may already have ended */ }
     throw error;
-  }
-}
-
-/** For a table that earlier versions of Solum made without it. */
-export function addColumn({ sqlite }: OneDb, table: string, column: string, type: string) {
-  const has = () => sqlite.prepare("SELECT 1 FROM pragma_table_info(?) WHERE name = ?").get(table, column);
-  if (has()) return;
-  try {
-    sqlite.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`);
-  } catch (error) {
-    // Another process on the workspace can have added it in between.
-    if (!has()) throw error;
   }
 }
 
