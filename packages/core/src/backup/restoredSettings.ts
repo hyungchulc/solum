@@ -81,7 +81,7 @@ export const RESTORED: {
       answerShortcut: "back", answerPauseMs: "back", language: "back", noticePopups: "back",
       // When Solum tells of a task or an event. It is a notice on this computer.
       dueReminders: "back", dueDayHour: "back", dueTaskLeadMin: "back", dueEventLeadMin: "back",
-      voiceLanguage: "back", voiceSendOnRelease: offWins, voiceElsewhere: offWins,
+      voiceLanguage: "back", voiceSendOnRelease: offWins, voiceElsewhere: offWins, voiceAnswers: offWins, voiceAnswerVoice: "back", voiceAnswerSpeed: "back",
       quickWrite: offAgain, quickWriteDictateShortcut: "back", quickWriteAskShortcut: "back", quickWriteTypeShortcut: "back", quickWriteCleanUp: offWins, quickWriteContext: offWins,
       quickWritePreview: { pick: (now, backup) => now === "always" ? now : backup, narrowest: "always" },
       // Nothing is added to the list while Quick write is off.
@@ -265,8 +265,6 @@ export const RESTORED: {
     due_told: "back", due_sources: "narrower",
     // A grant of a connector, an account of one, or the files that were picked for it are yeses of this device: none comes back.
     connection_grants: "narrower", connector_accounts: "narrower", connector_services: "narrower", drive_picked_files: "narrower",
-    // No connection is on again by itself, so none has stopped.
-    connection_outages: "narrower",
     // The Home thread comes back with what the user wrote, without the model of its draft and without the turn that was running.
     home_conversation: "narrower", home_conversation_summaries: "narrower",
     // The receipt of a note that was saved from a chat. It holds no text of its own.

@@ -1,4 +1,4 @@
-import { useEffect,useLayoutEffect,useRef,useState } from 'react'
+import { useEffect,useLayoutEffect,useRef,useState,useSyncExternalStore } from 'react'
 import { BarChart3, CalendarClock, CircleHelp, Cpu, Palette, Plug, ShieldCheck, SlidersHorizontal, Trees, Wrench, X } from 'lucide-react'
 import { currentDesktopWorkspace, type Bootstrap, type MemorySystemKind, type SettingsPatch, type SettingsSection, type SignInCheck, type SolumSettings } from '../api'
 import { useApi } from '../workspace'
@@ -26,7 +26,10 @@ import { OPENCODE_TERMS_VERSION } from '../../../../packages/core/src/models/ope
 import type { DeviceShortcut } from '../captionsOverlay'
 import { ShortcutRecorder } from './ShortcutRecorder'
 import { CAPTION_LANGUAGES } from '../../../../packages/core/src/captions/captions'
-import { spokenLanguage, WhereVoiceRuns } from './VoiceInput'
+import { WhereVoiceRuns } from './VoiceInput'
+import { spokenLanguage } from './voiceParts'
+import { MicrophoneTest, SpokenAnswerVoice } from './VoiceSettings'
+import { speaker } from '../speaker'
 import { QuickWriteSettings } from './QuickWriteSettings'
 import type { QuickWriteStatus } from '../nativeQuickWrite'
 import { SidebarPresetSettings } from './SidebarPresetSettings'
@@ -315,6 +318,13 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
     navigate(()=>{if (to === tab) find()?.focus();else { focusOn(find); setTab(to); setReset(undefined) }})
   }
   const languageNames = new Intl.DisplayNames([locale], { type: 'language' })
+  const { voices } = useSyncExternalStore(speaker.watch, speaker.get), voiceNow = settings.general.voiceAnswerVoice
+  // Only those that send no text away. One that was chosen on another computer stays chosen, and the language decides here.
+  const localVoices = voices.filter(voice => voice.localService === true)
+  /** An engine can call its languages what it likes. */
+  const nameOfLanguage = (tag: string) => { try { return languageNames.of(tag.replace('_', '-')) ?? tag } catch { return tag } }
+  const voiceOptions: Option[] = [{ value: '', label: t('By the language of the answer') }, ...localVoices.map(voice => ({ value: voice.voiceURI, label: `${voice.name} · ${nameOfLanguage(voice.lang)}` })).sort((a, b) => a.label.localeCompare(b.label, locale)),
+    ...(voiceNow && !localVoices.some(voice => voice.voiceURI === voiceNow) ? [{ value: voiceNow, label: t('A voice that is not on this computer') }] : [])]
   const options = (values: readonly [string, MessageKey][]): Option[] => values.map(([value, label]) => ({ value, label: t(label) }))
   function field<K extends SettingsSection, F extends keyof SolumSettings[K]>(section: K, key: F, label: MessageKey, choices?: Option[], hint?: MessageKey) {
     const value = settings[section][key], id = `settings-${section}-${String(key)}`
@@ -363,11 +373,16 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
             {field('general', 'dueEventLeadMin', 'Minutes before an event begins', undefined, '0 tells it at its time.')}
           </>}
         </Group>
-        <Group title={t('Voice input')} hint={hears ? t('This is for the microphone button below the message in Home. What you say becomes text there. Solum keeps no sound of it.') : undefined}>
+        <Group title={t('Voice input')} hint={hears ? t('This is for the microphone button and the voice conversation below the message in Home. What you say becomes text there. Solum keeps no sound of it.') : undefined}>
           {hears && field('general', 'voiceLanguage', 'Spoken language', [{ value: '', label: t('Same as the captions') }, ...CAPTION_LANGUAGES.map(code => ({ value: code, label: languageNames.of(code) ?? code }))])}
           {hears && field('general', 'voiceSendOnRelease', 'Send as soon as I let go', undefined, 'The whole message is sent, with what was written before. Off, it waits for you to read it.')}
           {hears && field('general', 'voiceElsewhere', 'Allow speech recognition that may send the sound away', undefined, 'Only used where the speech cannot be recognized on this computer, and never in private mode or for a chat that stays here.')}
           <div className="px-4 pb-3"><WhereVoiceRuns data={data} language={spokenLanguage(settings, locale)}/></div>
+          <MicrophoneTest/>
+          {field('general', 'voiceAnswers', 'Read answers to spoken messages aloud', undefined, 'In a voice conversation, and after a message that you spoke. Everybody near this computer can hear it.')}
+          {field('general', 'voiceAnswerVoice', 'Voice', voiceOptions, 'A voice only reads its own language. Answers in another one get a voice for that.')}
+          {field('general', 'voiceAnswerSpeed', 'Speed of the voice', options([['slow', 'Slow'], ['normal', 'Normal speed'], ['fast', 'A little faster'], ['faster', 'Much faster']]))}
+          <SpokenAnswerVoice language={spokenLanguage(settings, locale)} voice={settings.general.voiceAnswerVoice} speed={settings.general.voiceAnswerSpeed}/>
         </Group>
         <LoginItemSetting/>
         <Group title={t('Shortcuts')}>
