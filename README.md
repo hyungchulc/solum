@@ -184,7 +184,7 @@ The complete list is the pull request list on GitHub.
 
 Other open issues have a first slice on `main`:
 
-- Crash recovery ([#190](https://github.com/hyungchulc/solum/issues/190)): unsent chat drafts are kept for each workspace in the app window's local storage after the app closes.
+- Crash recovery ([#190](https://github.com/hyungchulc/solum/issues/190)): unsent chat drafts are kept for each workspace in the app window's local storage after the app closes. After a crash the app names what was cut off, and Settings has safe mode and the crash log ([#724](https://github.com/hyungchulc/solum/issues/724)).
 - Offline mode ([#191](https://github.com/hyungchulc/solum/issues/191)): a notice, shown when the browser reports offline, says what still works without a network connection and what needs one.
 - Sync between your own devices ([#189](https://github.com/hyungchulc/solum/issues/189)): encrypted folder prototype, currently disabled pending authorization, record-origin and canonical-conversation privacy work.
 - Accessibility pass ([#192](https://github.com/hyungchulc/solum/issues/192)): the usage charts open as a table.

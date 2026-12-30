@@ -185,7 +185,7 @@ describe('the report about a problem', () => {
     fireEvent.click(inHelp().getByRole('checkbox', { name: /^Setup health/ })); fireEvent.click(inHelp().getByRole('checkbox', { name: /^Settings/ }))
     expect(reports()).toEqual([])
     await show()
-    expect(reports()).toEqual([{ headers: { 'Content-Type': 'application/json', 'X-Solum-Workspace': 'key', 'X-Solum-Request': '1' }, description: 'It stopped.', parts: ['system', 'counts', 'jobs'] }])
+    expect(reports()).toEqual([{ headers: { 'Content-Type': 'application/json', 'X-Solum-Workspace': 'key', 'X-Solum-Request': '1' }, description: 'It stopped.', parts: ['system', 'counts', 'jobs', 'stops'] }])
     expect(document.activeElement).toBe(text())
     // To solumd and nowhere else, before and after it was shown.
     fireEvent.click(inHelp().getByRole('button', { name: 'Copy' }))

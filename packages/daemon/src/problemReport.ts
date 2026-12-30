@@ -1,6 +1,6 @@
 import os from "node:os";
 import {
-  DEFAULT_SOLUM_SETTINGS, getSettings, isChoice, LOCAL_MODEL, REPORT_PARTS, type OneDb, type ReportPart, type SchedulerJobType, type SolumSettings,
+  DEFAULT_SOLUM_SETTINGS, getSettings, isChoice, isSafeMode, LOCAL_MODEL, readCrashLog, readErrorLog, REPORT_PARTS, type ErrorPlace, type OneDb, type ReportPart, type SchedulerJobType, type SolumSettings,
 } from "@solum/core";
 import { formatDoctorReport, type DoctorReport } from "./doctor.js";
 import { RECORD_TYPES } from "./validate.js";
@@ -62,6 +62,20 @@ function failedJobs({ sqlite }: OneDb): Lines {
   return lines.length ? lines : [`No job failed in its last ${LAST_RUNS} runs.`];
 }
 
+const where = ({ kind, code, place, version }: ErrorPlace) => `${[kind, code].filter(Boolean).join(" ")} at ${place}, version ${version}`;
+const minute = (at: string) => `${at.slice(0, 16)}Z`;
+
+/** Both logs hold only times, kinds and places in the code, and whoever reads a file of them takes nothing else from it. */
+function stops({ workspaceDir }: OneDb): Lines {
+  const crashes = readCrashLog(workspaceDir).reverse(), errors = readErrorLog(workspaceDir).reverse();
+  return [
+    `Safe mode: ${isSafeMode(workspaceDir) ? "on" : "off"}`,
+    ...crashes.map(({ at, stoppedAt, reason }) => `Stopped without a clean end: ${minute(stoppedAt ?? at)}, ${reason ? where(reason) : "for a reason that Solum could not note"}`),
+    ...errors.map((error) => `${error.fatal ? "Error that ended it" : error.from ? "Error in the window" : "Error"}: ${where(error)}, ${error.count} times, last ${minute(error.at)}`),
+    ...(crashes.length || errors.length ? [] : ["No stop without a clean end and no error is in the logs."]),
+  ];
+}
+
 /**
  * A report for whoever helps the user. It is made from lines that this file writes and values of a known form, never from a list of
  * what to take out, so no path, name, title, address, key or message of an error can get in. Only the description holds what the
@@ -76,6 +90,7 @@ export async function problemReport({ db, version, description, parts, doctor, n
     counts: ["Counts", () => counts(db)],
     settings: ["Settings", () => settingLines(getSettings(db))],
     jobs: ["Failed jobs, by kind", () => failedJobs(db)],
+    stops: ["Stops and errors of Solum itself", () => stops(db)],
   };
   const sections = [["What happened", description.trim() ? description : "(nothing written)"].join("\n")];
   for (const part of REPORT_PARTS) if (parts.includes(part)) {
