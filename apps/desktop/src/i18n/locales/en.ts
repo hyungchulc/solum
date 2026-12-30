@@ -3143,6 +3143,7 @@ export const en = {
   "It is there already.": "It is there already.",
   "It is there already, and not from Solum.": "It is there already, and not from Solum.",
   "It is there already, and not from Solum's catalog.": "It is there already, and not from Solum's catalog.",
+  "Summary of older turns on Home": "Summary of older turns on Home",
   "{cli} has another server with this name. Solum does not write over it, so choose another name.": "{cli} has another server with this name. Solum does not write over it, so choose another name.",
   "It is there already as {name}, and not from Solum.": "It is there already as {name}, and not from Solum.",
   "Somebody else has changed it there. That change would be lost.": "Somebody else has changed it there. That change would be lost.",

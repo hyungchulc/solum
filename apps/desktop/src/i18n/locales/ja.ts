@@ -3145,6 +3145,7 @@ export const ja = {
   "It is there already.": "すでにあります。",
   "It is there already, and not from Solum.": "すでにあります。Solum が入れたものではありません。",
   "It is there already, and not from Solum's catalog.": "すでにあります。拡張機能の一覧から入れたものではありません。",
+  "Summary of older turns on Home": "ホームの以前のやり取りの要約",
   "{cli} has another server with this name. Solum does not write over it, so choose another name.": "{cli} に同じ名前の別のサーバがあります。上書きしないので、別の名前を選んでください。",
   "It is there already as {name}, and not from Solum.": "{name} という名前ですでにあります。Solum が入れたものではありません。",
   "Somebody else has changed it there. That change would be lost.": "ほかで変更された項目です。その変更は失われます。",
