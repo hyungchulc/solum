@@ -1,4 +1,5 @@
 import type { OneDbRecord, RecordStatus, RecordType } from "../types.js";
+import { readRepeat } from "../calendar/repeat.js";
 import type { ReadNote } from "./notes.js";
 
 export const TYPES: readonly RecordType[] = ["task", "event", "note", "project", "artifact"];
@@ -86,7 +87,7 @@ function momentOf([whole, day, am, pm, hour, minute, AM, PM, zone, more]: RegExp
   return new Date(Date.parse(time + "Z") - minutes * 60_000).toISOString();
 }
 
-export type Fields = Pick<ReadNote, "type" | "status" | "priority" | "dueAt" | "startAt" | "endAt" | "tags" | "properties">;
+export type Fields = Pick<ReadNote, "type" | "status" | "priority" | "dueAt" | "startAt" | "endAt" | "repeat" | "tags" | "properties">;
 
 /**
  * What has a field of its own goes there. Everything else, also a status that Solum does not know, becomes a property, and so does
@@ -100,7 +101,7 @@ export function fieldsOf(values: Iterable<[string, unknown]>, isRow = false, typ
   };
   // A "Date" is when something is due only where nothing else says that.
   const hasDue = all.some(([key, value]) => DUE.test(nameOf(key)) && typeof value === "string" && value.split("→").every((part) => dateOf(part)));
-  const set = <K extends "type" | "status" | "priority" | "dueAt" | "startAt" | "endAt">(field: K, value: Fields[K]) => {
+  const set = <K extends "type" | "status" | "priority" | "dueAt" | "startAt" | "endAt" | "repeat">(field: K, value: Fields[K]) => {
     if (value === undefined || fields[field] !== undefined) return false;
     fields[field] = value;
     return true;
@@ -114,6 +115,8 @@ export function fieldsOf(values: Iterable<[string, unknown]>, isRow = false, typ
       fields.tags.push(...list.map((item) => String(item ?? "").trim().replace(/^#/, "")).filter(Boolean));
       return true;
     }
+    // Only as Solum has written it. What somebody else calls "repeat" is a property.
+    if (name === "repeat") return set("repeat", readRepeat(value));
     if (name === "type") return set("type", oneOf(types, value));
     if (name === "priority") return set("priority", oneOf(PRIORITIES, value));
     if (name === "status") {

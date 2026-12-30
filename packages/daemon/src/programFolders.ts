@@ -7,6 +7,9 @@ const FOLDERS = [
   ".asdf/shims", ".asdf/bin", ".local/share/mise/shims", ".nodenv/shims", ".pyenv/shims", ".volta/bin",
   ".npm-global/bin", "Library/pnpm", "Library/pnpm/bin", ".bun/bin", ".deno/bin", ".claude/local", ".opencode/bin",
 ];
+/** The other places where the app looks, and the ones of every system. */
+const HOME_FOLDERS = [".local/bin", ".grok/bin", ".cargo/bin", "bin"];
+const SYSTEM_FOLDERS = ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin", "/snap/bin"];
 const NVM = [".nvm", ".config/nvm"];
 const VERSION = /^v(\d{1,6})\.(\d{1,6})\.(\d{1,6})$/;
 const PREFIX = /^v?\d{1,6}(?:\.\d{1,6}){0,2}$/;
@@ -147,4 +150,15 @@ export function withProgramFolders(path: string | undefined, home: string): stri
     seen.add(folder); canonical.add(actual); more.push(folder);
   }
   return [...known, ...more].join(delimiter);
+}
+
+/** The folder of a program for a text that others may read: one that every computer can have, and of any other nothing, because it can hold a name. */
+export function folderWord(path: string, home: string): string {
+  const folder = dirname(path);
+  if (SYSTEM_FOLDERS.includes(folder)) return folder;
+  let homes = [home];
+  try { homes = [home, realpathSync(home)]; } catch { /* Only the one that is known. */ }
+  const inside = homes.filter(isAbsolute).map((one) => relative(one, folder).split(sep).join("/"));
+  const known = inside.find((one) => HOME_FOLDERS.includes(one) || FOLDERS.includes(one) || /^(\.nvm|\.config\/nvm)\/versions\/node\/v\d{1,6}\.\d{1,6}\.\d{1,6}\/bin$/.test(one));
+  return known ? `~/${known}` : "another folder";
 }

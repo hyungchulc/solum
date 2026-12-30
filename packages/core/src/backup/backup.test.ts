@@ -3,13 +3,14 @@ import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFi
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MODEL_DOWNLOADS_KEY } from "../models/modelName.js";
 import { FOREST_AGENT_KEY } from "../memory/forestAgent.js";
 import { McpServers } from "../adapters/mcpServers.js";
 import { Calendars } from "../calendar/calendars.js";
 import { APPLE_CONTACTS_KEY, AppleContacts } from "../connectors/appleContacts.js";
 import { APPLE_MAIL_KEY, AppleMail } from "../connectors/appleMail.js";
+import { APPLE_LOCATION_KEY, AppleLocation } from "../connectors/appleLocation.js";
 import { APPLE_NOTES_KEY, AppleNotes } from "../connectors/appleNotes.js";
 import { PermissionStore } from "../security/permissions.js";
 import { OneDb } from "../db/oneDb.js";
@@ -17,6 +18,7 @@ import { RecordSearch } from "../db/recordSearch.js";
 import { SchedulerEngine } from "../scheduler/scheduler.js";
 import { RecordTrash } from "../db/recordTrash.js";
 import { AUDIO, Recordings } from "../meetings/recordings.js";
+import { DueReminders } from "../reminders/due.js";
 import { getSettings, updateSettings } from "../settings/settings.js";
 import { CONNECTED_DIRS_KEY, createBackup, listBackups, PLUGIN_DIRS_KEY, removeOldBackups, verifyBackup, type BackupManifest, type BackupSummary } from "./backup.js";
 import { encryptBackups } from "./encryption.js";
@@ -476,6 +478,20 @@ describe("a restore", () => {
     expect(db.getRecord("then")).not.toBeNull();
   });
 
+  it("tells nothing of what came due since the backup, and what is ahead", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2030-01-02T10:00:00Z") });
+    try {
+      const task = (title: string, dueAt: string) => db.createRecord({ type: "task", title, dueAt, provenance: "user_direct" });
+      task("Told then", "2030-01-02T12:00:00.000Z"); task("Ahead", "2030-01-05T12:00:00.000Z");
+      new DueReminders(db).look();
+      const { name } = await createBackup(db, folder);
+      vi.setSystemTime(new Date("2030-01-04T10:00:00Z"));
+      await prepareRestore(db, folder, name);
+      expect(await restart()).toMatchObject({ done: true });
+      expect(new DueReminders(db).look()).toEqual({ notices: [], nextAt: "2030-01-05T12:00:00.000Z" });
+    } finally { vi.useRealTimers(); }
+  });
+
   it("can be taken back before the start", async () => {
     const { name } = await createBackup(db, folder);
     note("since");
@@ -662,6 +678,7 @@ describe("a restore", () => {
     db.setSetting(APPLE_NOTES_KEY, { state: "allowed", at: "2030-01-01T00:00:00.000Z", chosen: [{ id: "f", name: "Work", account: "iCloud", within: [] }] });
     db.setSetting(APPLE_CONTACTS_KEY, { on: true, state: "allowed", at: "2030-01-01T00:00:00.000Z" });
     db.setSetting(APPLE_MAIL_KEY, { on: true, state: "allowed", at: "2030-01-01T00:00:00.000Z", chosen: [{ id: "[\"A\",\"INBOX\"]", name: "INBOX", account: "iCloud", within: [] }] });
+    db.setSetting(APPLE_LOCATION_KEY, { on: true, exact: true });
     updateSettings(db, { advanced: { backupDir: "/theirs/backups" } });
     jobs(["a", "b", "backup"]);
     const { name } = await createBackup(db, folder);
@@ -673,7 +690,8 @@ describe("a restore", () => {
     expect(db.getSetting(CONNECTED_DIRS_KEY)).toEqual({ "llm-wiki": "/mine/wiki" });
     expect(db.getSetting(FOREST_AGENT_KEY) ?? null).toBeNull();
     expect(db.getSetting(MODEL_DOWNLOADS_KEY) ?? null).toBeNull();
-    // Apple Notes, Apple Contacts and Apple Mail are connected again by the user, or not at all.
+    // Apple Notes, Apple Contacts, Apple Mail and the location are connected again by the user, or not at all.
+    expect(new AppleLocation(db, "darwin").status()).toEqual({ supported: true, on: false, exact: false });
     expect(new AppleContacts(db, { platform: "darwin" }).status()).toEqual({ supported: true, state: "not-asked", on: false, running: false });
     expect(new AppleMail(db, { platform: "darwin" }).status()).toEqual({ supported: true, state: "not-asked", on: false, chosen: [], running: false });
     expect(new AppleNotes(db, { platform: "darwin" }).status()).toEqual({ supported: true, state: "not-asked", chosen: [], running: false });

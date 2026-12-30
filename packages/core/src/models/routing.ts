@@ -32,6 +32,8 @@ export interface ChatRequest extends Omit<AssistantRequest, "system"> {
   pinnedName?: string | null;
   /** What stands behind `contextSnippets` and `findings`, by name. */
   about?: SentPart[];
+  /** Where the user is, as they allowed it for this message. A search of the web gets it too. `findings` has it already. */
+  place?: { text: string; hide: (text: string) => string };
 }
 
 /** What a message asks for. Whether it must stay on this computer is the caller's choice, never a guess. */
@@ -318,6 +320,8 @@ export interface RoutedCall {
   bare?: boolean;
   /** It belongs to an incognito chat. */
   incognito?: boolean;
+  /** Takes out of the log what goes to the model and is written down nowhere, such as where the user is. */
+  hide?: (text: string) => string;
   /** With the standing rules and the user's settings for that model. Nothing for a model that takes none. */
   run(modelId: string, standing: Pick<AssistantRequest, "system" | "effort">, send: Send): Promise<AssistantReply>;
 }
@@ -330,7 +334,7 @@ const KEEPS: SolumText = { key: "Its program can keep a history of its own, and 
 /** Makes one call with the chosen model, or with Auto's pick, and records it. With Auto, a model that cannot answer is followed by the next. */
 export async function runRouted(
   db: OneDb,
-  { usedFor, about, modelId: given, onDevice: onlyHere, task, role = task, need: known, effort: picked, pinnedName, captureRoute, certifiedUnsentOnly, paced, textLength, because, bare, incognito, run }: RoutedCall,
+  { usedFor, about, modelId: given, onDevice: onlyHere, task, role = task, need: known, effort: picked, pinnedName, captureRoute, certifiedUnsentOnly, paced, textLength, because, bare, incognito, hide = (text) => text, run }: RoutedCall,
   { now = () => new Date() }: { now?: () => Date } = {},
 ): Promise<AssistantReply & { routing?: Routing }> {
   const usage = new UsageLog(db), log = new SentLog(db, now), limits = new LimitLog(db);
@@ -392,7 +396,8 @@ export async function runRouted(
         const latest = privateMode(db);
         if (!localOnly && (latest.localOnly || latest.on && !cover)) throw told(ModelError, "Private mode was switched on or made stricter just now, so nothing was sent. Try it again.");
         if (start?.said) why = [...why, start.said], reason = why.map(inEnglish).join(" ");
-        entry = log.begin({ usedFor, name: modelId, place, task, reason, parts: [...about, ...(cover ? [hiddenPart(cover)] : [])], web: request.web, text: { system: start?.system(system) ?? system, prompt }, incognito: secret });
+        const rules = start?.system(system) ?? system;
+        entry = log.begin({ usedFor, name: modelId, place, task, reason, parts: [...about, ...(cover ? [hiddenPart(cover)] : [])], web: request.web, text: { system: hide(rules), prompt: hide(prompt) }, characters: rules.length + prompt.length, incognito: secret });
         sent.set(entry, undefined);
         options.began?.(entry, cover);
       } })).catch((error: unknown) => {
@@ -402,7 +407,7 @@ export async function runRouted(
         throw error;
       });
       start?.end("answered");
-      sent.set(entry, answer.searched);
+      sent.set(entry, answer.searched?.map(hide));
       if (!secret) limits.save(accountingId, answer.limits ?? [], { answered: true, name: asName, now: now() });
       return cover ? { ...answer, text: cover.show(answer.text) } : answer;
     };
@@ -532,7 +537,7 @@ export async function answerChat(
   return runRouted(db, {
     usedFor, about: [{ kind: "message" }, { kind: "earlier", count: history.length }, ...about],
     modelId: request.modelId,
-    onDevice: request.onDevice, effort: request.effort, pinnedName: request.pinnedName, because: request.because, task, role, incognito: options.incognito,
+    onDevice: request.onDevice, effort: request.effort, pinnedName: request.pinnedName, because: request.because, task, role, incognito: options.incognito, hide: request.place?.hide,
     need: needOf(request.message, role, !!findings || about.some(({ kind, names }) => kind === "files" && !!names?.length)),
     textLength: request.message.length + request.contextSnippets.join("").length + (request.findings?.length ?? 0) + (request.history ?? []).reduce((sum, { text }) => sum + text.length, 0),
     run: (modelId, standing, send) => generateAssistantReply({ ...request, ...standing, modelId }, (asked) => send(asked, options)),

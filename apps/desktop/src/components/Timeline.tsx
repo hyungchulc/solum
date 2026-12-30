@@ -9,7 +9,8 @@ import {
 } from '../../../../packages/core/src/timeline/timeline'
 import { formatShortcut, matchesShortcut } from '../../../../packages/core/src/shortcuts/shortcuts'
 import { isImeEvent } from '../commandPalette'
-import { isApplePlatform, pressed } from '../shortcuts'
+import { fixedKey, isApplePlatform, pressed } from '../shortcuts'
+import { useComputer } from '../computer'
 import { useI18n } from '../i18n'
 import { createThumbnails } from '../thumbnails'
 import type { AnswerPlace } from '../answerSources'
@@ -142,6 +143,7 @@ export function Timeline({ shortcut, close, openRecord, localShortcut=false, nat
   start?:{id:string;at:number};openSource?:(place:AnswerPlace)=>void|Promise<unknown> }) {
   const { t, locale } = useI18n()
   const api = useApi()
+  const { capture } = useComputer()
   const [thumbnail] = useState(() => createThumbnails(api))
   const [place, setPlace] = useState<Place>()
   const [problem, setProblem] = useState<{ error: unknown; again: () => void }>()
@@ -335,8 +337,8 @@ export function Timeline({ shortcut, close, openRecord, localShortcut=false, nat
       {current && <time dateTime={new Date(current.at).toISOString()}>{full.format(current.at)}</time>}
       <span className="timeline-tools">
         <input className="field" type="date" aria-label={t('Go to a day')} value={day ?? (current ? localDay(current.at) : '')} onChange={event => goToDay(event.target.value)} onBlur={() => setDay(undefined)}/>
-        <button type="button" className="btn" onClick={() => jump(-JUMP_MS)} aria-disabled={!current} title={t('30 seconds back') + ' (⇧←)'}><ChevronLeft/>{t('30 s')}</button>
-        <button type="button" className="btn" onClick={() => jump(JUMP_MS)} aria-disabled={!current} title={t('30 seconds on') + ' (⇧→)'}>{t('30 s')}<ChevronRight/></button>
+        <button type="button" className="btn" onClick={() => jump(-JUMP_MS)} aria-disabled={!current} title={t('30 seconds back') + ' (' + fixedKey('jumpBack') + ')'}><ChevronLeft/>{t('30 s')}</button>
+        <button type="button" className="btn" onClick={() => jump(JUMP_MS)} aria-disabled={!current} title={t('30 seconds on') + ' (' + fixedKey('jumpOn') + ')'}>{t('30 s')}<ChevronRight/></button>
         <button type="button" className="btn" onClick={goToNewest}>{t('Newest')}</button>
         <button type="button" className="icon" data-timeline-close aria-label={t('Close')} title={t('Close') + ' (Esc)'} onClick={tryClose}><X/></button>
       </span>
@@ -352,7 +354,7 @@ export function Timeline({ shortcut, close, openRecord, localShortcut=false, nat
             {current.bookmarked && <Bookmark role="img" aria-label={t('Bookmarked')}/>}
             {openRecord&&<button type="button" className="btn" onClick={() => openRecord(current.id)}>{t('Open the record')}</button>}</figcaption>
         </figure>
-        : place ? <div className="timeline-empty"><h3>{t('Nothing is captured yet')}</h3><p>{t('What Solum captures from the screen appears here in the order of its time.')}</p></div>
+        : place ? <div className="timeline-empty"><h3>{t(capture ? 'Nothing is captured yet' : 'No captures')}</h3><p>{t(capture ? 'What Solum captures from the screen appears here in the order of its time.' : 'Solum cannot capture the screen of this computer. Captures from an import or a backup appear here.')}</p></div>
         : !problem && <p role="status">{t('Loading the timeline…')}</p>}
       </div>
       {workspaceKey&&onExpandHome&&<TimelineConversation workspaceKey={workspaceKey} onExpandHome={onExpandHome} nativeOverlay={nativeOverlay} beforeClose={beforeClose} identity={identity} policyLocalOnly={policyLocalOnly} modelChoices={modelChoices} modelDefault={modelDefault}
@@ -374,6 +376,6 @@ export function Timeline({ shortcut, close, openRecord, localShortcut=false, nat
     <section className="timeline-said" aria-label={t('What was said')}>
       {current && <Said key={current.id} frame={current}/>}
     </section>
-    <footer className="muted"><span><kbd>←</kbd> <kbd>→</kbd> {t('one capture')}</span><span><kbd>⇧←</kbd> <kbd>⇧→</kbd> {t('30 seconds')}</span><span><kbd>{formatShortcut(shortcut, isApplePlatform())}</kbd> {t('Close')}</span></footer>
+    <footer className="muted"><span><kbd>←</kbd> <kbd>→</kbd> {t('one capture')}</span><span><kbd>{fixedKey('jumpBack')}</kbd> <kbd>{fixedKey('jumpOn')}</kbd> {t('30 seconds')}</span><span><kbd>{formatShortcut(shortcut, isApplePlatform())}</kbd> {t('Close')}</span></footer>
   </dialog>
 }
