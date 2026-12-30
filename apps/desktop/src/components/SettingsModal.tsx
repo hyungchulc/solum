@@ -39,6 +39,7 @@ import { apiChoice } from '../../../../packages/core/src/models/apiVendors'
 import { ModelSuggestions } from './ModelSuggestions'
 import { StoragePanel } from './StoragePanel'
 import { MemoryManagement } from './MemoryManagement'
+import { EarlierConversations } from './EarlierConversations'
 import { DoctorPanel } from './DoctorPanel'
 import { isNativeNoticeAvailable, nativeNotices } from '../nativeNotices'
 import { createLoginItemController, nativeLoginItem, type LoginItemResult } from '../loginItem'
@@ -340,7 +341,7 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
         </Group>
         <Group title={t('Preferences')}>
           {field('general', 'language', 'Language', [{ value: 'system', label: t('System language') }, ...SUPPORTED_LOCALES.map(code => ({ value: code, label: LOCALES[code].name }))], 'Uses the first supported system language; otherwise English.')}
-          {field('general', 'defaultLandingView', 'Default landing view', options(['Home', 'One DB', 'Memory', 'Scheduler', 'Connections', 'Security'].map(value => [value, value as MessageKey])), 'Saved for the next workspace launch.')}
+          {field('general', 'defaultLandingView', 'Default landing view', options(['Dashboard', 'Home', 'One DB', 'Memory', 'Scheduler', 'Connections', 'Security'].map(value => [value, value as MessageKey])), 'Saved for the next workspace launch.')}
           {field('general', 'defaultRecordView', 'First view of One DB', options([...VIEW_MODES.map(mode => [mode, mode] as [string, MessageKey]), ['last', 'The view used last']]), 'For the next time that you open One DB. A saved view stays as it was saved.')}
           {field('general', 'noticePopups', 'Show new notices as they come', undefined, 'The bell at the top counts them either way.')}
           <NativeNoticeSetting/>
@@ -486,6 +487,7 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
           {field('memory','timelineWindowDays','Timeline window (days)',undefined,'How far the timeline in Memory goes back.')}
         </Group>
         <Group title={t('Memory connections and migration')}><MemoryManagement data={data} refresh={onData}/></Group>
+        <Group title={t('Earlier conversations')}><EarlierConversations data={data} refresh={onData}/></Group>
         <Group title={t('Search')} hint={t('A weight of 0 leaves that signal out.')}>
           {field('memory','retrievalMode','Search method',options([['hybrid','Combined'],['keyword','Words'],['vector','Meaning'],['hierarchy','Memory layers']]))}
           {field('memory','embeddingModel','Embedding model in Ollama',undefined,'Finds pages by meaning, on this computer. Empty turns it off.')}

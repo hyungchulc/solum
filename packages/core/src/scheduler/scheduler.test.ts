@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { RecordTrash } from "../db/recordTrash.js";
 import { OneDb } from "../db/oneDb.js";
 import { MemoryHub } from "../memory/memoryHub.js";
+import { beginIncognito, endIncognito } from "../incognito/session.js";
 import { setSafeMode } from "../recovery/recovery.js";
 import { resetSettings, updateSettings } from "../settings/settings.js";
 import type { MemoryLayer, SchedulerJob } from "../types.js";
@@ -821,6 +822,92 @@ describe("a job's own time zone", () => {
 
     for (const schedule of ["every morning", "0 25 * * *"]) expect(() => engine.previewSchedule({ schedule }, now)).toThrow("Invalid schedule");
     for (const timeZone of ["Mars/Base", "Seoul?"]) expect(() => engine.previewSchedule({ schedule: "0 8 * * 1-5", timeZone }, now)).toThrow("time zone");
+  });
+});
+
+describe("a run that comes late", () => {
+  const start = new Date(2030, 0, 10, 12, 0);
+  const at = (day: number, hour: number, minute = 0) => new Date(2030, 0, day, hour, minute);
+  const iso = (...time: Parameters<typeof at>) => at(...time).toISOString();
+  const lateOf = async (now: Date, on = engine) => Object.fromEntries((await on.runDue(hub, now)).map(({ jobId, late }) => [jobId, late]));
+  /** Looks as the scheduler does, every 20 seconds from one time to another, on a watch that starts at 0 with `start`. */
+  const looks = (from: Date, to: Date, on = engine) => { for (let time = from.getTime(); time <= to.getTime(); time += 20_000) on.look(new Date(time), time - start.getTime()); };
+  beforeEach(async () => {
+    for (const id of ["nightly_maintenance", "answer_eval"]) await engine.toggleJob(id, false);
+    db.sqlite.prepare("UPDATE scheduler_cursors SET handled_until = ?").run(start.toISOString());
+  });
+
+  it("says nothing about one that is in time, or that the user has started", async () => {
+    looks(at(11, 7, 59), at(11, 8));
+    expect(await lateOf(at(11, 8))).toEqual({ brief: undefined });
+    db.sqlite.prepare("UPDATE scheduler_cursors SET handled_until = ? WHERE job_id = 'brief'").run(start.toISOString());
+    expect(await lateOf(at(11, 8, 4))).toEqual({ brief: undefined });
+    expect(await engine.runJobNow("brief", hub)).not.toHaveProperty("late");
+    expect((await engine.listRuns()).every((run) => !("late" in run))).toBe(true);
+  });
+
+  it("knows that Solum began only after its time, how many times before had no run, and keeps that with the run", async () => {
+    const later = new SchedulerEngine(db);
+    looks(at(13, 9), at(13, 9), later);
+    expect(await lateOf(at(13, 9), later)).toEqual({
+      brief: { due: iso(13, 8), missed: 2, why: "started", until: iso(13, 9) },
+      retrieval_eval: { due: iso(12, 10, 30), missed: 1, why: "started", until: iso(13, 9) },
+    });
+    expect((await new SchedulerEngine(db).listRuns(undefined, "brief"))[0]!.late).toEqual({ due: iso(13, 8), missed: 2, why: "started", until: iso(13, 9) });
+  });
+
+  it("knows that it did not go on at its time, and gives no reason when only the clock has moved", async () => {
+    looks(at(11, 7), at(11, 7, 30));
+    looks(at(11, 9), at(11, 9));
+    expect(await lateOf(at(11, 9))).toEqual({ brief: { due: iso(11, 8), why: "asleep", since: iso(11, 7, 30), until: iso(11, 9) } });
+    // The same two looks, but only a moment lies between them.
+    const other = new SchedulerEngine(db);
+    other.look(at(12, 7), 0); other.look(at(12, 9), 20_000);
+    expect(await lateOf(at(12, 9), other)).toEqual({ brief: { due: iso(12, 8) }, retrieval_eval: { due: iso(11, 10, 30), why: "started", until: iso(12, 7) } });
+    // Nobody has looked at all.
+    expect(await lateOf(at(13, 9), new SchedulerEngine(db))).toMatchObject({ brief: { due: iso(13, 8) } });
+    expect((await engine.listRuns(1, "brief"))[0]!.late).not.toHaveProperty("why");
+  });
+
+  it("says that times before it had no run also when it is in time itself, and counts no more than anybody needs", async () => {
+    await engine.setSchedule("brief", "0 * * * *");
+    db.sqlite.prepare("UPDATE scheduler_cursors SET handled_until = ?").run(at(11, 0).toISOString());
+    looks(at(11, 0), at(11, 0, 30));
+    looks(at(11, 7, 1), at(11, 7, 1));
+    expect((await lateOf(at(11, 7, 1))).brief).toEqual({ due: iso(11, 7), missed: 6, why: "asleep", since: iso(11, 0, 30), until: iso(11, 7, 1) });
+    await engine.setSchedule("brief", "* * * * *");
+    db.sqlite.prepare("UPDATE scheduler_cursors SET handled_until = ?").run(at(11, 8).toISOString());
+    expect((await lateOf(at(11, 10))).brief).toMatchObject({ missed: 20 });
+  });
+
+  it("knows that safe mode or incognito held it back, and that another job was running", async () => {
+    setSafeMode(dir, true);
+    looks(at(11, 7, 50), at(11, 8, 20));
+    expect(await lateOf(at(11, 8, 20))).toEqual({});
+    setSafeMode(dir, false);
+    looks(at(11, 8, 20), at(11, 8, 21));
+    expect(await lateOf(at(11, 8, 21))).toEqual({ brief: { due: iso(11, 8), why: "safe_mode" } });
+    beginIncognito(db, false);
+    looks(at(12, 7, 50), at(12, 8, 20));
+    endIncognito(db);
+    expect((await lateOf(at(12, 8, 20))).brief).toEqual({ due: iso(12, 8), why: "incognito" });
+
+    let resume = () => {};
+    const status = await hub.status();
+    vi.spyOn(hub, "status").mockImplementationOnce(() => new Promise((resolve) => { resume = () => resolve(status); }));
+    const running = engine.runJobNow("brief", hub);
+    await vi.waitFor(() => expect(hub.status).toHaveBeenCalled());
+    looks(at(12, 8, 21), at(12, 11));
+    resume();
+    await running;
+    expect(await lateOf(at(12, 11))).toEqual({ retrieval_eval: { due: iso(12, 10, 30), why: "busy" } });
+  });
+
+  it("is seen by the scheduler itself, which looks at the clock with each check", () => {
+    const look = vi.spyOn(engine, "look");
+    const stop = startScheduler(engine, () => null, { intervalMs: 60_000 });
+    expect(look).toHaveBeenCalledOnce();
+    return stop();
   });
 });
 

@@ -5,9 +5,10 @@ import type { OneDb } from "../db/oneDb.js";
 import { assertNotIncognito } from "../incognito/session.js";
 import { ForestError, runForest, type ForestRunner } from "../memory/agentForest.js";
 import { removeSecrets } from "../security/scrubSecrets.js";
+import type { MemorySystemKind } from "../types.js";
 import { told } from "../texts.js";
 import { AgentHistoryError, StaleAgentHistoryError } from "./errors.js";
-import { scanExport, scanLocal, type AgentRecordRole, type ReadAgentRecord, type SourceScan } from "./records.js";
+import { scanExport, scanLocal, type AgentRecordRole, type ReadAgentRecord, type ScanOptions, type SourceScan } from "./records.js";
 import { computerWith, localHistory, sha256Hex, sourceIdOf, unsupportedProgramName, type AgentHistoryProvider, type HistoryComputer } from "./sources.js";
 import { AgentHistoryStore, type StagedAgentRecord } from "./store.js";
 
@@ -29,12 +30,18 @@ export interface AgentHistoryForest {
   agent: string;
 }
 
+/** The memory of Solum as the destination: pages are proposed there, and the user approves each one. */
+export interface AgentHistoryMemory {
+  dir: string;
+  memory: MemorySystemKind;
+}
+
 /** The destination forest, bound into the preview receipt: another folder, agent or setup is another forest. */
 export interface ForestIdentity {
   dir: string;
   real: string;
   agent: string;
-  /** Hash of `.forest/setup/<agent>.json`. */
+  /** Hash of `.forest/setup/<agent>.json`, or `memory:<kind>` for a memory of Solum, which has no such file. */
   setup: string;
 }
 
@@ -47,6 +54,8 @@ export interface AgentHistoryScope {
   excludeSessions?: string[];
   /** A record with any of these in its text (case-insensitive) is left out before anything is kept. */
   excludeTerms?: string[];
+  /** Folders whose conversations are left out, as `projects` of a preview names them. "" stands for those without a folder. */
+  excludeProjects?: string[];
 }
 
 export interface NormalizedScope {
@@ -54,6 +63,8 @@ export interface NormalizedScope {
   until?: string;
   excludeSessions: string[];
   excludeTerms: string[];
+  /** Missing when there is none, so that a receipt from before stays the same. */
+  excludeProjects?: string[];
 }
 
 export interface AgentHistorySourceChoice {
@@ -66,7 +77,7 @@ export interface AgentHistorySourceChoice {
 export interface AgentHistoryRequest {
   sources: AgentHistorySourceChoice[];
   scope?: AgentHistoryScope;
-  forest: AgentHistoryForest;
+  forest: AgentHistoryForest | AgentHistoryMemory;
 }
 
 export interface AgentHistoryCounts {
@@ -74,7 +85,7 @@ export interface AgentHistoryCounts {
   records: number;
   owner: number;
   agent: number;
-  /** Tool calls and tool output, kept as data. */
+  /** Tool calls and tool output: kept as data for a forest, and left out and only counted for a memory of Solum. */
   data: number;
   sessions: number;
   /** Out of the date range or excluded by session or term. */
@@ -89,6 +100,8 @@ export interface AgentHistoryCounts {
   unreadable: number;
   /** Records whose text had at least one credential masked before anything was kept. */
   redacted: number;
+  /** Said in a folder of somebody else's home on this computer. Always left out. */
+  otherPeople: number;
 }
 
 export interface AgentHistorySourceSummary {
@@ -114,6 +127,17 @@ export interface AgentHistorySessionSummary {
   until: string;
 }
 
+/** What was said in one folder. */
+export interface AgentHistoryProject {
+  /** The folder, "" for conversations without one. */
+  folder: string;
+  records: number;
+  characters: number;
+  sessions: number;
+  since: string;
+  until: string;
+}
+
 export interface AgentHistoryPreview {
   /** Stands for exactly this preview. The import takes no other. */
   receipt: string;
@@ -125,6 +149,8 @@ export interface AgentHistoryPreview {
   since?: string;
   until?: string;
   sessions: AgentHistorySessionSummary[];
+  /** The one with the newest conversation first. */
+  projects: AgentHistoryProject[];
 }
 
 /** One batch for the Memory Forest's raw intake lane (`forest intake --from=jsonl`). */
@@ -187,11 +213,12 @@ export function normalizeScope(scope: AgentHistoryScope = {}): NormalizedScope {
   const until = scope.until?.trim() ? instant(scope.until, true) : undefined;
   if (since && until && since > until) throw new TypeError("The date range ends before it begins.");
   const unique = (values: string[] | undefined, lower = false) => [...new Set((values ?? []).map((value) => (lower ? value.trim().toLowerCase() : value.trim())).filter(Boolean))].sort();
-  return { ...(since && { since }), ...(until && { until }), excludeSessions: unique(scope.excludeSessions), excludeTerms: unique(scope.excludeTerms, true) };
+  return { ...(since && { since }), ...(until && { until }), excludeSessions: unique(scope.excludeSessions), excludeTerms: unique(scope.excludeTerms, true), ...(scope.excludeProjects?.length && { excludeProjects: [...new Set(scope.excludeProjects)].sort() }) };
 }
 
 /** The forest as it is on disk now. Another folder, agent or setup record is another forest. */
-export function forestIdentity(forest: AgentHistoryForest): ForestIdentity {
+export function forestIdentity(forest: AgentHistoryForest | AgentHistoryMemory): ForestIdentity {
+  if ("memory" in forest) return { dir: resolve(forest.dir), real: realpathSync(forest.dir), agent: "", setup: `memory:${forest.memory}` };
   const dir = resolve(forest.dir), agent = forest.agent.trim();
   if (!AGENT_ID.test(agent)) throw new TypeError(`Not an agent ID of a Memory Forest: ${JSON.stringify(agent).slice(0, 80)}`);
   let real: string;
@@ -221,7 +248,7 @@ const PREVIEW_VERSION = "agent-history-preview/1";
 const receiptOf = (workspaceDir: string, forest: ForestIdentity, scope: NormalizedScope, scans: SourceScan[], records: { recordId: string; digest: string }[]) =>
   sha256Hex(JSON.stringify([PREVIEW_VERSION, workspaceDir, forest, scope, scans.map((scan) => [scan.id, scan.provider, scan.contentHash]), records.map((record) => [record.recordId, record.digest])]));
 
-async function scanChoice(choice: AgentHistorySourceChoice, computer: Required<HistoryComputer>): Promise<SourceScan> {
+async function scanChoice(choice: AgentHistorySourceChoice, computer: Required<HistoryComputer>, options: ScanOptions): Promise<SourceScan> {
   const id = choice.id;
   if (id.startsWith("export:")) {
     const path = choice.path?.trim();
@@ -229,40 +256,50 @@ async function scanChoice(choice: AgentHistorySourceChoice, computer: Required<H
     const full = resolve(path);
     if (sourceIdOf("export", full) !== id) throw new AgentHistoryError(`The export at ${full} is not the source ${id} that this request names.`);
     const info = await lstat(full).catch(() => undefined);
-    if (!info || info.isSymbolicLink() || !(info.isDirectory() || info.isFile())) throw new AgentHistoryError(`There is no folder, zip or JSON file at ${full}.`);
-    return scanExport(full);
+    if (!info || info.isSymbolicLink() || !(info.isDirectory() || info.isFile())) throw told(AgentHistoryError, "There is no folder, zip or JSON file at {path}.", { path: full });
+    return scanExport(full, options);
   }
   for (const provider of ["claude-code", "codex"] as const) {
     const history = await localHistory(provider, computer);
     if (sourceIdOf(provider, history.root) !== id) continue;
-    if (history.state === "denied") throw new AgentHistoryError(`This agent history cannot be read: ${history.root}`);
-    if (history.state !== "available") throw new AgentHistoryError(`There is no agent history of ${history.name} at ${history.root}.`);
-    return scanLocal(provider, computer);
+    if (history.state === "denied") throw told(AgentHistoryError, "This agent history cannot be read: {folder}", { folder: history.root });
+    if (history.state !== "available") throw told(AgentHistoryError, "There is no agent history of {name} at {folder}.", { name: history.name, folder: history.root });
+    return scanLocal(provider, computer, options);
   }
   const unsupported = unsupportedProgramName(id);
   if (unsupported) throw new AgentHistoryError(`Solum does not read ${unsupported} histories yet.`);
   throw new AgentHistoryError(`Unknown agent history source: ${id}`);
 }
 
-interface PlannedRecord extends StagedAgentRecord {
+export interface PlannedRecord extends StagedAgentRecord {
   position: number;
 }
 
-interface Plan {
+export interface AgentHistoryPlan {
   preview: AgentHistoryPreview;
   records: PlannedRecord[];
 }
 
-const sessionKey = (provider: string, sessionId: string) => `${provider}:${sessionId}`;
+/** In the home folder of another user of this computer. What was done there is not the owner's to bring in without a look. */
+export function isOtherPersons(folder: string, home: string): boolean {
+  const homes = /^(?:\/(?:Users|home)\/|[A-Za-z]:[\\/]Users[\\/])([^\\/]+)/, person = homes.exec(folder);
+  // "Shared" on a Mac and "Public" on Windows are everybody's.
+  if (!person || ["Shared", "Public"].includes(person[1]!)) return false;
+  const same = (path: string) => path.replaceAll("\\", "/").replace(/\/+$/, "").toLowerCase();
+  return same(person[0]) !== same(home) && !same(folder).startsWith(same(home) + "/");
+}
+
+export const sessionKey = (provider: string, sessionId: string) => `${provider}:${sessionId}`;
 const ROLE_RANK: Record<AgentRecordRole, number> = { owner: 0, agent: 1, tool: 2 };
 
-async function planAgentHistory(db: OneDb, request: AgentHistoryRequest, computer: Required<HistoryComputer>): Promise<Plan> {
+/** The preview with the records behind it. Reads the chosen sources, writes nothing. */
+export async function planAgentHistory(db: OneDb, request: AgentHistoryRequest, computer: Required<HistoryComputer>): Promise<AgentHistoryPlan> {
   if (!request.sources?.length) throw new TypeError("Choose at least one agent history to bring in.");
   const forest = forestIdentity(request.forest), scope = normalizeScope(request.scope);
   const store = new AgentHistoryStore(db);
   const chosen = [...new Map(request.sources.map((choice, index) => [choice.id, { choice, index }])).values()].sort((a, b) => (a.choice.id < b.choice.id ? -1 : 1));
   const scans: SourceScan[] = [];
-  for (const { choice } of chosen) scans.push(await scanChoice(choice, computer));
+  for (const { choice } of chosen) scans.push(await scanChoice(choice, computer, { speechOnly: "memory" in request.forest }));
 
   const candidates: { record: ReadAgentRecord; source: number }[] = [];
   scans.forEach((scan, source) => { for (const record of scan.records) candidates.push({ record, source }); });
@@ -283,8 +320,10 @@ async function planAgentHistory(db: OneDb, request: AgentHistoryRequest, compute
     records: 0, owner: 0, agent: 0, data: 0, sessions: 0,
     excluded: 0, private: scans.reduce((sum, scan) => sum + scan.private, 0), leftOut: scans.reduce((sum, scan) => sum + scan.leftOut, 0),
     duplicates: 0, malformed: scans.reduce((sum, scan) => sum + scan.malformed, 0), unreadable: scans.reduce((sum, scan) => sum + scan.unreadable, 0),
-    redacted: 0,
+    redacted: 0, otherPeople: 0,
   };
+  counts.data = scans.reduce((sum, scan) => sum + scan.tools, 0);
+  const projects = new Map<string, AgentHistoryProject & { keys: Set<string> }>();
   const records: PlannedRecord[] = [];
   const ids = new Set<string>(), digests = new Set<string>();
   const sessions = new Map<string, AgentHistorySessionSummary>();
@@ -293,7 +332,11 @@ async function planAgentHistory(db: OneDb, request: AgentHistoryRequest, compute
     const summary = summaries[source]!;
     const key = sessionKey(record.provider, record.sessionId);
     const inRange = (scope.since === undefined || record.at >= scope.since) && (scope.until === undefined || record.at <= scope.until);
-    const excluded = !inRange || scope.excludeSessions.includes(key) || scope.excludeSessions.includes(record.sessionId)
+    if (isOtherPersons(record.project, computer.home)) {
+      counts.otherPeople++;
+      continue;
+    }
+    const excluded = !inRange || scope.excludeProjects?.includes(record.project) || scope.excludeSessions.includes(key) || scope.excludeSessions.includes(record.sessionId)
       || scope.excludeTerms.some((term) => record.text.toLowerCase().includes(term));
     if (excluded) {
       counts.excluded++;
@@ -312,7 +355,7 @@ async function planAgentHistory(db: OneDb, request: AgentHistoryRequest, compute
     digests.add(digest);
     const planned: PlannedRecord = {
       position: records.length, recordId: record.recordId, provider: record.provider, sessionId: record.sessionId, at: record.at,
-      role: record.role, text, locator: record.locator, digest, redactions: removed,
+      role: record.role, text, locator: record.locator, digest, redactions: removed, project: record.project,
     };
     records.push(planned);
     summary.records++;
@@ -326,6 +369,13 @@ async function planAgentHistory(db: OneDb, request: AgentHistoryRequest, compute
     if (record.at < session.since) session.since = record.at;
     if (record.at > session.until) session.until = record.at;
     sessions.set(key, session);
+    // They come oldest first.
+    const project = projects.get(record.project) ?? { folder: record.project, records: 0, characters: 0, sessions: 0, since: record.at, until: record.at, keys: new Set<string>() };
+    project.records++;
+    project.characters += text.length;
+    project.sessions = project.keys.add(key).size;
+    project.until = record.at;
+    projects.set(record.project, project);
   }
   counts.sessions = sessions.size;
   const receipt = receiptOf(db.workspaceDir, forest, scope, scans, records);
@@ -334,6 +384,7 @@ async function planAgentHistory(db: OneDb, request: AgentHistoryRequest, compute
     ...(records[0] && { since: records[0].at }),
     ...(records.at(-1) && { until: records.at(-1)!.at }),
     sessions: [...sessions.values()].sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0)),
+    projects: [...projects.values()].sort((a, b) => (a.until < b.until ? 1 : a.until > b.until ? -1 : a.folder < b.folder ? -1 : 1)).map(({ keys: _, ...project }) => project),
   };
   return { preview, records };
 }
@@ -365,7 +416,7 @@ export async function importAgentHistory(db: OneDb, request: AgentHistoryRequest
   if (!resumed) {
     const plan = await planAgentHistory(db, request, computerWith(options.computer));
     if (plan.preview.receipt !== receipt) {
-      throw new StaleAgentHistoryError("Stale preview: the agent histories, the choice or the Memory Forest have changed since the preview was made. Nothing was imported. Look at the new preview first.");
+      throw told(StaleAgentHistoryError, "Stale preview: the agent histories, the choice or the Memory Forest have changed since the preview was made. Nothing was imported. Look at the new preview first.");
     }
     db.transaction(() => {
       assertNotIncognito(db);
