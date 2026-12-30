@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
+import { Devices } from "../adapters/devices.js";
 import { OneDb } from "../db/oneDb.js";
 import { RecordTrash } from "../db/recordTrash.js";
 import { beginIncognito, endIncognito } from "../incognito/session.js";
@@ -118,6 +119,19 @@ it("offers the task lists of an account, reads none before one is chosen, and wr
   expect(fake.asked).toEqual(["PROPFIND /c/todo/"]);
   await expect(calendars.changeTasks(account, list("Shared").id, WRITE)).rejects.toThrow("cannot write to this list");
   await expect(calendars.changeTasks(account, list().id, NEW)).rejects.toThrow("cannot write to this list");
+});
+
+it("does a task there too when a paired device checks it off, and opens it again", async () => {
+  fake.put("a", todo("a", "Milk", "DUE;VALUE=DATE:20200110"));
+  await connect(READ, WRITE);
+  const devices = new Devices(db), phone = { id: "d1", name: "Phone" };
+  db.sqlite.prepare("INSERT INTO devices (id, name, token_hash, may, paired_at) VALUES ('d1', 'Phone', '', '[\"done\"]', 0)").run();
+  expect(devices.checkOff(phone, { id: named("Milk").id, done: true, key: "k1" }).state).toBe("done");
+  await sync();
+  expect(lines("a")).toContain("STATUS:COMPLETED");
+  devices.checkOff(phone, { id: named("Milk").id, done: false, key: "k2" });
+  await sync();
+  expect(lines("a")).toContain("STATUS:NEEDS-ACTION");
 });
 
 it("takes each field there and back, and leaves everything else in the file as it was", async () => {

@@ -103,6 +103,13 @@ describe('where nothing was found', () => {
     expect(within(page).getByText('Could not look here, so something may be there all the same: Memory')).toBeTruthy()
     expect(within(page).getByText('Kept back because of the apps and words that you exclude: 2. No model got them.')).toBeTruthy()
   })
+  it('says that a memory was left out, which is no failure, and how to change that, or that it stopped while it was read', () => {
+    const page = show([step('search_everything', [{ place: 'records', found: 1 }]), step('search_everything', [{ place: 'memory', found: null, why: 'not_allowed' }]), step('search_memory', [{ place: 'memory', found: null, why: 'not_allowed' }])])
+    expect(within(page).getAllByText(/a plugin that you have not allowed there\. You can allow it in Settings → Memory/)).toHaveLength(1)
+    expect(page.textContent).not.toMatch(/Looked here|Could not look/)
+    expect(show([step('a', [{ place: 'memory', found: null, why: 'stays_here' }])]).textContent).toContain('this question stays on this computer')
+    expect(show([step('a', [{ place: 'memory', found: 1 }]), step('b', [{ place: 'memory', found: null, why: 'read_on' }])]).textContent).toContain('stopped responding while a page was read')
+  })
   it('says nothing of a place that was searched at the second try, or when there are sources', () => {
     const page = show([step('a', [{ place: 'memory', found: null }]), step('b', [{ place: 'memory', found: 1 }, { place: 'records', found: 0 }])], { recordContext: turn.recordContext })
     expect(page.textContent).not.toMatch(/Looked here|Could not look/)

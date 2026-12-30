@@ -6,6 +6,7 @@ import type {
 } from "../types.js";
 import { validatePath } from "./memoryForest.js";
 import { isBy, NOBODY } from "./authors.js";
+import { datesOf, isNewer } from "./lineDates.js";
 import { isDay, Newest } from "./newest.js";
 import { plain } from "./ranking.js";
 import { told } from "../texts.js";
@@ -106,6 +107,7 @@ function pageOf(path: string) {
  */
 export class AgentForestAdapter implements MemoryAdapter {
   readonly kind = "memory-forest";
+  readonly searchesPart = false;
   readonly rootDir: string;
   private readonly reader: () => string | undefined;
   private readonly run: ForestRunner;
@@ -188,18 +190,26 @@ export class AgentForestAdapter implements MemoryAdapter {
         const text = plain(section.text ?? "");
         return (section.status ? 0 : 1000) + tokens.filter((token) => text.includes(token)).length;
       };
-      const best = sections.reduce<Section | undefined>((a, b) => (a && weight(a) >= weight(b) ? a : b), undefined);
+      const linesIn = (section: Section) => (section.text ?? "").split(/\r?\n/), from = (section: Section) => datesOf(linesIn(section), path);
+      // Of what matches equally, the newest counts, by the last day that a section names, and else the one below.
+      const best = sections.reduce<Section | undefined>((a, b) => (a && (weight(a) > weight(b) || weight(a) === weight(b) && !isNewer(from(b).at(-1), from(a).at(-1))) ? a : b), undefined);
       if (!best) continue;
-      const lines = (best.text ?? "").split(/\r?\n/);
+      const lines = linesIn(best), dates = from(best);
       const score = (line: string) => line.startsWith("<!--") ? 0 : tokens.filter((token) => plain(line).includes(token)).length;
       // On a tie, a line of text says more than the heading above it.
       const value = (line: string) => score(line) * 2 + (/^(#|\s*$)/.test(line) ? 0 : 1);
-      const at = lines.reduce((a, line, i) => (value(line) > value(lines[a]!) ? i : a), 0);
+      const at = lines.reduce((a, line, i) => { const more = value(line) - value(lines[a]!); return more > 0 || !more && score(line) && isNewer(dates[i], dates[a]) ? i : a; }, 0);
+      // Other lines that hold and match about as well, where the forest gives the whole section, so that their number is known.
+      const also = sections.filter(({ status, text = "", lines: [start, end] = [1, 0] }) => !status && text.split(/\r?\n/).length === end - start + 1)
+        .flatMap((section) => { const days = from(section); return linesIn(section).map((line, i) => ({ line: section.lines![0] + i, excerpt: line.trim().slice(0, 280), date: days[i], score: /^#/.test(line) || section === best && i === at ? 0 : score(line) })); })
+        .filter((each) => each.score && each.score >= score(lines[at]!) * 0.6 && each.excerpt !== lines[at]!.trim())
+        .sort((a, b) => b.score - a.score || (a.date && b.date && a.date !== b.date ? (a.date < b.date ? 1 : -1) : b.line - a.line)).slice(0, 2)
+        .map(({ line, excerpt, date }) => ({ line, excerpt, ...(date && { date }) }));
       hits.push({ section: best, at, hit: {
         path, layer, title: pageOf(path), line: best.lines?.[0] ?? 1,
         // The forest marks text that no longer holds. Without the mark it would read as current.
         excerpt: (best.status ? `[${best.status}] ` : "") + lines[at]!.trim().slice(0, 280),
-        score: results.length - rank, system: this.kind, authors: namedIn(lines[at]!, best.text ?? ""),
+        ...(dates[at] && { date: dates[at], dateOf: "line" as const }), ...(also.length && { also }), score: results.length - rank, system: this.kind, authors: namedIn(lines[at]!, best.text ?? ""),
       } });
     }
     await this.sign(hits.map(({ hit }) => hit));
