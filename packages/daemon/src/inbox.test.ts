@@ -245,6 +245,21 @@ describe("the inbox for agents outside", () => {
     expect((await outside("GET", "/v1/inbox/count", { token })).status).toBe(200);
   });
 
+  it("lets a press that came in while solumd was starting still open the inbox", async () => {
+    const { token } = await connect();
+    // Starting takes its turn first, and the press came in meanwhile. It is the newer decision, so it counts.
+    const { release, waiting, came } = holdAfterFirstChange();
+    const starting = ctx.inboxServer.start();
+    const pressed = ctx.inboxServer.change({ enabled: true, port, url: "" });
+    await starting;
+    await waiting;
+    expect(came()).toBe(2);
+    release();
+    await pressed;
+    expect((await ok("GET", "")).door).toMatchObject({ enabled: true, open: true, port });
+    expect((await outside("GET", "/v1/inbox/count", { token })).status).toBe(200);
+  });
+
   it("does not bring back the yes of an older change that rolls back after a newer close was accepted", async () => {
     await open();
     const { token } = await connect(), taken = net.createServer().listen(await freePort(), "127.0.0.1");

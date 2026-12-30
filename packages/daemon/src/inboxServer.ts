@@ -329,8 +329,9 @@ export class InboxServer {
    * A port that an address may still lead to is kept, and lets nobody in. A problem is shown to the user and stops nothing else.
    */
   start(): Promise<void> {
+    // A start is a new intent at once: anything that was on its way before it counts no more, and it says yes to nothing itself.
+    this.advance();
     return this.oneByOne(async () => {
-      this.advance();
       const { enabled, port, url } = this.inbox.door(), seen = new Set<number>();
       // The user wants it open, but after a start that is a new press, and not this one.
       if (enabled) this.inbox.setDoor({ enabled: false });
