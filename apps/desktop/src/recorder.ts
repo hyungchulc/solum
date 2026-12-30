@@ -1,6 +1,6 @@
 import { watchWorkspace, WorkspaceGone, type Api } from './api'
 import type { OneDbRecord } from '../../../packages/core/src/types'
-import { microphone as owner, type MicrophoneEnd, type MicrophoneHold } from './microphone'
+import { microphone as owner, type MicrophoneEnd } from './microphone'
 
 /** The same as `AUDIO` and `RECORDING_LIMITS` in the core, which needs Node. */
 export const RATE = 16_000
@@ -19,8 +19,8 @@ export type OpenMicrophone = (samples: (samples: Float32Array) => void, ended: (
 export const openMicrophone: OpenMicrophone = async (samples, ended, signal) => {
   if (!navigator.mediaDevices?.getUserMedia || typeof AudioWorkletNode === 'undefined') throw new RecorderProblem('This app cannot use a microphone here.')
   signal.throwIfAborted()
-  let hold: MicrophoneHold, context: AudioContext | undefined
-  try { hold = owner.hold('recording', false, ended) } catch { throw new RecorderProblem('Live captions are listening, and here they cannot share the microphone with a recording. Stop listening first.') }
+  const hold = owner.hold('recording', false, ended)
+  let context: AudioContext | undefined
   const close = () => { hold.release(); void context?.close().catch(() => undefined) }
   // At once, also while the user is still asked for the microphone.
   signal.addEventListener('abort', close, { once: true })
@@ -50,7 +50,7 @@ const PROBLEMS = [
   'This app cannot use a microphone here.', 'Solum may not use the microphone. Allow it in the settings of your computer, and try again.', 'No microphone was found.',
   'The microphone could not be opened.', 'The microphone is gone. What was recorded until then is kept.', 'solumd could not be reached for too long. What was recorded until then is kept.',
   'Another workspace was opened. What was recorded until then is kept in the one from before.', 'A recording can be 4 hours long. What was recorded until then is kept.',
-  'solumd did not answer, so nothing was recorded.', 'Live captions are listening, and here they cannot share the microphone with a recording. Stop listening first.',
+  'solumd did not answer, so nothing was recorded.',
   'Solum may not use the microphone any more. What was recorded until then is kept.',
 ] as const
 const GONE = 'Another workspace was opened. What was recorded until then is kept in the one from before.'

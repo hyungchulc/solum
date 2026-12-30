@@ -9,14 +9,12 @@ export interface MicrophoneHold {
   stream: () => Promise<MediaStream>
   release: () => void
 }
-/** Somebody else has it, and the two cannot share it. Nothing was opened. */
-export class MicrophoneBusy extends Error {
-  constructor(readonly by: MicrophoneUse) { super('The microphone is used for: ' + by) }
-}
-
 /**
  * The one owner of the microphone in this window. It is opened once, however many use it, and closed when the last one lets go. It
  * starts nothing: a hold that was taken away stays so, and only a press of the user makes another one.
+ *
+ * The speech recognition of macOS opens the microphone by itself and takes no stream. It holds it too (`alone`), so that everything that
+ * takes the microphone away takes it from both. The user may want help in a meeting that is being recorded, so neither keeps the other out.
  */
 export function createMicrophone(ask = () => navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1 } })) {
   interface Holder { use: MicrophoneUse; alone: boolean; ended: (why: MicrophoneEnd) => void }
@@ -28,12 +26,12 @@ export function createMicrophone(ask = () => navigator.mediaDevices.getUserMedia
     const gone = stream
     opening = stream = undefined
     if (gone) switchOff(gone)
-    unwatch?.(); unwatch = undefined
   }
+  const unwatchAll = () => { unwatch?.(); unwatch = undefined }
   const end = (why: MicrophoneEnd) => {
     const mine = [...holders]
     // First, so that whoever is told finds a microphone that is closed.
-    holders.clear(); close()
+    holders.clear(); close(); unwatchAll()
     mine.forEach(({ ended }) => ended(why))
     if (mine.length) tell()
   }
@@ -47,18 +45,14 @@ export function createMicrophone(ask = () => navigator.mediaDevices.getUserMedia
     }, (error: unknown) => { if (opening === mine) opening = undefined; throw error })
     return mine
   }
-  /** Each use begins only once at a time, which who uses it sees to, so nobody is in the way of itself. */
-  const blocks = (use: MicrophoneUse, alone: boolean) => [...holders].find(holder => holder.use !== use && (alone || holder.alone))?.use
 
   return {
     watch: (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener) } },
     used: () => holders.size > 0,
-    /** Who has it now and would be in the way, to say so before anybody presses anything. */
-    blocks,
+    /** Who else has it now while the two cannot share one stream, to say so before anybody presses anything. */
+    beside: (use: MicrophoneUse, alone: boolean) => [...holders].find(holder => holder.use !== use && (alone || holder.alone))?.use,
     /** Only after a press of the user. `alone` for what opens the microphone by itself and cannot take this stream. Opens nothing yet. */
     hold(use: MicrophoneUse, alone: boolean, ended: (why: MicrophoneEnd) => void): MicrophoneHold {
-      const by = blocks(use, alone)
-      if (by) throw new MicrophoneBusy(by)
       const mine: Holder = { use, alone, ended }
       holders.add(mine)
       unwatch ??= onMicrophoneDenied(() => end('denied'))
@@ -70,7 +64,8 @@ export function createMicrophone(ask = () => navigator.mediaDevices.getUserMedia
         },
         release() {
           if (!holders.delete(mine)) return
-          if (!holders.size) close()
+          if (![...holders].some(holder => !holder.alone)) close()
+          if (!holders.size) unwatchAll()
           tell()
         },
       }

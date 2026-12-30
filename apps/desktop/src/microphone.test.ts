@@ -63,23 +63,20 @@ it('gives a recording and the captions one microphone, and closes it when the la
   }
 })
 
-it('says who has the microphone, and opens nothing, where the two cannot share it', async () => {
+it('lets both go on where they cannot share it, says so before a press, and stops each on its own', async () => {
   const { recorder, speech } = both(), heard = vi.fn()
   microphone.watch(heard)
-  speech.start('key', 'en-US', false); expect([newest().start.mock.calls, speech.taken()]).toEqual([[[]], false])
-  await recorder.start(api, 'key', 'Weekly')
-  expect([recorder.get().step, (recorder.get().problem as Error).message, getUserMedia.mock.calls.length, speech.get().step]).toEqual(['off', expect.stringMatching(/^Live captions are listening/), 0, 'starting'])
-  // It does not begin by itself when the other one has let go.
-  speech.stop(); await pass(60_000); expect([recorder.get().step, getUserMedia.mock.calls.length]).toEqual(['off', 0])
-
-  await recorder.start(api, 'key', 'Weekly'); heard.mockClear(); Engine.made = []
-  expect(speech.taken()).toBe(true)
-  speech.start('key', 'en-US', false)
-  expect([speech.get().step, speech.get().problem, Engine.made.length, recorder.get().step, open()]).toEqual(['off', expect.stringMatching(/^A meeting is being recorded/), 0, 'recording', 1])
-  // A pause keeps it, because going on asks for nothing.
-  recorder.pause(); expect(speech.taken()).toBe(true)
-  recorder.stop(); expect([speech.taken(), heard.mock.calls.length]).toEqual([false, 1]); await pass(60_000)
-  expect(Engine.made).toHaveLength(0)
+  speech.start('key', 'en-US', false); expect([newest().start.mock.calls, speech.beside(), getUserMedia.mock.calls.length]).toEqual([[[]], false, 0])
+  await recorder.start(api, 'key', 'Weekly'); newest().onstart!()
+  // One of the recording, and what the engine opens by itself.
+  expect([recorder.get().step, speech.get().step, speech.beside(), open()]).toEqual(['recording', 'listening', true, 1])
+  // The stream of the recording is closed with it, and does not wait for an engine that never had it.
+  seconds(1); recorder.stop(); expect([open(), speech.get().step, speech.beside(), microphone.used()]).toEqual([0, 'listening', false, true]); await pass(1)
+  await recorder.start(api, 'key', 'Weekly'); speech.stop(); expect([recorder.get().step, open()]).toEqual(['recording', 1])
+  // What takes the microphone away takes it from both.
+  speech.start('key', 'en-US', false); await pass(0); heard.mockClear(); microphone.end('incognito')
+  expect([recorder.get().step, speech.get().step, open(), microphone.used(), heard.mock.calls.length]).toEqual(['ending', 'off', 0, false, 1])
+  const rounds = Engine.made.length; await pass(60_000); expect(Engine.made).toHaveLength(rounds)
 })
 
 it('ends everybody when the microphone is gone, not allowed any more, or Solum goes incognito, and nobody begins again', async () => {

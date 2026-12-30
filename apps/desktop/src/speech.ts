@@ -1,5 +1,5 @@
 import { watchWorkspace } from './api'
-import { microphone, type MicrophoneEnd, type MicrophoneHold } from './microphone'
+import { microphone, type MicrophoneEnd } from './microphone'
 
 /** The speech recognition of the browser engine. TypeScript knows only its events, and not in every version. */
 interface Recognition {
@@ -27,7 +27,7 @@ const takesTrack = () => Number(/\bChrome\/(\d+)/.exec(navigator.userAgent)?.[1]
 const PROBLEMS = [
   'This app cannot recognize speech here.', 'Solum may not use the microphone or the speech recognition. Allow it in the settings of your computer, and try again.', 'No microphone was found.',
   'This language cannot be recognized here.', 'The speech recognition stopped working. Try again later.', 'Another workspace was opened, so nobody listens any more.', 'The speech recognition cannot keep the sound on this computer.',
-  'A meeting is being recorded, and here the speech recognition cannot share the microphone with it. End the recording first.', 'The microphone is gone, so nobody listens any more.',
+  'The microphone is gone, so nobody listens any more.',
   'Solum went incognito or left it, so nobody listens any more.',
 ] as const
 /** One of the texts above, for the user to read in their language. */
@@ -36,7 +36,6 @@ const ENDED: Record<MicrophoneEnd, SpeechProblem> = {
   gone: 'The microphone is gone, so nobody listens any more.', incognito: 'Solum went incognito or left it, so nobody listens any more.',
   denied: 'Solum may not use the microphone or the speech recognition. Allow it in the settings of your computer, and try again.',
 }
-export const TAKEN: SpeechProblem = 'A meeting is being recorded, and here the speech recognition cannot share the microphone with it. End the recording first.'
 
 export interface HeardLine { id: number; text: string; at: number }
 export interface SpeechState {
@@ -85,17 +84,15 @@ export function createSpeech(engine: () => RecognitionEngine | undefined = engin
     supported: () => engine() !== undefined,
     /** Whether the engine can do this language without sending the sound anywhere. */
     staysHere,
-    /** Something else has the microphone now and cannot share it with the engine. */
-    taken: () => owner.blocks('captions', !takesTrack()) !== undefined,
+    /** A recording has the microphone now, and the engine would open it once more beside that. */
+    beside: () => owner.beside('captions', !takesTrack()) !== undefined,
     /** With `local`, the engine is told to keep the sound on this computer, and refuses when it cannot. */
     start(workspace: string, language: string, local: boolean) {
       if (run) return
       const Engine = engine()
       if (!Engine) { set({ problem: 'This app cannot recognize speech here.' }); return }
       const shares = takesTrack()
-      let hold: MicrophoneHold
-      // Before anything is opened, and before the engine gets to open it.
-      try { hold = owner.hold('captions', !shares, why => { if (run === mine) stop(ENDED[why]) }) } catch { set({ problem: TAKEN }); return }
+      const hold = owner.hold('captions', !shares, why => { if (run === mine) stop(ENDED[why]) })
       let current: Recognition | undefined, timer: ReturnType<typeof setTimeout> | undefined, failures = 0
       const unwatch = watchWorkspace(key => { if (run === mine && key !== workspace) stop('Another workspace was opened, so nobody listens any more.') })
       const letGo = () => {
