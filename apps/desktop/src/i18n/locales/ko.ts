@@ -4186,4 +4186,10 @@ export const ko = {
   "Models you let learn from what you send": "보낸 내용을 학습에 쓰게 한 모델",
   "These models may use what is sent to them to improve themselves, and you have agreed to that for the terms as they are now. Take a yes back to be asked again the next time you pick that model.": "이 모델들은 보낸 내용을 스스로 개선하는 데 쓸 수 있으며, 지금 약관에 대해 그렇게 동의하셨습니다. 동의를 되돌리면 다음에 그 모델을 고를 때 다시 묻습니다.",
   "Agreed": "동의함",
+  "Chats that keep the model from before the restore, or stay on this computer as before: {count}": "복원 전의 모델을 그대로 쓰거나 전처럼 이 컴퓨터 안에서만 답하는 채팅: {count}개",
+  "Names of the models of a program": "프로그램별 모델 이름",
+  "Reserves for Quota": "쿼터용으로 남겨 둘 몫",
+  "These MCP servers are off: {names}. A tool that this workspace did not allow is off too, and every other one asks first. Look at them in Connections before you turn them on.": "다음 MCP 서버는 꺼져 있습니다: {names}. 이 작업 공간에서 허용하지 않았던 도구도 꺼져 있고, 나머지 도구는 모두 먼저 묻습니다. 켜기 전에 연결 화면에서 확인하십시오.",
+  "These settings are not as in the backup, because this workspace allowed less or deleted later. On a new computer that is how Solum starts. Change the ones that you want:": "이 작업 공간이 더 적게 허용했거나 더 늦게 삭제했기 때문에 다음 설정은 백업과 다릅니다. 새 컴퓨터에서는 Solum의 처음 설정을 따릅니다. 원하는 항목은 직접 바꾸십시오:",
+  "What this workspace does not allow stays off, even if the backup had it on. A new computer allows only what Solum starts with. Afterwards you see here which settings that were.": "이 작업 공간에서 허용하지 않는 것은 백업에서 켜져 있었더라도 꺼진 채로 둡니다. 새 컴퓨터에서는 Solum이 처음에 허용하는 것만 허용합니다. 어떤 설정이 그랬는지는 복원한 뒤 여기에 표시됩니다.",
 } satisfies Record<MessageKey, string>

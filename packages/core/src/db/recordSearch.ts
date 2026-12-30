@@ -139,9 +139,10 @@ export class RecordSearch {
   /**
    * The same search over some of the records alone. The index weighs a word by all records that it holds, so its scores, and with them
    * the order, would tell of the others. Here the database leaves those out first, and only what is left is counted and ranked.
-   * `held` are the ids that match and were left out.
+   * `held` are the ids that match and were left out. A `keep` that refuses a candidate leaves it out before anything is ranked, so it
+   * cannot move the order of the others either; those candidates are neither in `hits` nor in `held`.
    */
-  async searchAmong(query: string, readable: () => Readable, { limit = 50, ...filters }: RecordSearchFilters & { limit?: number } = {}): Promise<{ hits: RecordSearchHit[]; held: string[] }> {
+  async searchAmong(query: string, readable: () => Readable, { limit = 50, keep, ...filters }: RecordSearchFilters & { limit?: number; keep?: (candidate: { recordId: string; tags: readonly string[] }) => boolean } = {}): Promise<{ hits: RecordSearchHit[]; held: string[] }> {
     const wanted = queryTerms(query);
     if (!wanted.length) return { hits: [], held: [] };
     await this.catchUp();
@@ -149,8 +150,10 @@ export class RecordSearch {
     const { clause, values } = readable(), { clauses, params } = conditions(filters);
     const from = `FROM search_index JOIN search_docs d ON d.doc = search_index.rowid JOIN records r ON r.id = d.record_id WHERE ${["search_index MATCH ?", ...clauses].join(" AND ")}`;
     const held = this.db.sqlite.prepare(`SELECT r.id ${from} AND NOT (${clause})`).all(values, matching(wanted), ...params).map(({ id }) => id as string);
-    const pages = this.db.sqlite.prepare(`SELECT r.id, r.title, r.body, r.tags, json_extract(r.properties, '$.appName') AS app ${from} AND ${clause} ORDER BY ${HAPPENED_MS} DESC, r.id LIMIT ${CANDIDATES}`)
-      .all(values, matching(wanted), ...params).map((row, place) => ({ id: row.id as string, place, path: "", title: headingOf(row), content: row.body as string }));
+    const rows = this.db.sqlite.prepare(`SELECT r.id, r.title, r.body, r.tags, json_extract(r.properties, '$.appName') AS app ${from} AND ${clause} ORDER BY ${HAPPENED_MS} DESC, r.id LIMIT ${CANDIDATES}`)
+      .all(values, matching(wanted), ...params);
+    const candidates = keep ? rows.filter((row) => keep({ recordId: row.id as string, tags: JSON.parse(row.tags as string) as string[] })) : rows;
+    const pages = candidates.map((row, place) => ({ id: row.id as string, place, path: "", title: headingOf(row), content: row.body as string }));
     const { ranked } = scorePages(query, pages);
     ranked.sort((a, b) => b.score - a.score || a.page.place - b.page.place);
     return { hits: this.describe(query, ranked.slice(0, Math.max(0, Math.floor(limit))).map(({ page, score }) => [page.id, score] as const)), held };

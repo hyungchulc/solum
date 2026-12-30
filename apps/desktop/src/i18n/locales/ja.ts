@@ -4186,4 +4186,10 @@ export const ja = {
   "Models you let learn from what you send": "送った内容を学習に使わせたモデル",
   "These models may use what is sent to them to improve themselves, and you have agreed to that for the terms as they are now. Take a yes back to be asked again the next time you pick that model.": "これらのモデルは送られた内容を自身の改善に使う場合があり、今の規約に対して同意されています。同意を戻すと、次にそのモデルを選んだときにまた尋ねます。",
   "Agreed": "同意済み",
+  "Chats that keep the model from before the restore, or stay on this computer as before: {count}": "復元前のモデルをそのまま使うか、以前と同じくこのコンピュータ内だけで答えるチャット: {count}件",
+  "Names of the models of a program": "プログラムごとのモデル名",
+  "Reserves for Quota": "クォータで残しておく分",
+  "These MCP servers are off: {names}. A tool that this workspace did not allow is off too, and every other one asks first. Look at them in Connections before you turn them on.": "次の MCP サーバーはオフになっています: {names}。このワークスペースで許可していなかったツールもオフのままで、ほかのツールはすべて先に確認を求めます。オンにする前に「接続」で確認してください。",
+  "These settings are not as in the backup, because this workspace allowed less or deleted later. On a new computer that is how Solum starts. Change the ones that you want:": "このワークスペースのほうが許可する範囲が狭いか、削除が遅い設定だったため、次の設定はバックアップと異なります。新しいコンピュータでは Solum の初期設定に従います。必要なものを変更してください:",
+  "What this workspace does not allow stays off, even if the backup had it on. A new computer allows only what Solum starts with. Afterwards you see here which settings that were.": "このワークスペースで許可していないものは、バックアップでオンだった場合もオフのままです。新しいコンピュータでは、Solum が最初に許可しているものだけが許可されます。該当する設定は、復元後にここに表示されます。",
 } satisfies Record<MessageKey, string>

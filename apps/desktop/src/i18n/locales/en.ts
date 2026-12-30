@@ -4184,5 +4184,11 @@ export const en = {
   "Models you let learn from what you send": "Models you let learn from what you send",
   "These models may use what is sent to them to improve themselves, and you have agreed to that for the terms as they are now. Take a yes back to be asked again the next time you pick that model.": "These models may use what is sent to them to improve themselves, and you have agreed to that for the terms as they are now. Take a yes back to be asked again the next time you pick that model.",
   "Agreed": "Agreed",
+  "Chats that keep the model from before the restore, or stay on this computer as before: {count}": "Chats that keep the model from before the restore, or stay on this computer as before: {count}",
+  "Names of the models of a program": "Names of the models of a program",
+  "Reserves for Quota": "Reserves for Quota",
+  "These MCP servers are off: {names}. A tool that this workspace did not allow is off too, and every other one asks first. Look at them in Connections before you turn them on.": "These MCP servers are off: {names}. A tool that this workspace did not allow is off too, and every other one asks first. Look at them in Connections before you turn them on.",
+  "These settings are not as in the backup, because this workspace allowed less or deleted later. On a new computer that is how Solum starts. Change the ones that you want:": "These settings are not as in the backup, because this workspace allowed less or deleted later. On a new computer that is how Solum starts. Change the ones that you want:",
+  "What this workspace does not allow stays off, even if the backup had it on. A new computer allows only what Solum starts with. Afterwards you see here which settings that were.": "What this workspace does not allow stays off, even if the backup had it on. A new computer allows only what Solum starts with. Afterwards you see here which settings that were.",
 } as const
 export type MessageKey = keyof typeof en

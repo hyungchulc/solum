@@ -48,7 +48,8 @@ import { DeviceServer } from "./deviceServer.js";
 import { InboxServer } from "./inboxServer.js";
 import { RepriseImport, type Migrate } from "./repriseImport.js";
 import { ModelDownloads } from "./modelDownloads.js";
-import { askForDownload, forgetDownload, goOnWithDownload, localModels, removeModel, stopDownload } from "./modelRoutes.js";
+import { askForDownload, forgetDownload, goOnWithDownload, localModels, localModelReferences, removeModel, stopDownload } from "./modelRoutes.js";
+import { installModelDeletionGuard, type ModelDeletionGuard } from "./modelDeletionGuard.js";
 import { clearSuggestion, dismissAllSuggestions, dismissSuggestion, ignoreSuggestion, modelSuggestionState, modelSuggestionSummary, modelSuggestions, muteModelProvider, snoozeSuggestion, unignoreSuggestion, unmuteModelProvider } from "./modelUpdateRoutes.js";
 import { DataExport, exportPlan, startExport } from "./dataExport.js";
 import { bringChats, bringNotes, previewChatImport, previewNotes, requireWorkspace, takeNotes } from "./noteTransfer.js";
@@ -63,9 +64,11 @@ import { acceptCliBypass, cliBypassAudit, cliPermissionStatus, probeCliPermissio
 import { connectGoogleService, disconnectGoogle, listConnectors, saveGoogleClient, setGoogleServiceCapability } from "./connectors.js";
 import { forgetAllPickedDriveFiles, forgetPickedDriveFile, listPickedDriveFiles, pickDriveFile } from "./drivePicker.js";
 import { readDrivePickerConfig, removeDrivePickerConfig, saveDrivePickerConfig } from "./pickerConfig.js";
+import { googleStatus } from "./googleStatus.js";
 import { clearTaskRouting, listTaskRoutingAudit, planTaskRouting, readTaskRouting, setTaskRouting, summarizeTaskRouting } from "./taskRouting.js";
 import { exportWorkspaceLayout, getDashboardLayout, getSidebarLayout, importWorkspaceLayout, listLayoutPresets, putDashboardLayout, putSidebarLayout, resetDashboardLayout, resetLayoutPreset, resetSidebarLayout } from "./layoutRoutes.js";
 import { dashboardSummary } from "./dashboardSummary.js";
+import { deleteTeamRbacMemberships, deleteTeamRbacPolicy, evaluateTeamRbac, getTeamRbac, saveTeamRbacMemberships, saveTeamRbacPolicy, setTeamRbacPolicyActive } from "./teamRbacRoutes.js";
 import { timelineLines, timelineWindow } from "./timeline.js";
 import {
   asObject, InputError, MEMORY_LAYERS, optBoolean, optCount, optDate, optEnum, optString, optStrings,
@@ -94,8 +97,8 @@ export interface SolumContext {
   repriseImport: RepriseImport;
   /** Models that Ollama is getting for Solum. */
   modelDownloads: ModelDownloads;
-  /** Absent until canonical Home/Task model-use and deletion serialization is wired. */
-  modelDeletionGuard?: {withExclusiveDelete<T>(model:string,perform:(verify:()=>void)=>Promise<T>):Promise<T>};
+  /** Wired at context creation: refuses referenced local models and serializes deletion against new model sends. */
+  modelDeletionGuard?: ModelDeletionGuard;
   dataExport: DataExport;
   /** Only an authenticated managed desktop server enables explicit Task execution. */
   taskLifecycle?: TaskLifecycle;
@@ -361,6 +364,7 @@ export async function createSolumContext(
       places: () => findPlaces(db, thisComputer(process.argv[1] && path.resolve(process.argv[1]))),
     };
     ctx.closing = new AbortController();
+    ctx.modelDeletionGuard = installModelDeletionGuard(ctx);
     // What came in last may have been left when solumd stopped.
     if(options.finishRestore){
       let activated=false;
@@ -2776,6 +2780,7 @@ const ROUTES: Route[] = [
   }),
   route("DELETE", "/api/conversations/:id", ({ ctx, params }) => ({ deleted: found(new Conversations(ctx.db).delete(params[0]!) || null, "Chat") })),
   route("GET", "/api/local-models", ({ ctx, signal,workspaceSeen }) => localModels(ctx, signal,workspaceSeen)),
+  route("GET", "/api/models/local/:id/references", localModelReferences),
   route("GET", "/api/local-models/downloads", ({ ctx }) => ({ downloads: ctx.modelDownloads.list() })),
   route("POST", "/api/local-models/downloads", startsPrograms(askForDownload)),
   route("POST", "/api/local-models/downloads/:id/go-on", startsPrograms(goOnWithDownload)),
@@ -2991,6 +2996,8 @@ const ROUTES: Route[] = [
   route("POST", "/api/connectors/google/connect", connectGoogleService),
   route("POST", "/api/connectors/google/disconnect", disconnectGoogle),
   route("POST", "/api/connectors/google/services/:serviceId/capabilities", setGoogleServiceCapability),
+  // Google Workspace status summary (#521, slice 5a): one read-only call for every service, the Picker and picked files.
+  route("GET", "/api/connectors/google/status", googleStatus),
   // Google Drive Picker picked files (#521, slice 3h): the files the user explicitly picked, their record and removal.
   route("GET", "/api/connectors/google/drive/picked", listPickedDriveFiles),
   route("POST", "/api/connectors/google/drive/picked", pickDriveFile),
@@ -3005,6 +3012,11 @@ const ROUTES: Route[] = [
   route("GET", "/api/layouts/:kind/export", exportWorkspaceLayout), route("POST", "/api/layouts/:kind/import", importWorkspaceLayout),
   // Landing dashboard summary (#519, Slice 2): one light, read-only answer of what is waiting and set up.
   route("GET", "/api/dashboard/summary", dashboardSummary),
+  // Team retrieval RBAC (#159, Slice 4): the company policy and each person's role and group keys.
+  route("GET", "/api/team/rbac", getTeamRbac), route("PUT", "/api/team/rbac/policy", saveTeamRbacPolicy),
+  route("POST", "/api/team/rbac/policy/active", setTeamRbacPolicyActive), route("DELETE", "/api/team/rbac/policy/:id", deleteTeamRbacPolicy),
+  route("PUT", "/api/team/rbac/memberships/:personId", saveTeamRbacMemberships), route("DELETE", "/api/team/rbac/memberships/:personId", deleteTeamRbacMemberships),
+  route("POST", "/api/team/rbac/evaluate", evaluateTeamRbac),
 ];
 
 /**
@@ -3226,7 +3238,7 @@ export function createSolumServer(ctx: SolumContext, server = http.createServer(
       const missingFile = (error as NodeJS.ErrnoException)?.code === "ENOENT";
       const message = status === 500 ? "Internal error." : missingFile ? "Not found." : (error as Error).message;
       const text = status === 500 || missingFile ? undefined : textOf(error);
-      send(res, status, { error: message, ...(text && { text }), ...(error instanceof StaleRecordError && { record: error.record }),
+      send(res, status, { error: message, ...(error instanceof HttpError && error.extra), ...(text && { text }), ...(error instanceof StaleRecordError && { record: error.record }),
         ...(error instanceof StalePageError && { page: { content: error.content, seen: error.content === null ? null : pageHash(error.content) } }) });
     });
   });

@@ -3,6 +3,8 @@ import {
   canRetrieveItem,
   filterRetrievableItems,
   RETRIEVAL_RBAC_LIMITS,
+  RETRIEVAL_RBAC_REASONS,
+  validateRetrievalItemMeta,
   type RetrievalAccessPolicy,
   type RetrievalItemMeta,
   type RetrievalPrincipal,
@@ -347,5 +349,54 @@ describe("filterRetrievableItems", () => {
     expect(filterRetrievableItems(intern, null as unknown as RetrievalItemMeta[], companyPolicy)).toEqual([]);
     expect(filterRetrievableItems(null as unknown as RetrievalPrincipal, docs, companyPolicy)).toEqual([]);
     expect(filterRetrievableItems(intern, docs, { allow: [{ folder: ["marketing"] }] } as unknown as RetrievalAccessPolicy)).toEqual([]);
+  });
+});
+
+describe("validateRetrievalItemMeta and the decision reasons", () => {
+  it("accepts item metadata the filter can read: an id alone, a path, tags, or both", () => {
+    for (const meta of [
+      { id: "doc-1" },
+      { id: "doc-2", path: "marketing/campaigns/q1.md" },
+      { id: "doc-3", tags: [] },
+      { id: "doc-4", path: "company/faq.md", tags: ["public", "#FAQ"] },
+      { id: "doc-5", path: "marketing\u00e9/summary.md", tags: ["marketing"] },
+    ]) {
+      expect(() => validateRetrievalItemMeta(meta), JSON.stringify(meta)).not.toThrow();
+    }
+  });
+
+  it("refuses item metadata the filter cannot read, with a TypeError", () => {
+    const bad: [string, unknown][] = [
+      ["not an object", "doc-1"],
+      ["null", null],
+      ["a list", []],
+      ["no id", { path: "marketing/q1.md" }],
+      ["a blank id", { id: "   " }],
+      ["a non-text id", { id: 7 }],
+      ["an id over 200 characters", { id: "x".repeat(201) }],
+      ["a non-text path", { id: "doc", path: 5 }],
+      ["a traversal path", { id: "doc", path: "../secret/x.md" }],
+      ["an absolute path", { id: "doc", path: "/etc/passwd" }],
+      ["a percent-encoded traversal", { id: "doc", path: "%2e%2e/x.md" }],
+      ["tags that are not a list", { id: "doc", tags: "public" }],
+      ["a non-text tag", { id: "doc", tags: [42] }],
+      ["an empty tag", { id: "doc", tags: ["  "] }],
+      ["a tag over 100 characters", { id: "doc", tags: ["x".repeat(101)] }],
+      ["more than 200 tags", { id: "doc", tags: Array.from({ length: 201 }, (_, index) => `tag${index}`) }],
+    ];
+    for (const [label, meta] of bad) {
+      expect(() => validateRetrievalItemMeta(meta), label).toThrow(TypeError);
+    }
+  });
+
+  it("gives the malformed-item reason the filter returns, and fixed wording for every reason", () => {
+    expect(canRetrieveItem(ceo, { id: "doc", path: "../secret/x.md" } as RetrievalItemMeta, companyPolicy)).toEqual({
+      allowed: false,
+      reason: RETRIEVAL_RBAC_REASONS.malformedItem,
+    });
+    expect(RETRIEVAL_RBAC_REASONS.malformedItem).toBe("Denied: the item metadata is missing or malformed.");
+    for (const reason of Object.values(RETRIEVAL_RBAC_REASONS)) {
+      expect(reason.startsWith("Denied: ")).toBe(true);
+    }
   });
 });

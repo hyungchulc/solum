@@ -7,6 +7,7 @@ import { cliPermissionStatus } from "./cliPermissions.js";
 import { connectionBrokerOf } from "./connectionGrants.js";
 import { connectorsStatus } from "./connectors.js";
 import { summaryForestProposals } from "./forestProposals.js";
+import { googleStatus } from "./googleStatus.js";
 import { layoutStoreOf } from "./layoutRoutes.js";
 import { modelSuggestionSummary } from "./modelUpdateRoutes.js";
 import { taskRoutingOf } from "./taskRouting.js";
@@ -18,12 +19,14 @@ import { taskRoutingOf } from "./taskRouting.js";
  * The landing dashboard is meant to be alive: with one small request it can show what is waiting and what is set up
  * in this workspace, without loading any list. Every number is read now from the store that already owns it — the
  * Memory Forest proposal queue, the new-model suggestion summary (a free-metadata check that records nothing), the
- * connector and connection-grant stores, the CLI permission presets, the workspace layout rows and the task routing
- * audit log. Nothing is cached or copied and nothing is invented: a section that cannot be read now is
+ * connector and connection-grant stores, the CLI permission presets, the workspace layout rows, the task routing
+ * audit log and the team retrieval policy and role/group keys (#159, counts only). Nothing is cached or copied and nothing is invented: a section that cannot be read now is
  * `{ available: false }` and every field it does answer is what the store itself says.
  *
  * What the answer never carries, for any section: no page path, page text, proposal text, task title or body, model
- * prompt, token, secret or account name (not even the Google account address), and no record or agent name. Only
+ * prompt, token, secret or account name (not even the Google account address, its masked label, the Drive Picker API
+ * key or a picked file's name or id), no record or agent name, and no team policy rule (folder, tag, role or group
+ * key) and no person's name, id or key. Only
  * counts, booleans, provider ids, a preset word and UTC timestamps go out. The answer is built section by section: a
  * store that throws (a missing table, a corrupt row) takes only its own section down to `{ available: false }` — the other
  * sections and the 200 still stand, and the error itself (message, SQL, path) never reaches the answer.
@@ -71,6 +74,26 @@ export interface DashboardModelSuggestions {
   mutedProviders: number;
 }
 
+/**
+ * Google Workspace status counts (#521, the same read as `GET /api/connectors/google/status`, #600): counts and
+ * booleans only — never the account address or its masked label, a token, the Picker API key, or a picked file's
+ * name, id or body.
+ */
+export interface DashboardGoogleConnections {
+  /** The Google account holds a sign-in Google accepted (`authenticated` or `connected`). */
+  connected: boolean;
+  /** Built Google services whose read scope is granted and usable now. */
+  readGrantedCount: number;
+  /** Google services this build can read (the ten built services of the catalog; Chat is listed but not built). */
+  totalBuiltServices: number;
+  /** Services that need the user again: `needs_reauth` or `error`. */
+  attentionCount: number;
+  /** Both the Drive Picker app ID and its API key are stored (the key itself is never in this answer). */
+  pickerConfigured: boolean;
+  /** How many files were picked in the Drive Picker — the count only. */
+  pickedCount: number;
+}
+
 /** Connected services and active connection grants (#521). Counts only: no account name, address or token. */
 export interface DashboardConnections {
   available: true;
@@ -78,6 +101,8 @@ export interface DashboardConnections {
   connectedServices: number;
   /** Connection grants an agent may use right now (enabled, not expired, not revoked, same workspace). */
   activeGrants: number;
+  /** The Google Workspace counts, isolated on their own: `{ available: false }` when Google status cannot be read now. */
+  google: ({ available: true } & DashboardGoogleConnections) | DashboardSectionUnavailable;
 }
 
 /** CLI permission presets (#525) in one line: how many CLIs of `CLI_PERMISSION_CLIS` are on each preset. */
@@ -101,6 +126,23 @@ export interface DashboardTaskRouting {
   audit: { total: number; last24h: number; last7d: number; lastDecidedAt: string | null };
 }
 
+/**
+ * Team retrieval policy and per-person role/group keys (#159, the same store as `GET /api/team/rbac`): counts and
+ * booleans only — never a policy's rules (folder, tag, role or group names), a policy id, a person's name or id, or a
+ * role or group key. A personal workspace has no team tables and answers every count zero.
+ */
+export interface DashboardTeamRbac {
+  available: true;
+  /** This workspace has a team (its `team_people` table exists); false in a personal workspace. */
+  teamEnabled: boolean;
+  /** A stored retrieval policy is switched on now. */
+  hasActivePolicy: boolean;
+  /** Every stored policy, active or switched off. */
+  policyCount: number;
+  /** People with stored role and group keys (a damaged row that cannot be read back is left out). */
+  membershipCount: number;
+}
+
 /** The whole `GET /api/dashboard/summary` answer. */
 export interface DashboardSummary {
   generatedAt: string;
@@ -110,6 +152,7 @@ export interface DashboardSummary {
   cliPermissions: DashboardCliPermissions | DashboardSectionUnavailable;
   layouts: DashboardLayouts | DashboardSectionUnavailable;
   taskRouting: DashboardTaskRouting | DashboardSectionUnavailable;
+  teamRbac: DashboardTeamRbac | DashboardSectionUnavailable;
 }
 
 /** Runs one section and keeps its failure inside it: the answer says only that the section is not available now. */
@@ -137,14 +180,30 @@ async function modelSuggestionSection(ctx: SolumContext, signal: AbortSignal): P
   };
 }
 
-function connectionSection(ctx: SolumContext): Omit<DashboardConnections, "available"> {
+function googleConnectionSection(ctx: SolumContext): DashboardGoogleConnections {
+  const status = googleStatus({ ctx });
+  const built = status.services.filter((service) => service.available.length > 0);
+  return {
+    connected: status.connected,
+    readGrantedCount: built.filter((service) => service.grantedRead).length,
+    totalBuiltServices: built.length,
+    attentionCount: status.services.filter((service) => service.state === "needs_reauth" || service.state === "error").length,
+    pickerConfigured: status.picker.configured,
+    pickedCount: status.picker.pickedCount,
+  };
+}
+
+async function connectionSection(ctx: SolumContext): Promise<Omit<DashboardConnections, "available">> {
   const { connectors } = connectorsStatus({ ctx });
   const connectedServices = connectors.flatMap((connector) => connector.services)
     .filter((service) => service.state === "connected" || service.state === "authenticated").length;
   const now = new Date(), workspace = workspaceKey(ctx.db);
   const activeGrants = connectionBrokerOf(ctx.db).grants.list()
     .filter((grant) => connectionGrantStatus(grant, now, workspace) === "active").length;
-  return { connectedServices, activeGrants };
+  // Google status has its own stores (connector account, Picker config, picked files): its failure leaves the
+  // connection counts above standing and takes only the Google counts to { available: false }.
+  const google = await isolated(() => googleConnectionSection(ctx));
+  return { connectedServices, activeGrants, google };
 }
 
 function cliPermissionSection(ctx: SolumContext): Omit<DashboardCliPermissions, "available"> {
@@ -174,19 +233,49 @@ function taskRoutingSection(ctx: SolumContext): Omit<DashboardTaskRouting, "avai
   };
 }
 
+/** Whether stored text parses as a JSON array (what `Team.listMemberships()` reads back; the value itself is not kept). */
+function isJsonArray(raw: string): boolean {
+  try { return Array.isArray(JSON.parse(raw)); } catch { return false; }
+}
+
+/**
+ * The team RBAC store read as a probe and counts only (#159), never through `Team.of`: that installs the team schema
+ * (missing `team_*` tables and `team_log` columns) on an older team workspace, and this summary is a read that writes
+ * nothing. A personal workspace has no `team_people` table, so nothing of a team is read or created there. A legacy
+ * team without the #159 tables has no stored policy and no stored keys: its counts are zero, not an error.
+ */
+function teamRbacSection(ctx: SolumContext): Omit<DashboardTeamRbac, "available"> {
+  const sqlite = ctx.db.sqlite;
+  const hasTable = (name: string) => sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = ?").get(name) !== undefined;
+  if (!hasTable("team_people")) return { teamEnabled: false, hasActivePolicy: false, policyCount: 0, membershipCount: 0 };
+  let policyCount = 0, hasActivePolicy = false, membershipCount = 0;
+  if (hasTable("team_rbac_policies")) {
+    const row = sqlite.prepare("SELECT COUNT(*) AS total, COALESCE(SUM(active = 1), 0) AS active FROM team_rbac_policies").get() as { total: number; active: number };
+    policyCount = Number(row.total);
+    hasActivePolicy = Number(row.active) > 0;
+  }
+  if (hasTable("team_rbac_people")) {
+    // The rows `Team.listMemberships()` reads back: those whose roles and groups are JSON arrays.
+    const rows = sqlite.prepare("SELECT roles, groups FROM team_rbac_people").all() as { roles: string; groups: string }[];
+    membershipCount = rows.filter((row) => isJsonArray(row.roles) && isJsonArray(row.groups)).length;
+  }
+  return { teamEnabled: true, hasActivePolicy, policyCount, membershipCount };
+}
+
 /**
  * `GET /api/dashboard/summary`: every section read now from its own store, each isolated from the others. A read:
  * nothing is written, started or audited.
  */
 export async function dashboardSummary({ ctx, signal }: { ctx: SolumContext; signal: AbortSignal }): Promise<DashboardSummary> {
   const generatedAt = new Date().toISOString();
-  const [forestProposals, modelSuggestions, connections, cliPermissions, layouts, taskRouting] = await Promise.all([
+  const [forestProposals, modelSuggestions, connections, cliPermissions, layouts, taskRouting, teamRbac] = await Promise.all([
     isolated(() => forestProposalSection(ctx)),
     isolated(() => modelSuggestionSection(ctx, signal)),
     isolated(() => connectionSection(ctx)),
     isolated(() => cliPermissionSection(ctx)),
     isolated(() => layoutSection(ctx)),
     isolated(() => taskRoutingSection(ctx)),
+    isolated(() => teamRbacSection(ctx)),
   ]);
-  return { generatedAt, forestProposals, modelSuggestions, connections, cliPermissions, layouts, taskRouting };
+  return { generatedAt, forestProposals, modelSuggestions, connections, cliPermissions, layouts, taskRouting, teamRbac };
 }

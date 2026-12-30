@@ -8,6 +8,7 @@ import { OneDb } from "../db/oneDb.js";
 import { MemoryHub } from "../memory/memoryHub.js";
 import { restoreRights, rightsIn } from "./restore.js";
 import { Team, type Access } from "./team.js";
+import type { RetrievalAccessPolicy } from "../security/retrievalRbac.js";
 
 let base: string, workspace: string, db: OneDb, team: Team, says: boolean;
 const start = async () => {
@@ -97,5 +98,66 @@ describe("a restore on a server with a team", () => {
     expect(await reads("ana", "doc")).toEqual(["doc"]);
     await back(() => { for (const { name } of db.sqlite.prepare("SELECT name FROM sqlite_schema WHERE type = 'table' AND name LIKE 'team_%' ORDER BY name IN ('team_people', 'team_groups', 'team_sources', 'team_log')").all()) db.sqlite.exec(`DROP TABLE ${String(name)}`); });
     expect(await reads("ana", "doc")).toEqual([]);
+  });
+});
+
+describe("a restore with a stored retrieval policy and role keys (#159)", () => {
+  const ceoLists: RetrievalAccessPolicy = {
+    roleHierarchy: ["intern", "ceo"],
+    allow: [{ minRole: "ceo" }, { allowedRoles: ["intern"], tags: ["public"] }],
+  };
+  const ceoOnly: RetrievalAccessPolicy = { allow: [{ allowedRoles: ["ceo"] }] };
+  const tagged = (id: string, tags: string[]) => {
+    db.createRecord({ id, type: "note", title: `Title of ${id}`, body: `The body of ${id}`, tags, provenance: "user_direct" });
+    team.file(`record:${id}`, { access: [{ who: "everyone" }] });
+  };
+
+  it("retrieves nothing until somebody saves a policy again when the backup and the workspace of before had different ones", async () => {
+    const ana = person("ana"), ceo = person("ceo");
+    team.setMemberships(ana, { roles: ["intern"], groups: [] });
+    team.setMemberships(ceo, { roles: ["ceo"], groups: [] });
+    tagged("pub", ["public"]);
+    tagged("salary", ["salary"]);
+    team.saveRetrievalPolicy("company", ceoLists);
+    expect([await reads("ana", "pub", "salary"), await reads("ceo", "pub", "salary")]).toEqual([["pub"], ["pub", "salary"]]);
+    await back(() => { team.saveRetrievalPolicy("company", ceoOnly); });
+    expect(team.retrievalPolicy()).toMatchObject({ id: "restore-denied", policy: { allow: [] } });
+    expect([await reads("ana", "pub", "salary"), await reads("ceo", "pub", "salary")]).toEqual([[], []]);
+
+    // Once somebody saves one again, the role keys of both are still there.
+    team.saveRetrievalPolicy("company", ceoLists);
+    expect([await reads("ana", "pub", "salary"), await reads("ceo", "pub", "salary")]).toEqual([["pub"], ["pub", "salary"]]);
+  });
+
+  it("keeps the role keys of a person only where the workspace of before had the same", async () => {
+    const ana = person("ana"), ceo = person("ceo");
+    team.setMemberships(ana, { roles: ["ceo"], groups: [] });
+    team.setMemberships(ceo, { roles: ["ceo"], groups: [] });
+    tagged("pub", ["public"]);
+    tagged("salary", ["salary"]);
+    team.saveRetrievalPolicy("company", ceoLists);
+    await back(() => { team.setMemberships(ana, { roles: ["intern"], groups: [] }); });
+    expect(team.retrievalPolicy()).toMatchObject({ id: "company", revision: 1 });
+    expect([team.memberships(ana), team.memberships(ceo)]).toEqual([null, { roles: ["ceo"], groups: [] }]);
+    expect([await reads("ana", "pub", "salary"), await reads("ceo", "pub", "salary")]).toEqual([[], ["pub", "salary"]]);
+  });
+
+  it("keeps a policy that only one side had: before the backup, or since the backup", async () => {
+    const ana = person("ana"), ceo = person("ceo");
+    tagged("pub", ["public"]);
+    tagged("salary", ["salary"]);
+    // The backup had no policy, and the workspace of before had one: the gate of before stays.
+    await back(() => {
+      team.setMemberships(ana, { roles: ["intern"], groups: [] });
+      team.setMemberships(ceo, { roles: ["ceo"], groups: [] });
+      team.saveRetrievalPolicy("company", ceoLists);
+    });
+    expect(team.retrievalPolicy()).toMatchObject({ id: "company", revision: 1 });
+    expect([await reads("ana", "pub", "salary"), await reads("ceo", "pub", "salary")]).toEqual([["pub"], ["pub", "salary"]]);
+
+    // The backup had a policy, and the workspace of before had none: the gate of the backup stays too.
+    await back(() => { team.deleteRetrievalPolicy("company"); });
+    expect(team.retrievalPolicy()).toMatchObject({ id: "company", revision: 1 });
+    expect([await reads("ana", "pub", "salary"), await reads("ceo", "pub", "salary")]).toEqual([["pub"], ["pub", "salary"]]);
   });
 });

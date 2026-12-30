@@ -1,0 +1,339 @@
+import {
+  assertExecutionAllowed, canRetrieveItem, cleanRetrievalMemberships, RETRIEVAL_RBAC_LIMITS, RETRIEVAL_RBAC_REASONS, Team,
+  validateRetrievalItemMeta, validateRetrievalPolicy,
+  type MembershipKeys, type RetrievalAccessPolicy, type RetrievalDecision, type RetrievalItemMeta, type RetrievalPrincipal,
+  type StoredMembership, type StoredRetrievalPolicy,
+} from "@solum/core";
+import type { SolumContext } from "./app.js";
+import { HttpError } from "./refuse.js";
+import { InputError, optBoolean, optStrings, reqString, type Input } from "./validate.js";
+
+/**
+ * The daemon's part of the team retrieval policy and each person's role and group keys of #159 (Slice 4). The store
+ * and its validation are `Team` in `@solum/core` (`packages/core/src/team/team.ts`); this module only exposes it as the
+ * REST API the admin screen reads and changes it with:
+ *
+ * - `GET /api/team/rbac` — the active policy, every stored policy (active or switched off) with its id and revision,
+ *   and the stored role and group keys of each person. Read-only and not audited; a personal workspace (no team
+ *   tables) answers `{ teamEnabled: false, policy: null, policies: [], memberships: [] }`.
+ * - `PUT /api/team/rbac/policy` — body `{ id, policy }`: saves a policy under that id and makes it the active one
+ *   (revision +1 on every save of the same id). Needs the header `X-Solum-Request: 1` (403 without it). The policy is
+ *   checked with `validateRetrievalPolicy` — the same reader the retrieval filter uses — before anything is audited
+ *   or stored, so a malformed policy, a bad id or any other body is 400 and changes nothing. Audited as the user's
+ *   own (`user_direct` `settings_change`) with the policy id and its revision only — never the policy.
+ * - `POST /api/team/rbac/policy/active` — body `{ id, active? }`: switches the stored policy on (`active` missing or
+ *   true; it becomes the only active one) or off (`active: false`). Needs the header; an unknown id is 404. Audited
+ *   with the policy id only.
+ * - `DELETE /api/team/rbac/policy/:id` — removes a stored policy; an unknown id is 404. Needs the header; audited
+ *   with the policy id only.
+ * - `PUT /api/team/rbac/memberships/:personId` — body `{ roles, groups }`: stores the role and group keys of a person
+ *   (normalized and checked as the retrieval filter reads them; both lists empty removes the mapping). Needs the
+ *   header; a malformed list or key is 400 and an unknown person is 404. Audited with the person id only — never the
+ *   keys.
+ * - `DELETE /api/team/rbac/memberships/:personId` — removes the stored keys of a person. Needs the header; an unknown
+ *   person is 404, and a person without stored keys is a no-op that is not audited. Audited with the person id only.
+ * - `POST /api/team/rbac/evaluate` — a dry run of the retrieval gate (Slice 6): `{ policy?, principal?, personId?,
+ *   items }` gives back `{ results: [{ id, allowed, reason }], allowedCount, deniedCount, policySource }`. Pure: it
+ *   stores nothing, changes no row, writes no audit entry and reads no document or page — only the id, path and tags
+ *   the caller passes in each item. Needs the header. `policy` left out uses the active stored policy (`policySource`
+ *   `"provided"`, `"stored"`, or `"none"` when no policy is in effect); `principal` or `personId` names who is asking
+ *   (`personId` reads that person's stored role and group keys, as a question does).
+ *
+ * Every write needs a team in this workspace: in a personal workspace the reads answer `teamEnabled: false` and the
+ * writes are 409. The local request boundary (another site's `Origin` 403, another workspace's `X-Solum-Workspace`
+ * 409) sits in front of every route as it does for all the others.
+ */
+
+const UI_ACTOR = "desktop_ui";
+const HEADER = "X-Solum-Request: 1";
+
+interface TeamRbacCall {
+  ctx: SolumContext;
+  params: string[];
+  body: Input;
+  /** The request has the `X-Solum-Request: 1` header of the user's app. */
+  asked: boolean;
+}
+
+export interface TeamRbacStatus {
+  /** Whether this workspace has a team. A personal workspace has neither policies nor keys. */
+  teamEnabled: boolean;
+  /** The active stored policy, or null when none is stored or all are switched off. */
+  policy: StoredRetrievalPolicy | null;
+  /** Every stored policy (active or switched off), ordered by id, with its id and revision. */
+  policies: StoredRetrievalPolicy[];
+  /** The stored role and group keys of each person who has any, ordered by person id. */
+  memberships: StoredMembership[];
+}
+
+/** Every change here is the user's own, so it goes into the audit log before it is made. Only fixed words and ids are in it. */
+function authorize(ctx: SolumContext, target: string): void {
+  assertExecutionAllowed(
+    { action: "settings_change", target, provenance: "user_direct", actor: UI_ACTOR },
+    (decision) => ctx.db.recordAudit({ ...decision, actor: UI_ACTOR }),
+  );
+}
+
+function requireAsked(asked: boolean, what: string): void {
+  if (!asked) throw new HttpError(403, `${what} needs the header ${HEADER}.`);
+}
+
+/** Only the named fields are read; anything else in the body is refused rather than ignored. */
+function onlyKeys(body: Input, allowed: readonly string[], what: string): void {
+  const extra = Object.keys(body).find((key) => !allowed.includes(key));
+  if (extra === undefined) return;
+  const names = allowed.length > 1 ? `${allowed.slice(0, -1).join(", ")} and ${allowed.at(-1)}` : String(allowed[0]);
+  throw new InputError(`${what} accepts only ${names}.`);
+}
+
+/** The id of a policy, checked the way `Team` checks it: text without control characters, trimmed, 1 to 200 characters. */
+function cleanPolicyId(raw: string): string {
+  if (/[\x00-\x1f\x7f]/.test(raw)) throw new InputError("The policy id must not contain control characters.");
+  const clean = raw.trim();
+  if (!clean) throw new InputError("The policy id must not be empty.");
+  if (clean.length > RETRIEVAL_RBAC_LIMITS.id) throw new InputError(`The policy id must be at most ${RETRIEVAL_RBAC_LIMITS.id} characters.`);
+  return clean;
+}
+
+/** A required list of text values; `optStrings` refuses anything else with 400. */
+function reqStrings(body: Input, key: string): string[] {
+  const list = optStrings(body, key);
+  if (list === undefined) throw new InputError(`${key} is required.`);
+  return list;
+}
+
+/** The team of this workspace, or null in a personal workspace. */
+function teamOf(ctx: SolumContext): Team | null {
+  return Team.of(ctx.db, ctx.memoryHub);
+}
+
+/** A write needs a team; a personal workspace has nothing to change. */
+function requireTeam(ctx: SolumContext, what: string): Team {
+  const team = teamOf(ctx);
+  if (!team) throw new HttpError(409, `This workspace has no team, so ${what} cannot be changed.`);
+  return team;
+}
+
+/** Whether the person is known to the team (a row is in `team_people`). */
+function personExists(team: Team, personId: string): boolean {
+  return team.db.sqlite.prepare("SELECT 1 FROM team_people WHERE id = ?").get(personId) !== undefined;
+}
+
+/** The current policies and keys of the workspace, or the safe empty answer of a personal workspace. */
+export function teamRbacStatus(ctx: SolumContext): TeamRbacStatus {
+  const team = teamOf(ctx);
+  if (!team) return { teamEnabled: false, policy: null, policies: [], memberships: [] };
+  return { teamEnabled: true, policy: team.retrievalPolicy(), policies: team.listRetrievalPolicies(), memberships: team.listMemberships() };
+}
+
+/** `GET /api/team/rbac`: reads the active policy, every stored policy and every person's keys. Writes nothing, audits nothing. */
+export function getTeamRbac({ ctx }: TeamRbacCall): TeamRbacStatus {
+  return teamRbacStatus(ctx);
+}
+
+/**
+ * `PUT /api/team/rbac/policy`: saves `{ id, policy }` as the active policy. The policy is validated before anything
+ * is audited or stored, and the audit target names only the policy id and the revision it gets — never the policy.
+ */
+export function saveTeamRbacPolicy({ ctx, body, asked }: TeamRbacCall): TeamRbacStatus {
+  requireAsked(asked, "Saving a team retrieval policy");
+  onlyKeys(body, ["id", "policy"], "A team RBAC policy save");
+  const id = cleanPolicyId(reqString(body, "id"));
+  if (body.policy === undefined) throw new InputError("policy is required.");
+  const policy = body.policy as RetrievalAccessPolicy;
+  // Checked with the same reader the retrieval filter uses: a malformed policy is 400 before anything is audited.
+  validateRetrievalPolicy(policy);
+  const team = requireTeam(ctx, "a team retrieval policy");
+  const earlier = team.listRetrievalPolicies().find((entry) => entry.id === id);
+  const revision = (earlier?.revision ?? 0) + 1;
+  authorize(ctx, `save the team retrieval policy ${id} (revision ${revision})`);
+  team.saveRetrievalPolicy(id, policy);
+  return teamRbacStatus(ctx);
+}
+
+/**
+ * `POST /api/team/rbac/policy/active`: switches the stored policy with this id on (the only active one) or off
+ * (`active: false`). Audited with the policy id only.
+ */
+export function setTeamRbacPolicyActive({ ctx, body, asked }: TeamRbacCall): TeamRbacStatus {
+  requireAsked(asked, "Switching a team retrieval policy on or off");
+  onlyKeys(body, ["id", "active"], "A team RBAC policy switch");
+  const id = cleanPolicyId(reqString(body, "id"));
+  const active = optBoolean(body, "active") ?? true;
+  const team = requireTeam(ctx, "a team retrieval policy");
+  if (!team.listRetrievalPolicies().some((entry) => entry.id === id)) throw new HttpError(404, `There is no team retrieval policy ${id}.`);
+  authorize(ctx, `${active ? "switch on" : "switch off"} the team retrieval policy ${id}`);
+  team.setRetrievalPolicyActive(id, active);
+  return teamRbacStatus(ctx);
+}
+
+/** `DELETE /api/team/rbac/policy/:id`: removes a stored policy. Audited with the policy id only. */
+export function deleteTeamRbacPolicy({ ctx, params, asked }: TeamRbacCall): TeamRbacStatus {
+  requireAsked(asked, "Removing a team retrieval policy");
+  const id = cleanPolicyId(params[0] ?? "");
+  const team = requireTeam(ctx, "a team retrieval policy");
+  if (!team.listRetrievalPolicies().some((entry) => entry.id === id)) throw new HttpError(404, `There is no team retrieval policy ${id}.`);
+  authorize(ctx, `remove the team retrieval policy ${id}`);
+  team.deleteRetrievalPolicy(id);
+  return teamRbacStatus(ctx);
+}
+
+/**
+ * `PUT /api/team/rbac/memberships/:personId`: stores `{ roles, groups }` for one person, checked and normalized as
+ * the retrieval filter reads them before anything is audited. Both empty removes the mapping. The audit target names
+ * the person id only — never the role or group keys.
+ */
+export function saveTeamRbacMemberships({ ctx, params, body, asked }: TeamRbacCall): TeamRbacStatus {
+  requireAsked(asked, "Saving the team role and group keys of a person");
+  onlyKeys(body, ["roles", "groups"], "A team RBAC membership save");
+  const roles = reqStrings(body, "roles"), groups = reqStrings(body, "groups");
+  cleanRetrievalMemberships(roles, "The roles");
+  cleanRetrievalMemberships(groups, "The groups");
+  const personId = params[0] ?? "";
+  const team = requireTeam(ctx, "the role and group keys of a person");
+  if (!personExists(team, personId)) throw new HttpError(404, "There is no such person.");
+  const keys: MembershipKeys = { roles, groups };
+  authorize(ctx, `save the team role and group keys of person ${personId}`);
+  team.setMemberships(personId, keys);
+  return teamRbacStatus(ctx);
+}
+
+/**
+ * `DELETE /api/team/rbac/memberships/:personId`: removes the stored role and group keys of one person. Someone
+ * without stored keys is a no-op that is not audited. The audit target names the person id only.
+ */
+export function deleteTeamRbacMemberships({ ctx, params, asked }: TeamRbacCall): TeamRbacStatus {
+  requireAsked(asked, "Removing the team role and group keys of a person");
+  const personId = params[0] ?? "";
+  const team = requireTeam(ctx, "the role and group keys of a person");
+  if (!personExists(team, personId)) throw new HttpError(404, "There is no such person.");
+  const stored = team.db.sqlite.prepare("SELECT 1 FROM team_rbac_people WHERE person_id = ?").get(personId) !== undefined;
+  if (stored) {
+    authorize(ctx, `remove the team role and group keys of person ${personId}`);
+    team.clearMemberships(personId);
+  }
+  return teamRbacStatus(ctx);
+}
+
+/** The most candidates one dry run evaluates; a longer list is refused rather than cut. */
+const MAX_EVALUATE_ITEMS = 100;
+/** What a candidate may say about itself in a dry run: its id, and its path and tags when it has them. Nothing else is read. */
+const ITEM_KEYS = ["id", "path", "tags"] as const;
+/** The decision for a candidate when no retrieval policy is in effect (as `Asking.permits` lets every candidate pass). */
+const NO_POLICY_REASON = "Allowed: no retrieval policy is in effect.";
+
+/** Where the policy of a dry run came from: the caller's `policy`, the active stored policy, or none (no gate). */
+export type TeamRbacPolicySource = "provided" | "stored" | "none";
+
+/** What a dry run decided for one candidate: the id the caller gave, whether it may enter retrieval, and why. */
+export interface TeamRbacItemDecision {
+  id: string;
+  allowed: boolean;
+  reason: string;
+}
+
+export interface TeamRbacEvaluation {
+  /** One decision for each item, in the order the caller gave them. */
+  results: TeamRbacItemDecision[];
+  allowedCount: number;
+  deniedCount: number;
+  policySource: TeamRbacPolicySource;
+}
+
+/**
+ * The `items` of a dry run: at most 100 candidates, each an object with a non-empty string id and, when given, a text
+ * path and a list of text tags. Anything else is 400 before anything is decided. A path or tag that the filter itself
+ * refuses (a traversal, a wildcard, an over-long tag) is not 400: that candidate is denied as malformed (fail-closed).
+ */
+function evaluateItems(body: Input): RetrievalItemMeta[] {
+  const raw = body.items;
+  if (raw === undefined || raw === null) throw new InputError("items is required.");
+  if (!Array.isArray(raw)) throw new InputError("items must be a list.");
+  if (raw.length > MAX_EVALUATE_ITEMS) throw new InputError(`items must have at most ${MAX_EVALUATE_ITEMS} entries.`);
+  return raw.map((entry, index) => {
+    if (typeof entry !== "object" || entry === null || Array.isArray(entry)) throw new InputError(`items[${index}] must be an object.`);
+    const item = entry as Record<string, unknown>;
+    const extra = Object.keys(item).find((key) => !(ITEM_KEYS as readonly string[]).includes(key));
+    if (extra !== undefined) throw new InputError(`items[${index}] accepts only id, path and tags.`);
+    if (typeof item.id !== "string" || !item.id.trim()) throw new InputError(`items[${index}].id must be a non-empty string.`);
+    const path = item.path ?? undefined, tags = item.tags ?? undefined;
+    if (path !== undefined && typeof path !== "string") throw new InputError(`items[${index}].path must be a string.`);
+    if (tags !== undefined && (!Array.isArray(tags) || !tags.every((tag) => typeof tag === "string"))) {
+      throw new InputError(`items[${index}].tags must be a list of strings.`);
+    }
+    return {
+      id: item.id,
+      ...(path !== undefined && { path: path as string }),
+      ...(tags !== undefined && { tags: tags as string[] }),
+    };
+  });
+}
+
+/** The decision for one candidate when no policy is in effect: it passes unless its own metadata cannot be read. */
+function metadataDecision(item: RetrievalItemMeta): RetrievalDecision {
+  try {
+    validateRetrievalItemMeta(item);
+    return { allowed: true, reason: NO_POLICY_REASON };
+  } catch {
+    return { allowed: false, reason: RETRIEVAL_RBAC_REASONS.malformedItem };
+  }
+}
+
+/**
+ * `POST /api/team/rbac/evaluate`: a dry run of the retrieval gate for a list of candidates, with the policy and
+ * principal the caller names — a provided `policy` or the active stored one, a provided `principal` or the stored
+ * role and group keys of `personId`. Pure: nothing is stored, changed or audited, and no record or page is read; the
+ * decision of each candidate uses only the id, path and tags the caller passes. Needs the header `X-Solum-Request: 1`.
+ */
+export function evaluateTeamRbac({ ctx, body, asked }: TeamRbacCall): TeamRbacEvaluation {
+  requireAsked(asked, "Evaluating a team retrieval policy");
+  onlyKeys(body, ["policy", "principal", "personId", "items"], "A team RBAC evaluation");
+  const items = evaluateItems(body);
+  const providedPolicy = body.policy ?? undefined, providedPrincipal = body.principal ?? undefined, providedPerson = body.personId ?? undefined;
+  if (providedPrincipal !== undefined && providedPerson !== undefined) throw new InputError("Give either principal or personId, not both.");
+  if (providedPrincipal === undefined && providedPerson === undefined) throw new InputError("principal or personId is required.");
+  if (providedPerson !== undefined && (typeof providedPerson !== "string" || !providedPerson.trim())) {
+    throw new InputError("personId must be a non-empty string.");
+  }
+  if (providedPrincipal !== undefined && (typeof providedPrincipal !== "object" || providedPrincipal === null || Array.isArray(providedPrincipal))) {
+    throw new InputError("principal must be an object.");
+  }
+
+  // The team is opened only when the stored policy or a person's stored keys are needed: a dry run with a provided
+  // policy and principal reads nothing from the database at all.
+  const team = providedPerson !== undefined || providedPolicy === undefined ? teamOf(ctx) : null;
+
+  let policy: RetrievalAccessPolicy | null = null;
+  let policySource: TeamRbacPolicySource = "none";
+  if (providedPolicy !== undefined) {
+    try { validateRetrievalPolicy(providedPolicy); } catch (error) { throw new InputError((error as Error).message); }
+    policy = providedPolicy as RetrievalAccessPolicy;
+    policySource = "provided";
+  } else if (team) {
+    const stored = team.retrievalPolicy();
+    // A stored row that cannot be read back comes as a null policy: it stays "stored" and the filter denies everything.
+    if (stored) { policy = stored.policy; policySource = "stored"; }
+  }
+
+  let principal: RetrievalPrincipal;
+  if (providedPrincipal !== undefined) {
+    principal = providedPrincipal as RetrievalPrincipal;
+  } else {
+    if (!team) throw new HttpError(409, "This workspace has no team, so a person's stored role and group keys cannot be read.");
+    const personId = providedPerson as string;
+    const row = team.db.sqlite.prepare("SELECT active FROM team_people WHERE id = ?").get(personId);
+    if (!row) throw new HttpError(404, "There is no such person.");
+    // As in a question: a person who is switched off has no keys, so the empty principal keeps everything back.
+    const keys = row.active === 1 ? team.memberships(personId) : null;
+    principal = { id: personId, roles: keys?.roles ?? [], groups: keys?.groups ?? [] };
+  }
+
+  const results = items.map((item): TeamRbacItemDecision => {
+    const decision = policySource === "none"
+      ? metadataDecision(item)
+      : canRetrieveItem(principal, item, policy as RetrievalAccessPolicy);
+    return { id: item.id, allowed: decision.allowed, reason: decision.reason };
+  });
+  const allowedCount = results.filter((result) => result.allowed).length;
+  return { results, allowedCount, deniedCount: results.length - allowedCount, policySource };
+}

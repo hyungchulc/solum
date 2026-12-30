@@ -166,8 +166,11 @@ export const EXPORTED: Record<string, Kept> = {
   team_entries: { file: "team-entries", plain: "id kind ref source_id asker_id agent created_at", flags: "own_list" },
   team_made_from: { file: "team-made-from", plain: "entry_id from_id" },
   team_access: { file: "team-access", plain: "object who", flags: "can_write" },
-  team_log: { file: "team-log", plain: "id at person_id channel agent held model", json: "tools" },
+  team_log: { file: "team-log", plain: "id at person_id channel agent held model policy_id policy_revision", json: "tools" },
   team_log_given: { file: "team-log-given", plain: "log_id entry_id" },
+  // The role and group keys of a person as a company retrieval policy names them, and the policy itself, one active at a time (#159).
+  team_rbac_people: { file: "team-rbac-people", plain: "person_id updated_at", json: "roles groups" },
+  team_rbac_policies: { file: "team-rbac-policies", plain: "id revision updated_at", json: "policy", flags: "active" },
 };
 
 /** The settings have rows of their own kinds, so `exportAll` goes through them by name. */

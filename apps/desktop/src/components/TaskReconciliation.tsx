@@ -34,7 +34,10 @@ export function TaskReconciliation({runId,recordId,preview,readOk,visible=true,r
   const alive=useRef(false),seq=useRef(0),locked=useRef(false),reviewOwner=useRef<{api:Api;runId:string;recordId?:string}|undefined>(undefined)
   const verified=readOk&&visible?reviewedReceipt(preview,runId,recordId):undefined
   const key=keyOf(verified),open=!!review&&review===key&&reviewOwner.current?.api===api&&reviewOwner.current.runId===runId&&reviewOwner.current.recordId===recordId
-  useEffect(()=>{alive.current=true;reviewOwner.current=undefined;setReview(undefined);setAccepted(false);setChanged(false);setFailure('');setChecking(false);setPending(false);locked.current=false;return()=>{alive.current=false;seq.current++}},[api,runId,recordId,visible])
+  // The first commit already holds these defaults; clearing them again on mount wiped a review
+  // clicked before this passive effect flushed (flaky "Review uncertain task" test).
+  const mounted=useRef(false)
+  useEffect(()=>{alive.current=true;if(!mounted.current){mounted.current=true;return()=>{alive.current=false;seq.current++}}reviewOwner.current=undefined;setReview(undefined);setAccepted(false);setChanged(false);setFailure('');setChecking(false);setPending(false);locked.current=false;return()=>{alive.current=false;seq.current++}},[api,runId,recordId,visible])
   useEffect(()=>{if(review&&review!==key){returnFocus.current=!!section.current?.contains(document.activeElement)||!!lastFocus.current&&!lastFocus.current.isConnected;setReview(undefined);setAccepted(false);setChanged(true)}},[key,review])
   useEffect(()=>{if(open)heading.current?.focus();else if(returnFocus.current){returnFocus.current=false;(reviewButton.current??status.current)?.focus()}},[open,key])
   useEffect(()=>{if(!open||!visible||pending)return;const timer=setInterval(()=>void refresh(),2000);return()=>clearInterval(timer)},[open,visible,pending,refresh])
