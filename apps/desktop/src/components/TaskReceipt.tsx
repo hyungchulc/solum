@@ -80,7 +80,8 @@ export function TaskReceipt({proposal,visible=true,onOpenRecord,onReviewHome,det
     <strong>{proposal.title}</strong><p className="muted">{t('Task proposed ({count} workers)',{count:proposal.workers})} · {t('Status not checked in Timeline.')}</p>
     <button type="button" className="btn" onClick={()=>void onReviewHome()}>{t('Review task in Home')}</button>
   </section>
-  const status:MessageKey=!state||!readOk?'Task status not verified':state.run.uncertain||state.start==='uncertain'?'Task outcome uncertain — no retry':state.run.state==='cancelled'?'Cancelled':state.run.state==='held'?'Task held':state.start==='running'?'Running':state.start==='finished'?'Task execution finished':key?'Waiting for your approval':'Task cannot start now'
+  const summary=state?.workerSummary,partly=!!summary&&summary.succeeded>0&&summary.succeeded<summary.planned
+  const status:MessageKey=!state||!readOk?'Task status not verified':state.run.uncertain||state.start==='uncertain'?'Task outcome uncertain — no retry':state.run.state==='cancelled'?'Cancelled':state.run.state==='held'?'Task held':state.start==='running'?'Running':state.start==='finished'?partly?'Partly done':'Task execution finished':key?'Waiting for your approval':'Task cannot start now'
   const blockers={budget_configuration_invalid:'Task budget settings could not be verified.',monthly_budget_insufficient:'This Task exceeds the remaining monthly budget.',token_budget_insufficient:'This Task exceeds an available model token budget.',other_running_or_uncertain:'Another Task is running or has an unresolved outcome.',policy_changed:'Task permissions or model settings changed. Ask again to create a fresh proposal.'} as const satisfies Record<NonNullable<Inspection['startBlocker']>,MessageKey>
   const blocker=readOk&&state?.startBlocker
   const canCancel=readOk&&state&&state.start!=='finished'&&state.start!=='uncertain'&&state.run.state!=='cancelled'
