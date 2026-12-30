@@ -27,7 +27,8 @@ class FakeTelegram {
     this.bodies.push(body);
     const answer = (status: number, result?: unknown) => new Response(JSON.stringify(status === 200 ? { ok: true, result } : { ok: false, error_code: status, description: "x" }), { status });
     if (token !== TOKEN) return answer(401);
-    await onCall[method!]?.();
+    const other = await onCall[method!]?.();
+    if (other instanceof Response) return other;
     if (this.status[method!]) return answer(this.status[method!]!);
     if (method === "getUpdates") {
       const { offset, limit } = body;
@@ -57,7 +58,7 @@ let channels: ChannelRuntime;
 let asked: string[];
 let reply: string;
 let now: number;
-/** Runs before a request of this kind is answered. */
+/** Runs before a request of this kind is answered, and can answer it itself. */
 let onCall: Record<string, () => unknown>;
 const check = () => channels.run(new AbortController().signal);
 
@@ -225,6 +226,24 @@ describe("Telegram", () => {
     await check();
     await check();
     expect(telegram.sent).toHaveLength(1);
+  });
+
+  it("waits as long as Telegram asks, and then sends the same part of an answer again", async () => {
+    await connect();
+    reply = "word ".repeat(3000);
+    telegram.write("Tell me more");
+    let sends = 0;
+    // Telegram takes about one message a second in a chat, so a long answer in several parts runs into this.
+    onCall.sendMessage = () => { if (++sends === 1 || sends === 3) return new Response(JSON.stringify({ ok: false, error_code: 429, description: "Too Many Requests: retry after 0", parameters: { retry_after: 0.01 } }), { status: 429 }); };
+    await check();
+    expect(telegram.sent.map(({ text }) => text).join(" ")).toBe(reply.trim());
+    expect([asked.length, channels.status("telegram").problem]).toEqual([1, undefined]);
+    // A pause of minutes is too long to hold up the other messengers. The user reads why there is no answer.
+    onCall.sendMessage = () => new Response(JSON.stringify({ ok: false, error_code: 429, parameters: { retry_after: 600 } }), { status: 429 });
+    telegram.sent = [];
+    telegram.write("And this?");
+    await check();
+    expect([telegram.sent, channels.status("telegram").problem]).toEqual([[], "An answer was not sent. Telegram asks Solum to wait for a while."]);
   });
 
   it("sends no other part of an answer to somebody else", async () => {

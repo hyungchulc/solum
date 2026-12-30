@@ -45,6 +45,8 @@ import { recorder } from './recorder'
 import type { OneDbIntent } from './components/OneDbView'
 import { useI18n, type MessageKey } from './i18n'
 import { SidebarPresetsContext, sidebarSections, useSidebarPresets } from './sidebarPresets'
+import { sidebarTarget, type SidebarCommand } from './sidebarItems'
+import type { SidebarTarget } from '../../../packages/core/src/settings/sidebarLayout'
 import { defaultModelOf } from "../../../packages/core/src/settings/settings"
 
 const UsageView = lazy(() => import('./components/UsageView').then(module => ({ default: module.UsageView })))
@@ -259,18 +261,22 @@ export default function App() {
       const timeout = setTimeout(() => controller.abort(), 5000)
       try {
         const next = await here.activity(controller.signal)
-        if (live && mine === seq) setActivity(next)
+        // Every view is drawn again with a new one, so what is the same as before stays the same object.
+        if (live && mine === seq) setActivity(before => JSON.stringify(before)===JSON.stringify(next) ? before : next)
       } catch {
         // With no answer nothing is known to be running, so counts from before do not stay up.
-        if (live && mine === seq) setActivity(emptyLiveActivity())
+        if (live && mine === seq) setActivity(before => JSON.stringify(before)===JSON.stringify(emptyLiveActivity()) ? before : emptyLiveActivity())
       } finally {
         clearTimeout(timeout)
         if (current === controller) current = undefined
       }
     }
     void look()
-    const timer = setInterval(() => { void look() }, 1500)
-    return () => { live = false; current?.abort(); clearInterval(timer) }
+    // Nobody sees it while the window is hidden. It is looked up again at once when the window is back.
+    const again = () => { if (document.visibilityState !== 'hidden') void look() }
+    const timer = setInterval(again, 1500)
+    document.addEventListener('visibilitychange', again)
+    return () => { live = false; current?.abort(); clearInterval(timer); document.removeEventListener('visibilitychange', again) }
   },[data?.workspaceKey])
   useEffect(()=>{
     // A window that gets narrow would otherwise hide its content behind panels that were beside it.
@@ -629,6 +635,20 @@ export default function App() {
     stale: refresh,
     failed: setCommandError,
   }
+  /** The saved view on the screen, when the sidebar has an item of its own for it. */
+  const viewHere = page==='One DB'&&sidebarPresets.layout.sections.some(({items})=>items.some(({target,hidden})=>!hidden&&target.kind==='view'&&target.viewId===oneDb.view)) ? oneDb.view : undefined
+  function openSidebarItem(target:SidebarTarget) {
+    const commands:Record<SidebarCommand,()=>void> = {'action:new-record':paletteActions.newRecord,'action:quick-capture':paletteActions.quickCapture,'action:timeline':paletteActions.timeline,'action:captions':paletteActions.captions}
+    setCommandError('')
+    if(over('sidebar')) setSidebarOpen(false)
+    if(target.kind==='settings') setSettingsTab(target.tab)
+    else if(target.kind==='view') {showView('One DB',true);openView(target.viewId);void refresh()}
+    else if(target.kind==='record') void paletteActions.openRecord(target.recordId).catch(failure=>setCommandError(errorMessage(failure)))
+    else if(target.kind==='memory') paletteActions.openMemoryPage({path:target.path,title:''})
+    // The page, because a press in the sidebar should not start a job.
+    else if(target.kind==='job') {showView('Scheduler',true);void refresh()}
+    else if(target.kind==='command') commands[target.commandId as SidebarCommand]?.()
+  }
   const props = {data,refresh,inspector,openInspector}
   const current = navigation.find(item=>item.label===page)!
   const identity=assistantIdentity(data.settings.general), homeName=identity.assistantName||t('Home')
@@ -643,11 +663,16 @@ export default function App() {
           {group.items.map(item=>{
             const pageId=item.target.kind==='page'?item.target.page:undefined
             const nav=navigation.find(candidate=>(candidate.label==='One DB'?'onedb':candidate.label.toLowerCase())===pageId)
-            if(!nav)return <button type="button" className="source-row" disabled key={item.id}><span className="truncate" dir="auto">{item.label??t('Unavailable sidebar item')}</span><span className="sr-only">{t('Unavailable')}</span></button>
+            if(!nav){
+              const {name,icon:Icon}=sidebarTarget(item.target,data,t),text=<span className="truncate" dir="auto">{item.label??name??t('Unavailable sidebar item')}</span>
+              if(!name)return <button type="button" className="source-row" disabled key={item.id}>{text}<span className="sr-only">{t('Unavailable')}</span></button>
+              if(item.target.kind==='link')return <a className="source-row" key={item.id} href={item.target.url} title={item.target.url} target="_blank" rel="noreferrer"><Icon/>{text}</a>
+              return <button type="button" className="source-row" key={item.id} aria-current={item.target.kind==='view'&&item.target.viewId===viewHere?'page':undefined} onClick={()=>openSidebarItem(item.target)}><Icon/>{text}</button>
+            }
             const {label,icon:Icon}=nav
-            return <Fragment key={item.id}><button className="source-row" aria-current={page===label&&!(label==='One DB'&&pinnedView)?'page':undefined}
+            return <Fragment key={item.id}><button className="source-row" aria-current={page===label&&!(label==='One DB'&&(pinnedView||viewHere))?'page':undefined}
             onClick={()=>{showView(label,true);openView();void refresh()}}>{label==='Home'?<AssistantAvatar icon={identity.assistantIcon} size={15}/>:<Icon/>}<span className="truncate" dir="auto">{item.label??(label==='Home'?homeName:t(label))}</span></button>
-            {label==='One DB' && data.savedViews.filter(view=>view.pinned).map(view=><button className="source-row !pl-7" key={view.id} aria-current={page===label&&pinnedView===view.id?'page':undefined}
+            {label==='One DB' && data.savedViews.filter(view=>view.pinned).map(view=><button className="source-row !pl-7" key={view.id} aria-current={page===label&&!viewHere&&pinnedView===view.id?'page':undefined}
               onClick={()=>{showView(label,true);openView(view.id);void refresh()}}><Pin/><span className="truncate">{view.name}</span></button>)}
           </Fragment>})}
         </div>)}
@@ -671,7 +696,9 @@ export default function App() {
           <button className="icon" aria-label={t('Quick capture')} aria-haspopup="dialog" title={t('Quick capture')+shown('quickCapture')} onClick={openCapture}><SquarePen/></button>
           <button className="icon" aria-label={t('Timeline')} aria-haspopup="dialog" title={t('Timeline')+shown('timeline')} onClick={()=>showTimeline(true)}><History/></button>
           <button className="icon" aria-label={t('Live captions')} aria-pressed={captions} title={t('Live captions')+shown('captions')} onClick={()=>setCaptions(open=>!open)}><CaptionsIcon/></button>
-          <NoticeCenter key={data.workspaceKey} fresh={data} popups={data.settings.general.noticePopups} memory={data.activeMemorySystem} go={(next,recordId)=>{if(next==='Meetings'&&recordId)setMeeting(recordId);showView(next,true);void refresh()}}/>
+          <NoticeCenter key={data.workspaceKey} fresh={data} popups={data.settings.general.noticePopups} memory={data.activeMemorySystem} go={(next,recordId)=>{
+            if(next==='One DB'&&recordId){setCommandError('');void paletteActions.openRecord(recordId).catch(failure=>setCommandError(errorMessage(failure)));return}
+            if(next==='Meetings'&&recordId)setMeeting(recordId);showView(next,true);void refresh()}}/>
           <button className="icon" aria-label={t('Help: {topic}',{topic:t(page)})} aria-haspopup="dialog" title={t('Help: {topic}',{topic:t(page)})} onClick={()=>openHelp(`view:${page}`)}><CircleHelp/></button>
           <button className="icon" aria-label={t('Refresh workspace')} title={t('Refresh workspace')} disabled={refreshing} onClick={refresh}><RefreshCw className={refreshing?'animate-spin':''}/></button>
           <span className="toolbar-divider"/>
@@ -698,7 +725,7 @@ export default function App() {
           <Fragment key={data.workspaceKey}>
           <HomeView {...props} inspectorOpen={inspectorOpen} visible={page==='Home'} picked={picked} defaultModel={defaultModel} selectModel={setPicked} activity={activity} openTaskRecord={paletteActions.openRecord} openModelSettings={()=>setSettingsTab('models')} openSetup={()=>setSetup('connect')}/>
           <RulesView {...props} visible={page==='Rules'}/>
-          {page==='One DB' && <OneDbView key={oneDb.start} {...props} savedId={oneDb.view} setSavedId={view=>setOneDb(now=>({...now,view}))} intent={oneDbIntent} onIntentDone={()=>setOneDbIntent(undefined)}/>}
+          {page==='One DB' && <OneDbView key={oneDb.start} {...props} savedId={oneDb.view} setSavedId={view=>setOneDb(now=>({...now,view}))} intent={oneDbIntent} onIntentDone={()=>setOneDbIntent(undefined)} openHome={focusComposer}/>}
           {page==='Memory' && <MemoryView {...props} page={memoryPage} openSearch={paletteActions.openSearch} openSettings={()=>setSettingsTab('memory')}/>}
           <MeetingsView {...props} visible={page==='Meetings'} defaultModel={defaultModel} opened={meeting} open={setMeeting} start={recordMeeting}/>
           {View && <View {...props}/>}
@@ -724,7 +751,7 @@ export default function App() {
       </div>
     </div>
 
-    {settingsTab && <SettingsModal key={'settings '+data.workspaceKey} data={data} nativeTimelineStatus={nativeTimelineStatus} nativeTimelineEnabled={nativeTimelineEnabled} nativeTimelinePreferenceFailed={nativeTimelinePreferenceFailed} onNativeTimelineEnabled={toggleNativeTimeline} nativeCaptureStatus={nativeCaptureStatus} nativeCaptureEnabled={nativeCaptureEnabled} nativeCapturePreferenceFailed={nativeCapturePreferenceFailed} onNativeCaptureEnabled={toggleNativeCapture} quickAsk={isNativeQuickAsk()?{shortcut:quickAskShortcut,enabled:quickAskEnabled,status:quickAskStatus,error:quickAskError??(!quickAskValid?'conflict':undefined),changeShortcut:changeQuickAskShortcut,toggle:toggleQuickAsk,open:openQuickAsk}:undefined} initialTab={settingsTab} incognito={{enter:enterIncognito,leave:()=>{setSettingsTab(undefined);setLeaving(true)}}} close={()=>setSettingsTab(undefined)} onSettings={applySettings} onData={refresh} openSent={()=>{ setSettingsTab(undefined);setUsageTab('sent');showView('Usage') }} openPermissions={()=>{ setSettingsTab(undefined);showView('Security') }} openSetup={()=>{ setSettingsTab(undefined); setSetup('again') }} openConnect={()=>{ setSettingsTab(undefined); setSetup('connect') }} help={openHelp}/>}
+    {settingsTab && <SettingsModal key={'settings '+data.workspaceKey} data={data} nativeTimelineStatus={nativeTimelineStatus} nativeTimelineEnabled={nativeTimelineEnabled} nativeTimelinePreferenceFailed={nativeTimelinePreferenceFailed} onNativeTimelineEnabled={toggleNativeTimeline} nativeCaptureStatus={nativeCaptureStatus} nativeCaptureEnabled={nativeCaptureEnabled} nativeCapturePreferenceFailed={nativeCapturePreferenceFailed} onNativeCaptureEnabled={toggleNativeCapture} quickAsk={isNativeQuickAsk()?{shortcut:quickAskShortcut,enabled:quickAskEnabled,status:quickAskStatus,error:quickAskError??(!quickAskValid?'conflict':undefined),changeShortcut:changeQuickAskShortcut,toggle:toggleQuickAsk,open:openQuickAsk}:undefined} initialTab={settingsTab} incognito={{enter:enterIncognito,leave:()=>{setSettingsTab(undefined);setLeaving(true)}}} close={()=>setSettingsTab(undefined)} onSettings={applySettings} onData={refresh} openSent={()=>{ setSettingsTab(undefined);setUsageTab('sent');showView('Usage') }} openPermissions={()=>{ setSettingsTab(undefined);showView('Security') }} openConnections={()=>{ setSettingsTab(undefined);showView('Connections') }} openSetup={()=>{ setSettingsTab(undefined); setSetup('again') }} openConnect={()=>{ setSettingsTab(undefined); setSetup('connect') }} help={openHelp}/>}
 
     {palette && <CommandPalette key={'palette '+data.workspaceKey} data={data} running={running} mode={palette} dark={theme.resolved==='dark'} actions={paletteActions} close={closePalette}/>}
     {help && <HelpWindow general={general} workspace={data.workspaceKey} place={help} go={setHelp} close={closeHelp}/>}

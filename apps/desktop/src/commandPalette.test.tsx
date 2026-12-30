@@ -143,6 +143,19 @@ beforeEach(() => {
 })
 afterEach(() => { cleanup(); vi.restoreAllMocks() })
 
+it('goes from the notice of a task that ended to its record, and says so when that is gone', async () => {
+  const task = (recordId: string) => ({ id: `task:${recordId}`, at: '2026-12-01T00:00:00Z', seen: true, kind: 'task_ended' as const, recordId, title: 'Weekly planning', outcome: 'done' as const })
+  vi.spyOn(api, 'notices').mockResolvedValue({ notices: [task('r1'), task('gone')], unchecked: [] })
+  vi.spyOn(api, 'recordsOf').mockResolvedValue({ records: [] } as never)
+  await openApp()
+  const open = async (at: number) => { fireEvent.click(screen.getByRole('button', { name: /^Notices/ })); fireEvent.click((await screen.findAllByRole('button', { name: 'Open the record' }))[at]!) }
+  await open(1)
+  expect(await screen.findByText('This record is no longer there.')).toBeTruthy()
+  await open(0)
+  expect(await screen.findByRole('dialog', { name: 'Edit record' })).toBeTruthy()
+  expect(screen.queryByText('This record is no longer there.')).toBeNull()
+})
+
 describe('command palette in the app', () => {
   it('opens with Cmd+K from a text field, toggles closed, and restores focus', async () => {
     await openApp()

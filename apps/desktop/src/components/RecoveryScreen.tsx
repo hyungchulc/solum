@@ -14,6 +14,7 @@ const reasons:Record<NonNullable<DatabaseRecovery['reason']>,MessageKey>={
   'backup-damaged':'The backup could not be verified.',
   'restore-failed':'The backup could not be restored safely.',
   'folder-unavailable':'The backup folder could not be opened.',
+  'no-backup':'No backup is available to restore: no backup folder is set, or it has no backups.',
   'journal-invalid':'The recovery journal could not be verified.',
   'recovery-incomplete':'Recovery was interrupted and needs review.',
 }
@@ -88,9 +89,11 @@ export function RecoveryScreen({waiting,refresh,refreshing,problem}:{waiting:Wai
   const receiptJournal=verifiedRecoveryJournal(journal)?journal:
     waiting.restartRequired===true&&listed?.restartRequired===true&&listed.workspaceKey===waiting.workspaceKey&&verifiedRecoveryJournal(listed.restore?.recoveryConfirmation?.journal)?listed.restore!.recoveryConfirmation!.journal:undefined
   const prepared=waiting.restartRequired===true&&listed?.restartRequired===true&&listed.workspaceKey===waiting.workspaceKey&&receiptJournal&&verifiedReceipt(listed.restore,receiptJournal)&&ownedBackup(listed,listed.restore!.backup)?listed.restore:undefined
+  // A workspace that was never pinned (no backup was ever made) has no workspace id; the daemon still binds its no-backup waiting state to the exact journal and directory, so only the empty-workspace choice is offered.
+  const unpinnedNoBackup=!!listed&&listed.workspaceId===undefined&&recovery?.reason==='no-backup'&&Array.isArray(listed.backups)&&listed.backups.length===0
   const available=!refreshing&&!busy&&!currentPending&&!alreadyEmpty&&waiting.restartRequired!==true&&waiting.readOnly===true&&recovery?.outcome==='awaiting-choice'&&
     generation!==undefined&&managedDaemonSnapshot().state==='ready'&&currentDesktopWorkspace()===waiting.workspaceKey&&verifiedRecoveryJournal(journal)&&!!listed&&
-    typeof listed.workspaceId==='string'&&!!listed.workspaceId&&listed.workspaceKey===waiting.workspaceKey&&listed.recoveryJournal===journal&&listed.restartRequired!==true&&listed.restore?.done!==false
+    ((typeof listed.workspaceId==='string'&&!!listed.workspaceId)||unpinnedNoBackup)&&listed.workspaceKey===waiting.workspaceKey&&listed.recoveryJournal===journal&&listed.restartRequired!==true&&listed.restore?.done!==false
   const folderMatches=typeof listed?.folder==='string'&&!!listed.folder&&listed.folder===(waiting.backupFolder??recovery?.folder)
   const check=()=>{
     if(dispatching.current)return
@@ -99,10 +102,10 @@ export function RecoveryScreen({waiting,refresh,refreshing,problem}:{waiting:Wai
     retry(n=>n+1);void refresh()
   }
   function choose(kind:'empty'|'restore',element:HTMLElement,backup?:BackupSummary){
-    if(!available||dispatching.current||!list||listing.current!==list||!verifiedRecoveryJournal(journal)||generation===undefined||!list.value.workspaceId)return
-    if(kind==='restore'&&(!backup||!folderMatches||!ownedBackup(list.value,backup)))return
+    if(!available||dispatching.current||!list||listing.current!==list||!verifiedRecoveryJournal(journal)||generation===undefined)return
+    if(kind==='restore'&&(!backup||!folderMatches||!ownedBackup(list.value,backup)||!list.value.workspaceId))return
     choiceButton.current=element;setPassphrase('');setChoiceError('')
-    const base={scope,epoch:list.epoch,workspace:waiting.workspaceDir,workspaceKey:waiting.workspaceKey,journal,generation,workspaceId:list.value.workspaceId}
+    const base={scope,epoch:list.epoch,workspace:waiting.workspaceDir,workspaceKey:waiting.workspaceKey,journal,generation,workspaceId:typeof list.value.workspaceId==='string'?list.value.workspaceId:''}
     setQuestion(kind==='restore'&&backup?{...base,kind,folder:list.value.folder!,backup:{...backup}}:{...base,kind:'empty'})
   }
   function stillCurrent(q:Question):boolean{
@@ -110,7 +113,7 @@ export function RecoveryScreen({waiting,refresh,refreshing,problem}:{waiting:Wai
     return live.current&&currentScope.current===q.scope&&next?.scope===q.scope&&next.epoch===q.epoch&&newest.current===q.epoch&&
       usesManagedDaemon()&&managedDaemonGeneration()===q.generation&&managedDaemonSnapshot().state==='ready'&&currentDesktopWorkspace()===q.workspaceKey&&
       now.recoveryJournal===q.journal&&now.workspaceKey===q.workspaceKey&&now.workspaceDir===q.workspace&&now.readOnly===true&&now.restartRequired!==true&&
-      now.databaseRecovery?.outcome==='awaiting-choice'&&next.value.workspaceKey===q.workspaceKey&&next.value.workspaceId===q.workspaceId&&
+      now.databaseRecovery?.outcome==='awaiting-choice'&&next.value.workspaceKey===q.workspaceKey&&(next.value.workspaceId??'')===q.workspaceId&&
       next.value.recoveryJournal===q.journal&&next.value.workspace===q.workspace&&next.value.restartRequired!==true&&next.value.restore?.done!==false&&
       (q.kind==='empty'||(next.value.folder===q.folder&&next.value.backups.some(item=>!('problem' in item)&&item.name===q.backup.name&&item.digest===q.backup.digest&&ownedBackup(next.value,item))))
   }
