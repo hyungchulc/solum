@@ -372,6 +372,7 @@ export async function runRouted(
     const at = now();
     const started = performance.now();
     const sent = new Map<string, string[] | undefined>(), unsent = new Set<string>();
+    let ended: string | undefined;
     // The callers count letters, and how many of them make a token depends on the language.
     let went = "";
     const send: Send = async (request, options = {}) => {
@@ -410,6 +411,7 @@ export async function runRouted(
         throw error;
       });
       start?.end("answered");
+      ended = answer.ended ?? ended;
       sent.set(entry, answer.searched?.map(hide));
       if (!secret) limits.save(accountingId, answer.limits ?? [], { answered: true, name: asName, now: now() });
       return cover ? { ...answer, text: cover.show(answer.text) } : answer;
@@ -427,7 +429,7 @@ export async function runRouted(
     busy.set(modelId, (busy.get(modelId) ?? 0) + 1);
     try {
       const reply = await run(modelId, standing ? { system: standing.prompt, ...(effort && { effort }) } : {}, send);
-      const usageId = reply.modelUsed === LOCAL_MODEL ? undefined : record({ status: "ok", ...rules, ...(reply.usage ? { ...reply.usage, usageSource: "measured" } : {
+      const usageId = reply.modelUsed === LOCAL_MODEL ? undefined : record({ status: "ok", ...(ended && { error: ended }), ...rules, ...(reply.usage ? { ...reply.usage, usageSource: "measured" } : {
           inputTokens: tokensUsed(went, textLength), outputTokens: tokensUsed(reply.reply), usageSource: "estimated",
         }) });
       // Solum answers some messages itself, such as one that asks for a dashboard. The model got nothing then, so it had no rules either.
