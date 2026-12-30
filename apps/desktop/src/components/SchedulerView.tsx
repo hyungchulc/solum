@@ -133,7 +133,6 @@ export function SchedulerView({data,refresh,opened,closeOpened}:ViewProps & {ope
       </Disclosure>
     </div>
     {opened && <RunView key={opened.runId} jobId={opened.jobId} runId={opened.runId} models={data.models} close={()=>closeOpened?.()}/>}
-    {shownRun && <RunView jobId={shownRun.jobId} runId={shownRun.id} models={data.models} close={()=>setShownRun(undefined)}/>}
     {shownRun && <RunView jobId={shownRun.jobId} runId={shownRun.id} catalog={shownRun.jobType==='own'?[]:undefined} models={data.models} close={()=>setShownRun(undefined)}/>}
     {editing && <ScheduleForm job={editing} timeZone={data.schedulerTimeZone} busy={!!busy} error={error} close={()=>{clear();setEditing(undefined)}}
       save={async schedule=>{if (await run('schedule/'+editing.id,()=>api.schedule(editing.id,schedule))) setEditing(undefined)}}/>}
