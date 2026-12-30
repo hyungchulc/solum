@@ -15,7 +15,7 @@ import {
   applyRestore, assertNoExchange, cancelRestore, clearBackupLeftovers, CONNECTED_DIRS_KEY, createBackup, encryptBackups, encryptionId, listBackups, PLUGIN_DIRS_KEY, clearStaging, prepareRestore, restoreStatus, stopEncryptingBackups, verifyBackup, allowLearnOnce,
   FOREST_CHOICES, superseded, AgentInbox, InboxFunnel, checkTunnels, INBOX_KINDS, publicAddress, ForestAgent, ForestError, ForestPasses, McpError, McpServers, MCP_TOOL_MODES, ToolRun, type AssistantReply, type ToolStep, type ToolCall, answerChat, answerChatFromWeb, answerFromRecords, CAPTION_LIMITS, CONTEXT_LINES, assertExecutionAllowed, AUTO_MODEL, budgetStatus, defaultModelOf, EFFORTS, quotaOrder, type Effort, CaptureStorage, ChannelError, ChannelRuntime, checkMcpServer, deviceAddress, Devices, calendarHost, Calendars, endOpenAsks,
   ChatQueue, checkSignIn, refreshQuotaStatus, chosenNow, Conversations, detectOnboardingConnections, LiveBoard, homePolicy, requireHomePolicy, checkedChatMemoryContext, checkedChatRecordContext, prepareHomeContinuity, type ChatRecordContext, type ChatMemoryContext, type HomePolicy, told,
-  agentEndpoint, BRIDGE_PORT, bridgeCommand, canSearchWeb, cannotSearch, detectAvailableModels, namedModelRows, namedChoice, embedOnDevice, evaluateExecutionGate, generateGrokBotMcpConfig, getDefaultAgentServices,
+  agentEndpoint, BRIDGE_PORT, bridgeCommand, canSearchWeb, cannotSearch, detectAvailableModels, namedModelRows, namedChoice, hasLearnConsent, hasLearnOnce, embedOnDevice, evaluateExecutionGate, generateGrokBotMcpConfig, getDefaultAgentServices,
   getDefaultChannelAdapters, getSettings, GROK_COMPATIBILITY_NOTES,Harness, inEnglish, isChoosing, isDashboardRequest, AiInstaller, type Installer, type InstallTools, INSTALLERS, isInstallable, buildQuickCaptureRecord, NO_AI_TEXTS, LimitLog, isDay, isPluginKind, LANGUAGES, LOCAL_MODEL, mediaType, MemoryHub, migrateRepriseExport, MODEL_TASKS,
   ModelError, MeetingCompletion, REPORT_PARTS, moveOldSettings, findPlaces, planRemoval, thisComputer, Notices, OneDb, readManifest, reasonOf, Recordings, RecordSearch, RecordTrash, RepriseCaptureController, resetSettings,
   resolveModels, SavedViews,
@@ -750,9 +750,11 @@ async function homeModelChoices(call:RouteCall){
   const observed=modelInventory.get(ctx),age=observed?performance.now()-observed.checkedAt:Infinity;
   const setup=getSettings(ctx.db).general.onboardingCompleted===true;
   const models=observed&&observed.setup===setup&&age>=0&&age<HOME_MODEL_CACHE_MS?observed.models:await observeModels(ctx);
-  // No paths, command, login/credential metadata, routing rules or account details.
-  return {workspaceKey:ctx.workspaceKey,defaultModel:defaultModelOf(getSettings(ctx.db).models),
-    models:modelChoices(ctx.db,models).map(({id,name,kind,available,efforts,provider,model,serviceTier})=>({id,name,kind,available,note:"",...(efforts&&{efforts}),...(provider&&{provider,model,serviceTier})}))};
+  const {models:settings}=getSettings(ctx.db);
+  // No paths, command, login/credential metadata, routing rules or account details. "learns" is there while a yes to that is missing,
+  // because this window has no way to give one.
+  return {workspaceKey:ctx.workspaceKey,defaultModel:defaultModelOf(settings),
+    models:modelChoices(ctx.db,models).map(({id,name,kind,available,efforts,provider,model,serviceTier,learns})=>({id,name,kind,available,note:"",...(efforts&&{efforts}),...(provider&&{provider,model,serviceTier}),...(learns&&!hasLearnConsent(settings.learnsConsent,id)&&!hasLearnOnce(ctx.db,id)&&{learns})}))};
 }
 
 /** Counts, switches and fixed sentences only, for the panel in the settings and the file that is made of it. */
@@ -3429,11 +3431,18 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, ctx: 
     throw new HttpError(403, "Authenticated workspace recovery request required.");
   }
 
-  if (req.method !== "GET" && /^\/api\/sync(?:\/|$)/.test(url.pathname)) throw new HttpError(403, "Device sync is not available in this build.");
   const taskRoute = url.pathname.startsWith("/api/task-runs");
-  const taskAuthorized=!ctx.recoveryOnly&&managedAuthenticated&&req.headers["x-solum-request"]==="1"&&
-    req.headers["x-solum-workspace"]===ctx.workspaceKey&&ctx.workspaceKey===workspaceKey(ctx.db);
-  if(taskRoute&&!taskAuthorized)throw new HttpError(403,"Authenticated workspace Task request required.");
+  // Only the managed app, with its own header, for the workspace that is open now, has the authority of `/api/task-runs` and of
+  // sync changes. A generic loopback header, or a query-string workspace, is not that authority.
+  const managedWorkspace = !ctx.recoveryOnly && managedAuthenticated && req.headers["x-solum-request"] === "1" &&
+    req.headers["x-solum-workspace"] === ctx.workspaceKey && ctx.workspaceKey === workspaceKey(ctx.db);
+  const taskAuthorized = managedWorkspace;
+  if (taskRoute && !taskAuthorized) throw new HttpError(403, "Authenticated workspace Task request required.");
+  if (req.method !== "GET" && /^\/api\/sync(?:\/|$)/.test(url.pathname)) {
+    if (!managedWorkspace) throw new HttpError(403, "Authenticated workspace sync request required.");
+    // The product gate: device sync is still staged off in this build (`FolderSync` is created disabled as well).
+    throw new HttpError(403, "Device sync is not available in this build.");
+  }
   // Recovery-only mode deliberately has no usable database. No chat/Task route is
   // allowed above, so fail closed while permitting the owner's recovery choices.
   const waiting = ctx.chatQueue.consent(), home = ctx.recoveryOnly ? { localOnly:true, web:false, version:"recovery-only" } : homePolicy(ctx.db);
