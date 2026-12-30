@@ -1,6 +1,6 @@
 import { isUtf8 } from "node:buffer";
 import { createHash, randomUUID } from "node:crypto";
-import { lstat, mkdir, readFile, readdir, rename, rm, stat, utimes, writeFile } from "node:fs/promises";
+import { access, chmod, chown, constants, lstat, mkdir, readFile, readdir, rename, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { countPages, excerptAround, plain, queryTerms, rankPages, type SearchablePage } from "./ranking.js";
@@ -184,12 +184,24 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
       try {
         if ((await lstat(current)).isSymbolicLink()) throw new Error("Memory path contains a symlink");
       } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "ENAMETOOLONG") throw told(Error, "The name “{name}” is too long for a file. Nothing was changed. A name can have about 250 Latin letters or 80 Korean ones.", { name: [...part].slice(0, 30).join("") + "…" });
         if (!missing(error)) throw error;
         break;
       }
       checked?.add(current);
     }
     return join(this.rootDir, path);
+  }
+
+  /** The path with the names as the disk has them. A letter such as "é" or "한" can be written in two ways, and files from a Mac often have the other one. */
+  private async asOnDisk(path: string): Promise<string> {
+    if (/^[\x00-\x7f]*$/.test(path)) return path;
+    const found: string[] = [];
+    for (const part of path.split("/")) {
+      const names = await readdir(join(this.rootDir, ...found)).catch(() => [] as string[]);
+      found.push(names.includes(part) ? part : names.find((name) => name.normalize("NFC") === part.normalize("NFC")) ?? part);
+    }
+    return found.join("/");
   }
 
   protected async load(path: string, checked?: Set<string>): Promise<string | null> {
@@ -203,24 +215,32 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
 
   /**
    * Pages are read as UTF-8. One in another encoding, such as an old note from Windows, comes in with other characters in
-   * place of its own, and writing that back would destroy it.
+   * place of its own, and writing that back would destroy it. A page that is read-only is so because somebody wants that. `save` puts
+   * a new file in its place, which no rights of the old one would stop.
    */
-  private async requireUtf8(path: string) {
-    const bytes = await readFile(await this.local(path)).catch((error: unknown) => {
+  private async requireEditable(path: string) {
+    const file = await this.local(path), bytes = await readFile(file).catch((error: unknown) => {
       if (!missing(error)) throw error;
       return null;
     });
+    if (bytes && (!((await stat(file)).mode & 0o222) || await access(file, constants.W_OK).then(() => false, () => true))) throw told(Error, "This page is read-only on the disk, so nothing was changed. To change it, allow that for the file first: {path}", { path });
     if (bytes && !isUtf8(bytes)) throw told(Error, "This page is not saved as UTF-8 text, and a change by Solum would destroy what is in it. Nothing was changed. Save it as UTF-8 in another editor first: {path}", { path });
   }
 
   protected async save(path: string, content: string) {
-    if (!path.startsWith(meta + "/")) await this.requireUtf8(path);
+    if (!path.startsWith(meta + "/")) await this.requireEditable(path);
     this.kept.delete(path);
-    const target = await this.local(path);
+    const target = await this.local(path), before = await stat(target).catch((error: unknown) => { if (!missing(error)) throw error; });
     await mkdir(dirname(target), { recursive: true });
-    const tmp = target + "." + randomUUID() + ".tmp";
+    // Not after the page, because with more behind it a long name would not fit any more.
+    const tmp = join(dirname(target), `page.md.${randomUUID()}.tmp`);
     try {
       await writeFile(tmp, content, { flag: "wx", mode: 0o600 });
+      if (before) {
+        // Whoever could read or change the page still can, and nobody else. Where its group cannot be kept, the one of the user gets nothing.
+        const { uid, gid } = await stat(tmp), sameGroup = gid === before.gid || await chown(tmp, uid, before.gid).then(() => true, () => false);
+        await chmod(tmp, before.mode & (sameGroup ? 0o777 : 0o707)).catch(() => { /* A drive without rights. */ });
+      }
       await rename(tmp, target);
     } finally {
       await rm(tmp, { force: true });
@@ -228,6 +248,7 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
   }
 
   protected async remove(path: string) {
+    if (!path.startsWith(meta + "/")) await this.requireEditable(path);
     this.kept.delete(path);
     await rm(await this.local(path), { force: true });
   }
@@ -339,6 +360,7 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
 
   async read(path: string, lineStart?: number, lineEnd?: number) {
     this.checkPage(path);
+    path = await this.asOnDisk(path);
     const revision = (await this.state()).revision;
     const text = await this.load(path);
     if (text === null) throw Object.assign(new Error(`ENOENT: no such memory page, ${path}`), { code: "ENOENT" });
@@ -458,16 +480,16 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
   /** Puts it into the state, which the caller keeps. */
   private async propose(state: State, input: WriteInput): Promise<MemoryProposal> {
     if (this.checkPage(input.path) !== input.layer) throw new Error("Path and memory layer do not match");
-    const { seen, ...rest } = input;
-    await this.requireUtf8(input.path);
-    const before = await this.load(input.path);
+    const { seen, ...rest } = input, path = await this.asOnDisk(input.path);
+    await this.requireEditable(path);
+    const before = await this.load(path);
     if (seen === undefined) {
       if (state.revision !== input.baseRevision) throw told(Error, "Stale baseRevision");
     } else if (hash(before) !== seen) {
       throw told(StalePageError, "This page was changed elsewhere while it was open here. Nothing was saved.", undefined, before);
     }
     const proposal: MemoryProposal = {
-      ...rest, baseRevision: state.revision, mode: input.mode ?? "append", id: randomUUID(), system: this.kind,
+      ...rest, path, baseRevision: state.revision, mode: input.mode ?? "append", id: randomUUID(), system: this.kind,
       status: "pending", createdAt: new Date().toISOString(),
     };
     state.baseHashes[proposal.id] = hash(before);
@@ -493,7 +515,7 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
         { ...approval, action: "memory_commit_upper", target: proposalId, provenance, actor, summary },
         decision => this.onAudit?.({ ...decision, actor, summary }),
       );
-      await this.requireUtf8(proposal.path);
+      await this.requireEditable(proposal.path);
       return this.commit(state, proposal, actor, provenance);
     });
   }
@@ -569,6 +591,7 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
       this.checkPage(snapshot.path);
       const before = await this.load(snapshot.path);
       if (hash(before) !== snapshot.afterHash) throw new Error("Page changed since that revision");
+      await this.requireEditable(snapshot.path);
       // Restoring earlier text must not make proposals written against it valid again.
       this.expireProposals(state, snapshot.path);
       const restoredRevision = randomUUID();
@@ -708,6 +731,7 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
       if (beforeHash !== (previousPageHash ?? "missing") && !copied) {
         throw new Error("Imported capture page changed or disappeared locally; not overwritten");
       }
+      await this.requireEditable(path);
       const state = await this.state();
       const revisionId = randomUUID();
       const snapshot: Snapshot = { path, before, afterHash, actor: "reprise_migration",
