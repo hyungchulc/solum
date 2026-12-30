@@ -92,40 +92,71 @@ describe("a task", () => {
     expect(inbox.claim(id, { key: "next" })).toMatchObject({ text: "Second", attempt: 1 });
   });
 
-  it("is offered again when a lease runs out, three times at most", () => {
-    const { id } = add(), task = post(id);
-    for (let attempt = 1; attempt <= INBOX_LIMITS.claims; attempt++) {
-      expect(inbox.claim(id)).toMatchObject({ id: task.id, attempt });
-      expect(inbox.count(id)).toBe(0);
-      clock += LEASE;
-      expect(inbox.count(id)).toBe(attempt < INBOX_LIMITS.claims ? 1 : 0);
-    }
-    expect(inbox.task(task.id)).toMatchObject({ state: "failed", reason: "leases", claims: 3 });
-    const old = post(id, "Tonight");
+  it("gives a task to nobody else when its agent says nothing for a while, and takes what a slow one says later", () => {
+    const { id } = add(), task = post(id), { claim } = inbox.claim(id, { key: "a" })!;
+    clock += LEASE - 1; expect(inbox.task(task.id)!.state).toBe("claimed");
+    clock += 1; const since = new Date(clock).toISOString();
+    expect(inbox.task(task.id)).toMatchObject({ state: "silent", silentSince: since, claims: 1 }); expect(inbox.task(task.id)).not.toHaveProperty("leaseUntil");
+    // The next run comes every few minutes, for hours.
+    for (let run = 0; run < 100; run++) { expect([inbox.count(id), inbox.claim(id, { key: `run ${run}` })]).toEqual([0, null]); clock += 5 * 60_000; }
+    expect(code(() => inbox.claim(id, { key: "a" }))).toBe("claim_over");
+    expect(inbox.result(id, task.id)).toMatchObject({ state: "silent", attempts: 1 });
+    // It was slow. It has the task again, and nothing was cut off.
+    expect(inbox.progress(id, { claim, text: "Still on hold" }).leaseUntil).toBe(new Date(clock + LEASE).toISOString());
+    expect(inbox.task(task.id)).toMatchObject({ state: "claimed", claims: 1, notes: [{ text: "Still on hold" }] }); expect(inbox.task(task.id)).not.toHaveProperty("silentSince");
+    clock += LEASE * 3;
+    expect(inbox.reply(id, { claim, text: "Booked", status: "done" }).state).toBe("done");
+    expect(inbox.task(task.id)).toMatchObject({ claims: 1, answer: { text: "Booked" }, late: [] });
+    // Other tasks do not wait for a silent one, and it counts as open.
+    const quiet = post(id, "Quiet"), next = post(id, "Next"); inbox.claim(id); clock += LEASE;
+    expect(inbox.claim(id)!.id).toBe(next.id); expect(inbox.forget(quiet.id)).toBe(false);
+    expect(inbox.cancel(quiet.id)).toMatchObject({ state: "cancelled", reason: "user" });
+  });
+
+  it("gives a silent task out again only when the user says so, and never while the agent is heard of", () => {
+    const { id } = add(), task = post(id), a = inbox.claim(id)!;
+    expect(inbox.again(task.id)).toBeNull();
+    clock += LEASE; expect(inbox.again(task.id)).toMatchObject({ state: "waiting", claims: 1 }); expect([inbox.again(task.id), inbox.count(id)]).toEqual([null, 1]);
+    // The first run is still there, and nobody has the task yet.
+    inbox.progress(id, { claim: a.claim, text: "Here" }); expect([inbox.count(id), inbox.claim(id), inbox.task(task.id)!.state]).toEqual([0, null, "claimed"]);
+    clock += LEASE; inbox.again(task.id); const b = inbox.claim(id)!; expect(b).toMatchObject({ id: task.id, attempt: 2 });
+    expect(code(() => inbox.progress(id, { claim: a.claim, text: "Me too" }))).toBe("claim_over");
+    expect(inbox.reply(id, { claim: b.claim, text: "Booked", status: "done" }).state).toBe("done"); expect(inbox.again(task.id)).toBeNull();
+  });
+
+  it("ends a task that nobody takes for 7 days, or that nobody says a word about for 7 days", () => {
+    const { id } = add(), old = post(id, "Tonight");
     clock += INBOX_LIMITS.waitMs;
     expect([inbox.count(id), inbox.task(old.id)!.reason]).toEqual([0, "not_picked_up"]);
+    const quiet = post(id, "Quiet"); clock += INBOX_LIMITS.waitMs - 1; const { claim } = inbox.claim(id)!;
+    clock += LEASE + INBOX_LIMITS.waitMs - 1; expect(inbox.task(quiet.id)!.state).toBe("silent");
+    clock += 1; expect(inbox.task(quiet.id)).toMatchObject({ state: "failed", reason: "leases", claims: 1 });
+    expect(inbox.again(quiet.id)).toBeNull();
+    expect(inbox.reply(id, { claim, text: "At last", status: "done" }).state).toBe("done"); expect(inbox.task(quiet.id)).not.toHaveProperty("reason");
+    // Given out again, it has its 7 days from then on.
+    const again = post(id, "Again"); clock += INBOX_LIMITS.waitMs - 1; inbox.claim(id); clock += LEASE; inbox.again(again.id);
+    clock += INBOX_LIMITS.waitMs - 1; expect(inbox.count(id)).toBe(1); clock += 1; expect(inbox.task(again.id)).toMatchObject({ state: "failed", reason: "not_picked_up", claims: 1 });
   });
 
   it("does not stay with an agent for a day when the clock was put back by a day", () => {
     const { id } = add(), task = post(id);
     clock += 24 * 60 * 60_000; const { claim } = inbox.claim(id)!; clock -= 24 * 60 * 60_000;
     expect(inbox.task(task.id)!.leaseUntil).toBe(new Date(clock + LEASE).toISOString());
-    clock += LEASE - 1; expect(inbox.count(id)).toBe(0);
-    clock += 1; expect(inbox.count(id)).toBe(1);
+    clock += LEASE - 1; expect(inbox.task(task.id)!.state).toBe("claimed");
+    clock += 1; expect(inbox.task(task.id)!.state).toBe("silent");
     expect(inbox.reply(id, { claim, text: "Done", status: "done" }).state).toBe("done");
   });
 
   it("takes a late answer while nobody else has the task, and keeps any other one for the user without counting it", () => {
     const { id } = add(), late = (claim: string, text = "Paid", status: "done" | "failed" = "done") => inbox.reply(id, { claim, text, status });
-    // The lease is over, and the task waits.
+    // The user has given the task out again, and it waits.
     const one = post(id, "One"), a = inbox.claim(id)!;
-    clock += LEASE;
-    expect(code(() => inbox.progress(id, { claim: a.claim, text: "Still here" }))).toBe("claim_over");
+    clock += LEASE; inbox.again(one.id);
     expect(late(a.claim)).toMatchObject({ state: "done", replayed: false });
     expect([inbox.count(id), inbox.task(one.id)!.answer!.text]).toEqual([0, "Paid"]);
     // Another claim has it.
     const two = post(id, "Two"), b = inbox.claim(id)!;
-    clock += LEASE;
+    clock += LEASE; inbox.again(two.id);
     const c = inbox.claim(id)!;
     expect(code(() => late(b.claim, "Paid once"))).toBe("claim_over");
     expect(code(() => late(b.claim, "Paid once"))).toBe("claim_over");
@@ -140,12 +171,6 @@ describe("a task", () => {
     expect(code(() => late(d.claim, "Sent all the same"))).toBe("claim_over");
     expect(inbox.task(three.id)).toMatchObject({ state: "cancelled", late: [{ text: "Sent all the same" }] });
     expect(inbox.task(three.id)).not.toHaveProperty("answer");
-    // After the last try.
-    const four = post(id, "Four"); let last = "";
-    for (let n = 0; n < INBOX_LIMITS.claims; n++) { last = inbox.claim(id)!.claim; clock += LEASE; }
-    expect(inbox.task(four.id)!.state).toBe("failed");
-    expect(late(last).state).toBe("done");
-    expect(inbox.task(four.id)).not.toHaveProperty("reason");
   });
 
   it("has limits on size, number and repeats", () => {
