@@ -15,9 +15,9 @@ import { openedAsk } from '../openedAsk'
 const EVERY = 60_000
 /** The longest wait between tries while solumd does not answer. */
 const MOST = 5 * 60_000
-export type NoticePage = 'One DB'|'Scheduler'|'Memory'|'Usage'|'Meetings'|'Security'
-const pages = {task_ended:'One DB',meeting_summary:'Meetings',job_failed:'Scheduler',eval_low:'Scheduler',case_failed:'Scheduler',proposal:'Memory',memory_list:'Memory',agent_change:'Security',forest_ask:'Security',budget:'Usage',limit:'Usage'} as const satisfies Record<Notice['kind'],NoticePage>
-const actions = {'One DB':'Open the record',Meetings:'Open Meetings',Scheduler:'Open Scheduler',Memory:'Open Memory',Usage:'Open Usage',Security:'Open Security'} as const satisfies Record<NoticePage,MessageKey>
+export type NoticePage = 'One DB'|'Scheduler'|'Memory'|'Usage'|'Meetings'|'Security'|'Connections'
+const pages = {task_ended:'One DB',meeting_summary:'Meetings',job_failed:'Scheduler',eval_low:'Scheduler',case_failed:'Scheduler',proposal:'Memory',memory_list:'Memory',agent_change:'Security',forest_ask:'Security',channel_paused:'Connections',budget:'Usage',limit:'Usage'} as const satisfies Record<Notice['kind'],NoticePage>
+const actions = {'One DB':'Open the record',Meetings:'Open Meetings',Scheduler:'Open Scheduler',Memory:'Open Memory',Usage:'Open Usage',Security:'Open Security',Connections:'Open Connections'} as const satisfies Record<NoticePage,MessageKey>
 
 /** Bring the Solum window forward after its system notification was clicked. Best effort: outside the desktop app there is no window to show. */
 async function showWindow() {
@@ -46,6 +46,7 @@ function useWords(memory:MemorySystemKind) {
         +' '+t(notice.unclear?'Solum was stopped or could not go on while it did this, so it may have been done. Look before you allow it again.':'Nothing is changed before your yes.')}
       case 'forest_ask': return {title:t('An agent wants to read your memory'),detail:t(notice.viaInbox?'“{name}” comes in through the inbox, with the token that you gave it.':'It calls itself “{name}”, and Solum cannot check that.',{name:notice.agent})
         +' '+t('It reads nothing until you allow it, and then only the pages that you choose.')}
+      case 'channel_paused': return {title:t('Solum has paused in {name}',{name:notice.name}),detail:t('Messages and answers went back and forth very often there, so it may be talking with another program. It said so in the chat. Whoever writes there again after a minute goes on.')}
       case 'budget': return {title:t(notice.usedUp?'This month’s budget is used up':'This month’s budget is running low'),
         detail:t('{spent} of {limit} reported so far.',{spent:formatCurrency(locale,notice.spentUsd),limit:formatCurrency(locale,notice.limitUsd)})}
       case 'limit': {

@@ -217,7 +217,7 @@ describe("what a messenger can read", () => {
   });
 
   it("tells the model the present, when the message was written, and what was said before", async () => {
-    const prompts = await fakeModel({}, { workshop: "**Mina** runs it.", reach: "By mail." });
+    const prompts = await fakeModel({}, { workshop: "## Workshop\n**Mina** runs it, see [the list](https://example.com/list).", reach: "By mail." });
     await connect({ records: true });
     ctx.db.sqlite.exec(`UPDATE channel_connections SET since = ${Date.now() - 20 * 3_600_000}`);
     const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
@@ -225,12 +225,12 @@ describe("what a messenger can read", () => {
     await check();
     mac.write("How do I reach them?");
     await check();
-    expect(mac.sent.map(({ message }) => message)).toEqual(["Mina runs it.", "By mail."]);
+    expect(mac.sent.map(({ message }) => message)).toEqual(["Workshop\nMina runs it, see the list (https://example.com/list).", "By mail."]);
     const [late, next] = await prompts();
     expect(late).toContain("11 hours ago");
     expect(late).toContain(zone);
     expect(late).toContain(String(new Date().getFullYear()));
-    expect(next).toContain("Mina runs it.");
+    expect(next).toContain("Mina runs it, see");
     expect(next).not.toContain("hours ago");
     // What a model of this computer has said is another matter: see the next chat with one elsewhere.
     expect(ctx.db.sqlite.prepare("SELECT count(*) AS n FROM conversation_turns WHERE message LIKE '%workshop%'").get()!.n).toBe(0);

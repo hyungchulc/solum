@@ -971,8 +971,10 @@ export const api = {
   channelChats:(channel:ChannelAdapterInfo['id'],login:ChannelLogin) => post<{chats:ChannelChat[]}>('channels/'+channel+'/chats',login),
   /** `people` are the ones on the screen. solumd refuses when others are in the chat by now. */
   connectChannel:(channel:ChannelAdapterInfo['id'],login:ChannelLogin,{id:chat,people}:ChannelChat,names:string[]) =>
-    post<{channel:ChannelAdapterInfo}>('channels/'+channel,{...login,chat,people,names}),
+    // The question on the card says that answers may come from the records.
+    post<{channel:ChannelAdapterInfo}>('channels/'+channel,{...login,chat,people,names,records:true}),
   switchChannel:(channel:ChannelAdapterInfo['id'],enabled:boolean) => request<{channel:ChannelAdapterInfo}>('channels/'+channel,'PATCH',{enabled}),
+  letChannelRead:(channel:ChannelAdapterInfo['id'],records:boolean) => request<{channel:ChannelAdapterInfo}>('channels/'+channel,'PATCH',{records}),
   disconnectChannel:(channel:ChannelAdapterInfo['id']) => request<{disconnected:string}>('channels/'+channel,'DELETE'),
   /** Of one connection of a memory only. `author` is one of `authors` in an answer. Both days are part of it. It can start the program of a connected memory. */
   recentMemory: (range:{instance:string;since:string;until:string;author?:string},signal?:AbortSignal) =>

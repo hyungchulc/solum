@@ -504,6 +504,15 @@ describe("Slack", () => {
     expect(log.text(log.list().entries[0]!.id)).toEqual({ answer: reply });
   });
 
+  it("sends an answer in Markdown as text that can be read", async () => {
+    await connect();
+    reply = "## Plan\n**Book** it at [the inn](https://example.com/a?b=1&c=2):\n- one\n\n| Day | Price |\n|---|---|\n| Fri | 40 |\n\n```\na && b\n```";
+    slack.write("Where shall we stay?");
+    await arrived();
+    await check();
+    expect(slack.sent.map(({ text }) => text)).toEqual([slackText("Plan\nBook it at the inn (https://example.com/a?b=1&c=2):\n• one\n\n• Fri – 40\n\na && b")]);
+  });
+
   it("ends the connection when it is switched off, and leaves out what was written until it is on again", async () => {
     await connect();
     const [line] = slack.lines;
