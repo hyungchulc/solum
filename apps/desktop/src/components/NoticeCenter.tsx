@@ -10,12 +10,13 @@ import { jobName } from '../i18n/jobLabels'
 import { windowName } from '../limits'
 import { cliNames } from './DoctorPanel'
 import { useOnline } from './OfflineNotice'
+import { openedAsk } from '../openedAsk'
 
 const EVERY = 60_000
 /** The longest wait between tries while solumd does not answer. */
 const MOST = 5 * 60_000
 export type NoticePage = 'Scheduler'|'Memory'|'Usage'|'Meetings'|'Security'
-const pages = {meeting_summary:'Meetings',job_failed:'Scheduler',eval_low:'Scheduler',case_failed:'Scheduler',proposal:'Memory',memory_list:'Memory',agent_change:'Security',budget:'Usage',limit:'Usage'} as const satisfies Record<Notice['kind'],NoticePage>
+const pages = {meeting_summary:'Meetings',job_failed:'Scheduler',eval_low:'Scheduler',case_failed:'Scheduler',proposal:'Memory',memory_list:'Memory',agent_change:'Security',forest_ask:'Security',budget:'Usage',limit:'Usage'} as const satisfies Record<Notice['kind'],NoticePage>
 const actions = {Meetings:'Open Meetings',Scheduler:'Open Scheduler',Memory:'Open Memory',Usage:'Open Usage',Security:'Open Security'} as const satisfies Record<NoticePage,MessageKey>
 
 /** Bring the Solum window forward after its system notification was clicked. Best effort: outside the desktop app there is no window to show. */
@@ -41,6 +42,8 @@ function useWords(memory:MemorySystemKind) {
         +(notice.system===memory?'':' '+t('Memory shows {current} now. Choose {other} there to decide.',{current:memoryNames[memory],other:memoryNames[notice.system]}))}
       case 'agent_change': return {title:t(notice.unclear?'A job for an agent was cut off':'An agent wants to change something'),detail:(notice.agent?t('It calls itself “{name}”.',{name:notice.agent}):t('It has given no name.'))
         +' '+t(notice.unclear?'Solum was stopped or could not go on while it did this, so it may have been done. Look before you allow it again.':'Nothing is changed before your yes.')}
+      case 'forest_ask': return {title:t('An agent wants to read your memory'),detail:t(notice.viaInbox?'“{name}” comes in through the inbox, with the token that you gave it.':'It calls itself “{name}”, and Solum cannot check that.',{name:notice.agent})
+        +' '+t('It reads nothing until you allow it, and then only the pages that you choose.')}
       case 'budget': return {title:t(notice.usedUp?'This month’s budget is used up':'This month’s budget is running low'),
         detail:t('{spent} of {limit} reported so far.',{spent:formatCurrency(locale,notice.spentUsd),limit:formatCurrency(locale,notice.limitUsd)})}
       case 'limit': {
@@ -182,6 +185,7 @@ export function NoticeCenter({fresh,popups,memory,go}:{fresh:unknown; popups:boo
     return ()=>{ watch?.disconnect(); window.removeEventListener('resize',place) }
   },[open])
   function follow(notice:Notice) {
+    if (notice.kind==='forest_ask') openedAsk.set(notice.agentId)
     setOpen(false); setPopup([]); if(notice.kind==='meeting_summary')go('Meetings',notice.recordId);else go(pages[notice.kind])
     // The Memory view does not show a page of another memory, so the user has not seen it by going there.
     if (!notice.seen&&!(notice.kind==='proposal'&&notice.system!==memory)) void see([notice.id])

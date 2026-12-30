@@ -364,7 +364,7 @@ describe("Memory Forest proposals over the agent inbox (#524, Slice 8)", () => {
       expect((await propose(muse.token, args)).error, JSON.stringify(args)).toMatchObject({ code: -32001, message: expect.stringContaining("no Memory Forest read permission") });
     }
     expect((await propose(muse.token, {}, clientInfo("Pickle"))).error).toMatchObject({ code: -32001 });
-    expect((await status()).prompts).toEqual(expect.arrayContaining([{ agentId: muse.id, agentName: "Muse", state: "asked", askedAt: expect.any(String) }]));
+    expect((await status()).prompts).toEqual(expect.arrayContaining([{ agentId: muse.id, agentName: "Muse", state: "asked", askedAt: expect.any(String), viaInbox: true }]));
     expect((await status()).prompts.map(({ agentId }) => agentId).sort()).toEqual([id, muse.id].sort());
     expect(await pendingProposals()).toEqual([]);
 

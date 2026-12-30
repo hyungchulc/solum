@@ -163,7 +163,7 @@ refused as before, and nobody is asked.
 A cloud agent (Pickle, Muse, a named MCP client or a local CLI agent) reads Memory Forest pages only after the user said
 yes to that agent. The store and the enforcement helper are `packages/core/src/memory/forestGrants.ts`
 (`ForestReadGrants`); the daemon serves them at `/api/forest-grants` (below), and every MCP read path checks them
-(below). The screen comes in a following slice.
+(below). The user answers in **Memory Forest access** in Security (`apps/desktop/src/components/ForestGrantsCard.tsx`).
 
 - **Default is closed.** A missing, switched-off (`disable`), revoked (`revoke`) or expired (`expiresAt`) grant allows
   nothing. `authorize` reads the database on every call — there is no cache — so a revoke refuses the very next read,
@@ -181,7 +181,14 @@ yes to that agent. The store and the enforcement helper are `packages/core/src/m
   once; a second call does not prompt again. `declinePrompt` records `declined`, keeps memory closed (revoking a grant
   if one was there) and the agent is not prompted again. `reopenPrompt` lets the user reconsider, and an explicit
   `grant` replaces the earlier scope and clears the prompt. An agent whose grant expired may be asked again; one that
-  the user switched off or revoked is not.
+  the user switched off or revoked is not. A revoke also ends an ask that waits, so an inbox agent that is removed
+  leaves none. An id that the app does not show (it looks like a key or a home folder, `showableAgentId`) is not asked
+  about, and no more than 20 agents wait at once, because a name costs nothing.
+- **The user hears of it.** Each ask that waits is one notice (`forest_ask` in `packages/core/src/notices.ts`) until it is
+  answered, also one that was recorded before there was a screen. It names the agent, says whether that is only what the
+  agent calls itself or an inbox agent known by its token, and leads to the ask in Security. Nothing is allowed by
+  opening it: the scope has no preselected choice, and the exact yes is shown before it is sent. A new ask after an
+  expired yes is a new notice.
 - **Stays on this device.** `forest_read_grants` and `forest_read_prompts` are in neither the export nor sync
   (`LEFT_TABLES`, `NOT_SYNCED`). A restore clears both (`clearRestoredForestGrants`), so the agent asks again. No page
   content is written to these tables or to a refusal reason.
@@ -192,7 +199,9 @@ yes to that agent. The store and the enforcement helper are `packages/core/src/m
   grant off and back on; `.../revoke` revokes it for good; `POST /api/forest-grants/revoke-all` revokes every grant and
   says how many. `POST /api/forest-grants/:agentId/decline` answers no to a request (`reopen` clears a declined answer
   so the agent can ask once more). A revoked or expired grant cannot be switched back on (409) and needs a new explicit
-  yes. Every change is a `settings_change` of the user in the audit log, naming the agent and scope, never page
+  yes. Each of these changes needs the header `X-Solum-Request: 1`, and in the packaged app also the credential of the
+  start and the exact workspace ([security](security.md#which-agent-may-read-the-memory)). The list marks inbox agents
+  with `viaInbox`, and reading it creates no table. Every change is a `settings_change` of the user in the audit log, naming the agent and scope, never page
   content. The API changes the same rows that `ForestReadGrants` decides on, so a revoke refuses the next read at once.
 - **MCP read path** (`packages/daemon/src/forestAccess.ts`, wired in `mcp.ts` and `mcpListen.ts`). Every request to
   `memory_read`, `memory_search`, `memory_timeline`, `resources/list`, `resources/read` and `subscriptions/listen`
