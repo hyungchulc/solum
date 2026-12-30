@@ -390,9 +390,10 @@ const TOOLS: Record<string, Tool> = {
     description: "List the scheduled jobs of Solum and their recent runs. The user's own jobs are not here.",
     properties: {},
     // What a user has named a job of their own can say more than any agent has to know.
+    // Agents have no way to app plugins, and what one says about its run is no text for a model.
     run: async (_args, ctx) => ({
-      jobs: (await ctx.scheduler.listJobs()).filter(({ type }) => type !== "own"),
-      runs: (await ctx.scheduler.listRuns(100)).filter(({ jobType }) => jobType !== "own").slice(0, 20),
+      jobs: (await ctx.scheduler.listJobs()).filter(({ type }) => type !== "own" && type !== "app_plugin"),
+      runs: (await ctx.scheduler.listRuns(100)).filter(({ jobType }) => jobType !== "own" && jobType !== "app_plugin").slice(0, 20),
     }),
   },
   scheduler_run: {

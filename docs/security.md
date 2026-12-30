@@ -329,12 +329,20 @@ A job of the user is a prompt that goes to a model by itself (`scheduler/ownJobs
 - What was copied is text from elsewhere, like an imported file: an instruction in it is no wish of the user. The audit log has that folders were chosen and how many, without their names.
 - See [apple-connections.md](apple-connections.md#apple-notes) for the limits, the permission and what a restore does.
 
+## Apple Contacts
+
+- The same way as Apple Notes, with a script and a switch of its own: only after a press of the user in the app, with routes that need `X-Solum-Request`, a constant script, and what the user wrote as data on its stdin. No model, job, agent or plugin has a way to it.
+- What leaves the script is at most 20 people who fit at least two characters of a name or an organization, never the whole address book: name, organization, email addresses, phone numbers and the time of the last change. The script has no word for a photo, a birthday, a postal address, a note or a relation, and none that changes something.
+- To find them, the script does read the names and organizations of all people, inside `osascript`, because Contacts has no search that knows how a Korean name is composed.
+- The answer goes to the window that asked. It is in no database, export, sync or log. The audit log has that it was connected or disconnected, and not what was looked up.
+- Copying a value puts it on the clipboard, where other programs can read it. That is one press for one value.
+
 ## App plugins
 
 The whole account is in [plugins.md](plugins.md#what-holds-a-plugin-and-what-does-not).
 
 - Only the user can add one, after the app has shown its permissions and its files. The yes is for the SHA-256 of exactly these files, and what runs is a copy that was made from the bytes that were checked. With any change it is off until the next yes.
-- It runs in a process of its own with the permission model of Node.js, without `node:sqlite`, with an empty environment, and only while the user wants something from it. solumd checks each of its calls with what the user allows at that moment, and writes records that it makes, refusals and stops to the audit log. Searches are not in the audit log.
+- It runs in a process of its own with the permission model of Node.js, without `node:sqlite`, with an empty environment, and only while the user wants something from it, or, with a permission of its own, at the times of its jobs. solumd checks each of its calls with what the user allows at that moment, and writes records that it makes, refusals and stops to the audit log. Searches are not in the audit log.
 - Each one that is on stands in the list of what is allowed (Security view), with its last use, and can be taken back there.
 - What it wants to show is checked data, which the app draws as text. Nothing of it is HTML or a script, and the window says which plugin it is from.
 - **It is not kept from the network, and so not from the REST API of solumd either** (known limit 1). A plugin that is made to do harm can go around its permissions. The app says so before the yes.

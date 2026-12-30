@@ -108,7 +108,7 @@ export class Notices {
   private jobs(now: Date): { notices: Fresh[]; held: Set<string> } {
     const { scheduler } = getSettings(this.db);
     const rows = this.db.sqlite.prepare(
-      `SELECT j.id, j.name, j.type, j.enabled, j.schedule, r.id AS run, r.finished_at, r.status, r.summary, r.metrics FROM scheduler_jobs j
+      `SELECT j.id, j.name, j.type, j.enabled, j.owner, j.schedule, r.id AS run, r.finished_at, r.status, r.summary, r.metrics FROM scheduler_jobs j
        JOIN scheduler_runs r ON r.rowid = (SELECT MAX(rowid) FROM scheduler_runs WHERE job_id = j.id)`,
     ).all();
     const held = new Set<string>(), wanted = new OwnJobs(this.db).withNotice();
@@ -117,7 +117,7 @@ export class Notices {
       const job = { id: row.id as string, name: row.name as string, type: row.type as SchedulerJob["type"] };
       const at = row.finished_at as string, metrics = JSON.parse(row.metrics as string) as SchedulerRunRecord["metrics"];
       if (wanted.has(job.id) && row.status === "ok") return at < since ? [] : [{ id: `run:${row.run}`, kind: "job_done", at, job, ...(metrics.noteId && { noteId: metrics.noteId as string }) }];
-      if (!scheduler.enabled || row.enabled !== 1 && !isOnce(row.schedule as string)) {
+      if (!scheduler.enabled || row.enabled !== 1 && !isOnce(row.schedule as string) || row.owner === "disabled") {
         held.add(`run:${row.run}`).add(`cases:${row.run}`);
         return [];
       }

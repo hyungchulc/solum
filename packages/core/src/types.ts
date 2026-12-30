@@ -337,6 +337,8 @@ export type SchedulerJobType =
   | "reprise_sync"
   /** A prompt of the user at set times. See scheduler/ownJobs.ts. */
   | "own"
+  /** Brought by an app plugin, which also runs it. */
+  | "app_plugin"
   | "custom";
 
 export type SchedulerOwner = "solum_daemon" | "external_mcp" | "disabled";

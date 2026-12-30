@@ -76,6 +76,8 @@ export const RUN_TEXTS = [
   "Not run, because the run ended before that.",
   "Not known. The backup was made before that.",
   "You stopped this run.",
+  "The plugin was stopped in the middle of this run.",
+  "The plugin says nothing about this run.",
   "Solum went incognito in the middle of this run.",
   "Solum was stopped in the middle of this run.",
   "Solum was stopped or could not go on in the middle of this run.",
@@ -867,7 +869,7 @@ export const ERROR_TEXTS = [
   "This is too large for a plugin. It can have {files} files and {size} MB.",
   "A plugin can have only files and folders, and no links. This is something else: {path}",
   "Solum cannot use this plugin: {reason}",
-  "This plugin is made for version {version} of the plugin SDK. This Solum knows version {own}.",
+  "This plugin needs a newer Solum. It is made for version {version} of the plugin SDK, and this Solum knows the versions up to {own}.",
   "There is a plugin with the id {id} from another folder already. Remove that one first.",
   "The plugin has changed since you looked at it, so nothing was switched on. Look at it again.",
   "Look at this plugin again before you switch it on.",
@@ -1044,6 +1046,17 @@ export const ERROR_TEXTS = [
   "Choose at most {count} folders of Apple Notes.",
   "Choose a folder of Apple Notes first.",
   "Choose between 1 and {count} notes.",
+  // People in the Contacts app on a Mac. See connectors/appleContacts.ts.
+  "Apple Contacts can only be read on a Mac.",
+  "Solum is still waiting for Apple Contacts. Wait for it, or stop it first.",
+  "Looking in Apple Contacts was stopped.",
+  "macOS does not let Solum use Apple Contacts. Open System Settings, Privacy & Security, allow Contacts for Solum under Automation, and Solum under Contacts if it is there, and try again.",
+  "Apple Contacts did not answer. Open it, see whether it or macOS waits for you, and try again.",
+  "Apple Contacts sent more than Solum takes at once. Write more of the name.",
+  "Apple Contacts answered with the error {code}.",
+  "Apple Contacts could not be read. Try again.",
+  "Connect Apple Contacts first.",
+  "Write at least {count} characters of the name.",
 ] as const;
 
 /** Categories overlap (a note may also be a typed error). The vocabulary enumerates each key once. */
