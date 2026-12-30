@@ -1,4 +1,5 @@
 import { watchWorkspace } from './api'
+import { microphone, type MicrophoneEnd } from './microphone'
 
 /** The speech recognition of the browser engine. TypeScript knows only its events, and not in every version. */
 interface Recognition {
@@ -6,7 +7,7 @@ interface Recognition {
   onstart: (() => void) | null; onend: (() => void) | null
   onresult: ((event: { resultIndex: number; results: ArrayLike<ArrayLike<{ transcript: string }> & { isFinal: boolean }> }) => void) | null
   onerror: ((event: { error: string }) => void) | null
-  start: () => void; abort: () => void
+  start: (track?: MediaStreamTrack) => void; abort: () => void
 }
 export interface RecognitionEngine {
   new(): Recognition
@@ -17,13 +18,24 @@ const engineOf = (): RecognitionEngine | undefined => {
   const { SpeechRecognition, webkitSpeechRecognition } = window as unknown as Record<string, RecognitionEngine | undefined>
   return SpeechRecognition ?? webkitSpeechRecognition
 }
+/**
+ * Whether the engine listens to a track that it is given, so that it and a recording have one microphone. Chromium does since 135. An
+ * engine that does not would say nothing and open the microphone once more, so only one that is known to counts. The one of macOS does not.
+ */
+const takesTrack = () => Number(/\bChrome\/(\d+)/.exec(navigator.userAgent)?.[1]) >= 135
 
 const PROBLEMS = [
   'This app cannot recognize speech here.', 'Solum may not use the microphone or the speech recognition. Allow it in the settings of your computer, and try again.', 'No microphone was found.',
   'This language cannot be recognized here.', 'The speech recognition stopped working. Try again later.', 'Another workspace was opened, so nobody listens any more.', 'The speech recognition cannot keep the sound on this computer.',
+  'The microphone is gone, so nobody listens any more.',
+  'Solum went incognito or left it, so nobody listens any more.',
 ] as const
 /** One of the texts above, for the user to read in their language. */
 export type SpeechProblem = typeof PROBLEMS[number]
+const ENDED: Record<MicrophoneEnd, SpeechProblem> = {
+  gone: 'The microphone is gone, so nobody listens any more.', incognito: 'Solum went incognito or left it, so nobody listens any more.',
+  denied: 'Solum may not use the microphone or the speech recognition. Allow it in the settings of your computer, and try again.',
+}
 
 export interface HeardLine { id: number; text: string; at: number }
 export interface SpeechState {
@@ -46,7 +58,7 @@ const MOST_LINES = 200, MOST_CHARACTERS = 1000
 const WORKED_MS = 3000, FAILURES = 6
 
 /** The one that listens in this window. It is bound to the workspace in which it began, and what was heard goes away with that. */
-export function createSpeech(engine: () => RecognitionEngine | undefined = engineOf) {
+export function createSpeech(engine: () => RecognitionEngine | undefined = engineOf, owner = microphone) {
   let state = OFF, run: { stop: () => void } | undefined, last = 0
   const listeners = new Set<() => void>()
   const set = (next: Partial<SpeechState>) => { state = { ...state, ...next }; listeners.forEach(listener => listener()) }
@@ -72,11 +84,15 @@ export function createSpeech(engine: () => RecognitionEngine | undefined = engin
     supported: () => engine() !== undefined,
     /** Whether the engine can do this language without sending the sound anywhere. */
     staysHere,
+    /** A recording has the microphone now, and the engine would open it once more beside that. */
+    beside: () => owner.beside('captions', !takesTrack()) !== undefined,
     /** With `local`, the engine is told to keep the sound on this computer, and refuses when it cannot. */
     start(workspace: string, language: string, local: boolean) {
       if (run) return
       const Engine = engine()
       if (!Engine) { set({ problem: 'This app cannot recognize speech here.' }); return }
+      const shares = takesTrack()
+      const hold = owner.hold('captions', !shares, why => { if (run === mine) stop(ENDED[why]) })
       let current: Recognition | undefined, timer: ReturnType<typeof setTimeout> | undefined, failures = 0
       const unwatch = watchWorkspace(key => { if (run === mine && key !== workspace) stop('Another workspace was opened, so nobody listens any more.') })
       const letGo = () => {
@@ -86,9 +102,9 @@ export function createSpeech(engine: () => RecognitionEngine | undefined = engin
         gone.onstart = gone.onend = gone.onresult = gone.onerror = null
         try { gone.abort() } catch { /* It had ended by itself. */ }
       }
-      const mine = run = { stop: () => { clearTimeout(timer); unwatch(); letGo() } }
+      const mine = run = { stop: () => { clearTimeout(timer); unwatch(); letGo(); hold.release() } }
 
-      const listen = () => {
+      const listen = (track?: MediaStreamTrack) => {
         let recognition: Recognition
         try {
           recognition = new Engine()
@@ -129,14 +145,25 @@ export function createSpeech(engine: () => RecognitionEngine | undefined = engin
           set({ interim: '' })
           timer = setTimeout(begin, 250 * 2 ** failures)
         }
-        try { recognition.start() } catch { stop('The speech recognition stopped working. Try again later.') }
+        try { if (track) recognition.start(track); else recognition.start() } catch { stop('The speech recognition stopped working. Try again later.') }
+      }
+      const hear = () => {
+        if (!shares) { listen(); return }
+        hold.stream().then(stream => {
+          if (run !== mine) return
+          const [track] = stream.getAudioTracks()
+          // Without one, the engine would open the microphone itself.
+          if (track) listen(track); else stop('No microphone was found.')
+        }, (error: DOMException) => {
+          if (run === mine) stop(error.name === 'NotAllowedError' ? ENDED.denied : error.name === 'NotFoundError' ? 'No microphone was found.' : 'The speech recognition stopped working. Try again later.')
+        })
       }
       // Before every round, because what was known when the page was drawn can be something else by now.
       const begin = () => {
-        if (!local) { listen(); return }
+        if (!local) { hear(); return }
         void staysHere(language).then(yes => {
           if (run !== mine) return
-          if (yes) listen()
+          if (yes) hear()
           else stop('The speech recognition cannot keep the sound on this computer.')
         })
       }
