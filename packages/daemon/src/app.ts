@@ -3444,11 +3444,18 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, ctx: 
     throw new HttpError(403, "Authenticated workspace recovery request required.");
   }
 
-  if (req.method !== "GET" && /^\/api\/sync(?:\/|$)/.test(url.pathname)) throw new HttpError(403, "Device sync is not available in this build.");
   const taskRoute = url.pathname.startsWith("/api/task-runs");
-  const taskAuthorized=!ctx.recoveryOnly&&managedAuthenticated&&req.headers["x-solum-request"]==="1"&&
-    req.headers["x-solum-workspace"]===ctx.workspaceKey&&ctx.workspaceKey===workspaceKey(ctx.db);
-  if(taskRoute&&!taskAuthorized)throw new HttpError(403,"Authenticated workspace Task request required.");
+  // Only the managed app, with its own header, for the workspace that is open now, has the authority of `/api/task-runs` and of
+  // sync changes. A generic loopback header, or a query-string workspace, is not that authority.
+  const managedWorkspace = !ctx.recoveryOnly && managedAuthenticated && req.headers["x-solum-request"] === "1" &&
+    req.headers["x-solum-workspace"] === ctx.workspaceKey && ctx.workspaceKey === workspaceKey(ctx.db);
+  const taskAuthorized = managedWorkspace;
+  if (taskRoute && !taskAuthorized) throw new HttpError(403, "Authenticated workspace Task request required.");
+  if (req.method !== "GET" && /^\/api\/sync(?:\/|$)/.test(url.pathname)) {
+    if (!managedWorkspace) throw new HttpError(403, "Authenticated workspace sync request required.");
+    // The product gate: device sync is still staged off in this build (`FolderSync` is created disabled as well).
+    throw new HttpError(403, "Device sync is not available in this build.");
+  }
   // Recovery-only mode deliberately has no usable database. No chat/Task route is
   // allowed above, so fail closed while permitting the owner's recovery choices.
   const waiting = ctx.chatQueue.consent(), home = ctx.recoveryOnly ? { localOnly:true, web:false, version:"recovery-only" } : homePolicy(ctx.db);
