@@ -41,6 +41,15 @@ describe('the accounts of a program', () => {
     expect(calls()).toEqual([])
     expect(sent.every(({ asked }) => asked)).toBe(true)
   })
+  it('are not there in a browser without the app, and a failure is told', async () => {
+    answers['GET ai-accounts'] = () => [403, { error: 'Only the app itself can change the accounts of your AI programs.' }]
+    await show()
+    expect(document.body.textContent).toBe('')
+    cleanup()
+    answers['GET ai-accounts'] = () => [500, { error: 'It broke.' }]
+    await show()
+    expect(screen.getByRole('alert').textContent).toContain('It broke.')
+  })
   it('are added with a name, and the sign-in of the program follows until it is done', async () => {
     vi.useFakeTimers()
     const changed = vi.fn(); await show(changed)

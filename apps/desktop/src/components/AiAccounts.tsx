@@ -30,7 +30,11 @@ export function AiAccounts({ changed }: { changed?: () => void | Promise<void> }
   useEffect(() => { alive.current = true; return () => { alive.current = false } }, [])
   useEffect(() => {
     let here = true
-    void api.aiAccounts().then(found => { if (here) setPrograms(found) }, problem => { if (here) setFailure(errorMessage(problem)) })
+    void api.aiAccounts().then(found => { if (here) setPrograms(found) }, problem => {
+      if (!here) return
+      // In a browser, without the app, nobody may see or change them. Then there is nothing to show.
+      if ((problem as { status?: number }).status === 403) setPrograms([]); else setFailure(errorMessage(problem))
+    })
     // A sign-in can be under way already, such as when this window was opened again.
     void api.installState().then(({ install }) => { if (here && install?.account && isBusy(install)) setInstall(install) }).catch(() => undefined)
     return () => { here = false }
