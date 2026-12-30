@@ -54,7 +54,7 @@ const deferred = <T,>() => {
   const promise = new Promise<T>((res, rej) => { resolve = res; reject = rej })
   return { promise, resolve, reject }
 }
-const mount = (loadSummary: DashboardSummaryLoader) => render(<DashboardSummaryCards loadSummary={loadSummary} />)
+const mount = (loadSummary: DashboardSummaryLoader) => render(<DashboardSummaryCards includeConnections={true} loadSummary={loadSummary} />)
 
 describe('DashboardSummaryCards', () => {
   it('is a labelled region that shows loading while the first read is in flight, and aborts it on unmount', async () => {
@@ -114,7 +114,7 @@ describe('DashboardSummaryCards', () => {
     expect(rowValue('taskRouting', 'Last 7 days')).toBe('9')
     expect(rowValue('taskRouting', 'Last decided')).toBe(formatMoment('en', '2026-12-30T01:00:00.000Z'))
 
-    expect(rowValue('teamRbac', 'Policy active')).toBe('Yes')
+    expect(rowValue('teamRbac', 'Policy enabled')).toBe('Yes')
     expect(rowValue('teamRbac', 'Policies')).toBe('2')
     expect(rowValue('teamRbac', 'People with roles')).toBe('4')
 
@@ -136,7 +136,7 @@ describe('DashboardSummaryCards', () => {
     mount(vi.fn(async () => summary))
     await screen.findByText('Memory Forest proposals')
 
-    for (const [section, title] of [['forestProposals', 'Memory Forest proposals'], ['cliPermissions', 'CLI permissions'], ['taskRouting', 'Task routing']] as const) {
+    for (const [section, title] of [['forestProposals', 'Memory Forest proposals'], ['cliPermissions', 'Saved CLI permission presets'], ['taskRouting', 'Task routing']] as const) {
       expect(card(section).getAttribute('data-available')).toBe('false')
       expect(card(section).textContent).toBe(`${title}Unavailable`)
       expect(within(card(section)).queryByText(/Pending|Decisions|Manual|probes/i)).toBeNull()
@@ -175,9 +175,9 @@ describe('DashboardSummaryCards', () => {
     summary.taskRouting = { available: true, audit: { total: '12', last24h: 0, last7d: 0, lastDecidedAt: null } } as unknown as DashboardSummary['taskRouting']
     summary.connections = { available: true, connectedServices: null, activeGrants: 2, google: { available: false } } as unknown as DashboardSummary['connections']
     const view = mount(vi.fn(async () => summary))
-    await screen.findByText('Team access')
+    await screen.findByText('Saved team policies')
     expect(within(card('teamRbac')).getByText('Personal workspace — no team policies.')).toBeTruthy()
-    expect(within(card('teamRbac')).queryByText('Policy active')).toBeNull()
+    expect(within(card('teamRbac')).queryByText('Policy enabled')).toBeNull()
     for (const [section, title] of [['layouts', 'Workspace layouts'], ['taskRouting', 'Task routing'], ['connections', 'Connections']] as const) {
       expect(card(section).getAttribute('data-available')).toBe('false')
       expect(card(section).textContent).toBe(`${title}Unavailable`)
@@ -189,9 +189,9 @@ describe('DashboardSummaryCards', () => {
     const broken = full()
     broken.teamRbac = { available: true, teamEnabled: 'no', hasActivePolicy: false, policyCount: 0, membershipCount: 0 } as unknown as DashboardSummary['teamRbac']
     mount(vi.fn(async () => broken))
-    await screen.findByText('Team access')
+    await screen.findByText('Saved team policies')
     expect(card('teamRbac').getAttribute('data-available')).toBe('false')
-    expect(card('teamRbac').textContent).toBe('Team accessUnavailable')
+    expect(card('teamRbac').textContent).toBe('Saved team policiesUnavailable')
     expect(within(card('teamRbac')).queryByText('Personal workspace — no team policies.')).toBeNull()
   })
 
@@ -200,13 +200,13 @@ describe('DashboardSummaryCards', () => {
     bounded.cliPermissions = { available: true, manual: 2, auto: 1, bypass: 0, probesCount: CLI_PROBE_COUNT_BOUND, lastProbedAt: null }
     const loader = vi.fn(async () => bounded)
     const view = mount(loader)
-    await screen.findByText('CLI permissions')
+    await screen.findByText('Saved CLI permission presets')
     expect(rowValue('cliPermissions', 'Capability probes')).toBe('500 or more')
     expect(rowValue('cliPermissions', 'Last probe')).toBe('Never')
 
     const below = full()
     below.cliPermissions = { available: true, manual: 2, auto: 1, bypass: 0, probesCount: 499, lastProbedAt: 'not-a-date' }
-    view.rerender(<DashboardSummaryCards loadSummary={vi.fn(async () => below)} workspaceKey="second" />)
+    view.rerender(<DashboardSummaryCards includeConnections={true} loadSummary={vi.fn(async () => below)} workspaceKey="second" />)
     await waitFor(() => expect(rowValue('cliPermissions', 'Capability probes')).toBe('499'))
     expect(rowValue('cliPermissions', 'Last probe')).toBe('Unknown')
 
@@ -285,7 +285,7 @@ describe('DashboardSummaryCards', () => {
 
     const fresh = deferred<DashboardSummary>()
     const newLoader = vi.fn(() => fresh.promise)
-    view.rerender(<DashboardSummaryCards loadSummary={newLoader} workspaceKey="workspace-b" />)
+    view.rerender(<DashboardSummaryCards includeConnections={true} loadSummary={newLoader} workspaceKey="workspace-b" />)
     expect(oldSignal?.aborted).toBe(true)
     await waitFor(() => expect(newLoader).toHaveBeenCalledTimes(1))
     expect(screen.getByRole('region', { name: 'Dashboard summary' }).getAttribute('aria-busy')).toBe('true')
@@ -310,7 +310,7 @@ describe('DashboardSummaryCards', () => {
     await screen.findByText('Memory Forest proposals')
     expect(rowValue('forestProposals', 'Pending')).toBe('3')
 
-    view.rerender(<DashboardSummaryCards loadSummary={newLoader} workspaceKey="workspace-b" />)
+    view.rerender(<DashboardSummaryCards includeConnections={true} loadSummary={newLoader} workspaceKey="workspace-b" />)
     const alert = await screen.findByRole('alert')
     expect(alert.textContent).toContain('The dashboard summary could not be loaded.')
     expect(screen.queryByRole('article')).toBeNull()

@@ -6,7 +6,7 @@ import { errorText, said } from '../i18n/said'
 import { inEnglish, PICK_TEXTS } from '../../../../packages/core/src/texts'
 import { type AttachmentMeta, type ConversationTurn, type EvaluatedDashboard, type LiveActivity as LiveActivityData } from '../api'
 import { useApi } from '../workspace'
-import { Disclosure, errorMessage, type ViewProps } from './ui'
+import { errorMessage, type ViewProps } from './ui'
 import { AssistantAvatar } from './AssistantIdentity'
 import { assistantIdentity } from '../../../../packages/core/src/settings/assistantIdentity'
 import { useUploads } from './uploads'
@@ -15,6 +15,7 @@ import { useLearnChoice } from './LearnConsent'
 import { isChoosing } from '../../../../packages/core/src/settings/settings'
 import { MODE_NAMES } from '../modelChoice'
 import { DashboardPicker } from './Dashboard'
+import { DashboardSummaryDisclosure, HomeDashboardFallback } from './DashboardSummaryDisclosure'
 import { emptyLiveActivity, LiveActivity } from './LiveActivity'
 import { chatOrigins } from './ChatImport'
 import {ChatAnswer,isNoAi} from './ChatAnswer'
@@ -32,14 +33,15 @@ const prompts = [
 ] as const satisfies readonly {icon:unknown;label:MessageKey;message:MessageKey}[]
 type Message = {text:string; model?:string; files?:string[]; context?:string[]; memoryContext?:ConversationTurn['memoryContext']; recordContext?:ConversationTurn['recordContext']; routing?:ConversationTurn['routing']; rules?:number[]; web?:ConversationTurn['web']; tools?:ConversationTurn['tools']; onDevice?:boolean}
 
-export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,inspector,openInspector,activity,openTaskRecord,openModelSettings,openSetup}:ViewProps & {
+export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,inspector,inspectorOpen,openInspector,activity,openTaskRecord,openModelSettings,openSetup}:ViewProps & {
   /** The model for this chat only. Empty follows the default of the workspace. */
-  picked:string; defaultModel:string; selectModel:(id:string)=>void; visible:boolean
+  picked:string; defaultModel:string; selectModel:(id:string)=>void; visible:boolean; inspectorOpen?:boolean
   activity?:LiveActivityData; openTaskRecord?:(id:string)=>Promise<unknown>|void;openModelSettings?:()=>void
   /** Setup at the step where an AI is chosen. */
   openSetup?:()=>void
 }) {
   const api = useApi()
+  const hasInspector = !!inspector && inspectorOpen !== false
   const { t, locale } = useI18n()
   const identity=assistantIdentity(data.settings.general)
   const models=data.homeModels??data.models
@@ -245,10 +247,10 @@ export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,i
           {prompts.map(({icon:Icon,label,message})=><button key={label} disabled={locked} title={t(message)} onClick={()=>{setDraft(t(message));composer.current?.focus()}}><Icon/>{t(label)}</button>)}
         </div>}
       </div>
-    {inspector&&createPortal(<><LiveActivity activity={activity??data.activity??emptyLiveActivity()} models={data.homeModels??data.models} onOpenModelSettings={openModelSettings}/><DashboardPicker key={dashboardId} boards={allBoards} records={data.records} initialId={dashboardId}/></>,inspector)}
-    {visible&&!inspector&&<div className="px-6 pb-4"><Disclosure title={t('Live Dashboard')}>
+    {hasInspector&&inspector&&createPortal(<><LiveActivity activity={activity??data.activity??emptyLiveActivity()} models={data.homeModels??data.models} onOpenModelSettings={openModelSettings}/><DashboardPicker boards={allBoards} records={data.records} selectedId={dashboardId} onSelectedChange={setDashboardId}/>{visible&&<DashboardSummaryDisclosure key={data.workspaceKey} workspaceKey={data.workspaceKey}/>}</>,inspector)}
+    {visible&&!hasInspector&&<HomeDashboardFallback workspaceKey={data.workspaceKey}>
       <LiveActivity activity={activity??data.activity??emptyLiveActivity()} models={data.homeModels??data.models} onOpenModelSettings={openModelSettings}/>
-      <DashboardPicker key={dashboardId} boards={allBoards} records={data.records} initialId={dashboardId}/>
-    </Disclosure></div>}
+      <DashboardPicker boards={allBoards} records={data.records} selectedId={dashboardId} onSelectedChange={setDashboardId}/>
+    </HomeDashboardFallback>}
   </div>
 }

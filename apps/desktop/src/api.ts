@@ -1,3 +1,4 @@
+import type { DashboardSummary } from './components/DashboardSummaryCards'
 import type { HomeConversationState, HomeDraft, HomeActive } from '../../../packages/core/src/db/homeConversationState'
 export type { HomeConversationState, HomeDraft, HomeActive } from '../../../packages/core/src/db/homeConversationState'
 /** Managed Task reconciliation wire DTO. Uncertainty remains even after acknowledgement. */
@@ -21,6 +22,8 @@ import type {
   Effort, ModelProviderInfo, OneDbRecord, ExecutionGateRequest, RepriseImportState, RepriseMigrationReport,
   SolumSettings, SettingsPatch, SettingsSection, SchedulerJob, SchedulerRunRecord
 } from '../../../packages/core/src/types'
+import type { RecordTaskRoutingDecision } from '../../../packages/core/src/db/taskRoutingStore'
+import type { TaskExecutionTargetSpec } from '../../../packages/core/src/db/taskRouting'
 import type { CreateRecordInput, UpdateRecordInput, EvaluatedDashboard, SecurityAuditEntry } from '../../../packages/core/src/db/oneDb'
 import type { RecordSearchFilters, RecordSearchHit, SavedSearch } from '../../../packages/core/src/db/recordSearch'
 import type { UntouchedRecord as SavedNoteState, PurgeResult, RecordChange, RecordField, TrashItem, TrashList } from '../../../packages/core/src/db/recordTrash'
@@ -92,9 +95,24 @@ export type StoredPlaces = PlaceList & {mcp:string; added:AddedList}
 export type { AddedEntry, TakenEntry }
 export type { ElsewhereMemory, ExportPlan, ExportState, LeftOut }
 export type { ChatPreview, PlannedChat, ExportedNotes, ImportOptions, ImportPreview, ImportResult, ImportSource }
+import type { GoogleStatusView } from './components/GoogleStatusCard'
+import type { GoogleSignIn } from '../../../packages/core/src/connectors/google'
+export interface GoogleSetupService { serviceId:string; name:string; state:string; available:string[]; enabledRead:boolean; readScopes:string[] }
+export interface GoogleSetup { configured:boolean; hasClientSecret:boolean; services:GoogleSetupService[]; accountState?:string }
+type GoogleConnectorResponse={connectors?:{id:string;client?:{configured:boolean;hasClientSecret:boolean};services?:{serviceId:string;name:string;state:string;available:string[];enabled?:{read:boolean};capabilityScopes?:{read?:{scope:string}[]}}[];account?:{state?:string}}[]}
+export function googleSetupOf(response:GoogleConnectorResponse):GoogleSetup {
+  const item=response.connectors?.find(each=>each.id==='google')
+  if(!item||typeof item.client?.configured!=='boolean'||typeof item.client.hasClientSecret!=='boolean'||!Array.isArray(item.services))throw new Error('Google Workspace connection setup is unavailable.')
+  return {configured:item.client.configured,hasClientSecret:item.client.hasClientSecret,services:item.services.filter(service=>service&&typeof service.serviceId==='string'&&typeof service.name==='string'&&typeof service.state==='string'&&Array.isArray(service.available)&&typeof service.enabled?.read==='boolean').map(service=>({serviceId:service.serviceId,name:service.name,state:service.state,available:service.available,enabledRead:service.enabled!.read,readScopes:Array.isArray(service.capabilityScopes?.read)?service.capabilityScopes.read.map(scope=>scope.scope).filter(scope=>typeof scope==='string'):[]})),...(typeof item.account?.state==='string'&&{accountState:item.account.state})}
+}
+import type { CliPermissionCli, CliPermissionPreset } from '../../../packages/core/src/models/cliPermissions'
+import type { CliProbeStatus } from '../../../packages/core/src/models/cliPermissionProbe'
+import type { CliProbeHistoryEntry } from '../../../packages/core/src/models/cliPermissionStore'
+export interface CliCapabilityResult { agentId:CliPermissionCli; status:CliProbeStatus; version:string|null; capabilities:{flags:string[];accepts:string[]}; invalidated:boolean; previousMode:CliPermissionPreset; currentMode:CliPermissionPreset; reason?:string }
 import type { ModelLimit } from '../../../packages/core/src/models/limits'
 import type { BudgetStatus, ModelCall, ModelUsageTotal } from '../../../packages/core/src/models/usage'
 import type { Language } from '../../../packages/core/src/languages'
+import type { ModelReferenceSummary } from '../../../packages/core/src/models/modelDeletionGuard'
 import type { LocalModel, LocalModels, ModelDownload } from '../../../packages/core/src/models/localModels'
 import type { ModelDefaultComparison, ModelSuggestionStateView, ModelUpdateState, ModelUpdateSuggestion, ModelUpdateSummary } from '../../../packages/core/src/models/modelUpdates'
 import type { LiveActivity } from '../../../packages/core/src/activity/liveActivity'
@@ -258,6 +276,7 @@ export interface Bootstrap {
   homeModels?: ModelProviderInfo[]
   /** All but older captures. See `captures`, and `recordsOf` for one that is not here. */
   records: OneDbRecord[]
+  recordsRevision?:string
   captures: {total:number;listed:number}
   savedViews: SavedView[]
   dashboards: LiveDashboardSpec[]
@@ -361,7 +380,7 @@ export class WorkspaceGone extends Error {
 async function request<T>(path:string, method:ManagedMethod='GET', body?:unknown, signal?:AbortSignal, headers?:Record<string,string>):Promise<T> {
   requireDaemonConnection()
   // Before anything is waited for, because the next call may be for another one. Only this one asks which workspace is open.
-  const context = path === 'bootstrap' || path === 'timeline/context'
+  const context = path === 'bootstrap' || path.startsWith('bootstrap?') || path === 'timeline/context'
   const workspace = context ? undefined : acting
   if (!context) {
     if (workspace === undefined) throw new Error('This request is for no workspace. Use useApi() or apiOf().')
@@ -456,6 +475,7 @@ type MemorySelection = {active:MemorySystemKind; status:MemoryAdapterStatus}
 export const api = {
   sidebarLayout: (signal?:AbortSignal) => request<unknown>('layouts/sidebar','GET',undefined,signal),
   resetSidebarPreset: (presetId:import('../../../packages/core/src/settings/layoutPresets').LayoutPresetId,signal?:AbortSignal) => request<unknown>('layouts/sidebar/reset','POST',{presetId},signal,ASKED),
+  dashboardSummary: (signal?:AbortSignal) => request<DashboardSummary>('dashboard/summary','GET',undefined,signal),
   previewNotes: ({workspace,source,options}:NotesToImport,signal?:AbortSignal) => request<{preview:ImportPreview}>('notes/preview','POST',{workspace,...source,...options},signal),
   previewChats: ({workspace,source}:ChatsToImport) => request<{preview:ChatPreview}>('chats/preview','POST',{workspace,...source}),
   importChats: ({workspace,source}:ChatsToImport,receipt:string) => post<{result:{created:number; grown:number}}>('chats/import',{workspace,...source,receipt}),
@@ -524,7 +544,16 @@ export const api = {
   sentText: (entry:string) => request<{text:Record<string,unknown>|null}>('sent/'+id(entry)+'/text'),
   exportSent: (format:'json'|'csv',filter:SentFilter) => request<{content:string}>('sent/export?'+sentQuery(filter,{format})),
   deleteSent: () => request<{removed:number}>('sent','DELETE'),
+  googleStatus: (signal?:AbortSignal)=>request<GoogleStatusView>('connectors/google/status','GET',undefined,signal),
+  googleSetup: async (signal?:AbortSignal)=>googleSetupOf(await request<GoogleConnectorResponse>('connectors','GET',undefined,signal)),
+  saveInitialGoogleClient: async (clientId:string,clientSecret?:string)=>googleSetupOf(await request<GoogleConnectorResponse>('connectors/google/client','PUT',{clientId,...(clientSecret&&{clientSecret}),initialOnly:true},undefined,ASKED)),
+  connectGoogleRead: async (serviceId:string)=> (await request<{signIn:GoogleSignIn}>('connectors/google/connect','POST',{serviceId,capabilities:['read']},undefined,ASKED)).signIn,
+  disableGoogleRead: async (serviceId:string)=>googleSetupOf(await request<GoogleConnectorResponse>('connectors/google/services/'+id(serviceId)+'/capabilities','POST',{capability:'read',enabled:false},undefined,ASKED)),
+  disconnectGoogle: ()=>request<{revoked:boolean}>('connectors/google/disconnect','POST',{},undefined,ASKED),
+  cliProbeHistory: (signal?:AbortSignal) => request<{entries:CliProbeHistoryEntry[];limit:number}>('cli-permissions/probes','GET',undefined,signal),
+  probeCliCapability: (agentId:CliPermissionCli,signal?:AbortSignal) => request<{results:CliCapabilityResult[]}>('cli-permissions/probe','POST',{agentId},signal,ASKED),
   localModels: () => request<{local:LocalModels;downloads:ModelDownload[]}>('local-models'),
+  localModelReferences: async (model: string) => (await request<{ references: ModelReferenceSummary }>('models/local/'+id(model)+'/references')).references,
   modelDownloads: async() => (await request<{downloads:ModelDownload[]}>('local-models/downloads')).downloads,
   /** `host` is the other server that the user has allowed for this name. */
   getModel: async(model:string,host:string|undefined,preview:{endpoint:string;generation:string;allowInitialPull:true}) => (await request<{download:ModelDownload}>('local-models/downloads','POST',{model,host,...preview},undefined,ASKED)).download,
@@ -556,10 +585,36 @@ export const api = {
   checkMcp: (endpoint: string) => post<{check: McpServerCheck}>('agents/check', {endpoint}),
   updateSettings: (patch: SettingsPatch) => request<{settings: SolumSettings}>('settings', 'PATCH', patch),
   resetSettings: (section?: SettingsSection) => post<{settings: SolumSettings}>('settings/reset', section ? {section} : {}),
-  bootstrap: async()=>{
-    const found=await request<Bootstrap|WaitingRecovery>('bootstrap','GET',undefined,AbortSignal.timeout(12000))
-    if(found&&'recoveryOnly' in found&&found.recoveryOnly===true)throw new RecoveryNeeded(waitingRecovery(found))
-    return found as Bootstrap
+  bootstrap: async(previous?:Pick<Bootstrap,'workspaceKey'|'records'|'captures'|'recordsRevision'>)=>{
+    type PartialRecords=Omit<Bootstrap,'records'|'captures'>&{recordsUnchanged:true}
+    const validSlice=(value:unknown):value is Pick<Bootstrap,'workspaceKey'|'records'|'captures'>=>{
+      if(!value||typeof value!=='object')return false
+      const {workspaceKey,records,captures}=value as Partial<Bootstrap>
+      return typeof workspaceKey==='string'&&workspaceKey.length>0&&Array.isArray(records)&&!!captures
+        &&Number.isSafeInteger(captures.total)&&Number.isSafeInteger(captures.listed)&&captures.total>=0&&captures.listed>=0&&captures.listed<=captures.total
+    }
+    const revision=previous?.recordsRevision
+    const offered=validSlice(previous)&&typeof revision==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(revision)?revision:undefined
+    const generation=usesManagedDaemon()?managedDaemonGeneration():undefined
+    const load=async(path:string)=>{
+      const found=await request<Bootstrap|WaitingRecovery|PartialRecords>(path,'GET',undefined,AbortSignal.timeout(12000))
+      if(found&&typeof found==='object'&&'recoveryOnly' in found&&found.recoveryOnly===true)throw new RecoveryNeeded(waitingRecovery(found))
+      if(!found||typeof found!=='object'||Array.isArray(found))throw new Error('Unexpected workspace response')
+      return found as Bootstrap|PartialRecords
+    }
+    let found=await load(offered?'bootstrap?'+new URLSearchParams({recordsRevision:offered}):'bootstrap')
+    if('recordsUnchanged' in found){
+      if(offered&&previous&&found.workspaceKey===previous.workspaceKey&&found.recordsRevision===offered&&found.recordsUnchanged===true&&!Object.hasOwn(found,'records')&&!Object.hasOwn(found,'captures')){
+        const {recordsUnchanged:_,...fresh}=found
+        return {...fresh,records:previous.records,captures:previous.captures}
+      }
+      // A missing/mismatched cache must never render an empty or foreign list.
+      if(generation!==undefined)requireManagedGeneration(generation)
+      found=await load('bootstrap')
+      if('recordsUnchanged' in found)throw new Error('Unexpected conditional workspace response')
+    }
+    if(!validSlice(found))throw new Error('Unexpected workspace record response')
+    return found
   },
   timelineContext:(signal?:AbortSignal)=>request<{workspaceKey:string;appearance:SolumSettings['appearance'];language:SolumSettings['general']['language'];shortcut:string;identity:Pick<SolumSettings['general'],'assistantName'|'assistantIcon'>;homeLocalOnly:boolean;defaultModel:string}>('timeline/context','GET',undefined,signal),
   activity: (signal?:AbortSignal) => request<LiveActivity>('activity','GET',undefined,signal),
@@ -696,6 +751,8 @@ export const api = {
   /** With `seen`, what the changed fields were for the user. solumd saves nothing (409) when one is something else by now. */
   update: (key:string,patch:UpdateRecordInput,seen?:UpdateRecordInput) => request<{record:OneDbRecord}>('records/'+id(key),'PATCH',{...patch,...(seen&&{seen})}),
   /** `part` is or is no longer part of `whole`. */
+  taskRouting: async (key:string, signal?:AbortSignal) => (await request<{routing:RecordTaskRoutingDecision}>('tasks/'+id(key)+'/routing','GET',undefined,signal)).routing,
+  saveTaskRouting: async (key:string, target:TaskExecutionTargetSpec|null, expectedRouting:TaskExecutionTargetSpec|null) => (await request<{routing:RecordTaskRoutingDecision}>('tasks/'+id(key)+'/routing',target?'PUT':'DELETE',{...target,expectedRouting},undefined,ASKED)).routing,
   linkRecord: (part:string,whole:string,on:boolean) => request<{record:OneDbRecord}>('records/'+id(part)+'/part-of/'+id(whole),on?'PUT':'DELETE'),
   /** A part of what was captured: around a moment, next to a frame that is known, or the newest. */
   timeline: (place:{around?:number;before?:{at:number;id:string};after?:{at:number;id:string}}) => {

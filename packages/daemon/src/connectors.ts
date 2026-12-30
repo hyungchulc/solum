@@ -1,5 +1,5 @@
 import {
-  assertExecutionAllowed, CONNECTOR_CAPABILITIES, CONNECTOR_CATALOG, connectorService, isCapabilityAvailable, openGoogleConnection,
+  assertExecutionAllowed, workspaceKey, CONNECTOR_CAPABILITIES, CONNECTOR_CATALOG, connectorService, isCapabilityAvailable, openGoogleConnection,
   type ConnectorAccount, type ConnectorCapability, type ConnectorDefinition, type ConnectorOs, type ConnectorScope, type ConnectorService,
   type ConnectorServiceState, type ConnectorShare, type ConnectorState, type ConnectorStatus, type GoogleConnection, type OneDb,
 } from "@solum/core";
@@ -32,6 +32,8 @@ interface ConnectorCall {
   ctx: SolumContext;
   params: string[];
   body: Input;
+  signal?: AbortSignal;
+  workspaceSeen?: string;
 }
 
 /** One Google connection per workspace database: the OAuth client, the sign-in under way and the tokens. */
@@ -125,7 +127,7 @@ function googleClientView(google: GoogleConnection): GoogleClientView {
 
 /** The catalog with the state of every connector and service. Never a token and never a client secret. */
 export function connectorsStatus({ ctx }: { ctx: SolumContext }): { connectors: ConnectorView[] } {
-  const google = googleConnectionOf(ctx.db), store = google.store;
+  const google = googleConnectionOf(ctx.db), evidence = google.accountEvidence();
   return {
     connectors: CONNECTOR_CATALOG.map((connector): ConnectorView => {
       if (connector.id !== "google") {
@@ -134,10 +136,10 @@ export function connectorsStatus({ ctx }: { ctx: SolumContext }): { connectors: 
           services: connector.services.map((service) => serviceView(service, discoveredService(connector.id, service.id))),
         };
       }
-      const account = store.account("google");
+      const account = google.currentAccount(evidence);
       return {
         ...catalogFields(connector),
-        services: connector.services.map((service) => serviceView(service, store.service("google", service.id)!)),
+        services: connector.services.map((service) => serviceView(service, google.currentService(service.id, evidence)!)),
         ...(account && { account }),
         client: googleClientView(google),
       };
@@ -163,14 +165,24 @@ export function listConnectors({ ctx }: { ctx: SolumContext }) {
  * the old one first: its tokens are revoked at Google and deleted here. The client is kept in `Credentials`, never
  * in the database, and the secret is never answered back.
  */
-export async function saveGoogleClient({ ctx, body }: ConnectorCall) {
+function requireCurrentConnector(call: ConnectorCall) {
+  call.signal?.throwIfAborted();
+  if (call.ctx.recoveryOnly || workspaceKey(call.ctx.db) !== call.ctx.workspaceKey || (call.workspaceSeen !== undefined && call.workspaceSeen !== call.ctx.workspaceKey))
+    throw new HttpError(409, "Solum has another workspace open now, or a backup was restored in this one. Nothing was done. Refresh to see it.");
+}
+
+export async function saveGoogleClient(call: ConnectorCall) {
+  const {ctx, body}=call;
+  requireCurrentConnector(call);
   const clientId = reqString(body, "clientId").trim();
   if (!CLIENT_FIELD.test(clientId)) throw new InputError("Write the client ID as Google gave it to you.");
   const rawSecret = optString(body, "clientSecret");
   const clientSecret = rawSecret === undefined ? undefined : rawSecret.trim() || undefined;
   if (clientSecret !== undefined && !CLIENT_FIELD.test(clientSecret)) throw new InputError("Write the client secret as Google gave it to you.");
-  authorize(ctx, "save the Google OAuth client for Google Workspace");
   const google = googleConnectionOf(ctx.db);
+  if (body.initialOnly === true && (google.client() || ["authenticated", "connected", "error", "needs_reauth"].includes(google.store.account("google")?.state ?? "")))
+    throw new HttpError(409, "A Google OAuth client or connection already exists. Nothing was changed.");
+  authorize(ctx, "save the Google OAuth client for Google Workspace");
   await google.saveClient({ clientId, ...(clientSecret && { clientSecret }) });
   return { client: googleClientView(google), ...connectorsStatus({ ctx }) };
 }
@@ -180,7 +192,9 @@ export async function saveGoogleClient({ ctx, body }: ConnectorCall) {
  * address for the user to open; Google comes back to the loopback address on this computer and the exchange finishes
  * there. When the scopes were already granted before, nothing is opened at Google and there is no address.
  */
-export async function connectGoogleService({ ctx, body }: ConnectorCall) {
+export async function connectGoogleService(call: ConnectorCall) {
+  const {ctx,body,signal}=call;
+  requireCurrentConnector(call);
   const serviceId = reqString(body, "serviceId").trim();
   const service = connectorService("google", serviceId);
   if (!service) throw new InputError(`Google Workspace has no service called ${serviceId}.`);
@@ -198,7 +212,7 @@ export async function connectGoogleService({ ctx, body }: ConnectorCall) {
   const google = googleConnectionOf(ctx.db);
   if (!google.client()) throw new HttpError(409, "Save your Google OAuth client ID first.");
   authorize(ctx, `connect ${service.name} to Google Workspace for ${capabilities.join(" and ")}`);
-  const signIn = await google.beginSignIn({ serviceId, capabilities });
+  const signIn = await google.beginSignIn({ serviceId, capabilities, signal });
   return { signIn, ...connectorsStatus({ ctx }) };
 }
 
@@ -223,7 +237,7 @@ export function setGoogleServiceCapability({ ctx, params, body }: ConnectorCall)
   const google = googleConnectionOf(ctx.db);
   if (enabled) {
     if (!isCapabilityAvailable("google", serviceId, capability)) throw new InputError(`${service.name} ${capability} is not available in this build.`);
-    const state = google.store.service("google", serviceId)!;
+    const state = google.currentService(serviceId)!;
     if (!ACTIVE_STATES.includes(state.state)) throw new HttpError(409, `Connect ${service.name} first.`);
   }
   authorize(ctx, `turn ${enabled ? "on" : "off"} the ${service.name} ${capability} capability of Google Workspace`);

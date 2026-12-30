@@ -18,12 +18,9 @@ import { errorMessage, StatusPill } from './ui'
  * through the daemon; already-decided models can be shown again. Nothing here switches a default, a role or an Auto
  * route, and no token or provider secret is shown.
  *
- * The daemon records an announced version once, so a later check no longer returns cards the user has not decided:
- * this component keeps them while it stays mounted, keeping one current version per provider + model (a newer
- * announced version replaces an older undecided card of the same model), and a re-check adds only newly announced
- * models. Decided models are kept in the daemon store (`/state`) and can be shown again; an undecided card has no
- * daemon record yet, so it is lost when the component unmounts (a later daemon slice would need to store
- * reviewed-but-undecided suggestions). A change of the bound workspace api resets all state for that workspace.
+ * The daemon keeps undecided suggestions durably and returns only candidates verified by its current eligible
+ * catalog. Treat each list as authoritative: unavailable/policy-excluded models must not survive in the UI.
+ * A change of the bound workspace api resets all reads and decisions for that workspace.
  *
  * The text lives here as English defaults and can be overridden through `labels`, so the locale catalogs can be
  * translated by their own owner without touching this component.
@@ -105,7 +102,7 @@ export interface ModelSuggestionsText {
   showAgainLabel: string
 }
 
-export const MODEL_SUGGESTION_TEXT: ModelSuggestionsText = {
+export const MODEL_SUGGESTION_TEXT = {
   title: 'New models',
   badge: '{count} new',
   badgeLabel: 'New model suggestions: {count}',
@@ -180,7 +177,7 @@ export const MODEL_SUGGESTION_TEXT: ModelSuggestionsText = {
   statusSnoozeEnded: 'Snooze ended — asks again on the next check',
   showAgain: 'Show again',
   showAgainLabel: 'Show {model} again',
-}
+} as const satisfies ModelSuggestionsText
 
 export interface ModelSuggestionsProps {
   /** How often the non-consuming summary is read for the badge. 0 reads it once. */
@@ -195,6 +192,13 @@ export interface ModelSuggestionsProps {
 
 const fill = (template: string, params: Record<string, string | number>) =>
   template.replace(/\{(\w+)\}/g, (token, name: string) => Object.hasOwn(params, name) ? String(params[name]) : token)
+
+function summaryFor(list: ModelSuggestionsAnswer): ModelSuggestionSummaryAnswer {
+  const byProvider: Record<string, number> = Object.create(null)
+  for (const item of list.suggestions) byProvider[item.provider] = (byProvider[item.provider] ?? 0) + 1
+  return { count: list.suggestions.length, byProvider, requiresConsent: list.suggestions.filter(item => item.requiresConsent).length,
+    checkedAt: list.checkedAt, enabled: list.enabled, baseline: list.baseline, mutedProviders: list.mutedProviders }
+}
 
 const decisionOf = ({ provider, modelId, fingerprint }: ModelSuggestion): ModelSuggestionDecision => ({ provider, modelId, fingerprint })
 const nameOf = (suggestion: ModelSuggestion) => suggestion.facts.name ?? suggestion.modelId
@@ -277,8 +281,9 @@ function factLines(facts: ModelFacts, requiresConsent: boolean, discoveredAt: st
  */
 export function ModelSuggestions({ pollMs = 60_000, defaultOpen = false, onChanged, labels }: ModelSuggestionsProps) {
   const api = useApi()
-  const { locale } = useI18n()
-  const text: ModelSuggestionsText = labels ? { ...MODEL_SUGGESTION_TEXT, ...labels } : MODEL_SUGGESTION_TEXT
+  const { locale, t } = useI18n()
+  const localized = Object.fromEntries(Object.entries(MODEL_SUGGESTION_TEXT).map(([key, value]) => [key, t(value)])) as unknown as ModelSuggestionsText
+  const text: ModelSuggestionsText = { ...localized, ...labels }
   const titleId = useId()
   const live = useRef(true)
   const [open, setOpen] = useState(defaultOpen)
@@ -292,13 +297,20 @@ export function ModelSuggestions({ pollMs = 60_000, defaultOpen = false, onChang
   const [busy, setBusy] = useState('')
   const [actionProblem, setActionProblem] = useState('')
   const [said, setSaid] = useState('')
-  const summaryRound = useRef(0), listRound = useRef(0), stateRound = useRef(0)
+  const summaryRound = useRef(0), listRound = useRef(0), stateRound = useRef(0), actionRound = useRef(0)
+  const busyRef = useRef(false)
+  const reads = useRef(new Set<AbortController>())
+  const abortReads = () => { for (const read of reads.current) read.abort(); reads.current.clear() }
+  async function read<T>(request: (signal: AbortSignal) => Promise<T>) {
+    const controller = new AbortController(); reads.current.add(controller)
+    try { return await request(controller.signal) } finally { reads.current.delete(controller) }
+  }
   const opensWithDefault = useRef(defaultOpen)
   const boundApi = useRef(api)
 
   useEffect(() => {
     live.current = true
-    return () => { live.current = false }
+    return () => { live.current = false; abortReads(); actionRound.current++; summaryRound.current++; listRound.current++; stateRound.current++ }
   }, [])
 
   // Another workspace brings another bound api: nothing of the previous workspace's cards, summary or decisions may
@@ -306,7 +318,7 @@ export function ModelSuggestions({ pollMs = 60_000, defaultOpen = false, onChang
   useEffect(() => {
     if (boundApi.current === api) return
     boundApi.current = api
-    summaryRound.current++; listRound.current++; stateRound.current++
+    abortReads(); summaryRound.current++; listRound.current++; stateRound.current++; actionRound.current++; busyRef.current = false
     setSummary(undefined); setSummaryProblem(''); setChecking(false)
     setList(undefined); setListProblem(''); setListLoading(false); setDecided(undefined)
     setActionProblem(''); setSaid(''); setBusy('')
@@ -319,7 +331,7 @@ export function ModelSuggestions({ pollMs = 60_000, defaultOpen = false, onChang
     const round = ++summaryRound.current
     setChecking(true)
     try {
-      const next = await api.modelSuggestionsSummary()
+      const next = await read(signal => api.modelSuggestionsSummary(signal))
       if (live.current && round === summaryRound.current) { setSummary(next); setSummaryProblem('') }
     } catch (error) {
       if (live.current && round === summaryRound.current) setSummaryProblem(errorMessage(error))
@@ -338,40 +350,27 @@ export function ModelSuggestions({ pollMs = 60_000, defaultOpen = false, onChang
   async function loadState() {
     const round = ++stateRound.current
     try {
-      const next = await api.modelSuggestionState()
+      const next = await read(signal => api.modelSuggestionState(signal))
       if (live.current && round === stateRound.current) setDecided(next)
     } catch {
       // The decided list is secondary; the suggestion list above carries the errors that matter.
     }
   }
 
-  // Opening the list runs one recorded check: what it announces is not announced again. A later check ("Check again",
-  // or reopening after the summary saw new models) no longer carries cards the user has not decided yet, so keep
-  // those and add only what is new instead of letting the next answer wipe the list.
+  // The persisted daemon list is authoritative, including a temporarily unavailable model disappearing.
   async function loadList() {
     const round = ++listRound.current
     setListLoading(true)
-    setListProblem('')
+    setListProblem(''); setActionProblem('')
     try {
-      const next = await api.modelSuggestions()
+      const next = await read(signal => api.modelSuggestions(signal))
       if (!live.current || round !== listRound.current) return
-      setList(previous => {
-        if (!previous) return next
-        // One current actionable version per provider + model: a newly announced version replaces an older undecided
-        // card of the same model (rather than stacking fingerprints that dismiss-all cannot tell apart).
-        const byModel = new Map(previous.suggestions.map(one => [one.provider + '\u0000' + one.modelId, one]))
-        for (const one of next.suggestions) byModel.set(one.provider + '\u0000' + one.modelId, one)
-        return { ...next, suggestions: [...byModel.values()] }
-      })
-      if (next.stored) {
-        setSummary(previous => previous ? {
-          ...previous, count: 0, byProvider: {}, requiresConsent: 0, checkedAt: next.checkedAt,
-          enabled: next.enabled, baseline: next.baseline, mutedProviders: next.mutedProviders,
-        } : previous)
-      }
+      setList(next)
+      summaryRound.current++; setChecking(false); setSummaryProblem('')
+      setSummary(summaryFor(next))
       void loadState()
     } catch (error) {
-      if (live.current && round === listRound.current) setListProblem(errorMessage(error))
+      if (live.current && round === listRound.current) { setList(undefined); setListProblem(errorMessage(error)) }
     } finally {
       if (live.current && round === listRound.current) setListLoading(false)
     }
@@ -380,18 +379,20 @@ export function ModelSuggestions({ pollMs = 60_000, defaultOpen = false, onChang
   useEffect(() => {
     if (!open) return
     if (opensWithDefault.current) { opensWithDefault.current = false; void loadList(); return }
-    // A summary count above zero means new models were announced while the list was closed.
-    if (!list || listProblem || (summary !== undefined && summary.count > 0)) void loadList()
+    void loadList()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open])
 
   const toggle = () => {
+    if (busyRef.current) return
     setActionProblem(''); setSaid('')
     setOpen(previous => !previous)
   }
 
   async function decide(kind: 'ignore' | 'snooze' | 'dismiss', item: ModelSuggestion) {
-    if (busy) return
+    if (busyRef.current || listLoading || listProblem || actionProblem) return
+    const mine = ++actionRound.current; busyRef.current = true
+    const current = () => live.current && boundApi.current === api && mine === actionRound.current
     setActionProblem(''); setSaid('')
     setBusy(kind + ':' + item.id)
     try {
@@ -399,56 +400,61 @@ export function ModelSuggestions({ pollMs = 60_000, defaultOpen = false, onChang
       if (kind === 'ignore') await api.ignoreModelSuggestion(body)
       else if (kind === 'snooze') await api.snoozeModelSuggestion(body)
       else await api.dismissModelSuggestion(body)
-      if (!live.current) return
-      setList(previous => previous ? { ...previous, suggestions: previous.suggestions.filter(one => one.id !== item.id) } : previous)
+      if (!current()) return
+      const next = list && { ...list, suggestions: list.suggestions.filter(one => one.id !== item.id) }
+      if (next) { summaryRound.current++; setChecking(false); setList(next); setSummary(summaryFor(next)) }
       setSaid(fill(kind === 'ignore' ? text.saidIgnore : kind === 'snooze' ? text.saidSnooze : text.saidDismiss, { model: nameOf(item) }))
       void loadState()
       onChanged?.()
     } catch (error) {
-      if (live.current) setActionProblem(errorMessage(error))
+      if (current()) setActionProblem(errorMessage(error))
     } finally {
-      if (live.current) setBusy('')
+      if (current()) { busyRef.current = false; setBusy('') }
     }
   }
 
   async function dismissAll() {
-    if (busy || !list || !list.suggestions.length) return
+    if (busyRef.current || listLoading || listProblem || actionProblem || !list || !list.suggestions.length) return
+    const mine = ++actionRound.current; busyRef.current = true
+    const current = () => live.current && boundApi.current === api && mine === actionRound.current
     setActionProblem(''); setSaid('')
     setBusy('all')
     try {
       const count = list.suggestions.length
       await api.dismissAllModelSuggestions(list.suggestions.map(decisionOf))
-      if (!live.current) return
-      setList(previous => previous ? { ...previous, suggestions: [] } : previous)
+      if (!current()) return
+      const next = { ...list, suggestions: [] }; summaryRound.current++; setChecking(false); setList(next); setSummary(summaryFor(next))
       setSaid(fill(text.saidDismissAll, { count }))
       void loadState()
       onChanged?.()
     } catch (error) {
-      if (live.current) setActionProblem(errorMessage(error))
+      if (current()) setActionProblem(errorMessage(error))
     } finally {
-      if (live.current) setBusy('')
+      if (current()) { busyRef.current = false; setBusy('') }
     }
   }
 
   async function showAgain(entry: ModelSuggestionStateView['entries'][number]) {
-    if (busy) return
+    if (busyRef.current || listLoading || listProblem || actionProblem) return
+    const mine = ++actionRound.current; busyRef.current = true
+    const current = () => live.current && boundApi.current === api && mine === actionRound.current
     setActionProblem(''); setSaid('')
     setBusy('show:' + entry.provider + ':' + entry.modelId)
     try {
       const answer = await api.unignoreModelSuggestion({ provider: entry.provider, modelId: entry.modelId })
-      if (!live.current) return
+      if (!current()) return
       if (answer.reopened) {
         setSaid(fill(text.saidShowAgain, { model: entry.modelId }))
         await loadList()
-        onChanged?.()
+        if (current()) onChanged?.()
       } else {
         void loadState()
         onChanged?.()
       }
     } catch (error) {
-      if (live.current) setActionProblem(errorMessage(error))
+      if (current()) setActionProblem(errorMessage(error))
     } finally {
-      if (live.current) setBusy('')
+      if (current()) { busyRef.current = false; setBusy('') }
     }
   }
 
@@ -467,7 +473,7 @@ export function ModelSuggestions({ pollMs = 60_000, defaultOpen = false, onChang
     <div className="settings-group-body"><div className="settings-list">
       <div className="local-model-head">
         <p className="muted">{text.description}</p>
-        <button type="button" className="btn" aria-expanded={open} disabled={checking && !summary && !open && !summaryProblem}
+        <button type="button" className="btn" aria-expanded={open} disabled={!!busy || (checking && !summary && !open && !summaryProblem)}
           onClick={toggle}>{open ? text.close : count > 0 ? fill(text.review, { count }) : text.check}</button>
       </div>
       {summaryPending && !open && <p role="status" className="muted">{text.checking}</p>}
@@ -480,7 +486,7 @@ export function ModelSuggestions({ pollMs = 60_000, defaultOpen = false, onChang
       {open && <>
         <div className="local-model-head model-suggestions-actions">
           <button type="button" className="btn" disabled={listLoading || !!busy} onClick={() => void loadList()}>{text.checkAgain}</button>
-          <button type="button" className="btn" disabled={!list || !list.suggestions.length || listLoading || !!busy} onClick={() => void dismissAll()}>{text.dismissAll}</button>
+          <button type="button" className="btn" disabled={!list || !list.suggestions.length || listLoading || !!busy || !!actionProblem} onClick={() => void dismissAll()}>{text.dismissAll}</button>
         </div>
         {listLoading && !list && <p role="status" className="muted">{text.loading}</p>}
         {listProblem && <p role="alert">{text.listError}{' '}{listProblem}
@@ -515,11 +521,11 @@ export function ModelSuggestions({ pollMs = 60_000, defaultOpen = false, onChang
                 : <p className="muted">{unavailableReason(item.comparison, text)}</p>}
               {item.requiresConsent && <p>{text.consentNote}</p>}
               <div className="local-model-actions">
-                <button type="button" className="btn primary" disabled={!!busy || listLoading}
+                <button type="button" className="btn primary" disabled={!!busy || listLoading || !!listProblem || !!actionProblem}
                   aria-label={fill(text.ignoreLabel, { model: item.modelId })} onClick={() => void decide('ignore', item)}>{text.ignore}</button>
-                <button type="button" className="btn" disabled={!!busy || listLoading}
+                <button type="button" className="btn" disabled={!!busy || listLoading || !!listProblem || !!actionProblem}
                   aria-label={fill(text.snoozeLabel, { model: item.modelId })} onClick={() => void decide('snooze', item)}>{text.snooze}</button>
-                <button type="button" className="btn" disabled={!!busy || listLoading}
+                <button type="button" className="btn" disabled={!!busy || listLoading || !!listProblem || !!actionProblem}
                   aria-label={fill(text.dismissLabel, { model: item.modelId })} onClick={() => void decide('dismiss', item)}>{text.dismiss}</button>
               </div>
             </li>
@@ -537,7 +543,7 @@ export function ModelSuggestions({ pollMs = 60_000, defaultOpen = false, onChang
                   : entry.expired || !entry.snoozedUntil ? text.statusSnoozeEnded
                     : fill(text.statusSnoozed, { until: formatMoment(locale, entry.snoozedUntil) })}
               </StatusPill>
-              <button type="button" className="btn" disabled={!!busy || listLoading}
+              <button type="button" className="btn" disabled={!!busy || listLoading || !!listProblem || !!actionProblem}
                 aria-label={fill(text.showAgainLabel, { model: entry.modelId })} onClick={() => void showAgain(entry)}>{text.showAgain}</button>
             </div>
           </li>)}
