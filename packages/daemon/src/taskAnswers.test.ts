@@ -175,6 +175,8 @@ it("says honestly what is unclear, and one slow or broken lane does not hold the
   expect(receipt.workers.map(({ state }: { state: string }) => state)).toEqual(["done", "unclear", "done"]);
   expect(asked("answer")[0]!.data.workers.map(({ outcome, result }: { outcome: string; result?: string }) => [outcome, result])).toEqual([["done", "Slow result"], ["unclear", undefined], ["done", "Quick result"]]);
   expect(asked("worker")).toHaveLength(3);
+  // What the last step may use is reserved with the workers, and the unclear end can be looked at and closed as before.
+  expect((await look(runId)).reconciliation).toMatchObject({ reason: "ready", reservedCostMicros: 78_000, reservedTokens: [{ model: "claude", tokens: 24_100 }, { model: "codex", tokens: 200 }] });
 }, 60_000);
 
 it("asks nobody for a plan that was approved without that step, and says so with the results", async () => {
