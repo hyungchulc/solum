@@ -57,9 +57,19 @@ function Failed({ kind, visible = true, close, fault, words, tries, again }: Omi
   return <div className="page" hidden={!visible}><section className="card space-y-3">{all}</section></div>
 }
 
+const Outlives = createContext<Map<string, unknown> | undefined>(undefined)
+/** As `useState`, for what is still there when the part around it has failed and is tried again. Only in memory. */
+export function useKeptState<T>(name: string, first: T) {
+  const kept = useContext(Outlives)
+  const state = useState(() => kept?.has(name) ? kept.get(name) as T : first)
+  useEffect(() => { kept?.set(name, state[0]) }, [kept, name, state[0]])
+  return state
+}
+
 /** A part of the window that can fail alone. Everything around it works on. */
 export function Part({ children, ...props }: Props) {
-  return <Boundary failure={failure => <Failed {...props} {...failure}/>}>{children}</Boundary>
+  const [kept] = useState(() => new Map<string, unknown>())
+  return <Outlives value={kept}><Boundary failure={failure => <Failed {...props} {...failure}/>}>{children}</Boundary></Outlives>
 }
 
 /** For a dialog that a page opens, so that the page stays when the dialog fails. */

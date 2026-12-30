@@ -80,3 +80,11 @@ Everything is in `<workspace>/recovery/` (folder 700, files 600 where the drive 
 - Keeping partial model answers that were streaming when the app stopped (the answers of Claude, Codex and Ollama are requested whole today).
 - The notice in the app after an unclean stop, with Recover, Discard, Start in safe mode and View log; the app's **Reopen last session** setting.
 - Extensions other than memory plugins (for example MCP servers) do not change in safe mode yet.
+
+## A mistake in the window
+
+- **One part fails, the rest works on** (#727). Each view, the inspector, Settings and each dialog has a boundary of its own: a mistake while it is drawn, or in an effect, leaves one sentence there with “Try again” and “Report a problem”. It is drawn again only when somebody presses that, so a part that fails again does not go round.
+- `Pages` and `Dialogs` (`apps/desktop/src/components/Parts.tsx`) are where `App.tsx` mounts the views and what lies over them. Whatever is put in there has a boundary; a new view needs nothing else. A dialog that a view opens is wrapped with `dialogPart`.
+- `LastNet` is around the whole window, for what no part catches. It uses no workspace, setting or catalog, so its few texts are in its own file.
+- What somebody was writing in the part is shown to copy, and is only in memory. Passwords and keys are left out.
+- solumd gets the class of the error and its place in the code, once for each window (`POST /api/recovery/errors`), and never the message. When that fails, nothing is said.
