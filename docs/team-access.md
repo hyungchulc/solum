@@ -98,7 +98,7 @@ so its search is slower than one that names paths alone.
 The daemon serves the stored policy and keys to the app over `/api/team/rbac` (Slice 4):
 
 - `GET /api/team/rbac` answers the active policy, every stored policy with its id and revision, and the stored role and group keys of
-  each person as `{ teamEnabled, policy, policies, memberships }`. A read: no header, no audit entry, nothing stored. A personal
+  each person as `{ teamEnabled, policy, policies, memberships }`. A read: the managed owner request is needed, no audit entry is written and nothing is stored. A personal
   workspace (no team) answers `{ teamEnabled: false, policy: null, policies: [], memberships: [] }`. It probes `sqlite_schema`
   and SELECTs directly instead of going through `Team.of`, so a legacy team workspace made before the #159 tables installs
   nothing and answers `{ teamEnabled: true, policy: null, policies: [], memberships: [] }` with its schema untouched.
@@ -107,10 +107,17 @@ The daemon serves the stored policy and keys to the app over `/api/team/rbac` (S
   `DELETE /api/team/rbac/policy/:id` removes one.
 - `PUT /api/team/rbac/memberships/:personId` with `{ roles, groups }` stores one person's keys (both lists empty removes the mapping);
   `DELETE /api/team/rbac/memberships/:personId` removes them.
-- Every write needs the `X-Solum-Request: 1` header of the user's app (403 without it) and a team in the workspace (409 in a personal
-  workspace). A malformed policy, id or key list is 400 and changes nothing; an unknown policy or person is 404. Each change is
-  audited as the user's own `user_direct` `settings_change` naming only the policy id and the revision it gets, or the person id —
-  never the policy document or the role and group key values. Deleting keys that are not stored is a no-op and is not audited.
+- Every route here — the status read, the dry run, the writes and the search-as preview — needs the same managed,
+  exact-workspace owner authorization that sensitive Task and recovery routes require (#607): a verified managed transport,
+  `X-Solum-Request: 1`, the exact `X-Solum-Workspace` header of the managed workspace, and the workspace of the open
+  database. An unmanaged server, a browser page, another website, a stale workspace, a recovery-only workspace or a shared
+  caller is refused (403/409/503, or 401 from the managed gate without its proof) before any policy, person, content,
+  log or schema is read or written. The tests use an explicit synthetic managed-verifier fixture; there is no production
+  bypass.
+- Every write also needs a team in the workspace (409 in a personal workspace). A malformed policy, id or key list is 400
+  and changes nothing; an unknown policy or person is 404. Each change is audited as the user's own `user_direct`
+  `settings_change` naming only the policy id and the revision it gets, or the person id — never the policy document or
+  the role and group key values. Deleting keys that are not stored is a no-op and is not audited.
 - `POST /api/team/rbac/evaluate` is a **dry run** of the retrieval gate (Slice 6): with `{ policy?, principal?, personId?, items }`
   it answers `{ results: [{ id, allowed, reason }], allowedCount, deniedCount, policySource }` — one decision per item, in the
   caller's order. `items` is at most 100 candidates, each `{ id, path?, tags? }` and nothing else (a `title` or any extra field is
@@ -119,22 +126,26 @@ The daemon serves the stored policy and keys to the app over `/api/team/rbac` (S
   `principal` (`{ id, roles, groups }`) or `personId` (the stored role and group keys of that person, as a question reads them)
   names the asker — give exactly one. It is **pure**: nothing is stored, changed or audited, no question is logged, and no record or
   page is read; each candidate is decided only by the id, path and tags the caller passes for it. It needs `X-Solum-Request: 1`
-  (403). A malformed provided policy, an unknown body or item field, an item without a text id, a wrong field type or more than 100
+  and the managed owner request (#607; 403 without them). A malformed provided policy, an unknown body or item field, an item without a text id, a wrong field type or more than 100
   items is 400; item metadata the filter refuses, an empty principal, a person without stored keys (or switched off) and a stored
   policy that cannot be read back are fail-closed denials. An unknown `personId` is 404; a workspace with no team answers 409 for
   `personId` but still evaluates a provided policy and principal without creating any team table. It uses the same read-only
   probes as `GET /api/team/rbac` and installs no team schema either: on a legacy team workspace the stored policy is `none`, the
   person's keys are empty and the schema is left as it was.
 - `POST /api/team/search` is the first route that reads through the real `team.ask(caller)` question (Slice 7): body
-  `{ personId, query, limit? }` (`limit` default 10, clamped to 1–50) with the header `X-Solum-Request: 1` (403 without
-  it) answers `{ hits, heldCount, policyId, policyRevision }`. The question is opened as one of the person's verified
+  `{ personId, query, limit? }` (`limit` default 10, clamped to 1–50) with the header `X-Solum-Request: 1` and the
+  managed, exact-workspace owner request (#607; 403 without it) answers `{ hits, heldCount, policyId, policyRevision }`.
+  The question is opened as one of the person's verified
   channel identities (the first by channel and id) and its log row carries `agent` `team_search_preview`, so `team.ask`
   itself loads the stored policy and the person's keys, applies the lists and the policy gate before any ranking and
-  leaves its own `team_log` row — the route copies no filter, calls no model and writes no audit entry. `hits` (pages
+  leaves its own `team_log` row — the route copies no filter and calls no model. `hits` (pages
   first, then records) are bounded to `limit` in all before the question records what it gave out, so the response ids
   and the log's given ids are the same; `heldCount`, `policyId` and `policyRevision` are read from that question's log
-  row, and no id, title, path or text of what was kept back appears in the answer. **This is the local workspace
-  owner's search-as preview**, under the daemon's local boundary and the app header only: `personId` comes from the
+  row, and no id, title, path or text of what was kept back appears in the answer. The owner's preview also leaves one
+  `security_audit` entry with action `team_search_preview`, actor `workspace_owner` (distinct from the simulated
+  person), the simulated person id, the stored policy id and revision and the exact ids that were returned — never an
+  id, title, path or text of what was kept back. **This is the local workspace
+  owner's search-as preview**, behind the managed owner transport and the exact workspace proof only: `personId` comes from the
   body, so it is not a member-facing authenticated API and must not be put on a shared transport until a server binds
   the request's verified principal (channel → identity → person) itself; the log row names the simulated target as its
   person and the preview with its agent. A personal workspace (no team) is 409, an unknown `personId` is 404 and a
@@ -176,7 +187,7 @@ An unknown caller has a row without a person. A page id has its path, which can 
 ## What it does not do yet
 
 - No sign-in, Slack, Teams, company directory, admin screen, roles or quotas. `Team` itself trusts its caller: who may change lists is not checked, and such changes are not in a log.
-- **Only this entrance filters.** Chat, the MCP server, jobs, exports and the other routes of solumd still read everything; only `team.ask` and `POST /api/team/search` filter. A server for a team must not offer them.
+- **Only this entrance filters.** Chat, the MCP server, jobs, exports and the other routes of solumd still read everything; only `team.ask` and `POST /api/team/search` filter. A server for a team must not offer them. The team routes require the managed owner proof, but the search-as preview still trusts `personId` from the request body: there is no member sign-in or server-bound member identity yet, so a real shared server must bind the verified member server-side and refuse cross-member impersonation before it exposes this.
 - The front end has to verify who writes, and must show an answer only to the asker. Everybody in a shared channel would read it, and that is not checked here.
 - No earlier messages of a chat go into a request, and nothing keeps answers. Whoever adds that has to check their sources again.
 - `answer` and `stillAllowed` can only keep back what has not left yet. What a model or a person has read stays read.
