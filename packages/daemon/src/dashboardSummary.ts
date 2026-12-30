@@ -1,5 +1,5 @@
 import {
-  connectionGrantStatus, Team, workspaceKey,
+  connectionGrantStatus, workspaceKey,
   type ForestProposalCounts,
 } from "@solum/core";
 import type { SolumContext } from "./app.js";
@@ -233,17 +233,33 @@ function taskRoutingSection(ctx: SolumContext): Omit<DashboardTaskRouting, "avai
   };
 }
 
+/** Whether stored text parses as a JSON array (what `Team.listMemberships()` reads back; the value itself is not kept). */
+function isJsonArray(raw: string): boolean {
+  try { return Array.isArray(JSON.parse(raw)); } catch { return false; }
+}
+
+/**
+ * The team RBAC store read as a probe and counts only (#159), never through `Team.of`: that installs the team schema
+ * (missing `team_*` tables and `team_log` columns) on an older team workspace, and this summary is a read that writes
+ * nothing. A personal workspace has no `team_people` table, so nothing of a team is read or created there. A legacy
+ * team without the #159 tables has no stored policy and no stored keys: its counts are zero, not an error.
+ */
 function teamRbacSection(ctx: SolumContext): Omit<DashboardTeamRbac, "available"> {
-  // `Team.of` answers null before touching anything when this workspace has no team, so a personal workspace never
-  // gets a team table from this read. In a team workspace it adds only the team tables an older team is missing.
-  const team = Team.of(ctx.db, ctx.memoryHub);
-  if (!team) return { teamEnabled: false, hasActivePolicy: false, policyCount: 0, membershipCount: 0 };
-  return {
-    teamEnabled: true,
-    hasActivePolicy: team.retrievalPolicy() !== null,
-    policyCount: team.listRetrievalPolicies().length,
-    membershipCount: team.listMemberships().length,
-  };
+  const sqlite = ctx.db.sqlite;
+  const hasTable = (name: string) => sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = ?").get(name) !== undefined;
+  if (!hasTable("team_people")) return { teamEnabled: false, hasActivePolicy: false, policyCount: 0, membershipCount: 0 };
+  let policyCount = 0, hasActivePolicy = false, membershipCount = 0;
+  if (hasTable("team_rbac_policies")) {
+    const row = sqlite.prepare("SELECT COUNT(*) AS total, COALESCE(SUM(active = 1), 0) AS active FROM team_rbac_policies").get() as { total: number; active: number };
+    policyCount = Number(row.total);
+    hasActivePolicy = Number(row.active) > 0;
+  }
+  if (hasTable("team_rbac_people")) {
+    // The rows `Team.listMemberships()` reads back: those whose roles and groups are JSON arrays.
+    const rows = sqlite.prepare("SELECT roles, groups FROM team_rbac_people").all() as { roles: string; groups: string }[];
+    membershipCount = rows.filter((row) => isJsonArray(row.roles) && isJsonArray(row.groups)).length;
+  }
+  return { teamEnabled: true, hasActivePolicy, policyCount, membershipCount };
 }
 
 /**
