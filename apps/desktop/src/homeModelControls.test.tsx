@@ -8,7 +8,9 @@ import {TimelineConversation} from './components/TimelineConversation'
 import type {Bootstrap,Effort} from './api'
 import {DEFAULT_SOLUM_SETTINGS} from '../../../packages/core/src/settings/settings'
 import {initializeI18n} from './i18n'
-import {mockHome,homeConversationFixture} from './homeTestFixture'
+import {mockHome,homeConversationFixture,homeTurnFixture} from './homeTestFixture'
+import {ChatAnswer} from './components/ChatAnswer'
+import {api} from './api'
 
 type Entry=Bootstrap['models'][number]&{provider?:string;serviceTier?:'fast'}
 const models:Entry[]=[
@@ -73,6 +75,58 @@ describe('shared exact model selector',()=>{
     expect(screen.queryByRole('combobox',{name:'Model version'})).toBeNull()
   })
 
+  it('says which model comes from the settings, and where Fast mode is',()=>{
+    render(<Controls defaultModel="codex"/>)
+    expect(select('Chat model').selectedOptions[0].textContent).toBe('Codex · Default')
+    expect(select('Model version').getAttribute('aria-description')).toContain('Fast mode appears here')
+    fireEvent.change(select('Model version'),{target:{value:'codex/fixture-one'}})
+    expect(select('Chat model').selectedOptions[0].textContent).toBe('Codex')
+    expect(select('Model version').getAttribute('aria-description')).toBeNull()
+    // The same model as in the settings, but chosen here: it stays when the settings change.
+    fireEvent.change(select('Model version'),{target:{value:''}})
+    expect(select('Chat model').selectedOptions[0].textContent).toBe('Codex')
+    fireEvent.change(select('Chat model'),{target:{value:''}})
+    expect(select('Chat model').selectedOptions[0].textContent).toBe('Codex · Default')
+    fireEvent.change(select('Chat model'),{target:{value:'claude'}})
+    expect(select('Model version').getAttribute('aria-description')).toBeNull()
+  })
+  it('does not claim that the provider has used Fast mode',()=>{
+    const {rerender,container}=render(<ChatAnswer answer={homeTurnFixture('Q',{modelUsed:'codex/fixture-one/fast',context:['x']})} modelName={id=>id}/>)
+    expect(container.querySelector('.chat-answer-details')?.textContent).toContain('Solum is not told whether the provider used it')
+    rerender(<ChatAnswer answer={homeTurnFixture('Q',{modelUsed:'codex/fixture-one',context:['x']})} modelName={id=>id}/>)
+    expect(container.querySelector('.chat-answer-details')?.textContent).not.toContain('Fast mode')
+  })
+  it('sends nothing from the overlay to a model that may learn before the user has agreed, and keeps the draft',async()=>{
+    const daemon=mockHome('key')
+    const free={id:'opencode/free-fixture',name:'Free Fixture',kind:'cli' as const,available:true,note:'',learns:true}
+    const read=vi.spyOn(api,'homeModelChoices').mockResolvedValue({workspaceKey:'key',defaultModel:'codex',models:[...models,free]})
+    const open=()=>render(<TimelineConversation workspaceKey="key" onExpandHome={()=>{}} nativeOverlay={false} beforeClose={{current:undefined}}/>)
+    const page=open()
+    const option=await screen.findByRole('option',{name:/^Free Fixture · May learn from what you send/}) as HTMLOptionElement
+    expect(option.disabled).toBe(true)
+    page.unmount()
+    // Chosen in Home before, and the terms have changed since.
+    daemon.set({draft:{...daemon.read().draft,value:'Kept words',modelId:free.id}})
+    const again=open()
+    expect(await screen.findByText(/Free Fixture may learn from what you send\. Choose it in Home first/)).toBeTruthy()
+    expect((screen.getByRole('button',{name:'Ask'}) as HTMLButtonElement).disabled).toBe(true)
+    fireEvent.submit(screen.getByRole('textbox',{name:'Message Solum'}).closest('form')!)
+    expect(daemon.ask).not.toHaveBeenCalled()
+    expect(daemon.read().draft.value).toBe('Kept words')
+    again.unmount()
+    // The daemon leaves the mark out once there is a yes.
+    read.mockResolvedValue({workspaceKey:'key',defaultModel:'codex',models:[...models,{...free,learns:undefined}]})
+    open()
+    await waitFor(()=>expect((screen.getByRole('button',{name:'Ask'}) as HTMLButtonElement).disabled).toBe(false))
+  })
+  it('says what to do when the chosen model is gone, and keeps the words',async()=>{
+    const daemon=mockHome('key')
+    daemon.set({draft:{...daemon.read().draft,value:'Kept words',modelId:'claude'}})
+    vi.spyOn(api,'homeModelChoices').mockResolvedValue({workspaceKey:'key',defaultModel:'codex',models:models.map(item=>item.id==='claude'?{...item,available:false}:item)})
+    render(<TimelineConversation workspaceKey="key" onExpandHome={()=>{}} nativeOverlay={false} beforeClose={{current:undefined}}/>)
+    expect(await screen.findByText('This model is not available now. Choose another one here. What you wrote stays.')).toBeTruthy()
+    expect((screen.getByRole('textbox',{name:'Message Solum'}) as HTMLTextAreaElement).value).toBe('Kept words')
+  })
   it('groups only actual AGY level peers and preserves the exact model slug across family and thinking changes',()=>{
     const agy=(model:string,name:string,available=true):Entry=>({id:'agy/'+model,provider:'agy',model,name,kind:'cli',available,note:'',efforts:[]})
     const choices:Entry[]=[...models,{id:'agy',name:'Antigravity',kind:'cli',available:true,note:'',efforts:['high']},

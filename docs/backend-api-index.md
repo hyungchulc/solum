@@ -52,7 +52,8 @@ Two header rules matter for wiring:
   a check inside the handler (the list is in §4.3).
 - **Managed authority** (`X-Solum-Request: 1` **and** the managed launch credential **and** an explicit
   `X-Solum-Workspace` equal to the open workspace) — the real owner-authority boundary. Required by the six
-  `/api/task-runs` routes, `GET /api/desktop/context` and `POST /api/records/:id/auto-summary/retry`. A plain
+  `/api/task-runs` routes, `GET /api/desktop/context`, `POST /api/records/:id/auto-summary/retry` and the non-GET
+  `/api/sync*` routes (which are still behind the product gate below). A plain
   loopback app call gets 403 "Authenticated workspace … request required." Marked **yes (managed)**.
 
 ### 1.2 Columns
@@ -127,6 +128,7 @@ Each table lists every registered route in the area, new and old, in `app.ts` or
 | GET | `/health` | — | read | — | — | `{ ok: true, workspaceDir, version }`; answers in recovery-only mode too |
 | GET | `/api/bootstrap` | — | read | — | — | Whole app state in one call (workspace key, settings, dashboards + evaluated, home models, memory status, scheduler, inbox/agent services, notices, limits, activity …); in recovery-only mode only the recovery status |
 | GET | `/api/activity` | — | read | — | #342 | Live activity: running/waiting work and recent finished work |
+| GET | `/api/activity/finished` | — | read | — | #483 | Background work that is over, newest first: Tasks, tasks of outside agents and job runs, 20 at a time. `before` is `next` of the page before |
 | GET | `/api/tray-status` | — | read | — | — | Small badge state: workspace key, recording alive, agents busy, capture enabled |
 | GET | `/api/desktop/context` | yes (managed) | read | — | #385 | Native confirmation proof: `{ workspaceKey }` only when managed authority is present |
 | GET | `/api/notices` | — | read | — | — | Notices list |
@@ -234,6 +236,7 @@ Each table lists every registered route in the area, new and old, in `app.ts` or
 | POST | `/api/task-runs/:id/cancel` | yes (managed) | write | — | #385 | Cancels a Task run |
 | GET | `/api/inbox/tasks/:id` | — | read | — | #385 | One inbox task |
 | POST | `/api/inbox/tasks/:id/cancel` | — | write | — | — | Cancels an inbox task |
+| POST | `/api/inbox/tasks/:id/again` | — | write | — | — | Lets a task that its agent went silent on be picked up once more |
 | DELETE | `/api/inbox/tasks/:id` | — | write | — | — | Forgets an inbox task |
 
 ### 3.5 Home, chat, conversations, channels & model providers (25)
@@ -278,6 +281,11 @@ Each table lists every registered route in the area, new and old, in `app.ts` or
 | POST | `/api/local-models/downloads/:id/stop` | yes | write | — | #231 | Stops a download |
 | DELETE | `/api/local-models/downloads/:id` | yes | write | — | #231 | Forgets a finished download |
 | POST | `/api/local-models/remove` | yes | write | — | #231, **#476** | Deletes an Ollama model after the exact digest/size confirmation; with #476 it refuses (409) while any chat, schedule, Task or download references it, and requires the guard (`deletionAvailable`) |
+| GET | `/api/model-keys` | — | read | no secrets | **#516** | For each model company: whether there is a key, the models that it lists and the chosen ones. Never the key |
+| PUT | `/api/model-keys/:vendor` | yes | write | no secrets | **#516** | `{ key, agreed }`; keeps the key in `Credentials` (`credentials-models`). `agreed` is the version of the words about the bill. Asks nobody |
+| DELETE | `/api/model-keys/:vendor` | yes | write | no secrets | **#516** | Removes the key and stops what runs with it |
+| POST | `/api/model-keys/:vendor/check` | yes | write | no secrets | **#516** | Reads the list of models with the key. No model is asked |
+| PUT | `/api/model-keys/:vendor/models` | yes | write | no secrets | **#516** | `{ models }`: which of them Solum may ask |
 | GET | `/api/models/suggestions` | — | read (records) | — | **#527** · #536 | Runs the free-metadata check (CLI presence, OpenCode list, Ollama tags — no model request) and returns new-model suggestions with `comparison` against the current default and `changedFields`. **Records the snapshot in `model-updates.json` when the workspace key header is sent** (`stored: true`); without it nothing is stored |
 | GET | `/api/models/suggestions/summary` | — | read | — | **#527** · #569 | Same check but **never records** it: counts by provider, `requiresConsent`, `mutedProviders`, `baseline`, `checkedAt` — safe for a polling badge |
 | GET | `/api/models/suggestions/state` | — | read | — | **#527** · #584 | Stored decisions: ignored / dismissed / snoozed (with `expired`) and muted providers; reads the file only |
@@ -339,7 +347,7 @@ Each table lists every registered route in the area, new and old, in `app.ts` or
 | POST | `/api/forest-proposals/:id/approve` | — | write | — | **#524** · #564 | The user's yes: the body carries `reviewedDigest` (SHA-256 hex of the exact reviewed change — `forestProposalReviewDigest`; missing/malformed is 400); the Memory Forest is read at the commit boundary — queued row vs pending adapter proposal mismatch (409 `queue mismatch`), digest mismatch (409 `review mismatch`), stale (409) / already decided (409) / no longer pending (409); claim `pending → approved`, the agent's grant is re-checked as the last authorization boundary (active, `propose`, page in scope → 403, claim put back); the adapter verifies the same digest again inside its commit lock (`MarkdownAdapter.commitWrite(..., review)`) before gate/page write and commits to the Memory Forest (409 + claim put back + no success audit on mismatch); returns `{ proposal, revisionId }`. The `memory_commit_upper` audit entry is written only on success. If the commit fails the claim is put back |
 | POST | `/api/forest-proposals/:id/reject` | — | write | — | **#524** · #564 | The user's no: `pending → rejected` atomically, the Memory Forest forgets the proposal; 404 unknown, 409 already decided |
 
-### 3.9 Calendars, MCP servers, extensions & skills (30)
+### 3.9 Calendars, Apple Notes, MCP servers, extensions & skills (30, and 8 of #491 that came after the count above)
 
 | Method | Path | `X-Solum-Request: 1` | Read-only | Sensitive | Issue | What it does |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -349,6 +357,14 @@ Each table lists every registered route in the area, new and old, in `app.ts` or
 | DELETE | `/api/calendars/:id` | yes | write | — | — | Removes a calendar account |
 | POST | `/api/calendars/:id/look` | yes | read | — | — | Looks at a calendar (fetches events) |
 | POST | `/api/calendars/:id/sync` | yes | write | — | — | Syncs a calendar |
+| GET | `/api/apple-notes` | — | read | — | #491 | What Solum knows of the connection: state, when, chosen folders. Never asks Notes |
+| DELETE | `/api/apple-notes` | yes | write | — | #491 | Ends what is being read and forgets the chosen folders |
+| POST | `/api/apple-notes/folders` | yes | starts | folder names | #491 | Asks Notes for its folders; the first time, macOS asks the user. 502 with a text when it refuses or does not answer |
+| PUT | `/api/apple-notes/folders` | yes | write | — | #491 | Chooses folders by the ids of the last answer (`folders`) |
+| POST | `/api/apple-notes/search` | yes | starts | note titles | #491 | Newest notes in the chosen folders, or those with the words of `query` |
+| POST | `/api/apple-notes/preview` | yes | starts | note text | #491 | What copying `notes` (1–50 ids, `conflicts` `skip` or `copy`) would do; writes nothing |
+| POST | `/api/apple-notes/copy` | yes | write | — | #491 | Does what the preview with `receipt` showed, or 409. `made` has the ids of the new records |
+| POST | `/api/apple-notes/stop` | yes | — | — | #491 | Ends what is being read |
 | GET | `/api/mcp/servers` | — | read | no secrets | — | Lists MCP servers (secrets as **names** only) and current grants |
 | POST | `/api/mcp/servers` | yes | write | — | — | Adds an MCP server (starts/asks it once) |
 | POST | `/api/mcp/servers/:id/refresh` | yes | write | — | — | Refreshes an MCP server's tools |
@@ -374,14 +390,14 @@ Each table lists every registered route in the area, new and old, in `app.ts` or
 | POST | `/api/skills/:id/check` | yes | read | — | — | Checks a skill |
 | DELETE | `/api/skills/:id/places/:folder` | — | write | — | — | Releases a skill from one folder |
 
-### 3.10 App plugins, devices & agent inbox (22)
+### 3.10 App plugins, devices & agent inbox (23)
 
 | Method | Path | `X-Solum-Request: 1` | Read-only | Sensitive | Issue | What it does |
 | --- | --- | --- | --- | --- | --- | --- |
 | GET | `/api/app-plugins` | — | read | — | — | Lists app plugins |
 | POST | `/api/app-plugins/preview` | — | read | — | — | Previews a plugin folder |
 | POST | `/api/app-plugins` | yes | write | — | — | Adds an app plugin |
-| PATCH | `/api/app-plugins/:id` | yes | write | — | — | Enables/changes an app plugin |
+| PATCH | `/api/app-plugins/:id` | yes | write | — | — | Enables an app plugin, or changes a permission, such as `jobs.run` for its scheduled jobs |
 | DELETE | `/api/app-plugins/:id` | — | write | — | — | Removes an app plugin |
 | POST | `/api/app-plugins/:id/commands/:command` | yes | write | — | — | Runs a plugin command |
 | POST | `/api/app-plugins/:id/panels/:panel` | yes | write | — | — | Calls a plugin panel |
@@ -391,10 +407,11 @@ Each table lists every registered route in the area, new and old, in `app.ts` or
 | POST | `/api/devices/waiting/:id` | — | write | — | — | Lets a waiting device in |
 | DELETE | `/api/devices/waiting/:id` | — | write | — | — | Refuses a waiting device |
 | DELETE | `/api/devices/:id` | — | write | — | — | Ends a paired device |
-| GET | `/api/inbox` | — | read | no secrets | — | Inbox door state and agents (each with `token: "active" \| "revoked" \| "restored"`, never the token value) |
+| GET | `/api/inbox` | — | read | no secrets | — | Inbox door state and agents (each with `token: "active" \| "revoked" \| "restored"`, never the token value; `lastSeenAt`, `lastClaimAt` and `lastDoneAt` with the token of now; `hello` is untrusted text of the agent) |
 | PATCH | `/api/inbox` | — | write | — | — | Changes the inbox door |
 | GET | `/api/inbox/tunnels` | yes | read | — | — | Checks inbox tunnels |
 | POST | `/api/inbox/agents` | — | write | ⚠ token | — | Adds an inbox agent: returns `token` **once** (the only answer that carries it) |
+| PATCH | `/api/inbox/agents/:id` | — | write | — | — | Changes the user's own note on an agent (`note`, empty takes it away); no agent gets it |
 | POST | `/api/inbox/agents/:id/token` | — | write | ⚠ token | — | Issues a new token for an agent (`token` returned once) |
 | POST | `/api/inbox/agents/:id/revoke` | — | write | — | #521 · #548 | Revokes the agent's token **and every connection grant it held** (#521) |
 | DELETE | `/api/inbox/agents/:id` | — | write | — | #521 · #548 | Removes the agent and revokes its connection grants (#521) |
@@ -434,9 +451,9 @@ Each table lists every registered route in the area, new and old, in `app.ts` or
 | POST | `/api/cli-permissions/audit/prune` | **yes** | write | no secrets | **#525** · #576 | Deletes old/beyond-history Bypass audit rows only (`olderThanDays` default 90, `maxRows` default 10,000 kept); `delete_record` gate, audited with bounds only; returns the count |
 | GET | `/api/cli-permissions/probes` | — | read | no secrets | **#525** · #606 | Probe history, newest first (`limit` 1–500 default 50, `cli`). Reads the table directly — **no store, no schema, no CLI started**. Each entry: CLI, version, capability fingerprint, time (raw stdout/stderr/environment are never stored) |
 | POST | `/api/cli-permissions/probes/prune` | **yes** | write | no secrets | **#525** · #606 | Deletes old/beyond-history probe rows only, always keeping each CLI's newest row (the snapshot the next re-probe compares against) |
-| POST | `/api/cli-permissions/probe` | yes | starts | no secrets | **#525** · #562 | Re-probes installed CLI(s) (`{ agentId }` or all) with `--version`/`--help`; a changed version/capability set invalidates Auto/Bypass → Manual; a missing/failed CLI answers 200 with `status: "missing" \| "probe_failed"`. Never returns raw output, stderr, environment or tokens |
-| PUT | `/api/cli-permissions/:cli/preset` | — | write | — | **#525** · #547 | Sets `{ preset: "manual" \| "auto" }`; `"bypass"` is refused here with 400 (use accept-bypass); choosing another preset revokes a stored Bypass consent |
-| POST | `/api/cli-permissions/:cli/accept-bypass` | — | write | — | **#525** · #547 | Records the warning dialog's explicit consent: `{ affirmative: true, termsVersion, cliVersion, capabilityFingerprint }`; fingerprint must equal the Bypass plan of that CLI version, terms must be current (400 otherwise, nothing changes); on success Bypass is selected |
+| POST | `/api/cli-permissions/probe` | yes | starts | no secrets | **#525** · #562 | Re-probes installed CLI(s) (`{ agentId }` or all) with `--version`/`--help`; a changed version/capability set invalidates Auto/Bypass → Manual; a missing/failed CLI answers 200 with `status: "missing" \| "probe_failed"`. `offers` says for each CLI what can be chosen (`auto`, `bypass`) and why not. Never returns raw output, stderr, environment or tokens |
+| PUT | `/api/cli-permissions/:cli/preset` | `auto`: yes | write, `auto` starts | — | **#525** · #547 | Sets `{ preset: "manual" \| "auto" }`; `auto` needs the managed owner request (403) and probes the installed CLI again (400 when its help does not list what Auto needs, 409 when the choice changed meanwhile); `"bypass"` is refused here with 400 (use accept-bypass); choosing another preset revokes a stored Bypass consent |
+| POST | `/api/cli-permissions/:cli/accept-bypass` | yes | starts, write | — | **#525** · #547 | Needs the managed owner request (403) and probes the installed CLI again (409 when it is not the version of the yes). Records the warning dialog's explicit consent: `{ affirmative: true, termsVersion, cliVersion, capabilityFingerprint }`; fingerprint must equal the Bypass plan of that CLI version, terms must be current (400 otherwise, nothing changes); on success Bypass is selected |
 | POST | `/api/cli-permissions/:cli/revoke-bypass` | — | write | — | **#525** · #547 | Revokes the CLI's Bypass consent and puts it back on Manual at once |
 
 ### 3.13 Workspace layouts (#518, #519) (10)
@@ -487,7 +504,7 @@ Each table lists every registered route in the area, new and old, in `app.ts` or
 | POST | `/api/scheduler/:id/stop` | — | write | — | — | Stops the job's current run |
 | POST | `/api/scheduler/:id/toggle` | — | write | — | — | Enables/disables a job |
 | POST | `/api/scheduler/:id/schedule` | — | write | — | — | Changes a job's schedule / memory trigger |
-| POST | `/api/scheduler/:id/run` | — | write | — | — | Runs a job now |
+| POST | `/api/scheduler/:id/run` | — | write | — | — | Runs a job now. One of an app plugin (`app-plugin:<plugin>:<job>`) needs `X-Solum-Request: 1` |
 | GET | `/api/permissions` | — | read | — | — | Permission center: everything that is allowed |
 | GET | `/api/permissions/log` | — | read | — | — | Permission log page (`before`, `limit` ≤ 200) |
 | POST | `/api/permissions/revoke` | yes | write | — | — | Takes permissions back |
@@ -516,12 +533,12 @@ Each table lists every registered route in the area, new and old, in `app.ts` or
 | POST | `/api/backups/restore` | — | write | — | — | Prepares a restore at the next start (`confirm: true` + seen workspace/folder/digest); while in recovery-only mode it needs managed authority + `X-Solum-Request: 1` + exact workspace header |
 | DELETE | `/api/backups/restore/:id` | — | write | — | #385 | Cancels a waiting restore (managed authority + header in recovery-only mode, as above) |
 | GET | `/api/sync` | — | read | — | — | Device sync status |
-| POST | `/api/sync/look` | yes | read | — | — | Looks at the sync folder |
-| POST | `/api/sync` | yes | write | — | — | Starts sync — **403 "Device sync is not available in this build."** (all non-GET `/api/sync*` are switched off in the handler) |
-| DELETE | `/api/sync` | yes | write | — | — | Stops sync — 403 in this build |
-| POST | `/api/sync/now` | yes | write | — | — | Syncs now — 403 in this build |
-| DELETE | `/api/sync/devices/:id` | yes | write | — | — | Forgets a sync device — 403 in this build |
-| POST | `/api/sync/conflicts/:id` | — | write | — | — | Settles a sync conflict — 403 in this build |
+| POST | `/api/sync/look` | yes (managed) | read | — | — | Looks at the sync folder — needs managed authority; the product gate answers 403 "Device sync is not available in this build." |
+| POST | `/api/sync` | yes (managed) | write | — | — | Starts sync — needs managed authority (else 403 "Authenticated workspace sync request required."); the product gate keeps 403 "Device sync is not available in this build." |
+| DELETE | `/api/sync` | yes (managed) | write | — | — | Stops sync — needs managed authority; product gate 403 in this build |
+| POST | `/api/sync/now` | yes (managed) | write | — | — | Syncs now — needs managed authority; product gate 403 in this build |
+| DELETE | `/api/sync/devices/:id` | yes (managed) | write | — | — | Forgets a sync device — needs managed authority; product gate 403 in this build |
+| POST | `/api/sync/conflicts/:id` | yes (managed) | write | — | — | Settles a sync conflict — needs managed authority; product gate 403 in this build |
 | GET | `/api/harness` | — | read | — | — | Standing model rules (harness) |
 | PUT | `/api/harness` | — | write | — | — | Saves the harness |
 | GET | `/api/harness/versions` | — | read | — | — | Harness version history |
@@ -574,7 +591,7 @@ permissions/proposals, Team RBAC admin, the annotation overlay.
    stores' tables by a write path first or read the consequence in §1.3.
 5. **Header split inside the new batch is not uniform.** Several new write routes do **not** require
    `X-Solum-Request: 1`: all of `/api/forest-grants/*`, `/api/connection-grants/*`, `/api/connectors/*` except the
-   Picker routes, `/api/cli-permissions` writes except `probe` and `audit/prune`/`probes/prune`,
+   Picker routes, `/api/cli-permissions` going to Manual and revoking,
    `/api/layouts/sidebar` + `/api/layouts/dashboard` PUT/DELETE, `/api/models/suggestions/*` except `unignore`,
    and all of `/api/tasks/routing/*` and `/api/tasks/:id/routing`. They still go through the local boundary,
    the workspace key check and (for changes) the `settings_change`/`delete_record` audit gate. Do not send the
@@ -609,8 +626,11 @@ permissions/proposals, Team RBAC admin, the annotation overlay.
 12. **`DELETE /api/conversations/:id` is registered twice** (lines 2728, 2732). The first (which runs
     `refuseLegacyHome` before deleting) answers; the second is unreachable. Nothing to call differently — noted
     so a grep of `app.ts` is not read as two behaviours.
-13. **Non-GET `/api/sync*` is hard-disabled in this build** (403 "Device sync is not available in this build.").
-    `GET /api/sync` still answers status. Do not wire sync controls until the build enables it.
+13. **Non-GET `/api/sync*` needs managed authority and is still hard-disabled in this build.** Without the managed
+    launch credential, `X-Solum-Request: 1` and the exact current `X-Solum-Workspace` the answer is 403
+    "Authenticated workspace sync request required." (401 with no launch credential, 409 for a stale workspace).
+    With all three the product gate answers 403 "Device sync is not available in this build." `GET /api/sync`
+    still answers status. Do not wire sync controls until the build enables it.
 14. **`/api/task-runs*`, `GET /api/desktop/context`, `POST /api/records/:id/auto-summary/retry`** answer 403 to a
     plain loopback call: they require the managed launch credential **plus** `X-Solum-Request: 1` **plus** the
     exact `X-Solum-Workspace`. They are for the packaged/managed app only.

@@ -28,7 +28,7 @@ export const appearanceTokens = {
     'surface-inspector': 'rgba(247, 246, 242, 0.92)', 'label-primary': '#1A1918',
     'label-secondary': 'rgba(26, 25, 24, 0.62)', 'label-tertiary': 'rgba(26, 25, 24, 0.42)',
     separator: 'rgba(26, 25, 24, 0.08)', 'fill-subtle': 'rgba(26, 25, 24, 0.045)',
-    success: '#1F8A4C', warning: '#C47A12', destructive: '#C93B3B',
+    success: '#1F8A4C', warning: '#C47A12', destructive: '#C93B3B', 'success-text': '#1A7440', 'warning-text': '#915A0D',
   },
   dark: {
     'bg-canvas': '#18181A', 'bg-elevated': '#202023',
@@ -36,7 +36,7 @@ export const appearanceTokens = {
     'surface-inspector': 'rgba(21, 21, 23, 0.94)', 'label-primary': '#EDEDEF',
     'label-secondary': 'rgba(237, 237, 239, 0.60)', 'label-tertiary': 'rgba(237, 237, 239, 0.38)',
     separator: 'rgba(255, 255, 255, 0.08)', 'fill-subtle': 'rgba(255, 255, 255, 0.05)',
-    success: '#34C759', warning: '#E5A024', destructive: '#E5534B',
+    success: '#34C759', warning: '#E5A024', destructive: '#E6574F', 'success-text': '#34C759', 'warning-text': '#E5A024',
   },
 } as const
 
