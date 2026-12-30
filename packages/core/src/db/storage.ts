@@ -94,7 +94,7 @@ export class CaptureStorage {
       `SELECT COUNT(*) records, COALESCE(SUM(length(CAST(record AS BLOB)) + length(CAST(changes AS BLOB))
          + (SELECT COALESCE(SUM(json_extract(value, '$.size_bytes')), 0) FROM json_each(trash.attachments))), 0) bytes FROM trash`,
     ).get()!;
-    const history = sqlite.prepare("SELECT COALESCE(SUM(length(CAST(before AS BLOB))), 0) bytes FROM record_changes").get()!;
+    const history = sqlite.prepare("SELECT COALESCE(SUM(length(CAST(before AS BLOB)) + COALESCE(length(CAST(receipt AS BLOB)), 0)), 0) bytes FROM record_changes").get()!;
     const disk: StorageAudit["disk"] = [];
     for (const name of await readdir(workspaceDir)) disk.push({ name, bytes: await sizeOf(join(workspaceDir, name)) });
     return {

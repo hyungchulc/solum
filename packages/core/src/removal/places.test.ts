@@ -498,7 +498,7 @@ describe("what this list goes by", () => {
     ]);
     // Nor in a way that the line above does not see.
     expect(sources.filter((path) => /import (?:\* as )?\w+ from "(?:node:)?fs|import\("(?:node:)?fs/.test(read(path)))).toEqual([]);
-    expect(sources.filter((path) => /homedir\b/.test(read(path)))).toEqual(["packages/core/src/adapters/mcpSession.ts", "packages/core/src/agentHistory/sources.ts", "packages/core/src/db/workspaceFilesystem.ts", "packages/core/src/models/aiAccounts.ts", "packages/core/src/models/localModels.ts", "packages/core/src/models/namedChoices.ts", "packages/core/src/onboarding/install.ts", "packages/core/src/removal/places.ts", "packages/daemon/src/app.ts", "packages/daemon/src/doctor.ts", "packages/daemon/src/server.ts"]);
+    expect(sources.filter((path) => /homedir\b/.test(read(path)))).toEqual(["packages/core/src/adapters/mcpSession.ts", "packages/core/src/agentHistory/sources.ts", "packages/core/src/db/workspaceFilesystem.ts", "packages/core/src/models/aiAccounts.ts", "packages/core/src/models/localModels.ts", "packages/core/src/models/namedChoices.ts", "packages/core/src/models/programs.ts", "packages/core/src/onboarding/install.ts", "packages/core/src/removal/places.ts", "packages/daemon/src/app.ts", "packages/daemon/src/doctor.ts", "packages/daemon/src/server.ts"]);
     // cliPermissionProbe.ts runs only each CLI's own --version / --help with fixed constant arguments (shell: false, 3 s timeout), reads what it prints and writes no file (#525).
     expect(sources.filter((path) => /\bspawn\w*\(|\bexec(?:File)?(?:Sync)?\(["'`a-z]/.test(read(path)) && /node:child_process/.test(read(path)))).toEqual([
       // funnel.ts has Tailscale open a public address for the inbox after a yes, only for as long as solumd runs. Nothing of it stays.
@@ -554,6 +554,8 @@ describe("what this list goes by", () => {
       "fs::PermissionsExt", "fs,", "fs::symlink_metadata", "fs::metadata",
       // Fixed packaged speech binary metadata + no-follow bounded Mach-O header read.
       "fs::{MetadataExt, OpenOptionsExt}", "fs::OpenOptions", "fs::symlink_metadata", "fs::symlink_metadata",
+      // Read-only: what solumd has noted about the error that ended it, from one fixed file of the workspace.
+      "fs::OpenOptionsExt", "fs::symlink_metadata", "fs::OpenOptions",
       "fs::{symlink, PermissionsExt}", "fs::create_dir", "fs::remove_dir_all", "fs::create_dir_all", "fs::create_dir_all",
       "fs::create_dir", "fs::write", "fs::write", "fs::set_permissions", "fs::Permissions",
       // Only disposable fixture files: never start the synthetic executable.

@@ -1,7 +1,8 @@
 import { execFile } from "node:child_process";
-import { access, constants, stat } from "node:fs/promises";
 import { existsSync, realpathSync, statSync } from "node:fs";
-import { delimiter, dirname, join } from "node:path";
+import { dirname, join } from "node:path";
+import { findExecutable } from "../models/catalogProcess.js";
+import { hasCursorCli } from "../models/programs.js";
 import { scrubSecrets } from "../security/scrubSecrets.js";
 import { told } from "../texts.js";
 import { ConfigError, type ConfigFormat } from "./configFile.js";
@@ -144,18 +145,13 @@ export function unsure(cli: Cli, { home, env }: CliPlace): Error | undefined {
   return existsSync(join(folder, "opencode.json")) && existsSync(join(folder, "opencode.jsonc")) ? told(ConfigError, "OpenCode has two files with settings here, opencode.json and opencode.jsonc. Put them together first.") : undefined;
 }
 
-export async function commandOf(cli: Cli, { env }: CliPlace): Promise<string | undefined> {
-  const endings = process.platform === "win32" ? (env.PATHEXT ?? ".EXE;.CMD;.BAT").split(";") : [""];
-  for (const dir of (env.PATH ?? "").split(delimiter).filter(Boolean)) for (const ending of endings) {
-    const path = join(dir, cli.command + ending);
-    try {
-      await access(path, constants.X_OK);
-      if ((await stat(path)).isFile()) return path;
-    } catch {
-      // The next one.
-    }
-  }
-  return undefined;
+/** The program of a CLI, the one that Solum uses also for a message. */
+export const commandOf = (cli: Cli, { env }: CliPlace): Promise<string | undefined> => findExecutable(cli.command, env);
+
+/** Whether a CLI is used here. The command of Cursor counts only when it says that it is Cursor, because Grok Build can have it too. */
+export async function isUsedHere(cli: Cli, place: CliPlace): Promise<boolean> {
+  const trace = cli.trace?.(place);
+  return (trace !== undefined && existsSync(trace)) || (cli.id === "cursor" ? hasCursorCli(place.env) : !!(await commandOf(cli, place)));
 }
 
 /** Which program a path leads to at this moment. An update of the CLI, or a link to another program, makes it another one. */

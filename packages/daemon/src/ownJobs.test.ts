@@ -132,7 +132,8 @@ it("proposes the job that the user asks for, saves it only with a yes to exactly
   await vi.waitFor(async () => expect(await runs(id)).toHaveLength(2), { timeout: 15_000, interval: 100 });
   await new Promise((done) => setTimeout(done, 500));
   expect((await runs(id))[0]).toMatchObject({ status: "ok", late: { due: "2027-01-03T23:00:00.000Z", missed: 3, why: "started", until: expect.any(String) } });
-  expect((await call("GET", "/api/notices")).data.notices.map(({ kind }: any) => kind).sort()).toEqual(["job_done", "jobs_late"]);
+  // A stop that was not a clean end says so as well (#724): the kill cut nothing off, and it is named.
+  expect((await call("GET", "/api/notices")).data.notices.map(({ kind }: any) => kind).sort()).toEqual(["job_done", "jobs_late", "stopped"]);
   expect(await runs(id)).toHaveLength(2);
 });
 

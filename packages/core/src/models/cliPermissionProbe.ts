@@ -1,7 +1,6 @@
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { access, constants, stat } from "node:fs/promises";
-import { delimiter, join } from "node:path";
+import { findExecutable } from "./catalogProcess.js";
 import { buildProbeArgs, parseCliCapabilities } from "./cliCapabilityProbe.js";
 import {
   CLI_PERMISSION_CLIS, isCliPermissionCli, type CliPermissionCapabilities, type CliPermissionCli,
@@ -109,22 +108,10 @@ function clampProbeTimeout(timeoutMs: number | undefined): number {
   return Math.min(CLI_PROBE_TIMEOUT_CAP_MS, Math.max(1, Math.floor(timeoutMs)));
 }
 
-/** The executable on the PATH of `env`, the same lookup the CLI providers use. Not executable files are skipped. */
+/** The executable on the PATH of `env`, the same lookup the CLI providers use, so that what is measured is what starts. */
 export async function findCliOnPath(command: string, env: NodeJS.ProcessEnv): Promise<string | null> {
   if (!/^[A-Za-z0-9._-]+$/.test(command)) return null;
-  const endings = process.platform === "win32" ? (env.PATHEXT ?? ".EXE;.CMD;.BAT").split(";") : [""];
-  for (const dir of (env.PATH ?? "").split(delimiter).filter(Boolean)) {
-    for (const ending of endings) {
-      const path = join(dir, command + ending);
-      try {
-        await access(path, constants.X_OK);
-        if ((await stat(path)).isFile()) return path;
-      } catch {
-        // The next PATH entry.
-      }
-    }
-  }
-  return null;
+  return await findExecutable(command, env) ?? null;
 }
 
 /**

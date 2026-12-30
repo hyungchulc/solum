@@ -1,11 +1,12 @@
 import { createHash } from "node:crypto";
 import {
   TaskAdmissions, TaskDispatch, installTaskLifecycleSchema, taskAdmissionProposal, taskModelAdapter, taskModelPayload, taskWorkerProvider,workspaceKey,isAccountProgram,ledgerOf,withoutAccount,
-  budgetStatus, getSettings, settingsIn, assertNotIncognito, isIncognito, isSafeMode, taskPlannerProposal,
+  budgetStatus, getSettings, taskAnswerPayload, settingsIn, assertNotIncognito, isIncognito, isSafeMode, taskPlannerProposal,
   type OneDb,type TaskAdmission, type TaskAdmissionAuthority, type TaskPlan, type TaskRecipientGrant, type TaskPayloadIdentity,
-  type TaskModelApproval, type TaskPlannerScope, type CurrentPlannerScope,clipTask,projectOf,type LiveWork,type LiveProject,
+  type TaskModelApproval, type TaskPlannerScope, type CurrentPlannerScope,type TaskAnswerWhy,clipTask,projectOf,type LiveWork,type LiveProject,
 } from "@solum/core";
 import { HttpError } from "./refuse.js";
+import { TaskAnswers,type TaskAnswerState } from "./taskAnswers.js";
 
 const hash = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 const MAX_CONCURRENT = 4;
@@ -49,6 +50,8 @@ const allowed = (plan:TaskPlan) => {
   }
   if (plan.localOnly || plan.maxConcurrent > MAX_CONCURRENT || [...counts.values()].some(n=>n>MAX_PROVIDER_WORKERS))
     throw new HttpError(400, "Task capacity or local-only restriction is not supported.");
+  // The last step goes to the model that the user talks to, which only has to be one exact model of a provider.
+  if (plan.answer && plan.main.destination.place.at !== "provider") throw new HttpError(400, "This task worker route, input or budget is not supported.");
 };
 function grants(plan:TaskPlan):TaskRecipientGrant[] {
   const recipients = new Map<string,TaskRecipientGrant>();
@@ -72,12 +75,20 @@ export interface ProjectTaskRun {
 export class TaskLifecycle {
   private readonly admissions:TaskAdmissions;
   private readonly dispatch:TaskDispatch;
+  private readonly answers:TaskAnswers;
   private active = new Map<string,Promise<unknown>>();
   private closing = false;
   constructor(private readonly db:OneDb, private readonly adapter = taskModelAdapter) {
     this.admissions = new TaskAdmissions(db);
     this.dispatch = new TaskDispatch(db);
     installTaskLifecycleSchema(db);
+    this.answers = new TaskAnswers(db,this.admissions,this.dispatch,{closing:()=>this.closing,running:runId=>this.active.has(runId),
+      current:run=>{const {workspace,policyRevision,localOnly}=this.policy();return !localOnly&&run.workspace===workspace&&run.policyRevision===policyRevision;}});
+    this.settleAnswers();
+  }
+  /** Says in the chat what a run that nobody drives any more has brought, also after an incognito session. It asks no model. */
+  settleAnswers() {
+    try{this.answers.settle();}catch(error){console.error(`The results of a Task: ${(error as Error).message}`);}
   }
   private requireOpen() {
     if(this.closing) throw new HttpError(409,"Task execution is closing.");
@@ -166,13 +177,10 @@ export class TaskLifecycle {
     if(reserved&&typeof admission?.plan==="string"){
       try{
         const plan=JSON.parse(admission.plan) as TaskPlan;allowed(plan);
-        const planned=new Map<string,number>();
-        for(const worker of plan.workers){
-          if(!nonnegative(worker.budget.maxTokens)||worker.budget.maxTokens===0)throw Error("Invalid reservation");
-          const ledger=ledgerOf(worker.destination.model);
-          const total=(planned.get(ledger)??0)+worker.budget.maxTokens;
-          if(!nonnegative(total))throw Error("Invalid reservation");planned.set(ledger,total);
-        }
+        const planned=new Map<string,number>(),add=(ledger:string,amount:number)=>planned.set(ledger,(planned.get(ledger)??0)+amount);
+        for(const worker of plan.workers)add(ledgerOf(worker.destination.model),worker.budget.maxTokens);
+        if(start.answer_digest!==null&&plan.answer)add(ledgerOf(plan.main.destination.model),plan.main.budget.maxTokens);
+        if([...planned.values()].some(total=>!nonnegative(total)||total===0))throw Error("Invalid reservation");
         reserved=plan.budget.maxCostMicros===start.reserved_cost&&planned.size===tokens.length&&tokens.every(row=>planned.get(String(row.model))===row.reserved_tokens);
       }catch{reserved=false;}
     }else if(reserved&&!(admission?.plan===null&&admission.state==="cancelled"))reserved=false;
@@ -226,9 +234,10 @@ export class TaskLifecycle {
       return {reconciliation:this.reconciliationEvidence(runId)!};
     });
   }
-  private workerTokens(plan:TaskPlan){
-    const tokens=new Map<string,number>();
-    for(const worker of plan.workers){const ledger=ledgerOf(worker.destination.model);tokens.set(ledger,(tokens.get(ledger)??0)+worker.budget.maxTokens);}
+  private reservedTokens(plan:TaskPlan,answer:boolean){
+    const tokens=new Map<string,number>(),add=(ledger:string,amount:number)=>tokens.set(ledger,(tokens.get(ledger)??0)+amount);
+    for(const worker of plan.workers)add(ledgerOf(worker.destination.model),worker.budget.maxTokens);
+    if(answer&&plan.answer)add(ledgerOf(plan.main.destination.model),plan.main.budget.maxTokens);
     return tokens;
   }
   /** Read-only eligibility preview. Start rechecks the same caps in its write transaction. */
@@ -275,11 +284,20 @@ export class TaskLifecycle {
       worker.state==="queued"?{...worker,state:"held" as const,reason:"not_started"}:worker),waiting:[]}:snapshot;
     const reconciliation=state==="running"||state==="uncertain"?this.db.transaction(()=>this.reconciliationEvidence(runId)):null;
     const startBlocker:TaskStartBlocker|undefined=start!=="not_started"?undefined:!current?"policy_changed":
-      this.db.sqlite.prepare(`SELECT 1 FROM task_api_starts WHERE ${BLOCKS_START}`).get()?"other_running_or_uncertain":this.budgetBlocker(run.plan!,this.workerTokens(run.plan!));
+      this.db.sqlite.prepare(`SELECT 1 FROM task_api_starts WHERE ${BLOCKS_START}`).get()?"other_running_or_uncertain":this.budgetBlocker(run.plan!,this.reservedTokens(run.plan!,true));
     const workerSummary={planned:run.plan?.workers.length??dispatch.workers.length,notStarted:Math.max(0,(run.plan?.workers.length??0)-dispatch.workers.length),
       queued:0,claimed:0,sending:0,succeeded:0,failed:0,held:0,cancelled:0,uncertain:0};
     for(const worker of dispatch.workers){workerSummary[worker.state]++;if(worker.uncertain)workerSummary.uncertain++;}
-    return {run,dispatch,start,payloads,workerSummary,...(startBlocker&&{startBlocker}),...(reconciliation&&{reconciliation})};
+    const answer=this.answerView(run,!!current&&!state);
+    return {run,dispatch,start,payloads,...(answer&&{answer}),workerSummary,...(startBlocker&&{startBlocker}),...(reconciliation&&{reconciliation})};
+  }
+  /** The last step: before the start what would be asked for and approved, and after it what became of it. A Task that no chat
+   * began has nobody to tell. */
+  private answerView(run:TaskAdmission,preview:boolean) {
+    const row=this.db.sqlite.prepare("SELECT answer_state,answer_why,answer_tokens,answer_cost_micros FROM task_api_starts WHERE run_id=?").get(run.id),payload=preview&&run.conversationId?taskAnswerPayload(this.db,run):undefined;
+    if(!payload&&!row?.answer_state)return;
+    return {...(payload&&{payload}),...(row?.answer_state!=null&&{state:row.answer_state as TaskAnswerState}),...(typeof row?.answer_why==="string"&&{why:row.answer_why as TaskAnswerWhy}),
+      ...(typeof row?.answer_tokens==="number"&&{tokens:row.answer_tokens,...(run.plan&&row.answer_tokens>run.plan.main.budget.maxTokens&&{overBudget:true as const})}),...(typeof row?.answer_cost_micros==="number"&&{costMicros:row.answer_cost_micros})};
   }
   async start(runId:string,raw:unknown,signal:AbortSignal,currentGrant?:(payload:TaskPayloadIdentity)=>boolean) {
     this.requireOpen();
@@ -288,8 +306,10 @@ export class TaskLifecycle {
     if(body.acceptsSoftBudget!==true) throw new HttpError(400,"Explicit soft budget acceptance is required.");
     const digests=strings(body.payloadDigests);
     const inspected=this.inspect(runId), plan=inspected.run.plan;
+    // The last step goes only when its own digest is among them. Without it the user has approved the workers and nothing else.
+    const last=inspected.answer?.payload?.digest,answerDigest=last&&digests.includes(last)?last:undefined;
     if(!plan||inspected.start!=="not_started"||!inspected.payloads.length||
-      digests.length!==inspected.payloads.length||inspected.payloads.some(payload=>!digests.includes(payload.digest))||signal.aborted)
+      digests.length!==inspected.payloads.length+Number(!!answerDigest)||inspected.payloads.some(payload=>!digests.includes(payload.digest))||signal.aborted)
       throw new HttpError(409,"Task or exact payload approval changed. Nothing started.");
     allowed(plan);
     const authority=()=>this.authority(plan);
@@ -304,7 +324,7 @@ export class TaskLifecycle {
       if(current.localOnly||current.workspace!==inspected.run.workspace||current.policyRevision!==inspected.run.policyRevision||
         current.policyRevision!==before.policyRevision||this.db.sqlite.prepare(`SELECT 1 FROM task_api_starts WHERE ${BLOCKS_START}`).get())
         throw new HttpError(409,"A Task is running, uncertain, or the policy changed.");
-      const tokens=this.workerTokens(plan),blocker=this.budgetBlocker(plan,tokens,now,budget);
+      const tokens=this.reservedTokens(plan,!!answerDigest),blocker=this.budgetBlocker(plan,tokens,now,budget);
       if(blocker==="budget_configuration_invalid")throw new HttpError(409,"Task budget settings or reservation cannot be verified. Check Settings and ask for a new Task proposal.");
       if(blocker==="monthly_budget_insufficient")throw new HttpError(409,"Task requires sufficient configured monthly budget.");
       if(blocker==="token_budget_insufficient")throw new HttpError(409,"Task requires sufficient configured provider token budget or aggregate token budget.");
@@ -312,6 +332,7 @@ export class TaskLifecycle {
       if(row?.state!=="admitted"||row.request_digest!==inspected.run.requestDigest) throw new HttpError(409,"Task changed.");
       this.db.sqlite.prepare("INSERT INTO task_api_starts(run_id,workspace,state,reserved_cost,started_at) VALUES(?,?,'running',?,?)").run(runId,current.workspace,reserved,now.toISOString());
       for(const [model,amount] of tokens)this.db.sqlite.prepare("INSERT INTO task_api_tokens VALUES(?,?,?)").run(runId,model,amount);
+      if(inspected.run.conversationId)this.answers.expect(runId,answerDigest);
     });
     const exact=new Map(inspected.payloads.map(({runId,workerId,destination,digest})=>[workerId,hash({runId,workerId,destination,digest})]));
     const approval:TaskModelApproval={acceptsSoftBudget:true,permits:(payload:TaskPayloadIdentity)=>
@@ -336,7 +357,8 @@ export class TaskLifecycle {
       }finally{signal.removeEventListener("abort",onAbort);}
     })();
     this.active.set(runId,work);
-    try{return await work;}finally{this.active.delete(runId);}
+    // From here on the answer in the chat has a life of its own, so whoever started the Task hears at once that the workers are done.
+    try{return await work;}finally{this.active.delete(runId);this.answers.tell(runId);}
   }
   /** Native tray only needs a boolean for truly owned, nonexpired dispatch attempts. No title, model, input or output. */
   hasRunningWorkers(now=Date.now()):boolean {
@@ -385,6 +407,7 @@ export class TaskLifecycle {
         else if(run.state==="admitted")live.push(summary("held","held"));
         continue;
       }
+      if(this.answers.asking(id))live.push({...summary("running","sending"),id:"task-answer-"+id,model:run.plan.main.destination.model});
       const workers=this.dispatch.activity(id),planWorkers=new Map(run.plan.workers.map(worker=>[worker.id,worker]));
       let doubts=0,represented=0;
       for(const worker of workers){
@@ -433,6 +456,7 @@ export class TaskLifecycle {
   cancel(runId:string) {
     this.requireOpen();
     this.inspect(runId);
+    this.answers.stop(runId);
     this.dispatch.cancel(runId);
     return this.inspect(runId);
   }
@@ -440,5 +464,6 @@ export class TaskLifecycle {
     this.closing=true;
     for(const runId of this.active.keys())this.dispatch.cancel(runId);
     await Promise.allSettled(this.active.values());
+    await this.answers.close();
   }
 }
