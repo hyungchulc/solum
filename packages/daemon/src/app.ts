@@ -16,15 +16,15 @@ import {
   applyRestore, assertNoExchange, cancelRestore, clearBackupLeftovers, CONNECTED_DIRS_KEY, createBackup, encryptBackups, encryptionId, listBackups, PLUGIN_DIRS_KEY, clearStaging, prepareRestore, restoreStatus, stopEncryptingBackups, verifyBackup, allowLearnOnce,
   FOREST_CHOICES, superseded, AgentInbox, InboxFunnel, checkTunnels, INBOX_KINDS, publicAddress, ForestAgent, ForestError, ForestPasses, McpError, McpServers, MCP_TOOL_MODES, ToolRun, type AssistantReply, type ToolStep, type ToolCall, answerChat, answerChatFromWeb, answerFromRecords, CAPTION_LIMITS, CONTEXT_LINES, assertExecutionAllowed, AUTO_MODEL, budgetStatus, defaultModelOf, EFFORTS, quotaOrder, type Effort, CaptureStorage, ChannelError, ChannelRuntime, checkMcpServer, deviceAddress, Devices, calendarHost, Calendars, endOpenAsks,
   ChatQueue, checkSignIn, refreshQuotaStatus, chosenNow, Conversations, detectOnboardingConnections, LiveBoard, homePolicy, requireHomePolicy, checkedChatMemoryContext, checkedChatRecordContext, prepareHomeContinuity, modelWindow, LOCAL_WINDOW, type ChatRecordContext, type ChatMemoryContext, type HomePolicy, told,
-  agentEndpoint, ApiKeys, BRIDGE_PORT, bridgeCommand, canSearchWeb, cannotSearch, detectAvailableModels, namedModelRows, namedChoice, hasLearnConsent, hasLearnOnce, embedOnDevice, evaluateExecutionGate, generateGrokBotMcpConfig, getDefaultAgentServices,
-  getDefaultChannelAdapters, getSettings, GROK_COMPATIBILITY_NOTES,Harness, inEnglish, isChoosing, isDashboardRequest, AiInstaller, type Installer, type InstallTools, INSTALLERS, isInstallable, buildQuickCaptureRecord, NO_AI_TEXTS, LimitLog, isDay, isPluginKind, LANGUAGES, LOCAL_MODEL, mediaType, MemoryHub, migrateRepriseExport, MODEL_TASKS,
+  agentEndpoint, atAccount, withAccounts, ApiKeys, BRIDGE_PORT, bridgeCommand, canSearchWeb, cannotSearch, detectAvailableModels, namedModelRows, namedChoice, hasLearnConsent, hasLearnOnce, embedOnDevice, evaluateExecutionGate, generateGrokBotMcpConfig, getDefaultAgentServices,
+  getDefaultChannelAdapters, getSettings, GROK_COMPATIBILITY_NOTES,Harness, inEnglish, isChoosing, isDashboardRequest, AiInstaller, type Installer, type InstallTools, INSTALLERS, isInstallable, buildQuickCaptureRecord, NO_AI_TEXTS, LimitLog, isDay, isPluginKind, LANGUAGES, languageFor, LOCAL_MODEL, mediaType, MemoryHub, migrateRepriseExport, MODEL_TASKS,
   ModelError, MeetingCompletion, REPORT_PARTS, moveOldSettings, findPlaces, planRemoval, thisComputer, Notices, OneDb, lookAtPlugin, lookAtMemoryFolder, reasonOf, Recordings, RecordSearch, RecordTrash, RepriseCaptureController, resetSettings,
   resolveModels, SavedViews,
   FolderSync, tryPrivateMode, makeMeetingTasks, undoMeetingTasks, summarizeMeeting, transcriptOf, SchedulerEngine, setPartOf, Projects, type ProjectDecision, SETTINGS_SECTIONS, settingsToExclusionRules, stepCatalog, pageHash, StaleBackupError, StaleImportError, StalePageError, StaleRecordError, answerTurn, saidForTools, SENT_USES, SentLog, translateCaptions, TRUSTED_PROVENANCE_TAGS, UNTRUSTED_PROVENANCE_TAGS, workspaceKey,
   AppPluginError, AppPlugins, endLeftPlugins, isSafeMode, PLUGIN_PERMISSIONS, StaleAppPluginError,
   textOf, updateSettings, UsageLog, validateSettingsPatch, VectorIndex, withText, type AnswerMessage, type AttachmentMeta, type QueueCheck, type ChatRequest, type EarlierMessage, type ExclusionRules, type Language, type SentFilter,
   type ExecutionGateRequest,
-  assertNotIncognito, IncognitoChats, IncognitoError, incognitoSession, isIncognito, type HeldChat, type CliProbeRunner, CLI_RUN_TEXTS, mayAct, providerOfChoice,
+  assertNotIncognito, IncognitoChats, IncognitoError, incognitoSession, isIncognito, type HeldChat, type CliProbeRunner, CLI_RUN_TEXTS, mayAct, ledgerOf,
   type AppleContacts, type AppleMail, type AppleNotes, type McpGrants, type MemoryAdapterStatus, type MemorySystemKind, type PlaceList, type ModelProviderInfo, type ProtectedActionType, type ReportPart, type SettingsPatch, type SolumSettings, type SolumText,
   type UpdateRecordInput,
   liveThrough, type AnswerLive,
@@ -56,7 +56,7 @@ import { InboxServer } from "./inboxServer.js";
 import { RepriseImport, type Migrate } from "./repriseImport.js";
 import { ModelDownloads } from "./modelDownloads.js";
 import { goOnWithHistories, HistoryWork, listHistoryRuns, lookForHistories, previewHistories, startHistories, stopHistories, takeBackHistories } from "./agentHistory.js";
-import { checkModelKey, chooseKeyModels, modelKeys, removeModelKey, saveModelKey } from "./modelKeys.js";
+import { addModelKey, checkModelKey, chooseKeyModels, modelKeys, removeModelKey, saveModelKey } from "./modelKeys.js";
 import { askForDownload, forgetDownload, goOnWithDownload, localModels, localModelReferences, removeModel, stopDownload } from "./modelRoutes.js";
 import { installModelDeletionGuard, type ModelDeletionGuard } from "./modelDeletionGuard.js";
 import { clearSuggestion, dismissAllSuggestions, dismissSuggestion, ignoreSuggestion, modelSuggestionState, modelSuggestionSummary, modelSuggestions, muteModelProvider, snoozeSuggestion, unignoreSuggestion, unmuteModelProvider, useSuggestion } from "./modelUpdateRoutes.js";
@@ -79,6 +79,7 @@ import { forgetAllPickedDriveFiles, forgetPickedDriveFile, listPickedDriveFiles,
 import { readDrivePickerConfig, removeDrivePickerConfig, saveDrivePickerConfig } from "./pickerConfig.js";
 import { googleStatus } from "./googleStatus.js";
 import { GOOGLE_ACCOUNT_ROUTES } from "./googleAccountRoutes.js";
+import { AI_ACCOUNT_ROUTES } from "./aiAccounts.js";
 import { clearTaskRouting, listTaskRoutingAudit, planTaskRouting, readTaskRouting, setTaskRouting, summarizeTaskRouting } from "./taskRouting.js";
 import { exportWorkspaceLayout, getDashboardLayout, getSidebarLayout, importWorkspaceLayout, listLayoutPresets, putDashboardLayout, putSidebarLayout, resetDashboardLayout, resetLayoutPreset, resetSidebarLayout } from "./layoutRoutes.js";
 import { dashboardSummary } from "./dashboardSummary.js";
@@ -90,6 +91,7 @@ import {
 } from "./validate.js";
 import { changeSafeMode, clearRecoveryLog, readRecovery } from "./recoveryRoutes.js";
 import { TaskLifecycle } from "./taskLifecycle.js";
+import { keepFilesTidy } from "./tidyFiles.js";
 import { finishedActivity, liveActivity } from "./activity.js";
 import { attachHere, carryIncognito, enterIncognito, incognitoState, leaveIncognito } from "./incognito.js";
 import { createLocalSearch, getLocalSearch, rememberLocalSearch, requireSearchWorkspace, resolveComposerSearch, type VerifiedComposerSearch } from "./searchSession.js";
@@ -429,6 +431,7 @@ export async function createSolumContext(
         forest.start();notePermissions(ctx,"solum");bringToForest(ctx);
       };
       if(!options.deferUntilOnboarding)await ctx.activateStartupForest();
+      await keepFilesTidy(ctx);
       endOpenAsks(db);
       ctx.modelDownloads.recall();
       // A restore has no row for them, so nobody could take them away in the settings.
@@ -655,6 +658,11 @@ const startsPrograms = (handler: Handler): Handler => (call) => {
   requireAsked(call);
   return handler(call);
 };
+/** For a yes of the user that lets somebody else read, write or use an account, and for taking it back. */
+const decidesAccess = (handler: Handler): Handler => (call) => {
+  if (!call.asked) throw new HttpError(403, "This decides what somebody else may do, so the request needs the header X-Solum-Request: 1.");
+  return handler(call);
+};
 function requireAsked({ asked }: Pick<RouteCall, "asked">) {
   if (!asked) throw new HttpError(403, "This starts programs on this computer, so the request needs the header X-Solum-Request: 1.");
 }
@@ -765,7 +773,7 @@ function observeModels(ctx:SolumContext):Promise<ModelProviderInfo[]>{
 }
 function modelChoices(db:OneDb,detected:ModelProviderInfo[]):ModelProviderInfo[] {
   // Not from the observation that is kept for a while: a key that was just removed offers nothing any more.
-  const models = [...detected, ...new ApiKeys(db).models()];
+  const models = [...withAccounts(detected), ...new ApiKeys(db).models()];
   const { providerPriority, taskOverrides, roles } = getSettings(db).models;
   const listed = resolveModels([...providerPriority, ...Object.values(taskOverrides).filter(Boolean), ...Object.values(roles).flatMap(({ order }) => order)], models);
   const names = models.filter((model) => model.id!==LOCAL_MODEL && model.available && listed.includes(model.id)).map((model) => model.name).join(", ");
@@ -792,7 +800,7 @@ async function homeModelChoices(call:RouteCall){
   // No paths, command, login/credential metadata, routing rules or account details. "learns" is there while a yes to that is missing,
   // because this window has no way to give one.
   return {workspaceKey:ctx.workspaceKey,defaultModel:defaultModelOf(settings),
-    models:modelChoices(ctx.db,models).map(({id,name,kind,available,efforts,provider,model,serviceTier,learns})=>({id,name,kind,available,note:"",...(efforts&&{efforts}),...(provider&&{provider,model,serviceTier}),...(learns&&!hasLearnConsent(settings.learnsConsent,id)&&!hasLearnOnce(ctx.db,id)&&{learns})}))};
+    models:modelChoices(ctx.db,models).map(({id,name,kind,available,efforts,provider,model,serviceTier,learns,account})=>({id,name,kind,available,note:"",...(account&&{account}),...(efforts&&{efforts}),...(provider&&{provider,model,serviceTier}),...(learns&&!hasLearnConsent(settings.learnsConsent,id)&&!hasLearnOnce(ctx.db,id)&&{learns})}))};
 }
 
 /** Counts, switches and fixed sentences only, for the panel in the settings and the file that is made of it. */
@@ -1450,7 +1458,9 @@ async function answerQuestion(ctx: SolumContext, { message, history:priorHistory
   const directReply=!!canonicalToken&&!attached.length&&!files.length&&!findings&&!answered.length;
   // Only here can a program of the user get more than Manual, by what they chose for it in Security. The core decides that at the start.
   const turn=direct&&canonicalHome&&taskAuthorized&&!check?{picked:!isChoosing(chosen),outside:!!findings||!!answered.length}:undefined;
-  const answerApart=turn&&((id:string)=>mayAct(ctx.db,providerOfChoice(id),turn).acts);
+  // By account, because one that was added always runs in Manual.
+  const actsFor=(id:string)=>turn&&mayAct(ctx.db,ledgerOf(atAccount(id)),turn);
+  const answerApart=turn&&((id:string)=>!!actsFor(id)?.acts);
   const run=canonicalHome&&chosen!==LOCAL_MODEL?await runHomeReadTools(ctx.db,ctx.memoryHub,{message,history:priorHistory,modelId:chosen,effort,onDevice,web:!!web,continuity,taskOffer,jobOffer,directReply,answerApart,saveNote:!!conversationId&&!onDevice&&!home?.localOnly&&!ctx.recoveryOnly,live},signal,requireCurrent,check):undefined;
   const history=run?.history??continuity?.recent??priorHistory;
   requireCurrent();
@@ -1484,7 +1494,7 @@ async function answerQuestion(ctx: SolumContext, { message, history:priorHistory
     modelId:actualModel,
   },{signal, live:live&&run?liveThrough(live,text=>withLabels(text,run)):live, ...(incognito && { incognito }), ...(turn&&!isChoosing(actualModel)&&{turn:{...turn,outside:turn.outside||!!run?.webRequested}}), ...((check||home)&&{check:(to)=>{
     requireCurrent();run?.guard(to);
-    if(home&&!isChoosing(actualModel)&&to.model!==actualModel)throw told(ModelError,"Another model would receive the message. Nothing more was sent.",undefined,"stopped");
+    if(home&&!isChoosing(actualModel)&&to.model!==atAccount(actualModel))throw told(ModelError,"Another model would receive the message. Nothing more was sent.",undefined,"stopped");
     check?.([message,...(history??[]).map(({text})=>text),...contextSnippets],to);
   }})}).catch(error=>{
     // A completed planner reply is prior dispatch evidence for the whole turn.
@@ -1496,7 +1506,7 @@ async function answerQuestion(ctx: SolumContext, { message, history:priorHistory
     answer.routing={...run.routing,why:[...run.routing.why??[],...thinking],reason:[run.routing.reason,...thinking.map(inEnglish)].join(" ")};
   }
   // The plan has answered itself. When the user has chosen more for the program, this says why it was not used.
-  const kept=turn&&run?.directReply&&answer.routing?mayAct(ctx.db,providerOfChoice(answer.modelUsed),turn).said:undefined;
+  const kept=turn&&run?.directReply&&answer.routing?actsFor(answer.modelUsed)?.said:undefined;
   if(kept)answer.routing={...answer.routing!,why:[...answer.routing!.why??[],kept],reason:`${answer.routing!.reason} ${inEnglish(kept)}`};
   const recordSources=run?.records.map(r=>({...r.source}))??[],memorySources=run?.memories.flatMap(x=>x.citations)??[];
   // The memory pages that went along, by path, for a rating of this answer. The canonical Home reads carry their own.
@@ -1904,6 +1914,18 @@ function dropCall({ ctx, params }: RouteCall) {
   return { dropped: !!chat };
 }
 
+const TASK_PROPOSED: Record<Language, string> = {
+  en: "Created a Task proposal. No workers have started. Review and approve the exact worker payloads and recipients before running it.",
+  ko: "작업 제안을 Tasks에 만들었어. 아직 어떤 작업자도 시작하지 않았어. 실행하려면 정확한 작업 내용과 수신 대상을 검토하고 승인해야 해.",
+  ja: "Tasks にタスクの提案を作成しました。ワーカーはまだ開始していません。実行するには、送信内容と送信先を確認して承認してください。",
+  "zh-Hans": "已在 Tasks 中创建任务提议。还没有任何执行者开始工作。运行之前，请先查看并批准发送给每个执行者的确切内容和接收方。",
+  "zh-Hant": "已在 Tasks 建立任務提案。目前還沒有任何執行者開始工作。執行之前，請先檢查並核准要送給每個執行者的確切內容和接收對象。",
+  es: "Se creó una propuesta de tarea en Tasks. Todavía no ha empezado ningún agente auxiliar. Antes de ejecutarla, revisa y aprueba el contenido exacto y los destinatarios.",
+  "pt-BR": "Criei uma proposta de tarefa em Tasks. Nenhum executor começou ainda. Antes de executar, revise e aprove o conteúdo exato e os destinatários.",
+  fr: "Une proposition de tâche a été créée dans Tasks. Aucun exécutant n’a encore commencé. Avant de l’exécuter, vérifiez et approuvez le contenu exact et les destinataires.",
+  de: "In Tasks gibt es jetzt einen Aufgabenvorschlag. Noch hat kein Worker angefangen. Prüfe und genehmige vor dem Ausführen die genauen Inhalte und Empfänger.",
+};
+
 function finishChat(ctx: SolumContext, { message, modelId, onDevice, conversationId, files, canonicalToken,home }: ChatQuestion, answer: Partial<Awaited<ReturnType<typeof answerQuestion>>> & AssistantReply & { contextSnippets: string[] }, steps: ToolStep[] = [], take?: () => boolean) {
   if(!canonicalToken&&!take)refuseLegacyHome(ctx,conversationId);
   if(canonicalToken&&!homeConversation(ctx).store.canCommit(canonicalToken,conversationId))throw new HttpError(409,"The shared turn was cancelled. No answer was stored.");
@@ -1915,10 +1937,7 @@ function finishChat(ctx: SolumContext, { message, modelId, onDevice, conversatio
       const title=ctx.db.getRecord(run.recordId)?.title;
       if(!title)throw new HttpError(409,"Task proposal record is unavailable.");
       const language=getSettings(ctx.db).general.language;
-      const locale=language==="system"?new Intl.DateTimeFormat().resolvedOptions().locale.split("-")[0]:language;
-      const reply=locale==="ko"?"작업 제안을 Tasks에 만들었어. 아직 어떤 작업자도 시작하지 않았어. 실행하려면 정확한 작업 내용과 수신 대상을 검토하고 승인해야 해."
-        :locale==="ja"?"Tasks にタスクの提案を作成しました。ワーカーはまだ開始していません。実行するには、送信内容と送信先を確認して承認してください。"
-        :"Created a Task proposal. No workers have started. Review and approve the exact worker payloads and recipients before running it.";
+      const reply=TASK_PROPOSED[language==="system"?languageFor(new Intl.DateTimeFormat().resolvedOptions().locale)??"en":language];
       const receipt={runId:run.id,recordId:run.recordId,title,workers:run.plan.workers.length,state:"admitted" as const,start:"not_started" as const};
       const tools:ToolStep[]=[{server:"Solum",tool:"plan_task",input:{title,workers:receipt.workers},outcome:"answered",text:reply,taskProposal:receipt}];
       const kept=answer.project&&mayKeepProjects(ctx.db)?new Projects(ctx.db).keep(answer.project,run.recordId):undefined;
@@ -3275,6 +3294,7 @@ const ROUTES: Route[] = [
   route("DELETE", "/api/local-models/downloads/:id", startsPrograms(forgetDownload)),
   route("POST", "/api/local-models/remove", startsPrograms(removeModel)),
   route("GET", "/api/model-keys", modelKeys),
+  route("POST", "/api/model-keys", startsPrograms(addModelKey)),
   route("PUT", "/api/model-keys/:vendor", startsPrograms(saveModelKey)),
   route("DELETE", "/api/model-keys/:vendor", startsPrograms(removeModelKey)),
   route("POST", "/api/model-keys/:vendor/check", startsPrograms(checkModelKey)),
@@ -3383,7 +3403,8 @@ const ROUTES: Route[] = [
   route("POST", "/api/usage/subscription-quotas", startsPrograms(({ ctx, body, signal }) => {
     const automatic=optBoolean(body,"automatic")??false;
     if(automatic&&!getSettings(ctx.db).general.onboardingCompleted)throw new HttpError(409,"Finish setup before checking subscription quotas automatically.");
-    return refreshQuotaStatus(signal,{supportedOnly:automatic});
+    // What Claude Code has reported came with its answers. It is asked only whether it is still the same account, and only when there is something to forget.
+    return refreshQuotaStatus(signal,{supportedOnly:automatic,watch:new LimitLog(ctx.db).list().some(({model})=>model==="claude")?["claude"]:[]});
   })),
   route("POST", "/api/chats/preview", ({ ctx, body }) => previewChatImport(ctx, body)),
   route("POST", "/api/chats/import", ({ ctx, body }) => bringChats(ctx, body)),
@@ -3491,15 +3512,15 @@ const ROUTES: Route[] = [
   route("GET", "/api/forest-proposals", listForestProposals),
   route("GET", "/api/forest-proposals/summary", summaryForestProposals),
   route("POST", "/api/forest-proposals/prune", pruneForestProposals),
-  route("POST", "/api/forest-proposals/:id/approve", approveForestProposal),
-  route("POST", "/api/forest-proposals/:id/reject", rejectForestProposal),
+  route("POST", "/api/forest-proposals/:id/approve", decidesAccess(approveForestProposal)),
+  route("POST", "/api/forest-proposals/:id/reject", decidesAccess(rejectForestProposal)),
   // Connection broker grants (#521): the user's explicit yes for an agent to use a connected service, switch and revoke.
   route("GET", "/api/connection-grants", connectionGrantsStatus),
-  route("POST", "/api/connection-grants", grantConnection),
-  route("POST", "/api/connection-grants/revoke-all", revokeAllConnectionGrants),
-  route("POST", "/api/connection-grants/:id/disable", disableConnectionGrant),
-  route("POST", "/api/connection-grants/:id/enable", enableConnectionGrant),
-  route("POST", "/api/connection-grants/:id/revoke", revokeConnectionGrant),
+  route("POST", "/api/connection-grants", decidesAccess(grantConnection)),
+  route("POST", "/api/connection-grants/revoke-all", decidesAccess(revokeAllConnectionGrants)),
+  route("POST", "/api/connection-grants/:id/disable", decidesAccess(disableConnectionGrant)),
+  route("POST", "/api/connection-grants/:id/enable", decidesAccess(enableConnectionGrant)),
+  route("POST", "/api/connection-grants/:id/revoke", decidesAccess(revokeConnectionGrant)),
   // CLI permission presets (#525, Slice 4–7): Manual/Auto, the warning dialog's Bypass consent, revoke, the audit log and the probe history.
   route("GET", "/api/cli-permissions", ({ ctx }) => cliPermissionStatus(ctx)),
   route("GET", "/api/cli-permissions/audit", cliBypassAudit),
@@ -3512,6 +3533,8 @@ const ROUTES: Route[] = [
   route("POST", "/api/cli-permissions/:cli/revoke-bypass", revokeCliBypass),
   // Connector accounts (#521): the catalog and the state of the Google connection, the user's own OAuth client, and sign-in.
   ...GOOGLE_ACCOUNT_ROUTES.map(([method,path,handler])=>route(method,path,handler)),
+  // Another account has another list of models.
+  ...AI_ACCOUNT_ROUTES.map(([method,path,handler])=>route(method,path,startsPrograms(async call=>{try{return await handler(call);}finally{if(method!=="GET")modelInventory.delete(call.ctx);}}))),
   route("GET", "/api/connectors", listConnectors),
   route("PUT", "/api/connectors/google/client", saveGoogleClient),
   route("POST", "/api/connectors/google/connect", connectGoogleService),
@@ -3566,6 +3589,13 @@ export function isTrustedLocalHttpRequest(req: http.IncomingMessage): boolean {
   const foreign = origin === undefined ? fromOtherSite(req.headers["sec-fetch-site"]) : !isOwnOrigin(origin, req.headers.host!);
   return isLocalHost(req.headers.host) && !foreign;
 }
+
+/**
+ * A POST that a browser sends for another website without asking solumd first: a form, or a `fetch` with plain text. Old ones name
+ * neither `Origin` nor site with it. Each header that is looked for here, and JSON, makes a browser of any age ask before.
+ */
+const maySendUnasked = ({ method, headers }: http.IncomingMessage) => method === "POST" && headers["x-solum-request"] === undefined && headers["x-solum-workspace"] === undefined
+  && !/^application\/json *(;|$)/i.test(headers["content-type"] ?? "");
 
 async function readBody(req: http.IncomingMessage,limit=MAX_BODY_BYTES): Promise<string> {
   const chunks: Buffer[] = [];
@@ -3624,7 +3654,7 @@ async function send(res: http.ServerResponse, status: number, body?: unknown) {
     res.writeHead(status).end();
     return;
   }
-  res.writeHead(status, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
+  res.writeHead(status, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" });
   res.end(JSON.stringify(body));
 }
 
@@ -3670,6 +3700,8 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, ctx: 
     send(res, 204);
     return;
   }
+
+  if (!managedAuthenticated && maySendUnasked(req)) throw new HttpError(415, "Send the request with Content-Type: application/json.");
 
   const target = `http://127.0.0.1${req.url}`;
   if (!URL.canParse(target)) throw new HttpError(400, "Invalid request URL.");

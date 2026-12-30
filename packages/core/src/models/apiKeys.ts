@@ -1,11 +1,11 @@
-import { randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import type { OneDb } from "../db/oneDb.js";
 import { Credentials } from "../security/credentials.js";
 import { reasonOf, told } from "../texts.js";
 import type { ModelProviderInfo } from "../types.js";
 import { askApi, listApiModels } from "./apiProviders.js";
-import { API_BILLING_TERMS, API_VENDOR_IDS, API_VENDORS, apiChoice, isApiVendor, type ApiKeyInfo, type ApiModel, type ApiVendorId } from "./apiVendors.js";
+import { API_BILLING_TERMS, API_VENDOR_IDS, API_KEY_NAME_MAX, API_VENDORS, apiChoice, apiKeyLabel, vendorOf, type ApiKeyInfo, type ApiModel, type ApiVendorId } from "./apiVendors.js";
 import { ModelError, type AskOptions, type ModelAnswer, type ModelRequest } from "./providers.js";
 
 /** The keys of the model companies are in this folder of `Credentials`: the keychain or keyring where there is one. */
@@ -13,6 +13,7 @@ export const API_KEYS_FOLDER = "credentials-models";
 
 const TABLE = `
 CREATE TABLE IF NOT EXISTS model_api_keys (
+  /* The company for its first key, and "company@1a2b3c4d" for each one that was added, see \`vendorOf\`. */
   vendor TEXT PRIMARY KEY,
   /* The name of the key in the keychain, never the key. Another key gets another name, so whatever belongs to a row was made with its key. */
   secret_file TEXT NOT NULL,
@@ -22,16 +23,17 @@ CREATE TABLE IF NOT EXISTS model_api_keys (
   /* What the company has listed for this key. NULL until the user has checked it. */
   models TEXT,
   checked_at TEXT,
-  chosen TEXT NOT NULL DEFAULT '[]'
+  chosen TEXT NOT NULL DEFAULT '[]',
+  name TEXT
 ) WITHOUT ROWID;`;
 
-interface Row { vendor: ApiVendorId; file: string; agreed: string; savedAt: string; models: ApiModel[]; checkedAt?: string; chosen: string[] }
+interface Row { slot: string; vendor: ApiVendorId; name?: string; file: string; agreed: string; savedAt: string; models: ApiModel[]; checkedAt?: string; chosen: string[] }
 
 /** What each company begins its keys with. Another one's key is never tried at the wrong place, because that place would then have it. */
 const PREFIXES: readonly [RegExp, ApiVendorId][] = [[/^sk-ant-/, "anthropic-api"], [/^sk-/, "openai-api"], [/^xai-/, "xai-api"], [/^AIza/, "gemini-api"]];
 
 /** What asks a company now, so that it ends with its key. */
-const running = new WeakMap<OneDb, Map<AbortController, ApiVendorId>>();
+const running = new WeakMap<OneDb, Map<AbortController, string>>();
 
 /** The user's own keys for the official APIs of model companies, and which models of each the user wants to have here. */
 export class ApiKeys {
@@ -39,66 +41,86 @@ export class ApiKeys {
 
   constructor(private readonly db: OneDb, private readonly now: () => Date = () => new Date()) {
     db.sqlite.exec(TABLE);
+    if (!db.sqlite.prepare("PRAGMA table_info(model_api_keys)").all().some(({ name }) => name === "name")) db.sqlite.exec("ALTER TABLE model_api_keys ADD COLUMN name TEXT");
     this.credentials = new Credentials(db.workspaceDir, API_KEYS_FOLDER);
   }
 
   private rows(): Row[] {
-    return this.db.sqlite.prepare("SELECT * FROM model_api_keys").all().flatMap((row) => isApiVendor(row.vendor as string) ? [{
-      vendor: row.vendor as ApiVendorId, file: row.secret_file as string, agreed: row.agreed as string, savedAt: row.saved_at as string,
+    return this.db.sqlite.prepare("SELECT * FROM model_api_keys ORDER BY name").all().flatMap((row) => { const slot = row.vendor as string, vendor = vendorOf(slot); return vendor ? [{
+      slot, vendor, ...(row.name !== null && { name: row.name as string }), file: row.secret_file as string, agreed: row.agreed as string, savedAt: row.saved_at as string,
       models: JSON.parse((row.models as string | null) ?? "[]") as ApiModel[], ...(row.checked_at !== null && { checkedAt: row.checked_at as string }), chosen: JSON.parse(row.chosen as string) as string[],
-    }] : []);
+    }] : []; });
   }
-  private row(vendor: ApiVendorId) { return this.rows().find((row) => row.vendor === vendor); }
+  private row(slot: string) { return this.rows().find((row) => row.slot === slot); }
 
   /** For the settings. It asks neither the keychain nor a company. */
   list(): ApiKeyInfo[] {
     const rows = this.rows();
-    return API_VENDOR_IDS.map((vendor) => {
-      const row = rows.find((one) => one.vendor === vendor);
-      return row ? { vendor, hasKey: true, ready: row.agreed === API_BILLING_TERMS, savedAt: row.savedAt, ...(row.checkedAt && { checkedAt: row.checkedAt }), models: row.models, chosen: row.chosen }
-        : { vendor, hasKey: false, ready: false, models: [], chosen: [] };
+    const info = ({ slot, vendor, name, agreed, savedAt, checkedAt, models, chosen }: Row): ApiKeyInfo =>
+      ({ vendor, slot, ...(name !== undefined && { name }), hasKey: true, ready: agreed === API_BILLING_TERMS, savedAt, ...(checkedAt && { checkedAt }), models, chosen });
+    return API_VENDOR_IDS.flatMap((vendor) => {
+      const own = rows.filter((row) => row.vendor === vendor), first = own.find(({ slot }) => slot === vendor);
+      return [first ? info(first) : { vendor, slot: vendor, hasKey: false, ready: false, models: [], chosen: [] }, ...own.filter((row) => row !== first).map(info)];
     });
   }
 
   /** The chosen models, as the rest of Solum sees models. One that the company no longer lists for this key says so. */
   models(): ModelProviderInfo[] {
-    return this.rows().flatMap(({ vendor, agreed, models, chosen }) => agreed !== API_BILLING_TERMS ? [] : chosen.map((id): ModelProviderInfo => {
+    return this.rows().flatMap(({ slot, vendor, name: own, agreed, models, chosen }) => agreed !== API_BILLING_TERMS ? [] : chosen.map((id): ModelProviderInfo => {
       const { name } = API_VENDORS[vendor], found = models.find((model) => model.id === id);
       return {
-        id: `${vendor}/${id}`, name: `${found?.name ?? id} (${name})`, kind: "api", model: id, available: !!found,
+        id: `${slot}/${id}`, name: `${found?.name ?? id} (${name}${own === undefined ? "" : `, ${own}`})`, kind: "api", model: id, available: !!found,
         note: found ? "Uses your own API key. The company bills you for each use, apart from any subscription. It receives your message and matching notes." : "Its company does not list it for your key any more.",
         ...(found?.efforts && { efforts: found.efforts }),
       };
     }));
   }
 
-  /** Keeps a key for one company in place of the one before. Nothing is asked with it yet. `agreed` names the words about the bill that the user saw. */
-  save(vendor: ApiVendorId, typed: string, agreed: string): void {
+  /** One more key for a company, with a name of the user's. It has its own models, and so its own usage, limits and place in Auto. */
+  add(vendor: ApiVendorId, name: string, typed: string, agreed: string): string {
+    // eslint-disable-next-line no-control-regex
+    const text = name.replace(/[\u0000-\u001f\u007f\u2028\u2029]/g, " ").replace(/\s+/g, " ").trim(), slot = `${vendor}@${randomBytes(4).toString("hex")}`;
+    if (!text || text.length > API_KEY_NAME_MAX) throw told(TypeError, "Give the key a name of at most {most} characters.", { most: API_KEY_NAME_MAX });
+    if (this.rows().some((row) => row.vendor === vendor && row.name?.toLowerCase() === text.toLowerCase())) throw told(TypeError, "Another key has this name already.");
+    this.save(slot, typed, agreed, text);
+    return slot;
+  }
+
+  /** Keeps a key in place of the one before. Nothing is asked with it yet. `agreed` names the words about the bill that the user saw. */
+  save(slot: string, typed: string, agreed: string, added?: string): void {
+    const vendor = vendorOf(slot)!, before = this.row(slot);
+    // Only the first key of a company has no name of its own. Another one was removed meanwhile.
+    if (slot !== vendor && !before && added === undefined) throw told(Error, "Stale choice: this key was changed elsewhere. Look at it again.");
     const { name } = API_VENDORS[vendor], key = typed.trim(), owner = PREFIXES.find(([begins]) => begins.test(key))?.[1];
     if (agreed !== API_BILLING_TERMS) throw told(TypeError, "Agree first that {name} bills you for each use.", { name });
     // The header of a request takes nothing else either.
     if (!/^[\x21-\x7e]{16,512}$/.test(key)) throw told(TypeError, "This is not an API key. Copy it again from the page of {name}.", { name });
     if (/^sk-ant-o/.test(key)) throw told(TypeError, "This is the sign-in of a program and not an API key. Solum does not use those.");
     if (owner && owner !== vendor) throw told(TypeError, "This looks like a key for {other}, so {name} does not get it.", { other: API_VENDORS[owner].name, name });
-    const file = `model-${randomUUID()}`, before = this.row(vendor)?.file;
+    // The same key twice would look like two budgets and be one.
+    const twin = this.rows().find((row) => row.vendor === vendor && row.slot !== slot && this.same(row.file, key));
+    if (twin) throw told(TypeError, "Solum has this key already, as {name}.", { name: apiKeyLabel(twin) });
+    const file = `model-${randomUUID()}`;
     this.tidy();
     this.credentials.add(file, key);
     try {
-      this.db.sqlite.prepare("INSERT OR REPLACE INTO model_api_keys (vendor, secret_file, agreed, saved_at) VALUES (?, ?, ?, ?)").run(vendor, file, agreed, this.now().toISOString());
+      this.db.sqlite.prepare("INSERT OR REPLACE INTO model_api_keys (vendor, secret_file, agreed, saved_at, name) VALUES (?, ?, ?, ?, ?)").run(slot, file, agreed, this.now().toISOString(), added ?? before?.name ?? null);
     } catch (error) {
       this.credentials.delete(file);
       throw error;
     }
-    this.stop(vendor);
-    if (before) this.credentials.delete(before);
+    this.stop(slot);
+    if (before) this.credentials.delete(before.file);
   }
+  /** A keychain that is locked now cannot say. */
+  private same(file: string, key: string): boolean { try { return this.credentials.get(file) === key; } catch { return false; } }
 
   /** From here on nobody is asked with it, also not by what runs already. The row goes first, so a keychain that is locked keeps no key in use. */
-  remove(vendor: ApiVendorId): boolean {
-    const row = this.row(vendor);
+  remove(slot: string): boolean {
+    const row = this.row(slot);
     if (!row) return false;
-    this.db.sqlite.prepare("DELETE FROM model_api_keys WHERE vendor = ?").run(vendor);
-    this.stop(vendor);
+    this.db.sqlite.prepare("DELETE FROM model_api_keys WHERE vendor = ?").run(slot);
+    this.stop(slot, row);
     this.credentials.delete(row.file);
     return true;
   }
@@ -108,32 +130,32 @@ export class ApiKeys {
     this.credentials.removeUnused(this.rows().map((row) => row.file));
   }
 
-  private stop(vendor: ApiVendorId) {
+  private stop(slot: string, named = this.row(slot)!) {
     for (const [controller, of] of running.get(this.db) ?? []) {
-      if (of === vendor) controller.abort(told(ModelError, "The key for {name} was changed or removed, so this was stopped. What went out before may still be billed there.", { name: API_VENDORS[vendor].name }, "stopped"));
+      if (of === slot) controller.abort(told(ModelError, "The key for {name} was changed or removed, so this was stopped. What went out before may still be billed there.", { name: apiKeyLabel(named) }, "stopped"));
     }
   }
 
   /** Asks the company which models this key has. It asks no model, so it costs nothing. */
-  async check(vendor: ApiVendorId, signal?: AbortSignal): Promise<ApiModel[]> {
-    const row = this.use(vendor);
-    const models = await this.during(vendor, signal, (stopped) => listApiModels({ vendor, key: row.key, signal: stopped, timeoutMs: 20_000 }));
+  async check(slot: string, signal?: AbortSignal): Promise<ApiModel[]> {
+    const row = this.use(slot), { vendor } = row;
+    const models = await this.during(slot, signal, (stopped) => listApiModels({ vendor, key: row.key, signal: stopped, timeoutMs: 20_000 }));
     // A list that was made with another key says nothing about this one.
-    const { changes } = this.db.sqlite.prepare("UPDATE model_api_keys SET models = ?, checked_at = ? WHERE vendor = ? AND secret_file = ?").run(JSON.stringify(models), this.now().toISOString(), vendor, row.file);
+    const { changes } = this.db.sqlite.prepare("UPDATE model_api_keys SET models = ?, checked_at = ? WHERE vendor = ? AND secret_file = ?").run(JSON.stringify(models), this.now().toISOString(), slot, row.file);
     if (!changes) throw told(Error, "Stale choice: this key was changed elsewhere. Look at it again.");
     return models;
   }
 
   /** Only what the company has listed, and what was chosen before. */
-  choose(vendor: ApiVendorId, chosen: string[]): void {
-    const row = this.row(vendor), unknown = chosen.find((id) => !row?.models.some((model) => model.id === id) && !row?.chosen.includes(id));
+  choose(slot: string, chosen: string[]): void {
+    const row = this.row(slot), unknown = chosen.find((id) => !row?.models.some((model) => model.id === id) && !row?.chosen.includes(id));
     if (!row || unknown !== undefined) throw told(Error, "Stale choice: this key was changed elsewhere. Look at it again.");
-    this.db.sqlite.prepare("UPDATE model_api_keys SET chosen = ? WHERE vendor = ? AND secret_file = ?").run(JSON.stringify([...new Set(chosen)]), vendor, row.file);
+    this.db.sqlite.prepare("UPDATE model_api_keys SET chosen = ? WHERE vendor = ? AND secret_file = ?").run(JSON.stringify([...new Set(chosen)]), slot, row.file);
   }
 
   /** The row and its key, as they are at this moment. */
-  private use(vendor: ApiVendorId): Row & { key: string } {
-    const { name } = API_VENDORS[vendor], row = this.row(vendor), unsent = <E extends Error>(error: E) => Object.assign(error, { unsent: true as const });
+  private use(slot: string): Row & { key: string } {
+    const row = this.row(slot), name = apiKeyLabel(row ?? { vendor: vendorOf(slot)! }), unsent = <E extends Error>(error: E) => Object.assign(error, { unsent: true as const });
     if (!row) throw unsent(told(ModelError, "There is no key for {name}. Add one under Models in the settings.", { name }));
     if (row.agreed !== API_BILLING_TERMS) throw unsent(told(ModelError, "What Solum says about the bill of {name} has changed. Read it under Models in the settings and save your key again.", { name }));
     let key: string | undefined;
@@ -142,9 +164,9 @@ export class ApiKeys {
     return { ...row, key };
   }
 
-  private async during<T>(vendor: ApiVendorId, signal: AbortSignal | undefined, run: (signal: AbortSignal) => Promise<T>): Promise<T> {
-    const controller = new AbortController(), all = running.get(this.db) ?? new Map<AbortController, ApiVendorId>();
-    running.set(this.db, all.set(controller, vendor));
+  private async during<T>(slot: string, signal: AbortSignal | undefined, run: (signal: AbortSignal) => Promise<T>): Promise<T> {
+    const controller = new AbortController(), all = running.get(this.db) ?? new Map<AbortController, string>();
+    running.set(this.db, all.set(controller, slot));
     try {
       return await run(signal ? AbortSignal.any([signal, controller.signal]) : controller.signal);
     } finally {
@@ -158,11 +180,11 @@ export class ApiKeys {
     if (!choice) throw refuse(told(ModelError, "Solum cannot run the model \"{model}\".", { model: modelId }));
     if (localOnly) throw refuse(told(ModelError, "It does not run on this computer."));
     if (web || tools || serviceTier) throw new TypeError("This model can neither search the web nor use tools here.");
-    const { vendor } = choice, { key, models, chosen } = this.use(vendor), model = models.find(({ id }) => id === choice.model);
-    if (!model || !chosen.includes(model.id)) throw refuse(told(ModelError, "You have not chosen the model “{model}” of {name} in the settings, or it is not offered for your key any more.", { model: choice.model, name: API_VENDORS[vendor].name }));
+    const { vendor, slot } = choice, { key, models, chosen, name } = this.use(slot), model = models.find(({ id }) => id === choice.model);
+    if (!model || !chosen.includes(model.id)) throw refuse(told(ModelError, "You have not chosen the model “{model}” of {name} in the settings, or it is not offered for your key any more.", { model: choice.model, name: apiKeyLabel({ vendor, name }) }));
     // A level that the company does not name for this model is left to the model, as for one that has none.
     const effort = model.efforts?.find((level) => level === request.effort);
-    return this.during(vendor, signal, (stopped) => askApi({ vendor, key, signal: stopped, timeoutMs }, model, { ...request, effort }, () => check?.(), live));
+    return this.during(slot, signal, (stopped) => askApi({ vendor, key, signal: stopped, timeoutMs }, model, { ...request, effort }, () => check?.(), live));
   }
 }
 

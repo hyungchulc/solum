@@ -1,5 +1,9 @@
 import type { Destination } from "../models/providers.js";
 import { namedChoice, providerOfChoice } from "../models/namedChoices.js";
+import { withoutAccount } from "../models/accountIds.js";
+
+/** With the account behind the company, as `accountPlace` writes it. That it is still the same one is checked by the whole destination before anything is sent. */
+const isAt=(name:string,company:string)=>name===company||name.startsWith(company+" (");
 
 /** Only previously established bounded CLI text routes. Named choices never
  * widen the provider recipient or enable Fast/paid-priority service. The
@@ -8,7 +12,7 @@ export function taskWorkerProvider(to:Destination):"claude"|"codex"|undefined {
   if(to?.place?.at!=="provider")return;
   const id=to.model,provider=providerOfChoice(id),named=namedChoice(id);
   if(named?.serviceTier)return;
-  if(id!==provider&&!named)return;
-  if(provider==="claude"&&to.place.name==="Claude")return provider;
-  if(provider==="codex"&&to.place.name==="Codex")return provider;
+  if(withoutAccount(id)!==provider&&!named)return;
+  if(provider==="claude"&&isAt(to.place.name,"Claude"))return provider;
+  if(provider==="codex"&&isAt(to.place.name,"Codex"))return provider;
 }

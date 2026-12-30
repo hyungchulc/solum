@@ -146,7 +146,9 @@ const WORDS = {
     folder: "フォルダ: {folder}", first: "最初の会話: {day}", last: "最後の会話: {day}", list: "会話", messages: "メッセージ {count} 件",
     open: "その時点で残っていたこと", decision: "決定", preference: "希望するやり方", fact: "事実", done: "終わったこと",
   },
-} as const satisfies Record<Language, Record<string, string>>;
+} as const satisfies Record<"en" | "ko" | "ja", Record<string, string>>;
+/** A language whose words are not here yet reads them in English, as the rest of the app does. */
+const WORDS_OF = (language: Language) => language === "ko" || language === "ja" ? WORDS[language] : WORDS.en;
 const fill = (text: string, values: Record<string, string | number>) => text.replace(/\{(\w+)\}/g, (_, name: string) => String(values[name]));
 
 const PROGRAMS: Record<string, string> = { "claude-code": "Claude Code", codex: "Codex", export: "ChatGPT/Claude" };
@@ -211,7 +213,7 @@ const plainly = (text: string) => text.replace(/[[\]<]/g, "\\$&");
 const shown = (folder: string, home: string) => folder === home ? "~" : folder.startsWith(home + "/") || folder.startsWith(home + "\\") ? "~" + folder.slice(home.length) : folder;
 
 function pageText(page: PageWork, records: readonly Spoken[], doc: Doc, home: string, nameOf: (model: string) => string): string {
-  const { talks } = talksOf(records, doc.timeZone), words = WORDS[doc.maker.language], dayOf = (number: number) => talks[number - 1]!.day;
+  const { talks } = talksOf(records, doc.timeZone), words = WORDS_OF(doc.maker.language), dayOf = (number: number) => talks[number - 1]!.day;
   const byModel = doc.maker.modelId !== LOCAL_MODEL;
   const sections = KINDS.map((kind) => {
     const items = page.items.filter((item) => item.kind === kind).sort((a, b) => a.from.at(-1)! - b.from.at(-1)!);
@@ -230,7 +232,7 @@ function pageText(page: PageWork, records: readonly Spoken[], doc: Doc, home: st
   ].join("\n");
 }
 
-const nameOfFolder = (folder: string, home: string, language: Language) => (folder && folder !== home && folder.split(/[\\/]/).filter(Boolean).at(-1)) || WORDS[language].other;
+const nameOfFolder = (folder: string, home: string, language: Language) => (folder && folder !== home && folder.split(/[\\/]/).filter(Boolean).at(-1)) || WORDS_OF(language).other;
 
 const memoryOf = (hub: MemoryHub): AgentHistoryMemory => ({ dir: hub.rootDir, memory: hub.activeKind });
 
