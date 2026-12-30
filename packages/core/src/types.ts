@@ -2,6 +2,7 @@ import type { CaptionLanguage } from "./captions/captions.js";
 import type { RetrievalOptions } from "./memory/retrieval.js";
 import type { Language } from "./languages.js";
 import type { SolumText } from "./texts.js";
+import type { AccountRow } from "./models/accountIds.js";
 import type { MemoryPageOutline } from "./memory/links.js";
 
 // Shared contracts for @solum/core, @solum/daemon, and @solum/desktop.
@@ -391,6 +392,19 @@ export interface SchedulerJob {
   lastSummary?: string;
 }
 
+/** Of a run by the schedule that came late, or that stands for earlier times that had no run. */
+export interface RunLate {
+  /** The time that it was planned for. */
+  due: string;
+  /** How many times right before it had no run, because only the last one is caught up. Counted up to `MOST_MISSED`. */
+  missed?: number;
+  /** What Solum knows of itself at that time. Missing when it knows nothing, and then nothing is guessed. */
+  why?: "started" | "asleep" | "busy" | "safe_mode" | "incognito";
+  /** Of "asleep": from when until when the program did not go on. Of "started": only until when. */
+  since?: string;
+  until?: string;
+}
+
 export interface SchedulerRunRecord {
   id: string;
   jobId: string;
@@ -405,6 +419,7 @@ export interface SchedulerRunRecord {
   metrics: Record<string, number | string>;
   /** How many steps it has, when the job has some. */
   steps?: number;
+  late?: RunLate;
 }
 
 export type GrokCompatibility = "unchecked" | "compatible" | "incompatible" | "unknown";
@@ -429,6 +444,8 @@ export interface ModelProviderInfo {
   efforts?: readonly Effort[];
   /** Whether Solum can tell the program which of its models to use. */
   takesModel?: boolean;
+  /** One account of the program, for the order of Auto and for names. It is no model that can be picked for a message. */
+  account?: AccountRow;
 }
 
 /** One chat of a messenger that the user connected. */
@@ -438,6 +455,8 @@ export interface ConnectedChat {
   people: string[];
   /** When there are any, only messages that start with one of them are for Solum. */
   names: string[];
+  /** Whether answers there may come from tasks, events and notes, and not only from the memory. */
+  records: boolean;
   enabled: boolean;
   /** Why the last check or answer failed. */
   problem?: string;
@@ -458,7 +477,7 @@ export interface ChannelAdapterInfo {
   /** Every chat that Solum answers in, the first one first. */
   chats?: ConnectedChat[];
   /** The first of them. */
-  chat?: { name: string; people: string[]; names: string[] };
+  chat?: { name: string; people: string[]; names: string[]; records: boolean };
   /** Chats where somebody wrote whom Solum does not answer, and about which the user has not decided. Without anything of what was written. */
   others?: { id: string; chat: { id: string; name: string; people: string[] } }[];
   /** Why the last check or answer failed, of the first chat where one did. */
@@ -506,6 +525,28 @@ export interface RepriseMigrationReport {
   /** The user stopped it. Another import goes on from there. */
   stopped?: true;
   errors: string[];
+}
+
+/** How much an import from Reprise would bring, before it begins. */
+export interface RepriseSize {
+  encrypted: boolean;
+  /** The library itself, with all texts in it. */
+  libraryBytes: number;
+  /** Missing where only the import can tell. */
+  screens?: number;
+  transcripts?: number;
+  pictures: { count: number; bytes: number };
+  recordings: { count: number; bytes: number };
+  /** Movies of old screens, which stay with Reprise. */
+  movies: { count: number; bytes: number };
+  /** Files that an earlier import has brought. They are not counted above. */
+  here: number;
+  /** A folder could not be looked at, so there can be more. */
+  unread: boolean;
+  /** At most, on the drive of the workspace: without the files, and with them. */
+  needs: { text: number; files: number };
+  /** Null when it is not known. */
+  freeBytes: number | null;
 }
 
 /** An import of a library that solumd does while the user goes on working. */
@@ -564,7 +605,7 @@ export interface SolumSettings {
     /** Local cosmetic identity only. An empty name uses the localized Home label. */
     assistantName: string;
     assistantIcon: AssistantIcon;
-    defaultLandingView: "Home" | "One DB" | "Memory" | "Scheduler" | "Connections" | "Security";
+    defaultLandingView: "Dashboard" | "Home" | "One DB" | "Memory" | "Scheduler" | "Connections" | "Security";
     /** How One DB opens without a saved view. "last" is what this computer used last in this workspace. */
     defaultRecordView: "Table" | "Board" | "Gallery" | "Calendar" | "last";
     globalShortcut: string;

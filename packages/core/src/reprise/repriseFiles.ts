@@ -18,7 +18,9 @@ const PATHS = { picture: /^(?:captures|imports)\/(?!\.|.*\/\.)[^\\\0]+$/, sound:
 const MAGIC = "RPV1", HEADER = 32, TAG = 16;
 const PIECE = 1024 * 1024;
 /** Left free on the disk of the workspace. */
-const ROOM = 512 * 1024 * 1024;
+export const ROOM = 512 * 1024 * 1024;
+/** What the copy of an encrypted library may take beside it, for each of its bytes. */
+export const COPY_ROOM = 1.1;
 
 /** Nothing else fits any more, so the import stops instead of failing at every file. */
 export class NoRoomError extends Error {}
@@ -69,16 +71,22 @@ async function* contentOf(file: FileHandle, key: Buffer | undefined): AsyncGener
   }
 }
 
+/** Where a file of the folder is, and null when it is gone. `root` has no link in it. */
+export async function placeOf(root: string, kind: "picture" | "sound", path: string): Promise<string | null> {
+  if (!PATHS[kind].test(path)) throw notMedia();
+  const place = join(root, path), source = await realpath(place).catch(() => null);
+  // Not through a link on the way either, also when it stays in the folder of Reprise.
+  if (source !== null && source !== place) throw notMedia();
+  return source;
+}
+
 /**
  * Writes the content of one of its files to `target`, which must not be there yet. Tells how long and what it is, and null when it is
  * gone. A file that is no picture or recording by its content is refused, so nothing else comes over, encrypted or not.
  */
 export async function copyRepriseFile({ root, key }: RepriseFiles, kind: "picture" | "sound", path: string, target: string, signal?: AbortSignal): Promise<{ bytes: number; type: string } | null> {
-  if (!PATHS[kind].test(path)) throw notMedia();
-  const place = join(await realpath(root), path), source = await realpath(place).catch(() => null);
+  const source = await placeOf(await realpath(root), kind, path);
   if (source === null) return null;
-  // Not through a link on the way either, also when it stays in the folder of Reprise.
-  if (source !== place) throw notMedia();
   const input = await open(source, constants.O_RDONLY | constants.O_NOFOLLOW);
   try {
     const info = await input.stat(), { size } = info;

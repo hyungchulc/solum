@@ -1,11 +1,15 @@
 import { mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { OneDb } from "../db/oneDb.js";
-import { beginIncognito, endIncognito } from "../incognito/session.js";
 import { PermissionStore } from "../security/permissions.js";
-import { ChannelRuntime } from "./channelRuntime.js";
+import { beginIncognito, endIncognito } from "../incognito/session.js";
+import { Notices } from "../notices.js";
+import { MemoryHub } from "../memory/memoryHub.js";
+import type { ChannelAttachment } from "./channelAttachments.js";
+import { ChannelRuntime, type AskedInChat } from "./channelRuntime.js";
+import { updateSettings } from "../settings/settings.js";
 import { ChannelError, type ChannelConnector, type ChannelMessage } from "./channels.js";
 
 const DAY = 86_400_000, PERSON = "owner@example.com";
@@ -35,42 +39,43 @@ function service(echoes: boolean) {
   return { connector, sent, ask: () => rows.push({ id: `m${rows.length}`, sender: PERSON, text: `Question ${rows.length}?`, sentAt: ++now }) };
 }
 
-it("stays paused for as long as the user leaves it, whatever another chat does, and keeps nothing of a chat that is gone", async () => {
+it("stays paused for as long as nobody writes, whatever another chat does, and keeps nothing of a chat that is gone", async () => {
   const mine = service(true), other = service(false);
   const start = () => new ChannelRuntime(db, async ({ text }) => ({ reply: `Answer to ${text}` }), { imessage: () => mine.connector, telegram: () => other.connector }, () => now);
   let runtime = start();
   const check = () => runtime.run(new AbortController().signal);
-  const count = (table: string, channel: string) => db.sqlite.prepare(`SELECT count(*) AS n FROM ${table} WHERE channel = ?`).get(channel)!.n;
+  const count = (table: string, channel: string, where = "1") => db.sqlite.prepare(`SELECT count(*) AS n FROM ${table} WHERE channel = ? AND ${where}`).get(channel)!.n;
   for (const id of ["imessage", "telegram"] as const) await runtime.connect(id, { url: "", password: "x" }, "chat", [PERSON]);
 
-  for (let i = 0; i < 13; i++) mine.ask();
-  await check();
-  expect(mine.sent).toHaveLength(12);
+  for (let i = 0; i < 14; i++) { mine.ask(); await check(); }
+  expect(mine.sent).toHaveLength(13);
+  expect(mine.sent.at(-1)).toMatch(/^I have paused here/);
   expect(runtime.status("imessage").problem).toContain("so it has paused");
   // What came back is only kept for the chat where it can.
   other.ask();
   await check();
-  expect([other.sent.length, count("channel_sent", "imessage"), count("channel_sent", "telegram")]).toEqual([1, 12, 0]);
+  expect([other.sent.length, count("channel_sent", "imessage"), count("channel_sent", "telegram")]).toEqual([1, 13, 0]);
 
   for (const days of [31, 400]) {
     now += days * DAY;
     runtime = start();
     await check();
-    mine.ask();
     other.ask();
     await check();
-    expect(mine.sent).toHaveLength(12);
+    // The sentence is not said again.
+    expect(mine.sent).toHaveLength(13);
     expect(runtime.status("imessage").problem).toContain("so it has paused");
   }
   expect(other.sent).toHaveLength(3);
-  expect(count("channel_messages", "imessage")).toBe(1);
+  expect([count("channel_messages", "imessage", "state = 'halted'"), count("channel_messages", "imessage", "state = 'held'"), count("channel_messages", "imessage")]).toEqual([1, 2, 3]);
 
   await runtime.setEnabled("imessage", false);
   await check();
   await runtime.setEnabled("imessage", true);
   mine.ask();
   await check();
-  expect(mine.sent).toHaveLength(13);
+  // Nobody has the texts from before any more, so their number is said.
+  expect(mine.sent.slice(13)).toEqual(["2 messages from before are left out here.\n\nAnswer to Question 14?"]);
   expect(runtime.status("imessage").problem).toBeUndefined();
 
   // Switched off, nobody looks there any more, and it still goes in time.
@@ -111,28 +116,26 @@ it("lets a messenger that cannot be reached rest, longer each time, until it ans
   expect(await minutes(10)).toBeLessThan(15);
   expect(runtime.status("telegram").problem).toBe("away");
   away = false; mine.ask(); runtime.hint();
-  expect(await minutes(1)).toBe(12);
+  // Once more after the answer was made, for what was written meanwhile.
+  expect(await minutes(1)).toBe(13);
   expect([mine.sent, runtime.status("telegram").problem]).toEqual([["Hi"], undefined]);
   // Any other failure is worth the next try, as before.
   mine.connector.receive = async () => { asked++; throw new ChannelError("refused"); };
   expect(await minutes(1)).toBe(12);
 });
 
-it("answers everything that was written over hours while Solum was closed, and still pauses for as many within minutes", async () => {
-  const mine = service(true), runtime = new ChannelRuntime(db, async ({ text }) => ({ reply: `Answer to ${text}` }), { imessage: () => mine.connector }, () => now), check = () => runtime.run(new AbortController().signal);
+it("answers everything that was written over hours while Solum was closed at once, and says when each line was written", async () => {
+  const asked: AskedInChat[] = [], mine = service(true), runtime = new ChannelRuntime(db, async (message) => { asked.push(message); return { reply: `Answer ${asked.length}` }; }, { imessage: () => mine.connector }, () => now), check = () => runtime.run(new AbortController().signal);
   await runtime.connect("imessage", { url: "", password: "x" }, "chat", [PERSON]);
+  const began = now;
   for (let i = 0; i < 20; i++) { now += 20 * 60_000; mine.ask(); }
-  now += 60_000;
+  now += 11 * 3_600_000;
   await check();
-  expect(mine.sent).toHaveLength(20);
+  expect(mine.sent).toEqual(["Answer 1"]);
+  expect(asked[0]!.lines).toHaveLength(20);
+  expect([asked[0]!.lines[0]!.sentAt, asked[0]!.now]).toEqual([began + 20 * 60_000 + 1, now]);
   expect(runtime.status("imessage").problem).toBeUndefined();
-  // They do not count for what is written now either.
-  mine.ask();
-  await check();
-  expect(mine.sent).toHaveLength(21);
-  for (let i = 0; i < 12; i++) mine.ask();
-  await check();
-  expect(runtime.status("imessage").problem).toContain("so it has paused");
+  expect(db.sqlite.prepare("SELECT state, count(*) AS n FROM channel_messages GROUP BY state ORDER BY state").all()).toEqual([{ state: "answered", n: 1 }, { state: "joined", n: 19 }]);
 });
 
 it("does not say that a messenger is away once it is back, also when the last answer had failed before", async () => {
@@ -152,6 +155,303 @@ it("does not say that a messenger is away once it is back, also when the last an
   expect(shown()).toBeUndefined();
 });
 
+/**
+ * A chat in time that is made up: waiting moves the clock, and what was planned happens on the way. `model` is how long an answer takes.
+ * `reacts` is a program at the other end, which gets everything that Solum says there.
+ */
+function talk({ model = 0, id = "telegram", echoes = false, answer, reacts }: {
+  model?: number; id?: "telegram" | "slack" | "imessage"; echoes?: boolean; answer?: (message: AskedInChat, turn: number) => string; reacts?: (text: string, turn: number) => { text: string; after: number }[];
+} = {}) {
+  const mine = service(echoes), plan: { at: number; run: () => void }[] = [], asked: AskedInChat[] = [], signal = new AbortController().signal;
+  let rows = 0;
+  const { send } = mine.connector, all: ChannelMessage[] = [];
+  mine.connector.receive = async (_chat, cursor) => ({ messages: all.slice(Number(cursor)), cursor: String(all.length) });
+  mine.connector.start = async () => String(all.length);
+  const write = (text: string, after = 0, attachments?: ChannelAttachment[]) => { const at = now + after; plan.push({ at, run: () => { all.push({ id: `w${rows++}`, sender: PERSON, text, sentAt: at, ...(attachments && { attachments }) }); } }); };
+  const pass = async (ms: number) => {
+    const end = now + ms;
+    for (;;) {
+      const next = plan.sort((a, b) => a.at - b.at)[0];
+      if (!next || next.at > end) break;
+      plan.shift(); now = Math.max(now, next.at); next.run();
+    }
+    now = end;
+  };
+  let turn = 0;
+  mine.connector.send = async (chat, text) => { await send(chat, text); for (const one of reacts?.(text, turn++) ?? []) write(one.text, one.after); };
+  const start = () => new ChannelRuntime(db, async (message) => { asked.push(message); await pass(model); return { reply: answer?.(message, asked.length) ?? (message.text ? `Answer ${asked.length}` : ONLY_TEXT) }; }, { [id]: () => mine.connector }, () => now, pass);
+  let runtime = start();
+  return {
+    asked, write, pass, connector: mine.connector, sent: mine.sent, get runtime() { return runtime; }, texts: () => asked.map(({ text }) => text),
+    async connect() { await runtime.connect(id, { url: "", password: "x" }, "chat", [PERSON], [], true); now++; },
+    restart: () => { runtime = start(); },
+    /** As solumd does, every five seconds. */
+    async live(ms: number) { for (const end = now + ms; now < end;) { await pass(5000); await runtime.run(signal, { byItself: true }); } },
+  };
+}
+const PAUSED = /^I have paused here/, ONLY_TEXT = "I can only read text here", PHOTO: ChannelAttachment[] = [{ kind: "photo" }];
+
+it.each(["telegram", "slack", "imessage"] as const)("gives the last turns of the same chat along in %s, and only for a day", async (id) => {
+  const chat = talk({ id, answer: ({ text }) => /workshop/.test(text) ? "**Mina Seo** runs it." : "By mail." });
+  await chat.connect();
+  chat.write("Who runs the workshop?");
+  await chat.live(20_000);
+  chat.write("How do I reach them?");
+  await chat.live(20_000);
+  expect(chat.asked[0]!.earlier).toEqual([]);
+  // As it was sent, without the marks of Markdown.
+  expect(chat.asked[1]!.earlier).toMatchObject([{ asked: "Who runs the workshop?", answered: "Mina Seo runs it.", here: false }]);
+  for (let i = 0; i < 20; i++) { await chat.pass(5 * 60_000); chat.write(`More ${i}`); await chat.live(20_000); }
+  expect(chat.asked.at(-1)!.earlier).toHaveLength(12);
+  // No text of it is stored.
+  for (const { name } of db.sqlite.prepare("SELECT name FROM sqlite_schema WHERE type = 'table'").all()) expect(JSON.stringify(db.sqlite.prepare(`SELECT * FROM "${name}"`).all())).not.toMatch(/workshop|Mina/);
+  await chat.pass(DAY);
+  chat.write("And now?");
+  await chat.live(20_000);
+  expect(chat.asked.at(-1)!.earlier).toEqual([]);
+});
+
+it("forgets the turns with a restart, a session, a new consent and when it is switched off", async () => {
+  const chat = talk();
+  await chat.connect();
+  const ask = async () => { chat.write("Who runs the workshop, by the way?", 1); await chat.live(300_000); return chat.asked.at(-1)!.earlier.length; };
+  expect([await ask(), await ask()]).toEqual([0, 1]);
+  chat.restart();
+  expect([await ask(), await ask()]).toEqual([0, 1]);
+  beginIncognito(db, true);
+  await chat.live(5000);
+  endIncognito(db);
+  expect([await ask(), await ask()]).toEqual([0, 1]);
+  chat.runtime.setRecords("telegram", false);
+  expect([await ask(), await ask(), chat.asked.at(-1)!.records]).toEqual([0, 1, false]);
+  await chat.runtime.setEnabled("telegram", false);
+  await chat.runtime.setEnabled("telegram", true);
+  expect(await ask()).toBe(0);
+});
+
+it("takes lines that come one after the other as one turn, which counts once", async () => {
+  const chat = talk({ model: 5000 });
+  await chat.connect();
+  chat.write("Book a table");
+  chat.write("for Friday", 2500);
+  chat.write("no, Saturday", 5500);
+  await chat.live(60_000);
+  expect(chat.texts()).toEqual(["Book a table\nfor Friday\nno, Saturday"]);
+  expect(chat.sent).toEqual(["Answer 1"]);
+  // Somebody who never stops gets an answer all the same.
+  for (let i = 0; i < 40; i++) chat.write(`word ${i}`, i * 3000);
+  await chat.live(180_000);
+  expect(chat.sent.length).toBeGreaterThan(2);
+  expect(chat.sent.length).toBeLessThan(8);
+  expect(new Set(chat.texts().join("\n").split("\n")).size).toBe(43);
+});
+
+it("makes the answer again when more is written meanwhile, a few times at most, and never sends the half one", async () => {
+  const chat = talk({ model: 30_000 });
+  await chat.connect();
+  chat.write("Book a table for Friday");
+  chat.write("no, Saturday", 20_000);
+  await chat.live(120_000);
+  expect(chat.texts()).toEqual(["Book a table for Friday", "Book a table for Friday\nno, Saturday"]);
+  expect(chat.sent).toEqual(["Answer 2"]);
+  // Another line during each attempt. What is not in the answer that goes out gets the next one, with that answer before it.
+  for (let i = 0; i < 6; i++) chat.write(`Line ${i}`, 10_000 + i * 32_000);
+  await chat.live(400_000);
+  expect(chat.sent.length).toBeLessThan(5);
+  expect(chat.asked.at(-1)!.text).toContain("Line 5");
+  expect(chat.asked.at(-1)!.earlier.at(-1)!.answered).toBe(chat.sent.at(-2));
+});
+
+describe("what comes with a turn that is no text", () => {
+  it("is one turn with the lines around it, and stays known for the next question", async () => {
+    const chat = talk({ model: 5000 });
+    await chat.connect();
+    chat.write("What is this?");
+    chat.write("", 2000, PHOTO);
+    chat.write("and how old is it?", 3000);
+    // While the model answers.
+    chat.write("", 8000, [{ kind: "file", name: "receipt.pdf" }]);
+    await chat.live(60_000);
+    expect(chat.asked.map(({ text, lines, attachments }) => [text, lines.length, attachments])).toEqual([
+      ["What is this?\nand how old is it?", 2, PHOTO], ["What is this?\nand how old is it?", 2, [...PHOTO, { kind: "file", name: "receipt.pdf" }]],
+    ]);
+    // A text is answered, so nobody is told that Solum reads only text.
+    expect(chat.sent).toEqual(["Answer 2"]);
+    chat.write("Are you sure?");
+    await chat.live(20_000);
+    expect(chat.asked.at(-1)!.attachments).toBeUndefined();
+    expect(chat.asked.at(-1)!.earlier[0]!.asked).toMatch(/^What is this\?\nand how old is it\?\n\n\[Note of Solum: .*1 photo, 1 file.*receipt\.pdf/s);
+    // The name is in no table.
+    for (const { name } of db.sqlite.prepare("SELECT name FROM sqlite_schema WHERE type = 'table'").all()) expect(JSON.stringify(db.sqlite.prepare(`SELECT * FROM "${name}"`).all())).not.toContain("receipt");
+  });
+
+  it("gets one sentence when it comes alone, five times in a row or later, also after a restart, and the question after it knows of it", async () => {
+    const chat = talk();
+    await chat.connect();
+    for (let i = 0; i < 5; i++) chat.write("", i * 1000, PHOTO);
+    await chat.live(20_000);
+    expect([chat.sent, chat.asked.map(({ attachments }) => attachments?.length)]).toEqual([[ONLY_TEXT], [5]]);
+    chat.write("What is on them?");
+    await chat.live(20_000);
+    expect(chat.asked.at(-1)!.earlier).toMatchObject([{ asked: expect.stringContaining("5 photos"), answered: ONLY_TEXT }]);
+    chat.restart();
+    // Each by itself, and none of them brings the pause nearer.
+    for (let i = 0; i < 20; i++) { chat.write("", 0, PHOTO); await chat.live(10_000); }
+    expect(chat.sent).toEqual([ONLY_TEXT, "Answer 2"]);
+    await chat.pass(11 * 60_000);
+    chat.write("", 0, PHOTO);
+    await chat.live(20_000);
+    expect(chat.sent).toEqual([ONLY_TEXT, "Answer 2", ONLY_TEXT]);
+  });
+
+  it("waits for the rest of an album before it is counted", async () => {
+    const chat = talk(), album: ChannelMessage[] = [];
+    await chat.connect();
+    chat.connector.receive = async () => ({ messages: structuredClone(album), cursor: "1" });
+    album.push({ id: "album", sender: PERSON, text: "", sentAt: now + 4000, attachments: [...PHOTO] });
+    const { receive } = chat.connector;
+    let looks = 0;
+    chat.connector.receive = async (...args) => { if (++looks === 2) { album[0]!.text = "Which one?"; album[0]!.attachments!.push(...PHOTO, ...PHOTO); } return receive(...args); };
+    await chat.live(20_000);
+    expect(chat.asked.map(({ text, attachments }) => [text, attachments!.length])).toEqual([["Which one?", 3]]);
+  });
+
+  it("does not hide a program that answers, and is said in the pause to nobody", async () => {
+    // Every other answer of the program is a sticker.
+    const chat = talk({ answer: (_message, turn) => `Solum says for the ${turn}. time that everything is fine there`, reacts: (text, i) => [{ after: 90_000, text: i % 2 ? "" : `You wrote: ${text}` }] });
+    const { receive } = chat.connector;
+    chat.connector.receive = async (...args) => { const page = await receive(...args); return { ...page, messages: page.messages.map((message) => message.text ? message : { ...message, attachments: [{ kind: "sticker" as const }] }) }; };
+    await chat.connect();
+    chat.write("Hello");
+    await chat.live(3 * 3_600_000);
+    expect(chat.sent.length).toBeLessThanOrEqual(13);
+  });
+
+  it("goes on after a pause when a picture comes a minute later, and answers the text from before with it", async () => {
+    const chat = talk();
+    await chat.connect();
+    for (let i = 0; i < 13; i++) { chat.write(`quick ${i}`); await chat.live(15_000); }
+    await chat.live(130_000);
+    expect(chat.sent.at(-1)).toMatch(PAUSED);
+    chat.write("", 0, PHOTO);
+    await chat.live(20_000);
+    expect(chat.asked.at(-1)).toMatchObject({ text: "quick 12", attachments: PHOTO });
+    expect(chat.sent).toHaveLength(14);
+  });
+});
+
+it("lets no messenger wait for another", async () => {
+  const slow = service(false), quick = service(false), signal = new AbortController().signal;
+  let go = () => {}, asked = 0;
+  const runtime = new ChannelRuntime(db, () => asked++ ? Promise.resolve({ reply: "Quick" }) : new Promise((resolve) => { go = () => resolve({ reply: "Slow" }); }),
+    { telegram: () => slow.connector, slack: () => quick.connector }, () => now, async (ms) => { now += ms; });
+  for (const id of ["telegram", "slack"] as const) await runtime.connect(id, { url: "", password: "x" }, "chat", [PERSON]);
+  slow.ask();
+  const first = runtime.run(signal, { byItself: true });
+  await vi.waitFor(() => expect(asked).toBe(1));
+  now += 10_000;
+  quick.ask();
+  await runtime.run(signal, { byItself: true });
+  expect([slow.sent, quick.sent]).toEqual([[], ["Quick"]]);
+  go();
+  await first;
+  expect(slow.sent).toEqual(["Slow"]);
+});
+
+describe("the pause", () => {
+  const reply = (length: number, i: number) => `${i} ${"that is a very interesting thought and I would like to add something to it ".repeat(20)}`.slice(0, length);
+  it.each([
+    ["at once", 1000, 60], ["with a model that needs a moment", 8000, 120], ["slower, with long answers", 25_000, 400], ["very slowly, with what Solum has said", 90_000, 0],
+    ["with short answers", 6000, 20],
+  ])("ends two programs that answer each other %s after 12 answers at most, with one sentence and one notice", async (_, after, length) => {
+    const chat = talk({ model: 2000, answer: (_message, turn) => `Solum says for the ${turn}. time that everything is fine there`, reacts: (text, i) => [{ after, text: length ? reply(length, i) : `You wrote: ${text}` }] });
+    await chat.connect();
+    chat.write("Hello");
+    await chat.live(3 * 3_600_000);
+    const at = chat.sent.findIndex((text) => PAUSED.test(text));
+    expect(at).toBeGreaterThan(3);
+    expect(at).toBeLessThanOrEqual(12);
+    expect(chat.sent).toHaveLength(at + 1);
+    const hub = new MemoryHub(workspaceDir);
+    await hub.init();
+    const paused = async () => (await new Notices(db, hub).list()).notices.filter(({ kind }) => kind === "channel_paused");
+    expect(await paused()).toMatchObject([{ name: "Telegram", seen: false }]);
+    chat.restart();
+    await chat.live(600_000);
+    expect(chat.sent).toHaveLength(at + 1);
+    expect(await paused()).toHaveLength(1);
+    await chat.runtime.setEnabled("telegram", false);
+    expect(await paused()).toEqual([]);
+  });
+
+  it("does not come for a person who writes many short lines, and leaves none out", async () => {
+    // Not evenly, as people write.
+    for (const gaps of [[1, 2, 5, 3, 9, 4, 14, 2, 3, 30, 5, 2, 40, 6, 3], Array.from({ length: 15 }, () => 19)]) {
+      const chat = talk({ model: 6000 });
+      await chat.connect();
+      let at = 0;
+      gaps.forEach((gap, i) => { at += gap * 1000; chat.write(`line ${i}`, at); });
+      await chat.live(6 * 60_000);
+      const lines = new Set(chat.texts().join("\n").split("\n"));
+      expect(gaps.every((_, i) => lines.has(`line ${i}`))).toBe(true);
+      expect(chat.sent.some((text) => PAUSED.test(text))).toBe(false);
+      chat.runtime.disconnect("telegram");
+    }
+  });
+
+  /** Quick questions, each after the answer before it. */
+  async function fast(chat: ReturnType<typeof talk>, count: number) {
+    for (let i = 0; i < count; i++) { chat.write(`quick ${i}`); await chat.live(15_000); }
+  }
+
+  it("does not come when the person goes on writing while Solum says nothing", async () => {
+    const chat = talk();
+    await chat.connect();
+    await fast(chat, 13);
+    expect(chat.sent).toHaveLength(12);
+    chat.write("are you there");
+    await chat.live(15_000);
+    expect(chat.sent).toHaveLength(13);
+    expect(chat.asked.at(-1)!.text).toBe("quick 12\nare you there");
+  });
+
+  it("is said once, and ends when somebody writes a minute later. What was written during it is answered along", async () => {
+    const chat = talk();
+    await chat.connect();
+    await fast(chat, 13);
+    await chat.live(60_000);
+    expect([chat.sent.length, chat.sent.at(-1)]).toEqual([13, expect.stringMatching(PAUSED)]);
+    // An answer to the sentence at once could be one of a program.
+    chat.write("yes, go on");
+    await chat.live(65_000);
+    expect(chat.sent).toHaveLength(13);
+    chat.write("hello?");
+    await chat.live(15_000);
+    expect(chat.sent).toHaveLength(14);
+    expect(chat.asked.at(-1)!.text).toBe("quick 12\nyes, go on\nhello?");
+    expect(chat.runtime.status("telegram").problem).toBeUndefined();
+    // It counts anew.
+    await fast(chat, 5);
+    expect(chat.sent).toHaveLength(19);
+  });
+
+  it("says how many it has left out when solumd was started again meanwhile, in the language of the app", async () => {
+    updateSettings(db, { general: { language: "ko" } });
+    const chat = talk();
+    await chat.connect();
+    await fast(chat, 13);
+    await chat.live(60_000);
+    expect(chat.sent.at(-1)).toContain("잠시 멈췄어요");
+    chat.write("yes, go on");
+    await chat.live(10_000);
+    chat.restart();
+    await chat.live(120_000);
+    chat.write("hello?");
+    await chat.live(15_000);
+    expect(chat.sent.slice(13)).toEqual(["그 전에 온 메시지 2개에는 답하지 못했어요.\n\nAnswer 13"]);
+  });
+});
+
 describe("more than one chat of a messenger", () => {
   const ALEX = "alex@example.com", login = { url: "", password: "x" }, signal = new AbortController().signal;
   type Chat = { people: string[]; rows: ChannelMessage[] };
@@ -169,9 +469,16 @@ describe("more than one chat of a messenger", () => {
       send: async (chat, text) => { sent.push([chat, text]); },
       ...extra,
     };
-    const ask = (chat: string, text = "?") => { chats[chat]!.rows.push({ id: `m${++count}`, sender: chats[chat]!.people[0]!, text, sentAt: ++now }); };
-    const runtime = new ChannelRuntime(db, async ({ text }) => ({ reply: `To ${text}` }), { imessage: () => connector }, () => now), check = () => { now += 61_000; return runtime.run(signal); };
-    return { runtime, connector, chats, sent, started, ask, check };
+    const ask = (chat: string, text = "?", attachments?: ChannelAttachment[]) => { chats[chat]!.rows.push({ id: `m${++count}`, sender: chats[chat]!.people[0]!, text, sentAt: ++now, ...(attachments && { attachments }) }); };
+    const asked: AskedInChat[] = [], start = () => new ChannelRuntime(db, async (message) => { asked.push(message); return { reply: message.text ? `To ${message.text}` : ONLY_TEXT }; }, { imessage: () => connector }, () => now, async (ms) => { now += ms; });
+    return {
+      runtime: start(), start, connector, chats, sent, started, asked, ask, to: (chat: string) => sent.filter(([to]) => to === chat).map(([, text]) => text),
+      /** Right away, or a minute later. */
+      look() { return this.runtime.run(signal); },
+      check() { now += 61_000; return this.runtime.run(signal); },
+      /** As solumd does, every five seconds. */
+      async live(ms: number) { for (const end = now + ms; now < end;) { now += 5000; await this.runtime.run(signal, { byItself: true }); } },
+    };
   }
   const both = async (all: ReturnType<typeof twoChats>) => {
     await all.runtime.connect("imessage", login, "number", [PERSON]);
@@ -180,9 +487,11 @@ describe("more than one chat of a messenger", () => {
   };
 
   it("answers each question where it came from, with a yes and a password of its own", async () => {
-    const all = twoChats(), { runtime, ask, check, sent } = all, [first, second] = await both(all);
-    ask("number", "one"); ask("mail", "two"); ask("number", "three");
-    await check(); await check();
+    const all = twoChats(), check = () => all.check(), { runtime, ask, sent } = all, [first, second] = await both(all);
+    ask("number", "one"); ask("mail", "two");
+    await check();
+    ask("number", "three");
+    await check();
     expect(sent.sort()).toEqual([["mail", "To two"], ["number", "To one"], ["number", "To three"]]);
     expect(all.started).toEqual([false, true]);
     expect(readdirSync(join(workspaceDir, "credentials")).sort()).toEqual([first, second].sort());
@@ -207,32 +516,135 @@ describe("more than one chat of a messenger", () => {
   });
 
   it("pauses, looks who is there and fails for each chat by itself", async () => {
-    const all = twoChats(), { runtime, ask, check, sent, chats } = all;
+    const all = twoChats(), { runtime, ask, chats } = all;
     await both(all);
-    for (let i = 0; i < 13; i++) ask("number", String(i));
+    for (let i = 0; i < 13; i++) { ask("number", String(i)); await all.look(); }
     ask("mail", "calm");
-    await check();
-    const of = (chat: string) => sent.filter(([to]) => to === chat).length, problems = () => runtime.status("imessage").chats!.map(({ problem }) => problem);
-    expect([of("number"), of("mail")]).toEqual([12, 1]);
+    await all.look();
+    // The last one there is the sentence that Solum pauses.
+    const of = (chat: string) => all.to(chat).length, problems = () => runtime.status("imessage").chats!.map(({ problem }) => problem);
+    expect([of("number"), of("mail"), all.to("number").at(-1)]).toEqual([13, 1, expect.stringMatching(PAUSED)]);
     expect(problems()).toEqual([expect.stringContaining("so it has paused"), undefined]);
     // The messenger as a whole needs a look too.
     expect(runtime.status("imessage").problem).toContain("so it has paused");
     ask("number"); ask("mail");
-    await check();
-    expect([of("number"), of("mail")]).toEqual([12, 2]);
+    await all.look();
+    expect([of("number"), of("mail")]).toEqual([13, 2]);
     chats.mail!.people = [ALEX, "stranger@example.com"];
     ask("mail");
-    await check();
+    await all.look();
     expect([of("mail"), problems()[1]]).toEqual([2, expect.stringContaining("people in this chat have changed")]);
     await runtime.setEnabled("imessage", false, runtime.status("imessage").chats![0]!.id);
     await runtime.setEnabled("imessage", true, runtime.status("imessage").chats![0]!.id);
     ask("number");
-    await check();
-    expect([of("number"), problems()[0]]).toEqual([13, undefined]);
+    await all.look();
+    expect([of("number"), problems()[0]]).toEqual([14, undefined]);
+  });
+
+  it("goes on after a pause only where somebody writes again, with one notice for each chat that waits, also after a restart", async () => {
+    const all = twoChats();
+    await both(all);
+    for (const chat of ["number", "mail"]) for (let i = 0; i < 13; i++) { all.ask(chat, `${chat} ${i}`); await all.look(); }
+    const hub = new MemoryHub(workspaceDir);
+    await hub.init();
+    const paused = async () => (await new Notices(db, hub).list()).notices.flatMap((notice) => notice.kind === "channel_paused" ? [notice.name] : []);
+    expect((await paused()).sort()).toEqual([`iMessage: ${ALEX}`, `iMessage: ${PERSON}`]);
+    now += 61_000;
+    all.ask("number", "hello?");
+    await all.look();
+    // It answers what was held back there, and not what is held back in the other.
+    expect(all.to("number").at(-1)).toBe("To number 12\nhello?");
+    all.ask("number", "more");
+    await all.look();
+    expect([all.to("number").at(-1), all.to("mail").length, await paused()]).toEqual(["To more", 13, [`iMessage: ${ALEX}`]]);
+    all.runtime = all.start();
+    await all.check();
+    expect(all.to("mail")).toHaveLength(13);
+    all.ask("mail", "hello?");
+    await all.look();
+    expect([all.to("mail").at(-1), await paused()]).toEqual(["One message from before is left out here.\n\nTo hello?", []]);
+    expect(all.asked.at(-1)!.earlier).toEqual([]);
+  });
+
+  it("reads records in the one chat and not in the other, remembers each by itself, and names what came along in both", async () => {
+    const all = twoChats(), { runtime } = all;
+    await runtime.connect("imessage", login, "number", [PERSON], [], true);
+    await runtime.connect("imessage", { url: "", password: "", like: runtime.status("imessage").chats![0]!.id }, "mail", [ALEX]);
+    const [first, second] = runtime.status("imessage").chats!.map(({ id }) => id), records = () => runtime.status("imessage").chats!.map((chat) => chat.records);
+    expect([records(), runtime.status("imessage").chat!.records]).toEqual([[true, false], true]);
+    all.ask("number", "What does this want?", PHOTO); all.ask("mail", "And this?", PHOTO);
+    await all.live(20_000);
+    expect(all.asked.map(({ text, records, attachments }) => [text, records, attachments])).toEqual([["What does this want?", true, PHOTO], ["And this?", false, PHOTO]]);
+    // Each knows only what was said in it, and another yes in one forgets nothing of the other.
+    runtime.setRecords("imessage", true, second);
+    expect(records()).toEqual([true, true]);
+    all.ask("number", "Why?"); all.ask("mail", "Why there?");
+    await all.live(20_000);
+    expect(all.asked.slice(2).map(({ text, records, earlier }) => [text, records, earlier.map(({ answered }) => answered)])).toEqual([["Why?", true, ["To What does this want?"]], ["Why there?", true, []]]);
+    runtime.setRecords("imessage", false, first);
+    expect(records()).toEqual([false, true]);
+    all.runtime = all.start();
+    all.ask("number", "Again"); all.ask("mail", "Again");
+    await all.live(20_000);
+    expect(all.asked.slice(4).map(({ records, earlier }) => [records, earlier])).toEqual([[false, []], [true, []]]);
+    runtime.setRecords("imessage", false);
+    expect(records()).toEqual([false, false]);
+  });
+
+  it("goes on with the one chat of a database from before: its yes, its place, its pause and what is off", async () => {
+    const all = twoChats(), other = service(false), connectors = { imessage: () => all.connector, telegram: () => other.connector };
+    all.start = () => new ChannelRuntime(db, async (message) => { all.asked.push(message); return { reply: `To ${message.text}` }; }, connectors, () => now, async (ms) => { now += ms; });
+    all.runtime = all.start();
+    await all.runtime.connect("imessage", login, "number", [PERSON], [], true);
+    await all.runtime.connect("telegram", login, "chat", [PERSON]);
+    for (let i = 0; i < 13; i++) { all.ask("number", String(i)); other.ask(); await all.look(); }
+    await all.runtime.setEnabled("telegram", false);
+    const told = other.sent.length, was = db.sqlite.prepare("SELECT * FROM channel_connections ORDER BY channel").all();
+    // As main has it until now: the messenger is the key, and nothing says which chat a message was in.
+    db.sqlite.exec(`ALTER TABLE channel_messages DROP COLUMN connection; ALTER TABLE channel_sent DROP COLUMN connection; DROP TABLE channel_others; ALTER TABLE channel_connections RENAME TO x;
+      CREATE TABLE channel_connections (channel TEXT PRIMARY KEY, id TEXT NOT NULL, consent TEXT NOT NULL, enabled INTEGER NOT NULL, since INTEGER NOT NULL, cursor TEXT NOT NULL, url TEXT NOT NULL, chat TEXT NOT NULL, names TEXT NOT NULL);
+      INSERT INTO channel_connections SELECT * FROM x; DROP TABLE x;`);
+    db.close();
+    db = new OneDb({ workspaceDir });
+    expect(db.sqlite.prepare("SELECT * FROM channel_connections ORDER BY channel").all()).toEqual(was);
+    all.runtime = all.start();
+    // Nothing from before is answered again, and the pause goes on without another word.
+    other.ask();
+    await all.check(); await all.check();
+    expect([all.to("number").length, other.sent.length]).toEqual([13, told]);
+    expect([all.runtime.status("imessage"), all.runtime.status("telegram")]).toMatchObject([{ enabled: true, chats: [{ name: PERSON, records: true, problem: expect.stringContaining("paused") }] }, { enabled: false, chats: [{ enabled: false, records: false }] }]);
+    all.ask("number", "hello?");
+    await all.look();
+    expect([all.to("number").at(-1), all.asked.at(-1)!.records]).toEqual(["One message from before is left out here.\n\nTo hello?", true]);
+    // And another one can be added to it.
+    await all.runtime.connect("imessage", { url: "", password: "", like: all.runtime.status("imessage").chats![0]!.id }, "mail", [ALEX]);
+    all.ask("mail", "new");
+    await all.look();
+    expect(all.to("mail")).toEqual(["To new"]);
+  });
+
+  it("says for each chat by itself, once, that only text can be read there", async () => {
+    const all = twoChats();
+    await both(all);
+    all.ask("number", "", PHOTO); all.ask("number", "", PHOTO); all.ask("mail", "", PHOTO);
+    await all.live(20_000);
+    all.runtime = all.start();
+    all.ask("mail", "", PHOTO); all.ask("number", "", PHOTO);
+    await all.live(20_000);
+    expect([all.to("number"), all.to("mail")]).toEqual([[ONLY_TEXT], [ONLY_TEXT]]);
+  });
+
+  it("looks who else has written also while its only chat is paused or its answer has failed", async () => {
+    const all = twoChats();
+    await all.runtime.connect("imessage", login, "number", [PERSON]);
+    for (let i = 0; i < 13; i++) { all.ask("number", String(i)); await all.look(); }
+    all.ask("mail");
+    await all.live(65_000);
+    expect(all.runtime.status("imessage").others).toHaveLength(1);
   });
 
   it("answers in no chat while Solum is incognito, also when that begins between two of them", async () => {
-    const all = twoChats(), { ask, check, sent, connector } = all, { send } = connector;
+    const all = twoChats(), check = () => all.check(), { ask, sent, connector } = all, { send } = connector;
     await both(all);
     ask("number", "one"); ask("mail", "two");
     connector.send = async (...args) => { await send(...args); beginIncognito(db, true); };
@@ -245,7 +657,7 @@ describe("more than one chat of a messenger", () => {
   });
 
   it("asks once about somebody else who writes, keeps nothing of what they wrote, and sends nothing before the yes", async () => {
-    const all = twoChats(), { runtime, ask, check, sent } = all, others = () => runtime.status("imessage").others;
+    const all = twoChats(), check = () => all.check(), { runtime, ask, sent } = all, others = () => runtime.status("imessage").others;
     await runtime.connect("imessage", login, "number", [PERSON]);
     expect(others()).toBeUndefined();
     ask("mail", "zanzibar"); ask("mail", "heron");
@@ -266,7 +678,7 @@ describe("more than one chat of a messenger", () => {
   });
 
   it("asks about a few at once, takes a no for good without the address, and forgets all of it with the last chat", async () => {
-    const all = twoChats(), { runtime, ask, check, chats } = all, others = () => runtime.status("imessage").others ?? [];
+    const all = twoChats(), check = () => all.check(), { runtime, ask, chats } = all, others = () => runtime.status("imessage").others ?? [];
     await runtime.connect("imessage", login, "number", [PERSON]);
     for (let i = 0; i < 9; i++) { chats[`c${i}`] = { people: [`p${i}@example.com`], rows: [] }; ask(`c${i}`); }
     await check();
@@ -290,7 +702,7 @@ describe("more than one chat of a messenger", () => {
   });
 
   it("does not list a connected chat again, takes the same one in its place, and says when a login is gone", async () => {
-    const all = twoChats(), { runtime, ask, check, sent } = all, [first] = await both(all), like = { url: "", password: "", like: first };
+    const all = twoChats(), check = () => all.check(), { runtime, ask, sent } = all, [first] = await both(all), like = { url: "", password: "", like: first };
     expect(await runtime.chats("imessage", like)).toEqual([]);
     expect(await runtime.chats("imessage", login)).toHaveLength(2);
     ask("number", "one");

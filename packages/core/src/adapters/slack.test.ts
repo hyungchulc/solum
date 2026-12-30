@@ -189,7 +189,7 @@ describe("Slack", () => {
     slack.write("", { files: [{ mimetype: "video/mp4" }] });
     channels = runtime();
     await check();
-    expect([asked.slice(1), seen.slice(1), slack.sent.length]).toEqual([[""], [["file"]], 2]);
+    expect([asked.slice(1), seen.slice(1), slack.sent.length]).toEqual([[""], [["file", "video"]], 2]);
   });
 
   it("acknowledges while a model is still answering", async () => {
@@ -206,7 +206,9 @@ describe("Slack", () => {
     go();
     await running;
     await check();
-    expect(asked).toEqual(["First", "Second"]);
+    // It was written before the answer was sent, so there is one to both.
+    expect(asked).toEqual(["First", "First\nSecond"]);
+    expect(slack.sent).toHaveLength(1);
   });
 
   it("answers a thread in the thread", async () => {
@@ -296,7 +298,7 @@ describe("Slack", () => {
     expect([asked, cursor(), problem()]).toEqual([[], before, "Slack answered in a way that Solum does not understand."]);
     slack.answers = {};
     await check();
-    expect(asked).toEqual(["On top", ...[0, 1, 2, 3, 4].map((i) => `Reply ${i}`)]);
+    expect(asked).toEqual(["On top", [0, 1, 2, 3, 4].map((i) => `Reply ${i}`).join("\n")]);
     expect(problem()).toBeUndefined();
   });
 
@@ -312,7 +314,7 @@ describe("Slack", () => {
     expect(problem()).toContain("invalid_cursor");
     slack.answers = {};
     await check();
-    expect(asked).toHaveLength(6);
+    expect(asked.join("\n").split("\n")).toHaveLength(6);
     expect(problem()).toBeUndefined();
   });
 
@@ -331,8 +333,8 @@ describe("Slack", () => {
     slack.answers["conversations.replies"] = () => ({ body: { ok: false, error: "thread_not_found" } });
     ahead += 61_000;
     await check();
-    expect(asked).toEqual(["On top", "In time", "In the thread after it", "Between"]);
-    expect(slack.sent).toHaveLength(4);
+    expect(asked.join("\n").split("\n").sort()).toEqual(["Between", "In the thread after it", "In time", "On top"]);
+    expect(slack.sent).toHaveLength(asked.length);
     expect(problem()).toBeUndefined();
   });
 
@@ -554,6 +556,15 @@ describe("Slack", () => {
     await check();
     const log = new SentLog(db);
     expect(log.text(log.list().entries[0]!.id)).toEqual({ answer: reply });
+  });
+
+  it("sends an answer in Markdown as text that can be read", async () => {
+    await connect();
+    reply = "## Plan\n**Book** it at [the inn](https://example.com/a?b=1&c=2):\n- one\n\n| Day | Price |\n|---|---|\n| Fri | 40 |\n\n```\na && b\n```";
+    slack.write("Where shall we stay?");
+    await arrived();
+    await check();
+    expect(slack.sent.map(({ text }) => text)).toEqual([slackText("Plan\nBook it at the inn (https://example.com/a?b=1&c=2):\n• one\n\n• Fri – 40\n\na && b")]);
   });
 
   it("ends the connection when it is switched off, and leaves out what was written until it is on again", async () => {

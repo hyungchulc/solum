@@ -31,7 +31,7 @@ const perRole = <T>(make: () => T) => Object.fromEntries(MODEL_ROLES.map((role) 
 export const DEFAULT_SOLUM_SETTINGS: SolumSettings = {
   general: {
     assistantName: "", assistantIcon: "solum",
-    defaultLandingView: "Home", globalShortcut: "CommandOrControl+Shift+Space",
+    defaultLandingView: "Dashboard", globalShortcut: "CommandOrControl+Shift+Space",
     quickCaptureShortcut: "CommandOrControl+Shift+C", meetingShortcut: "CommandOrControl+Shift+M", captionsShortcut: "CommandOrControl+Shift+L",
     answerShortcut: "CommandOrControl+Shift+A", answerPauseMs: 2500, language: "system", noticePopups: true,
     // The sound leaves this computer, and a message goes without being read first, only once the user says so.
@@ -105,7 +105,7 @@ export const isAgentWritable = (path: string) => path.startsWith("appearance.");
 
 const CHOICES: Record<string, readonly string[]> = {
   "general.assistantIcon": ASSISTANT_ICONS,
-  "general.defaultLandingView": ["Home", "One DB", "Memory", "Scheduler", "Connections", "Security"],
+  "general.defaultLandingView": ["Dashboard", "Home", "One DB", "Memory", "Scheduler", "Connections", "Security"],
   "general.defaultRecordView": [...VIEW_MODES, "last"],
   "general.language": ["system", ...LANGUAGES],
   "general.voiceLanguage": ["", ...CAPTION_LANGUAGES],
@@ -257,7 +257,6 @@ function parse(path: string, value: unknown, fallback: unknown): unknown {
     if (fallback && !value.trim()) throw told(TypeError, "{setting} must not be empty.", { setting: path });
     if (Object.hasOwn(SHORTCUTS, path)) {
       if (!isValidShortcut(value)) throw told(TypeError, "{setting} must be a shortcut with Command, Control or Alt, such as CommandOrControl+Shift+C.", { setting: path });
-      if (isTakenShortcut(value)) throw told(TypeError, "Solum or your other apps already use this shortcut. Choose another one.");
       return normalizeShortcut(value)!;
     }
     return value.trim();
@@ -277,7 +276,12 @@ function parse(path: string, value: unknown, fallback: unknown): unknown {
 export function validateSettingsPatch(raw: unknown): SettingsPatch {
   return Object.fromEntries(entries(raw, "Settings").map(([section, fields]) => {
     if (!Object.hasOwn(DEFAULT_SOLUM_SETTINGS, section)) throw new TypeError(`Unknown setting: ${section}.`);
-    return [section, parse(section, fields, DEFAULT_SOLUM_SETTINGS[section as SettingsSection])];
+    const checked = parse(section, fields, DEFAULT_SOLUM_SETTINGS[section as SettingsSection]) as Record<string, unknown>;
+    // Only for a new choice. One that is stored stays when Solum takes its keys later, and then goes before what Solum does with them.
+    for (const [field, value] of Object.entries(checked)) {
+      if (Object.hasOwn(SHORTCUTS, `${section}.${field}`) && isTakenShortcut(value as string)) throw told(TypeError, "Solum or your other apps already use this shortcut. Choose another one.");
+    }
+    return [section, checked];
   }));
 }
 

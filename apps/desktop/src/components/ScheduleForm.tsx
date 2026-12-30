@@ -3,6 +3,7 @@ import type { SchedulerJob } from '../api'
 import { useI18n, type MessageKey } from '../i18n'
 import { jobName } from '../i18n/jobLabels'
 import { readSchedule, weekdayName, writeSchedule, type Choice, type Every } from '../schedule'
+import { dialogPart } from './Part'
 import { Modal } from './ui'
 
 const NAMES = {hour:'Every hour',day:'Every day',workdays:'Monday to Friday',week:'Every week',once:'Once',change:'When memory changes',custom:'Custom'} as const satisfies Record<Every,MessageKey>
@@ -26,7 +27,7 @@ export function ScheduleFields({choice,kinds,timeZone,change}:{choice:Choice; ki
   </>
 }
 
-export function ScheduleForm({job,timeZone,busy,error,save,close}:{
+export const ScheduleForm = dialogPart(function ScheduleForm({job,timeZone,busy,error,save,close}:{
   job:SchedulerJob; timeZone:string; busy:boolean; error:string; save:(schedule:string)=>void; close:()=>void
 }) {
   const {t} = useI18n()
@@ -40,4 +41,4 @@ export function ScheduleForm({job,timeZone,busy,error,save,close}:{
         <button className="btn primary" disabled={busy}>{t('Save schedule')}</button></div>
     </form>
   </Modal>
-}
+})

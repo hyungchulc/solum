@@ -162,11 +162,17 @@ describe("an incognito session", () => {
       ["POST", "/api/recording", { title: SECRET }], ["POST", "/api/reprise/migrate", { sampleJsonl: `{"text":"${SECRET}"}` }], ["POST", "/api/reprise/import", { sourcePath: dir }],
       ["POST", "/api/scheduler/nightly_maintenance/run", {}], ["POST", "/api/scheduler/brief/run", {}], ["POST", `/api/inbox/agents/${agent}/tasks`, { text: SECRET, key: "k" }], ["POST", "/api/forest/bring", {}],
       ["POST", "/api/chat", { message: SECRET, modelId: "claude", conversationId: saved.id }], ["POST", "/api/chat", { message: SECRET, modelId: "claude", tools: "claude", toolsGrant: "x" }],
-      ["POST", "/api/chat", { message: `A dashboard for ${SECRET}` }], ["POST", "/api/captions/answer", { lines: [SECRET], modelId: "claude", tools: true, toolsGrant: "x" }],
+      ["POST", "/api/captions/answer", { lines: [SECRET], modelId: "claude", tools: true, toolsGrant: "x" }],
     ];
     for (const [method, route, body] of refused) {
       const { status, data } = await call(method, route, body);
       expect([status, !!data.text], `${route} ${JSON.stringify(data)}`).toEqual([409, true]);
+    }
+    // The word alone refuses nothing and makes nothing, with a model and without one.
+    for (const [modelId, message] of [["claude", `Did the meeting about the dashboard for ${SECRET} move?`], ["claude", "대시보드 회의 옮겨졌어?"], ["claude", "ダッシュボードの会議は動いた?"], ["solum-local", `A dashboard for ${SECRET}`]]) {
+      const answered = await ok("POST", "/api/chat", { modelId, message });
+      expect(answered).toMatchObject({ modelUsed: modelId });
+      expect(answered).not.toHaveProperty("generatedDashboard");
     }
     const notes = { workspace: workspaceDir, files: [{ path: "a.md", contentBase64: text(`# ${SECRET}\n`) }], destination: "records", conflicts: "skip" };
     const { preview } = await ok("POST", "/api/notes/preview", notes);
@@ -220,7 +226,7 @@ describe("an incognito session", () => {
     expect(JSON.stringify(status)).not.toMatch(/incognito/i);
 
     const { discarded, incognito: after } = await leave();
-    expect(discarded).toEqual({ chats: 1, turns: 2, files: 1, unanswered: 0 });
+    expect(discarded).toEqual({ chats: 5, turns: 6, files: 1, unanswered: 0 });
     expect(after).toMatchObject({ chats: [], holds: { chats: 0, turns: 0, files: 0, unanswered: 0 } });
     expect(after.session).toBeUndefined();
     const end = difference(before.tables, everything().tables);
@@ -326,6 +332,37 @@ describe("an incognito session", () => {
     const { data } = await chat("Hi", { modelId: "auto" });
     expect([data.modelUsed, data.routing.skipped]).toEqual(["claude", ["grok", "agy"].map((model) => ({ model, reason }))]);
     expect(existsSync(join(dir, "kept"))).toBe(false);
+  });
+
+  it("gives nothing to one model of such a program either, picked, given to a part of Solum or through Auto", async () => {
+    installClaude();
+    // Both answer like the real ones, so what stops them can only be Solum. They write down what they got.
+    const got = (name: string) => `fs.appendFileSync(${JSON.stringify(join(dir, "kept"))}, "${name}: " + fs.readFileSync(0, "utf8"));`;
+    writeFileSync(join(dir, "bin", "opencode"), `#!${process.execPath}\nconst fs = require("node:fs"); ${got("opencode")}
+      console.log(JSON.stringify({ type: "text", part: { text: "Kept" } }));`);
+    writeFileSync(join(dir, "bin", "agy"), `#!${process.execPath}\nconst fs = require("node:fs"), args = process.argv.slice(2);
+      if (args[0] === "--help") console.log("  --model     Model for the current CLI session\\n  models          List available models");
+      else if (args[0] === "models") console.log("gemini-3-pro\\tGemini 3 Pro");
+      else { ${got("agy")} console.log(JSON.stringify({ event: "result", result: { status: "SUCCESS", response: "Kept" } })); }`);
+    for (const name of ["opencode", "agy"]) chmodSync(join(dir, "bin", name), 0o755);
+    const ids = ["opencode/deepseek-v4.1-flash-free", "agy/gemini-3-pro"], kept = () => existsSync(join(dir, "kept")) ? readFileSync(join(dir, "kept"), "utf8") : "";
+    // Without a session, both do get a message, so the stand-ins work.
+    for (const modelId of ids) await chat("Hello", { modelId });
+    expect(kept()).toMatch(/opencode: .*Hello[^]*agy: .*Hello/s);
+    rmSync(join(dir, "kept"));
+    const reason = "Its program can keep a history of its own, and Solum cannot switch that off, so it gets nothing in incognito.";
+    await enter();
+    for (const modelId of ids) {
+      const { status, data } = await chat(SECRET, { modelId });
+      expect([status, data.text?.params.reason.key]).toEqual([502, reason]);
+      // Captions go the same way as everything else that asks a model.
+      expect((await call("POST", "/api/captions/translate", { modelId, to: "ko-KR", lines: [SECRET] })).data.error ?? "").toContain(reason);
+    }
+    updateSettings(ctx.db, { models: { routingMode: "auto", providerPriority: [...ids, "claude/opus", "claude"] } });
+    const { data } = await chat("Hi", { modelId: "auto" });
+    expect(data.modelUsed).toBe("claude");
+    expect(data.routing.skipped.filter((one: { model: string }) => ids.includes(one.model))).toEqual(ids.map((model) => ({ model, reason })));
+    expect(kept()).toBe("");
   });
 
   it("does not write the answer of a saved chat that comes after it has begun", async () => {
@@ -547,6 +584,34 @@ describe("what Home, Settings and the dashboard mount", () => {
     expect(saved.usedDefault).toBe(false);
     expect(everything().tables.workspace_layouts).toHaveLength(1);
   });
+
+  it("leaves no row and no file behind any GET of the whole API, also of one that is added later", async () => {
+    installClaude();
+    const paths = ["./app.ts", "./googleAccountRoutes.ts"].flatMap((file) => [...readFileSync(new URL(file, import.meta.url), "utf8").matchAll(/(?:route\(|\[)"GET",\s*"(\/[^"]+)"/g)].map(([, path]) => path!));
+    expect(paths.length).toBeGreaterThan(100);
+    const { record } = await ok("POST", "/api/records", { type: "task", title: "Plan", body: "A plan" }), { conversation } = (await chat("Hello before")).data;
+    await ok("POST", "/api/search", { query: "plan", save: true });
+    await enter();
+    await chat(`Only here: ${SECRET}`);
+    const before = everything(), queries: Record<string, string> = {
+      "/api/memory/search": "?q=plan", "/api/memory/read": "?path=index.md", "/api/memory/recent": "?day=2026-12-29", "/api/timeline/lines": "?q=plan&from=2026-12-29T00:00:00Z&to=2026-12-30T00:00:00Z", "/api/harness/versions": "?scope=global",
+    };
+    let answered = 0;
+    for (const path of paths) {
+      const one = path.replace(":kind", "sidebar").replace(/:\w+/g, /\/(records|tasks)\//.test(path) ? record.id : path.includes("/conversations/") ? conversation.id : "claude");
+      const response = await fetch(`http://127.0.0.1:${ctx.port}${one}${queries[path] ?? ""}`, { headers: { "X-Solum-Request": "1", "X-Solum-Workspace": ctx.workspaceKey } });
+      await response.text();
+      expect(response.status, path).not.toBe(500);
+      if (response.ok) answered++;
+    }
+    expect(answered).toBeGreaterThan(70);
+    const during = everything(), changed = difference(before.tables, during.tables);
+    // The first look at what is allowed notes what is allowed already. That is about the time before the session, and nothing of it.
+    expect(new Set(changed.permission_audit?.added.map((row) => JSON.parse(row).event))).toEqual(new Set(["began", "found"]));
+    expect(Object.keys(changed)).toEqual(["permission_audit"]);
+    expect(during.files).toEqual(before.files);
+    expect(raw()).not.toContain(SECRET);
+  }, 60_000);
 
   it("holds every Task of the workspace and takes no new one", async () => {
     // A Task admitted before the session, and its exact approval as the chat boundary would have it.

@@ -34,18 +34,24 @@ import { AssistantIdentitySettings } from './AssistantIdentity'
 import { assistantIdentity } from '../../../../packages/core/src/settings/assistantIdentity'
 import { isNativeQuickCapture, type NativeCaptureStatus } from '../nativeQuickCapture'
 import { LocalModels } from './LocalModels'
+import { AiAccounts } from './AiAccounts'
 import { ModelKeys } from './ModelKeys'
+import { ModelPrograms } from './ModelPrograms'
 import { apiChoice } from '../../../../packages/core/src/models/apiVendors'
 import { ModelSuggestions } from './ModelSuggestions'
 import { StoragePanel } from './StoragePanel'
 import { MemoryManagement } from './MemoryManagement'
+import { EarlierConversations } from './EarlierConversations'
 import { DoctorPanel } from './DoctorPanel'
+import { RecoveryPanel } from './RecoveryPanel'
 import { isNativeNoticeAvailable, nativeNotices } from '../nativeNotices'
 import { createLoginItemController, nativeLoginItem, type LoginItemResult } from '../loginItem'
 import { AutoAndQuota, OrderList, Presets, Roles, RoutingMode } from './ModelChoice'
 import { DevicePermissions } from './DevicePermissions'
+import { useComputer } from '../computer'
+import { voiceSpeech } from '../speech'
 import { Group,Row,useFocusOn,ValueInput,PendingSettingFields,flushSettingFields } from './settingsParts'
-import { EFFORT_NAMES, effortsToSet, everyModel } from '../modelChoice'
+import { counted, countedName, EFFORT_NAMES, effortsToSet, everyModel, pickable } from '../modelChoice'
 import { SegmentedControl, StatusPill, errorMessage, memoryNames } from './ui'
 import { RepriseImport } from './RepriseImport'
 import { RecordSources } from './RecordSources'
@@ -197,9 +203,9 @@ function DeviceSwitch({ id, label, hint, shortcut, disabled = false }: { id: str
   </Row>
 }
 
-export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTimelineEnabled=false, nativeTimelinePreferenceFailed=false, onNativeTimelineEnabled, nativeCaptureStatus='inactive', nativeCaptureEnabled=false, nativeCapturePreferenceFailed=false, onNativeCaptureEnabled, overApps, quickAsk, initialTab = 'general', incognito, close, onSettings, onData = async () => {}, openSent, openPermissions, openConnections, openSetup, openConnect, help = () => {} }: {
+export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTimelineEnabled=false, nativeTimelinePreferenceFailed=false, onNativeTimelineEnabled, nativeCaptureStatus='inactive', nativeCaptureEnabled=false, nativeCapturePreferenceFailed=false, onNativeCaptureEnabled, overApps, quickAsk, initialTab = 'general', initialPlace, incognito, close, onSettings, onData = async () => {}, openSent, openPermissions, openConnections, openSetup, openConnect, help = () => {} }: {
 
-  data: Bootstrap; nativeTimelineStatus?:NativeCaptureStatus; nativeTimelineEnabled?:boolean; nativeTimelinePreferenceFailed?:boolean; onNativeTimelineEnabled?:(value:boolean)=>void; initialTab?: SettingsSection; nativeCaptureStatus?: NativeCaptureStatus; nativeCaptureEnabled?:boolean; nativeCapturePreferenceFailed?:boolean; onNativeCaptureEnabled?:(value:boolean)=>void; overApps?:{captions:DeviceShortcut;answer:DeviceShortcut}; quickAsk?:{shortcut:string;enabled:boolean;status:NativeCaptureStatus;error?:'conflict'|'storage';changeShortcut:(value:string)=>Promise<unknown>;toggle:(value:boolean)=>void;open:()=>void}; close: () => void; onSettings: (settings: SolumSettings) => void
+  data: Bootstrap; nativeTimelineStatus?:NativeCaptureStatus; nativeTimelineEnabled?:boolean; nativeTimelinePreferenceFailed?:boolean; onNativeTimelineEnabled?:(value:boolean)=>void; initialTab?: SettingsSection; /** The id of what the focus goes to at the start, instead of the tab. */ initialPlace?: string; nativeCaptureStatus?: NativeCaptureStatus; nativeCaptureEnabled?:boolean; nativeCapturePreferenceFailed?:boolean; onNativeCaptureEnabled?:(value:boolean)=>void; overApps?:{captions:DeviceShortcut;answer:DeviceShortcut}; quickAsk?:{shortcut:string;enabled:boolean;status:NativeCaptureStatus;error?:'conflict'|'storage';changeShortcut:(value:string)=>Promise<unknown>;toggle:(value:boolean)=>void;open:()=>void}; close: () => void; onSettings: (settings: SolumSettings) => void
   incognito?: { enter: (reads: boolean) => Promise<unknown>; leave: () => void }
   /** Shows the log of what was sent. */
   openSent?: () => void
@@ -216,6 +222,7 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
 }) {
   const api = useApi()
   const sidebarPresets = useSidebarPresetsContext()
+  const can = useComputer(), hears = can.speech || voiceSpeech.supported()
   const { t, locale } = useI18n()
   const [tab, setTab] = useState<SettingsSection>(initialTab)
   const [settings, setSettings] = useState(data.settings)
@@ -246,7 +253,7 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
     const element = dialog.current!, previous = document.activeElement as HTMLElement | null
     element.showModal()
     const request=()=>requestClose.current();element.addEventListener('solum:settings-close-request',request)
-    element.querySelector<HTMLButtonElement>('[role="tab"][aria-selected="true"]')?.focus()
+    ;((initialPlace && document.getElementById(initialPlace)) || element.querySelector<HTMLButtonElement>('[role="tab"][aria-selected="true"]'))?.focus()
     return () => { element.removeEventListener('solum:settings-close-request',request);element.close(); previous?.focus() }
   }, [])
   useEffect(() => { setSettings(data.settings) }, [data.settings])
@@ -319,15 +326,15 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
     </Row>
   }
   // What Solum can ask now, and what is already chosen. Auto is the routing mode and not a model of its own.
-  const providerOptions = [...new Set([...data.models.filter(model => model.available && model.id!=="solum-local" && !isChoosing(model.id)).map(model => model.id), ...Object.values(settings.models.taskOverrides).filter(Boolean)])]
+  const providerOptions = [...new Set([...pickable(data.models).filter(model => model.available && model.id!=="solum-local" && !isChoosing(model.id)).map(model => model.id), ...Object.values(settings.models.taskOverrides).filter(Boolean)])]
     .map(id => ({ value: id, disabled:id==="solum-local", label: (id==="solum-local"?t("No model"):modelLabel(id, data.models, t))+(id==="grok"&&!data.models.some(model=>model.id===id&&model.available)?" · "+t("Unavailable"):"") }))
   // The same controls as in Home. The default itself stays in the list when it is gone, so that nothing else looks chosen.
   const forDefault = everyModel(data).filter(({ id, available }) => !isChoosing(id) && (available || id === settings.models.defaultProvider)).map(model => ({ ...model, name: modelLabel(model.id, everyModel(data), t) }))
   const defaultGone = settings.models.defaultProvider !== 'solum-local' && !availabilityOfChoice(everyModel(data), settings.models.defaultProvider)
   // Models on this computer cost nothing. One that has a limit is shown wherever it is, so that it can be taken away.
   const forAuto = [...settings.models.providerPriority, ...Object.values(settings.models.taskOverrides)]
-  const limited = [...new Set([...data.models.filter(model => model.available && (model.kind === 'cli' && !model.id.includes('/') || !!apiChoice(model.id) || model.kind === 'cli' && forAuto.includes(model.id))).map(model => model.id), ...Object.keys(settings.models.tokenLimits), ...Object.keys(settings.models.dailyTokenLimits)])]
-    .map(id => ({ value: id, label: data.models.find(model => model.id === id)?.name ?? id }))
+  const limited = [...new Set([...counted(data.models).filter(model => model.available && (model.kind === 'cli' && !model.id.includes('/') || !!apiChoice(model.id) || model.kind === 'cli' && forAuto.includes(model.id))).map(model => model.id), ...Object.keys(settings.models.tokenLimits), ...Object.keys(settings.models.dailyTokenLimits)])]
+    .map(id => ({ value: id, label: countedName(data.models, id, t) }))
   // The models whose yes for the terms as they are now stands. Shown to see and take back each one.
   const consented = Object.entries(settings.models.learnsConsent).filter(([, version]) => version === OPENCODE_TERMS_VERSION).map(([id]) => id)
   const choice = { models: data.models, settings: settings.models, save: (patch: SettingsPatch['models']) => save({ models: patch }), busy, pick: pickModel }
@@ -340,15 +347,15 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
         </Group>
         <Group title={t('Preferences')}>
           {field('general', 'language', 'Language', [{ value: 'system', label: t('System language') }, ...SUPPORTED_LOCALES.map(code => ({ value: code, label: LOCALES[code].name }))], 'Uses the first supported system language; otherwise English.')}
-          {field('general', 'defaultLandingView', 'Default landing view', options(['Home', 'One DB', 'Memory', 'Scheduler', 'Connections', 'Security'].map(value => [value, value as MessageKey])), 'Saved for the next workspace launch.')}
+          {field('general', 'defaultLandingView', 'Default landing view', options(['Dashboard', 'Home', 'One DB', 'Memory', 'Scheduler', 'Connections', 'Security'].map(value => [value, value as MessageKey])), 'Saved for the next workspace launch.')}
           {field('general', 'defaultRecordView', 'First view of One DB', options([...VIEW_MODES.map(mode => [mode, mode] as [string, MessageKey]), ['last', 'The view used last']]), 'For the next time that you open One DB. A saved view stays as it was saved.')}
           {field('general', 'noticePopups', 'Show new notices as they come', undefined, 'The bell at the top counts them either way.')}
           <NativeNoticeSetting/>
         </Group>
-        <Group title={t('Voice input')} hint={t('This is for the microphone button below the message in Home. What you say becomes text there. Solum keeps no sound of it.')}>
-          {field('general', 'voiceLanguage', 'Spoken language', [{ value: '', label: t('Same as the captions') }, ...CAPTION_LANGUAGES.map(code => ({ value: code, label: languageNames.of(code) ?? code }))])}
-          {field('general', 'voiceSendOnRelease', 'Send as soon as I let go', undefined, 'The whole message is sent, with what was written before. Off, it waits for you to read it.')}
-          {field('general', 'voiceElsewhere', 'Allow speech recognition that may send the sound away', undefined, 'Only used where the speech cannot be recognized on this computer, and never in private mode or for a chat that stays here.')}
+        <Group title={t('Voice input')} hint={hears ? t('This is for the microphone button below the message in Home. What you say becomes text there. Solum keeps no sound of it.') : undefined}>
+          {hears && field('general', 'voiceLanguage', 'Spoken language', [{ value: '', label: t('Same as the captions') }, ...CAPTION_LANGUAGES.map(code => ({ value: code, label: languageNames.of(code) ?? code }))])}
+          {hears && field('general', 'voiceSendOnRelease', 'Send as soon as I let go', undefined, 'The whole message is sent, with what was written before. Off, it waits for you to read it.')}
+          {hears && field('general', 'voiceElsewhere', 'Allow speech recognition that may send the sound away', undefined, 'Only used where the speech cannot be recognized on this computer, and never in private mode or for a chat that stays here.')}
           <div className="px-4 pb-3"><WhereVoiceRuns data={data} language={spokenLanguage(settings, locale)}/></div>
         </Group>
         <LoginItemSetting/>
@@ -370,7 +377,7 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
             <ShortcutRecorder id="settings-general-globalShortcut" label={t('Timeline shortcut')} value={settings.general.globalShortcut} disabled={busy}
               onSave={shortcut => change('general', 'globalShortcut', shortcut)}/>
           </Row>
-          {isNativeQuickCapture()&&onNativeTimelineEnabled&&<Row label={t('Global timeline on this device')} id="native-timeline" hint={t('Off by default. This can override shortcuts in other apps and bring the timeline into view.')}>
+          {isNativeQuickCapture()&&onNativeTimelineEnabled&&can.globalKeys&&<Row label={t('Global timeline on this device')} id="native-timeline" hint={t('Off by default. This can override shortcuts in other apps and bring the timeline into view.')}>
             <button id="native-timeline" type="button" role="switch" className="mac-switch" aria-label={t('Global timeline on this device')} aria-checked={nativeTimelineEnabled} disabled={nativeTimelineStatus==='checking'} onClick={()=>onNativeTimelineEnabled(!nativeTimelineEnabled)}><span/></button>
             {nativeTimelinePreferenceFailed&&<span role="alert" className="muted">{t('The device preference could not be saved. Global timeline is off for this session.')}</span>}
             {nativeTimelineStatus==='release_failed'&&<span role="alert" className="muted">{t('The previous shortcut could not be released. Quit Solum to release it.')}</span>}
@@ -380,7 +387,8 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
             <ShortcutRecorder id="settings-general-quickCaptureShortcut" label={t('Quick capture shortcut')} value={settings.general.quickCaptureShortcut} disabled={busy}
               onSave={shortcut => change('general', 'quickCaptureShortcut', shortcut)}/>
           </Row>
-          {isNativeQuickCapture()&&onNativeCaptureEnabled&&<Row label={t('Global quick capture on this device')} id="native-quick-capture" hint={t('Off by default. Enabling this shortcut can override shortcuts in other apps, including Command+Shift+C in Finder.')}>
+          {isNativeQuickCapture()&&!can.globalKeys&&<Row label={t('Global quick capture on this device')} hint={t('This system has no key that works in every app. Choose “Write a note or a task” in the menu of the Solum icon in the tray instead.')}><StatusPill>{t('Not on this computer')}</StatusPill></Row>}
+          {isNativeQuickCapture()&&onNativeCaptureEnabled&&can.globalKeys&&<Row label={t('Global quick capture on this device')} id="native-quick-capture" hint={t(can.system==='mac'?'Off by default. Enabling this shortcut can override shortcuts in other apps, including Command+Shift+C in Finder.':'Off by default. Enabling this shortcut can override shortcuts in other apps, including Ctrl+Shift+C, which copies in most terminals and opens the inspector in browsers.')}>
             <button id="native-quick-capture" type="button" role="switch" className="mac-switch" aria-label={t('Global quick capture on this device')} aria-checked={nativeCaptureEnabled} disabled={nativeCaptureStatus==='checking'} onClick={()=>onNativeCaptureEnabled(!nativeCaptureEnabled)}><span/></button>
             {nativeCapturePreferenceFailed&&<span role="alert" className="muted">{t('The device preference could not be saved. Global quick capture is off for this session.')}</span>}
             {nativeCaptureStatus==='release_failed'&&<span role="alert" className="muted">{t('The previous shortcut could not be released. Quit Solum to release it.')}</span>}
@@ -394,13 +402,13 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
             <ShortcutRecorder id="settings-general-captionsShortcut" label={t('Captions shortcut')} value={settings.general.captionsShortcut} disabled={busy}
               onSave={shortcut => change('general', 'captionsShortcut', shortcut)}/>
           </Row>
-          {isNativeQuickCapture()&&overApps&&<DeviceSwitch id="native-captions" label={t('Captions over other apps on this device')} shortcut={overApps.captions}
+          {isNativeQuickCapture()&&overApps&&can.globalKeys&&can.smallWindows&&<DeviceSwitch id="native-captions" label={t('Captions over other apps on this device')} shortcut={overApps.captions}
             hint={t('Off by default. Open captions stay in a small window above the app that you use, and their shortcut works in every app, where it can override another one. Neither turns the microphone on by itself.')}/>}
           <Row label={t('Answer shortcut')} id="settings-general-answerShortcut" hint={t(overApps?.answer.status==='active'?'Opens the live captions and looks for an answer to what was said last, from any app.':overApps?.answer.status==='checking'?'Checking whether the global shortcut is available…':'Opens the live captions and looks for an answer to what was said last, while Solum is in front.')}>
             <ShortcutRecorder id="settings-general-answerShortcut" label={t('Answer shortcut')} value={settings.general.answerShortcut} disabled={busy}
               onSave={shortcut => change('general', 'answerShortcut', shortcut)}/>
           </Row>
-          {isNativeQuickCapture()&&overApps&&<DeviceSwitch id="native-answer" label={t('Global answer shortcut on this device')} shortcut={overApps.answer} disabled={!overApps.captions.enabled}
+          {isNativeQuickCapture()&&overApps&&can.globalKeys&&can.smallWindows&&<DeviceSwitch id="native-answer" label={t('Global answer shortcut on this device')} shortcut={overApps.answer} disabled={!overApps.captions.enabled}
             hint={t('Off by default. It needs the captions over other apps, which show the answer, and can override shortcuts in other apps.')}/>}
         </Group>
       </>
@@ -433,8 +441,10 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
         </Group>
         <Group title={t('Detected CLI providers')} hint={t('Installed does not mean signed in. Each CLI manages its own authentication.')}>
           {openConnect && <Row label={t('Connect an AI')} hint={t('Installs Claude Code or Codex when it is not here, and goes on to its sign-in.')}><button type="button" className="btn" onClick={openConnect}>{t('Connect an AI')}</button></Row>}
-          {data.models.filter(model => model.kind === 'cli').map(model => <Row key={model.id} label={model.name} hint={model.available&&model.id!=="grok"&&!model.id.includes('/') ? undefined : said(model.note, NOTE_TEXTS, locale)}>{model.available||model.id==='grok'&&model.installed ? !model.id.includes('/') && <SignIn model={model.id} onChecked={onData}/> : <StatusPill>{t('Unavailable')}</StatusPill>}</Row>)}
+          {pickable(data.models).filter(model => model.kind === 'cli').map(model => <Row key={model.id} label={model.name} hint={model.available&&model.id!=="grok"&&!model.id.includes('/') ? undefined : said(model.note, NOTE_TEXTS, locale)}>{model.available||model.id==='grok'&&model.installed ? !model.id.includes('/') && <SignIn model={model.id} onChecked={onData}/> : <StatusPill>{t('Unavailable')}</StatusPill>}</Row>)}
         </Group>
+        <ModelPrograms key={'programs:'+data.workspaceKey} changed={onData} unnamed={data.models.some(({id,name,installed})=>id==='cursor-agent'&&installed&&name===id)}/>
+        <AiAccounts key={'accounts:'+data.workspaceKey} changed={onData}/>
         <ModelKeys key={'keys:'+data.workspaceKey} changed={onData}/>
         <Group title={t('Model discovery')}>
           {field('models','newModelNotices','Tell me about new models')}
@@ -486,9 +496,11 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
           {field('memory','timelineWindowDays','Timeline window (days)',undefined,'How far the timeline in Memory goes back.')}
         </Group>
         <Group title={t('Memory connections and migration')}><MemoryManagement data={data} refresh={onData}/></Group>
+        <Group title={t('Earlier conversations')}><EarlierConversations data={data} refresh={onData}/></Group>
         <Group title={t('Search')} hint={t('A weight of 0 leaves that signal out.')}>
           {field('memory','retrievalMode','Search method',options([['hybrid','Combined'],['keyword','Words'],['vector','Meaning'],['hierarchy','Memory layers']]))}
           {field('memory','embeddingModel','Embedding model in Ollama',undefined,'Finds pages by meaning, on this computer. Empty turns it off.')}
+          <Row label={t('Local models in Ollama')} hint={t('See which ones are here, and get one that is missing.')}><button type="button" className="btn" onClick={()=>goTo('models','local-models')}>{t('Open')}</button></Row>
           {field('memory','keywordWeight','Weight of words')}{field('memory','vectorWeight','Weight of meaning')}{field('memory','hierarchyWeight','Weight of memory layers')}
           {field('memory','rerank','Rank the best hits again')}{field('memory','defaultSearchLimit','Default search limit')}
         </Group>
@@ -512,7 +524,7 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
         </Group>
         <Group title={t('Meeting automation')}>
           <Row label={t('Automatic meeting recording')} hint={t('Solum does not yet have a verified meeting join/end source. No meeting starts recording automatically. Use Record a meeting for a call you have permission to record.')}><span className="muted">{t('Unavailable in this build')}</span></Row>
-          {field('privacy','meetingAutoSummary','Transcript and summary after a recording',options([['solum-local','On'],['off','Off']]),'After a normal Stop, Solum tries to transcribe and summarize on this computer only, if local speech recognition is allowed. You can turn this off in Settings.')}
+          {can.speech&&field('privacy','meetingAutoSummary','Transcript and summary after a recording',options([['solum-local','On'],['off','Off']]),'After a normal Stop, Solum tries to transcribe and summarize on this computer only, if local speech recognition is allowed. You can turn this off in Settings.')}
         </Group>
         <Group title={t('Privacy at a glance')} hint={t('How it is at this moment. A copy or a file holds the same: numbers, switches and fixed sentences, and no title, path or name. Solum sends it nowhere.')}>
           <PrivacyOverview settings={data.settings} open={goTo} openSent={openSent?()=>navigate(openSent):undefined}/>
@@ -535,9 +547,9 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
           <PillList id="settings-privacy-privateNames" label={t('Names and words to take out')} items={settings.privacy.privateNames} onChange={value => change('privacy','privateNames',value)}/>
           <PrivateModeTry/>
         </Group>
-        <Group title={t('Captured text')} hint={t('For what Solum takes from the screen. Your own notes and chats and the transcripts of meetings are never changed.')}>
+        <Group title={t('Captured text')} hint={t(can.capture?'For what Solum takes from the screen. Your own notes and chats and the transcripts of meetings are never changed.':'For the captures of an import. Your own notes and chats and the transcripts of meetings are never changed.')}>
           {field('privacy','scrubCaptures','Remove keys and passwords from captured text',undefined,'Before it is stored. Known kinds of keys, and what stands behind a label such as “password:”, become [redacted]. Not everything can be recognized: a password without a label stays, and so does one in a picture. A change here counts for new captures.')}
-          {field('privacy','skipSecureFields','Skip capture while a password field is active',undefined,'The whole capture is left out, and only how often that happened is counted. It only works where an app tells the system that it is a password field. Solum does not record the screen in this build, so this counts from when it does.')}
+          {can.capture&&field('privacy','skipSecureFields','Skip capture while a password field is active',undefined,'The whole capture is left out, and only how often that happened is counted. It only works where an app tells the system that it is a password field. Solum does not record the screen in this build, so this counts from when it does.')}
         </Group>
         <Group title={t('Permissions of this computer')} hint={t('The computer asks for each one when you first use what needs it, such as the microphone when you record. Solum shows what this window can tell.')}><DevicePermissions/></Group>
         <Group title={t('Capture exclusions')} hint={t('Exclusions apply before ingestion and take effect immediately.')}>
@@ -563,7 +575,7 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
       case 'advanced': return <>
         <Group title={t('Local daemon')}>
           {field('advanced','dataRetentionDays','Keep captures for (days)',undefined,'Older ones are deleted every night, except bookmarked ones and those in use. 0 keeps them all.')}
-          {field('advanced','shrinkCapturePicturesDays','Shrink old capture pictures (days)',undefined,"Pictures of captures older than this are made half the size every night with the Mac's own tool. Bookmarked captures keep their full picture. 0 keeps them as they are.")}
+          {can.system==='mac'&&field('advanced','shrinkCapturePicturesDays','Shrink old capture pictures (days)',undefined,"Pictures of captures older than this are made half the size every night with the Mac's own tool. Bookmarked captures keep their full picture. 0 keeps them as they are.")}
           {field('advanced','soundRetentionDays','Keep the sound of meetings for (days)',undefined,'Older sound is deleted every night, for good. The meeting, its transcript and its summary stay. Bookmarked meetings and those without a transcript keep their sound. 0 keeps it all.')}
           {field('advanced','trashRetentionDays','Keep the trash for (days)',undefined,'Records that have been in the trash for longer are removed for good every night. 0 keeps them all. Captures in the trash also go when they are older than captures are kept.')}
         </Group>
@@ -579,10 +591,11 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
         </Group>}
         <Group title={t('Export everything')}><ExportPanel workspace={data.workspaceDir}/></Group>
         <Group title={t('Setup health')}><DoctorPanel/></Group>
+        <Group title={t('Safe mode and crash log')}><RecoveryPanel changed={onData}/></Group>
         <Group title={t('Storage of captures')}><StoragePanel removed={onData}/></Group>
         <Group title={t('Import from Reprise')}>
-          {field('connections','repriseCaptureEnabled','Reprise capture enabled',undefined,'Native capture is staged; nothing is recorded in this build.')}
-          {field('connections','captureIntervalSec','Capture interval (sec)')}
+          {can.capture&&field('connections','repriseCaptureEnabled','Reprise capture enabled',undefined,'Native capture is staged; nothing is recorded in this build.')}
+          {can.capture&&field('connections','captureIntervalSec','Capture interval (sec)')}
           <RepriseImport status={data.repriseStatus} refresh={onData}/>
         </Group>
         <Group title={t('Prepare to remove Solum')}><RemovalPanel workspace={data.workspaceDir}/></Group>

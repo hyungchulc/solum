@@ -136,7 +136,9 @@ describe("Telegram", () => {
   it("uses what stands below a picture, and says what came along", async () => {
     await connect();
     telegram.write(undefined, { caption: " What does this letter want? ", photo: [{ file_id: "small" }, { file_id: "large" }] });
+    await check();
     telegram.write(undefined, { caption: "And this?", document: { file_name: "offer.pdf", mime_type: "application/pdf" } });
+    await check();
     // An album comes as one message for each picture, and the text is below the first.
     telegram.write(undefined, { media_group_id: "55", photo: [{}], caption: "Which one?" });
     for (let i = 0; i < 2; i++) telegram.write(undefined, { media_group_id: "55", photo: [{}] });
@@ -191,6 +193,14 @@ describe("Telegram", () => {
     expect([asked, telegram.sent]).toEqual([[], []]);
     // It asks for none of them in the first place.
     expect(telegram.bodies.filter(({ allowed_updates }) => allowed_updates).every(({ allowed_updates }) => String(allowed_updates) === "message")).toBe(true);
+  });
+
+  it("sends an answer in Markdown as text that can be read", async () => {
+    await connect();
+    reply = "## Plan\n**Book** it at [the inn](https://example.com/a?b=1&c=2):\n- one\n\n| Day | Price |\n|---|---|\n| Fri | 40 |\n\n```\na && b\n```";
+    telegram.write("Where shall we stay?");
+    await check();
+    expect(telegram.sent.map(({ text }) => text)).toEqual(["Plan\nBook it at the inn (https://example.com/a?b=1&c=2):\n• one\n\n• Fri – 40\n\na && b"]);
   });
 
   it("tells Telegram that a message is handled only after its answer, and reads one page at a time", async () => {
@@ -455,8 +465,8 @@ describe("a second account with the same bot", () => {
   it("is not held up by a pause of the first, and switching one on takes nothing from the other", async () => {
     await connect();
     await addSecond();
-    for (let i = 0; i < 13; i++) telegram.write(String(i));
-    await check();
+    for (let i = 0; i < 13; i++) { telegram.write(String(i)); await check(); }
+    expect(channels.status("telegram").chats!.map(({ problem }) => problem)).toEqual([expect.stringContaining("so it has paused"), undefined]);
     for (let i = 0; i < 3; i++) { for (let j = 0; j < 60; j++) telegram.write("Noise"); telegram.write(`Second ${i}`, fromSecond); await check(); }
     await check();
     expect(to().filter(([id]) => id === 9)).toHaveLength(3);
@@ -471,6 +481,33 @@ describe("a second account with the same bot", () => {
     await check();
     expect(asked.slice(-2)).toEqual(["While on", "Not lost"]);
     expect(asked).not.toContain("While off");
+  });
+
+  it("is found by the code also while the only chat is paused, and later nobody has it to say again", async () => {
+    await connect();
+    for (let i = 0; i < 13; i++) { telegram.write(String(i)); await check(); }
+    telegram.write(CODE, fromSecond);
+    await check(); await check();
+    expect(telegram.pending).toEqual([]);
+    expect(await channels.chats("telegram", like())).toHaveLength(1);
+  });
+
+  it("loses nothing while Solum waits for the end of a turn, and looks again before it sends", async () => {
+    await connect();
+    await addSecond();
+    const plan: [number, () => void][] = [], began = now, pass = async (ms: number) => {
+      now += ms;
+      for (const item of plan.splice(0)) if (item[0] <= now - began) item[1](); else plan.push(item);
+    };
+    channels = new ChannelRuntime(db, async ({ text, attachments }) => { asked.push(text); seen.push(attachments?.map(({ kind }) => kind)); await pass(5000); return { reply: `To ${text}` }; }, { telegram: (to) => new Telegram(to, telegram.fetch, () => now) }, () => now, pass);
+    const first = (text: string | undefined, extra = {}) => () => telegram.write(text, extra), second = (text: string | undefined, extra = {}) => () => telegram.write(text, { ...fromSecond, ...extra });
+    plan.push([1000, first("What is this?")], [2000, second("Hi")], [3000, first(undefined, { photo: [{}] })], [4000, second(undefined, { voice: {} })], [9000, first("no, wait")], [14_000, second("Are you there?")], [40_000, first("Thanks")], [41_000, second("Bye")]);
+    for (let i = 0; i < 16; i++) { await pass(5000); await channels.run(new AbortController().signal, { byItself: true }); }
+    // Whatever was sent last to each of them has seen all of its lines, and none of the other's.
+    const all = (id: number) => to().filter(([chat]) => chat === id).map(([, text]) => text).join("\n");
+    for (const line of ["What is this?", "no, wait", "Thanks"]) expect([all(7).split(line).length, all(9).includes(line)]).toEqual([2, false]);
+    for (const line of ["Hi", "Are you there?", "Bye"]) expect([all(9).split(line).length, all(7).includes(line)]).toEqual([2, false]);
+    expect([seen.some((kinds) => String(kinds) === "photo"), seen.some((kinds) => String(kinds) === "voice"), telegram.pending]).toEqual([true, true, []]);
   });
 });
 

@@ -590,8 +590,8 @@ describe("the chats of messengers", () => {
       CREATE TABLE channel_connections (channel TEXT PRIMARY KEY, id TEXT NOT NULL, consent TEXT NOT NULL, enabled INTEGER NOT NULL, since INTEGER NOT NULL, cursor TEXT NOT NULL, url TEXT NOT NULL, chat TEXT NOT NULL, names TEXT NOT NULL);
       CREATE TABLE channel_messages (channel TEXT NOT NULL, message_id TEXT NOT NULL, received_at TEXT NOT NULL, state TEXT NOT NULL, PRIMARY KEY (channel, message_id));
       CREATE TABLE channel_sent (id INTEGER PRIMARY KEY, channel TEXT NOT NULL, digest TEXT NOT NULL, began_at INTEGER NOT NULL, ended_at INTEGER);
-      INSERT INTO channel_connections VALUES ('telegram', 'c1', 'yes', 1, 5, '7@8', '', '{"id":"7"}', '[]'), ('imessage', 'c2', 'no', 0, 6, '9', 'http://127.0.0.1:1', '{"id":"x"}', '["Solum"]');
-      INSERT INTO channel_messages VALUES ('telegram', 'm1', '2026-01-01', 'halted'), ('imessage', 'm2', '2026-01-01', 'answered'), ('slack', 'left', '2026-01-01', 'answered');
+      INSERT INTO channel_connections VALUES ('telegram', 'c1', 'yes', 1, 5, '7@8', '', '{"id":"7","records":true}', '[]'), ('imessage', 'c2', 'no', 0, 6, '9', 'http://127.0.0.1:1', '{"id":"x"}', '["Solum"]');
+      INSERT INTO channel_messages VALUES ('telegram', 'm1', '2026-01-01', 'halted'), ('imessage', 'm2', '2026-01-01', 'answered'), ('slack', 'left', '2026-01-01', 'answered'), ('telegram', 'm3', '2026-01-01', 'held');
       INSERT INTO channel_sent VALUES (3, 'imessage', 'd', 1, 2);`);
   };
   const rows = (table: string) => db.sqlite.prepare(`SELECT * FROM ${table} ORDER BY rowid`).all().map((row) => ({ ...row }));
@@ -603,7 +603,7 @@ describe("the chats of messengers", () => {
     for (let i = 0; i < 2; i++) {
       again();
       expect(rows("channel_connections")).toEqual(chats);
-      expect(rows("channel_messages").map(({ message_id, state, connection }) => [message_id, state, connection])).toEqual([["m1", "halted", "c1"], ["m2", "answered", "c2"], ["left", "answered", ""]]);
+      expect(rows("channel_messages").map(({ message_id, state, connection }) => [message_id, state, connection])).toEqual([["m1", "halted", "c1"], ["m2", "answered", "c2"], ["left", "answered", ""], ["m3", "held", "c1"]]);
       expect(rows("channel_sent")).toEqual([{ id: 3, channel: "imessage", digest: "d", began_at: 1, ended_at: 2, connection: "c2" }]);
     }
     db.sqlite.exec("INSERT INTO channel_connections VALUES ('telegram', 'c3', 'yes', 1, 5, '', '', '{}', '[]')");

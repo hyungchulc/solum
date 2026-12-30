@@ -1,18 +1,29 @@
 // @vitest-environment jsdom
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { en, type MessageKey } from './locales/en'
+import { ja } from './locales/ja'
 import { ko } from './locales/ko'
 import { ONLY_TEXT_HERE } from '../../../../packages/core/src/adapters/channelAttachments'
-import { createI18nController, formatCurrency, formatDate, firstSupported, formatNumber, languageStorageKey, LOCALES, resolveLocale, SUPPORTED_LOCALES, translate } from './index'
+import { createI18nController, formatCurrency, formatDate, firstSupported, formatNumber, intlLocale, languageStorageKey, LOCALES, resolveLocale, SUPPORTED_LOCALES, translate } from './index'
 
 const placeholders = (value: string) => [...value.matchAll(/\{(\w+)\}/g)].map(match => match[1]).sort()
+const loaded = SUPPORTED_LOCALES.filter(locale => !['en', 'ko', 'ja'].includes(locale))
 describe('translation catalogs', () => {
-  it.each(SUPPORTED_LOCALES)('has exactly the English keys, non-empty translations and matching placeholders in %s', locale => {
-    const messages = LOCALES[locale].messages
+  it.each([['en', en], ['ko', ko], ['ja', ja]] as const)('has exactly the English keys, non-empty translations and matching placeholders in %s', (locale, messages: Record<MessageKey, string>) => {
+    expect(LOCALES[locale].messages).toBe(messages)
     expect(Object.keys(messages).sort()).toEqual(Object.keys(en).sort())
     for (const key of Object.keys(en) as MessageKey[]) {
       expect(messages[key].trim(), key).not.toBe('')
       expect(placeholders(messages[key]), key).toEqual(placeholders(en[key]))
+    }
+  })
+  // They may lack texts, and keep one that English has no longer until the next import. scripts/translations.mjs --check lists what is missing.
+  it.each(loaded)('has no empty text and matching placeholders in %s', async locale => {
+    const messages = Object.entries(await LOCALES[locale].load!()).filter(([key]) => Object.hasOwn(en, key))
+    expect(messages.length).toBeGreaterThan(Object.keys(en).length / 2)
+    for (const [key, text] of messages) {
+      expect(text.trim(), key).not.toBe('')
+      expect(placeholders(text), key).toEqual(placeholders(en[key as MessageKey]))
     }
   })
   it('interpolates params and falls back to English for a missing translation', () => {
@@ -24,19 +35,21 @@ describe('translation catalogs', () => {
     try { expect(translate('ko','Settings')).toBe('Settings') }
     finally { dictionary.Settings = original }
   })
-  it.each(SUPPORTED_LOCALES)('has the sentence that solumd itself writes into a chat with the same words in %s', locale => {
+  it.each(['en', 'ko', 'ja'] as const)('has the sentence that solumd itself writes into a chat with the same words in %s', locale => {
     expect(translate(locale, ONLY_TEXT_HERE.en as MessageKey)).toBe(ONLY_TEXT_HERE[locale])
   })
   it('calls every language by its own name', () => {
-    expect(SUPPORTED_LOCALES.map(locale => LOCALES[locale].name)).toEqual(['English', '한국어', '日本語'])
+    expect(SUPPORTED_LOCALES.map(locale => LOCALES[locale].name)).toEqual(['English', '한국어', '日本語', '简体中文', '繁體中文', 'Español', 'Português (Brasil)', 'Français', 'Deutsch'])
   })
 })
 
 describe('locale resolution', () => {
   it.each([
     [['ko-KR'],'ko'], [['en-US'],'en'], [['en-GB'],'en'], [['KO-kr'],'ko'],
-    [['fr-FR','ko-KR'],'ko'], [['fr-FR','de-DE'],'en'], [['ja-JP'],'ja'], [['zh-CN','ja'],'ja'], [['ja-JP','ko-KR','en-US'],'ja'], [['fr-FR','ko-KR','ja-JP'],'ko'], [['en-US','ja-JP'],'en'], [['not a tag','ko'],'ko'], [[], 'en'],
+    [['sv-SE','ko-KR'],'ko'], [['sv-SE','it-IT'],'en'], [['ja-JP'],'ja'], [['th','ja'],'ja'], [['ja-JP','ko-KR','en-US'],'ja'], [['sv-SE','ko-KR','ja-JP'],'ko'], [['en-US','ja-JP'],'en'], [['not a tag','ko'],'ko'], [[], 'en'],
     [['ko','en-US'],'ko'], [['en','ko-KR'],'en'],
+    [['fr-CA'],'fr'], [['de-AT','en'],'de'], [['es-MX'],'es'], [['es-419'],'es'], [['pt'],'pt-BR'], [['pt-PT'],'pt-BR'], [['pt-BR'],'pt-BR'],
+    [['zh-CN'],'zh-Hans'], [['zh-SG'],'zh-Hans'], [['zh-TW'],'zh-Hant'], [['zh-HK'],'zh-Hant'], [['zh-MO'],'zh-Hant'],
   ] as const)('resolves system languages %j to %s', (languages,locale) => {
     expect(resolveLocale('system',languages)).toBe(locale)
   })
@@ -46,7 +59,7 @@ describe('locale resolution', () => {
   it('explicit choices override OS and unsupported preferences fall back to English', () => {
     expect(resolveLocale('en',['ko-KR'])).toBe('en')
     expect(resolveLocale('ko',['en-US'])).toBe('ko')
-    expect(resolveLocale('fr' as never,['ko-KR'])).toBe('en')
+    expect(resolveLocale('sv' as never,['ko-KR'])).toBe('en')
   })
   it('formats dates, currency, and numbers for each locale', () => {
     expect(formatNumber('en',1234.5)).toBe('1,234.5')
@@ -56,6 +69,12 @@ describe('locale resolution', () => {
     expect(formatDate('ja',new Date(2026,11,28))).toBe('2026年12月28日')
     expect(formatCurrency('ja',1200,'JPY')).toBe('￥1,200')
     expect(formatDate('en',new Date(2026,11,28))).toBe('Dec 28, 2026')
+    expect(formatDate('en','not a date')).toBe('')
+    expect(formatDate('de',new Date(2026,11,28))).toBe('28. Dez. 2026')
+    expect(formatDate('zh-Hans',new Date(2026,11,28))).toBe('2026年12月28日')
+    expect(formatNumber('de',1234.5)).toBe('1.234,5')
+    expect(formatNumber('pt-BR',1234.5)).toBe('1.234,5')
+    expect(SUPPORTED_LOCALES.map(intlLocale)).toEqual(['en-US','ko-KR','ja-JP','zh-CN','zh-TW','es-ES','pt-BR','fr-FR','de-DE'])
   })
 })
 
@@ -70,7 +89,7 @@ describe('i18n controller', () => {
     languages=['ko']; events.dispatchEvent(new Event('languagechange')); expect(root.lang).toBe('en')
     controller.setPreference('system'); expect(root.lang).toBe('ko')
     languages=['ja-JP']; events.dispatchEvent(new Event('languagechange')); expect(root.lang).toBe('ja')
-    languages=['fr-FR']; events.dispatchEvent(new Event('languagechange')); expect(root.lang).toBe('en')
+    languages=['sv-SE']; events.dispatchEvent(new Event('languagechange')); expect(root.lang).toBe('en')
     values.set(languageStorageKey,'ko'); events.dispatchEvent(new StorageEvent('storage',{key:languageStorageKey})); expect(root.lang).toBe('ko')
     controller.dispose(); values.set(languageStorageKey,'en'); events.dispatchEvent(new StorageEvent('storage',{key:languageStorageKey})); expect(root.lang).toBe('ko')
   })
@@ -88,4 +107,63 @@ it('falls back to English for a corrupt saved preference even on a Korean OS', (
   controller.setPreference('unsupported' as never)
   expect(root.lang).toBe('en')
   controller.dispose()
+})
+
+describe('a language that is loaded when it is chosen', () => {
+  const german = LOCALES.de
+  const plain = { getItem: () => null, setItem: () => {} }
+  afterEach(() => { LOCALES.de = german; vi.restoreAllMocks() })
+
+  it('is in English until its texts are there, and then draws everything again', async () => {
+    let arrive!: (catalog: Partial<Record<MessageKey, string>>) => void
+    const load = vi.fn(() => new Promise<Partial<Record<MessageKey, string>>>(resolve => { arrive = resolve }))
+    LOCALES.de = { name: 'Deutsch', intl: 'de-DE', load }
+    const root = document.createElement('html'), drawn = vi.fn()
+    const controller = createI18nController({ root, storage: plain, languages: () => ['ko-KR'] })
+    expect(load).not.toHaveBeenCalled()
+    controller.subscribe(drawn)
+    controller.setPreference('de')
+    expect(controller.getSnapshot()).toEqual({ preference: 'de', locale: 'en' })
+    expect(root.lang).toBe('en')
+    expect(translate('de', 'Settings')).toBe('Settings')
+    drawn.mockClear()
+
+    arrive({ Settings: 'Einstellungen', 'Remove {item}': '{item} entfernen' })
+    await vi.waitFor(() => expect(controller.getSnapshot()).toEqual({ preference: 'de', locale: 'de' }))
+    expect(drawn).toHaveBeenCalledOnce()
+    expect(root.lang).toBe('de')
+    expect(translate('de', 'Settings')).toBe('Einstellungen')
+    expect(translate('de', 'Remove {item}', { item: 'A' })).toBe('A entfernen')
+    expect(translate('de', 'Save')).toBe('Save')
+
+    controller.setPreference('ko'); controller.setPreference('de')
+    expect(controller.getSnapshot().locale).toBe('de')
+    expect(load).toHaveBeenCalledOnce()
+    controller.dispose()
+  })
+  it('does not come back over a choice that was made in the meantime', async () => {
+    let arrive!: (catalog: Partial<Record<MessageKey, string>>) => void
+    LOCALES.de = { name: 'Deutsch', intl: 'de-DE', load: () => new Promise(resolve => { arrive = resolve }) }
+    const controller = createI18nController({ root: document.createElement('html'), storage: plain, languages: () => ['de-DE'] })
+    controller.setPreference('ko')
+    arrive({ Settings: 'Einstellungen' })
+    await vi.waitFor(() => expect(LOCALES.de.messages).toBeDefined())
+    expect(controller.getSnapshot().locale).toBe('ko')
+    controller.dispose()
+  })
+  it('stays in English when its texts cannot be loaded', async () => {
+    const load = vi.fn(() => Promise.reject(Error('gone')))
+    LOCALES.de = { name: 'Deutsch', intl: 'de-DE', load }
+    const controller = createI18nController({ root: document.createElement('html'), storage: plain, languages: () => ['de-DE'] })
+    await Promise.allSettled(load.mock.results.map(result => result.value))
+    expect(controller.getSnapshot()).toEqual({ preference: 'system', locale: 'en' })
+    controller.dispose()
+  })
+  it.each(loaded)('brings the file of %s', async locale => {
+    const root = document.createElement('html')
+    const controller = createI18nController({ root, storage: plain, languages: () => [] })
+    controller.setPreference(locale)
+    await vi.waitFor(() => expect(root.lang).toBe(locale))
+    controller.dispose()
+  })
 })

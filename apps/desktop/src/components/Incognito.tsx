@@ -3,6 +3,7 @@ import { VenetianMask } from 'lucide-react'
 import type { Discarded, IncognitoState } from '../api'
 import { formatNumber, useI18n, type SupportedLocale } from '../i18n'
 import { useApi } from '../workspace'
+import { useComputer } from '../computer'
 import { errorMessage, stamp } from './ui'
 
 /** What is in there, in numbers. Nobody can tell from them what it was. */
@@ -68,7 +69,7 @@ export function IncognitoBar({ state, asking, ask, note, seen, left }: {
 
 /** In Settings. What it says has to be what solumd does: docs/incognito.md has the same list with its reasons. */
 export function IncognitoSettings({ state, enter, leave }: { state: IncognitoState | undefined; enter: (reads: boolean) => Promise<unknown>; leave: () => void }) {
-  const { t } = useI18n(), session = state?.session
+  const { t } = useI18n(), { capture } = useComputer(), session = state?.session
   const [reads, setReads] = useState(true), [busy, setBusy] = useState(false), [error, setError] = useState('')
   const reading = session ? session.reads : reads
   const change = async (work: () => Promise<unknown>) => {
@@ -87,7 +88,9 @@ export function IncognitoSettings({ state, enter, leave }: { state: IncognitoSta
   </div>
     {error && <p role="alert">{error}</p>}
     <p className="settings-hint">{t('Not kept: chats, their files, searches, and what models are asked. They are only in the memory of solumd until you leave.')}</p>
-    <p className="settings-hint">{t('Waiting until you leave: capture and OCR, the recording of meetings and their completion, scheduled jobs, messengers, the inbox for agents, changes by agents, Task proposals, imports, and tools of MCP servers.')}</p>
+    <p className="settings-hint">{t(capture ? 'Waiting until you leave: capture and OCR, the recording of meetings and their completion, scheduled jobs, messengers, the inbox for agents, changes by agents, Task proposals, imports, and tools of MCP servers.'
+      : 'Waiting until you leave: the recording of meetings and their completion, scheduled jobs, messengers, the inbox for agents, changes by agents, Task proposals, imports, and tools of MCP servers.')}</p>
+    <p className="settings-hint">{t('Calendars wait too, unless you read one by hand. Plugins run, but they save nothing until you leave.')}</p>
     <p className="settings-hint">{t('Kept: what you save yourself, such as records, notes, memory pages, settings and backups. And for each request to a model the time, how long it took, the model, where that runs, the tokens, the cost and how it ended, because the budget and the list of what left your computer need that.')}</p>
     <p className="settings-hint">{t('When an agent reads something, the log of permissions still has the time and the name of its tool, never what it asked.')}</p>
     <p className="settings-hint">{t('Grok, Gemini and OpenCode get nothing in incognito, because their programs can keep a history of their own that Solum cannot switch off.')}</p>

@@ -149,17 +149,18 @@ describe("what somebody has decided about", () => {
     db.setSetting("database.recovery", { at: "2030-01-01T00:00:00.000Z", outcome: "empty" });
     db.setSetting("incognito.session", { id: "s", since: "2030-01-01T00:00:00.000Z", reads: true });
     db.setSetting("auto.listCleared", true); db.setSetting("models.learnsCleared", true);
-    db.setSetting("ollama.downloads", []);
+    db.setSetting("ollama.downloads", []); db.setSetting("models.programs", {});
     db.setSetting("appleNotes.choice", { state: "allowed", at: "2030-01-01T00:00:00.000Z", chosen: [] });
     db.setSetting("appleContacts.connection", { on: true, state: "allowed", at: "2030-01-01T00:00:00.000Z" });
     db.setSetting("appleMail.connection", { on: true, state: "allowed", at: "2030-01-01T00:00:00.000Z", chosen: [] });
+    db.setSetting("appleLocation.connection", { on: true, exact: true });
     updateSettings(db, { appearance: { theme: "dark" } });
     const rows = db.sqlite.prepare("SELECT key FROM settings").all().map(({ key }) => key as string).filter((key) => key !== "appearance.theme");
     expect(rows.sort()).toEqual([...OTHER_SETTINGS, ...LEFT_SETTINGS].sort());
     // Whoever adds another one, in any file, comes by here and decides about it in transfer/exportTables.ts.
     const src = join(import.meta.dirname, "../.."), roots = [join(src, "src"), join(src, "../daemon/src")];
     const stored = roots.flatMap((root) => files(root).filter((path) => path.endsWith(".ts") && !path.endsWith(".test.ts")).flatMap((path) => [...readFileSync(join(root, path), "utf8").matchAll(/\.setSetting\(([^,]+),/g)].map(([, key]) => key!)));
-    expect([...new Set(stored)].sort()).toEqual(['"advanced.backupDir"', '"database.recovery"', '"models.defaultProvider"', '"models.learnsConsent"', '"models.providerPriority"', '"models.roles"', '"models.taskOverrides"', '"models.tierModels"', '"privacy.meetingAutoSummary"', '"workspace.id"', "APPLE_CONTACTS_KEY", "APPLE_MAIL_KEY", "APPLE_NOTES_KEY", "CHOICES_KEY", "DOOR_KEY", "ENCRYPTION_KEY", "FOREST_AGENT_KEY", "INCOGNITO_KEY", "KEPT_KEY", "LEARNS_CLEARED", "LIST_CLEARED", "MEMORY_DIRS_KEY", "MEMORY_PLUGINS_KEY", "MODEL_DOWNLOADS_KEY", "SECURE_SKIPS_KEY", "SEEN_KEY", "SYNC_KEY", "path"]);
+    expect([...new Set(stored)].sort()).toEqual(['"advanced.backupDir"', '"database.recovery"', '"models.defaultProvider"', '"models.learnsConsent"', '"models.providerPriority"', '"models.roles"', '"models.taskOverrides"', '"models.tierModels"', '"privacy.meetingAutoSummary"', '"workspace.id"', "APPLE_CONTACTS_KEY", "APPLE_LOCATION_KEY", "APPLE_MAIL_KEY", "APPLE_NOTES_KEY", "CHOICES_KEY", "DOOR_KEY", "ENCRYPTION_KEY", "FOREST_AGENT_KEY", "INCOGNITO_KEY", "KEPT_KEY", "LEARNS_CLEARED", "LIST_CLEARED", "MEMORY_DIRS_KEY", "MEMORY_PLUGINS_KEY", "MODEL_DOWNLOADS_KEY", "PROGRAMS_KEY", "SECURE_SKIPS_KEY", "SEEN_KEY", "SYNC_KEY", "path"]);
   }, 30_000);
 
   // A passphrase takes about a second, as in encryption.test.ts, and more when the computer is busy.
@@ -306,7 +307,7 @@ describe("an export of everything", () => {
       db.recordAudit({ allowed: true, reason: "", provenance: "user_direct", action: "settings_change", target, checkedAt: "" });
     }
     db.sqlite.exec("INSERT INTO model_usage (id, at, model, task, reason, status, error, input_tokens, cached_input_tokens, output_tokens, usage_source, duration_ms) VALUES ('u', '', 'claude', 'chat', '', 'error', 'Authorization: Bearer SECRET-bearer-123', 0, 0, 0, 'unknown', 1)");
-    db.sqlite.exec("INSERT INTO scheduler_runs VALUES ('r', 'backup', 'Backup', 'backup', 'solum_daemon', '', '', 'error', 'failed with password=SECRET-in-a-run-1', '{}')");
+    db.sqlite.exec("INSERT INTO scheduler_runs VALUES ('r', 'backup', 'Backup', 'backup', 'solum_daemon', '', '', 'error', 'failed with password=SECRET-in-a-run-1', '{}', NULL)");
     db.sqlite.prepare("INSERT INTO sent_requests (id, at, used_for, name, place, parts, characters, web, status, text) VALUES ('s', '2999-01-01', 'chat', 'claude', '{\"at\":\"unknown\"}', '[]', 1, 0, 'ok', ?)").run(JSON.stringify({ prompt: "SECRET-not-wanted-any-more" }));
     db.setSetting("workspace.generation", "SECRET-generation"); db.setSetting("a.later.version", "SECRET-setting"); db.setSetting("privacy.laterField", "SECRET-field");
     db.setSetting("memory.forestAgent", { dir: "/forest", real: "/forest", record: "SECRET-record", key: "SECRET-key", id: "solum", name: "Solum", main: true, conversations: "all", keeper: "other", began: 0, after: 0 });

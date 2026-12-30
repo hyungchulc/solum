@@ -2,6 +2,7 @@ import { CONNECTED_DIRS_KEY, PLUGIN_DIRS_KEY } from "../backup/backup.js";
 import { ENCRYPTION_KEY } from "../backup/encryption.js";
 import { SECURE_SKIPS_KEY } from "../reprise/nativeCaptureWriter.js";
 import { GENERATION_KEY } from "../db/workspaceKey.js";
+import { PROGRAMS_KEY } from "../models/programChoice.js";
 import { INCOGNITO_KEY } from "../incognito/session.js";
 import { FOREST_AGENT_KEY } from "../memory/forestAgent.js";
 import { MODEL_DOWNLOADS_KEY } from "../models/modelName.js";
@@ -73,7 +74,8 @@ export const EXPORTED: Record<string, Kept> = {
     file: "attachments", plain: "id record_id name mime_type size_bytes kind uploaded_at",
     as: { relative_path: ["file", (path, file) => file(String(path)) ?? null] },
   },
-  record_changes: { file: "record-history", plain: "id record_id at actor action", as: { before: ["before", (value, file) => exported("records", parsed(value) as Row, file)] } },
+  // The receipt is what Undo goes by, and that counts only in this workspace.
+  record_changes: { file: "record-history", plain: "id record_id at actor action", as: { before: ["before", (value, file) => exported("records", parsed(value) as Row, file)] }, not: "receipt" },
   trash: {
     file: "trash", plain: "id bookmarked_at deleted_at deleted_by",
     as: {
@@ -103,7 +105,7 @@ export const EXPORTED: Record<string, Kept> = {
   project_profiles: { file: "project-profiles", plain: "id name extends_id created_at updated_at", json: "overrides" },
   project_profile_folders: { file: "project-profile-folders", plain: "folder profile_id created_at" },
   scheduler_jobs: { file: "jobs", plain: "id name type schedule time_zone owner description last_run_at last_status", flags: "enabled", scrubbed: "last_summary" },
-  scheduler_runs: { file: "job-runs", plain: "id job_id job_name job_type owner started_at finished_at status", json: "metrics", scrubbed: "summary" },
+  scheduler_runs: { file: "job-runs", plain: "id job_id job_name job_type owner started_at finished_at status", json: "metrics late", scrubbed: "summary" },
   // The jobs that the user made: what they ask, of whom, what they read and where the answer goes. Which proposal of a chat one came from means nothing elsewhere.
   scheduler_own_jobs: { file: "own-jobs", plain: "job_id version prompt model_id", flags: "on_device reads_records reads_memory to_note to_notice", not: "proposal_id" },
   // The steps that the user put in order for a job, with a prompt of their own when they added one.
@@ -197,6 +199,8 @@ export const LEFT_SETTINGS: ReadonlySet<string> = new Set([
   "appleContacts.connection",
   // Which mailboxes of Apple Mail Solum may look in on this Mac: the same.
   "appleMail.connection",
+  // That a model may ask where the user is: the same.
+  "appleLocation.connection",
   // Models that Ollama is getting for Solum right now, or was when it was stopped.
   MODEL_DOWNLOADS_KEY,
   // Where the sync folder is, and how far this device is with it.
@@ -211,6 +215,8 @@ export const LEFT_SETTINGS: ReadonlySet<string> = new Set([
   "memory.forestPassSeen",
   // That the one-time cleanup of models whose terms say they may learn has been done: a note of Solum about its own work.
   "models.learnsCleared",
+  // Which file on this computer is used for each AI program. It says nothing on another one.
+  PROGRAMS_KEY,
 ]);
 
 /**
@@ -273,7 +279,7 @@ export const LEFT_TABLES: ReadonlySet<string> = new Set([
   "workspace_layouts",
   // The first-run agent-history bootstrap: a preview frozen in staging and the ledger of what was handed to a Memory Forest of
   // this computer. Raw records of another program's files and a local import in progress; never carried in an export (#622).
-  "agent_history_imports", "agent_history_records", "agent_history_imported",
+  "agent_history_imports", "agent_history_records", "agent_history_imported", "agent_history_runs",
 ]);
 
 /** FTS5 and AUTOINCREMENT have tables of their own. */

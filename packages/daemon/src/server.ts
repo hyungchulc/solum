@@ -2,10 +2,11 @@
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
-import { startCalendars, startChannels, startChatQueue, startScheduler } from "@solum/core";
+import { isIncognito, noteQuit, startCalendars, startChannels, startChatQueue, startScheduler } from "@solum/core";
 import { createSolumContext, createSolumServer, isTrustedLocalHttpRequest, type SolumContext } from "./app.js";
 import { afterManagedSetup,managedSetupReady } from "./managedSetup.js";
 import { acquireDaemonWorkspace } from "./daemonOwnership.js";
+import { keepErrors } from "./errorLog.js";
 import { allowManagedHttp, announceManagedReady, readManagedLaunch, type ManagedLaunch } from "./managedLaunch.js";
 import { startModelLooks } from "./modelUpdateRoutes.js";
 import { DaemonSpeechOwner,installedSpeechHelper,NativeSpeechService } from "./nativeSpeechOwner.js";
@@ -14,6 +15,7 @@ import { withProgramFolders } from "./programFolders.js";
 import { bindAiInstallerShutdown } from "./aiInstallerShutdown.js";
 
 const port = Number(process.env.SOLUM_PORT) || 47821;
+const workspace = path.resolve(process.env.SOLUM_WORKSPACE_DIR || path.join(os.homedir(), ".solum"));
 // Own the port before constructing a database, applying a restore, loading
 // plugins, creating directories or otherwise touching a workspace.
 let managed: ManagedLaunch | undefined;
@@ -30,6 +32,7 @@ const starting: http.RequestListener = (req, res) => {
 const server = http.createServer(starting);
 let ctx: SolumContext | undefined;
 let release: (() => void) | undefined;
+let errors: ReturnType<typeof keepErrors> | undefined;
 let stopScheduler = async () => {};
 let stopChannels = async () => {};
 let stopChatQueue = async () => {};
@@ -52,6 +55,8 @@ function exitDaemon(code: number): never {
 
 function shutdown() {
   stopping = true;
+  // Only for the owner of the workspace. If this end takes too long, the next start does not take it for a crash.
+  if (release) try { noteQuit(workspace); } catch { /* The end goes on. */ }
   if (!ready) {
     // If a plugin or restore hangs during startup, the launcher must not be
     // left with an indefinitely unresponsive child. The restore journal and
@@ -70,7 +75,7 @@ function shutdown() {
   ctx?.appPlugins.close();
   // Stop accepting/writing new work. Keep the lease until existing work is
   // drained and the database is closed; a crash releases it automatically.
-  const stopped = Promise.all([stopSetupWatch(), stopScheduler(), stopChannels(), stopChatQueue(), stopSync(), stopCalendars(), stopModelLooks(), ctx?.repriseImport.close(), ctx?.dataExport.close(), ctx?.notionImport.close(), ctx?.mcpServers.close(), ctx?.modelDownloads.close(), ctx?.inboxServer.close(), ctx?.mcpListeners.close(), ctx?.deviceServer.close(), ctx?.nativeCaptureRuntime?.close(), ctx?.nativeSpeech?.close(), ctx?.taskLifecycle?.close(), ctx?.funnel.stop()]);
+  const stopped = Promise.all([stopSetupWatch(), stopScheduler(), stopChannels(), stopChatQueue(), stopSync(), stopCalendars(), stopModelLooks(), ctx?.repriseImport.close(), ctx?.dataExport.close(), ctx?.notionImport.close(), ctx?.mcpServers.close(), ctx?.modelDownloads.close(), ctx?.historyWork.close(), ctx?.inboxServer.close(), ctx?.mcpListeners.close(), ctx?.deviceServer.close(), ctx?.nativeCaptureRuntime?.close(), ctx?.nativeSpeech?.close(), ctx?.taskLifecycle?.close(), ctx?.funnel.stop()]);
   // Only the port of a public address makes it wait for longer: the next program there would get what agents send.
   const late = () => { if (!ctx?.inboxServer.mustStay) exitDaemon(1); clearTimeout(deadline); deadline = setTimeout(late, 200); };
   let deadline = setTimeout(late, 3000);
@@ -109,8 +114,8 @@ try {
       resolve();
     });
   });
-  const workspace = path.resolve(process.env.SOLUM_WORKSPACE_DIR || path.join(os.homedir(), ".solum"));
   if (!stopping) release = await acquireDaemonWorkspace(workspace);
+  if (release) errors = keepErrors(workspace, () => !ctx || ctx.recoveryOnly || !isIncognito(ctx.db));
   if (!stopping) ctx = await createSolumContext({ port, finishRestore: true, deferUntilOnboarding: !!managed });
   if (ctx) stopAiInstaller = bindAiInstallerShutdown(ctx);
   if (!stopping && ctx) {
@@ -145,6 +150,7 @@ try {
           await live.followSettings();
           return live.memoryHub.unavailableDir()?null:live.memoryHub;
         });
+        void live.followSettings().then(()=>live.historyWork.recall()).catch((error:Error)=>console.error(error.message));
         stopChannels=startChannels(live.channels,{mayRun:()=>!managed||managedSetupReady(live.db)});
         stopCalendars=startCalendars(live.calendars);
         stopModelLooks=startModelLooks(live);
@@ -173,6 +179,7 @@ try {
 } catch (error) {
   clearTimeout(startupDeadline);
   managed?.captureWriter?.close();
+  errors?.fatal(error);
   console.error(`Solum daemon could not start: ${(error as Error).message}`);
   ctx?.closing?.abort();
   let installerDeadline: ReturnType<typeof setTimeout> | undefined;

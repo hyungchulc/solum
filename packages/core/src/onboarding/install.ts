@@ -3,11 +3,19 @@ import { createHash, randomUUID } from "node:crypto";
 import { constants, createReadStream } from "node:fs";
 import { access, chmod, copyFile, link, lstat, mkdir, mkdtemp, open, realpath, rm } from "node:fs/promises";
 import { homedir, release, tmpdir } from "node:os";
-import { delimiter, dirname, join } from "node:path";
+import { delimiter, dirname, join, posix, win32 } from "node:path";
 import { pipeline } from "node:stream/promises";
 import { createGunzip } from "node:zlib";
+import { isWindowsScript } from "../models/commandFiles.js";
 import { checkSignIn, findExecutable } from "../models/providers.js";
-import { textOf, told, type SolumText } from "../texts.js";
+import { chosenProgram } from "../models/programChoice.js";
+import { programProblem } from "../models/programs.js";
+import { accountIn } from "../models/accountIds.js";
+import { ACCOUNT_KINDS } from "../models/accountPrograms.js";
+import { accountIsThere, accountRun, useAccount } from "../models/aiAccounts.js";
+import { accountStatus, forgetAccountCheck } from "../models/accountStatus.js";
+import { endTree, inGroup } from "../processTree.js";
+import { inEnglish, textOf, told, withText, type SolumText } from "../texts.js";
 
 /** An AI program that Solum can sign in to, and fetch where its maker lets anybody check what was fetched. */
 export interface Installer {
@@ -75,6 +83,7 @@ export const isInstallable = (id: string): id is InstallableId => Object.hasOwn(
 
 /** Such a program goes there, which needs no password of an administrator. */
 export const programFolder = (home = homedir()) => join(home, ".local", "bin");
+const programFile = (home: string, id: string, platform: NodeJS.Platform) => join(programFolder(home), platform === "win32" ? `${id}.exe` : id);
 
 /** `installed` is the end of an installation. The sign-in opens a browser, so it begins only when the window asks for it. */
 export type AiInstallStep = "download" | "check" | "install" | "installed" | "sign_in" | "done" | "failed" | "stopped";
@@ -90,34 +99,40 @@ export interface AiInstallState {
   run: string;
   /** The program came from elsewhere, so nobody has checked who signed it. */
   unchecked?: boolean;
+  /** The sign-in is for this account, which was added beside the login of this computer. */
+  account?: string;
 }
 
 const LIST_BYTES = 4 * 1024 * 1024, PROGRAM_BYTES = 600 * 1024 * 1024, DOWNLOAD_MS = 15 * 60_000, INSTALL_MS = 15 * 60_000, SIGN_IN_MS = 10 * 60_000, CHECK_MS = 60_000;
 /** What these programs need to know of this computer. No key, no token and nothing of Solum goes along. */
 const PASSED = ["HOME", "USER", "LOGNAME", "SHELL", "LANG", "LC_ALL", "LC_CTYPE", "TMPDIR", "HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY", "NO_PROXY", "https_proxy", "http_proxy", "all_proxy", "no_proxy", "SSL_CERT_FILE", "DISPLAY", "WAYLAND_DISPLAY", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS", "CLAUDE_CONFIG_DIR", "CODEX_HOME"];
+/** Without these a program on Windows finds neither the system nor the folder where it keeps its sign-in. */
+const PASSED_WINDOWS = ["SystemRoot", "SystemDrive", "windir", "ComSpec", "PATHEXT", "TEMP", "TMP", "USERNAME", "USERDOMAIN", "HOMEDRIVE", "HOMEPATH", "APPDATA", "LOCALAPPDATA", "ProgramData", "ProgramFiles", "ProgramFiles(x86)", "PROCESSOR_ARCHITECTURE"];
 
-function environment(home: string): NodeJS.ProcessEnv {
-  const folder = programFolder(home), path = (process.env.PATH ?? "").split(delimiter).filter(Boolean);
+export function programEnvironment(home: string, platform: NodeJS.Platform = process.platform, from: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  const windows = platform === "win32", { delimiter, join } = windows ? win32 : posix, path = (from.PATH ?? "").split(delimiter).filter(Boolean);
+  const system = windows ? from.SystemRoot ? [join(from.SystemRoot, "System32"), from.SystemRoot] : [] : ["/usr/bin", "/bin", "/usr/sbin", "/sbin"];
   return {
-    ...Object.fromEntries(PASSED.flatMap((name) => process.env[name] === undefined ? [] : [[name, process.env[name]]])),
-    HOME: home,
+    ...Object.fromEntries([...PASSED, ...(windows ? PASSED_WINDOWS : [])].flatMap((name) => from[name] === undefined ? [] : [[name, from[name]]])),
+    // On Windows the user's folder has another name. A HOME that is not there in the chat could lead a program to another folder for the sign-in.
+    ...(windows ? { USERPROFILE: home } : { HOME: home }),
     // With its folder there already, an installer has no reason to change the settings of the user's terminal.
-    PATH: [...new Set([...path, folder, "/usr/bin", "/bin", "/usr/sbin", "/sbin"])].join(delimiter),
+    PATH: [...new Set([...path, join(home, ".local", "bin"), ...system])].join(delimiter),
   };
 }
 
 interface Ended { code: number | null; output: string }
 /** Ends with everything that it has started. What it says is kept only for the reason of a failure. */
-function run(command: string, args: readonly string[], { env, cwd, signal, keep = true, holdInput = false }: { env: NodeJS.ProcessEnv; cwd: string; signal: AbortSignal; keep?: boolean; holdInput?: boolean }): Promise<Ended> {
+function run(command: string, args: readonly string[], { env, cwd, signal, keep = true, holdInput = false, on = {} }: { env: NodeJS.ProcessEnv; cwd: string; signal: AbortSignal; keep?: boolean; holdInput?: boolean; on?: Partial<Pick<InstallTools, "platform" | "taskkill">> }): Promise<Ended> {
   return new Promise((resolve, reject) => {
     signal.throwIfAborted();
     // Some sign-ins end when nobody can type any more, so theirs stays open, although nothing is ever written there.
-    const child = spawn(command, args, { cwd, env, detached: true, stdio: [holdInput ? "pipe" : "ignore", keep ? "pipe" : "ignore", keep ? "pipe" : "ignore"] });
+    const child = spawn(command, args, { cwd, env, detached: inGroup(on.platform), windowsHide: true, stdio: [holdInput ? "pipe" : "ignore", keep ? "pipe" : "ignore", keep ? "pipe" : "ignore"] });
     let output = "";
-    const end = () => { if (child.pid) try { process.kill(-child.pid, "SIGKILL"); } catch { /* It has ended by itself. */ } };
+    const end = () => endTree(child, on), last = () => endTree(child, { ...on, atExit: true });
     signal.addEventListener("abort", end, { once: true });
-    process.once("exit", end);
-    const done = () => { signal.removeEventListener("abort", end); process.removeListener("exit", end); };
+    process.once("exit", last);
+    const done = () => { signal.removeEventListener("abort", end); process.removeListener("exit", last); };
     for (const stream of [child.stdout, child.stderr]) stream?.setEncoding("utf8").on("data", (chunk: string) => { output = (output + chunk).slice(-4000); });
     child.stdin?.on("error", () => undefined);
     child.on("error", (error) => { done(); reject(error); });
@@ -206,6 +221,8 @@ export interface InstallTools {
   arch: string;
   /** For tests, that cannot run a Mac's own tool. */
   codesign: string;
+  /** For tests, that have no Windows. */
+  taskkill?: string;
 }
 
 /** Whether Solum can fetch it here: only on a Mac, because only there the system itself can tell whose program it is. */
@@ -247,8 +264,8 @@ export class AiInstaller {
   state(scope?: string): AiInstallState | null {
     this.claim(scope);
     if (!this.now) return null;
-    const { id, step, problem, installed, run, unchecked } = this.now;
-    return { id, step, run, ...(unchecked && { unchecked }), ...(problem && { problem }), ...(installed && { installed }) };
+    const { id, step, problem, installed, run, unchecked, account } = this.now;
+    return { id, step, run, ...(account && { account }), ...(unchecked && { unchecked }), ...(problem && { problem }), ...(installed && { installed }) };
   }
 
   start(id: InstallableId, scope?: string): AiInstallState {
@@ -260,18 +277,19 @@ export class AiInstaller {
    * With `after`, it goes on from exactly that installation, and only with the program that this has put there and macOS has checked.
    * Without, somebody has pressed the button of a program that is here, which can be one from elsewhere.
    */
-  signIn(id: InstallableId, after?: string, scope?: string): AiInstallState {
+  signIn(id: InstallableId, after?: string, scope?: string, account?: string): AiInstallState {
     if (after !== undefined && !this.awaits(id, after, scope)) throw told(Error, "This installation is over. Press the button to sign in.");
-    const { signIn }: Installer = INSTALLERS[id];
+    // A program that Solum asks nothing yet has no sign-in in Setup. One for an account is asked for by its own button.
+    const program = account === undefined ? undefined : accountIn(account)?.program, signIn = program ? ACCOUNT_KINDS[program].signIn : (INSTALLERS[id] as Installer).signIn;
     if (!signIn) throw told(Error, "Solum starts no sign-in for this.");
-    return this.begin(id, "check", (now) => this.login(now, signIn, after !== undefined), scope);
+    return this.begin(id, "check", (now) => this.login(now, signIn, after !== undefined), scope, account);
   }
 
-  private begin(id: InstallableId, step: AiInstallStep, work: (now: NonNullable<AiInstaller["now"]>) => Promise<AiInstallStep>, scope?: string): AiInstallState {
+  private begin(id: InstallableId, step: AiInstallStep, work: (now: NonNullable<AiInstaller["now"]>) => Promise<AiInstallStep>, scope?: string, account?: string): AiInstallState {
     if (this.closed) throw told(Error, "Job is not started any more, because Solum is closing.");
     this.claim(scope);
     if (this.busy) throw told(Error, "Another AI is being installed. Wait until that is done, or stop it.");
-    const now = this.now = { id, step, run: randomUUID(), stop: new AbortController(), scope: scope ?? "" };
+    const now = this.now = { id, step, run: randomUUID(), stop: new AbortController(), scope: scope ?? "", ...(account && { account }) };
     const running = work(now).then((end) => this.end(now, end), (error: unknown) => {
       if (now.stop.signal.aborted) this.end(now, "stopped");
       else this.end(now, "failed", textOf(error) ?? { key: "The installation stopped: {reason}", params: { reason: failureCode(error) } });
@@ -328,15 +346,18 @@ export class AiInstaller {
     const file = join(cwd, id);
     try {
       await this.download(installer, installer.release!, file, signal);
-      await this.verified(installer, file, environment(this.tools.home), cwd, signal);
+      await this.verified(installer, file, programEnvironment(this.tools.home, this.tools.platform), cwd, signal);
     } finally { await rm(cwd, { recursive: true, force: true }); }
   }
 
   private async install(now: NonNullable<AiInstaller["now"]>): Promise<AiInstallStep> {
-    const installer: Installer = INSTALLERS[now.id], { product } = installer, env = environment(this.tools.home), { within, late } = this.limits(now, product);
-    const own = join(programFolder(this.tools.home), now.id), cwd = await mkdtemp(join(tmpdir(), "solum-install-"));
+    const installer: Installer = INSTALLERS[now.id], { product } = installer, env = programEnvironment(this.tools.home, this.tools.platform), { within, late } = this.limits(now, product);
+    const own = programFile(this.tools.home, now.id, this.tools.platform), cwd = await mkdtemp(join(tmpdir(), "solum-install-"));
     try {
       if (!(await runs(own))) {
+        // With a chosen one that is gone, the user decides first which one it is to be. One that is put back where it was needs no choice.
+        const problem = chosenProgram(now.id) === own ? undefined : await programProblem(now.id);
+        if (problem) throw withText(new Error(inEnglish(problem)), problem);
         // One from elsewhere is there to be signed in to. It is not what this would have installed, so it is not called that.
         if (await findExecutable(now.id)) throw told(Error, "{product} is on this computer already. Sign in to it.", { product });
         now.step = "download";
@@ -368,13 +389,18 @@ export class AiInstaller {
   }
 
   private async login(now: NonNullable<AiInstaller["now"]>, signIn: readonly string[], onlyOwn: boolean): Promise<AiInstallStep> {
-    const installer: Installer = INSTALLERS[now.id], { product } = installer, env = environment(this.tools.home), { within, late } = this.limits(now, product);
-    const own = join(programFolder(this.tools.home), now.id), cwd = await mkdtemp(join(tmpdir(), "solum-install-"));
+    const account = now.account ? accountRun(now.account, programEnvironment(this.tools.home, this.tools.platform)) : undefined, over = account && useAccount(account.id);
+    const installer: Installer = INSTALLERS[now.id], { product } = installer, env = account?.env ?? programEnvironment(this.tools.home, this.tools.platform), { within, late } = this.limits(now, product);
+    const own = programFile(this.tools.home, now.id, this.tools.platform), cwd = await mkdtemp(join(tmpdir(), "solum-install-"));
     try {
+      if (now.account && !(account && accountIsThere(account))) throw told(Error, "This account is not here any more.");
       let program: Program;
       // The one that Solum asks in the chat as well.
+      const problem = onlyOwn ? undefined : await programProblem(now.id);
+      if (problem) throw withText(new Error(inEnglish(problem)), problem);
       const there = await runs(own), found = onlyOwn ? undefined : await findExecutable(now.id);
       if (!there && !found) throw told(Error, "{product} is not on this computer any more.", { product });
+      if (found && isWindowsScript(found, this.tools.platform)) throw told(Error, "{product} is here only as a script, such as from npm, and on Windows Solum cannot start that yet. {maker} shows how to get the program itself.", { product, maker: installer.maker });
       if (!found || there && await realpath(found) === await realpath(own)) program = await this.verified(installer, await realpath(own), env, cwd, within(CHECK_MS)).catch(late);
       else {
         // The user has it from elsewhere, such as from Homebrew or npm, where not every one is signed. The window says so.
@@ -384,6 +410,13 @@ export class AiInstaller {
       now.installed = true;
       const signedIn = async () => {
         await this.same(installer, program);
+        if (account) {
+          forgetAccountCheck(account.id);
+          const { signedIn, problem } = await accountStatus(account.id, { signal: now.stop.signal, program: program.path, env });
+          // Somebody is signed in, and not in a way that is certain to stay apart. Another try would change nothing about that.
+          if (problem) throw withText(new Error(inEnglish(problem)), problem);
+          return signedIn === true;
+        }
         return (await checkSignIn(now.id, { signal: now.stop.signal, exactly: { program: program.path, env } }))?.signedIn === true;
       };
       const before = await signedIn();
@@ -391,13 +424,14 @@ export class AiInstaller {
       if (before) return "done";
       now.step = "sign_in";
       // What it says is not kept, because it can hold the address of the sign-in.
-      await this.launch(installer, program, signIn, { env, cwd, signal: within(SIGN_IN_MS), keep: false, holdInput: true }).catch(late);
+      await this.launch(installer, program, [...account?.args ?? [], ...signIn], { env, cwd, signal: within(SIGN_IN_MS), keep: false, holdInput: true, on: this.tools }).catch(late);
       const done = await signedIn();
       now.stop.signal.throwIfAborted();
       // Only its own yes counts, not that it ended without an error.
       if (!done) throw told(Error, "{product} is installed, but nobody is signed in yet. Try again, and finish it in the browser.", { product });
       return "done";
     } finally {
+      over?.();
       await rm(cwd, { recursive: true, force: true }).catch(() => undefined);
     }
   }
