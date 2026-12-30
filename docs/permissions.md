@@ -319,13 +319,14 @@ and the wiring into `providers.ts` / `askModel` come in following slices.
   and lowers the preset to Manual in one transaction; choosing Manual or Auto also revokes the Bypass consent.
 - **Stays on this device.** `cli_permission_presets`, `cli_bypass_consents`, `cli_bypass_audit` and
   `cli_permission_probes` are in neither the export nor sync (`LEFT_TABLES`, `NOT_SYNCED`). A restore deletes every
-  consent and probe snapshot and puts every CLI back to Manual (`clearRestoredCliPermissions`); the audit log is kept
-  as the record of what ran.
+  consent and the probe history and puts every CLI back to Manual (`clearRestoredCliPermissions`); the audit log is
+  kept as the record of what ran.
 - **Re-probing the installed CLI (Slice 5).** `POST /api/cli-permissions/probe` (header `X-Solum-Request: 1`, as for
   every route that starts programs) measures the installed CLI's `--version` and `--help` again — every CLI in
   `CLI_PERMISSION_CLIS` or only the `{ agentId }` given (an unknown or malformed `agentId` is `400`) — and answers
   `{ results: [{ agentId, status, version, capabilities, invalidated, previousMode, currentMode, reason? }] }`.
-  `cli_permission_probes` stores the last readable version and capability fingerprint of each CLI. A changed CLI
+  `cli_permission_probes` keeps an append-only history of readable probes (CLI, version, capability fingerprint and
+  time, never raw output); the newest row of each CLI is the snapshot the next re-probe compares against. A changed CLI
   version or capability set invalidates a stored Auto preset or Bypass consent (the consent is marked
   `version_changed` / `capability_changed` and never counts again) and lowers that CLI to Manual; so does a probe that
   no longer verifies the chosen preset. A missing CLI, a timeout, a non-zero exit or unreadable output answers `200`
@@ -350,6 +351,31 @@ and the wiring into `providers.ts` / `askModel` come in following slices.
   `delete_record` gate as the user's own (`user_direct`, actor `desktop_ui`), is audited with the bounds only (never
   a row, a path or an argument), refuses a negative or non-integer bound with `400` and returns only `{ deleted }`.
   `CliPermissionStore.pruneAudit` holds the same bounds and clamps them again.
+- **Probe history (Slice 7).** Every readable probe appends one row to `cli_permission_probes` — CLI, CLI version,
+  capability fingerprint and time only (plus its row id); raw stdout/stderr, the child environment and any token are
+  never stored. `GET /api/cli-permissions/probes` lists the history newest first, read-only and not audited: it
+  starts no CLI, writes nothing and changes no preset, consent or snapshot. `limit` is clamped to 1–500 (default 50),
+  optional `cli` filters to one CLI, the answer is `{ entries: [{ id, cli, cliVersion, capabilityFingerprint,
+  probedAt }], limit }`, and a malformed `limit` or unknown `cli` is `400`. The route sits behind the daemon's local
+  boundary (another origin is `403`, a stale `X-Solum-Workspace` is `409`).
+- **Probe history retention.** `POST /api/cli-permissions/probes/prune` removes old probe history rows in one
+  transaction: rows recorded more than `olderThanDays` ago (default 90, clamped 1–36,500) and any beyond the newest
+  `maxRows` rows (default 10,000, clamped 100–1,000,000), the same safe clamps as the audit log. The newest row of
+  each CLI is always kept, even when it is older than the bound or outside the row count, because it is the snapshot
+  the next re-probe compares against — pruning never breaks the version/capability recheck. Only
+  `cli_permission_probes` rows are deleted; presets, Bypass consents and the audit log are never touched. The request
+  needs the header `X-Solum-Request: 1` (403 without it), goes through the `delete_record` gate as the user's own
+  (`user_direct`, actor `desktop_ui`), is audited with the bounds only, refuses a negative or non-integer bound with
+  `400` and returns only `{ deleted }`. `CliPermissionStore.pruneProbes` holds the same bounds and clamps them
+  again. A pre-Slice-7 database (one row per CLI, `cli` as key) is migrated in place on the first store open inside a
+  `BEGIN IMMEDIATE` transaction (schema creation and migration are one atomic step) without losing that snapshot; an
+  orphan `cli_permission_probes_snapshot` left by an interrupted older migration is merged back rather than ignored
+  (orphan rows not already in the main table first, then all main rows in insertion order — orphan copies equal to a
+  main row are dropped, while a main history that repeats a tuple keeps every repeat — so the main history's insertion
+  order, not the wall clock, decides the latest snapshot), and a failure inside the migration rolls back to the legacy
+  table. `GET /api/cli-permissions/probes` reads the tables directly (`listProbeHistory`) without opening the store,
+  so the first read of a legacy workspace creates or migrates no schema; next to an orphan it shows the same merged
+  view the next store open would recover, still without writing.
 - **Daemon API** (`packages/daemon/src/cliPermissions.ts`). `GET /api/cli-permissions` lists each CLI's preset,
   whether it has a Bypass mode (and why not), the stored consent and its state (`missing`, `active`, `revoked`,
   `version_changed`, `capability_changed`, `terms_changed`), the current terms version, and the audit summary.
@@ -357,10 +383,11 @@ and the wiring into `providers.ts` / `askModel` come in following slices.
   /api/cli-permissions/:cli/accept-bypass` with `{ cliVersion, capabilityFingerprint, termsVersion, affirmative:
   true }`. `POST /api/cli-permissions/:cli/revoke-bypass` (an unknown CLI is `400`; revoking with nothing to revoke
   answers `revoked: false`). `POST /api/cli-permissions/audit/prune` with `{ olderThanDays?, maxRows? }` (see Audit
-  retention above). Every change is a `settings_change` of the user (`provenance: user_direct`, actor
+  retention above). `GET /api/cli-permissions/probes` and `POST /api/cli-permissions/probes/prune` with
+  `{ olderThanDays?, maxRows? }` (see Probe history above). Every change is a `settings_change` of the user (`provenance: user_direct`, actor
   `desktop_ui`) with fixed words naming the CLI, the preset or the CLI version — never a request body, prompt, token
-  or secret — and a refused request writes nothing. The audit read and prune routes sit behind the daemon's local
-  boundary (own origin, matching `X-Solum-Workspace`, refused while the workspace waits for a recovery choice).
+  or secret — and a refused request writes nothing. The audit and probe-history read and prune routes sit behind the
+  daemon's local boundary (own origin, matching `X-Solum-Workspace`, refused while the workspace waits for a recovery choice).
 
 ## Landing dashboard summary (#519)
 
