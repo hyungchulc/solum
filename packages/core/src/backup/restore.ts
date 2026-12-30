@@ -20,6 +20,7 @@ import {
   type BackupSummary, type OpenedBackup,
 } from "./backup.js";
 import { ENCRYPTION_KEY, isKey } from "./encryption.js";
+import { narrower } from "./restoredSettings.js";
 import { RECORDINGS_FOLDER } from "../meetings/recordings.js";
 import { GENERATION_KEY } from "../db/workspaceKey.js";
 import { exactRecoveryJournal, recoveryJournalFingerprint } from "../db/recoveryJournal.js";
@@ -55,6 +56,12 @@ interface RestoreState {
   problemText?: SolumText;
   /** Plugins that the backup knew and that were not started, because this workspace did not have them. */
   pluginsLeftOut?: string[];
+  /** Settings that allow less than in the backup, because this workspace did, such as "connections.mcpServerEnabled". */
+  settingsKept?: string[];
+  /** The names of MCP servers that are off, or allow less than in the backup. */
+  serversOff?: string[];
+  /** The ids of chats that ask another model than in the backup, or stay on this computer. */
+  chatsKept?: string[];
   /** The previous database could not establish current consent. No backed-up authorization is revived. */
   consentReset?: boolean;
   /** The same for memory folders outside the workspace. */
@@ -368,6 +375,7 @@ async function exchange(workspaceDir: string): Promise<RestoreStatus | null> {
       writeState(workspaceDir, state);
       // Whoever opened it before the line above is noticed here, and whoever comes after it is turned away.
       closeDatabase(at(workspaceDir, DATABASE));
+      requireReadable(at(ready, DATABASE), at(workspaceDir, DATABASE));
       mkdirSync(aside, { recursive: true, mode: 0o700 });
       for (const item of ITEMS) {
         if (there(at(workspaceDir, item)) && !there(at(aside, item))) renameSync(at(workspaceDir, item), at(aside, item));
@@ -397,6 +405,67 @@ async function exchange(workspaceDir: string): Promise<RestoreStatus | null> {
   return restoreStatus(workspaceDir);
 }
 
+function withDatabase<T>(path: string, look: (sqlite: DatabaseSync) => T): T {
+  const sqlite = new DatabaseSync(path, { readOnly: true });
+  try { return look(sqlite); } finally { sqlite.close(); }
+}
+
+/** As it is stored. */
+const textIn = (sqlite: DatabaseSync, key: string) => sqlite.prepare("SELECT value FROM settings WHERE key = ?").get(key)?.value as string | undefined;
+/** Nothing for one that cannot be read. */
+const setting = (sqlite: DatabaseSync, key: string): unknown => { try { return JSON.parse(textIn(sqlite, key) ?? "null"); } catch { return null; } };
+const dirs = (sqlite: DatabaseSync, key: string) => (setting(sqlite, key) ?? {}) as Record<string, string>;
+const jobsOn = (sqlite: DatabaseSync) => sqlite.prepare("SELECT id FROM scheduler_jobs WHERE enabled = 1").all().map((row) => row.id as string);
+
+/**
+ * What reaches beyond a workspace, decides about its backups, was refused in it, or lets somebody else in. A value that cannot be read
+ * counts as the one that allows least, and a table that is not there throws, so that a database that is not sound is found before
+ * anything moves.
+ */
+const reaches = (sqlite: DatabaseSync) => {
+  const { settings, unread } = settingsIn(sqlite);
+  const values = settings as unknown as Record<string, Record<string, unknown>>;
+  const off = SWITCHED_OFF.filter(([key, stopped]) => {
+    const [section, field] = key.split(".") as [string, string];
+    // A malformed current value is not proof of permission. Known defaults that are off stay off too.
+    return unread.includes(key) || values[section]?.[field] === stopped;
+  });
+  return {
+    plugins: dirs(sqlite, PLUGIN_DIRS_KEY), folders: dirs(sqlite, CONNECTED_DIRS_KEY), jobs: jobsOn(sqlite), pipelines: pipelinesIn(sqlite),
+    backups: BACKUP_KEYS.map((key) => textIn(sqlite, key)), encryption: (setting(sqlite, ENCRYPTION_KEY) ?? textIn(sqlite, ENCRYPTION_KEY)) as unknown,
+    off, names: (setting(sqlite, PRIVATE_NAMES_KEY) ?? []) as string[], refusals: refusalsIn(sqlite), rights: rightsIn(sqlite),
+  };
+};
+
+/** Reads all that `prepareDatabase` will read, while everything is as it was. There, a database that it cannot read would leave Solum without a workspace. */
+function requireReadable(ready: string, before: string): void {
+  withDatabase(ready, (sqlite) => {
+    try {
+      reaches(sqlite);
+      narrower(sqlite, "");
+    } catch {
+      throw told(BackupError, "This backup is damaged: its database is not sound.");
+    }
+    readable(sqlite, before);
+  });
+}
+
+/**
+ * The database that this one takes the place of, or "" when there is none. One that is damaged cannot say what was allowed, so it
+ * counts as none: Solum then allows what it starts with, as on a new computer. One that cannot be read for another reason throws.
+ */
+function readable(sqlite: DatabaseSync, before: string): string {
+  if (!existsSync(before)) return "";
+  try {
+    withDatabase(before, reaches);
+    narrower(sqlite, before);
+    return before;
+  } catch (error) {
+    if (isDamaged(error)) return "";
+    throw error;
+  }
+}
+
 /**
  * Makes an old state safe to go on from. A connected chat would answer everything that came in since the backup, so messengers
  * are off until the user turns them on, which starts at the newest message. The inbox for agents is closed, and no token is good.
@@ -412,40 +481,33 @@ async function exchange(workspaceDir: string): Promise<RestoreStatus | null> {
  * Of a team, nobody can read more than both the backup and the workspace of before let them.
  */
 function prepareDatabase(workspaceDir: string, before: string, state: RestoreState): void {
-  const setting = (sqlite: DatabaseSync, key: string) => {
-    const row = sqlite.prepare("SELECT value FROM settings WHERE key = ?").get(key);
-    return row ? JSON.parse(row.value as string) as unknown : undefined;
-  };
-  const dirs = (sqlite: DatabaseSync, key: string) => (setting(sqlite, key) ?? {}) as Record<string, string>;
-  const jobsOn = (sqlite: DatabaseSync) => sqlite.prepare("SELECT id FROM scheduler_jobs WHERE enabled = 1").all().map((row) => row.id as string);
-  const now = { plugins: {} as Record<string, string>, folders: {} as Record<string, string>, jobs: [] as string[], pipelines: NO_PIPELINES, backups: [] as (string | undefined)[], encryption: undefined as unknown, off: UNKNOWN_CONSENT, names: [] as string[], refusals: [] as PermissionGrant[], rights: undefined as ReturnType<typeof rightsIn> };
-  let priorKnown = false;
-  if (existsSync(before)) {
-    let old: DatabaseSync | undefined;
-    try {
-      old = new DatabaseSync(before, { readOnly: true });
-      const { settings, unread } = settingsIn(old);
-      const values = settings as unknown as Record<string, Record<string, unknown>>;
-      const off = SWITCHED_OFF.filter(([key, stopped]) => {
-        const [section, field] = key.split(".") as [string, string];
-        // A malformed current value is not proof of permission. Known defaults that are off stay off too.
-        return unread.includes(key) || values[section]?.[field] === stopped;
-      });
-      Object.assign(now, { plugins: dirs(old, PLUGIN_DIRS_KEY), folders: dirs(old, CONNECTED_DIRS_KEY), jobs: jobsOn(old), pipelines: pipelinesIn(old), backups: BACKUP_KEYS.map((key) => old!.prepare("SELECT value FROM settings WHERE key = ?").get(key)?.value), encryption: setting(old, ENCRYPTION_KEY), off, names: (setting(old, PRIVATE_NAMES_KEY) ?? []) as string[], refusals: refusalsIn(old), rights: rightsIn(old) });
-      priorKnown = true;
-    } catch (error) {
-      // A damaged workspace cannot establish consent. All outward/automatic actions remain disabled until a new choice,
-      // including settings whose ordinary first-run defaults are enabled. Other errors still fail the restore.
-      if (!isDamaged(error)) throw error;
-    } finally {
-      old?.close();
-    }
-  }
-  if (!priorKnown) state.consentReset = true;
   const sqlite = new DatabaseSync(join(workspaceDir, DATABASE));
   try {
     // What is taken out below would stay in free space of the file otherwise.
     sqlite.exec("PRAGMA secure_delete = ON");
+    // Everything that has no code of its own below, as `RESTORED` says. First and in a transaction of its own, so that everything below
+    // sees the settings as they will be, and the same again after a stop changes nothing. A database of before that is damaged or absent
+    // counts as one where nobody has chosen; what it could not say is taken out below, as `UNKNOWN_CONSENT`.
+    const old = readable(sqlite, before);
+    const now = old ? withDatabase(old, reaches) : {
+      plugins: {} as Record<string, string>, folders: {} as Record<string, string>, jobs: [] as string[], pipelines: NO_PIPELINES,
+      backups: [] as (string | undefined)[], encryption: undefined as unknown, off: UNKNOWN_CONSENT, names: [] as string[],
+      refusals: [] as PermissionGrant[], rights: undefined as ReturnType<typeof rightsIn>,
+    };
+    const keptByRestore = narrower(sqlite, old);
+    // A damaged workspace cannot establish consent. All outward/automatic actions remain disabled until a new choice,
+    // including settings whose ordinary first-run defaults are enabled.
+    if (!old) state.consentReset = true;
+    const add = (list: string[] | undefined, more: string[]) => { const both = [...new Set([...list ?? [], ...more])]; return both.length ? both : undefined; };
+    state.settingsKept = add(state.settingsKept, keptByRestore.settings);
+    state.serversOff = add(state.serversOff, keptByRestore.servers);
+    state.chatsKept = add(state.chatsKept, keptByRestore.chats);
+    // Written down first. After a stop below, neither the database nor a second pass over it tells what was kept.
+    writeState(workspaceDir, state);
+    // By itself and before the rest, so that everything below sees the settings as they will be. Doing it again after a stop changes nothing.
+    sqlite.exec("BEGIN IMMEDIATE");
+    keptByRestore.write();
+    sqlite.exec("COMMIT");
     const split = (key: string, known: Record<string, string>) => {
       const all = Object.entries(dirs(sqlite, key));
       return { kept: Object.fromEntries(all.filter(([id, dir]) => known[id] === dir)), out: all.filter(([id, dir]) => known[id] !== dir) };
@@ -453,7 +515,6 @@ function prepareDatabase(workspaceDir: string, before: string, state: RestoreSta
     const plugins = split(PLUGIN_DIRS_KEY, now.plugins), folders = split(CONNECTED_DIRS_KEY, now.folders);
     const jobs = jobsOn(sqlite).filter((id) => !now.jobs.includes(id));
     const pipelines = restoredPipelines(sqlite, now.pipelines);
-    const add = (list: string[] | undefined, more: string[]) => { const both = [...new Set([...list ?? [], ...more])]; return both.length ? both : undefined; };
     state.pluginsLeftOut = add(state.pluginsLeftOut, plugins.out.map(([id]) => id));
     state.foldersLeftOut = add(state.foldersLeftOut, folders.out.map(([, dir]) => dir));
     state.jobsOff = add(state.jobsOff, jobs);
@@ -496,6 +557,20 @@ function prepareDatabase(workspaceDir: string, before: string, state: RestoreSta
     if (sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'recordings'").get()) sqlite.prepare("UPDATE recordings SET lease = ?").run(randomUUID());
     // A restored thread keeps its source turns, never a derived summary from a previous generation.
     if (sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'home_conversation_summaries'").get()) sqlite.exec("DELETE FROM home_conversation_summaries");
+    // The Home thread comes back with what the user wrote. The turn that was running when the backup was made is over, and a draft keeps
+    // no model of the backup, so that a choice of then cannot undo the settings after the restore, and nothing goes out by itself.
+    if (sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'home_conversation'").get()) sqlite.exec(
+      "UPDATE home_conversation SET draft_model = NULL, draft_effort = NULL, active_id = NULL, active_message = NULL, active_private = NULL, active_files = NULL,"
+      + " active_model = NULL, active_effort = NULL, active_phase = NULL, active_started = NULL, active_call = NULL, active_owner = NULL, active_workspace = NULL,"
+      + " active_clear_revision = NULL, active_turn_count = NULL");
+    // What a meeting's completion has done comes back. A claim of the backup is over, and its lane counts from a new generation.
+    if (sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'meeting_completion'").get()) sqlite.exec("UPDATE meeting_completion SET claim = NULL, claim_at = NULL, claim_expires_at = NULL WHERE claim IS NOT NULL");
+    if (sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'meeting_completion_policy'").get()) sqlite.exec("UPDATE meeting_completion_policy SET generation = generation + 1 WHERE lane = 1");
+    // No start, token, reservation or attempt of the backup comes back, so that no Task runs again and none waits for a run that is over.
+    for (const table of ["task_api_starts", "task_api_tokens", "task_dispatch_workers"]) if (sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name = ?").get(table)) sqlite.exec(`DELETE FROM ${table}`);
+    if (sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'task_api_policy'").get()) sqlite.exec("DELETE FROM task_api_policy");
+    // The audit of routing decisions says what this Solum decided here, so none of it comes back.
+    if (sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'task_routing_audit'").get()) sqlite.exec("DELETE FROM task_routing_audit");
     for (const id of jobs) sqlite.prepare("UPDATE scheduler_jobs SET enabled = 0 WHERE id = ?").run(id);
     pipelines.write();
     const set = (key: string, value: string) => sqlite.prepare("INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at")
@@ -505,8 +580,8 @@ function prepareDatabase(workspaceDir: string, before: string, state: RestoreSta
     for (const [key, off] of now.off) set(key, JSON.stringify(off));
     if (now.names.length) set(PRIVATE_NAMES_KEY, JSON.stringify([...new Set([...now.names, ...(setting(sqlite, PRIVATE_NAMES_KEY) ?? []) as string[]])]));
     const from = setting(sqlite, ENCRYPTION_KEY), encryption = now.encryption ?? (isKey(from) && from.recipient === state.opened?.recipient ? from : undefined);
-    const kept = [...BACKUP_KEYS.map((key, index) => [key, now.backups[index]] as const), [ENCRYPTION_KEY, encryption === undefined ? undefined : JSON.stringify(encryption)] as const];
-    for (const [key, value] of kept) {
+    const keptRows = [...BACKUP_KEYS.map((key, index) => [key, now.backups[index]] as const), [ENCRYPTION_KEY, encryption === undefined ? undefined : JSON.stringify(encryption)] as const];
+    for (const [key, value] of keptRows) {
       if (value === undefined) sqlite.prepare("DELETE FROM settings WHERE key = ?").run(key);
       else set(key, value);
     }

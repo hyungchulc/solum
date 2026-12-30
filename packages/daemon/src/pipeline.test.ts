@@ -146,12 +146,15 @@ it("asks nobody after a restore whom the user had taken off the list by then, an
   expect((await call("POST", "/api/backups/restore", { name, digest, workspace, folder, confirm: true })).status).toBe(200);
   await end("SIGTERM"); await start();
 
-  expect((await call("GET", "/api/backups")).data.restore).toMatchObject({ done: true, stepsOff: ["Words"] });
-  expect((await call("GET", "/api/bootstrap")).data.settings.models.providerPriority).toEqual(["claude", "solum-local"]);
+  // The list of now stays, so the step can go on as it would have without the restore.
+  const { restore } = (await call("GET", "/api/backups")).data;
+  expect(restore).toMatchObject({ done: true, settingsKept: ["models.providerPriority"] });
+  expect(restore.stepsOff).toBeUndefined();
+  expect((await call("GET", "/api/bootstrap")).data.settings.models.providerPriority).toEqual(["solum-local"]);
   const body = JSON.stringify({ version: pipeline.version, steps: pipeline.steps }), put = (headers: Record<string, string>) => fetch(`${url}${NIGHTLY}/pipeline`, { method: "PUT", body, headers: { "Content-Type": "application/json", ...headers } });
   // The app says which workspace it shows. A script need not, and is stopped by the version.
   expect([(await put({ "X-Solum-Workspace": workspaceKey })).status, (await put({})).status]).toEqual([409, 409]);
-  expect((await call("POST", `${NIGHTLY}/run`)).data.run).toMatchObject({ status: "ok", steps: 1 });
+  expect((await call("POST", `${NIGHTLY}/run`)).data.run).toMatchObject({ status: "error", steps: 1, summary: expect.stringContaining("Auto") });
   expect(asked()).toEqual([]);
 }, 40_000);
 

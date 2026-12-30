@@ -394,6 +394,23 @@ const LIST_CLEARED = "auto.listCleared";
 const LEARNS_CLEARED = "models.learnsCleared";
 
 /**
+ * Names under which versions before the settings schema stored choices, what each is turned into, and the settings that it fills.
+ * A restore reads them too, in a database that nobody has open.
+ */
+export const OLD_SETTINGS: Record<string, { paths: string[]; convert(value: never): SettingsPatch }> = {
+  "security.exclusionRules": {
+    paths: ["privacy.excludeApps", "privacy.excludeNotificationApps", "privacy.excludeNotificationKeywords"],
+    convert: (rules: ExclusionRules) => ({ privacy: {
+      excludeApps: rules.excludeApps,
+      excludeNotificationApps: rules.excludeNotifications.apps,
+      excludeNotificationKeywords: rules.excludeNotifications.keywords,
+    } }),
+  },
+  "memory.active": { paths: ["memory.activeSystem"], convert: (activeSystem: SolumSettings["memory"]["activeSystem"]) => ({ memory: { activeSystem } }) },
+  "reprise.enabled": { paths: ["connections.repriseCaptureEnabled"], convert: (repriseCaptureEnabled: boolean) => ({ connections: { repriseCaptureEnabled } }) },
+};
+
+/**
  * A model whose terms say that what is sent to it may learn from it is not asked because an older version left it in a list or a
  * choice. Auto and Quota need a yes for the current version of the terms, for that model alone, and nothing of that existed before.
  */
@@ -419,19 +436,10 @@ function clearLearnsChoices(db: OneDb): void {
   if (object(consent)) db.setSetting("models.learnsConsent", Object.fromEntries(Object.entries(consent).filter(([, version]) => version === OPENCODE_TERMS_VERSION)));
 }
 
-/** Moves the choices that versions before the settings schema stored under names of their own. */
+/** Moves the choices that versions before the settings schema stored under names of their own to where they are now. */
 export function moveOldSettings(db: OneDb): void {
-  const old: Record<string, (value: never) => SettingsPatch> = {
-    "security.exclusionRules": (rules: ExclusionRules) => ({ privacy: {
-      excludeApps: rules.excludeApps,
-      excludeNotificationApps: rules.excludeNotifications.apps,
-      excludeNotificationKeywords: rules.excludeNotifications.keywords,
-    } }),
-    "memory.active": (activeSystem: SolumSettings["memory"]["activeSystem"]) => ({ memory: { activeSystem } }),
-    "reprise.enabled": (repriseCaptureEnabled: boolean) => ({ connections: { repriseCaptureEnabled } }),
-  };
   db.transaction(() => {
-    for (const [key, convert] of Object.entries(old)) {
+    for (const [key, { convert }] of Object.entries(OLD_SETTINGS)) {
       // Explicit canonical choices always win, including false and empty arrays. Old aliases fill only absent fields.
       if (!db.sqlite.prepare("SELECT 1 FROM settings WHERE key = ?").get(key)) continue;
       let checked: SettingsPatch | undefined;
