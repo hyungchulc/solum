@@ -172,6 +172,43 @@ describe('local models', () => {
     expect(get).toHaveBeenCalledExactlyOnceWith('chat:4b', undefined, { endpoint: 'http://127.0.0.1:1', generation: 'later', allowInitialPull: true })
   })
 
+  it('begins nothing that is not wanted any more when the second look ends', async () => {
+    await show()
+    const get = vi.spyOn(api, 'getModel').mockResolvedValue(job({ step: 'looking' })), look = vi.mocked(api.localModels), pull = () => screen.getByLabelText(/Allow this initial pull first/) as HTMLInputElement
+    const field = () => screen.getByLabelText('Get a model') as HTMLInputElement
+    /** Presses the button, does something while Ollama is looked at, and lets that end. */
+    const meanwhile = async (what: () => void) => {
+      let end!: () => void
+      look.mockImplementationOnce(() => new Promise(done => { end = () => done({ local, downloads }) }))
+      await press('Look for it'); what(); await act(async () => { end() })
+    }
+    const ready = () => { type(''); type('hf.co/a/b'); fireEvent.click(pull()); fireEvent.click(screen.getByLabelText('Allow hf.co for this model')) }
+    ready(); await meanwhile(() => type('hf.co/a/c'))
+    expect([field().value, pull().checked]).toEqual(['hf.co/a/c', false])
+    ready(); await meanwhile(() => fireEvent.click(pull()))
+    ready(); await meanwhile(() => fireEvent.click(screen.getByLabelText('Allow hf.co for this model')))
+    // Taken back and given again is a new yes, for a new press.
+    ready(); await meanwhile(() => { fireEvent.click(pull()); fireEvent.click(pull()) })
+    expect([get.mock.calls.length, field().value, pull().checked]).toEqual([0, 'hf.co/a/b', true])
+    local = inventory({ endpoint: 'http://127.0.0.1:1' })
+    await meanwhile(() => {})
+    expect(screen.getByText(/Ollama has changed meanwhile, so nothing was started/)).toBeTruthy()
+    ready(); await meanwhile(() => { fireEvent.click(button('Look for it')); cleanup() })
+    expect(get).not.toHaveBeenCalled()
+    await show(); ready()
+    await meanwhile(() => fireEvent.click(button('Look for it')))
+    expect([get.mock.calls.length, field().value]).toEqual([1, ''])
+  })
+
+  it('keeps the next name that is typed while a download is asked for', async () => {
+    await show()
+    let end!: () => void
+    vi.spyOn(api, 'getModel').mockImplementation(() => new Promise(done => { end = () => done(job({ step: 'looking' })) }))
+    type('chat:4b'); fireEvent.click(screen.getByLabelText(/Allow this initial pull first/))
+    await press('Look for it'); type('other:1b'); await act(async () => { end() })
+    expect((screen.getByLabelText('Get a model') as HTMLInputElement).value).toBe('other:1b')
+  })
+
   it('does not promise space for a second name, and does not remove what the settings use', async () => {
     local = inventory({ models: [model('a:latest', { digest: 'same' }), model('b:latest', { digest: 'same' })] })
     const settings = structuredClone(DEFAULT_SOLUM_SETTINGS)
