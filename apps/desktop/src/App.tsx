@@ -1,6 +1,6 @@
 import { useSubscriptionQuotas } from './useSubscriptionQuotas'
 import { Fragment, lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
-import { Captions as CaptionsIcon, BarChart3, CalendarClock, CircleHelp, Database, History, House, LoaderCircle, PanelLeft, PanelRight, Pin, Plug, RefreshCw, ScrollText, Search, Settings2, ShieldCheck, SquarePen, Trees, Users } from 'lucide-react'
+import { Captions as CaptionsIcon, BarChart3, CalendarClock, ChevronDown, ChevronRight, CircleHelp, Database, History, House, LoaderCircle, PanelLeft, PanelRight, Pin, Plug, RefreshCw, ScrollText, Search, Settings2, ShieldCheck, SquarePen, Trees, Users } from 'lucide-react'
 import { api, apiOf, endpoint, RecoveryNeeded, showWorkspace, WorkspaceGone, type WaitingRecovery, type Bootstrap, type IncognitoEnded, type IncognitoState, type LiveActivity, type SolumSettings, type SettingsSection } from './api'
 import { usesManagedDaemon } from './daemonConnection'
 import { WorkspaceApi } from './workspace'
@@ -50,7 +50,7 @@ import type { OneDbIntent } from './components/OneDbView'
 import { useI18n, type MessageKey } from './i18n'
 import { SidebarPresetsContext, sidebarSections, useSidebarPresets } from './sidebarPresets'
 import { sidebarTarget, type SidebarCommand } from './sidebarItems'
-import type { SidebarTarget } from '../../../packages/core/src/settings/sidebarLayout'
+import { setSidebarSectionCollapsed, type SidebarTarget } from '../../../packages/core/src/settings/sidebarLayout'
 import { defaultModelOf } from "../../../packages/core/src/settings/settings"
 
 const UsageView = lazy(() => import('./components/UsageView').then(module => ({ default: module.UsageView })))
@@ -653,8 +653,18 @@ export default function App() {
     stale: refresh,
     failed: setCommandError,
   }
-  /** The saved view on the screen, when the sidebar has an item of its own for it. */
-  const viewHere = page==='One DB'&&sidebarPresets.layout.sections.some(({items})=>items.some(({target,hidden})=>!hidden&&target.kind==='view'&&target.viewId===oneDb.view)) ? oneDb.view : undefined
+  const sections = sidebarSections(sidebarPresets.layout)
+  /** The saved view on the screen, when the sidebar shows an item of its own for it. */
+  const viewHere = page==='One DB'&&sections.some(({items})=>items.some(({target})=>target.kind==='view'&&target.viewId===oneDb.view)) ? oneDb.view : undefined
+  async function foldSection(id:string,folded:boolean) {
+    const {workspaceKey}=data!
+    const {status,layout,save,reload}=sidebarPresets
+    if(status==='loading'||status==='saving') return
+    if(status==='ready'&&await save(setSidebarSectionCollapsed(layout,id,folded))) return
+    if(workspace.current!==workspaceKey) return
+    setCommandError(t('The sidebar could not be saved. Try it again.'))
+    void reload()
+  }
   function openSidebarItem(target:SidebarTarget) {
     const commands:Record<SidebarCommand,()=>void> = {'action:new-record':paletteActions.newRecord,'action:quick-capture':paletteActions.quickCapture,'action:timeline':paletteActions.timeline,'action:captions':paletteActions.captions}
     setCommandError('')
@@ -676,8 +686,10 @@ export default function App() {
     <aside id="workspace-sidebar" className={'sidebar '+(macOverlay?'pt-9':'')} hidden={!sidebarOpen} aria-label={t('Sidebar')}>
       <div className="brand" data-tauri-drag-region="deep"><Mark width={25}/><span>Solum</span></div>
       <nav aria-label={t('Workspace navigation')}>
-        {sidebarSections(sidebarPresets.layout).map(group=><div className="nav-group" key={group.id}>
-          <h2>{group.name??(group.id==='workspace'?t('Workspace'):group.id==='automation'?t('Automation'):t('Sidebar'))}</h2>
+        {sections.map(group=><div className="nav-group" key={group.id}>
+          <h2><button type="button" className="group flex w-full items-center gap-1 uppercase text-start" aria-expanded={!group.collapsed} onClick={()=>void foldSection(group.id,!group.collapsed)}>
+            <span className="truncate" dir="auto">{group.name??(group.id==='workspace'?t('Workspace'):group.id==='automation'?t('Automation'):t('Sidebar'))}</span>
+            {group.collapsed?<ChevronRight aria-hidden="true" className="size-[11px]"/>:<ChevronDown aria-hidden="true" className="size-[11px] opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100"/>}</button></h2>
           {group.items.map(item=>{
             const pageId=item.target.kind==='page'?item.target.page:undefined
             const nav=navigation.find(candidate=>(candidate.label==='One DB'?'onedb':candidate.label.toLowerCase())===pageId)
@@ -717,6 +729,7 @@ export default function App() {
           <NoticeCenter key={data.workspaceKey} fresh={data} popups={data.settings.general.noticePopups} memory={data.activeMemorySystem} go={(next,recordId)=>{
             if(next==='Stop'){setStopAsked(count=>count+1);return}
             if(next==='Log'){openLog();return}
+            if(next==='Models'){setSettingsTab('models');return}
             if(next==='One DB'&&recordId){setCommandError('');void paletteActions.openRecord(recordId).catch(failure=>setCommandError(errorMessage(failure)));return}
             if(next==='Meetings'&&recordId)setMeeting(recordId);showView(next,true);void refresh()}}/>
           <button className="icon" aria-label={t('Help: {topic}',{topic:t(page)})} aria-haspopup="dialog" title={t('Help: {topic}',{topic:t(page)})} onClick={()=>openHelp(`view:${page}`)}><CircleHelp/></button>

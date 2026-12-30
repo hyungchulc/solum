@@ -875,7 +875,7 @@ fn canonical_timeline_request(request: &NativeRequest) -> bool {
             // The compact composer offers no extra web/tool grant or arbitrary source ID.
             && fields.keys().all(|k|matches!(k.as_str(),"message"|"attachmentIds"|"onDevice"|"modelId"|"effort"|"expectedRevision"))
         }
-        ("POST", "/api/home/cancel") => {
+        ("POST", "/api/home/cancel" | "/api/home/moment") => {
             fields.len() == 1
                 && fields
                     .get("id")
@@ -1931,6 +1931,13 @@ mod timeline_scope_tests {
         }
         request.body=Some(r#"{"message":"fixture","onDevice":true,"attachmentIds":[],"expectedRevision":1,"conversationId":"wrong"}"#.into());
         assert!(!timeline_request(&request));
+        request.path = "/api/home/moment".into();
+        request.body = Some(r#"{"id":"12345678-1234-4234-8234-123456789abc"}"#.into());
+        assert!(timeline_request(&request));
+        for bad in [r#"{"id":"../settings"}"#, r#"{"id":"a","all":true}"#, "{}"] {
+            request.body = Some(bad.into());
+            assert!(!timeline_request(&request));
+        }
         request.path = "/api/home/reset".into();
         assert!(!timeline_request(&request));
         request.path = "/api/chat".into();
