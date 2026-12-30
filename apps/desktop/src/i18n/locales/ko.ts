@@ -4250,6 +4250,7 @@ export const ko = {
   "Ollama ended the download before all of it was there.": "다 받기 전에 Ollama가 다운로드를 끝냈습니다.",
   "Ollama says that it is done, but the model is not in its list.": "Ollama는 다 받았다고 하지만 목록에 모델이 없습니다.",
   "A size check can start downloading before Ollama reports the size. Allow this initial pull first.": "Ollama가 크기를 보고하기 전에 크기 확인 과정에서 다운로드가 시작될 수 있습니다. 먼저 초기 다운로드 요청을 허용하세요.",
+  "Ollama has changed meanwhile, so nothing was started. Allow it again if you still want it.": "그동안 Ollama가 바뀌어서 아무것도 시작하지 않았습니다. 계속 받으려면 다시 허용하세요.",
   "Deleting Ollama models is unavailable until Solum can verify active conversation and Task model use.": "Solum이 진행 중인 대화와 작업의 모델 사용 여부를 확인할 수 있을 때까지 Ollama 모델 삭제는 사용할 수 없습니다.",
   "Solum stopped its pull request; Ollama may keep partial data.": "Solum은 다운로드 요청을 중지했습니다. Ollama에는 일부 데이터가 남을 수 있습니다.",
   "Solum stopped tracking this download. Recheck Ollama before resuming.": "Solum은 이 다운로드의 추적을 중지했습니다. 재개하기 전에 Ollama 상태를 다시 확인하세요.",
