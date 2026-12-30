@@ -6,6 +6,7 @@ import path from "node:path";
 import { INBOX_LIMITS, TAILSCALE_APP, updateSettings, type PermissionList, type PermissionLogEntry, type TakenBack } from "@solum/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
+import { liveActivity } from "./activity.js";
 import { INBOX_SERVER_LIMITS } from "./inboxServer.js";
 
 let workspaceDir: string, ctx: SolumContext, server: http.Server, port: number;
@@ -453,6 +454,22 @@ describe("the inbox for agents outside", () => {
     expect((await rpc("server/discover", { _meta }, { "MCP-Protocol-Version": "2026-07-28", "Mcp-Method": "server/discover" })).data.result).toMatchObject({ capabilities: { tools: {} }, resultType: "complete" });
     expect((await outside("POST", "/mcp", { token, body: [{ jsonrpc: "2.0", id: 1, method: "ping" }] })).status).toBe(400);
     expect((await ok("GET", "")).agents[0]).toMatchObject({ lastRoute: "mcp", tasks: [{ state: "done" }] });
+  });
+
+  it("leaves a task with an agent that has gone silent, tells the user, and gives it to the next run only on the user's word", async () => {
+    await open();
+    const { id, token } = await connect(), task = await give(id, "Call the shop", "k"), ask = async (key: string) => (await outside("POST", "/v1/inbox/claim", { token, body: { key } })).data.task;
+    const { claim } = await ask("first"), api = async (route: string) => (await fetch(`http://127.0.0.1:${ctx.port}/api/${route}`)).json() as any;
+    expect(await api("tray-status")).toMatchObject({ agents: true }); expect((await app("POST", `/tasks/${task.id}/again`)).status).toBe(200); expect(await ask("second")).toBeNull();
+    ctx.db.sqlite.prepare("UPDATE inbox_tasks SET lease_until = ?").run(Date.now() - 60_000);
+    expect([await ask("third"), (await outside("GET", "/v1/inbox/count", { token })).data]).toEqual([null, { count: 0 }]);
+    expect((await ok("GET", "")).agents[0].tasks[0]).toMatchObject({ state: "silent", claims: 1 }); expect(await api("tray-status")).toMatchObject({ agents: false });
+    expect(liveActivity(ctx)).toMatchObject({ running: 0, waiting: 0, attention: 1, items: [{ kind: "inbox", status: "uncertain" }] });
+    // It was slow: its next word counts, and it has the task again.
+    expect((await outside("POST", "/v1/inbox/progress", { token, body: { claim, text: "On hold" } })).status).toBe(200); expect(await ask("fourth")).toBeNull();
+    ctx.db.sqlite.prepare("UPDATE inbox_tasks SET lease_until = ?").run(Date.now() - 60_000);
+    expect(await ok("POST", `/tasks/${task.id}/again`)).toMatchObject({ again: true, agents: [{ tasks: [{ state: "waiting", claims: 1 }] }] });
+    expect(await ask("fifth")).toMatchObject({ id: task.id, attempt: 2 }); expect((await app("POST", "/tasks/none/again")).status).toBe(404);
   });
 
   it("is the user's alone to manage: no tool of the MCP server of the app has anything to do with it", async () => {
