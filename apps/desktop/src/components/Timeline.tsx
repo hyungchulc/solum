@@ -322,7 +322,8 @@ export function Timeline({ shortcut, close, openRecord, localShortcut=false, nat
         : place ? <div className="timeline-empty"><h3>{t('Nothing is captured yet')}</h3><p>{t('What Solum captures from the screen appears here in the order of its time.')}</p></div>
         : !problem && <p role="status">{t('Loading the timeline…')}</p>}
       </div>
-      {workspaceKey&&onExpandHome&&<TimelineConversation workspaceKey={workspaceKey} onExpandHome={onExpandHome} nativeOverlay={nativeOverlay} beforeClose={beforeClose} identity={identity} policyLocalOnly={policyLocalOnly} modelChoices={modelChoices} modelDefault={modelDefault}/>}
+      {workspaceKey&&onExpandHome&&<TimelineConversation workspaceKey={workspaceKey} onExpandHome={onExpandHome} nativeOverlay={nativeOverlay} beforeClose={beforeClose} identity={identity} policyLocalOnly={policyLocalOnly} modelChoices={modelChoices} modelDefault={modelDefault}
+        moment={current&&{id:current.id,text:!!current.text.trim(),name:[time.format(current.at),current.app].filter(Boolean).join(' · ')}}/>}
     </div>
     <div ref={strip} className="timeline-strip" data-moving={moving || undefined} role="slider" tabIndex={frames.length?0:-1} aria-disabled={!frames.length} aria-label={t('Captured moments')} aria-valuemin={0} aria-valuemax={Math.max(0, frames.length - 1)} aria-valuenow={index}
       aria-valuetext={current ? full.format(current.at) + ', ' + appName(current) + ', ' + current.title : ''}
