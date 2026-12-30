@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react'
-import { Pencil, Trash2 } from 'lucide-react'
+import { Pencil, ThumbsDown, Trash2 } from 'lucide-react'
 import type { AnswerEvalExpectation, Bootstrap, SavedEvalCase } from '../api'
 import { useI18n, type MessageKey } from '../i18n'
 import { errorText } from '../i18n/said'
 import { useApi } from '../workspace'
 import { EvalCaseForm, EXPECTS } from './EvalCaseForm'
+import { RatedAnswers } from './RatedAnswers'
 import { Disclosure, errorMessage, StatusPill, stamp, useAction, type StatusTone } from './ui'
 
 const OUTCOMES: Record<SavedEvalCase['results'][number]['outcome'], { text: MessageKey; tone: StatusTone }> = {
@@ -20,6 +21,7 @@ export function SavedCases({ models, latest }: { models: Bootstrap['models']; la
   const [failure, setFailure] = useState('')
   const [editing, setEditing] = useState<string>()
   const [deleting, setDeleting] = useState<string>()
+  const [rated, setRated] = useState(false)
   const { busy, error, run } = useAction()
   useEffect(() => {
     let current = true
@@ -28,7 +30,8 @@ export function SavedCases({ models, latest }: { models: Bootstrap['models']; la
   }, [api, latest])
   const nameOf = (id: string) => models.find(model => model.id === id)?.name ?? id
   return <section className="space-y-3" aria-label={t('Your saved cases')}>
-    <h3>{t('Your saved cases')}</h3>
+    <div className="flex flex-wrap items-center gap-3"><h3 className="me-auto">{t('Your saved cases')}</h3>
+      <button type="button" className="btn" onClick={() => setRated(true)}><ThumbsDown/>{t('Answers rated down')}</button></div>
     {(failure || error) && <p role="alert">{failure || error}</p>}
     {cases && !cases.length && <p className="muted">{t('Rate an answer in a chat, and choose to test it again later. The question is then asked again each time this eval runs.')}</p>}
     <ul className="divide-y divide-[var(--separator)]">{cases?.map(one => {
@@ -49,5 +52,6 @@ export function SavedCases({ models, latest }: { models: Bootstrap['models']; la
           <p className="muted">{t(OUTCOMES[result.outcome].text)} · {nameOf(result.model)} · {stamp(result.at, locale)}</p><p className="whitespace-pre-line break-words">{result.problem ? errorText(result.answer, result.problem, locale) : result.answer}</p></li>)}</ul></Disclosure>}
       </li>
     })}</ul>
+    {rated && <RatedAnswers models={models} close={() => setRated(false)}/>}
   </section>
 }

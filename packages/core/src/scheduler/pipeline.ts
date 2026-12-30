@@ -206,11 +206,11 @@ export class Pipelines {
     return row && { runId: row.run_id as string, startedAt: row.started_at as string, restored: row.restored === 1 };
   }
 
-  /** The caller holds the job's lock. */
-  begin(jobId: string, startedAt: string, withSteps = true): { runId: string; steps: PipelineStep[] } {
+  /** The caller holds the job's lock. `own` are the steps of a job that has none of its own here. */
+  begin(jobId: string, startedAt: string, own?: PipelineStep[]): { runId: string; steps: PipelineStep[] } {
     const runId = randomUUID();
     return this.db.transaction(() => {
-      const steps = withSteps ? this.read(jobId).steps : [];
+      const steps = own ?? this.read(jobId).steps;
       this.db.sqlite.prepare("INSERT INTO scheduler_open_runs (job_id, run_id, started_at) VALUES (?, ?, ?)").run(jobId, runId, startedAt);
       const add = this.db.sqlite.prepare("INSERT INTO scheduler_run_steps (run_id, position, job_id, step_id, step, state) VALUES (?, ?, ?, ?, ?, ?)");
       for (const [position, step] of steps.entries()) add.run(runId, position, jobId, step.id, JSON.stringify(step), step.enabled ? "waiting" : "off");

@@ -83,6 +83,10 @@ export const RUN_TEXTS = [
   "Solum was stopped or could not go on in the middle of this run.",
   "This run was still going on when the backup was made that you restored.",
   "Finished steps: {done} of {all}.",
+  "It ran later than planned, because Solum was not running or had other work at that time.",
+  "The answer is a new note in One DB.",
+  "The memory could not be read, so the answer is without it.",
+  "Kept back because of words that you exclude, or because it looks like a secret: {count}.",
 ] as const;
 
 /** What there is to know about a kind of step in a scheduled run. See scheduler/steps.ts. */
@@ -326,6 +330,7 @@ export const ERROR_TEXTS = [
   "Maximum",
   // models/routing.ts
   "It is no longer in your list.",
+  "This moment has no text to ask about.",
   "It may learn from what is sent to it, and you have not agreed to that for this model.",
   "It does not run on this computer.",
   "It is not available.",
@@ -660,6 +665,7 @@ export const ERROR_TEXTS = [
   // daemon
   "The memories are being connected at the moment. Try again.",
   "Another memory is in use now, or it was connected again. Nothing is shown from it yet.",
+  "Stale preview: pages in one of the two memories have changed since. Nothing was copied. Look at it again.",
   // memory pages
   "This page was changed elsewhere while it was open here. Nothing was saved.",
   "This page is not saved as UTF-8 text, and a change by Solum would destroy what is in it. Nothing was changed. Save it as UTF-8 in another editor first: {path}",
@@ -676,6 +682,14 @@ export const ERROR_TEXTS = [
   "Another model would do this now than the one you allowed it for, so nothing was sent. Check the model and try again.",
   "A quote in the command is not closed.",
   "Give it a name with 80 characters at most.",
+  "Choose a day and a time for the single run.",
+  "Your own job can run at most once every {count} minutes.",
+  "Choose a note or a notice for the answer.",
+  "That time is over or never comes. Choose another one.",
+  "You can have {count} jobs of your own at most. Delete one that you no longer need.",
+  "Stale yes: the job or its next times are not the ones that you saw any more, so nothing was saved. Look at it again.",
+  "Stale job: it was changed or deleted somewhere else meanwhile, so nothing was changed from here. Look at it as it is now.",
+  "What the job had read was changed or deleted before it went out, so nothing was sent.",
   "This server is in the list already.",
   "Give the whole path of the folder.",
   "The forest asks something else first: {question}",
@@ -720,6 +734,7 @@ export const ERROR_TEXTS = [
   "This list has more tasks than Solum can take in.",
   "This task cannot be changed at the server.",
   "Solum cannot write to this list. Either it is not chosen, or the server only lets you read it.",
+  "Solum cannot write to this calendar. Either it is not chosen, or the server only lets you read it.",
   "This calendar is connected already.",
   "Write your name at the calendar server and its password.",
   "Solum cannot use this name or password.",
@@ -791,6 +806,8 @@ export const ERROR_TEXTS = [
   "Request body is too large.",
   "Solum has another workspace open now, so nothing was saved there.",
   "Solum has another workspace open now, or a backup was restored in this one. Nothing was done. Refresh to see it.",
+  "This model is not offered as it was shown any more. Nothing was changed. Check again.",
+  "Your choice of models has changed since this was shown. Nothing was changed. Check again.",
   "Model discovery settings changed. Nothing was recorded. Check again.",
   // adapters/agentInbox.ts
   "Give the agent a name of at most {count} characters.",
@@ -850,6 +867,14 @@ export const ERROR_TEXTS = [
   "There is no folder or zip file at {path}.",
   "Two of these files have the same name.",
   "These notes, or what is here already, have changed since the preview. Nothing was imported. Look at the new preview first.",
+  "This is not a token of Notion. Copy it from the settings of the connection.",
+  "Notion did not accept this token. Copy it again from the settings of the connection.",
+  "Notion does not let this token read. Allow it to read content in the settings of the connection.",
+  "This token cannot see any page. In Notion, open a page and add the connection in its menu under Connections. Then read again.",
+  "Notion could not be reached. Nothing was imported. Try again later.",
+  "Notion wants Solum to wait for longer. Nothing was imported. Try again later.",
+  "Stale request: Notion is being read already.",
+  "Stale request: what was read from Notion is not here any more. Read it again.",
   "There is a page at {path} by now.",
   "There is something at {path} already. Choose a new or an empty folder.",
   "There is no folder at {path}.",

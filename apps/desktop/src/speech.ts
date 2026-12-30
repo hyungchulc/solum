@@ -1,5 +1,5 @@
 import { watchWorkspace } from './api'
-import { microphone, type MicrophoneEnd } from './microphone'
+import { microphone, type MicrophoneEnd, type MicrophoneUse } from './microphone'
 
 /** The speech recognition of the browser engine. TypeScript knows only its events, and not in every version. */
 interface Recognition {
@@ -7,7 +7,7 @@ interface Recognition {
   onstart: (() => void) | null; onend: (() => void) | null
   onresult: ((event: { resultIndex: number; results: ArrayLike<ArrayLike<{ transcript: string }> & { isFinal: boolean }> }) => void) | null
   onerror: ((event: { error: string }) => void) | null
-  start: (track?: MediaStreamTrack) => void; abort: () => void
+  start: (track?: MediaStreamTrack) => void; stop: () => void; abort: () => void
 }
 export interface RecognitionEngine {
   new(): Recognition
@@ -56,10 +56,17 @@ const OFF: SpeechState = { step: 'off', session: 0, language: '', lines: [], int
 const MOST_LINES = 200, MOST_CHARACTERS = 1000
 /** An engine ends by itself after a silence. When it ends sooner than this without having heard anything, that counts as a failure. */
 const WORKED_MS = 3000, FAILURES = 6
+/** How long an engine gets for its last words after it was told that nothing more comes. */
+const LAST_WORDS_MS = 2000
 
-/** The one that listens in this window. It is bound to the workspace in which it began, and what was heard goes away with that. */
-export function createSpeech(engine: () => RecognitionEngine | undefined = engineOf, owner = microphone) {
-  let state = OFF, run: { stop: () => void } | undefined, last = 0
+/**
+ * One that listens in this window, for the captions unless it is said otherwise. It is bound to the workspace in which it began, and
+ * what was heard goes away with that. What is heard for `voice` becomes one text, so nothing of it is cut or left out.
+ */
+export function createSpeech(engine: () => RecognitionEngine | undefined = engineOf, owner = microphone, use: Exclude<MicrophoneUse, 'recording'> = 'captions') {
+  interface Run { stop: () => void; finish: () => void; over?: () => void; finished?: Promise<void> }
+  let state = OFF, run: Run | undefined, last = 0
+  const most = use === 'voice' ? Infinity : MOST_CHARACTERS
   const listeners = new Set<() => void>()
   const set = (next: Partial<SpeechState>) => { state = { ...state, ...next }; listeners.forEach(listener => listener()) }
 
@@ -70,6 +77,7 @@ export function createSpeech(engine: () => RecognitionEngine | undefined = engin
     run = undefined
     mine?.stop()
     if (state.step !== 'off' || problem) set({ step: 'off', lines: [], interim: '', problem })
+    mine?.over?.()
   }
 
   /** Only when the engine knows the switch for it, and says that it has what this language needs. */
@@ -85,15 +93,15 @@ export function createSpeech(engine: () => RecognitionEngine | undefined = engin
     /** Whether the engine can do this language without sending the sound anywhere. */
     staysHere,
     /** A recording has the microphone now, and the engine would open it once more beside that. */
-    beside: () => owner.beside('captions', !takesTrack()) !== undefined,
+    beside: () => owner.beside(use, !takesTrack()) === 'recording',
     /** With `local`, the engine is told to keep the sound on this computer, and refuses when it cannot. */
     start(workspace: string, language: string, local: boolean) {
       if (run) return
       const Engine = engine()
       if (!Engine) { set({ problem: 'This app cannot recognize speech here.' }); return }
       const shares = takesTrack()
-      const hold = owner.hold('captions', !shares, why => { if (run === mine) stop(ENDED[why]) })
-      let current: Recognition | undefined, timer: ReturnType<typeof setTimeout> | undefined, failures = 0
+      const hold = owner.hold(use, !shares, why => { if (run === mine) stop(ENDED[why]) })
+      let current: Recognition | undefined, timer: ReturnType<typeof setTimeout> | undefined, failures = 0, finishing = false
       const unwatch = watchWorkspace(key => { if (run === mine && key !== workspace) stop('Another workspace was opened, so nobody listens any more.') })
       const letGo = () => {
         const gone = current
@@ -102,7 +110,19 @@ export function createSpeech(engine: () => RecognitionEngine | undefined = engin
         gone.onstart = gone.onend = gone.onresult = gone.onerror = null
         try { gone.abort() } catch { /* It had ended by itself. */ }
       }
-      const mine = run = { stop: () => { clearTimeout(timer); unwatch(); letGo(); hold.release() } }
+      const mine: Run = run = {
+        stop: () => { clearTimeout(timer); unwatch(); letGo(); hold.release() },
+        finish: () => {
+          clearTimeout(timer)
+          // Before it listens and between two rounds, there is nothing to wait for.
+          if (!current || state.step !== 'listening') { stop(); return }
+          finishing = true
+          try { current.stop() } catch { stop(); return }
+          // At once, and not only when the engine is done with what it has.
+          hold.release()
+          timer = setTimeout(() => { if (run === mine) stop() }, LAST_WORDS_MS)
+        },
+      }
 
       const listen = (track?: MediaStreamTrack) => {
         let recognition: Recognition
@@ -127,22 +147,24 @@ export function createSpeech(engine: () => RecognitionEngine | undefined = engin
             const text = results[i]![0]!.transcript.replace(/\s+/g, ' ').trim()
             if (!results[i]!.isFinal) interim += (interim && ' ') + text
             // A long one becomes several lines, so that none is too long to show or to translate.
-            else for (let from = 0; from < text.length; from += MOST_CHARACTERS) done.push({ id: ++last, text: text.slice(from, from + MOST_CHARACTERS), at: Date.now() })
+            else for (let from = 0; from < text.length; from += most) done.push({ id: ++last, text: text.slice(from, from + most), at: Date.now() })
           }
-          set({ step: 'listening', interim: interim.slice(-MOST_CHARACTERS), ...(done.length && { lines: [...state.lines, ...done].slice(-MOST_LINES) }) })
+          set({ step: 'listening', interim: interim.slice(-most), ...(done.length && { lines: [...state.lines, ...done].slice(-MOST_LINES) }) })
         }
         recognition.onerror = ({ error }) => {
-          if (late()) return
+          // It can miss the microphone that was just closed. Its end comes after this.
+          if (late() || finishing) return
           if (error === 'not-allowed' || error === 'service-not-allowed') stop('Solum may not use the microphone or the speech recognition. Allow it in the settings of your computer, and try again.')
           else if (error === 'audio-capture') stop('No microphone was found.')
           else if (error === 'language-not-supported') stop('This language cannot be recognized here.')
         }
         recognition.onend = () => {
           if (late()) return
+          if (finishing) { stop(); return }
           letGo()
           if (heard || Date.now() - began >= WORKED_MS) failures = 0
           else if (++failures === FAILURES) { stop('The speech recognition stopped working. Try again later.'); return }
-          set({ interim: '' })
+          set({ interim: '', ...(use === 'voice' && state.interim && { lines: [...state.lines, { id: ++last, text: state.interim, at: Date.now() }] }) })
           timer = setTimeout(begin, 250 * 2 ** failures)
         }
         try { if (track) recognition.start(track); else recognition.start() } catch { stop('The speech recognition stopped working. Try again later.') }
@@ -171,9 +193,17 @@ export function createSpeech(engine: () => RecognitionEngine | undefined = engin
       begin()
     },
     stop: () => stop(),
+    /** Closes the microphone now and lets the engine say its last words, which are in the state before this is over. */
+    finish(): Promise<void> {
+      const mine = run
+      if (!mine) return Promise.resolve()
+      return mine.finished ??= new Promise(resolve => { mine.over = resolve; mine.finish() })
+    },
     /** Also forgets what was heard. */
     clear() { stop(); state = { ...OFF, session: state.session }; set({}) },
   }
 }
 
 export const speech = createSpeech()
+/** For the message field of a chat. Its own, because what it hears is no caption, and what the captions hear is no message. */
+export const voiceSpeech = createSpeech(engineOf, microphone, 'voice')

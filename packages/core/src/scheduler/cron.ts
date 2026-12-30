@@ -94,7 +94,23 @@ function toMoment(local: number, offset: Offset): number {
   return possible.length ? Math.min(...possible) : local - before;
 }
 
+/** In place of a cron schedule: a single time, by the clock of the zone, such as "@once 2026-12-31T08:00". */
+const ONCE = /^@once (\d{4}-\d{2}-\d{2})T([01]\d|2[0-3]):([0-5]\d)$/;
+export const isOnce = (schedule: string) => schedule.startsWith("@once ");
+
+/** The time of a single run, written as if it were UTC. Throws for a day that is not in the calendar. */
+export function parseOnce(schedule: string): number {
+  const [, day, hour, minute] = ONCE.exec(schedule) ?? [], at = Date.parse(`${day}T${hour}:${minute}:00.000Z`);
+  // JavaScript turns February 30 into March 2.
+  if (!day || Number.isNaN(at) || !new Date(at).toISOString().startsWith(day)) throw told(TypeError, "Choose a day and a time for the single run.");
+  return at;
+}
+
 function search(schedule: string, now: Date, step: 1 | -1, timeZone: string): Date | null {
+  if (isOnce(schedule)) {
+    const slot = toMoment(parseOnce(schedule), offsetIn(timeZone));
+    return (step === 1 ? slot > now.getTime() : slot <= now.getTime()) ? new Date(slot) : null;
+  }
   const { hours, minutes, matchesDay } = parseCron(schedule);
   const offset = offsetIn(timeZone);
   const time = now.getTime();
