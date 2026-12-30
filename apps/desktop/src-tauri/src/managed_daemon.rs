@@ -909,7 +909,8 @@ fn canonical_timeline_request(request: &NativeRequest) -> bool {
                     .keys()
                     .all(|k| matches!(k.as_str(), "id" | "region" | "picture"))
         }
-        ("POST", "/api/home/cancel") => {            fields.len() == 1
+        ("POST", "/api/home/cancel") => {
+            fields.len() == 1
                 && fields
                     .get("id")
                     .and_then(|v| v.as_str())
@@ -1972,7 +1973,8 @@ mod timeline_scope_tests {
         assert!(!timeline_request(&request));
         request.path = "/api/home/ask".into();
         request.body = Some(format!(r#"{{"message":"fixture","attachmentIds":[],"expectedRevision":1{}}}"#, " ".repeat(128 * 1024)));
-        assert!(!timeline_request(&request));        request.path = "/api/home/reset".into();
+        assert!(!timeline_request(&request));
+        request.path = "/api/home/reset".into();
         assert!(!timeline_request(&request));
         request.path = "/api/chat".into();
         assert!(!timeline_request(&request));
