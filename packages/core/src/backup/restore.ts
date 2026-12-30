@@ -9,6 +9,7 @@ import { clearRestoredAsks } from "../security/agentAsks.js";
 import { clearRestoredForestGrants } from "../memory/forestGrants.js";
 import { clearRestoredForestProposals } from "../memory/forestProposals.js";
 import { clearRestoredConnectors } from "../connectors/connectorStore.js";
+import { clearRestoredOutages } from "../connectors/outages.js";
 import { clearRestoredPickedDriveFiles } from "../connectors/pickedDriveFiles.js";
 import { clearRestoredConnectionGrants } from "../connectors/connectionGrants.js";
 import { clearRestoredCliPermissions } from "../models/cliPermissionStore.js";
@@ -111,7 +112,8 @@ const SWITCHED_OFF: readonly (readonly [key: string, off: unknown])[] = [
   ["models.autoFallbackOnRateLimit", false], ["models.whenOffline", "tell"],
   ["privacy.skipSecureFields", true], ["privacy.scrubCaptures", true], ["privacy.flagSuspiciousDirectives", true],
   ["privacy.meetingAutoSummary", "off"], ["privacy.keepSentText", false], ["privacy.telemetryShare", false], ["privacy.telemetryCollectionAuthorized", false],
-  ["general.voiceElsewhere", false], ["general.voiceSendOnRelease", false],
+  ["general.voiceElsewhere", false], ["general.voiceSendOnRelease", false], ["general.voiceAnswers", false],
+  ["general.quickWrite", false], ["general.quickWriteCleanUp", false],
 ];
 /** A damaged or absent current database provides no consent, even when the backed-up setting was once enabled.
  * Preserve ordinary records/appearance/history, but require new user action before outward or automatic work. */
@@ -565,6 +567,8 @@ function prepareDatabase(workspaceDir: string, before: string, state: RestoreSta
     }
     // Neither are calendars. Their passwords are not in the backup either.
     if (sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'calendar_accounts'").get()) sqlite.exec("UPDATE calendar_accounts SET enabled = 0");
+    // What came due between the backup and now was told then, or is long over.
+    if (sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'due_sources'").get()) sqlite.prepare("UPDATE due_sources SET since = ?").run(new Date().toISOString());
     // Nothing is written to a task list or a calendar before the user says so again, and no yes to a deletion there counts any more.
     if (sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'calendar_task_lists'").get()) {
       sqlite.exec("UPDATE calendar_task_lists SET writes = 0, new_since = NULL, mark = NULL, missing = 0, missing_go = NULL; UPDATE calendar_tasks SET wish = NULL WHERE wish = 'delete'");
@@ -576,6 +580,7 @@ function prepareDatabase(workspaceDir: string, before: string, state: RestoreSta
     clearRestoredForestGrants(sqlite);
     clearRestoredForestProposals(sqlite);
     clearRestoredConnectors(sqlite);
+    clearRestoredOutages(sqlite);
     clearRestoredPickedDriveFiles(sqlite);
     clearRestoredConnectionGrants(sqlite);
     clearRestoredCliPermissions(sqlite);

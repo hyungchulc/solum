@@ -23,7 +23,8 @@ const KIND: Partial<Record<SpeechFailure, WhyNot>> = {
 }
 const LOST = 'What you said could not be turned into text, and nothing of the sound was kept. Say it again.', PARTLY = 'A part of what you said is missing, because it could not be recognized. Read the message before you send it.'
 export type MacProblem = (typeof WHY_NOT)[WhyNot] | typeof LOST | typeof PARTLY | RecorderProblem['key']
-const ENDED: Record<MicrophoneEnd, SpeechProblem> = {
+/** Why nobody listens any more when the microphone was taken away. */
+export const TAKEN: Record<MicrophoneEnd, SpeechProblem> = {
   gone: 'The microphone is gone, so nobody listens any more.', incognito: 'Solum went incognito or left it, so nobody listens any more.',
   denied: 'Solum may not use the microphone or the speech recognition. Allow it in the settings of your computer, and try again.',
 }
@@ -45,7 +46,7 @@ export async function whereNow(language: string, mac: Mac | undefined, engine: {
 }
 
 /** One message is two minutes at most, and solumd takes no more. */
-const MOST_BYTES = 120 * BYTES_PER_SECOND
+export const MOST_BYTES = 120 * BYTES_PER_SECOND
 /** As solumd wants it: 16-bit samples of one channel at 16 kHz, with the header of 44 bytes. */
 function wavOf(pieces: readonly Uint8Array[], bytes: number): Uint8Array {
   const out = new Uint8Array(44 + bytes), view = new DataView(out.buffer), text = (at: number, value: string) => out.set(new TextEncoder().encode(value), at)
@@ -54,6 +55,15 @@ function wavOf(pieces: readonly Uint8Array[], bytes: number): Uint8Array {
   let at = 44
   for (const piece of pieces) { out.set(piece, at); at += piece.length }
   return out
+}
+
+/** What this Mac understands of one message, and what of it went wrong. Nothing of the sound is there after it. */
+export function recognizeOnMac(api: Mac['api'], language: string, pieces: readonly Uint8Array[], signal: AbortSignal): Promise<{ text: string; problem?: MacProblem; /** Nothing of it was recognized. */ failed?: true }> {
+  return api.recognizeSpoken(language, base64(wavOf(pieces, pieces.reduce((sum, piece) => sum + piece.length, 0))), signal).then(answer => {
+    if ('lines' in answer) return { text: joinSpoken(answer.lines), problem: answer.gaps ? PARTLY : undefined }
+    const why = KIND[answer.reason as SpeechFailure]
+    return { text: '', problem: why ? WHY_NOT[why] : LOST, failed: true as const }
+  }, () => ({ text: '', problem: LOST, failed: true as const }))
 }
 
 export interface MacSpeechState {
@@ -100,13 +110,9 @@ export function createMacSpeech(open: OpenMicrophone = openMicrophone) {
           // Only silence is nothing to recognize.
           if (state.step !== 'listening' || !loud) { end(mine.problem); return }
           set({ step: 'writing' })
-          const sound = base64(wavOf(pieces, bytes))
+          const sound = pieces
           pieces = []
-          api.recognizeSpoken(language, sound, mine.asking.signal).then(answer => {
-            if (run !== mine) return
-            if ('lines' in answer) end(mine.problem ?? (answer.gaps ? PARTLY : undefined), joinSpoken(answer.lines))
-            else { const why = KIND[answer.reason as SpeechFailure]; end(why ? WHY_NOT[why] : LOST) }
-          }, () => { if (run === mine) end(LOST) })
+          void recognizeOnMac(api, language, sound, mine.asking.signal).then(({ text, problem, failed }) => { if (run === mine) end(failed ? problem : mine.problem ?? problem, text) })
         },
       }
       set({ ...OFF, step: 'starting', problem: undefined })
@@ -118,8 +124,8 @@ export function createMacSpeech(open: OpenMicrophone = openMicrophone) {
       }, (why = 'gone') => {
         if (run !== mine) return
         // What was said in incognito, or before it, is not for the other field.
-        if (why === 'incognito' || state.step !== 'listening') { if (state.step !== 'writing' || why === 'incognito') end(ENDED[why]); return }
-        mine.problem = ENDED[why]; mine.finish()
+        if (why === 'incognito' || state.step !== 'listening') { if (state.step !== 'writing' || why === 'incognito') end(TAKEN[why]); return }
+        mine.problem = TAKEN[why]; mine.finish()
       }, mine.microphone.signal, 'voice').then(({ rate, close }) => {
         if (run !== mine) { close(); return }
         convert = createConverter(rate)

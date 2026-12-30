@@ -50,7 +50,8 @@ POST /v1/rights  {"may": ["done"]}
               -> {"state": "allowed", …, "may": ["note", "today"], "asks": ["done"], "until": "…"}
 POST /v1/note    {"text": "Buy milk #home", "key": "<one for each note>"}
               -> {"saved": "<id of the note>"}
-GET  /v1/today -> {"day": "2030-01-02", "timeZone": "Europe/Stockholm", "items": [{"id", "type", "title", "dueAt", "startAt", "overdue"}], "more": false}
+GET  /v1/today -> {"day": "2030-01-02", "timeZone": "Europe/Stockholm", "items": [{"id", "type", "title", "dueAt", "startAt", "overdue", "lastRead"}], "more": false}
+               // "lastRead" is only there while its calendar or task list cannot be read: since then it can have changed there
 POST /v1/done    {"id": "<from the list of today>", "done": true, "key": "<one for each change>"}
               -> {"id": "…", "state": "done"}
 ```

@@ -190,3 +190,50 @@ export function hideMarkdownComments(source:string):string {
   }
   return output+source.slice(previous)
 }
+
+
+/** The words of one line without its marks. A link keeps its address, and code stays as it is. */
+function plainInline(text:string,depth=0):string {
+  let plain = ''
+  for (let at = 0; at<text.length;) {
+    const match = depth<=MAX_DEPTH ? INLINE.exec(text.slice(at)) : null
+    if (!match) return plain+text.slice(at)
+    const [all,,code,label,address,bold,gone,star,underline,url,sign] = match, inner = bold??gone??star??underline
+    plain += text.slice(at,at+match.index)
+    if (code!==undefined) plain += code
+    else if (label!==undefined) { const words = plainInline(label,depth+1); plain += !address||words===address ? words : words ? `${words} (${address})` : address }
+    else plain += inner!==undefined ? plainInline(inner,depth+1) : url??sign??all
+    at += match.index+all.length
+  }
+  return plain
+}
+
+function plainBlocks(blocks:Block[]):string {
+  return blocks.map((block,i)=>{
+    // A list belongs to the line before it, and a heading to what follows.
+    const before = blocks[i-1]?.kind, between = !i?'':before==='heading'||before==='text'&&block.kind==='list'?'\n':'\n\n'
+    const indented = (text:string,by:string) => text.split('\n').join('\n'+by)
+    switch (block.kind) {
+      case 'code': return between+block.text
+      case 'rule': return between+'———'
+      case 'quote': return between+plainBlocks(block.blocks).split('\n').map(line=>('> '+line).trimEnd()).join('\n')
+      case 'list': return between+block.items.map(({done,blocks:item},n)=>{
+        const mark = done!==undefined ? done?'☑':'☐' : block.ordered ? `${block.start+n}.` : '•'
+        return `${mark} ${indented(plainBlocks(item),'   ')}`
+      }).join('\n')
+      case 'table': {
+        const head = block.head.map(cell=>plainInline(cell))
+        // Each row by itself: what it is about first, and then every value with the name of its column.
+        return between+(block.rows.length?block.rows:[block.head]).map(row=>{
+          const [first='',...rest] = row.map(cell=>plainInline(cell))
+          const values = rest.flatMap((value,n)=>!value?[]:[head.length>2&&head[n+1]?`${head[n+1]}: ${value}`:value])
+          return '• '+[first,values.join(', ')].filter(Boolean).join(' – ')
+        }).join('\n')
+      }
+      default: return between+plainInline(block.text)
+    }
+  }).join('')
+}
+
+/** The same text for a place that shows no Markdown, such as a messenger. */
+export const plainMarkdown = (source:string):string => plainBlocks(parseMarkdown(hideMarkdownComments(source)))

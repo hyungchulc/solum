@@ -1,6 +1,7 @@
 import { createHash, randomBytes, randomInt, randomUUID, timingSafeEqual } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { buildQuickCaptureRecord } from "../capture/quickCapture.js";
+import { Outages } from "../connectors/outages.js";
 import { ChangeReceipts } from "../db/changeReceipts.js";
 import { addColumn, type OneDb } from "../db/oneDb.js";
 import { applyView, DEFAULT_VIEW } from "../db/recordViews.js";
@@ -71,7 +72,7 @@ export interface WaitingDevice { id: string; name: string; may: DeviceRight[]; c
 export interface DeviceWish { id: string; device: string; name: string; may: DeviceRight[]; more: DeviceRight[]; until: string }
 /** What is true of a task now. `missing` is also something that is no task. */
 export type DeviceTaskState = "open" | "done" | "archived" | "trash" | "missing";
-export interface DueItem { id: string; type: "task" | "event"; title: string; dueAt?: string; startAt?: string; overdue: boolean }
+export interface DueItem { id: string; type: "task" | "event"; title: string; dueAt?: string; startAt?: string; overdue: boolean; /** Its calendar or task list cannot be read since then, so it can have changed there. */ lastRead?: string }
 
 /** Of one device, for the log of permissions. */
 export const devicePermission = (id: string) => `device:${id}`;
@@ -281,8 +282,10 @@ export class Devices {
     const all = (["overdue", "today"] as const).flatMap((due) => applyView(records, { ...DEFAULT_VIEW, due, sort: { field: "dueAt", direction: 1 } }, now)
       .filter(({ status }) => status !== "done" && status !== "archived")
       .map(({ id, type, title, dueAt, startAt }): DueItem => ({ id, type: type as DueItem["type"], title, ...(dueAt && { dueAt }), ...(startAt && { startAt }), overdue: due === "overdue" })));
+    const items = all.slice(0, DEVICE_LIMITS.due), lastReads = new Outages(this.db, this.now).lastReads(items.map(({ id }) => id));
+    for (const item of items) if (lastReads.has(item.id)) item.lastRead = lastReads.get(item.id)!;
     this.used(device);
-    return { day: `${now.getFullYear()}-${two(now.getMonth() + 1)}-${two(now.getDate())}`, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone, items: all.slice(0, DEVICE_LIMITS.due), more: all.length > DEVICE_LIMITS.due };
+    return { day: `${now.getFullYear()}-${two(now.getMonth() + 1)}-${two(now.getDate())}`, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone, items, more: all.length > DEVICE_LIMITS.due };
   }
 
   /**

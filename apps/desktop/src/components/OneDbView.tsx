@@ -9,8 +9,10 @@ import { fields, hiddenFilters, sortName, ViewBar } from './ViewBar'
 import { RecordGallery } from './RecordGallery'
 import { RollupText } from './RecordLinks'
 import { RecordForm, types } from './RecordForm'
+import { DueText } from './Repeats'
 import { BookmarkButton } from './BookmarkButton'
 import { NoteTransfer } from './NoteTransfer'
+import { StoppedCalendars } from './StoppedCalendars'
 import { TrashView } from './TrashView'
 import { useUploads } from './uploads'
 import { sourceText } from '../recordSources'
@@ -245,6 +247,7 @@ export function OneDbView({data,refresh,savedId,setSavedId,intent,onIntentDone,o
         {uploadTarget&&<span className="upload-hint">{t('Or drop them here')}</span>}
       </div>
       {mode!=='Dashboard'&&data.captures.listed<data.captures.total&&(!view.type||view.type==='capture')&&<p className="muted">{t('Of {total} captures, only the newest and those with a star, a status or a link are here. The search and the timeline have all of them.',{total:formatNumber(locale,data.captures.total)})}</p>}
+      {mode!=='Dashboard'&&<StoppedCalendars records={records} always={mode==='Calendar'} fresh={data}/>}
       {(error||uploads.error)&&<p role="alert">{error||uploads.error}</p>}
       {mode==='Table'&&<div className="table-wrap one-db-table" role="region" aria-label={t('Table')} tabIndex={0}><table><thead><tr>
         {(Object.keys(fields) as (keyof typeof fields)[]).filter(field=>field!=='source'||bySource).map(field=>heading(field,t(fields[field])))}
@@ -255,7 +258,7 @@ export function OneDbView({data,refresh,savedId,setSavedId,intent,onIntentDone,o
         <td><span className="chip">{t(recordTypes[r.type])}</span><ChosenTarget record={r}/></td>
         <td><button className="chip" disabled={!!busy} title={t('Cycle status')} onClick={()=>move(r,columns[(columns.indexOf(r.status)+1)%columns.length])}>
           <span className="size-2 rounded-full" style={{background:colors[r.status]}}/>{t(statuses[r.status])}</button></td>
-        <td>{t(priorities[r.priority])}</td><td className="whitespace-nowrap">{r.dueAt||r.startAt?shortDate((r.dueAt||r.startAt)!,locale):'—'}</td>
+        <td>{t(priorities[r.priority])}</td><td className="whitespace-nowrap">{r.dueAt||r.startAt?<DueText record={r}/>:'—'}</td>
         <td className="muted">{r.tags.join(', ')||'—'}</td>
         <td><label className="inline-flex items-center gap-1 cursor-pointer hover:text-accent" title={t('Attach files')}><Paperclip size={15}/>{r.attachments.length}
           <input type="file" aria-label={t('Attach files to {title}',{title:r.title})} multiple className="sr-only" disabled={!!uploads.pending} onChange={e=>{void uploads.add(Array.from(e.target.files??[]),r.id);e.target.value=''}}/></label></td>
@@ -276,7 +279,7 @@ export function OneDbView({data,refresh,savedId,setSavedId,intent,onIntentDone,o
             onClickCapture={e=>{if(!skipOpen.current) return; skipOpen.current=false; if(e.detail===0) return; e.preventDefault(); e.stopPropagation()}}>
             <button className="font-medium text-left break-words w-full hover:text-accent" onClick={()=>setEditing(r)}>{r.title}</button>
             <div className="flex items-center gap-1">
-              <span className="muted mr-auto">{t(recordTypes[r.type])}{r.dueAt&&' · '+shortDate(r.dueAt,locale)}<ChosenTarget record={r}/></span>
+              <span className="muted mr-auto">{t(recordTypes[r.type])}{r.dueAt&&<> · <DueText record={r}/></>}<ChosenTarget record={r}/></span>
               {movable&&i>0&&<button disabled={!!busy} className="icon" aria-label={t('Move to {status}',{status:nameOf(values[i-1])})} onClick={()=>moveTo(r,values[i-1])}><ChevronLeft/></button>}
               {movable&&i<values.length-1&&<button disabled={!!busy} className="icon" aria-label={t('Move to {status}',{status:nameOf(values[i+1])})} onClick={()=>moveTo(r,values[i+1])}><ChevronRight/></button>}
             </div>
