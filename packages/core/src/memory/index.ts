@@ -11,8 +11,10 @@ export { ForestPasses, type PageChange, type PassOffer, type PassSettings } from
 export type { ForestPass } from "./forestTools.js";
 export * from "./memoryHub.js";
 export { isDay } from "./newest.js";
+export { lineDiff } from "./lineDiff.js";
 export * from "./links.js";
 export * from "./pages.js";
+export * from "./versions.js";
 export * from "./forestGrants.js";
 export * from "./forestReview.js";
 export * from "./forestProposals.js";

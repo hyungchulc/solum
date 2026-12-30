@@ -162,6 +162,8 @@ function isPage(path: unknown): path is string {
 /** Gives a plugin's store everything else a memory system needs. Its own notes are kept in `stateDir`, not in the store. */
 export class PluginAdapter extends MarkdownAdapter {
   protected readonly directories: string[] = [];
+  /** What a store keeps of a page that was changed or deleted is its own business, so nothing is promised about it here. */
+  override readonly versions = undefined;
 
   constructor(
     readonly kind: MemorySystemKind,

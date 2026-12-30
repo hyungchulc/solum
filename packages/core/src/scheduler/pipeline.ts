@@ -289,7 +289,7 @@ export function pipelinesIn(sqlite: DatabaseSync): PipelinesThen {
   };
 }
 
-const DAYS = { old_captures: ["dataRetentionDays"], old_pictures: ["shrinkCapturePicturesDays"], old_sound: ["soundRetentionDays"], old_trash: ["trashRetentionDays", "dataRetentionDays"] } as const;
+const DAYS = { old_captures: ["dataRetentionDays"], old_pictures: ["shrinkCapturePicturesDays"], old_sound: ["soundRetentionDays"], old_trash: ["trashRetentionDays", "dataRetentionDays", "versionRetentionDays"] } as const;
 
 /**
  * Whether a step could do more with the settings in `to` than with those in `from`: ask another model, spend more, or delete what

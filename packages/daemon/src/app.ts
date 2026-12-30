@@ -71,7 +71,7 @@ import { bringChats, bringNotes, previewChatImport, previewNotes, readFromNotion
 import { NotionImport } from "./notionImport.js";
 import { answerAsk, clearAsk, listAsks } from "./agentChanges.js";
 import { listPermissions, notePermissions, permissionLog, takeBack } from "./permissions.js";
-import { listPages, readPage, requireInstance, savePage } from "./memoryPages.js";
+import { deletedPages, deletePage, forgettable, forgetVersions, listPages, listVersions, putBack, readPage, readVersion, requireInstance, savePage } from "./memoryPages.js";
 import { declineForestRead, disableForestRead, enableForestRead, forestGrantStatus, grantForestRead, reopenForestRead, revokeAllForestReads, revokeForestRead } from "./forestGrants.js";
 import { approveForestProposal, listForestProposals, pruneForestProposals, rejectForestProposal, summaryForestProposals } from "./forestProposals.js";
 import { inboxForestToolsOf } from "./forestInbox.js";
@@ -2399,6 +2399,21 @@ async function commitMemory({ ctx, body }: RouteCall) {
   return ctx.memoryHub.commitWrite(id, UI_ACTOR, "user_direct");
 }
 
+function putPageBack({ ctx, body }: RouteCall) {
+  authorizeUserAction(ctx, "memory_commit_upper", `${reqString(body, "path")}, back to an earlier version`);
+  return putBack(ctx.memoryHub, body);
+}
+
+function deleteMemoryPage({ ctx, body }: RouteCall) {
+  authorizeUserAction(ctx, "memory_commit_upper", `${reqString(body, "path")}, to the trash`);
+  return deletePage(ctx.memoryHub, body);
+}
+
+function forgetPageVersions({ ctx, body }: RouteCall) {
+  authorizeUserAction(ctx, "memory_commit_upper", `earlier versions of ${optString(body, "path") ?? "all pages"}, for good`);
+  return forgetVersions({ hub: ctx.memoryHub, db: ctx.db }, body);
+}
+
 async function rejectMemory({ ctx, body }: RouteCall) {
   return { proposal: await ctx.memoryHub.rejectWrite(reqString(body, "proposalId"), "user_direct") };
 }
@@ -3404,6 +3419,14 @@ const ROUTES: Route[] = [
   route("GET", "/api/memory/pages", startsPrograms(({ ctx, query }) => listPages(ctx.memoryHub, reqString(query, "instance")))),
   route("GET", "/api/memory/page", startsPrograms(({ ctx, query }) => readPage(ctx.memoryHub, reqString(query, "instance"), reqString(query, "path")))),
   route("POST", "/api/memory/page", ({ ctx, body }) => savePage(ctx.memoryHub, body)),
+  // Only the user puts a page back, deletes it or removes earlier versions. No tool of an agent leads here, see `memory_rollback` in mcp.ts.
+  route("GET", "/api/memory/versions", startsPrograms(({ ctx, query }) => listVersions(ctx.memoryHub, reqString(query, "instance"), reqString(query, "path"), optCount(query, "limit")))),
+  route("GET", "/api/memory/versions/one", startsPrograms(({ ctx, query }) => readVersion(ctx.memoryHub, reqString(query, "instance"), reqString(query, "path"), reqString(query, "revision")))),
+  route("POST", "/api/memory/versions/put-back", putPageBack),
+  route("GET", "/api/memory/versions/forget", startsPrograms(({ ctx, query }) => forgettable({ hub: ctx.memoryHub, db: ctx.db }, reqString(query, "instance"), optString(query, "path")))),
+  route("POST", "/api/memory/versions/forget", forgetPageVersions),
+  route("GET", "/api/memory/pages/deleted", startsPrograms(({ ctx, query }) => deletedPages(ctx.memoryHub, reqString(query, "instance")))),
+  route("POST", "/api/memory/pages/delete", deleteMemoryPage),
   route("POST", "/api/channels/:id/chats", listChats),
   route("POST", "/api/channels/:id", connectChannel),
   route("PATCH", "/api/channels/:id", switchChannel),

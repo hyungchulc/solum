@@ -255,7 +255,7 @@ const TOOLS: Record<string, Tool> = {
   },
   memory_rollback: {
     writes: true,
-    description: "Undo a memory revision. Requires the user's own action in Solum, so agent calls are denied and audited.",
+    description: "Undo a memory revision. Only the user does this, in the app under Memory, Earlier versions, so agent calls are denied and audited.",
     properties: { revisionId: text("Revision id") },
     required: ["revisionId"],
     run: async (args, ctx, actor) => {

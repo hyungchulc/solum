@@ -9,6 +9,8 @@ import { ForestAgent } from "../memory/forestAgent.js";
 import { ForestPasses, type PageChange, type PassSettings } from "../memory/forestPasses.js";
 import type { ForestPass } from "../memory/forestTools.js";
 import type { MemoryHub } from "../memory/memoryHub.js";
+import { forgetProposalTexts } from "../memory/forestProposals.js";
+import { dropOldVectors } from "../memory/vectors.js";
 import { trustedWrite } from "../memory/memoryForest.js";
 import { runEvalCases } from "../models/answerEvalCases.js";
 import { AUTO_MODEL, generateAssistantReply, LOCAL_MODEL } from "../models/modelRouter.js";
@@ -143,9 +145,9 @@ export const STEPS: Record<StepKind, StepDefinition> = {
   },
   old_trash: {
     ...plain, kind: "old_trash", title: "Empty the old trash",
-    does: "Deletes for good what has been in the trash for longer than the number of days you have set. Old captures in there go by the number of days for captures.",
-    reads: ["The trash", DAYS], writes: ["Deletes items of the trash and their files"],
-    removes: true, unset: NOT_SET, counts: { trashRemoved: "Deleted from the trash" }, run: async ({ db }) => oldTrash(db),
+    does: "Deletes for good what has been in the trash for longer than the number of days you have set, with deleted pages of the memory. Old captures in there go by the number of days for captures, and earlier versions of memory pages by their own.",
+    reads: ["The trash", DAYS], writes: ["Deletes items of the trash and their files", "Deletes earlier versions of memory pages"],
+    removes: true, unset: NOT_SET, counts: { trashRemoved: "Deleted from the trash", versionsRemoved: "Earlier versions of pages removed" }, run: ({ db, hub }) => oldTrash(db, hub),
   },
   collect_notes: {
     ...plain, memory: true, kind: "collect_notes", title: "Collect daily notes",
@@ -336,11 +338,36 @@ function oldSound(db: OneDb): StepResult | null {
 }
 
 /** By the days for the trash, and those for captures. Being in the trash does not keep a capture for longer. One scrub runs at the end of both. */
-function oldTrash(db: OneDb): StepResult | null {
-  const { dataRetentionDays, trashRetentionDays: days } = getSettings(db).advanced;
-  if (!days && !dataRetentionDays) return null;
-  const removed = new RecordTrash(db).purgeOldRetention(days, dataRetentionDays).removed;
-  return { summary: `Removed ${removed} records from the trash.`, metrics: { trashRemoved: removed } };
+async function oldTrash(db: OneDb, hub: MemoryHub): Promise<StepResult | null> {
+  const { dataRetentionDays, trashRetentionDays: days, versionRetentionDays: versionDays } = getSettings(db).advanced;
+  if (!days && !dataRetentionDays && !versionDays) return null;
+  const removed = days || dataRetentionDays ? new RecordTrash(db).purgeOldRetention(days, dataRetentionDays).removed : 0;
+  const { pages, versions } = days || versionDays ? await oldVersions(db, hub, versionDays, days) : { pages: 0, versions: 0 };
+  return {
+    summary: lines((days > 0 || dataRetentionDays > 0) && `Removed ${removed} records from the trash.`, pages && `Removed ${pages} deleted memory pages.`, (versions > 0 || !days && !dataRetentionDays) && `Removed ${versions} earlier versions of memory pages.`),
+    metrics: { trashRemoved: removed + pages, ...(versionDays > 0 && { versionsRemoved: versions }) },
+  };
+}
+
+/** Of every memory that is within reach, also one that is not in use now. One that fails does not keep the others from it, and is a failure after that. */
+async function oldVersions(db: OneDb, hub: MemoryHub, versionDays: number, trashDays: number) {
+  const removed = { pages: 0, versions: 0 }, failures: unknown[] = [];
+  for (const kind of hub.kinds) {
+    const memory = hub.getAdapter(kind);
+    if (hub.unavailableDir(kind) || !memory.forgetOld) continue;
+    try {
+      const { pages, versions, proposals } = await memory.forgetOld({ versionDays, trashDays });
+      removed.pages += pages; removed.versions += versions;
+      if (!versions && !pages && !proposals.length) continue;
+      forgetProposalTexts(db, proposals);
+      db.markScrubNeeded();
+      // Only for pages that are files here. The next search does it for the others.
+      if (memory.versions) dropOldVectors(db, kind, await memory.exportEntries());
+    } catch (error) { failures.push(error); }
+  }
+  db.flushScrub();
+  if (failures.length) throw failures[0];
+  return removed;
 }
 
 async function backup({ db, isOn, signal }: StepCall): Promise<StepResult> {

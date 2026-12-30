@@ -1,9 +1,10 @@
+import { readdirSync } from "node:fs";
 import {
-  backlinksOf, checkReaderPath, dailyFolder, dailyNotes, layerOfPath, pageHash, pageIndex, resolveLinks, suggestedPathFor, titleOf,
-  type MemoryHub,
+  backlinksOf, checkReaderPath, dailyFolder, dailyNotes, dropOldVectors, forgetProposalTexts, isPluginKind, layerOfPath, lineDiff, pageHash, pageIndex, resolveLinks,
+  StalePageError, suggestedPathFor, titleOf, told, type MemoryAdapter, type MemoryHub, type MemoryVersions, type OneDb,
 } from "@solum/core";
 import { refuse } from "./refuse.js";
-import { InputError, reqString, type Input } from "./validate.js";
+import { InputError, optString, reqString, type Input } from "./validate.js";
 
 const UI_ACTOR = "desktop_ui";
 const MOST = { chars: 1_000_000, backlinks: 200 };
@@ -30,11 +31,20 @@ function checked(path: string) {
   }
 }
 
+/** Whether Solum keeps what pages were before a change, or who looks after them. */
+const versionsIn = (memory: MemoryAdapter): "kept" | "plugin" | "elsewhere" => (memory.versions ? "kept" : isPluginKind(memory.kind) ? "plugin" : "elsewhere");
+
+function kept(memory: MemoryAdapter): MemoryVersions {
+  if (memory.versions) return memory.versions;
+  throw versionsIn(memory) === "plugin" ? refuse(403, "A plugin keeps the pages of this memory, so Solum cannot put earlier versions back or delete pages here.")
+    : refuse(403, "This memory is looked after outside Solum, so its pages can only be read here.");
+}
+
 export async function listPages(hub: MemoryHub, instance: string) {
   const memory = shown(hub, instance);
   const [pages, { readOnly }] = await Promise.all([memory.outlines?.(), memory.status()]);
   return {
-    instance, readOnly: !!readOnly, listed: !!pages,
+    instance, readOnly: !!readOnly, listed: !!pages, versions: versionsIn(memory),
     pages: (pages ?? []).map(({ path, title, layer, updatedAt }) => ({ path, title, layer, updatedAt })).sort((a, b) => a.path.localeCompare(b.path)),
     unreadable: pages && memory.unreadable?.() || [], dailyNotes: dailyNotes(pages ?? []), dailyFolder: dailyFolder(memory.kind, pages ?? []),
   };
@@ -50,7 +60,7 @@ export async function readPage(hub: MemoryHub, instance: string, path: string) {
   const index = pageIndex(pages ?? [{ path, title, layer }]);
   const backlinks = backlinksOf(path, pages ?? [], index);
   return {
-    instance, path, title, layer, content, seen: pageHash(content), readOnly: !!readOnly, listed: !!pages,
+    instance, path, title, layer, content, seen: pageHash(content), readOnly: !!readOnly, listed: !!pages, mayDelete: !!memory.versions?.mayDelete(path),
     links: resolveLinks(path, content, index, (from, link) => suggestedPathFor(kind, from, link)),
     backlinks: backlinks.slice(0, MOST.backlinks), backlinkCount: backlinks.length,
   };
@@ -58,7 +68,7 @@ export async function readPage(hub: MemoryHub, instance: string, path: string) {
 
 /**
  * Saves what the user wrote. `seen` is that of the page as it was read, or null for a page that was not there. A layer that needs
- * approval gets a proposal, and the page changes once that is approved. Each change can be rolled back.
+ * approval gets a proposal, and the page changes once that is approved. Each change can be put back, see `putBack`.
  */
 export async function savePage(hub: MemoryHub, body: Input) {
   const memory = shown(hub, reqString(body, "instance"));
@@ -84,4 +94,81 @@ export async function savePage(hub: MemoryHub, body: Input) {
     authorModel: UI_ACTOR, provenance: "user_direct", evidenceRefs: [],
   });
   return { saved: proposal.status === "committed", unchanged: false, path };
+}
+
+/** What happened to a page, newest first, without the texts. */
+export async function listVersions(hub: MemoryHub, instance: string, path: string, limit = 50) {
+  const memory = shown(hub, instance), versions = kept(memory);
+  checked(path);
+  return { instance, path, ...await versions.list(path, limit) };
+}
+
+/** One change of a page: the text before it, what it changed, and the page now. `seen` goes back with `putBack` once the user has looked at both. */
+export async function readVersion(hub: MemoryHub, instance: string, path: string, revision: string) {
+  const memory = shown(hub, instance), versions = kept(memory);
+  checked(path);
+  const { before, after, now, isNow } = await versions.text(path, revision);
+  return { instance, path, revision, before, now, seen: seenOf(now), isNow, ...(after !== undefined && { diff: lineDiff(before ?? "", after ?? "") }) };
+}
+
+const seenOf = (content: string | null) => (content === null ? null : pageHash(content));
+
+/** Null is a page that was not there when the user looked. */
+function reqSeen(body: Input): string {
+  const { seen } = body;
+  if (seen === null) return pageHash(null);
+  if (typeof seen !== "string" || !/^[\da-f]{64}$/.test(seen)) throw new InputError("seen must come from the page as it was read, or be null for no page.");
+  return seen;
+}
+
+/**
+ * Gives a page the text from before a change, which is a change of its own. Without `seen` only when nothing has changed the page
+ * since. Otherwise the answer has the page as it is now, and `seen` says that the user has looked at that beside the earlier text.
+ */
+export async function putBack(hub: MemoryHub, body: Input) {
+  const memory = shown(hub, reqString(body, "instance")), versions = kept(memory), path = reqString(body, "path"), revision = reqString(body, "revision");
+  checked(path);
+  // The page that the user looks at, and no other one that this revision may be of. It also refuses one that is not kept any more.
+  const { now, isNow } = await versions.text(path, revision);
+  if (body.seen === undefined && !isNow) throw told(StalePageError, "This page was changed after that. Nothing was put back. Look at both texts first.", undefined, now);
+  const { restoredRevision } = await memory.rollback(revision, UI_ACTOR, "user_direct", body.seen === undefined ? pageHash(now) : reqSeen(body));
+  return { path, revision: restoredRevision };
+}
+
+export async function deletedPages(hub: MemoryHub, instance: string) {
+  return { instance, pages: await kept(shown(hub, instance)).deleted() };
+}
+
+/** Moves a page to the trash of its memory. `seen` is that of the page as the user has read it. */
+export async function deletePage(hub: MemoryHub, body: Input) {
+  const memory = shown(hub, reqString(body, "instance")), versions = kept(memory), path = reqString(body, "path");
+  checked(path);
+  const { revisionId } = await versions.deletePage(path, reqSeen(body), UI_ACTOR);
+  return { path, revision: revisionId };
+}
+
+/** Whole copies of an earlier workspace that Solum has set aside here and never deletes. They have the memory of then. */
+const setAside = (workspaceDir: string) => readdirSync(workspaceDir).filter((name) => /^(before-restore|damaged)-/.test(name)).sort();
+
+function pathIn(path: string | undefined) {
+  if (path !== undefined) checked(path);
+  return path;
+}
+
+/** What `forgetVersions` would remove for good, of one page or of all, and what Solum does not reach with that. */
+export async function forgettable({ hub, db }: { hub: MemoryHub; db: OneDb }, instance: string, page?: string) {
+  const memory = shown(hub, instance), plan = await kept(memory).forgetting(pathIn(page));
+  return { instance, ...(page !== undefined && { path: page }), ...plan, setAside: setAside(db.workspaceDir) };
+}
+
+/** Exactly what was listed under `digest`. After it, the text is in no page, no version, no proposal and not in the database. */
+export async function forgetVersions({ hub, db }: { hub: MemoryHub; db: OneDb }, body: Input) {
+  const memory = shown(hub, reqString(body, "instance")), page = pathIn(optString(body, "path"));
+  const { versions, proposals, filesLeft } = await kept(memory).forget(reqString(body, "digest"), page);
+  // Marked before the rest, so that a stop right here still ends in a clean database.
+  db.markScrubNeeded();
+  forgetProposalTexts(db, proposals);
+  dropOldVectors(db, memory.kind, await memory.exportEntries().catch(() => []));
+  db.flushScrub();
+  return { versions, proposals: proposals.length, filesLeft };
 }

@@ -79,7 +79,7 @@ export const DEFAULT_SOLUM_SETTINGS: SolumSettings = {
     telemetryAsked: false, telemetryShare: false, telemetryCollectionAuthorized: false,
   },
   usage: { showCompactIndicator: true, showEstimatedBadges: true, quotaWarningThresholdPct: 80, resetDayOfMonth: 1 },
-  advanced: { dataRetentionDays: 0, shrinkCapturePicturesDays: 7, soundRetentionDays: 0, trashRetentionDays: 0, backupDir: "", backupsKept: 7 },
+  advanced: { dataRetentionDays: 0, shrinkCapturePicturesDays: 7, soundRetentionDays: 0, trashRetentionDays: 0, versionRetentionDays: 0, backupDir: "", backupsKept: 7 },
 };
 
 export const SETTINGS_SECTIONS = Object.keys(DEFAULT_SOLUM_SETTINGS) as SettingsSection[];
@@ -171,6 +171,7 @@ export const SETTING_RANGES: Record<string, readonly [min: number, max: number]>
   "privacy.sentRetentionDays": [0, 36_500],
   "advanced.soundRetentionDays": [0, 36_500],
   "advanced.trashRetentionDays": [0, 36_500],
+  "advanced.versionRetentionDays": [0, 36_500],
   "advanced.backupsKept": [1, 1000],
 };
 
