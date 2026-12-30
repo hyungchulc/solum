@@ -165,7 +165,8 @@ describe("what a messenger can read", () => {
       expect([mac.sent.at(-1)!.message, told.at(-1)], question).toEqual([inHome, inHome]);
     }
     // It is in the list of what left, by name.
-    const { entries } = (await call("GET", "/api/sent")).data;
+    // Ten questions make more than the first page of fifty.
+    const { entries } = (await call("GET", "/api/sent?limit=200")).data;
     expect(JSON.stringify(entries)).toContain("Water the ferns");
   }, 60_000);
 
