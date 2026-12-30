@@ -4918,5 +4918,7 @@ export const en = {
   "This choice or the installed program has changed since you saw it, so nothing was changed. Check the program again.": "This choice or the installed program has changed since you saw it, so nothing was changed. Check the program again.",
   "Copies of meeting sound": "Copies of meeting sound",
   "An interrupted transcription has left copies of a recording in the workspace, and Solum could not remove them or prove that they are its own. “Prepare to remove Solum” names them. Quit Solum before you delete yours. The recordings themselves are not affected.": "An interrupted transcription has left copies of a recording in the workspace, and Solum could not remove them or prove that they are its own. “Prepare to remove Solum” names them. Quit Solum before you delete yours. The recordings themselves are not affected.",
+  "The name “{name}” is too long for a file. Nothing was changed. A name can have about 250 Latin letters or 80 Korean ones.": "The name “{name}” is too long for a file. Nothing was changed. A name can have about 250 Latin letters or 80 Korean ones.",
+  "This page is read-only on the disk, so nothing was changed. To change it, allow that for the file first: {path}": "This page is read-only on the disk, so nothing was changed. To change it, allow that for the file first: {path}",
 } as const
 export type MessageKey = keyof typeof en

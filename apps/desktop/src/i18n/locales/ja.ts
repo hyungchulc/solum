@@ -4920,4 +4920,6 @@ export const ja = {
   "This choice or the installed program has changed since you saw it, so nothing was changed. Check the program again.": "表示後にこの選択かインストールされているプログラムが変わったため、何も変更しませんでした。プログラムをもう一度確認してください。",
   "Copies of meeting sound": "会議の音声のコピー",
   "An interrupted transcription has left copies of a recording in the workspace, and Solum could not remove them or prove that they are its own. “Prepare to remove Solum” names them. Quit Solum before you delete yours. The recordings themselves are not affected.": "中断された文字起こしが、録音のコピーをワークスペースに残しています。Solum は削除できなかったか、自分が作ったものだと確認できませんでした。名前は「Solum の削除の準備」に表示されます。自分で削除する場合は、先に Solum を終了してください。元の録音には影響しません。",
+  "The name “{name}” is too long for a file. Nothing was changed. A name can have about 250 Latin letters or 80 Korean ones.": "名前「{name}」はファイル名として長すぎます。何も変更していません。名前に使えるのは、アルファベットで約 250 文字、日本語で約 80 文字までです。",
+  "This page is read-only on the disk, so nothing was changed. To change it, allow that for the file first: {path}": "このページはディスク上で読み取り専用のため、何も変更していません。変更するには、先にファイルへの書き込みを許可してください: {path}",
 } satisfies Record<MessageKey, string>
