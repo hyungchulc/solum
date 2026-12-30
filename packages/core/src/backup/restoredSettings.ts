@@ -75,7 +75,7 @@ export const RESTORED: {
 } = {
   settings: {
     general: {
-      launchAtLogin: offWins, defaultLandingView: "back", globalShortcut: "back", quickCaptureShortcut: "back", meetingShortcut: "back", captionsShortcut: "back",
+      defaultLandingView: "back", globalShortcut: "back", quickCaptureShortcut: "back", meetingShortcut: "back", captionsShortcut: "back",
       answerShortcut: "back", answerPauseMs: "back", language: "back", noticePopups: "back",
       voiceLanguage: "back", voiceSendOnRelease: offWins, voiceElsewhere: offWins,
       // What Solum calls itself, and how it looks. Neither lets it do anything.
@@ -186,6 +186,8 @@ export const RESTORED: {
     "appleNotes.choice": "narrower",
     // The same for looking people up in Apple Contacts.
     "appleContacts.connection": "narrower",
+    // And for Apple Mail with the chosen mailboxes.
+    "appleMail.connection": "narrower",
     // The door for the user's own devices is closed after every restore, see `endRestoredDevices`.
     "devices.door": "now",
     // The folder of device sync and the list of downloaded models are of this computer. A restore ends no sync and downloads nothing.

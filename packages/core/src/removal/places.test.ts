@@ -415,7 +415,7 @@ describe("what this list goes by", () => {
   });
 
   /**
-   * The app says that Solum has added no login item, no shortcut that stays without it, and has changed no
+   * The app says that Solum is a login item only when its switch was turned on (login_item.rs in the Mac shell), has no shortcut that stays without it, and has changed no
    * configuration of other programs. When one of these fails, that is not true any more, or somebody has to look whether it is:
    * then add the new place to `findPlaces`, and change what the app says.
    */
@@ -489,7 +489,7 @@ describe("what this list goes by", () => {
       "packages/core/src/adapters/funnel.ts",
       "packages/core/src/adapters/mcpSession.ts", // portKeeper.ts holds the port of the inbox while an address of the user may lead there, also after solumd. docs/removing-solum.md says how it goes.
       "packages/core/src/adapters/portKeeper.ts", "packages/core/src/adapters/tunnels.ts", "packages/core/src/appPlugins/process.ts", "packages/core/src/benchmarks/answerAdapter.ts",
-      // Runs macOS's osascript with one of two fixed scripts that only read Notes and Contacts, after a press of the user. It writes no file (#491, #490).
+      // Runs macOS's osascript with one of three fixed scripts that read Notes, Contacts and Mail, or open a draft in Mail, after a press of the user. It writes no file (#491, #490, #489).
       "packages/core/src/connectors/automation.ts",
       "packages/core/src/db/workspaceFilesystem.ts", "packages/core/src/extensions/clis.ts", "packages/core/src/memory/agentForest.ts", "packages/core/src/memory/forestAgent.ts", "packages/core/src/memory/forestLock.ts", "packages/core/src/memory/forestPasses.ts", "packages/core/src/memory/forestTools.ts", "packages/core/src/models/catalogProcess.ts", "packages/core/src/models/cliPermissionProbe.ts", "packages/core/src/models/grokCompatibility.ts", "packages/core/src/models/providers.ts", "packages/core/src/models/quotaStatus.ts",
       // Runs only the maker's signed program with fixed arguments (install, --version, sign-in), and macOS's codesign on it (#421).

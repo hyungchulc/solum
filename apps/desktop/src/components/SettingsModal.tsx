@@ -38,6 +38,7 @@ import { StoragePanel } from './StoragePanel'
 import { MemoryManagement } from './MemoryManagement'
 import { DoctorPanel } from './DoctorPanel'
 import { isNativeNoticeAvailable, nativeNotices } from '../nativeNotices'
+import { createLoginItemController, nativeLoginItem, type LoginItemResult } from '../loginItem'
 import { AutoAndQuota, OrderList, Presets, Roles, RoutingMode } from './ModelChoice'
 import { DevicePermissions } from './DevicePermissions'
 import { Group,Row,useFocusOn,ValueInput,PendingSettingFields,flushSettingFields } from './settingsParts'
@@ -152,6 +153,33 @@ function NativeNoticeSetting() {
     {error&&<span role="alert" className="muted">{t(error)}</span>}
   </Row>
 }
+/** What macOS says, not a setting of the workspace, so a restore or an agent cannot turn it on. */
+function LoginItemSetting() {
+  const {t}=useI18n()
+  const [login]=useState(()=>{const adapter=nativeLoginItem();return adapter&&createLoginItemController(adapter)})
+  const [found,setFound]=useState<LoginItemResult>()
+  const [busy,setBusy]=useState(false)
+  useEffect(()=>{
+    if(!login) return
+    // It can also be changed in System Settings, so it is read again when the user comes back. What the last press said stays until the state is another one.
+    const read=()=>void login.refresh().then(next=>{if(next.outcome!=='busy') setFound(old=>old?.status===next.status?old:next)})
+    read();window.addEventListener('focus',read)
+    return ()=>window.removeEventListener('focus',read)
+  },[login])
+  if(!login) return null
+  const label=t('Launch at login'), on=found?.status==='enabled'
+  const problem:MessageKey|undefined=found?.outcome==='refused'?'macOS did not change this. It is as it was before.':found?.status==='unknown'?'Solum could not find out from macOS whether this is on.':undefined
+  return <Group title={t('Startup')}><Row label={label} id="login-item" hint={t(found?.status==='unsupported'?'This needs macOS 13 or later and the installed app.':'Opens Solum when you log in to this Mac.')}>
+    <button id="login-item" type="button" role="switch" className="mac-switch" aria-label={label} aria-checked={on} disabled={busy||!found||found.status==='unsupported'||found.status==='unknown'} onClick={async()=>{
+      setBusy(true)
+      const result=await login.setEnabled(!on)
+      if(result.outcome!=='busy') setFound(result)
+      setBusy(false)
+    }}><span/></button>
+    {found?.status==='requires-approval'&&<span role="status" className="muted">{t('macOS still waits for your permission. Allow Solum in System Settings, General, Login Items.')}</span>}
+    {problem&&<span role="alert" className="muted">{t(problem)}</span>}
+  </Row></Group>
+}
 type Option = { value: string; label: string; disabled?: boolean }
 
 
@@ -200,7 +228,7 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
   requestClose.current=()=>navigate(close)
   const dialog = useRef<HTMLDialogElement>(null)
   const current = settingsTabs.find(item => item.id === tab)!
-  useEffect(() => {
+  useLayoutEffect(() => {
     const element = dialog.current!, previous = document.activeElement as HTMLElement | null
     element.showModal()
     const request=()=>requestClose.current();element.addEventListener('solum:settings-close-request',request)
@@ -306,9 +334,7 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
           {field('general', 'voiceElsewhere', 'Allow speech recognition that may send the sound away', undefined, 'Only used where the speech cannot be recognized on this computer, and never in private mode or for a chat that stays here.')}
           <div className="px-4 pb-3"><WhereVoiceRuns data={data} language={spokenLanguage(settings, locale)}/></div>
         </Group>
-        <Group title={t('Startup')} >
-          {field('general', 'launchAtLogin', 'Launch at login')}
-        </Group>
+        <LoginItemSetting/>
         <Group title={t('Shortcuts')}>
           {quickAsk&&<>
             <Row label={t('Quick Ask shortcut')} id="quick-ask-shortcut" hint={t('A small window to ask your assistant or find a local app. The macOS Spotlight shortcut stays unchanged.')}>
