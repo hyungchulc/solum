@@ -120,10 +120,12 @@ describe("Google Drive Picker picked files API (#521, slice 3h)", () => {
     expect(answers).not.toContain(token);
     expect(answers).not.toContain(account);
 
-    // The row has the four columns only; the audit log has fixed words only: no file name, id, body, token or account.
-    const rows = ctx.db.sqlite.prepare("SELECT * FROM drive_picked_files").all();
+    // The row has the device-local account ID and the four file fields only; the audit log has fixed words only:
+    // no file name, id, body, token or account.
+    const rows = ctx.db.sqlite.prepare("SELECT * FROM drive_picked_files").all() as Record<string, unknown>[];
     expect(rows).toHaveLength(1);
-    expect(Object.keys(rows[0] as object).sort()).toEqual(["file_id", "mime_type", "name", "picked_at"]);
+    expect(Object.keys(rows[0] as object).sort()).toEqual(["account_id", "file_id", "mime_type", "name", "picked_at"]);
+    expect(rows[0]?.account_id).toBe("legacy");
     expect(JSON.stringify(rows)).not.toContain(secretBody);
     expect(JSON.stringify(rows)).not.toContain(token);
     expect(JSON.stringify(rows)).not.toContain(account);
