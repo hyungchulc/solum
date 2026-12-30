@@ -53,6 +53,7 @@ Besides that, in a session:
 - when Solum tells that a task is due or an event begins: the id of the record, its date and the moment. The message itself has no title then. Without it, it would come again,
 - a counter that makes permissions for a capture from before invalid (`native_capture_policy`),
 - a message that was on its way for a connection when the session began is marked as held, or as waiting again,
+- that solumd is running, by the time of a small file in `recovery/`, so that the next start knows of a crash and about when it was. The log of errors gets nothing,
 - the word index of records catches up when the session begins, with what was saved before,
 - what goes by time still goes: entries of the list that are older than you want them, and tasks of the inbox that nobody picked up.
 

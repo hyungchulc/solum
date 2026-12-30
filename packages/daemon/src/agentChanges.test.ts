@@ -203,14 +203,16 @@ it("keeps what a stop left unclear, tells the agent and the user, and does nothi
   await stop(); goOn(); await answered; await start();
   const told = await tool("scheduler_run", wanted);
   expect(told).toMatchObject({ isError: true, structuredContent: { status: "unclear", message: expect.stringContaining("may have been done") } });
-  expect([await asks(), await ctx.scheduler.listRuns()]).toEqual([[], []]);
+  // The run that was cut off is in the history as that, and there is no other one.
+  const cut = [expect.objectContaining({ jobId: "brief", status: "error", summary: "Solum was stopped or could not go on in the middle of this run." })];
+  expect([await asks(), await ctx.scheduler.listRuns()]).toEqual([[], cut]);
   expect(await unclear()).toEqual([{ id: job.id, at: job.at, way: "mcp_http", agent: "codex", job: { id: "brief", type: "brief", name: job.change.kind === "job" && job.change.job.name } }]);
   expect(((await call("GET", "/api/notices")).data as NoticeList).notices).toContainEqual(expect.objectContaining({ kind: "agent_change", unclear: true, agent: "codex", seen: false }));
   // An old window can no longer say yes to it, and another start forgets nothing.
   expect((await answer(job, "once")).status).toBe(409); await stop(); await start(); expect(await status("scheduler_run", wanted)).toBe("unclear");
   // The user has looked. The same call is a new question then.
   expect((await call("DELETE", `/api/agent-asks/${job.id}`)).data).toEqual({ asks: [], unclear: [] });
-  expect([await status("scheduler_run", wanted), await ctx.scheduler.listRuns()]).toEqual(["waiting", []]);
+  expect([await status("scheduler_run", wanted), await ctx.scheduler.listRuns()]).toEqual(["waiting", cut]);
   // Only what is unclear goes that way.
   expect((await call("DELETE", `/api/agent-asks/${(await asks())[0]!.id}`)).data.asks).toHaveLength(1);
 });

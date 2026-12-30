@@ -1072,6 +1072,12 @@ describe("a library of Reprise", () => {
     expect(await ask("R1-1")).toMatchObject({ status: 400, error: expect.stringContaining("not a recovery key") });
     expect(JSON.stringify(await ask(key.replace("06CT0", "06CT8")))).not.toContain("06CT");
     expect((await call("POST", "/api/reprise/import", { sourcePath: "library.sqlite" })).status).toBe(400);
+    // How much it is, before anything comes.
+    expect((await call("POST", "/api/reprise/size", { sourcePath: "library.sqlite" })).status).toBe(400);
+    expect(await call("POST", "/api/reprise/size", { sourcePath: path.join(workspaceDir, "gone") })).toMatchObject({ status: 400, data: { error: "No library of Reprise was found there." } });
+    const { size } = await ok("POST", "/api/reprise/size", { sourcePath });
+    expect(size).toMatchObject({ encrypted: false, screens: 1, transcripts: 0, pictures: { count: 0, bytes: 0 }, freeBytes: expect.any(Number) });
+    expect(ctx.db.listRecords({ type: "capture" }).some(({ body }) => body === "A heron")).toBe(false);
     expect((await ok("GET", "/api/reprise/import")).import).toBe(null);
     expect(await importLibrary({ sourcePath })).toMatchObject({ report: { sourcePath, scanned: 1, imported: 1, total: 1 }, problems: 0 });
     // Neither the key nor what went wrong with a path is kept as more than a text.
