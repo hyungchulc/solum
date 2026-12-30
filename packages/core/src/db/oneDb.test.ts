@@ -114,6 +114,16 @@ describe("records", () => {
     expect(titles({ type: "task", tag: "work", search: "alpha" })).toEqual(["Alpha 100%"]);
     expect(db.listRecords({ limit: 2 })).toHaveLength(2);
   });
+
+  it("finds Korean that came from the Finder, where each letter is kept in parts", () => {
+    add({ title: "보고서 " + "한글.pdf".normalize("NFD"), body: "계획".normalize("NFD"), tags: ["회의".normalize("NFD")] });
+    add({ title: "보고서 한글.pdf", body: "계획", tags: ["회의"] });
+    for (const form of ["NFC", "NFD"]) {
+      const count = (filter: { search?: string; tag?: string }) => db.countRecords(filter);
+      expect(["보고서 한글", "계획", "회의"].map((text) => count({ search: text.normalize(form) }))).toEqual([2, 2, 2]);
+      expect(count({ tag: "회의".normalize(form) })).toBe(2);
+    }
+  });
 });
 
 describe("attachments", () => {
@@ -570,4 +580,15 @@ it("rejects normalized impossible dates and honors a genuinely newer zoned leap-
       finally { db.close(); }
     } finally { rmSync(root, { recursive: true, force: true }); }
   }
+});
+
+it("takes back only the inner of two steps when that one fails, and both when the outer one does", () => {
+  const titles = () => db.listRecords().map(({ title }) => title).sort(), fail = () => { throw new Error("no"); };
+  db.transaction(() => {
+    add({ title: "outer" });
+    expect(() => db.transaction(() => { add({ title: "inner" }); fail(); })).toThrow("no");
+    db.transaction(() => add({ title: "second" }));
+  });
+  expect(() => db.transaction(() => { db.transaction(() => add({ title: "lost" })); fail(); })).toThrow("no");
+  expect(titles()).toEqual(["outer", "second"]);
 });

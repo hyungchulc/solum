@@ -4,12 +4,12 @@ import type { OneDbRecord } from '../api'
 import type { ResolvedMemoryLink } from '../../../../packages/core/src/memory/pages'
 import { useI18n } from '../i18n'
 import { linkedRecord } from '../markdown/editing'
-import { INLINE, MAX_DEPTH, parseMarkdown, type Block } from '../../../../packages/core/src/markdown'
+import { INLINE, MAX_DEPTH, parseMarkdown, hideMarkdownComments, type Block } from '../../../../packages/core/src/markdown'
 
 export { parseMarkdown }
 
 /**
- * Shows Markdown that a model or someone else wrote. It only ever builds React elements, so HTML in the text stays text. Images are
+ * Shows Markdown that a model or someone else wrote. It only ever builds React elements, so HTML in the text stays text (comments are hidden). Images are
  * links, because loading one could tell its server what is in the text.
  */
 
@@ -48,20 +48,26 @@ function RecordLink({id,source,children}:{id:string; source:string; children:Rea
 }
 
 const SAFE_LINK = /^(https?:\/\/|mailto:)[^\s]+$/i
-function inline(text:string,pages?:PageLinks,depth=0):ReactNode[] {
+type CitationActions = ReadonlyMap<string,()=>void>
+const Citations=createContext<CitationActions|undefined>(undefined)
+function citationText(text:string,citations?:CitationActions):ReactNode[] {
+  if(!citations?.size)return [text]
+  return text.split(/(\[(?:R|M)?[1-9][0-9]*\])/g).map((part,index)=>citations.has(part)?<button key={index} type="button" className="chat-citation" onClick={citations.get(part)}>{part}</button>:part)
+}
+function inline(text:string,pages?:PageLinks,depth=0,citations?:CitationActions):ReactNode[] {
   const nodes:ReactNode[] = []
   let rest = text
   while (rest) {
     const found = depth>MAX_DEPTH ? null : INLINE.exec(rest)
     const page = pages?.pattern.exec(rest)
     if (page&&(!found||page.index<=found.index)) {
-      if (page.index) nodes.push(rest.slice(0,page.index))
+      if (page.index) nodes.push(...citationText(rest.slice(0,page.index),citations))
       nodes.push(<PageLink link={pages!.byText.get(page[0])!} open={pages!.open}/>)
       rest = rest.slice(page.index+page[0].length)
       continue
     }
-    if (!found) { nodes.push(rest); break }
-    if (found.index) nodes.push(rest.slice(0,found.index))
+    if (!found) { nodes.push(...citationText(rest,citations)); break }
+    if (found.index) nodes.push(...citationText(rest.slice(0,found.index),citations))
     const [all,,code,label,href,bold,gone,star,underline,address,escaped] = found
     if (code!==undefined) nodes.push(<code>{code.trim()||code}</code>)
     else if (href!==undefined) {
@@ -69,9 +75,9 @@ function inline(text:string,pages?:PageLinks,depth=0):ReactNode[] {
       nodes.push(id!==undefined ? <RecordLink id={id} source={all}>{label?inline(label,pages,depth+1):href}</RecordLink>
         : SAFE_LINK.test(href) ? <a href={href} target="_blank" rel="noreferrer">{label?inline(label,pages,depth+1):href}</a> : all)
     }
-    else if (bold!==undefined) nodes.push(<strong>{inline(bold,pages,depth+1)}</strong>)
-    else if (gone!==undefined) nodes.push(<s>{inline(gone,pages,depth+1)}</s>)
-    else if (star!==undefined||underline!==undefined) nodes.push(<em>{inline(star??underline!,pages,depth+1)}</em>)
+    else if (bold!==undefined) nodes.push(<strong>{inline(bold,pages,depth+1,citations)}</strong>)
+    else if (gone!==undefined) nodes.push(<s>{inline(gone,pages,depth+1,citations)}</s>)
+    else if (star!==undefined||underline!==undefined) nodes.push(<em>{inline(star??underline!,pages,depth+1,citations)}</em>)
     else if (address!==undefined) nodes.push(<a href={address} target="_blank" rel="noreferrer">{address}</a>)
     else nodes.push(escaped)
     rest = rest.slice(found.index+all.length)
@@ -90,42 +96,43 @@ export function CopyButton({text,label}:{text:string; label:string}) {
 
 function Blocks({blocks}:{blocks:Block[]}) {
   const {t} = useI18n()
-  const tick = useContext(Note)?.tick, pages = useContext(Pages)
+  const tick = useContext(Note)?.tick, pages = useContext(Pages), citations=useContext(Citations)
   return blocks.map((block,i)=>{
     switch (block.kind) {
       case 'heading': {
         // The page has its own first two levels.
         const Tag = (['h3','h4','h5','h6'] as const)[Math.min(block.level,4)-1]!
-        return <Tag key={i}>{inline(block.text,pages)}</Tag>
+        return <Tag key={i}>{inline(block.text,pages,0,citations)}</Tag>
       }
       case 'code': return <div key={i} className="markdown-code"><CopyButton text={block.text} label={t('Copy code')}/><pre><code>{block.text}</code></pre></div>
       case 'quote': return <blockquote key={i}><Blocks blocks={block.blocks}/></blockquote>
       case 'rule': return <hr key={i}/>
-      case 'table': return <div key={i} className="markdown-table"><table><thead><tr>{block.head.map((cell,j)=><th key={j}>{inline(cell,pages)}</th>)}</tr></thead>
-        <tbody>{block.rows.map((row,j)=><tr key={j}>{row.map((cell,k)=><td key={k}>{inline(cell,pages)}</td>)}</tr>)}</tbody></table></div>
+      case 'table': return <div key={i} className="markdown-table"><table><thead><tr>{block.head.map((cell,j)=><th key={j}>{inline(cell,pages,0,citations)}</th>)}</tr></thead>
+        <tbody>{block.rows.map((row,j)=><tr key={j}>{row.map((cell,k)=><td key={k}>{inline(cell,pages,0,citations)}</td>)}</tr>)}</tbody></table></div>
       case 'list': {
         const items = block.items.map((item,j)=>{
           const [first,...others] = item.blocks
           return <li key={j} className={item.done===undefined?undefined:'markdown-task'}>
             {item.done!==undefined && <input type="checkbox" checked={item.done} aria-label={first?.kind==='text'?first.text:t('Checklist item')} readOnly={!tick} disabled={!tick} onChange={tick&&(e=>tick(item.line,e.target.checked))}/>}
-            {first?.kind==='text' ? <>{inline(first.text,pages)}<Blocks blocks={others}/></> : <Blocks blocks={item.blocks}/>}
+            {first?.kind==='text' ? <>{inline(first.text,pages,0,citations)}<Blocks blocks={others}/></> : <Blocks blocks={item.blocks}/>}
           </li>
         })
         return block.ordered ? <ol key={i} start={block.start}>{items}</ol> : <ul key={i}>{items}</ul>
       }
-      case 'text': return <p key={i}>{inline(block.text,pages)}</p>
+      case 'text': return <p key={i}>{inline(block.text,pages,0,citations)}</p>
     }
   })
 }
 
-export function Markdown({text,note,pages}:{text:string; note?:NoteActions; pages?:PageActions}) {
-  const blocks = useMemo(()=>parseMarkdown(text),[text])
+export function Markdown({text,note,pages,citations}:{text:string; note?:NoteActions; pages?:PageActions; citations?:CitationActions}) {
+  const blocks = useMemo(()=>parseMarkdown(hideMarkdownComments(text)),[text])
   const links = useMemo(()=>{
     if (!pages?.links.length) return undefined
-    const byText = new Map(pages.links.map(link=>[link.raw,link]))
+    // A cell of a table comes without the \ before each | in it.
+    const byText = new Map(pages.links.flatMap(link=>[[link.raw,link],[link.raw.replaceAll('\\|','|'),link]] as const))
     // The longest first, because one can be the start of another.
     const texts = [...byText.keys()].sort((a,b)=>b.length-a.length).map(raw=>raw.replace(/[.*+?^${}()|[\]\\]/g,'\\$&'))
     return {pattern:new RegExp(texts.join('|')),byText,open:pages.open}
   },[pages?.links,pages?.open])
-  return <Note.Provider value={note}><Pages.Provider value={links}><div className="markdown"><Blocks blocks={blocks}/></div></Pages.Provider></Note.Provider>
+  return <Note.Provider value={note}><Pages.Provider value={links}><Citations.Provider value={citations}><div className="markdown"><Blocks blocks={blocks}/></div></Citations.Provider></Pages.Provider></Note.Provider>
 }

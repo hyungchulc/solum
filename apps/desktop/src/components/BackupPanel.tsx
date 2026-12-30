@@ -18,7 +18,7 @@ export const NARROWED_LABELS: Record<string,readonly [place:MessageKey,label:Mes
   'models.routingMode':['Models','Routing mode'], 'models.defaultProvider':['Models','Default provider'], 'models.providerPriority':['Models','Provider priority'],
   'models.taskOverrides':['Models','Per-task overrides'], 'models.monthlyBudgetUsd':['Models','Monthly budget (USD)'], 'models.autoFallbackOnRateLimit':['Models','Auto-fallback on rate limit'], 'models.tokenLimits':['Models','Soft limits for Auto'], 'models.whenOffline':['Models','When there is no connection'],
   'models.dailyTokenLimits':['Models','Soft limits for a day'], 'models.tokenCapDay':['Models','All models together, in tokens a day'], 'models.tokenCapMonth':['Models','All models together, in tokens a month'],
-  'models.roles':['Models','Roles'], 'models.autoDifficulty':['Models','Go by how hard a message is'], 'models.tierModels':['Models','Names of the models of a program'], 'models.reserves':['Models','Reserves for Quota'],
+  'models.roles':['Models','Roles'], 'models.autoDifficulty':['Models','Go by how hard a message is'], 'models.tierModels':['Models','Names of the models of a program'], 'models.reserves':['Models','Reserves for Quota'], 'models.autoTaskProposals':['Models','Automatically propose Tasks'],
   'memory.autoIndexCaptures':['Memory','Auto-index captures'],
   'connections.mcpServerEnabled':['Connections','MCP server enabled'], 'connections.mcpHttpEnabled':['Connections','HTTP MCP transport enabled'], 'connections.repriseCaptureEnabled':['Connections','Reprise capture enabled'],
   'connections.captureIntervalSec':['Connections','Capture interval (sec)'], 'connections.tailscaleBridgeEnabled':['Connections','Tailscale SSH VM Bridge'],
@@ -27,6 +27,9 @@ export const NARROWED_LABELS: Record<string,readonly [place:MessageKey,label:Mes
   'privacy.excludeApps':['Privacy & Security','Excluded Apps'], 'privacy.excludeNotificationApps':['Privacy & Security','Excluded Notification Apps'], 'privacy.excludeNotificationKeywords':['Privacy & Security','Excluded Notification Keywords'],
   'privacy.skipSecureFields':['Privacy & Security','Skip capture while a password field is active'], 'privacy.scrubCaptures':['Privacy & Security','Remove keys and passwords from captured text'],
   'privacy.keepSentText':['Privacy & Security','Keep the exact words, too'], 'privacy.sentRetentionDays':['Privacy & Security','Keep the list for (days)'],
+  'privacy.homeLocalOnly':['Privacy & Security','Keep Home chats on this computer'], 'privacy.homeWebSearch':['Privacy & Security','Allow automatic web search in Home'],
+  'privacy.privateMode':['Privacy & Security','Private mode'], 'privacy.privateLocalOnly':['Privacy & Security','Only models on this computer'],
+  'privacy.privateNames':['Privacy & Security','Names and words to take out'],
   'advanced.dataRetentionDays':['Advanced','Keep captures for (days)'], 'advanced.shrinkCapturePicturesDays':['Advanced','Shrink old capture pictures (days)'], 'advanced.soundRetentionDays':['Advanced','Keep the sound of meetings for (days)'], 'advanced.trashRetentionDays':['Advanced','Keep the trash for (days)'],
 }
 
@@ -104,6 +107,7 @@ export function BackupPanel({folder,jobs,changed}:{folder:string;jobs:SchedulerJ
           <button type="button" className="btn" disabled={!!busy} aria-label={t('Check {name}',{name:item.name})} onClick={()=>void act('verify',async()=>{ await api.verifyBackup(item.name); return checked(item) })}>{t('Check')}</button>
           <button type="button" className="btn" disabled={!!busy} aria-label={t('Restore {name}',{name:item.name})} onClick={()=>{setDone('');ask({shown:found,backup:item})}}>{t('Restore…')}</button></>}
       </li>)}</ul> : <p className="muted">{t('There are no backups in this folder yet.')}</p>)}
+      {!!found?.unfinished?.length && <p className="break-words">{t('Unfinished backups that Solum does not know are hidden in this folder: {names}. One without encryption holds everything readable. Delete them yourself when no other computer is making a backup here.',{names:found.unfinished.join(', ')})}</p>}
     </>}
     {asking && <div role="group" aria-label={t('Restore this backup?')} className="card space-y-2">
       <p>{t('Everything in this workspace is replaced by the backup from {date}: records, chats, files, settings and the memory in the workspace.',{date:stamp(asking.createdAt,locale)})} {contents(asking)}</p>

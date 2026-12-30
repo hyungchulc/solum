@@ -14,18 +14,32 @@ import { useOnline } from './OfflineNotice'
 const EVERY = 60_000
 /** The longest wait between tries while solumd does not answer. */
 const MOST = 5 * 60_000
-export type NoticePage = 'Scheduler'|'Memory'|'Usage'
-const pages = {job_failed:'Scheduler',eval_low:'Scheduler',proposal:'Memory',budget:'Usage',limit:'Usage'} as const satisfies Record<Notice['kind'],NoticePage>
-const actions = {Scheduler:'Open Scheduler',Memory:'Open Memory',Usage:'Open Usage'} as const satisfies Record<NoticePage,MessageKey>
+export type NoticePage = 'Scheduler'|'Memory'|'Usage'|'Meetings'|'Security'
+const pages = {meeting_summary:'Meetings',job_failed:'Scheduler',eval_low:'Scheduler',proposal:'Memory',memory_list:'Memory',agent_change:'Security',budget:'Usage',limit:'Usage'} as const satisfies Record<Notice['kind'],NoticePage>
+const actions = {Meetings:'Open Meetings',Scheduler:'Open Scheduler',Memory:'Open Memory',Usage:'Open Usage',Security:'Open Security'} as const satisfies Record<NoticePage,MessageKey>
+
+/** Bring the Solum window forward after its system notification was clicked. Best effort: outside the desktop app there is no window to show. */
+async function showWindow() {
+  if (typeof window==='undefined' || !('__TAURI_INTERNALS__' in window)) return
+  try {
+    const { getCurrentWindow } = await import('@tauri-apps/api/window')
+    const app = getCurrentWindow()
+    await app.show(); await app.unminimize(); await app.setFocus()
+  } catch { /* The window may already be in front; nothing depends on this. */ }
+}
 
 function useWords(memory:MemorySystemKind) {
   const {t,locale} = useI18n()
   return (notice:Notice):{title:string;detail:string} => {
     switch (notice.kind) {
+      case 'meeting_summary': return {title:t('Meeting summary saved on this computer'),detail:notice.title}
       case 'job_failed': return {title:t('{job} failed',{job:jobName(notice.job.id,notice.job.type,notice.job.name,t)}),detail:notice.summary}
       case 'eval_low': return {title:t('{job} scored {score}%',{job:jobName(notice.job.id,notice.job.type,notice.job.name,t),score:formatNumber(locale,notice.score)}),detail:t('That is below your mark of {mark}%.',{mark:formatNumber(locale,notice.mark)})}
+      case 'memory_list': return {title:t('Solum began a new list of proposals for {memory}',{memory:memoryNames[notice.system]}),detail:t('The old one was damaged, such as by a power cut. Your pages are as they were. What waited for your approval there is not in the new list. The damaged file is still here: {file}',{file:notice.file})}
       case 'proposal': return {title:t('A memory page waits for your approval'),detail:t('{page} in {memory}, proposed by {author}',{page:notice.title,memory:memoryNames[notice.system],author:notice.author})
         +(notice.system===memory?'':' '+t('Memory shows {current} now. Choose {other} there to decide.',{current:memoryNames[memory],other:memoryNames[notice.system]}))}
+      case 'agent_change': return {title:t(notice.unclear?'A job for an agent was cut off':'An agent wants to change something'),detail:(notice.agent?t('It calls itself “{name}”.',{name:notice.agent}):t('It has given no name.'))
+        +' '+t(notice.unclear?'Solum was stopped or could not go on while it did this, so it may have been done. Look before you allow it again.':'Nothing is changed before your yes.')}
       case 'budget': return {title:t(notice.usedUp?'This month’s budget is used up':'This month’s budget is running low'),
         detail:t('{spent} of {limit} reported so far.',{spent:formatCurrency(locale,notice.spentUsd),limit:formatCurrency(locale,notice.limitUsd)})}
       case 'limit': {
@@ -38,7 +52,7 @@ function useWords(memory:MemorySystemKind) {
 }
 
 /** The bell in the toolbar, and a small message when something new comes up while the app is open. `fresh` changes when the workspace was read again. */
-export function NoticeCenter({fresh,popups,memory,go}:{fresh:unknown; popups:boolean; /** The one in use, which is what the Memory view shows. */ memory:MemorySystemKind; go:(page:NoticePage)=>void}) {
+export function NoticeCenter({fresh,popups,memory,go}:{fresh:unknown; popups:boolean; /** The one in use, which is what the Memory view shows. */ memory:MemorySystemKind; go:(page:NoticePage,recordId?:string)=>void}) {
   const api = useApi()
   const {t,locale} = useI18n()
   const words = useWords(memory)
@@ -77,13 +91,24 @@ export function NoticeCenter({fresh,popups,memory,go}:{fresh:unknown; popups:boo
     const before = known.current
     known.current = new Set([...before??[],...list.map(notice=>notice.id)])
     // While the user has these messages off, none is kept for later. The bell counts them all the same.
-    const newlyFound = before ? list.filter(notice=>!notice.seen&&!before.has(notice.id)).map(notice=>notice.id) : []
+    const newlyFound = before ? list.filter(notice=>notice.kind!=='meeting_summary'&&!notice.seen&&!before.has(notice.id)).map(notice=>notice.id) : []
     unread.current = new Set(list.filter(notice=>!notice.seen).map(notice=>notice.id))
     // Keep an in-flight native delivery eligible across routine refreshes; only a removed/seen notice or unmount cancels it.
     void nativeNotices.observe(newlyFound.length>0,locale,()=>mounted.current&&newlyFound.some(id=>unread.current.has(id)))
     const added = announce.current ? newlyFound : []
     setNotices(list); setUnchecked(away)
     setPopup(shown=>[...added,...shown].filter(id=>list.some(notice=>notice.id===id&&!notice.seen)))
+    // Automatic completion has its own durable announcement claim, separate from the read/unread bell.
+    // This includes unnoticed success from a restart, but claims never send titles or transcripts to the OS.
+    const completed=list.filter((notice):notice is Extract<Notice,{kind:'meeting_summary'}>=>notice.kind==='meeting_summary'&&!notice.seen&&(!before||!before.has(notice.id)))
+    for(const notice of completed){
+      if(!announce.current&&!nativeNotices.enabled()) continue
+      void api.claimMeetingNotice(notice.recordId).then(({claimed})=>{
+        if(!claimed||!mounted.current||!unread.current.has(notice.id))return
+        void nativeNotices.observe(true,locale,()=>mounted.current&&unread.current.has(notice.id))
+        if(announce.current)setPopup(shown=>[notice.id,...shown.filter(id=>id!==notice.id)])
+      }).catch(()=>{})
+    }
   }
   /** The notices are worked out by solumd on this computer, so they are looked at also when the browser is offline. */
   async function load() {
@@ -117,6 +142,9 @@ export function NoticeCenter({fresh,popups,memory,go}:{fresh:unknown; popups:boo
     }
   }
   useEffect(()=>{ if (!popups) setPopup([]) },[popups])
+  // A click on the generic system notification has no notice to point at, so it brings Solum forward and opens
+  // the list, where each notice leads to its own view.
+  useEffect(()=>nativeNotices.onTap(()=>{ setOpen(true); setPopup([]); void showWindow() }),[])
   useEffect(()=>{ void load() },[fresh])
   useEffect(()=>{ mounted.current=true; return ()=>{ mounted.current=false; ++asked.current; clearTimeout(timer.current) } },[])
   // When the connection comes back after a failed look, try again at once instead of waiting out the backoff.
@@ -153,7 +181,7 @@ export function NoticeCenter({fresh,popups,memory,go}:{fresh:unknown; popups:boo
     return ()=>{ watch?.disconnect(); window.removeEventListener('resize',place) }
   },[open])
   function follow(notice:Notice) {
-    setOpen(false); setPopup([]); go(pages[notice.kind])
+    setOpen(false); setPopup([]); if(notice.kind==='meeting_summary')go('Meetings',notice.recordId);else go(pages[notice.kind])
     // The Memory view does not show a page of another memory, so the user has not seen it by going there.
     if (!notice.seen&&!(notice.kind==='proposal'&&notice.system!==memory)) void see([notice.id])
   }

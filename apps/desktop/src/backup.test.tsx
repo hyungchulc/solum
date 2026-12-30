@@ -224,3 +224,13 @@ it('sends a passphrase only in the body of its two requests',async()=>{
     ['POST','/api/backups/restore',{workspace:'/w',folder:'/b',name:'one',digest:'d-one',passphrase:words,confirm:true}],
   ])
 })
+
+it('names backups that were cut off and that this workspace did not write',async()=>{
+  const get=vi.spyOn(api,'backups').mockResolvedValue(list({unfinished:[]}))
+  const {rerender}=render(<BackupPanel folder="/b" jobs={[]} changed={changed}/>)
+  await screen.findByRole('list',{name:'Backups'})
+  expect(screen.queryByText(/Unfinished backups/)).toBeNull()
+  get.mockResolvedValue(list({unfinished:['.solum-backup-a.partial','.solum-backup-b.partial']}))
+  rerender(<BackupPanel folder="/c" jobs={[]} changed={changed}/>)
+  expect((await screen.findByText(/Unfinished backups/)).textContent).toContain('.solum-backup-a.partial, .solum-backup-b.partial')
+})

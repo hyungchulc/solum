@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import type { OneDb } from "../db/oneDb.js";
 import { workspaceKey } from "../db/workspaceKey.js";
 import type { Destination } from "../models/providers.js";
+import { isChoosing } from "../settings/settings.js";
 import { planQueue } from "./queuePlan.js";
 
 /** Admission only. No model, inbox, tool, provider, process, claim, reservation or fallback is started here. */
@@ -122,8 +123,8 @@ function inputsOf(value: unknown): TaskInputRef[] {
 }
 function destinationOf(value: unknown): Destination {
   const row = object(value, ["model", "place"]), model = id(row.model);
-  // "auto"/bare "ollama" are selectors, not the exact model identity a worker is admitted for.
-  if (!/^[A-Za-z0-9][A-Za-z0-9._:/-]*$/.test(model) || model === "auto" || model === "ollama") throw new TypeError("A task needs an exact model identity.");
+  // Auto, Quota, Auto+Quota and bare Ollama are selectors, not exact model identities.
+  if (!/^[A-Za-z0-9][A-Za-z0-9._:/-]*$/.test(model) || isChoosing(model) || model === "ollama") throw new TypeError("A task needs an exact model identity.");
   const place = object(row.place, ["at"], ["name"]);
   if (place.at === "here" && !Object.hasOwn(place, "name")) return { model, place: { at: "here" } };
   if (place.at === "provider" || place.at === "host" || place.at === "program") return { model, place: { at: place.at, name: id(place.name) } };
@@ -181,6 +182,16 @@ function fromRow(row: Record<string, unknown>): TaskAdmission {
     plan: row.plan === null ? null : planOf(JSON.parse(row.plan as string)), createdAt: row.created_at as string, updatedAt: row.updated_at as string };
 }
 
+/** Pure canonical proposal parsing for a trusted direct-user admission boundary. It grants nothing and does not write. */
+export function taskAdmissionProposal(raw: unknown): TaskAdmissionRequest {
+  const row = object(raw, ["submissionId", "title", "request", "plan"], ["conversationId"]);
+  return {
+    submissionId: id(row.submissionId), title: string(row.title, TASK_ADMISSION_LIMITS.title),
+    request: string(row.request, TASK_ADMISSION_LIMITS.text), plan: planOf(row.plan),
+    ...(row.conversationId !== undefined && { conversationId: id(row.conversationId) }),
+  };
+}
+
 /** The admission ledger is durable even when its Task is removed. No method can launch or resume a run. */
 export class TaskAdmissions {
   constructor(private readonly db: OneDb, private readonly now = () => new Date()) { db.sqlite.exec(SCHEMA); }
@@ -191,11 +202,16 @@ export class TaskAdmissions {
   private row(id: string) { return this.db.sqlite.prepare("SELECT * FROM task_admissions WHERE id=?").get(id); }
   /** Call only at a verified direct-user boundary with a caller-owned policy snapshot. The record and ledger commit together. */
   admit(raw: TaskAdmissionRequest, approved: TaskAdmissionAuthority): TaskAdmission {
+    return this.admitAnd(raw, approved, () => true, run => run);
+  }
+  /** Trusted local transaction continuation; Task and chat receipt commit or roll back together. */
+  admitAnd<T>(raw:TaskAdmissionRequest,approved:TaskAdmissionAuthority,current:()=>boolean,use:(run:TaskAdmission)=>T):T {
     const authority = authorityOf(approved), row = object(raw, ["submissionId", "title", "request", "plan"], ["conversationId"]);
     const submission = id(row.submissionId), title = string(row.title, TASK_ADMISSION_LIMITS.title), request = string(row.request, TASK_ADMISSION_LIMITS.text);
     const conversation = row.conversationId === undefined ? undefined : id(row.conversationId), plan = planOf(row.plan);
     const digest = hash(JSON.stringify([conversation ?? null, title, request, plan]));
     return this.db.transaction(() => {
+      if(!current())throw new TypeError("Task admission turn changed.");
       const workspace = workspaceKey(this.db);
       if (workspace !== authority.workspace) throw new TypeError("Task admission workspace changed.");
       this.settle(workspace);
@@ -207,7 +223,7 @@ export class TaskAdmissions {
         let changed = prior.policy_revision !== authority.policyRevision;
         try { validatePlan(plan, authority, request, submission); } catch { changed = true; }
         if (changed && prior.state === "admitted") this.db.sqlite.prepare("UPDATE task_admissions SET state='held',reason='policy_changed',updated_at=? WHERE id=?").run(this.at(),prior.id as string);
-        return fromRow(this.row(prior.id as string)!);
+        return use(fromRow(this.row(prior.id as string)!));
       }
       validatePlan(plan, authority, request, submission);
       // A supplied conversation ID must belong to this workspace. A new Home request may legitimately have no ID yet.
@@ -217,8 +233,34 @@ export class TaskAdmissions {
       const at = this.at();
       this.db.sqlite.prepare(`INSERT INTO task_admissions(id,submission_id,workspace_key,request_digest,record_id,conversation_id,policy_revision,plan,state,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?, 'admitted',?,?)`)
         .run(run,submission,workspace,digest,record.id,conversation??null,authority.policyRevision,JSON.stringify(plan),at,at);
-      return fromRow(this.row(run)!);
+      return use(fromRow(this.row(run)!));
     });
+  }
+  /** Internal dispatcher boundary: fresh policy and immutable Task identity are checked under the same transaction as
+   * a claim or last pre-dispatch transition. `use` performs database work only, never I/O or an asynchronous call. */
+  withCurrent<T>(id: string, currentAuthority: () => TaskAdmissionAuthority, use: (run: TaskAdmission & { plan: TaskPlan }) => T): T | null {
+    return this.db.transaction(() => {
+      const workspace = workspaceKey(this.db); this.settle(workspace);
+      const row = this.row(id); if (!row || row.state !== "admitted") return null;
+      const run = fromRow(row), record = this.db.getRecord(run.recordId), plan = run.plan;
+      if (!record || record.type !== "task" || !plan || hash(JSON.stringify([run.conversationId ?? null, record.title, record.body, plan])) !== run.requestDigest) {
+        this.db.sqlite.prepare("UPDATE task_admissions SET state='held',reason='record_changed',updated_at=? WHERE id=?").run(this.at(),id); return null;
+      }
+      try {
+        const authority = authorityOf(currentAuthority());
+        if (authority.workspace !== workspace || authority.policyRevision !== run.policyRevision) throw new TypeError("Task policy changed.");
+        validatePlan(plan,authority,record.body,run.submissionId);
+      } catch {
+        this.db.sqlite.prepare("UPDATE task_admissions SET state='held',reason='policy_changed',updated_at=? WHERE id=?").run(this.at(),id); return null;
+      }
+      return use({ ...run, plan });
+    });
+  }
+
+  /** Read-only observation for live activity. Never settles, claims or grants a copied/stale admission. */
+  peek(id:string):TaskAdmission|null {
+    const row=this.row(id);
+    return row?fromRow(row):null;
   }
   read(id: string): TaskAdmission | null {
     return this.db.transaction(() => { this.settle(workspaceKey(this.db)); const row = this.row(id); return row ? fromRow(row) : null; });

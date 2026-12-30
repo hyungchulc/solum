@@ -30,6 +30,18 @@ const authority = (): TaskAdmissionAuthority => ({provenance:"user_direct",works
 const count = () => db.countRecords({type:"task"});
 
 describe("durable Task admission (no dispatch)",()=>{
+ it("rejects every chooser alias in a plan or in an authority grant before admission",()=>{
+  for(const model of ["auto","quota","auto_quota","ollama"]){
+    const destination:Destination={model,place:{at:"provider",name:"Synthetic selector"}};
+    const approved=authority(),spec=request();spec.plan.workers[0]!.destination=destination;
+    approved.recipients.push({destination,inputs:[ref()]});
+    expect(()=>store.admit(spec,approved)).toThrow("exact model identity");
+    expect(()=>store.admit(request(),approved)).toThrow("exact model identity");
+    const fallback=request();fallback.plan.main.fallback=[destination];
+    expect(()=>store.admit(fallback,authority())).toThrow("exact model identity");
+  }
+  expect(count()).toBe(0);
+ });
  it("admits different main/worker providers, retains an immutable plan, and creates exactly one visible Task",()=>{
   const input=request(), approved=authority(), result=store.admit(input,approved);
   expect(result.state).toBe("admitted");expect(result.plan).toEqual(input.plan);
@@ -58,6 +70,18 @@ describe("durable Task admission (no dispatch)",()=>{
   try{expect(()=>store.admit(request(),authority())).toThrow("Fixture interruption");}finally{spy.mockRestore();}
   expect(count()).toBe(0);expect(db.sqlite.prepare("SELECT count(*) AS n FROM task_admissions").get()?.n).toBe(0);
   expect(store.admit(request(),authority()).state).toBe("admitted");
+ });
+ it("atomically rolls back a Task and its owning conversation receipt if the current turn or receipt commit fails",()=>{
+  const chats=new Conversations(db),conversationId=db.transaction(()=>chats.touch(undefined,directive,planner.model,false))!;
+  const plan={...request(),conversationId};
+  const ledger=()=>db.sqlite.prepare("SELECT count(*) AS n FROM task_admissions").get()?.n;
+  const append=()=>chats.addInTransaction(conversationId,{message:directive,reply:"Local receipt",modelUsed:planner.model,onDevice:false,context:[],files:[]});
+  expect(()=>store.admitAnd(plan,authority(),()=>false,append)).toThrow("turn changed");
+  expect(count()).toBe(0);expect(ledger()).toBe(0);expect(chats.turns(conversationId)).toHaveLength(0);
+  expect(()=>store.admitAnd(plan,authority(),()=>true,()=>{append();throw new Error("Receipt failed");})).toThrow("Receipt failed");
+  expect(count()).toBe(0);expect(ledger()).toBe(0);expect(chats.turns(conversationId)).toHaveLength(0);
+  store.admitAnd(plan,authority(),()=>true,append);
+  expect(count()).toBe(1);expect(ledger()).toBe(1);expect(chats.turns(conversationId)).toHaveLength(1);
  });
  it("does not permit untrusted provenance, unknown destinations, or recipient and input expansion",()=>{
   const approved=authority();

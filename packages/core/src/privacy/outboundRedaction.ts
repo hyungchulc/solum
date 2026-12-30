@@ -26,6 +26,10 @@ export interface OutboundReplacement {
 export interface OutboundRedactionOptions {
   /** Names the caller knows from the user's own memory (contacts, family, coworkers, the user). */
   names?: readonly string[];
+  /** What earlier parts of the same request had. The same value keeps its placeholder, and the result has these first. */
+  known?: readonly OutboundReplacement[];
+  /** Placeholders that stood in earlier parts as plain text. They are never handed out. */
+  avoid?: readonly string[];
 }
 
 export interface OutboundRedactionResult {
@@ -79,6 +83,9 @@ const ID_LABEL = /(?:주민\s*(?:등록\s*)?번호|외국인\s*등록\s*번호?|
 
 /** Placeholders this module hands out; used only to restore a known replacement. */
 const PLACEHOLDER = /\[(?:SECRET|EMAIL|CARD|ID|PHONE|PERSON)_\d+\]/g;
+
+/** What looks like a placeholder in a text already. */
+export const placeholdersIn = (text: string): string[] => text.match(PLACEHOLDER) ?? [];
 
 function luhn(digits: string): boolean {
   let sum = 0;
@@ -371,6 +378,11 @@ function spansOf(text: string, options: OutboundRedactionOptions | undefined): S
     }
   }
   found.push(...nameSpans(text, options?.names));
+  // Text that happens to look like a placeholder which stands for something else by now gets one of its own, so it comes back as it was.
+  if (options?.known?.length) {
+    const taken = new Map(options.known.map(({ placeholder, kind }) => [placeholder, kind]));
+    for (const match of text.matchAll(PLACEHOLDER)) if (taken.has(match[0])) found.push({ start: match.index, end: match.index + match[0].length, kind: taken.get(match[0])! });
+  }
   return found;
 }
 
@@ -382,7 +394,8 @@ function spansOf(text: string, options: OutboundRedactionOptions | undefined): S
  * in the input is never handed out again.
  */
 export function redactOutbound(text: string, options?: OutboundRedactionOptions): OutboundRedactionResult {
-  if (!text) return { text: "", replacements: [] };
+  const known = options?.known ?? [];
+  if (!text) return { text: "", replacements: [...known] };
   const ordered = spansOf(text, options).sort((a, b) => a.start - b.start || PRIORITY[a.kind] - PRIORITY[b.kind] || b.end - a.end);
   const merged: Span[] = [];
   for (const span of ordered) {
@@ -396,12 +409,12 @@ export function redactOutbound(text: string, options?: OutboundRedactionOptions)
   }
 
   const counters: Record<OutboundKind, number> = { secret: 0, email: 0, card: 0, id: 0, phone: 0, person: 0 };
-  const used = new Set<string>();
+  const used = new Set<string>(known.map(({ placeholder }) => placeholder));
   // Placeholders that already stand in the input are collected once, not searched for on every new replacement.
-  const present = new Set<string>();
+  const present = new Set<string>(options?.avoid);
   for (const match of text.matchAll(PLACEHOLDER)) present.add(match[0]);
-  const byValue = new Map<string, OutboundReplacement>();
-  const replacements: OutboundReplacement[] = [];
+  const byValue = new Map<string, OutboundReplacement>(known.map((one) => [`${one.kind}\u0000${one.value}`, one]));
+  const replacements: OutboundReplacement[] = [...known];
   let out = "", place = 0;
   for (const span of merged) {
     const value = text.slice(span.start, span.end);

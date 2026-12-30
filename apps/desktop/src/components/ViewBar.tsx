@@ -4,6 +4,7 @@ import { type OneDbRecord, type SavedView } from '../api'
 import { useApi } from '../workspace'
 import { DEFAULT_VIEW, propertyText, VIEW_DUE, VIEW_GROUPS, type RecordViewSpec, type SortField } from '../../../../packages/core/src/db/recordViews'
 import { useI18n, type MessageKey } from '../i18n'
+import { isImeEvent } from '../commandPalette'
 import { priorities, statuses, type useAction } from './ui'
 
 export const fields={title:'Title',type:'Type',status:'Status',priority:'Priority',dueAt:'Due date',tags:'Tags',attachments:'Files'} satisfies Record<string,MessageKey>
@@ -42,8 +43,8 @@ function Filters({view,change,records}:{view:RecordViewSpec;change:(patch:Partia
       {sort&&<button className="btn self-end" onClick={()=>change({sort:{...sort,direction:sort.direction===1?-1:1}})}>{sort.direction===1?<ArrowUp/>:<ArrowDown/>}{t(sort.direction===1?'Ascending':'Descending')}</button>}
     </div>
     <div className="flex flex-wrap gap-2 items-end">
-      <label>{t('Property')}<input className="field" list="property-names" maxLength={200} value={property.name} onChange={e=>setProperty({...property,name:e.target.value})} onKeyDown={e=>{if(e.key==='Enter'&&!e.nativeEvent.isComposing) add()}}/></label><datalist id="property-names">{names.map(name=><option key={name} value={name}/>)}</datalist>
-      <label>{t('Value')}<input className="field" list="property-values" maxLength={200} placeholder={t('Any value')} value={property.value} onChange={e=>setProperty({...property,value:e.target.value})} onKeyDown={e=>{if(e.key==='Enter'&&!e.nativeEvent.isComposing) add()}}/></label><datalist id="property-values">{values.map(value=><option key={value} value={value}/>)}</datalist>
+      <label>{t('Property')}<input className="field" list="property-names" maxLength={200} value={property.name} onChange={e=>setProperty({...property,name:e.target.value})} onKeyDown={e=>{if(e.key==='Enter'&&!isImeEvent(e)) add()}}/></label><datalist id="property-names">{names.map(name=><option key={name} value={name}/>)}</datalist>
+      <label>{t('Value')}<input className="field" list="property-values" maxLength={200} placeholder={t('Any value')} value={property.value} onChange={e=>setProperty({...property,value:e.target.value})} onKeyDown={e=>{if(e.key==='Enter'&&!isImeEvent(e)) add()}}/></label><datalist id="property-values">{values.map(value=><option key={value} value={value}/>)}</datalist>
       <button className="btn" disabled={!property.name.trim()||view.properties.length>=20} onClick={add}><Plus/>{t('Add filter')}</button>
       {view.properties.map(({name,value})=><span key={name} className="chip">{name}: {value||t('Any value')}<button aria-label={t('Remove the filter {name}',{name})} onClick={()=>change({properties:view.properties.filter(item=>item.name!==name)})}><X/></button></span>)}
     </div>

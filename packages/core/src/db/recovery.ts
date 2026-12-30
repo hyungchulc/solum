@@ -1,5 +1,5 @@
 import { closeSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { mkdir, readdir, rename } from "node:fs/promises";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -7,7 +7,9 @@ import { backupFolder, StaleBackupError, verifyFolder } from "../backup/backup.j
 import { applyRestore, prepareRestore, restoreStatus, withRestoreLease } from "../backup/restore.js";
 import { readBackupFolder } from "./backupFolderPointer.js";
 import { checkDatabaseIntegrity, type DatabaseIntegrityResult } from "./integrity.js";
-import { canonicalWorkspaceFolder, readWorkspaceIdentity } from "./workspaceIdentity.js";
+import { canonicalWorkspaceFolder, readWorkspaceIdentity, pinnedWorkspaceId } from "./workspaceIdentity.js";
+import { RECOVERY_JOURNAL_FILE, recoveryJournalFingerprint, exactRecoveryJournal } from "./recoveryJournal.js";
+export { RECOVERY_JOURNAL_FILE, recoveryJournalFingerprint } from "./recoveryJournal.js";
 
 // Startup database integrity check and recovery (#240, part 2). The read-only quick check itself is the helper of #264
 // (`./integrity.ts`); this module opens its own read-only connection, applies the result and, when the live database is
@@ -51,8 +53,6 @@ export interface RecoverDatabaseResult {
   deferred?: "lease-busy";
 }
 
-/** The durable journal of a recovery, in the workspace next to the database. */
-export const RECOVERY_JOURNAL_FILE = ".recovery-journal.json";
 const JOURNAL_VERSION = 1;
 const SIDECARS = ["", "-wal", "-shm", "-journal"] as const;
 /** The database file and the SQLite sidecars: the only names a journal may move, and only at the workspace root. */
@@ -496,9 +496,12 @@ export function waitingRecoveryChoice(workspaceDir: string, now = new Date()): D
  * and the next start opens a new empty workspace with the notice. Takes the restore lease; throws when the workspace is not
  * waiting for a choice or another program holds the lease.
  */
-export async function resolveRecoveryAsEmpty(workspaceDir: string, options: { now?: Date } = {}): Promise<DatabaseRecovery> {
+export async function resolveRecoveryAsEmpty(workspaceDir: string, options: { now?: Date; expectedJournal?: string; expectedWorkspaceId?: string } = {}): Promise<DatabaseRecovery> {
   try {
     return await withRestoreLease(workspaceDir, () => new LeaseBusy(), async () => {
+      if (options.expectedJournal !== undefined && (!exactRecoveryJournal(options.expectedJournal) ||
+        options.expectedJournal !== recoveryJournalFingerprint(workspaceDir))) throw new Error("The waiting recovery has changed. Nothing was changed.");
+      if (options.expectedWorkspaceId !== undefined && (!options.expectedWorkspaceId || options.expectedWorkspaceId !== pinnedWorkspaceId(workspaceDir))) throw new Error("The workspace identity has changed. Nothing was changed.");
       const now = options.now ?? new Date();
       const reading = readJournal(workspaceDir);
       if (reading.kind === "valid") {
@@ -572,21 +575,6 @@ export function markRecoveryResolvedByRestore(workspaceDir: string, now = new Da
 }
 
 /**
- * Fingerprint of the recovery journal file as it is now (sha256 of its bytes, or a marker for absent/unreadable/link), so
- * a confirmed restore is bound to the exact waiting journal it answers: a later, different journal never matches it.
- */
-export function recoveryJournalFingerprint(workspaceDir: string): string {
-  const path = journalPath(workspaceDir);
-  try {
-    const info = lstatSync(path);
-    if (!info.isFile() || info.isSymbolicLink()) return `not-a-file:${info.isSymbolicLink() ? "link" : "other"}`;
-    return `sha256:${createHash("sha256").update(readFileSync(path)).digest("hex")}`;
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code === "ENOENT" ? "absent" : "unreadable";
-  }
-}
-
-/**
  * Ends an awaiting-choice (or untrusted-journal) recovery from the restore state itself: the finished restore must carry
  * the owner's recovery confirmation (written atomically with the ready state by prepareRestore, so a stop between
  * preparing and resolving still works), the confirmation must match that restore's own id, backup name and digest, and
@@ -604,7 +592,8 @@ export function resolveRecoveryAfterRestore(workspaceDir: string, now = new Date
   const confirmation = status.recoveryConfirmation;
   if (!confirmation) return false;
   if (confirmation.id !== status.id || confirmation.backup !== status.backup.name || confirmation.digest !== status.backup.digest) return false;
-  if (confirmation.journal !== recoveryJournalFingerprint(workspaceDir)) return false;
+  if (!exactRecoveryJournal(confirmation.journal) || confirmation.journal !== recoveryJournalFingerprint(workspaceDir) ||
+      !confirmation.workspaceId || confirmation.workspaceId !== pinnedWorkspaceId(workspaceDir) || confirmation.workspaceId !== status.backup.workspaceId) return false;
   markRecoveryResolvedByRestore(workspaceDir, now);
   return true;
 }

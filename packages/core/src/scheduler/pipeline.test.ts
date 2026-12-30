@@ -178,6 +178,29 @@ describe("the steps of the nightly run", () => {
 });
 
 describe("a run", () => {
+  it("make a backup without the job for it, and throw it away when the step is switched off meanwhile", async () => {
+    const folder = join(dir, "backups");
+    mkdirSync(folder); updateSettings(db, { advanced: { backupDir: folder } });
+    save([step("backup")]);
+    expect((await engine.getJob("backup"))!.enabled).toBe(false);
+    const ran = await run();
+    expect(ran).toMatchObject({ status: "ok", metrics: { memoryFiles: expect.any(Number) }, summary: expect.stringMatching(/^Saved solum-backup-/) });
+    expect(readdirSync(folder)).toHaveLength(1);
+    expect(engine.backupsByThemselves()).toEqual({ on: true, lastRunAt: view().last.backup!.finishedAt });
+
+    await engine.toggleJob("backup", true);
+    const running = run();
+    engine.stopBackups();
+    expect(await running).toMatchObject({ status: "error", summary: "The job was switched off while this backup was made, so it was thrown away." });
+    expect(readdirSync(folder)).toHaveLength(1);
+    expect([engine.backupsByThemselves().on, (await engine.getJob("backup"))!.enabled, view().version, view().steps]).toEqual([false, false, 3, [{ ...step("backup"), id: "backup", enabled: false }]]);
+
+    // The nightly run does not go on by itself while its own switch is off.
+    save([step("backup")]);
+    await engine.toggleJob(NIGHTLY, false);
+    expect(engine.backupsByThemselves().on).toBe(false);
+  });
+
   it("ends at a failure or goes on, as the step says, and rings the bell once", async () => {
     const failed = async () => (await new Notices(db, hub).list()).notices.filter(({ kind }) => kind === "job_failed").map(({ id }) => id);
     save([step("old_trash"), step("backup"), step("retrieval_eval")]);
@@ -213,6 +236,23 @@ describe("a run", () => {
     expect(engine.runDetail(NIGHTLY, ran.id)!.steps).toMatchObject([{ state: "ok", prompt: { prompt: "Write me one kind sentence." } }, { kind: "old_trash", state: "skipped" }]);
     expect(states((await run()).id)).toEqual([["retrieval_eval", "ok"], ["prompt", "off"]]);
     expect(asked()).toHaveLength(1);
+  });
+
+  it("begins only when the check of the caller goes through, in the same step, and then does what that has seen", async () => {
+    installClaude(); save([mine()]);
+    const other = new OneDb({ workspaceDir: workspace }), elsewhere = new SchedulerEngine(other), { version } = view();
+    other.sqlite.exec("PRAGMA busy_timeout = 0");
+    const change = () => elsewhere.savePipeline(NIGHTLY, engine.jobNow(NIGHTLY)!.version!, [step("retrieval_eval")]);
+    try {
+      // Nobody can put other steps in between what the check has read and the start.
+      const { id } = await engine.runJobNow(NIGHTLY, hub, () => { expect(engine.jobNow(NIGHTLY)).toMatchObject({ version, job: { id: NIGHTLY } }); expect(change).toThrow(/locked/); });
+      expect(states(id)).toEqual([["prompt", "ok"]]);
+      change();
+      await expect(engine.runJobNow(NIGHTLY, hub, () => { if (engine.jobNow(NIGHTLY)!.version !== version) throw new Error("Another one"); })).rejects.toThrow("Another one");
+    } finally { other.close(); }
+    expect([await engine.listRuns(), view().running]).toMatchObject([[{ status: "ok" }], null]);
+    engine.halt();
+    await expect(engine.runJobNow(NIGHTLY, hub, () => {})).rejects.toThrow("because Solum is closing");
   });
 
   it("can be stopped in the middle, says what was done, and is no failure then", async () => {

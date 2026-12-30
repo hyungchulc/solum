@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { basename } from "node:path";
 import { acts, watchMcpServers, type McpServerInfo, type McpServers, type McpToolChoice } from "../adapters/mcpServers.js";
 import { McpError } from "../adapters/mcpReach.js";
-import type { McpSession } from "../adapters/mcpSession.js";
+import { McpRpcError, type McpSession } from "../adapters/mcpSession.js";
 import type { EarlierMessage } from "../db/conversations.js";
 import type { OneDb } from "../db/oneDb.js";
 import { PermissionStore } from "../security/permissions.js";
@@ -52,6 +52,10 @@ export interface ToolStep {
   outcome: "answered" | "failed" | "declined" | "unused";
   /** What the tool said, or why it failed. By somebody else. */
   text: string;
+  /** Durable local Task receipt, not permission to start a worker. */
+  taskProposal?: {runId:string;recordId:string;title:string;workers:number;state:"admitted";start:"not_started"};
+  /** The note that a message of the user asked for. It was saved together with this turn. */
+  savedNote?: {recordId:string;title:string;receiptId:string};
   /** It has words that the user excludes from meetings, so no model got its input and its text. */
   withheld?: true;
   /** The user took the permission back while it ran, so Solum stopped it. */
@@ -125,12 +129,18 @@ export class ToolRun {
     private readonly question: { modelId: string; onDevice?: boolean } & ({ message: string; history?: EarlierMessage[]; said?: undefined } | { said: SaidForTools }),
     /** For the log of protected actions. Throws when it is not allowed. `approvalId` is the yes of the user that covers this call. */
     private readonly authorize: (target: string, approvalId: string) => void,
+    private readonly checkPolicy?: () => void,
   ) {
     if (question.onDevice) throw told(ModelError, "A tool can send what it gets anywhere. Switch the tools off, or allow other models.");
     if (question.modelId === LOCAL_MODEL) throw told(ModelError, "Solum Local cannot use tools. Choose another model.");
-    this.offered = servers.list().filter(({ enabled }) => enabled)
-      .flatMap((server, index) => server.tools.filter(({ mode, readOnly }) => mode !== "off" && (readOnly || !question.said)).map((tool) => ({ name: `s${index + 1}.${tool.name}`, server, tool })));
+    const switchedOn = servers.list().filter(server => server.enabled);
+    const offeredTools = (server: McpServerInfo) => server.tools.filter(({ mode, readOnly }) => mode !== "off" && (readOnly || !question.said));
+    this.offered = switchedOn.filter(server => !this.checkPolicy || this.connected(server))
+      .flatMap((server, index) => offeredTools(server).map((tool) => ({ name: `s${index + 1}.${tool.name}`, server, tool })));
     if (this.offered.length) { this.unwatch = watchMcpServers(db, () => this.takeBack()); return; }
+    // Home leaves out a server that is signed out, so it says that instead of that no tool is switched on at all.
+    if (this.checkPolicy && switchedOn.some(server => server.account?.state === "out" && offeredTools(server).length))
+      throw told(ModelError, "You are signed out of this server. Sign in again under Connections.");
     throw question.said ? told(ModelError, "No tool that changes nothing is switched on. Choose one under Connections.") : told(ModelError, "No tool is switched on. Choose some under Connections.");
   }
 
@@ -138,6 +148,7 @@ export class ToolRun {
   allowAlways(id: string, warned: boolean): void {
     const { call, offered } = this.waiting ?? {};
     if (!call || call.id !== id || !offered) return;
+    this.checkPolicy?.();
     const now = this.now(offered);
     if (!now) return;
     const acting = acts({ ...now, ...(offered.tool.outside && { outside: offered.tool.outside }) });
@@ -236,6 +247,7 @@ Say what was done and what was not, only as it stands here. "failed" means that 
   }
 
   private async plan(options: CallOptions): Promise<{ offered: Offered; input: Record<string, unknown> } | undefined> {
+    this.checkPolicy?.();
     const { question } = this, { modelId } = question, system = question.said ? SPOKEN_RULES : RULES;
     const earlier = (question.said ? [] : question.history ?? []).filter(({ from, imported }) => from === "user" && !imported).slice(-EARLIER).map(({ text }) => text.slice(0, EARLIER_LENGTH));
     const usable = this.offered.filter((offered) => this.now(offered));
@@ -255,7 +267,7 @@ Say what was done and what was not, only as it stands here. "failed" means that 
       modelId, task: "quick_lookup", textLength: system.length + prompt.length, bare: true,
       run: async (id, _, send) => {
         if (id === LOCAL_MODEL) throw told(ModelError, "Solum Local cannot use tools. Choose another model.");
-        const { text, usage } = await send({ system, prompt, effort: "low" }, { ...options, ...(question.said && { check: () => question.said.check(along) }) });
+        const { text, usage } = await send({ system, prompt, effort: "low" }, { ...options, ...((question.said || this.checkPolicy) && { check: () => { this.checkPolicy?.(); question.said?.check(along); } }) });
         this.shown = along;
         return { reply: text, modelUsed: id, ...(usage && { usage }) };
       },
@@ -302,9 +314,11 @@ Say what was done and what was not, only as it stands here. "failed" means that 
   }
 
   /** The tool as the user allows it at this moment, when it is still the one that was offered. Off and on again is no new yes for this run. */
+  private connected(server:McpServerInfo):boolean { return server.check.ok && (!server.account || server.account.state==="in"); }
+
   private now({ server, tool }: Offered): Pick<McpToolChoice, "mode" | "readOnly" | "outside" | "warned" | "targets"> | undefined {
     const now = this.servers.get(server.id), choice = now?.tools.find(({ name }) => name === tool.name);
-    if (!now?.enabled || now.offs !== server.offs || !choice || choice.mode === "off" || choice.digest !== tool.digest) return undefined;
+    if (!now?.enabled || this.checkPolicy && !this.connected(now) || now.offs !== server.offs || !choice || choice.mode === "off" || choice.digest !== tool.digest) return undefined;
     return choice;
   }
 
@@ -318,6 +332,7 @@ Say what was done and what was not, only as it stands here. "failed" means that 
     // Whether a tool has said something before this call. The call itself is added to `heard` early, and the check before sending must not count it.
     const heardBefore = this.heard.size > 0;
     const allowed = () => {
+      this.checkPolicy?.();
       this.question.said?.check(this.shown);
       if (this.question.said?.excluded(input)) throw told(McpError, "What the tool {tool} should get has words that you have excluded, so it was not used.", { tool: tool.name });
       const now = this.now(offered);
@@ -371,6 +386,8 @@ Say what was done and what was not, only as it stands here. "failed" means that 
       signal?.throwIfAborted();
       if (asks) return false;
       if (error === refusal || error instanceof McpError) throw error;
+      // The program or the connection has ended, unless the server itself refused or is only slow. The next call starts it again.
+      if (!(error instanceof McpRpcError) && !late.aborted) { session.close(); this.sessions.delete(server.id); }
       this.steps.push(stopped.aborted ? { ...step, outcome: "failed", text: "", takenBack: true } : { ...step, outcome: "failed", text: late.aborted ? "No answer in time." : (error as Error).message });
     }
     return true;

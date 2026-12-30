@@ -56,10 +56,12 @@ function focus(id) {
   el(id).focus(); eq(document.activeElement.id,id,id+' active element');
   el(id).setAttribute('data-qa-focus','');el(id).setAttribute('data-qa-focus-visible','');
 }
-for (const theme of ['light','dark']) for(const accent of ['blue','purple']) for(const contrast of ['normal','more']) {
+for (const theme of ['light','dark']) for(const accent of ['blue','purple','custom']) for(const contrast of ['normal','more']) {
   root.dataset.theme=theme;root.dataset.accent=accent;root.dataset.contrast=contrast;
   const strong=contrast==='more'||matchMedia('(prefers-contrast: more)').matches;
-  const color=strong?(theme==='light'?'rgb(26, 25, 24)':'rgb(237, 237, 239)'):(theme==='light'?'rgb(100, 97, 93)':'rgb(167, 167, 171)');
+  root.style.removeProperty('--accent');root.style.removeProperty('--accent-contrast');
+  if(accent==='custom') {root.style.setProperty('--accent', theme==='light'?'#8C2250':'#F6B8D0');root.style.setProperty('--accent-contrast',theme==='light'?'#FFFFFF':'#000000');}
+  const color=style('button').backgroundColor;
   const width=strong?'3px':'2px';
   for (const [id,parent] of [['tags','tags-label'],['password','password-label'],['search','search-label'],['number','number-label'],['date','date-label'],['select','select-label'],['notes','textarea-label']]) {
     focus(id); visible(id,color,width,'-1px'); eq(style(id).borderTopColor,color,id+' border'); hidden(parent);
@@ -71,7 +73,7 @@ for (const theme of ['light','dark']) for(const accent of ['blue','purple']) for
   focus('file');hidden('file');visible('file-label',color,width,'2px');
   focus('compose');hidden('compose');visible('composer',color,width,'-1px');
   focus('composer-button');visible('composer-button',color,width,'2px');hidden('composer');
-  focus('command');hidden('command');visible('palette',color,width,'-1px');
+  focus('command');visible('command',color,width,'-1px');hidden('palette');
   focus('quick');visible('quick',color,width,'-1px');
   focus('timeline');visible('timeline',color,width,'-2px');
   const selectedBackground=style('home-nav').backgroundColor, selectedColor=style('home-nav').color;
@@ -80,7 +82,7 @@ for (const theme of ['light','dark']) for(const accent of ['blue','purple']) for
   }
   for (const id of ['home-nav','settings-nav','help-nav','memory-nav','meeting-nav','chat-nav']) {focus(id);visible(id,color,width,'-2px');}
   eq(style('memory-choice').backgroundColor,selectedBackground,'memory choice selected fill');passed++;
-  eq(style('memory-card').borderTopColor,style('swatch').outlineColor, 'active memory neutral edge');passed++;
+  eq(style('swatch').outlineColor,color,'selected swatch accent edge');passed++;
   eq(style('swatch').outlineWidth,'1px','swatch selection edge');eq(style('swatch').boxShadow,'none','swatch no stacked shadow');passed++;
   focus('swatch');visible('swatch',color,width,'2px');eq(style('swatch').boxShadow,'none','focused swatch no stacked shadow');passed++;
 }

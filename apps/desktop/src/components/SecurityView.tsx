@@ -3,8 +3,10 @@ import { Plus, ShieldCheck, X } from 'lucide-react'
 import { type Bootstrap, type ExclusionRules, type ExecutionGateDecision, type ProtectedActionType, type ProvenanceTag } from '../api'
 import { useApi } from '../workspace'
 import { useI18n } from '../i18n'
+import { isImeEvent } from '../commandPalette'
 import { said } from '../i18n/said'
 import { GATE_TEXTS } from '../../../../packages/core/src/texts'
+import { AgentAsks } from './AgentAsks'
 import { PermissionCenter } from './PermissionCenter'
 import { Disclosure, MetricWidget, StatusPill, errorMessage, stamp, useAction, type ViewProps } from './ui'
 
@@ -24,7 +26,7 @@ function TagEditor({label,initial,name}:{label:string; initial:string[]; name:st
     <div className="flex gap-2">
       <input name={name} className="field" aria-label={label} value={draft} placeholder={label}
         onChange={e=>setDraft(e.target.value)} onKeyDown={e=>{
-          if (!e.nativeEvent.isComposing && (e.key==='Enter'||e.key===',')) { e.preventDefault(); add() }
+          if (!isImeEvent(e) && (e.key==='Enter'||e.key===',')) { e.preventDefault(); add() }
         }}/>
       <button type="button" className="btn" aria-label={t('Add: {label}',{label})} onClick={add} disabled={!draft.trim()}><Plus/></button>
     </div>
@@ -38,11 +40,11 @@ function TagEditor({label,initial,name}:{label:string; initial:string[]; name:st
   </div>
 }
 
-export function ExclusionEditor({rules,busy,save,children}:{
-  rules:ExclusionRules; busy:boolean; save:(next:ExclusionRules)=>void; children:ReactNode
+export function ExclusionEditor({rules,busy,save,children,formId}:{
+  rules:ExclusionRules; busy:boolean; save:(next:ExclusionRules)=>void; children:ReactNode; formId?:string
 }) {
   const {t} = useI18n()
-  return <form onSubmit={e=>{
+  return <form id={formId} onSubmit={e=>{
     e.preventDefault()
     const values = new FormData(e.currentTarget)
     const list = (key:string)=>tags(values.getAll(key+'-tag').map(String),String(values.get(key)??''))
@@ -60,7 +62,7 @@ export function ExclusionEditor({rules,busy,save,children}:{
           <TagEditor label={t('Notification keyword')} initial={rules.excludeNotifications.keywords} name="keywords"/>
         </section>
       </div>
-      <div className="actions">{children}</div>
+      {children&&<div className="actions">{children}</div>}
     </fieldset>
   </form>
 }
@@ -168,6 +170,7 @@ export function SecurityView({data,refresh}:ViewProps) {
       </div>
       {data.databaseRights==='shared' && <p role="alert">{t('Other accounts on this computer may be able to read your database, because its drive does not keep file permissions. Move the workspace to another drive to protect it.')}</p>}
       {data.databaseRights==='unknown' && <p role="status">{t('Unverified: Solum could not check whether other accounts on this computer can read your database.')}</p>}
+      <AgentAsks data={data} refresh={refresh}/>
       <PermissionCenter data={data} refresh={refresh}/>
       <section className="card space-y-4">
         <h2>{t('Privacy exclusions')}</h2>

@@ -76,7 +76,9 @@ export const RESTORED: {
   settings: {
     general: {
       launchAtLogin: offWins, defaultLandingView: "back", globalShortcut: "back", quickCaptureShortcut: "back", meetingShortcut: "back", captionsShortcut: "back",
-      answerShortcut: "back", answerPauseMs: "back", language: "back", noticePopups: "back", showTips: "back",
+      answerShortcut: "back", answerPauseMs: "back", language: "back", noticePopups: "back",
+      // What Solum calls itself, and how it looks. Neither lets it do anything.
+      assistantName: "back", assistantIcon: "back",
       // Setup is about this computer, and asks what nobody has answered here.
       onboardingCompleted: "now",
     },
@@ -118,6 +120,12 @@ export const RESTORED: {
       quotaTurns: "back",
       // A notice. It stops nothing and lets nothing through.
       limitWarnings: "back", limitWarningPct: "back",
+      // A check that compares free provider metadata and asks before any switch. It sends nothing by itself.
+      newModelNotices: "back",
+      // Proposal of a Task from what was said. A no stays a no: a restore is no new yes for work that Solum starts by itself.
+      autoTaskProposals: offWins,
+      // A yes to the terms of a model that may learn from what is sent. A yes in a backup is none here, so the one of now stays as it is.
+      learnsConsent: "now",
     },
     memory: {
       // One that this workspace does not have is taken out where the plugins are.
@@ -132,11 +140,17 @@ export const RESTORED: {
     },
     scheduler: { enabled: offWins, timeZone: "back", evalAlertPct: "back" },
     privacy: {
+      // What leaves this computer for Home, and how much of it. More local, and less web, is less.
+      homeLocalOnly: onWins, homeWebSearch: offWins,
+      // A restore never turns it on: an explicit Off is written after every restore, and on a new computer the question is asked again.
+      meetingAutoSummary: "now",
       gateStrictness: { pick: (now, backup) => now === "strict" ? now : backup, narrowest: "strict" },
       flagSuspiciousDirectives: onWins,
       excludeApps: both(privacy.excludeApps), excludeNotificationApps: both(privacy.excludeNotificationApps), excludeNotificationKeywords: both(privacy.excludeNotificationKeywords),
       // What is captured less, or cleaned of secrets, in one of them.
       skipSecureFields: onWins, scrubCaptures: onWins,
+      // What private mode takes out. On, and each name of either, is less.
+      privateMode: onWins, privateLocalOnly: onWins, privateNames: both(privacy.privateNames),
       keepSentText: offWins, sentRetentionDays: keepsLonger,
       // An answer that was given here, with the question. One of a backup is no yes for this computer.
       telemetryAsked: "now", telemetryShare: "now", telemetryCollectionAuthorized: "now",
@@ -165,6 +179,12 @@ export const RESTORED: {
     "agentInbox.door": "narrower",
     // The CLIs that new servers are meant for.
     "extensions.choices": "narrower",
+    // The door for the user's own devices is closed after every restore, see `endRestoredDevices`.
+    "devices.door": "now",
+    // The folder of device sync and the list of downloaded models are of this computer. A restore ends no sync and downloads nothing.
+    "sync.folder": "now", "ollama.downloads": "now",
+    // They say that a cleanup of this version was done once here. A true from a backup would keep the cleanup from running here.
+    "models.learnsCleared": "now", "auto.listCleared": "now",
   },
   tables: {
     settings: "narrower",
@@ -200,6 +220,39 @@ export const RESTORED: {
     sent_requests: "back", scheduler_runs: "back", scheduler_cursors: "back", scheduler_seen_memory: "back",
     // Whether text that was deleted for good is still to be overwritten. That is about this very database.
     scrub_state: "back",
+    // A phone or another device is let in again by hand, see `endRestoredDevices`.
+    devices: "narrower",
+    // App plugins are all off until the user has looked at each of them again. What they have stored comes back.
+    app_plugins: "narrower", app_plugin_storage: "back",
+    // A note beside the workspace about a backup that was cut off. It is about this very disk.
+    unfinished_backup: "now",
+    // A calendar account is off until the user connects it again, because its password is in no backup. What was read from its calendars comes back.
+    calendar_accounts: "narrower", calendars: "narrower", calendar_files: "back", calendar_events: "back",
+    // A grant of a connector, an account of one, or the files that were picked for it are yeses of this device: none comes back.
+    connection_grants: "narrower", connector_accounts: "narrower", connector_services: "narrower", drive_picked_files: "narrower",
+    // The Home thread comes back with what the user wrote, without the model of its draft and without the turn that was running.
+    home_conversation: "narrower", home_conversation_summaries: "narrower",
+    // The receipt of a note that was saved from a chat. It holds no text of its own.
+    chat_note_origins: "back",
+    // What this Solum decided about routing here. None of it comes back.
+    task_routing_audit: "now",
+    // What a meeting's completion has done comes back. An open claim is over, and the lane counts from a new generation.
+    meeting_completion: "back", meeting_completion_policy: "now",
+    // A yes of an agent, or of a Memory Forest, counts only on the device where it was given, so no question and no grant comes back.
+    agent_asks: "narrower", forest_read_grants: "narrower", forest_read_prompts: "narrower", forest_proposals: "narrower",
+    // Every CLI goes back to Manual, see `clearRestoredCliPermissions`. What was probed of it stays as a record.
+    cli_permission_presets: "narrower", cli_bypass_consents: "narrower", cli_permission_probes: "back", cli_bypass_audit: "back",
+    // No start, token, reservation or attempt of the backup comes back, so that no Task runs again or waits for a run that is over.
+    task_dispatch_workers: "narrower", task_api_starts: "narrower", task_api_tokens: "narrower", task_api_policy: "now",
+    // How the sidebar and the dashboard are laid out. That is only how it looks.
+    workspace_layouts: "back",
+    // Device sync is not in this build. What it wrote comes back, and it runs nothing.
+    sync_links: "back", sync_changed: "back", sync_items: "back", sync_devices: "back", sync_conflicts: "back",
+    // Somebody reads only what both the backup and the workspace of before let them read, see `restoreRights`.
+    team_people: "narrower", team_identities: "narrower", team_members: "narrower", team_sources: "narrower", team_entries: "narrower",
+    team_made_from: "narrower", team_groups: "narrower", team_access: "narrower", team_checks: "narrower",
+    // They say who read what and when, and none of the text.
+    team_log: "back", team_log_given: "back",
   },
 };
 
@@ -247,7 +300,9 @@ export interface NarrowerThanBackup {
 
 /** For a restored database that no engine has open. `before` is the one that it takes the place of. */
 export function narrower(sqlite: DatabaseSync, before: string): NarrowerThanBackup {
-  const old = new DatabaseSync(existsSync(before) ? before : ":memory:", { readOnly: existsSync(before) });
+  // Read only, or a database of its own in memory, which holds nothing of the user.
+  const old = existsSync(before) ? new DatabaseSync(before, { readOnly: true }) : new DatabaseSync(":memory:");
+  old.exec("PRAGMA secure_delete = ON");
   try {
     const writes: (() => void)[] = [], chats = narrowerChats(sqlite, old, writes), servers = narrowerServers(sqlite, old, writes);
     usageOfBoth(sqlite, old, writes);

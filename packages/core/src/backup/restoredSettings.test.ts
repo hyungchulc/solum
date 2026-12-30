@@ -113,6 +113,10 @@ const CASES: [path: string, backup: unknown, now: unknown, after: unknown][] = [
   ["advanced.backupsKept", 1, 9, 9], ["advanced.backupsKept", 9, 1, 1],
   ["appearance.theme", "dark", "light", "dark"], ["appearance.highContrast", true, false, true], ["appearance.textSize", "large", "default", "large"], ["general.language", "ko", "en", "ko"], ["memory.embeddingModel", "nomic", "", "nomic"],
   ["models.limitWarnings", false, true, false], ["models.limitWarningPct", 50, 90, 50],
+  // What leaves this computer for Home, and what private mode takes out: on in either is less.
+  ...["privacy.homeLocalOnly", "privacy.privateMode", "privacy.privateLocalOnly"].flatMap((path) => [[path, true, false, true], [path, false, true, true], [path, false, false, false]] as [string, unknown, unknown, unknown][]),
+  ...["privacy.homeWebSearch", "models.autoTaskProposals"].flatMap((path) => [[path, true, false, false], [path, false, true, false], [path, true, true, true]] as [string, unknown, unknown, unknown][]),
+  ["privacy.privateNames", ["Old", "Both"], ["Both", "New"], ["Both", "New", "Old"]], ["privacy.privateNames", [], ["New"], ["New"]],
 ];
 
 describe("a restore", () => {

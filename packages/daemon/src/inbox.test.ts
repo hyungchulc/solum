@@ -260,8 +260,8 @@ describe("the inbox for agents outside", () => {
     expect(Object.keys(hello.capabilities)).toEqual(["tools"]);
     expect((await outside("POST", "/mcp", { token, body: { jsonrpc: "2.0", method: "notifications/initialized" } })).status).toBe(202);
     const names = (await rpc("tools/list")).data.result.tools.map(({ name }: { name: string }) => name);
-    expect(names).toEqual(["inbox_count", "inbox_claim", "inbox_progress", "inbox_reply", "inbox_result"]);
-    for (const name of ["memory_search", "db_query", "settings_get", "constructor"]) expect((await tool(name)).error.message, name).toBe("Unknown tool.");
+    expect(names).toEqual(["inbox_count", "inbox_claim", "inbox_progress", "inbox_reply", "inbox_result", "connections_list", "connections_request", "connections_call", "memory_search", "memory_read", "memory_timeline", "memory_propose_write"]);
+    for (const name of ["memory_commit_write", "memory_rollback", "db_query", "settings_get", "constructor"]) expect((await tool(name)).error.message, name).toBe("Unknown tool.");
     for (const method of ["resources/list", "resources/read", "prompts/list"]) expect((await rpc(method)).data.error.code, method).toBe(-32601);
     expect((await tool("inbox_count")).result.structuredContent).toEqual({ count: 1 });
     const { claim } = (await tool("inbox_claim", { key: "a" })).result.structuredContent.task;

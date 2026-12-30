@@ -1,0 +1,308 @@
+import http from "node:http";
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, expect, it } from "vitest";
+import { OneDb } from "../db/oneDb.js";
+import { RecordTrash } from "../db/recordTrash.js";
+import { DEFAULT_EXCLUSION_RULES } from "../security/ingestFilter.js";
+import { Calendars } from "./calendars.js";
+import { nextAddress, sameHouse } from "./provider.js";
+
+const signal = new AbortController().signal, PASSWORD = "made-up-app-password", NOW = Date.UTC(2026, 2, 1, 3);
+const ics = (uid: string, title: string, lines = "", start = "DTSTART:20260310T010000Z") => `BEGIN:VEVENT\r\nUID:${uid}\r\nSUMMARY:${title}\r\n${start}\r\n${lines && `${lines}\r\n`}END:VEVENT\r\n`;
+const calendar = (...events: string[]) => `BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//x//EN\r\nX-WR-CALNAME:Team\r\n${events.join("")}END:VCALENDAR\r\n`;
+
+/** A CalDAV server as RFC 4791, 5397, 6578 and 6764 say, with one calendar of events and one of tasks. `/feed.ics` is a subscription. */
+class FakeServer {
+  files = new Map<string, { etag: string; text: string; at: number }>();
+  feed = calendar(ics("f1", "Feed"));
+  asked: string[] = [];
+  syncs = true;
+  clock = 1;
+  /** From this change on, a token is known. */
+  oldest = 0;
+  removed = new Map<string, number>();
+  /** Says something else than the rules, or nothing. */
+  answer: (key: string, body: string, res: http.ServerResponse) => boolean = () => false;
+  readonly server = http.createServer(async (req, res) => {
+    let body = "";
+    for await (const chunk of req) body += chunk;
+    const path = req.url!, kind = body.match(/<\w:(sync-collection|calendar-multiget)/)?.[1] ?? req.method!, key = `${kind} ${path} ${req.headers.depth ?? ""}`.trim();
+    this.asked.push(key);
+    if (this.answer(key, body, res)) return;
+    const send = (status: number, text = "", headers = {}) => { res.writeHead(status, headers); res.end(text); };
+    if (path === "/feed.ics") {
+      const etag = `"${this.feed.length}"`;
+      return req.headers["if-none-match"] === etag ? send(304) : send(200, this.feed, { ETag: etag });
+    }
+    if (req.headers.authorization !== `Basic ${Buffer.from(`ann:${PASSWORD}`).toString("base64")}`) return send(401);
+    const multi = (inner: string) => send(207, `<?xml version="1.0"?><d:multistatus xmlns:d="DAV:" xmlns:cal="urn:ietf:params:xml:ns:caldav">${inner}</d:multistatus>`);
+    const one = (href: string, props: string) => `<d:response><d:href>${href}</d:href><d:propstat><d:prop>${props}</d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>`;
+    const gone = (href: string) => `<d:response><d:href>${href}</d:href><d:status>HTTP/1.1 404 Not Found</d:status></d:response>`;
+    if (path === "/.well-known/caldav") return send(301, "", { Location: "/dav/" });
+    if (path === "/dav/") return multi(one(path, "<d:current-user-principal><d:href>/p/ann/</d:href></d:current-user-principal>"));
+    if (path === "/p/ann/") return multi(one(path, "<cal:calendar-home-set><d:href>/c/</d:href></cal:calendar-home-set>"));
+    const type = "<d:resourcetype><d:collection/><cal:calendar/></d:resourcetype>";
+    if (path === "/c/") return multi(one("/c/", "<d:resourcetype><d:collection/></d:resourcetype>") + one("/c/work/", `${type}<d:displayname>Work &amp; more</d:displayname><cal:supported-calendar-component-set><cal:comp name="VEVENT"/></cal:supported-calendar-component-set>`)
+      + one("/c/tasks/", `${type}<d:displayname>Tasks</d:displayname><cal:supported-calendar-component-set><cal:comp name="VTODO"/></cal:supported-calendar-component-set>`));
+    if (path !== "/c/work/") return send(404);
+    const etags = (files: [string, { etag: string }][]) => files.map(([href, { etag }]) => one(href, `<d:getetag>${etag}</d:getetag><d:resourcetype/>`)).join("");
+    if (kind === "PROPFIND") return req.headers.depth === "1" ? multi(one(path, type) + etags([...this.files]))
+      : multi(one(path, this.syncs ? `<d:sync-token>t${this.clock}</d:sync-token><d:supported-report-set><d:supported-report><d:report><d:sync-collection/></d:report></d:supported-report></d:supported-report-set>` : ""));
+    if (kind === "calendar-multiget") return multi([...body.matchAll(/<D:href>(.*?)<\/D:href>/g)].map(([, href]) => { const file = this.files.get(href!); return file ? one(encodeURI(decodeURI(href!)), `<d:getetag>${file.etag}</d:getetag><cal:calendar-data><![CDATA[${file.text}]]></cal:calendar-data>`) : gone(href!); }).join(""));
+    const [, sort, from] = /<D:sync-token>([tp]?)(\d*)</.exec(body)!, since = Number(from || 0);
+    if (sort === "t" && since < this.oldest) return send(403, `<d:error xmlns:d="DAV:"><d:valid-sync-token/></d:error>`);
+    // Two at a time, so that there is always a next page.
+    const news = [...[...this.files].map(([href, file]) => ({ href, at: file.at, file })), ...(since ? [...this.removed].map(([href, at]) => ({ href, at, file: undefined })) : [])].filter(({ at }) => at > since).sort((a, b) => a.at - b.at), page = news.slice(0, 2);
+    multi(page.map(({ href, file }) => (file ? etags([[href, file]]) : gone(href))).join("") + (news.length > 2 ? `<d:response><d:href>${path}</d:href><d:status>HTTP/1.1 507 Insufficient Storage</d:status></d:response>` : "") + `<d:sync-token>${news.length > 2 ? `p${page.at(-1)!.at}` : `t${this.clock}`}</d:sync-token>`);
+  });
+  put(name: string, text: string, etag?: string) { this.clock++; this.removed.delete(`/c/work/${name}`); this.files.set(`/c/work/${name}`, { etag: etag ?? `"${this.clock}"`, text, at: this.clock }); }
+  drop(name: string) { this.files.delete(`/c/work/${name}`); this.removed.set(`/c/work/${name}`, ++this.clock); }
+  count(kind: string) { return this.asked.filter((key) => key.startsWith(kind)).length; }
+  get url() { return `http://127.0.0.1:${(this.server.address() as { port: number }).port}`; }
+}
+
+let dir: string, db: OneDb, fake: FakeServer, calendars: Calendars, now: number;
+const open = () => new Calendars(db, () => DEFAULT_EXCLUSION_RULES, { now: () => new Date(now), zone: "Asia/Seoul", lookup: async () => [] });
+beforeEach(async () => {
+  dir = mkdtempSync(join(tmpdir(), "solum-calendars-"));
+  now = NOW;
+  db = new OneDb({ workspaceDir: dir });
+  fake = new FakeServer();
+  await new Promise<void>((resolve) => { fake.server.listen(0, "127.0.0.1", resolve); });
+  calendars = open();
+});
+afterEach(async () => {
+  await calendars.close();
+  db.close();
+  fake.server.closeAllConnections();
+  await new Promise((resolve) => { fake.server.close(resolve); });
+  rmSync(dir, { recursive: true, force: true });
+});
+
+const records = () => db.listRecords({ type: "event" }).sort((a, b) => (a.startAt ?? "").localeCompare(b.startAt ?? "")), titles = () => records().map(({ title }) => title).sort();
+const trash = () => new RecordTrash(db).list().items.map(({ record, deletedBy }) => [record.title, deletedBy]);
+async function connect() {
+  const account = await calendars.add({ kind: "caldav", address: fake.url, username: "ann", password: PASSWORD }, signal);
+  await calendars.choose(account.id, account.calendars[0]!.id, true);
+  await calendars.sync(account.id);
+  return account.id;
+}
+const again = async (id: string, minutes = 15) => { now += minutes * 60_000; await calendars.sync(id); return calendars.get(id)!; };
+
+it("finds the calendars of an account, reads nothing before one is chosen, and then its events with all that they say", async () => {
+  fake.put("a.ics", calendar(ics("a", "Dinner\\, late", "DTEND:20260310T030000Z\r\nLOCATION:Seoul\r\nDESCRIPTION:Bring\\nwine\r\nURL:https://example.com/a\r\nATTENDEE:mailto:bo@example.com")));
+  fake.put("b c.ics".replace(" ", "%20"), calendar(ics("b", "Trip", "DTEND;VALUE=DATE:20260404", "DTSTART;VALUE=DATE:20260401")));
+  const { id, calendars: found } = await calendars.add({ kind: "caldav", address: fake.url, username: "ann", password: PASSWORD }, signal);
+  await calendars.sync(id);
+  expect([found.map(({ name, chosen }) => [name, chosen]), records()]).toEqual([[["Work & more", false]], []]);
+  await calendars.choose(id, found[0]!.id, true);
+  await calendars.sync(id);
+  expect(records()).toMatchObject([
+    { type: "event", title: "Dinner, late", body: "Bring\nwine", startAt: "2026-03-10T01:00:00.000Z", endAt: "2026-03-10T03:00:00.000Z", provenance: "web", properties: { location: "Seoul", link: "https://example.com/a", timeZone: "UTC", calendar: "Work & more", calendarEvent: "a" } },
+    { title: "Trip", startAt: "2026-04-01", endAt: "2026-04-03" },
+  ]);
+  // Nobody but the credentials has the password, and nobody has started anything.
+  const files = ["solum.db", "solum.db-wal"].map((name) => readFileSync(join(dir, name)).toString("latin1")).join("");
+  expect([files.includes(PASSWORD), readdirSync(join(dir, "credentials-calendar")).length, JSON.stringify(calendars.list()).includes(PASSWORD)]).toEqual([false, 1, false]);
+  expect(fake.asked.every((key) => /^(PROPFIND|sync-collection|calendar-multiget) /.test(key))).toBe(true);
+});
+
+it.each([true, false])("keeps up with changes and deletions, with sync tokens: %s", async (syncs) => {
+  fake.syncs = syncs;
+  for (const name of ["a", "b", "c", "d", "e"]) fake.put(`${name}.ics`, calendar(ics(name, name)));
+  const id = await connect(), first = records().find(({ title }) => title === "a");
+  expect(titles()).toEqual(["a", "b", "c", "d", "e"]);
+  const before = fake.count("calendar-multiget");
+  await again(id);
+  expect(fake.count("calendar-multiget")).toBe(before);
+  fake.put("a.ics", calendar(ics("a", "a2", "LOCATION:Busan")));
+  fake.drop("b.ics");
+  await again(id);
+  expect([titles(), db.getRecord(first!.id)!.properties.location, trash()]).toEqual([["a2", "c", "d", "e"], "Busan", [["b", "calendar"]]]);
+  // It comes back as the same record.
+  const old = records().map((one) => one.id);
+  fake.put("b.ics", calendar(ics("b", "b again")));
+  await again(id);
+  expect([titles(), trash(), records().filter((one) => !old.includes(one.id)).map(({ createdAt, updatedAt }) => createdAt < updatedAt)]).toEqual([["a2", "b again", "c", "d", "e"], [], [true]]);
+  // A token that the server has forgotten: everything is compared, and what is missing is gone.
+  fake.drop("c.ics"); fake.oldest = fake.clock; fake.removed.clear();
+  const { problem } = await again(id);
+  expect([problem, titles()]).toEqual([undefined, ["a2", "b again", "d", "e"]]);
+});
+
+it("keeps what the user has changed until that field changes there, and then keeps it in the history", async () => {
+  fake.put("a.ics", calendar(ics("a", "Dinner", "DESCRIPTION:old")));
+  const id = await connect(), record = records()[0]!.id;
+  db.updateRecord(record, { title: "My dinner", body: "my notes", tags: ["food"], properties: { ...db.getRecord(record)!.properties, mine: 1 } }, "desktop_ui");
+  fake.put("a.ics", calendar(ics("a", "Dinner at 8", "DESCRIPTION:old\r\nLOCATION:Seoul")));
+  await again(id);
+  expect(db.getRecord(record)).toMatchObject({ title: "Dinner at 8", body: "my notes", tags: ["food"], properties: { mine: 1, location: "Seoul" } });
+  expect(new RecordTrash(db).history(record)[0]).toMatchObject({ actor: "calendar", before: { title: "My dinner" } });
+  // What the user deletes here stays deleted, and the server never hears of it.
+  new RecordTrash(db).put(record, "desktop_ui");
+  fake.put("a.ics", calendar(ics("a", "Dinner at 9")));
+  await again(id);
+  fake.drop("a.ics");
+  await again(id);
+  expect([records(), trash()]).toEqual([[], [["Dinner at 8", "desktop_ui"]]]);
+  fake.put("a.ics", calendar(ics("a", "Dinner at 10")));
+  await again(id);
+  expect(records()).toEqual([]);
+});
+
+it("has a repeating event only for a window, moves that window on, and does not count on ETags", async () => {
+  const series = (time: string, more = "") => ics("s", "Standup", `RRULE:FREQ=DAILY${more}`, `DTSTART;TZID=Asia/Seoul:20260201T${time}`);
+  fake.put("s.ics", calendar(series("090000")), '"same"');
+  const id = await connect(), first = records().map((one) => one.id);
+  expect([first.length, records().at(-1)!.startAt]).toEqual([209, "2026-08-28T00:00:00.000Z"]);
+  await again(id, 8 * 24 * 60);
+  expect([records().length, records().at(-1)!.startAt, records().slice(0, 209).map((one) => one.id)]).toEqual([217, "2026-09-05T00:00:00.000Z", first]);
+  // Another time, with one day out and one moved, and the server says that nothing has changed. The records stay the same ones.
+  fake.files.set("/c/work/s.ics", { etag: '"same"', at: 1, text: calendar(series("100000", "\r\nEXDATE;TZID=Asia/Seoul:20260320T100000"), ics("s", "Standup, long", "RECURRENCE-ID;TZID=Asia/Seoul:20260321T100000", "DTSTART;TZID=Asia/Seoul:20260321T150000")) });
+  await again(id);
+  expect(records()[0]!.startAt).toBe("2026-02-01T00:00:00.000Z");
+  await again(id, 8 * 24 * 60);
+  const moved = records().find(({ title }) => title === "Standup, long")!;
+  expect([records()[0]!.startAt, records()[0]!.id, moved.startAt, first.includes(moved.id), trash()]).toEqual(["2026-02-01T01:00:00.000Z", first[0], "2026-03-21T06:00:00.000Z", true, [["Standup", "calendar"]]]);
+});
+
+it("keeps the record of an event that begins to repeat", async () => {
+  fake.put("a.ics", calendar(ics("a", "Lesson")));
+  const id = await connect(), record = records()[0]!.id;
+  fake.put("a.ics", calendar(ics("a", "Lesson", "RRULE:FREQ=WEEKLY;COUNT=3")));
+  await again(id);
+  expect([records().map(({ startAt }) => startAt!.slice(0, 10)), records()[0]!.id, trash()]).toEqual([["2026-03-10", "2026-03-17", "2026-03-24"], record, []]);
+});
+
+it("leaves alone what it cannot read, and says so", async () => {
+  fake.put("a.ics", calendar(ics("a", "Fine")));
+  fake.put("b.ics", calendar(ics("b", "Zone")));
+  const id = await connect();
+  fake.put("a.ics", "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:a");
+  fake.put("b.ics", calendar(ics("b", "Zone 2", "", "DTSTART;TZID=My own zone:20260310T010000")));
+  fake.put("c.ics", calendar(ics("c", "New"), ics("d", "No date", "", "DTSTART:20260230T010000Z")));
+  const { problem, calendars: [one] } = await again(id);
+  expect([problem, titles(), one!.unread, trash()]).toEqual([undefined, ["Fine", "New", "Zone"], 3, []]);
+  // Named by the server and then not given. It is asked for once more the next time, without a token that is news again.
+  fake.put("e.ics", calendar(ics("e", "Late")));
+  fake.answer = (key, _, res) => key.startsWith("calendar-multiget") && !!res.writeHead(207).end('<multistatus xmlns="DAV:"/>');
+  expect((await again(id)).calendars[0]!.unread).toBe(4);
+  fake.answer = () => false;
+  expect([(await again(id)).calendars[0]!.unread, titles().includes("Late")]).toEqual([3, true]);
+});
+
+it("applies the exclusion rules: none of an event by its title, and only the notes when it is in them", async () => {
+  fake.put("a.ics", calendar(ics("a", "Your one-time code", "DESCRIPTION:123")));
+  fake.put("b.ics", calendar(ics("b", "Call", "DESCRIPTION:Passcode: 991")));
+  const id = await connect();
+  expect([records().map(({ title, body }) => [title, body]), calendars.get(id)!.calendars[0]!.withheld]).toEqual([[["Call", ""]], 2]);
+});
+
+it("changes nothing when a server fails, waits longer each time, and does not knock again with a password that is wrong", async () => {
+  for (const name of ["a", "b"]) fake.put(`${name}.ics`, calendar(ics(name, name)));
+  const id = await connect(), waits = async () => { const { nextAt, problem } = await again(id); return [Math.round((Date.parse(nextAt ?? "") - now) / 60_000), problem?.error]; };
+  fake.answer = (_key, _body, res) => !!res.writeHead(503, { "Retry-After": "1800" }).end();
+  fake.put("a.ics", calendar(ics("a", "a2")));
+  const host = new URL(fake.url).host;
+  expect([await waits(), await waits()]).toEqual([[30, `${host} answered with the error 503.`], [30, `${host} answered with the error 503.`]]);
+  // Cut off, no XML, and a list that has not even the calendar in it: nothing of it counts.
+  fake.syncs = false;
+  fake.answer = (key, _, res) => { if (!key.endsWith("1")) return false; res.writeHead(207, { "Content-Length": "500" }); res.write("<a>"); setTimeout(() => res.destroy(), 5); return true; };
+  expect(await waits()).toEqual([20, `Could not reach ${host}.`]);
+  for (const body of ["<html>Sign in</html>", '<multistatus xmlns="DAV:"/>', '<!DOCTYPE x><multistatus xmlns="DAV:"/>']) {
+    fake.answer = (key, _, res) => key.endsWith("1") && !!res.writeHead(207).end(body);
+    expect((await waits())[1]).toContain("damaged");
+  }
+  expect([titles(), trash()]).toEqual([["a", "b"], []]);
+  fake.answer = (_key, _body, res) => !!res.writeHead(401).end();
+  expect(await again(id)).toMatchObject({ problem: { signIn: true } });
+  const { length } = fake.asked;
+  now += 30 * 86_400_000;
+  await calendars.runDue();
+  expect([calendars.get(id)!.nextAt, fake.asked.length]).toEqual([undefined, length]);
+  fake.answer = () => false;
+  await calendars.renew(id, { password: PASSWORD }, signal);
+  await calendars.sync(id);
+  expect([calendars.get(id)!.problem, titles(), readdirSync(join(dir, "credentials-calendar")).length]).toEqual([undefined, ["a2", "b"], 1]);
+});
+
+it("goes on where it stopped, and ends at once when it is switched off", async () => {
+  for (let index = 0; index < 120; index++) fake.put(`${index}.ics`, calendar(ics(`u${index}`, `n${index}`)));
+  const account = await calendars.add({ kind: "caldav", address: fake.url, username: "ann", password: PASSWORD }, signal);
+  // solumd stops while the second part is on its way.
+  fake.answer = (key) => { if (!key.startsWith("calendar-multiget") || fake.count("calendar-multiget") < 2) return false; void calendars.close(); return true; };
+  await calendars.choose(account.id, account.calendars[0]!.id, true);
+  await calendars.sync(account.id);
+  await expect.poll(() => calendars.list()[0]!.running).toBe(false);
+  expect([records().length, calendars.list()[0]!.problem]).toEqual([50, undefined]);
+  db.close();
+  db = new OneDb({ workspaceDir: dir });
+  calendars = open();
+  fake.answer = () => false; fake.asked = [];
+  await calendars.runDue();
+  expect([records().length, new Set(titles()).size, fake.count("calendar-multiget")]).toEqual([120, 120, 2]);
+  fake.put("new.ics", calendar(ics("new", "new")));
+  let off: Promise<unknown> | undefined;
+  fake.answer = (key) => { if (key.startsWith("calendar-multiget")) off = calendars.setEnabled(account.id, false); return false; };
+  await again(account.id);
+  await off;
+  expect([records().length, calendars.list()[0]!.enabled]).toEqual([120, false]);
+});
+
+it("subscribes to an address, which only the file with the secrets has, and leaves what a feed drops because it is over", async () => {
+  fake.feed = calendar(ics("p", "Past", "", "DTSTART:20260220T010000Z"), ics("n", "Next"), ics("o", "Other").replace("UID:o\r\n", ""));
+  const { id, name } = await calendars.add({ kind: "ics", address: `${fake.url}/feed.ics?`, name: " " }, signal);
+  await calendars.sync(id);
+  expect([name, titles()]).toEqual(["Team", ["Next", "Other", "Past"]]);
+  expect(readFileSync(join(dir, "solum.db-wal")).includes("feed.ics")).toBe(false);
+  await expect(calendars.add({ kind: "ics", address: `${fake.url}/feed.ics?` }, signal)).rejects.toThrow("connected already");
+  await again(id);
+  fake.feed = calendar();
+  await again(id);
+  expect([titles(), trash().map(([title]) => title).sort()]).toEqual([["Past"], ["Next", "Other"]]);
+  fake.feed = "<html>Sign in</html>";
+  expect([(await again(id)).problem?.error, titles()]).toEqual(["What is at this address is not a calendar that Solum can read.", ["Past"]]);
+});
+
+it("keeps the records of a calendar that is removed or puts them into the trash, and knows kept ones when it comes again", async () => {
+  fake.put("a.ics", calendar(ics("a", "One")));
+  await calendars.remove(await connect(), true);
+  expect([calendars.list(), titles(), readdirSync(join(dir, "credentials-calendar"))]).toEqual([[], ["One"], []]);
+  const record = records()[0]!.id;
+  fake.put("a.ics", calendar(ics("a", "One, later")));
+  const id = await connect();
+  expect(records().map((one) => [one.id, one.title])).toEqual([[record, "One, later"]]);
+  await calendars.remove(id, false);
+  expect([records(), trash()]).toEqual([[], [["One, later", "desktop_ui"]]]);
+});
+
+it("asks for the password again when it is not on this computer", async () => {
+  const id = await connect();
+  for (const name of readdirSync(join(dir, "credentials-calendar"))) rmSync(join(dir, "credentials-calendar", name));
+  expect((await again(id)).problem).toMatchObject({ signIn: true, error: expect.stringContaining("Enter it again") });
+});
+
+it("sends the password only where the user has sent it", async () => {
+  const add = (address: string, lookup = async () => [] as { name: string; port: number; priority: number }[]) => new Calendars(db, () => DEFAULT_EXCLUSION_RULES, { lookup }).add({ kind: "caldav", address, username: "ann", password: PASSWORD }, signal);
+  let heard = 0;
+  const other = http.createServer((_, res) => { heard++; res.end(); });
+  await new Promise<void>((resolve) => { other.listen(0, "127.0.0.1", resolve); });
+  const there = `http://127.0.0.1:${(other.address() as { port: number }).port}`;
+  try {
+    fake.answer = (_key, _body, res) => !!res.writeHead(307, { Location: `${there}/dav/` }).end();
+    await expect(add(fake.url)).rejects.toThrow("Your password goes only to an address that you wrote");
+    // The same for a place that is named in an answer.
+    fake.answer = (key, _, res) => key.includes("/dav/") && !!res.writeHead(207).end(`<multistatus xmlns="DAV:"><response><href>/dav/</href><propstat><prop><current-user-principal><href>${there}/p/</href></current-user-principal></prop><status>HTTP/1.1 200 OK</status></propstat></response></multistatus>`);
+    await expect(add(fake.url)).rejects.toThrow("Your password goes only to an address that you wrote");
+    // An entry in the DNS that leads out of the domain. Nothing is there under this name, so nobody is asked.
+    await expect(add("ann@calendar.invalid", async () => [{ name: "evil.example", port: 443, priority: 1 }])).rejects.toThrow("sends Solum on to evil.example");
+    expect(heard).toBe(0);
+  } finally { other.close(); }
+  const at = (text: string) => new URL(text);
+  expect([sameHouse(at("https://caldav.icloud.com"), at("https://p34-caldav.icloud.com:443/1/")), sameHouse(at("https://caldav.icloud.com"), at("https://icloud.com.evil.example")), sameHouse(at("https://a.example"), at("https://b.a.example")), sameHouse(at("https://a.example"), at("http://a.example"))]).toEqual([true, false, false, false]);
+  expect(() => nextAddress("https://127.0.0.1/x.ics", at("https://a.example/x.ics"), at("https://a.example/x.ics"), false)).toThrow("private network");
+  for (const address of ["http://example.com/a.ics", "https://ann:pw@example.com/a.ics", "file:///etc/passwd", ""]) await expect(calendars.add({ kind: "ics", address }, signal)).rejects.toThrow(TypeError);
+  expect(calendars.list()).toEqual([]);
+});

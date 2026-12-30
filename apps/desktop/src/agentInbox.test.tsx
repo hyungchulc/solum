@@ -154,3 +154,10 @@ it('registers a named custom agent only after explicit token creation and does n
   expect(api.changeInbox).not.toHaveBeenCalled()
   expect(api.postInboxTask).not.toHaveBeenCalled()
 })
+
+it('does not show an older token check-in as evidence for a newly issued token',async()=>{
+  const now=Date.now()
+  await show({door:{...door,enabled:true,open:true},agents:[agent({tokenMadeAt:new Date(now-1000).toISOString(),lastSeenAt:new Date(now-2000).toISOString(),lastRoute:'http'})]})
+  expect(card().getByText('No check-in yet')).toBeTruthy()
+  expect(card().queryByText('Checks in')).toBeNull()
+})

@@ -93,13 +93,15 @@ it('follows what another window does, and never shows or changes another workspa
 })
 
 it('stays usable with hundreds of tools, by a search that opens what it finds', async () => {
-  permissions = [server, ...Array.from({ length: 400 }, (_, index) => tool('tool-' + index)), agents]
+  permissions = [server, ...Array.from({ length: 400 }, (_, index) => tool('tool-' + index)), { ...agents, place: '/Users/a/메모'.normalize('NFD') }]
   await open()
   const group = screen.getByText('Allowed tools of Mail: 400').closest('details')!; expect(group.open).toBe(false)
   fireEvent.change(screen.getByRole('searchbox', { name: 'Find a permission' }), { target: { value: 'tool-399' } })
   const found = screen.getByText('Allowed tools of Mail: 400').closest('details')!
   expect([found.open, within(found).getAllByRole('listitem').length, screen.queryByText('Read the workspace and propose')]).toEqual([true, 1, null])
   fireEvent.change(screen.getByRole('searchbox', { name: 'Find a permission' }), { target: { value: 'nowhere' } }); screen.getByText('Nothing here.')
+  // The Finder keeps Korean in parts, and people type it whole.
+  fireEvent.change(screen.getByRole('searchbox', { name: 'Find a permission' }), { target: { value: '메모' } }); screen.getByText('Read the workspace and propose')
 })
 
 it('shows the record when it is asked for, by whom and in pages', async () => {
@@ -128,7 +130,7 @@ it('sends a yes for good with whether the user was warned, in the chat and in a 
   await Promise.allSettled([api.decideCall('1', true, { warned: true }), api.decideCall('2', false), api.decideTurnCall('3', true, undefined, { warned: false })])
   expect([sent('chat/calls/1'), sent('chat/calls/2'), sent('chat/calls/3')]).toEqual([[{ approved: true, always: true, warned: true }], [{ approved: false }], [{ approved: true, always: true, warned: false }]])
   const go = vi.fn(), settings = structuredClone(DEFAULT_SOLUM_SETTINGS)
-  render(<SettingsModal data={{ settings, models: [], memoryStatuses: [], jobs: [] } as unknown as Bootstrap} initialTab="privacy" close={vi.fn()} onSettings={vi.fn()} openPermissions={go}/>)
+  render(<SettingsModal data={{ workspaceKey: "key", settings, models: [], memoryStatuses: [], jobs: [] } as unknown as Bootstrap} initialTab="privacy" close={vi.fn()} onSettings={vi.fn()} openPermissions={go}/>)
   await click('Look at it'); expect(go).toHaveBeenCalled()
 })
 
