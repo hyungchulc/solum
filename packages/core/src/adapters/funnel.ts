@@ -76,7 +76,8 @@ for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(signal, asked);
 /**
  * Tailscale Funnel to the inbox, after a yes of the user to the exact address. It runs in the foreground as a child of the guard, never with
  * `--bg`: Tailscale drops the address when the program ends, and keeps nothing in its settings. So Solum never has to switch anything off
- * there, and touches nothing else that the user serves. A start of solumd opens nothing: the address waits for the user's press again.
+ * there, and touches nothing else that the user serves. A start of solumd opens again only the address of the last yes, when the inbox
+ * itself opens again (`resume`), and no other one.
  */
 export class InboxFunnel {
   private seen?: FunnelLook;
