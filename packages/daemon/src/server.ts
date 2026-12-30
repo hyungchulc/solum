@@ -147,9 +147,10 @@ try {
         stopCalendars=startCalendars(live.calendars);
         if(!managed)stopChatQueue=startChatQueue(live.chatQueue);
         // Device sync remains disabled in the grouped product; no background timer is installed.
-        // Nothing of the inbox opens by itself: it waits for the user's press. The address of Tailscale Funnel is not opened again either.
+        // The inbox opens again only as the user has opened it by a press, and with it the address of Tailscale Funnel that they said yes to.
         // The door for devices comes second, so it cannot take a port that a public address of the inbox still leads to.
         const inboxStarted=live.inboxServer.start().catch((error:Error)=>console.error(error));
+        void inboxStarted.then(()=>live.inboxServer.status().open?live.funnel.resume():undefined).catch((error:Error)=>console.error(error));
         void inboxStarted.then(()=>live.deviceServer.start());
       };
       if(managed)stopSetupWatch=afterManagedSetup(()=>managedSetupReady(live.db),start);

@@ -10,6 +10,8 @@ import { accountById, accountHome, accountInUse, accounts, addAccount, atAccount
 import { installPrograms } from "./aiAccounts.testPrograms.js";
 import { accountStatus, signOutAccount } from "./accountStatus.js";
 import { isCliPermissionCli } from "./cliPermissions.js";
+import { CliPermissionStore } from "./cliPermissionStore.js";
+import { mayAct } from "./cliStart.js";
 import { LimitLog } from "./limits.js";
 import { ledgerOf } from "./namedChoices.js";
 import { askModel, checkSignIn, detectAvailableModels, placeOf } from "./providers.js";
@@ -253,6 +255,18 @@ describe("Auto and limits", () => {
 describe("what a program may do beyond Manual", () => {
   it("is allowed for the login of this computer, and an added account is no program that such a yes could be for", () => {
     expect([isCliPermissionCli(ledgerOf("claude")), isCliPermissionCli(ledgerOf("claude@1a2b3c4d/opus"))]).toEqual([true, false]);
+  });
+
+  it("does not go to an added account when that one is chosen, and the login of this computer has it again after that", async () => {
+    new CliPermissionStore(db).setPreset("claude", "auto");
+    const acts = () => mayAct(db, ledgerOf(atAccount("claude")), { picked: true, outside: false }).acts;
+    expect(acts()).toBe(true);
+    chooseAccount(add("claude", "Work", { email: "work@example.com" }).id);
+    expect(acts()).toBe(false);
+    expect(await answerChat(db, { message: "What is new?", modelId: "claude", contextSnippets: [], recordStats: { total: 0, tasks: 0, projects: 0, events: 0 } }, { turn: { picked: true, outside: false } })).toMatchObject({ reply: "From work@example.com" });
+    expect(messages("claude").at(-1)!.args.join(" ")).toContain("--permission-mode dontAsk");
+    chooseAccount("claude@login");
+    expect(acts()).toBe(true);
   });
 });
 

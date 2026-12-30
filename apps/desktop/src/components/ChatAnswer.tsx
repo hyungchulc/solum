@@ -15,7 +15,7 @@ import {NoteReceipts} from './NoteReceipt'
 import {TaskReceiptList} from './TaskReceipt'
 import {ToolsUsed} from './ChatTools'
 import {RulesUsed} from './RulesUsed'
-import {Disclosure,Mark} from './ui'
+import {Disclosure,Mark,StatusPill} from './ui'
 
 /** Older chats hold this text. */
 const OLD_NO_AI='No language model was used. Solum Local cannot choose search tools or reason over workspace sources. Select an available model to ask the assistant.'
@@ -47,7 +47,7 @@ export function ChatAnswer({answer,modelName,models=[],records,memoryStatuses,vi
   const detailsExist=!!(answer.routing||answer.web||tools?.length||answer.rules?.length||count||answer.context.length)
   const toolWarnings=answer.tools?.filter(step=>step.outcome==='failed'||step.takenBack||step.withheld)??[]
   return <article className="message-assistant chat-answer">
-    <div className="chat-answer-header"><Mark width={12}/><span dir="auto">{nameOf(answer.modelUsed)}</span></div>
+    <div className="chat-answer-header"><Mark width={12}/><span dir="auto">{nameOf(answer.modelUsed)}</span>{answer.routing?.why?.some(({key})=>key==='It could use its own tools without any question: Bypass permissions.')&&<StatusPill tone="warning">{t('Bypass permissions')}</StatusPill>}</div>
     <Markdown text={text} citations={citationActions}/>
     <NoteReceipts steps={answer.tools} visible={visible} onOpenRecord={onOpenRecord}/>
     {onConnect&&isNoAi(answer)&&<div className="actions"><button type="button" className="btn primary" onClick={onConnect}>{t('Connect an AI')}</button></div>}

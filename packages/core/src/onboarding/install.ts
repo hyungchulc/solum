@@ -18,15 +18,19 @@ export interface Installer {
   maker: string;
   /** Where the maker says how to get it. */
   page: string;
-  /** The program's own sign-in. It opens the maker's page in the browser, and keeps the result itself. */
-  signIn: readonly string[];
+  /** The program's own sign-in. It opens the maker's page in the browser, and keeps the result itself. Without one, Solum starts none. */
+  signIn?: readonly string[];
+  /** Solum asks this one nothing yet. It can be fetched all the same, and the window says so. */
+  unasked?: boolean;
   release?: Release;
 }
 /** The releases of a maker: the name of the newest one, a list with the checksum of each program, and the programs. */
 export interface Release {
   url: string;
-  /** How the maker lays its releases out. */
-  layout: "anthropic" | "openai";
+  /** Where the programs are, when that is another site than the one with the list. */
+  files?: string;
+  /** How the maker lays its releases out. xAI has no list with checksums, so only the signature says whether its program is whole. */
+  layout: "anthropic" | "openai" | "google" | "xai" | "npm";
   /** Who has to have signed the program, and under which name where the maker says so. macOS checks it, so it does not depend on the site that the file came from. */
   team: string;
   identifier?: string;
@@ -46,6 +50,27 @@ export const INSTALLERS = {
     product: "Codex", maker: "OpenAI", page: "https://github.com/openai/codex", signIn: ["login"],
     release: { url: "https://releases.openai.com/codex", layout: "openai", team: "2DC432GLL2", darwin: 22 },
   },
+  // Both addresses: https://antigravity.google/cli/install.sh. The next three makers name their team nowhere. It is the one that has
+  // signed the program on the maker's own site, which Apple gives only to that company.
+  agy: {
+    product: "Antigravity CLI", maker: "Google", page: "https://antigravity.google/docs/cli/install", signIn: ["login"],
+    release: {
+      url: "https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests", files: "https://storage.googleapis.com/antigravity-public/antigravity-cli",
+      layout: "google", team: "EQHXZ8M8AV", darwin: 21,
+    },
+  },
+  // OpenCode's own installer takes it from npm too: https://opencode.ai/v2/install. Its free models need no account.
+  opencode: {
+    product: "OpenCode", maker: "Anomaly", page: "https://opencode.ai/docs",
+    release: { url: "https://registry.npmjs.org/@opencode", layout: "npm", team: "5NZ4Q7NXJ4", identifier: "opencode", darwin: 22 },
+  },
+  // https://x.ai/cli/install.sh
+  grok: {
+    product: "Grok CLI", maker: "xAI", page: "https://docs.x.ai/build/overview", unasked: true,
+    release: { url: "https://x.ai/cli", layout: "xai", team: "5Y6N3AJ54S", identifier: "xai-grok-pager", darwin: 20 },
+  },
+  // A folder of scripts and programs, of which only some are signed, and no address that names the newest one. So its maker's page has to do.
+  "cursor-agent": { product: "Cursor CLI", maker: "Cursor", page: "https://cursor.com/docs/cli/installation", unasked: true },
 } as const satisfies Record<string, Installer>;
 export type InstallableId = keyof typeof INSTALLERS;
 export const isInstallable = (id: string): id is InstallableId => Object.hasOwn(INSTALLERS, id);
@@ -119,27 +144,55 @@ const keyOf = async (path: string) => {
 
 /** What an archive may have besides its program: the head, and zeros up to the end of a block of tar. */
 const PADDING_BYTES = 64 * 1024;
-/** The one program in an archive that has nothing else in it. Whatever is not that is refused, and it is read no further than that needs. */
-async function unpack(archive: string, name: string, to: string, most: number, signal: AbortSignal): Promise<void> {
+const BLOCK = 512;
+/**
+ * One program out of an archive. Whatever is not as expected is refused, and it is read no further than that needs. Nothing but the
+ * program is written. With `alone`, nothing else may be in it. Otherwise it may have other files and folders beside it, but it only once.
+ */
+async function unpack(archive: string, name: string, to: string, most: number, signal: AbortSignal, alone = true): Promise<void> {
   const no = () => new Error("archive");
-  let head = Buffer.alloc(0), left = -1, done = false, rest = PADDING_BYTES;
+  let head = Buffer.alloc(0), left = 0, fill = 0, own = false, found = false, over = false, rest = PADDING_BYTES;
   const file = await open(to, "wx", 0o600);
+  const begin = () => {
+    const text = (from: number, length: number) => head.subarray(from, from + length).toString("latin1").replace(/\0.*$/s, "");
+    const size = /^[0-7]+$/.test(text(124, 12).trim()) ? Number.parseInt(text(124, 12), 8) : -1, sum = Number.parseInt(text(148, 8), 8), type = text(156, 1);
+    const real = head.reduce((total, byte, at) => total + (at >= 148 && at < 156 ? 32 : byte), 0);
+    const path = (text(257, 5) === "ustar" && text(345, 155).trim() ? `${text(345, 155)}/` : "") + text(0, 100).replace(/^\.\//, "");
+    own = path === name;
+    if (sum !== real || size < 0 || size > most || !["0", "", ...(alone || own ? [] : ["5"])].includes(type) || (own ? found || size === 0 : alone)) throw no();
+    found ||= own; left = size; fill = (BLOCK - size % BLOCK) % BLOCK; head = Buffer.alloc(0);
+  };
   try {
     await pipeline(createReadStream(archive), createGunzip(), async (parts: AsyncIterable<Buffer>) => { for await (let part of parts) {
-      if (left < 0) {
-        head = Buffer.concat([head, part]);
-        if (head.length < 512) continue;
-        const text = (from: number, length: number) => head.subarray(from, from + length).toString("latin1").replace(/\0.*$/s, "");
-        const size = /^[0-7]+$/.test(text(124, 12).trim()) ? Number.parseInt(text(124, 12), 8) : -1, sum = Number.parseInt(text(148, 8), 8);
-        const real = head.subarray(0, 512).reduce((total, byte, at) => total + (at >= 148 && at < 156 ? 32 : byte), 0);
-        if (text(0, 100).replace(/^\.\//, "") !== name || text(345, 155) && text(257, 5) === "ustar" && text(345, 155).trim() || !["0", ""].includes(text(156, 1)) || size <= 0 || size > most || sum !== real) throw no();
-        left = size; part = head.subarray(512);
+      while (part.length) {
+        if (left > 0) { const now = part.subarray(0, left); if (own) await file.writeFile(now); left -= now.length; part = part.subarray(now.length); continue; }
+        if (over || fill > 0) {
+          // After the last one only the zeros that fill an archive up.
+          const now = over ? part : part.subarray(0, fill);
+          if (over) rest -= now.length; else fill -= now.length;
+          if (rest < 0 || now.some((byte) => byte !== 0)) throw no();
+          part = part.subarray(now.length); continue;
+        }
+        const now = part.subarray(0, BLOCK - head.length);
+        head = Buffer.concat([head, now]); part = part.subarray(now.length);
+        if (head.length < BLOCK) continue;
+        if (found && head.every((byte) => byte === 0)) over = true;
+        else begin();
       }
-      if (left > 0) { const own = part.subarray(0, left); await file.writeFile(own); left -= own.length; part = part.subarray(own.length); }
-      // After it only the zeros that fill an archive up.
-      if (left === 0) { done = true; rest -= part.length; if (rest < 0 || part.some((byte) => byte !== 0)) throw no(); }
     } }, { signal });
-    if (!done) throw no();
+    if (!found || left > 0) throw no();
+  } finally { await file.close(); }
+}
+/** A program that is packed alone, without an archive. */
+async function gunzip(packed: string, to: string, most: number, signal: AbortSignal): Promise<void> {
+  const file = await open(to, "wx", 0o600);
+  let left = most;
+  try {
+    await pipeline(createReadStream(packed), createGunzip(), async (parts: AsyncIterable<Buffer>) => { for await (const part of parts) {
+      left -= part.length;
+      if (left < 0) throw new Error("archive");
+      await file.writeFile(part);
+    } }, { signal });
   } finally { await file.close(); }
 }
 
@@ -213,7 +266,9 @@ export class AiInstaller {
    */
   signIn(id: InstallableId, after?: string, scope?: string, account?: string): AiInstallState {
     if (after !== undefined && !this.awaits(id, after, scope)) throw told(Error, "This installation is over. Press the button to sign in.");
-    return this.begin(id, "check", (now) => this.login(now, after !== undefined), scope, account);
+    const { signIn }: Installer = INSTALLERS[id];
+    if (!signIn) throw told(Error, "Solum starts no sign-in for this.");
+    return this.begin(id, "check", (now) => this.login(now, signIn, after !== undefined), scope, account);
   }
 
   private begin(id: InstallableId, step: AiInstallStep, work: (now: NonNullable<AiInstaller["now"]>) => Promise<AiInstallStep>, scope?: string, account?: string): AiInstallState {
@@ -310,13 +365,13 @@ export class AiInstaller {
       if (code !== 0) throw told(Error, "{product} is installed, but does not start: {reason}", { product, reason: failureCode({ code }) });
       now.installed = true;
       this.reach();
-      return "installed";
+      return installer.signIn ? "installed" : "done";
     } finally {
       await rm(cwd, { recursive: true, force: true }).catch(() => undefined);
     }
   }
 
-  private async login(now: NonNullable<AiInstaller["now"]>, onlyOwn: boolean): Promise<AiInstallStep> {
+  private async login(now: NonNullable<AiInstaller["now"]>, signIn: readonly string[], onlyOwn: boolean): Promise<AiInstallStep> {
     const account = now.account ? accountRun(now.account, environment(this.tools.home)) : undefined, over = account && useAccount(account.id);
     const installer: Installer = INSTALLERS[now.id], { product } = installer, env = account?.env ?? environment(this.tools.home), { within, late } = this.limits(now, product);
     const own = join(programFolder(this.tools.home), now.id), cwd = await mkdtemp(join(tmpdir(), "solum-install-"));
@@ -349,7 +404,7 @@ export class AiInstaller {
       if (before) return "done";
       now.step = "sign_in";
       // What it says is not kept, because it can hold the address of the sign-in.
-      await this.launch(installer, program, [...account?.args ?? [], ...installer.signIn], { env, cwd, signal: within(SIGN_IN_MS), keep: false, holdInput: true }).catch(late);
+      await this.launch(installer, program, [...account?.args ?? [], ...signIn], { env, cwd, signal: within(SIGN_IN_MS), keep: false, holdInput: true }).catch(late);
       const done = await signedIn();
       now.stop.signal.throwIfAborted();
       // Only its own yes counts, not that it ended without an error.
@@ -391,12 +446,12 @@ export class AiInstaller {
     if (!path.includes(folder)) process.env.PATH = [...path.filter(Boolean), folder].join(delimiter);
   }
 
-  private async download({ maker }: Installer, { url, layout }: Release, to: string, signal: AbortSignal): Promise<void> {
+  private async download({ maker }: Installer, { url, files = url, layout }: Release, to: string, signal: AbortSignal): Promise<void> {
     const no = (reason: string) => told(Error, "{maker} did not send its program ({reason}). Try again later, or use its page.", { maker, reason });
     /** Never more than expected, and never from another address. */
-    const get = async (address: string, most: number, take: (part: Uint8Array) => Promise<void> | void) => {
+    const get = async (address: string, most: number, take: (part: Uint8Array) => Promise<void> | void, from = url) => {
       let response: Response;
-      try { response = await this.tools.fetch(`${url}/${address}`, { signal, redirect: "error", credentials: "omit" }); } catch {
+      try { response = await this.tools.fetch(`${from}/${address}`, { signal, redirect: "error", credentials: "omit" }); } catch {
         if (signal.aborted) throw signal.reason;
         throw told(Error, "{maker} could not be reached. Check the connection and try again.", { maker });
       }
@@ -416,13 +471,15 @@ export class AiInstaller {
       return Buffer.concat(parts).toString("utf8");
     };
     const list = async (address: string) => { try { return JSON.parse(await text(address, LIST_BYTES)) as Record<string, any> | null; } catch (error) { if (error instanceof SyntaxError) throw no("list"); throw error; } };
-    /** The file for this Mac, compared with the sum that the maker's list has for it. */
-    const fetched = async (address: string, sum: unknown, into: string) => {
-      if (typeof sum !== "string" || !/^[0-9a-f]{64}$/.test(sum)) throw no("list");
-      const hash = createHash("sha256"), file = await open(into, "wx", 0o600);
-      try { await get(address, PROGRAM_BYTES, async (part) => { hash.update(part); await file.writeFile(part); }); } finally { await file.close(); }
-      if (hash.digest("hex") !== sum) throw no("checksum");
+    /** The file for this Mac, compared with the sum that the maker's list has for it. Null where the maker has no list. */
+    const fetched = async (address: string, sum: unknown, into: string, how: "sha256" | "sha512" = "sha256") => {
+      if (sum !== null && (typeof sum !== "string" || !(how === "sha256" ? /^[0-9a-f]{64}$/ : /^[0-9a-f]{128}$/).test(sum))) throw no("list");
+      const hash = createHash(how), file = await open(into, "wx", 0o600);
+      try { await get(address, PROGRAM_BYTES, async (part) => { hash.update(part); await file.writeFile(part); }, files); } finally { await file.close(); }
+      if (sum !== null && hash.digest("hex") !== sum) throw no("checksum");
     };
+    /** What is wrong with a packed file is not said by its own words. */
+    const opened = async (work: Promise<void>) => { try { await work; } catch (error) { if (signal.aborted) throw signal.reason; if ((error as NodeJS.ErrnoException).code === "ENOSPC") throw error; throw no("archive"); } };
     // Where a service is not offered, or behind a sign-in of a network, a page comes back instead.
     const named = (version: unknown) => { if (typeof version !== "string" || !/^\d{1,5}\.\d{1,5}\.\d{1,6}$/.test(version)) throw no("version"); return version; };
     if (layout === "anthropic") {
@@ -430,12 +487,32 @@ export class AiInstaller {
       await fetched(`${version}/${platform}/claude`, (await list(`${version}/manifest.json`))?.platforms?.[platform]?.checksum, to);
       return;
     }
+    const packed = `${to}.packed`, { arch } = this.tools;
+    if (layout === "google") {
+      const newest = await list(`darwin_${arch === "arm64" ? "arm64" : "amd64"}.json`), version = named(newest?.version);
+      // The number of the build is only in this address. It has to be one of the same version, for this Mac, in the folder that is known here.
+      const [, build] = String(newest?.url ?? "").startsWith(`${files}/${version}-`) ? /^(\d{1,20})\/[^/]+\/[^/]+$/.exec(String(newest!.url).slice(files.length + version.length + 2)) ?? [] : [];
+      if (!build) throw no("list");
+      await fetched(`${version}-${build}/darwin-${arch === "arm64" ? "arm/cli_mac_arm64" : "x64/cli_mac_x64"}.tar.gz`, newest?.sha512, packed, "sha512");
+      return opened(unpack(packed, "antigravity", to, PROGRAM_BYTES, signal));
+    }
+    if (layout === "npm") {
+      const name = `cli-darwin-${arch}`, newest = await list(`${name}/latest`), version = named(newest?.version);
+      const sum = /^sha512-([A-Za-z0-9+/]{86}==)$/.exec(String(newest?.dist?.integrity ?? ""))?.[1];
+      await fetched(`${name}/-/${name}-${version}.tgz`, sum && Buffer.from(sum, "base64").toString("hex"), packed, "sha512");
+      return opened(unpack(packed, "package/bin/opencode", to, PROGRAM_BYTES, signal, false));
+    }
+    if (layout === "xai") {
+      const version = named((await text("stable", 64)).trim());
+      await fetched(`grok-${version}-macos-${arch === "arm64" ? "aarch64" : "x86_64"}.gz`, null, packed);
+      return opened(gunzip(packed, to, PROGRAM_BYTES, signal));
+    }
     const newest = await list("channels/latest"), version = named(String(newest?.tag_name ?? "").replace(/^rust-v/, ""));
-    const program = `codex-${this.tools.arch === "arm64" ? "aarch64" : "x86_64"}-apple-darwin`, name = `${program}.tar.gz`, archive = `${to}.tar.gz`;
+    const program = `codex-${arch === "arm64" ? "aarch64" : "x86_64"}-apple-darwin`, name = `${program}.tar.gz`;
     const asset = Array.isArray(newest?.assets) ? newest.assets.find((item: { name?: unknown } | null) => item?.name === name) : undefined;
     // The address is put together here. The one in the list is not used.
-    await fetched(`releases/${version}/${name}`, String(asset?.digest ?? "").replace(/^sha256:/, ""), archive);
-    try { await unpack(archive, program, to, PROGRAM_BYTES, signal); } catch (error) { if (signal.aborted) throw signal.reason; if ((error as NodeJS.ErrnoException).code === "ENOSPC") throw error; throw no("archive"); }
+    await fetched(`releases/${version}/${name}`, String(asset?.digest ?? "").replace(/^sha256:/, ""), packed);
+    await opened(unpack(packed, program, to, PROGRAM_BYTES, signal));
   }
 
   /** Asked of macOS and not of the site: after the download, of what was installed, and before every sign-in. */
