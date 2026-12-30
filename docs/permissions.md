@@ -296,8 +296,23 @@ The unified **Manual / Auto (approve for me) / Bypass permissions** choice per C
 and stored in One DB by `cliPermissionStore.ts` (`CliPermissionStore`, Slice 3). `cliPermissionProbe.ts` (Slice 5)
 runs the two probe commands with fixed constant arguments (`shell: false`, 3 s timeout per command, capped at 5 s)
 and fingerprints what it measured; `POST /api/cli-permissions/probe` re-probes and invalidates. The daemon serves them at
-`/api/cli-permissions` (`packages/daemon/src/cliPermissions.ts`, routes in `app.ts`, Slice 4/5); the Settings screen
-and the wiring into `providers.ts` / `askModel` come in following slices.
+`/api/cli-permissions` (`packages/daemon/src/cliPermissions.ts`, routes in `app.ts`, Slice 4/5). The user chooses in
+**Security → What command-line programs may do** (`CliPresetChoice.tsx`), and `cliStart.ts` (`CliStart`) reads the choice at
+each start for `providers.ts`. What that means for the user, and what it does not protect from, is in
+[security](security.md#when-a-program-may-use-its-own-tools).
+
+- **One start.** `askModel` gets a `CliStart` only for the request that answers a message of the user in the shared chat
+  (`Question.direct`, `CallOptions.turn`). `measure` probes the very file that will be started, each
+  time, and applies that to the store when it differs from the last snapshot. Without a snapshot the choice does not count. `decide` runs right before the start, with nothing waited
+  for in between, and `providers.ts` puts the flags of the choice in place of those that lock the program down (`raise`). Without a
+  `CliStart`, or with any doubt, the arguments are those of Manual.
+- **What Solum can make true.** `cliPresetOffers` says for a measured program what can be chosen and why not. The mapping has Auto and
+  Bypass for Grok and Auto for OpenCode, but Solum does not start the first and gives the second no tools, so neither is offered.
+- **Raising needs the app.** Auto and Bypass need the managed owner request (403 without it) and a fresh probe in the same request:
+  400 when the help does not list what the choice needs, 409 when the version is not the one of the yes or the choice has
+  changed meanwhile. Manual and revoking need neither.
+- **Taking back ends what runs.** `setPreset`, `revokeBypass` and a probe that lowers the choice abort the runs that began with it
+  (`raisedRun`).
 
 - **Manual is the default.** A CLI with no stored choice is Manual, and an unknown or damaged preset normalizes to
   Manual. Manual needs no probe, consent or attended path.

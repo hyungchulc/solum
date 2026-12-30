@@ -60,14 +60,14 @@ export function useSidebarPresets(scope?: string) {
     if (scope) void load()
     return () => { current.controller?.abort(); if(active.current===current)active.current={operation:0,busy:false} }
   }, [scope,client,load])
-  const apply = useCallback(async (preset:LayoutPresetId) => {
+  const write = useCallback(async (ask:(client:Api,signal:AbortSignal)=>Promise<unknown>,verify:(answer:unknown)=>SidebarLayout|undefined) => {
     const current=active.current
     if (!scope || !client || current.scope!==scope || current.client!==client || current.busy || state.scope!==scope || state.client!==client || state.status!=='ready') return false
     current.busy=true; const operation=++current.operation
     current.controller?.abort(); const controller=new AbortController(); current.controller=controller
     setState(old=>({...old,status:'saving'}))
     try {
-      const answer=sidebarAnswer(await client.resetSidebarPreset(preset,controller.signal),preset)
+      const answer=verify(await ask(client,controller.signal))
       if(active.current!==current||current.operation!==operation||controller.signal.aborted) return false
       if(!answer) throw new Error('unverified layout')
       setState({scope,client,layout:answer,status:'ready'}); return true
@@ -76,7 +76,13 @@ export function useSidebarPresets(scope?: string) {
       return false
     } finally { if(active.current===current)current.busy=false }
   },[scope,client,state.scope,state.client,state.status])
-  return {layout:state.scope===scope&&state.client===client?state.layout:fallback,status:state.scope===scope&&state.client===client?state.status:'loading' as const,apply,reload:load}
+  const apply = useCallback((preset:LayoutPresetId) => write((to,signal)=>to.resetSidebarPreset(preset,signal),answer=>sidebarAnswer(answer,preset)),[write])
+  /** The whole layout, as it is after one change. It counts once solumd has answered with the same. */
+  const save = useCallback((layout:SidebarLayout) => write((to,signal)=>to.saveSidebarLayout(layout,signal),answer=>{
+    const saved=sidebarAnswer(answer)
+    return saved&&serializeSidebarLayout(saved)===serializeSidebarLayout(layout)?saved:undefined
+  }),[write])
+  return {layout:state.scope===scope&&state.client===client?state.layout:fallback,status:state.scope===scope&&state.client===client?state.status:'loading' as const,apply,save,reload:load}
 }
 export type SidebarPresetsState = ReturnType<typeof useSidebarPresets>
 export const SidebarPresetsContext = createContext<SidebarPresetsState|undefined>(undefined)
