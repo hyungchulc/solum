@@ -570,6 +570,24 @@ describe('reusable HIG controls', () => {
 })
 
 describe('desktop workflow preservation', () => {
+  it('opens Settings at the models of Ollama from Home, and at the tab the next time', async () => {
+    const data=fixture()
+    vi.spyOn(api,'bootstrap').mockResolvedValue({...data,settings:mergeSettings(data.settings,{models:{routingMode:'manual',defaultProvider:'ollama/gemma3:4b'}})})
+    vi.spyOn(api,'localModels').mockRejectedValue(new Error('no Ollama in this test'))
+    render(h(App)); await screen.findByRole('heading',{name:'Home'})
+    fireEvent.click(await screen.findByRole('button',{name:'Local models in Ollama'}))
+    const dialog=()=>within(screen.getByRole('dialog',{name:'Settings'}))
+    expect(dialog().getByRole('tab',{name:'Models'}).getAttribute('aria-selected')).toBe('true')
+    expect(document.activeElement).toBe(dialog().getByRole('heading',{name:'Local models in Ollama'}))
+    fireEvent.keyDown(window,{key:'Escape'})
+    await waitFor(()=>expect(screen.queryByRole('dialog',{name:'Settings'})).toBeNull())
+    fireEvent.keyDown(window,{key:',',code:'Comma',metaKey:true})
+    expect(document.activeElement).toBe(dialog().getByRole('tab',{name:'General'}))
+    // Settings, Memory, leads there too, beside the name of the model for the search by meaning.
+    fireEvent.click(dialog().getByRole('tab',{name:'Memory'}))
+    fireEvent.click(dialog().getByRole('button',{name:'Open'}))
+    await waitFor(()=>expect(document.activeElement).toBe(dialog().getByRole('heading',{name:'Local models in Ollama'})))
+  })
   it('applies sidebar presets through Appearance, preserves the footer, and restores the saved navigation on restart', async () => {
     let selected:LayoutPresetId='default'
     const entry=()=>({usedDefault:selected==='default',layout:createSidebarPreset(selected)})

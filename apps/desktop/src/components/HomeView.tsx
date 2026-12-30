@@ -13,7 +13,7 @@ import { useUploads } from './uploads'
 import { HomeModelControls,availabilityOfChoice,providerOfChoice } from './HomeModelControls'
 import { useLearnChoice } from './LearnConsent'
 import { isChoosing } from '../../../../packages/core/src/settings/settings'
-import { MODE_NAMES } from '../modelChoice'
+import { isOllama,MODE_NAMES } from '../modelChoice'
 import { DashboardPicker } from './Dashboard'
 import { DashboardSummaryDisclosure, HomeDashboardFallback } from './DashboardSummaryDisclosure'
 import { emptyLiveActivity, LiveActivity } from './LiveActivity'
@@ -41,7 +41,7 @@ type Message = {text:string; model?:string; files?:string[]; context?:string[]; 
 type HomeProps = ViewProps & {
   /** The model for this chat only. Empty follows the default of the workspace. */
   picked:string; defaultModel:string; selectModel:(id:string)=>void; visible:boolean; inspectorOpen?:boolean
-  activity?:LiveActivityData; openTaskRecord?:(id:string)=>Promise<unknown>|void;openModelSettings?:()=>void
+  activity?:LiveActivityData; openTaskRecord?:(id:string)=>Promise<unknown>|void;openModelSettings?:()=>void;/** The models of Ollama, in Settings. */openLocalModels?:()=>void
   /** Setup at the step where an AI is chosen. */
   openSetup?:()=>void
 }
@@ -53,7 +53,7 @@ export function HomeView(props: HomeProps) {
 }
 
 /** The one shared Home conversation, saved in One DB. */
-function CanonicalHome({data,refresh,picked,defaultModel,selectModel,visible,inspector,inspectorOpen,openInspector,activity,openTaskRecord,openModelSettings,openSetup}:HomeProps) {
+function CanonicalHome({data,refresh,picked,defaultModel,selectModel,visible,inspector,inspectorOpen,openInspector,activity,openTaskRecord,openModelSettings,openLocalModels,openSetup}:HomeProps) {
   const api = useApi()
   const hasInspector = !!inspector && inspectorOpen !== false
   const { t, locale } = useI18n()
@@ -257,6 +257,7 @@ function CanonicalHome({data,refresh,picked,defaultModel,selectModel,visible,ins
           {/* Only the way to Setup. What is written here, its files, its model and its privacy stay as they are. */}
           {withoutAi&&!(last&&isNoAi({reply:last.text,modelUsed:last.model}))&&<span role="status">{t(!others?NO_AI_TEXTS.none:alone?NO_AI_TEXTS.picked:'None of the models Auto may ask is available.')}{openSetup&&<> <button type="button" className="btn" onClick={openSetup}>{t('Connect an AI')}</button></>}</span>}
           {!modelAvailable&&!withoutAi&&<span role="status">{t('This model is not available now. Choose another one here. What you wrote stays.')}</span>}
+          {!modelAvailable&&isOllama(model)&&openLocalModels&&<button type="button" className="btn" onClick={openLocalModels}>{t('Local models in Ollama')}</button>}
           {(!empty||web||tools||onDevice)&&<details className="home-context-details"><summary>{t('Context & privacy')}{web&&<span> · {t('Web allowed')}</span>}{tools&&<span> · {t('Tools allowed')}</span>}</summary>
             {!empty&&!alone&&<p>{t(withheld?'Earlier messages of this chat go along with yours, except the ones that you kept on this computer.':'Earlier messages of this chat go along with yours.')}</p>}
             {onDevice&&<p>{t('Manage new chats in Settings, Privacy & Security.')}</p>}
@@ -284,7 +285,7 @@ type IncognitoSession = NonNullable<Bootstrap['incognito']['session']>
  * the shared conversation is not written, and files are uploaded into the memory of solumd only. A program that can keep a history
  * of its own (anything but Claude and Codex) gets nothing here.
  */
-function IncognitoHome({data,refresh,picked,defaultModel,selectModel,visible,inspector,inspectorOpen,activity,openTaskRecord,openModelSettings,openSetup,session}:HomeProps & {session:IncognitoSession}) {
+function IncognitoHome({data,refresh,picked,defaultModel,selectModel,visible,inspector,inspectorOpen,activity,openTaskRecord,openModelSettings,openLocalModels,openSetup,session}:HomeProps & {session:IncognitoSession}) {
   const api=useApi()
   // A hidden inspector cannot be the only route to the live dashboard in a narrow window.
   const hasInspector=!!inspector&&inspectorOpen!==false
@@ -390,6 +391,7 @@ function IncognitoHome({data,refresh,picked,defaultModel,selectModel,visible,ins
           <span className="home-privacy-note" role="status"><VenetianMask size={14} aria-hidden="true"/> {t('Incognito')} · {t('This chat is only in the memory of solumd until you leave incognito.')}</span>
           {keeps&&<span role="status">{t('{model} can keep a history of its own, and Solum cannot switch that off, so it gets nothing in incognito. Choose another model.',{model:modelName(model)})}</span>}
           {!modelAvailable&&!keeps&&<span role="status">{t('This model is not available now. Choose another one here. What you wrote stays.')}</span>}
+          {!modelAvailable&&isOllama(model)&&openLocalModels&&<button type="button" className="btn" onClick={openLocalModels}>{t('Local models in Ollama')}</button>}
           {!session.reads&&<span>{t('Off, a chat gets only what you write and attach in it, and your rules. This holds for the whole time that Solum is incognito.')}</span>}
           {!empty&&!keeps&&<p>{t('Of each request, Solum notes only the time, how long it took, the model, where that runs, the tokens, the cost and how it ended. What the provider of the model keeps is its own matter.')}</p>}
         </div>

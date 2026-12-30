@@ -29,6 +29,7 @@ export const ja = {
   "See how much it is": "どれくらいあるか見る",
   "See how much it is first.": "先にどれくらいあるか確認してください。",
   "Solum may not read this library. Allow it in the settings of your computer, and try again.": "Solum にはこのライブラリを読む権限がありません。コンピュータの設定で許可してから、もう一度お試しください。",
+  "See which ones are here, and get one that is missing.": "このコンピュータにあるモデルを確認し、足りないものをダウンロードします。",
   "Muted providers": "通知を停止したプロバイダー",
   "Checked": "確認日時",
   "Off in Settings": "設定でオフ",

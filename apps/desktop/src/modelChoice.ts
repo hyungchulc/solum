@@ -32,6 +32,9 @@ export function effortsToSet(models: Bootstrap['models'], picked: string, set: s
   return EFFORTS.filter(level => has.includes(level) || level === set)
 }
 
+/** Whether it is one of Ollama, or Ollama as such. */
+export const isOllama = (id: string) => id === 'ollama' || id.startsWith('ollama/')
+
 export const modelName = (models: Bootstrap['models'], id: string) => models.find(model => model.id === id)?.name ?? id
 
 type T = (key: MessageKey, params?: Record<string, string | number>) => string

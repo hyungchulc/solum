@@ -27,6 +27,7 @@ export const en = {
   "See how much it is": "See how much it is",
   "See how much it is first.": "See how much it is first.",
   "Solum may not read this library. Allow it in the settings of your computer, and try again.": "Solum may not read this library. Allow it in the settings of your computer, and try again.",
+  "See which ones are here, and get one that is missing.": "See which ones are here, and get one that is missing.",
   "Muted providers": "Muted providers",
   "Checked": "Checked",
   "Off in Settings": "Off in Settings",

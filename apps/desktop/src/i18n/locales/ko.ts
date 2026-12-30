@@ -29,6 +29,7 @@ export const ko = {
   "See how much it is": "얼마나 되는지 보기",
   "See how much it is first.": "먼저 얼마나 되는지 확인하십시오.",
   "Solum may not read this library. Allow it in the settings of your computer, and try again.": "Solum에 이 라이브러리를 읽을 권한이 없습니다. 컴퓨터 설정에서 허용한 뒤 다시 시도하십시오.",
+  "See which ones are here, and get one that is missing.": "이 컴퓨터에 어떤 모델이 있는지 보고, 없는 모델을 받습니다.",
   "Muted providers": "알림 끈 프로바이더",
   "Checked": "확인 시각",
   "Off in Settings": "설정에서 꺼짐",

@@ -15,10 +15,10 @@ const claude = { id: 'claude', name: 'Claude', kind: 'cli', available: true, not
 afterEach(() => { cleanup(); vi.restoreAllMocks(); act(() => initializeI18n().setPreference('en')) })
 
 /** `asked` is a question that nobody could answer. */
-function home(models: Bootstrap['models'], openSetup?: () => void, asked?: string, state: Partial<HomeSnapshot> = {}, defaultModel = 'solum-local') {
+function home(models: Bootstrap['models'], openSetup?: () => void, asked?: string, state: Partial<HomeSnapshot> = {}, defaultModel = 'solum-local', openLocalModels?: () => void) {
   const canonical = mockHome('key', { ...state, ...(asked ? { conversation: homeConversationFixture(), turns: [homeTurnFixture(asked, { reply: NO_AI_TEXTS.none, modelUsed: 'solum-local' })] } : {}) })
   render(<HomeView data={{ settings: DEFAULT_SOLUM_SETTINGS, workspaceKey: 'key', models, conversations: [], evaluatedDashboards: [], records: [] } as unknown as Bootstrap}
-    refresh={async () => {}} visible picked="" defaultModel={defaultModel} selectModel={() => {}} openSetup={openSetup}/>)
+    refresh={async () => {}} visible picked="" defaultModel={defaultModel} selectModel={() => {}} openSetup={openSetup} openLocalModels={openLocalModels}/>)
   return canonical
 }
 const connect = () => screen.queryAllByRole('button', { name: 'Connect an AI' })
@@ -56,6 +56,19 @@ describe('Home without an AI', () => {
     home([local, { ...local, id: 'auto', name: 'Auto', kind: 'builtin', available: false }], () => {}, undefined, {}, 'auto')
     expect(await screen.findByText(NO_AI_TEXTS.none, { exact: false })).toBeTruthy(); expect(connect()).toHaveLength(1)
     expect(screen.getByRole('button', { name: 'Send message' })).toHaveProperty('disabled', true)
+  })
+
+  it('leads to the models of Ollama when the chosen one is of those and is not here, and for no other', async () => {
+    const open = vi.fn(), link = () => screen.queryByRole('button', { name: 'Local models in Ollama' })
+    const canonical = home([local, claude], () => {}, undefined, { draft: { value: 'Kept', onDevice: false, attachmentIds: [], attachments: [], revision: 1, modelId: 'ollama/gemma3:4b' } }, 'claude', open)
+    expect(await screen.findByText(/This model is not available now/)).toBeTruthy()
+    fireEvent.click(link()!)
+    expect([open.mock.calls.length, canonical.save.mock.calls.length, (screen.getByRole('textbox') as HTMLTextAreaElement).value]).toEqual([1, 0, 'Kept'])
+    cleanup(); home([local, claude], () => {}, undefined, {}, 'codex', open)
+    expect(await screen.findByText(/This model is not available now/)).toBeTruthy(); expect(link()).toBeNull()
+    // Without any other AI too, beside the way to connect one.
+    cleanup(); home([local], () => {}, undefined, {}, 'ollama/gemma3:4b', open)
+    expect(await screen.findByText(NO_AI_TEXTS.none, { exact: false })).toBeTruthy(); expect([connect().length, !!link()]).toEqual([1, true])
   })
 
   it('tells apart that there is an AI, but Solum Local is chosen', async () => {
