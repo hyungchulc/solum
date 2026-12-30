@@ -13,6 +13,7 @@ import { budgetStatus, countsForCap, UsageLog, type ModelCall } from "./usage.js
 import { inEnglish, reasonOf, told, GROK_COMPATIBILITY_NOTES, type SolumText } from "../texts.js";
 import { hasLearnConsent } from "./openCodeTerms.js";
 import { hasLearnOnce, takeLearnOnce } from "./learnOnce.js";
+import { withModelUse } from "./modelDeletionGuard.js";
 
 export interface ChatRequest extends Omit<AssistantRequest, "system"> {
   /** Ask only models that run on this computer. */
@@ -351,7 +352,7 @@ export async function runRouted(
       // Only a place that askModel proves to be this computer gets the words as they are.
       const secret = privateMode(db), cover = secret.on && !localOnly ? secret.cover() : undefined;
       const { system, prompt } = cover ? cover.hideRequest(request.system, request.prompt, !!request.tools) : request;
-      const answer = await askModel(modelId, { ...request, system, prompt, ...(namedChoice(modelId)&&{effort}), ...(name && { model: name }) }, { ...options, once, localOnly, check: () => {
+      const answer = await withModelUse(db, modelId, () => askModel(modelId, { ...request, system, prompt, ...(namedChoice(modelId)&&{effort}), ...(name && { model: name }) }, { ...options, once, localOnly, check: () => {
         captureRoute?.({name:name??null,effort});
         options.check?.({ model: modelId, place });
         const refused = refusedNow?.();
@@ -361,7 +362,7 @@ export async function runRouted(
         entry = log.begin({ usedFor, name: modelId, place, task, reason, parts: [...about, ...(cover ? [hiddenPart(cover)] : [])], web: request.web, text: { system, prompt } });
         sent.set(entry, undefined);
         options.began?.(entry, cover);
-      } }).catch((error: unknown) => {
+      } })).catch((error: unknown) => {
         if (error instanceof ModelError && error.unsent) unsent.add(entry);
         if (error instanceof ModelError && error.limits) limits.save(accountingId, error.limits, { answered: false, now: now() });
         throw error;

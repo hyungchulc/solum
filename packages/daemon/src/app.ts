@@ -47,7 +47,8 @@ import { DeviceServer } from "./deviceServer.js";
 import { InboxServer } from "./inboxServer.js";
 import { RepriseImport, type Migrate } from "./repriseImport.js";
 import { ModelDownloads } from "./modelDownloads.js";
-import { askForDownload, forgetDownload, goOnWithDownload, localModels, removeModel, stopDownload } from "./modelRoutes.js";
+import { askForDownload, forgetDownload, goOnWithDownload, localModels, localModelReferences, removeModel, stopDownload } from "./modelRoutes.js";
+import { installModelDeletionGuard, type ModelDeletionGuard } from "./modelDeletionGuard.js";
 import { clearSuggestion, dismissAllSuggestions, dismissSuggestion, ignoreSuggestion, modelSuggestionState, modelSuggestionSummary, modelSuggestions, muteModelProvider, snoozeSuggestion, unignoreSuggestion, unmuteModelProvider } from "./modelUpdateRoutes.js";
 import { DataExport, exportPlan, startExport } from "./dataExport.js";
 import { bringChats, bringNotes, previewChatImport, previewNotes, requireWorkspace, takeNotes } from "./noteTransfer.js";
@@ -94,8 +95,8 @@ export interface SolumContext {
   repriseImport: RepriseImport;
   /** Models that Ollama is getting for Solum. */
   modelDownloads: ModelDownloads;
-  /** Absent until canonical Home/Task model-use and deletion serialization is wired. */
-  modelDeletionGuard?: {withExclusiveDelete<T>(model:string,perform:(verify:()=>void)=>Promise<T>):Promise<T>};
+  /** Wired at context creation: refuses referenced local models and serializes deletion against new model sends. */
+  modelDeletionGuard?: ModelDeletionGuard;
   dataExport: DataExport;
   /** Only an authenticated managed desktop server enables explicit Task execution. */
   taskLifecycle?: TaskLifecycle;
@@ -361,6 +362,7 @@ export async function createSolumContext(
       places: () => findPlaces(db, thisComputer(process.argv[1] && path.resolve(process.argv[1]))),
     };
     ctx.closing = new AbortController();
+    ctx.modelDeletionGuard = installModelDeletionGuard(ctx);
     // What came in last may have been left when solumd stopped.
     if(options.finishRestore){
       let activated=false;
@@ -2728,6 +2730,7 @@ const ROUTES: Route[] = [
   }),
   route("DELETE", "/api/conversations/:id", ({ ctx, params }) => ({ deleted: found(new Conversations(ctx.db).delete(params[0]!) || null, "Chat") })),
   route("GET", "/api/local-models", ({ ctx, signal,workspaceSeen }) => localModels(ctx, signal,workspaceSeen)),
+  route("GET", "/api/models/local/:id/references", localModelReferences),
   route("GET", "/api/local-models/downloads", ({ ctx }) => ({ downloads: ctx.modelDownloads.list() })),
   route("POST", "/api/local-models/downloads", startsPrograms(askForDownload)),
   route("POST", "/api/local-models/downloads/:id/go-on", startsPrograms(goOnWithDownload)),
@@ -3182,7 +3185,7 @@ export function createSolumServer(ctx: SolumContext, server = http.createServer(
       const missingFile = (error as NodeJS.ErrnoException)?.code === "ENOENT";
       const message = status === 500 ? "Internal error." : missingFile ? "Not found." : (error as Error).message;
       const text = status === 500 || missingFile ? undefined : textOf(error);
-      send(res, status, { error: message, ...(text && { text }), ...(error instanceof StaleRecordError && { record: error.record }),
+      send(res, status, { error: message, ...(error instanceof HttpError && error.extra), ...(text && { text }), ...(error instanceof StaleRecordError && { record: error.record }),
         ...(error instanceof StalePageError && { page: { content: error.content, seen: error.content === null ? null : pageHash(error.content) } }) });
     });
   });

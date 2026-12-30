@@ -20,6 +20,7 @@ export * from "./learnOnce.js";
 export * from "./recordAnswers.js";
 export * from "./modelUpdates.js";
 export * from "./modelUpdateCatalog.js";
+export * from "./modelDeletionGuard.js";
 export * from "./cliPermissions.js";
 export * from "./cliCapabilityProbe.js";
 export * from "./cliPermissionProbe.js";
