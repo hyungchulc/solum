@@ -1,3 +1,5 @@
+import { readdirSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { en, type MessageKey } from './locales/en'
 import { ko } from './locales/ko'
@@ -14,9 +16,15 @@ const rules: Record<Locale, readonly Rule[]> = {
     { id: 'ko:note', source: /\bnotes?\b/i, forbidden: /노트/ },
     { id: 'ko:record', source: /\brecords?\b/i, forbidden: /레코드/ },
     { id: 'ko:chat', source: /\bchats?\b/i, forbidden: /대화/ },
+    { id: 'ko:workspace', source: /\bworkspaces?\b/i, forbidden: /작업공간/ },
+    { id: 'ko:memory', source: /\bmemory\b/i, forbidden: /기억(?=[ 을은과이,.]|$)/ },
+    { id: 'ko:connector', source: /\bconnectors?\b/i, forbidden: /커넥터/ },
+    { id: 'ko:inbox', source: /\binbox\b/i, forbidden: /인박스|받은 편지함/ },
   ],
   ja: [
     { id: 'ja:record', source: /\brecords?\b/i, forbidden: /記録/ },
+    { id: 'ja:daily-notes', source: /\bdaily notes?\b/i, forbidden: /デイリーノート/ },
+    { id: 'ja:connector', source: /\bconnectors?\b/i, forbidden: /コネクター/ },
   ],
 }
 const identical: Record<Locale, ReadonlySet<MessageKey>> = {
@@ -61,6 +69,13 @@ describe('terminology consistency', () => {
     expect(Object.entries(ko).filter(([, value]) => /(?<!Agent )Memory Forest/.test(value)).map(([key]) => key)).toEqual([])
     expect(ko['Memory Forest']).toBe('메모리 포레스트')
     expect(ko['Agent Memory Forest']).toBe('Agent Memory Forest')
+  })
+
+  it('has no words from before in the texts that a view keeps for itself, outside the catalogs', () => {
+    const folder = join(import.meta.dirname, '../components')
+    const found = readdirSync(folder).filter(name => name.endsWith('.tsx')).flatMap(name =>
+      [...readFileSync(join(folder, name), 'utf8').matchAll(/노트|레코드|작업공간|인박스|커넥터|デイリーノート|コネクター/g)].map(([word]) => `${name}: ${word}`))
+    expect(found).toEqual([])
   })
 
   it('rejects new variants and an English-identical untranslated value', () => {

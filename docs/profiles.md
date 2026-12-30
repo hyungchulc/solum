@@ -6,7 +6,8 @@ bound to.
 
 This page covers the core model that exists today (`packages/core/src/profiles/projectProfiles.ts`). The Profile
 switcher and Settings screen, the daemon routes, and the code that applies a profile to routing, tools and memory are
-later slices of #187; today nothing in the app reads a profile yet.
+later slices of #187; today nothing in the app reads a profile yet. The
+projects that Home makes by itself are in [projects.md](projects.md); a profile does not belong to them yet.
 
 ## What a profile holds
 
