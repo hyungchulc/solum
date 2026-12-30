@@ -1,6 +1,8 @@
 import { join } from "node:path";
+import { accountIn } from "./models/accountIds.js";
+import { accountPlace } from "./models/aiAccounts.js";
 import { MeetingCompletion } from "./meetings/meetingCompletion.js";
-import type { OneDb } from "./db/oneDb.js";
+import { addColumn, type OneDb } from "./db/oneDb.js";
 import { ForestReadGrants } from "./memory/forestGrants.js";
 import type { MemoryHub } from "./memory/memoryHub.js";
 import { DueReminders, type DueNotice } from "./reminders/due.js";
@@ -12,14 +14,14 @@ import { isOnce } from "./scheduler/cron.js";
 import { OwnJobs } from "./scheduler/ownJobs.js";
 import { AgentAsks } from "./security/agentAsks.js";
 import { getSettings } from "./settings/settings.js";
-import type { MemorySystemKind, SchedulerJob, SchedulerRunRecord } from "./types.js";
+import type { MemorySystemKind, RunLate, SchedulerJob, SchedulerRunRecord } from "./types.js";
 
 const SCHEMA = "CREATE TABLE IF NOT EXISTS notices_seen (id TEXT PRIMARY KEY, seen_at TEXT NOT NULL, over_since TEXT) WITHOUT ROWID;";
 /** A seen notice is forgotten when it has been over for this long. Until then it cannot come back as new. */
 const FORGET_AFTER_MS = 90 * 86_400_000;
 /** For what is over at once, and that the user still has to hear of. */
 const TELL_FOR_MS = 30 * 86_400_000;
-/** A Task that has ended needs nothing more, so that is not listed for as long. */
+/** A Task that has ended and a run that came late need nothing more, so they are not listed for as long. */
 const TASK_FOR_MS = 7 * 86_400_000;
 
 export type Notice = {
@@ -31,11 +33,13 @@ export type Notice = {
   | {kind:"meeting_summary"; recordId:string; title:string}
   /** `unclear`: it was cut off, so nobody knows whether its models did something. It is never started again by itself. */
   | { kind: "task_ended"; recordId: string; title: string; outcome: "done" | "failed" | "unclear" }
-  | { kind: "job_failed"; job: Pick<SchedulerJob, "id" | "type" | "name">; summary: string }
+  | { kind: "job_failed"; run: string; job: Pick<SchedulerJob, "id" | "type" | "name">; summary: string }
   /** A job of the user has an answer, and they wanted to hear of it. */
-  | { kind: "job_done"; job: Pick<SchedulerJob, "id" | "type" | "name">; noteId?: string }
-  | { kind: "eval_low"; job: Pick<SchedulerJob, "id" | "type" | "name">; score: number; mark: number }
-  | { kind: "case_failed"; job: Pick<SchedulerJob, "id" | "type" | "name">; failed: number; cases: number }
+  | { kind: "job_done"; run: string; job: Pick<SchedulerJob, "id" | "type" | "name">; noteId?: string }
+  /** Runs by the schedule that came late, or that stand for earlier times without a run. One notice for all that were held up by the same thing. */
+  | { kind: "jobs_late"; jobs: LateJob[] } & Pick<RunLate, "why" | "since" | "until">
+  | { kind: "eval_low"; run: string; job: Pick<SchedulerJob, "id" | "type" | "name">; score: number; mark: number }
+  | { kind: "case_failed"; run: string; job: Pick<SchedulerJob, "id" | "type" | "name">; failed: number; cases: number }
   | { kind: "agent_change"; /** What the agent calls itself. */ agent?: string; tool: string; /** It was allowed and cut off, so nobody knows whether it was done. */ unclear?: true }
   | { kind: "forest_ask"; agentId: string; /** What the agent calls itself, or for one of the inbox the name that the user gave it. */ agent: string; viaInbox?: true }
   | { kind: "proposal"; system: MemorySystemKind; title: string; author: string }
@@ -47,6 +51,7 @@ export type Notice = {
   /** All that one check has found. Nothing was switched. */
   | { kind: "new_models"; models: FoundModels["models"] }
 );
+export type LateJob = Pick<SchedulerJob, "id" | "type" | "name"> & Pick<RunLate, "due" | "missed"> & { run: string };
 export interface NoticeList {
   /** Newest first. */
   notices: Notice[];
@@ -67,6 +72,8 @@ const SCORES: Partial<Record<SchedulerJob["type"], string>> = { retrieval_eval: 
 export class Notices {
   constructor(private readonly db: OneDb, private readonly hub: MemoryHub) {
     db.sqlite.exec(SCHEMA);
+    // The scheduler adds it as well, and may not have been here yet.
+    addColumn(db, "scheduler_runs", "late", "TEXT");
   }
 
   async list(now = new Date()): Promise<NoticeList> {
@@ -123,30 +130,41 @@ export class Notices {
   private jobs(now: Date): { notices: Fresh[]; held: Set<string> } {
     const { scheduler } = getSettings(this.db);
     const rows = this.db.sqlite.prepare(
-      `SELECT j.id, j.name, j.type, j.enabled, j.owner, j.schedule, r.id AS run, r.finished_at, r.status, r.summary, r.metrics FROM scheduler_jobs j
+      `SELECT j.id, j.name, j.type, j.enabled, j.owner, j.schedule, r.id AS run, r.finished_at, r.status, r.summary, r.metrics, r.late FROM scheduler_jobs j
        JOIN scheduler_runs r ON r.rowid = (SELECT MAX(rowid) FROM scheduler_runs WHERE job_id = j.id)`,
     ).all();
     const held = new Set<string>(), wanted = new OwnJobs(this.db).withNotice();
-    const since = new Date(now.getTime() - TELL_FOR_MS).toISOString();
+    const before = (ms: number) => new Date(now.getTime() - ms).toISOString(), told = before(TELL_FOR_MS), since = before(TASK_FOR_MS);
+    const lates = new Map<string, Extract<Fresh, { kind: "jobs_late" }>>();
     const notices = rows.flatMap((row): Fresh[] => {
       const job = { id: row.id as string, name: row.name as string, type: row.type as SchedulerJob["type"] };
-      const at = row.finished_at as string, metrics = JSON.parse(row.metrics as string) as SchedulerRunRecord["metrics"];
-      if (wanted.has(job.id) && row.status === "ok") return at < since ? [] : [{ id: `run:${row.run}`, kind: "job_done", at, job, ...(metrics.noteId && { noteId: metrics.noteId as string }) }];
-      if (!scheduler.enabled || row.enabled !== 1 && !isOnce(row.schedule as string) || row.owner === "disabled") {
-        held.add(`run:${row.run}`).add(`cases:${row.run}`);
+      const at = row.finished_at as string, run = row.run as string, metrics = JSON.parse(row.metrics as string) as SchedulerRunRecord["metrics"];
+      const off = !scheduler.enabled || row.enabled !== 1 && !isOnce(row.schedule as string) || row.owner === "disabled";
+      const late = typeof row.late === "string" ? JSON.parse(row.late) as RunLate : undefined;
+      const lateId = late?.until ? `late:${late.why}:${late.until}` : `late:${run}`;
+      if (off) held.add(lateId);
+      // While another job ran, Solum was at work all the time. The history of the run says that, and it is no news.
+      // A run cannot be late for a time that is still to come (a clock that was set back, or a caller that passed a later time).
+      else if (late && late.why !== "busy" && at >= since && at >= late.due) {        const { due, missed, ...reason } = late, group = lates.get(lateId) ?? { id: lateId, kind: "jobs_late" as const, at, jobs: [], ...reason };
+        group.jobs.push({ ...job, run, due, ...(missed && { missed }) });
+        lates.set(lateId, { ...group, at: at > group.at ? at : group.at });
+      }
+      if (wanted.has(job.id) && row.status === "ok") return at < told ? [] : [{ id: `run:${run}`, kind: "job_done", at, run, job, ...(metrics.noteId && { noteId: metrics.noteId as string }) }];
+      if (off) {
+        held.add(`run:${run}`).add(`cases:${run}`);
         return [];
       }
-      if (row.status === "error") return [{ id: `run:${row.run}`, kind: "job_failed", at, job, summary: row.summary as string }];
+      if (row.status === "error") return [{ id: `run:${run}`, kind: "job_failed", at, run, job, summary: row.summary as string }];
       const score = metrics[SCORES[job.type] ?? ""];
       const found: Fresh[] = [];
       // Without a page to test, the score is 0 and says nothing.
-      if (typeof score === "number" && Number(metrics.cases) > 0 && score < scheduler.evalAlertPct) found.push({ id: `run:${row.run}`, kind: "eval_low", at, job, score, mark: scheduler.evalAlertPct });
+      if (typeof score === "number" && Number(metrics.cases) > 0 && score < scheduler.evalAlertPct) found.push({ id: `run:${row.run}`, kind: "eval_low", at, run, job, score, mark: scheduler.evalAlertPct });
       // The user has saved these one by one, so each run that fails one is news. A case without an answer has not failed: whether it would is not known.
       const cases = Number(metrics.savedCases ?? 0), failed = cases - Number(metrics.savedPassed ?? 0) - Number(metrics.savedNotRun ?? 0);
-      if (failed > 0) found.push({ id: `cases:${row.run}`, kind: "case_failed", at, job, failed, cases });
+      if (failed > 0) found.push({ id: `cases:${row.run}`, kind: "case_failed", at, run, job, failed, cases });
       return found;
     });
-    return { notices, held };
+    return { notices: [...notices, ...lates.values()], held };
   }
 
   /** Tasks that Solum ran in the background. One that the user has cancelled, or whose unclear end they have looked at, is no news, and neither is one that is in the trash. */
@@ -228,7 +246,7 @@ export class Notices {
     if (!limitWarnings) return [];
     return new LimitLog(this.db).list(now).flatMap(({ model, window, usedPct, reached, resetsAt, at, over, knownAs }): Fresh[] =>
       over || !knownAs || !(reached || (usedPct ?? 0) >= limitWarningPct) ? []
-        : [{ id: `limit:${model}:${window ?? ""}:${knownAs}`, kind: "limit", at, model, window, usedPct, reached, resetsAt }]);
+        : [{ id: `limit:${model}:${window ?? ""}:${knownAs}`, kind: "limit", at, model: accountIn(model) ? accountPlace(model, accountIn(model)!.program === "claude" ? "Claude" : "Codex") : model, window, usedPct, reached, resetsAt }]);
   }
 
   /** What a check for new models has found and the user has not decided about, by what stands in its file. */

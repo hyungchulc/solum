@@ -3,6 +3,8 @@ import { constants } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { Effort, ModelProviderInfo } from "../types.js";
+import {accountIn,withoutAccount} from "./accountIds.js";
+import {accountHome,atAccount} from "./aiAccounts.js";
 import {catalogIdentity,findExecutable,metadataCommand,type CatalogIdentity} from "./catalogProcess.js";
 
 const SLUG=/^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
@@ -11,27 +13,37 @@ const EFFORTS:readonly Effort[]=["low","medium","high","xhigh","max"];
 const MAX_BYTES=4*1024*1024;
 export type NamedChoice={provider:"claude"|"codex"|"agy"|"grok";model:string;serviceTier?:"fast";efforts?:readonly Effort[];label?:string};
 export function namedChoice(id:string):NamedChoice|undefined {
-  const [provider,model,mode,...other]=id.split("/");
+  const [provider,model,mode,...other]=withoutAccount(id).split("/");
   if(other.length||!model||!SLUG.test(model))return;
   if(provider==="claude"&&mode===undefined&&CLAUDE_ALIASES.some(alias=>alias===model))return {provider,model};
   if(provider==="agy"&&mode===undefined)return {provider,model};
   if(provider==="grok"&&mode===undefined&&/^grok-[A-Za-z0-9]/.test(model))return {provider,model};
   if(provider==="codex"&&(mode===undefined||mode==="fast"))return {provider,model,...(mode&&{serviceTier:"fast" as const})};
 }
-export const providerOfChoice=(id:string)=>namedChoice(id)?.provider??id;
+export const providerOfChoice=(id:string)=>namedChoice(id)?.provider??withoutAccount(id);
+/** What limits, usage and the sent log are counted for: the program with the login of this computer ("claude"), or one account ("claude@1a2b3c4d"). */
+export const ledgerOf=(id:string)=>{const found=accountIn(id);return found&&accountHome(id)?`${found.program}@${found.account}`:providerOfChoice(id);};
 
 /** Bounded noncredential catalog only: never read config.toml, auth.json or custom model/provider paths. */
-export async function codexCatalog(home=process.env.CODEX_HOME||join(homedir(),".codex")):Promise<NamedChoice[]> {
+async function codexCache(home=process.env.CODEX_HOME||join(homedir(),".codex")):Promise<unknown> {
   let file:Awaited<ReturnType<typeof open>>|undefined;
   try {
     file=await open(join(home,"models_cache.json"),constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK);
     const identity=await file.stat();
-    if(!identity.isFile()||identity.size<=0||identity.size>MAX_BYTES)return [];
+    if(!identity.isFile()||identity.size<=0||identity.size>MAX_BYTES)return;
     const buffer=Buffer.alloc(identity.size+1);
     const {bytesRead}=await file.read(buffer,0,buffer.length,0);
-    if(bytesRead!==identity.size)return [];
-    return parseCodexCatalog(JSON.parse(buffer.subarray(0,bytesRead).toString("utf8")));
-  }catch{return [];}finally{await file?.close().catch(()=>{});}
+    if(bytesRead!==identity.size)return;
+    return JSON.parse(buffer.subarray(0,bytesRead).toString("utf8"));
+  }catch{return;}finally{await file?.close().catch(()=>{});}
+}
+export const codexCatalog=async(home?:string):Promise<NamedChoice[]>=>parseCodexCatalog(await codexCache(home));
+/** How many tokens Codex itself lets a model take, by the same file. Undefined when it names none, or more than one. */
+export async function codexWindow(model:string,home?:string):Promise<number|undefined>{
+  const {models}=(await codexCache(home)??{}) as {models?:unknown},rows=(Array.isArray(models)&&models.length<=500?models:[]).filter(row=>row?.slug===model);
+  const {context_window:most,effective_context_window_percent:share=100}=rows.length===1?rows[0]:{} as Record<string,unknown>;
+  if(!Number.isSafeInteger(most)||most<1000||most>100_000_000)return;
+  return typeof share==="number"&&share>0&&share<=100?Math.floor(most*share/100):most;
 }
 export function parseCodexCatalog(raw:unknown):NamedChoice[]{
   if(!raw||typeof raw!=="object"||!Array.isArray((raw as {models?:unknown}).models))return [];
@@ -123,8 +135,9 @@ async function observedCatalog(provider:MetadataProvider,path:string):Promise<Ca
   inFlight.set(key,promise);
   try{return await promise;}finally{if(inFlight.get(key)===promise)inFlight.delete(key);}
 }
-export async function providerCatalog(provider:NamedChoice["provider"],includeAccountCatalogs=false):Promise<NamedChoice[]>{
-  if(provider==="codex")return codexCatalog();
+export async function providerCatalog(provider:NamedChoice["provider"],includeAccountCatalogs=false,at=atAccount(provider)):Promise<NamedChoice[]>{
+  // Each account has a list of its own.
+  if(provider==="codex")return codexCatalog(accountHome(at));
   if((provider==="agy"||provider==="grok")&&!includeAccountCatalogs)return [];
   // An account catalog is not passive inventory. Do not query it until the
   // Grok runtime can be launched from a verified isolated account profile.
@@ -138,10 +151,10 @@ export async function verifyMetadataChoice(provider:MetadataProvider,path:string
   const observed=await observedCatalog(provider,path);
   return observed?.rows.some(row=>row.model===model)?observed.identity:undefined;
 }
-export async function namedModelRows(models:ModelProviderInfo[],{includeAccountCatalogs=false,includeCliCatalogs=true}:{includeAccountCatalogs?:boolean;includeCliCatalogs?:boolean}={}):Promise<ModelProviderInfo[]>{
+export async function namedModelRows(models:ModelProviderInfo[],{includeAccountCatalogs=false,includeCliCatalogs=true,at}:{includeAccountCatalogs?:boolean;includeCliCatalogs?:boolean;/** Whose list, where that is another account than the one that is chosen. */at?:string}={}):Promise<ModelProviderInfo[]>{
   const groups=await Promise.all(models.filter(model=>model.available&&(model.takesModel||model.id==="agy"||model.id==="grok")).map(async provider=>{
     if(!["claude","codex","agy","grok"].includes(provider.id)||!includeCliCatalogs&&provider.id!=="codex")return [];
-    const choices=await providerCatalog(provider.id as NamedChoice["provider"],includeAccountCatalogs);
+    const choices=await providerCatalog(provider.id as NamedChoice["provider"],includeAccountCatalogs,at&&withoutAccount(at).startsWith(provider.id)?at:undefined);
     return choices.map(({label,...choice}):ModelProviderInfo=>({...provider,...choice,id:[choice.provider,choice.model,choice.serviceTier].filter(Boolean).join("/"),
       name:choice.provider==="claude"?label??choice.model:choice.provider==="agy"||choice.provider==="grok"?label??choice.model:`${label??choice.model} (Codex)${choice.serviceTier?" · Fast":""}`,
       note:choice.serviceTier?"Fast may consume more subscription usage or billed credits.":"Explicit model selection; account access is verified by the CLI on send."}));

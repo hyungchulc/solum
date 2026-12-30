@@ -70,8 +70,9 @@ const CHANGES: Record<string, Change> = {
       const now = getSettings(db), changes = settingPaths(patch).map((path) => ({ path, from: settingAt(now, path), to: settingAt(patch, path) })).filter(({ from, to }) => from !== to);
       return changes.length ? { kind: "settings", changes } : undefined;
     },
-    make: ({ db }, patch: SettingsPatch) => ({ settings: putSettings(db, patch) }),
-    again: ({ db }) => ({ settings: getSettings(db) }),
+    // Only the section that agents may change. The same call again needs no yes, so it must tell nothing that `settings_get` keeps back.
+    make: ({ db }, patch: SettingsPatch) => ({ settings: { appearance: putSettings(db, patch).appearance } }),
+    again: ({ db }) => ({ settings: { appearance: getSettings(db).appearance } }),
   },
 };
 

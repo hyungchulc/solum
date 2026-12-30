@@ -696,6 +696,7 @@ export class OneDb {
     migrateLegacySettingsTable(this.sqlite);
     this.sqlite.exec(SCHEMA + TRASH_SCHEMA + LINKS_SCHEMA + TIMELINE_SCHEMA + RECORDINGS_SCHEMA + MEETING_COMPLETION_SCHEMA + SCRUB_STATE_SCHEMA + AGENT_HISTORY_SCHEMA);
     addColumn(this, "meeting_completion", "failure_reason", "TEXT");
+    addColumn(this, "agent_history_records", "project", "TEXT NOT NULL DEFAULT ''");
     addColumn(this, "meeting_completion", "speech_language", "TEXT");
     addColumn(this, "dashboards", "drawn_by_solum", "INTEGER");
     // What the import wrote, to tell later what the user has changed. And for a deleted record, where it came from.
