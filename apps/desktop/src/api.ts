@@ -63,6 +63,7 @@ import type { SkillPreview, SkillRequest, SkillResult, SkillsState } from '../..
 import type { SkillFinds, SkillSource } from '../../../packages/core/src/extensions/skillSources'
 import type { Device, DeviceDoor, WaitingDevice } from '../../../packages/core/src/adapters/devices'
 import type { InboxAgent, InboxDoor, InboxKind, InboxTask } from '../../../packages/core/src/adapters/agentInbox'
+import type { FunnelLook } from '../../../packages/core/src/adapters/funnel'
 import type { TunnelCheck } from '../../../packages/core/src/adapters/tunnels'
 import type { ForestAgent, ForestAgentInfo, ForestAnswers, ForestPreview, KeeperPreview } from '../../../packages/core/src/memory/forestAgent'
 import type { PageChange, PassOffer, PassSettings } from '../../../packages/core/src/memory/forestPasses'
@@ -78,6 +79,7 @@ import type { DatabaseRights } from '../../../packages/core/src/db/oneDb'
 import type { Routing } from '../../../packages/core/src/models/routing'
 import type { SignInCheck } from '../../../packages/core/src/models/providers'
 import type { OnboardingConnections } from '../../../packages/core/src/onboarding/connections'
+import type { AiInstallState } from '../../../packages/core/src/onboarding/install'
 /** What becomes of a recording by itself. `canAsk` is for one that Solum may still transcribe, while nothing else is transcribed. */
 export interface MeetingSpeechState { completion:MeetingCompletionStatus|null; speech:{here:boolean;canAsk:boolean;progress?:{doneMs:number;totalMs:number}} }
 export type { OnboardingConnections }
@@ -142,7 +144,9 @@ export type { InboxKind, InboxTask, TunnelCheck }
 export interface InboxTasks { tasks:InboxTask[]; next?:number }
 /** The inbox for agents in the cloud. */
 export interface InboxState {
-  door:InboxDoor & {/** Whether it takes requests now. */ open:boolean; /** Every agent is switched off in the settings. */ agentsOff:boolean; problem?:{error:string; text?:SolumText}; refused:number}
+  door:InboxDoor & {/** Whether it takes requests now. */ open:boolean; /** Every agent is switched off in the settings. */ agentsOff:boolean; problem?:{error:string; text?:SolumText}; refused:number; /** A port that it only keeps, because something public may lead there. */ held?:number; /** Whether the address leads here, when it was last tried. */ check?:{result:'reaches'|'other'|'not_public'|'no_answer'|'certificate'|'no_dns'; at:string}}
+  /** What solumd last saw of Tailscale Funnel. */
+  tailscale?:FunnelLook
   agents:(InboxAgent & InboxTasks)[]
 }
 /** The user's own phones and other devices. */
@@ -588,6 +592,11 @@ export const api = {
   resumeModelNotices: (provider:string, signal?:AbortSignal) => request<{state:ModelUpdateState}>('models/providers/'+id(provider)+'/mute','DELETE',undefined,signal,ASKED),
   /** Looks for installed CLIs. Does not ask whether they are signed in. */
   onboarding: (signal?:AbortSignal) => request<{connections:OnboardingConnections}>('onboarding','GET',undefined,signal),
+  installState: (signal?:AbortSignal) => request<{install:AiInstallState|null}>('onboarding/install','GET',undefined,signal,ASKED),
+  installAi: (ai:string) => request<{install:AiInstallState}>('onboarding/install','POST',{id:ai},undefined,ASKED),
+  /** Opens the maker's page in the browser, through the program itself. */
+  signInAi: (ai:string,after?:string) => request<{install:AiInstallState}>('onboarding/install/sign-in','POST',{id:ai,...(after&&{after})},undefined,ASKED),
+  stopInstall: () => request<{install:AiInstallState|null}>('onboarding/install/stop','POST',{},undefined,ASKED),
   onboardingSignIn: (signal?:AbortSignal) => request<{connections:OnboardingConnections}>('onboarding/sign-in','GET',undefined,signal,ASKED),
   checkMcp: (endpoint: string) => post<{check: McpServerCheck}>('agents/check', {endpoint}),
   updateSettings: (patch: SettingsPatch) => request<{settings: SolumSettings}>('settings', 'PATCH', patch),
@@ -724,7 +733,14 @@ export const api = {
   refuseDevice: (device:string) => request<DevicesState>('devices/waiting/'+id(device),'DELETE'),
   endDevice: (device:string) => request<DevicesState>('devices/'+id(device),'DELETE'),
   inbox: () => request<InboxState>('inbox'),
-  changeInbox: (change:Partial<InboxDoor>) => request<InboxState>('inbox','PATCH',change),
+  /** Closing it or another port can start Tailscale, for the address that Solum has opened. */
+  changeInbox: (change:Partial<Pick<InboxDoor,'enabled'|'port'|'url'>>) => request<InboxState>('inbox','PATCH',change,undefined,ASKED),
+  /** Only looks. */
+  lookAtFunnel: () => request<InboxState>('inbox/funnel','GET',undefined,undefined,ASKED),
+  /** Makes the inbox public at the address that the user has said yes to. */
+  openFunnel: (address:string) => request<InboxState>('inbox/funnel','POST',{address},undefined,ASKED),
+  closeFunnel: () => request<InboxState>('inbox/funnel','DELETE',undefined,undefined,ASKED),
+  checkInbox: () => request<InboxState>('inbox/check','POST',{},undefined,ASKED),
   /** Starts the programs that are installed, only to ask whether they are signed in. */
   inboxTunnels: () => request<{tunnels:TunnelCheck[]}>('inbox/tunnels','GET',undefined,undefined,ASKED),
   /** The token is in this answer only. */
