@@ -2,7 +2,8 @@
 export type Front = Map<string, unknown>;
 
 const QUOTED = /^("(?:[^"\\]|\\.)*"|'(?:[^']|'')*')\s*(?:#.*)?$/;
-const KEY = /^("(?:[^"\\]|\\.)*"|'(?:[^']|'')*'|[^\s\-#"'[{].*?):(?=\s|$)(.*)$/;
+// With "s", because a text copied from a slide can have a line separator (U+2028) in it, and that ends no line here.
+const KEY = /^("(?:[^"\\]|\\.)*"|'(?:[^']|'')*'|[^\s\-#"'[{].*?):(?=\s|$)(.*)$/s;
 
 function json(text: string): unknown {
   try {
@@ -63,7 +64,7 @@ function valueOf(head: string, below: string[]): unknown {
   }
   if (!more.length) return scalar(text);
   if (text && !text.startsWith("#")) return scalar([text, ...more.map((line) => line.trim())].join(" "));
-  const items = more.map((line) => /^\s*-(?:\s+(.*))?$/.exec(line));
+  const items = more.map((line) => /^\s*-(?:\s+(.*))?$/s.exec(line));
   const simple = items.every((item) => item && !(item[1] && !QUOTED.test(item[1]) && KEY.test(item[1])));
   // What is nested deeper has no place in a record's properties, so it is kept as it is written.
   return simple ? items.map((item) => scalar(item![1] ?? "")) : dedented(below);

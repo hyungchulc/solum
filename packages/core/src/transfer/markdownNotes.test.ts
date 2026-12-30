@@ -4,6 +4,7 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { OneDb } from "../db/oneDb.js";
 import { setPartOf } from "../db/recordLinks.js";
+import { readTaskExecutionTarget, withTaskExecutionTarget } from "../db/taskRoutingStore.js";
 import { MemoryForestAdapter } from "../memory/memoryForest.js";
 import { pageIndex, resolveLinks } from "../memory/pages.js";
 import type { OneDbRecord } from "../types.js";
@@ -81,6 +82,27 @@ describe("zip files", () => {
     expect([readZip(mac, odd).map((file) => file.path), odd]).toEqual([["a.md"], ["Icon\r"]]);
   });
 
+  it("have the names that Korean and Japanese Windows gave them, though these are not in UTF-8", async () => {
+    /** The zip as Explorer writes it there: the letters of that system, and nothing that says so. */
+    const fromWindows = (names: Record<string, number[]>) => {
+      const zip = writeZip(Object.keys(names).map((path) => ({ path, bytes: Buffer.from("See [[회의]]") })));
+      for (const [path, bytes] of Object.entries(names)) for (let at = zip.indexOf(path); at >= 0; at = zip.indexOf(path, at + 1)) Buffer.from(bytes).copy(zip, at);
+      for (let at = 0; at < zip.length - 4; at++) {
+        if (zip.readUInt32LE(at) === 0x04034b50) zip.writeUInt16LE(0, at + 6);
+        if (zip.readUInt32LE(at) === 0x02014b50) zip.writeUInt16LE(0, at + 8);
+      }
+      return zip;
+    };
+    // The bytes of 치 are also a letter in UTF-8.
+    const korean = fromWindows({ "AAAA.md": [0xc8, 0xb8, 0xc0, 0xc7], "BB.md": [0xc4, 0xa1], "note CCCC.md": [0x6e, 0x6f, 0x74, 0x65, 0x20, 0xb8, 0xde, 0xb8, 0xf0] });
+    expect(readZip(korean).map(({ path }) => path)).toEqual(["회의.md", "치.md", "note 메모.md"]);
+    expect(readZip(fromWindows({ "AAAA.md": [0x89, 0xef, 0x8b, 0x63], "BBBB.md": [0x83, 0x81, 0x83, 0x82] })).map(({ path }) => path)).toEqual(["会議.md", "メモ.md"]);
+    // "é" of a Windows in another language could be a part of a Japanese letter, but nothing says that it is.
+    expect(readZip(fromWindows({ "rAsumA.md": [0x72, 0x82, 0x73, 0x75, 0x6d, 0x82] }))[0]!.path).toBe("r\ufffdsum\ufffd.md");
+    await bring({ files: [{ path: "Notes.zip", contentBase64: korean.toString("base64") }] });
+    expect(titled("note 메모").body).toBe(`See [회의](solum://record/${titled("회의").id})`);
+  });
+
   it("can hold one another, as Notion makes them", () => {
     const inner = writeZip([{ path: "Note.md", bytes: Buffer.from("# Note") }]);
     const other = writeZip([{ path: "Sub/Other.md", bytes: Buffer.from("[a](../Note.md)") }]), paths = (...zips: Buffer[]) => readZip(writeZip(zips.map((bytes, i) => ({ path: `Part-${i + 1}.zip`, bytes })))).map((file) => file.path);
@@ -122,6 +144,7 @@ describe("the lines at the top of a note", () => {
     const values = {
       plain: "Plan for May", date: "2026-05-03", yes: "yes", number: "42", real: 42, half: -0.5, big: 1e21, truth: "true", not: false, none: null, blank: "", lines: "a\nb: c\n", quote: 'a "b" \\c', hash: "a #b",
       list: ["a", "b, c", "1", ""], mixed: [1, "a", null], empty: [], nested: { a: { b: [1, 2] } }, "odd: key": "x", "2026": 1, "#k": "- x", korean: "한글 값", link: "[[a]]", brace: "{a}", star: "*a", __proto__x: 1,
+      slide: "one\u2028two\u2029three: 3", slides: ["a\u2028b", "c"], "key\u2028": "d",
     };
     const { front, body } = splitFront(frontText(Object.entries(values)) + "\n Body");
     expect(Object.fromEntries(front)).toEqual(values);
@@ -154,21 +177,26 @@ describe("names and dates", () => {
     try {
       for (const TZ of ["Asia/Seoul", "America/Los_Angeles"]) {
         process.env.TZ = TZ;
-        expect(["May 3, 2026", "3 May 2026", "2026/5/3", "2026. 5. 3.", "2026년 5월 3일", "2026-05-03"].map(dateOf)).toEqual(Array(6).fill("2026-05-03"));
+        expect(["May 3, 2026", "3 May 2026", "2026/5/3", "2026. 5. 3.", "2026년 5월 3일", "2026年5月3日", "2026-05-03"].map(dateOf)).toEqual(Array(7).fill("2026-05-03"));
       }
       process.env.TZ = "Asia/Seoul";
       expect(dateOf("May 3, 2026 9:00 AM")).toBe("2026-05-03T00:00:00.000Z");
       expect(dateOf("2026-05-03T09:00")).toBe("2026-05-03T00:00:00.000Z");
+      // As Notion writes it for somebody who uses it in Korean or Japanese.
+      expect(["2026년 5월 3일 오후 2:00", "2026년 5월 3일 오전 1:00 (GMT-4)", "2026年5月3日 14:00", "2026/05/03 14:00", "2026/05/03 2:00 PM", "2026. 5. 3. 오후 2:00"].map(dateOf)).toEqual(Array(6).fill("2026-05-03T05:00:00.000Z"));
+      expect(["2026년 5월 3일 오전 12:30", "2026년 5월 3일 오후 12:30", "2026년 5월 3일 오후 12:30 (GMT-3:30)"].map(dateOf)).toEqual(["2026-05-02T15:30:00.000Z", "2026-05-03T03:30:00.000Z", "2026-05-03T16:00:00.000Z"]);
     } finally {
       if (zone === undefined) delete process.env.TZ;
       else process.env.TZ = zone;
     }
     expect(dateOf("2026-05-03T00:00:00Z")).toBe("2026-05-03T00:00:00Z");
-    expect(["2026-02-30", "soon", "3", "2026", "Version 3, 2026", ""].map(dateOf)).toEqual(Array(6).fill(undefined));
+    expect(["2026-02-30", "soon", "3", "2026", "Version 3, 2026", "", "2026년 2월 30일 오후 2:00", "2026년 5월 3일 오후 14:00", "2026/05/03 24:10", "2026년 계획 회의 9:00"].map(dateOf)).toEqual(Array(10).fill(undefined));
   });
 
   it("of a table can be quoted", () => {
     expect(parseCsv('a,"b,c","d""e"\r\n1,"2\n3",\n\n')).toEqual([["a", "b,c", 'd"e'], ["1", "2\n3", ""]]);
+    // An inch or a word in quotation marks within a cell takes none of the rows after it.
+    expect(parseCsv('Name,Size\nScreen,27" wide\nThe "old" desk, "80, 60"\nLamp,3"\n')).toEqual([["Name", "Size"], ["Screen", '27" wide'], ['The "old" desk', " 80, 60"], ["Lamp", '3"']]);
   });
 });
 
@@ -287,6 +315,16 @@ describe("importing into One DB", () => {
     }));
     expect(seen.notes[0]).toMatchObject({ files: 1, missing: ["gone.png"], unclear: ["same.txt"] });
     expect(await readFile(path.join(db.workspaceDir, titled("Note").attachments[0]!.relativePath), "utf8")).toBe("1");
+  });
+
+  it("finds a file or a note with brackets in its name, as a second download has them", async () => {
+    const { seen } = await bring(await put("brackets", {
+      "Trip.md": '![](photo(1).png) ![b](img%20(2).png "Second") ![](<my scan (3).png>)\n\n[Plan](note%20(1).md#When) `![](photo(1).png)` [web](https://example.com/A_(b))',
+      "photo(1).png": PNG, "img (2).png": PNG, "my scan (3).png": PNG, "note (1).md": "The plan",
+    }));
+    expect(seen.notes.find(({ title }) => title === "Trip")).toMatchObject({ files: 3, missing: [], links: 1 });
+    expect(titled("Trip").attachments.map(({ name }) => name).sort()).toEqual(["img (2).png", "my scan (3).png", "photo(1).png"]);
+    expect(titled("Trip").body.split("\n\n")[1]).toBe(`[Plan](solum://record/${titled("note (1)").id}) \`![](photo(1).png)\` [web](https://example.com/A_(b))`);
   });
 
   it("follows no links out of the folder, and names what it cannot read", async () => {
@@ -410,7 +448,7 @@ describe("exporting", () => {
       type: "project", title: 'Plan: "A/B" #1', status: "in_progress", priority: "high", tags: ["두 단어", "a, b"], dueAt: "2026-12-31", startAt: "2026-12-01T09:00:00.000Z", endAt: "2026-12-01T10:00:00.000Z", provenance: "user_direct",
       properties: { count: 3, code: "007", yes: true, empty: "", none: null, nested: { a: [1] }, list: ["x"], status: "mine", due: "never", " odd ": 1, "Due  Date": "x", Tags: "y" }, body: "  indented  \n\n---\nnot: front\n---\n#tag stays in the text, like [[Part]]\n\n",
     });
-    const part = db.createRecord({ type: "task", title: "Part", body: `[the (plan)](solum://record/${whole.id}) [gone](solum://record/none) [file](x.pdf)`, provenance: "user_direct" });
+    const part = db.createRecord({ type: "task", title: "Part", body: `[the (plan)](solum://record/${whole.id}) [gone](solum://record/none) [file](x.pdf)`, provenance: "user_direct", properties: withTaskExecutionTarget({}, { target: "delegate", assignee: "Mina: 1" }) });
     setPartOf(db, part.id, whole.id, true);
     for (const bytes of ["one", "two", "three"]) db.addAttachment({ recordId: whole.id, name: bytes === "three" ? "SAME.txt" : "same.txt", mimeType: "text/plain", bytes: Buffer.from(bytes) });
     const { files, records, leftOut } = await exportNotes(db, { records: true });
@@ -427,6 +465,7 @@ describe("exporting", () => {
       expect(same(newWhole)).toEqual(same(db.getRecord(whole.id)!));
       expect(same(newPart)).toEqual({ ...same(db.getRecord(part.id)!), body: `[the (plan)](solum://record/${newWhole.id}) [gone](solum://record/none) [file](x.pdf)` });
       expect(newPart.partOf).toEqual([newWhole.id]);
+      expect(readTaskExecutionTarget(newPart)).toEqual({ target: "delegate", assignee: "Mina: 1" });
       expect(await Promise.all(newWhole.attachments.map(({ relativePath }) => readFile(path.join(other.workspaceDir, relativePath), "utf8")))).toEqual(["one", "two", "three"]);
       expect((await preview(zip, RECORDS, other)).counts.duplicate).toBe(2);
     } finally {

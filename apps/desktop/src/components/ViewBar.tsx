@@ -2,18 +2,19 @@ import { useState } from 'react'
 import { ArrowDown, ArrowUp, Pencil, Pin, PinOff, Plus, Save, SlidersHorizontal, Trash2, X } from 'lucide-react'
 import { type OneDbRecord, type SavedView } from '../api'
 import { useApi } from '../workspace'
-import { DEFAULT_VIEW, propertyText, VIEW_DUE, VIEW_GROUPS, type RecordViewSpec, type SortField } from '../../../../packages/core/src/db/recordViews'
+import { DEFAULT_VIEW, propertyText, RECORD_SOURCES, VIEW_DUE, VIEW_GROUPS, type RecordViewSpec, type SortField } from '../../../../packages/core/src/db/recordViews'
 import { useI18n, type MessageKey } from '../i18n'
 import { isImeEvent } from '../commandPalette'
+import { sourceNames } from '../recordSources'
 import { priorities, statuses, type useAction } from './ui'
 
-export const fields={title:'Title',type:'Type',status:'Status',priority:'Priority',dueAt:'Due date',tags:'Tags',attachments:'Files'} satisfies Record<string,MessageKey>
+export const fields={title:'Title',type:'Type',status:'Status',priority:'Priority',dueAt:'Due date',tags:'Tags',attachments:'Files',source:'Made by'} satisfies Record<string,MessageKey>
 const dues={any:'Any date',overdue:'Overdue',today:'Today',week:'Next 7 days',none:'No date'} satisfies Record<RecordViewSpec['due'],MessageKey>
 const groups={status:'Status',priority:'Priority',type:'Type'} satisfies Record<RecordViewSpec['group'],MessageKey>
 export const sortName=(field:SortField)=>field.startsWith('property:')?field.slice('property:'.length):undefined
 
 /** How many filters are set in the panel, which is closed most of the time. */
-export const hiddenFilters=(view:RecordViewSpec)=>[view.status,view.priority,view.due!=='any',...view.tags,...view.properties].filter(Boolean).length
+export const hiddenFilters=(view:RecordViewSpec)=>[view.status,view.priority,view.source,view.due!=='any',...view.tags,...view.properties].filter(Boolean).length
 
 function Filters({view,change,records}:{view:RecordViewSpec;change:(patch:Partial<RecordViewSpec>)=>void;records:OneDbRecord[]}) {
   const {t}=useI18n()
@@ -34,6 +35,7 @@ function Filters({view,change,records}:{view:RecordViewSpec;change:(patch:Partia
       <label>{t('Status')}<select className="field" value={view.status} onChange={e=>change({status:e.target.value as RecordViewSpec['status']})}><option value="">{t('Any')}</option>{Object.entries(statuses).map(([key,text])=><option key={key} value={key}>{t(text)}</option>)}</select></label>
       <label>{t('Priority')}<select className="field" value={view.priority} onChange={e=>change({priority:e.target.value as RecordViewSpec['priority']})}><option value="">{t('Any')}</option>{Object.entries(priorities).map(([key,text])=><option key={key} value={key}>{t(text)}</option>)}</select></label>
       <label>{t('Due')}<select className="field" value={view.due} onChange={e=>change({due:e.target.value as RecordViewSpec['due']})}>{VIEW_DUE.map(key=><option key={key} value={key}>{t(dues[key])}</option>)}</select></label>
+      <label>{t('Made by')}<select className="field" value={view.source} onChange={e=>change({source:e.target.value as RecordViewSpec['source']})}><option value="">{t('Any')}</option>{RECORD_SOURCES.map(key=><option key={key} value={key}>{t(sourceNames[key])}</option>)}</select></label>
       <label>{t('Tags')}<input className="field" maxLength={200} placeholder={t('Separate with commas')} value={tags} onChange={e=>{setTags(e.target.value);change({tags:[...new Set(e.target.value.split(',').map(tag=>tag.trim()).filter(Boolean))].slice(0,20)})}}/></label>
       <label>{t('Sort by')}<select className="field" value={sort?.field??''} onChange={e=>change({sort:e.target.value?{field:e.target.value as SortField,direction:sort?.direction??1}:null})}>
         <option value="">{t('Last change')}</option>{Object.entries(fields).map(([key,text])=><option key={key} value={key}>{t(text)}</option>)}
