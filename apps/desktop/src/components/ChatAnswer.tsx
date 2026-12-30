@@ -63,7 +63,7 @@ function looksOf(steps:readonly ToolStep[]=[]):{nothing:LookPlace[];failed:LookP
   return {nothing:places.filter(place=>found(place).length&&found(place).every(look=>!look.found)),failed:places.filter(place=>!found(place).length),why:[...new Set(all.flatMap(look=>look.why&&look.why in WHY?[look.why]:[]))],keptBack:Math.max(0,...steps.map(step=>step.keptBack??0))}
 }
 
-type Answer = Pick<ConversationTurn,'reply'|'modelUsed'|'web'|'tools'|'routing'|'rules'|'recordContext'|'memoryContext'|'context'>
+type Answer = Pick<ConversationTurn,'reply'|'modelUsed'|'web'|'tools'|'routing'|'rules'|'recordContext'|'memoryContext'|'context'|'unfinished'>
 export function ChatAnswer({answer,identity,onAskAgain,modelName,models=[],records,visible,onOpenRecord,openSource,onReviewHome,onOpenModelSettings,onConnect,rating}:{answer:Answer;identity?:Identity;modelName:(id:string)=>string;models?:Bootstrap['models'];records?:Bootstrap['records'];visible?:boolean;onOpenRecord?:(id:string)=>void|Promise<unknown>;openSource?:SourceDoor;onReviewHome?:()=>void|Promise<void>;onOpenModelSettings?:()=>void
   /** Opens the step of Setup where an AI is chosen. */
   onConnect?:()=>void
@@ -94,7 +94,8 @@ export function ChatAnswer({answer,identity,onAskAgain,modelName,models=[],recor
   const toolWarnings=answer.tools?.filter(step=>step.outcome==='failed'||step.takenBack||step.withheld)??[]
   return <article className="message-assistant chat-answer">
     <AnswerHeader identity={identity} model={nameOf(answer.modelUsed)}>{answer.routing?.why?.some(({key})=>key==='It could use its own tools without any question: Bypass permissions.')&&<StatusPill tone="warning">{t('Bypass permissions')}</StatusPill>}</AnswerHeader>
-    <Markdown text={text} citations={citationActions}/>
+    {text&&<Markdown text={answer.unfinished?closeMarkdown(text):text} citations={citationActions}/>}
+    {answer.unfinished&&<p className="muted">{t('This answer is not complete.')}</p>}
     <NoteReceipts steps={answer.tools} visible={visible} onOpenRecord={onOpenRecord}/>
     <ChangeReceipts steps={answer.tools} visible={visible} onOpenRecord={onOpenRecord}/>
     {onConnect&&isNoAi(answer)&&<div className="actions"><button type="button" className="btn primary" onClick={onConnect}>{t('Connect an AI')}</button></div>}
