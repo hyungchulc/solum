@@ -7,6 +7,7 @@ import { DEFAULT_VIEW } from '../../../packages/core/src/db/recordViews'
 import { DEFAULT_SOLUM_SETTINGS } from '../../../packages/core/src/settings/settings'
 import { OneDbView } from './components/OneDbView'
 import { createThumbnails } from './thumbnails'
+import { lastOneDb, ONE_DB_SCREEN_KEY } from './oneDbScreen'
 
 const record=(id:string,more:Partial<OneDbRecord>={}):OneDbRecord=>({id,title:'Title '+id,type:'task',body:'',status:'todo',priority:'medium',tags:[],properties:{},provenance:'user_direct',attachments:[],createdAt:'2026-12-01T00:00:00Z',updatedAt:'2026-12-01T00:00:00Z',...more})
 const image={id:'pic',name:'a.png',mimeType:'image/png',sizeBytes:4,relativePath:'uploads/a.png',kind:'image' as const,uploadedAt:''}
@@ -29,7 +30,7 @@ beforeEach(()=>{
     record('p',{type:'project',priority:'high'}),record('c',{attachments:[image]}),
   ],savedViews:[],captures:{total:0,listed:0},evaluatedDashboards:[],settings:DEFAULT_SOLUM_SETTINGS} as unknown as Bootstrap
 })
-afterEach(()=>{ cleanup(); vi.restoreAllMocks(); refresh.mockReset() })
+afterEach(()=>{ cleanup(); vi.restoreAllMocks(); refresh.mockReset(); localStorage.clear() })
 
 it('shows what is in a project, and sorts by a property with the empty ones last',()=>{
   show()
@@ -280,4 +281,60 @@ it('makes small copies by both sides without making any larger, and says so when
     // Another gallery, such as one of another workspace, starts with none.
     dimensions.push([4,4]); expect(await createThumbnails(api)('wide',more)).toBe('small4')
   } finally {vi.unstubAllGlobals()}
+})
+
+const shown=()=>screen.getByRole('radiogroup',{name:'Database view'}).querySelector('[aria-checked="true"]')!.textContent
+const opensWith=(oneDbOpensWith:typeof DEFAULT_SOLUM_SETTINGS.general.oneDbOpensWith)=>{data={...data,settings:{...DEFAULT_SOLUM_SETTINGS,general:{...DEFAULT_SOLUM_SETTINGS.general,oneDbOpensWith}}}}
+const again=(opened?:string)=>{cleanup();show(opened)}
+
+it('opens as a table at first, and then with the view and the board columns that were used last in this workspace',()=>{
+  data={...data,workspaceKey:'one'}
+  show(); expect(shown()).toBe('Table')
+  fireEvent.click(screen.getByRole('radio',{name:'Board'})); fireEvent.click(button('Filters')); pick('Board columns','priority'); pick('Search records','title b')
+  again(); expect(shown()).toBe('Board')
+  expect(screen.getByRole('region',{name:'High'})).toBeTruthy()
+  // Only how it looks is kept, never what was looked for.
+  expect(titles()).toHaveLength(4)
+  expect(localStorage.getItem(ONE_DB_SCREEN_KEY+'one')).toBe('{"screen":"Board","group":"priority"}')
+  for(const name of ['Dashboard','Calendar','Gallery','Table']) {
+    fireEvent.click(screen.getByRole('radio',{name})); again(); expect(shown()).toBe(name)
+  }
+  fireEvent.click(screen.getByRole('radio',{name:'Board'}))
+  data={...data,workspaceKey:'two'}; again(); expect(shown()).toBe('Table')
+  data={...data,workspaceKey:'one'}; again(); expect(shown()).toBe('Board')
+})
+
+it('leaves a saved view as it was saved, and does not count it as the view used last',()=>{
+  data={...data,workspaceKey:'one',savedViews:[{id:'v',name:'Mine',pinned:true,view:view({mode:'Gallery',group:'type'})}]}
+  show(); fireEvent.click(screen.getByRole('radio',{name:'Dashboard'}))
+  again('v'); expect(shown()).toBe('Gallery')
+  opensWith('Calendar'); again('v'); expect(shown()).toBe('Gallery')
+  opensWith('last'); again(); expect(shown()).toBe('Dashboard')
+  // Back to all records, what is on the screen stays, and is what was used.
+  again('v'); pick('Saved view',''); expect(shown()).toBe('Gallery')
+  again(); expect(shown()).toBe('Gallery')
+  expect(lastOneDb('one').group).toBe('status')
+})
+
+it('opens with the view from the settings, and still knows the columns of the board',()=>{
+  localStorage.setItem(ONE_DB_SCREEN_KEY+'one','{"screen":"Gallery","group":"priority"}')
+  data={...data,workspaceKey:'one'}
+  for(const name of ['Dashboard','Calendar','Table','Board'] as const) {opensWith(name); again(); expect(shown()).toBe(name)}
+  expect(screen.getByRole('region',{name:'High'})).toBeTruthy()
+  fireEvent.click(screen.getByRole('radio',{name:'Table'})); again(); expect(shown()).toBe('Board')
+})
+
+it.each(['not json','null','[]','{"screen":"Hologram","group":3}'])('opens as a table when what was kept is %s',kept=>{
+  localStorage.setItem(ONE_DB_SCREEN_KEY+'one',kept); data={...data,workspaceKey:'one'}
+  show(); expect(shown()).toBe('Table')
+})
+
+it('shows only what a calendar or a plugin has made, with its name, and has no column for it otherwise',()=>{
+  data={...data,records:[record('a'),record('e',{type:'event',provenance:'web',properties:{calendar:'Work',calendarEvent:'x'}}),record('w',{provenance:'tool_output',properties:{plugin:'weather'}})]}
+  show(); expect(screen.queryByRole('columnheader',{name:'Made by'})).toBeNull()
+  fireEvent.click(button('Filters')); pick('Made by','calendar')
+  expect(titles()).toEqual(['Title e']); expect(screen.getByRole('cell',{name:'Calendar · Work'})).toBeTruthy(); expect(button('Filters: 1')).toBeTruthy()
+  fireEvent.click(button('Clear all filters')); expect(screen.queryByRole('columnheader',{name:'Made by'})).toBeNull()
+  pick('Sort by','source'); expect(titles()).toEqual(['Title a','Title e','Title w'])
+  expect(screen.getAllByRole('row').slice(1).map(row=>row.lastElementChild!.textContent)).toEqual(['You','Calendar · Work','App plugin · weather'])
 })

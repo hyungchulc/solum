@@ -509,6 +509,8 @@ export interface SolumSettings {
     assistantIcon: AssistantIcon;
     launchAtLogin: boolean;
     defaultLandingView: "Home" | "One DB" | "Memory" | "Scheduler" | "Connections" | "Security";
+    /** What One DB opens with. "last" is the one that was used last on this computer. A saved view has its own. */
+    oneDbOpensWith: "last" | "Table" | "Board" | "Gallery" | "Calendar" | "Dashboard";
     globalShortcut: string;
     quickCaptureShortcut: string;
     meetingShortcut: string;
