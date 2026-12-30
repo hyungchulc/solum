@@ -1,12 +1,18 @@
 import http from "node:http";
 import type { AddressInfo } from "node:net";
-import type { Language } from "../languages.js";
+import { languageFor, type Language } from "../languages.js";
 
 /** What the browser shows in the end. The app has nothing open there, so its catalogs are out of reach. */
 const PAGES: Record<Language, { done: string; failed: string; unknown: string }> = {
   en: { done: "You are signed in. You can close this page and go back to Solum.", failed: "The sign-in did not work. Solum says why under Connections. You can close this page.", unknown: "Solum does not wait for this sign-in." },
   ko: { done: "로그인했습니다. 이 페이지를 닫고 Solum으로 돌아가십시오.", failed: "로그인하지 못했습니다. 이유는 Solum의 연결 화면에 있습니다. 이 페이지는 닫아도 됩니다.", unknown: "Solum이 기다리는 로그인이 아닙니다." },
   ja: { done: "サインインしました。このページを閉じて Solum に戻ってください。", failed: "サインインできませんでした。理由は Solum の「接続」画面にあります。このページは閉じてかまいません。", unknown: "Solum が待っているサインインではありません。" },
+  "zh-Hans": { done: "你已登录。可以关闭此页面，回到 Solum。", failed: "登录没有成功。原因可以在 Solum 的“连接”里查看。可以关闭此页面。", unknown: "Solum 并没有在等待这次登录。" },
+  "zh-Hant": { done: "你已登入。可以關閉這個頁面，回到 Solum。", failed: "登入沒有成功。原因可以在 Solum 的「連線」查看。可以關閉這個頁面。", unknown: "Solum 並沒有在等待這次登入。" },
+  es: { done: "Has iniciado sesión. Puedes cerrar esta página y volver a Solum.", failed: "No se pudo iniciar sesión. Solum explica el motivo en Conexiones. Puedes cerrar esta página.", unknown: "Solum no espera este inicio de sesión." },
+  "pt-BR": { done: "Você entrou na conta. Pode fechar esta página e voltar ao Solum.", failed: "O login não funcionou. O Solum explica o motivo em Conexões. Você pode fechar esta página.", unknown: "O Solum não está esperando este login." },
+  fr: { done: "Vous êtes connecté. Vous pouvez fermer cette page et revenir à Solum.", failed: "La connexion au compte a échoué. Solum en donne la raison dans Connexions. Vous pouvez fermer cette page.", unknown: "Solum n’attend pas cette connexion." },
+  de: { done: "Du bist angemeldet. Du kannst diese Seite schließen und zu Solum zurückkehren.", failed: "Die Anmeldung hat nicht geklappt. Den Grund zeigt Solum unter „Verbindungen“. Du kannst diese Seite schließen.", unknown: "Solum wartet nicht auf diese Anmeldung." },
 };
 
 export interface Callback {
@@ -28,7 +34,7 @@ export async function waitForCallback(state: string, language: "system" | Langua
   const server = http.createServer({ requestTimeout: 10_000, headersTimeout: 10_000 }, (req, res) => {
     const own = req.headers.host === `127.0.0.1:${port}` && req.method === "GET" && URL.canParse(`http://127.0.0.1${req.url}`);
     const { pathname, searchParams: back } = new URL(own ? `http://127.0.0.1${req.url}` : "http://127.0.0.1/");
-    const first = /^\s*(en|ko|ja)\b/i.exec(req.headers["accept-language"] ?? "")?.[1]?.toLowerCase() as Language | undefined;
+    const first = languageFor(/^\s*([a-z0-9-]+)/i.exec(req.headers["accept-language"] ?? "")?.[1] ?? "");
     const lang = language === "system" ? first ?? "en" : language;
     const page = (status: number, text: string) => res.writeHead(status, {
       "Content-Type": "text/html; charset=utf-8", "Content-Security-Policy": "default-src 'none'; frame-ancestors 'none'", "Cache-Control": "no-store", "Referrer-Policy": "no-referrer", "X-Content-Type-Options": "nosniff", Connection: "close",
