@@ -10,6 +10,7 @@ import { NOTE_TEXTS } from '../../../../packages/core/src/texts'
 import { AgentAsks } from './AgentAsks'
 import { AgentInbox } from './AgentInbox'
 import { AppleConnections } from './AppleConnections'
+import { AppleNotes } from './AppleNotes'
 import { CalendarAccounts } from './CalendarAccounts'
 import { PairedDevices } from './PairedDevices'
 import { AppPluginsSection } from './AppPlugins'
@@ -112,6 +113,7 @@ export function ConnectionsView({data,refresh}:ViewProps) {
       <GoogleAccountsPanel key={data.workspaceKey} workspaceKey={data.workspaceKey} managed={managed}/>
       <RegisteredMemoryCatalog memoryStatuses={data.memoryStatuses} activeMemorySystem={data.activeMemorySystem}/>
       <AppleConnections/>
+      <AppleNotes key={'notes'+data.workspaceKey} refresh={refresh}/>
       <ExtensionsSection chatChanged={()=>setChat(now=>now+1)}/>
       <McpServersSection key={chat}/>
       <section className="space-y-3">
